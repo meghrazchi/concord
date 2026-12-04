@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
 
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/platform/logging"
 )
 
@@ -125,9 +127,16 @@ func TestRedactionThroughLoggerAPI(t *testing.T) {
 func TestIsSensitiveKey(t *testing.T) {
 	t.Parallel()
 	cases := map[string]bool{
-		"authorization": true, "AUTHORIZATION": true, "token": true, "x_token": true,
-		"tokens": false, "message_id": false, "org_id": false, "subject_sha256": false,
-		"texture": false, "api_key": true, "ApiKey": true, "session_secret": true,
+		"authorization": true, "AUTHORIZATION": true, "Proxy-Authorization": true,
+		"token": true, "x_token": true, "tokens": true, "accessToken": true, "AccessToken": true,
+		"refresh-token": true, "api_key": true, "ApiKey": true, "APIKey": true, "x-api-key": true,
+		"X-Api-Key": true, "session_secret": true, "clientSecret": true, "dkim_private_key": true,
+		"dkimPrivateKey": true, "private_key_pem": true, "db.password": true, "passwd": true,
+		"Set-Cookie": true, "email_subject": true, "html_body": true, "textBody": true,
+		"plain_text": true, "Subject": true,
+		"message_id": false, "org_id": false, "subject_sha256": false, "texture": false,
+		"context": false, "credential_id": false, "key_id": false, "idempotency_key": false,
+		"recipient_count": false, "status": false, "error": false, "": false,
 	}
 	for k, want := range cases {
 		assert.Equal(t, want, logging.IsSensitiveKey(k), k)
@@ -185,4 +194,125 @@ func TestRedactEmail(t *testing.T) {
 	assert.NotEqual(t, a, logging.RedactEmail("bob@example.org"))
 	assert.True(t, strings.HasSuffix(logging.RedactEmail("not-an-address"), "@invalid"))
 	assert.True(t, strings.HasSuffix(logging.RedactEmail("trailing@"), "@invalid"))
+}
+
+// Markers planted in values that must never reach the output.
+const (
+	secretMarker  = "concord_live_SECRETVALUE"
+	subjectMarker = "SECRET-SUBJECT"
+	bodyMarker    = "SECRET-BODY"
+	addrMarker    = "alice@example.com"
+)
+
+type innerCreds struct {
+	User           string `json:"user"`
+	Password       string `json:"password"`
+	DKIMPrivateKey string
+}
+
+type outerReq struct {
+	Name    string            `json:"name"`
+	Creds   innerCreds        `json:"creds"`
+	List    []innerCreds      `json:"list"`
+	Meta    map[string]string `json:"meta"`
+	Count   int64             `json:"count"`
+	Missing *innerCreds       `json:"missing"`
+}
+
+type customJSONError struct{}
+
+func (customJSONError) Error() string { return "custom" }
+
+func (customJSONError) MarshalJSON() ([]byte, error) {
+	return []byte(`{"code":7,"token":"` + secretMarker + `"}`), nil
+}
+
+type namedCode int
+
+type unmarshalable struct {
+	C chan int
+}
+
+func TestRedactionOfAnyValues(t *testing.T) {
+	t.Parallel()
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+secretMarker)
+	h.Set("Cookie", "sid="+secretMarker)
+	h.Set("X-Api-Key", secretMarker)
+	h.Set("Content-Type", "application/json")
+	ph := http.Header{"Proxy-Authorization": {"Basic " + secretMarker}, "Accept": {"*/*"}}
+	var nilHeader *http.Header
+	var nilProto *corev1.SendMessageRequest
+
+	protoRedacted := logging.Redacted + " concord.core.v1.SendMessageRequest"
+	cases := []struct {
+		name  string
+		value any
+		want  any // decoded with json.Decoder.UseNumber
+	}{
+		{"http.Header", h, map[string]any{
+			"Authorization": []any{logging.Redacted}, "Cookie": []any{logging.Redacted},
+			"X-Api-Key": []any{logging.Redacted}, "Content-Type": []any{"application/json"},
+		}},
+		{"*http.Header", &ph, map[string]any{"Proxy-Authorization": []any{logging.Redacted}, "Accept": []any{"*/*"}}},
+		{"nil *http.Header", nilHeader, nil},
+		{"proto message", &corev1.SendMessageRequest{
+			From: "Sender <" + addrMarker + ">", To: []string{addrMarker},
+			Subject: subjectMarker, Text: bodyMarker, Html: "<p>" + bodyMarker + "</p>",
+		}, protoRedacted},
+		{"nil proto message", nilProto, protoRedacted},
+		{"nested struct", outerReq{
+			Name:  "n",
+			Creds: innerCreds{User: "u", Password: secretMarker, DKIMPrivateKey: secretMarker},
+			List:  []innerCreds{{User: "u2", Password: secretMarker}},
+			Meta:  map[string]string{"accessToken": secretMarker, "region": "eu"},
+			Count: 1<<53 + 1,
+		}, map[string]any{
+			"name":    "n",
+			"creds":   map[string]any{"user": "u", "password": logging.Redacted, "DKIMPrivateKey": logging.Redacted},
+			"list":    []any{map[string]any{"user": "u2", "password": logging.Redacted, "DKIMPrivateKey": logging.Redacted}},
+			"meta":    map[string]any{"accessToken": logging.Redacted, "region": "eu"},
+			"count":   json.Number("9007199254740993"), // int64 precision kept
+			"missing": nil,
+		}},
+		{"pointer to map", &map[string]any{"x-api-key": secretMarker, "n": 1}, map[string]any{"x-api-key": logging.Redacted, "n": json.Number("1")}},
+		{"string slice kept", []string{"a", "b"}, []any{"a", "b"}},
+		{"plain error keeps its message", errors.New("dial tcp: refused"), "dial tcp: refused"},
+		{"error with MarshalJSON is redacted by key", customJSONError{}, map[string]any{"code": json.Number("7"), "token": logging.Redacted}},
+		{"unencodable value", unmarshalable{C: make(chan int)}, logging.Redacted + " unloggable logging_test.unmarshalable"},
+		{"byte slice kept", []byte("ab"), "YWI="},
+		{"nil", nil, nil},
+		{"empty struct", struct{}{}, map[string]any{}},
+		{"named scalar kept", namedCode(7), json.Number("7")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			l := logging.New(&buf, logging.Options{Level: slog.LevelInfo})
+			l.Info("req", "value", tc.value, "n", 42)
+			out := buf.String()
+			for _, leaked := range []string{secretMarker, subjectMarker, bodyMarker, addrMarker} {
+				assert.NotContains(t, out, leaked)
+			}
+			dec := json.NewDecoder(strings.NewReader(out))
+			dec.UseNumber()
+			var m map[string]any
+			require.NoError(t, dec.Decode(&m), out)
+			assert.Equal(t, json.Number("42"), m["n"])
+			assert.Equal(t, tc.want, m["value"])
+		})
+	}
+}
+
+func TestRedactionOfAnyInGroupsAndWith(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	h := http.Header{"Authorization": {"Bearer " + secretMarker}}
+	l := logging.New(&buf, logging.Options{Level: slog.LevelInfo}).With("headers", h)
+	l.WithGroup("http").Info("req", "request", &corev1.SendMessageRequest{Subject: subjectMarker})
+	out := buf.String()
+	assert.NotContains(t, out, secretMarker)
+	assert.NotContains(t, out, subjectMarker)
+	assert.Contains(t, out, "concord.core.v1.SendMessageRequest")
 }
