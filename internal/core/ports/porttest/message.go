@@ -64,7 +64,7 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		m := newMessage(t, org.ID)
-		require.NoError(t, s.Messages.CreateMessage(t.Context(), m))
+		require.NoError(t, s.Messages.CreateMessage(t.Context(), m.OrgID, m))
 		got, err := s.Messages.GetMessage(t.Context(), org.ID, m.ID)
 		require.NoError(t, err)
 		assert.Equal(t, m.ID, got.ID)
@@ -88,18 +88,24 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		org := newOrg(t, s)
 		ctx := t.Context()
 		m := newMessage(t, org.ID)
-		require.NoError(t, s.Messages.CreateMessage(ctx, m))
-		require.ErrorIs(t, s.Messages.CreateMessage(ctx, m), model.ErrConflict)
-		require.ErrorIs(t, s.Messages.CreateMessage(ctx, newMessage(t, missingOrg(t))), model.ErrNotFound)
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
+		require.ErrorIs(t, s.Messages.CreateMessage(ctx, m.OrgID, m), model.ErrConflict)
+		ghostOrg := missingOrg(t)
+		require.ErrorIs(t, s.Messages.CreateMessage(ctx, ghostOrg, newMessage(t, ghostOrg)), model.ErrNotFound)
 		bad := newMessage(t, org.ID)
 		bad.ID = ""
-		require.ErrorIs(t, s.Messages.CreateMessage(ctx, bad), model.ErrInvalid)
-		bad = newMessage(t, org.ID)
-		bad.OrgID = ""
-		require.ErrorIs(t, s.Messages.CreateMessage(ctx, bad), model.ErrInvalid)
+		require.ErrorIs(t, s.Messages.CreateMessage(ctx, org.ID, bad), model.ErrInvalid)
+		other := newOrg(t, s)
+		var last model.Message
+		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
+			last = newMessage(t, org.ID)
+			return s.Messages.CreateMessage(ctx, tenant, last)
+		})
+		_, err := s.Messages.GetMessage(ctx, org.ID, last.ID)
+		require.NoError(t, err)
 
 		missing := model.NewMessageID(newUUID(t))
-		_, err := s.Messages.GetMessage(ctx, org.ID, missing)
+		_, err = s.Messages.GetMessage(ctx, org.ID, missing)
 		require.ErrorIs(t, err, model.ErrNotFound)
 		_, err = s.Messages.ListMessageEvents(ctx, org.ID, missing, model.PageRequest{})
 		require.ErrorIs(t, err, model.ErrNotFound)
@@ -112,7 +118,7 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		org := newOrg(t, s)
 		ctx := t.Context()
 		m := newMessage(t, org.ID)
-		require.NoError(t, s.Messages.CreateMessage(ctx, m))
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
 
 		delivered := newEvent(t, m, model.EventDelivered, "ana@example.org", 10)
 		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{
@@ -157,7 +163,7 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		org := newOrg(t, s)
 		ctx := t.Context()
 		m := newMessage(t, org.ID)
-		require.NoError(t, s.Messages.CreateMessage(ctx, m))
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
 		ghost := newMessage(t, org.ID)
 		err := s.Messages.AppendEvents(ctx, org.ID, []model.Event{
 			newEvent(t, m, model.EventSent, "ana@example.org", 1),
@@ -179,7 +185,7 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		a, b := newOrg(t, s), newOrg(t, s)
 		ctx := t.Context()
 		m := newMessage(t, a.ID)
-		require.NoError(t, s.Messages.CreateMessage(ctx, m))
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
 
 		_, err := s.Messages.GetMessage(ctx, b.ID, m.ID)
 		require.ErrorIs(t, err, model.ErrNotFound)

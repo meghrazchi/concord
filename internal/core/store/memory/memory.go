@@ -115,6 +115,10 @@ func live(ctx context.Context) error {
 func notFound(what string) error { return fmt.Errorf("memory: %s: %w", what, model.ErrNotFound) }
 func conflict(what string) error { return fmt.Errorf("memory: %s: %w", what, model.ErrConflict) }
 
+// sameTenant reports whether an entity owned by entityOrg may be written by a
+// call for orgID.
+func sameTenant(orgID, entityOrg model.OrgID) bool { return orgID != "" && entityOrg == orgID }
+
 // requireOrg must be called with s.mu held.
 func (s *Store) requireOrg(id model.OrgID) error {
 	if _, ok := s.orgs[id]; !ok {

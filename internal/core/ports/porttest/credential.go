@@ -30,7 +30,7 @@ func createCredentials(t *testing.T, s ports.Stores, orgID model.OrgID, n int) [
 	out := make([]model.Credential, n)
 	for i := range n {
 		out[i] = newCredential(t, orgID, i)
-		require.NoError(t, s.Credentials.CreateCredential(t.Context(), out[i]))
+		require.NoError(t, s.Credentials.CreateCredential(t.Context(), out[i].OrgID, out[i]))
 	}
 	return out
 }
@@ -57,7 +57,7 @@ func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		c := newCredential(t, org.ID, 0)
-		require.NoError(t, s.Credentials.CreateCredential(t.Context(), c))
+		require.NoError(t, s.Credentials.CreateCredential(t.Context(), c.OrgID, c))
 
 		got, err := s.Credentials.GetCredential(t.Context(), org.ID, c.ID)
 		require.NoError(t, err)
@@ -82,7 +82,8 @@ func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
 		_, err = s.Credentials.RevokeCredential(ctx, org.ID, missing, at(1))
 		require.ErrorIs(t, err, model.ErrNotFound)
 		require.ErrorIs(t, s.Credentials.TouchCredential(ctx, org.ID, missing, at(1)), model.ErrNotFound)
-		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, newCredential(t, missingOrg(t), 0)), model.ErrNotFound,
+		ghost := missingOrg(t)
+		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, ghost, newCredential(t, ghost, 0)), model.ErrNotFound,
 			"organization must exist")
 	})
 
@@ -92,15 +93,15 @@ func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
 		other := newOrg(t, s)
 		ctx := t.Context()
 		c := newCredential(t, org.ID, 0)
-		require.NoError(t, s.Credentials.CreateCredential(ctx, c))
+		require.NoError(t, s.Credentials.CreateCredential(ctx, c.OrgID, c))
 
 		dupID := newCredential(t, org.ID, 1)
 		dupID.ID = c.ID
-		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, dupID), model.ErrConflict)
+		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, dupID.OrgID, dupID), model.ErrConflict)
 
 		dupKey := newCredential(t, other.ID, 1)
 		dupKey.KeyID = c.KeyID
-		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, dupKey), model.ErrConflict, "key ids are globally unique")
+		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, dupKey.OrgID, dupKey), model.ErrConflict, "key ids are globally unique")
 
 		for _, mutate := range []func(*model.Credential){
 			func(c *model.Credential) { c.ID = "" },
@@ -109,8 +110,20 @@ func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
 		} {
 			bad := newCredential(t, org.ID, 2)
 			mutate(&bad)
-			require.ErrorIs(t, s.Credentials.CreateCredential(ctx, bad), model.ErrInvalid)
+			require.ErrorIs(t, s.Credentials.CreateCredential(ctx, org.ID, bad), model.ErrInvalid)
 		}
+	})
+
+	t.Run("tenant argument must match the entity", func(t *testing.T) {
+		s := newStores(t)
+		org, other := newOrg(t, s), newOrg(t, s)
+		ctx := t.Context()
+		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
+			return s.Credentials.CreateCredential(ctx, tenant, newCredential(t, org.ID, 0))
+		})
+		page, err := s.Credentials.ListCredentials(ctx, other.ID, true, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, page.Items, "nothing stored for the other organization")
 	})
 
 	t.Run("revoke is idempotent", func(t *testing.T) {

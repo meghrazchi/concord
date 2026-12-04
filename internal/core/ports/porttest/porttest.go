@@ -85,6 +85,17 @@ func missingOrg(t *testing.T) model.OrgID {
 	return model.NewOrgID(newUUID(t))
 }
 
+// checkTenantArgument checks a create or append method that takes the tenant
+// explicitly: an empty tenant and an entity owned by another organization are
+// both ErrInvalid. create builds a fresh entity owned by owner and stores it
+// with the given tenant.
+func checkTenantArgument(t *testing.T, owner, other model.OrgID, create func(tenant model.OrgID) error) {
+	t.Helper()
+	require.ErrorIs(t, create(""), model.ErrInvalid, "empty tenant")
+	require.ErrorIs(t, create(other), model.ErrInvalid, "entity owned by another organization")
+	require.NoError(t, create(owner), "matching tenant")
+}
+
 func sameTime(t *testing.T, want, got time.Time, msgAndArgs ...any) {
 	t.Helper()
 	assert.True(t, want.Equal(got), append([]any{"want %s, got %s", want, got}, msgAndArgs...)...)

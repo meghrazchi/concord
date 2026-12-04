@@ -38,10 +38,10 @@ func RunAuditStoreSuite(t *testing.T, newStores Factory) {
 		events := make([]model.AuditEvent, 0, 5)
 		for i := range 5 {
 			e := newAudit(t, org.ID, i)
-			require.NoError(t, s.Audit.AppendAudit(ctx, e))
+			require.NoError(t, s.Audit.AppendAudit(ctx, e.OrgID, e))
 			events = append(events, e)
 		}
-		require.NoError(t, s.Audit.AppendAudit(ctx, newAudit(t, other.ID, 0)))
+		require.NoError(t, s.Audit.AppendAudit(ctx, other.ID, newAudit(t, other.ID, 0)))
 
 		got := collect(t, 2, func(p model.PageRequest) (model.Page[model.AuditEvent], error) {
 			return s.Audit.ListAudit(ctx, org.ID, p)
@@ -70,22 +70,27 @@ func RunAuditStoreSuite(t *testing.T, newStores Factory) {
 		org := newOrg(t, s)
 		ctx := t.Context()
 		e := newAudit(t, org.ID, 0)
-		require.NoError(t, s.Audit.AppendAudit(ctx, e))
-		require.ErrorIs(t, s.Audit.AppendAudit(ctx, e), model.ErrConflict)
-		require.ErrorIs(t, s.Audit.AppendAudit(ctx, newAudit(t, missingOrg(t), 0)), model.ErrNotFound)
+		require.NoError(t, s.Audit.AppendAudit(ctx, e.OrgID, e))
+		require.ErrorIs(t, s.Audit.AppendAudit(ctx, e.OrgID, e), model.ErrConflict)
+		ghost := missingOrg(t)
+		require.ErrorIs(t, s.Audit.AppendAudit(ctx, ghost, newAudit(t, ghost, 0)), model.ErrNotFound)
 		bad := newAudit(t, org.ID, 0)
 		bad.ID = ""
-		require.ErrorIs(t, s.Audit.AppendAudit(ctx, bad), model.ErrInvalid)
-		bad = newAudit(t, org.ID, 0)
-		bad.OrgID = ""
-		require.ErrorIs(t, s.Audit.AppendAudit(ctx, bad), model.ErrInvalid)
+		require.ErrorIs(t, s.Audit.AppendAudit(ctx, org.ID, bad), model.ErrInvalid)
+		other := newOrg(t, s)
+		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
+			return s.Audit.AppendAudit(ctx, tenant, newAudit(t, org.ID, 1))
+		})
+		page, err := s.Audit.ListAudit(ctx, other.ID, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, page.Items, "nothing stored for the other organization")
 	})
 
 	t.Run("tenant isolation", func(t *testing.T) {
 		s := newStores(t)
 		a, b := newOrg(t, s), newOrg(t, s)
 		ctx := t.Context()
-		require.NoError(t, s.Audit.AppendAudit(ctx, newAudit(t, a.ID, 0)))
+		require.NoError(t, s.Audit.AppendAudit(ctx, a.ID, newAudit(t, a.ID, 0)))
 		page, err := s.Audit.ListAudit(ctx, b.ID, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items)

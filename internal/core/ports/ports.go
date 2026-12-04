@@ -13,7 +13,11 @@
 //     UNAVAILABLE/INTERNAL.
 //   - Tenant-scoped methods take the organization ID explicitly and only ever
 //     see that organization's rows. An entity owned by another organization is
-//     reported as model.ErrNotFound, exactly like a missing one.
+//     reported as model.ErrNotFound, exactly like a missing one. Create and
+//     append methods take the tenant as orgID too and never trust the entity:
+//     an empty orgID, or an entity whose OrgID differs from it, is
+//     model.ErrInvalid. A driver sets its tenant context (for example the
+//     PostgreSQL app.current_org_id) from orgID only.
 //   - Lists take a model.PageRequest (size clamped to model.MaxPageSize) and
 //     return a model.Page whose NextCursor is empty on the last page. A
 //     malformed cursor yields model.ErrInvalid.
@@ -47,11 +51,11 @@ type OrganizationStore interface {
 
 // CredentialStore persists API, SMTP and MCP credentials.
 type CredentialStore interface {
-	// CreateCredential stores c (c.OrgID is the tenant). Errors: ErrNotFound
-	// when the organization does not exist; ErrConflict when c.ID or c.KeyID
-	// already exists (key ids are globally unique); ErrInvalid when ID, OrgID
-	// or KeyID is empty.
-	CreateCredential(ctx context.Context, c model.Credential) error
+	// CreateCredential stores c in orgID. Errors: ErrNotFound when the
+	// organization does not exist; ErrConflict when c.ID or c.KeyID already
+	// exists (key ids are globally unique); ErrInvalid when ID or KeyID is
+	// empty or c.OrgID != orgID.
+	CreateCredential(ctx context.Context, orgID model.OrgID, c model.Credential) error
 	// GetCredentialByKeyID returns the credential with the public key id,
 	// revoked or not, for authentication. It is the only lookup that is not
 	// tenant-scoped, because the tenant is unknown before authentication.
@@ -73,11 +77,11 @@ type CredentialStore interface {
 
 // DomainStore persists sending domains and their DNS check state.
 type DomainStore interface {
-	// CreateDomain stores d (d.OrgID is the tenant). Errors: ErrNotFound when
-	// the organization does not exist; ErrConflict when d.ID exists or d.Name
-	// is registered by any organization; ErrInvalid when ID, OrgID or Name is
-	// empty.
-	CreateDomain(ctx context.Context, d model.Domain) error
+	// CreateDomain stores d in orgID. Errors: ErrNotFound when the
+	// organization does not exist; ErrConflict when d.ID exists or d.Name is
+	// registered by any organization; ErrInvalid when ID or Name is empty or
+	// d.OrgID != orgID.
+	CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error
 	// GetDomain returns one domain of orgID. Errors: ErrNotFound.
 	GetDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error)
 	// GetDomainByName returns orgID's domain with the normalized name.
@@ -100,11 +104,11 @@ type DomainStore interface {
 // SuppressionStore persists tenant suppression lists. Addresses are compared
 // case-insensitively (citext); callers pass model.NormalizeEmail output.
 type SuppressionStore interface {
-	// AddSuppression stores s (s.OrgID is the tenant). Errors: ErrNotFound
-	// when the organization does not exist; ErrConflict when s.ID exists or
-	// an entry for the same (email, stream) exists; ErrInvalid when ID,
-	// OrgID or Email is empty.
-	AddSuppression(ctx context.Context, s model.Suppression) error
+	// AddSuppression stores s in orgID. Errors: ErrNotFound when the
+	// organization does not exist; ErrConflict when s.ID exists or an entry
+	// for the same (email, stream) exists; ErrInvalid when ID or Email is
+	// empty or s.OrgID != orgID.
+	AddSuppression(ctx context.Context, orgID model.OrgID, s model.Suppression) error
 	// FindSuppression returns the entry that blocks sending to email on
 	// stream: an entry for exactly that stream or an every-stream entry
 	// (StreamAll), preferring the exact one. With stream == StreamAll any
@@ -119,10 +123,10 @@ type SuppressionStore interface {
 
 // MessageStore is the message ledger and event timeline.
 type MessageStore interface {
-	// CreateMessage stores m with its recipients (m.OrgID is the tenant).
-	// Errors: ErrNotFound when the organization does not exist; ErrConflict
-	// when m.ID exists; ErrInvalid when ID or OrgID is empty.
-	CreateMessage(ctx context.Context, m model.Message) error
+	// CreateMessage stores m with its recipients in orgID. Errors:
+	// ErrNotFound when the organization does not exist; ErrConflict when m.ID
+	// exists; ErrInvalid when ID is empty or m.OrgID != orgID.
+	CreateMessage(ctx context.Context, orgID model.OrgID, m model.Message) error
 	// GetMessage returns one message of orgID with its recipients. Errors:
 	// ErrNotFound.
 	GetMessage(ctx context.Context, orgID model.OrgID, id model.MessageID) (model.Message, error)
@@ -167,10 +171,10 @@ type IdempotencyStore interface {
 
 // AuditStore is the append-only audit log.
 type AuditStore interface {
-	// AppendAudit stores e (e.OrgID is the tenant). Errors: ErrNotFound when
-	// the organization does not exist; ErrConflict when e.ID exists;
-	// ErrInvalid when ID or OrgID is empty.
-	AppendAudit(ctx context.Context, e model.AuditEvent) error
+	// AppendAudit stores e in orgID. Errors: ErrNotFound when the
+	// organization does not exist; ErrConflict when e.ID exists; ErrInvalid
+	// when ID is empty or e.OrgID != orgID.
+	AppendAudit(ctx context.Context, orgID model.OrgID, e model.AuditEvent) error
 	// ListAudit returns orgID's events, newest first (by OccurredAt, then ID).
 	ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error)
 }

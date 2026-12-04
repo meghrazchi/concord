@@ -15,12 +15,12 @@ func cloneMessage(m model.Message) model.Message {
 }
 
 // CreateMessage implements ports.MessageStore.
-func (s *Store) CreateMessage(ctx context.Context, m model.Message) error {
+func (s *Store) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Message) error {
 	if err := live(ctx); err != nil {
 		return err
 	}
-	if m.ID == "" || m.OrgID == "" {
-		return model.Invalid("message", "id and org_id are required")
+	if m.ID == "" || !sameTenant(orgID, m.OrgID) {
+		return model.Invalid("message", "id is required and org_id must match the tenant")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

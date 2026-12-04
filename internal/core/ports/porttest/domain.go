@@ -30,7 +30,7 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		d := newDomain(t, org.ID, 0)
-		require.NoError(t, s.Domains.CreateDomain(t.Context(), d))
+		require.NoError(t, s.Domains.CreateDomain(t.Context(), d.OrgID, d))
 
 		for _, get := range []func() (model.Domain, error){
 			func() (model.Domain, error) { return s.Domains.GetDomain(t.Context(), org.ID, d.ID) },
@@ -63,7 +63,8 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		require.ErrorIs(t, s.Domains.PutDNSChecks(ctx, org.ID, missing, nil), model.ErrNotFound)
 		_, err = s.Domains.ListDNSChecks(ctx, org.ID, missing)
 		require.ErrorIs(t, err, model.ErrNotFound)
-		require.ErrorIs(t, s.Domains.CreateDomain(ctx, newDomain(t, missingOrg(t), 0)), model.ErrNotFound)
+		ghost := missingOrg(t)
+		require.ErrorIs(t, s.Domains.CreateDomain(ctx, ghost, newDomain(t, ghost, 0)), model.ErrNotFound)
 	})
 
 	t.Run("conflicts and invalid input", func(t *testing.T) {
@@ -71,15 +72,15 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		a, b := newOrg(t, s), newOrg(t, s)
 		ctx := t.Context()
 		d := newDomain(t, a.ID, 0)
-		require.NoError(t, s.Domains.CreateDomain(ctx, d))
+		require.NoError(t, s.Domains.CreateDomain(ctx, d.OrgID, d))
 
 		dupID := newDomain(t, a.ID, 1)
 		dupID.ID = d.ID
-		require.ErrorIs(t, s.Domains.CreateDomain(ctx, dupID), model.ErrConflict)
+		require.ErrorIs(t, s.Domains.CreateDomain(ctx, dupID.OrgID, dupID), model.ErrConflict)
 
 		dupName := newDomain(t, b.ID, 1)
 		dupName.Name = d.Name
-		require.ErrorIs(t, s.Domains.CreateDomain(ctx, dupName), model.ErrConflict, "names are globally unique")
+		require.ErrorIs(t, s.Domains.CreateDomain(ctx, dupName.OrgID, dupName), model.ErrConflict, "names are globally unique")
 
 		for _, mutate := range []func(*model.Domain){
 			func(d *model.Domain) { d.ID = "" },
@@ -88,9 +89,15 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		} {
 			bad := newDomain(t, a.ID, 2)
 			mutate(&bad)
-			require.ErrorIs(t, s.Domains.CreateDomain(ctx, bad), model.ErrInvalid)
+			require.ErrorIs(t, s.Domains.CreateDomain(ctx, a.ID, bad), model.ErrInvalid)
 		}
-		_, err := s.Domains.UpdateDomainStatus(ctx, a.ID, d.ID, "verified", at(1))
+		checkTenantArgument(t, a.ID, b.ID, func(tenant model.OrgID) error {
+			return s.Domains.CreateDomain(ctx, tenant, newDomain(t, a.ID, 3))
+		})
+		page, err := s.Domains.ListDomains(ctx, b.ID, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, page.Items, "nothing stored for the other organization")
+		_, err = s.Domains.UpdateDomainStatus(ctx, a.ID, d.ID, "verified", at(1))
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 
@@ -99,7 +106,7 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		org := newOrg(t, s)
 		ctx := t.Context()
 		d := newDomain(t, org.ID, 0)
-		require.NoError(t, s.Domains.CreateDomain(ctx, d))
+		require.NoError(t, s.Domains.CreateDomain(ctx, d.OrgID, d))
 
 		got, err := s.Domains.UpdateDomainStatus(ctx, org.ID, d.ID, model.DomainActive, at(10))
 		require.NoError(t, err)
@@ -124,7 +131,7 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		org := newOrg(t, s)
 		ctx := t.Context()
 		d := newDomain(t, org.ID, 0)
-		require.NoError(t, s.Domains.CreateDomain(ctx, d))
+		require.NoError(t, s.Domains.CreateDomain(ctx, d.OrgID, d))
 
 		checks, err := s.Domains.ListDNSChecks(ctx, org.ID, d.ID)
 		require.NoError(t, err)
@@ -163,7 +170,7 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		a, b := newOrg(t, s), newOrg(t, s)
 		ctx := t.Context()
 		d := newDomain(t, a.ID, 0)
-		require.NoError(t, s.Domains.CreateDomain(ctx, d))
+		require.NoError(t, s.Domains.CreateDomain(ctx, d.OrgID, d))
 
 		_, err := s.Domains.GetDomain(ctx, b.ID, d.ID)
 		require.ErrorIs(t, err, model.ErrNotFound)
@@ -193,10 +200,10 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		created := make([]model.Domain, 0, 5)
 		for i := range 5 {
 			d := newDomain(t, org.ID, i)
-			require.NoError(t, s.Domains.CreateDomain(ctx, d))
+			require.NoError(t, s.Domains.CreateDomain(ctx, d.OrgID, d))
 			created = append(created, d)
 		}
-		require.NoError(t, s.Domains.CreateDomain(ctx, newDomain(t, other.ID, 9)))
+		require.NoError(t, s.Domains.CreateDomain(ctx, other.ID, newDomain(t, other.ID, 9)))
 		all := collect(t, 2, func(p model.PageRequest) (model.Page[model.Domain], error) {
 			return s.Domains.ListDomains(ctx, org.ID, p)
 		})

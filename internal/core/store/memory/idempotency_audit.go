@@ -76,12 +76,12 @@ func (s *Store) Release(ctx context.Context, orgID model.OrgID, operation, key s
 }
 
 // AppendAudit implements ports.AuditStore.
-func (s *Store) AppendAudit(ctx context.Context, e model.AuditEvent) error {
+func (s *Store) AppendAudit(ctx context.Context, orgID model.OrgID, e model.AuditEvent) error {
 	if err := live(ctx); err != nil {
 		return err
 	}
-	if e.ID == "" || e.OrgID == "" {
-		return model.Invalid("audit_event", "id and org_id are required")
+	if e.ID == "" || !sameTenant(orgID, e.OrgID) {
+		return model.Invalid("audit_event", "id is required and org_id must match the tenant")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

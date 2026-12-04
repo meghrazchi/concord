@@ -42,17 +42,17 @@ func TestCanceledContext(t *testing.T) {
 	errs := make([]error, 0, 32)
 	errs = append(errs,
 		s.CreateOrganization(ctx, model.Organization{}),
-		s.CreateCredential(ctx, model.Credential{}),
+		s.CreateCredential(ctx, org, model.Credential{}),
 		s.TouchCredential(ctx, org, "", now),
-		s.CreateDomain(ctx, model.Domain{}),
+		s.CreateDomain(ctx, org, model.Domain{}),
 		s.PutDNSChecks(ctx, org, "", nil),
-		s.AddSuppression(ctx, model.Suppression{}),
+		s.AddSuppression(ctx, org, model.Suppression{}),
 		s.RemoveSuppression(ctx, org, "", ""),
-		s.CreateMessage(ctx, model.Message{}),
+		s.CreateMessage(ctx, org, model.Message{}),
 		s.AppendEvents(ctx, org, nil),
 		s.Complete(ctx, org, "", "", "", nil, now),
 		s.Release(ctx, org, "", ""),
-		s.AppendAudit(ctx, model.AuditEvent{}),
+		s.AppendAudit(ctx, org, model.AuditEvent{}),
 	)
 	_, err := s.GetOrganization(ctx, org)
 	errs = append(errs, err)
@@ -98,7 +98,7 @@ func TestReturnedValuesAreCopies(t *testing.T) {
 	org := model.Organization{ID: "org_a", Slug: "a"}
 	require.NoError(t, s.CreateOrganization(ctx, org))
 	c := model.Credential{ID: "key_a", OrgID: org.ID, KeyID: "kid", Scopes: []model.Scope{model.ScopeSendTx}}
-	require.NoError(t, s.CreateCredential(ctx, c))
+	require.NoError(t, s.CreateCredential(ctx, c.OrgID, c))
 	c.Scopes[0] = model.ScopeSendMkt
 	got, err := s.GetCredential(ctx, org.ID, "key_a")
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestReturnedValuesAreCopies(t *testing.T) {
 	assert.Equal(t, model.ScopeSendTx, again.Scopes[0], "output slice not shared")
 
 	m := model.Message{ID: "msg_a", OrgID: org.ID, Recipients: []model.Recipient{{Email: "x@example.org"}}}
-	require.NoError(t, s.CreateMessage(ctx, m))
+	require.NoError(t, s.CreateMessage(ctx, m.OrgID, m))
 	gm, err := s.GetMessage(ctx, org.ID, "msg_a")
 	require.NoError(t, err)
 	gm.Recipients[0].Email = "mutated"
@@ -127,7 +127,7 @@ func TestConcurrentAccess(t *testing.T) {
 	reserved := make(chan bool, 64)
 	for i := range 64 {
 		wg.Go(func() {
-			_ = s.CreateCredential(ctx, model.Credential{ID: model.CredentialID(fmt.Sprintf("key_%d", i)), OrgID: "org_a", KeyID: fmt.Sprintf("k%d", i)})
+			_ = s.CreateCredential(ctx, "org_a", model.Credential{ID: model.CredentialID(fmt.Sprintf("key_%d", i)), OrgID: "org_a", KeyID: fmt.Sprintf("k%d", i)})
 			_, _ = s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 5})
 			_, ok, err := s.Reserve(ctx, "org_a", "SendMessage", "same", model.RequestHash{1}, time.Unix(0, 0), time.Hour)
 			if err == nil {

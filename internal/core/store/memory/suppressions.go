@@ -7,12 +7,12 @@ import (
 )
 
 // AddSuppression implements ports.SuppressionStore.
-func (s *Store) AddSuppression(ctx context.Context, sup model.Suppression) error {
+func (s *Store) AddSuppression(ctx context.Context, orgID model.OrgID, sup model.Suppression) error {
 	if err := live(ctx); err != nil {
 		return err
 	}
-	if sup.ID == "" || sup.OrgID == "" || sup.Email == "" {
-		return model.Invalid("suppression", "id, org_id and email are required")
+	if sup.ID == "" || sup.Email == "" || !sameTenant(orgID, sup.OrgID) {
+		return model.Invalid("suppression", "id and email are required and org_id must match the tenant")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -49,12 +49,12 @@ func cloneCredential(c model.Credential) model.Credential {
 }
 
 // CreateCredential implements ports.CredentialStore.
-func (s *Store) CreateCredential(ctx context.Context, c model.Credential) error {
+func (s *Store) CreateCredential(ctx context.Context, orgID model.OrgID, c model.Credential) error {
 	if err := live(ctx); err != nil {
 		return err
 	}
-	if c.ID == "" || c.OrgID == "" || c.KeyID == "" {
-		return model.Invalid("credential", "id, org_id and key_id are required")
+	if c.ID == "" || c.KeyID == "" || !sameTenant(orgID, c.OrgID) {
+		return model.Invalid("credential", "id and key_id are required and org_id must match the tenant")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

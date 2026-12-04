@@ -9,12 +9,12 @@ import (
 )
 
 // CreateDomain implements ports.DomainStore.
-func (s *Store) CreateDomain(ctx context.Context, d model.Domain) error {
+func (s *Store) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error {
 	if err := live(ctx); err != nil {
 		return err
 	}
-	if d.ID == "" || d.OrgID == "" || d.Name == "" {
-		return model.Invalid("domain", "id, org_id and name are required")
+	if d.ID == "" || d.Name == "" || !sameTenant(orgID, d.OrgID) {
+		return model.Invalid("domain", "id and name are required and org_id must match the tenant")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
