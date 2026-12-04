@@ -145,11 +145,14 @@ func TestMainRuntimeErrors(t *testing.T) {
 	t.Parallel()
 	t.Run("setup fails", func(t *testing.T) {
 		t.Parallel()
+		logs := &syncBuffer{}
 		code := service.Main(t.Context(), service.Program{
-			Name: "concord-test", Environ: testEnv(), Stdout: io.Discard,
+			Name: "concord-test", Environ: testEnv(), Stdout: logs,
 			Setup: func(context.Context, service.Deps) (http.Handler, error) { return nil, errors.New("no db") },
 		})
 		assert.Equal(t, service.ExitRuntime, code)
+		assert.Contains(t, logs.String(), "service failed to start")
+		assert.Contains(t, logs.String(), "service: setup: no db", "the reason reaches the logs")
 	})
 	t.Run("listen fails", func(t *testing.T) {
 		t.Parallel()
@@ -168,8 +171,11 @@ func TestMainRuntimeErrors(t *testing.T) {
 
 func TestRunTelemetryError(t *testing.T) {
 	t.Parallel()
-	err := service.Run(t.Context(), service.Options{Config: config.Base{}, Logs: io.Discard})
+	logs := &syncBuffer{}
+	err := service.Run(t.Context(), service.Options{Config: config.Base{}, Logs: logs})
 	require.ErrorContains(t, err, "telemetry")
+	assert.Contains(t, logs.String(), "service failed to start")
+	assert.Contains(t, logs.String(), err.Error(), "the reason reaches the logs")
 }
 
 func TestRunWithCustomServerConfig(t *testing.T) {

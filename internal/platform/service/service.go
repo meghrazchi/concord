@@ -69,7 +69,9 @@ type Options struct {
 	ServerConfig server.Config
 }
 
-// Run starts the service and blocks until shutdown completes.
+// Run starts the service and blocks until shutdown completes. Every error it
+// returns has already been logged once through the service logger, so a
+// failed start always leaves its reason in the pod logs.
 func Run(ctx context.Context, opts Options) error {
 	cfg := opts.Config
 	logs := opts.Logs
@@ -90,7 +92,9 @@ func Run(ctx context.Context, opts Options) error {
 		Insecure:       cfg.OTLPInsecure,
 	})
 	if err != nil {
-		return fmt.Errorf("service: telemetry: %w", err)
+		err = fmt.Errorf("service: telemetry: %w", err)
+		log.ErrorContext(ctx, "service failed to start", "error", err)
+		return err
 	}
 	tel.InstallGlobals()
 
@@ -105,7 +109,9 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.Setup != nil {
 		public, err = opts.Setup(ctx, deps)
 		if err != nil {
-			return errors.Join(fmt.Errorf("service: setup: %w", err), tel.Shutdown(context.WithoutCancel(ctx)))
+			err = errors.Join(fmt.Errorf("service: setup: %w", err), tel.Shutdown(context.WithoutCancel(ctx)))
+			log.ErrorContext(ctx, "service failed to start", "error", err)
+			return err
 		}
 	}
 	if public == nil {
@@ -185,7 +191,8 @@ func ReportConfigError(p Program, err error) int {
 }
 
 // RunProgram runs p with an already loaded configuration and returns the exit
-// code. Binaries with their own configuration struct use it.
+// code. Binaries with their own configuration struct use it. Run has already
+// logged the error behind ExitRuntime.
 func RunProgram(ctx context.Context, p Program, cfg config.Base, setup Setup) int {
 	if err := Run(ctx, Options{Config: cfg, Logs: p.Stdout, Setup: setup, OnListening: p.OnListening}); err != nil {
 		return ExitRuntime
