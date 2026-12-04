@@ -39,7 +39,7 @@ Threat model in one sentence: **an attacker wants to send spam or phishing from 
 
 ## 5. Web & API
 
-- Validate input with protovalidate rules in `.proto`, plus `http.MaxBytesReader` and strict JSON decoding (`DisallowUnknownFields` on public JSON).
+- Validate input in the Mail Core use cases (every channel reaches them) and at the adapter edge, plus `http.MaxBytesReader` and strict JSON decoding (`DisallowUnknownFields` on public JSON).
 - SSRF: customer webhook URLs and inbound-route URLs must resolve to public IPs only (block RFC 1918, link-local, metadata IPs). Re-check after DNS resolution and on redirects.
 - Webhooks are signed with HMAC-SHA256 plus a timestamp, with a 5-minute replay window.
 - Webmail renders HTML in a sandboxed iframe with a strict CSP. Remote images are proxied.
