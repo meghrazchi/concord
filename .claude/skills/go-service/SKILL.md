@@ -7,6 +7,8 @@ description: Conventions for writing Go code in the Concord monorepo — package
 
 ## Layout & boundaries
 
+The dependency rules and driver pattern are in the [`architecture` skill](../architecture/SKILL.md); API, MCP, data-access, testing, and git-flow rules have their own skills.
+
 - One binary per directory in `cmd/<service>`. `main.go` only wires dependencies: parse config, `telemetry.Init`, construct, `server.Run(ctx)`.
 - Domain logic for the Mail Core lives in `internal/core/...` and is imported **only** by `cmd/core` (depguard enforced). Adapters use `gen/concord/core/v1/corev1connect` clients.
 - Shared infrastructure lives in `internal/platform/...` and must not import from `internal/core`.
@@ -14,7 +16,7 @@ description: Conventions for writing Go code in the Concord monorepo — package
 
 ## APIs
 
-- Contracts start in `proto/concord/core/v1/*.proto` with protovalidate rules. Run `make generate`, then implement the generated handler interface.
+- Contracts start in `proto/concord/core/v1/*.proto`. Run `make generate`, then implement the generated handler interface. Input validation lives in the Mail Core use cases (every channel reaches them), not only in adapters.
 - Map domain errors to `connect.NewError(code, err)` with `ErrorInfo{reason}` details. Adapters translate reason codes to HTTP, SMTP, or MCP.
 - Mutating RPCs take an `idempotency_key`. Handlers must be safe to retry.
 
