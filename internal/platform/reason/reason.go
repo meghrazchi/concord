@@ -29,6 +29,7 @@ const (
 	UnauthorizedScope   Reason = "UNAUTHORIZED_SCOPE"
 	InvalidArgument     Reason = "INVALID_ARGUMENT"
 	InvalidRecipient    Reason = "INVALID_RECIPIENT"
+	MessageTooLarge     Reason = "MESSAGE_TOO_LARGE"
 	NotFound            Reason = "NOT_FOUND"
 	AlreadyExists       Reason = "ALREADY_EXISTS"
 	IdempotencyConflict Reason = "IDEMPOTENCY_CONFLICT"
@@ -80,6 +81,7 @@ var (
 	smtpPolicy           = SMTPReply{Code: 550, Enhanced: "5.7.1"}
 	smtpBadRecipient     = SMTPReply{Code: 550, Enhanced: "5.1.3"}
 	smtpBadArguments     = SMTPReply{Code: 501, Enhanced: "5.5.4"}
+	smtpTooLarge         = SMTPReply{Code: 552, Enhanced: "5.3.4"}
 	smtpPermanentOther   = SMTPReply{Code: 554, Enhanced: "5.0.0"}
 	smtpMalware          = SMTPReply{Code: 554, Enhanced: "5.7.1"}
 	smtpTryLaterPolicy   = SMTPReply{Code: 451, Enhanced: "4.7.1"}
@@ -103,6 +105,12 @@ var table = []Info{
 	{
 		InvalidRecipient, connect.CodeInvalidArgument, http.StatusBadRequest, smtpBadRecipient, false,
 		"Fix the recipient address: it must be a valid address on a domain that accepts mail.",
+	},
+	{
+		// InvalidArgument, not ResourceExhausted: the request must change, and
+		// clients treat ResourceExhausted as "retry later".
+		MessageTooLarge, connect.CodeInvalidArgument, http.StatusRequestEntityTooLarge, smtpTooLarge, false,
+		"Reduce the message size (body and attachments) below the organization's limit, 25 MB by default.",
 	},
 	{
 		NotFound, connect.CodeNotFound, http.StatusNotFound, smtpPermanentOther, false,

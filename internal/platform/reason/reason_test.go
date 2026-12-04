@@ -18,7 +18,7 @@ func TestTableIsComplete(t *testing.T) {
 	t.Parallel()
 	want := []reason.Reason{
 		"UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT",
-		"NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED",
+		"MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED",
 		"DOMAIN_NOT_ALIGNED", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED",
 		"MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH",
 		"UNAVAILABLE", "INTERNAL",
@@ -55,6 +55,7 @@ func TestDocumentedMappings(t *testing.T) {
 		{reason.UnauthorizedScope, 403, 550, "5.7.1", connect.CodePermissionDenied},
 		{reason.InvalidArgument, 400, 501, "5.5.4", connect.CodeInvalidArgument},
 		{reason.InvalidRecipient, 400, 550, "5.1.3", connect.CodeInvalidArgument},
+		{reason.MessageTooLarge, 413, 552, "5.3.4", connect.CodeInvalidArgument},
 		{reason.NotFound, 404, 554, "5.0.0", connect.CodeNotFound},
 		{reason.AlreadyExists, 409, 554, "5.0.0", connect.CodeAlreadyExists},
 		{reason.IdempotencyConflict, 409, 554, "5.0.0", connect.CodeAborted},

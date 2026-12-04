@@ -57,7 +57,8 @@ type MessageServiceClient interface {
 	// SubmitMessage accepts a raw RFC 5322 message as a client stream (SMTP).
 	// The first frame must be the envelope; every following frame is a chunk
 	// of the message bytes, in order, with CRLF line endings. The total size is
-	// capped by the organization's limit (25 MB by default).
+	// capped by the organization's limit (25 MB by default); a larger message
+	// fails with MESSAGE_TOO_LARGE.
 	SubmitMessage(context.Context) *connect.ClientStreamForClient[v1.SubmitMessageRequest, v1.SubmitMessageResponse]
 	// GetMessage returns a message and its per-recipient status.
 	// Errors: NOT_FOUND.
@@ -143,7 +144,8 @@ type MessageServiceHandler interface {
 	// SubmitMessage accepts a raw RFC 5322 message as a client stream (SMTP).
 	// The first frame must be the envelope; every following frame is a chunk
 	// of the message bytes, in order, with CRLF line endings. The total size is
-	// capped by the organization's limit (25 MB by default).
+	// capped by the organization's limit (25 MB by default); a larger message
+	// fails with MESSAGE_TOO_LARGE.
 	SubmitMessage(context.Context, *connect.ClientStream[v1.SubmitMessageRequest]) (*connect.Response[v1.SubmitMessageResponse], error)
 	// GetMessage returns a message and its per-recipient status.
 	// Errors: NOT_FOUND.

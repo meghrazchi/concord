@@ -52,7 +52,7 @@ Control headers are removed before delivery.
 | `530 5.7.0` | AUTH attempted before TLS | Enable TLS |
 | `550 5.7.1` | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SUPPRESSED` (per recipient), `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `SPAM_SCORE_TOO_HIGH` | Do not retry unchanged |
 | `550 5.1.3` | `INVALID_RECIPIENT` | Fix the address |
-| `552 5.3.4` | Message too large | Reduce size |
+| `552 5.3.4` | `MESSAGE_TOO_LARGE` | Reduce size |
 | `554 5.7.1` | `MALWARE_DETECTED` | Do not retry |
 | `550 5.6.11` | Bare line endings in `DATA` | Fix the client library |
 | `451 4.7.1` | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Retry later |
