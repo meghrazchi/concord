@@ -1,0 +1,2 @@
+go test fuzz v1
+string("concord_smtp_8f92a1aaaaaa")
