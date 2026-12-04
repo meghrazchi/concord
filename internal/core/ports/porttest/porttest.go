@@ -1,0 +1,113 @@
+// Package porttest holds the contract suites every store driver must pass.
+//
+// A driver test calls RunAll (or the individual Run*Suite functions) with a
+// factory that returns a fresh, empty set of stores for each subtest:
+//
+//	func TestContract(t *testing.T) {
+//		porttest.RunAll(t, func(t *testing.T) ports.Stores { return memory.New().Stores() })
+//	}
+//
+// The suites cover happy paths, not-found and conflict errors, tenant
+// isolation (organization B can never read or modify organization A's
+// data), pagination limits and idempotency semantics. Times used by the
+// suites are UTC and microsecond-aligned so that SQL drivers round-trip them
+// exactly.
+package porttest
+
+import (
+	"crypto/rand"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+)
+
+// Factory returns a fresh, empty set of stores. It is called once per
+// subtest; cleanup belongs in t.Cleanup.
+type Factory func(t *testing.T) ports.Stores
+
+// RunAll runs every store contract suite.
+func RunAll(t *testing.T, newStores Factory) {
+	t.Helper()
+	t.Run("OrganizationStore", func(t *testing.T) { RunOrganizationStoreSuite(t, newStores) })
+	t.Run("CredentialStore", func(t *testing.T) { RunCredentialStoreSuite(t, newStores) })
+	t.Run("DomainStore", func(t *testing.T) { RunDomainStoreSuite(t, newStores) })
+	t.Run("SuppressionStore", func(t *testing.T) { RunSuppressionStoreSuite(t, newStores) })
+	t.Run("MessageStore", func(t *testing.T) { RunMessageStoreSuite(t, newStores) })
+	t.Run("IdempotencyStore", func(t *testing.T) { RunIdempotencyStoreSuite(t, newStores) })
+	t.Run("AuditStore", func(t *testing.T) { RunAuditStoreSuite(t, newStores) })
+}
+
+// base is the reference time of every suite.
+var base = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// at returns base + n seconds.
+func at(n int) time.Time { return base.Add(time.Duration(n) * time.Second) }
+
+var seq atomic.Int64
+
+// newUUID returns a unique UUIDv7 (monotonic across calls).
+func newUUID(t *testing.T) model.UUID {
+	t.Helper()
+	n := seq.Add(1)
+	u, err := model.NewUUIDv7(base.Add(time.Duration(n)*time.Millisecond), rand.Reader)
+	require.NoError(t, err)
+	return u
+}
+
+// unique returns a unique lower-case token for names and keys.
+func unique(prefix string) string { return fmt.Sprintf("%s%08d", prefix, seq.Add(1)) }
+
+// newOrg stores and returns a new organization.
+func newOrg(t *testing.T, s ports.Stores) model.Organization {
+	t.Helper()
+	org := model.Organization{
+		ID:             model.NewOrgID(newUUID(t)),
+		Slug:           unique("org-"),
+		Name:           "Test Org",
+		TrustTier:      model.TrustProbation,
+		DailySendQuota: 2000,
+		CreatedAt:      base,
+	}
+	require.NoError(t, s.Organizations.CreateOrganization(t.Context(), org))
+	return org
+}
+
+// missingOrg returns an organization ID that was never stored.
+func missingOrg(t *testing.T) model.OrgID {
+	t.Helper()
+	return model.NewOrgID(newUUID(t))
+}
+
+func sameTime(t *testing.T, want, got time.Time, msgAndArgs ...any) {
+	t.Helper()
+	assert.True(t, want.Equal(got), append([]any{"want %s, got %s", want, got}, msgAndArgs...)...)
+}
+
+// collect walks every page of a list and returns the items in order, checking
+// that no page exceeds size.
+func collect[T any](t *testing.T, size int, list func(model.PageRequest) (model.Page[T], error)) []T {
+	t.Helper()
+	var all []T
+	cursor := ""
+	for range 1000 {
+		page, err := list(model.PageRequest{Size: size, Cursor: cursor})
+		require.NoError(t, err)
+		limit := model.PageRequest{Size: size}.Limit()
+		require.LessOrEqual(t, len(page.Items), limit)
+		all = append(all, page.Items...)
+		if page.NextCursor == "" {
+			return all
+		}
+		require.Len(t, page.Items, limit, "a non-final page is full")
+		cursor = page.NextCursor
+	}
+	require.FailNow(t, "pagination did not terminate")
+	return nil
+}

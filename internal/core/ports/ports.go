@@ -1,0 +1,285 @@
+// Package ports declares the interfaces the Mail Core use cases depend on.
+// Drivers (store/memory, store/postgres, dispatch/*, keys/*, …) implement
+// them; the composition root (internal/core/app) selects drivers from
+// configuration. Use cases never import a driver.
+//
+// Contract rules shared by every port:
+//
+//   - context.Context is the first parameter and every call honors it.
+//   - Parameters and results are model types, never driver types.
+//   - Errors are the model sentinels (model.ErrNotFound, model.ErrConflict,
+//     model.ErrInvalid, …), possibly wrapped; compare with errors.Is. Any
+//     other error is an infrastructure failure the caller treats as
+//     UNAVAILABLE/INTERNAL.
+//   - Tenant-scoped methods take the organization ID explicitly and only ever
+//     see that organization's rows. An entity owned by another organization is
+//     reported as model.ErrNotFound, exactly like a missing one.
+//   - Lists take a model.PageRequest (size clamped to model.MaxPageSize) and
+//     return a model.Page whose NextCursor is empty on the last page. A
+//     malformed cursor yields model.ErrInvalid.
+//
+// Every store port has a contract suite in ports/porttest that each driver
+// runs.
+package ports
+
+import (
+	"context"
+	"io"
+	"time"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+)
+
+// Clock is the time source of the Mail Core (re-exported so use cases depend
+// only on ports).
+type Clock = clock.Clock
+
+// OrganizationStore persists tenants. Organizations are platform rows: the
+// methods are not tenant-scoped.
+type OrganizationStore interface {
+	// CreateOrganization stores org. Errors: ErrConflict when the ID or slug
+	// exists; ErrInvalid when ID or slug is empty.
+	CreateOrganization(ctx context.Context, org model.Organization) error
+	// GetOrganization returns the organization. Errors: ErrNotFound.
+	GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+}
+
+// CredentialStore persists API, SMTP and MCP credentials.
+type CredentialStore interface {
+	// CreateCredential stores c (c.OrgID is the tenant). Errors: ErrNotFound
+	// when the organization does not exist; ErrConflict when c.ID or c.KeyID
+	// already exists (key ids are globally unique); ErrInvalid when ID, OrgID
+	// or KeyID is empty.
+	CreateCredential(ctx context.Context, c model.Credential) error
+	// GetCredentialByKeyID returns the credential with the public key id,
+	// revoked or not, for authentication. It is the only lookup that is not
+	// tenant-scoped, because the tenant is unknown before authentication.
+	// Errors: ErrNotFound.
+	GetCredentialByKeyID(ctx context.Context, keyID string) (model.Credential, error)
+	// GetCredential returns one credential of orgID. Errors: ErrNotFound.
+	GetCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID) (model.Credential, error)
+	// RevokeCredential sets RevokedAt to at and returns the credential.
+	// Revoking a revoked credential keeps the original RevokedAt and returns
+	// it unchanged. Errors: ErrNotFound.
+	RevokeCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) (model.Credential, error)
+	// TouchCredential records a successful authentication at at (LastUsedAt
+	// never moves backwards). Errors: ErrNotFound.
+	TouchCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) error
+	// ListCredentials returns orgID's credentials, newest first. Revoked
+	// credentials are included only when includeRevoked is true.
+	ListCredentials(ctx context.Context, orgID model.OrgID, includeRevoked bool, page model.PageRequest) (model.Page[model.Credential], error)
+}
+
+// DomainStore persists sending domains and their DNS check state.
+type DomainStore interface {
+	// CreateDomain stores d (d.OrgID is the tenant). Errors: ErrNotFound when
+	// the organization does not exist; ErrConflict when d.ID exists or d.Name
+	// is registered by any organization; ErrInvalid when ID, OrgID or Name is
+	// empty.
+	CreateDomain(ctx context.Context, d model.Domain) error
+	// GetDomain returns one domain of orgID. Errors: ErrNotFound.
+	GetDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error)
+	// GetDomainByName returns orgID's domain with the normalized name.
+	// Errors: ErrNotFound (also when another organization owns the name).
+	GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error)
+	// ListDomains returns orgID's domains, newest first.
+	ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error)
+	// UpdateDomainStatus sets the status and returns the domain. The first
+	// transition to model.DomainActive sets VerifiedAt to at. Errors:
+	// ErrNotFound; ErrInvalid for an unknown status.
+	UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error)
+	// PutDNSChecks replaces the stored check results of a domain. Errors:
+	// ErrNotFound.
+	PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID, checks []model.DNSCheck) error
+	// ListDNSChecks returns the stored check results in the order they were
+	// put (empty before the first check). Errors: ErrNotFound.
+	ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error)
+}
+
+// SuppressionStore persists tenant suppression lists. Addresses are compared
+// case-insensitively (citext); callers pass model.NormalizeEmail output.
+type SuppressionStore interface {
+	// AddSuppression stores s (s.OrgID is the tenant). Errors: ErrNotFound
+	// when the organization does not exist; ErrConflict when s.ID exists or
+	// an entry for the same (email, stream) exists; ErrInvalid when ID,
+	// OrgID or Email is empty.
+	AddSuppression(ctx context.Context, s model.Suppression) error
+	// FindSuppression returns the entry that blocks sending to email on
+	// stream: an entry for exactly that stream or an every-stream entry
+	// (StreamAll), preferring the exact one. With stream == StreamAll any
+	// entry for the address matches. Errors: ErrNotFound.
+	FindSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) (model.Suppression, error)
+	// RemoveSuppression deletes the entry for exactly (email, stream).
+	// Errors: ErrNotFound.
+	RemoveSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) error
+	// ListSuppressions returns orgID's entries matching filter, newest first.
+	ListSuppressions(ctx context.Context, orgID model.OrgID, filter model.SuppressionFilter, page model.PageRequest) (model.Page[model.Suppression], error)
+}
+
+// MessageStore is the message ledger and event timeline.
+type MessageStore interface {
+	// CreateMessage stores m with its recipients (m.OrgID is the tenant).
+	// Errors: ErrNotFound when the organization does not exist; ErrConflict
+	// when m.ID exists; ErrInvalid when ID or OrgID is empty.
+	CreateMessage(ctx context.Context, m model.Message) error
+	// GetMessage returns one message of orgID with its recipients. Errors:
+	// ErrNotFound.
+	GetMessage(ctx context.Context, orgID model.OrgID, id model.MessageID) (model.Message, error)
+	// AppendEvents stores events of one or more messages of orgID atomically
+	// and moves each addressed recipient to the event's status
+	// (model.EventType.RecipientStatus) when the event is not older than the
+	// recipient's last event. An event whose ID already exists is skipped,
+	// so redelivered batches are harmless. Errors: ErrNotFound when a
+	// message does not exist in orgID (nothing is stored); ErrInvalid when
+	// an event has an empty ID or an OrgID other than orgID.
+	AppendEvents(ctx context.Context, orgID model.OrgID, events []model.Event) error
+	// ListMessageEvents returns a message's events oldest first (by
+	// OccurredAt, then ID). Errors: ErrNotFound when the message does not
+	// exist in orgID.
+	ListMessageEvents(ctx context.Context, orgID model.OrgID, id model.MessageID, page model.PageRequest) (model.Page[model.Event], error)
+}
+
+// IdempotencyStore implements reserve/complete idempotency for mutating RPCs.
+// Keys are scoped by (orgID, operation, key).
+type IdempotencyStore interface {
+	// Reserve claims (orgID, operation, key) for a request with hash.
+	//
+	//   - No live record (absent or expired at now): a new in-progress record
+	//     expiring at now+ttl is stored and returned with reserved == true.
+	//   - A live record with the same hash: it is returned with reserved ==
+	//     false; State tells the caller to replay the stored response
+	//     (completed) or to report a concurrent duplicate (in progress).
+	//   - A live record with a different hash: model.ErrIdempotencyConflict.
+	//
+	// Errors also: ErrInvalid for an empty key or operation, or ttl <= 0.
+	Reserve(ctx context.Context, orgID model.OrgID, operation, key string, hash model.RequestHash, now time.Time, ttl time.Duration) (rec model.IdempotencyRecord, reserved bool, err error)
+	// Complete stores the response of a reserved key and marks it completed.
+	// Errors: ErrNotFound when no live reservation exists; ErrConflict when it
+	// is already completed.
+	Complete(ctx context.Context, orgID model.OrgID, operation, key, resourceID string, response []byte, now time.Time) error
+	// Release deletes an in-progress reservation after a failed request so
+	// the client may retry. Errors: ErrNotFound when no reservation exists;
+	// ErrConflict when it is already completed (completed results are never
+	// released).
+	Release(ctx context.Context, orgID model.OrgID, operation, key string) error
+}
+
+// AuditStore is the append-only audit log.
+type AuditStore interface {
+	// AppendAudit stores e (e.OrgID is the tenant). Errors: ErrNotFound when
+	// the organization does not exist; ErrConflict when e.ID exists;
+	// ErrInvalid when ID or OrgID is empty.
+	AppendAudit(ctx context.Context, e model.AuditEvent) error
+	// ListAudit returns orgID's events, newest first (by OccurredAt, then ID).
+	ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error)
+}
+
+// Stores groups every store port. A driver usually implements all of them
+// with one value.
+type Stores struct {
+	Organizations OrganizationStore
+	Credentials   CredentialStore
+	Domains       DomainStore
+	Suppressions  SuppressionStore
+	Messages      MessageStore
+	Idempotency   IdempotencyStore
+	Audit         AuditStore
+}
+
+// Pinger is implemented by drivers that can check their backend; the
+// composition root registers it as a readiness check.
+type Pinger interface {
+	// Ping returns nil when the backend is usable.
+	Ping(ctx context.Context) error
+}
+
+// Dispatcher hands accepted messages to the delivery pipeline (NATS
+// JetStream in production, inline for tests).
+type Dispatcher interface {
+	// Dispatch enqueues a stored message for delivery on its stream's queue.
+	// It must be durable when it returns nil. Errors: ErrUnavailable when the
+	// queue cannot accept the message (the caller falls back to the outbox).
+	Dispatch(ctx context.Context, orgID model.OrgID, id model.MessageID, stream model.Stream) error
+}
+
+// KeyManager envelope-encrypts secrets at rest (DKIM keys, provider tokens,
+// webhook secrets) with AES-256-GCM data keys under a KMS/OpenBao key
+// encryption key. Associated data binds a ciphertext to its owner, for
+// example org_id || resource_id.
+type KeyManager interface {
+	// Encrypt seals plaintext bound to associatedData. Errors: ErrUnavailable
+	// when the KMS cannot be reached.
+	Encrypt(ctx context.Context, plaintext, associatedData []byte) ([]byte, error)
+	// Decrypt opens ciphertext. Errors: ErrInvalid when the ciphertext is
+	// corrupt or associatedData does not match; ErrUnavailable when the KMS
+	// cannot be reached.
+	Decrypt(ctx context.Context, ciphertext, associatedData []byte) ([]byte, error)
+}
+
+// Resolver performs DNS lookups for verification and recipient checks
+// (validating, caching resolver in production).
+type Resolver interface {
+	// LookupTXT returns the TXT strings at name (each record's strings
+	// concatenated). Errors: ErrNotFound for NXDOMAIN or no TXT records;
+	// ErrUnavailable for temporary failures.
+	LookupTXT(ctx context.Context, name string) ([]string, error)
+	// LookupMX returns MX records sorted by preference. Errors: as LookupTXT.
+	LookupMX(ctx context.Context, name string) ([]model.MX, error)
+	// LookupCNAME returns the CNAME target without trailing dot. Errors: as
+	// LookupTXT.
+	LookupCNAME(ctx context.Context, name string) (string, error)
+}
+
+// RateLimit is a quota of Limit units per Window.
+type RateLimit struct {
+	// Limit is the number of units allowed per window.
+	Limit int
+	// Window is the window length.
+	Window time.Duration
+}
+
+// RateDecision is the outcome of a rate-limit check.
+type RateDecision struct {
+	// Allowed reports whether the units were granted (and consumed).
+	Allowed bool
+	// Remaining is the number of units left in the window.
+	Remaining int
+	// RetryAfter is how long to wait when not allowed.
+	RetryAfter time.Duration
+	// ResetAt is when the window resets.
+	ResetAt time.Time
+}
+
+// RateLimiter enforces quotas and rate limits (Valkey in production).
+type RateLimiter interface {
+	// Allow tries to consume n units of key under limit. Keys are built by the
+	// caller and must include the tenant (for example "org:<id>:tx:hour").
+	// Errors: ErrInvalid for n <= 0 or an invalid limit; ErrUnavailable when
+	// the backend is down (policy then fails closed).
+	Allow(ctx context.Context, key string, limit RateLimit, n int) (RateDecision, error)
+}
+
+// ScanResult is the verdict of a content scan.
+type ScanResult struct {
+	// Clean reports whether no threat was found.
+	Clean bool
+	// Signature names the detected threat when not clean.
+	Signature string
+}
+
+// Scanner scans attachments and raw messages for malware (ClamAV in
+// production). Scanning fails closed: an error means the content is not
+// accepted.
+type Scanner interface {
+	// Scan reads r to the end and returns the verdict. Errors:
+	// ErrUnavailable when the scanner cannot be reached; ErrInvalid when the
+	// content exceeds the scanner's limits.
+	Scan(ctx context.Context, r io.Reader) (ScanResult, error)
+}
+
+// IDGenerator creates unique, time-ordered identifiers.
+type IDGenerator interface {
+	// NewUUID returns a new UUIDv7. Errors only when randomness is unavailable.
+	NewUUID() (model.UUID, error)
+}

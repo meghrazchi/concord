@@ -1,0 +1,220 @@
+package porttest
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+)
+
+func newCredential(t *testing.T, orgID model.OrgID, n int) model.Credential {
+	t.Helper()
+	return model.Credential{
+		ID:          model.NewCredentialID(newUUID(t)),
+		OrgID:       orgID,
+		Name:        "key",
+		Kind:        model.CredentialLive,
+		KeyID:       unique("kid"),
+		SecretHash:  unique("fake-hash-"),
+		Scopes:      []model.Scope{model.ScopeSendTx, model.ScopeDNSRead},
+		AllowedFrom: "billing@acme.example",
+		CreatedAt:   at(n),
+	}
+}
+
+func createCredentials(t *testing.T, s ports.Stores, orgID model.OrgID, n int) []model.Credential {
+	t.Helper()
+	out := make([]model.Credential, n)
+	for i := range n {
+		out[i] = newCredential(t, orgID, i)
+		require.NoError(t, s.Credentials.CreateCredential(t.Context(), out[i]))
+	}
+	return out
+}
+
+func assertCredential(t *testing.T, want, got model.Credential) {
+	t.Helper()
+	assert.Equal(t, want.ID, got.ID)
+	assert.Equal(t, want.OrgID, got.OrgID)
+	assert.Equal(t, want.Name, got.Name)
+	assert.Equal(t, want.Kind, got.Kind)
+	assert.Equal(t, want.KeyID, got.KeyID)
+	assert.Equal(t, want.SecretHash, got.SecretHash)
+	assert.Equal(t, want.Scopes, got.Scopes)
+	assert.Equal(t, want.DomainID, got.DomainID)
+	assert.Equal(t, want.AllowedFrom, got.AllowedFrom)
+	sameTime(t, want.CreatedAt, got.CreatedAt)
+}
+
+// RunCredentialStoreSuite checks ports.CredentialStore.
+func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
+	t.Helper()
+
+	t.Run("create, get and lookup by key id", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		c := newCredential(t, org.ID, 0)
+		require.NoError(t, s.Credentials.CreateCredential(t.Context(), c))
+
+		got, err := s.Credentials.GetCredential(t.Context(), org.ID, c.ID)
+		require.NoError(t, err)
+		assertCredential(t, c, got)
+		assert.False(t, got.Revoked())
+		assert.True(t, got.LastUsedAt.IsZero())
+
+		got, err = s.Credentials.GetCredentialByKeyID(t.Context(), c.KeyID)
+		require.NoError(t, err)
+		assertCredential(t, c, got)
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		missing := model.NewCredentialID(newUUID(t))
+		_, err := s.Credentials.GetCredential(ctx, org.ID, missing)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Credentials.GetCredentialByKeyID(ctx, "nope")
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Credentials.RevokeCredential(ctx, org.ID, missing, at(1))
+		require.ErrorIs(t, err, model.ErrNotFound)
+		require.ErrorIs(t, s.Credentials.TouchCredential(ctx, org.ID, missing, at(1)), model.ErrNotFound)
+		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, newCredential(t, missingOrg(t), 0)), model.ErrNotFound,
+			"organization must exist")
+	})
+
+	t.Run("conflicts and invalid input", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		other := newOrg(t, s)
+		ctx := t.Context()
+		c := newCredential(t, org.ID, 0)
+		require.NoError(t, s.Credentials.CreateCredential(ctx, c))
+
+		dupID := newCredential(t, org.ID, 1)
+		dupID.ID = c.ID
+		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, dupID), model.ErrConflict)
+
+		dupKey := newCredential(t, other.ID, 1)
+		dupKey.KeyID = c.KeyID
+		require.ErrorIs(t, s.Credentials.CreateCredential(ctx, dupKey), model.ErrConflict, "key ids are globally unique")
+
+		for _, mutate := range []func(*model.Credential){
+			func(c *model.Credential) { c.ID = "" },
+			func(c *model.Credential) { c.OrgID = "" },
+			func(c *model.Credential) { c.KeyID = "" },
+		} {
+			bad := newCredential(t, org.ID, 2)
+			mutate(&bad)
+			require.ErrorIs(t, s.Credentials.CreateCredential(ctx, bad), model.ErrInvalid)
+		}
+	})
+
+	t.Run("revoke is idempotent", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		c := createCredentials(t, s, org.ID, 1)[0]
+		ctx := t.Context()
+
+		got, err := s.Credentials.RevokeCredential(ctx, org.ID, c.ID, at(10))
+		require.NoError(t, err)
+		assert.True(t, got.Revoked())
+		sameTime(t, at(10), got.RevokedAt)
+
+		got, err = s.Credentials.RevokeCredential(ctx, org.ID, c.ID, at(20))
+		require.NoError(t, err)
+		sameTime(t, at(10), got.RevokedAt, "first revocation time is kept")
+
+		byKey, err := s.Credentials.GetCredentialByKeyID(ctx, c.KeyID)
+		require.NoError(t, err)
+		assert.True(t, byKey.Revoked(), "revoked keys are still found for authentication")
+	})
+
+	t.Run("touch never moves backwards", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		c := createCredentials(t, s, org.ID, 1)[0]
+		ctx := t.Context()
+		require.NoError(t, s.Credentials.TouchCredential(ctx, org.ID, c.ID, at(30)))
+		require.NoError(t, s.Credentials.TouchCredential(ctx, org.ID, c.ID, at(20)))
+		got, err := s.Credentials.GetCredential(ctx, org.ID, c.ID)
+		require.NoError(t, err)
+		sameTime(t, at(30), got.LastUsedAt)
+	})
+
+	t.Run("tenant isolation", func(t *testing.T) {
+		s := newStores(t)
+		a, b := newOrg(t, s), newOrg(t, s)
+		ctx := t.Context()
+		c := createCredentials(t, s, a.ID, 1)[0]
+
+		_, err := s.Credentials.GetCredential(ctx, b.ID, c.ID)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Credentials.RevokeCredential(ctx, b.ID, c.ID, at(5))
+		require.ErrorIs(t, err, model.ErrNotFound)
+		require.ErrorIs(t, s.Credentials.TouchCredential(ctx, b.ID, c.ID, at(5)), model.ErrNotFound)
+		page, err := s.Credentials.ListCredentials(ctx, b.ID, true, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, page.Items)
+
+		got, err := s.Credentials.GetCredential(ctx, a.ID, c.ID)
+		require.NoError(t, err)
+		assert.False(t, got.Revoked(), "org B could not revoke org A's key")
+		assert.True(t, got.LastUsedAt.IsZero(), "org B could not touch org A's key")
+	})
+
+	t.Run("list pagination and filters", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		other := newOrg(t, s)
+		ctx := t.Context()
+		creds := createCredentials(t, s, org.ID, 7)
+		createCredentials(t, s, other.ID, 2)
+		_, err := s.Credentials.RevokeCredential(ctx, org.ID, creds[3].ID, at(100))
+		require.NoError(t, err)
+
+		all := collect(t, 3, func(p model.PageRequest) (model.Page[model.Credential], error) {
+			return s.Credentials.ListCredentials(ctx, org.ID, true, p)
+		})
+		require.Len(t, all, 7)
+		for i := range all {
+			assert.Equal(t, creds[6-i].ID, all[i].ID, "newest first")
+		}
+
+		active := collect(t, 2, func(p model.PageRequest) (model.Page[model.Credential], error) {
+			return s.Credentials.ListCredentials(ctx, org.ID, false, p)
+		})
+		require.Len(t, active, 6)
+		for i := range active {
+			assert.NotEqual(t, creds[3].ID, active[i].ID)
+		}
+
+		_, err = s.Credentials.ListCredentials(ctx, org.ID, true, model.PageRequest{Cursor: "%%not-a-cursor%%"})
+		require.ErrorIs(t, err, model.ErrInvalid)
+	})
+
+	t.Run("page size limits", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		createCredentials(t, s, org.ID, model.MaxPageSize+5)
+
+		page, err := s.Credentials.ListCredentials(ctx, org.ID, true, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Len(t, page.Items, model.DefaultPageSize)
+		assert.NotEmpty(t, page.NextCursor)
+
+		page, err = s.Credentials.ListCredentials(ctx, org.ID, true, model.PageRequest{Size: 10 * model.MaxPageSize})
+		require.NoError(t, err)
+		assert.Len(t, page.Items, model.MaxPageSize, "size is clamped")
+		assert.NotEmpty(t, page.NextCursor)
+
+		page, err = s.Credentials.ListCredentials(ctx, org.ID, true, model.PageRequest{Size: 5, Cursor: page.NextCursor})
+		require.NoError(t, err)
+		assert.Len(t, page.Items, 5)
+		assert.Empty(t, page.NextCursor, "exactly-full last page has no cursor")
+	})
+}
