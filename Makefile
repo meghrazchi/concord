@@ -1,6 +1,10 @@
 # Concord developer entry points. CI calls these same targets, so local == CI.
-# Go tools (sqlc, buf, goose, mockgen, gofumpt, gocovmerge, gremlins, lefthook) are pinned
-# via `tool` directives in go.mod and invoked with `go tool <name>`.
+# Go tools (buf, protoc-gen-go, protoc-gen-connect-go, protoc-gen-connect-openapi, sqlc,
+# gofumpt, gocovmerge, go-test-coverage, lefthook) are pinned via `tool` directives in go.mod
+# and invoked with `go tool <name>`. Tools that cannot share go.mod (their go directive or
+# dependencies conflict) are pinned below and run with `go run <pkg>@<version>`.
+# Every external tool is a variable, so callers can point at a local binary, for example
+# `make lint GOLANGCI_LINT=$(go env GOPATH)/bin/golangci-lint`.
 
 SHELL        := /usr/bin/env bash -euo pipefail
 FUZZTIME     ?= 30s
@@ -10,6 +14,17 @@ VERSION      ?= $(shell git describe --tags --always --dirty)
 COMPOSE      := docker compose -f deploy/compose/compose.yaml $(if $(E2E),-f deploy/compose/compose.e2e.yaml,)
 KO_DOCKER_REPO ?= ko.local
 export KO_DOCKER_REPO
+
+GOLANGCI_LINT ?= golangci-lint
+ACTIONLINT    ?= go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+MARKDOWNLINT  ?= npx --yes markdownlint-cli2@0.24.2
+SQUAWK        ?= squawk
+KO            ?= ko
+GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+
+SQL_QUERIES   := $(wildcard internal/core/store/queries/*.sql)
+MIGRATIONS    := $(wildcard internal/core/store/migrations/*.sql)
+MUTATION_PKGS := internal/core/policy internal/core/tenancy
 
 .DEFAULT_GOAL := help
 
@@ -21,23 +36,31 @@ help:
 setup:
 	go tool lefthook install
 
-## generate: protobuf/connect/openapi, sqlc, mocks
+## generate: protobuf/connect/openapi, sqlc (once queries exist), go:generate
 generate:
 	go tool buf generate
+ifneq ($(SQL_QUERIES),)
 	go tool sqlc generate
+else
+	@echo ">> sqlc: no queries in internal/core/store/queries yet, skipping"
+endif
 	go generate ./...
 
 ## lint: all linters (Go, proto, SQL, workflows, docs)
 lint:
-	golangci-lint run ./...
+	$(GOLANGCI_LINT) run ./...
 	go tool buf lint && go tool buf format --diff --exit-code
-	squawk internal/core/store/migrations/*.sql
-	actionlint
-	markdownlint-cli2 "**/*.md"
+ifneq ($(MIGRATIONS),)
+	$(SQUAWK) $(MIGRATIONS)
+else
+	@echo ">> squawk: no migrations yet, skipping"
+endif
+	$(ACTIONLINT)
+	$(MARKDOWNLINT) "**/*.md"
 
 ## fmt: format code
 fmt:
-	golangci-lint fmt ./...
+	$(GOLANGCI_LINT) fmt ./...
 	go tool buf format -w
 
 ## test: unit tests (race, shuffled)
@@ -62,14 +85,16 @@ cover:
 	go tool gocovmerge $(wildcard *.cov) > coverage.out
 	go tool go-test-coverage --config=.testcoverage.yml
 
-## mutation: mutation testing on policy-critical packages
+## mutation: mutation testing on policy-critical packages (skips packages not written yet)
 mutation:
-	go tool gremlins unleash --threshold-efficacy 80 ./internal/core/policy/...
-	go tool gremlins unleash --threshold-efficacy 80 ./internal/core/tenancy/...
+	@for p in $(MUTATION_PKGS); do \
+	  if [ -d "$$p" ]; then $(GREMLINS) unleash --threshold-efficacy 80 ./$$p/...; \
+	  else echo ">> mutation: $$p does not exist yet, skipping"; fi; \
+	done
 
 ## images-local: build all service images into the local Docker daemon
 images-local:
-	ko build --bare=false --platform=linux/$(shell go env GOARCH) ./cmd/...
+	$(KO) build --bare=false --platform=linux/$(shell go env GOARCH) ./cmd/*
 
 ## dev: start the local stack with live services
 dev: images-local compose-up compose-wait
