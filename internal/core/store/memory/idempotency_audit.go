@@ -1,0 +1,112 @@
+package memory
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+)
+
+// Reserve implements ports.IdempotencyStore.
+func (s *Store) Reserve(ctx context.Context, orgID model.OrgID, operation, key string, hash model.RequestHash, now time.Time, ttl time.Duration) (model.IdempotencyRecord, bool, error) {
+	if err := live(ctx); err != nil {
+		return model.IdempotencyRecord{}, false, err
+	}
+	if operation == "" || key == "" || ttl <= 0 {
+		return model.IdempotencyRecord{}, false, model.Invalid("idempotency_key", "operation, key and a positive ttl are required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := idemKey{org: orgID, operation: operation, key: key}
+	if rec, ok := s.idem[k]; ok && !rec.Expired(now) {
+		if rec.RequestHash != hash {
+			return model.IdempotencyRecord{}, false, model.ErrIdempotencyConflict
+		}
+		rec.Response = slices.Clone(rec.Response)
+		return rec, false, nil
+	}
+	rec := model.IdempotencyRecord{
+		OrgID: orgID, Operation: operation, Key: key, RequestHash: hash,
+		State: model.IdempotencyInProgress, CreatedAt: now, ExpiresAt: now.Add(ttl),
+	}
+	s.idem[k] = rec
+	return rec, true, nil
+}
+
+// Complete implements ports.IdempotencyStore.
+func (s *Store) Complete(ctx context.Context, orgID model.OrgID, operation, key, resourceID string, response []byte, now time.Time) error {
+	if err := live(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := idemKey{org: orgID, operation: operation, key: key}
+	rec, ok := s.idem[k]
+	if !ok || rec.Expired(now) {
+		return notFound("idempotency reservation")
+	}
+	if rec.State == model.IdempotencyCompleted {
+		return conflict("idempotency key already completed")
+	}
+	rec.State = model.IdempotencyCompleted
+	rec.ResourceID = resourceID
+	rec.Response = slices.Clone(response)
+	s.idem[k] = rec
+	return nil
+}
+
+// Release implements ports.IdempotencyStore.
+func (s *Store) Release(ctx context.Context, orgID model.OrgID, operation, key string) error {
+	if err := live(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := idemKey{org: orgID, operation: operation, key: key}
+	rec, ok := s.idem[k]
+	if !ok {
+		return notFound("idempotency reservation")
+	}
+	if rec.State == model.IdempotencyCompleted {
+		return conflict("idempotency key already completed")
+	}
+	delete(s.idem, k)
+	return nil
+}
+
+// AppendAudit implements ports.AuditStore.
+func (s *Store) AppendAudit(ctx context.Context, e model.AuditEvent) error {
+	if err := live(ctx); err != nil {
+		return err
+	}
+	if e.ID == "" || e.OrgID == "" {
+		return model.Invalid("audit_event", "id and org_id are required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireOrg(e.OrgID); err != nil {
+		return err
+	}
+	if _, dup := s.audit[e.ID]; dup {
+		return conflict("audit event id")
+	}
+	s.audit[e.ID] = e
+	s.auditBy[e.OrgID] = append(s.auditBy[e.OrgID], e.ID)
+	return nil
+}
+
+// ListAudit implements ports.AuditStore.
+func (s *Store) ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	if err := live(ctx); err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
+	s.mu.RLock()
+	ids := s.auditBy[orgID]
+	items := make([]model.AuditEvent, 0, len(ids))
+	for _, id := range ids {
+		items = append(items, s.audit[id])
+	}
+	s.mu.RUnlock()
+	return paginate(items, func(e model.AuditEvent) sortKey { return sortKey{e.OccurredAt, string(e.ID)} }, true, page)
+}
