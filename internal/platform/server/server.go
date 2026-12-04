@@ -119,9 +119,11 @@ type Options struct {
 var ErrNoServers = errors.New("server: no servers to run")
 
 // Run binds every server, serves until ctx is canceled, a signal arrives or a
-// server fails, then performs the graceful shutdown sequence. It returns nil
-// after a clean shutdown triggered by a signal or ctx, and the serve or
-// shutdown errors otherwise.
+// server fails, then performs the graceful shutdown sequence. Signals are
+// only caught until shutdown begins: a second signal during the drain delay
+// or the shutdown budget terminates the process (operator force-quit). It
+// returns nil after a clean shutdown triggered by a signal or ctx, and the
+// serve or shutdown errors otherwise.
 func Run(ctx context.Context, opts Options) error {
 	all := append([]*http.Server(nil), opts.Servers...)
 	if opts.Admin != nil {
@@ -170,6 +172,9 @@ func Run(ctx context.Context, opts Options) error {
 	case runErr = <-serveErr:
 		log.ErrorContext(ctx, "server failed, shutting down", "error", runErr)
 	}
+	// Stop catching signals before draining, so that a second SIGINT or
+	// SIGTERM gets the default behavior and terminates a stuck shutdown.
+	stop()
 	return errors.Join(runErr, shutdown(ctx, opts, log))
 }
 
