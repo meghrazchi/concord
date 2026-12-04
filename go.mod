@@ -2,6 +2,8 @@ module github.com/meghrazchi/concord
 
 go 1.26.0
 
+toolchain go1.26.11
+
 tool (
 	connectrpc.com/connect/cmd/protoc-gen-connect-go
 	github.com/bufbuild/buf/cmd/buf

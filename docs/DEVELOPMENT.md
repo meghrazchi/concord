@@ -8,7 +8,7 @@
 
 | Tool | Version | Notes |
 | :--- | :--- | :--- |
-| Go | 1.26.0+ | `go.mod` says `go 1.26.0`; CI builds with exactly that release. Most Go tools are pinned as `tool` directives in `go.mod` and need no separate install |
+| Go | 1.26.0+ | `go.mod` says `go 1.26.0` (the minimum language version) and `toolchain go1.26.11` (the patched release CI, release builds and `govulncheck` use; bump it with each Go security release). With `GOTOOLCHAIN=auto` an older local Go downloads that toolchain. Most Go tools are pinned as `tool` directives in `go.mod` and need no separate install |
 | golangci-lint | v2.15.0 | Install the release binary (the project recommends against building it as a module tool). CI pins the same version |
 | ko | v0.19+ | Only for `make images-local` |
 | Docker | Recent, with Compose v2 | 8 GB of memory for the full stack |
