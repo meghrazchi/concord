@@ -1,0 +1,156 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestValidationError(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("wrap: %w", Invalid("to[2]", "bad address"))
+	require.ErrorIs(t, err, ErrInvalid)
+	require.NotErrorIs(t, err, ErrNotFound)
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	assert.Equal(t, "to[2]", ve.Field)
+	assert.Equal(t, "wrap: invalid to[2]: bad address", err.Error())
+}
+
+func TestScopes(t *testing.T) {
+	t.Parallel()
+	for _, s := range AllScopes() {
+		assert.True(t, s.Valid(), s)
+		assert.Contains(t, string(s), ":")
+	}
+	assert.False(t, Scope("send:all").Valid())
+	all := AllScopes()
+	all[0] = "mutated"
+	assert.Equal(t, ScopeMailSearch, AllScopes()[0])
+
+	got, err := ParseScopes([]string{"send:tx", "dns:read", "send:tx"})
+	require.NoError(t, err)
+	assert.Equal(t, []Scope{ScopeSendTx, ScopeDNSRead}, got)
+	_, err = ParseScopes([]string{"send:tx", strings.Repeat("x", 100)})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "...")
+	_, err = ParseScopes([]string{"nope"})
+	require.ErrorContains(t, err, `"nope"`)
+
+	assert.Equal(t, ScopeSendTx, StreamScope(StreamTransactional))
+	assert.Equal(t, ScopeSendTx, StreamScope(StreamAll))
+	assert.Equal(t, ScopeSendMkt, StreamScope(StreamMarketing))
+}
+
+func TestPrincipal(t *testing.T) {
+	t.Parallel()
+	c := Credential{
+		ID: "key_1", OrgID: "org_1", Kind: CredentialMCP, Scopes: []Scope{ScopeSendTx, ScopeDNSRead},
+		DomainID: "dom_1", AllowedFrom: "a@b.example",
+	}
+	p := c.Principal()
+	assert.Equal(t, OrgID("org_1"), p.OrgID)
+	assert.Equal(t, CredentialID("key_1"), p.CredentialID)
+	assert.Equal(t, CredentialMCP, p.Kind)
+	assert.Equal(t, DomainID("dom_1"), p.DomainID)
+	assert.Equal(t, "a@b.example", p.AllowedFrom)
+	assert.True(t, p.HasScope(ScopeSendTx))
+	assert.False(t, p.HasScope(ScopeSendMkt))
+	assert.True(t, p.HasAllScopes(ScopeSendTx, ScopeDNSRead))
+	assert.False(t, p.HasAllScopes(ScopeSendTx, ScopeSendMkt))
+	assert.True(t, p.HasAllScopes())
+
+	p.Scopes[0] = ScopeSendMkt
+	assert.Equal(t, ScopeSendTx, c.Scopes[0], "principal scopes are a copy")
+
+	assert.False(t, c.Revoked())
+	c.RevokedAt = time.Unix(1, 0)
+	assert.True(t, c.Revoked())
+}
+
+func TestEnumsValid(t *testing.T) {
+	t.Parallel()
+	for _, k := range []CredentialKind{CredentialLive, CredentialTest, CredentialSMTP, CredentialMCP} {
+		assert.True(t, k.Valid())
+	}
+	assert.False(t, CredentialKind("rest_api").Valid())
+	for _, tt := range []TrustTier{TrustProbation, TrustVerified, TrustEnterpriseDedicated, TrustSuspended} {
+		assert.True(t, tt.Valid())
+	}
+	assert.False(t, TrustTier("gold").Valid())
+	for _, s := range []DomainStatus{DomainPending, DomainActive, DomainDegradedDNS, DomainPaused, DomainSuspended} {
+		assert.True(t, s.Valid())
+	}
+	assert.False(t, DomainStatus("verified").Valid())
+	assert.True(t, DomainActive.CanSend())
+	assert.True(t, DomainDegradedDNS.CanSend())
+	assert.False(t, DomainPending.CanSend())
+	assert.False(t, DomainPaused.CanSend())
+	for _, r := range []SuppressionReason{SuppressHardBounce, SuppressComplaint, SuppressUnsubscribed, SuppressVirusSender, SuppressManual} {
+		assert.True(t, r.Valid())
+	}
+	assert.False(t, SuppressionReason("x").Valid())
+	assert.True(t, StreamTransactional.Valid())
+	assert.True(t, StreamMarketing.Valid())
+	assert.False(t, StreamAll.Valid())
+	for _, s := range []RecipientStatus{RecipientQueued, RecipientSent, RecipientDelivered, RecipientDeferred, RecipientBounced, RecipientComplained, RecipientSuppressed, RecipientRejected} {
+		assert.True(t, s.Valid())
+	}
+	assert.False(t, RecipientStatus("lost").Valid())
+}
+
+func TestEventRecipientStatus(t *testing.T) {
+	t.Parallel()
+	cases := map[EventType]RecipientStatus{
+		EventQueued: RecipientQueued, EventSent: RecipientSent, EventDelivered: RecipientDelivered,
+		EventDeferred: RecipientDeferred, EventBounced: RecipientBounced, EventComplained: RecipientComplained,
+		EventRejected: RecipientRejected, EventSuppressed: RecipientSuppressed,
+	}
+	for e, want := range cases {
+		got, ok := e.RecipientStatus()
+		assert.True(t, ok, e)
+		assert.Equal(t, want, got, e)
+	}
+	for _, e := range []EventType{EventOpened, EventClicked, EventUnsubscribed, "x"} {
+		_, ok := e.RecipientStatus()
+		assert.False(t, ok, e)
+	}
+}
+
+func TestPageRequestLimit(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, DefaultPageSize, PageRequest{}.Limit())
+	assert.Equal(t, DefaultPageSize, PageRequest{Size: -3}.Limit())
+	assert.Equal(t, 7, PageRequest{Size: 7}.Limit())
+	assert.Equal(t, MaxPageSize, PageRequest{Size: 100}.Limit())
+	assert.Equal(t, MaxPageSize, PageRequest{Size: 1000}.Limit())
+}
+
+func TestIdempotency(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1000, 0)
+	r := IdempotencyRecord{ExpiresAt: now.Add(time.Second)}
+	assert.False(t, r.Expired(now))
+	assert.True(t, r.Expired(now.Add(time.Second)))
+
+	require.NoError(t, ValidateIdempotencyKey("order-1042-receipt"))
+	require.NoError(t, ValidateIdempotencyKey(strings.Repeat("k", 255)))
+	for _, bad := range []string{"", strings.Repeat("k", 256), "has space", "tab\t", "é", "nul\x00"} {
+		require.ErrorIs(t, ValidateIdempotencyKey(bad), ErrInvalid, bad)
+	}
+}
+
+func TestErrorsAreDistinct(t *testing.T) {
+	t.Parallel()
+	all := []error{ErrNotFound, ErrConflict, ErrInvalid, ErrIdempotencyConflict, ErrUnauthenticated, ErrPermissionDenied, ErrUnavailable}
+	for i, a := range all {
+		for j, b := range all {
+			assert.Equal(t, i == j, errors.Is(a, b))
+		}
+	}
+}

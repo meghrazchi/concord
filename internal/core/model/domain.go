@@ -1,0 +1,126 @@
+package model
+
+import "time"
+
+// DomainStatus is the lifecycle state of a sending domain.
+type DomainStatus string
+
+// Domain states (PLAN.md §3 domains.status).
+const (
+	DomainPending     DomainStatus = "pending"
+	DomainActive      DomainStatus = "active"
+	DomainDegradedDNS DomainStatus = "degraded_dns"
+	DomainPaused      DomainStatus = "paused"
+	DomainSuspended   DomainStatus = "suspended"
+)
+
+// Valid reports whether s is a known status.
+func (s DomainStatus) Valid() bool {
+	switch s {
+	case DomainPending, DomainActive, DomainDegradedDNS, DomainPaused, DomainSuspended:
+		return true
+	default:
+		return false
+	}
+}
+
+// CanSend reports whether mail may be sent from a domain in this status.
+func (s DomainStatus) CanSend() bool { return s == DomainActive || s == DomainDegradedDNS }
+
+// Domain is a sending domain owned by one organization. Names are globally
+// unique across organizations.
+type Domain struct {
+	// ID is the domain ID.
+	ID DomainID
+	// OrgID is the owning organization.
+	OrgID OrgID
+	// Name is the lower-case A-label FQDN without trailing dot.
+	Name string
+	// Status is the lifecycle state.
+	Status DomainStatus
+	// VerifyToken is the ownership-verification token published in DNS.
+	VerifyToken string
+	// DKIMSelector is the active DKIM selector.
+	DKIMSelector string
+	// CreatedAt is the creation time.
+	CreatedAt time.Time
+	// VerifiedAt is when the domain first became active (zero before).
+	VerifiedAt time.Time
+}
+
+// DNSRecordPurpose says why a DNS record is required.
+type DNSRecordPurpose string
+
+// Record purposes.
+const (
+	DNSOwnership  DNSRecordPurpose = "ownership"
+	DNSSPF        DNSRecordPurpose = "spf"
+	DNSDKIM       DNSRecordPurpose = "dkim"
+	DNSDMARC      DNSRecordPurpose = "dmarc"
+	DNSReturnPath DNSRecordPurpose = "return_path"
+	DNSMX         DNSRecordPurpose = "mx"
+	DNSMTASTS     DNSRecordPurpose = "mta_sts"
+	DNSTLSRPT     DNSRecordPurpose = "tls_rpt"
+)
+
+// DNSRecordType is a DNS resource record type.
+type DNSRecordType string
+
+// Record types.
+const (
+	DNSTypeTXT   DNSRecordType = "TXT"
+	DNSTypeCNAME DNSRecordType = "CNAME"
+	DNSTypeMX    DNSRecordType = "MX"
+)
+
+// DNSRecord is one record a customer must publish.
+type DNSRecord struct {
+	// Purpose says why the record is needed.
+	Purpose DNSRecordPurpose
+	// Type is the record type.
+	Type DNSRecordType
+	// Name is the FQDN owner name.
+	Name string
+	// Value is the expected value.
+	Value string
+	// Priority is the MX preference (0 for other types).
+	Priority uint16
+	// TTL is the suggested TTL in seconds.
+	TTL uint32
+	// Required reports whether activation needs the record.
+	Required bool
+}
+
+// DNSCheckStatus is the outcome of checking one record.
+type DNSCheckStatus string
+
+// Check outcomes.
+const (
+	DNSCheckPending  DNSCheckStatus = "pending"
+	DNSCheckVerified DNSCheckStatus = "verified"
+	DNSCheckMissing  DNSCheckStatus = "missing"
+	DNSCheckMismatch DNSCheckStatus = "mismatch"
+	DNSCheckError    DNSCheckStatus = "error"
+)
+
+// DNSCheck is the verification state of one record of a domain's plan.
+type DNSCheck struct {
+	// Record is the expected record.
+	Record DNSRecord
+	// Status is the outcome.
+	Status DNSCheckStatus
+	// Observed are the values found in DNS.
+	Observed []string
+	// Fix is the human-readable fix instruction (empty when verified).
+	Fix string
+	// CheckedAt is the time of the check.
+	CheckedAt time.Time
+}
+
+// MX is one MX record returned by a resolver.
+type MX struct {
+	// Host is the mail exchanger FQDN without trailing dot.
+	Host string
+	// Preference is the MX preference (lower is preferred).
+	Preference uint16
+}
