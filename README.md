@@ -1,6 +1,8 @@
 <div align="center">
 
-# ✉️ Concord
+<img src="./assets/brand/concord-wordmark-dark.png" alt="Concord" width="520">
+
+# Concord
 
 ## Email infrastructure that lands in the inbox and that AI agents can use safely
 

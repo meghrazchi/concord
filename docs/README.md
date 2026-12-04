@@ -12,6 +12,7 @@ Start with the [project README](../README.md) for what Concord is, then use this
 | [THREAT_MODEL.md](./THREAT_MODEL.md) | Assets, attackers, threats, and the control and test for each |
 | [adr/](./adr/README.md) | Why each tool and design was chosen (30 decision records) |
 | [GLOSSARY.md](./GLOSSARY.md) | Email and platform terms |
+| [BRAND.md](./BRAND.md) | Logo files, colours (`#F59E0B` → `#FDE047`), favicon and PWA icons |
 
 ## Use the product
 
