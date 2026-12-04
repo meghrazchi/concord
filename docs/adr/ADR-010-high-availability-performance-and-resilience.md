@@ -1,0 +1,28 @@
+# ADR-010: High-Performance Send Hot Path, Transactional Outbox & HA Resilience
+
+- **Status:** Accepted
+- **Date:** 2026-12-04
+
+## Context
+
+At high B2B scale, synchronous PostgreSQL lookups on every `POST /v1/send/transactional` call create tail-latency spikes and connection contention, while relying solely on a single queue broker without fallback risks `5xx` errors or dropped OTPs during a broker quorum blip. Likewise, one-by-one webhook `INSERT`s saturate disk IOPS during million-recipient marketing blasts.
+
+## Decision
+
+1. **Two-Tier Hot-Path Caching (`< 35ms p99` intake):**
+   - **L1 In-Process Cache (`Ristretto` in Go):** Caches active credential hashes, verified domain states, and compiled templates (`60s` TTL) with `< 2ms` cluster-wide NATS pub/sub invalidation (`cache.invalidate.*`).
+   - **L2 Single-RTT Valkey Lua Gate:** Combines idempotency check-and-set, sliding-window rate limiting, circuit-breaker status, and hot suppression lookup into a single `EVALSHA` round-trip.
+2. **NATS JetStream `R=3` + PostgreSQL ACID Outbox Fallback:**
+   - Primary intake publishes to 3-node RAFT-replicated NATS JetStream (`Msg-Id` deduplicated). If NATS quorum degrades (`> 150ms` or unavailable), `concord-core` automatically falls back to inserting into PostgreSQL's WAL-backed `outbox_messages` table and drains back to NATS upon recovery—guaranteeing **`0` lost messages**.
+3. **`PgBouncer` Transaction Pooling + `SET LOCAL` RLS:**
+   - Multiplex 10,000+ Go/Stalwart connections over ~150 physical PostgreSQL backends via `PgBouncer` (`pool_mode = transaction`), paired strictly with transaction-scoped `SET LOCAL app.current_org_id` so tenant context never leaks across pooled connections.
+4. **Write Coalescing & Versioned Scan Caching:**
+   - `concord-worker-ops` batches `email_events` via `pgx.CopyFrom` (`1,000` rows or `250ms`), achieving `50,000+ events/sec` on PostgreSQL before requiring ClickHouse.
+   - Clean `ClamAV` attachment scans are cached in Valkey by `scan:clean:<clamav_db_version>:<sha256>` so shared campaign attachments are scanned once per signature release.
+5. **Fenced Distributed Scheduling:**
+   - `schedules` rows carry a monotonically increasing `lease_epoch` fencing token alongside Valkey locks to prevent split-brain duplicate campaign dispatches.
+
+## Consequences
+
+- **Positive:** Sub-10ms `p50` API intake with zero PostgreSQL reads on steady-state sends; immunity to single-node crashes across Go, Postgres (CloudNativePG), NATS, Valkey, ClamAV, and Meilisearch; `RPO < 60s` / `RTO < 10m` with `pgBackRest` WAL streaming to Cloudflare R2.
+- **Negative / Mitigations:** Cache invalidation bugs could briefly serve stale credential states (max `60s`); mitigated by mandatory NATS invalidation broadcasts on every credential revocation or circuit-breaker trip plus Valkey's authoritative L2 gate check on every send.

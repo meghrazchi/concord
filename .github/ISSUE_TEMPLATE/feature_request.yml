@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a change or a new capability
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would like to see. API sketches are welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: impact
+    attributes:
+      label: Does this touch any of the following?
+      description: These need extra review, and architecture changes need an ADR.
+      options:
+        - label: A send path or the policy engine (deliverability review)
+        - label: Authentication, tenant data, or secrets (security review)
+        - label: A public contract (REST, SMTP behaviour, MCP tools, proto)
+        - label: Architecture or a new dependency (ADR required)

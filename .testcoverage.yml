@@ -1,0 +1,34 @@
+# Coverage gates enforced by vladopajic/go-test-coverage (ADR-020, docs/TESTING.md §4).
+profile: coverage.out
+
+threshold:
+  file: 0
+  package: 75
+  total: 85
+
+override:
+  # Security- and policy-critical packages must be near-fully covered.
+  - path: internal/core/policy
+    threshold: 95
+  - path: internal/core/tenancy
+    threshold: 95
+  - path: internal/core/credential
+    threshold: 95
+  - path: internal/platform/crypto
+    threshold: 95
+  - path: internal/smtpd
+    threshold: 95
+
+exclude:
+  paths:
+    - /gen/
+    - /mocks/
+    - /cmd/.*/main\.go$
+    - _string\.go$
+    - /test/
+
+# Diff gate (total may not drop > 0.5 points vs main): enable in Phase 0 once the `coverage`
+# job on main uploads a baseline profile artifact that PR runs download as `base.out`:
+# diff:
+#   base-profile: base.out
+#   threshold: -0.5

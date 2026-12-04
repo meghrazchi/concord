@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as documented
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste API keys, email content, or recipient addresses. Use message IDs and request IDs instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [REST API, SMTP submission, MCP and tools, Inbox and webmail, DNS, Deliverability, Console, Deployment and operations, Documentation, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest request, command, or configuration that shows the problem.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release tag or commit, and whether this is local, self-hosted, or the hosted service.
+    validations:
+      required: true
+  - type: textarea
+    id: ids
+    attributes:
+      label: Request, message, or trace IDs
+      description: "`X-Request-Id`, `message_id`, or `trace_id` values help us find the exact event."
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      render: text

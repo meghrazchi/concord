@@ -1,0 +1,110 @@
+# Operations Guide — On-Call, Incidents, Backups, Disaster Recovery & Upgrades
+
+> Decisions: [ADR-010](./adr/ADR-010-high-availability-performance-and-resilience.md) · [ADR-024](./adr/ADR-024-observability-stack-lgtm-and-slos-as-code.md) · [ADR-025](./adr/ADR-025-backup-disaster-recovery-and-region-strategy.md) · [ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md) · Related: [DEPLOYMENT.md](./DEPLOYMENT.md) · [SECURITY_AND_OBSERVABILITY.md](../SECURITY_AND_OBSERVABILITY.md)
+
+This guide covers what happens after deployment: who is paged, what they do, how data is protected, and how the platform is upgraded. Everything here is code or a scheduled job unless it says otherwise.
+
+## 1. On-call and paging
+
+| Severity | Definition | Response | Channel |
+| :--- | :--- | :--- | :--- |
+| **P1** | Customer mail is not flowing, data is at risk, an egress IP is blocklisted, or a security incident is in progress | Page primary; ack in 5 min; secondary paged after 10 min | Pager + incident channel + status page |
+| **P2** | An SLO is burning fast, or redundancy is lost (one replica or zone down) | Page during business hours, ticket otherwise; ack in 30 min | Pager (business hours) |
+| **P3** | Slow burn, capacity warning, certificate within 14 days of expiry | Ticket, handled in the next working day | Issue tracker |
+
+- Alerts come only from SLO burn rates (Sloth), the deliverability checks, and a short list of cause-based alerts in [SECURITY_AND_OBSERVABILITY.md Part II §4](../SECURITY_AND_OBSERVABILITY.md#4-golden-signals-prometheus-metrics--alerting-matrix). An alert without a `runbook_url` fails CI.
+- The rota, escalation policy, and alert routing are managed by OpenTofu (`deploy/infra/oncall/`). The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
+- A dead-man's-switch alert fires continuously to an external heartbeat service. If the monitoring stack itself dies, the heartbeat service pages.
+
+## 2. Incident process
+
+1. **Declare:** the on-call engineer runs `/incident` in chat. This opens a channel, creates the timeline document, and sets the status page to "Investigating" for the affected component.
+2. **Roles:** incident commander (decides), operations lead (acts), communications lead (status page and customer mail every 30 min for P1).
+3. **Stabilize first:** roll back (revert the digest PR or abort the canary), fail over, or shed load. Root-cause analysis waits until customers are safe.
+4. **Close:** the status page is resolved, and a blameless postmortem is published within 5 working days from `docs/runbooks/postmortem-template.md`. Action items become tracked issues with owners.
+5. **Security incidents** add: evidence preservation (snapshot volumes, export audit logs), credential rotation, and the breach-notification clock in [COMPLIANCE.md §5](./COMPLIANCE.md#5-security-incidents--breach-notification).
+
+### Runbook index (`docs/runbooks/`)
+
+Each runbook has the same sections: symptoms, impact, immediate mitigation, diagnosis queries (Grafana links), fix, verification. These are written in the phase that introduces the component and are required by the Phase 7 exit.
+
+| Runbook | Trigger |
+| :--- | :--- |
+| `bootstrap.md` | Day-0 manual steps and their owners ([PLAN.md §9](../PLAN.md#9-day-0-steps-that-cannot-be-automated)) |
+| `ip-blocklisted.md` | `concord_ip_dnsbl_listed > 0`: drain, find the tenant, delist |
+| `tenant-abuse.md` | Breaker trip, anomaly hold, external complaint: suspend, preserve evidence, notify |
+| `core-degraded.md` | Mail Core error rate or latency SLO burn |
+| `postgres-failover.md` | CloudNativePG failover, replication lag, disk pressure, restore |
+| `nats-quorum.md` | JetStream quorum loss, outbox fallback active, stream repair |
+| `valkey-failover.md` | Failover, memory pressure, rate limiter in local-fallback mode |
+| `kumomta-queue.md` | Queue growth, ISP deferrals, spool disk, node drain |
+| `stalwart-mx.md` | Inbound rejections, IMAP outage, mailbox shard recovery |
+| `clamav-down.md` | Scanner pool unhealthy (fail-closed deferrals), stale signatures |
+| `dns-drift.md` | Platform record drift, customer domains degrading in bulk, DNSSEC/DANE rollover failure |
+| `cert-expiry.md` | cert-manager renewal failure, TLSA mismatch |
+| `key-compromise.md` | DKIM key, KEK, API-key, or CI credential compromise: rotate and re-sign |
+| `region-loss.md` | Rebuild in the secondary region |
+| `deploy-rollback.md` | Failed canary, bad migration (expand/contract forward-fix) |
+
+## 3. Backup, restore & disaster recovery
+
+One Hetzner network zone (`eu-central`) across its three locations, with an encrypted copy of all durable data at a second provider ([ADR-025](./adr/ADR-025-backup-disaster-recovery-and-region-strategy.md)).
+
+| System | What is protected | Method | RPO | RTO | Restore test |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| PostgreSQL (tenant DB, Stalwart DB) | Everything | CloudNativePG: synchronous standby in another zone + continuous WAL archive and daily base backup to off-site object storage | 0 in-region; ≤ 5 min off-site | < 10 s failover; < 30 min PITR | Weekly automated PITR into a scratch cluster, with row-count and checksum assertions |
+| SeaweedFS (raw mail, attachments) | All blobs | Replication `010` across zones + continuous async replication to the off-site bucket (versioned, object-lock 30 days) | ≤ 15 min off-site | < 1 h to serve from off-site | Monthly: restore a random sample of 1,000 objects and verify SHA-256 |
+| NATS JetStream | In-flight messages | R=3 file storage across zones; not backed up off-site (messages are transient; the outbox and the ledger allow replay) | 0 in-region | < 1 min leader election | Nightly chaos test |
+| Valkey | Rate-limit and idempotency state | Replica + AOF `everysec`; not backed up off-site (rebuildable; see idempotency rule in [PLAN.md §3](../PLAN.md#schema-rules-that-apply-to-every-table)) | ≤ 1 s | < 3 s failover | Nightly chaos test |
+| Meilisearch | Search index | Not backed up; rebuilt from Stalwart by `concordctl search reindex` | n/a | Search degraded until reindex (≈ 1 h per 10M messages); mail unaffected | Monthly reindex in staging |
+| KumoMTA spool | Queued outbound mail | Local NVMe; a lost node loses its queued mail, which the worker re-injects from the ledger for any message without a final event after 15 min | ≤ 15 min delay | Automatic | Nightly chaos test |
+| OpenBao | Secrets, Transit keys | Raft snapshots every hour to off-site storage, encrypted with an age key held offline; auto-unseal via the seal OpenBao (Transit), whose own unseal shares are held by 3 of 5 people | ≤ 1 h | < 30 min | Quarterly restore into a scratch cluster |
+| KEKs (OpenBao Transit) | Root of all envelope encryption | Part of the OpenBao raft snapshots above; key deletion disabled (`deletion_allowed=false`); a standby OpenBao in the DR region restores the latest snapshot daily | ≤ 1 h | < 30 min | Quarterly decrypt test from the DR region |
+| Cluster state | Everything else | Git (Argo CD, OpenTofu, DNSControl); OpenTofu state in a versioned bucket | 0 | Region rebuild < 4 h | Twice-yearly full rebuild drill |
+| Observability data | Metrics, logs, traces | Not backed up; 30 d logs, 13 months metrics, 14 d traces | n/a | n/a | — |
+
+Rules:
+
+- A backup that has not been restored by an automated job in the last 30 days counts as missing. `concord_backup_last_verified_seconds` is alerted on (P2).
+- Backups are encrypted with a key that the production cluster can write with but not read with (separate restore role).
+- GDPR erasure reaches backups by expiry: backups older than 35 days are deleted, so erased data is gone from every copy within 35 days ([COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights)).
+- **Region loss** (all of `eu-central`, or the Hetzner account): MX records carry a secondary MX at the second provider that accepts and queues mail (store-and-forward only) so inbound mail is deferred, not bounced, while the primary region is rebuilt. Sending resumes once the rebuild completes; SMTP and API clients receive retryable errors in the meantime.
+
+## 4. Upgrades & maintenance (all through pull requests)
+
+| Component | Cadence | Method |
+| :--- | :--- | :--- |
+| Go services | Continuous | Release Please → canary rollout ([DEPLOYMENT.md §6](./DEPLOYMENT.md#6-progressive-delivery)) |
+| Go toolchain, modules, actions, base images | Weekly | Renovate PRs, auto-merged for patch updates when CI is green |
+| Kubernetes + Talos | Within 60 days of a minor release; security patches within 7 days | OpenTofu PR; nodes are replaced one at a time, staging first with a 48 h soak |
+| PostgreSQL minor | Monthly | CloudNativePG rolling update (replica first, then switchover) |
+| PostgreSQL major | Yearly | Logical replication to a new cluster, verified cutover, old cluster kept 7 days |
+| KumoMTA, Stalwart | Pinned by digest; reviewed monthly | Renovate PR → staging soak with the full e2e and seed tests → one node at a time, drained first |
+| ClamAV signatures | Hourly | `freshclam` sidecar from a private mirror |
+| Certificates, DKIM keys, KEKs | Automatic | cert-manager (30 d before expiry), DKIM every 90 d, KEK yearly with background re-wrap |
+| Dependencies with CVEs | Critical: 48 h; high: 7 d | Trivy Operator opens the issue; Renovate opens the PR |
+
+Maintenance that can affect customers is announced on the status page 72 h ahead. Zero-downtime is the default; a maintenance window is the exception and needs an incident commander.
+
+## 5. Access, break-glass & staff actions
+
+- **Normal operation needs no cluster access.** Changes go through Git; diagnosis goes through Grafana.
+- **Read-only cluster access** is granted per engineer by OIDC group, for 8 h at a time, and is logged.
+- **Break-glass:** a sealed cluster-admin credential lives in OpenBao. Reading it requires two approvers, pages the whole team, expires after 1 h, and triggers a mandatory review. Talos has no SSH; node access is the Talos API with the same controls.
+- **Customer data:** staff see tenant data only through the staff console with a `staff_access_grants` row (reason, ticket, ≤ 4 h, read-only by default). The tenant sees these entries in its own audit log ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
+- Access is reviewed quarterly by an automated report of who holds which role.
+
+## 6. Capacity & cost
+
+- **Signals reviewed monthly** (dashboard `capacity`): PostgreSQL disk and connection headroom, NATS stream bytes, SeaweedFS volume fill, Meilisearch RSS, KumoMTA spool, per-IP daily volume vs warmup cap, node CPU/memory at p95.
+- **Thresholds:** any resource above 70% of its limit for 7 days opens a P3 issue automatically; above 85%, a P2.
+- **Autoscaling limits** (HPA/KEDA max replicas, node pool max) are set to 3× the current peak and reviewed after every 2× growth in volume.
+- **Load model:** `test/load` holds the k6 scenarios used to derive the sizing tiers in [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-reference-infrastructure-sizing-tiers). They are re-run nightly so the published numbers stay true.
+- **Cost:** OpenCost exports cost per namespace; the `unit-economics` dashboard shows cost per million messages and per mailbox-month, fed by `usage_daily`.
+
+## 7. Status page & customer communication
+
+- Components: Send API, SMTP submission, Inbound mail, IMAP/Webmail, MCP, Console, DNS verification, Webhooks.
+- Component status is driven by the synthetic canaries (two consecutive failures → "Degraded"). People write the incident text.
+- The status page is hosted outside the production infrastructure and its DNS zone.
+- Per-tenant events (a paused stream, a degraded domain, an abuse hold) never appear on the public page; they go to the tenant by email, webhook, and console banner.

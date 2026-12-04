@@ -1,0 +1,54 @@
+# CI/CD Guide — GitHub Actions
+
+> Decision: [ADR-019](./adr/ADR-019-github-actions-ci-cd-and-quality-gates.md) · Workflows: [`.github/workflows/`](../.github/workflows/)
+
+## Workflows
+
+| File | Triggers | Jobs | Required for merge |
+| :--- | :--- | :--- | :--- |
+| [`ci.yml`](../.github/workflows/ci.yml) | PR, merge queue, push `main` and `develop` | `gitflow` (PRs into `main`), `changes`, `lint`, `proto`, `migrations`, `test`, `integration`, `fuzz-smoke`, `build`, `helm`, `web` | ✔ (all but `web` when unchanged) |
+| [`security.yml`](../.github/workflows/security.yml) | PR, push, nightly | `codeql`, `govulncheck`, `gitleaks`, `trivy`, `dependency-review`, `scorecard` (weekly) | ✔ codeql, govulncheck, gitleaks |
+| [`e2e.yml`](../.github/workflows/e2e.yml) | merge queue, nightly, manual | `e2e` (compose stack + Go e2e suite), `load-smoke` (k6) | ✔ in merge queue |
+| [`nightly.yml`](../.github/workflows/nightly.yml) | cron | long fuzzing, mutation testing, full k6 | — (opens issue on failure) |
+| [`release.yml`](../.github/workflows/release.yml) | push `main` (a merged `release/*` or `hotfix/*`) | `tag` (annotated `vX.Y.Z` + GitHub release from `VERSION` and `CHANGELOG.md`), `back-merge` (PR into `develop`), `images` (ko + cosign + SBOM + provenance), `cli` (GoReleaser), then calls `deploy.yml` | — |
+| [`deploy.yml`](../.github/workflows/deploy.yml) | called by `release.yml`, manual (`workflow_dispatch`) | `staging` (digest bump PR + gates), `production` (approval) | — |
+| [`dns.yml`](../.github/workflows/dns.yml) | PR / push touching `deploy/dns/**` | `preview`, `push` | ✔ preview |
+| [`infra.yml`](../.github/workflows/infra.yml) | PR / push touching `deploy/infra/**` | `plan`, `apply` | ✔ plan |
+| [`deliverability.yml`](../.github/workflows/deliverability.yml) | every 30 min, manual | `dnsbl`, `auth-records`, `seed-inbox` | — (pages on failure) |
+
+## Repository settings (managed as code)
+
+Repository settings, branch rulesets, and environments are managed by OpenTofu (`deploy/infra/github/`, `integrations/github` provider), so they are reviewable and reproducible:
+
+- Ruleset on `main`: PRs required, 1 approving review + CODEOWNERS, linear history, merge queue, signed commits, required checks listed above.
+- Environments: `staging` (no reviewers), `production` (required reviewers, wait timer 5 min, only the `main` branch), `dns-prod`, `infra-prod`.
+- Actions: only allow-listed actions; default `GITHUB_TOKEN` read-only.
+
+## Security conventions for workflows
+
+- `permissions: {}` at the top of each workflow; each job declares the minimum it needs.
+- Every third-party action is pinned to a full commit SHA with the version in a trailing comment (`@<sha> # v7.0.1`). Renovate keeps both current.
+- `step-security/harden-runner` on every job (egress audit, block mode for release jobs).
+- No `pull_request_target` with checkout of PR code. `zizmor` and `actionlint` lint all workflows.
+- Secrets are only used in environment-protected jobs. OIDC is used for GHCR, cosign, cloud, and OpenTofu state.
+
+## Speed budget
+
+| Stage | Target |
+| :--- | :--- |
+| `lint` | < 2 min |
+| `test` (unit, race, coverage) | < 4 min |
+| `integration` | < 6 min |
+| `build` (9 images, no push) | < 3 min |
+| `e2e` | < 12 min |
+
+Achieved with `actions/setup-go` module and build caching, `golangci-lint` cache, path filters (`dorny/paths-filter`), concurrency groups (`cancel-in-progress` on PRs), and parallel jobs.
+
+## Versioning & releases
+
+Concord uses **git flow** with Semantic Versioning ([docs/GIT_FLOW.md](./GIT_FLOW.md), [ADR-030](./adr/ADR-030-git-flow-semver-and-tagged-releases.md)):
+
+- CI runs on pull requests and on pushes to `main` and `develop`.
+- Only `release/X.Y.Z` and `hotfix/X.Y.Z` branches may target `main`; the `gitflow` job checks the branch name, `VERSION`, tag order, and `CHANGELOG.md`.
+- Merging a release or hotfix into `main` makes `release.yml` create the annotated tag `vX.Y.Z` and the GitHub release, build and sign images and `concordctl` binaries (GoReleaser, SBOM, provenance) **in the same run**, open the back-merge PR into `develop`, and call `deploy.yml` when `DEPLOY_ENABLED` is set.
+- Environment-dependent jobs (`e2e`, `deliverability`, `deploy`, nightly load) stay switched off until the repository variables `E2E_ENABLED`, `DELIVERABILITY_ENABLED`, and `DEPLOY_ENABLED` are set to `true`, so scheduled runs do not fail before the environment exists.

@@ -1,0 +1,29 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: internal/core/store/migrations
+    queries: internal/core/store/queries
+    gen:
+      go:
+        package: storedb
+        out: internal/core/store/db
+        sql_package: pgx/v5
+        emit_interface: true
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        emit_enum_valid_method: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: citext
+            go_type: string
+    rules:
+      - no-select-star
+      - no-unbounded-list
+rules:
+  - name: no-select-star
+    message: "List columns explicitly (schema evolution safety)"
+    rule: query.sql.contains("SELECT *") || query.sql.contains("select *")
+  - name: no-unbounded-list
+    message: ":many queries must have a LIMIT (pagination required)"
+    rule: query.cmd == "many" && !(query.sql.contains("LIMIT") || query.sql.contains("limit"))

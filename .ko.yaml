@@ -1,0 +1,14 @@
+# ko build configuration (ADR-018): static, non-root, shell-less, multi-arch images.
+defaultBaseImage: cgr.dev/chainguard/static:latest
+defaultPlatforms:
+  - linux/amd64
+  - linux/arm64
+defaultEnv:
+  - CGO_ENABLED=0
+defaultFlags:
+  - -trimpath
+defaultLdflags:
+  - -s
+  - -w
+  - -X github.com/meghrazchi/concord/internal/platform/version.Version={{.Git.Tag}}
+  - -X github.com/meghrazchi/concord/internal/platform/version.Commit={{.Git.FullCommit}}

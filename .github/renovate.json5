@@ -1,0 +1,51 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  // best-practices pins GitHub Actions and Docker images to digests.
+  extends: ['config:best-practices', ':semanticCommits', ':timezone(UTC)'],
+  schedule: ['before 6am on monday'],
+  prConcurrentLimit: 10,
+  postUpdateOptions: ['gomodTidy', 'gomodUpdateImportPaths'],
+  vulnerabilityAlerts: { enabled: true, labels: ['security'], schedule: ['at any time'] },
+  osvVulnerabilityAlerts: true,
+  packageRules: [
+    {
+      description: 'Auto-merge patch/minor + digest updates when CI is green',
+      matchUpdateTypes: ['patch', 'minor', 'digest', 'pin', 'pinDigest'],
+      matchCurrentVersion: '!/^v?0\\./',
+      automerge: true,
+      automergeType: 'pr',
+      platformAutomerge: true,
+    },
+    { groupName: 'github-actions', matchManagers: ['github-actions'] },
+    { groupName: 'opentelemetry-go', matchPackageNames: ['go.opentelemetry.io/**'] },
+    { groupName: 'connectrpc', matchPackageNames: ['connectrpc.com/**', 'google.golang.org/protobuf'] },
+    { groupName: 'emersion mail libs', matchPackageNames: ['github.com/emersion/**'] },
+    { groupName: 'libdns providers', matchPackageNames: ['github.com/libdns/**'] },
+    {
+      description: 'Mail engines and MCP SDK need human review',
+      matchPackageNames: ['github.com/modelcontextprotocol/go-sdk', '/kumomta/', '/stalwart/'],
+      automerge: false,
+      labels: ['needs-review'],
+    },
+  ],
+  customManagers: [
+    {
+      customType: 'regex',
+      description: 'Tool versions pinned in workflow env vars',
+      managerFilePatterns: ['/^\\.github/workflows/.+\\.ya?ml$/'],
+      matchStrings: [
+        'GOLANGCI_LINT_VERSION: (?<currentValue>v[\\d.]+)',
+      ],
+      depNameTemplate: 'golangci/golangci-lint',
+      datasourceTemplate: 'github-releases',
+    },
+    {
+      customType: 'regex',
+      managerFilePatterns: ['/^\\.github/workflows/.+\\.ya?ml$/'],
+      matchStrings: ['BUF_VERSION: (?<currentValue>[\\d.]+)'],
+      depNameTemplate: 'bufbuild/buf',
+      datasourceTemplate: 'github-releases',
+      extractVersionTemplate: '^v(?<version>.*)$',
+    },
+  ],
+}

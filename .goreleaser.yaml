@@ -1,0 +1,43 @@
+# GoReleaser v2 — builds the concordctl CLI (service images are built by ko).
+version: 2
+project_name: concordctl
+
+before:
+  hooks:
+    - go mod tidy -diff
+
+builds:
+  - id: concordctl
+    main: ./cmd/concordctl
+    binary: concordctl
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/meghrazchi/concord/internal/platform/version.Version={{.Version}}
+      - -X github.com/meghrazchi/concord/internal/platform/version.Commit={{.FullCommit}}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    mod_timestamp: '{{ .CommitTimestamp }}'
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - artifacts: archive
+
+signs:
+  - cmd: cosign
+    signature: '${artifact}.sig'
+    certificate: '${artifact}.pem'
+    args: [sign-blob, '--yes', '--output-signature=${signature}', '--output-certificate=${certificate}', '${artifact}']
+    artifacts: checksum
+
+changelog:
+  disable: true   # CHANGELOG.md is maintained on the release branch (docs/GIT_FLOW.md)

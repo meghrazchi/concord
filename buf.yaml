@@ -1,0 +1,16 @@
+version: v2
+modules:
+  - path: proto
+    name: buf.build/concord-hq/core
+deps:
+  - buf.build/bufbuild/protovalidate
+lint:
+  use:
+    - STANDARD
+    - COMMENTS
+  except:
+    - COMMENT_FIELD   # field comments encouraged, not required
+breaking:
+  use:
+    - FILE
+    - WIRE_JSON       # JSON compatibility matters for Connect HTTP/JSON + tool schemas

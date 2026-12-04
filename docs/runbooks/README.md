@@ -1,0 +1,35 @@
+# Runbooks
+
+One runbook per alert or operational event. Every alert rule carries a `runbook_url` that points here; CI fails a rule without one ([OPERATIONS.md](../OPERATIONS.md)).
+
+> **Status:** these runbooks are written against the design. The `concordctl` commands and dashboard names are the specification for the tooling built in each phase. Each runbook must be exercised in a game day before launch ([PLAN.md §8](../../PLAN.md#8-production-readiness-checklist-launch-gate)), and corrected then.
+
+## Conventions
+
+- Every runbook has the same sections: **Symptoms**, **Impact**, **Immediate mitigation**, **Diagnosis**, **Fix**, **Verification**.
+- Mitigate first. Diagnosis comes after customers are safe.
+- Changes go through Git (revert a PR, change a value). `concordctl ops …` commands are for actions that must take effect in seconds; each one writes an audit log entry and needs the `sre` staff role.
+- Never paste customer content, recipient addresses, or secrets into the incident channel. Use message IDs and organization IDs.
+
+## Index
+
+| Runbook | Severity | Trigger |
+| :--- | :--- | :--- |
+| [bootstrap.md](./bootstrap.md) | — | Day-0 manual steps and their owners |
+| [ip-blocklisted.md](./ip-blocklisted.md) | P1 | An egress IP or platform domain is on a DNSBL |
+| [tenant-abuse.md](./tenant-abuse.md) | P1/P2 | Breaker trip, anomaly hold, external abuse report |
+| [core-degraded.md](./core-degraded.md) | P1 | Mail Core availability or latency SLO burn |
+| [postgres-failover.md](./postgres-failover.md) | P1/P2 | Failover, replication lag, disk pressure, restore |
+| [nats-quorum.md](./nats-quorum.md) | P2 | JetStream quorum loss, outbox fallback active |
+| [valkey-failover.md](./valkey-failover.md) | P2 | Failover, memory pressure, limiter in fallback mode |
+| [kumomta-queue.md](./kumomta-queue.md) | P1/P2 | Queue growth, ISP deferrals, spool disk, node drain |
+| [stalwart-mx.md](./stalwart-mx.md) | P1 | Inbound rejections, IMAP outage, shard recovery |
+| [clamav-down.md](./clamav-down.md) | P2 | Scanner pool unhealthy, stale signatures |
+| [dns-drift.md](./dns-drift.md) | P1/P2 | Platform record drift, mass domain degradation, DNSSEC/DANE failure |
+| [cert-expiry.md](./cert-expiry.md) | P2 | Renewal failure, TLSA mismatch |
+| [key-compromise.md](./key-compromise.md) | P1 | DKIM key, KEK, API key, or CI credential compromise |
+| [region-loss.md](./region-loss.md) | P1 | Primary region unavailable |
+| [deploy-rollback.md](./deploy-rollback.md) | P1/P2 | Failed canary, bad migration |
+| [postmortem-template.md](./postmortem-template.md) | — | Template for the review after every P1 and repeated P2 |
+
+Drill results are committed to `drills/` as `YYYY-MM-DD-<name>.md`.

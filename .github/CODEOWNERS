@@ -1,0 +1,10 @@
+# Code owners are requested for review automatically (docs/CI_CD.md).
+# Replace or extend with team handles when the project moves to an organization.
+*                               @meghrazchi
+/proto/                         @meghrazchi
+/internal/core/                 @meghrazchi
+/internal/core/policy/          @meghrazchi
+/internal/smtpd/                @meghrazchi
+/.github/                       @meghrazchi
+/deploy/                        @meghrazchi
+/docs/adr/                      @meghrazchi

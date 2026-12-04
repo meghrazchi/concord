@@ -1,0 +1,29 @@
+# Build and test output
+/bin/
+/dist/
+*.cov
+coverage.out
+*.test
+/testdata/fuzz-cache/
+
+# Local worktrees used for parallel feature work
+/.worktrees/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local environment and secrets (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.age
+
+# Web
+web/node_modules/
+web/dist/
+.claude/settings.local.json

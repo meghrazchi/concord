@@ -1,0 +1,10 @@
+config:
+  default: true
+  MD013: false          # long table rows are expected in ADRs and guides
+  MD033: false          # inline HTML (badges, <br/> in mermaid labels)
+  MD024: { siblings_only: true }
+  MD041: false
+  MD060: false
+ignores:
+  - "web/node_modules/**"
+  - "CHANGELOG.md"

@@ -1,0 +1,183 @@
+# golangci-lint v2 configuration (ADR-020).
+# Module path placeholder: github.com/meghrazchi/concord — update together with go.mod.
+version: "2"
+
+run:
+  timeout: 5m
+  build-tags: [integration, e2e]
+  relative-path-mode: gomod
+
+linters:
+  default: none
+  enable:
+    # correctness
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - unused
+    - nilerr
+    - nilnil
+    - forcetypeassert
+    - exhaustive
+    - durationcheck
+    - fatcontext
+    - contextcheck
+    - containedctx
+    - noctx
+    - bodyclose
+    - sqlclosecheck
+    - rowserrcheck
+    - spancheck
+    - protogetter
+    - musttag
+    # errors
+    - errorlint
+    - errname
+    - wrapcheck
+    # security
+    - gosec
+    - depguard
+    # style & maintainability
+    - revive
+    - gocritic
+    - gocognit
+    - cyclop
+    - misspell
+    - unconvert
+    - unparam
+    - intrange
+    - perfsprint
+    - prealloc
+    - nolintlint
+    - sloglint
+    # tests
+    - paralleltest
+    - testifylint
+    - usetesting
+    - thelper
+
+  settings:
+    depguard:
+      rules:
+        mail-core-boundary:
+          # ADR-013: only cmd/core may depend on the Mail Core domain packages.
+          files:
+            - "$all"
+            - "!**/cmd/core/**"
+            - "!**/internal/core/**"
+          deny:
+            - pkg: github.com/meghrazchi/concord/internal/core
+              desc: "Adapters must call the Mail Core via gen/concord/core/v1/corev1connect (ADR-013)"
+        banned:
+          files: ["$all"]
+          deny:
+            - pkg: "log$"
+              desc: "use log/slog"
+            - pkg: github.com/pkg/errors
+              desc: "use stdlib errors / fmt.Errorf with %w"
+            - pkg: github.com/golang/protobuf
+              desc: "use google.golang.org/protobuf"
+            - pkg: io/ioutil
+              desc: "deprecated"
+        crypto-rand:
+          files:
+            - "**/internal/platform/crypto/**"
+            - "**/internal/core/credential/**"
+            - "**/internal/core/domain/**"
+          deny:
+            - pkg: "math/rand"
+              desc: "use crypto/rand in security-sensitive code"
+
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+
+    govet:
+      enable-all: true
+      disable: [fieldalignment, shadow]
+
+    gosec:
+      excludes: []
+      config:
+        global:
+          audit: true
+
+    revive:
+      rules:
+        - name: exported
+        - name: context-as-argument
+        - name: error-return
+        - name: error-strings
+        - name: receiver-naming
+        - name: unexported-return
+        - name: var-naming
+        - name: unused-parameter
+        - name: early-return
+        - name: defer
+        - name: confusing-results
+
+    gocritic:
+      enabled-tags: [diagnostic, performance, style]
+      disabled-checks: [hugeParam, unnamedResult, whyNoLint]
+
+    gocognit:
+      min-complexity: 20
+    cyclop:
+      max-complexity: 15
+
+    exhaustive:
+      default-signifies-exhaustive: true
+
+    wrapcheck:
+      ignore-sigs:
+        - .Errorf(
+        - errors.New(
+        - errors.Join(
+        - connect.NewError(
+        - status.Error(
+
+    sloglint:
+      kv-only: true
+      no-global: all
+      context: scope
+      static-msg: true
+      key-naming-case: snake
+      forbidden-keys: [time, level, msg, source]
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    misspell:
+      locale: US
+
+    testifylint:
+      enable-all: true
+
+  exclusions:
+    generated: strict
+    presets: [comments, std-error-handling]
+    paths:
+      - gen/
+      - ".*/mocks/.*"
+    rules:
+      - path: _test\.go
+        linters: [gosec, wrapcheck, forcetypeassert, gocognit, cyclop, containedctx, errcheck]
+      - path: cmd/
+        linters: [wrapcheck]
+
+formatters:
+  enable: [gofumpt, gci]
+  settings:
+    gofumpt:
+      extra-rules: true
+    gci:
+      sections: [standard, default, localmodule]
+  exclusions:
+    generated: strict
+    paths: [gen/]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

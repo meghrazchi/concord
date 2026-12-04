@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/meghrazchi/concord/security/advisories/new
+    about: Please do not report security issues in public. See SECURITY.md.
+  - name: Report spam or abuse sent through Concord
+    url: mailto:abuse@concord.example
+    about: Send the full message headers. Do not open a public issue.

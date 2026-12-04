@@ -1,0 +1,131 @@
+# Deliverability & Anti-Spam Guide — "Never Land in Spam, Never Send Spam, Never Receive Spam"
+
+> Decisions: [ADR-008](./adr/ADR-008-zero-spam-4-tier-reputation-and-cloudflare.md) · [ADR-011](./adr/ADR-011-email-security-protocols-and-content-defense.md) · [ADR-023](./adr/ADR-023-deliverability-policy-as-code.md) · Related: [DNS.md](./DNS.md)
+
+Spam protection has three directions, and Concord automates all three:
+
+1. **Our mail must reach the inbox** (authentication, infrastructure, reputation, content).
+2. **Our platform must never be used to send spam** (abuse prevention, tenant containment).
+3. **Our users' inboxes must stay clean** (inbound filtering).
+
+---
+
+## 1. Mailbox-provider requirements (enforced by construction)
+
+Gmail, Yahoo, and Outlook.com bulk-sender rules (≥ 5,000 messages/day to their users), applied to **every** Concord sender regardless of volume:
+
+| Requirement | How Concord enforces it | Where |
+| :--- | :--- | :--- |
+| SPF pass | `include:_spf.concord.example` + aligned custom return-path (`bounce.<domain>`) | DNS plan, policy gate |
+| DKIM pass, aligned with `From:` | Dual RSA-2048 + Ed25519 signing with `d=<customer domain>` | KumoMTA, policy gate |
+| DMARC record published | Domain cannot become `active` without one; automated graduation path to `p=reject` | `concord-dns` |
+| Valid forward/reverse DNS | PTR ↔ A ↔ EHLO for every egress IP, audited every 30 min | OpenTofu + `deliverability.yml` |
+| TLS for transmission | Opportunistic TLS 1.3 outbound; MTA-STS + DANE honored | KumoMTA + Unbound |
+| One-click unsubscribe (bulk/marketing) | `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` mandatory on marketing stream; processed within seconds | Policy gate + unsubscribe service |
+| Spam rate < 0.3% (target < 0.1%) | Circuit breaker at 0.08% complaints per domain (5 min rolling + 24 h) | Valkey breakers |
+| RFC 5322-compliant messages | Core MIME builder; caller headers sanitized | `internal/core/message` |
+| No impersonation of Gmail `From:` | `From:` must be a verified domain owned by the tenant | Policy gate |
+
+---
+
+## 2. Outbound: pre-send policy gates (blocking)
+
+Evaluated by `internal/core/policy` on **every** message from every path (REST, SMTP, webmail relay, MCP, scheduler). A failing gate returns a typed reason code (shown to the user, the MCP agent, or the SMTP client as an enhanced status code).
+
+| # | Gate | Reason code | SMTP mapping |
+| :--- | :--- | :--- | :--- |
+| 1 | Credential valid, scope includes stream | `UNAUTHORIZED_SCOPE` | `535 5.7.8` / `550 5.7.1` |
+| 2 | Sending domain `active` (SPF/DKIM/DMARC verified) | `DOMAIN_NOT_VERIFIED` | `550 5.7.1` |
+| 3 | `From:` domain == DKIM `d=` (alignment) and owned by org | `DOMAIN_NOT_ALIGNED` | `550 5.7.1` |
+| 4 | Recipient syntax, IDN normalization, MX exists (cached) | `INVALID_RECIPIENT` | `550 5.1.3` |
+| 5 | Suppression (global hard bounce, complaint, unsubscribe, tenant list) | `SUPPRESSED` | `550 5.7.1` (per-RCPT) |
+| 6 | Quota and rate limits (credential, org, domain, warmup cap) | `QUOTA_EXCEEDED` / `RATE_LIMITED` | `451 4.7.1` |
+| 7 | Circuit breaker closed for domain/stream | `SENDING_PAUSED` | `451 4.7.1` |
+| 8 | Attachments clean (ClamAV + magic bytes + bomb checks) | `MALWARE_DETECTED` | `554 5.7.1` |
+| 9 | Content lint (see §3) | `CONTENT_REJECTED` | `550 5.7.1` |
+| 10 | Marketing only: unsubscribe headers, physical address, consent provenance | `COMPLIANCE_MISSING` | `550 5.7.1` |
+| 11 | Probation tenants: Rspamd score < 5, URL reputation (Spamhaus DBL, Safe Browsing) | `SPAM_SCORE_TOO_HIGH` | `550 5.7.1` |
+
+## 3. Content rules (template lint, also run in CI on stored templates)
+
+- A `text/plain` alternative is required. HTML must be under 102 KB (Gmail clips larger messages).
+- No URL shorteners, no IP-literal URLs, no link text that shows a different domain than its `href`, no `javascript:`, forms, or embedded scripts.
+- The image-to-text ratio is bounded, and every `<img>` needs `alt`.
+- Tracking domains must be the customer's own CNAME (`links.<domain>`), never a shared domain.
+- Rspamd score is computed in sandbox mode for every new template version and shown in the console and the `templates.validate` MCP tool.
+
+---
+
+## 4. Reputation architecture
+
+### 4.1 IP pools ([ADR-008](./adr/ADR-008-zero-spam-4-tier-reputation-and-cloudflare.md))
+
+| Pool | Who | Notes |
+| :--- | :--- | :--- |
+| `probation` | New tenants, first 30 days or until 10k clean sends | Low caps, strict content scoring |
+| `tx` | Verified transactional | Never shares IPs with marketing |
+| `mkt` | Verified marketing | Per-ISP shaping, list hygiene enforced |
+| `ded_<org>` | Enterprise dedicated IPs | Automated warmup |
+
+### 4.2 Automated warmup (no operator spreadsheets)
+
+`concord-scheduler` computes daily per-IP caps per ISP family. It starts at ~50/day per major ISP and multiplies by 1.5–2× each day **only if** the previous day had bounce < 2%, complaints < 0.05%, and deferral < 5%. Otherwise it holds or backs off. Caps are pushed to KumoMTA shaping via the ops worker.
+
+### 4.3 Per-ISP traffic shaping
+
+KumoMTA `shaping.toml` sets connection, message-rate, and concurrency limits per destination (Gmail, Microsoft, Yahoo, iCloud, GMX/Web.de, and others), with automatic suspension on `421 4.7.0` throttling responses and exponential retry.
+
+### 4.4 Feedback loops & signals ingested automatically
+
+- **Bounces:** VERP return-path → RFC 3463 classification → hard bounces suppressed instantly (globally for invalid mailboxes).
+- **Complaints:** Yahoo CFL, Microsoft JMRP, and ARF reports → suppression for the tenant plus a breaker counter. Gmail Postmaster Tools API supplies spam-rate signals.
+- **DMARC `rua` / TLS-RPT** reports → per-domain dashboards and shadow-sender detection.
+- **DNSBL watchdog** (Spamhaus ZEN/DBL, Barracuda, SpamCop, …) every 5 min. Whole-network listings such as UCEPROTECT Level 3 are recorded only ([ADR-029](./adr/ADR-029-hetzner-cloud-hosting.md)). A listed IP is drained from its pool automatically, an alert pages, and the delisting runbook is linked.
+
+---
+
+## 5. Abuse prevention (platform never sends spam)
+
+| Control | Detail |
+| :--- | :--- |
+| Probation trust tier | Low quota, probation pool, Rspamd blocking, no marketing stream until verification |
+| Signup verification | Business-domain email, domain age via RDAP (> 30 days preferred), payment method, disposable-domain blocklist |
+| List import hygiene | Consent source and timestamp required; syntax, MX, role-account, and known-trap checks; mandatory double opt-in for imported lists with unknown provenance |
+| Anomaly detector | Volume > 5× the 7-day baseline, sudden new recipient domains, or content-hash bursts across tenants → batch held for review and the tenant notified |
+| Agent safeguards | MCP/tool sends capped per token and hour; no bulk-send tool; recipients must be explicit tool arguments ([ADR-014](./adr/ADR-014-mcp-and-llm-tool-calling-gateway.md)) |
+| Credential compromise | AUTH lockouts, credential anomaly (new ASN or geo), instant revocation via NATS cache invalidation (< 2 ms cluster-wide) |
+| Circuit breakers | Bounce > 4% or complaints > 0.08% → the domain's stream pauses automatically, admins and webhooks are notified, and resuming requires remediation |
+
+---
+
+## 6. Inbound: keeping inboxes clean
+
+- **Stalwart spam filter:** SPF/DKIM/DMARC/ARC verdicts, DNSBL/URIBL, Bayes, header heuristics, greylisting for unknown senders (optional), reputation, and per-tenant thresholds.
+- **ClamAV** on every attachment (fail closed: `451 4.3.0` temporary deferral when the scanner is unavailable).
+- **DMARC enforcement** on receive: honor `p=reject`, quarantine `p=quarantine`.
+- **Lookalike and display-name spoof** warnings in webmail (Punycode homographs, executive display-name impersonation).
+- **User feedback:** "Report spam" and "Not spam" train per-mailbox Bayes and feed the tenant's quarantine policy.
+- **Backscatter prevention:** reject at SMTP time (never accept-then-bounce) for unknown recipients and policy failures.
+
+---
+
+## 7. Continuous verification (`deliverability.yml` + runtime)
+
+| Check | Frequency | Failure action |
+| :--- | :--- | :--- |
+| DNSBL status of every egress IP and the platform domains | 5 min (runtime) / 30 min (CI) | Drain IP, page |
+| Platform SPF/DKIM/DMARC/MTA-STS/TLS-RPT/TLSA audit | 30 min | Alert + block deploy |
+| FCrDNS PTR ↔ A ↔ EHLO | 30 min | Alert |
+| **Seed-inbox placement test**: send through each pool to seed mailboxes (Gmail, Outlook, Yahoo, iCloud, GMX), read via IMAP, assert folder = Inbox and `Authentication-Results` shows spf/dkim/dmarc=pass | Hourly + every deploy | Blocks production promotion |
+| Template lint + Rspamd score for all active templates | Nightly | Notify tenant |
+| Google Postmaster spam rate / domain reputation | Daily | Breaker + alert if spam rate > 0.1% |
+
+---
+
+## 8. Operator checklist before opening signups
+
+- [ ] Egress IPs are clean (not on any DNSBL) and PTRs are set; the warmup plan is running.
+- [ ] Platform domain DMARC is at `p=reject`; MTA-STS is `enforce`; TLS-RPT reports are received.
+- [ ] Postmaster Tools, SNDS/JMRP, and Yahoo CFL are registered and ingesting.
+- [ ] `abuse@` and `postmaster@` are routed to a monitored queue (RFC 2142).
+- [ ] The seed-inbox test has been green for 7 days.

@@ -1,0 +1,86 @@
+# Compliance, Privacy & Abuse Handling
+
+> Decisions: [ADR-003](./adr/ADR-003-multi-tenant-b2b-isolation-postgres-rls.md) · [ADR-023](./adr/ADR-023-deliverability-policy-as-code.md) · [ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md) · Related: [DELIVERABILITY.md](./DELIVERABILITY.md) · [OPERATIONS.md](./OPERATIONS.md)
+
+This guide lists the legal and policy obligations of running an email platform and how Concord meets each one in the product. It is an engineering document, not legal advice: the published Terms, Privacy Policy, and DPA must be reviewed by counsel before launch.
+
+## 1. Roles
+
+- For customer mail, contacts, and mailboxes, **Concord is a data processor** and the customer organization is the controller. A Data Processing Agreement (DPA) is part of the Terms.
+- For account, billing, and security-log data, **Concord is a controller**.
+- Sub-processors (hosting provider, off-site storage, DNS/WAF provider, billing provider, paging and status-page vendors) are listed publicly, and customers are notified 30 days before a change.
+- Customer content is never sent to third-party AI services ([ADR-009](./adr/ADR-009-native-mcp-server-and-deferred-self-hosted-ai.md)).
+
+## 2. Data subject rights
+
+| Right | Mechanism | Scope |
+| :--- | :--- | :--- |
+| Erasure | `DELETE /v1/privacy/erase` (tenant admin, per email address) | Contacts, message recipients (replaced by a salted hash so delivery statistics remain), stored bodies and attachments, search index, mailbox content if requested. Suppression entries are kept as a hash, because forgetting an unsubscribe would cause unlawful mail. |
+| Export | `GET /v1/privacy/export` (async, signed download link valid 24 h) | Everything stored about an address, as JSON + `.eml` |
+| Organization deletion | `DELETE /v1/orgs/{orgId}` | 30-day soft delete, then hard purge of all tenant rows and blobs; audit logs kept per §3 |
+| Backups | Expiry | Backups are deleted after 35 days, which bounds how long erased data can persist |
+
+Erasure and export are covered by an e2e test that plants a marker address in every store and asserts it is gone, or exported, everywhere.
+
+## 3. Data retention schedule
+
+Enforced by partition drops (`pg_partman`), object lifecycle rules, and the purge job. Defaults are shown; items marked ⚙ are configurable per organization within the stated bounds.
+
+| Data | Default retention | Notes |
+| :--- | :--- | :--- |
+| Transactional message bodies and attachments | 30 days ⚙ (0–90 days) | `tx_body_purge_days`; metadata remains |
+| Marketing message bodies | 90 days | One rendered copy per campaign variant, not per recipient |
+| `messages`, `message_recipients`, `email_events` | 13 months | Monthly partitions |
+| Mailbox content | Until the user deletes it ⚙ (retention policy per mailbox) | Trash and Junk purge after 30 days |
+| `webhook_deliveries` payloads | 30 days | |
+| `audit_logs` | 24 months | Append-only; survives organization deletion |
+| DMARC and TLS-RPT reports | 13 months | |
+| Application logs (PII-redacted) | 30 days | |
+| Metrics / traces | 13 months / 14 days | |
+| Suppression list | Indefinite (hashed after erasure) | Legal basis: compliance with anti-spam law |
+| Abuse case evidence | 24 months after resolution | Legal-hold flag stops deletion |
+| Deleted organization data | 30 days after deletion request | |
+
+## 4. Anti-spam law and acceptable use
+
+| Obligation | Source | Enforcement in the product |
+| :--- | :--- | :--- |
+| Working unsubscribe honoured promptly | CAN-SPAM, CASL, GDPR/ePrivacy, Gmail/Yahoo sender rules | RFC 8058 one-click, processed in seconds, policy gate 10 |
+| Sender identification and postal address in marketing mail | CAN-SPAM, CASL | Template lint + policy gate 10 |
+| Consent with provenance for marketing | GDPR/ePrivacy, CASL | `contacts.consent_*` required; double opt-in for imports of unknown provenance |
+| No deceptive headers or subjects | CAN-SPAM | `From:` must be a verified domain; lookalike and content checks |
+| No purchased, scraped, or harvested lists | AUP | Import hygiene, trap detection, bounce/complaint breakers |
+| Transactional stream only for transactional content | AUP, deliverability | Stream-scoped credentials; content classifier flags marketing content on the `tx` stream |
+
+The **Acceptable Use Policy** bans spam, phishing, malware, and illegal content, and it gives Concord the right to pause sending immediately. The automatic controls in [DELIVERABILITY.md §5](./DELIVERABILITY.md#5-abuse-prevention-platform-never-sends-spam) implement it.
+
+### Abuse desk workflow
+
+1. Signals open an `abuse_cases` row automatically: breaker trip, anomaly hold, DNSBL listing, a report to `abuse@` (ARF reports are parsed and matched to the tenant by VERP), or a signup that fails automatic verification.
+2. Sending for the affected stream is already paused by the breaker where relevant. A staff member with the `abuse` role reviews the evidence in the staff console (message samples require an audited access grant).
+3. Outcomes: resume (false positive), resume after remediation (the tenant cleans the list; a reduced quota applies for 7 days), or suspend the organization. Every action is audited and the tenant is notified with the reason.
+4. Targets: external reports acknowledged within 1 business day; phishing or malware reports acted on within 1 hour (P1).
+
+`abuse@` and `postmaster@` exist on every platform domain (RFC 2142), and the abuse contact is published in RDAP for the IP ranges.
+
+## 5. Security incidents & breach notification
+
+- A confirmed personal-data breach starts a 72-hour clock for notifying the supervisory authority (GDPR Art. 33) where Concord is the controller. Where Concord is the processor, affected customers are notified without undue delay and within 48 hours.
+- The incident commander owns the clock. The security runbook includes the notification templates and the evidence checklist.
+- Vulnerability reports go to the contact in [`SECURITY.md`](../SECURITY.md) and `/.well-known/security.txt`, with a 90-day coordinated disclosure policy.
+
+## 6. Legal requests, data location & certification path
+
+- **Legal requests:** handled only by designated staff, recorded as an `abuse_cases` row of kind `legal_request`, and limited to the minimum data required. Customers are notified unless the law forbids it. A legal hold suspends retention deletion for the named data.
+- **Data location:** all customer data, including backups, stays in the jurisdiction of the deployed region pair (for example, two EU regions). The region pair is a deployment parameter in `deploy/infra`.
+- **Encryption:** TLS in transit everywhere (mesh mTLS inside the cluster); disk encryption at rest on all nodes; envelope encryption for secrets and keys. Mail to remote servers uses opportunistic TLS, with MTA-STS and DANE enforced where the recipient publishes them.
+
+### Certification path
+
+| When | Milestone |
+| :--- | :--- |
+| Before GA | Policies written, access reviews and change management evidenced by Git history, penetration test |
+| GA + 6 months | SOC 2 Type I |
+| GA + 18 months | SOC 2 Type II; ISO 27001 if customers require it |
+
+Most SOC 2 evidence is produced by the system as built: every change is a reviewed pull request, access is time-boxed and logged, backups are tested by scheduled jobs, and alerts link to runbooks.
