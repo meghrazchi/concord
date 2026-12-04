@@ -1,0 +1,264 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// MessageService accepts outbound mail and reports its delivery. Every message
+// passes the pre-send policy gates (docs/DELIVERABILITY.md §2) whatever the
+// entry point.
+service MessageService {
+  // SendMessage accepts a structured message (REST, MCP). A successful
+  // response means the message passed every gate for at least one recipient
+  // and is durably queued; per-recipient rejections are reported in the
+  // response instead of failing the call.
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse) {}
+  // SubmitMessage accepts a raw RFC 5322 message as a client stream (SMTP).
+  // The first frame must be the envelope; every following frame is a chunk
+  // of the message bytes, in order, with CRLF line endings. The total size is
+  // capped by the organization's limit (25 MB by default).
+  rpc SubmitMessage(stream SubmitMessageRequest) returns (SubmitMessageResponse) {}
+  // GetMessage returns a message and its per-recipient status.
+  // Errors: NOT_FOUND.
+  rpc GetMessage(GetMessageRequest) returns (GetMessageResponse) {}
+  // ListMessageEvents returns the delivery timeline of a message, oldest
+  // first. Errors: NOT_FOUND.
+  rpc ListMessageEvents(ListMessageEventsRequest) returns (ListMessageEventsResponse) {}
+}
+
+// RecipientType is the header a recipient was addressed in.
+enum RecipientType {
+  // Not set (raw SMTP submissions, where only the envelope is known).
+  RECIPIENT_TYPE_UNSPECIFIED = 0;
+  // To: header.
+  RECIPIENT_TYPE_TO = 1;
+  // Cc: header.
+  RECIPIENT_TYPE_CC = 2;
+  // Bcc (envelope only).
+  RECIPIENT_TYPE_BCC = 3;
+}
+
+// RecipientStatus is the latest known state of delivery to one recipient.
+enum RecipientStatus {
+  // Not set.
+  RECIPIENT_STATUS_UNSPECIFIED = 0;
+  // Accepted and queued for delivery.
+  RECIPIENT_STATUS_QUEUED = 1;
+  // Handed to the receiving server.
+  RECIPIENT_STATUS_SENT = 2;
+  // Accepted by the receiving server (250).
+  RECIPIENT_STATUS_DELIVERED = 3;
+  // Temporary failure; delivery will be retried.
+  RECIPIENT_STATUS_DEFERRED = 4;
+  // Permanent failure.
+  RECIPIENT_STATUS_BOUNCED = 5;
+  // The recipient reported the message as spam.
+  RECIPIENT_STATUS_COMPLAINED = 6;
+  // Not sent: the address is suppressed.
+  RECIPIENT_STATUS_SUPPRESSED = 7;
+  // Not sent: rejected by a policy gate (see reason).
+  RECIPIENT_STATUS_REJECTED = 8;
+}
+
+// EventType is the kind of a delivery event.
+enum EventType {
+  // Not set.
+  EVENT_TYPE_UNSPECIFIED = 0;
+  // Accepted and queued.
+  EVENT_TYPE_QUEUED = 1;
+  // Handed to the receiving server.
+  EVENT_TYPE_SENT = 2;
+  // Accepted by the receiving server.
+  EVENT_TYPE_DELIVERED = 3;
+  // Temporary failure; will retry.
+  EVENT_TYPE_DEFERRED = 4;
+  // Permanent failure.
+  EVENT_TYPE_BOUNCED = 5;
+  // Feedback-loop complaint.
+  EVENT_TYPE_COMPLAINED = 6;
+  // One-click or link unsubscribe.
+  EVENT_TYPE_UNSUBSCRIBED = 7;
+  // Open tracking pixel loaded.
+  EVENT_TYPE_OPENED = 8;
+  // Tracked link clicked.
+  EVENT_TYPE_CLICKED = 9;
+  // Rejected by a policy gate before queueing.
+  EVENT_TYPE_REJECTED = 10;
+  // Not sent because the recipient is suppressed.
+  EVENT_TYPE_SUPPRESSED = 11;
+}
+
+// Header is one caller-supplied message header. Only allow-listed names are
+// accepted (for example Reply-To, List-Unsubscribe, X-* custom headers);
+// structural and trace headers (From, To, Date, Message-ID, DKIM-Signature,
+// Received, Return-Path, Authentication-Results) are refused. Names and
+// values must not contain CR, LF or NUL.
+message Header {
+  // Header field name.
+  string name = 1;
+  // Unfolded header value.
+  string value = 2;
+}
+
+// RecipientResult is the intake decision for one recipient.
+message RecipientResult {
+  // Normalized recipient address.
+  string email = 1;
+  // QUEUED when accepted, otherwise SUPPRESSED or REJECTED.
+  RecipientStatus status = 2;
+  // Reason code from the shared table when not accepted (for example
+  // "SUPPRESSED", "INVALID_RECIPIENT"); empty when accepted.
+  string reason = 3;
+}
+
+// SendMessageRequest is a structured message. At least one of text or html is
+// required.
+message SendMessageRequest {
+  // Sender address ("Name <addr>" or "addr") on an active domain of the
+  // organization.
+  string from = 1;
+  // To recipients. to, cc and bcc together: 1-50 addresses.
+  repeated string to = 2;
+  // Cc recipients.
+  repeated string cc = 3;
+  // Bcc recipients (envelope only, never in headers).
+  repeated string bcc = 4;
+  // Subject line (no CR/LF), at most 998 octets.
+  string subject = 5;
+  // Plain-text body.
+  string text = 6;
+  // HTML body. A text part is generated when text is empty.
+  string html = 7;
+  // Extra headers from the allow-list.
+  repeated Header headers = 8;
+  // Tags for analytics and webhooks, at most 10, each 1-64 characters of
+  // [A-Za-z0-9_.-].
+  repeated string tags = 9;
+  // Idempotency key; required.
+  string idempotency_key = 10;
+  // Stream; UNSPECIFIED means transactional. The credential's scopes must
+  // allow it (send:tx or send:mkt).
+  Stream stream = 11;
+}
+
+// SendMessageResponse reports the intake result.
+message SendMessageResponse {
+  // Message ID ("msg_...").
+  string message_id = 1;
+  // One result per recipient, in request order.
+  repeated RecipientResult recipients = 2;
+}
+
+// SubmitEnvelope is the first frame of SubmitMessage.
+message SubmitEnvelope {
+  // Envelope sender (SMTP MAIL FROM); must be on an active domain of the
+  // organization.
+  string mail_from = 1;
+  // Envelope recipients (SMTP RCPT TO), 1-50 addresses.
+  repeated string rcpt_to = 2;
+  // Stream (from X-Concord-Stream); UNSPECIFIED means transactional.
+  Stream stream = 3;
+  // Idempotency key (X-Concord-Idempotency-Key, or the Message-ID header).
+  string idempotency_key = 4;
+}
+
+// SubmitMessageRequest is one frame of a SubmitMessage stream.
+message SubmitMessageRequest {
+  // Frame content.
+  oneof frame {
+    // First frame only: the SMTP envelope.
+    SubmitEnvelope envelope = 1;
+    // Every later frame: the next chunk of the raw message (at most 1 MiB
+    // per frame).
+    bytes chunk = 2;
+  }
+}
+
+// SubmitMessageResponse reports the intake result of a raw submission.
+message SubmitMessageResponse {
+  // Message ID ("msg_...").
+  string message_id = 1;
+  // One result per envelope recipient, in envelope order.
+  repeated RecipientResult recipients = 2;
+}
+
+// Recipient is the delivery state of one recipient of a message.
+message Recipient {
+  // Normalized recipient address.
+  string email = 1;
+  // Header the recipient was addressed in.
+  RecipientType type = 2;
+  // Latest delivery state.
+  RecipientStatus status = 3;
+  // Last SMTP reply code from the receiving server; 0 when none.
+  uint32 last_smtp_code = 4;
+  // Time of the latest event; unset before the first event.
+  google.protobuf.Timestamp last_event_time = 5;
+}
+
+// Message is the ledger entry of an accepted message. Message content is not
+// part of the ledger.
+message Message {
+  // Message ID ("msg_...").
+  string id = 1;
+  // Stream.
+  Stream stream = 2;
+  // Sender address.
+  string from = 3;
+  // Recipients with their delivery state.
+  repeated Recipient recipients = 4;
+  // Tags supplied at send time.
+  repeated string tags = 5;
+  // Size of the assembled message in bytes.
+  int64 size_bytes = 6;
+  // Intake time.
+  google.protobuf.Timestamp create_time = 7;
+}
+
+// MessageEvent is one entry of a message's delivery timeline.
+message MessageEvent {
+  // Event ID ("evt_...").
+  string id = 1;
+  // Message the event belongs to.
+  string message_id = 2;
+  // Event type.
+  EventType type = 3;
+  // Recipient the event concerns; empty for message-level events.
+  string recipient = 4;
+  // SMTP reply code reported by the receiving server; 0 when none.
+  uint32 smtp_code = 5;
+  // Short diagnostic (for example an enhanced status code and text). Never
+  // contains message content.
+  string detail = 6;
+  // Time the event happened.
+  google.protobuf.Timestamp occur_time = 7;
+}
+
+// GetMessageRequest identifies a message.
+message GetMessageRequest {
+  // Message ID ("msg_...").
+  string message_id = 1;
+}
+
+// GetMessageResponse returns a message.
+message GetMessageResponse {
+  // The message.
+  Message message = 1;
+}
+
+// ListMessageEventsRequest pages through a message's events.
+message ListMessageEventsRequest {
+  // Message ID ("msg_...").
+  string message_id = 1;
+  // Pagination.
+  PageRequest page = 2;
+}
+
+// ListMessageEventsResponse is one page of events.
+message ListMessageEventsResponse {
+  // Events, oldest first.
+  repeated MessageEvent events = 1;
+  // Pagination.
+  PageResponse page = 2;
+}

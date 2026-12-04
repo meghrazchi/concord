@@ -1,0 +1,210 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// DomainService manages sending domains and their DNS records
+// (docs/DNS.md).
+service DomainService {
+  // CreateDomain registers a domain for the caller's organization in status
+  // PENDING. Errors: ALREADY_EXISTS when the domain is registered by any
+  // organization; INVALID_ARGUMENT for a malformed name.
+  rpc CreateDomain(CreateDomainRequest) returns (CreateDomainResponse) {}
+  // GetDomain returns one domain. Errors: NOT_FOUND.
+  rpc GetDomain(GetDomainRequest) returns (GetDomainResponse) {}
+  // ListDomains lists the organization's domains, newest first.
+  rpc ListDomains(ListDomainsRequest) returns (ListDomainsResponse) {}
+  // GetDNSPlan returns the records the customer must publish.
+  rpc GetDNSPlan(GetDNSPlanRequest) returns (GetDNSPlanResponse) {}
+  // VerifyDomain checks every record against authoritative DNS now and
+  // returns per-record results with fix instructions. The domain becomes
+  // ACTIVE when every required record verifies.
+  rpc VerifyDomain(VerifyDomainRequest) returns (VerifyDomainResponse) {}
+}
+
+// DomainStatus is the lifecycle state of a domain.
+enum DomainStatus {
+  // Not set.
+  DOMAIN_STATUS_UNSPECIFIED = 0;
+  // Created; records not yet verified. Sending is refused.
+  DOMAIN_STATUS_PENDING = 1;
+  // Every required record verified. Sending is allowed.
+  DOMAIN_STATUS_ACTIVE = 2;
+  // A previously verified record broke; sending continues while the grace
+  // period lasts.
+  DOMAIN_STATUS_DEGRADED_DNS = 3;
+  // Sending paused by a circuit breaker or the customer.
+  DOMAIN_STATUS_PAUSED = 4;
+  // Suspended by the platform (abuse desk).
+  DOMAIN_STATUS_SUSPENDED = 5;
+}
+
+// DNSRecordPurpose says why a record is required.
+enum DNSRecordPurpose {
+  // Not set.
+  DNS_RECORD_PURPOSE_UNSPECIFIED = 0;
+  // Ownership verification TXT record.
+  DNS_RECORD_PURPOSE_OWNERSHIP = 1;
+  // SPF include for the platform's sending hosts.
+  DNS_RECORD_PURPOSE_SPF = 2;
+  // DKIM public key (RSA or Ed25519 selector).
+  DNS_RECORD_PURPOSE_DKIM = 3;
+  // DMARC policy record.
+  DNS_RECORD_PURPOSE_DMARC = 4;
+  // Return-path (bounce) domain CNAME used for SPF alignment.
+  DNS_RECORD_PURPOSE_RETURN_PATH = 5;
+  // MX record for inbound mail.
+  DNS_RECORD_PURPOSE_MX = 6;
+  // MTA-STS policy discovery record.
+  DNS_RECORD_PURPOSE_MTA_STS = 7;
+  // SMTP TLS reporting record.
+  DNS_RECORD_PURPOSE_TLS_RPT = 8;
+}
+
+// DNSRecordType is the DNS resource record type.
+enum DNSRecordType {
+  // Not set.
+  DNS_RECORD_TYPE_UNSPECIFIED = 0;
+  // TXT record.
+  DNS_RECORD_TYPE_TXT = 1;
+  // CNAME record.
+  DNS_RECORD_TYPE_CNAME = 2;
+  // MX record.
+  DNS_RECORD_TYPE_MX = 3;
+}
+
+// DNSCheckStatus is the outcome of checking one record.
+enum DNSCheckStatus {
+  // Not set.
+  DNS_CHECK_STATUS_UNSPECIFIED = 0;
+  // Not checked yet.
+  DNS_CHECK_STATUS_PENDING = 1;
+  // Published with the expected value.
+  DNS_CHECK_STATUS_VERIFIED = 2;
+  // No record found at the name.
+  DNS_CHECK_STATUS_MISSING = 3;
+  // A record exists but its value differs from the expected one.
+  DNS_CHECK_STATUS_MISMATCH = 4;
+  // The lookup failed temporarily; try again later.
+  DNS_CHECK_STATUS_ERROR = 5;
+}
+
+// Domain is a sending domain owned by one organization.
+message Domain {
+  // Domain ID ("dom_...").
+  string id = 1;
+  // Fully qualified domain name in A-label (punycode) form, lower case.
+  string name = 2;
+  // Lifecycle status.
+  DomainStatus status = 3;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 4;
+  // First time the domain became ACTIVE; unset before that.
+  google.protobuf.Timestamp verify_time = 5;
+}
+
+// DNSRecord is one record the customer must publish.
+message DNSRecord {
+  // Why the record is needed.
+  DNSRecordPurpose purpose = 1;
+  // Record type.
+  DNSRecordType type = 2;
+  // Fully qualified owner name, for example "s1._domainkey.acme.com".
+  string name = 3;
+  // Expected value (TXT content, CNAME target or MX host).
+  string value = 4;
+  // MX preference; 0 for other types.
+  uint32 priority = 5;
+  // Suggested TTL in seconds.
+  uint32 ttl = 6;
+  // Whether the domain can become ACTIVE without this record.
+  bool required = 7;
+}
+
+// DNSRecordCheck is the verification result for one record.
+message DNSRecordCheck {
+  // The expected record.
+  DNSRecord record = 1;
+  // Outcome of the check.
+  DNSCheckStatus status = 2;
+  // Values found in DNS at the record name (may be empty).
+  repeated string observed_values = 3;
+  // Human-readable fix instruction; empty when verified.
+  string fix = 4;
+  // Time of the check.
+  google.protobuf.Timestamp check_time = 5;
+}
+
+// CreateDomainRequest names the domain to add.
+message CreateDomainRequest {
+  // Domain name (U-label or A-label); normalized to lower-case A-label form.
+  string name = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// CreateDomainResponse returns the new domain.
+message CreateDomainResponse {
+  // The domain, in status PENDING.
+  Domain domain = 1;
+  // The records to publish (same as GetDNSPlan).
+  repeated DNSRecord records = 2;
+}
+
+// GetDomainRequest identifies a domain.
+message GetDomainRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+}
+
+// GetDomainResponse returns a domain.
+message GetDomainResponse {
+  // The domain.
+  Domain domain = 1;
+}
+
+// ListDomainsRequest pages through the organization's domains.
+message ListDomainsRequest {
+  // Pagination.
+  PageRequest page = 1;
+}
+
+// ListDomainsResponse is one page of domains.
+message ListDomainsResponse {
+  // Domains, newest first.
+  repeated Domain domains = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// GetDNSPlanRequest identifies a domain.
+message GetDNSPlanRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+}
+
+// GetDNSPlanResponse lists the records to publish.
+message GetDNSPlanResponse {
+  // The domain.
+  Domain domain = 1;
+  // Records, in a stable order.
+  repeated DNSRecord records = 2;
+}
+
+// VerifyDomainRequest identifies the domain to check.
+message VerifyDomainRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// VerifyDomainResponse reports the result of the check.
+message VerifyDomainResponse {
+  // The domain after the check (status may have changed).
+  Domain domain = 1;
+  // One result per record of the plan.
+  repeated DNSRecordCheck checks = 2;
+}

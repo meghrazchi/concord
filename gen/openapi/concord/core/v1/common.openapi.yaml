@@ -1,0 +1,95 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths: {}
+components:
+  schemas:
+    concord.core.v1.CredentialKind:
+      type: string
+      title: CredentialKind
+      enum:
+        - CREDENTIAL_KIND_UNSPECIFIED
+        - CREDENTIAL_KIND_LIVE
+        - CREDENTIAL_KIND_TEST
+        - CREDENTIAL_KIND_SMTP
+        - CREDENTIAL_KIND_MCP
+      description: |-
+        CredentialKind is the kind of credential, encoded in the key prefix
+         (concord_<kind>_...).
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.Principal:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization (tenant) the credential belongs to, for example
+            "org_01JE...".
+        credentialId:
+          type: string
+          title: credential_id
+          description: Credential that authenticated the call, for example "key_01JE...".
+        kind:
+          title: kind
+          description: Kind of the credential.
+          $ref: '#/components/schemas/concord.core.v1.CredentialKind'
+        scopes:
+          type: array
+          items:
+            type: string
+          title: scopes
+          description: Granted scopes, for example "send:tx", "dns:read" (docs/MCP_AND_TOOLS.md).
+        domainId:
+          type: string
+          title: domain_id
+          description: When set, the credential may only act on this domain ID ("dom_...").
+        allowedFrom:
+          type: string
+          title: allowed_from
+          description: |-
+            When set, the only envelope and header sender address the credential may
+             use.
+      title: Principal
+      additionalProperties: false
+      description: |-
+        Principal is the authenticated caller, resolved by the Mail Core from the
+         forwarded credential.
+    concord.core.v1.Stream:
+      type: string
+      title: Stream
+      enum:
+        - STREAM_UNSPECIFIED
+        - STREAM_TRANSACTIONAL
+        - STREAM_MARKETING
+      description: |-
+        Stream separates transactional from marketing traffic. Streams use separate
+         IP pools, quotas and compliance rules.
+security: []
