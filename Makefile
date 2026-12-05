@@ -18,12 +18,12 @@ export KO_DOCKER_REPO
 GOLANGCI_LINT ?= golangci-lint
 ACTIONLINT    ?= go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 MARKDOWNLINT  ?= npx --yes markdownlint-cli2@0.24.2
-SQUAWK        ?= squawk
+SQUAWK        ?= scripts/hooks/tool.sh squawk
 KO            ?= ko
 GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 
-SQL_QUERIES   := $(wildcard internal/core/store/queries/*.sql)
-MIGRATIONS    := $(wildcard internal/core/store/migrations/*.sql)
+SQL_QUERIES   := $(wildcard internal/core/store/postgres/queries/*.sql)
+MIGRATIONS    := $(wildcard internal/core/store/postgres/migrations/*.sql)
 MUTATION_PKGS := internal/core/policy internal/core/tenancy
 
 .DEFAULT_GOAL := help
@@ -54,7 +54,7 @@ generate:
 ifneq ($(SQL_QUERIES),)
 	go tool sqlc generate
 else
-	@echo ">> sqlc: no queries in internal/core/store/queries yet, skipping"
+	@echo ">> sqlc: no queries in internal/core/store/postgres/queries yet, skipping"
 endif
 	go generate ./...
 

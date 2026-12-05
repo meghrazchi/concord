@@ -41,7 +41,7 @@ jobs:
           filters: |
             go: ['**/*.go', 'go.mod', 'go.sum', '.golangci.yml', '.testcoverage.yml', 'sqlc.yaml']
             proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml']
-            migrations: ['internal/core/store/migrations/**']
+            migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**']
             # Inputs of the non-Go checks in lint (workflows, scripts, Markdown).
@@ -140,7 +140,7 @@ jobs:
       - name: squawk (PostgreSQL migration safety)
         uses: sbdchd/squawk-action@f972c01c35289cf7611464dae9a214bb84cce5e4 # v2.2.0
         with:
-          pattern: internal/core/store/migrations/*.sql
+          pattern: internal/core/store/postgres/migrations/*.sql
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - name: sqlc vet
