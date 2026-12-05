@@ -82,6 +82,7 @@ next one.
 | Check skipped by a path filter | A CI job reports "skipping" on a PR that changes the files its checks read | Every job's `if:` filter covers the inputs of every step in it; when a step is added to a job, extend the filter in the same change |
 | Hook rewrites generated output | A formatter hook reformats committed generated code, so the regenerate-and-diff check fails later | Every rewriting hook excludes generated paths (`gen/**`, `storedb/**`); preflight regenerates buf and sqlc output and diffs it |
 | Partial failure recorded as success | A retried step skips what its failed run left half-done (`CREATE INDEX CONCURRENTLY IF NOT EXISTS` skipping the INVALID index a timeout left) | Make the retry repair the leftover, and a post-condition check that fails while the leftover exists (`Migrate` refuses invalid indexes) |
+| Test depends on chance | A test passes alone and fails in a later run (it assumed list order, timing or map iteration) | Assert on identity, not position; preflight and CI repeat the changed packages' tests in random order (`-shuffle=on -count=10`) |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because
 policies were never run locally (unexecuted DSL). The tools adapter wrote a

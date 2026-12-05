@@ -157,7 +157,7 @@ jobs:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with: { egress-policy: audit }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - name: Unit tests (race, shuffled)
@@ -166,6 +166,17 @@ jobs:
             -covermode=atomic -coverpkg=./... -coverprofile=unit.cov ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: cover-unit, path: unit.cov, retention-days: 7 }
+      - name: Stress tests of changed packages (shuffled, repeated)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          pkgs=$(git diff --name-only "origin/$BASE_REF...HEAD" -- '*.go' | xargs -r -n1 dirname | sort -u |
+            while read -r d; do [ -d "$d" ] && echo "./$d"; done)
+          if [ -n "$pkgs" ]; then
+            # shellcheck disable=SC2086
+            go test -short -race -shuffle=on -count=10 $pkgs
+          fi
 
   integration:
     needs: changes

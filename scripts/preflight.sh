@@ -53,10 +53,15 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "go mod tidy" go mod tidy -diff
   step "go build + vet" sh -c 'go build ./... && go vet ./...'
   step "golangci-lint" "$tool" golangci-lint run ./...
-  step "unit tests (-race)" go test -short -race -count=1 ./...
-  # Short fuzz run of the changed packages (CI fuzzes every target).
-  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^|./|' | tr '\n' ' ' || true)"
+  step "unit tests (-race)" go test -short -race -shuffle=on -count=1 ./...
+  # Packages this branch changed (existing directories only).
+  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | while read -r d; do [[ -d "$d" ]] && echo "./$d"; done | tr '\n' ' ' || true)"
   if [[ -n "$fuzz_pkgs" ]]; then
+    # Repeat their tests in random order: one run misses tests that depend
+    # on ordering, timing or map iteration.
+    # shellcheck disable=SC2086 # one word per package
+    step "stress tests (changed packages)" go test -short -race -shuffle=on -count="${PREFLIGHT_STRESS_COUNT:-10}" $fuzz_pkgs
+    # Short fuzz run of the changed packages (CI fuzzes every target).
     step "fuzz smoke (changed packages)" env FUZZ_PKGS="$fuzz_pkgs" FUZZTIME="${PREFLIGHT_FUZZTIME:-10s}" "$root/scripts/fuzz.sh"
   fi
 fi
