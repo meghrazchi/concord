@@ -35,6 +35,7 @@ type fakeCore struct {
 	corev1connect.UnimplementedDomainServiceHandler
 	corev1connect.UnimplementedSuppressionServiceHandler
 	corev1connect.UnimplementedCredentialServiceHandler
+	corev1connect.UnimplementedWebhookServiceHandler
 
 	mu    sync.Mutex
 	calls []recorded
@@ -234,6 +235,61 @@ func (f *fakeCore) RevokeCredential(_ context.Context, r *connect.Request[corev1
 	return connect.NewResponse(&corev1.RevokeCredentialResponse{Credential: c}), nil
 }
 
+func testWebhookEndpoint() *corev1.WebhookEndpoint {
+	return &corev1.WebhookEndpoint{
+		Id: "whk_1", Url: "https://hooks.example.com/concord", Events: []string{"email.delivered"}, Active: true,
+		CreateTime: timestamppb.New(fixedTime),
+	}
+}
+
+func testWebhookDelivery() *corev1.WebhookDelivery {
+	return &corev1.WebhookDelivery{
+		Id: "whd_1", EndpointId: "whk_1", EventId: "evt_1", EventType: "email.delivered",
+		Status: corev1.WebhookDeliveryStatus_WEBHOOK_DELIVERY_STATUS_RETRYING, Attempts: 2, LastHttpCode: 503,
+		NextRetryTime: timestamppb.New(fixedTime), CreateTime: timestamppb.New(fixedTime),
+	}
+}
+
+func (f *fakeCore) CreateWebhookEndpoint(_ context.Context, r *connect.Request[corev1.CreateWebhookEndpointRequest]) (*connect.Response[corev1.CreateWebhookEndpointResponse], error) {
+	if err := f.record("CreateWebhookEndpoint", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.CreateWebhookEndpointResponse{Endpoint: testWebhookEndpoint(), SigningSecret: "whsec_test"}), nil
+}
+
+func (f *fakeCore) ListWebhookEndpoints(_ context.Context, r *connect.Request[corev1.ListWebhookEndpointsRequest]) (*connect.Response[corev1.ListWebhookEndpointsResponse], error) {
+	if err := f.record("ListWebhookEndpoints", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.ListWebhookEndpointsResponse{Endpoints: []*corev1.WebhookEndpoint{testWebhookEndpoint(), {Id: "whk_2"}}, Page: f.page()}), nil
+}
+
+func (f *fakeCore) DeleteWebhookEndpoint(_ context.Context, r *connect.Request[corev1.DeleteWebhookEndpointRequest]) (*connect.Response[corev1.DeleteWebhookEndpointResponse], error) {
+	if err := f.record("DeleteWebhookEndpoint", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.DeleteWebhookEndpointResponse{}), nil
+}
+
+func (f *fakeCore) ListWebhookDeliveries(_ context.Context, r *connect.Request[corev1.ListWebhookDeliveriesRequest]) (*connect.Response[corev1.ListWebhookDeliveriesResponse], error) {
+	if err := f.record("ListWebhookDeliveries", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.ListWebhookDeliveriesResponse{
+		Deliveries: []*corev1.WebhookDelivery{testWebhookDelivery(), {Id: "whd_2", Status: corev1.WebhookDeliveryStatus_WEBHOOK_DELIVERY_STATUS_DELIVERED}},
+		Page:       f.page(),
+	}), nil
+}
+
+func (f *fakeCore) ReplayWebhookDelivery(_ context.Context, r *connect.Request[corev1.ReplayWebhookDeliveryRequest]) (*connect.Response[corev1.ReplayWebhookDeliveryResponse], error) {
+	if err := f.record("ReplayWebhookDelivery", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	d := testWebhookDelivery()
+	d.Id, d.Status, d.Attempts, d.LastHttpCode = "whd_3", corev1.WebhookDeliveryStatus_WEBHOOK_DELIVERY_STATUS_PENDING, 0, 0
+	return connect.NewResponse(&corev1.ReplayWebhookDeliveryResponse{Delivery: d}), nil
+}
+
 // newFakeCore starts the fake core and returns it with its URL.
 func newFakeCore(t *testing.T) (*fakeCore, string) {
 	t.Helper()
@@ -244,6 +300,7 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewDomainServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewSuppressionServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(f) },
 	} {
 		p, h := mount()
 		mux.Handle(p, h)
