@@ -30,8 +30,9 @@ import (
 )
 
 // Core is the wired Mail Core: its use cases, the RPC mux, the outbox relay
-// (nil when dispatch is disabled) and the webhook dispatcher (nil when
-// envelope encryption is disabled).
+// (nil when dispatch is disabled), the webhook dispatcher (nil when
+// envelope encryption is disabled) and the DNS reconciler (nil when
+// CONCORD_DNS_RECONCILE is false).
 type Core struct {
 	// Handler serves every ConnectRPC service.
 	Handler http.Handler
@@ -45,12 +46,16 @@ type Core struct {
 	// empty (signing secrets are sealed) or the resolver cannot resolve
 	// hosts.
 	Webhooks *webhook.Dispatcher
+	// Reconciler is the DNS drift loop; nil when CONCORD_DNS_RECONCILE is
+	// false.
+	Reconciler *domain.Reconciler
 	// bootstrap carries what tenancy.Bootstrap needs.
 	bootstrap tenancy.Deps
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
-// starts goroutines; Core.Start runs the relay and the webhook dispatcher.
+// starts goroutines; Core.Start runs the relay, the webhook dispatcher and
+// the reconciler.
 //
 // When webhooks are enabled, the stores and transactor are wrapped by the
 // webhook fan-out first, so every message event any use case records
@@ -81,6 +86,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domain.Config{SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA},
+		// The webhook adapter will report domain.verified and
+		// domain.dns_degraded here; until then transitions are only audited.
+		Events: domain.NoEvents{}, Meter: d.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: domains: %w", err)
@@ -93,7 +101,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	}
 	engine, err := policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
-		Limiter: d.RateLimiter, Scanner: d.Scanner,
+		Limiter: d.RateLimiter, Scanner: d.Scanner, Meter: d.Meter,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 	}, clk)
@@ -102,6 +110,11 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	}
 
 	core := &Core{Credentials: creds, Domains: doms}
+	if cfg.DNSReconcile {
+		if core.Reconciler, err = doms.NewReconciler(cfg.reconcileConfig()); err != nil {
+			return nil, fmt.Errorf("app: dns reconciler: %w", err)
+		}
+	}
 	var hooks *webhook.Service
 	if webhooksOn {
 		if hooks, core.Webhooks, err = buildWebhooks(cfg, d, hosts, ids, clk, rec, log); err != nil {
@@ -218,7 +231,7 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 		return nil, fmt.Errorf("app: delivery: %w", err)
 	}
 	relay, err := outbox.New(outbox.Deps{
-		Outbox: s.Outbox, Transactor: d.Tx, Dispatcher: disp, IDs: ids, Clock: clk, Logger: log,
+		Outbox: s.Outbox, Transactor: d.Tx, Dispatcher: disp, IDs: ids, Clock: clk, Logger: log, Meter: d.Meter,
 	}, outbox.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("app: outbox: %w", err)
@@ -226,9 +239,9 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 	return relay, nil
 }
 
-// Start runs the relay and the webhook dispatcher (those configured) until
-// the returned stop function is called; stop waits for them to return.
-// They outlive parent's cancellation; only stop ends them.
+// Start runs the relay, the webhook dispatcher and the reconciler (those
+// that are wired) until the returned stop function is called; stop waits for
+// them to return. They outlive parent's cancellation; only stop ends them.
 func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	var wg sync.WaitGroup
@@ -243,6 +256,13 @@ func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(contex
 		wg.Go(func() {
 			if err := c.Webhooks.Run(ctx); err != nil {
 				log.ErrorContext(ctx, "webhook dispatcher stopped", "error", err)
+			}
+		})
+	}
+	if c.Reconciler != nil {
+		wg.Go(func() {
+			if err := c.Reconciler.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "dns reconciler stopped", "error", err)
 			}
 		})
 	}
@@ -278,6 +298,9 @@ func (c *Core) Seed(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	log.InfoContext(ctx, "dev seed applied", "org_id", res.Organization.ID, "credential_id", res.Credential.ID,
 		"key_prefix", key.Prefix(), "existing", res.Existing)
+	if cfg.DevSeedDomain != "" && cfg.DNSReconcile {
+		log.WarnContext(ctx, "the DNS reconciler checks the seed domain; set CONCORD_DNS_RECONCILE=false unless its records resolve")
+	}
 	return nil
 }
 

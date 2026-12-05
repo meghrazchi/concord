@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,8 +51,20 @@ func (f *fakeOrgs) GetOrganization(_ context.Context, id model.OrgID) (model.Org
 
 type fakeDomains struct {
 	byID      map[model.DomainID]model.Domain
+	checks    map[model.DomainID][]model.DNSCheck
 	getErr    error
 	byNameErr error
+	checksErr error
+}
+
+func (f *fakeDomains) ListDNSChecks(_ context.Context, org model.OrgID, id model.DomainID) ([]model.DNSCheck, error) {
+	if f.checksErr != nil {
+		return nil, f.checksErr
+	}
+	if d, ok := f.byID[id]; !ok || d.OrgID != org {
+		return nil, model.ErrNotFound
+	}
+	return f.checks[id], nil
 }
 
 func (f *fakeDomains) GetDomain(_ context.Context, org model.OrgID, id model.DomainID) (model.Domain, error) {
@@ -576,4 +589,117 @@ func TestGateMetrics(t *testing.T) {
 		"concord_policy_rejections_total":         "scan/UNAVAILABLE",
 		"concord_policy_recipient_refusals_total": "/SUPPRESSED",
 	}, got)
+}
+
+func dnsCheck(purpose model.DNSRecordPurpose, status model.DNSCheckStatus, required bool) model.DNSCheck {
+	return model.DNSCheck{Record: model.DNSRecord{Purpose: purpose, Name: string(purpose) + ".acme.com", Required: required}, Status: status}
+}
+
+func TestDegradedDomain(t *testing.T) {
+	t.Parallel()
+	verified := []model.DNSCheck{
+		dnsCheck(model.DNSOwnership, model.DNSCheckVerified, true),
+		dnsCheck(model.DNSSPF, model.DNSCheckVerified, true),
+		dnsCheck(model.DNSDKIM, model.DNSCheckVerified, true),
+		dnsCheck(model.DNSDKIM, model.DNSCheckVerified, true),
+		dnsCheck(model.DNSReturnPath, model.DNSCheckVerified, true),
+		dnsCheck(model.DNSDMARC, model.DNSCheckVerified, true),
+		dnsCheck(model.DNSMX, model.DNSCheckMissing, false),
+	}
+	with := func(i int, status model.DNSCheckStatus) []model.DNSCheck {
+		out := slices.Clone(verified)
+		out[i].Status = status
+		return out
+	}
+	tests := []struct {
+		name   string
+		checks []model.DNSCheck
+		block  string // substring of the refusal; empty means accepted with a warning
+	}{
+		{"dmarc missing warns", with(5, model.DNSCheckMissing), ""},
+		{"spf include missing warns", with(1, model.DNSCheckMismatch), ""},
+		{"ownership missing warns", with(0, model.DNSCheckMissing), ""},
+		{"optional records are ignored", verified, ""},
+		{"dkim mismatch blocks", with(3, model.DNSCheckMismatch), "fails its dkim DNS check (mismatch"},
+		{"return path missing blocks", with(4, model.DNSCheckMissing), "fails its return_path DNS check"},
+		{"dkim lookup error warns", with(2, model.DNSCheckError), ""},
+		{"return path lookup error warns", with(4, model.DNSCheckError), ""},
+		{"pending dkim check warns", with(3, model.DNSCheckPending), ""},
+		{"a lookup error does not hide a mismatch", func() []model.DNSCheck {
+			out := with(2, model.DNSCheckError)
+			out[3].Status = model.DNSCheckMismatch
+			return out
+		}(), "fails its dkim DNS check (mismatch"},
+		{"no stored checks blocks", nil, "has no verified dkim DNS record"},
+		{"no return path check blocks", verified[:4], "has no verified return_path DNS record"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reader := sdkmetric.NewManualReader()
+			e := newEnv()
+			d := e.domains.byID[domID]
+			d.Status = model.DomainDegradedDNS
+			e.domains.byID[domID] = d
+			e.domains.checks = map[model.DomainID][]model.DNSCheck{domID: tc.checks}
+			en, err := policy.New(policy.Deps{
+				Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
+				Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"),
+			}, e.cfg, e.clock)
+			require.NoError(t, err)
+			dec, err := en.Evaluate(t.Context(), input())
+			if tc.block != "" {
+				rej := requireReason(t, err, reason.DomainNotVerified)
+				assert.Contains(t, rej.Message, tc.block)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []policy.Warning{policy.WarnDomainDNSDegraded}, dec.Warnings)
+			assert.Equal(t, 2, dec.AcceptedCount())
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(t.Context(), &rm))
+			found := false
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					if m.Name != "concord_policy_warnings_total" {
+						continue
+					}
+					found = true
+					dp := m.Data.(metricdata.Sum[int64]).DataPoints[0]
+					w, _ := dp.Attributes.Value("warning")
+					assert.Equal(t, "domain_dns_degraded", w.AsString())
+					assert.Equal(t, int64(1), dp.Value)
+				}
+			}
+			assert.True(t, found, "the warning is counted")
+		})
+	}
+}
+
+func TestDegradedDomainChecksUnavailable(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	d := e.domains.byID[domID]
+	d.Status = model.DomainDegradedDNS
+	e.domains.byID[domID] = d
+	e.domains.checksErr = errBoom
+	_, err := e.engine(t).Evaluate(t.Context(), input())
+	requireReason(t, err, reason.Unavailable)
+}
+
+func TestActiveDomainHasNoWarnings(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.domains.checksErr = errBoom // never read for an active domain
+	dec, err := e.engine(t).Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	assert.Empty(t, dec.Warnings)
+}
+
+func TestWarnOnce(t *testing.T) {
+	t.Parallel()
+	var e policy.Evaluation
+	e.Warn(policy.WarnDomainDNSDegraded)
+	e.Warn(policy.WarnDomainDNSDegraded)
+	assert.Equal(t, []policy.Warning{policy.WarnDomainDNSDegraded}, e.Warnings)
 }

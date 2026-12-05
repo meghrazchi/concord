@@ -25,7 +25,16 @@ func (s DomainStatus) Valid() bool {
 }
 
 // CanSend reports whether mail may be sent from a domain in this status.
+// A degraded_dns domain may still send unless the policy finds a failing
+// record that breaks authentication (policy.DomainGate).
 func (s DomainStatus) CanSend() bool { return s == DomainActive || s == DomainDegradedDNS }
+
+// Reconciled reports whether the DNS reconciler checks domains in this
+// status on a schedule (pending, active and degraded_dns). Paused and
+// suspended domains are left alone.
+func (s DomainStatus) Reconciled() bool {
+	return s == DomainPending || s == DomainActive || s == DomainDegradedDNS
+}
 
 // Domain is a sending domain owned by one organization. Names are globally
 // unique across organizations.
@@ -46,6 +55,40 @@ type Domain struct {
 	CreatedAt time.Time
 	// VerifiedAt is when the domain first became active (zero before).
 	VerifiedAt time.Time
+	// NextCheckAt is when the DNS reconciler checks the domain next; zero
+	// means as soon as possible. While a reconciler holds the domain it is
+	// the end of that claim's lease.
+	NextCheckAt time.Time
+	// LastCheckedAt is the time of the last scheduled check (zero before).
+	LastCheckedAt time.Time
+	// CheckFailures counts the consecutive scheduled checks that did not find
+	// every required record verified (0 after a clean check).
+	CheckFailures int
+}
+
+// DomainCheckSchedule is the outcome of one scheduled check, written by
+// ports.DomainStore.ScheduleDomainCheck.
+type DomainCheckSchedule struct {
+	// Claim is the NextCheckAt that the claim set (its lease end). The
+	// schedule is written only while it still holds, so a reconciler whose
+	// lease ran out cannot overwrite the work of the next one.
+	Claim time.Time
+	// CheckedAt is the time of the check.
+	CheckedAt time.Time
+	// NextCheckAt is when the domain is due again.
+	NextCheckAt time.Time
+	// Failures is the new consecutive failure count.
+	Failures int
+}
+
+// DomainStatusChange is one status transition of a domain.
+type DomainStatusChange struct {
+	// Domain is the domain after the change.
+	Domain Domain
+	// From is the status before the change (Domain.Status is the new one).
+	From DomainStatus
+	// At is when the change happened.
+	At time.Time
 }
 
 // DNSRecordPurpose says why a DNS record is required.

@@ -287,6 +287,41 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	assert.Equal(t, len(tenantTables)+2, n)
 }
 
+// TestMigrateRefusesInvalidIndex covers a failed CREATE INDEX CONCURRENTLY:
+// Migrate refuses to report success while the invalid leftover exists, and
+// re-running 00004 replaces the leftover instead of skipping it.
+func TestMigrateRefusesInvalidIndex(t *testing.T) {
+	t.Parallel()
+	db := server.EmptyDatabase(t)
+	dsn := server.MigratorDSN(db)
+	ctx := t.Context()
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	valid := func() bool {
+		var ok bool
+		require.NoError(t, super.QueryRow(ctx,
+			`SELECT indisvalid FROM pg_index WHERE indexrelid = 'domains_next_check_idx'::regclass`).Scan(&ok))
+		return ok
+	}
+	require.True(t, valid(), "every index is valid after migrate up")
+	var invalid int
+	require.NoError(t, super.QueryRow(ctx, `SELECT count(*) FROM pg_index WHERE NOT indisvalid`).Scan(&invalid))
+	require.Zero(t, invalid)
+
+	// What a lock or statement timeout during the concurrent build leaves.
+	_, err := super.Exec(ctx, `UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'domains_next_check_idx'::regclass`)
+	require.NoError(t, err)
+	err = Migrate(ctx, dsn, discard())
+	require.ErrorIs(t, err, ErrInvalidIndex, "an up-to-date schema with an invalid index is not reported as migrated")
+	assert.Contains(t, err.Error(), "domains_next_check_idx")
+
+	// The retry of a failed 00004 (goose did not record it).
+	_, err = super.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id = 4`)
+	require.NoError(t, err)
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	assert.True(t, valid(), "the retry rebuilds the index instead of skipping it")
+}
+
 func TestMigrateAsAppRoleFails(t *testing.T) {
 	t.Parallel()
 	err := Migrate(t.Context(), server.AppDSN(server.EmptyDatabase(t)), discard())
@@ -367,4 +402,40 @@ func TestWebhookTablesAreTenantScoped(t *testing.T) {
 	claimed, err := s.Stores().Webhooks.ClaimWebhookDeliveries(t.Context(), time.Now().Add(72*time.Hour), time.Minute, 100)
 	require.NoError(t, err)
 	assert.Len(t, claimed, 2)
+}
+
+// TestDomainClaimRoleIsNarrow checks that the cross-tenant domain claim
+// (00003) widens nothing but the schedule: concord_platform may only move
+// next_check_at, and concord_app still sees one tenant's domains.
+func TestDomainClaimRoleIsNarrow(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	seedTenant(t, s)
+	ctx := t.Context()
+	super := pgtest.Pool(t, server.SuperDSN(db))
+
+	tx, err := super.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	_, err = tx.Exec(ctx, `SET LOCAL ROLE concord_platform`)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `UPDATE domains SET status = 'active'`)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "42501", pgErr.Code, "concord_platform may not change a domain's status")
+	require.NoError(t, tx.Rollback(ctx))
+
+	app := pgtest.Pool(t, server.AppDSN(db))
+	var n int
+	require.NoError(t, app.QueryRow(ctx, `SELECT count(*) FROM domains`).Scan(&n))
+	assert.Zero(t, n, "concord_app without a tenant sees no domains")
+
+	claimed, err := s.Stores().Domains.ClaimDomainChecks(ctx, time.Now(), time.Minute, time.Now().Add(-time.Hour), 10)
+	require.NoError(t, err)
+	assert.Len(t, claimed, 2, "the claim function spans tenants")
+	_, err = s.Stores().Domains.GetDomain(ctx, orgA, claimed[0].ID)
+	if claimed[0].OrgID != orgA {
+		require.ErrorIs(t, err, model.ErrNotFound)
+	}
 }

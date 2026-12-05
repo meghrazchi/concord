@@ -18,6 +18,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/app"
+	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/logging"
 	"github.com/meghrazchi/concord/internal/platform/service"
@@ -281,4 +282,33 @@ func TestMainSeedFailureClosesDrivers(t *testing.T) {
 	code := app.Main(t.Context(), app.Options{Program: service.Program{Environ: env, Stdout: &logs}})
 	assert.Equal(t, service.ExitRuntime, code)
 	assert.Contains(t, logs.String(), "CONCORD_DEV_SEED_KEY")
+}
+
+// TestWireRunsTheDNSReconciler checks that the reconciler is wired when
+// enabled and that Start and stop run it.
+func TestWireRunsTheDNSReconciler(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.DNSReconcile = true
+	cfg.DNSReconcileActiveInterval = 12 * time.Hour
+	core, _ := wired(t, cfg)
+	require.NotNil(t, core.Reconciler)
+	assert.Equal(t, 12*time.Hour, core.Reconciler.Config().ActiveInterval)
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	require.NoError(t, stop(t.Context()))
+
+	var logs bytes.Buffer
+	require.NoError(t, core.Seed(t.Context(), cfg, logging.New(&logs, logging.Options{})))
+	assert.Contains(t, logs.String(), "CONCORD_DNS_RECONCILE=false", "a seed domain that cannot resolve would degrade")
+
+	off, _ := wired(t, memoryConfig())
+	assert.Nil(t, off.Reconciler, "disabled by CONCORD_DNS_RECONCILE=false")
+
+	bad := memoryConfig()
+	bad.DNSReconcile = true
+	bad.DNSReconcileRetryMin = 2 * time.Hour
+	d, err := app.Build(t.Context(), bad)
+	require.NoError(t, err)
+	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
+	require.ErrorIs(t, err, model.ErrInvalid)
 }

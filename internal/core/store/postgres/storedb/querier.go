@@ -22,6 +22,8 @@ type Querier interface {
 	// Stores the event unless its ID exists and, for a stored event that moves a
 	// recipient, applies it when it is not older than the recipient's last event.
 	AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults
+	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
+	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]Domain, error)
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the dispatcher).
@@ -74,6 +76,9 @@ type Querier interface {
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpointsParams) ([]WebhookEndpoint, error)
+	// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
+	// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
+	LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error)
 	// Serializes endpoint creates of one organization until the transaction
 	// ends, so the count before an insert cannot go stale (the limit of
 	// ports.MaxWebhookEndpoints). A hash collision only serializes the creates
@@ -93,6 +98,7 @@ type Querier interface {
 	// means a live record holds the key.
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)
+	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
 	// Transaction context. Both settings are transaction-local (is_local =
 	// true), so nothing leaks to the next user of the pooled connection. An
 	// empty org_id leaves current_app_org_id() NULL: no tenant row is visible.

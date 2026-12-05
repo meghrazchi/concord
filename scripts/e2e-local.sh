@@ -50,7 +50,7 @@ env "${common[@]}" CONCORD_HTTP_ADDR=127.0.0.1:18082 CONCORD_ADMIN_ADDR=127.0.0.
   CONCORD_DATABASE_URL="postgres://concord_app:concord_app_dev@${pg}" \
   CONCORD_KEYS_DRIVER=local CONCORD_KEYS_LOCAL_KEKS="v1:Y29uY29yZC1kZXYta2VrLW5vdC1mb3ItcHJvZCEhISE=" \
   CONCORD_DISPATCH_DRIVER=inline CONCORD_RELAY_ADDR=127.0.0.1:1025 CONCORD_RELAY_TLS=none \
-  CONCORD_DEV_SEED_KEY="$key" CONCORD_DEV_SEED_DOMAIN=example.test \
+  CONCORD_DEV_SEED_KEY="$key" CONCORD_DEV_SEED_DOMAIN=example.test CONCORD_DNS_RECONCILE=false \
   "$work/core" >"$work/core.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 30); do curl -fsS 127.0.0.1:19090/readyz >/dev/null 2>&1 && break; sleep 1; done

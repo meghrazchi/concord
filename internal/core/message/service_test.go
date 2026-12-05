@@ -434,6 +434,7 @@ func TestRejectedRecipientStatus(t *testing.T) {
 			Recipients: []policy.RecipientDecision{
 				{Email: in.Recipients[0]}, {Email: in.Recipients[1], Reason: reason.InvalidRecipient}, {Email: in.Recipients[2]},
 			},
+			Warnings: []policy.Warning{policy.WarnDomainDNSDegraded}, // logged, never blocking
 		}, nil
 	})
 	f := newFixture(t, withEvaluator(ev))

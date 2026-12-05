@@ -387,6 +387,19 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 		"too many checks": func() error {
 			return st.Domains.PutDNSChecks(ctx, org, dom.ID, make([]model.DNSCheck, maxDNSChecks+1))
 		},
+		"domain claim lease": func() error { _, err := st.Domains.ClaimDomainChecks(ctx, now, 0, now, 1); return err },
+		"domain claim limit": func() error { _, err := st.Domains.ClaimDomainChecks(ctx, now, time.Minute, now, 0); return err },
+		"domain claim time": func() error {
+			_, err := st.Domains.ClaimDomainChecks(ctx, time.Time{}, time.Minute, now, 1)
+			return err
+		},
+		"schedule time": func() error {
+			return st.Domains.ScheduleDomainCheck(ctx, org, dom.ID, model.DomainCheckSchedule{Claim: now, CheckedAt: now})
+		},
+		"schedule failures": func() error {
+			return st.Domains.ScheduleDomainCheck(ctx, org, dom.ID,
+				model.DomainCheckSchedule{Claim: now, CheckedAt: now, NextCheckAt: now, Failures: -1})
+		},
 		"dkim time":          func() error { k := key; k.CreatedAt = time.Time{}; return st.Domains.PutDKIMKey(ctx, org, k) },
 		"suppression id":     func() error { x := sup; x.ID = "sup_bad"; return st.Suppressions.AddSuppression(ctx, org, x) },
 		"suppression stream": func() error { x := sup; x.Stream = "sms"; return st.Suppressions.AddSuppression(ctx, org, x) },

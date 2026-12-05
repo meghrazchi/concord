@@ -8,7 +8,7 @@ Concord treats DNS as code. **No record is ever edited by hand** in a provider d
 | :--- | :--- | :--- | :--- |
 | Platform zones (`concord.example`) | **DNSControl** | `deploy/dns/dnsconfig.js` | PR → `dnscontrol preview` comment → merge → `dnscontrol push` |
 | Reverse DNS (PTR) for egress IPs | **OpenTofu** (provider API) | `deploy/infra/` | PR → `tofu plan` → approved apply |
-| Customer domains | **`concord-dns`** reconciler | `domains` + `domain_dns_records` tables | Console/API/MCP → automated publish or guided manual |
+| Customer domains | Mail Core drift reconciler (`internal/core/domain.Reconciler`); `concord-dns` for provider writes | `domains` + `domain_dns_records` tables | Console/API/MCP → automated publish or guided manual |
 | Recursive resolution | **Unbound** DaemonSet | `deploy/charts/unbound` | GitOps |
 
 ---
@@ -56,7 +56,7 @@ D("concord.example", REG, DnsProvider(CF), DefaultTTL(300),
 
 ---
 
-## 2. Customer domain lifecycle (`concord-dns`)
+## 2. Customer domain lifecycle (Mail Core reconciler, `concord-dns` provider writes)
 
 ```mermaid
 stateDiagram-v2
@@ -73,6 +73,25 @@ stateDiagram-v2
     active --> rotating_dkim: 90-day timer
     rotating_dkim --> active
 ```
+
+### Drift reconciler
+
+The verification and drift loop of `concord-dns` runs **inside the Mail Core** (`internal/core/domain.Reconciler`, started with the outbox relay; [ADR-016 addendum](./adr/ADR-016-dns-automation-libdns-dnscontrol-dnssec.md#addendum-2026-12-05-the-drift-loop-runs-in-the-mail-core)). The Mail Core owns domain state (ADR-013), so the loop needs no cross-tenant RPC or service principal. `concord-dns` stays the home of provider writes (libdns, Domain Connect).
+
+- **Claim, not leader election.** Every replica runs the loop. Each pass claims due domains through `concord_claim_domain_checks` (`FOR UPDATE SKIP LOCKED`), a `SECURITY DEFINER` function owned by `concord_platform` that can only move `next_check_at` forward. The claim is a lease (2 min) written to `next_check_at`. The check result is committed only while that lease still holds (the lease is the fencing token), so a replica that stalls past its lease commits nothing.
+- **Schedule.** A domain is due when `next_check_at` is empty or past. After a check:
+
+  | Result | Next check | `check_failures` |
+  | :--- | :--- | :--- |
+  | Every required record verified (domain is or becomes `active`) | `+6h` | reset to 0 |
+  | Anything else (pending, degraded, or a temporary lookup error) | `+1m`, doubling per consecutive failure, at most `+1h` | +1 |
+
+  Pending domains are polled for 7 days after they are added. After that only an on-demand `domains.verify_dns` checks them. Paused and suspended domains are never polled. Every value is configurable (`CONCORD_DNS_RECONCILE_*`, [DEVELOPMENT.md §3](./DEVELOPMENT.md)).
+- **Transitions** use the same rules as an on-demand verification: `pending → active` and `degraded_dns → active` when every required record verifies, and `active → degraded_dns` when a required record is missing or wrong. Temporary lookup errors never degrade a domain. Every transition is audited (`domain.status.<new status>`, actor `system` for the loop) and reported in its transaction to the `ports.DomainEvents` hook, which the webhook adapter turns into `domain.verified` and `domain.dns_degraded`.
+- **Sending from a degraded domain** ([DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking), gate 2) is refused while its last check found a DKIM or return-path record missing or wrong, and allowed with a `domain_dns_degraded` warning when only another record (SPF include, DMARC, ownership) fails or a lookup failed temporarily (`error`), so a resolver outage on our side never turns into a permanent `550`.
+- **Metrics** (no domain names or IDs as labels): `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`, and `concord_policy_warnings_total{warning}`.
+
+Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, authoritative-only queries (the loop uses the configured resolver), provider auto-repair, and DKIM rotation.
 
 ### Records generated per customer domain
 
@@ -132,6 +151,6 @@ stateDiagram-v2
 | `dns.yml` | `dnscontrol check` + `preview` on PRs (posted as a comment); `push` on merge to `main` (environment: `dns-prod`, approval required) |
 | `infra.yml` | PTR records and egress IP allocation via OpenTofu |
 | `deliverability.yml` | Every 30 min: audit platform auth records, FCrDNS, TLSA ↔ certificate match, MTA-STS policy and certificate expiry |
-| `concord-dns` runtime | 6 h drift loop for customer domains, emits `email.domain.dns_degraded` webhooks and metrics `concord_domain_dns_status{status}` |
+| Mail Core runtime | 6 h drift loop for customer domains (`internal/core/domain.Reconciler`, through the configured validating recursive resolver). Metrics: `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`. Planned: `email.domain.dns_degraded` webhooks and the `concord_domain_dns_status{status}` gauge |
 
 Provider integrations are tested with a shared **libdns contract test suite** run against a local PowerDNS container in CI, plus a nightly job against real sandbox zones for Cloudflare and Route 53.
