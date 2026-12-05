@@ -45,6 +45,8 @@ func (c *Config) Validate() error {
 	}
 	if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		errs = append(errs, config.Invalid("MCP_PUBLIC_URL", "must be an http(s) URL"))
+	} else if strings.TrimSuffix(u.Path, "/") != "" {
+		errs = append(errs, config.Invalid("MCP_PUBLIC_URL", "must not have a path (serve MCP at the root of its host)"))
 	} else if c.Env == config.EnvProd && u.Scheme != "https" {
 		errs = append(errs, config.Invalid("MCP_PUBLIC_URL", "must be https in prod"))
 	}

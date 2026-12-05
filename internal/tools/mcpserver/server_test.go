@@ -3,13 +3,16 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,6 +31,11 @@ type env struct {
 
 func newEnv(t *testing.T, configure func(*toolstest.Core)) *env {
 	t.Helper()
+	return newEnvWith(t, configure, 0)
+}
+
+func newEnvWith(t *testing.T, configure func(*toolstest.Core), elicitTimeout time.Duration) *env {
+	t.Helper()
 	fake := toolstest.NewCore()
 	fake.Seed()
 	if configure != nil {
@@ -41,6 +49,7 @@ func newEnv(t *testing.T, configure func(*toolstest.Core)) *env {
 	s, err := mcpserver.New(mcpserver.Config{
 		PublicURL:      "https://mcp.concord.example/",
 		AllowedOrigins: []string{"https://app.example.com"},
+		ElicitTimeout:  elicitTimeout,
 	}, inv, tools.NewAuthenticator(core.Credentials, nil), nil)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
@@ -209,23 +218,46 @@ func TestConformanceElicitation(t *testing.T) {
 			return &mcp.ElicitResult{Action: action, Content: map[string]any{"confirm": confirm}}, nil
 		}}
 	}
+	failing := func(err error) *mcp.ClientOptions {
+		return &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return nil, err
+		}}
+	}
+	unsupported := &jsonrpc.Error{Code: mcpserver.CodeElicitationUnsupported, Message: "cannot prompt"}
+	urlOnly := &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}},
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return nil, errors.New("url only")
+		},
+	}
+	unanswered := &mcp.ClientOptions{ElicitationHandler: func(ctx context.Context, _ *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
 	cases := []struct {
 		name    string
 		opts    *mcp.ClientOptions
+		timeout time.Duration
 		confirm bool
+		reason  string
 		want    string
 		sends   int
 	}{
-		{"accepted", elicit("accept", true), false, "", 1},
-		{"unchecked", elicit("accept", false), true, "declined", 0},
-		{"declined", elicit("decline", false), true, "declined", 0},
-		{"no elicitation support", nil, false, "CONFIRMATION_REQUIRED", 0},
-		{"no elicitation support, confirmed", nil, true, "", 1},
+		{"accepted", elicit("accept", true), 0, false, "", "", 1},
+		{"unchecked", elicit("accept", false), 0, true, "INVALID_ARGUMENT", "declined", 0},
+		{"declined", elicit("decline", false), 0, true, "INVALID_ARGUMENT", "declined", 0},
+		{"no elicitation support", nil, 0, false, "INVALID_ARGUMENT", "CONFIRMATION_REQUIRED", 0},
+		{"no elicitation support, confirmed", nil, 0, true, "", "", 1},
+		{"form mode unsupported, confirmed", urlOnly, 0, true, "", "", 1},
+		{"elicitation error fails closed", failing(errors.New("boom")), 0, true, "UNAVAILABLE", "nothing was sent", 0},
+		{"client reports unsupported", failing(unsupported), 0, false, "INVALID_ARGUMENT", "CONFIRMATION_REQUIRED", 0},
+		{"client reports unsupported, confirmed", failing(unsupported), 0, true, "", "", 1},
+		{"unanswered prompt times out", unanswered, 50 * time.Millisecond, true, "INVALID_ARGUMENT", "declined", 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newEnv(t, nil)
+			e := newEnvWith(t, nil, tc.timeout)
 			cs := connectClient(t, e, e.fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), tc.opts)
 			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: sendArgs(11, tc.confirm)})
 			require.NoError(t, err)
@@ -233,7 +265,7 @@ func TestConformanceElicitation(t *testing.T) {
 				assert.False(t, res.IsError)
 			} else {
 				te := callError(t, res)
-				assert.Equal(t, "INVALID_ARGUMENT", te.Reason)
+				assert.Equal(t, tc.reason, te.Reason)
 				assert.Contains(t, te.Fix, tc.want)
 			}
 			assert.Len(t, e.fake.Sends(), tc.sends)
@@ -364,6 +396,8 @@ func TestNewRejectsConfig(t *testing.T) {
 		"relative URL":   {PublicURL: "/mcp"},
 		"ftp URL":        {PublicURL: "ftp://x"},
 		"query":          {PublicURL: "https://x/?a=b"},
+		"path":           {PublicURL: "https://x/concord"},
+		"userinfo":       {PublicURL: "https://u:p@x"},
 		"bad origin":     {PublicURL: "https://x", AllowedOrigins: []string{"app.example.com"}},
 		"origin w/ path": {PublicURL: "https://x", AllowedOrigins: []string{"https://app.example.com/x"}},
 	} {

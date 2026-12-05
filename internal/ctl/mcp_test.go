@@ -3,6 +3,7 @@ package ctl_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -207,4 +208,72 @@ func TestUsageListsMCP(t *testing.T) {
 	t.Parallel()
 	_, out, _ := run(t, "help")
 	assert.Contains(t, out, "mcp ")
+}
+
+// startBridge runs "concordctl mcp" against url and connects a local client
+// with opts over stdio.
+func startBridge(t *testing.T, url, key string, opts *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan int, 1)
+	go func() {
+		done <- ctl.RunIO(t.Context(), []string{"mcp"}, ctl.IO{
+			Stdin: inR, Stdout: outW, Stderr: io.Discard,
+			LookupEnv: envOf(map[string]string{ctl.EnvMCPURL: url, ctl.EnvMCPKey: key}),
+		})
+		_ = outW.Close()
+	}()
+	client := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "1"}, opts)
+	cs, err := client.Connect(t.Context(), &mcp.IOTransport{Reader: outR, Writer: inW}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = cs.Close()
+		_ = inW.Close()
+		<-done
+	})
+	return cs
+}
+
+func TestMCPBridgeElicitation(t *testing.T) {
+	t.Parallel()
+	to := make([]string, 11)
+	for i := range to {
+		to[i] = fmt.Sprintf("u%d@example.net", i)
+	}
+	failing := &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return nil, errors.New("prompt crashed")
+	}}
+	cases := []struct {
+		name    string
+		opts    *mcp.ClientOptions
+		confirm bool
+		want    string
+		sends   int
+	}{
+		{"local client cannot elicit", nil, false, "CONFIRMATION_REQUIRED", 0},
+		{"local client cannot elicit, confirmed", nil, true, "", 1},
+		{"local elicitation fails closed", failing, true, "UNAVAILABLE", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake, url := remote(t)
+			cs := startBridge(t, url, fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), tc.opts)
+			args := map[string]any{"from": "app@example.com", "to": to, "subject": "Hi", "text": "Hello", "idempotency_key": "k"}
+			if tc.confirm {
+				args["confirm"] = true
+			}
+			call, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: args})
+			require.NoError(t, err)
+			text := call.Content[0].(*mcp.TextContent).Text
+			if tc.want == "" {
+				require.False(t, call.IsError, text)
+			} else {
+				require.True(t, call.IsError)
+				assert.Contains(t, text, tc.want)
+			}
+			assert.Len(t, fake.Sends(), tc.sends)
+		})
+	}
 }

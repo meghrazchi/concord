@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/meghrazchi/concord/internal/platform/authn"
@@ -174,12 +175,14 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 	remote := mcp.NewClient(impl, &mcp.ClientOptions{
 		Logger: log,
 		// Elicitation (recipient confirmation) is forwarded to the local
-		// client; when it cannot elicit, the error makes the remote server
-		// require the explicit "confirm" argument instead.
+		// client. When the local client cannot elicit, the bridge answers
+		// with codeElicitationUnsupported, which makes the remote server
+		// require the explicit "confirm" argument instead; any other failure
+		// makes the remote server refuse the send.
 		ElicitationHandler: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 			ss := local.Load()
-			if ss == nil {
-				return nil, errors.New("no local session")
+			if ss == nil || !localCanElicit(ss.InitializeParams(), req.Params) {
+				return nil, &jsonrpc.Error{Code: codeElicitationUnsupported, Message: "local client does not support elicitation"}
 			}
 			res, err := ss.Elicit(ctx, req.Params)
 			if err != nil {
@@ -231,6 +234,24 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 		closeQuietly(ss)
 		return ignoreClosed(<-done)
 	}
+}
+
+// codeElicitationUnsupported mirrors mcpserver.CodeElicitationUnsupported:
+// the JSON-RPC error code that tells the server the prompt cannot be shown.
+const codeElicitationUnsupported = -32050
+
+// localCanElicit reports whether the local client advertised the elicitation
+// mode p asks for (form when unset; a capability with neither form nor url
+// means form).
+func localCanElicit(ip *mcp.InitializeParams, p *mcp.ElicitParams) bool {
+	if ip == nil || ip.Capabilities == nil || ip.Capabilities.Elicitation == nil {
+		return false
+	}
+	caps := ip.Capabilities.Elicitation
+	if p != nil && p.Mode == "url" {
+		return caps.URL != nil
+	}
+	return caps.Form != nil || caps.URL == nil
 }
 
 func ignoreClosed(err error) error {

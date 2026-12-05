@@ -49,8 +49,10 @@ const (
 
 // Config configures the MCP server.
 type Config struct {
-	// PublicURL is the externally visible base URL (CONCORD_MCP_PUBLIC_URL),
-	// for example "https://mcp.concord.example". The protected resource is
+	// PublicURL is the externally visible origin (CONCORD_MCP_PUBLIC_URL),
+	// for example "https://mcp.concord.example", without a path: RFC 9728
+	// puts the well-known segment between host and path, so the server must
+	// be served at the root of its host. The protected resource is
 	// PublicURL + "/mcp".
 	PublicURL string
 	// AllowedOrigins lists the browser origins allowed to call /mcp
@@ -64,6 +66,9 @@ type Config struct {
 	MaxBodyBytes int64
 	// SessionTimeout closes idle sessions (default 30 min).
 	SessionTimeout time.Duration
+	// ElicitTimeout bounds a recipient-confirmation prompt (default
+	// DefaultElicitTimeout); no answer in time counts as declined.
+	ElicitTimeout time.Duration
 }
 
 // PrincipalResolver authenticates bearer keys (tools.Authenticator).
@@ -112,6 +117,9 @@ func New(cfg Config, inv *tools.Invoker, resolver PrincipalResolver, log *slog.L
 	if cfg.SessionTimeout <= 0 {
 		cfg.SessionTimeout = DefaultSessionTimeout
 	}
+	if cfg.ElicitTimeout <= 0 {
+		cfg.ElicitTimeout = DefaultElicitTimeout
+	}
 	s := &Server{
 		cfg: cfg, inv: inv, auth: resolver, log: log, origins: origins,
 		resourceURL: base + MCPPath,
@@ -144,8 +152,9 @@ func New(cfg Config, inv *tools.Invoker, resolver PrincipalResolver, log *slog.L
 
 func parsePublicURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSuffix(raw, "/"))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-		return "", fmt.Errorf("mcpserver: public URL must be an absolute http(s) URL, got %q", raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return "", fmt.Errorf("mcpserver: public URL must be an absolute http(s) URL without a path, got %q", raw)
 	}
 	return u.String(), nil
 }
@@ -295,7 +304,7 @@ func (s *Server) toolHandler(name string) mcp.ToolHandler {
 			Input:     args,
 			Call:      call,
 			Action:    tools.ActionMCP,
-			Confirmer: sessionConfirmer{session: req.Session},
+			Confirmer: sessionConfirmer{session: req.Session, timeout: s.cfg.ElicitTimeout},
 		})
 		return ResultToMCP(res), nil
 	}
