@@ -4,6 +4,8 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-05
+
 ### Added
 
 - Mail Core contracts in `proto/concord/core/v1` (credentials, domains, suppressions, messages, audit) with generated ConnectRPC code.
@@ -23,8 +25,13 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - Authenticated SMTP submission (`concord-smtp`) on 587 with STARTTLS and 465 with implicit TLS, AUTH only after TLS, and per-IP lockout.
 - Go SDK (`pkg/concord`), webhook signature verification (`pkg/webhook`), and examples in Go, Python, Node.js and curl.
 - Local stack (`make dev`) with PostgreSQL, Mailpit and every service; Helm charts and Kyverno admission policies.
+- `make preflight` (run by the pre-push hook) runs locally every CI check that matches the changed files; `scripts/e2e-local.sh` sends through REST, the tools endpoint, MCP and SMTP against a throwaway stack.
 
 ### Changed
 
 - `pkg/concord.New` returns `(*Client, error)` so that an invalid configuration fails at construction.
 - Container images keep their import path (`ko --preserve-import-paths`), matching the charts and image verification.
+
+### Fixed
+
+- The Go SDK no longer turns a very large `Retry-After` into a negative delay.
