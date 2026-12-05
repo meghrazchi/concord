@@ -1,0 +1,268 @@
+package worker_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+	"github.com/meghrazchi/concord/internal/platform/mailq"
+	"github.com/meghrazchi/concord/internal/platform/mailq/natstest"
+	"github.com/meghrazchi/concord/internal/worker"
+)
+
+func TestDeliversAndAcknowledges(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w := e.start(t, testConfig())
+	require.NoError(t, w.Ready(t.Context()))
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	e.publish(t, mailq.LaneMkt, orgB, msgID(2))
+	require.Eventually(t, func() bool {
+		return e.pending(t, mailq.StreamTx) == 0 && e.pending(t, mailq.StreamMkt) == 0
+	}, wait, tick)
+	calls := e.core.snapshot()
+	require.Len(t, calls, 2)
+	for _, c := range calls {
+		assert.Equal(t, uint32(1), c.attempt)
+		assert.False(t, c.final)
+	}
+	assert.Empty(t, e.dlq(t))
+}
+
+func TestDuplicatePublishDeliversOnce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	e.publish(t, mailq.LaneTx, orgA, msgID(1)) // outbox replay inside the window
+	e.start(t, testConfig())
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+	assert.Len(t, e.core.callsFor(msgID(1)), 1)
+}
+
+func TestRetryRedeliversWithBackoff(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.core.respond = func(_ context.Context, c call) (*corev1.DeliverMessageResponse, error) {
+		if c.attempt == 1 {
+			return &corev1.DeliverMessageResponse{Outcomes: &corev1.RecipientOutcomes{Deferred: 1}, Retry: true}, nil
+		}
+		return &corev1.DeliverMessageResponse{Outcomes: &corev1.RecipientOutcomes{Sent: 1}}, nil
+	}
+	e.start(t, testConfig())
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(1))) == 2 }, wait, tick)
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+	calls := e.core.callsFor(msgID(1))
+	assert.Equal(t, []uint32{1, 2}, []uint32{calls[0].attempt, calls[1].attempt})
+	assert.GreaterOrEqual(t, calls[1].at.Sub(calls[0].at), 20*time.Millisecond, "redelivered after the backoff")
+}
+
+func TestFinalAttemptLetsTheCoreGiveUp(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.core.respond = func(_ context.Context, c call) (*corev1.DeliverMessageResponse, error) {
+		if c.final {
+			return &corev1.DeliverMessageResponse{Outcomes: &corev1.RecipientOutcomes{Bounced: 1}, GaveUp: true}, nil
+		}
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("relay down"))
+	}
+	e.start(t, testConfig())
+	e.publish(t, mailq.LaneMkt, orgA, msgID(1))
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamMkt) == 0 }, wait, tick)
+	calls := e.core.callsFor(msgID(1))
+	require.Len(t, calls, 4)
+	assert.True(t, calls[3].final)
+	assert.False(t, calls[2].final)
+	assert.Empty(t, e.dlq(t), "the core gave up: nothing to dead-letter")
+}
+
+func TestDeadLetters(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		respond func(context.Context, call) (*corev1.DeliverMessageResponse, error)
+		calls   int
+		reason  string
+	}{
+		"exhausted": {func(context.Context, call) (*corev1.DeliverMessageResponse, error) {
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("down"))
+		}, 4, "exhausted"},
+		"rejected": {func(context.Context, call) (*corev1.DeliverMessageResponse, error) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("bad id"))
+		}, 1, "rejected"},
+		"retry on final": {respondWith(&corev1.DeliverMessageResponse{Retry: true}), 4, "exhausted"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.core.respond = tc.respond
+			e.start(t, testConfig())
+			e.publish(t, mailq.LaneTx, orgA, msgID(1))
+			require.Eventually(t, func() bool { return len(e.dlq(t)) == 1 }, wait, tick)
+			assert.Equal(t, []string{tc.reason}, e.dlq(t))
+			require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+			assert.Len(t, e.core.callsFor(msgID(1)), tc.calls)
+		})
+	}
+}
+
+func TestMalformedEntriesAreDeadLettered(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.start(t, testConfig())
+	// Body org differs from the subject org.
+	m := e.entry(t, mailq.LaneTx, orgB, msgID(1))
+	m.Subject = "tx.instant." + orgA
+	_, err := e.js.PublishMsg(t.Context(), m)
+	require.NoError(t, err)
+	// Not JSON at all.
+	_, err = e.js.Publish(t.Context(), "tx.instant."+orgA, []byte("garbage"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(e.dlq(t)) == 2 }, wait, tick)
+	assert.Equal(t, []string{"rejected", "rejected"}, e.dlq(t))
+	assert.Empty(t, e.core.snapshot(), "the core is never called for a malformed entry")
+}
+
+// TestTransactionalNotDelayedByMarketingBacklog is the fairness bound: an
+// organization with 1000 queued marketing entries does not delay another
+// organization's transactional entry beyond a bound.
+func TestTransactionalNotDelayedByMarketingBacklog(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.core.respond = func(ctx context.Context, _ call) (*corev1.DeliverMessageResponse, error) {
+		select { // each delivery takes a while
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		return &corev1.DeliverMessageResponse{Outcomes: &corev1.RecipientOutcomes{Sent: 1}}, nil
+	}
+	e.publishMany(t, mailq.LaneMkt, orgA, 1000, 1000)
+	e.start(t, testConfig())
+	require.Eventually(t, func() bool { return len(e.core.snapshot()) >= 20 }, wait, tick, "the marketing backlog is being worked")
+
+	published := time.Now()
+	e.publish(t, mailq.LaneTx, orgB, msgID(1))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(1))) == 1 }, wait, time.Millisecond)
+	latency := e.core.callsFor(msgID(1))[0].at.Sub(published)
+	t.Logf("transactional latency %s with %d marketing entries still queued", latency, e.pending(t, mailq.StreamMkt))
+	assert.Less(t, latency, 500*time.Millisecond, "transactional latency under a marketing backlog")
+	assert.Positive(t, e.pending(t, mailq.StreamMkt), "the backlog was still queued: the bound did not come from draining it")
+}
+
+// TestMarketingRoundRobinAcrossOrganizations: a small sender is served
+// while another organization's large backlog is still queued.
+func TestMarketingRoundRobinAcrossOrganizations(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.core.respond = func(ctx context.Context, _ call) (*corev1.DeliverMessageResponse, error) {
+		select {
+		case <-time.After(2 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		return &corev1.DeliverMessageResponse{Outcomes: &corev1.RecipientOutcomes{Sent: 1}}, nil
+	}
+	e.publishMany(t, mailq.LaneMkt, orgA, 1000, 1000)
+	e.publish(t, mailq.LaneMkt, orgB, msgID(1))
+	e.start(t, testConfig())
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(1))) == 1 }, wait, time.Millisecond)
+	before := 0
+	for _, c := range e.core.snapshot() {
+		if c.msg == msgID(1) {
+			break
+		}
+		before++
+	}
+	t.Logf("organization B served after %d deliveries of A", before)
+	assert.Less(t, before, 50, "organization B waited behind at most a few rounds of A")
+	// Organization A never held more than its share of slots at once.
+	assert.Positive(t, e.pending(t, mailq.StreamMkt))
+}
+
+func TestShutdownDrainsInFlight(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	e.core.respond = func(context.Context, call) (*corev1.DeliverMessageResponse, error) {
+		started <- struct{}{}
+		<-release
+		return &corev1.DeliverMessageResponse{}, nil
+	}
+	w := e.start(t, testConfig())
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	<-started
+	done := make(chan error, 1)
+	go func() { done <- w.Shutdown(t.Context()) }()
+	time.Sleep(20 * time.Millisecond) // let Shutdown reach the wait
+	close(release)
+	require.NoError(t, <-done)
+	assert.Equal(t, uint64(0), e.pending(t, mailq.StreamTx), "the in-flight delivery was acknowledged")
+	require.Error(t, w.Ready(t.Context()), "the connection is drained")
+}
+
+func TestShutdownBudgetInterruptsAndRedelivers(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	started := make(chan struct{}, 1)
+	e.core.respond = func(ctx context.Context, _ call) (*corev1.DeliverMessageResponse, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
+	}
+	w := e.start(t, testConfig())
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	<-started
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_ = w.Shutdown(ctx)
+	assert.Equal(t, uint64(1), e.pending(t, mailq.StreamTx), "the interrupted entry stays queued")
+	assert.Empty(t, e.dlq(t))
+
+	// Another worker picks it up right away (Nak without delay).
+	e.core.respond = nil
+	e.start(t, testConfig())
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+}
+
+func TestSingleLaneWorker(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	cfg := testConfig()
+	cfg.Lanes = []string{"mkt"}
+	e.start(t, cfg)
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	e.publish(t, mailq.LaneMkt, orgA, msgID(2))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(2))) == 1 }, wait, tick)
+	assert.Empty(t, e.core.callsFor(msgID(1)), "the transactional lane is not consumed")
+	assert.Equal(t, uint64(1), e.pending(t, mailq.StreamTx))
+}
+
+func TestNewAndStartErrors(t *testing.T) {
+	t.Parallel()
+	s := natstest.Start(t)
+	nc := natstest.Connect(t, s)
+	log := slog.New(slog.DiscardHandler)
+	_, err := worker.New(worker.Options{Core: &fakeCore{}, Config: testConfig(), Logger: log})
+	require.Error(t, err)
+	bad := testConfig()
+	bad.OrgInFlight = 0
+	_, err = worker.New(worker.Options{Conn: nc, Core: &fakeCore{}, Config: bad, Logger: log})
+	require.Error(t, err)
+	none := testConfig()
+	none.Lanes = nil
+	_, err = worker.New(worker.Options{Conn: nc, Core: &fakeCore{}, Config: none, Logger: log})
+	require.Error(t, err)
+
+	w, err := worker.New(worker.Options{Conn: nc, Core: &fakeCore{}, Config: testConfig(), Logger: log})
+	require.NoError(t, err)
+	require.NoError(t, w.Start(t.Context()))
+	require.Error(t, w.Start(t.Context()), "started twice")
+	require.NoError(t, w.Shutdown(t.Context()))
+}
