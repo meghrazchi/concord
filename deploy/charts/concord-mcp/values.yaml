@@ -40,7 +40,6 @@ resources:
     cpu: 100m
     memory: 128Mi
   limits:
-    cpu: "1"
     memory: 512Mi
 
 terminationGracePeriodSeconds: 45
@@ -60,6 +59,8 @@ networkPolicy:
   enabled: true
   # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
   allowedIngressNamespaces: []
+  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
+  allowedIngressCIDRs: []
   # Allow ingress from the namespace's own pods (service-to-service calls).
   allowSameNamespace: true
   # Namespace that scrapes the admin port.

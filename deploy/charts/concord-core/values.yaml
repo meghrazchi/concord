@@ -1,6 +1,6 @@
 # Defaults are production-shaped. Environment overlays live in deploy/gitops/envs/*.
 # Production images are referenced by digest (Kyverno enforces it).
-replicaCount: 2
+replicaCount: 3
 
 image:
   repository: ghcr.io/meghrazchi/concord/github.com/meghrazchi/concord/cmd/core
@@ -40,13 +40,12 @@ resources:
     cpu: 100m
     memory: 128Mi
   limits:
-    cpu: "1"
     memory: 512Mi
 
 terminationGracePeriodSeconds: 45
 
 podDisruptionBudget:
-  maxUnavailable: 1
+  minAvailable: 2
 
 serviceAccount:
   create: true
@@ -60,6 +59,8 @@ networkPolicy:
   enabled: true
   # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
   allowedIngressNamespaces: []
+  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
+  allowedIngressCIDRs: []
   # Allow ingress from the namespace's own pods (service-to-service calls).
   allowSameNamespace: true
   # Namespace that scrapes the admin port.
