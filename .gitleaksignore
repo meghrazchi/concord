@@ -1,4 +1,4 @@
 # False positives only, each pinned to one commit, file, rule and line.
 # Idempotency-Key example header "order-1042-receipt" (not a secret).
-0ee36be9a69f8c6613e79008759b6bb51948c993:docs/API.md:generic-api-key:67
-0ee36be9a69f8c6613e79008759b6bb51948c993:README.md:generic-api-key:31
+441a39bc0f2c3371a6e515ea487e2e6cc6520916:docs/API.md:generic-api-key:67
+441a39bc0f2c3371a6e515ea487e2e6cc6520916:README.md:generic-api-key:31
