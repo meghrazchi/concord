@@ -96,7 +96,9 @@ ORDER BY next_retry_at, id
 LIMIT @row_limit::bigint;
 
 -- name: CompleteWebhookDelivery :one
+-- Fenced by the claim: a dispatcher whose lease expired and whose delivery
+-- was claimed again (attempts moved on) or completed matches no row.
 UPDATE webhook_deliveries
 SET status = @status, last_http_code = sqlc.narg('last_http_code'), next_retry_at = sqlc.narg('next_retry_at')
-WHERE org_id = @org_id AND id = @id
+WHERE org_id = @org_id AND id = @id AND attempts = @attempts AND status IN ('pending', 'retrying')
 RETURNING id, org_id, endpoint_id, event_id, event_type, payload_json, status, attempts, last_http_code, next_retry_at, created_at;

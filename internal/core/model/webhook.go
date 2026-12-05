@@ -156,6 +156,11 @@ type WebhookResult struct {
 	HTTPCode int
 	// NextRetryAt is the next attempt for retrying, zero otherwise.
 	NextRetryAt time.Time
+	// Attempt is the Attempts value of the claim this result is for (1 or
+	// more). It fences the completion: a dispatcher whose lease expired
+	// and whose delivery was claimed again cannot overwrite the newer
+	// claim's result.
+	Attempt int
 }
 
 // OrgEvent is a customer-visible event of one organization, before it is
@@ -222,6 +227,9 @@ func CheckWebhookDelivery(orgID OrgID, d *WebhookDelivery, isJSONObject func([]b
 
 // CheckWebhookResult applies the ports.WebhookStore completion rules.
 func CheckWebhookResult(r WebhookResult) error {
+	if r.Attempt < 1 {
+		return Invalid("attempt", "the claimed attempt is required")
+	}
 	switch r.Status {
 	case WebhookDelivered, WebhookDLQ:
 		return nil

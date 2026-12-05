@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -339,4 +340,71 @@ func TestDispatchSurvivesStoreFailures(t *testing.T) {
 		}
 		assert.Equal(t, model.WebhookPending, got.Status, "%s: retried when the lease ends", name)
 	}
+}
+
+// TestALateCompletionDoesNotOverwriteANewerClaim is the regression test for
+// unfenced completions: a dispatcher whose lease expired while it stalled
+// must not turn the newer claim's "delivered" back into "retrying", nor
+// count its failure against the endpoint.
+func TestALateCompletionDoesNotOverwriteANewerClaim(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.endpoint(f.adminA, "email.delivered")
+	f.publish(f.orgA, model.WebhookEmailDelivered)
+	stalled, err := f.stores.Webhooks.ClaimWebhookDeliveries(t.Context(), f.clock.Now(), DefaultLease, 1)
+	require.NoError(t, err)
+	require.Len(t, stalled, 1)
+
+	f.clock.Advance(DefaultLease)
+	ok := &fakePoster{}
+	n, err := f.dispatcher(ok, DispatcherConfig{}).RunOnce(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the expired lease is claimed again")
+
+	failing := &fakePoster{respond: func(ports.WebhookRequest) (ports.WebhookResponse, error) {
+		return ports.WebhookResponse{StatusCode: 503}, nil
+	}}
+	f.dispatcher(failing, DispatcherConfig{}).process(t.Context(), &stalled[0])
+	require.Equal(t, 1, failing.count(), "the stalled dispatcher still posted")
+	got := f.deliveries(f.orgA, c.Endpoint.ID)[0]
+	assert.Equal(t, model.WebhookDelivered, got.Status, "the newer claim's result stands")
+	assert.Equal(t, 2, got.Attempts)
+	e, err := f.stores.Webhooks.GetWebhookEndpoint(t.Context(), f.orgA, c.Endpoint.ID)
+	require.NoError(t, err)
+	assert.True(t, e.FailingSince.IsZero(), "the late failure is not counted against the endpoint")
+}
+
+// deadlineStore records the deadline of GetWebhookEndpoint calls.
+type deadlineStore struct {
+	ports.WebhookStore
+	mu       sync.Mutex
+	deadline time.Time
+	has      bool
+}
+
+func (s *deadlineStore) GetWebhookEndpoint(ctx context.Context, org model.OrgID, id model.WebhookEndpointID) (model.WebhookEndpoint, error) {
+	s.mu.Lock()
+	s.deadline, s.has = ctx.Deadline()
+	s.mu.Unlock()
+	return s.WebhookStore.GetWebhookEndpoint(ctx, org, id)
+}
+
+func TestTheEndpointLookupIsBoundedWithinTheLease(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.endpoint(f.adminA, "email.delivered")
+	f.publish(f.orgA, model.WebhookEmailDelivered)
+	s := &deadlineStore{WebhookStore: f.stores.Webhooks}
+	d, err := NewDispatcher(DispatcherDeps{
+		Webhooks: s, Keys: f.keys, Poster: &fakePoster{}, Clock: f.clock, Logger: slog.New(slog.DiscardHandler),
+	}, DispatcherConfig{})
+	require.NoError(t, err)
+	start := time.Now()
+	_, err = d.RunOnce(t.Context())
+	require.NoError(t, err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	require.True(t, s.has, "the lookup has a deadline")
+	assert.WithinDuration(t, start.Add(d.prepareBudget()), s.deadline, time.Second)
+	assert.Less(t, d.prepareBudget()+DefaultTimeout, DefaultLease, "lookup and POST fit in the lease")
 }

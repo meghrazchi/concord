@@ -89,9 +89,10 @@ func TestCheckWebhookEntities(t *testing.T) {
 		require.ErrorIs(t, CheckWebhookDelivery(org, &c, isObj), ErrInvalid)
 	}
 
-	require.NoError(t, CheckWebhookResult(WebhookResult{Status: WebhookDelivered}))
-	require.NoError(t, CheckWebhookResult(WebhookResult{Status: WebhookDLQ}))
-	require.NoError(t, CheckWebhookResult(WebhookResult{Status: WebhookRetrying, NextRetryAt: now}))
-	require.ErrorIs(t, CheckWebhookResult(WebhookResult{Status: WebhookRetrying}), ErrInvalid)
-	require.ErrorIs(t, CheckWebhookResult(WebhookResult{Status: WebhookPending}), ErrInvalid)
+	require.NoError(t, CheckWebhookResult(WebhookResult{Status: WebhookDelivered, Attempt: 1}))
+	require.NoError(t, CheckWebhookResult(WebhookResult{Status: WebhookDLQ, Attempt: 2}))
+	require.NoError(t, CheckWebhookResult(WebhookResult{Status: WebhookRetrying, NextRetryAt: now, Attempt: 1}))
+	require.ErrorIs(t, CheckWebhookResult(WebhookResult{Status: WebhookRetrying, Attempt: 1}), ErrInvalid)
+	require.ErrorIs(t, CheckWebhookResult(WebhookResult{Status: WebhookPending, Attempt: 1}), ErrInvalid)
+	require.ErrorIs(t, CheckWebhookResult(WebhookResult{Status: WebhookDelivered}), ErrInvalid, "no claimed attempt")
 }

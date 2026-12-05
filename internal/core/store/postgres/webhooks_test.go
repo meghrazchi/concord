@@ -29,7 +29,7 @@ func webhookCalls(ctx context.Context, st ports.Stores, f *fixture, errs map[str
 	_, errs["get delivery"] = w.GetWebhookDelivery(ctx, f.org, f.whd.ID)
 	_, errs["list deliveries"] = w.ListWebhookDeliveries(ctx, f.org, f.hook.ID, model.PageRequest{})
 	_, errs["claim deliveries"] = w.ClaimWebhookDeliveries(ctx, f.now, time.Minute, 5)
-	_, errs["complete delivery"] = w.CompleteWebhookDelivery(ctx, f.org, f.whd.ID, model.WebhookResult{Status: model.WebhookRetrying, HTTPCode: 500, NextRetryAt: f.now})
+	_, errs["complete delivery"] = w.CompleteWebhookDelivery(ctx, f.org, f.whd.ID, model.WebhookResult{Status: model.WebhookRetrying, HTTPCode: 500, NextRetryAt: f.now, Attempt: 1})
 }
 
 func TestWebhookValidationNeedsNoDatabase(t *testing.T) {
@@ -58,9 +58,11 @@ func TestWebhookValidationNeedsNoDatabase(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrInvalid)
 	_, err = st.ClaimWebhookDeliveries(ctx, time.Time{}, time.Minute, 1)
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.CompleteWebhookDelivery(ctx, f.org, f.whd.ID, model.WebhookResult{Status: model.WebhookPending})
+	_, err = st.CompleteWebhookDelivery(ctx, f.org, f.whd.ID, model.WebhookResult{Status: model.WebhookPending, Attempt: 1})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.CompleteWebhookDelivery(ctx, f.org, "whd_bad", model.WebhookResult{Status: model.WebhookDLQ})
+	_, err = st.CompleteWebhookDelivery(ctx, f.org, f.whd.ID, model.WebhookResult{Status: model.WebhookDLQ})
+	require.ErrorIs(t, err, model.ErrInvalid, "the claimed attempt is required")
+	_, err = st.CompleteWebhookDelivery(ctx, f.org, "whd_bad", model.WebhookResult{Status: model.WebhookDLQ, Attempt: 1})
 	require.ErrorIs(t, err, model.ErrNotFound)
 
 	many := make([]model.WebhookDelivery, ports.MaxWebhookDeliveriesPerEnqueue+1)

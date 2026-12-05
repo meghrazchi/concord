@@ -374,7 +374,8 @@ func (v *view) ClaimWebhookDeliveries(ctx context.Context, now time.Time, lease 
 	return out, nil
 }
 
-// CompleteWebhookDelivery implements ports.WebhookStore.
+// CompleteWebhookDelivery implements ports.WebhookStore; a lost claim
+// matches no row and is reported as not found.
 func (v *view) CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID, res model.WebhookResult) (model.WebhookDelivery, error) {
 	if err := model.CheckWebhookResult(res); err != nil {
 		return model.WebhookDelivery{}, err
@@ -391,6 +392,7 @@ func (v *view) CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, i
 	err = v.tenantCall(ctx, "complete webhook delivery", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.CompleteWebhookDelivery(ctx, storedb.CompleteWebhookDeliveryParams{
 			Status: string(res.Status), LastHttpCode: nullCode(res.HTTPCode), NextRetryAt: next, OrgID: org, ID: d,
+			Attempts: int64(res.Attempt),
 		})
 		return err
 	})

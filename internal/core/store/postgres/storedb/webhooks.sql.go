@@ -62,7 +62,7 @@ func (q *Queries) ClaimWebhookDeliveries(ctx context.Context, arg ClaimWebhookDe
 const completeWebhookDelivery = `-- name: CompleteWebhookDelivery :one
 UPDATE webhook_deliveries
 SET status = $1, last_http_code = $2, next_retry_at = $3
-WHERE org_id = $4 AND id = $5
+WHERE org_id = $4 AND id = $5 AND attempts = $6 AND status IN ('pending', 'retrying')
 RETURNING id, org_id, endpoint_id, event_id, event_type, payload_json, status, attempts, last_http_code, next_retry_at, created_at
 `
 
@@ -72,8 +72,11 @@ type CompleteWebhookDeliveryParams struct {
 	NextRetryAt  *time.Time
 	OrgID        uuid.UUID
 	ID           uuid.UUID
+	Attempts     int64
 }
 
+// Fenced by the claim: a dispatcher whose lease expired and whose delivery
+// was claimed again (attempts moved on) or completed matches no row.
 func (q *Queries) CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error) {
 	row := q.db.QueryRow(ctx, completeWebhookDelivery,
 		arg.Status,
@@ -81,6 +84,7 @@ func (q *Queries) CompleteWebhookDelivery(ctx context.Context, arg CompleteWebho
 		arg.NextRetryAt,
 		arg.OrgID,
 		arg.ID,
+		arg.Attempts,
 	)
 	var i WebhookDelivery
 	err := row.Scan(

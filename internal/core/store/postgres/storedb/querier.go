@@ -27,6 +27,8 @@ type Querier interface {
 	// Cross-tenant through the SECURITY DEFINER function (the dispatcher).
 	ClaimWebhookDeliveries(ctx context.Context, arg ClaimWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (int64, error)
+	// Fenced by the claim: a dispatcher whose lease expired and whose delivery
+	// was claimed again (attempts moved on) or completed matches no row.
 	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)

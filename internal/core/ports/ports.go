@@ -368,9 +368,13 @@ type WebhookStore interface {
 	// limit <= 0, lease <= 0 or a zero now.
 	ClaimWebhookDeliveries(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]model.WebhookDelivery, error)
 	// CompleteWebhookDelivery records the outcome of an attempt and returns
-	// the updated delivery. Errors: ErrNotFound; ErrInvalid when
-	// res.Status is not delivered, retrying or dlq, or NextRetryAt is zero
-	// for retrying (it is ignored otherwise).
+	// the updated delivery. It is fenced by the claim: it applies only
+	// while the delivery's Attempts equals res.Attempt and its status is
+	// pending or retrying, so a dispatcher whose lease expired cannot
+	// overwrite the result of a newer claim. Errors: ErrNotFound when the
+	// delivery does not exist in orgID or the claim was lost; ErrInvalid
+	// when res.Attempt < 1, res.Status is not delivered, retrying or dlq,
+	// or NextRetryAt is zero for retrying (it is ignored otherwise).
 	CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID, res model.WebhookResult) (model.WebhookDelivery, error)
 }
 

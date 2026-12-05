@@ -311,6 +311,9 @@ func (s *view) CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, i
 	if !ok || d.OrgID != orgID {
 		return model.WebhookDelivery{}, notFound("webhook delivery")
 	}
+	if d.Attempts != res.Attempt || !d.Status.Due() {
+		return model.WebhookDelivery{}, notFound("webhook delivery claim")
+	}
 	d.Status, d.LastHTTPCode, d.NextRetryAt = res.Status, res.HTTPCode, time.Time{}
 	if res.Status == model.WebhookRetrying {
 		d.NextRetryAt = res.NextRetryAt
