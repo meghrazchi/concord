@@ -7,9 +7,11 @@
 //
 //	CONCORD_STORE_DRIVER      memory (default) | postgres
 //	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey (not yet available)
-//	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline, nats (not yet available)
-//	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local, openbao (not yet available)
+//	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats (not yet available)
+//	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
+//	CONCORD_RESOLVER_DRIVER   system (default) | static
+//	CONCORD_SCAN_DRIVER       noop (default) | clamd
 //
 // The postgres drivers share one connection pool configured by
 // CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
@@ -36,9 +38,14 @@ import (
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	blobpg "github.com/meghrazchi/concord/internal/core/blob/postgres"
+	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
+	"github.com/meghrazchi/concord/internal/core/resolver/static"
+	"github.com/meghrazchi/concord/internal/core/resolver/system"
+	"github.com/meghrazchi/concord/internal/core/scan/clamd"
+	"github.com/meghrazchi/concord/internal/core/scan/noop"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -54,9 +61,20 @@ const ServiceName = "concord-core"
 var (
 	storeDrivers     = []string{memory.Name, storepg.Name}
 	rateLimitDrivers = []string{ratememory.Name, "valkey"}
-	dispatchDrivers  = []string{"inline", "nats"}
-	keysDrivers      = []string{keysmemory.Name, "local", "openbao"}
+	dispatchDrivers  = []string{dispatchInline, "nats"}
+	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
+	resolverDrivers  = []string{resolverSystem, resolverStatic}
+	scanDrivers      = []string{scanNoop, scanClamd}
 	blobDrivers      = []string{blobmemory.Name, blobpg.Name, "s3"}
+)
+
+// Driver names defined by this package (the drivers have no Name constant).
+const (
+	dispatchInline = "inline"
+	resolverSystem = "system"
+	resolverStatic = "static"
+	scanNoop       = "noop"
+	scanClamd      = "clamd"
 )
 
 // Config is the Mail Core configuration.
@@ -76,6 +94,60 @@ type Config struct {
 	// BlobDriver selects the BlobStore for raw message content
 	// (CONCORD_BLOB_DRIVER).
 	BlobDriver string `env:"BLOB_DRIVER" envDefault:"memory"`
+	// ResolverDriver selects the DNS Resolver (CONCORD_RESOLVER_DRIVER).
+	ResolverDriver string `env:"RESOLVER_DRIVER" envDefault:"system"`
+	// ResolverServer is an optional host:port of the recursive resolver
+	// (CONCORD_RESOLVER_SERVER), for example a local Unbound.
+	ResolverServer string `env:"RESOLVER_SERVER"`
+	// ScanDriver selects the malware Scanner (CONCORD_SCAN_DRIVER).
+	ScanDriver string `env:"SCAN_DRIVER" envDefault:"noop"`
+	// ClamdAddr is the clamd address for CONCORD_SCAN_DRIVER=clamd
+	// (CONCORD_CLAMD_ADDR), for example tcp://clamav:3310.
+	ClamdAddr string `env:"CLAMD_ADDR"`
+	// KeysLocalKEKs is the keyring of CONCORD_KEYS_DRIVER=local
+	// (CONCORD_KEYS_LOCAL_KEKS, "id:base64key,..." with the current key
+	// first). Never logged.
+	KeysLocalKEKs string `env:"KEYS_LOCAL_KEKS"`
+
+	// RelayAddr is the SMTP relay of inline dispatch (CONCORD_RELAY_ADDR),
+	// for example KumoMTA, or Mailpit in development.
+	RelayAddr string `env:"RELAY_ADDR"`
+	// RelayTLS is none, starttls or tls (CONCORD_RELAY_TLS).
+	RelayTLS string `env:"RELAY_TLS" envDefault:"starttls"`
+	// RelayUsername and RelayPassword authenticate to the relay (optional).
+	RelayUsername string `env:"RELAY_USERNAME"`
+	// RelayPassword is never logged.
+	RelayPassword string `env:"RELAY_PASSWORD"`
+	// RelayHelloName is the EHLO name (CONCORD_RELAY_HELLO_NAME).
+	RelayHelloName string `env:"RELAY_HELLO_NAME"`
+
+	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
+	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
+	// OrgHourlyLimit is the per-organization hourly recipient limit
+	// (CONCORD_ORG_HOURLY_LIMIT); 0 uses the policy default.
+	OrgHourlyLimit int `env:"ORG_HOURLY_LIMIT"`
+	// MCPHourlyBudget is the hourly recipient budget of one MCP key
+	// (CONCORD_MCP_HOURLY_BUDGET); 0 uses the policy default.
+	MCPHourlyBudget int `env:"MCP_HOURLY_BUDGET"`
+	// ProbationDailyCap is the daily recipient cap of organizations on
+	// probation (CONCORD_PROBATION_DAILY_CAP); 0 uses the policy default.
+	ProbationDailyCap int `env:"PROBATION_DAILY_CAP"`
+
+	// DNSSPFInclude, DNSReturnPathHost and DNSDMARCRUA shape the DNS plan
+	// of customer domains (CONCORD_DNS_*); empty values use the defaults.
+	DNSSPFInclude string `env:"DNS_SPF_INCLUDE"`
+	// DNSReturnPathHost is the bounce host customers CNAME to.
+	DNSReturnPathHost string `env:"DNS_RETURN_PATH_HOST"`
+	// DNSDMARCRUA is the DMARC aggregate report address.
+	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
+
+	// DevSeedKey is a preset live key seeded at startup with an
+	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
+	// when CONCORD_ENV=prod. Never logged.
+	DevSeedKey string `env:"DEV_SEED_KEY"`
+	// DevSeedDomain is an active sending domain added to the dev seed
+	// (CONCORD_DEV_SEED_DOMAIN).
+	DevSeedDomain string `env:"DEV_SEED_DOMAIN"`
 
 	// DatabaseURL is the PostgreSQL connection string of the postgres drivers
 	// (CONCORD_DATABASE_URL), connecting as concord_app. Required when a
@@ -171,6 +243,8 @@ func (c *Config) Validate() error {
 		{"DISPATCH_DRIVER", c.DispatchDriver, dispatchDrivers, true, ""},
 		{"KEYS_DRIVER", c.KeysDriver, keysDrivers, true, " (keys are lost on restart)"},
 		{"BLOB_DRIVER", c.BlobDriver, blobDrivers, false, " (content is lost on restart)"},
+		{"RESOLVER_DRIVER", c.ResolverDriver, resolverDrivers, false, ""},
+		{"SCAN_DRIVER", c.ScanDriver, scanDrivers, false, ""},
 	}
 	var errs []error
 	for _, ch := range checks {
@@ -188,7 +262,53 @@ func (c *Config) Validate() error {
 		}
 	}
 	errs = append(errs, c.validateDatabase()...)
+	errs = append(errs, c.validateServices()...)
 	return errors.Join(errs...)
+}
+
+// validateServices checks the variables of the selected drivers and the
+// development-only settings.
+func (c *Config) validateServices() []error {
+	var errs []error
+	prod := c.Env == config.EnvProd
+	if c.KeysDriver == keyslocal.Name && strings.TrimSpace(c.KeysLocalKEKs) == "" {
+		errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is required when CONCORD_KEYS_DRIVER=local"))
+	}
+	if c.ScanDriver == scanClamd && strings.TrimSpace(c.ClamdAddr) == "" {
+		errs = append(errs, config.Invalid("CLAMD_ADDR", "is required when CONCORD_SCAN_DRIVER=clamd"))
+	}
+	errs = append(errs, c.validateDispatch()...)
+	if prod && c.ResolverDriver == resolverStatic {
+		errs = append(errs, config.Invalid("RESOLVER_DRIVER", "static is not allowed when CONCORD_ENV=prod"))
+	}
+	if c.MaxMessageBytes < 1024 {
+		errs = append(errs, config.Invalid("MAX_MESSAGE_BYTES", "must be at least 1024"))
+	}
+	if c.DevSeedKey != "" && prod {
+		errs = append(errs, config.Invalid("DEV_SEED_KEY", "is not allowed when CONCORD_ENV=prod"))
+	}
+	if c.DevSeedDomain != "" && c.DevSeedKey == "" {
+		errs = append(errs, config.Invalid("DEV_SEED_DOMAIN", "requires CONCORD_DEV_SEED_KEY"))
+	}
+	return errs
+}
+
+// validateDispatch checks the relay variables of inline dispatch.
+func (c *Config) validateDispatch() []error {
+	if c.DispatchDriver != dispatchInline {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.RelayAddr) == "" {
+		errs = append(errs, config.Invalid("RELAY_ADDR", "is required when CONCORD_DISPATCH_DRIVER=inline"))
+	}
+	if c.KeysDriver == "" {
+		errs = append(errs, config.Invalid("KEYS_DRIVER", "is required when CONCORD_DISPATCH_DRIVER=inline (DKIM keys are sealed)"))
+	}
+	if c.Env == config.EnvProd && c.RelayTLS == "none" {
+		errs = append(errs, config.Invalid("RELAY_TLS", "none is not allowed when CONCORD_ENV=prod"))
+	}
+	return errs
 }
 
 // ErrDriverUnavailable is returned for a known driver name whose
@@ -211,6 +331,10 @@ type Drivers struct {
 	Keys ports.KeyManager
 	// Blobs stores raw message content.
 	Blobs ports.BlobStore
+	// Resolver answers DNS queries for domain verification.
+	Resolver ports.Resolver
+	// Scanner checks message content for malware.
+	Scanner ports.Scanner
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -243,15 +367,23 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 	if d.RateLimiter, err = buildRateLimiter(cfg.RateLimitDriver); err != nil {
 		return Drivers{}, err
 	}
-	// No dispatcher driver exists yet: an empty name disables the port and
-	// every known name reports ErrDriverUnavailable.
-	if err := checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers); err != nil {
-		return Drivers{}, err
+	// inline dispatch is wired by Wire (it needs the use cases); an empty
+	// name disables dispatch and nats is not implemented yet.
+	if cfg.DispatchDriver != dispatchInline {
+		if err := checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers); err != nil {
+			return Drivers{}, err
+		}
 	}
-	if d.Keys, err = buildKeys(cfg.KeysDriver); err != nil {
+	if d.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
 		return Drivers{}, err
 	}
 	if d.Blobs, err = buildBlobs(cfg.BlobDriver, pool); err != nil {
+		return Drivers{}, err
+	}
+	if d.Resolver, err = buildResolver(cfg); err != nil {
+		return Drivers{}, err
+	}
+	if d.Scanner, err = buildScanner(cfg); err != nil {
 		return Drivers{}, err
 	}
 	return d, nil
@@ -267,15 +399,46 @@ func buildRateLimiter(name string) (ports.RateLimiter, error) {
 	return nil, errors.New("CONCORD_RATELIMIT_DRIVER: a driver is required")
 }
 
-func buildKeys(name string) (ports.KeyManager, error) {
-	if name == keysmemory.Name {
+func buildKeys(name, keks string) (ports.KeyManager, error) {
+	switch name {
+	case keysmemory.Name:
 		k, err := keysmemory.New(nil)
 		if err != nil {
 			return nil, fmt.Errorf("CONCORD_KEYS_DRIVER=%s: %w", name, err)
 		}
 		return k, nil
+	case keyslocal.Name:
+		k, err := keyslocal.New(keks)
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_KEYS_LOCAL_KEKS: %w", err)
+		}
+		return k, nil
 	}
 	return nil, checkPlanned("CONCORD_KEYS_DRIVER", name, keysDrivers)
+}
+
+func buildResolver(cfg Config) (ports.Resolver, error) {
+	switch cfg.ResolverDriver {
+	case "", resolverSystem:
+		return system.New(system.Config{Server: cfg.ResolverServer}), nil
+	case resolverStatic:
+		return static.New(), nil
+	}
+	return nil, fmt.Errorf("CONCORD_RESOLVER_DRIVER=%q: unknown driver", cfg.ResolverDriver)
+}
+
+func buildScanner(cfg Config) (ports.Scanner, error) {
+	switch cfg.ScanDriver {
+	case "", scanNoop:
+		return noop.New(), nil
+	case scanClamd:
+		s, err := clamd.New(clamd.Config{Addr: cfg.ClamdAddr, MaxBytes: cfg.MaxMessageBytes})
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_CLAMD_ADDR: %w", err)
+		}
+		return s, nil
+	}
+	return nil, fmt.Errorf("CONCORD_SCAN_DRIVER=%q: unknown driver", cfg.ScanDriver)
 }
 
 func buildBlobs(name string, pool *pgxpool.Pool) (ports.BlobStore, error) {
@@ -317,23 +480,38 @@ func checkPlanned(variable, name string, planned []string) error {
 	}
 }
 
-// Setup returns the service.Setup hook of concord-core: it builds the drivers,
-// registers the store readiness check and the driver shutdown hook. The RPC
-// handlers (internal/core/rpc) will be mounted on the returned mux.
+// Setup returns the service.Setup hook of concord-core: it builds the
+// drivers, wires the use cases, applies the dev seed, starts the outbox
+// relay, and returns the ConnectRPC handler. Shutdown stops the relay before
+// the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
 		d, err := Build(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
-		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
-			return nil, fmt.Errorf("app: %w", err)
+		fail := func(err error) (http.Handler, error) {
+			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
 		}
-		deps.OnShutdown(d.Close)
+		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
+			return fail(fmt.Errorf("app: %w", err))
+		}
+		core, err := Wire(cfg, d, deps.Logger)
+		if err != nil {
+			return fail(err)
+		}
+		if err := core.Seed(ctx, cfg, deps.Logger); err != nil {
+			return fail(err)
+		}
+		stop := core.Start(ctx, deps.Logger)
+		deps.OnShutdown(func(ctx context.Context) error {
+			return errors.Join(stop(ctx), d.Close(ctx))
+		})
 		deps.Logger.InfoContext(ctx, "drivers ready",
 			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
-			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver)
-		return http.NewServeMux(), nil
+			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver,
+			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver)
+		return core.Handler, nil
 	}
 }
 
@@ -341,10 +519,13 @@ func Setup(cfg Config) service.Setup {
 type Options struct {
 	// Program carries the I/O and test hooks; Name and Setup are set by Main.
 	Program service.Program
+	// Args are the command-line arguments after the program name. Empty
+	// runs the server; "migrate" and "bootstrap" run a one-shot command.
+	Args []string
 }
 
-// Main loads the Mail Core configuration and runs concord-core. It returns the
-// process exit code.
+// Main loads the Mail Core configuration and runs concord-core, or the
+// subcommand named by opts.Args. It returns the process exit code.
 func Main(ctx context.Context, opts Options) int {
 	p := opts.Program
 	p.Name = ServiceName
@@ -355,6 +536,9 @@ func Main(ctx context.Context, opts Options) int {
 	}
 	if err := config.Load(&cfg, loadOpts...); err != nil {
 		return service.ReportConfigError(p, err)
+	}
+	if len(opts.Args) > 0 {
+		return runCommand(ctx, p, cfg, opts.Args)
 	}
 	return service.RunProgram(ctx, p, cfg.Base, Setup(cfg))
 }
