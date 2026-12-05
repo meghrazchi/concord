@@ -28,6 +28,7 @@ func newMessage(t *testing.T, orgID model.OrgID) model.Message {
 		},
 		Tags:      []string{"receipt"},
 		SizeBytes: 2048,
+		BlobKey:   "mime/raw-0001.eml",
 		CreatedAt: base,
 	}
 }
@@ -79,6 +80,7 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		assert.Equal(t, m.SubjectSHA256, got.SubjectSHA256)
 		assert.Equal(t, m.Tags, got.Tags)
 		assert.Equal(t, m.SizeBytes, got.SizeBytes)
+		assert.Equal(t, m.BlobKey, got.BlobKey)
 		sameTime(t, m.CreatedAt, got.CreatedAt)
 		require.Len(t, got.Recipients, 2)
 		assert.ElementsMatch(t, m.Recipients, got.Recipients)

@@ -51,6 +51,11 @@ func TestConfigValidation(t *testing.T) {
 		"ratelimit memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres"}, "CONCORD_RATELIMIT_DRIVER",
 		},
+		"unknown blob driver": {map[string]string{"CONCORD_BLOB_DRIVER": "gcs"}, "CONCORD_BLOB_DRIVER"},
+		"blob memory in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey"},
+			"CONCORD_BLOB_DRIVER",
+		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -64,14 +69,15 @@ func TestConfigValidation(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
-	_, err := load(t, map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey"})
-	require.NoError(t, err, "postgres and valkey are valid names in prod")
+	_, err := load(t, map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3"})
+	require.NoError(t, err, "postgres, valkey and s3 are valid names in prod")
 }
 
 func TestBuildMemory(t *testing.T) {
 	t.Parallel()
-	d, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory"})
+	d, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory"})
 	require.NoError(t, err)
+	require.NotNil(t, d.Blobs)
 	require.NotNil(t, d.Stores.Organizations)
 	require.NotNil(t, d.Stores.Credentials)
 	require.NotNil(t, d.Stores.Domains)
@@ -87,7 +93,7 @@ func TestBuildMemory(t *testing.T) {
 	assert.Nil(t, d.Keys)
 	require.NoError(t, d.Close(t.Context()))
 
-	d, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory"})
+	d, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "memory"})
 	require.NoError(t, err)
 	ct, err := d.Keys.Encrypt(t.Context(), []byte("x"), []byte("aad"))
 	require.NoError(t, err)
@@ -114,6 +120,9 @@ func TestBuildErrors(t *testing.T) {
 		"valkey not yet":     {app.Config{StoreDriver: "memory", RateLimitDriver: "valkey"}, true, "CONCORD_RATELIMIT_DRIVER=valkey"},
 		"unknown ratelimit":  {app.Config{StoreDriver: "memory", RateLimitDriver: "x"}, false, "CONCORD_RATELIMIT_DRIVER"},
 		"no ratelimit":       {app.Config{StoreDriver: "memory"}, false, "CONCORD_RATELIMIT_DRIVER"},
+		"s3 not yet":         {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "s3"}, true, "CONCORD_BLOB_DRIVER=s3"},
+		"unknown blob":       {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "x"}, false, "CONCORD_BLOB_DRIVER"},
+		"no blob":            {app.Config{StoreDriver: "memory", RateLimitDriver: "memory"}, false, "CONCORD_BLOB_DRIVER"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

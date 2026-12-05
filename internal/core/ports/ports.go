@@ -311,6 +311,35 @@ type Transactor interface {
 	InTenantTx(ctx context.Context, orgID model.OrgID, fn func(ctx context.Context, tx Stores) error) error
 }
 
+// MaxBlobKeyLength bounds a BlobStore key.
+const MaxBlobKeyLength = 256
+
+// BlobStore keeps raw message content (assembled MIME) out of the ledger:
+// MessageStore records only metadata and model.Message.BlobKey points here.
+// Production uses S3-compatible object storage with server-side encryption;
+// the memory driver serves tests and local development. Blobs are immutable
+// once written. The contract suite is porttest.RunBlobStoreSuite.
+//
+// Keys are chosen by the caller (the message ID for raw MIME), contain only
+// [A-Za-z0-9._/-], do not start with "/" and are at most MaxBlobKeyLength
+// bytes. Blobs are tenant-scoped: the same key in two organizations names two
+// blobs, and a blob of another organization is reported as ErrNotFound.
+type BlobStore interface {
+	// Put reads r to the end and stores it as key in orgID. It returns the
+	// number of bytes stored. Nothing is stored when it fails. Errors:
+	// ErrConflict when key exists in orgID; ErrInvalid for an empty orgID,
+	// a malformed key, maxBytes <= 0, or content longer than maxBytes (the
+	// error is then a *model.ValidationError on field "content");
+	// ErrUnavailable when the backend cannot be reached.
+	Put(ctx context.Context, orgID model.OrgID, key string, r io.Reader, maxBytes int64) (int64, error)
+	// Get opens the blob for reading; the caller closes it. Errors:
+	// ErrNotFound; ErrInvalid for a malformed key.
+	Get(ctx context.Context, orgID model.OrgID, key string) (io.ReadCloser, error)
+	// Delete removes the blob (retention jobs, erasure requests). Errors:
+	// ErrNotFound; ErrInvalid for a malformed key.
+	Delete(ctx context.Context, orgID model.OrgID, key string) error
+}
+
 // Pinger is implemented by drivers that can check their backend; the
 // composition root registers it as a readiness check.
 type Pinger interface {
