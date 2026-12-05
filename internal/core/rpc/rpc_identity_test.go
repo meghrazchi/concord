@@ -482,3 +482,14 @@ func TestIdentMount(t *testing.T) {
 	require.Error(t, rpc.Mount(newIdentServeMux(), rpc.Services{}))
 	require.NoError(t, rpc.Mount(newIdentServeMux(), rpc.Services{Authenticator: identStubAuth{}}), "no handlers is allowed")
 }
+
+func TestIdentReadLimit(t *testing.T) {
+	t.Parallel()
+	srv := newIdentMux(t, identStubAuth{err: model.ErrUnauthenticated})
+	client := corev1connect.NewCredentialServiceClient(srv.Client(), srv.URL)
+	_, err := client.CreateCredential(t.Context(), identAuthed("", &corev1.CreateCredentialRequest{
+		Name: strings.Repeat("x", rpc.IdentityReadMaxBytes),
+	}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err), "%v", err)
+}

@@ -9,11 +9,16 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 )
 
-// DefaultReadMaxBytes bounds one request message (raw submissions arrive in
-// 1 MiB frames; a SendMessage with attachments stays below the 25 MiB
-// message limit plus encoding overhead). Callers may override it with
-// connect.WithReadMaxBytes in Mount's options.
+// DefaultReadMaxBytes bounds one MessageService request message (raw
+// submissions arrive in 1 MiB frames; a SendMessage with attachments stays
+// below the 25 MiB message limit plus encoding overhead).
 const DefaultReadMaxBytes = 40 << 20
+
+// IdentityReadMaxBytes bounds one request message of the credential, domain,
+// suppression and audit services, whose messages are small. Connect reads a
+// unary body before the authentication interceptor runs, so this is also the
+// most an unauthenticated caller can make the core buffer per request.
+const IdentityReadMaxBytes = 1 << 20
 
 // Services are the Mail Core handlers Mount serves. Nil handlers are not
 // mounted.
@@ -34,15 +39,20 @@ type Services struct {
 
 // Mount registers every non-nil handler of s on mux behind the
 // authentication interceptor, which runs after any interceptor passed in
-// opts (so tracing and metrics see authentication failures).
+// opts (so tracing and metrics see authentication failures). Requests are
+// bounded by IdentityReadMaxBytes, MessageService requests by
+// DefaultReadMaxBytes; a connect.WithReadMaxBytes in opts overrides both.
 func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
 	if mux == nil || s.Authenticator == nil {
 		return errors.New("rpc: a mux and an Authenticator are required")
 	}
-	all := make([]connect.HandlerOption, 0, len(opts)+2)
-	all = append(all, connect.WithReadMaxBytes(DefaultReadMaxBytes))
-	all = append(all, opts...)
-	all = append(all, connect.WithInterceptors(NewAuthInterceptor(s.Authenticator)))
+	withLimit := func(limit int) []connect.HandlerOption {
+		out := make([]connect.HandlerOption, 0, len(opts)+2)
+		out = append(out, connect.WithReadMaxBytes(limit))
+		out = append(out, opts...)
+		return append(out, connect.WithInterceptors(NewAuthInterceptor(s.Authenticator)))
+	}
+	all := withLimit(IdentityReadMaxBytes)
 	if s.Credentials != nil {
 		mux.Handle(corev1connect.NewCredentialServiceHandler(s.Credentials, all...))
 	}
@@ -56,7 +66,7 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 		mux.Handle(corev1connect.NewAuditServiceHandler(s.Audit, all...))
 	}
 	if s.Messages != nil {
-		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, all...))
+		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
 	return nil
 }
