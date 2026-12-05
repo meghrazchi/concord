@@ -223,7 +223,7 @@ func TestInternalErrorsAreLoggedWithoutContent(t *testing.T) {
 	assert.NotContains(t, out, "ana@example.org")
 }
 
-const raw = "From: billing@acme.com\r\nSubject: hi\r\n\r\nline one\r\nline two\r\n"
+const raw = "From: billing@acme.com\r\nSubject: hi\r\nMessage-ID: <x@acme.com>\r\nDate: Sat, 05 Dec 2026 09:59:00 +0000\r\n\r\nline one\r\nline two\r\n"
 
 func submit(t *testing.T, c corev1connect.MessageServiceClient, token string, frames ...*corev1.SubmitMessageRequest) (*connect.Response[corev1.SubmitMessageResponse], error) {
 	t.Helper()

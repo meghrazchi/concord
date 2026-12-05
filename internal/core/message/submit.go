@@ -83,6 +83,16 @@ type rawHeader struct {
 	subject             string
 	listUnsubscribe     string
 	listUnsubscribePost string
+	hasMessageID        bool
+	hasDate             bool
+	hasBcc              bool
+}
+
+// singleHeaders are the fields RFC 5322 §3.6 allows at most once. A second
+// copy could show one value to the reader and another to filters, or slip
+// past the DKIM signature, so such messages are refused.
+var singleHeaders = []string{
+	"Date", "Sender", "Reply-To", "To", "Cc", "Message-Id", "In-Reply-To", "References", "Subject",
 }
 
 func parseRawHeader(raw []byte) (rawHeader, error) {
@@ -102,12 +112,60 @@ func parseRawHeader(raw []byte) (rawHeader, error) {
 	if err != nil {
 		return rawHeader{}, notAligned("the From header address is invalid")
 	}
+	for _, name := range singleHeaders {
+		if len(msg.Header[name]) > 1 {
+			return rawHeader{}, model.Invalid("content", "the message has more than one "+name+" header")
+		}
+	}
 	return rawHeader{
 		from:                from,
 		subject:             msg.Header.Get("Subject"),
 		listUnsubscribe:     msg.Header.Get("List-Unsubscribe"),
 		listUnsubscribePost: msg.Header.Get("List-Unsubscribe-Post"),
+		hasMessageID:        len(msg.Header["Message-Id"]) > 0,
+		hasDate:             len(msg.Header["Date"]) > 0,
+		hasBcc:              len(msg.Header["Bcc"]) > 0,
 	}, nil
+}
+
+// prepareRaw returns the message to store: raw without its Bcc field (it
+// would reveal the blind recipients to everyone) and with Message-ID and Date
+// added when they are missing. Every other byte is kept unchanged.
+func prepareRaw(raw []byte, hdr rawHeader, id model.MessageID, date time.Time) []byte {
+	if !hdr.hasBcc && hdr.hasMessageID && hdr.hasDate {
+		return raw
+	}
+	var b bytes.Buffer
+	b.Grow(len(raw) + 128)
+	if !hdr.hasMessageID {
+		b.WriteString("Message-ID: <" + string(id) + "@" + model.EmailDomain(hdr.from) + ">\r\n")
+	}
+	if !hdr.hasDate {
+		b.WriteString("Date: " + date.Format(time.RFC1123Z) + "\r\n")
+	}
+	end := bytes.Index(raw, []byte("\r\n\r\n"))
+	if end < 0 {
+		end = len(raw) // a message without a body
+	} else {
+		end += 2
+	}
+	skipping := false
+	for rest := raw[:end]; len(rest) > 0; {
+		line := rest
+		if i := bytes.Index(rest, []byte("\r\n")); i >= 0 {
+			line = rest[:i+2]
+		}
+		rest = rest[len(line):]
+		if line[0] != ' ' && line[0] != '\t' {
+			name, _, _ := bytes.Cut(line, []byte(":"))
+			skipping = strings.EqualFold(strings.TrimRight(string(name), " \t"), "Bcc")
+		}
+		if !skipping {
+			b.Write(line)
+		}
+	}
+	b.Write(raw[end:])
+	return b.Bytes()
 }
 
 type canonicalSubmit struct {
@@ -118,8 +176,10 @@ type canonicalSubmit struct {
 }
 
 // SubmitMessage accepts a raw RFC 5322 message (SMTP submission). The bytes
-// are stored unchanged; only CRLF framing, the size limit and the From
-// header are checked here, every other rule is a policy gate.
+// are stored unchanged except that a Bcc field is removed and a missing
+// Message-ID or Date is added; CRLF framing, the size limit, the From header
+// and single-instance headers are checked here, every other rule is a policy
+// gate.
 func (s *Service) SubmitMessage(ctx context.Context, env Envelope, body io.Reader) (Result, error) {
 	stream, err := normalizeStream(env.Stream)
 	if err != nil {
@@ -165,7 +225,7 @@ func (s *Service) SubmitMessage(ctx context.Context, env Envelope, body io.Reade
 			Principal: p, Stream: stream, From: hdr.from, EnvelopeFrom: mailFrom,
 			ListUnsubscribe: hdr.listUnsubscribe, ListUnsubscribePost: hdr.listUnsubscribePost,
 		},
-		content: func(model.MessageID, time.Time) []byte { return raw },
+		content: func(id model.MessageID, now time.Time) []byte { return prepareRaw(raw, hdr, id, now) },
 	}
 	return s.accept(ctx, &in)
 }

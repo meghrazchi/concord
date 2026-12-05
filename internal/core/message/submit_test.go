@@ -3,6 +3,7 @@ package message_test
 import (
 	"errors"
 	"io"
+	"net/mail"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -20,6 +21,7 @@ const raw = "From: Billing <billing@acme.com>\r\n" +
 	"To: ana@example.org\r\n" +
 	"Subject: Receipt\r\n" +
 	"Message-ID: <abc@acme.com>\r\n" +
+	"Date: Sat, 05 Dec 2026 09:59:00 +0000\r\n" +
 	"\r\n" +
 	"Thanks.\r\n"
 
@@ -81,6 +83,10 @@ func TestSubmitRejections(t *testing.T) {
 		{"no key", func(e *message.Envelope) { e.IdempotencyKey = "" }, raw, reason.InvalidArgument},
 		{"bad stream", func(e *message.Envelope) { e.Stream = "bulk" }, raw, reason.InvalidArgument},
 		{"marketing without unsubscribe", func(e *message.Envelope) { e.Stream = model.StreamMarketing }, raw, reason.ComplianceMissing},
+		{"two subjects", nil, "From: billing@acme.com\r\nSubject: a\r\nSubject: b\r\n\r\nx\r\n", reason.InvalidArgument},
+		{"two to headers", nil, "From: billing@acme.com\r\nTo: a@x.org\r\nto: b@x.org\r\n\r\nx\r\n", reason.InvalidArgument},
+		{"two reply-to headers", nil, "From: billing@acme.com\r\nReply-To: a@x.org\r\nReply-To: b@x.org\r\n\r\nx\r\n", reason.InvalidArgument},
+		{"two message ids", nil, "From: billing@acme.com\r\nMessage-ID: <a@acme.com>\r\nMessage-Id: <b@acme.com>\r\n\r\nx\r\n", reason.InvalidArgument},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,6 +101,47 @@ func TestSubmitRejections(t *testing.T) {
 			assert.Empty(t, f.outbox(t))
 		})
 	}
+}
+
+func TestSubmitRewritesHeaders(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, body string
+		wantBody   string
+	}{
+		{"bcc removed, folded too", "From: billing@acme.com\r\nBcc: secret@x.org,\r\n\tother@x.org\r\nTo: ana@example.org\r\n" +
+			"BCC: third@x.org\r\nMessage-ID: <m@acme.com>\r\nDate: Sat, 05 Dec 2026 09:59:00 +0000\r\n\r\nBcc: kept in the body\r\n",
+			"Bcc: kept in the body\r\n"},
+		{"missing message-id and date added", "From: billing@acme.com\r\nTo: ana@example.org\r\n\r\nHi\r\n", "Hi\r\n"},
+		{"header only", "From: billing@acme.com\r\nBcc: secret@x.org\r\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			res, err := f.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader(tc.body))
+			require.NoError(t, err)
+			stored := f.blob(t, orgA, res.MessageID)
+			assert.NotContains(t, stored, "secret@x.org")
+			assert.NotContains(t, stored, "other@x.org")
+			assert.NotContains(t, stored, "third@x.org")
+			msg, err := mail.ReadMessage(strings.NewReader(stored))
+			require.NoError(t, err)
+			assert.Len(t, msg.Header["Message-Id"], 1)
+			assert.Len(t, msg.Header["Date"], 1)
+			_, err = msg.Header.Date()
+			require.NoError(t, err)
+			assert.Equal(t, "billing@acme.com", msg.Header.Get("From"))
+			body, err := io.ReadAll(msg.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantBody, string(body))
+		})
+	}
+
+	f := newFixture(t)
+	res, err := f.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader("From: billing@acme.com\r\n\r\nHi\r\n"))
+	require.NoError(t, err)
+	assert.Contains(t, f.blob(t, orgA, res.MessageID), "Message-ID: <"+string(res.MessageID)+"@acme.com>\r\n")
 }
 
 func TestSubmitMarketingCompliant(t *testing.T) {

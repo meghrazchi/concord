@@ -68,3 +68,28 @@ func FuzzCompose(f *testing.F) {
 		assert.Equal(t, 1, strings.Count(strings.ToLower(header), "\r\nsubject:"), "exactly one Subject")
 	})
 }
+
+func FuzzPrepareRaw(f *testing.F) {
+	for _, s := range []string{
+		"From: a@acme.com\r\nBcc: x@y.org\r\n\r\nx\r\n", "From: a@acme.com\r\nBcc: x@y.org,\r\n z@y.org\r\n",
+		"From: a@acme.com\r\nMessage-ID: <m@acme.com>\r\nDate: Thu, 01 Jan 1970 00:00:00 +0000\r\n\r\n",
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		raw, err := readRaw(bytes.NewReader(in), 1<<16)
+		if err != nil {
+			return
+		}
+		h, err := parseRawHeader(raw)
+		if err != nil {
+			return
+		}
+		out := prepareRaw(raw, h, "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2V", time.Unix(0, 0).UTC())
+		again, err := parseRawHeader(out)
+		require.NoError(t, err, "the prepared message still parses")
+		assert.False(t, again.hasBcc, "Bcc removed")
+		assert.True(t, again.hasMessageID && again.hasDate, "Message-ID and Date present")
+		assert.Equal(t, h.from, again.from)
+	})
+}
