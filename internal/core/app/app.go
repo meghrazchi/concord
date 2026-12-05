@@ -464,8 +464,10 @@ type Drivers struct {
 	StorePinger ports.Pinger
 	// RateLimiter enforces quotas and rate limits.
 	RateLimiter ports.RateLimiter
-	// RateLimiterPinger checks the rate limiter's backend for /readyz; nil
-	// when it has none (memory).
+	// RateLimiterPinger checks the rate limiter's backend; nil when it has
+	// none (memory). It is an advisory /readyz check: a rate-limiter outage
+	// refuses sends (the policy gates fail closed) but must not pull the
+	// whole Mail Core out of service.
 	RateLimiterPinger ports.Pinger
 	// Dispatcher is nil when dispatch is disabled.
 	Dispatcher ports.Dispatcher
@@ -536,8 +538,8 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 }
 
 // buildRateLimiter sets d.RateLimiter and, for valkey, its pinger and
-// close. The valkey client connects lazily: an unreachable server fails
-// /readyz, not Build.
+// close. The valkey client connects lazily: an unreachable server shows as
+// a degraded /readyz check and refused sends, not a failed Build.
 func buildRateLimiter(cfg Config, d *Drivers) error {
 	switch name := cfg.RateLimitDriver; name {
 	case ratememory.Name:
@@ -663,7 +665,10 @@ func Setup(cfg Config) service.Setup {
 			return fail(fmt.Errorf("app: %w", err))
 		}
 		if d.RateLimiterPinger != nil {
-			if err := deps.Health.Register("ratelimit", d.RateLimiterPinger.Ping); err != nil {
+			// Advisory: only sends need the rate limiter, and they fail closed
+			// on their own. Gating readiness on it would remove every core
+			// pod from the Service during a Valkey outage (ARCHITECTURE §6).
+			if err := deps.Health.RegisterAdvisory("ratelimit", d.RateLimiterPinger.Ping); err != nil {
 				return fail(fmt.Errorf("app: %w", err))
 			}
 		}

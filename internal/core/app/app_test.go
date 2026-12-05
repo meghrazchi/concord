@@ -182,6 +182,14 @@ func TestConfigValkey(t *testing.T) {
 		"prod skip verify": {
 			prod(map[string]string{"CONCORD_VALKEY_URL": "valkeys://:secretpw@valkey.internal?skip_verify=true"}), "skip_verify",
 		},
+		// Regression: master_set built a Sentinel client with plaintext,
+		// unauthenticated sentinel connections that passed the prod rules.
+		"prod sentinel": {
+			prod(map[string]string{"CONCORD_VALKEY_URL": "valkeys://:secretpw@sentinel.example:26379/0?master_set=mymaster"}), "CONCORD_VALKEY_URL",
+		},
+		"extra address": {
+			map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_VALKEY_URL": "valkey://:secretpw@h?addr=other:6379"}, "CONCORD_VALKEY_URL",
+		},
 	} {
 		_, err := load(t, tc.env)
 		require.ErrorIs(t, err, config.ErrInvalid, name)
@@ -198,7 +206,7 @@ func TestBuildValkeyConnectsLazily(t *testing.T) {
 		StoreDriver: "memory", RateLimitDriver: "valkey", BlobDriver: "memory",
 		ValkeyURL: "valkey://127.0.0.1:1", ValkeyPoolSize: 1, ValkeyTimeout: 50 * time.Millisecond, ValkeyDialTimeout: 50 * time.Millisecond,
 	})
-	require.NoError(t, err, "an unreachable server fails readiness, not Build")
+	require.NoError(t, err, "an unreachable server degrades readiness, not Build")
 	require.NotNil(t, d.RateLimiter)
 	require.NotNil(t, d.RateLimiterPinger)
 	require.ErrorIs(t, d.RateLimiterPinger.Ping(t.Context()), model.ErrUnavailable)
@@ -236,8 +244,11 @@ func TestMainRunsCoreWithValkeyReadiness(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, `"ratelimit":"ok"`)
 	m.SetError("ERR down")
-	status, _ = ready()
-	assert.Equal(t, http.StatusServiceUnavailable, status, "readiness fails when Valkey does")
+	status, body = ready()
+	// A Valkey outage refuses sends (fail closed) but must not pull every
+	// core pod from the Service: the check is reported, not gating.
+	assert.Equal(t, http.StatusOK, status, "the core stays ready when Valkey fails")
+	assert.Contains(t, body, `"ratelimit":"degraded"`)
 	cancel()
 	assert.Equal(t, service.ExitOK, <-code)
 }
