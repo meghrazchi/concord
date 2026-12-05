@@ -452,7 +452,9 @@ type identStubAuth struct {
 	err error
 }
 
-func (a identStubAuth) Authenticate(context.Context, string) (model.Principal, error) { return a.p, a.err }
+func (a identStubAuth) Authenticate(context.Context, string) (model.Principal, error) {
+	return a.p, a.err
+}
 
 func TestIdentInterceptorFailures(t *testing.T) {
 	t.Parallel()
