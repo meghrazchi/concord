@@ -61,7 +61,7 @@ func TestMain(m *testing.M) {
 func newLimiter(t *testing.T, clk ports.Clock) *valkey.Limiter {
 	t.Helper()
 	n := db.Add(1) % 64
-	l, err := valkey.New(valkey.Config{URL: fmt.Sprintf("valkey://:%s@%s/%d", password, addr, n)}, clk)
+	l, err := valkey.New(valkey.Config{URL: fmt.Sprintf("valkey://:%s@%s/%d", password, addr, n), Timeout: 5 * time.Second}, clk)
 	require.NoError(t, err)
 	t.Cleanup(l.Close)
 	return l
@@ -79,17 +79,20 @@ func TestConcurrentCallersNeverExceedTheLimit(t *testing.T) {
 	t.Parallel()
 	l := newLimiter(t, clock.Real{})
 	limit := ports.RateLimit{Limit: 250, Window: time.Hour}
-	var granted atomic.Int64
+	var granted, failed atomic.Int64
 	var wg sync.WaitGroup
 	for range 1000 {
 		wg.Go(func() {
 			d, err := l.Allow(context.Background(), "integration:shared", limit, 1)
-			if err == nil && d.Allowed {
+			if err != nil {
+				failed.Add(1)
+			} else if d.Allowed {
 				granted.Add(1)
 			}
 		})
 	}
 	wg.Wait()
+	require.Zero(t, failed.Load())
 	assert.Equal(t, int64(limit.Limit), granted.Load())
 }
 

@@ -26,7 +26,9 @@ var base = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 func newLimiter(t *testing.T, addr string, clk ports.Clock, mod ...func(*Config)) *Limiter {
 	t.Helper()
-	cfg := Config{URL: "valkey://" + addr}
+	// A generous timeout keeps loaded CI runners (-race, stress runs) from
+	// failing calls; the timeout tests set their own.
+	cfg := Config{URL: "valkey://" + addr, Timeout: 5 * time.Second}
 	for _, m := range mod {
 		m(&cfg)
 	}
@@ -106,18 +108,21 @@ func TestConcurrentCallersNeverExceedTheLimit(t *testing.T) {
 	m := miniredis.RunT(t)
 	l := newLimiter(t, m.Addr(), clock.Real{})
 	limit := ports.RateLimit{Limit: 100, Window: time.Hour}
-	var granted atomic.Int64
+	var granted, failed atomic.Int64
 	var wg sync.WaitGroup
 	for i := range 200 {
 		wg.Go(func() {
 			n := 1 + i%3
 			d, err := l.Allow(context.Background(), "shared", limit, n)
-			if err == nil && d.Allowed {
+			if err != nil {
+				failed.Add(1)
+			} else if d.Allowed {
 				granted.Add(int64(n))
 			}
 		})
 	}
 	wg.Wait()
+	require.Zero(t, failed.Load())
 	assert.LessOrEqual(t, granted.Load(), int64(limit.Limit))
 	assert.Equal(t, "100", m.HGet("rl:shared", "u"), "the units stored are the units granted")
 	assert.Equal(t, int64(100), granted.Load())

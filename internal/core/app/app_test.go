@@ -211,6 +211,7 @@ func TestMainRunsCoreWithValkeyReadiness(t *testing.T) {
 	env := baseEnv()
 	env["CONCORD_RATELIMIT_DRIVER"] = "valkey"
 	env["CONCORD_VALKEY_URL"] = "valkey://" + m.Addr()
+	env["CONCORD_VALKEY_TIMEOUT"] = "5s" // loaded CI runners
 	ctx, cancel := context.WithCancel(t.Context())
 	admin := make(chan net.Addr, 1)
 	code := make(chan int, 1)
