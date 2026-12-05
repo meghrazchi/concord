@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -187,9 +188,19 @@ type CreatedCredential struct {
 	Secret string `json:"secret"`
 }
 
-// String redacts the secret so the value cannot leak through logging.
+// String redacts the secret in %v and %s output. GoString and LogValue do the
+// same for %#v and slog. encoding/json still emits the Secret field, so never
+// marshal this value into logs.
 func (c CreatedCredential) String() string {
 	return "CreatedCredential{id: " + c.Credential.ID + ", secret: [REDACTED]}"
+}
+
+// GoString redacts the secret in %#v output.
+func (c CreatedCredential) GoString() string { return c.String() }
+
+// LogValue redacts the secret when the value is logged with log/slog.
+func (c CreatedCredential) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("id", c.Credential.ID), slog.String("secret", "[REDACTED]"))
 }
 
 // ToolResult is the answer to InvokeTool.

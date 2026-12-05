@@ -6,7 +6,7 @@ Create a key of kind `mcp` with only the scopes the agent needs (see [docs/MCP_A
 curl -X POST https://api.concord.example/v1/credentials \
   -H "Authorization: Bearer $CONCORD_API_KEY" -H "Idempotency-Key: $(uuidgen)" \
   -H "Content-Type: application/json" \
-  -d '{"name":"claude-desktop","kind":"mcp","scopes":["send","read"]}'
+  -d '{"name":"claude-desktop","kind":"mcp","scopes":["send:tx","send:read","dns:read","suppression:read"]}'
 ```
 
 The key is shown once. Keep it out of source control.

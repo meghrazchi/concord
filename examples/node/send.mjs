@@ -32,7 +32,9 @@ for (let attempt = 0; attempt <= 3; attempt++) {
   const problem = await res.json().catch(() => ({}));
   // Retry only 429/503; the same Idempotency-Key makes the retry safe.
   if ((res.status === 429 || res.status === 503) && attempt < 3) {
-    const wait = Number(res.headers.get("retry-after") ?? 2 ** attempt);
+    const header = res.headers.get("retry-after");
+    // Retry-After may be an HTTP date; fall back to exponential backoff then.
+    const wait = header && /^\d+$/.test(header.trim()) ? Math.min(Number(header), 60) : 2 ** attempt;
     await new Promise((r) => setTimeout(r, wait * 1000));
     continue;
   }

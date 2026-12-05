@@ -2,6 +2,7 @@
 // CONCORD_WEBHOOK_SECRET=whsec_... node verify-webhook.mjs   (listens on :8000)
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
 
 const TOLERANCE_SECONDS = 300;
 const MAX_BODY = 1 << 20;
@@ -24,8 +25,12 @@ export function verify(secret, header, body, now = Date.now() / 1000) {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const secret = process.env.CONCORD_WEBHOOK_SECRET;
+  if (!secret) {
+    console.error("set CONCORD_WEBHOOK_SECRET");
+    process.exit(1);
+  }
   createServer(async (req, res) => {
     const chunks = [];
     let size = 0;

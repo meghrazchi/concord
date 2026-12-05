@@ -11,7 +11,9 @@ base="${CONCORD_API_URL:-https://api.concord.example}"
 # A fresh key per logical send; reuse it when retrying the same send.
 idem="$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)"
 
-payload="$(printf '{"from":"%s","to":["%s"],"subject":"Hello from Concord","text":"It works."}' "$FROM" "$TO")"
+command -v jq >/dev/null || { echo "jq is required to build the JSON payload safely" >&2; exit 1; }
+payload="$(jq -n --arg from "$FROM" --arg to "$TO" \
+  '{from: $from, to: [$to], subject: "Hello from Concord", text: "It works."}')"
 
 response="$(curl --fail-with-body --silent --show-error --max-time 30 \
   -X POST "$base/v1/send/transactional" \

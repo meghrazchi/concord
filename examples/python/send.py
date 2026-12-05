@@ -16,6 +16,13 @@ BASE = os.environ.get("CONCORD_API_URL", "https://api.concord.example")
 KEY = os.environ["CONCORD_API_KEY"]
 
 
+def backoff(retry_after, attempt):
+    """Seconds to wait: Retry-After when it is an integer, else exponential."""
+    if retry_after is not None and retry_after.strip().isdigit():
+        return min(int(retry_after), 60)
+    return 2 ** attempt
+
+
 def request(method, path, body=None, idempotency_key=None, retries=3):
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Authorization": f"Bearer {KEY}", "Accept": "application/json"}
@@ -30,13 +37,20 @@ def request(method, path, body=None, idempotency_key=None, retries=3):
                 raw = resp.read()
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as err:
-            problem = json.loads(err.read() or b"{}")
+            try:
+                problem = json.loads(err.read() or b"{}")
+            except ValueError:
+                problem = {}
+            if not isinstance(problem, dict):
+                problem = {}
             # Retry only 429/503, and only because the Idempotency-Key makes it safe.
             if err.code in (429, 503) and idempotency_key and attempt < retries:
-                time.sleep(float(err.headers.get("Retry-After", 2 ** attempt)))
+                time.sleep(backoff(err.headers.get("Retry-After"), attempt))
                 continue
             sys.exit(f"{err.code} {problem.get('reason')}: {problem.get('detail')} "
                      f"(request_id={problem.get('request_id')})")
+        except urllib.error.URLError as err:
+            sys.exit(f"network error: {err.reason}")
 
 
 def main():

@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOLERANCE = 300  # seconds
 MAX_BODY = 1 << 20
+SECRET = b""
 
 
 def verify(secret: bytes, header: str, body: bytes, now: float | None = None) -> bool:
@@ -21,8 +22,8 @@ def verify(secret: bytes, header: str, body: bytes, now: float | None = None) ->
         key, _, value = part.strip().partition("=")
         if key == "t" and value.isdigit():
             timestamp = int(value)
-        elif key == "v1":
-            signatures.append(value)
+        elif key == "v1" and len(value) == 64 and all(c in "0123456789abcdef" for c in value.lower()):
+            signatures.append(value.lower())
     if timestamp is None or not signatures or abs(now - timestamp) > TOLERANCE:
         return False
     expected = hmac.new(secret, f"{timestamp}.".encode() + body, hashlib.sha256).hexdigest()
@@ -32,11 +33,16 @@ def verify(secret: bytes, header: str, body: bytes, now: float | None = None) ->
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            return self._reply(411)
+        if length < 0:
+            return self._reply(400)
         if length > MAX_BODY:
             return self._reply(413)
         body = self.rfile.read(length)
-        secret = os.environ["CONCORD_WEBHOOK_SECRET"].encode()
+        secret = SECRET
         if not verify(secret, self.headers.get("X-Concord-Signature", ""), body):
             return self._reply(401)
         # De-duplicate on X-Concord-Event-Id: delivery is at least once.
@@ -50,4 +56,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if not os.environ.get("CONCORD_WEBHOOK_SECRET"):
+        raise SystemExit("set CONCORD_WEBHOOK_SECRET")
+    SECRET = os.environ["CONCORD_WEBHOOK_SECRET"].encode()
     HTTPServer(("", 8000), Handler).serve_forever()

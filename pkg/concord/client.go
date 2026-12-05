@@ -75,7 +75,9 @@ type Option func(*Client)
 // http is accepted only for loopback hosts unless WithAllowInsecureHTTP is set.
 func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = strings.TrimRight(u, "/") } }
 
-// WithHTTPClient sets the HTTP client; its Timeout and Transport are kept.
+// WithHTTPClient sets the HTTP client; its Timeout and Transport are kept. Set a
+// Timeout on the client or pass a context with a deadline on every call: a
+// client with neither (such as http.DefaultClient) waits indefinitely.
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
 
 // WithRetry sets the maximum number of retries after the first attempt

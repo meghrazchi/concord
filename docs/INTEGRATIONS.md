@@ -96,7 +96,7 @@ def verify(secret: bytes, header: str, body: bytes, tolerance=300) -> bool:
     for part in header.split(","):
         k, _, v = part.strip().partition("=")
         if k == "t" and v.isdigit(): ts = int(v)
-        elif k == "v1": sigs.append(v)
+        elif k == "v1" and len(v) == 64 and all(c in "0123456789abcdef" for c in v.lower()): sigs.append(v.lower())
     if ts is None or not sigs or abs(time.time() - ts) > tolerance: return False
     want = hmac.new(secret, f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
     return any(hmac.compare_digest(want, s) for s in sigs)

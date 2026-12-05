@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -159,4 +160,17 @@ func ExampleVerify() {
 	header := webhook.Sign(secret, body, at)
 	fmt.Println(webhook.Verify(secret, header, body, at.Add(time.Minute), 0))
 	// Output: <nil>
+}
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
+func TestMiddlewareBodyReadErrorIs400(t *testing.T) {
+	t.Parallel()
+	mw := webhook.Middleware([][]byte{[]byte("s")})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/hook", failingBody{})
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }

@@ -40,8 +40,8 @@ func WithRejectHook(f func(r *http.Request, err error)) MiddlewareOption {
 // Middleware returns an http middleware that reads at most the configured
 // number of body bytes, verifies the signature against every secret in secrets
 // (pass the old and new secret while rotating), and calls next with the body
-// restored for reading. Failures answer 413 for oversized bodies, 400 for a
-// missing or malformed header and 401 otherwise, with no detail in the body.
+// restored for reading. Failures answer 413 for oversized bodies, 400 for
+// other body read errors and a missing or malformed header and 401 otherwise, with no detail in the body.
 func Middleware(secrets [][]byte, opts ...MiddlewareOption) func(http.Handler) http.Handler {
 	m := &middleware{secrets: secrets, tolerance: DefaultTolerance, maxBody: DefaultMaxBodyBytes, now: time.Now}
 	for _, o := range opts {
@@ -51,7 +51,11 @@ func Middleware(secrets [][]byte, opts ...MiddlewareOption) func(http.Handler) h
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, m.maxBody))
 			if err != nil {
-				m.reject(w, r, http.StatusRequestEntityTooLarge, err)
+				status := http.StatusBadRequest
+				if errors.As(err, new(*http.MaxBytesError)) {
+					status = http.StatusRequestEntityTooLarge
+				}
+				m.reject(w, r, status, err)
 				return
 			}
 			if verr := m.verify(r.Header.Get(SignatureHeader), body); verr != nil {
