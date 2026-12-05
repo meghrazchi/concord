@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Runs, locally, every check CI would run on the files changed since BASE
+# (default origin/develop), so a push never fails CI for a reason we could
+# have caught here. The pre-push hook runs it; `make preflight` runs it by
+# hand. Add a check here whenever CI catches something this script did not
+# (see .claude/skills/failure-prevention).
+#
+# Usage: scripts/preflight.sh [--e2e] [--all]
+#   --e2e  also boot the local stack and run test/e2e (scripts/e2e-local.sh)
+#   --all  run every check, not only those matching the changed files
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+tool="$root/scripts/hooks/tool.sh"
+base="${BASE:-origin/develop}"
+e2e=false all=false
+for a in "$@"; do
+  case "$a" in
+    --e2e) e2e=true ;;
+    --all) all=true ;;
+    *) echo "usage: $0 [--e2e] [--all]" >&2; exit 2 ;;
+  esac
+done
+
+git rev-parse --verify -q "$base" >/dev/null || base="$(git rev-list --max-parents=0 HEAD | tail -1)"
+changed="$( { git diff --name-only "$base"...HEAD; git diff --name-only HEAD; } | sort -u)"
+touches() { $all || grep -Eq "$1" <<<"$changed"; }
+
+failed=()
+step() {
+  local name="$1"; shift
+  echo ">> preflight: $name"
+  if ! "$@"; then failed+=("$name"); echo "!! preflight: $name FAILED" >&2; fi
+}
+
+# Every push: history and commit hygiene.
+commit_messages() {
+  local bad=0 subject
+  while IFS= read -r subject; do
+    grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: .{3,}|^Merge ' <<<"$subject" \
+      || { echo "not a Conventional Commit: $subject" >&2; bad=1; }
+  done < <(git log --format=%s "$base"..HEAD)
+  if git log --format=%B "$base"..HEAD | grep -Eiq '^co-authored-by:.*(anthropic|claude)|generated with \[?claude'; then
+    echo "a commit carries AI attribution; this repository does not accept it" >&2; bad=1
+  fi
+  return "$bad"
+}
+step "commit messages" commit_messages
+step "secrets (gitleaks)" "$tool" gitleaks git --log-opts="$base..HEAD" --redact --no-banner --exit-code 1
+
+if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
+  step "go mod tidy" go mod tidy -diff
+  step "go build + vet" sh -c 'go build ./... && go vet ./...'
+  step "golangci-lint" "$tool" golangci-lint run ./...
+  step "unit tests (-race)" go test -short -race -count=1 ./...
+fi
+if touches '^proto/|^buf\.'; then
+  step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'
+  step "generated code is current" sh -c 'go tool buf generate && git diff --exit-code -- gen/'
+fi
+if touches '^\.github/'; then
+  step "actionlint" "$tool" actionlint
+fi
+if touches '\.sh$'; then
+  if command -v shellcheck >/dev/null; then
+    step "shellcheck" sh -c "git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning"
+  else
+    echo ">> preflight: shellcheck not installed, CI will run it (brew install shellcheck)"
+  fi
+fi
+if touches '^deploy/policies/'; then
+  step "kyverno policy tests" "$tool" kyverno test deploy/policies
+fi
+if touches '^deploy/charts/' && command -v helm >/dev/null; then
+  step "helm lint" sh -c 'for c in deploy/charts/*/; do helm lint --strict "$c" >/dev/null || exit 1; done'
+fi
+if touches '\.md$'; then
+  step "markdownlint" "$tool" markdownlint '**/*.md' '#node_modules' '#.worktrees'
+fi
+if touches '(^|/)(cmd|internal|deploy/compose|test/e2e)/' && $e2e; then
+  step "end-to-end (local stack)" "$root/scripts/e2e-local.sh"
+fi
+
+if ((${#failed[@]})); then
+  printf '!! preflight failed: %s\n' "${failed[@]}" >&2
+  exit 1
+fi
+echo ">> preflight: all checks passed"
