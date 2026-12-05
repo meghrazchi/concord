@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["email"],
+  "properties": {
+    "email": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 320,
+      "description": "E-mail address to check."
+    },
+    "stream": {
+      "type": "string",
+      "enum": ["transactional", "marketing", "all"],
+      "description": "Stream of the intended send; all (default) matches an entry for any stream."
+    }
+  }
+}

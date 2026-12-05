@@ -1,0 +1,295 @@
+package ctl
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"sync/atomic"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/version"
+)
+
+// Environment variables of "concordctl mcp".
+const (
+	EnvMCPURL = "CONCORD_MCP_URL"
+	EnvMCPKey = "CONCORD_MCP_KEY"
+)
+
+// legacyProtocolVersions are the handshake-era MCP versions the stdio side
+// negotiates.
+var legacyProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
+
+// maxBridgeTools bounds the tools mirrored from the remote server.
+const maxBridgeTools = 256
+
+// IO bundles the process streams and environment of a command.
+type IO struct {
+	// Stdin is read by commands that consume input (mcp).
+	Stdin io.Reader
+	// Stdout receives command output.
+	Stdout io.Writer
+	// Stderr receives diagnostics.
+	Stderr io.Writer
+	// LookupEnv reads an environment variable.
+	LookupEnv func(string) (string, bool)
+	// HTTPClient, when set, replaces the bridge's HTTP client (tests).
+	HTTPClient *http.Client
+}
+
+const mcpUsage = `Usage: concordctl mcp
+
+Serves MCP over stdio and forwards every request to the remote Concord MCP
+server (Streamable HTTP). Configuration comes from the environment:
+
+  CONCORD_MCP_URL  remote endpoint, for example https://mcp.concord.example/mcp
+  CONCORD_MCP_KEY  a concord_mcp_ (or concord_live_) key; never logged
+
+Plain http:// is accepted only for localhost.
+`
+
+func runMCP(ctx context.Context, args []string, sio IO) int {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	fs.SetOutput(sio.Stderr)
+	fs.Usage = func() { printText(sio.Stderr, mcpUsage) }
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return ExitOK
+		}
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		printText(sio.Stderr, fmt.Sprintf("concordctl mcp: unexpected argument %q\n", fs.Arg(0)))
+		return ExitUsage
+	}
+	endpoint, key, err := bridgeConfig(sio.LookupEnv)
+	if err != nil {
+		printText(sio.Stderr, "concordctl mcp: "+err.Error()+"\n")
+		return ExitUsage
+	}
+	log := slog.New(slog.NewTextHandler(sio.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	if err := bridge(ctx, endpoint, key, sio, log); err != nil && !errors.Is(err, context.Canceled) {
+		printText(sio.Stderr, "concordctl mcp: "+err.Error()+"\n")
+		return ExitError
+	}
+	return ExitOK
+}
+
+// bridgeConfig reads and validates CONCORD_MCP_URL and CONCORD_MCP_KEY. Errors
+// never contain the key.
+func bridgeConfig(lookup func(string) (string, bool)) (endpoint, key string, err error) {
+	raw, _ := lookup(EnvMCPURL)
+	key, _ = lookup(EnvMCPKey)
+	if raw == "" {
+		return "", "", errors.New(EnvMCPURL + " is not set")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return "", "", errors.New(EnvMCPURL + " must be an absolute https URL")
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !isLoopback(u.Hostname()) {
+			return "", "", errors.New(EnvMCPURL + " must use https (http is allowed only for localhost)")
+		}
+	default:
+		return "", "", errors.New(EnvMCPURL + " must be an absolute https URL")
+	}
+	if key == "" {
+		return "", "", errors.New(EnvMCPKey + " is not set")
+	}
+	k, err := authn.Parse(key)
+	if err != nil || (k.Kind() != authn.KindMCP && k.Kind() != authn.KindLive) {
+		return "", "", errors.New(EnvMCPKey + " must be a concord_mcp_ or concord_live_ key")
+	}
+	return u.String(), key, nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// bearerTransport adds the key to every request to the remote server only.
+type bearerTransport struct {
+	base http.RoundTripper
+	key  string
+	host string
+}
+
+func (t bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host != t.host {
+		return nil, fmt.Errorf("concordctl mcp: refusing to send credentials to %s", r.URL.Host)
+	}
+	r = r.Clone(r.Context())
+	authn.SetBearerToken(r.Header, t.key)
+	return t.base.RoundTrip(r) //nolint:wrapcheck // transport errors pass through unchanged
+}
+
+func newBridgeClient(sio IO, endpoint, key string) *http.Client {
+	host := endpoint
+	if u, err := url.Parse(endpoint); err == nil { // validated by bridgeConfig
+		host = u.Host
+	}
+	base := http.RoundTripper(&http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 2 * time.Minute,
+		IdleConnTimeout:       90 * time.Second,
+		ForceAttemptHTTP2:     true,
+	})
+	if sio.HTTPClient != nil && sio.HTTPClient.Transport != nil {
+		base = sio.HTTPClient.Transport
+	}
+	// No overall timeout: responses are SSE streams that last as long as a
+	// tool call (and any confirmation the user is asked for).
+	return &http.Client{
+		Transport: bearerTransport{base: base, key: key, host: host},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("concordctl mcp: redirects are not followed")
+		},
+	}
+}
+
+// bridge connects to the remote server, mirrors its tools on a local stdio
+// server, and forwards tool calls and elicitation requests until stdin closes
+// or ctx is canceled.
+func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger) error {
+	impl := &mcp.Implementation{Name: "concordctl", Version: version.Get().Version}
+	var local atomic.Pointer[mcp.ServerSession]
+	remote := mcp.NewClient(impl, &mcp.ClientOptions{
+		Logger: log,
+		// Elicitation (recipient confirmation) is forwarded to the local
+		// client. When the local client cannot elicit, the bridge answers
+		// with codeElicitationUnsupported, which makes the remote server
+		// require the explicit "confirm" argument instead; any other failure
+		// makes the remote server refuse the send.
+		ElicitationHandler: func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			ss := local.Load()
+			if ss == nil || !localCanElicit(ss.InitializeParams(), req.Params) {
+				return nil, &jsonrpc.Error{Code: codeElicitationUnsupported, Message: "local client does not support elicitation"}
+			}
+			res, err := ss.Elicit(ctx, req.Params)
+			if err != nil {
+				log.WarnContext(ctx, "elicitation not forwarded", "error", err)
+				return nil, fmt.Errorf("forwarding elicitation: %w", err)
+			}
+			return res, nil
+		},
+	})
+	rs, err := remote.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: endpoint, HTTPClient: newBridgeClient(sio, endpoint, key), DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("connecting to %s: %w", endpoint, err)
+	}
+	defer closeQuietly(rs)
+
+	server := mcp.NewServer(impl, &mcp.ServerOptions{
+		Logger: log, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		// Relaying the remote server's elicitation needs server-initiated
+		// requests during a tool call, which protocol 2026-07-28 replaced
+		// with multi round-trip requests; the remote server (stateful
+		// Streamable HTTP) speaks the handshake-era versions too.
+		SupportedProtocolVersions: legacyProtocolVersions,
+	})
+	n := 0
+	for t, err := range rs.Tools(ctx, nil) {
+		if err != nil {
+			return fmt.Errorf("listing remote tools: %w", err)
+		}
+		n++
+		if n > maxBridgeTools {
+			break
+		}
+		server.AddTool(t, forward(rs, t.Name))
+	}
+
+	ss, err := server.Connect(ctx, &mcp.IOTransport{Reader: io.NopCloser(sio.Stdin), Writer: nopWriteCloser{sio.Stdout}}, nil)
+	if err != nil {
+		return fmt.Errorf("serving stdio: %w", err)
+	}
+	local.Store(ss)
+	done := make(chan error, 1)
+	go func() { done <- ss.Wait() }()
+	select {
+	case err := <-done:
+		return ignoreClosed(err)
+	case <-ctx.Done():
+		closeQuietly(ss)
+		return ignoreClosed(<-done)
+	}
+}
+
+// codeElicitationUnsupported mirrors mcpserver.CodeElicitationUnsupported:
+// the JSON-RPC error code that tells the server the prompt cannot be shown.
+const codeElicitationUnsupported = -32050
+
+// localCanElicit reports whether the local client advertised the elicitation
+// mode p asks for (form when unset; a capability with neither form nor url
+// means form).
+func localCanElicit(ip *mcp.InitializeParams, p *mcp.ElicitParams) bool {
+	if ip == nil || ip.Capabilities == nil || ip.Capabilities.Elicitation == nil {
+		return false
+	}
+	caps := ip.Capabilities.Elicitation
+	if p != nil && p.Mode == "url" {
+		return caps.URL != nil
+	}
+	return caps.Form != nil || caps.URL == nil
+}
+
+func ignoreClosed(err error) error {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, mcp.ErrConnectionClosed) {
+		return nil
+	}
+	return fmt.Errorf("stdio session: %w", err)
+}
+
+// forward relays one tool's calls to the remote session unchanged.
+func forward(rs *mcp.ClientSession, name string) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var args any
+		if req.Params != nil && len(req.Params.Arguments) > 0 {
+			args = req.Params.Arguments
+		}
+		res, err := rs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			return nil, fmt.Errorf("calling remote tool: %w", err)
+		}
+		return res, nil
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+// closeQuietly closes c during shutdown, when a close error changes nothing.
+func closeQuietly(c io.Closer) {
+	if err := c.Close(); err != nil {
+		return
+	}
+}
+
+// printText writes s; a closed stderr leaves nothing else to report to.
+func printText(w io.Writer, s string) {
+	if _, err := io.WriteString(w, s); err != nil {
+		return
+	}
+}

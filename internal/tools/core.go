@@ -1,0 +1,78 @@
+package tools
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/platform/authn"
+)
+
+// Core groups the Mail Core clients the tools and transports use.
+type Core struct {
+	// Credentials authenticates callers.
+	Credentials corev1connect.CredentialServiceClient
+	// Messages sends mail and reports delivery.
+	Messages corev1connect.MessageServiceClient
+	// Domains manages domains and DNS.
+	Domains corev1connect.DomainServiceClient
+	// Suppressions checks suppression lists.
+	Suppressions corev1connect.SuppressionServiceClient
+	// Audit records tool calls.
+	Audit corev1connect.AuditServiceClient
+}
+
+// NewCore builds every client against the Mail Core at baseURL (for example
+// CONCORD_CORE_URL "http://core:8080"). A nil httpClient uses an
+// http.Client with a 30 s timeout.
+func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) Core {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+	baseURL = strings.TrimSuffix(baseURL, "/")
+	return Core{
+		Credentials:  corev1connect.NewCredentialServiceClient(httpClient, baseURL, opts...),
+		Messages:     corev1connect.NewMessageServiceClient(httpClient, baseURL, opts...),
+		Domains:      corev1connect.NewDomainServiceClient(httpClient, baseURL, opts...),
+		Suppressions: corev1connect.NewSuppressionServiceClient(httpClient, baseURL, opts...),
+		Audit:        corev1connect.NewAuditServiceClient(httpClient, baseURL, opts...),
+	}
+}
+
+// coreRequest wraps msg with the caller's bearer and request ID.
+func coreRequest[T any](call Call, msg *T) *connect.Request[T] {
+	req := connect.NewRequest(msg)
+	authn.SetBearerToken(req.Header(), call.Bearer)
+	if call.RequestID != "" {
+		req.Header().Set(RequestIDHeader, call.RequestID)
+	}
+	return req
+}
+
+// decodeInput strictly decodes validated input into dst.
+func decodeInput(input json.RawMessage, dst any) error {
+	dec := json.NewDecoder(strings.NewReader(string(input)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return NewToolError(ReasonInvalidArgument, "The tool input does not match the input schema.")
+	}
+	return nil
+}
+
+// timeString formats ts as RFC 3339 UTC, or "" when unset.
+func timeString(ts *timestamppb.Timestamp) string {
+	if ts == nil || !ts.IsValid() {
+		return ""
+	}
+	return ts.AsTime().UTC().Format(time.RFC3339)
+}
+
+// enumName turns "RECIPIENT_STATUS_QUEUED" into "queued" given the prefix.
+func enumName(s, prefix string) string {
+	return strings.ToLower(strings.TrimPrefix(s, prefix))
+}

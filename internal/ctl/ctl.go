@@ -1,8 +1,8 @@
 // Package ctl implements the concordctl command line. Commands use the
 // standard flag package; each subcommand has its own FlagSet.
 //
-// Planned subcommands (later work): migrate, tenant, warmup, mcp (stdio),
-// send, deliverability.
+// Subcommands: version, mcp (stdio bridge to the remote MCP server). Planned
+// (later work): migrate, tenant, warmup, send, deliverability.
 package ctl
 
 import (
@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/meghrazchi/concord/internal/platform/version"
 )
@@ -27,18 +28,28 @@ const usage = `Usage: concordctl <command> [flags]
 
 Commands:
   version   Print the build version
+  mcp       Serve MCP over stdio, bridged to CONCORD_MCP_URL
   help      Show this help
 `
 
 // Run executes the command line args (without the program name) and returns
-// the exit code.
+// the exit code. Commands that read input use os.Stdin and the process
+// environment.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return RunIO(ctx, args, IO{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, LookupEnv: os.LookupEnv})
+}
+
+// RunIO is Run with explicit streams and environment.
+func RunIO(ctx context.Context, args []string, sio IO) int {
+	stdout, stderr := sio.Stdout, sio.Stderr
 	if len(args) == 0 {
 		return printUsage(stderr, ExitUsage)
 	}
 	switch args[0] {
 	case "version":
 		return runVersion(ctx, args[1:], stdout, stderr)
+	case "mcp":
+		return runMCP(ctx, args[1:], sio)
 	case "help", "-h", "-help", "--help":
 		return printUsage(stdout, ExitOK)
 	default:
