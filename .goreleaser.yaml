@@ -33,10 +33,13 @@ sboms:
   - artifacts: archive
 
 signs:
+  # cosign v3 writes the signature and certificate as one Sigstore bundle.
+  # Verify with: cosign verify-blob --bundle checksums.txt.sigstore.json \
+  #   --certificate-identity-regexp 'https://github.com/meghrazchi/concord/' \
+  #   --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
   - cmd: cosign
-    signature: '${artifact}.sig'
-    certificate: '${artifact}.pem'
-    args: [sign-blob, '--yes', '--output-signature=${signature}', '--output-certificate=${certificate}', '${artifact}']
+    signature: '${artifact}.sigstore.json'
+    args: [sign-blob, '--yes', '--bundle=${signature}', '${artifact}']
     artifacts: checksum
 
 changelog:

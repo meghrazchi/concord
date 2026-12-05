@@ -103,10 +103,29 @@ jobs:
         env:
           KO_DOCKER_REPO: ghcr.io/${{ github.repository }}
           VERSION: ${{ needs.tag.outputs.tag_name }}
+        # One service at a time, retried: GHCR sometimes denies the first push
+        # of a package it is still creating (DENIED on the manifest PUT); the
+        # same push succeeds moments later. A real permission error still
+        # fails after the last attempt.
         run: |
-          ko build --bare=false --preserve-import-paths --sbom=none \
-            --platform=linux/amd64,linux/arm64 \
-            --tags="${VERSION}" --image-refs=refs.txt ./cmd/*
+          : > refs.txt
+          for dir in ./cmd/*/; do
+            svc="./cmd/$(basename "$dir")"
+            for attempt in 1 2 3 4; do
+              if ko build --bare=false --preserve-import-paths --sbom=none \
+                  --platform=linux/amd64,linux/arm64 \
+                  --tags="${VERSION}" --image-refs=ref.txt "$svc"; then
+                cat ref.txt >> refs.txt
+                break
+              fi
+              if [[ $attempt -eq 4 ]]; then
+                echo "::error::publishing $svc failed after $attempt attempts"
+                exit 1
+              fi
+              echo "::warning::publishing $svc failed (attempt $attempt); retrying"
+              sleep $((attempt * 15))
+            done
+          done
       - name: Sign, SBOM, and attest each image
         run: |
           while read -r ref; do
