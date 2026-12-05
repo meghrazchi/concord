@@ -64,10 +64,15 @@ CREATE INDEX IF NOT EXISTS webhook_deliveries_due_idx
     ON webhook_deliveries (next_retry_at, id) WHERE status IN ('pending', 'retrying');
 
 -- Row-level security exactly like 00001 (the indexes above are on tables
--- created in this transaction, so they block nothing).
+-- created in this transaction, so they block nothing). goose runs the whole
+-- Up section in one transaction, which squawk cannot see.
+-- squawk-ignore prefer-robust-stmts
 ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY;
+-- squawk-ignore prefer-robust-stmts
 ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY;
+-- squawk-ignore prefer-robust-stmts
 ALTER TABLE webhook_deliveries ENABLE ROW LEVEL SECURITY;
+-- squawk-ignore prefer-robust-stmts
 ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON webhook_endpoints
     USING (org_id = current_app_org_id()) WITH CHECK (org_id = current_app_org_id());
