@@ -1,0 +1,244 @@
+package concord
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// SendRequest is the body of POST /v1/send/transactional.
+type SendRequest struct {
+	// From is the sender address; its domain must be active.
+	From string `json:"from"`
+	// To, Cc and Bcc are recipient addresses.
+	To  []string `json:"to"`
+	Cc  []string `json:"cc,omitempty"`
+	Bcc []string `json:"bcc,omitempty"`
+	// Subject is the message subject.
+	Subject string `json:"subject"`
+	// Text and HTML are the bodies; send at least one.
+	Text string `json:"text,omitempty"`
+	HTML string `json:"html,omitempty"`
+	// Headers are extra message headers.
+	Headers map[string]string `json:"headers,omitempty"`
+	// Tags label the message for filtering.
+	Tags []string `json:"tags,omitempty"`
+}
+
+// Rejection is a recipient refused at intake.
+type Rejection struct {
+	Email  string `json:"email"`
+	Reason string `json:"reason"`
+}
+
+// SendResponse is the 202 answer to Send.
+type SendResponse struct {
+	MessageID string      `json:"message_id"`
+	Status    string      `json:"status"`
+	Accepted  []string    `json:"accepted"`
+	Rejected  []Rejection `json:"rejected"`
+}
+
+// Recipient is one recipient's delivery state.
+type Recipient struct {
+	Email        string     `json:"email"`
+	Type         string     `json:"type"`
+	Status       string     `json:"status"`
+	LastSMTPCode int        `json:"last_smtp_code"`
+	LastEventAt  *time.Time `json:"last_event_at"`
+}
+
+// Message is a sent message.
+type Message struct {
+	ID         string      `json:"id"`
+	From       string      `json:"from"`
+	Stream     string      `json:"stream"`
+	Source     string      `json:"source"`
+	Tags       []string    `json:"tags"`
+	SizeBytes  int64       `json:"size_bytes"`
+	CreatedAt  time.Time   `json:"created_at"`
+	Recipients []Recipient `json:"recipients"`
+}
+
+// Event is one delivery event of a message.
+type Event struct {
+	ID         string    `json:"id"`
+	Type       string    `json:"type"`
+	Recipient  string    `json:"recipient"`
+	SMTPCode   int       `json:"smtp_code"`
+	Detail     string    `json:"detail"`
+	OccurredAt time.Time `json:"occurred_at"`
+}
+
+// Domain is a sending domain.
+type Domain struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Status       string     `json:"status"`
+	DKIMSelector string     `json:"dkim_selector"`
+	CreatedAt    time.Time  `json:"created_at"`
+	VerifiedAt   *time.Time `json:"verified_at"`
+}
+
+// UnmarshalJSON accepts either a full domain object or a bare domain name
+// string (as in verification results).
+func (d *Domain) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) > 0 && data[0] == '"' {
+		if err := json.Unmarshal(data, &d.Name); err != nil {
+			return fmt.Errorf("concord: decode domain name: %w", err)
+		}
+		return nil
+	}
+	type plain Domain
+	if err := json.Unmarshal(data, (*plain)(d)); err != nil {
+		return fmt.Errorf("concord: decode domain: %w", err)
+	}
+	return nil
+}
+
+// DNSRecord is one record of a domain's DNS plan.
+type DNSRecord struct {
+	Purpose  string `json:"purpose"`
+	Type     string `json:"type"`
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Priority int    `json:"priority"`
+	TTL      int    `json:"ttl"`
+	Required bool   `json:"required"`
+}
+
+// DNSPlan lists the records to publish for a domain.
+type DNSPlan struct {
+	Records []DNSRecord `json:"records"`
+}
+
+// DNSCheck is the verification result for one record.
+type DNSCheck struct {
+	Record    string    `json:"record"`
+	Status    string    `json:"status"`
+	Observed  []string  `json:"observed"`
+	Fix       string    `json:"fix"`
+	CheckedAt time.Time `json:"checked_at"`
+}
+
+// VerifyResult is the answer to VerifyDomain.
+type VerifyResult struct {
+	Domain Domain     `json:"domain"`
+	Checks []DNSCheck `json:"checks"`
+}
+
+// Suppression is a recipient blocked from receiving mail.
+type Suppression struct {
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	Stream    string    `json:"stream"`
+	Reason    string    `json:"reason"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CreateSuppressionRequest is the body of POST /v1/suppressions.
+type CreateSuppressionRequest struct {
+	Email  string `json:"email"`
+	Stream string `json:"stream,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// SuppressionCheck is the answer to CheckSuppression.
+type SuppressionCheck struct {
+	Suppressed bool       `json:"suppressed"`
+	Reason     string     `json:"reason"`
+	Since      *time.Time `json:"since"`
+}
+
+// Credential is an API key's metadata. The secret is never part of it.
+type Credential struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	KeyPrefix   string     `json:"key_prefix"`
+	Scopes      []string   `json:"scopes"`
+	DomainID    string     `json:"domain_id"`
+	AllowedFrom string     `json:"allowed_from"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastUsedAt  *time.Time `json:"last_used_at"`
+	RevokedAt   *time.Time `json:"revoked_at"`
+}
+
+// CreateCredentialRequest is the body of POST /v1/credentials.
+type CreateCredentialRequest struct {
+	// Name labels the key.
+	Name string `json:"name"`
+	// Kind is live, test, smtp or mcp.
+	Kind string `json:"kind"`
+	// Scopes the key may use.
+	Scopes []string `json:"scopes"`
+	// DomainID optionally restricts the key to one domain.
+	DomainID string `json:"domain_id,omitempty"`
+	// AllowedFrom optionally restricts the From address.
+	AllowedFrom string `json:"allowed_from,omitempty"`
+}
+
+// CreatedCredential is returned once when a key is created.
+type CreatedCredential struct {
+	Credential Credential `json:"credential"`
+	// Secret is the full key. It is shown only now; store it securely.
+	Secret string `json:"secret"`
+}
+
+// String redacts the secret so the value cannot leak through logging.
+func (c CreatedCredential) String() string {
+	return "CreatedCredential{id: " + c.Credential.ID + ", secret: [REDACTED]}"
+}
+
+// ToolResult is the answer to InvokeTool.
+type ToolResult struct {
+	// Content is the tool output as returned by the server.
+	Content json.RawMessage `json:"content"`
+	// IsError is true when the tool failed; see Reason and Fix.
+	IsError bool `json:"is_error"`
+	// Reason is the stable error code when IsError is true.
+	Reason string `json:"reason,omitempty"`
+	// Fix tells the caller how to correct the call.
+	Fix string `json:"fix,omitempty"`
+}
+
+// Page is one page of a list endpoint.
+type Page[T any] struct {
+	Data       []T    `json:"data"`
+	NextCursor string `json:"next_cursor"`
+}
+
+// ListOptions control paging. A nil value means defaults.
+type ListOptions struct {
+	// Limit is the page size (server default 50, maximum 100).
+	Limit int
+	// Cursor resumes from a previous Page.NextCursor.
+	Cursor string
+}
+
+// SuppressionListOptions filter and page ListSuppressions.
+type SuppressionListOptions struct {
+	ListOptions
+	// Email filters to one address.
+	Email string
+	// Stream filters to one stream.
+	Stream string
+}
+
+// CredentialListOptions filter and page ListCredentials.
+type CredentialListOptions struct {
+	ListOptions
+	// IncludeRevoked also returns revoked keys.
+	IncludeRevoked bool
+}
+
+// rawJSON captures a response body verbatim.
+type rawJSON []byte
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (r *rawJSON) UnmarshalJSON(b []byte) error {
+	*r = append((*r)[:0], b...)
+	return nil
+}
