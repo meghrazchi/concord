@@ -4,6 +4,13 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-05
+
+### Fixed
+
+- Release images get SLSA build provenance again: the attestation is built from the published image digests instead of failing on the list file.
+- Pull requests that change only workflows, scripts or Markdown now run the checks for those files.
+
 ## [0.1.1] - 2026-12-05
 
 ### Fixed
