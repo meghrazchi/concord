@@ -123,6 +123,35 @@ type DomainStore interface {
 	// ListDKIMKeys returns the domain's keys ordered by CreatedAt, then
 	// selector, then algorithm (empty when none). Errors: ErrNotFound.
 	ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DKIMKey, error)
+	// ClaimDomainChecks leases up to limit domains that are due for a DNS
+	// check at now: status pending (created at or after pendingSince),
+	// active or degraded_dns, with NextCheckAt zero or not after now. Never
+	// checked domains come first, then the earliest due, then by ID. It
+	// sets NextCheckAt to now+lease (the claim) and returns the updated
+	// domains. Concurrent claims never return the same domain while its
+	// lease runs. It serves the DNS reconciler, a platform worker, and spans
+	// every organization (inside InTenantTx it only sees that
+	// organization's domains). Errors: ErrInvalid for limit <= 0, lease <=
+	// 0 or a zero now.
+	ClaimDomainChecks(ctx context.Context, now time.Time, lease time.Duration, pendingSince time.Time, limit int) ([]model.Domain, error)
+	// ScheduleDomainCheck records the outcome of a scheduled check: it sets
+	// LastCheckedAt, NextCheckAt and CheckFailures, but only while the
+	// domain's NextCheckAt still equals s.Claim. Errors: ErrNotFound;
+	// ErrConflict when the claim no longer holds (another reconciler took
+	// the domain over); ErrInvalid when a time is zero or Failures < 0.
+	ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id model.DomainID, s model.DomainCheckSchedule) error
+}
+
+// DomainEvents receives the status transitions of sending domains (pending
+// -> active, active -> degraded_dns, degraded_dns -> active), whether a
+// customer's verification or the DNS reconciler caused them. It is called
+// inside the transaction that commits the transition, with that
+// transaction's stores, so an implementation can enqueue a webhook
+// atomically with the change; returning an error rolls the transition back.
+// Implementations must not call InTenantTx.
+type DomainEvents interface {
+	// DomainStatusChanged reports one transition.
+	DomainStatusChanged(ctx context.Context, tx Stores, change model.DomainStatusChange) error
 }
 
 // MaxSuppressionLookup bounds the addresses of one FindSuppressions call.

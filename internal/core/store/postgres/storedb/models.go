@@ -68,14 +68,17 @@ type DnsCheck struct {
 }
 
 type Domain struct {
-	ID           uuid.UUID
-	OrgID        uuid.UUID
-	Name         string
-	Status       string
-	VerifyToken  string
-	DkimSelector string
-	CreatedAt    time.Time
-	VerifiedAt   *time.Time
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	Name          string
+	Status        string
+	VerifyToken   string
+	DkimSelector  string
+	CreatedAt     time.Time
+	VerifiedAt    *time.Time
+	NextCheckAt   *time.Time
+	LastCheckedAt *time.Time
+	CheckFailures int64
 }
 
 type IdempotencyKey struct {

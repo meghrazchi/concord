@@ -15,14 +15,17 @@ import (
 
 func toDomain(d *storedb.Domain) model.Domain {
 	return model.Domain{
-		ID:           model.NewDomainID(model.UUID(d.ID)),
-		OrgID:        toOrgID(d.OrgID),
-		Name:         d.Name,
-		Status:       model.DomainStatus(d.Status),
-		VerifyToken:  d.VerifyToken,
-		DKIMSelector: d.DkimSelector,
-		CreatedAt:    utc(d.CreatedAt),
-		VerifiedAt:   optionalTime(d.VerifiedAt),
+		ID:            model.NewDomainID(model.UUID(d.ID)),
+		OrgID:         toOrgID(d.OrgID),
+		Name:          d.Name,
+		Status:        model.DomainStatus(d.Status),
+		VerifyToken:   d.VerifyToken,
+		DKIMSelector:  d.DkimSelector,
+		CreatedAt:     utc(d.CreatedAt),
+		VerifiedAt:    optionalTime(d.VerifiedAt),
+		NextCheckAt:   optionalTime(d.NextCheckAt),
+		LastCheckedAt: optionalTime(d.LastCheckedAt),
+		CheckFailures: int(d.CheckFailures),
 	}
 }
 
@@ -336,4 +339,67 @@ func (v *view) ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.Dom
 		}
 	}
 	return out, nil
+}
+
+// maxDomainClaim bounds one ClaimDomainChecks.
+const maxDomainClaim = 1000
+
+// ClaimDomainChecks implements ports.DomainStore through the SECURITY
+// DEFINER concord_claim_domain_checks (FOR UPDATE SKIP LOCKED: concurrent
+// reconcilers never claim the same domain).
+func (v *view) ClaimDomainChecks(ctx context.Context, now time.Time, lease time.Duration, pendingSince time.Time, limit int) ([]model.Domain, error) {
+	if lease <= 0 || limit <= 0 {
+		return nil, model.Invalid("claim", "lease and limit must be positive")
+	}
+	if err := requireTime("now", now); err != nil {
+		return nil, err
+	}
+	var rows []storedb.Domain
+	err := v.platformCall(ctx, "claim domain checks", true, func(q *storedb.Queries) error {
+		var err error
+		rows, err = q.ClaimDomainChecks(ctx, storedb.ClaimDomainChecksParams{
+			ClaimedAt: now, LeaseUntil: now.Add(lease), PendingSince: pendingSince, RowLimit: int64(min(limit, maxDomainClaim)),
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.Domain, len(rows))
+	for i := range rows {
+		out[i] = toDomain(&rows[i])
+	}
+	return out, nil
+}
+
+// ScheduleDomainCheck implements ports.DomainStore.
+func (v *view) ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id model.DomainID, s model.DomainCheckSchedule) error {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return err
+	}
+	for _, t := range []struct {
+		field string
+		at    time.Time
+	}{{"claim", s.Claim}, {"checked_at", s.CheckedAt}, {"next_check_at", s.NextCheckAt}} {
+		if err := requireTime(t.field, t.at); err != nil {
+			return err
+		}
+	}
+	if s.Failures < 0 {
+		return model.Invalid("failures", "must not be negative")
+	}
+	return v.tenantCall(ctx, "schedule domain check", orgID, true, func(q *storedb.Queries) error {
+		n, err := q.ScheduleDomainCheck(ctx, storedb.ScheduleDomainCheckParams{
+			CheckedAt: s.CheckedAt, NextCheckAt: s.NextCheckAt, Failures: int64(s.Failures),
+			OrgID: org, ID: dom, Claim: s.Claim,
+		})
+		if err != nil || n > 0 {
+			return err
+		}
+		if err := requireDomain(ctx, q, org, dom); err != nil {
+			return err
+		}
+		return fmt.Errorf("domain check claim: %w", model.ErrConflict)
+	})
 }

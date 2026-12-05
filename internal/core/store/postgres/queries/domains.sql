@@ -3,12 +3,14 @@ INSERT INTO domains (id, org_id, name, status, verify_token, dkim_selector, crea
 VALUES (@id, @org_id, @name, @status, @verify_token, @dkim_selector, @created_at);
 
 -- name: GetDomain :one
-SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
 FROM domains
 WHERE org_id = @org_id AND id = @id;
 
 -- name: GetDomainByName :one
-SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
 FROM domains
 WHERE org_id = @org_id AND name = @name::citext;
 
@@ -16,7 +18,8 @@ WHERE org_id = @org_id AND name = @name::citext;
 SELECT EXISTS (SELECT 1 FROM domains WHERE org_id = @org_id AND id = @id);
 
 -- name: ListDomains :many
-SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
 FROM domains
 WHERE org_id = @org_id
   AND (created_at, id) < (@before_created_at::timestamptz, @before_id::uuid)
@@ -28,7 +31,8 @@ UPDATE domains
 SET status = @status::text,
     verified_at = CASE WHEN @status::text = 'active' AND verified_at IS NULL THEN @changed_at::timestamptz ELSE verified_at END
 WHERE org_id = @org_id AND id = @id
-RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at;
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures;
 
 -- name: DeleteDNSChecks :exec
 DELETE FROM dns_checks WHERE org_id = @org_id AND domain_id = @domain_id;
@@ -63,3 +67,19 @@ FROM dkim_keys
 WHERE org_id = @org_id AND domain_id = @domain_id
 ORDER BY created_at, selector COLLATE "C", algorithm COLLATE "C"
 LIMIT 1000;
+
+-- name: ClaimDomainChecks :many
+-- Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM concord_claim_domain_checks(
+    @claimed_at::timestamptz, @lease_until::timestamptz, @pending_since::timestamptz, @row_limit::bigint)
+ORDER BY last_checked_at NULLS FIRST, id
+LIMIT @row_limit::bigint;
+
+-- name: ScheduleDomainCheck :execrows
+UPDATE domains
+SET last_checked_at = @checked_at::timestamptz,
+    next_check_at = @next_check_at::timestamptz,
+    check_failures = @failures::bigint
+WHERE org_id = @org_id AND id = @id AND next_check_at = @claim::timestamptz;

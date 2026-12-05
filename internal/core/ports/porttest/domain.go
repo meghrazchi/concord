@@ -39,6 +39,7 @@ func newDKIMKey(d model.Domain, selector string, alg model.DKIMAlgorithm, n int)
 // RunDomainStoreSuite checks ports.DomainStore.
 func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 	t.Helper()
+	t.Run("checks", func(t *testing.T) { runDomainCheckSuite(t, newStores) })
 
 	t.Run("create, get and get by name", func(t *testing.T) {
 		s := newStores(t)

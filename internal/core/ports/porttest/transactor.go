@@ -164,6 +164,7 @@ func RunTransactorSuite(t *testing.T, newDriver TxFactory) {
 		require.NoError(t, s.Outbox.Enqueue(ctx, f.other.ID, newOutboxEntry(otherMsg, 0)))
 		require.NoError(t, s.Outbox.Enqueue(ctx, f.org.ID, newOutboxEntry(f.msg, 0)))
 		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 0)))
+		require.NoError(t, s.Domains.CreateDomain(ctx, f.other.ID, newDomain(t, f.other.ID, 0)))
 
 		err := tr.InTenantTx(ctx, f.org.ID, func(ctx context.Context, tx ports.Stores) error {
 			_, err := tx.Organizations.GetOrganization(ctx, f.other.ID)
@@ -194,6 +195,11 @@ func RunTransactorSuite(t *testing.T, newDriver TxFactory) {
 			require.NoError(t, err)
 			require.Len(t, claimed, 1, "claim sees only the tenant")
 			assert.Equal(t, f.msg.ID, claimed[0].MessageID)
+
+			domains, err := tx.Domains.ClaimDomainChecks(ctx, at(10), time.Minute, at(0), 10)
+			require.NoError(t, err)
+			require.Len(t, domains, 1, "the domain claim sees only the tenant")
+			assert.Equal(t, f.domain.ID, domains[0].ID)
 			return nil
 		})
 		require.NoError(t, err)

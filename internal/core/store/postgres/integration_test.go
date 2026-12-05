@@ -328,3 +328,39 @@ func TestStatementTimeoutIsUnavailable(t *testing.T) {
 	_, err = pool.Exec(t.Context(), "SELECT pg_sleep(1)")
 	require.ErrorIs(t, mapErr("sleep", err), model.ErrUnavailable)
 }
+
+// TestDomainClaimRoleIsNarrow checks that the cross-tenant domain claim
+// (00003) widens nothing but the schedule: concord_platform may only move
+// next_check_at, and concord_app still sees one tenant's domains.
+func TestDomainClaimRoleIsNarrow(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	seedTenant(t, s)
+	ctx := t.Context()
+	super := pgtest.Pool(t, server.SuperDSN(db))
+
+	tx, err := super.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	_, err = tx.Exec(ctx, `SET LOCAL ROLE concord_platform`)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `UPDATE domains SET status = 'active'`)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "42501", pgErr.Code, "concord_platform may not change a domain's status")
+	require.NoError(t, tx.Rollback(ctx))
+
+	app := pgtest.Pool(t, server.AppDSN(db))
+	var n int
+	require.NoError(t, app.QueryRow(ctx, `SELECT count(*) FROM domains`).Scan(&n))
+	assert.Zero(t, n, "concord_app without a tenant sees no domains")
+
+	claimed, err := s.Stores().Domains.ClaimDomainChecks(ctx, time.Now(), time.Minute, time.Now().Add(-time.Hour), 10)
+	require.NoError(t, err)
+	assert.Len(t, claimed, 2, "the claim function spans tenants")
+	_, err = s.Stores().Domains.GetDomain(ctx, orgA, claimed[0].ID)
+	if claimed[0].OrgID != orgA {
+		require.ErrorIs(t, err, model.ErrNotFound)
+	}
+}

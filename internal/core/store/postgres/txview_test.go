@@ -86,6 +86,9 @@ func calls(ctx context.Context, st ports.Stores, f *fixture) map[string]error {
 	_, errs["list checks"] = st.Domains.ListDNSChecks(ctx, f.org, f.dom.ID)
 	errs["put dkim"] = st.Domains.PutDKIMKey(ctx, f.org, f.key)
 	_, errs["list dkim"] = st.Domains.ListDKIMKeys(ctx, f.org, f.dom.ID)
+	_, errs["claim domains"] = st.Domains.ClaimDomainChecks(ctx, f.now, time.Minute, f.now, 5)
+	errs["schedule check"] = st.Domains.ScheduleDomainCheck(ctx, f.org, f.dom.ID,
+		model.DomainCheckSchedule{Claim: f.now, CheckedAt: f.now, NextCheckAt: f.now})
 	errs["add sup"] = st.Suppressions.AddSuppression(ctx, f.org, f.sup)
 	_, errs["find sup"] = st.Suppressions.FindSuppression(ctx, f.org, f.sup.Email, model.StreamAll)
 	_, errs["find sups"] = st.Suppressions.FindSuppressions(ctx, f.org, []string{f.sup.Email}, model.StreamAll)
@@ -118,7 +121,7 @@ func TestTransactionViewWithoutRows(t *testing.T) {
 	errs := calls(t.Context(), txView(t, f.org, tx), &f)
 	ok := []string{
 		"create cred", "list creds", "create domain", "list domains", "put dkim", "add sup", "find sups",
-		"list sups", "create msg", "list audit", "enqueue", "claim", "create org",
+		"list sups", "create msg", "list audit", "enqueue", "claim", "create org", "claim domains",
 	}
 	for _, name := range ok {
 		require.NoError(t, errs[name], name)
@@ -171,7 +174,7 @@ func TestTransactionViewScope(t *testing.T) {
 	other := newFixture(t)
 	v := &view{s: offlineStore(t), tx: newFakeTx(), tenant: f.org, done: new(atomic.Bool)}
 	errs := calls(t.Context(), v.stores(), &other)
-	for _, name := range []string{"key lookup", "claim"} { // platform calls see only the tenant (SQL side)
+	for _, name := range []string{"key lookup", "claim", "claim domains"} { // platform calls see only the tenant (SQL side)
 		delete(errs, name)
 	}
 	delete(errs, "reserve")

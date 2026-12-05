@@ -229,3 +229,92 @@ func (s *view) ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.Dom
 	}
 	return out, nil
 }
+
+// ClaimDomainChecks implements ports.DomainStore.
+func (s *view) ClaimDomainChecks(ctx context.Context, now time.Time, lease time.Duration, pendingSince time.Time, limit int) ([]model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if lease <= 0 || limit <= 0 {
+		return nil, model.Invalid("claim", "lease and limit must be positive")
+	}
+	if err := requireTime("now", now); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	due := make([]model.Domain, 0)
+	for id := range s.domains {
+		d := s.domains[id]
+		if s.scope(d.OrgID) != nil || !d.Status.Reconciled() || d.NextCheckAt.After(now) {
+			continue
+		}
+		if d.Status == model.DomainPending && d.CreatedAt.Before(pendingSince) {
+			continue
+		}
+		due = append(due, d)
+	}
+	slices.SortFunc(due, func(a, b model.Domain) int {
+		return cmp.Or(compareDue(a.NextCheckAt, b.NextCheckAt), cmp.Compare(a.ID, b.ID))
+	})
+	claimed := due[:min(limit, len(due))]
+	for i := range claimed {
+		claimed[i].NextCheckAt = now.Add(lease)
+		s.domains[claimed[i].ID] = claimed[i]
+	}
+	return slices.Clone(claimed), nil
+}
+
+// compareDue orders due times with the zero time (never checked) first.
+func compareDue(a, b time.Time) int {
+	switch {
+	case a.IsZero() && b.IsZero():
+		return 0
+	case a.IsZero():
+		return -1
+	case b.IsZero():
+		return 1
+	default:
+		return a.Compare(b)
+	}
+}
+
+// ScheduleDomainCheck implements ports.DomainStore.
+func (s *view) ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id model.DomainID, sched model.DomainCheckSchedule) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
+		return err
+	}
+	if err := validSchedule(sched); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.domain(orgID, id)
+	if err != nil {
+		return err
+	}
+	if !d.NextCheckAt.Equal(sched.Claim) {
+		return conflict("domain check claim")
+	}
+	d.LastCheckedAt, d.NextCheckAt, d.CheckFailures = sched.CheckedAt, sched.NextCheckAt, sched.Failures
+	s.domains[id] = d
+	return nil
+}
+
+func validSchedule(sched model.DomainCheckSchedule) error {
+	for _, t := range []struct {
+		field string
+		at    time.Time
+	}{{"claim", sched.Claim}, {"checked_at", sched.CheckedAt}, {"next_check_at", sched.NextCheckAt}} {
+		if err := requireTime(t.field, t.at); err != nil {
+			return err
+		}
+	}
+	if sched.Failures < 0 {
+		return model.Invalid("failures", "must not be negative")
+	}
+	return nil
+}

@@ -22,6 +22,8 @@ type Querier interface {
 	// Stores the event unless its ID exists and, for a stored event that moves a
 	// recipient, applies it when it is not older than the recipient's last event.
 	AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults
+	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
+	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]Domain, error)
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
 	CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (int64, error)
@@ -66,6 +68,7 @@ type Querier interface {
 	// means a live record holds the key.
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)
+	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
 	// Transaction context. Both settings are transaction-local (is_local =
 	// true), so nothing leaks to the next user of the pooled connection. An
 	// empty org_id leaves current_app_org_id() NULL: no tenant row is visible.
