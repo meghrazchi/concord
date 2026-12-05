@@ -321,6 +321,10 @@ func (s *Service) process(ctx context.Context, in *intake, rec model.Idempotency
 		}
 		return Result{}, err
 	}
+	if len(decision.Warnings) > 0 {
+		s.d.Logger.InfoContext(ctx, "message accepted with policy warnings", "org_id", string(in.principal.OrgID),
+			"message_id", string(id), "domain_id", string(decision.Domain.ID), "warnings", decision.Warnings)
+	}
 	if s.d.Notify != nil {
 		s.d.Notify()
 	}

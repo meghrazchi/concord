@@ -72,6 +72,11 @@ func (g DomainGate) Check(ctx context.Context, e *Evaluation) error {
 				return reject(reason.DomainNotVerified, "domain "+d.Name+" is "+string(d.Status)+
 					"; publish its DNS records and verify it before sending")
 			}
+			if d.Status == model.DomainDegradedDNS {
+				if err := g.degraded(ctx, e, d); err != nil {
+					return err
+				}
+			}
 			e.Domain = d
 			return nil
 		case !errors.Is(err, model.ErrNotFound):
@@ -80,6 +85,43 @@ func (g DomainGate) Check(ctx context.Context, e *Evaluation) error {
 		_, candidate, _ = strings.Cut(candidate, ".")
 	}
 	return reject(reason.DomainNotAligned, "sender domain "+name+" is not a domain of this organization")
+}
+
+// blockingPurposes are the records without which mail from a domain fails
+// authentication: DKIM (no aligned signature) and the return-path (no
+// aligned SPF, and bounces are lost). A degraded_dns domain whose stored
+// checks do not verify every one of them may not send; a domain degraded by
+// any other record (SPF include, DMARC, ownership) sends with a warning
+// (docs/DELIVERABILITY.md §2, gate 2).
+var blockingPurposes = []model.DNSRecordPurpose{model.DNSDKIM, model.DNSReturnPath}
+
+// degraded applies gate 2 to a degraded_dns domain from its last stored
+// checks. It fails closed: no stored check of a blocking purpose blocks.
+func (g DomainGate) degraded(ctx context.Context, e *Evaluation, d model.Domain) error {
+	checks, err := g.Domains.ListDNSChecks(ctx, e.Input.Principal.OrgID, d.ID)
+	if err != nil {
+		return unavailable("domain checks", err)
+	}
+	for _, purpose := range blockingPurposes {
+		found := false
+		for i := range checks {
+			c := &checks[i]
+			if c.Record.Purpose != purpose || !c.Record.Required {
+				continue
+			}
+			found = true
+			if c.Status != model.DNSCheckVerified {
+				return reject(reason.DomainNotVerified, "domain "+d.Name+" fails its "+string(purpose)+
+					" DNS check ("+string(c.Status)+" at "+c.Record.Name+"); fix the record and verify the domain before sending")
+			}
+		}
+		if !found {
+			return reject(reason.DomainNotVerified, "domain "+d.Name+" has no verified "+string(purpose)+
+				" DNS record; verify the domain before sending")
+		}
+	}
+	e.Warn(WarnDomainDNSDegraded)
+	return nil
 }
 
 // AlignmentGate requires the header and envelope senders to be on the

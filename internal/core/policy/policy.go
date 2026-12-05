@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +82,9 @@ type DomainReader interface {
 	GetDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error)
 	// GetDomainByName returns orgID's domain with the normalized name.
 	GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error)
+	// ListDNSChecks returns the domain's last stored DNS check results
+	// (read only for degraded_dns domains).
+	ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error)
 }
 
 // SuppressionFinder looks up suppressions (ports.SuppressionStore).
@@ -138,6 +142,17 @@ type RecipientDecision struct {
 // Accepted reports whether the recipient passed every gate.
 func (d RecipientDecision) Accepted() bool { return d.Reason == "" }
 
+// Warning is a condition that did not block the message but hurts its
+// deliverability (for example a degraded DMARC record).
+type Warning string
+
+// Warnings.
+const (
+	// WarnDomainDNSDegraded: the sending domain is degraded_dns, but its
+	// DKIM and return-path records still verify.
+	WarnDomainDNSDegraded Warning = "domain_dns_degraded"
+)
+
 // Decision is the outcome of a message that was not refused as a whole.
 type Decision struct {
 	// Organization is the sending tenant.
@@ -146,6 +161,8 @@ type Decision struct {
 	Domain model.Domain
 	// Recipients holds one verdict per input recipient, in input order.
 	Recipients []RecipientDecision
+	// Warnings lists non-blocking conditions, each once.
+	Warnings []Warning
 }
 
 // AcceptedCount returns the number of accepted recipients.
@@ -169,8 +186,17 @@ type Evaluation struct {
 	Domain model.Domain
 	// Now is the evaluation time.
 	Now time.Time
+	// Warnings are the non-blocking conditions found so far.
+	Warnings []Warning
 	// refused maps refused recipients to their reason.
 	refused map[string]reason.Reason
+}
+
+// Warn records a non-blocking condition once.
+func (e *Evaluation) Warn(w Warning) {
+	if !slices.Contains(e.Warnings, w) {
+		e.Warnings = append(e.Warnings, w)
+	}
 }
 
 // Refuse refuses one recipient; the message continues for the others.
@@ -207,6 +233,7 @@ type Engine struct {
 	gates     []Gate
 	rejected  metric.Int64Counter
 	recipient metric.Int64Counter
+	warnings  metric.Int64Counter
 }
 
 // New returns an engine with the standard gates in their documented order.
@@ -230,7 +257,12 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("policy: metrics: %w", err)
 	}
-	return &Engine{orgs: deps.Organizations, clock: clk, rejected: rejected, recipient: recipient, gates: []Gate{
+	warnings, err := meter.Int64Counter("concord_policy_warnings_total",
+		metric.WithDescription("Messages accepted with a non-blocking policy warning, by warning."))
+	if err != nil {
+		return nil, fmt.Errorf("policy: metrics: %w", err)
+	}
+	return &Engine{orgs: deps.Organizations, clock: clk, rejected: rejected, recipient: recipient, warnings: warnings, gates: []Gate{
 		BindingGate{Domains: deps.Domains},
 		DomainGate{Domains: deps.Domains},
 		AlignmentGate{},
@@ -285,7 +317,10 @@ func (en *Engine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 			return Decision{}, fmt.Errorf("policy: %s gate: %w", g.Name(), err)
 		}
 	}
-	d := Decision{Organization: org, Domain: e.Domain, Recipients: make([]RecipientDecision, len(in.Recipients))}
+	d := Decision{Organization: org, Domain: e.Domain, Recipients: make([]RecipientDecision, len(in.Recipients)), Warnings: e.Warnings}
+	for _, w := range e.Warnings {
+		en.warnings.Add(ctx, 1, metric.WithAttributes(attribute.String("warning", string(w))))
+	}
 	for i, r := range in.Recipients {
 		d.Recipients[i] = RecipientDecision{Email: r, Reason: e.refused[r]}
 		if !d.Recipients[i].Accepted() {
