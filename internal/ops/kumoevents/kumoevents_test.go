@@ -118,14 +118,16 @@ func TestIngestArrayAndTranslation(t *testing.T) {
 	{"type":"Expiration","id":"b","sender":"s2","recipient":"r3@x","response":{"code":0,"content":"expired"},"num_attempts":9},
 	{"type":"Feedback","id":"c","sender":"fbl@yahoo.example","recipient":"someone@ours","response":{"code":200,"content":""},"timestamp":5,
 	 "feedback_report":{"feedback_type":"abuse","original_mail_from":"<bverp@bounce.acme.test>","original_rcpto_to":["victim@example.org"]}},
+	{"type":"Feedback","id":"f","sender":"jmrp@outlook.example","recipient":"fbl@bounce.acme.test","response":{"code":200,"content":""},"timestamp":6,
+	 "feedback_report":{"feedback_type":"abuse","original_mail_from":"<bverp2@bounce.acme.test>"}},
 	{"type":"Reception","id":"d","sender":"s","recipient":"r","response":{"code":250}},
 	{"type":"AdminRebind","id":"e"}
 	]`
 	resp, body := post(t, server(t, core), secret, "application/json", records)
 	require.Equal(t, http.StatusOK, resp.StatusCode, body)
-	assert.JSONEq(t, `{"recorded":3,"rejected":1,"ignored":2}`, body)
+	assert.JSONEq(t, `{"recorded":4,"rejected":1,"ignored":2}`, body)
 	got := core.calls[0]
-	require.Len(t, got, 4)
+	require.Len(t, got, 5)
 	assert.Equal(t, "r1@x", got[0].GetRecipient(), "the first of several recipients")
 	assert.Equal(t, time.Unix(1764928800, 0).UTC(), got[0].GetOccurTime().AsTime())
 	assert.NotEqual(t, got[0].GetEventKey(), got[1].GetEventKey(), "attempts of one message are distinct events")
@@ -138,6 +140,11 @@ func TestIngestArrayAndTranslation(t *testing.T) {
 	assert.Equal(t, "abuse", fb.GetFeedbackType())
 	assert.Equal(t, "bverp@bounce.acme.test", fb.GetReturnPath(), "a complaint is attributed by the original envelope sender")
 	assert.Equal(t, "victim@example.org", fb.GetRecipient())
+	// A redacted report (Microsoft JMRP) must not name the FBL mailbox as
+	// the recipient, or the core rejects the complaint.
+	redacted := got[4]
+	assert.Equal(t, "bverp2@bounce.acme.test", redacted.GetReturnPath())
+	assert.Empty(t, redacted.GetRecipient(), "the VERP token names the recipient")
 }
 
 func TestIngestBatchesLargeRequests(t *testing.T) {

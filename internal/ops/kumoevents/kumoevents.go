@@ -354,6 +354,13 @@ func translate(records []record) ([]*corev1.DeliveryResult, uint32) {
 		if e := r.Response.EnhancedCode; e != nil && e.Class > 0 {
 			res.EnhancedStatus = strconv.Itoa(e.Class) + "." + strconv.Itoa(e.Subject) + "." + strconv.Itoa(e.Detail)
 		}
+		if r.Type == "Feedback" {
+			// The record's own recipient is the FBL mailbox the report was
+			// sent to, not the complainer. Only the report's
+			// Original-Rcpt-To names the complainer; FBLs that redact it
+			// leave the recipient to the VERP token.
+			res.Recipient = ""
+		}
 		if fb := r.FeedbackReport; fb != nil {
 			res.FeedbackType = clip(fb.FeedbackType)
 			// The report concerns the original message: its envelope sender
