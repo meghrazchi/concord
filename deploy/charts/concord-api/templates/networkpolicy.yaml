@@ -1,0 +1,60 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "concord.name" . }}
+  labels:
+    {{- include "concord.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "concord.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- /* Fail closed: an empty "from" would allow every source, so render the
+         public-port rule only when at least one peer is configured. */}}
+    {{- if or .Values.networkPolicy.allowSameNamespace .Values.networkPolicy.allowedIngressNamespaces .Values.networkPolicy.allowedIngressCIDRs }}
+    - from:
+        {{- if .Values.networkPolicy.allowSameNamespace }}
+        - podSelector: {}
+        {{- end }}
+        {{- range .Values.networkPolicy.allowedIngressNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+        {{- end }}
+        {{- range .Values.networkPolicy.allowedIngressCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        {{- range .Values.ports }}
+        - port: {{ .containerPort }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace | quote }}
+      ports:
+        - port: {{ .Values.adminPort }}
+          protocol: TCP
+  egress:
+    {{- if .Values.networkPolicy.allowSameNamespace }}
+    - to:
+        - podSelector: {}
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- with .Values.networkPolicy.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

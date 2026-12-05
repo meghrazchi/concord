@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["domain", "records"],
+  "properties": {
+    "domain": {
+      "type": "object",
+      "description": "The domain.",
+      "properties": {
+        "id": {"type": "string", "description": "Domain ID."},
+        "name": {"type": "string", "description": "Domain name (A-label)."},
+        "status": {"type": "string", "description": "pending, active, degraded_dns, paused or suspended."}
+      }
+    },
+    "records": {
+      "type": "array",
+      "description": "DNS records to publish.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "purpose": {"type": "string", "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts or tls_rpt."},
+          "type": {"type": "string", "description": "TXT, CNAME or MX."},
+          "name": {"type": "string", "description": "Fully qualified record name."},
+          "value": {"type": "string", "description": "Expected value."},
+          "priority": {"type": "integer", "description": "MX preference, 0 otherwise."},
+          "ttl": {"type": "integer", "description": "Suggested TTL in seconds."},
+          "required": {"type": "boolean", "description": "Whether the domain needs it to become active."}
+        }
+      }
+    }
+  }
+}

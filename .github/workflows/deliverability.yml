@@ -1,0 +1,68 @@
+# Continuous deliverability verification (ADR-023). Failures page on-call and block promotions.
+name: deliverability
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deliverability
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    if: vars.DELIVERABILITY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: DNSBL status for all egress IPs and platform domains
+        env:
+          SPAMHAUS_DQS_KEY: ${{ secrets.SPAMHAUS_DQS_KEY }}
+        run: go run ./cmd/concordctl deliverability dnsbl --inventory deploy/infra/egress-ips.yaml
+      - name: Platform auth records (SPF, DKIM, DMARC, MTA-STS, TLS-RPT, TLSA, BIMI)
+        run: go run ./cmd/concordctl deliverability audit-dns --zone concord.example
+      - name: FCrDNS (PTR <-> A <-> EHLO)
+        run: go run ./cmd/concordctl deliverability fcrdns --inventory deploy/infra/egress-ips.yaml
+      - name: Certificate & MTA-STS policy expiry (>= 14 days)
+        run: go run ./cmd/concordctl deliverability tls-expiry --min-days 14
+
+  seed-inbox:
+    if: vars.DELIVERABILITY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: deliverability
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Send through each pool to seed mailboxes and assert Inbox + spf/dkim/dmarc=pass
+        env:
+          CONCORD_API_KEY: ${{ secrets.SEED_SENDER_API_KEY }}
+          SEED_IMAP_CREDENTIALS: ${{ secrets.SEED_IMAP_CREDENTIALS }}
+        run: go run ./cmd/concordctl deliverability seed-test --pools tx,mkt,probation --timeout 5m
+
+  notify:
+    needs: [checks, seed-inbox]
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Page on-call
+        env:
+          ALERT_WEBHOOK: ${{ secrets.ONCALL_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -fsS -X POST "$ALERT_WEBHOOK" -H 'Content-Type: application/json' \
+            -d "{\"severity\":\"critical\",\"summary\":\"Deliverability check failed\",\"url\":\"$RUN_URL\"}"

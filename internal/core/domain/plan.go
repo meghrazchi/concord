@@ -1,0 +1,132 @@
+package domain
+
+import (
+	"encoding/base64"
+	"fmt"
+	"strings"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+)
+
+// Config holds the platform values the DNS plan points customers at
+// (docs/DNS.md §2).
+type Config struct {
+	// SPFInclude is the platform SPF record customers include
+	// (CONCORD_DNS_SPF_INCLUDE).
+	SPFInclude string
+	// ReturnPathHost is the target of the bounce.<domain> CNAME
+	// (CONCORD_DNS_RETURN_PATH_HOST).
+	ReturnPathHost string
+	// DMARCRUA is the aggregate-report address of the suggested DMARC record
+	// (CONCORD_DNS_DMARC_RUA).
+	DMARCRUA string
+	// MXHosts are the inbound MX hosts in preference order (optional records).
+	MXHosts []string
+	// MTASTSHost is the target of the mta-sts.<domain> CNAME (optional).
+	MTASTSHost string
+	// TLSRPTRUA is the TLS-RPT report address (optional).
+	TLSRPTRUA string
+	// TTL is the suggested TTL of every record in seconds.
+	TTL uint32
+}
+
+// DefaultConfig returns the documented defaults.
+func DefaultConfig() Config {
+	return Config{
+		SPFInclude:     "spf.concord.example",
+		ReturnPathHost: "bounce.concord.example",
+		DMARCRUA:       "mailto:dmarc@concord.example",
+		MXHosts:        []string{"mx1.concord.example", "mx2.concord.example"},
+		MTASTSHost:     "mta-sts.concord.example",
+		TLSRPTRUA:      "mailto:tlsrpt@concord.example",
+		TTL:            3600,
+	}
+}
+
+// withDefaults fills empty fields from DefaultConfig.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.SPFInclude == "" {
+		c.SPFInclude = d.SPFInclude
+	}
+	if c.ReturnPathHost == "" {
+		c.ReturnPathHost = d.ReturnPathHost
+	}
+	if c.DMARCRUA == "" {
+		c.DMARCRUA = d.DMARCRUA
+	}
+	if len(c.MXHosts) == 0 {
+		c.MXHosts = d.MXHosts
+	}
+	if c.MTASTSHost == "" {
+		c.MTASTSHost = d.MTASTSHost
+	}
+	if c.TLSRPTRUA == "" {
+		c.TLSRPTRUA = d.TLSRPTRUA
+	}
+	if c.TTL == 0 {
+		c.TTL = d.TTL
+	}
+	c.SPFInclude = strings.ToLower(strings.TrimSuffix(c.SPFInclude, "."))
+	c.ReturnPathHost = strings.ToLower(strings.TrimSuffix(c.ReturnPathHost, "."))
+	c.MTASTSHost = strings.ToLower(strings.TrimSuffix(c.MTASTSHost, "."))
+	return c
+}
+
+// Record names below a customer domain.
+const (
+	ownershipLabel  = "_concord"
+	returnPathLabel = "bounce"
+	dmarcLabel      = "_dmarc"
+	mtaSTSLabel     = "mta-sts"
+	mtaSTSTXTLabel  = "_mta-sts"
+	tlsRPTLabel     = "_smtp._tls"
+	dkimLabel       = "_domainkey"
+	verifyPrefix    = "concord-verify="
+)
+
+// Plan returns the records a customer publishes for d, in a stable order:
+// ownership, SPF, DKIM (one per key), return-path, DMARC, then the optional
+// inbound records (MX, MTA-STS, TLS-RPT). Retired DKIM keys stay published
+// but are not required.
+func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
+	rec := func(purpose model.DNSRecordPurpose, typ model.DNSRecordType, name, value string, required bool) model.DNSRecord {
+		return model.DNSRecord{Purpose: purpose, Type: typ, Name: name, Value: value, TTL: c.TTL, Required: required}
+	}
+	out := make([]model.DNSRecord, 0, 8+len(keys)+len(c.MXHosts))
+	out = append(out,
+		rec(model.DNSOwnership, model.DNSTypeTXT, ownershipLabel+"."+d.Name, verifyPrefix+d.VerifyToken, true),
+		rec(model.DNSSPF, model.DNSTypeTXT, d.Name, "v=spf1 include:"+c.SPFInclude+" ~all", true),
+	)
+	for i := range keys {
+		k := &keys[i]
+		out = append(out, rec(model.DNSDKIM, model.DNSTypeTXT, k.Selector+"."+dkimLabel+"."+d.Name,
+			dkimValue(k.Algorithm, k.PublicKey), k.Status != model.DKIMKeyRetired))
+	}
+	out = append(out,
+		rec(model.DNSReturnPath, model.DNSTypeCNAME, returnPathLabel+"."+d.Name, c.ReturnPathHost, true),
+		rec(model.DNSDMARC, model.DNSTypeTXT, dmarcLabel+"."+d.Name, "v=DMARC1; p=none; rua="+c.DMARCRUA, true),
+	)
+	for i, host := range c.MXHosts {
+		mx := rec(model.DNSMX, model.DNSTypeMX, d.Name, strings.ToLower(strings.TrimSuffix(host, ".")), false)
+		mx.Priority = uint16(10 * (i + 1))
+		out = append(out, mx)
+	}
+	out = append(out,
+		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+d.Name, "v=STSv1; id="+d.CreatedAt.UTC().Format("20060102T150405"), false),
+		rec(model.DNSMTASTS, model.DNSTypeCNAME, mtaSTSLabel+"."+d.Name, c.MTASTSHost, false),
+		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.TLSRPTRUA, false),
+	)
+	return out
+}
+
+func dkimKeyType(alg model.DKIMAlgorithm) string {
+	if alg == model.DKIMEd25519SHA256 {
+		return "ed25519"
+	}
+	return "rsa"
+}
+
+func dkimValue(alg model.DKIMAlgorithm, pub []byte) string {
+	return fmt.Sprintf("v=DKIM1; k=%s; p=%s", dkimKeyType(alg), base64.StdEncoding.EncodeToString(pub))
+}

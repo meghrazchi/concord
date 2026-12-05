@@ -1,6 +1,8 @@
 <div align="center">
 
-# ✉️ Concord
+<img src="./assets/brand/concord-wordmark-dark.png" alt="Concord" width="520">
+
+# Concord
 
 ## Email infrastructure that lands in the inbox and that AI agents can use safely
 
@@ -170,19 +172,20 @@ Every choice is justified in an [Architecture Decision Record](./docs/adr/README
 
 ## 🚀 Quickstart
 
-> Concord is in active development. See the [roadmap](#-roadmap) for what is available today.
+> Concord is in active development and cannot send mail yet. Today the repository holds the Mail Core contracts, the shared platform libraries, the core domain model with an in-memory store, and runnable service shells. See the [roadmap](#-roadmap) and [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) for what works.
 
 ```bash
 git clone https://github.com/meghrazchi/concord && cd concord
 make setup      # git hooks
-make dev        # builds images with ko, starts the full stack with Docker Compose
 make test       # unit tests (race detector on)
-make e2e        # full mail flows against the local stack
+go run ./cmd/core   # Mail Core shell: health on :9090/readyz, metrics on :9090/metrics
 ```
 
-Local endpoints: API `localhost:8080` · MCP `localhost:8081/mcp` · SMTP `localhost:1587` · Mailpit UI `localhost:8025` · Grafana `localhost:3000`.
+Planned once the compose stack lands: `make dev` (builds images with ko and starts the full stack with Docker Compose) and `make e2e` (full mail flows against the local stack).
 
-### Send over SMTP
+Planned local endpoints: API `localhost:8080` · MCP `localhost:8081/mcp` · SMTP `localhost:1587` · Mailpit UI `localhost:8025` · Grafana `localhost:3000`.
+
+### Send over SMTP (planned)
 
 ```bash
 swaks --server localhost:1587 --tls --auth PLAIN \
@@ -238,7 +241,7 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 Planned |
+| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 In progress |
 | 1 | Mail Core, data layer, tenancy | ⚪ |
 | 2 | Transactional API + SMTP submission | ⚪ |
 | 3 | DNS automation + deliverability engine | ⚪ |

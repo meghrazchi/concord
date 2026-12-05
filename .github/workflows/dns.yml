@@ -1,0 +1,63 @@
+# Platform DNS as code (DNSControl). Customer domains are handled at runtime by concord-dns.
+name: dns
+
+on:
+  pull_request:
+    paths: ['deploy/dns/**']
+  push:
+    branches: [main]
+    paths: ['deploy/dns/**']
+
+permissions: {}
+
+concurrency:
+  group: dns
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: dnscontrol check
+        working-directory: deploy/dns
+        run: docker run --rm -v "$PWD:/dns" -w /dns ghcr.io/stackexchange/dnscontrol:latest check
+      - name: dnscontrol preview
+        id: preview
+        working-directory: deploy/dns
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_READ_TOKEN }}
+        run: |
+          docker run --rm -e CLOUDFLARE_API_TOKEN -v "$PWD:/dns" -w /dns \
+            ghcr.io/stackexchange/dnscontrol:latest preview | tee preview.txt
+      - name: Comment plan on PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          { echo '### DNSControl preview'; echo '```'; cat deploy/dns/preview.txt; echo '```'; } > body.md
+          gh pr comment "$PR" --body-file body.md --edit-last || gh pr comment "$PR" --body-file body.md
+
+  push:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: dns-prod
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: dnscontrol push
+        working-directory: deploy/dns
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_WRITE_TOKEN }}
+        run: |
+          docker run --rm -e CLOUDFLARE_API_TOKEN -v "$PWD:/dns" -w /dns \
+            ghcr.io/stackexchange/dnscontrol:latest push
+      - name: Post-push verification (authoritative)
+        run: make dns-audit

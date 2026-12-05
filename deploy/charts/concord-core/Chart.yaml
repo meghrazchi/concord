@@ -1,0 +1,6 @@
+apiVersion: v2
+name: concord-core
+description: "Concord Mail Core: the only owner of tenant state and send policy (ADR-013)"
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -325,9 +325,10 @@ CREATE TABLE suppression_list (
     domain_id         UUID REFERENCES domains(id) ON DELETE CASCADE,
     email             CITEXT NOT NULL,
     reason            TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint', 'unsubscribed', 'virus_sender', 'manual')),
+    stream            TEXT NOT NULL DEFAULT 'all' CHECK (stream IN ('all', 'transactional', 'marketing')), -- platform-wide rows: 'all'
     source_detail     TEXT,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE NULLS NOT DISTINCT (org_id, domain_id, email)
+    UNIQUE NULLS NOT DISTINCT (org_id, domain_id, email, stream)  -- see ports.SuppressionStore for the mapping
 );
 
 -- 10. Customer Outbound Webhooks, Inbound Parse Routes & DMARC/TLS-RPT Intelligence
@@ -399,8 +400,10 @@ CREATE TABLE outbox_messages (
     id                BIGSERIAL PRIMARY KEY,
     org_id            UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     nats_subject      TEXT NOT NULL,
-    nats_msg_id       TEXT UNIQUE NOT NULL,           -- Preserves NATS deduplication on replay
+    nats_msg_id       TEXT UNIQUE NOT NULL,           -- Preserves NATS deduplication on replay (= message id; ports.OutboxStore)
     payload_bytes     BYTEA NOT NULL,
+    attempts          INT NOT NULL DEFAULT 0,         -- Relay claims (ports.OutboxStore.Claim)
+    lease_until       TIMESTAMPTZ,                    -- Claimed by a relay until then; NULL = free
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_outbox_pending ON outbox_messages (id ASC);

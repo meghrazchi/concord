@@ -1,0 +1,26 @@
+From: "Acme Billing" <billing@acme.com>
+To: <ana@example.org>
+Cc: <carl@example.org>
+Subject: Your receipt
+Date: Sat, 05 Dec 2026 10:00:00 +0000
+Message-ID: <msg_01M92TAW80E41861050R3GG28A@acme.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="=_concord_7efe9ccbdad0fdc40cf854e0"
+
+--=_concord_7efe9ccbdad0fdc40cf854e0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+A line that is long enough to need soft line breaks in quoted-printable. A =
+line that is long enough to need soft line breaks in quoted-printable. A li=
+ne that is long enough to need soft line breaks in quoted-printable.=20
+Second line with =3D sign and caf=C3=A9.
+
+--=_concord_7efe9ccbdad0fdc40cf854e0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<p>Thanks for your order.</p>
+
+--=_concord_7efe9ccbdad0fdc40cf854e0--

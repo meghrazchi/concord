@@ -12,12 +12,14 @@ Start with the [project README](../README.md) for what Concord is, then use this
 | [THREAT_MODEL.md](./THREAT_MODEL.md) | Assets, attackers, threats, and the control and test for each |
 | [adr/](./adr/README.md) | Why each tool and design was chosen (30 decision records) |
 | [GLOSSARY.md](./GLOSSARY.md) | Email and platform terms |
+| [BRAND.md](./BRAND.md) | Logo files, colours (`#F59E0B` → `#FDE047`), favicon and PWA icons |
 
 ## Use the product
 
 | Document | Read it for |
 | :--- | :--- |
 | [API.md](./API.md) | REST conventions, sending, webhooks, sandbox |
+| [INTEGRATIONS.md](./INTEGRATIONS.md) | Choosing REST, SMTP, MCP, or tool calling; SDK, webhook verification, examples |
 | [SMTP.md](./SMTP.md) | SMTP submission settings, headers, reply codes |
 | [MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md) | Connecting AI agents, the tool catalog, the safety model |
 | [INBOX.md](./INBOX.md) | Mailboxes, inbound pipeline, webmail, search, migration |

@@ -1,0 +1,168 @@
+package httpapi
+
+import (
+	"net/http"
+	"strings"
+
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+)
+
+const maxDomainName = 253
+
+type domainJSON struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Status     string  `json:"status"`
+	CreatedAt  *string `json:"created_at"`
+	VerifiedAt *string `json:"verified_at"`
+}
+
+func toDomain(d *corev1.Domain) domainJSON {
+	return domainJSON{
+		ID: d.GetId(), Name: d.GetName(), Status: enumName(d.GetStatus().String(), "DOMAIN_STATUS_"),
+		CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
+	}
+}
+
+type dnsRecordJSON struct {
+	Purpose  string `json:"purpose"`
+	Type     string `json:"type"`
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Priority uint32 `json:"priority"`
+	TTL      uint32 `json:"ttl"`
+	Required bool   `json:"required"`
+}
+
+func toRecord(rc *corev1.DNSRecord) dnsRecordJSON {
+	return dnsRecordJSON{
+		Purpose: enumName(rc.GetPurpose().String(), "DNS_RECORD_PURPOSE_"),
+		Type:    strings.ToUpper(enumName(rc.GetType().String(), "DNS_RECORD_TYPE_")),
+		Name:    rc.GetName(), Value: rc.GetValue(), Priority: rc.GetPriority(), TTL: rc.GetTtl(), Required: rc.GetRequired(),
+	}
+}
+
+type createDomainRequest struct {
+	Name string `json:"name"`
+}
+
+type createDomainResponse struct {
+	domainJSON
+	Records []dnsRecordJSON `json:"records"`
+}
+
+func (a *API) createDomain(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	key, ok := idempotencyKey(w, r, true)
+	if !ok {
+		return
+	}
+	var in createDomainRequest
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Name == "" || len(in.Name) > maxDomainName || !printableASCII(in.Name) {
+		invalid(w, r, "name", "name must be a domain name such as example.com.")
+		return
+	}
+	res, ok := call(a, w, r, &corev1.CreateDomainRequest{Name: in.Name, IdempotencyKey: key}, a.domains.CreateDomain)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusCreated, createDomainResponse{
+		domainJSON: toDomain(res.GetDomain()), Records: mapSlice(res.GetRecords(), toRecord),
+	})
+}
+
+func (a *API) listDomains(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	limit, cursor, ok := pageParams(w, r)
+	if !ok {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.ListDomainsRequest{
+		Page: &corev1.PageRequest{PageSize: limit, PageToken: cursor},
+	}, a.domains.ListDomains)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusOK, newPage(mapSlice(res.GetDomains(), toDomain), res.GetPage().GetNextPageToken()))
+}
+
+func (a *API) getDomain(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.GetDomainRequest{DomainId: id}, a.domains.GetDomain)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusOK, toDomain(res.GetDomain()))
+}
+
+func (a *API) getDNSPlan(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.GetDNSPlanRequest{DomainId: id}, a.domains.GetDNSPlan)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusOK, struct {
+		Records []dnsRecordJSON `json:"records"`
+	}{mapSlice(res.GetRecords(), toRecord)})
+}
+
+type dnsCheckJSON struct {
+	Record    dnsRecordJSON `json:"record"`
+	Status    string        `json:"status"`
+	Observed  []string      `json:"observed"`
+	Fix       string        `json:"fix"`
+	CheckedAt *string       `json:"checked_at"`
+}
+
+func (a *API) verifyDomain(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	key, ok := idempotencyKey(w, r, false)
+	if !ok {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.VerifyDomainRequest{DomainId: id, IdempotencyKey: key}, a.domains.VerifyDomain)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusOK, struct {
+		Domain domainJSON     `json:"domain"`
+		Checks []dnsCheckJSON `json:"checks"`
+	}{
+		Domain: toDomain(res.GetDomain()),
+		Checks: mapSlice(res.GetChecks(), func(c *corev1.DNSRecordCheck) dnsCheckJSON {
+			obs := c.GetObservedValues()
+			if obs == nil {
+				obs = []string{}
+			}
+			return dnsCheckJSON{
+				Record: toRecord(c.GetRecord()), Status: enumName(c.GetStatus().String(), "DNS_CHECK_STATUS_"),
+				Observed: obs, Fix: c.GetFix(), CheckedAt: rfc3339(c.GetCheckTime()),
+			}
+		}),
+	})
+}

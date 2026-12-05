@@ -1,6 +1,10 @@
 # Concord developer entry points. CI calls these same targets, so local == CI.
-# Go tools (sqlc, buf, goose, mockgen, gofumpt, gocovmerge, gremlins, lefthook) are pinned
-# via `tool` directives in go.mod and invoked with `go tool <name>`.
+# Go tools (buf, protoc-gen-go, protoc-gen-connect-go, protoc-gen-connect-openapi, sqlc,
+# gofumpt, gocovmerge, go-test-coverage, lefthook) are pinned via `tool` directives in go.mod
+# and invoked with `go tool <name>`. Tools that cannot share go.mod (their go directive or
+# dependencies conflict) are pinned below and run with `go run <pkg>@<version>`.
+# Every external tool is a variable, so callers can point at a local binary, for example
+# `make lint GOLANGCI_LINT=$(go env GOPATH)/bin/golangci-lint`.
 
 SHELL        := /usr/bin/env bash -euo pipefail
 FUZZTIME     ?= 30s
@@ -11,6 +15,17 @@ COMPOSE      := docker compose -f deploy/compose/compose.yaml $(if $(E2E),-f dep
 KO_DOCKER_REPO ?= ko.local
 export KO_DOCKER_REPO
 
+GOLANGCI_LINT ?= golangci-lint
+ACTIONLINT    ?= go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+MARKDOWNLINT  ?= npx --yes markdownlint-cli2@0.24.2
+SQUAWK        ?= squawk
+KO            ?= ko
+GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+
+SQL_QUERIES   := $(wildcard internal/core/store/queries/*.sql)
+MIGRATIONS    := $(wildcard internal/core/store/migrations/*.sql)
+MUTATION_PKGS := internal/core/policy internal/core/tenancy
+
 .DEFAULT_GOAL := help
 
 ## help: list targets
@@ -18,26 +33,46 @@ help:
 	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/## //' | column -t -s ':'
 
 ## setup: install git hooks
-setup:
+setup: hooks
+
+## hooks: install the git hooks (pre-commit, commit-msg, pre-push)
+hooks:
+	git config --unset core.hooksPath || true
 	go tool lefthook install
 
-## generate: protobuf/connect/openapi, sqlc, mocks
+## preflight: run locally every CI check that matches the changed files (E2E=1 adds the local e2e)
+preflight:
+	./scripts/preflight.sh $(if $(E2E),--e2e)
+
+## e2e-local: boot a throwaway stack and run test/e2e against it
+e2e-local:
+	./scripts/e2e-local.sh
+
+## generate: protobuf/connect/openapi, sqlc (once queries exist), go:generate
 generate:
 	go tool buf generate
+ifneq ($(SQL_QUERIES),)
 	go tool sqlc generate
+else
+	@echo ">> sqlc: no queries in internal/core/store/queries yet, skipping"
+endif
 	go generate ./...
 
 ## lint: all linters (Go, proto, SQL, workflows, docs)
 lint:
-	golangci-lint run ./...
+	$(GOLANGCI_LINT) run ./...
 	go tool buf lint && go tool buf format --diff --exit-code
-	squawk internal/core/store/migrations/*.sql
-	actionlint
-	markdownlint-cli2 "**/*.md"
+ifneq ($(MIGRATIONS),)
+	$(SQUAWK) $(MIGRATIONS)
+else
+	@echo ">> squawk: no migrations yet, skipping"
+endif
+	$(ACTIONLINT)
+	$(MARKDOWNLINT) "**/*.md"
 
 ## fmt: format code
 fmt:
-	golangci-lint fmt ./...
+	$(GOLANGCI_LINT) fmt ./...
 	go tool buf format -w
 
 ## test: unit tests (race, shuffled)
@@ -50,31 +85,32 @@ test-integration:
 
 ## fuzz: run every Fuzz* target for FUZZTIME
 fuzz:
-	@for pkg in $$(go list ./...); do \
-	  for f in $$(go test -list '^Fuzz' $$pkg 2>/dev/null | grep '^Fuzz' || true); do \
-	    echo ">> $$pkg $$f"; \
-	    go test -run='^$$' -fuzz="^$$f$$" -fuzztime=$(FUZZTIME) $$pkg; \
-	  done; \
-	done
+	FUZZTIME=$(FUZZTIME) ./scripts/fuzz.sh
 
 ## cover: merge coverage profiles and enforce thresholds
 cover:
 	go tool gocovmerge $(wildcard *.cov) > coverage.out
 	go tool go-test-coverage --config=.testcoverage.yml
 
-## mutation: mutation testing on policy-critical packages
+## mutation: mutation testing on policy-critical packages (skips packages not written yet)
 mutation:
-	go tool gremlins unleash --threshold-efficacy 80 ./internal/core/policy/...
-	go tool gremlins unleash --threshold-efficacy 80 ./internal/core/tenancy/...
+	@for p in $(MUTATION_PKGS); do \
+	  if [ -d "$$p" ]; then $(GREMLINS) unleash --threshold-efficacy 80 ./$$p/...; \
+	  else echo ">> mutation: $$p does not exist yet, skipping"; fi; \
+	done
 
 ## images-local: build all service images into the local Docker daemon
 images-local:
-	ko build --bare=false --platform=linux/$(shell go env GOARCH) ./cmd/...
+	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) ./cmd/*
 
 ## dev: start the local stack with live services
 dev: images-local compose-up compose-wait
 
-compose-up:
+## compose-certs: self-signed dev certificate for concord-smtp
+compose-certs:
+	./scripts/dev-tls.sh
+
+compose-up: compose-certs
 	$(COMPOSE) up -d --wait-timeout 180
 
 compose-wait:
@@ -130,6 +166,6 @@ launch-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup generate lint fmt test test-integration fuzz cover mutation images-local dev \
-	compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
+.PHONY: help setup hooks preflight e2e-local generate lint fmt test test-integration fuzz cover mutation images-local dev \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check dns-audit

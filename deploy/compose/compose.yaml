@@ -1,0 +1,153 @@
+# Local development stack (ADR-017). Started by `make dev`; images come from
+# `make images-local` (ko, KO_DOCKER_REPO=ko.local, preserved import paths, ko -P).
+#
+# DEV ONLY. Every secret below is a public development value. Nothing here is
+# reachable from outside your machine: all ports bind to 127.0.0.1, and every
+# message the core relays goes to Mailpit, never to the internet.
+name: concord
+
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-env-common: &env-common
+  CONCORD_ENV: dev
+  CONCORD_LOG_LEVEL: ${CONCORD_LOG_LEVEL:-info}
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_OTLP_INSECURE: "true"
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: concord
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_only   # gitleaks:allow
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${CONCORD_PG_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d concord"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    environment:
+      MP_MAX_MESSAGES: "5000"
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: applies migrations as concord_migrator, then exits.
+  migrate:
+    <<: *service
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/core:latest
+    command: ["migrate", "up"]
+    restart: "no"
+    environment:
+      CONCORD_ENV: dev
+      CONCORD_DATABASE_URL: postgres://concord_migrator:concord_migrator_dev@postgres:5432/concord?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  concord-core:
+    <<: *service
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/core:latest
+    environment:
+      <<: *env-common
+      CONCORD_SERVICE_NAME: concord-core
+      CONCORD_STORE_DRIVER: postgres
+      CONCORD_DATABASE_URL: postgres://concord_app:concord_app_dev@postgres:5432/concord?sslmode=disable
+      CONCORD_BLOB_DRIVER: postgres
+      CONCORD_KEYS_DRIVER: local
+      # DEV ONLY key-encryption key: base64 of the 32 ASCII bytes "concord-dev-kek-not-for-prod!!!!".
+      CONCORD_KEYS_LOCAL_KEKS: "v1:Y29uY29yZC1kZXYta2VrLW5vdC1mb3ItcHJvZCEhISE="
+      CONCORD_DISPATCH_DRIVER: inline
+      CONCORD_RELAY_ADDR: mailpit:1025
+      CONCORD_RELAY_TLS: none
+      CONCORD_SCAN_DRIVER: noop
+      CONCORD_RESOLVER_DRIVER: system
+      # DEV ONLY seed credential (all scopes) and an already-active domain.
+      # Syntactically valid: concord_<kind>_<keyid12>_<secret52>.
+      CONCORD_DEV_SEED_KEY: concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow
+      CONCORD_DEV_SEED_DOMAIN: example.test
+    ports:
+      - "127.0.0.1:8082:8080"
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      postgres: {condition: service_healthy}
+      mailpit: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  concord-api:
+    <<: *service
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/api:latest
+    environment:
+      <<: *env-common
+      CONCORD_SERVICE_NAME: concord-api
+      CONCORD_CORE_URL: http://concord-core:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9091:9090"
+    depends_on:
+      - concord-core
+
+  concord-mcp:
+    <<: *service
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/mcp:latest
+    environment:
+      <<: *env-common
+      CONCORD_SERVICE_NAME: concord-mcp
+      CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_MCP_PUBLIC_URL: http://localhost:8081
+      CONCORD_MCP_ALLOWED_ORIGINS: http://localhost:8081,http://localhost:5173
+    ports:
+      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:9092:9090"
+    depends_on:
+      - concord-core
+
+  # Submission listeners use unprivileged ports (the image is non-root and has
+  # no capabilities): 5870 stands in for 587 and 4650 for 465. The certificate
+  # is a self-signed dev cert from scripts/dev-tls.sh (make compose-certs).
+  concord-smtp:
+    <<: *service
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/smtp:latest
+    environment:
+      <<: *env-common
+      CONCORD_SERVICE_NAME: concord-smtp
+      CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_SMTP_HOSTNAME: localhost
+      CONCORD_SMTP_SUBMISSION_ADDR: ":5870"
+      CONCORD_SMTP_SMTPS_ADDR: ":4650"
+      CONCORD_SMTP_TLS_CERT_FILE: /certs/tls.crt
+      CONCORD_SMTP_TLS_KEY_FILE: /certs/tls.key
+    volumes:
+      - ./certs:/certs:ro
+    ports:
+      - "127.0.0.1:5870:5870"
+      - "127.0.0.1:4650:4650"
+      - "127.0.0.1:9093:9090"
+    depends_on:
+      - concord-core
+
+volumes:
+  pgdata:

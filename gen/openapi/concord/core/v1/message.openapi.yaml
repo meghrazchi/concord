@@ -1,0 +1,733 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.MessageService/GetMessage:
+    post:
+      tags:
+        - concord.core.v1.MessageService
+      summary: GetMessage
+      description: |-
+        GetMessage returns a message and its per-recipient status.
+         Errors: NOT_FOUND.
+      operationId: concord.core.v1.MessageService.GetMessage
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetMessageRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetMessageResponse'
+  /concord.core.v1.MessageService/ListMessageEvents:
+    post:
+      tags:
+        - concord.core.v1.MessageService
+      summary: ListMessageEvents
+      description: |-
+        ListMessageEvents returns the delivery timeline of a message, oldest
+         first. Errors: NOT_FOUND.
+      operationId: concord.core.v1.MessageService.ListMessageEvents
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListMessageEventsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListMessageEventsResponse'
+  /concord.core.v1.MessageService/SendMessage:
+    post:
+      tags:
+        - concord.core.v1.MessageService
+      summary: SendMessage
+      description: |-
+        SendMessage accepts a structured message (REST, MCP). A successful
+         response means the message passed every gate for at least one recipient
+         and is durably queued; per-recipient rejections are reported in the
+         response instead of failing the call.
+      operationId: concord.core.v1.MessageService.SendMessage
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SendMessageRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SendMessageResponse'
+  /concord.core.v1.MessageService/SubmitMessage: {}
+components:
+  schemas:
+    concord.core.v1.EventType:
+      type: string
+      title: EventType
+      enum:
+        - EVENT_TYPE_UNSPECIFIED
+        - EVENT_TYPE_QUEUED
+        - EVENT_TYPE_SENT
+        - EVENT_TYPE_DELIVERED
+        - EVENT_TYPE_DEFERRED
+        - EVENT_TYPE_BOUNCED
+        - EVENT_TYPE_COMPLAINED
+        - EVENT_TYPE_UNSUBSCRIBED
+        - EVENT_TYPE_OPENED
+        - EVENT_TYPE_CLICKED
+        - EVENT_TYPE_REJECTED
+        - EVENT_TYPE_SUPPRESSED
+      description: EventType is the kind of a delivery event.
+    concord.core.v1.GetMessageRequest:
+      type: object
+      properties:
+        messageId:
+          type: string
+          title: message_id
+          description: Message ID ("msg_...").
+      title: GetMessageRequest
+      additionalProperties: false
+      description: GetMessageRequest identifies a message.
+    concord.core.v1.GetMessageResponse:
+      type: object
+      properties:
+        message:
+          title: message
+          description: The message.
+          $ref: '#/components/schemas/concord.core.v1.Message'
+      title: GetMessageResponse
+      additionalProperties: false
+      description: GetMessageResponse returns a message.
+    concord.core.v1.Header:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+          description: Header field name.
+        value:
+          type: string
+          title: value
+          description: Unfolded header value.
+      title: Header
+      additionalProperties: false
+      description: |-
+        Header is one caller-supplied message header. Only allow-listed names are
+         accepted (for example Reply-To, List-Unsubscribe, X-* custom headers);
+         structural and trace headers (From, To, Date, Message-ID, DKIM-Signature,
+         Received, Return-Path, Authentication-Results) are refused. Names and
+         values must not contain CR, LF or NUL.
+    concord.core.v1.ListMessageEventsRequest:
+      type: object
+      properties:
+        messageId:
+          type: string
+          title: message_id
+          description: Message ID ("msg_...").
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListMessageEventsRequest
+      additionalProperties: false
+      description: ListMessageEventsRequest pages through a message's events.
+    concord.core.v1.ListMessageEventsResponse:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MessageEvent'
+          title: events
+          description: Events, oldest first.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListMessageEventsResponse
+      additionalProperties: false
+      description: ListMessageEventsResponse is one page of events.
+    concord.core.v1.Message:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Message ID ("msg_...").
+        stream:
+          title: stream
+          description: Stream.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+        from:
+          type: string
+          title: from
+          description: Sender address.
+        recipients:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Recipient'
+          title: recipients
+          description: Recipients with their delivery state.
+        tags:
+          type: array
+          items:
+            type: string
+          title: tags
+          description: Tags supplied at send time.
+        sizeBytes:
+          type:
+            - integer
+            - string
+          title: size_bytes
+          format: int64
+          description: Size of the assembled message in bytes.
+        createTime:
+          title: create_time
+          description: Intake time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Message
+      additionalProperties: false
+      description: |-
+        Message is the ledger entry of an accepted message. Message content is not
+         part of the ledger.
+    concord.core.v1.MessageEvent:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Event ID ("evt_...").
+        messageId:
+          type: string
+          title: message_id
+          description: Message the event belongs to.
+        type:
+          title: type
+          description: Event type.
+          $ref: '#/components/schemas/concord.core.v1.EventType'
+        recipient:
+          type: string
+          title: recipient
+          description: Recipient the event concerns; empty for message-level events.
+        smtpCode:
+          type: integer
+          title: smtp_code
+          description: SMTP reply code reported by the receiving server; 0 when none.
+        detail:
+          type: string
+          title: detail
+          description: |-
+            Short diagnostic (for example an enhanced status code and text). Never
+             contains message content.
+        occurTime:
+          title: occur_time
+          description: Time the event happened.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: MessageEvent
+      additionalProperties: false
+      description: MessageEvent is one entry of a message's delivery timeline.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.Recipient:
+      type: object
+      properties:
+        email:
+          type: string
+          title: email
+          description: Normalized recipient address.
+        type:
+          title: type
+          description: Header the recipient was addressed in.
+          $ref: '#/components/schemas/concord.core.v1.RecipientType'
+        status:
+          title: status
+          description: Latest delivery state.
+          $ref: '#/components/schemas/concord.core.v1.RecipientStatus'
+        lastSmtpCode:
+          type: integer
+          title: last_smtp_code
+          description: Last SMTP reply code from the receiving server; 0 when none.
+        lastEventTime:
+          title: last_event_time
+          description: Time of the latest event; unset before the first event.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Recipient
+      additionalProperties: false
+      description: Recipient is the delivery state of one recipient of a message.
+    concord.core.v1.RecipientResult:
+      type: object
+      properties:
+        email:
+          type: string
+          title: email
+          description: Normalized recipient address.
+        status:
+          title: status
+          description: QUEUED when accepted, otherwise SUPPRESSED or REJECTED.
+          $ref: '#/components/schemas/concord.core.v1.RecipientStatus'
+        reason:
+          type: string
+          title: reason
+          description: |-
+            Reason code from the shared table when not accepted (for example
+             "SUPPRESSED", "INVALID_RECIPIENT"); empty when accepted.
+      title: RecipientResult
+      additionalProperties: false
+      description: RecipientResult is the intake decision for one recipient.
+    concord.core.v1.RecipientStatus:
+      type: string
+      title: RecipientStatus
+      enum:
+        - RECIPIENT_STATUS_UNSPECIFIED
+        - RECIPIENT_STATUS_QUEUED
+        - RECIPIENT_STATUS_SENT
+        - RECIPIENT_STATUS_DELIVERED
+        - RECIPIENT_STATUS_DEFERRED
+        - RECIPIENT_STATUS_BOUNCED
+        - RECIPIENT_STATUS_COMPLAINED
+        - RECIPIENT_STATUS_SUPPRESSED
+        - RECIPIENT_STATUS_REJECTED
+      description: RecipientStatus is the latest known state of delivery to one recipient.
+    concord.core.v1.RecipientType:
+      type: string
+      title: RecipientType
+      enum:
+        - RECIPIENT_TYPE_UNSPECIFIED
+        - RECIPIENT_TYPE_TO
+        - RECIPIENT_TYPE_CC
+        - RECIPIENT_TYPE_BCC
+      description: RecipientType is the header a recipient was addressed in.
+    concord.core.v1.SendMessageRequest:
+      type: object
+      properties:
+        from:
+          type: string
+          title: from
+          description: |-
+            Sender address ("Name <addr>" or "addr") on an active domain of the
+             organization.
+        to:
+          type: array
+          items:
+            type: string
+          title: to
+          description: 'To recipients. to, cc and bcc together: 1-50 addresses.'
+        cc:
+          type: array
+          items:
+            type: string
+          title: cc
+          description: Cc recipients.
+        bcc:
+          type: array
+          items:
+            type: string
+          title: bcc
+          description: Bcc recipients (envelope only, never in headers).
+        subject:
+          type: string
+          title: subject
+          description: Subject line (no CR/LF), at most 998 octets.
+        text:
+          type: string
+          title: text
+          description: Plain-text body.
+        html:
+          type: string
+          title: html
+          description: HTML body. A text part is generated when text is empty.
+        headers:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Header'
+          title: headers
+          description: Extra headers from the allow-list.
+        tags:
+          type: array
+          items:
+            type: string
+          title: tags
+          description: |-
+            Tags for analytics and webhooks, at most 10, each 1-64 characters of
+             [A-Za-z0-9_.-].
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key; required.
+        stream:
+          title: stream
+          description: |-
+            Stream; UNSPECIFIED means transactional. The credential's scopes must
+             allow it (send:tx or send:mkt).
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+      title: SendMessageRequest
+      additionalProperties: false
+      description: |-
+        SendMessageRequest is a structured message. At least one of text or html is
+         required.
+    concord.core.v1.SendMessageResponse:
+      type: object
+      properties:
+        messageId:
+          type: string
+          title: message_id
+          description: Message ID ("msg_...").
+        recipients:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.RecipientResult'
+          title: recipients
+          description: One result per recipient, in request order.
+      title: SendMessageResponse
+      additionalProperties: false
+      description: SendMessageResponse reports the intake result.
+    concord.core.v1.Stream:
+      type: string
+      title: Stream
+      enum:
+        - STREAM_UNSPECIFIED
+        - STREAM_TRANSACTIONAL
+        - STREAM_MARKETING
+      description: |-
+        Stream separates transactional from marketing traffic. Streams use separate
+         IP pools, quotas and compliance rules.
+    concord.core.v1.SubmitEnvelope:
+      type: object
+      properties:
+        mailFrom:
+          type: string
+          title: mail_from
+          description: |-
+            Envelope sender (SMTP MAIL FROM); must be on an active domain of the
+             organization.
+        rcptTo:
+          type: array
+          items:
+            type: string
+          title: rcpt_to
+          description: Envelope recipients (SMTP RCPT TO), 1-50 addresses.
+        stream:
+          title: stream
+          description: Stream (from X-Concord-Stream); UNSPECIFIED means transactional.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key (X-Concord-Idempotency-Key, or the Message-ID
+            header).
+      title: SubmitEnvelope
+      additionalProperties: false
+      description: SubmitEnvelope is the first frame of SubmitMessage.
+    concord.core.v1.SubmitMessageRequest:
+      type: object
+      oneOf:
+        - type: object
+          properties:
+            chunk:
+              type: string
+              title: chunk
+              format: byte
+              description: |-
+                Every later frame: the next chunk of the raw message (at most 1 MiB
+                 per frame).
+          title: chunk
+          required:
+            - chunk
+        - type: object
+          properties:
+            envelope:
+              title: envelope
+              description: 'First frame only: the SMTP envelope.'
+              $ref: '#/components/schemas/concord.core.v1.SubmitEnvelope'
+          title: envelope
+          required:
+            - envelope
+      title: SubmitMessageRequest
+      additionalProperties: false
+      description: SubmitMessageRequest is one frame of a SubmitMessage stream.
+    concord.core.v1.SubmitMessageResponse:
+      type: object
+      properties:
+        messageId:
+          type: string
+          title: message_id
+          description: Message ID ("msg_...").
+        recipients:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.RecipientResult'
+          title: recipients
+          description: One result per envelope recipient, in envelope order.
+      title: SubmitMessageResponse
+      additionalProperties: false
+      description: SubmitMessageResponse reports the intake result of a raw submission.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.MessageService
+    description: |-
+      MessageService accepts outbound mail and reports its delivery. Every message
+       passes the pre-send policy gates (docs/DELIVERABILITY.md §2) whatever the
+       entry point.

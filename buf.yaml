@@ -1,9 +1,8 @@
+# Buf v2 workspace for the Mail Core contracts (ADR-013). Builds never need the
+# Buf Schema Registry: the module has no BSR name and no remote dependencies.
 version: v2
 modules:
   - path: proto
-    name: buf.build/concord-hq/core
-deps:
-  - buf.build/bufbuild/protovalidate
 lint:
   use:
     - STANDARD

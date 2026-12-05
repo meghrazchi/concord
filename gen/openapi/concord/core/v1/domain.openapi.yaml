@@ -1,0 +1,670 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.DomainService/CreateDomain:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: CreateDomain
+      description: |-
+        CreateDomain registers a domain for the caller's organization in status
+         PENDING. Errors: ALREADY_EXISTS when the domain is registered by any
+         organization; INVALID_ARGUMENT for a malformed name.
+      operationId: concord.core.v1.DomainService.CreateDomain
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateDomainRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateDomainResponse'
+  /concord.core.v1.DomainService/GetDNSPlan:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: GetDNSPlan
+      description: GetDNSPlan returns the records the customer must publish.
+      operationId: concord.core.v1.DomainService.GetDNSPlan
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetDNSPlanRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetDNSPlanResponse'
+  /concord.core.v1.DomainService/GetDomain:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: GetDomain
+      description: 'GetDomain returns one domain. Errors: NOT_FOUND.'
+      operationId: concord.core.v1.DomainService.GetDomain
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetDomainRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetDomainResponse'
+  /concord.core.v1.DomainService/ListDomains:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: ListDomains
+      description: ListDomains lists the organization's domains, newest first.
+      operationId: concord.core.v1.DomainService.ListDomains
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListDomainsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListDomainsResponse'
+  /concord.core.v1.DomainService/VerifyDomain:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: VerifyDomain
+      description: |-
+        VerifyDomain checks every record against authoritative DNS now and
+         returns per-record results with fix instructions. The domain becomes
+         ACTIVE when every required record verifies.
+      operationId: concord.core.v1.DomainService.VerifyDomain
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.VerifyDomainRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.VerifyDomainResponse'
+components:
+  schemas:
+    concord.core.v1.CreateDomainRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+          description: Domain name (U-label or A-label); normalized to lower-case
+            A-label form.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: CreateDomainRequest
+      additionalProperties: false
+      description: CreateDomainRequest names the domain to add.
+    concord.core.v1.CreateDomainResponse:
+      type: object
+      properties:
+        domain:
+          title: domain
+          description: The domain, in status PENDING.
+          $ref: '#/components/schemas/concord.core.v1.Domain'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.DNSRecord'
+          title: records
+          description: The records to publish (same as GetDNSPlan).
+      title: CreateDomainResponse
+      additionalProperties: false
+      description: CreateDomainResponse returns the new domain.
+    concord.core.v1.DNSCheckStatus:
+      type: string
+      title: DNSCheckStatus
+      enum:
+        - DNS_CHECK_STATUS_UNSPECIFIED
+        - DNS_CHECK_STATUS_PENDING
+        - DNS_CHECK_STATUS_VERIFIED
+        - DNS_CHECK_STATUS_MISSING
+        - DNS_CHECK_STATUS_MISMATCH
+        - DNS_CHECK_STATUS_ERROR
+      description: DNSCheckStatus is the outcome of checking one record.
+    concord.core.v1.DNSRecord:
+      type: object
+      properties:
+        purpose:
+          title: purpose
+          description: Why the record is needed.
+          $ref: '#/components/schemas/concord.core.v1.DNSRecordPurpose'
+        type:
+          title: type
+          description: Record type.
+          $ref: '#/components/schemas/concord.core.v1.DNSRecordType'
+        name:
+          type: string
+          title: name
+          description: Fully qualified owner name, for example "s1._domainkey.acme.com".
+        value:
+          type: string
+          title: value
+          description: Expected value (TXT content, CNAME target or MX host).
+        priority:
+          type: integer
+          title: priority
+          description: MX preference; 0 for other types.
+        ttl:
+          type: integer
+          title: ttl
+          description: Suggested TTL in seconds.
+        required:
+          type: boolean
+          title: required
+          description: Whether the domain can become ACTIVE without this record.
+      title: DNSRecord
+      additionalProperties: false
+      description: DNSRecord is one record the customer must publish.
+    concord.core.v1.DNSRecordCheck:
+      type: object
+      properties:
+        record:
+          title: record
+          description: The expected record.
+          $ref: '#/components/schemas/concord.core.v1.DNSRecord'
+        status:
+          title: status
+          description: Outcome of the check.
+          $ref: '#/components/schemas/concord.core.v1.DNSCheckStatus'
+        observedValues:
+          type: array
+          items:
+            type: string
+          title: observed_values
+          description: Values found in DNS at the record name (may be empty).
+        fix:
+          type: string
+          title: fix
+          description: Human-readable fix instruction; empty when verified.
+        checkTime:
+          title: check_time
+          description: Time of the check.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: DNSRecordCheck
+      additionalProperties: false
+      description: DNSRecordCheck is the verification result for one record.
+    concord.core.v1.DNSRecordPurpose:
+      type: string
+      title: DNSRecordPurpose
+      enum:
+        - DNS_RECORD_PURPOSE_UNSPECIFIED
+        - DNS_RECORD_PURPOSE_OWNERSHIP
+        - DNS_RECORD_PURPOSE_SPF
+        - DNS_RECORD_PURPOSE_DKIM
+        - DNS_RECORD_PURPOSE_DMARC
+        - DNS_RECORD_PURPOSE_RETURN_PATH
+        - DNS_RECORD_PURPOSE_MX
+        - DNS_RECORD_PURPOSE_MTA_STS
+        - DNS_RECORD_PURPOSE_TLS_RPT
+      description: DNSRecordPurpose says why a record is required.
+    concord.core.v1.DNSRecordType:
+      type: string
+      title: DNSRecordType
+      enum:
+        - DNS_RECORD_TYPE_UNSPECIFIED
+        - DNS_RECORD_TYPE_TXT
+        - DNS_RECORD_TYPE_CNAME
+        - DNS_RECORD_TYPE_MX
+      description: DNSRecordType is the DNS resource record type.
+    concord.core.v1.Domain:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Domain ID ("dom_...").
+        name:
+          type: string
+          title: name
+          description: Fully qualified domain name in A-label (punycode) form, lower
+            case.
+        status:
+          title: status
+          description: Lifecycle status.
+          $ref: '#/components/schemas/concord.core.v1.DomainStatus'
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        verifyTime:
+          title: verify_time
+          description: First time the domain became ACTIVE; unset before that.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Domain
+      additionalProperties: false
+      description: Domain is a sending domain owned by one organization.
+    concord.core.v1.DomainStatus:
+      type: string
+      title: DomainStatus
+      enum:
+        - DOMAIN_STATUS_UNSPECIFIED
+        - DOMAIN_STATUS_PENDING
+        - DOMAIN_STATUS_ACTIVE
+        - DOMAIN_STATUS_DEGRADED_DNS
+        - DOMAIN_STATUS_PAUSED
+        - DOMAIN_STATUS_SUSPENDED
+      description: DomainStatus is the lifecycle state of a domain.
+    concord.core.v1.GetDNSPlanRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+      title: GetDNSPlanRequest
+      additionalProperties: false
+      description: GetDNSPlanRequest identifies a domain.
+    concord.core.v1.GetDNSPlanResponse:
+      type: object
+      properties:
+        domain:
+          title: domain
+          description: The domain.
+          $ref: '#/components/schemas/concord.core.v1.Domain'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.DNSRecord'
+          title: records
+          description: Records, in a stable order.
+      title: GetDNSPlanResponse
+      additionalProperties: false
+      description: GetDNSPlanResponse lists the records to publish.
+    concord.core.v1.GetDomainRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+      title: GetDomainRequest
+      additionalProperties: false
+      description: GetDomainRequest identifies a domain.
+    concord.core.v1.GetDomainResponse:
+      type: object
+      properties:
+        domain:
+          title: domain
+          description: The domain.
+          $ref: '#/components/schemas/concord.core.v1.Domain'
+      title: GetDomainResponse
+      additionalProperties: false
+      description: GetDomainResponse returns a domain.
+    concord.core.v1.ListDomainsRequest:
+      type: object
+      properties:
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListDomainsRequest
+      additionalProperties: false
+      description: ListDomainsRequest pages through the organization's domains.
+    concord.core.v1.ListDomainsResponse:
+      type: object
+      properties:
+        domains:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Domain'
+          title: domains
+          description: Domains, newest first.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListDomainsResponse
+      additionalProperties: false
+      description: ListDomainsResponse is one page of domains.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.VerifyDomainRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: VerifyDomainRequest
+      additionalProperties: false
+      description: VerifyDomainRequest identifies the domain to check.
+    concord.core.v1.VerifyDomainResponse:
+      type: object
+      properties:
+        domain:
+          title: domain
+          description: The domain after the check (status may have changed).
+          $ref: '#/components/schemas/concord.core.v1.Domain'
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.DNSRecordCheck'
+          title: checks
+          description: One result per record of the plan.
+      title: VerifyDomainResponse
+      additionalProperties: false
+      description: VerifyDomainResponse reports the result of the check.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.DomainService
+    description: |-
+      DomainService manages sending domains and their DNS records
+       (docs/DNS.md).

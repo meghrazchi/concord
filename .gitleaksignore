@@ -1,0 +1,6 @@
+# False positives only, each pinned to one commit, file, rule and line.
+# Idempotency-Key example header "order-1042-receipt" (not a secret).
+441a39bc0f2c3371a6e515ea487e2e6cc6520916:docs/API.md:generic-api-key:67
+441a39bc0f2c3371a6e515ea487e2e6cc6520916:README.md:generic-api-key:31
+# Test fixture key in the Go SDK tests (not a real credential).
+0c292a6f96656fbeba2fd431d6553eba90de2470:pkg/concord/client_test.go:generic-api-key:22

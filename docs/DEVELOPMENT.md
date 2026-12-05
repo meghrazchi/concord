@@ -2,28 +2,40 @@
 
 > Related: [CLAUDE.md](../CLAUDE.md) · [TESTING.md](./TESTING.md) · [CI_CD.md](./CI_CD.md) · [`go-service` skill](../.claude/skills/go-service/SKILL.md) · [CONTRIBUTING.md](../CONTRIBUTING.md)
 >
-> **Status:** this guide describes the workflow that Phase 0 delivers. The Makefile targets exist; the scripts, compose files, and Go code they call are created in Phase 0 ([PLAN.md §6](../PLAN.md#6-implementation-roadmap)).
+> **Status:** Phase 0 is in progress ([PLAN.md §6](../PLAN.md#6-implementation-roadmap)). What works today: the Go module and pinned tools, the Mail Core contracts in `proto/concord/core/v1` (with generated code in `gen/`), the shared `internal/platform` packages, the Mail Core domain model, ports, contract suites and in-memory store, and every `cmd/*` binary as a runnable shell with health, metrics, and graceful shutdown. The local compose stack (`make dev`, see "Local stack"), the Helm charts and the Kyverno policies exist; they run the real services only as far as the other modules have landed.
 
 ## 1. Prerequisites
 
 | Tool | Version | Notes |
 | :--- | :--- | :--- |
-| Go | 1.26+ | Other Go tools are pinned as `tool` directives in `go.mod` and need no separate install |
+| Go | 1.26.0+ | `go.mod` says `go 1.26.0` (the minimum language version) and `toolchain go1.26.11` (the patched release CI, release builds and `govulncheck` use; bump it with each Go security release). With `GOTOOLCHAIN=auto` an older local Go downloads that toolchain. Most Go tools are pinned as `tool` directives in `go.mod` and need no separate install |
+| golangci-lint | v2.15.0 | Install the release binary (the project recommends against building it as a module tool). CI pins the same version |
+| ko | v0.19+ | Only for `make images-local` |
 | Docker | Recent, with Compose v2 | 8 GB of memory for the full stack |
 | Node.js + pnpm | Current LTS | Only for `web/` |
 | make, git | Any recent | |
 
-Run `make setup` once. It installs the git hooks (lefthook), downloads Go tools, and checks versions.
+Run `make setup` once. It runs `go tool lefthook install` to install the git hooks. Go tools are downloaded on first use of `go tool <name>`.
 
 ## 2. First run
+
+What works today:
 
 ```bash
 git clone <repo> && cd concord
 make setup
-make dev          # compose stack + all services with live reload; ready in under 60 s
+make generate lint test
+go run ./cmd/core        # Mail Core with the in-memory store: public :8080, admin :9090
+curl -s localhost:9090/readyz   # {"status":"ok","checks":{"store":"ok"}}
 ```
 
-`make dev` starts PostgreSQL, NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS (a local authoritative server for test zones), and Mailpit, runs migrations, seeds a demo organization, and prints its credentials.
+The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, SMTP, PostgreSQL, and Mailpit:
+
+```bash
+make dev          # build ko images, start the compose stack, wait for /readyz
+```
+
+The fuller stack below (NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
 
 | URL | What |
 | :--- | :--- |
@@ -34,7 +46,7 @@ make dev          # compose stack + all services with live reload; ready in unde
 | `http://localhost:8025` | Mailpit: every outbound message lands here. Nothing leaves your machine |
 | `http://localhost:3000` | Grafana with local traces, logs, and metrics |
 
-Send a first message:
+Send a first message (planned; `concordctl send` is not implemented yet):
 
 ```bash
 go run ./cmd/concordctl send --api http://localhost:8080 --key "$DEMO_KEY" \
@@ -43,28 +55,149 @@ go run ./cmd/concordctl send --api http://localhost:8080 --key "$DEMO_KEY" \
 
 For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the same services in a local kind cluster.
 
-## 3. Repository map
+### Local stack
+
+The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Mailpit, `concord-core` (Postgres store and blobs, local dev keyring, inline dispatch to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
+
+```bash
+make dev        # make images-local + self-signed cert + docker compose up + wait for /readyz
+make compose-logs
+make compose-down   # stop and delete volumes
+```
+
+`make dev` builds the ko images (`ko.local/github.com/meghrazchi/concord/cmd/<service>:latest`, because `make images-local` passes `--preserve-import-paths` to ko; override the prefix with `CONCORD_IMAGE_PREFIX`), starts the stack, and `scripts/wait-healthy.sh` polls each service's admin `/readyz` from the host, because the images have no shell for container healthchecks. The one-shot `migrate` service runs `concord-core migrate up` as the `concord_migrator` role before the core starts, which then serves as `concord_app` (no `BYPASSRLS`).
+
+| URL / address | What |
+| :--- | :--- |
+| `http://localhost:8080` | `concord-api` (admin `:9091`) |
+| `http://localhost:8081/mcp` | `concord-mcp` (admin `:9092`) |
+| `localhost:5870` (STARTTLS), `localhost:4650` (implicit TLS) | `concord-smtp`, stand-ins for 587 and 465 (admin `:9093`) |
+| `http://localhost:8082` | `concord-core` ConnectRPC (admin `:9090`) |
+| `http://localhost:8025` | Mailpit UI; SMTP on `localhost:1025` |
+| `localhost:5432` | PostgreSQL (`postgres` / `postgres_dev_only`; roles `concord_migrator`, `concord_app`) |
+
+**Dev seed.** The core seeds one credential with every scope and a domain that is already active (`CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN`). Both are dev only. The core is expected to refuse them when `CONCORD_ENV` is not `dev` (this guard belongs to the core module; verify it before relying on it):
+
+```bash
+export CONCORD_KEY=concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow
+# domain: example.test   (send from any address at that domain)
+```
+
+**Send with the REST API:**
+
+```bash
+curl -sS http://localhost:8080/v1/send/transactional \
+  -H "Authorization: Bearer $CONCORD_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"from":"hello@example.test","to":["ana@recipient.test"],"subject":"Hello","text":"It works"}'
+# 202 {"message_id":"msg_...","status":"queued","accepted":["ana@recipient.test"],"rejected":[]}
+```
+
+**Send over SMTP submission** (the username is `concord_smtp_<keyid12>` and the password is the 52-character secret of an `smtp` key; create one with `POST /v1/credentials`, kind `smtp`). The seed key is a `live` key, so create the SMTP key first:
+
+```bash
+SMTP_KEY=$(curl -sS http://localhost:8080/v1/credentials -H "Authorization: Bearer $CONCORD_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"local smtp","kind":"smtp","scopes":["send:tx"]}' | jq -r .secret)
+swaks --server localhost:5870 --tls \
+  --auth-user "$(cut -d_ -f1-3 <<<"$SMTP_KEY")" --auth-password "$(cut -d_ -f4 <<<"$SMTP_KEY")" \
+  --from hello@example.test --to ana@recipient.test --header "Subject: Hello" --body "It works" \
+  --tls-verify-off   # self-signed dev certificate
+```
+
+**Look at the result.** Open `http://localhost:8025`: the relayed message is there with its headers and DKIM signature. `curl -H "Authorization: Bearer $CONCORD_KEY" http://localhost:8080/v1/messages/<message_id>/events` shows the delivery events.
+
+**Connect an MCP client** to the Streamable HTTP endpoint with the same key as a bearer token:
+
+```bash
+claude mcp add --transport http concord http://localhost:8081/mcp \
+  --header "Authorization: Bearer $CONCORD_KEY"
+```
+
+Other clients take `{"url": "http://localhost:8081/mcp", "headers": {"Authorization": "Bearer <key>"}}`. For a stdio client use `CONCORD_MCP_URL=http://localhost:8081/mcp CONCORD_MCP_KEY=$CONCORD_KEY go run ./cmd/concordctl mcp`. The tools you see depend on the key's scopes.
+
+Troubleshooting: `make compose-logs`; `docker compose -f deploy/compose/compose.yaml ps`; a port already in use means another local service holds `5432`, `8025`, `1025` or `8080-8082` (set `CONCORD_PG_PORT` for Postgres). The Helm charts (`deploy/charts`) and Kyverno policies (`deploy/policies`) are checked with `make helm-check` and `make policy-test`; those need `helm`, `kubeconform` and the `kyverno` CLI (v1.16 or newer, `ValidatingPolicy`).
+
+## 3. Configuration
+
+Every service reads its configuration from environment variables with the `CONCORD_` prefix (`internal/platform/config`). Values are validated at startup; a bad value exits with status 2 and an error that names the variable. Nothing is read from files.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_ENV` | `dev` | `dev`, `staging`, or `prod` |
+| `CONCORD_SERVICE_NAME` | Set by each binary (`concord-core`, `concord-api`, …) | Service name in logs, traces, and metrics |
+| `CONCORD_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
+| `CONCORD_HTTP_ADDR` | `:8080` | Public listener (HTTP/1.1 and h2c) |
+| `CONCORD_ADMIN_ADDR` | `:9090` | Admin listener: `/livez`, `/readyz`, `/metrics`. Must differ from `CONCORD_HTTP_ADDR` |
+| `CONCORD_OTLP_ENDPOINT` | empty | OTLP collector. Empty disables trace export; Prometheus metrics on `/metrics` are always on |
+| `CONCORD_OTLP_PROTOCOL` | `grpc` | `grpc` (endpoint is `host:port`) or `http/protobuf` (endpoint is an `http(s)://` URL) |
+| `CONCORD_OTLP_INSECURE` | `false` | Plaintext OTLP. Rejected when `CONCORD_ENV=prod` |
+| `CONCORD_SHUTDOWN_DRAIN_DELAY` | `5s` | After SIGTERM, `/readyz` returns 503 for this long before listeners close (0 to 1m) |
+| `CONCORD_SHUTDOWN_TIMEOUT` | `30s` | Budget for draining in-flight requests and flushing telemetry (up to 5m) |
+
+`concord-core` adds its driver selection ([architecture skill](../.claude/skills/architecture/SKILL.md)):
+
+| Variable | Default | Values today |
+| :--- | :--- | :--- |
+| `CONCORD_STORE_DRIVER` | `memory` | `memory` (not allowed with `CONCORD_ENV=prod`); `postgres` (PostgreSQL 18 with row-level security; needs `CONCORD_DATABASE_URL` and a schema applied by `concord-core migrate`) |
+| `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` is accepted by validation but not implemented yet |
+| `CONCORD_DISPATCH_DRIVER` | empty | Empty: messages stay queued in the outbox. `inline`: an in-process outbox relay DKIM-signs each message and relays it over SMTP to `CONCORD_RELAY_ADDR` (needs `CONCORD_KEYS_DRIVER`). `nats` is planned and fails at startup |
+| `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` (AES-256-GCM key encryption keys from `CONCORD_KEYS_LOCAL_KEKS`); `openbao` is planned and fails at startup |
+| `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `postgres` (table `message_blobs` under tenant row-level security; needs `CONCORD_DATABASE_URL`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
+| `CONCORD_DATABASE_URL` | empty | PostgreSQL connection string for the `postgres` drivers, connecting as `concord_app`. Required when either postgres driver is selected; never logged. Put the password in a mounted `PGPASSFILE`, not in the URL |
+| `CONCORD_DATABASE_MAX_CONNS` | `20` | Pool size of the postgres drivers (1 to 1000) |
+| `CONCORD_DATABASE_MIN_CONNS` | `0` | Idle connections kept open (0 to `CONCORD_DATABASE_MAX_CONNS`) |
+| `CONCORD_DATABASE_MAX_CONN_LIFETIME` | `30m` | Connections are recycled after this long (plus up to 10% jitter) |
+| `CONCORD_DATABASE_MAX_CONN_IDLE_TIME` | `5m` | Idle connections are closed after this long |
+| `CONCORD_DATABASE_STATEMENT_TIMEOUT` | `5s` | Bound on every store statement (blob statements use 30s) |
+| `CONCORD_DATABASE_CONNECT_TIMEOUT` | `5s` | Bound on dialing the server (a `connect_timeout` in the URL wins) |
+| `CONCORD_KEYS_LOCAL_KEKS` | empty | Keyring of the `local` keys driver: `id:base64(32 bytes)`, comma-separated, current key first. Required with `CONCORD_KEYS_DRIVER=local` |
+| `CONCORD_RESOLVER_DRIVER` | `system` | `system` (recursive DNS, optionally through `CONCORD_RESOLVER_SERVER` as `host:port`); `static` (in-memory answers for tests; not allowed with `CONCORD_ENV=prod`) |
+| `CONCORD_SCAN_DRIVER` | `noop` | `noop` (no malware scan); `clamd` (needs `CONCORD_CLAMD_ADDR`, for example `tcp://clamav:3310`) |
+| `CONCORD_RELAY_ADDR` | empty | SMTP relay of `inline` dispatch (`host:port`). Required with `CONCORD_DISPATCH_DRIVER=inline` |
+| `CONCORD_RELAY_TLS` | `starttls` | `starttls`, `tls` (implicit), or `none` (not allowed with `CONCORD_ENV=prod`) |
+| `CONCORD_RELAY_USERNAME`, `CONCORD_RELAY_PASSWORD` | empty | Optional relay authentication |
+| `CONCORD_RELAY_HELLO_NAME` | host name | EHLO name sent to the relay |
+| `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
+| `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
+| `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
+| `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
+
+Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
+
+## 4. Repository map
 
 The full layout is in [PLAN.md §2](../PLAN.md#2-monorepo-directory-blueprint-concord). The rule that matters most:
 
 - `internal/core/**` is the Mail Core and may be imported only by `cmd/core`. Every other service reaches it through the generated ConnectRPC client in `gen/`. The linter enforces this ([ADR-013](./adr/ADR-013-separated-mail-core-and-api-first-contracts.md)).
 - `internal/platform/**` is shared, boundary-safe library code.
 
-## 4. Daily commands
+## 5. Daily commands
 
 | Task | Command |
 | :--- | :--- |
 | Regenerate code after editing `.proto` or `.sql` | `make generate` (CI fails if the result differs from what is committed) |
 | Format and lint | `make fmt` · `make lint` |
 | Unit tests | `make test` |
-| Integration tests (containers) | `make test-integration` |
-| End-to-end tests against the compose stack | `make e2e` |
+| Integration tests (containers) | `make test-integration` (no integration tests exist yet) |
+| End-to-end tests against the compose stack | `make e2e` (planned) |
 | Coverage with thresholds | `make cover` |
 | Fuzz for 30 s per target | `make fuzz FUZZTIME=30s` |
 
-The pre-commit hook runs formatters and fast linters on changed files; the pre-push hook runs `make lint test`.
+The pre-commit hook runs formatters and fast linters on changed files; the pre-push hook runs the unit tests.
 
-## 5. Common changes
+### Tooling notes
+
+- Run `go tool <name>` for buf, protoc plugins, sqlc, gofumpt, gocovmerge, go-test-coverage, and lefthook. Their versions live in `go.mod`; `ci.yml`'s `BUF_VERSION` must equal the buf version there.
+- Some tools are pinned to the newest release that still builds with Go 1.26.0 and shares a dependency graph with the others (buf v1.72.0, go-test-coverage v2.19.0, lefthook v2.1.8, `github.com/sudorandom/protoc-gen-connect-openapi` v0.25.7). Upgrade them together and run `make generate lint test` afterwards.
+- actionlint and gremlins conflict with the module's dependencies, so the Makefile runs them with `go run <pkg>@<version>`. markdownlint runs through `npx`.
+- Every external tool is a Makefile variable you can override: `GOLANGCI_LINT`, `ACTIONLINT`, `MARKDOWNLINT`, `SQUAWK`, `KO`, `GREMLINS`. Example: `make lint GOLANGCI_LINT=$(go env GOPATH)/bin/golangci-lint`.
+- `make generate` skips sqlc and `make lint` skips squawk until queries and migrations exist. `make mutation` skips packages that do not exist yet.
+- `make images-local` and CI pass `./cmd/*` to ko, because ko does not expand `./cmd/...` into several main packages.
+- Coverage: `make test` writes `unit.cov`; `go tool go-test-coverage --config=.testcoverage.yml --profile=unit.cov` checks it. Paths in `.testcoverage.yml` are module-relative (`^gen/`, not the full import path).
+
+## 6. Common changes
 
 ### Add or change a Mail Core RPC
 
@@ -89,16 +222,17 @@ Follow the [`deliverability` skill](../.claude/skills/deliverability/SKILL.md): 
 
 Implement the libdns interface wrapper in `internal/dnsctl/providers`, add it to the contract test suite (it runs against PowerDNS locally and a real test zone nightly), and document the token scope the customer must grant.
 
-## 6. Debugging
+## 7. Debugging
 
 - **Trace a message:** copy the `message_id` into Grafana → Explore → Tempo. The trace covers intake, queue, worker, and KumoMTA.
 - **Logs:** `make compose-logs` or Grafana → Loki, filtered by `service` and `trace_id`. Logs never contain subjects, bodies, or full recipient addresses; use IDs.
 - **Database:** connect as `concord_app` and `SET app.current_org_id = '<uuid>'` to see what a tenant sees. Without it you see no rows; that is RLS working.
-- **Profiles:** each service exposes `pprof` on the admin port (localhost only); Pyroscope collects them continuously in the cluster.
+- **Health and metrics:** every service serves `/livez`, `/readyz`, and `/metrics` on `CONCORD_ADMIN_ADDR`. During shutdown `/readyz` reports `draining`.
+- **Profiles (planned):** each service will expose `pprof` on the admin port (localhost only); Pyroscope collects them continuously in the cluster.
 
-## 7. Pull requests
+## 8. Pull requests
 
-- Branch from `main`; title in Conventional Commits form (`feat(smtp): …`), because Release Please builds the changelog from it.
+- Branch from `develop` and open the pull request against it ([GIT_FLOW.md](./GIT_FLOW.md)); title in Conventional Commits form (`feat(smtp): …`).
 - Keep a PR to one logical change. Include tests; coverage thresholds are enforced.
 - Architecture or tool changes need an ADR in the same PR.
 - CI must be green; one approving review plus CODEOWNERS; the merge queue runs the e2e suite before merging.

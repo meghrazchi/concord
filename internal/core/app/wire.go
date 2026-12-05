@@ -1,0 +1,216 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+
+	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/credential"
+	"github.com/meghrazchi/concord/internal/core/delivery"
+	"github.com/meghrazchi/concord/internal/core/dkim"
+	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/idgen"
+	"github.com/meghrazchi/concord/internal/core/message"
+	"github.com/meghrazchi/concord/internal/core/outbox"
+	"github.com/meghrazchi/concord/internal/core/policy"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/rpc"
+	"github.com/meghrazchi/concord/internal/core/suppression"
+	"github.com/meghrazchi/concord/internal/core/tenancy"
+	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
+	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/config"
+)
+
+// Core is the wired Mail Core: its use cases, the RPC mux and the outbox
+// relay (nil when dispatch is disabled).
+type Core struct {
+	// Handler serves every ConnectRPC service.
+	Handler http.Handler
+	// Credentials authenticates keys and issues credentials.
+	Credentials *credential.Service
+	// Domains manages sending domains.
+	Domains *domain.Service
+	// Relay drains the outbox; nil when CONCORD_DISPATCH_DRIVER is empty.
+	Relay *outbox.Relay
+	// bootstrap carries what tenancy.Bootstrap needs.
+	bootstrap tenancy.Deps
+}
+
+// Wire builds the use cases over d and mounts the RPC services. It never
+// starts goroutines; the caller runs Core.Relay.
+func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
+	clk := clock.Real{}
+	ids := idgen.New(clk)
+	s := d.Stores
+
+	auditSvc, err := audit.NewService(audit.Deps{Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk})
+	if err != nil {
+		return nil, fmt.Errorf("app: audit: %w", err)
+	}
+	rec := auditSvc.Recorder()
+	creds, err := credential.New(credential.Deps{
+		Credentials: s.Credentials, Domains: s.Domains, Idempotency: s.Idempotency,
+		Tx: d.Tx, Keys: d.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: credentials: %w", err)
+	}
+	doms, err := domain.New(domain.Deps{
+		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
+		IDs: ids, Clock: clk, Audit: rec, Logger: log,
+		Config: domain.Config{SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: domains: %w", err)
+	}
+	sups, err := suppression.New(suppression.Deps{
+		Suppressions: s.Suppressions, Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk, Audit: rec,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: suppressions: %w", err)
+	}
+	engine, err := policy.New(policy.Deps{
+		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
+		Limiter: d.RateLimiter, Scanner: d.Scanner,
+	}, policy.Config{
+		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
+	}, clk)
+	if err != nil {
+		return nil, fmt.Errorf("app: policy: %w", err)
+	}
+
+	core := &Core{Credentials: creds, Domains: doms}
+	notify := func() {}
+	if cfg.DispatchDriver == dispatchInline {
+		if core.Relay, err = buildRelay(cfg, d, ids, clk, log); err != nil {
+			return nil, err
+		}
+		notify = core.Relay.Wake
+	}
+
+	msgs, err := message.NewService(message.Deps{
+		Authorize: rpc.RequirePrincipal, Messages: s.Messages, Idempotency: s.Idempotency,
+		Transactor: d.Tx, Blobs: d.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
+		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: messages: %w", err)
+	}
+
+	mux := http.NewServeMux()
+	if err := rpc.Mount(mux, rpc.Services{
+		Authenticator: creds,
+		Credentials:   rpc.NewCredentialHandler(creds, log),
+		Domains:       rpc.NewDomainHandler(doms, log),
+		Suppressions:  rpc.NewSuppressionHandler(sups, log),
+		Audit:         rpc.NewAuditHandler(auditSvc, log),
+		Messages:      rpc.NewMessageHandler(msgs, log),
+	}); err != nil {
+		return nil, fmt.Errorf("app: mount: %w", err)
+	}
+	core.Handler = mux
+	core.bootstrap = tenancy.Deps{
+		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains,
+		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
+	}
+	return core, nil
+}
+
+// buildRelay wires inline dispatch: the outbox relay hands each queued
+// message to the delivery dispatcher, which DKIM-signs it and relays it over
+// SMTP to CONCORD_RELAY_ADDR.
+func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (*outbox.Relay, error) {
+	if d.Keys == nil {
+		return nil, errors.New("CONCORD_DISPATCH_DRIVER=inline: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)")
+	}
+	transport, err := smtptransport.New(smtptransport.Config{
+		Addr: cfg.RelayAddr, TLS: smtptransport.TLSMode(cfg.RelayTLS),
+		Username: cfg.RelayUsername, Password: cfg.RelayPassword,
+		AllowInsecureAuth: cfg.Env != config.EnvProd, HelloName: cfg.RelayHelloName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_RELAY_*: %w", err)
+	}
+	s := d.Stores
+	disp, err := delivery.New(delivery.Deps{
+		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
+		Blobs: d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: transport,
+		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
+		AllowUnsigned: cfg.Env != config.EnvProd,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: delivery: %w", err)
+	}
+	relay, err := outbox.New(outbox.Deps{
+		Outbox: s.Outbox, Transactor: d.Tx, Dispatcher: disp, IDs: ids, Clock: clk, Logger: log,
+	}, outbox.Config{})
+	if err != nil {
+		return nil, fmt.Errorf("app: outbox: %w", err)
+	}
+	return relay, nil
+}
+
+// Start runs the relay until the returned stop function is called; stop
+// waits for it to return. Without a relay it does nothing.
+// The relay outlives parent's cancellation; only stop ends it.
+func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(context.Context) error) {
+	if c.Relay == nil {
+		return func(context.Context) error { return nil }
+	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := c.Relay.Run(ctx); err != nil {
+			log.ErrorContext(ctx, "outbox relay stopped", "error", err)
+		}
+	})
+	return func(context.Context) error {
+		cancel()
+		wg.Wait()
+		return nil
+	}
+}
+
+// ErrSeedInProd is returned when a dev seed is configured with CONCORD_ENV=prod.
+var ErrSeedInProd = errors.New("CONCORD_DEV_SEED_KEY is not allowed when CONCORD_ENV=prod")
+
+// Seed applies the development seed (CONCORD_DEV_SEED_KEY and
+// CONCORD_DEV_SEED_DOMAIN): an organization "dev" whose live key is the
+// preset key, with the seed domain already active. It is idempotent.
+func (c *Core) Seed(ctx context.Context, cfg Config, log *slog.Logger) error {
+	if cfg.DevSeedKey == "" {
+		return nil
+	}
+	if cfg.Env == config.EnvProd {
+		return ErrSeedInProd
+	}
+	key, err := authn.Parse(cfg.DevSeedKey)
+	if err != nil {
+		return fmt.Errorf("CONCORD_DEV_SEED_KEY: %w", err)
+	}
+	res, err := tenancy.Bootstrap(ctx, c.bootstrap, tenancy.BootstrapInput{
+		Slug: "dev", Name: "Development", Key: &key, ActiveDomain: cfg.DevSeedDomain,
+	})
+	if err != nil {
+		return fmt.Errorf("app: dev seed: %w", err)
+	}
+	log.InfoContext(ctx, "dev seed applied", "org_id", res.Organization.ID, "credential_id", res.Credential.ID,
+		"key_prefix", key.Prefix(), "existing", res.Existing)
+	return nil
+}
+
+// Bootstrap creates an organization with a full-scope live key and returns
+// the result, whose Secret is shown once (concord-core bootstrap).
+func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenancy.BootstrapResult, error) {
+	res, err := tenancy.Bootstrap(ctx, c.bootstrap, in)
+	if err != nil {
+		return tenancy.BootstrapResult{}, fmt.Errorf("app: bootstrap: %w", err)
+	}
+	return res, nil
+}

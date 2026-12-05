@@ -1,0 +1,393 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Concord REST API",
+    "version": "1.0.0",
+    "description": "Public REST API of Concord. Every request is authenticated and executed by the Mail Core. Errors are RFC 9457 problem documents with a stable `reason`."
+  },
+  "servers": [{ "url": "https://api.concord.example" }],
+  "security": [{ "bearer": [] }],
+  "paths": {
+    "/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPI", "summary": "This document", "security": [],
+        "responses": { "200": { "description": "The OpenAPI document", "content": { "application/json": { "schema": { "type": "object" } } } } }
+      }
+    },
+    "/v1/send/transactional": {
+      "post": {
+        "operationId": "sendTransactional", "summary": "Send a transactional message",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SendRequest" } } } },
+        "responses": {
+          "202": { "description": "Queued", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SendResponse" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/messages/{id}": {
+      "get": {
+        "operationId": "getMessage", "summary": "Get a message",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The message", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Message" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/messages/{id}/events": {
+      "get": {
+        "operationId": "listMessageEvents", "summary": "List a message's events",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of events", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EventPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains": {
+      "post": {
+        "operationId": "createDomain", "summary": "Create a sending domain",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateDomainRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreatedDomain" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listDomains", "summary": "List domains",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of domains", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DomainPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}": {
+      "get": {
+        "operationId": "getDomain", "summary": "Get a domain",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The domain", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Domain" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/dns-plan": {
+      "get": {
+        "operationId": "getDNSPlan", "summary": "DNS records to publish for a domain",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The plan", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSPlan" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/verify": {
+      "post": {
+        "operationId": "verifyDomain", "summary": "Check a domain's DNS now",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "200": { "description": "Per-record results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VerifyResponse" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/suppressions": {
+      "get": {
+        "operationId": "listSuppressions", "summary": "List suppressions",
+        "parameters": [
+          { "name": "email", "in": "query", "schema": { "type": "string" }, "description": "Point lookup of one address." },
+          { "$ref": "#/components/parameters/StreamQuery" },
+          { "name": "reason", "in": "query", "schema": { "$ref": "#/components/schemas/SuppressionReason" } },
+          { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "A page of suppressions", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SuppressionPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "post": {
+        "operationId": "addSuppression", "summary": "Suppress an address",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AddSuppressionRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Suppression" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/suppressions/check": {
+      "get": {
+        "operationId": "checkSuppression", "summary": "Is an address suppressed?",
+        "parameters": [{ "name": "email", "in": "query", "required": true, "schema": { "type": "string" } }, { "$ref": "#/components/parameters/StreamQuery" }],
+        "responses": {
+          "200": { "description": "The check result", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SuppressionCheck" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/suppressions/{email}": {
+      "delete": {
+        "operationId": "removeSuppression", "summary": "Remove a suppression",
+        "parameters": [
+          { "name": "email", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/StreamQuery" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }
+        ],
+        "responses": { "204": { "description": "Removed" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/credentials": {
+      "post": {
+        "operationId": "createCredential", "summary": "Create an API key",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateCredentialRequest" } } } },
+        "responses": {
+          "201": { "description": "Created; the secret is shown once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreatedCredential" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listCredentials", "summary": "List API keys",
+        "parameters": [
+          { "name": "include_revoked", "in": "query", "schema": { "type": "boolean", "default": false } },
+          { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "A page of keys", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CredentialPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/credentials/{id}": {
+      "delete": {
+        "operationId": "revokeCredential", "summary": "Revoke an API key",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "200": { "description": "The revoked key", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Credential" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/tools": {
+      "get": {
+        "operationId": "listTools", "summary": "Tool definitions for LLM tool calling",
+        "parameters": [{ "name": "format", "in": "query", "schema": { "type": "string", "enum": ["anthropic", "openai", "jsonschema"] } }],
+        "responses": { "200": { "description": "Tool definitions", "content": { "application/json": { "schema": { "type": "object" } } } }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/tools/{name}:invoke": {
+      "post": {
+        "operationId": "invokeTool", "summary": "Invoke a tool",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "input": { "type": "object" } }, "required": ["input"] } } } },
+        "responses": {
+          "200": { "description": "Tool result", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ToolResult" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer", "description": "A Concord key: concord_<kind>_<keyid>_<secret>." } },
+    "parameters": {
+      "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 255 } },
+      "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
+      "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+      "Cursor": { "name": "cursor", "in": "query", "schema": { "type": "string" } },
+      "StreamQuery": { "name": "stream", "in": "query", "schema": { "$ref": "#/components/schemas/Stream" } }
+    },
+    "headers": {
+      "RequestId": { "description": "Request correlation ID", "schema": { "type": "string" } }
+    },
+    "responses": {
+      "Problem": {
+        "description": "Error (RFC 9457)",
+        "headers": {
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" },
+          "Retry-After": { "description": "Seconds to wait (429 and 503)", "schema": { "type": "integer" } }
+        },
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      }
+    },
+    "schemas": {
+      "Problem": {
+        "type": "object", "required": ["type", "title", "status", "reason"],
+        "properties": {
+          "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
+          "reason": { "type": "string", "enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" }
+        }
+      },
+      "Stream": { "type": "string", "enum": ["transactional", "marketing"] },
+      "SendRequest": {
+        "type": "object", "additionalProperties": false, "required": ["from"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "array", "items": { "type": "string" } },
+          "cc": { "type": "array", "items": { "type": "string" } },
+          "bcc": { "type": "array", "items": { "type": "string" } },
+          "subject": { "type": "string", "maxLength": 998 },
+          "text": { "type": "string" }, "html": { "type": "string" },
+          "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+          "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 }
+        }
+      },
+      "SendResponse": {
+        "type": "object", "required": ["message_id", "status", "accepted", "rejected"],
+        "properties": {
+          "message_id": { "type": "string" }, "status": { "type": "string", "enum": ["queued"] },
+          "accepted": { "type": "array", "items": { "type": "string" } },
+          "rejected": { "type": "array", "items": { "type": "object", "required": ["email", "reason"], "properties": { "email": { "type": "string" }, "reason": { "type": "string" } } } }
+        }
+      },
+      "Recipient": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" }, "type": { "type": "string", "enum": ["to", "cc", "bcc"] },
+          "status": { "type": "string" },
+          "last_smtp_code": { "type": ["integer", "null"] },
+          "last_event_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "from": { "type": "string" }, "stream": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } }, "size_bytes": { "type": "integer" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "recipients": { "type": "array", "items": { "$ref": "#/components/schemas/Recipient" } }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "type": { "type": "string" }, "recipient": { "type": "string" },
+          "smtp_code": { "type": ["integer", "null"] }, "detail": { "type": "string" },
+          "occurred_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "EventPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Event" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CreateDomainRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name"],
+        "properties": { "name": { "type": "string" } }
+      },
+      "Domain": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["pending", "active", "degraded_dns", "paused", "suspended"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "verified_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CreatedDomain": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Domain" },
+          { "type": "object", "properties": { "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } } } }
+        ]
+      },
+      "DomainPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Domain" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "DNSRecord": {
+        "type": "object",
+        "properties": {
+          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt"] },
+          "type": { "type": "string", "enum": ["TXT", "CNAME", "MX"] },
+          "name": { "type": "string" }, "value": { "type": "string" },
+          "priority": { "type": "integer" }, "ttl": { "type": "integer" }, "required": { "type": "boolean" }
+        }
+      },
+      "DNSPlan": {
+        "type": "object", "required": ["records"],
+        "properties": { "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } } }
+      },
+      "VerifyResponse": {
+        "type": "object",
+        "properties": {
+          "domain": { "$ref": "#/components/schemas/Domain" },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record": { "$ref": "#/components/schemas/DNSRecord" },
+                "status": { "type": "string", "enum": ["pending", "verified", "missing", "mismatch", "error"] },
+                "observed": { "type": "array", "items": { "type": "string" } },
+                "fix": { "type": "string" },
+                "checked_at": { "type": ["string", "null"], "format": "date-time" }
+              }
+            }
+          }
+        }
+      },
+      "SuppressionReason": { "type": "string", "enum": ["hard_bounce", "complaint", "unsubscribed", "virus_sender", "manual"] },
+      "Suppression": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "email": { "type": "string" },
+          "stream": { "type": "string", "enum": ["all", "transactional", "marketing"] },
+          "reason": { "$ref": "#/components/schemas/SuppressionReason" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "SuppressionPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Suppression" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "AddSuppressionRequest": {
+        "type": "object", "additionalProperties": false, "required": ["email"],
+        "properties": {
+          "email": { "type": "string" }, "stream": { "$ref": "#/components/schemas/Stream" },
+          "reason": { "$ref": "#/components/schemas/SuppressionReason" }
+        }
+      },
+      "SuppressionCheck": {
+        "type": "object", "required": ["suppressed"],
+        "properties": {
+          "suppressed": { "type": "boolean" },
+          "reason": { "type": ["string", "null"] },
+          "since": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CreateCredentialRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name", "kind", "scopes"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 128 }, "kind": { "type": "string", "enum": ["live", "test", "smtp", "mcp"] },
+          "scopes": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "domain_id": { "type": "string" }, "allowed_from": { "type": "string" }
+        }
+      },
+      "Credential": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" }, "kind": { "type": "string" },
+          "key_prefix": { "type": "string" }, "scopes": { "type": "array", "items": { "type": "string" } },
+          "domain_id": { "type": ["string", "null"] }, "allowed_from": { "type": ["string", "null"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_used_at": { "type": ["string", "null"], "format": "date-time" },
+          "revoked_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CreatedCredential": {
+        "type": "object", "required": ["credential", "secret"],
+        "properties": { "credential": { "$ref": "#/components/schemas/Credential" }, "secret": { "type": "string", "description": "Shown once." } }
+      },
+      "CredentialPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Credential" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "ToolResult": {
+        "type": "object", "required": ["content", "is_error"],
+        "properties": { "content": {}, "is_error": { "type": "boolean" }, "reason": { "type": "string" }, "fix": { "type": "string" } }
+      }
+    }
+  }
+}

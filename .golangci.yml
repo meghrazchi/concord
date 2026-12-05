@@ -135,7 +135,9 @@ linters:
         - errors.New(
         - errors.Join(
         - connect.NewError(
+        - reason.NewError(
         - status.Error(
+        - .Invalid(   # model.Invalid / config.Invalid build domain validation errors
 
     sloglint:
       kv-only: true
@@ -171,7 +173,9 @@ formatters:
   enable: [gofumpt, gci]
   settings:
     gofumpt:
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
     gci:
       sections: [standard, default, localmodule]
   exclusions:

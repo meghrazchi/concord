@@ -1,0 +1,330 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/ports/porttest"
+	"github.com/meghrazchi/concord/internal/core/store/postgres/pgtest"
+	"github.com/meghrazchi/concord/internal/core/store/postgres/storedb"
+)
+
+var server *pgtest.Server
+
+func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+func TestMain(m *testing.M) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	s, err := pgtest.Start(ctx, func(ctx context.Context, dsn string) error { return Migrate(ctx, dsn, discard()) })
+	cancel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	server = s
+	code := m.Run()
+	s.Close()
+	os.Exit(code)
+}
+
+// newStore returns a Store over a fresh migrated database, connected as
+// concord_app, and the database name.
+func newStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	db := server.NewDatabase(t)
+	pool, err := OpenPool(t.Context(), PoolConfig{URL: server.AppDSN(db), MaxConns: 40, ApplicationName: "concord-test"})
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return New(pool, Options{}), db
+}
+
+func TestContract(t *testing.T) {
+	t.Parallel()
+	porttest.RunAll(t, func(t *testing.T) (ports.Stores, ports.Transactor) {
+		t.Helper()
+		s, _ := newStore(t)
+		stores := s.Stores()
+		return stores, s
+	})
+}
+
+// tenantTables are the tables with an org_id under the tenant_isolation
+// policy.
+var tenantTables = []string{
+	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
+	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
+}
+
+func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
+	t.Parallel()
+	_, db := newStore(t)
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	rows, err := super.Query(t.Context(), `
+		SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
+		FROM pg_class c
+		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND c.relname <> 'goose_db_version'
+		ORDER BY c.relname`)
+	require.NoError(t, err)
+	type table struct {
+		name       string
+		rls, force bool
+		owner      string
+	}
+	tables, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (table, error) {
+		var tb table
+		return tb, r.Scan(&tb.name, &tb.rls, &tb.force, &tb.owner)
+	})
+	require.NoError(t, err)
+	require.Len(t, tables, len(tenantTables)+2, "tenant tables plus organizations and suppression_list")
+	for _, tb := range tables {
+		assert.True(t, tb.rls, "%s: ROW LEVEL SECURITY enabled", tb.name)
+		assert.True(t, tb.force, "%s: ROW LEVEL SECURITY forced", tb.name)
+		assert.Equal(t, "concord_migrator", tb.owner, "%s: owned by the migrator, not the app", tb.name)
+	}
+	for _, name := range tenantTables {
+		var n int
+		require.NoError(t, super.QueryRow(t.Context(),
+			`SELECT count(*) FROM pg_policies WHERE tablename = $1 AND policyname = 'tenant_isolation'`, name).Scan(&n))
+		assert.Equal(t, 1, n, "%s: tenant_isolation policy", name)
+	}
+	var isSuper, bypass bool
+	require.NoError(t, super.QueryRow(t.Context(),
+		`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'concord_app'`).Scan(&isSuper, &bypass))
+	assert.False(t, isSuper)
+	assert.False(t, bypass, "concord_app must not bypass row-level security")
+	require.NoError(t, super.QueryRow(t.Context(),
+		`SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = 'concord_platform'`).Scan(&bypass))
+	assert.False(t, bypass, "concord_platform relies on narrow policies, not BYPASSRLS")
+}
+
+// seedTenant writes one row of every tenant table for a new organization.
+func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Credential) {
+	t.Helper()
+	ctx := t.Context()
+	st := s.Stores()
+	org := model.Organization{ID: model.NewOrgID(uuid7(t)), Name: "Org", CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
+	tag := strings.ToLower(string(org.ID)[len(org.ID)-12:]) // random part of the UUIDv7
+	org.Slug = "org-" + tag
+	require.NoError(t, st.Organizations.CreateOrganization(ctx, org))
+	cred := model.Credential{
+		ID: model.NewCredentialID(uuid7(t)), OrgID: org.ID, Name: "k", Kind: model.CredentialLive,
+		KeyID: tag, SecretHash: "h", Scopes: []model.Scope{model.ScopeSendTx}, CreatedAt: org.CreatedAt,
+	}
+	require.NoError(t, st.Credentials.CreateCredential(ctx, org.ID, cred))
+	dom := model.Domain{ID: model.NewDomainID(uuid7(t)), OrgID: org.ID, Name: tag + ".example", Status: model.DomainPending, CreatedAt: org.CreatedAt}
+	require.NoError(t, st.Domains.CreateDomain(ctx, org.ID, dom))
+	require.NoError(t, st.Domains.PutDNSChecks(ctx, org.ID, dom.ID, []model.DNSCheck{{Status: model.DNSCheckPending}}))
+	require.NoError(t, st.Domains.PutDKIMKey(ctx, org.ID, model.DKIMKey{
+		OrgID: org.ID, DomainID: dom.ID, Selector: "s1",
+		Algorithm: model.DKIMEd25519SHA256, PublicKey: []byte{1}, PrivateKeySealed: []byte{2}, Status: model.DKIMKeyActive, CreatedAt: org.CreatedAt,
+	}))
+	require.NoError(t, st.Suppressions.AddSuppression(ctx, org.ID, model.Suppression{
+		ID: model.NewSuppressionID(uuid7(t)), OrgID: org.ID,
+		Email: "x@example.org", Reason: model.SuppressManual, CreatedAt: org.CreatedAt,
+	}))
+	msg := model.Message{
+		ID: model.NewMessageID(uuid7(t)), OrgID: org.ID, Stream: model.StreamTransactional, Source: model.SourceREST,
+		From: "a@" + dom.Name, Recipients: []model.Recipient{{Email: "r@example.org", Type: model.RecipientTo}}, CreatedAt: org.CreatedAt,
+	}
+	require.NoError(t, st.Messages.CreateMessage(ctx, org.ID, msg))
+	require.NoError(t, st.Messages.AppendEvents(ctx, org.ID, []model.Event{{
+		ID: model.NewEventID(uuid7(t)), OrgID: org.ID,
+		MessageID: msg.ID, Type: model.EventSent, Recipient: "r@example.org", OccurredAt: org.CreatedAt,
+	}}))
+	_, _, err := st.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k", model.RequestHash{1}, org.CreatedAt, time.Hour)
+	require.NoError(t, err)
+	require.NoError(t, st.Audit.AppendAudit(ctx, org.ID, model.AuditEvent{
+		ID: model.NewAuditEventID(uuid7(t)), OrgID: org.ID,
+		ActorType: model.ActorSystem, ActorID: "x", Action: "test", OccurredAt: org.CreatedAt,
+	}))
+	require.NoError(t, st.Outbox.Enqueue(ctx, org.ID, model.OutboxEntry{OrgID: org.ID, MessageID: msg.ID, Stream: msg.Stream, CreatedAt: org.CreatedAt}))
+	ou, err := orgUUID(org.ID)
+	require.NoError(t, err)
+	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
+		_, err := q.PutBlob(ctx, storedb.PutBlobParams{OrgID: ou, BlobKey: "k", Content: []byte("x"), SizeBytes: 1, CreatedAt: org.CreatedAt})
+		return err
+	}))
+	return org.ID, msg, cred
+}
+
+func TestAppRoleWithoutTenantSeesNoTenantRows(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	seedTenant(t, s)
+	app := pgtest.Pool(t, server.AppDSN(db))
+	for _, table := range append([]string{"organizations", "suppression_list"}, tenantTables...) {
+		var n int
+		require.NoError(t, app.QueryRow(t.Context(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&n))
+		assert.Zero(t, n, "%s: no tenant setting, no rows", table)
+	}
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	for _, table := range tenantTables {
+		var n int
+		require.NoError(t, super.QueryRow(t.Context(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&n))
+		assert.Positive(t, n, "%s: the seed wrote a row", table)
+	}
+}
+
+// inTenant runs fn in a raw transaction of pool bound to org.
+func inTenant(t *testing.T, pool *pgxpool.Pool, org model.OrgID, fn func(tx pgx.Tx) error) error {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	tenant, err := tenantSetting(org)
+	require.NoError(t, err)
+	_, err = tx.Exec(t.Context(), "SELECT set_config('app.current_org_id', $1, true)", tenant)
+	require.NoError(t, err)
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(t.Context())
+}
+
+func TestRawSQLCannotCrossTenants(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, msgA, credA := seedTenant(t, s)
+	orgB, _, _ := seedTenant(t, s)
+	app := pgtest.Pool(t, server.AppDSN(db))
+	a, err := orgUUID(orgA)
+	require.NoError(t, err)
+	credID, err := fromModel(credA.ID.UUID())
+	require.NoError(t, err)
+	msgID, err := fromModel(msgA.ID.UUID())
+	require.NoError(t, err)
+
+	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		for _, table := range tenantTables {
+			var n int
+			require.NoError(t, tx.QueryRow(t.Context(),
+				"SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", a).Scan(&n))
+			assert.Zero(t, n, "%s: org B reads none of org A's rows, even when asking for them", table)
+		}
+		var n int
+		require.NoError(t, tx.QueryRow(t.Context(), "SELECT count(*) FROM organizations").Scan(&n))
+		assert.Equal(t, 1, n, "org B sees only its own organization row")
+		tag, err := tx.Exec(t.Context(), "UPDATE credentials SET revoked_at = now() WHERE id = $1", credID)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot update org A's credential")
+		tag, err = tx.Exec(t.Context(), "DELETE FROM messages WHERE id = $1", msgID)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot delete org A's message")
+		return nil
+	}))
+
+	err = inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(),
+			"INSERT INTO credentials (id, org_id, name, kind, key_id, secret_hash, created_at) VALUES (gen_random_uuid(), $1, 'x', 'live', 'forged', 'h', now())", a)
+		return err
+	})
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "42501", pgErr.Code, "WITH CHECK rejects a row of another tenant")
+
+	err = inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), "UPDATE audit_logs SET action = 'tampered'")
+		return err
+	})
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "42501", pgErr.Code, "audit_logs is append-only for concord_app")
+
+	err = inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(),
+			"INSERT INTO suppression_list (id, org_id, email, reason, created_at) VALUES (gen_random_uuid(), NULL, 'g@example.org', 'manual', now())")
+		return err
+	})
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "42501", pgErr.Code, "concord_app cannot write platform-wide suppressions directly")
+
+	got, err := s.Stores().Credentials.GetCredential(t.Context(), orgA, credA.ID)
+	require.NoError(t, err)
+	assert.False(t, got.Revoked())
+}
+
+func TestMigrationsUpDownUp(t *testing.T) {
+	t.Parallel()
+	db := server.EmptyDatabase(t)
+	dsn := server.MigratorDSN(db)
+	ctx := t.Context()
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	require.NoError(t, Migrate(ctx, dsn, discard()), "idempotent when up to date")
+	require.NoError(t, migrateDownTo(ctx, dsn, 0, discard()))
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	var n int
+	require.NoError(t, super.QueryRow(ctx,
+		`SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname <> 'goose_db_version'`).Scan(&n))
+	assert.Zero(t, n, "down removes every table")
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	require.NoError(t, super.QueryRow(ctx,
+		`SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relforcerowsecurity`).Scan(&n))
+	assert.Equal(t, len(tenantTables)+2, n)
+}
+
+func TestMigrateAsAppRoleFails(t *testing.T) {
+	t.Parallel()
+	err := Migrate(t.Context(), server.AppDSN(server.EmptyDatabase(t)), discard())
+	require.Error(t, err, "concord_app cannot create the schema")
+}
+
+func TestTransactionMisuse(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t)
+	org, _, cred := seedTenant(t, s)
+	ctx := t.Context()
+	var leaked ports.Stores
+	err := s.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
+		leaked = tx
+		require.ErrorIs(t, s.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid,
+			"transactions do not nest")
+		_, err := s.Stores().Credentials.GetCredential(ctx, org, cred.ID)
+		require.ErrorIs(t, err, model.ErrInvalid, "the Store's own stores are refused inside a transaction")
+
+		dup := cred
+		require.ErrorIs(t, tx.Credentials.CreateCredential(ctx, org, dup), model.ErrConflict)
+		got, err := tx.Credentials.GetCredential(ctx, org, cred.ID)
+		require.NoError(t, err, "a failed write leaves the transaction usable (savepoint)")
+		assert.Equal(t, cred.ID, got.ID)
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = leaked.Credentials.GetCredential(ctx, org, cred.ID)
+	require.ErrorIs(t, err, model.ErrInvalid, "stores of a finished transaction are refused")
+
+	require.ErrorIs(t, s.InTenantTx(ctx, "org_bad", func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid)
+}
+
+func TestPingAndUnavailable(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t)
+	require.NoError(t, s.Ping(t.Context()))
+	s.pool.Close()
+	require.Error(t, s.Ping(t.Context()))
+	_, err := s.Stores().Organizations.GetOrganization(t.Context(), model.NewOrgID(uuid7(t)))
+	require.Error(t, err)
+}
+
+func TestStatementTimeoutIsUnavailable(t *testing.T) {
+	t.Parallel()
+	_, db := newStore(t)
+	pool, err := OpenPool(t.Context(), PoolConfig{URL: server.AppDSN(db), StatementTimeout: 50 * time.Millisecond})
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	_, err = pool.Exec(t.Context(), "SELECT pg_sleep(1)")
+	require.ErrorIs(t, mapErr("sleep", err), model.ErrUnavailable)
+}

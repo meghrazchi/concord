@@ -1,0 +1,339 @@
+//nolint:wrapcheck // storedb errors are returned to tenantCall or platformCall, which translate them with mapErr.
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/store/postgres/storedb"
+)
+
+func toDomain(d *storedb.Domain) model.Domain {
+	return model.Domain{
+		ID:           model.NewDomainID(model.UUID(d.ID)),
+		OrgID:        toOrgID(d.OrgID),
+		Name:         d.Name,
+		Status:       model.DomainStatus(d.Status),
+		VerifyToken:  d.VerifyToken,
+		DKIMSelector: d.DkimSelector,
+		CreatedAt:    utc(d.CreatedAt),
+		VerifiedAt:   optionalTime(d.VerifiedAt),
+	}
+}
+
+// domainKey parses the tenant and domain ID of a lookup; a malformed domain
+// ID can match nothing.
+func domainKey(orgID model.OrgID, id model.DomainID) (org, dom uuid.UUID, err error) {
+	if org, err = orgParam(orgID); err != nil {
+		return uuid.Nil, uuid.Nil, err
+	}
+	if dom, err = fromModel(id.UUID()); err != nil {
+		return uuid.Nil, uuid.Nil, notFound("domain")
+	}
+	return org, dom, nil
+}
+
+// CreateDomain implements ports.DomainStore.
+func (v *view) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error {
+	if err := v.scope(orgID); err != nil {
+		return err
+	}
+	if d.ID == "" || d.Name == "" || orgID == "" || d.OrgID != orgID {
+		return model.Invalid("domain", "id and name are required and org_id must match the tenant")
+	}
+	if err := requireTime("created_at", d.CreatedAt); err != nil {
+		return err
+	}
+	status := d.Status
+	if status == "" {
+		status = model.DomainPending
+	}
+	if !status.Valid() {
+		return model.Invalid("status", "unknown domain status")
+	}
+	id, err := fromModel(d.ID.UUID())
+	if err != nil {
+		return err
+	}
+	org, err := orgUUID(orgID)
+	if err != nil {
+		return err
+	}
+	return v.tenantCall(ctx, "create domain", orgID, true, func(q *storedb.Queries) error {
+		return q.CreateDomain(ctx, storedb.CreateDomainParams{
+			ID: id, OrgID: org, Name: d.Name, Status: string(status), VerifyToken: d.VerifyToken,
+			DkimSelector: d.DKIMSelector, CreatedAt: d.CreatedAt,
+		})
+	})
+}
+
+// GetDomain implements ports.DomainStore.
+func (v *view) GetDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error) {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "get domain", orgID, false, func(q *storedb.Queries) error {
+		row, err = q.GetDomain(ctx, storedb.GetDomainParams{OrgID: org, ID: dom})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
+// GetDomainByName implements ports.DomainStore.
+func (v *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error) {
+	org, err := orgParam(orgID)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "get domain by name", orgID, false, func(q *storedb.Queries) error {
+		row, err = q.GetDomainByName(ctx, storedb.GetDomainByNameParams{OrgID: org, Name: name})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
+// ListDomains implements ports.DomainStore.
+func (v *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error) {
+	org, err := orgParam(orgID)
+	if err != nil {
+		return model.Page[model.Domain]{}, err
+	}
+	start, err := pageStart(page, true)
+	if err != nil {
+		return model.Page[model.Domain]{}, err
+	}
+	var rows []storedb.Domain
+	err = v.tenantCall(ctx, "list domains", orgID, false, func(q *storedb.Queries) error {
+		rows, err = q.ListDomains(ctx, storedb.ListDomainsParams{
+			OrgID: org, BeforeCreatedAt: start.at, BeforeID: start.id, RowLimit: pageLimit(page),
+		})
+		return err
+	})
+	if err != nil {
+		return model.Page[model.Domain]{}, err
+	}
+	return finishPage(rows, page,
+		func(r storedb.Domain) cursor { return cursor{r.CreatedAt, r.ID} },
+		func(r storedb.Domain) model.Domain { return toDomain(&r) }), nil
+}
+
+// UpdateDomainStatus implements ports.DomainStore.
+func (v *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error) {
+	if !status.Valid() {
+		return model.Domain{}, model.Invalid("status", "unknown domain status")
+	}
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	if status == model.DomainActive {
+		if err := requireTime("verified_at", at); err != nil {
+			return model.Domain{}, err
+		}
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "update domain status", orgID, true, func(q *storedb.Queries) error {
+		row, err = q.UpdateDomainStatus(ctx, storedb.UpdateDomainStatusParams{
+			Status: string(status), ChangedAt: at, OrgID: org, ID: dom,
+		})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
+// requireDomain reports ErrNotFound when the domain is not the tenant's.
+func requireDomain(ctx context.Context, q *storedb.Queries, org, dom uuid.UUID) error {
+	ok, err := q.DomainExists(ctx, storedb.DomainExistsParams{OrgID: org, ID: dom})
+	if err != nil {
+		return fmt.Errorf("domain exists: %w", err)
+	}
+	if !ok {
+		return notFound("domain")
+	}
+	return nil
+}
+
+func validCheckStatus(s model.DNSCheckStatus) bool {
+	switch s {
+	case model.DNSCheckPending, model.DNSCheckVerified, model.DNSCheckMissing, model.DNSCheckMismatch, model.DNSCheckError:
+		return true
+	default:
+		return false
+	}
+}
+
+// maxDNSChecks bounds the records of one domain's plan.
+const maxDNSChecks = 1000
+
+// PutDNSChecks implements ports.DomainStore.
+func (v *view) PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID, checks []model.DNSCheck) error {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return err
+	}
+	if len(checks) > maxDNSChecks {
+		return model.Invalid("checks", "too many records")
+	}
+	params := make([]storedb.InsertDNSCheckParams, len(checks))
+	for i := range checks {
+		c := &checks[i]
+		if !validCheckStatus(c.Status) {
+			return model.Invalid("status", "unknown DNS check status")
+		}
+		observed := slices.Clone(c.Observed)
+		if observed == nil {
+			observed = []string{}
+		}
+		params[i] = storedb.InsertDNSCheckParams{
+			OrgID: org, DomainID: dom, Position: int64(i),
+			Purpose: string(c.Record.Purpose), RecordType: string(c.Record.Type), Name: c.Record.Name, Value: c.Record.Value,
+			Priority: int64(c.Record.Priority), Ttl: int64(c.Record.TTL), Required: c.Record.Required,
+			Status: string(c.Status), Observed: observed, Fix: c.Fix, CheckedAt: nullTime(c.CheckedAt),
+		}
+	}
+	return v.tenantCall(ctx, "put dns checks", orgID, true, func(q *storedb.Queries) error {
+		if err := requireDomain(ctx, q, org, dom); err != nil {
+			return err
+		}
+		if err := q.DeleteDNSChecks(ctx, storedb.DeleteDNSChecksParams{OrgID: org, DomainID: dom}); err != nil {
+			return fmt.Errorf("delete dns checks: %w", err)
+		}
+		return execBatch(q.InsertDNSCheck(ctx, params))
+	})
+}
+
+// batchExec is the generated result of a :batchexec query.
+type batchExec interface {
+	Exec(f func(int, error))
+	Close() error
+}
+
+// execBatch runs every statement of a batch and returns the first error.
+func execBatch(b batchExec) error {
+	var first error
+	b.Exec(func(_ int, err error) {
+		if err != nil && first == nil {
+			first = err
+		}
+	})
+	if err := b.Close(); err != nil && first == nil {
+		first = err
+	}
+	if first != nil {
+		return fmt.Errorf("batch: %w", first)
+	}
+	return nil
+}
+
+// ListDNSChecks implements ports.DomainStore.
+func (v *view) ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error) {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return nil, err
+	}
+	var rows []storedb.ListDNSChecksRow
+	err = v.tenantCall(ctx, "list dns checks", orgID, false, func(q *storedb.Queries) error {
+		if err := requireDomain(ctx, q, org, dom); err != nil {
+			return err
+		}
+		rows, err = q.ListDNSChecks(ctx, storedb.ListDNSChecksParams{OrgID: org, DomainID: dom})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.DNSCheck, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		var observed []string
+		if len(r.Observed) > 0 {
+			observed = r.Observed
+		}
+		out[i] = model.DNSCheck{
+			Record: model.DNSRecord{
+				Purpose: model.DNSRecordPurpose(r.Purpose), Type: model.DNSRecordType(r.RecordType),
+				Name: r.Name, Value: r.Value,
+				Priority: uint16(r.Priority), //nolint:gosec // G115: CHECK (priority BETWEEN 0 AND 65535)
+				TTL:      uint32(r.Ttl),      //nolint:gosec // G115: CHECK (ttl BETWEEN 0 AND 4294967295)
+				Required: r.Required,
+			},
+			Status: model.DNSCheckStatus(r.Status), Observed: observed, Fix: r.Fix, CheckedAt: optionalTime(r.CheckedAt),
+		}
+	}
+	return out, nil
+}
+
+// PutDKIMKey implements ports.DomainStore.
+func (v *view) PutDKIMKey(ctx context.Context, orgID model.OrgID, k model.DKIMKey) error {
+	if err := v.scope(orgID); err != nil {
+		return err
+	}
+	if orgID == "" || k.OrgID != orgID || k.Selector == "" || len(k.PublicKey) == 0 || len(k.PrivateKeySealed) == 0 {
+		return model.Invalid("dkim_key", "selector and keys are required and org_id must match the tenant")
+	}
+	if !k.Algorithm.Valid() || !k.Status.Valid() {
+		return model.Invalid("dkim_key", "unknown algorithm or status")
+	}
+	if err := requireTime("created_at", k.CreatedAt); err != nil {
+		return err
+	}
+	org, dom, err := domainKey(orgID, k.DomainID)
+	if err != nil {
+		return err
+	}
+	return v.tenantCall(ctx, "put dkim key", orgID, true, func(q *storedb.Queries) error {
+		// The composite foreign key (org_id, domain_id) rejects a domain of
+		// another tenant as not found.
+		return q.PutDKIMKey(ctx, storedb.PutDKIMKeyParams{
+			OrgID: org, DomainID: dom, Selector: k.Selector, Algorithm: string(k.Algorithm),
+			PublicKey: k.PublicKey, PrivateKeySealed: k.PrivateKeySealed, Status: string(k.Status), CreatedAt: k.CreatedAt,
+		})
+	})
+}
+
+// ListDKIMKeys implements ports.DomainStore.
+func (v *view) ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DKIMKey, error) {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return nil, err
+	}
+	var rows []storedb.DkimKey
+	err = v.tenantCall(ctx, "list dkim keys", orgID, false, func(q *storedb.Queries) error {
+		if err := requireDomain(ctx, q, org, dom); err != nil {
+			return err
+		}
+		rows, err = q.ListDKIMKeys(ctx, storedb.ListDKIMKeysParams{OrgID: org, DomainID: dom})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.DKIMKey, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		out[i] = model.DKIMKey{
+			OrgID: toOrgID(r.OrgID), DomainID: model.NewDomainID(model.UUID(r.DomainID)),
+			Selector: r.Selector, Algorithm: model.DKIMAlgorithm(r.Algorithm),
+			PublicKey: r.PublicKey, PrivateKeySealed: r.PrivateKeySealed,
+			Status: model.DKIMKeyStatus(r.Status), CreatedAt: utc(r.CreatedAt),
+		}
+	}
+	return out, nil
+}

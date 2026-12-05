@@ -1,20 +1,19 @@
+# Code generation with local plugins only (pinned as `tool` directives in go.mod),
+# so `make generate` is reproducible offline and never calls the Buf Schema Registry.
 version: v2
 clean: true
 managed:
   enabled: true
-  disable:
-    - module: buf.build/bufbuild/protovalidate
-      file_option: go_package_prefix
   override:
     - file_option: go_package_prefix
       value: github.com/meghrazchi/concord/gen
 plugins:
-  - remote: buf.build/protocolbuffers/go
+  - local: ["go", "tool", "protoc-gen-go"]
     out: gen
     opt: paths=source_relative
-  - remote: buf.build/connectrpc/go
+  - local: ["go", "tool", "protoc-gen-connect-go"]
     out: gen
     opt: paths=source_relative
   # OpenAPI for the public REST surface and JSON Schemas for tool definitions
-  - remote: buf.build/community/sudorandom-connect-openapi
+  - local: ["go", "tool", "protoc-gen-connect-openapi"]
     out: gen/openapi

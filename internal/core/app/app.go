@@ -1,0 +1,544 @@
+// Package app is the Mail Core composition root (architecture skill): it reads
+// configuration, selects a driver for every port by name, and wires them into
+// the concord-core binary. No other package chooses drivers, and nothing is
+// registered through init() side effects.
+//
+// Driver selection (see docs/DEVELOPMENT.md for every variable):
+//
+//	CONCORD_STORE_DRIVER      memory (default) | postgres
+//	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey (not yet available)
+//	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats (not yet available)
+//	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
+//	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
+//	CONCORD_RESOLVER_DRIVER   system (default) | static
+//	CONCORD_SCAN_DRIVER       noop (default) | clamd
+//
+// The postgres drivers share one connection pool configured by
+// CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
+// separately by "concord-core migrate" as concord_migrator.
+//
+// memory drivers are for tests and local development and are rejected when
+// CONCORD_ENV=prod.
+//
+// Adding a driver: implement the port, pass its contract suite in
+// ports/porttest, add one case to the matching build function below, and
+// document its variables.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
+	blobpg "github.com/meghrazchi/concord/internal/core/blob/postgres"
+	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
+	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
+	"github.com/meghrazchi/concord/internal/core/resolver/static"
+	"github.com/meghrazchi/concord/internal/core/resolver/system"
+	"github.com/meghrazchi/concord/internal/core/scan/clamd"
+	"github.com/meghrazchi/concord/internal/core/scan/noop"
+	"github.com/meghrazchi/concord/internal/core/store/memory"
+	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/config"
+	"github.com/meghrazchi/concord/internal/platform/service"
+)
+
+// ServiceName is the default CONCORD_SERVICE_NAME of the Mail Core.
+const ServiceName = "concord-core"
+
+// Known driver names. Names listed here but not handled by a build function
+// are reserved for drivers that are planned but not implemented yet.
+var (
+	storeDrivers     = []string{memory.Name, storepg.Name}
+	rateLimitDrivers = []string{ratememory.Name, "valkey"}
+	dispatchDrivers  = []string{dispatchInline, "nats"}
+	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
+	resolverDrivers  = []string{resolverSystem, resolverStatic}
+	scanDrivers      = []string{scanNoop, scanClamd}
+	blobDrivers      = []string{blobmemory.Name, blobpg.Name, "s3"}
+)
+
+// Driver names defined by this package (the drivers have no Name constant).
+const (
+	dispatchInline = "inline"
+	resolverSystem = "system"
+	resolverStatic = "static"
+	scanNoop       = "noop"
+	scanClamd      = "clamd"
+)
+
+// Config is the Mail Core configuration.
+type Config struct {
+	config.Base
+
+	// StoreDriver selects the store ports' driver (CONCORD_STORE_DRIVER).
+	StoreDriver string `env:"STORE_DRIVER" envDefault:"memory"`
+	// RateLimitDriver selects the RateLimiter (CONCORD_RATELIMIT_DRIVER).
+	RateLimitDriver string `env:"RATELIMIT_DRIVER" envDefault:"memory"`
+	// DispatchDriver selects the Dispatcher (CONCORD_DISPATCH_DRIVER); empty
+	// disables dispatch.
+	DispatchDriver string `env:"DISPATCH_DRIVER"`
+	// KeysDriver selects the KeyManager (CONCORD_KEYS_DRIVER); empty disables
+	// envelope encryption.
+	KeysDriver string `env:"KEYS_DRIVER"`
+	// BlobDriver selects the BlobStore for raw message content
+	// (CONCORD_BLOB_DRIVER).
+	BlobDriver string `env:"BLOB_DRIVER" envDefault:"memory"`
+	// ResolverDriver selects the DNS Resolver (CONCORD_RESOLVER_DRIVER).
+	ResolverDriver string `env:"RESOLVER_DRIVER" envDefault:"system"`
+	// ResolverServer is an optional host:port of the recursive resolver
+	// (CONCORD_RESOLVER_SERVER), for example a local Unbound.
+	ResolverServer string `env:"RESOLVER_SERVER"`
+	// ScanDriver selects the malware Scanner (CONCORD_SCAN_DRIVER).
+	ScanDriver string `env:"SCAN_DRIVER" envDefault:"noop"`
+	// ClamdAddr is the clamd address for CONCORD_SCAN_DRIVER=clamd
+	// (CONCORD_CLAMD_ADDR), for example tcp://clamav:3310.
+	ClamdAddr string `env:"CLAMD_ADDR"`
+	// KeysLocalKEKs is the keyring of CONCORD_KEYS_DRIVER=local
+	// (CONCORD_KEYS_LOCAL_KEKS, "id:base64key,..." with the current key
+	// first). Never logged.
+	KeysLocalKEKs string `env:"KEYS_LOCAL_KEKS"`
+
+	// RelayAddr is the SMTP relay of inline dispatch (CONCORD_RELAY_ADDR),
+	// for example KumoMTA, or Mailpit in development.
+	RelayAddr string `env:"RELAY_ADDR"`
+	// RelayTLS is none, starttls or tls (CONCORD_RELAY_TLS).
+	RelayTLS string `env:"RELAY_TLS" envDefault:"starttls"`
+	// RelayUsername and RelayPassword authenticate to the relay (optional).
+	RelayUsername string `env:"RELAY_USERNAME"`
+	// RelayPassword is never logged.
+	RelayPassword string `env:"RELAY_PASSWORD"`
+	// RelayHelloName is the EHLO name (CONCORD_RELAY_HELLO_NAME).
+	RelayHelloName string `env:"RELAY_HELLO_NAME"`
+
+	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
+	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
+	// OrgHourlyLimit is the per-organization hourly recipient limit
+	// (CONCORD_ORG_HOURLY_LIMIT); 0 uses the policy default.
+	OrgHourlyLimit int `env:"ORG_HOURLY_LIMIT"`
+	// MCPHourlyBudget is the hourly recipient budget of one MCP key
+	// (CONCORD_MCP_HOURLY_BUDGET); 0 uses the policy default.
+	MCPHourlyBudget int `env:"MCP_HOURLY_BUDGET"`
+	// ProbationDailyCap is the daily recipient cap of organizations on
+	// probation (CONCORD_PROBATION_DAILY_CAP); 0 uses the policy default.
+	ProbationDailyCap int `env:"PROBATION_DAILY_CAP"`
+
+	// DNSSPFInclude, DNSReturnPathHost and DNSDMARCRUA shape the DNS plan
+	// of customer domains (CONCORD_DNS_*); empty values use the defaults.
+	DNSSPFInclude string `env:"DNS_SPF_INCLUDE"`
+	// DNSReturnPathHost is the bounce host customers CNAME to.
+	DNSReturnPathHost string `env:"DNS_RETURN_PATH_HOST"`
+	// DNSDMARCRUA is the DMARC aggregate report address.
+	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
+
+	// DevSeedKey is a preset live key seeded at startup with an
+	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
+	// when CONCORD_ENV=prod. Never logged.
+	DevSeedKey string `env:"DEV_SEED_KEY"`
+	// DevSeedDomain is an active sending domain added to the dev seed
+	// (CONCORD_DEV_SEED_DOMAIN).
+	DevSeedDomain string `env:"DEV_SEED_DOMAIN"`
+
+	// DatabaseURL is the PostgreSQL connection string of the postgres drivers
+	// (CONCORD_DATABASE_URL), connecting as concord_app. Required when a
+	// postgres driver is selected. Prefer a mounted password file (PGPASSFILE)
+	// to a password in the URL; the URL is never logged.
+	DatabaseURL string `env:"DATABASE_URL"`
+	// DatabaseMaxConns bounds the connection pool (CONCORD_DATABASE_MAX_CONNS).
+	DatabaseMaxConns int32 `env:"DATABASE_MAX_CONNS" envDefault:"20"`
+	// DatabaseMinConns is the number of idle connections kept open
+	// (CONCORD_DATABASE_MIN_CONNS).
+	DatabaseMinConns int32 `env:"DATABASE_MIN_CONNS" envDefault:"0"`
+	// DatabaseMaxConnLifetime recycles connections
+	// (CONCORD_DATABASE_MAX_CONN_LIFETIME).
+	DatabaseMaxConnLifetime time.Duration `env:"DATABASE_MAX_CONN_LIFETIME" envDefault:"30m"`
+	// DatabaseMaxConnIdleTime closes idle connections
+	// (CONCORD_DATABASE_MAX_CONN_IDLE_TIME).
+	DatabaseMaxConnIdleTime time.Duration `env:"DATABASE_MAX_CONN_IDLE_TIME" envDefault:"5m"`
+	// DatabaseStatementTimeout bounds every store statement
+	// (CONCORD_DATABASE_STATEMENT_TIMEOUT).
+	DatabaseStatementTimeout time.Duration `env:"DATABASE_STATEMENT_TIMEOUT" envDefault:"5s"`
+	// DatabaseConnectTimeout bounds dialing (CONCORD_DATABASE_CONNECT_TIMEOUT).
+	DatabaseConnectTimeout time.Duration `env:"DATABASE_CONNECT_TIMEOUT" envDefault:"5s"`
+}
+
+// maxDatabaseConns caps CONCORD_DATABASE_MAX_CONNS.
+const maxDatabaseConns = 1000
+
+// usesPostgres reports whether a postgres driver is selected.
+func (c *Config) usesPostgres() bool {
+	return c.StoreDriver == storepg.Name || c.BlobDriver == blobpg.Name
+}
+
+// poolConfig is the pool configuration of the postgres drivers.
+func (c *Config) poolConfig() storepg.PoolConfig {
+	return storepg.PoolConfig{
+		URL:              c.DatabaseURL,
+		MaxConns:         c.DatabaseMaxConns,
+		MinConns:         c.DatabaseMinConns,
+		MaxConnLifetime:  c.DatabaseMaxConnLifetime,
+		MaxConnIdleTime:  c.DatabaseMaxConnIdleTime,
+		StatementTimeout: c.DatabaseStatementTimeout,
+		ConnectTimeout:   c.DatabaseConnectTimeout,
+		ApplicationName:  c.ServiceName,
+	}
+}
+
+// validateDatabase checks the CONCORD_DATABASE_* variables when a postgres
+// driver is selected. Messages never include the URL (it may hold a
+// password).
+func (c *Config) validateDatabase() []error {
+	if !c.usesPostgres() {
+		return nil
+	}
+	var errs []error
+	switch {
+	case strings.TrimSpace(c.DatabaseURL) == "":
+		errs = append(errs, config.Invalid("DATABASE_URL", "is required when a postgres driver is selected"))
+	case c.poolConfig().Validate() != nil:
+		errs = append(errs, config.Invalid("DATABASE_URL", "is not a valid PostgreSQL connection string"))
+	}
+	if c.DatabaseMaxConns < 1 || c.DatabaseMaxConns > maxDatabaseConns {
+		errs = append(errs, config.Invalid("DATABASE_MAX_CONNS", fmt.Sprintf("must be between 1 and %d", maxDatabaseConns)))
+	}
+	if c.DatabaseMinConns < 0 || c.DatabaseMinConns > c.DatabaseMaxConns {
+		errs = append(errs, config.Invalid("DATABASE_MIN_CONNS", "must be between 0 and CONCORD_DATABASE_MAX_CONNS"))
+	}
+	for _, d := range []struct {
+		variable string
+		value    time.Duration
+	}{
+		{"DATABASE_MAX_CONN_LIFETIME", c.DatabaseMaxConnLifetime},
+		{"DATABASE_MAX_CONN_IDLE_TIME", c.DatabaseMaxConnIdleTime},
+		{"DATABASE_STATEMENT_TIMEOUT", c.DatabaseStatementTimeout},
+		{"DATABASE_CONNECT_TIMEOUT", c.DatabaseConnectTimeout},
+	} {
+		if d.value <= 0 {
+			errs = append(errs, config.Invalid(d.variable, "must be positive"))
+		}
+	}
+	return errs
+}
+
+// Validate checks driver names and environment rules.
+func (c *Config) Validate() error {
+	checks := []struct {
+		variable, value string
+		names           []string
+		optional        bool
+		prodReason      string // set when the memory driver is refused in prod
+	}{
+		{"STORE_DRIVER", c.StoreDriver, storeDrivers, false, ""},
+		{"RATELIMIT_DRIVER", c.RateLimitDriver, rateLimitDrivers, false, " (limits would be per instance)"},
+		{"DISPATCH_DRIVER", c.DispatchDriver, dispatchDrivers, true, ""},
+		{"KEYS_DRIVER", c.KeysDriver, keysDrivers, true, " (keys are lost on restart)"},
+		{"BLOB_DRIVER", c.BlobDriver, blobDrivers, false, " (content is lost on restart)"},
+		{"RESOLVER_DRIVER", c.ResolverDriver, resolverDrivers, false, ""},
+		{"SCAN_DRIVER", c.ScanDriver, scanDrivers, false, ""},
+	}
+	var errs []error
+	for _, ch := range checks {
+		switch {
+		case ch.optional && ch.value == "":
+			continue
+		case !slices.Contains(ch.names, ch.value):
+			prefix := "must be one of "
+			if ch.optional {
+				prefix = "must be empty or one of "
+			}
+			errs = append(errs, config.Invalid(ch.variable, prefix+strings.Join(ch.names, ", ")))
+		case ch.value == memory.Name && c.Env == config.EnvProd:
+			errs = append(errs, config.Invalid(ch.variable, "memory is not allowed when CONCORD_ENV=prod"+ch.prodReason))
+		}
+	}
+	errs = append(errs, c.validateDatabase()...)
+	errs = append(errs, c.validateServices()...)
+	return errors.Join(errs...)
+}
+
+// validateServices checks the variables of the selected drivers and the
+// development-only settings.
+func (c *Config) validateServices() []error {
+	var errs []error
+	prod := c.Env == config.EnvProd
+	if c.KeysDriver == keyslocal.Name && strings.TrimSpace(c.KeysLocalKEKs) == "" {
+		errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is required when CONCORD_KEYS_DRIVER=local"))
+	}
+	if c.ScanDriver == scanClamd && strings.TrimSpace(c.ClamdAddr) == "" {
+		errs = append(errs, config.Invalid("CLAMD_ADDR", "is required when CONCORD_SCAN_DRIVER=clamd"))
+	}
+	errs = append(errs, c.validateDispatch()...)
+	if prod && c.ResolverDriver == resolverStatic {
+		errs = append(errs, config.Invalid("RESOLVER_DRIVER", "static is not allowed when CONCORD_ENV=prod"))
+	}
+	if c.MaxMessageBytes < 1024 {
+		errs = append(errs, config.Invalid("MAX_MESSAGE_BYTES", "must be at least 1024"))
+	}
+	if c.DevSeedKey != "" && prod {
+		errs = append(errs, config.Invalid("DEV_SEED_KEY", "is not allowed when CONCORD_ENV=prod"))
+	}
+	if c.DevSeedDomain != "" && c.DevSeedKey == "" {
+		errs = append(errs, config.Invalid("DEV_SEED_DOMAIN", "requires CONCORD_DEV_SEED_KEY"))
+	}
+	return errs
+}
+
+// validateDispatch checks the relay variables of inline dispatch.
+func (c *Config) validateDispatch() []error {
+	if c.DispatchDriver != dispatchInline {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.RelayAddr) == "" {
+		errs = append(errs, config.Invalid("RELAY_ADDR", "is required when CONCORD_DISPATCH_DRIVER=inline"))
+	}
+	if c.KeysDriver == "" {
+		errs = append(errs, config.Invalid("KEYS_DRIVER", "is required when CONCORD_DISPATCH_DRIVER=inline (DKIM keys are sealed)"))
+	}
+	if c.Env == config.EnvProd && c.RelayTLS == "none" {
+		errs = append(errs, config.Invalid("RELAY_TLS", "none is not allowed when CONCORD_ENV=prod"))
+	}
+	return errs
+}
+
+// ErrDriverUnavailable is returned for a known driver name whose
+// implementation is not part of this build yet.
+var ErrDriverUnavailable = errors.New("driver not available yet")
+
+// Drivers is the set of constructed port implementations.
+type Drivers struct {
+	// Stores holds every store port.
+	Stores ports.Stores
+	// Tx runs atomic units of work over Stores.
+	Tx ports.Transactor
+	// StorePinger checks the store backend for /readyz.
+	StorePinger ports.Pinger
+	// RateLimiter enforces quotas and rate limits.
+	RateLimiter ports.RateLimiter
+	// Dispatcher is nil when dispatch is disabled.
+	Dispatcher ports.Dispatcher
+	// Keys is nil when envelope encryption is disabled.
+	Keys ports.KeyManager
+	// Blobs stores raw message content.
+	Blobs ports.BlobStore
+	// Resolver answers DNS queries for domain verification.
+	Resolver ports.Resolver
+	// Scanner checks message content for malware.
+	Scanner ports.Scanner
+	// Close releases driver resources (pools, connections).
+	Close func(ctx context.Context) error
+}
+
+// Build constructs every driver selected by cfg. The postgres drivers share
+// one pool, opened lazily (an unreachable server fails /readyz, not Build)
+// and closed by Drivers.Close.
+func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
+	d = Drivers{Close: func(context.Context) error { return nil }}
+	var pool *pgxpool.Pool
+	if cfg.usesPostgres() {
+		if pool, err = storepg.OpenPool(ctx, cfg.poolConfig()); err != nil {
+			return Drivers{}, fmt.Errorf("CONCORD_DATABASE_URL: %w", err)
+		}
+		defer func() {
+			if err != nil {
+				pool.Close()
+			}
+		}()
+		d.Close = func(context.Context) error {
+			pool.Close()
+			return nil
+		}
+	}
+	stores, tx, pinger, err := buildStores(ctx, cfg, pool)
+	if err != nil {
+		return Drivers{}, err
+	}
+	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
+	if d.RateLimiter, err = buildRateLimiter(cfg.RateLimitDriver); err != nil {
+		return Drivers{}, err
+	}
+	// inline dispatch is wired by Wire (it needs the use cases); an empty
+	// name disables dispatch and nats is not implemented yet.
+	if cfg.DispatchDriver != dispatchInline {
+		if err := checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers); err != nil {
+			return Drivers{}, err
+		}
+	}
+	if d.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
+		return Drivers{}, err
+	}
+	if d.Blobs, err = buildBlobs(cfg.BlobDriver, pool); err != nil {
+		return Drivers{}, err
+	}
+	if d.Resolver, err = buildResolver(cfg); err != nil {
+		return Drivers{}, err
+	}
+	if d.Scanner, err = buildScanner(cfg); err != nil {
+		return Drivers{}, err
+	}
+	return d, nil
+}
+
+func buildRateLimiter(name string) (ports.RateLimiter, error) {
+	if name == ratememory.Name {
+		return ratememory.New(clock.Real{}), nil
+	}
+	if err := checkPlanned("CONCORD_RATELIMIT_DRIVER", name, rateLimitDrivers); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("CONCORD_RATELIMIT_DRIVER: a driver is required")
+}
+
+func buildKeys(name, keks string) (ports.KeyManager, error) {
+	switch name {
+	case keysmemory.Name:
+		k, err := keysmemory.New(nil)
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_KEYS_DRIVER=%s: %w", name, err)
+		}
+		return k, nil
+	case keyslocal.Name:
+		k, err := keyslocal.New(keks)
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_KEYS_LOCAL_KEKS: %w", err)
+		}
+		return k, nil
+	}
+	return nil, checkPlanned("CONCORD_KEYS_DRIVER", name, keysDrivers)
+}
+
+func buildResolver(cfg Config) (ports.Resolver, error) {
+	switch cfg.ResolverDriver {
+	case "", resolverSystem:
+		return system.New(system.Config{Server: cfg.ResolverServer}), nil
+	case resolverStatic:
+		return static.New(), nil
+	}
+	return nil, fmt.Errorf("CONCORD_RESOLVER_DRIVER=%q: unknown driver", cfg.ResolverDriver)
+}
+
+func buildScanner(cfg Config) (ports.Scanner, error) {
+	switch cfg.ScanDriver {
+	case "", scanNoop:
+		return noop.New(), nil
+	case scanClamd:
+		s, err := clamd.New(clamd.Config{Addr: cfg.ClamdAddr, MaxBytes: cfg.MaxMessageBytes})
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_CLAMD_ADDR: %w", err)
+		}
+		return s, nil
+	}
+	return nil, fmt.Errorf("CONCORD_SCAN_DRIVER=%q: unknown driver", cfg.ScanDriver)
+}
+
+func buildBlobs(name string, pool *pgxpool.Pool) (ports.BlobStore, error) {
+	switch name {
+	case blobmemory.Name:
+		return blobmemory.New(), nil
+	case blobpg.Name:
+		return blobpg.New(pool, clock.Real{}, 0), nil
+	}
+	if err := checkPlanned("CONCORD_BLOB_DRIVER", name, blobDrivers); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("CONCORD_BLOB_DRIVER: a driver is required")
+}
+
+func buildStores(_ context.Context, cfg Config, pool *pgxpool.Pool) (ports.Stores, ports.Transactor, ports.Pinger, error) {
+	switch name := cfg.StoreDriver; name {
+	case memory.Name:
+		s := memory.New()
+		stores := s.Stores()
+		return stores, s, s, nil
+	case storepg.Name:
+		s := storepg.New(pool, storepg.Options{StatementTimeout: cfg.DatabaseStatementTimeout})
+		stores := s.Stores()
+		return stores, s, s, nil
+	default:
+		return ports.Stores{}, nil, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%q: unknown driver", name)
+	}
+}
+
+func checkPlanned(variable, name string, planned []string) error {
+	switch {
+	case name == "":
+		return nil
+	case slices.Contains(planned, name):
+		return fmt.Errorf("%s=%s: %w", variable, name, ErrDriverUnavailable)
+	default:
+		return fmt.Errorf("%s=%q: unknown driver", variable, name)
+	}
+}
+
+// Setup returns the service.Setup hook of concord-core: it builds the
+// drivers, wires the use cases, applies the dev seed, starts the outbox
+// relay, and returns the ConnectRPC handler. Shutdown stops the relay before
+// the drivers are closed.
+func Setup(cfg Config) service.Setup {
+	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
+		d, err := Build(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		fail := func(err error) (http.Handler, error) {
+			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
+		}
+		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
+			return fail(fmt.Errorf("app: %w", err))
+		}
+		core, err := Wire(cfg, d, deps.Logger)
+		if err != nil {
+			return fail(err)
+		}
+		if err := core.Seed(ctx, cfg, deps.Logger); err != nil {
+			return fail(err)
+		}
+		stop := core.Start(ctx, deps.Logger)
+		deps.OnShutdown(func(ctx context.Context) error {
+			return errors.Join(stop(ctx), d.Close(ctx))
+		})
+		deps.Logger.InfoContext(ctx, "drivers ready",
+			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
+			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver,
+			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver)
+		return core.Handler, nil
+	}
+}
+
+// Options customizes Main (tests).
+type Options struct {
+	// Program carries the I/O and test hooks; Name and Setup are set by Main.
+	Program service.Program
+	// Args are the command-line arguments after the program name. Empty
+	// runs the server; "migrate" and "bootstrap" run a one-shot command.
+	Args []string
+}
+
+// Main loads the Mail Core configuration and runs concord-core, or the
+// subcommand named by opts.Args. It returns the process exit code.
+func Main(ctx context.Context, opts Options) int {
+	p := opts.Program
+	p.Name = ServiceName
+	var cfg Config
+	loadOpts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": ServiceName})}
+	if p.Environ != nil {
+		loadOpts = append(loadOpts, config.WithEnvironment(p.Environ))
+	}
+	if err := config.Load(&cfg, loadOpts...); err != nil {
+		return service.ReportConfigError(p, err)
+	}
+	if len(opts.Args) > 0 {
+		return runCommand(ctx, p, cfg, opts.Args)
+	}
+	return service.RunProgram(ctx, p, cfg.Base, Setup(cfg))
+}
