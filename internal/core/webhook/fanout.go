@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -77,8 +78,14 @@ func NewFanout(ids ports.IDGenerator, clk ports.Clock) *Fanout { return &Fanout{
 // Publish enqueues deliveries of events for orgID through tx, which must be
 // the stores of an open InTenantTx for orgID (or stores whose calls are each
 // atomic, in tests). Other producers (domain status changes, circuit
-// breakers) call it inside their own transaction. Errors: model.ErrInvalid
-// for an event with a malformed ID, an unknown type or a zero OccurredAt.
+// breakers) call it inside their own transaction.
+//
+// An endpoint deleted while Publish runs is skipped, not an error: the
+// event was recorded and must not fail because a subscriber left (the
+// PostgreSQL driver also locks the listed endpoints against deletion until
+// the transaction ends). Errors: model.ErrInvalid for an event with a
+// malformed ID, an unknown type or a zero OccurredAt; store failures are
+// model.ErrUnavailable and never match ErrNotFound or ErrInvalid.
 func (f *Fanout) Publish(ctx context.Context, tx ports.Stores, orgID model.OrgID, events []model.OrgEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -89,7 +96,7 @@ func (f *Fanout) Publish(ctx context.Context, tx ports.Stores, orgID model.OrgID
 	}
 	endpoints, err := tx.Webhooks.ListSubscribedWebhookEndpoints(ctx, orgID, types)
 	if err != nil {
-		return fmt.Errorf("webhook: subscribed endpoints: %w", err)
+		return storeFailure("subscribed endpoints", err)
 	}
 	if len(endpoints) == 0 {
 		return nil
@@ -100,12 +107,46 @@ func (f *Fanout) Publish(ctx context.Context, tx ports.Stores, orgID model.OrgID
 			return err
 		}
 	}
-	for chunk := range slices.Chunk(batch, ports.MaxWebhookDeliveriesPerEnqueue) {
-		if err := tx.Webhooks.EnqueueWebhookDeliveries(ctx, orgID, chunk); err != nil {
-			return fmt.Errorf("webhook: enqueue deliveries: %w", err)
+	return enqueue(ctx, tx, orgID, types, batch)
+}
+
+// enqueue stores batch in chunks. When a chunk fails with ErrNotFound, an
+// endpoint vanished after it was listed: the endpoints are listed again and
+// the deliveries not yet stored are retried without the vanished ones. Each
+// retry drops at least one endpoint, so the loop ends; a chunk that fails
+// again with every endpoint still present is a store failure.
+func enqueue(ctx context.Context, tx ports.Stores, orgID model.OrgID, types []model.WebhookEventType, batch []model.WebhookDelivery) error {
+	for len(batch) > 0 {
+		chunk := batch[:min(len(batch), ports.MaxWebhookDeliveriesPerEnqueue)]
+		err := tx.Webhooks.EnqueueWebhookDeliveries(ctx, orgID, chunk)
+		if err == nil {
+			batch = batch[len(chunk):]
+			continue
 		}
+		if !errors.Is(err, model.ErrNotFound) {
+			return storeFailure("enqueue deliveries", err)
+		}
+		live, lerr := tx.Webhooks.ListSubscribedWebhookEndpoints(ctx, orgID, types)
+		if lerr != nil {
+			return storeFailure("subscribed endpoints", lerr)
+		}
+		kept := slices.DeleteFunc(slices.Clone(batch), func(d model.WebhookDelivery) bool {
+			return !slices.ContainsFunc(live, func(e model.WebhookEndpoint) bool { return e.ID == d.EndpointID })
+		})
+		if len(kept) == len(batch) {
+			return storeFailure("enqueue deliveries", err)
+		}
+		batch = kept
 	}
 	return nil
+}
+
+// storeFailure reports a store error of the fan-out as model.ErrUnavailable
+// without keeping its chain: a webhook-side ErrNotFound or ErrInvalid must
+// never reach a caller that treats those as permanent (the outbox relay
+// would bounce mail that was delivered).
+func storeFailure(op string, err error) error {
+	return fmt.Errorf("webhook: %s: %w: %v", op, model.ErrUnavailable, err) //nolint:errorlint // the cause's chain is dropped on purpose
 }
 
 // eventTypes validates events and returns their distinct types.
@@ -161,7 +202,16 @@ func (f *Fanout) publishMessageEvents(ctx context.Context, tx ports.Stores, orgI
 			out = append(out, ev)
 		}
 	}
-	return f.Publish(ctx, tx, orgID, out)
+	if err := f.Publish(ctx, tx, orgID, out); err != nil {
+		if errors.Is(err, model.ErrUnavailable) {
+			return err
+		}
+		// Only a malformed event built from a stored message event gets
+		// here: a bug, never a reason to treat the message as failed for
+		// good.
+		return storeFailure("publish message events", err)
+	}
+	return nil
 }
 
 // Wrap returns stores and a Transactor over s and tx whose

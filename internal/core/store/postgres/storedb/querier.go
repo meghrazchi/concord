@@ -64,6 +64,9 @@ type Querier interface {
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]MessageEvent, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
+	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
+	// fan-out's transaction ends, so its deliveries cannot lose their endpoint
+	// between this list and the insert (health updates are not blocked).
 	ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)

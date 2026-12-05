@@ -318,7 +318,10 @@ type WebhookStore interface {
 	CountWebhookEndpoints(ctx context.Context, orgID model.OrgID) (int, error)
 	// ListSubscribedWebhookEndpoints returns orgID's active endpoints
 	// subscribed to at least one of types, oldest first, at most
-	// MaxWebhookEndpoints.
+	// MaxWebhookEndpoints. Inside InTenantTx a concurrent
+	// DeleteWebhookEndpoint of a listed endpoint waits until the
+	// transaction ends, so deliveries enqueued for it in the transaction
+	// cannot fail with ErrNotFound.
 	ListSubscribedWebhookEndpoints(ctx context.Context, orgID model.OrgID, types []model.WebhookEventType) ([]model.WebhookEndpoint, error)
 	// DeleteWebhookEndpoint deletes the endpoint and its deliveries.
 	// Errors: ErrNotFound.

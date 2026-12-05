@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -126,4 +127,128 @@ func TestWrapFansOutInsideTheTransaction(t *testing.T) {
 	})
 	require.ErrorIs(t, err, model.ErrInvalid)
 	require.Error(t, tx.InTenantTx(t.Context(), f.orgA, nil), "a nil fn is the inner transactor's error")
+}
+
+// vanishingStore deletes the endpoint gone right after the first
+// ListSubscribedWebhookEndpoints returns it, like a DELETE committed between
+// the fan-out's list and its insert; enqueueErr, when set, fails every
+// EnqueueWebhookDeliveries call.
+type vanishingStore struct {
+	ports.WebhookStore
+	org        model.OrgID
+	gone       model.WebhookEndpointID
+	deleted    bool
+	enqueueErr error
+}
+
+func (s *vanishingStore) ListSubscribedWebhookEndpoints(ctx context.Context, org model.OrgID, types []model.WebhookEventType) ([]model.WebhookEndpoint, error) {
+	out, err := s.WebhookStore.ListSubscribedWebhookEndpoints(ctx, org, types)
+	if err == nil && !s.deleted && s.gone != "" {
+		s.deleted = true
+		if derr := s.DeleteWebhookEndpoint(ctx, s.org, s.gone); derr != nil {
+			return nil, derr
+		}
+	}
+	return out, err
+}
+
+func (s *vanishingStore) EnqueueWebhookDeliveries(ctx context.Context, org model.OrgID, ds []model.WebhookDelivery) error {
+	if s.enqueueErr != nil {
+		return s.enqueueErr
+	}
+	return s.WebhookStore.EnqueueWebhookDeliveries(ctx, org, ds)
+}
+
+// TestPublishSkipsAnEndpointDeletedDuringTheFanOut is the regression test
+// for a DELETE racing the fan-out: the vanished endpoint is skipped, the
+// others still get their deliveries, and the message write succeeds (an
+// ErrNotFound here made the outbox relay bounce delivered mail).
+func TestPublishSkipsAnEndpointDeletedDuringTheFanOut(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	gone := f.endpoint(f.adminA, "email.sent")
+	kept := f.endpoint(f.adminA, "email.sent")
+	stores := f.stores
+	stores.Webhooks = &vanishingStore{WebhookStore: f.stores.Webhooks, org: f.orgA, gone: gone.Endpoint.ID}
+	ev := model.OrgEvent{ID: model.NewEventID(f.newID()), Type: model.WebhookEmailSent, OccurredAt: epoch}
+
+	require.NoError(t, NewFanout(f.ids, f.clock).Publish(t.Context(), stores, f.orgA, []model.OrgEvent{ev}))
+	got := f.deliveries(f.orgA, kept.Endpoint.ID)
+	require.Len(t, got, 1, "the remaining endpoint still gets the event")
+	assert.Equal(t, ev.ID, got[0].EventID)
+	_, err := f.stores.Webhooks.GetWebhookEndpoint(t.Context(), f.orgA, gone.Endpoint.ID)
+	require.ErrorIs(t, err, model.ErrNotFound)
+
+	// The only endpoint vanishing leaves nothing to deliver.
+	f2 := newFixture(t)
+	only := f2.endpoint(f2.adminA, "email.sent")
+	stores2 := f2.stores
+	stores2.Webhooks = &vanishingStore{WebhookStore: f2.stores.Webhooks, org: f2.orgA, gone: only.Endpoint.ID}
+	require.NoError(t, NewFanout(f2.ids, f2.clock).Publish(t.Context(), stores2, f2.orgA, []model.OrgEvent{ev}))
+}
+
+// TestPublishStoreFailuresAreNeverPermanent checks that no fan-out store
+// error reaches the send path as ErrNotFound or ErrInvalid, which the
+// outbox relay treats as permanent (false bounces).
+func TestPublishStoreFailuresAreNeverPermanent(t *testing.T) {
+	t.Parallel()
+	ev := model.OrgEvent{ID: "", Type: model.WebhookEmailSent, OccurredAt: epoch}
+	for name, cause := range map[string]error{
+		"not found, endpoint still there": fmt.Errorf("enqueue: %w", model.ErrNotFound),
+		"invalid":                         model.Invalid("deliveries", "rejected"),
+		"other":                           errors.New("connection reset"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.endpoint(f.adminA, "email.sent")
+			ev := ev
+			ev.ID = model.NewEventID(f.newID())
+			stores := f.stores
+			stores.Webhooks = &vanishingStore{WebhookStore: f.stores.Webhooks, enqueueErr: cause}
+			err := NewFanout(f.ids, f.clock).Publish(t.Context(), stores, f.orgA, []model.OrgEvent{ev})
+			require.ErrorIs(t, err, model.ErrUnavailable)
+			require.NotErrorIs(t, err, model.ErrNotFound)
+			require.NotErrorIs(t, err, model.ErrInvalid)
+		})
+	}
+}
+
+// failingList fails ListSubscribedWebhookEndpoints with ErrNotFound.
+type failingList struct{ ports.WebhookStore }
+
+func (failingList) ListSubscribedWebhookEndpoints(context.Context, model.OrgID, []model.WebhookEventType) ([]model.WebhookEndpoint, error) {
+	return nil, fmt.Errorf("list: %w", model.ErrNotFound)
+}
+
+// failingTx runs transactions whose WebhookStore is failingList.
+type failingTx struct{ ports.Transactor }
+
+func (t failingTx) InTenantTx(ctx context.Context, org model.OrgID, fn func(context.Context, ports.Stores) error) error {
+	return t.Transactor.InTenantTx(ctx, org, func(ctx context.Context, s ports.Stores) error {
+		s.Webhooks = failingList{s.Webhooks}
+		return fn(ctx, s)
+	})
+}
+
+func TestWrapReportsFanOutFailuresAsUnavailable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.endpoint(f.adminA, "email.sent")
+	m := f.message(f.orgA)
+	stores, tx := NewFanout(f.ids, f.clock).Wrap(f.stores, failingTx{f.mem})
+	for name, run := range map[string]func() error{
+		"inside a transaction": func() error {
+			return tx.InTenantTx(t.Context(), f.orgA, func(ctx context.Context, s ports.Stores) error {
+				return s.Messages.AppendEvents(ctx, f.orgA, []model.Event{f.event(m, model.EventSent)})
+			})
+		},
+		"outside a transaction": func() error {
+			return stores.Messages.AppendEvents(t.Context(), f.orgA, []model.Event{f.event(m, model.EventSent)})
+		},
+	} {
+		err := run()
+		require.ErrorIs(t, err, model.ErrUnavailable, name)
+		require.NotErrorIs(t, err, model.ErrNotFound, "the relay must not treat a webhook failure as permanent: %s", name)
+	}
 }

@@ -23,11 +23,15 @@ SELECT count(*) FROM webhook_endpoints WHERE org_id = @org_id;
 SELECT count(*) FROM webhook_endpoints WHERE org_id = @org_id AND id = ANY (@ids::uuid[]);
 
 -- name: ListSubscribedWebhookEndpoints :many
+-- FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
+-- fan-out's transaction ends, so its deliveries cannot lose their endpoint
+-- between this list and the insert (health updates are not blocked).
 SELECT id, org_id, url, events, signing_secret_enc, is_active, disabled_reason, failing_since, created_at
 FROM webhook_endpoints
 WHERE org_id = @org_id AND is_active AND events && @types::text[]
 ORDER BY created_at, id
-LIMIT @row_limit;
+LIMIT @row_limit
+FOR KEY SHARE;
 
 -- name: DeleteWebhookEndpoint :execrows
 DELETE FROM webhook_endpoints WHERE org_id = @org_id AND id = @id;

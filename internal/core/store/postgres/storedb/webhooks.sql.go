@@ -240,6 +240,7 @@ FROM webhook_endpoints
 WHERE org_id = $1 AND is_active AND events && $2::text[]
 ORDER BY created_at, id
 LIMIT $3
+FOR KEY SHARE
 `
 
 type ListSubscribedWebhookEndpointsParams struct {
@@ -248,6 +249,9 @@ type ListSubscribedWebhookEndpointsParams struct {
 	RowLimit int32
 }
 
+// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
+// fan-out's transaction ends, so its deliveries cannot lose their endpoint
+// between this list and the insert (health updates are not blocked).
 func (q *Queries) ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error) {
 	rows, err := q.db.Query(ctx, listSubscribedWebhookEndpoints, arg.OrgID, arg.Types, arg.RowLimit)
 	if err != nil {

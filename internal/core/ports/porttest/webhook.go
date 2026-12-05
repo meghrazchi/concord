@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -412,5 +413,34 @@ func RunWebhookTxSuite(t *testing.T, newDriver TxFactory) {
 		require.ErrorIs(t, err, boom)
 		_, err = s.Webhooks.GetWebhookDelivery(ctx, a.ID, rolled.ID)
 		require.ErrorIs(t, err, model.ErrNotFound, "rolled back with the transaction")
+	})
+
+	t.Run("listed endpoints outlive a concurrent delete until commit", func(t *testing.T) {
+		s, tx := newDriver(t)
+		a := newOrg(t, s)
+		ctx := t.Context()
+		outside := ctx // not bound to the transaction below
+		e := storedEndpoint(ctx, t, s, a.ID, 1)
+		d := newDelivery(t, &e, 2)
+		deleted := make(chan error, 1)
+		err := tx.InTenantTx(ctx, a.ID, func(ctx context.Context, tx ports.Stores) error {
+			listed, err := tx.Webhooks.ListSubscribedWebhookEndpoints(ctx, a.ID, []model.WebhookEventType{d.EventType})
+			if err != nil || len(listed) != 1 {
+				return fmt.Errorf("listed %d endpoints: %w", len(listed), err)
+			}
+			go func() { deleted <- s.Webhooks.DeleteWebhookEndpoint(outside, a.ID, e.ID) }()
+			// Give the DELETE time to reach the endpoint row; a driver that
+			// does not hold it would let the DELETE commit here.
+			select {
+			case err := <-deleted:
+				return fmt.Errorf("the delete did not wait for the transaction: %w", err)
+			case <-time.After(200 * time.Millisecond):
+			}
+			return tx.Webhooks.EnqueueWebhookDeliveries(ctx, a.ID, []model.WebhookDelivery{d})
+		})
+		require.NoError(t, err, "a listed endpoint cannot vanish before the fan-out commits")
+		require.NoError(t, <-deleted, "the delete proceeds after the commit")
+		_, err = s.Webhooks.GetWebhookDelivery(ctx, a.ID, d.ID)
+		require.ErrorIs(t, err, model.ErrNotFound, "and removes the committed deliveries")
 	})
 }
