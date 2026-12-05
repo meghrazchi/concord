@@ -252,7 +252,9 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 	if err != nil {
 		return Created{}, err
 	}
-	hash := audit.RequestHash(append([]string{spec.name, string(spec.kind), string(spec.domainID), spec.allowedFrom}, scopeStrings(spec.scopes)...)...)
+	// The caller's credential is part of the hash, so a replay (which returns
+	// the secret) only ever goes to the credential that created the key.
+	hash := audit.RequestHash(append([]string{string(p.CredentialID), spec.name, string(spec.kind), string(spec.domainID), spec.allowedFrom}, scopeStrings(spec.scopes)...)...)
 	var created Created
 	out, err := s.once.Run(ctx, p.OrgID, OperationCreate, in.IdempotencyKey, hash,
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {

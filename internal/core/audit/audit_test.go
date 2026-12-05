@@ -115,6 +115,11 @@ func TestRecordEventIdempotency(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1, "a retry stores nothing")
 
+	other := p
+	other.CredentialID = "key_01JE5Z3W3Q8V7K2N4M6P8R0T2W"
+	_, err = f.svc.RecordEvent(ctx, other, in)
+	require.ErrorIs(t, err, model.ErrIdempotencyConflict, "another credential never gets the stored result")
+
 	in.Action = "mcp.other"
 	_, err = f.svc.RecordEvent(ctx, p, in)
 	require.ErrorIs(t, err, model.ErrIdempotencyConflict)

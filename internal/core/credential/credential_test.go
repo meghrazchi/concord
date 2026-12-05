@@ -312,13 +312,18 @@ func TestCreateIdempotent(t *testing.T) {
 	assert.Equal(t, first.Credential.ID, again.Credential.ID)
 	assert.Equal(t, first.Secret, again.Secret, "a replay returns the same key")
 
+	// Another admin of the same organization never receives the secret.
+	otherAdmin := f.issue(f.orgA, model.CredentialLive, model.AllScopes()).Credential.Principal()
+	_, err = f.svc.Create(ctx, otherAdmin, in)
+	require.ErrorIs(t, err, model.ErrIdempotencyConflict)
+
 	in.Name = "other"
 	_, err = f.svc.Create(ctx, f.adminA, in)
 	require.ErrorIs(t, err, model.ErrIdempotencyConflict)
 
 	page, err := f.svc.List(ctx, f.adminA, false, model.PageRequest{})
 	require.NoError(t, err)
-	assert.Len(t, page.Items, 2, "admin plus one created key")
+	assert.Len(t, page.Items, 3, "two admins plus one created key")
 }
 
 func TestCreateReplayWithoutKeyManager(t *testing.T) {

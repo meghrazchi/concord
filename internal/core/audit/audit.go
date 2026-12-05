@@ -185,7 +185,9 @@ type RecordInput struct {
 
 // RecordEvent appends an event for p. Any authenticated principal may record
 // events about its own actions; the actor is always p. The same idempotency
-// key stores one event and returns its ID again.
+// key stores one event and returns its ID again to the same credential;
+// another credential of the organization reusing the key gets
+// model.ErrIdempotencyConflict.
 func (s *Service) RecordEvent(ctx context.Context, p model.Principal, in RecordInput) (model.AuditEventID, error) {
 	if p.OrgID == "" {
 		return "", model.ErrUnauthenticated
@@ -193,7 +195,7 @@ func (s *Service) RecordEvent(ctx context.Context, p model.Principal, in RecordI
 	if err := in.Validate(); err != nil {
 		return "", err
 	}
-	hash := RequestHash(in.Action, in.ToolName, in.ArgsSHA256, in.ResultReason, in.Duration.String(), in.RequestID)
+	hash := RequestHash(string(p.CredentialID), in.Action, in.ToolName, in.ArgsSHA256, in.ResultReason, in.Duration.String(), in.RequestID)
 	out, err := s.once.Run(ctx, p.OrgID, Operation, in.IdempotencyKey, hash,
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			ev, err := s.recorder.Record(ctx, tx.Audit, p, in.Entry)
