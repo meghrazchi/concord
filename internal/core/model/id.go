@@ -127,6 +127,8 @@ const (
 	PrefixSuppression = "sup"
 	PrefixEvent       = "evt"
 	PrefixAudit       = "aud"
+	PrefixWebhook     = "whk"
+	PrefixDelivery    = "whd"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -252,3 +254,39 @@ func ParseAuditEventID(s string) (AuditEventID, error) {
 
 // UUID returns the underlying UUID.
 func (id AuditEventID) UUID() (UUID, error) { return parseID(PrefixAudit, "event_id", string(id)) }
+
+// WebhookEndpointID identifies a customer webhook endpoint ("whk_...").
+type WebhookEndpointID string
+
+// NewWebhookEndpointID formats u as a WebhookEndpointID.
+func NewWebhookEndpointID(u UUID) WebhookEndpointID {
+	return WebhookEndpointID(formatID(PrefixWebhook, u))
+}
+
+// ParseWebhookEndpointID validates s and returns it as a WebhookEndpointID.
+func ParseWebhookEndpointID(s string) (WebhookEndpointID, error) {
+	return parseTyped[WebhookEndpointID](PrefixWebhook, "endpoint_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id WebhookEndpointID) UUID() (UUID, error) {
+	return parseID(PrefixWebhook, "endpoint_id", string(id))
+}
+
+// WebhookDeliveryID identifies one webhook delivery ("whd_...").
+type WebhookDeliveryID string
+
+// NewWebhookDeliveryID formats u as a WebhookDeliveryID.
+func NewWebhookDeliveryID(u UUID) WebhookDeliveryID {
+	return WebhookDeliveryID(formatID(PrefixDelivery, u))
+}
+
+// ParseWebhookDeliveryID validates s and returns it as a WebhookDeliveryID.
+func ParseWebhookDeliveryID(s string) (WebhookDeliveryID, error) {
+	return parseTyped[WebhookDeliveryID](PrefixDelivery, "delivery_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id WebhookDeliveryID) UUID() (UUID, error) {
+	return parseID(PrefixDelivery, "delivery_id", string(id))
+}

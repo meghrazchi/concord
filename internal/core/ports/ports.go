@@ -44,6 +44,7 @@ package ports
 import (
 	"context"
 	"io"
+	"net/netip"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -286,6 +287,80 @@ type OutboxStore interface {
 	Ack(ctx context.Context, orgID model.OrgID, messageID model.MessageID) error
 }
 
+// MaxWebhookEndpoints bounds the endpoints of one organization; it also
+// bounds ListSubscribedWebhookEndpoints.
+const MaxWebhookEndpoints = 20
+
+// MaxWebhookDeliveriesPerEnqueue bounds one EnqueueWebhookDeliveries call.
+const MaxWebhookDeliveriesPerEnqueue = 1000
+
+// WebhookStore persists customer webhook endpoints and their deliveries
+// (PLAN.md §3 webhook_endpoints, webhook_deliveries). Deliveries are a
+// transactional outbox: they are enqueued in the same transaction that
+// records the event, claimed by the webhook dispatcher (a platform worker)
+// and completed with the outcome of each attempt.
+//
+// Mapping to the PLAN.md tables: webhook_endpoints adds failing_since;
+// webhook_deliveries adds event_id. A claim moves next_retry_at to the end
+// of its lease, so next_retry_at is both the due time and the lease.
+type WebhookStore interface {
+	// CreateWebhookEndpoint stores e in orgID. Errors: ErrNotFound when the
+	// organization does not exist; ErrConflict when e.ID exists;
+	// ErrInvalid when ID or URL is empty, e.OrgID != orgID, Events is
+	// empty or holds an unknown type, SecretSealed is empty or CreatedAt is
+	// zero.
+	CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e model.WebhookEndpoint) error
+	// GetWebhookEndpoint returns one endpoint of orgID. Errors: ErrNotFound.
+	GetWebhookEndpoint(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID) (model.WebhookEndpoint, error)
+	// ListWebhookEndpoints returns orgID's endpoints, newest first.
+	ListWebhookEndpoints(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.WebhookEndpoint], error)
+	// CountWebhookEndpoints returns the number of orgID's endpoints.
+	CountWebhookEndpoints(ctx context.Context, orgID model.OrgID) (int, error)
+	// ListSubscribedWebhookEndpoints returns orgID's active endpoints
+	// subscribed to at least one of types, oldest first, at most
+	// MaxWebhookEndpoints.
+	ListSubscribedWebhookEndpoints(ctx context.Context, orgID model.OrgID, types []model.WebhookEventType) ([]model.WebhookEndpoint, error)
+	// DeleteWebhookEndpoint deletes the endpoint and its deliveries.
+	// Errors: ErrNotFound.
+	DeleteWebhookEndpoint(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID) error
+	// RecordWebhookEndpointHealth records the outcome of an attempt at at,
+	// atomically: success clears FailingSince; failure sets FailingSince to
+	// at unless it is already set, and when at - FailingSince >=
+	// disableAfter it also sets Active to false and DisabledReason to
+	// reason (an inactive endpoint stays inactive). It returns the updated
+	// endpoint. Errors: ErrNotFound; ErrInvalid for disableAfter <= 0 or a
+	// zero at.
+	RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID, ok bool, at time.Time, disableAfter time.Duration, reason string) (model.WebhookEndpoint, error)
+	// EnqueueWebhookDeliveries stores ds in orgID atomically (Attempts and
+	// LastHTTPCode are stored as zero). Errors:
+	// ErrNotFound when an endpoint does not exist in orgID (nothing is
+	// stored); ErrConflict when an ID exists; ErrInvalid for more than
+	// MaxWebhookDeliveriesPerEnqueue entries, an empty ID or EventID, an
+	// OrgID other than orgID, an unknown EventType, a Payload that is not a
+	// JSON object, a Status other than pending, or a zero CreatedAt or
+	// NextRetryAt.
+	EnqueueWebhookDeliveries(ctx context.Context, orgID model.OrgID, ds []model.WebhookDelivery) error
+	// GetWebhookDelivery returns one delivery of orgID. Errors: ErrNotFound.
+	GetWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID) (model.WebhookDelivery, error)
+	// ListWebhookDeliveries returns an endpoint's deliveries, newest first.
+	// Errors: ErrNotFound when the endpoint does not exist in orgID.
+	ListWebhookDeliveries(ctx context.Context, orgID model.OrgID, endpointID model.WebhookEndpointID, page model.PageRequest) (model.Page[model.WebhookDelivery], error)
+	// ClaimWebhookDeliveries leases up to limit due deliveries (pending or
+	// retrying with NextRetryAt <= now), earliest due first (by NextRetryAt,
+	// then ID): it sets NextRetryAt to now+lease, increments Attempts and
+	// returns the updated deliveries. Concurrent claims never return the
+	// same delivery while its lease runs. It serves the dispatcher, a
+	// platform worker, and spans every organization (inside InTenantTx it
+	// only sees that organization's deliveries). Errors: ErrInvalid for
+	// limit <= 0, lease <= 0 or a zero now.
+	ClaimWebhookDeliveries(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]model.WebhookDelivery, error)
+	// CompleteWebhookDelivery records the outcome of an attempt and returns
+	// the updated delivery. Errors: ErrNotFound; ErrInvalid when
+	// res.Status is not delivered, retrying or dlq, or NextRetryAt is zero
+	// for retrying (it is ignored otherwise).
+	CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID, res model.WebhookResult) (model.WebhookDelivery, error)
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
@@ -297,6 +372,7 @@ type Stores struct {
 	Idempotency   IdempotencyStore
 	Audit         AuditStore
 	Outbox        OutboxStore
+	Webhooks      WebhookStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -312,7 +388,8 @@ type Transactor interface {
 	// organization, and a platform-wide write (AddGlobalSuppression,
 	// RemoveGlobalSuppression), fails with ErrNotFound and changes nothing;
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
-	// OutboxStore.Claim) only see orgID's rows, while FindSuppression(s)
+	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries) only see
+	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores
 	// it is given, must not keep them after it returns, and must not call
 	// InTenantTx again (drivers that detect it return ErrInvalid). Errors
@@ -394,6 +471,43 @@ type Resolver interface {
 	// LookupCNAME returns the CNAME target without trailing dot. Errors: as
 	// LookupTXT.
 	LookupCNAME(ctx context.Context, name string) (string, error)
+}
+
+// HostResolver resolves host names to addresses for outbound connections to
+// customer-supplied URLs (the webhook SSRF guard).
+type HostResolver interface {
+	// LookupIP returns the IPv4 and IPv6 addresses of host. Errors:
+	// ErrNotFound for NXDOMAIN or no addresses; ErrUnavailable for
+	// temporary failures; ErrInvalid for a malformed name.
+	LookupIP(ctx context.Context, host string) ([]netip.Addr, error)
+}
+
+// WebhookRequest is one signed webhook POST.
+type WebhookRequest struct {
+	// URL is the endpoint URL.
+	URL string
+	// Headers are the request headers (signature, event ID, content type).
+	Headers map[string]string
+	// Body is the exact signed body.
+	Body []byte
+}
+
+// WebhookResponse is what the endpoint answered.
+type WebhookResponse struct {
+	// StatusCode is the HTTP status.
+	StatusCode int
+}
+
+// WebhookPoster delivers webhook requests over HTTP(S). The production
+// driver connects only to public addresses, checked on the connected IP (so
+// DNS rebinding cannot reach internal hosts), does not follow redirects and
+// bounds every request by the context's deadline.
+type WebhookPoster interface {
+	// Post sends req and returns the response status. Any status is a
+	// response, not an error. Errors: ErrUnavailable (wrapped) when no
+	// response was received (connection refused, timeout, TLS failure, a
+	// refused address).
+	Post(ctx context.Context, req WebhookRequest) (WebhookResponse, error)
 }
 
 // RateLimit is a quota of Limit units per Window.
