@@ -6,7 +6,7 @@
 // Driver selection (see docs/DEVELOPMENT.md for every variable):
 //
 //	CONCORD_STORE_DRIVER      memory (default) | postgres
-//	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey (not yet available)
+//	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey
 //	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats (not yet available)
 //	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
@@ -15,7 +15,9 @@
 //
 // The postgres drivers share one connection pool configured by
 // CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
-// separately by "concord-core migrate" as concord_migrator.
+// separately by "concord-core migrate" as concord_migrator. The valkey rate
+// limiter is configured by CONCORD_VALKEY_*; in prod it must use TLS
+// (valkeys://) and a password.
 //
 // memory drivers are for tests and local development and are rejected when
 // CONCORD_ENV=prod.
@@ -44,6 +46,7 @@ import (
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
+	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
 	"github.com/meghrazchi/concord/internal/core/scan/clamd"
@@ -62,7 +65,7 @@ const ServiceName = "concord-core"
 // are reserved for drivers that are planned but not implemented yet.
 var (
 	storeDrivers     = []string{memory.Name, storepg.Name}
-	rateLimitDrivers = []string{ratememory.Name, "valkey"}
+	rateLimitDrivers = []string{ratememory.Name, ratevalkey.Name}
 	dispatchDrivers  = []string{dispatchInline, "nats"}
 	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
 	resolverDrivers  = []string{resolverSystem, resolverStatic}
@@ -182,6 +185,20 @@ type Config struct {
 	// (CONCORD_DEV_SEED_DOMAIN).
 	DevSeedDomain string `env:"DEV_SEED_DOMAIN"`
 
+	// ValkeyURL is the server of CONCORD_RATELIMIT_DRIVER=valkey
+	// (CONCORD_VALKEY_URL): valkeys://[user]:password@host:port[/db] (TLS) or
+	// valkey:// (plaintext, refused when CONCORD_ENV=prod, as are a URL
+	// without a password and skip_verify). Never logged.
+	ValkeyURL string `env:"VALKEY_URL"`
+	// ValkeyPoolSize is the number of pipelined connections per replica,
+	// rounded up to a power of two (CONCORD_VALKEY_POOL_SIZE).
+	ValkeyPoolSize int `env:"VALKEY_POOL_SIZE" envDefault:"4"`
+	// ValkeyTimeout bounds one rate-limit check; past it the check fails
+	// closed (CONCORD_VALKEY_TIMEOUT).
+	ValkeyTimeout time.Duration `env:"VALKEY_TIMEOUT" envDefault:"100ms"`
+	// ValkeyDialTimeout bounds connecting (CONCORD_VALKEY_DIAL_TIMEOUT).
+	ValkeyDialTimeout time.Duration `env:"VALKEY_DIAL_TIMEOUT" envDefault:"2s"`
+
 	// DatabaseURL is the PostgreSQL connection string of the postgres drivers
 	// (CONCORD_DATABASE_URL), connecting as concord_app. Required when a
 	// postgres driver is selected. Prefer a mounted password file (PGPASSFILE)
@@ -269,6 +286,48 @@ func (c *Config) poolConfig() storepg.PoolConfig {
 	}
 }
 
+// valkeyConfig is the configuration of the valkey rate limiter.
+func (c *Config) valkeyConfig() ratevalkey.Config {
+	return ratevalkey.Config{
+		URL: c.ValkeyURL, PoolSize: c.ValkeyPoolSize, Timeout: c.ValkeyTimeout, DialTimeout: c.ValkeyDialTimeout,
+	}
+}
+
+// validateValkey checks the CONCORD_VALKEY_* variables when the valkey rate
+// limiter is selected. Messages never include the URL (it may hold a
+// password).
+func (c *Config) validateValkey() []error {
+	if c.RateLimitDriver != ratevalkey.Name {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.ValkeyURL) == "" {
+		errs = append(errs, config.Invalid("VALKEY_URL", "is required when CONCORD_RATELIMIT_DRIVER=valkey"))
+	} else if sec, err := ratevalkey.ParseURL(c.ValkeyURL); err != nil {
+		errs = append(errs, config.Invalid("VALKEY_URL", "must be a valkey://, valkeys://, redis:// or rediss:// URL"))
+	} else if c.Env == config.EnvProd {
+		if !sec.TLS {
+			errs = append(errs, config.Invalid("VALKEY_URL", "must use TLS (valkeys:// or rediss://) when CONCORD_ENV=prod"))
+		}
+		if !sec.Auth {
+			errs = append(errs, config.Invalid("VALKEY_URL", "must carry a password when CONCORD_ENV=prod"))
+		}
+		if sec.SkipVerify {
+			errs = append(errs, config.Invalid("VALKEY_URL", "skip_verify is not allowed when CONCORD_ENV=prod"))
+		}
+	}
+	if c.ValkeyPoolSize < 1 || c.ValkeyPoolSize > ratevalkey.MaxPoolSize {
+		errs = append(errs, config.Invalid("VALKEY_POOL_SIZE", fmt.Sprintf("must be between 1 and %d", ratevalkey.MaxPoolSize)))
+	}
+	if c.ValkeyTimeout <= 0 {
+		errs = append(errs, config.Invalid("VALKEY_TIMEOUT", "must be positive"))
+	}
+	if c.ValkeyDialTimeout <= 0 {
+		errs = append(errs, config.Invalid("VALKEY_DIAL_TIMEOUT", "must be positive"))
+	}
+	return errs
+}
+
 // validateDatabase checks the CONCORD_DATABASE_* variables when a postgres
 // driver is selected. Messages never include the URL (it may hold a
 // password).
@@ -337,6 +396,7 @@ func (c *Config) Validate() error {
 		}
 	}
 	errs = append(errs, c.validateDatabase()...)
+	errs = append(errs, c.validateValkey()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
 	return errors.Join(errs...)
@@ -404,6 +464,9 @@ type Drivers struct {
 	StorePinger ports.Pinger
 	// RateLimiter enforces quotas and rate limits.
 	RateLimiter ports.RateLimiter
+	// RateLimiterPinger checks the rate limiter's backend for /readyz; nil
+	// when it has none (memory).
+	RateLimiterPinger ports.Pinger
 	// Dispatcher is nil when dispatch is disabled.
 	Dispatcher ports.Dispatcher
 	// Keys is nil when envelope encryption is disabled.
@@ -445,7 +508,9 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 		return Drivers{}, err
 	}
 	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
-	if d.RateLimiter, err = buildRateLimiter(cfg.RateLimitDriver); err != nil {
+	// The valkey limiter holds no connection until its first call, so a
+	// later failure here leaks nothing.
+	if err := buildRateLimiter(cfg, &d); err != nil {
 		return Drivers{}, err
 	}
 	// inline dispatch is wired by Wire (it needs the use cases); an empty
@@ -470,14 +535,31 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 	return d, nil
 }
 
-func buildRateLimiter(name string) (ports.RateLimiter, error) {
-	if name == ratememory.Name {
-		return ratememory.New(clock.Real{}), nil
+// buildRateLimiter sets d.RateLimiter and, for valkey, its pinger and
+// close. The valkey client connects lazily: an unreachable server fails
+// /readyz, not Build.
+func buildRateLimiter(cfg Config, d *Drivers) error {
+	switch name := cfg.RateLimitDriver; name {
+	case ratememory.Name:
+		d.RateLimiter = ratememory.New(clock.Real{})
+		return nil
+	case ratevalkey.Name:
+		l, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
+		if err != nil {
+			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
+		}
+		d.RateLimiter, d.RateLimiterPinger = l, l
+		closeNext := d.Close
+		d.Close = func(ctx context.Context) error {
+			l.Close()
+			return closeNext(ctx)
+		}
+		return nil
+	case "":
+		return errors.New("CONCORD_RATELIMIT_DRIVER: a driver is required")
+	default:
+		return fmt.Errorf("CONCORD_RATELIMIT_DRIVER=%q: unknown driver", name)
 	}
-	if err := checkPlanned("CONCORD_RATELIMIT_DRIVER", name, rateLimitDrivers); err != nil {
-		return nil, err
-	}
-	return nil, errors.New("CONCORD_RATELIMIT_DRIVER: a driver is required")
 }
 
 func buildKeys(name, keks string) (ports.KeyManager, error) {
@@ -579,6 +661,11 @@ func Setup(cfg Config) service.Setup {
 		}
 		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
 			return fail(fmt.Errorf("app: %w", err))
+		}
+		if d.RateLimiterPinger != nil {
+			if err := deps.Health.Register("ratelimit", d.RateLimiterPinger.Ping); err != nil {
+				return fail(fmt.Errorf("app: %w", err))
+			}
 		}
 		core, err := Wire(cfg, d, deps.Logger)
 		if err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/ratelimit"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
@@ -94,9 +95,13 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: suppressions: %w", err)
 	}
+	limiter, err := ratelimit.Instrument(d.RateLimiter, cfg.RateLimitDriver, d.Meter)
+	if err != nil {
+		return nil, fmt.Errorf("app: rate limiter: %w", err)
+	}
 	engine, err := policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
-		Limiter: d.RateLimiter, Scanner: d.Scanner, Meter: d.Meter,
+		Limiter: limiter, Scanner: d.Scanner, Meter: d.Meter,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 	}, clk)
