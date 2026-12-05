@@ -1,18 +1,29 @@
 package app_test
 
 import (
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/app"
 	"github.com/meghrazchi/concord/internal/platform/logging"
 )
 
-var verpSecret = strings.Repeat("v", 32)
+var (
+	verpSecret   = strings.Repeat("v", 32)
+	serviceToken = strings.Repeat("t", 32)
+)
 
 func TestKumoMTAValidation(t *testing.T) {
 	t.Parallel()
@@ -44,6 +55,7 @@ func TestKumoMTAValidation(t *testing.T) {
 			[]string{"CONCORD_KUMOMTA_TOKEN: set a bearer token"},
 		},
 		"zero timeout":        {kumo(map[string]string{"CONCORD_KUMOMTA_TIMEOUT": "0s"}), []string{"CONCORD_KUMOMTA_TIMEOUT"}},
+		"token needs verp":    {map[string]string{"CONCORD_SERVICE_TOKEN": serviceToken}, []string{"CONCORD_VERP_SECRETS: is required when CONCORD_SERVICE_TOKEN"}},
 		"short service token": {map[string]string{"CONCORD_SERVICE_TOKEN": "short"}, []string{"CONCORD_SERVICE_TOKEN: must be at least 32"}},
 		"prod": {
 			kumo(map[string]string{"CONCORD_ENV": "prod", "CONCORD_KEYS_DRIVER": "local", "CONCORD_KEYS_LOCAL_KEKS": "k"}),
@@ -72,8 +84,10 @@ func TestWireKumoMTATransport(t *testing.T) {
 	require.NotNil(t, core.Relay)
 
 	for name, mutate := range map[string]func(*app.Config){
-		"bad secrets": func(c *app.Config) { c.VERPSecrets = "short" },
-		"bad url":     func(c *app.Config) { c.KumoMTAURL = "::" },
+		"bad secrets":         func(c *app.Config) { c.VERPSecrets = "short" },
+		"bad url":             func(c *app.Config) { c.KumoMTAURL = "::" },
+		"results bad secrets": func(c *app.Config) { c.DispatchDriver, c.ServiceToken, c.VERPSecrets = "", serviceToken, "short" },
+		"short service token": func(c *app.Config) { c.DispatchDriver, c.ServiceToken = "", "short" },
 	} {
 		bad := cfg
 		mutate(&bad)
@@ -82,4 +96,72 @@ func TestWireKumoMTATransport(t *testing.T) {
 		_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
 		require.Error(t, err, name)
 	}
+}
+
+// TestKumoMTAEndToEnd sends through the core to a fake KumoMTA, then feeds
+// KumoMTA's bounce for the injected VERP sender back through
+// DeliveryEventService: the recipient is bounced and suppressed.
+func TestKumoMTAEndToEnd(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var senders []string
+	kumo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			EnvelopeSender string `json:"envelope_sender"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		mu.Lock()
+		senders = append(senders, in.EnvelopeSender)
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{"success_count":1,"fail_count":0}`)
+	}))
+	t.Cleanup(kumo.Close)
+
+	cfg := memoryConfig()
+	cfg.DispatchDriver, cfg.TransportDriver, cfg.KumoMTAURL = "inline", "kumomta", kumo.URL
+	cfg.VERPSecrets, cfg.ServiceToken, cfg.KumoMTATimeout = verpSecret, serviceToken, 5*time.Second
+	core, _ := wired(t, cfg)
+	require.NoError(t, core.Seed(t.Context(), cfg, logging.New(io.Discard, logging.Options{})))
+	srv := httptest.NewServer(core.Handler)
+	t.Cleanup(srv.Close)
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	t.Cleanup(func() { require.NoError(t, stop(t.Context())) })
+
+	msgs := corev1connect.NewMessageServiceClient(srv.Client(), srv.URL)
+	sent, err := msgs.SendMessage(t.Context(), bearer(&corev1.SendMessageRequest{
+		From: "App <app@acme.test>", To: []string{"gone@example.org"},
+		Subject: "Hello", Text: "Hi there", IdempotencyKey: "kumo-1",
+	}))
+	require.NoError(t, err)
+	var sender string
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(senders) == 1 {
+			sender = senders[0]
+		}
+		return sender != ""
+	}, 10*time.Second, 10*time.Millisecond)
+	assert.True(t, strings.HasSuffix(sender, "@bounce.acme.test"))
+
+	events := corev1connect.NewDeliveryEventServiceClient(srv.Client(), srv.URL)
+	report := &corev1.RecordDeliveryResultsRequest{Results: []*corev1.DeliveryResult{{
+		EventKey: "kumo-bounce-1", Kind: corev1.DeliveryResultKind_DELIVERY_RESULT_KIND_BOUNCE,
+		ReturnPath: sender, Recipient: "gone@example.org", SmtpCode: 550, EnhancedStatus: "5.1.1", Diagnostic: "user unknown",
+	}}}
+	_, err = events.RecordDeliveryResults(t.Context(), bearer(report))
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "a tenant key cannot report delivery results")
+	req := connect.NewRequest(report)
+	req.Header().Set("Authorization", "Bearer "+serviceToken)
+	res, err := events.RecordDeliveryResults(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, uint32(1), res.Msg.GetRecorded())
+
+	got, err := msgs.GetMessage(t.Context(), bearer(&corev1.GetMessageRequest{MessageId: sent.Msg.GetMessageId()}))
+	require.NoError(t, err)
+	assert.Equal(t, corev1.RecipientStatus_RECIPIENT_STATUS_BOUNCED, got.Msg.GetMessage().GetRecipients()[0].GetStatus())
+	sups := corev1connect.NewSuppressionServiceClient(srv.Client(), srv.URL)
+	chk, err := sups.CheckSuppression(t.Context(), bearer(&corev1.CheckSuppressionRequest{Email: "gone@example.org"}))
+	require.NoError(t, err)
+	assert.True(t, chk.Msg.GetSuppressed())
 }

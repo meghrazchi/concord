@@ -1,0 +1,483 @@
+// Package deliveryresult records what the outbound MTA reports after a
+// message left the core (docs/DELIVERABILITY.md §4.4): deliveries,
+// deferrals, bounces, expirations and feedback-loop complaints arrive from
+// KumoMTA's log hook through concord-worker and DeliveryEventService.
+//
+// Every result is attributed from its signed VERP return path alone
+// (internal/core/verp): the token names the organization, the message and
+// the recipient's position, and the reported recipient must match it. All
+// results of one organization are recorded in one tenant transaction:
+// message events (which also enqueue customer webhooks through the fan-out),
+// the tenant suppression of hard-bounced and complaining recipients. Invalid
+// addresses (RFC 3463 X.1.x hard bounces) are then suppressed platform-wide,
+// outside the tenant transaction, as the platform store requires.
+//
+// Recording is idempotent: event and suppression IDs are derived from the
+// result's source key, events already in the timeline are skipped, and an
+// existing suppression is left alone, so the MTA may redeliver a batch.
+package deliveryresult
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
+	"github.com/meghrazchi/concord/internal/core/bounce"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/transport"
+	"github.com/meghrazchi/concord/internal/core/verp"
+)
+
+// Limits.
+const (
+	// MaxBatch bounds one Record call.
+	MaxBatch = 500
+	// MaxEventKey bounds Result.EventKey.
+	MaxEventKey = 200
+	// maxKnownPages bounds the timeline read used to skip known events.
+	maxKnownPages = 20
+)
+
+// Kind is the kind of an MTA log record.
+type Kind string
+
+// Kinds (KumoMTA record types).
+const (
+	KindDelivered        Kind = "delivered"
+	KindTransientFailure Kind = "transient_failure"
+	KindBounce           Kind = "bounce"
+	KindExpiration       Kind = "expiration"
+	KindFeedback         Kind = "feedback"
+)
+
+// Result is one MTA log record.
+type Result struct {
+	// EventKey identifies the record at its source (de-duplication).
+	EventKey string
+	// Kind is the record kind.
+	Kind Kind
+	// ReturnPath is the VERP envelope sender.
+	ReturnPath string
+	// Recipient is the reported recipient (cross-checked).
+	Recipient string
+	// SMTPCode is the receiving server's reply code; 0 when none.
+	SMTPCode int
+	// Enhanced is the RFC 3463 status code when reported separately.
+	Enhanced string
+	// Diagnostic is the reply text.
+	Diagnostic string
+	// FeedbackType is the ARF feedback type of a feedback record.
+	FeedbackType string
+	// OccurredAt is when the MTA recorded it; zero means now.
+	OccurredAt time.Time
+}
+
+// Summary counts what happened to a batch.
+type Summary struct {
+	// Recorded results are in the timeline (including redelivered ones).
+	Recorded int
+	// Rejected results could not be attributed and were dropped.
+	Rejected int
+	// Ignored results carry no delivery state.
+	Ignored int
+}
+
+// Deps are the service's dependencies; all but Meter are required.
+type Deps struct {
+	// Tx runs the per-organization transaction.
+	Tx ports.Transactor
+	// Suppressions writes platform-wide suppressions (outside a tenant
+	// transaction).
+	Suppressions ports.SuppressionStore
+	// Codec verifies VERP return paths.
+	Codec *verp.Codec
+	// Clock is the time source.
+	Clock ports.Clock
+	// Logger receives operational logs (never addresses).
+	Logger *slog.Logger
+	// Meter records results and bounce classes; nil records nothing.
+	Meter metric.Meter
+}
+
+// Service records delivery results.
+type Service struct {
+	d       Deps
+	results metric.Int64Counter
+	bounces metric.Int64Counter
+}
+
+// New validates deps and returns the service.
+func New(d Deps) (*Service, error) {
+	if d.Tx == nil || d.Suppressions == nil || d.Codec == nil || d.Clock == nil || d.Logger == nil {
+		return nil, errors.New("deliveryresult: every dependency is required")
+	}
+	meter := d.Meter
+	if meter == nil {
+		meter = noop.NewMeterProvider().Meter("deliveryresult")
+	}
+	results, err := meter.Int64Counter("concord_delivery_results_total",
+		metric.WithDescription("MTA delivery results by kind and outcome (recorded, duplicate, rejected, ignored)."))
+	if err != nil {
+		return nil, fmt.Errorf("deliveryresult: metrics: %w", err)
+	}
+	bounces, err := meter.Int64Counter("concord_bounces_total",
+		metric.WithDescription("Classified bounces by class (hard, soft, block, policy) and kind."))
+	if err != nil {
+		return nil, fmt.Errorf("deliveryresult: metrics: %w", err)
+	}
+	return &Service{d: d, results: results, bounces: bounces}, nil
+}
+
+// attributed is a result tied to its message by the VERP token.
+type attributed struct {
+	r   *Result
+	tok verp.Token
+}
+
+// Record records a batch. Errors: model.ErrInvalid for more than MaxBatch
+// results; store failures (model.ErrUnavailable and others), after which
+// the whole batch may be retried.
+func (s *Service) Record(ctx context.Context, results []Result) (Summary, error) {
+	if len(results) > MaxBatch {
+		return Summary{}, model.Invalid("results", fmt.Sprintf("at most %d results per batch", MaxBatch))
+	}
+	var sum Summary
+	byOrg := map[model.OrgID][]attributed{}
+	var orgs []model.OrgID
+	for i := range results {
+		r := &results[i]
+		switch outcome := s.triage(r); outcome {
+		case "ignored":
+			sum.Ignored++
+			s.count(ctx, r.Kind, outcome)
+			continue
+		case "rejected":
+			sum.Rejected++
+			s.count(ctx, r.Kind, outcome)
+			continue
+		}
+		tok, err := s.d.Codec.Decode(r.ReturnPath)
+		if err != nil {
+			sum.Rejected++
+			s.count(ctx, r.Kind, "rejected")
+			s.d.Logger.WarnContext(ctx, "delivery result with an invalid VERP return path rejected", "kind", string(r.Kind))
+			continue
+		}
+		if _, seen := byOrg[tok.OrgID]; !seen {
+			orgs = append(orgs, tok.OrgID)
+		}
+		byOrg[tok.OrgID] = append(byOrg[tok.OrgID], attributed{r: r, tok: tok})
+	}
+	var globals []model.Suppression
+	for _, org := range orgs {
+		out, err := s.recordOrg(ctx, org, byOrg[org])
+		if err != nil {
+			return Summary{}, err
+		}
+		sum.Recorded += out.recorded
+		sum.Rejected += out.rejected
+		sum.Ignored += out.ignored
+		globals = append(globals, out.globals...)
+	}
+	for i := range globals {
+		err := s.d.Suppressions.AddGlobalSuppression(ctx, globals[i])
+		if err != nil && !errors.Is(err, model.ErrConflict) {
+			return Summary{}, fmt.Errorf("deliveryresult: global suppression: %w", err)
+		}
+	}
+	return sum, nil
+}
+
+// triage returns "ignored" or "rejected" for results that are not recorded
+// before decoding, and "" otherwise.
+func (s *Service) triage(r *Result) string {
+	switch r.Kind {
+	case KindDelivered, KindTransientFailure, KindBounce, KindExpiration:
+	case KindFeedback:
+		if !complaint(r.FeedbackType) {
+			return "ignored"
+		}
+	default:
+		return "ignored"
+	}
+	local := r.ReturnPath
+	if at := strings.LastIndexByte(local, '@'); at >= 0 {
+		local = local[:at]
+	}
+	if len(local) != verp.LocalPartLen {
+		return "ignored" // not a VERP sender: not mail of the core
+	}
+	if r.EventKey == "" || len(r.EventKey) > MaxEventKey {
+		return "rejected"
+	}
+	return ""
+}
+
+// complaint reports whether an ARF feedback type is a complaint (RFC 5965
+// §7.3); not-spam and auth-failure reports are not.
+func complaint(feedbackType string) bool {
+	switch strings.ToLower(strings.TrimSpace(feedbackType)) {
+	case "", "abuse", "fraud", "virus", "other":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) count(ctx context.Context, k Kind, outcome string) {
+	s.results.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", string(k)), attribute.String("outcome", outcome)))
+}
+
+type orgOutcome struct {
+	recorded, rejected, ignored int
+	globals                     []model.Suppression
+	tallies                     []tally
+}
+
+// tally is one metric observation, emitted after the transaction commits.
+type tally struct {
+	kind    Kind
+	outcome string
+	class   bounce.Class // set for recorded failures
+}
+
+// recordOrg records one organization's results in one transaction.
+func (s *Service) recordOrg(ctx context.Context, org model.OrgID, items []attributed) (orgOutcome, error) {
+	var out orgOutcome
+	err := s.d.Tx.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
+		out = orgOutcome{}
+		w := &writer{s: s, org: org, tx: tx, msgs: map[model.MessageID]*message{}, out: &out}
+		for _, it := range items {
+			if err := w.add(ctx, it); err != nil {
+				return err
+			}
+		}
+		return w.flush(ctx)
+	})
+	if err != nil {
+		return orgOutcome{}, fmt.Errorf("deliveryresult: recording: %w", err)
+	}
+	for _, t := range out.tallies {
+		s.count(ctx, t.kind, t.outcome)
+		if t.class != "" {
+			s.bounces.Add(ctx, 1, metric.WithAttributes(
+				attribute.String("class", string(t.class)), attribute.String("kind", string(t.kind))))
+		}
+	}
+	return out, nil
+}
+
+// message is a loaded message and the IDs of its recorded events.
+type message struct {
+	m     model.Message
+	known map[model.EventID]bool
+}
+
+type writer struct {
+	s      *Service
+	org    model.OrgID
+	tx     ports.Stores
+	msgs   map[model.MessageID]*message
+	events []model.Event
+	sups   []model.Suppression
+	out    *orgOutcome
+}
+
+// errNoMessage reports a token naming a message that does not exist in the
+// organization.
+var errNoMessage = errors.New("deliveryresult: no such message")
+
+func (w *writer) load(ctx context.Context, id model.MessageID) (*message, error) {
+	if m, ok := w.msgs[id]; ok {
+		if m == nil {
+			return nil, errNoMessage
+		}
+		return m, nil
+	}
+	m, err := w.tx.Messages.GetMessage(ctx, w.org, id)
+	if errors.Is(err, model.ErrNotFound) {
+		w.msgs[id] = nil
+		return nil, errNoMessage
+	}
+	if err != nil {
+		return nil, err //nolint:wrapcheck // wrapped by recordOrg
+	}
+	known := map[model.EventID]bool{}
+	page := model.PageRequest{Size: model.MaxPageSize}
+	for range maxKnownPages {
+		p, err := w.tx.Messages.ListMessageEvents(ctx, w.org, id, page)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // wrapped by recordOrg
+		}
+		for i := range p.Items {
+			known[p.Items[i].ID] = true
+		}
+		if p.NextCursor == "" {
+			break
+		}
+		page.Cursor = p.NextCursor
+	}
+	w.msgs[id] = &message{m: m, known: known}
+	return w.msgs[id], nil
+}
+
+func (w *writer) reject(k Kind) {
+	w.out.rejected++
+	w.out.tallies = append(w.out.tallies, tally{kind: k, outcome: "rejected"})
+}
+
+func (w *writer) add(ctx context.Context, it attributed) error {
+	r := it.r
+	msg, err := w.load(ctx, it.tok.MessageID)
+	if errors.Is(err, errNoMessage) {
+		w.reject(r.Kind)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if it.tok.Recipient >= len(msg.m.Recipients) {
+		w.reject(r.Kind)
+		return nil
+	}
+	rcpt := msg.m.Recipients[it.tok.Recipient].Email
+	if r.Recipient != "" && !strings.EqualFold(strings.TrimSpace(r.Recipient), rcpt) {
+		w.reject(r.Kind)
+		return nil
+	}
+	id := derivedID(w.org, r.EventKey, "event")
+	evID := model.NewEventID(id)
+	at := r.OccurredAt.UTC()
+	if r.OccurredAt.IsZero() {
+		at = w.s.d.Clock.Now()
+	}
+	ev, class := w.event(r, &msg.m, rcpt, at)
+	ev.ID = evID
+	w.out.recorded++
+	if msg.known[evID] {
+		w.out.tallies = append(w.out.tallies, tally{kind: r.Kind, outcome: "duplicate"})
+		return nil
+	}
+	msg.known[evID] = true
+	w.events = append(w.events, ev)
+	t := tally{kind: r.Kind, outcome: "recorded"}
+	if class != nil {
+		t.class = class.Class
+	}
+	w.out.tallies = append(w.out.tallies, t)
+	w.suppress(r, &msg.m, rcpt, class, at)
+	return nil
+}
+
+// event maps a result to a message event; class is set for failures.
+func (w *writer) event(r *Result, m *model.Message, rcpt string, at time.Time) (model.Event, *bounce.Classification) {
+	ev := model.Event{OrgID: w.org, MessageID: m.ID, Recipient: rcpt, SMTPCode: r.SMTPCode, OccurredAt: at}
+	switch r.Kind {
+	case KindDelivered:
+		ev.Type = model.EventDelivered
+		ev.Detail = detail("delivered", r.Enhanced, r.Diagnostic)
+		return ev, nil
+	case KindFeedback:
+		ev.Type, ev.SMTPCode = model.EventComplained, 0
+		ev.Detail = detail("complaint", strings.ToLower(strings.TrimSpace(r.FeedbackType)))
+		return ev, nil
+	case KindTransientFailure:
+		ev.Type = model.EventDeferred
+		return failure(ev, r, "")
+	case KindExpiration:
+		ev.Type = model.EventBounced
+		return failure(ev, r, "expired")
+	default: // KindBounce (triage admits no other kind)
+		ev.Type = model.EventBounced
+		return failure(ev, r, "")
+	}
+}
+
+// failure classifies a failed delivery. Only a bounce can suppress: a
+// transient failure is retried and an expiration only shows the MTA gave
+// up, neither proves the address is gone.
+func failure(ev model.Event, r *Result, prefix string) (model.Event, *bounce.Classification) {
+	c := bounce.Classify(r.SMTPCode, r.Enhanced, r.Diagnostic)
+	if r.Kind != KindBounce {
+		c.Scope = bounce.ScopeNone
+	}
+	ev.Detail = detail(prefix, string(c.Class), c.Enhanced, r.Diagnostic)
+	return ev, &c
+}
+
+func detail(parts ...string) string {
+	var nonEmpty []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			nonEmpty = append(nonEmpty, p)
+		}
+	}
+	return transport.SanitizeDetail(strings.Join(nonEmpty, " "))
+}
+
+// suppress queues the suppressions a result calls for (docs/DELIVERABILITY.md
+// §4.4): a hard bounce suppresses the recipient for the tenant on every
+// stream, and platform-wide for an invalid address; a complaint suppresses
+// the recipient for the tenant on the message's stream.
+func (w *writer) suppress(r *Result, m *model.Message, rcpt string, class *bounce.Classification, at time.Time) {
+	base := model.Suppression{OrgID: w.org, Email: rcpt, CreatedAt: at}
+	switch {
+	case r.Kind == KindFeedback:
+		base.Reason, base.Stream = model.SuppressComplaint, m.Stream
+		base.Detail = detail("feedback loop complaint", strings.ToLower(strings.TrimSpace(r.FeedbackType)))
+	case class != nil && class.Scope != bounce.ScopeNone:
+		base.Reason, base.Stream = model.SuppressHardBounce, model.StreamAll
+		base.Detail = detail("hard bounce", class.Enhanced)
+		if class.Scope == bounce.ScopeGlobal {
+			g := base
+			g.OrgID = ""
+			g.ID = model.NewSuppressionID(derivedID(w.org, r.EventKey, "global"))
+			w.out.globals = append(w.out.globals, g)
+		}
+	default:
+		return
+	}
+	base.ID = model.NewSuppressionID(derivedID(w.org, r.EventKey, "suppression"))
+	w.sups = append(w.sups, base)
+}
+
+// flush appends the events, then adds the tenant suppressions; an existing
+// entry for the address is kept.
+func (w *writer) flush(ctx context.Context) error {
+	if len(w.events) > 0 {
+		if err := w.tx.Messages.AppendEvents(ctx, w.org, w.events); err != nil {
+			return err //nolint:wrapcheck // wrapped by recordOrg
+		}
+	}
+	for i := range w.sups {
+		err := w.tx.Suppressions.AddSuppression(ctx, w.org, w.sups[i])
+		if err != nil && !errors.Is(err, model.ErrConflict) {
+			return err //nolint:wrapcheck // wrapped by recordOrg
+		}
+	}
+	return nil
+}
+
+// derivedID returns a stable UUID (version 8, RFC 9562) for a result, so
+// redelivered results map to the same IDs.
+func derivedID(org model.OrgID, key, purpose string) model.UUID {
+	h := sha256.New()
+	for _, part := range []string{"concord-delivery-result", purpose, string(org), key} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	var u model.UUID
+	copy(u[:], h.Sum(nil))
+	u[6] = (u[6] & 0x0f) | 0x80 // version 8
+	u[8] = (u[8] & 0x3f) | 0x80 // RFC 9562 variant
+	return u
+}

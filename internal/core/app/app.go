@@ -471,6 +471,9 @@ func (c *Config) validateDeliveryResults() []error {
 	if c.ServiceToken != "" && len(c.ServiceToken) < minServiceTokenBytes {
 		errs = append(errs, config.Invalid("SERVICE_TOKEN", "must be at least 32 bytes"))
 	}
+	if c.ServiceToken != "" && strings.TrimSpace(c.VERPSecrets) == "" {
+		errs = append(errs, config.Invalid("VERP_SECRETS", "is required when CONCORD_SERVICE_TOKEN is set (delivery results are attributed by VERP)"))
+	}
 	if strings.TrimSpace(c.VERPSecrets) != "" {
 		if _, err := verp.ParseSecrets(c.VERPSecrets); err != nil {
 			errs = append(errs, config.Invalid("VERP_SECRETS", "must be comma-separated secrets of at least 32 bytes each"))

@@ -11,6 +11,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
+	"github.com/meghrazchi/concord/internal/core/deliveryresult"
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/idgen"
@@ -24,6 +25,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
+	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/core/webhookhttp"
 	"github.com/meghrazchi/concord/internal/platform/authn"
@@ -143,6 +145,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if hooks != nil {
 		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
 	}
+	if err := addDeliveryEvents(&services, cfg, d, clk, log); err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	if err := rpc.Mount(mux, services); err != nil {
 		return nil, fmt.Errorf("app: mount: %w", err)
@@ -231,6 +236,32 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 		return nil, fmt.Errorf("app: outbox: %w", err)
 	}
 	return relay, nil
+}
+
+// addDeliveryEvents serves DeliveryEventService when a service token is
+// configured: KumoMTA's results, relayed by concord-worker, become message
+// events (and, through the fan-out, webhooks) and suppressions.
+func addDeliveryEvents(services *rpc.Services, cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
+	if cfg.ServiceToken == "" {
+		return nil
+	}
+	codec, err := verp.ParseSecrets(cfg.VERPSecrets)
+	if err != nil {
+		return fmt.Errorf("CONCORD_VERP_SECRETS: %w", err)
+	}
+	auth, err := rpc.NewServiceToken("concord-worker", cfg.ServiceToken)
+	if err != nil {
+		return fmt.Errorf("CONCORD_SERVICE_TOKEN: %w", err)
+	}
+	results, err := deliveryresult.New(deliveryresult.Deps{
+		Tx: d.Tx, Suppressions: d.Stores.Suppressions, Codec: codec, Clock: clk, Logger: log, Meter: d.Meter,
+	})
+	if err != nil {
+		return fmt.Errorf("app: delivery results: %w", err)
+	}
+	services.ServiceAuthenticator = auth
+	services.DeliveryEvents = rpc.NewDeliveryEventHandler(results, log)
+	return nil
 }
 
 // buildTransport selects the next hop of inline dispatch
