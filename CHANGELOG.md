@@ -4,6 +4,14 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Customer outbound webhooks. `WebhookService` in the Mail Core and the REST endpoints `POST /v1/webhooks`, `GET /v1/webhooks`, `DELETE /v1/webhooks/{id}`, `GET /v1/webhooks/{id}/deliveries` and `POST /v1/webhooks/deliveries/{id}/replay`, with the `webhook:read` and `webhook:write` scopes.
+- Message events are queued as webhook deliveries in the same transaction as the event. A background dispatcher signs each delivery (`X-Concord-Signature`), posts it with a 10 s timeout, retries at 10 s, 1 min, 10 min, 1 h and 6 h, and moves deliveries still failing after 72 h to a dead-letter queue. It also disables endpoints that have failed for 72 h; replaying one of their deliveries enables them again.
+- Endpoint URLs must be https on public addresses. The address is checked when the endpoint is created and again on every connection, and redirects are never followed. `CONCORD_WEBHOOK_ALLOW_INSECURE` relaxes this for local development and is refused in production.
+- Migration `00002_webhooks` adds the `webhook_endpoints` and `webhook_deliveries` tables under tenant row-level security.
+- `concord.VerifyWebhook` and webhook endpoint methods in the Go SDK.
+
 ## [0.1.2] - 2026-12-05
 
 ### Fixed

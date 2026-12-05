@@ -15,14 +15,14 @@ Read [ADR-003](../../../docs/adr/ADR-003-multi-tenant-b2b-isolation-postgres-rls
 - Queries still include `org_id = $1` explicitly (defence in depth and better plans). sqlc lint rejects tenant queries without it.
 - Platform tables (no `org_id`) are reached only through dedicated roles and code paths, never by `concord_app`.
 
-## Migrations (goose, `internal/core/store/migrations`)
+## Migrations (goose, `internal/core/store/postgres/migrations`)
 
 - File name `NNNNN_description.sql` with `-- +goose Up` / `-- +goose Down`. Embedded with `//go:embed` and run by `concordctl migrate up`.
 - Expand/contract: add nullable columns or new tables first; backfill in batches in a separate migration or job; enforce `NOT NULL` or drop old columns only in a later release.
 - Start with `SET lock_timeout = '5s';`. Create indexes `CONCURRENTLY` (in their own migration with `-- +goose NO TRANSACTION`). No volatile defaults on large tables. squawk must pass.
 - Never edit a migration that has been merged into `develop`.
 
-## Queries (sqlc, `internal/core/store/queries`)
+## Queries (sqlc, `internal/core/store/postgres/queries`)
 
 - Explicit column lists (no `SELECT *`), `LIMIT` on every `:many`, keyset pagination (`WHERE (created_at, id) < ($2, $3) ORDER BY created_at DESC, id DESC`).
 - Parameters only; never build SQL strings. Dynamic filters are compiled from a validated AST to parameters.

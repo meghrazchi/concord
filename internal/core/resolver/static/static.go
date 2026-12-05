@@ -6,6 +6,7 @@ package static
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -24,11 +25,15 @@ type Resolver struct {
 	txt     map[string][]string
 	mx      map[string][]model.MX
 	cname   map[string]string
+	ips     map[string][]netip.Addr
 	errs    map[string]error
 	lookups int
 }
 
-var _ ports.Resolver = (*Resolver)(nil)
+var (
+	_ ports.Resolver     = (*Resolver)(nil)
+	_ ports.HostResolver = (*Resolver)(nil)
+)
 
 // New returns an empty resolver: every lookup is model.ErrNotFound.
 func New() *Resolver {
@@ -36,6 +41,7 @@ func New() *Resolver {
 		txt:   map[string][]string{},
 		mx:    map[string][]model.MX{},
 		cname: map[string]string{},
+		ips:   map[string][]netip.Addr{},
 		errs:  map[string]error{},
 	}
 }
@@ -73,6 +79,17 @@ func (r *Resolver) SetCNAME(name, target string) {
 		return
 	}
 	r.cname[key(name)] = target
+}
+
+// SetIP replaces the A and AAAA records of name (no addresses removes them).
+func (r *Resolver) SetIP(name string, addrs ...netip.Addr) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(addrs) == 0 {
+		delete(r.ips, key(name))
+		return
+	}
+	r.ips[key(name)] = slices.Clone(addrs)
 }
 
 // SetError makes every lookup of name fail with err (nil clears it).
@@ -157,4 +174,19 @@ func (r *Resolver) LookupCNAME(ctx context.Context, name string) (string, error)
 		return "", model.ErrNotFound
 	}
 	return strings.TrimSuffix(v, "."), nil
+}
+
+// LookupIP implements ports.HostResolver.
+func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	k, err := r.begin(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	v, ok := r.ips[k]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	return slices.Clone(v), nil
 }

@@ -141,6 +141,12 @@ type Config struct {
 	// DNSDMARCRUA is the DMARC aggregate report address.
 	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
 
+	// WebhookAllowInsecure accepts http:// webhook endpoints and loopback,
+	// private, CGNAT and unique-local addresses
+	// (CONCORD_WEBHOOK_ALLOW_INSECURE). Development only: refused when
+	// CONCORD_ENV=prod.
+	WebhookAllowInsecure bool `env:"WEBHOOK_ALLOW_INSECURE"`
+
 	// DevSeedKey is a preset live key seeded at startup with an
 	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
 	// when CONCORD_ENV=prod. Never logged.
@@ -283,6 +289,9 @@ func (c *Config) validateServices() []error {
 	}
 	if c.MaxMessageBytes < 1024 {
 		errs = append(errs, config.Invalid("MAX_MESSAGE_BYTES", "must be at least 1024"))
+	}
+	if c.WebhookAllowInsecure && prod {
+		errs = append(errs, config.Invalid("WEBHOOK_ALLOW_INSECURE", "is not allowed when CONCORD_ENV=prod"))
 	}
 	if c.DevSeedKey != "" && prod {
 		errs = append(errs, config.Invalid("DEV_SEED_KEY", "is not allowed when CONCORD_ENV=prod"))

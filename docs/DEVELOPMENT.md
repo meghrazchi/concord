@@ -162,6 +162,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
 | `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
 | `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
+| `CONCORD_WEBHOOK_ALLOW_INSECURE` | `false` | Accept `http://` webhook endpoints and loopback, private, CGNAT and unique-local addresses, so a receiver on `localhost` works in development. Link-local (cloud metadata) and other reserved ranges stay blocked. Rejected when `CONCORD_ENV=prod`. Webhooks are enabled only when `CONCORD_KEYS_DRIVER` is set (signing secrets are sealed) |
 | `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
 Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
@@ -209,10 +210,10 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 
 ### Add a migration
 
-1. `go run ./cmd/concordctl migrate create <name>` creates a goose file in `internal/core/store/migrations`.
+1. `go run ./cmd/concordctl migrate create <name>` creates a goose file in `internal/core/store/postgres/migrations`.
 2. Follow expand/contract: this release adds; a later release removes. Set `lock_timeout`, create indexes `CONCURRENTLY`, and never rewrite a large table in one statement.
 3. New tenant tables need `org_id`, an index on it, and the RLS policy in the same migration.
-4. Add queries in `internal/core/store/queries/*.sql`, then `make generate`.
+4. Add queries in `internal/core/store/postgres/queries/*.sql`, then `make generate`.
 
 ### Add a pre-send policy gate
 

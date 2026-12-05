@@ -15,9 +15,10 @@ import (
 const DefaultReadMaxBytes = 40 << 20
 
 // IdentityReadMaxBytes bounds one request message of the credential, domain,
-// suppression and audit services, whose messages are small. Connect reads a
-// unary body before the authentication interceptor runs, so this is also the
-// most an unauthenticated caller can make the core buffer per request.
+// suppression, audit and webhook services, whose messages are small.
+// Connect reads a unary body before the authentication interceptor runs, so
+// this is also the most an unauthenticated caller can make the core buffer
+// per request.
 const IdentityReadMaxBytes = 1 << 20
 
 // Services are the Mail Core handlers Mount serves. Nil handlers are not
@@ -35,6 +36,8 @@ type Services struct {
 	Audit corev1connect.AuditServiceHandler
 	// Messages serves MessageService.
 	Messages corev1connect.MessageServiceHandler
+	// Webhooks serves WebhookService.
+	Webhooks corev1connect.WebhookServiceHandler
 }
 
 // Mount registers every non-nil handler of s on mux behind the
@@ -64,6 +67,9 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	}
 	if s.Audit != nil {
 		mux.Handle(corev1connect.NewAuditServiceHandler(s.Audit, all...))
+	}
+	if s.Webhooks != nil {
+		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
 	}
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))

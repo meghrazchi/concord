@@ -167,7 +167,7 @@ func TestServiceValidation(t *testing.T) {
 		"prod rules": {map[string]string{
 			"CONCORD_ENV": "prod", "CONCORD_DISPATCH_DRIVER": "inline", "CONCORD_RELAY_ADDR": "x:25", "CONCORD_RELAY_TLS": "none",
 			"CONCORD_KEYS_DRIVER": "local", "CONCORD_KEYS_LOCAL_KEKS": "k", "CONCORD_RESOLVER_DRIVER": "static",
-			"CONCORD_DEV_SEED_KEY": seedKey,
+			"CONCORD_DEV_SEED_KEY": seedKey, "CONCORD_WEBHOOK_ALLOW_INSECURE": "true",
 		}, "CONCORD_RELAY_TLS"},
 	}
 	for name, tc := range cases {
@@ -179,6 +179,7 @@ func TestServiceValidation(t *testing.T) {
 			if name == "prod rules" {
 				assert.Contains(t, err.Error(), "CONCORD_RESOLVER_DRIVER")
 				assert.Contains(t, err.Error(), "CONCORD_DEV_SEED_KEY")
+				assert.Contains(t, err.Error(), "CONCORD_WEBHOOK_ALLOW_INSECURE")
 			}
 		})
 	}

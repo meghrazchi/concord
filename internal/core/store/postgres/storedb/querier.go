@@ -24,15 +24,25 @@ type Querier interface {
 	AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
+	// Cross-tenant through the SECURITY DEFINER function (the dispatcher).
+	ClaimWebhookDeliveries(ctx context.Context, arg ClaimWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (int64, error)
+	// Fenced by the claim: a dispatcher whose lease expired and whose delivery
+	// was claimed again (attempts moved on) or completed matches no row.
+	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
+	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
+	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
 	CreateCredential(ctx context.Context, arg CreateCredentialParams) error
 	CreateDomain(ctx context.Context, arg CreateDomainParams) error
 	CreateMessage(ctx context.Context, arg CreateMessageParams) error
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error
+	CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEndpointParams) error
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams) error
+	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DomainExists(ctx context.Context, arg DomainExistsParams) (bool, error)
+	EnableWebhookEndpoint(ctx context.Context, arg EnableWebhookEndpointParams) (WebhookEndpoint, error)
 	EnqueueOutbox(ctx context.Context, arg EnqueueOutboxParams) error
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
@@ -45,8 +55,11 @@ type Querier interface {
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
+	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
+	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
 	InsertDNSCheck(ctx context.Context, arg []InsertDNSCheckParams) *InsertDNSCheckBatchResults
 	InsertRecipient(ctx context.Context, arg []InsertRecipientParams) *InsertRecipientBatchResults
+	InsertWebhookDelivery(ctx context.Context, arg []InsertWebhookDeliveryParams) *InsertWebhookDeliveryBatchResults
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
@@ -54,11 +67,25 @@ type Querier interface {
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]MessageEvent, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
+	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
+	// fan-out's transaction ends, so its deliveries cannot lose their endpoint
+	// between this list and the insert (health updates are not blocked).
+	ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
+	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
+	ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpointsParams) ([]WebhookEndpoint, error)
+	// Serializes endpoint creates of one organization until the transaction
+	// ends, so the count before an insert cannot go stale (the limit of
+	// ports.MaxWebhookEndpoints). A hash collision only serializes the creates
+	// of two organizations.
+	LockOrgWebhookEndpoints(ctx context.Context, lockKey string) error
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
+	// Success clears the failure run; a failure starts it (once) and disables
+	// the endpoint when the run has lasted disable_after.
+	RecordWebhookEndpointHealth(ctx context.Context, arg RecordWebhookEndpointHealthParams) (WebhookEndpoint, error)
 	ReleaseIdempotencyKey(ctx context.Context, arg ReleaseIdempotencyKeyParams) (int64, error)
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
 	RemoveSuppression(ctx context.Context, arg RemoveSuppressionParams) (int64, error)

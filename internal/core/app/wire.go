@@ -22,13 +22,16 @@ import (
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
+	"github.com/meghrazchi/concord/internal/core/webhook"
+	"github.com/meghrazchi/concord/internal/core/webhookhttp"
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 )
 
-// Core is the wired Mail Core: its use cases, the RPC mux and the outbox
-// relay (nil when dispatch is disabled).
+// Core is the wired Mail Core: its use cases, the RPC mux, the outbox relay
+// (nil when dispatch is disabled) and the webhook dispatcher (nil when
+// envelope encryption is disabled).
 type Core struct {
 	// Handler serves every ConnectRPC service.
 	Handler http.Handler
@@ -38,15 +41,28 @@ type Core struct {
 	Domains *domain.Service
 	// Relay drains the outbox; nil when CONCORD_DISPATCH_DRIVER is empty.
 	Relay *outbox.Relay
+	// Webhooks delivers customer webhooks; nil when CONCORD_KEYS_DRIVER is
+	// empty (signing secrets are sealed) or the resolver cannot resolve
+	// hosts.
+	Webhooks *webhook.Dispatcher
 	// bootstrap carries what tenancy.Bootstrap needs.
 	bootstrap tenancy.Deps
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
-// starts goroutines; the caller runs Core.Relay.
+// starts goroutines; Core.Start runs the relay and the webhook dispatcher.
+//
+// When webhooks are enabled, the stores and transactor are wrapped by the
+// webhook fan-out first, so every message event any use case records
+// enqueues its webhook deliveries in the same transaction.
 func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	clk := clock.Real{}
 	ids := idgen.New(clk)
+	hosts, resolvesHosts := d.Resolver.(ports.HostResolver)
+	webhooksOn := d.Keys != nil && resolvesHosts
+	if webhooksOn {
+		d.Stores, d.Tx = webhook.NewFanout(ids, clk).Wrap(d.Stores, d.Tx)
+	}
 	s := d.Stores
 
 	auditSvc, err := audit.NewService(audit.Deps{Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk})
@@ -86,12 +102,15 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	}
 
 	core := &Core{Credentials: creds, Domains: doms}
-	notify := func() {}
-	if cfg.DispatchDriver == dispatchInline {
-		if core.Relay, err = buildRelay(cfg, d, ids, clk, log); err != nil {
+	var hooks *webhook.Service
+	if webhooksOn {
+		if hooks, core.Webhooks, err = buildWebhooks(cfg, d, hosts, ids, clk, rec, log); err != nil {
 			return nil, err
 		}
-		notify = core.Relay.Wake
+	}
+	notify, err := core.addRelay(cfg, d, ids, clk, log)
+	if err != nil {
+		return nil, err
 	}
 
 	msgs, err := message.NewService(message.Deps{
@@ -103,15 +122,19 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		return nil, fmt.Errorf("app: messages: %w", err)
 	}
 
-	mux := http.NewServeMux()
-	if err := rpc.Mount(mux, rpc.Services{
+	services := rpc.Services{
 		Authenticator: creds,
 		Credentials:   rpc.NewCredentialHandler(creds, log),
 		Domains:       rpc.NewDomainHandler(doms, log),
 		Suppressions:  rpc.NewSuppressionHandler(sups, log),
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      rpc.NewMessageHandler(msgs, log),
-	}); err != nil {
+	}
+	if hooks != nil {
+		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	}
+	mux := http.NewServeMux()
+	if err := rpc.Mount(mux, services); err != nil {
 		return nil, fmt.Errorf("app: mount: %w", err)
 	}
 	core.Handler = mux
@@ -120,6 +143,53 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// addRelay builds the relay of inline dispatch and returns the function that
+// wakes the background workers after a message is accepted (its queued
+// event may have enqueued webhook deliveries).
+func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (func(), error) {
+	var wakers []func()
+	if cfg.DispatchDriver == dispatchInline {
+		relay, err := buildRelay(cfg, d, ids, clk, log)
+		if err != nil {
+			return nil, err
+		}
+		c.Relay = relay
+		wakers = append(wakers, relay.Wake)
+	}
+	if c.Webhooks != nil {
+		wakers = append(wakers, c.Webhooks.Wake)
+	}
+	return func() {
+		for _, w := range wakers {
+			w()
+		}
+	}, nil
+}
+
+// buildWebhooks wires customer webhooks: the endpoint use cases and the
+// dispatcher, whose SSRF-safe poster enforces the same address policy as
+// endpoint creation on every connection.
+func buildWebhooks(cfg Config, d Drivers, hosts ports.HostResolver, ids ports.IDGenerator, clk clock.Clock,
+	rec *audit.Recorder, log *slog.Logger,
+) (*webhook.Service, *webhook.Dispatcher, error) {
+	urls := webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure}
+	disp, err := webhook.NewDispatcher(webhook.DispatcherDeps{
+		Webhooks: d.Stores.Webhooks, Keys: d.Keys, Clock: clk, Logger: log,
+		Poster: webhookhttp.New(webhookhttp.Config{Policy: urls.Addresses(), AllowHTTP: cfg.WebhookAllowInsecure}),
+	}, webhook.DispatcherConfig{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("app: webhook dispatcher: %w", err)
+	}
+	svc, err := webhook.New(webhook.Deps{
+		Webhooks: d.Stores.Webhooks, Tx: d.Tx, Idempotency: d.Stores.Idempotency, Keys: d.Keys, Resolver: hosts,
+		IDs: ids, Clock: clk, Audit: rec, Policy: urls, Notify: disp.Wake,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("app: webhooks: %w", err)
+	}
+	return svc, disp, nil
 }
 
 // buildRelay wires inline dispatch: the outbox relay hands each queued
@@ -156,20 +226,26 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 	return relay, nil
 }
 
-// Start runs the relay until the returned stop function is called; stop
-// waits for it to return. Without a relay it does nothing.
-// The relay outlives parent's cancellation; only stop ends it.
+// Start runs the relay and the webhook dispatcher (those configured) until
+// the returned stop function is called; stop waits for them to return.
+// They outlive parent's cancellation; only stop ends them.
 func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(context.Context) error) {
-	if c.Relay == nil {
-		return func(context.Context) error { return nil }
-	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := c.Relay.Run(ctx); err != nil {
-			log.ErrorContext(ctx, "outbox relay stopped", "error", err)
-		}
-	})
+	if c.Relay != nil {
+		wg.Go(func() {
+			if err := c.Relay.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "outbox relay stopped", "error", err)
+			}
+		})
+	}
+	if c.Webhooks != nil {
+		wg.Go(func() {
+			if err := c.Webhooks.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "webhook dispatcher stopped", "error", err)
+			}
+		})
+	}
 	return func(context.Context) error {
 		cancel()
 		wg.Wait()
