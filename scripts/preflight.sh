@@ -54,6 +54,11 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "go build + vet" sh -c 'go build ./... && go vet ./...'
   step "golangci-lint" "$tool" golangci-lint run ./...
   step "unit tests (-race)" go test -short -race -count=1 ./...
+  # Short fuzz run of the changed packages (CI fuzzes every target).
+  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^|./|' | tr '\n' ' ' || true)"
+  if [[ -n "$fuzz_pkgs" ]]; then
+    step "fuzz smoke (changed packages)" env FUZZ_PKGS="$fuzz_pkgs" FUZZTIME="${PREFLIGHT_FUZZTIME:-10s}" "$root/scripts/fuzz.sh"
+  fi
 fi
 if touches '^proto/|^buf\.'; then
   step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'

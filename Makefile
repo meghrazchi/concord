@@ -85,12 +85,7 @@ test-integration:
 
 ## fuzz: run every Fuzz* target for FUZZTIME
 fuzz:
-	@for pkg in $$(go list ./...); do \
-	  for f in $$(go test -list '^Fuzz' $$pkg 2>/dev/null | grep '^Fuzz' || true); do \
-	    echo ">> $$pkg $$f"; \
-	    go test -run='^$$' -fuzz="^$$f$$" -fuzztime=$(FUZZTIME) $$pkg; \
-	  done; \
-	done
+	FUZZTIME=$(FUZZTIME) ./scripts/fuzz.sh
 
 ## cover: merge coverage profiles and enforce thresholds
 cover:
