@@ -33,6 +33,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 998,
+      "pattern": "^[^\\r\\n]*$",
       "description": "Subject line without line breaks."
     },
     "text": {
@@ -48,7 +49,7 @@
     "headers": {
       "type": "object",
       "maxProperties": 20,
-      "additionalProperties": {"type": "string", "maxLength": 998, "description": "Header value without line breaks."},
+      "additionalProperties": {"type": "string", "maxLength": 998, "pattern": "^[^\\r\\n]*$", "description": "Header value without line breaks."},
       "description": "Extra headers from the allow-list (for example Reply-To, List-Unsubscribe, X-*), name to value."
     },
     "tags": {

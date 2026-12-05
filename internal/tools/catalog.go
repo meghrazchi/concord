@@ -93,14 +93,12 @@ func sendTransactional(client corev1connect.MessageServiceClient) Tool {
 		Risk:         RiskSend,
 		InputSchema:  mustSchema("send.transactional.input"),
 		OutputSchema: mustSchema("send.transactional.output"),
+		Validate:     sendValidate,
 		Confirmation: sendConfirmation,
 		Handler: func(ctx context.Context, call Call, input json.RawMessage) (any, error) {
 			var in sendInput
 			if err := decodeInput(input, &in); err != nil {
 				return nil, err
-			}
-			if in.Text == "" && in.HTML == "" {
-				return nil, NewToolError(ReasonInvalidArgument, "Provide text, html or both.")
 			}
 			req := &corev1.SendMessageRequest{
 				From: in.From, To: in.To, Cc: in.Cc, Bcc: in.Bcc, Subject: in.Subject,
@@ -129,6 +127,26 @@ func sendTransactional(client corev1connect.MessageServiceClient) Tool {
 			return out, nil
 		},
 	}
+}
+
+// MaxSendRecipients bounds to, cc and bcc together on one send.
+const MaxSendRecipients = 50
+
+// sendValidate enforces the rules the schema cannot express: a body, and at
+// most MaxSendRecipients recipients in total.
+func sendValidate(input json.RawMessage) error {
+	var in sendInput
+	if err := decodeInput(input, &in); err != nil {
+		return err
+	}
+	if in.Text == "" && in.HTML == "" {
+		return NewToolError(ReasonInvalidArgument, "Provide text, html or both.")
+	}
+	if n := len(in.To) + len(in.Cc) + len(in.Bcc); n > MaxSendRecipients {
+		return NewToolError(ReasonInvalidArgument, fmt.Sprintf(
+			"to, cc and bcc together list %d recipients; at most %d are allowed. Split the send.", n, MaxSendRecipients))
+	}
+	return nil
 }
 
 // sendConfirmation asks for confirmation above ConfirmRecipientThreshold

@@ -59,6 +59,12 @@ func TestNewRegistryRejects(t *testing.T) {
 		"unbounded item": func(tt *tools.Tool) {
 			tt.InputSchema = schema(`{"a":{"type":"array","maxItems":1,"items":{"type":"string"},"description":"d"}}`)
 		},
+		"unbounded number": func(tt *tools.Tool) {
+			tt.InputSchema = schema(`{"a":{"type":"number","minimum":0,"description":"d"}}`)
+		},
+		"unbounded integer": func(tt *tools.Tool) {
+			tt.InputSchema = schema(`{"a":{"type":"integer","maximum":9,"description":"d"}}`)
+		},
 		"undescribed property": func(tt *tools.Tool) { tt.InputSchema = schema(`{"a":{"type":"boolean"}}`) },
 		"open object": func(tt *tools.Tool) {
 			tt.InputSchema = schema(`{"a":{"type":"object","additionalProperties":{"type":"string","maxLength":1},"description":"d"}}`)
@@ -78,6 +84,16 @@ func TestNewRegistryRejects(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+
+	t.Run("bounded numbers accepted", func(t *testing.T) {
+		t.Parallel()
+		tt := validTool()
+		tt.InputSchema = schema(`{"a":{"type":"number","minimum":0,"maximum":1,"description":"d"},` +
+			`"b":{"type":"integer","exclusiveMinimum":0,"exclusiveMaximum":10,"description":"d"},` +
+			`"c":{"type":"integer","enum":[1,2],"description":"d"}}`)
+		_, err := tools.NewRegistry(tt)
+		require.NoError(t, err)
+	})
 
 	t.Run("duplicate API name", func(t *testing.T) {
 		t.Parallel()

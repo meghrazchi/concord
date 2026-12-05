@@ -60,7 +60,8 @@ func TestInvokeSendSuccess(t *testing.T) {
 
 	audits := e.fake.Audits()
 	require.Len(t, audits, 2, "pre-send and result records")
-	assert.Equal(t, "rest.tool_invoke.started", audits[0].GetAction())
+	assert.Equal(t, "rest.tool_invoke", audits[0].GetAction(), "the pre-send record uses the contract action")
+	assert.Equal(t, "PENDING", audits[0].GetResultReason())
 	assert.Equal(t, "rest.tool_invoke", audits[1].GetAction())
 	assert.Equal(t, "send.transactional", audits[1].GetToolName())
 	assert.Equal(t, "OK", audits[1].GetResultReason())
@@ -82,6 +83,11 @@ func TestInvokeSendErrors(t *testing.T) {
 		{"no body", `{"from":"a@example.com","to":["b@example.net"],"subject":"s","idempotency_key":"k"}`, reason.InvalidArgument, "text, html"},
 		{"unknown field", `{"from":"a@example.com","to":["b@example.net"],"subject":"s","idempotency_key":"k","bcc_from_email":true}`, reason.InvalidArgument, "schema"},
 		{"too many recipients", sendArgs(recipients(51), `,"confirm":true`), reason.InvalidArgument, "schema"},
+		{"too many recipients in total", `{"from":"a@example.com","to":` + recipients(30) + `,"cc":` + recipients(21) +
+			`,"subject":"s","text":"t","idempotency_key":"k","confirm":true}`, reason.InvalidArgument, "51 recipients"},
+		{"line break in subject", `{"from":"a@example.com","to":["b@example.net"],"subject":"s\r\nBcc: x@evil.example",` +
+			`"text":"t","idempotency_key":"k"}`, reason.InvalidArgument, "schema"},
+		{"line break in header", sendArgs(`["b@example.net"]`, `,"headers":{"X-A":"v\nBcc: x@evil.example"}`), reason.InvalidArgument, "schema"},
 		{"not an object", `[1]`, reason.InvalidArgument, "JSON object"},
 		{"two values", `{} {}`, reason.InvalidArgument, "single JSON object"},
 		{"invalid json", `{`, reason.InvalidArgument, "JSON object"},
@@ -97,6 +103,8 @@ func TestInvokeSendErrors(t *testing.T) {
 			assert.Contains(t, res.Fix, tc.fix)
 			assert.Equal(t, res.Fix, res.Content)
 			assert.Empty(t, e.fake.Sends())
+			require.Len(t, e.fake.Audits(), 1, "invalid input is refused before the pre-send record")
+			assert.Equal(t, string(tc.reason), e.fake.Audits()[0].GetResultReason())
 		})
 	}
 }
@@ -130,6 +138,8 @@ func TestInvokeConfirmation(t *testing.T) {
 		{"elicitation declined beats confirm arg", 11, `,"confirm":true`, confirmFunc(tools.ConfirmDeclined), "declined"},
 		{"elicitation unsupported falls back", 11, "", confirmFunc(tools.ConfirmUnsupported), "CONFIRMATION_REQUIRED"},
 		{"elicitation unsupported with confirm", 11, `,"confirm":true`, confirmFunc(tools.ConfirmUnsupported), ""},
+		{"elicitation failure beats confirm arg", 11, `,"confirm":true`, confirmFunc(tools.ConfirmFailed), "nothing was sent"},
+		{"unknown confirmation outcome", 11, `,"confirm":true`, confirmFunc(99), "INTERNAL"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,8 +155,7 @@ func TestInvokeConfirmation(t *testing.T) {
 				return
 			}
 			require.True(t, res.IsError)
-			assert.Equal(t, reason.InvalidArgument, res.Reason)
-			assert.Contains(t, res.Fix, tc.wantErr)
+			assert.Contains(t, string(res.Reason)+" "+res.Fix, tc.wantErr)
 			assert.Empty(t, e.fake.Sends())
 		})
 	}

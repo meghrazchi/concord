@@ -117,6 +117,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 998,
+          "pattern": "^[^\\r\\n]*$",
           "description": "Subject line without line breaks."
         },
         "text": {
@@ -135,6 +136,7 @@
           "additionalProperties": {
             "type": "string",
             "maxLength": 998,
+            "pattern": "^[^\\r\\n]*$",
             "description": "Header value without line breaks."
           },
           "description": "Extra headers from the allow-list (for example Reply-To, List-Unsubscribe, X-*), name to value."

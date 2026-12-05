@@ -75,6 +75,11 @@ type Tool struct {
 	OutputSchema json.RawMessage
 	// Handler executes the tool.
 	Handler Handler
+	// Validate, when set, checks rules the input schema cannot express (the
+	// export formats allow no top-level anyOf or cross-field limits). It
+	// runs after schema validation and before confirmation, audit and the
+	// handler; errors are *ToolError.
+	Validate func(input json.RawMessage) error
 	// Confirmation, when set, returns a non-empty message when the call
 	// needs explicit confirmation by a human before it runs (send tools
 	// with many recipients). input is valid against InputSchema.
@@ -205,9 +210,15 @@ func compileSchema(raw json.RawMessage, input bool) (*jsonschema.Resolved, error
 }
 
 // checkBounds requires a description on every property and a bound on every
-// string, array and object below the root.
+// string, number, array and object below the root.
 func checkBounds(s *jsonschema.Schema, path string) error {
 	switch s.Type {
+	case "number", "integer":
+		lower := s.Minimum != nil || s.ExclusiveMinimum != nil
+		upper := s.Maximum != nil || s.ExclusiveMaximum != nil
+		if (!lower || !upper) && len(s.Enum) == 0 {
+			return fmt.Errorf("%w: %s: number without minimum and maximum", ErrSchema, path)
+		}
 	case "string":
 		if s.MaxLength == nil && len(s.Enum) == 0 {
 			return fmt.Errorf("%w: %s: string without maxLength", ErrSchema, path)

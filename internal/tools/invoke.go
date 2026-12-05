@@ -26,9 +26,10 @@ const (
 	ActionMCP = "mcp.tool_call"
 	// ActionREST is recorded for POST /v1/tools/{name}:invoke.
 	ActionREST = "rest.tool_invoke"
-	// startedSuffix marks the pre-send record a send tool writes before it
-	// runs ("mcp.tool_call.started"); its result_reason is always OK.
-	startedSuffix = ".started"
+	// ReasonPending is the result_reason of the pre-send record a send tool
+	// writes under the same action before it runs; the result record that
+	// follows carries the final reason.
+	ReasonPending reason.Reason = "PENDING"
 )
 
 // MaxInputBytes bounds the arguments of one call.
@@ -48,8 +49,12 @@ const (
 	ConfirmUnsupported Confirmation = iota
 	// ConfirmAccepted: the human confirmed.
 	ConfirmAccepted
-	// ConfirmDeclined: the human declined or dismissed the prompt.
+	// ConfirmDeclined: the human declined or dismissed the prompt, or did
+	// not answer in time.
 	ConfirmDeclined
+	// ConfirmFailed: the client supports confirmation but asking failed;
+	// the call is refused (fail closed) and nothing is sent.
+	ConfirmFailed
 )
 
 // Confirmer asks the human behind a client to confirm a call (MCP
@@ -165,7 +170,7 @@ func NewInvoker(reg *Registry, audit AuditRecorder, opts InvokerOptions) *Invoke
 func (inv *Invoker) Registry() *Registry { return inv.reg }
 
 // Invoke runs one call: lookup, scope check (default deny), size and schema
-// validation, confirmation, the pre-send audit record for send tools (the
+// validation, the tool's own argument checks, confirmation, the pre-send audit record for send tools (the
 // call is refused when it cannot be written), the handler under a deadline,
 // error mapping and the audit record of the result (failures logged).
 func (inv *Invoker) Invoke(ctx context.Context, in Invocation) Result {
@@ -224,6 +229,11 @@ func (inv *Invoker) run(ctx context.Context, in Invocation, tool Tool, found boo
 	if err := tool.validateInput(in.Input); err != nil {
 		return ErrorResult(AsToolError(err))
 	}
+	if tool.Validate != nil {
+		if err := tool.Validate(in.Input); err != nil {
+			return ErrorResult(AsToolError(err))
+		}
+	}
 	if tool.Confirmation != nil {
 		if msg := tool.Confirmation(in.Input); msg != "" {
 			if te := confirm(ctx, in, msg); te != nil {
@@ -232,7 +242,7 @@ func (inv *Invoker) run(ctx context.Context, in Invocation, tool Tool, found boo
 		}
 	}
 	if tool.Risk == RiskSend {
-		if err := inv.recordStrict(ctx, in, tool.Name, in.Action+startedSuffix, argsHash); err != nil {
+		if err := inv.recordStrict(ctx, in, tool.Name, argsHash); err != nil {
 			inv.log.ErrorContext(ctx, "pre-send audit failed, call refused",
 				"tool", tool.Name, "request_id", in.Call.RequestID, "error", err)
 			return ErrorResult(NewToolError(ReasonUnavailable,
@@ -259,7 +269,12 @@ func confirm(ctx context.Context, in Invocation, msg string) *ToolError {
 		case ConfirmDeclined:
 			return NewToolError(ReasonInvalidArgument,
 				"The user declined the confirmation, so nothing was sent. Do not retry unless the user asks.")
+		case ConfirmFailed:
+			return NewToolError(ReasonUnavailable,
+				"The confirmation prompt could not be shown, so nothing was sent; retry later.")
 		case ConfirmUnsupported:
+		default:
+			return NewToolError(ReasonInternal, "")
 		}
 	}
 	var args struct {
@@ -273,8 +288,8 @@ func confirm(ctx context.Context, in Invocation, msg string) *ToolError {
 }
 
 // recordStrict writes the pre-send audit event and returns its error.
-func (inv *Invoker) recordStrict(ctx context.Context, in Invocation, tool, action, argsHash string) error {
-	return inv.sendAudit(ctx, in, tool, action, argsHash, ReasonOK, 0)
+func (inv *Invoker) recordStrict(ctx context.Context, in Invocation, tool, argsHash string) error {
+	return inv.sendAudit(ctx, in, tool, in.Action, argsHash, ReasonPending, 0)
 }
 
 // record writes the result audit event; failures are logged, not returned.
