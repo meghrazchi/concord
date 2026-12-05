@@ -1,0 +1,139 @@
+package rpc_test
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/require"
+
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/credential"
+	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/idgen"
+	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/resolver/static"
+	"github.com/meghrazchi/concord/internal/core/rpc"
+	"github.com/meghrazchi/concord/internal/core/store/memory"
+	"github.com/meghrazchi/concord/internal/core/suppression"
+	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+)
+
+var epoch = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+var (
+	keysOnce sync.Once
+	keyPairs []domain.KeyPair
+	errKeys  error
+)
+
+func testKeys() ([]domain.KeyPair, error) {
+	keysOnce.Do(func() { keyPairs, errKeys = domain.GenerateKeys() })
+	out := make([]domain.KeyPair, len(keyPairs))
+	for i, kp := range keyPairs {
+		out[i] = domain.KeyPair{Algorithm: kp.Algorithm, PublicKey: bytes.Clone(kp.PublicKey), PrivateKey: bytes.Clone(kp.PrivateKey)}
+	}
+	return out, errKeys
+}
+
+// stack is a Mail Core identity server over the memory store, served by
+// httptest and reached through real Connect clients.
+type stack struct {
+	t        *testing.T
+	store    *memory.Store
+	resolver *static.Resolver
+	creds    *credential.Service
+	orgA     model.OrgID
+	orgB     model.OrgID
+	adminA   string
+	adminB   string
+
+	credentials  corev1connect.CredentialServiceClient
+	domains      corev1connect.DomainServiceClient
+	suppressions corev1connect.SuppressionServiceClient
+	audit        corev1connect.AuditServiceClient
+	messages     corev1connect.MessageServiceClient
+}
+
+func newStack(t *testing.T) *stack {
+	t.Helper()
+	m := memory.New()
+	s := m.Stores()
+	clk := clock.NewManual(epoch)
+	ids := idgen.New(clk)
+	log := slog.New(slog.DiscardHandler)
+	km, err := keysmemory.New(nil)
+	require.NoError(t, err)
+	auditSvc, err := audit.NewService(audit.Deps{Tx: m, Idempotency: s.Idempotency, IDs: ids, Clock: clk})
+	require.NoError(t, err)
+	rec := auditSvc.Recorder()
+	creds, err := credential.New(credential.Deps{
+		Credentials: s.Credentials, Domains: s.Domains, Idempotency: s.Idempotency, Tx: m, Keys: km,
+		IDs: ids, Clock: clk, Audit: rec, Logger: log,
+		Config: credential.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}},
+	})
+	require.NoError(t, err)
+	r := static.New()
+	doms, err := domain.New(domain.Deps{
+		Domains: s.Domains, Tx: m, Idempotency: s.Idempotency, Keys: km, Resolver: r, IDs: ids, Clock: clk,
+		Audit: rec, Logger: log, KeyGen: testKeys,
+	})
+	require.NoError(t, err)
+	sups, err := suppression.New(suppression.Deps{
+		Suppressions: s.Suppressions, Tx: m, Idempotency: s.Idempotency, IDs: ids, Clock: clk, Audit: rec,
+	})
+	require.NoError(t, err)
+
+	mux := http.NewServeMux()
+	require.NoError(t, rpc.Mount(mux, rpc.Services{
+		Authenticator: creds,
+		Credentials:   rpc.NewCredentialHandler(creds, log),
+		Domains:       rpc.NewDomainHandler(doms, log),
+		Suppressions:  rpc.NewSuppressionHandler(sups, nil),
+		Audit:         rpc.NewAuditHandler(auditSvc, log),
+		Messages:      fakeMessages{},
+	}))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	st := &stack{
+		t: t, store: m, resolver: r, creds: creds,
+		credentials:  corev1connect.NewCredentialServiceClient(srv.Client(), srv.URL),
+		domains:      corev1connect.NewDomainServiceClient(srv.Client(), srv.URL),
+		suppressions: corev1connect.NewSuppressionServiceClient(srv.Client(), srv.URL),
+		audit:        corev1connect.NewAuditServiceClient(srv.Client(), srv.URL),
+		messages:     corev1connect.NewMessageServiceClient(srv.Client(), srv.URL),
+	}
+	deps := tenancy.Deps{
+		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains, Tx: m, IDs: ids,
+		Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
+	}
+	for i, slug := range []string{"acme", "globex"} {
+		res, err := tenancy.Bootstrap(t.Context(), deps, tenancy.BootstrapInput{Slug: slug})
+		require.NoError(t, err)
+		if i == 0 {
+			st.orgA, st.adminA = res.Organization.ID, res.Secret
+		} else {
+			st.orgB, st.adminB = res.Organization.ID, res.Secret
+		}
+	}
+	return st
+}
+
+// authed wraps msg in a request carrying key as a bearer token.
+func authed[T any](key string, msg *T) *connect.Request[T] {
+	req := connect.NewRequest(msg)
+	if key != "" {
+		authn.SetBearerToken(req.Header(), key)
+	}
+	return req
+}
