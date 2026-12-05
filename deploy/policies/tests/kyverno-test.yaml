@@ -18,6 +18,11 @@ results:
   - policy: require-run-as-non-root
     isValidatingPolicy: true
     kind: Pod
+    resources: [cap-net-bind]
+    result: pass
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
     resources: [root]
     result: fail
   - policy: require-run-as-non-root
@@ -30,10 +35,35 @@ results:
     kind: Pod
     resources: [no-seccomp]
     result: fail
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [init-root]
+    result: fail
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [ctr-nonroot-false]
+    result: fail
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [ctr-unconfined]
+    result: fail
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [cap-add]
+    result: fail
   - policy: disallow-privileged
     isValidatingPolicy: true
     kind: Pod
     resources: [good]
+    result: pass
+  - policy: disallow-privileged
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [mail-hostnet]
     result: pass
   - policy: disallow-privileged
     isValidatingPolicy: true
@@ -45,6 +75,11 @@ results:
     kind: Pod
     resources: [host-net]
     result: fail
+  - policy: disallow-privileged
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [mail-privileged]
+    result: fail
   - policy: require-resource-limits
     isValidatingPolicy: true
     kind: Pod
@@ -55,13 +90,23 @@ results:
     kind: Pod
     resources: [no-limits]
     result: fail
+  - policy: require-resource-limits
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [init-no-limits]
+    result: fail
   - policy: require-image-digest
     isValidatingPolicy: true
     kind: Pod
-    resources: [prod-digest]
+    resources: [good]
     result: pass
   - policy: require-image-digest
     isValidatingPolicy: true
     kind: Pod
-    resources: [prod-tag]
+    resources: [tag-image]
+    result: fail
+  - policy: require-image-digest
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [init-tag-image]
     result: fail

@@ -7,7 +7,7 @@ metadata:
     policies.kyverno.io/category: Pod Security
     policies.kyverno.io/severity: high
     policies.kyverno.io/description: >-
-      Privileged containers, host namespaces and hostPath volumes are denied in Concord namespaces. The mail pool (hostNetwork) lives in its own namespace, which is not matched (ADR-018).
+      Privileged containers, host namespaces and hostPath volumes are denied in the `concord` and `concord-mail` namespaces. Documented exception: the mail pool in `concord-mail` (KumoMTA, Stalwart) may use hostNetwork, and only hostNetwork (docs/DEPLOYMENT.md section 4). Third-party operators in concord-data are not matched.
 spec:
   validationActions: [Deny]
   evaluation:
@@ -18,17 +18,21 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["pods"]
+        resources: ["pods", "pods/ephemeralcontainers"]
   matchConditions:
     - name: concord-namespaces
-      expression: "object.metadata.namespace.startsWith('concord')"
+      expression: "object.metadata.namespace in ['concord', 'concord-mail']"
+  variables:
+    - name: allContainers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])
   validations:
     - message: "Privileged containers are not allowed."
       expression: >-
-        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c, !c.?securityContext.?privileged.orValue(false))
-    - message: "hostNetwork, hostPID and hostIPC are not allowed."
+        variables.allContainers.all(c, !c.?securityContext.?privileged.orValue(false))
+    - message: "hostNetwork (outside concord-mail), hostPID and hostIPC are not allowed."
       expression: >-
-        !object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false) && !object.spec.?hostIPC.orValue(false)
+        (object.metadata.namespace == 'concord-mail' || !object.spec.?hostNetwork.orValue(false)) && !object.spec.?hostPID.orValue(false) && !object.spec.?hostIPC.orValue(false)
     - message: "hostPath volumes are not allowed."
       expression: >-
         object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))

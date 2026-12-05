@@ -7,7 +7,7 @@ metadata:
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/severity: medium
     policies.kyverno.io/description: >-
-      Every container sets CPU and memory requests and a memory limit so scheduling and the OOM killer behave predictably. Applies to namespaces named concord*.
+      Every container sets CPU and memory requests and a memory limit so scheduling and the OOM killer behave predictably. Covers containers and initContainers in the `concord` application namespace only.
 spec:
   validationActions: [Deny]
   evaluation:
@@ -21,11 +21,15 @@ spec:
         resources: ["pods"]
   matchConditions:
     - name: concord-namespaces
-      expression: "object.metadata.namespace.startsWith('concord')"
+      expression: "object.metadata.namespace.== 'concord'"
+  variables:
+    - name: allContainers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([])
   validations:
     - message: "Containers must set resources.requests.cpu, resources.requests.memory and resources.limits.memory."
       expression: >-
-        object.spec.containers.all(c,
+        variables.allContainers.all(c,
           c.?resources.?requests.?cpu.hasValue() &&
           c.?resources.?requests.?memory.hasValue() &&
           c.?resources.?limits.?memory.hasValue())
