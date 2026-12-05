@@ -216,7 +216,14 @@ func (failingIDs) NewUUID() (model.UUID, error) { return model.NilUUID, errors.N
 
 type failingCreds struct {
 	ports.CredentialStore
-	byKeyErr, getErr error
+	byKeyErr, getErr, listErr error
+}
+
+func (s failingCreds) ListCredentials(ctx context.Context, orgID model.OrgID, includeRevoked bool, page model.PageRequest) (model.Page[model.Credential], error) {
+	if s.listErr != nil {
+		return model.Page[model.Credential]{}, s.listErr
+	}
+	return s.CredentialStore.ListCredentials(ctx, orgID, includeRevoked, page)
 }
 
 func (s failingCreds) GetCredentialByKeyID(ctx context.Context, keyID string) (model.Credential, error) {
@@ -287,4 +294,80 @@ func TestBootstrapFailures(t *testing.T) {
 	d.Domains = failingDomains{d.Domains}
 	_, err = tenancy.Bootstrap(t.Context(), d, tenancy.BootstrapInput{Slug: "seeded", Key: &key, ActiveDomain: "acme.test"})
 	require.ErrorIs(t, err, model.ErrUnavailable)
+}
+
+// TestBootstrapFailsBeforeCreatingOrganization checks that the errors a
+// retry would hit again are reported before the organization exists, so the
+// slug stays free.
+func TestBootstrapFailsBeforeCreatingOrganization(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	noKeys, err := domain.New(domain.Deps{
+		Domains: f.mem.Stores().Domains, Tx: f.mem, Idempotency: f.mem.Stores().Idempotency, IDs: f.deps.IDs,
+		Clock: f.deps.Clock, Audit: f.deps.Audit, Logger: slog.New(slog.DiscardHandler), KeyGen: testKeys,
+	})
+	require.NoError(t, err)
+	unconfigured := f.deps
+	unconfigured.Provisioner = noKeys
+	key, err := authn.Generate(authn.KindLive)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		deps tenancy.Deps
+		in   tenancy.BootstrapInput
+		want error
+	}{
+		{"no key manager", unconfigured, tenancy.BootstrapInput{Slug: "dev", Key: &key, ActiveDomain: "dev.test"}, model.ErrUnavailable},
+		{"platform domain", f.deps, tenancy.BootstrapInput{Slug: "dev", Key: &key, ActiveDomain: "mail.concord.example"}, model.ErrInvalid},
+	}
+	for _, tt := range tests {
+		_, err := tenancy.Bootstrap(t.Context(), tt.deps, tt.in)
+		require.ErrorIs(t, err, tt.want, tt.name)
+	}
+	res, err := tenancy.Bootstrap(t.Context(), f.deps, tenancy.BootstrapInput{Slug: "dev", Key: &key, ActiveDomain: "dev.test"})
+	require.NoError(t, err, "the slug is still free")
+	require.NotNil(t, res.Domain)
+}
+
+// TestBootstrapRetriesAFailedSeed checks that a seed whose transaction failed
+// after the organization was stored can be retried with the same key and
+// slug, and that the left-behind organization is never adopted under another
+// slug.
+func TestBootstrapRetriesAFailedSeed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	_, err := tenancy.Bootstrap(ctx, f.deps, tenancy.BootstrapInput{Slug: "owner", ActiveDomain: "taken.test"})
+	require.NoError(t, err)
+	key, err := authn.Generate(authn.KindLive)
+	require.NoError(t, err)
+
+	_, err = tenancy.Bootstrap(ctx, f.deps, tenancy.BootstrapInput{Slug: "dev", Key: &key, ActiveDomain: "taken.test"})
+	require.ErrorIs(t, err, model.ErrConflict, "the domain belongs to another organization")
+	_, err = tenancy.Bootstrap(ctx, f.deps, tenancy.BootstrapInput{Slug: "other", Key: &key})
+	require.ErrorIs(t, err, model.ErrConflict, "the left-behind organization keeps its slug")
+
+	d := f.deps
+	d.Organizations = failingOrgs{d.Organizations}
+	_, err = tenancy.Bootstrap(ctx, d, tenancy.BootstrapInput{Slug: "dev", Key: &key})
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	d = f.deps
+	d.Credentials = failingCreds{CredentialStore: d.Credentials, listErr: model.ErrUnavailable}
+	_, err = tenancy.Bootstrap(ctx, d, tenancy.BootstrapInput{Slug: "dev", Key: &key})
+	require.ErrorIs(t, err, model.ErrUnavailable)
+
+	res, err := tenancy.Bootstrap(ctx, f.deps, tenancy.BootstrapInput{Slug: "dev", Key: &key, ActiveDomain: "dev.test"})
+	require.NoError(t, err, "the retry adopts the organization")
+	assert.False(t, res.Existing)
+	assert.Equal(t, "dev", res.Organization.Slug)
+	require.NotNil(t, res.Domain)
+	p, err := f.creds.Authenticate(ctx, res.Secret)
+	require.NoError(t, err)
+	assert.Equal(t, res.Organization.ID, p.OrgID)
+
+	again, err := tenancy.Bootstrap(ctx, f.deps, tenancy.BootstrapInput{Slug: "dev", Key: &key, ActiveDomain: "dev.test"})
+	require.NoError(t, err)
+	assert.True(t, again.Existing)
+	assert.Equal(t, res.Organization.ID, again.Organization.ID)
 }

@@ -11,6 +11,7 @@ package tenancy
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -20,7 +21,6 @@ import (
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
-	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/authn"
@@ -49,6 +49,12 @@ type CredentialIssuer interface {
 // DomainProvisioner creates domains with DKIM keys (implemented by
 // *domain.Service).
 type DomainProvisioner interface {
+	// CheckProvision normalizes name and reports, without writing anything,
+	// every error Provision would return for it regardless of the store
+	// state: an invalid or platform domain (ErrInvalid) or a missing key
+	// manager (ErrUnavailable). Bootstrap calls it before creating the
+	// organization so a misconfiguration leaves nothing behind.
+	CheckProvision(name string) (string, error)
 	// Provision creates a domain through tx in the given status.
 	Provision(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, error)
 }
@@ -120,6 +126,12 @@ func ValidateSlug(slug string) error {
 
 // Bootstrap creates an organization with an admin credential holding every
 // scope and, optionally, an active domain.
+//
+// Errors that do not depend on the store (validation, a platform or invalid
+// seed domain, a missing KeyManager) are returned before the organization is
+// created. The organization is stored before the seed transaction (the
+// ports offer no compensating delete); with a preset key, a retry with the
+// same key and slug adopts an organization a failed seed left behind.
 func Bootstrap(ctx context.Context, d Deps, in BootstrapInput) (BootstrapResult, error) {
 	if d.Organizations == nil || d.Credentials == nil || d.Domains == nil || d.Tx == nil || d.IDs == nil ||
 		d.Clock == nil || d.Issuer == nil || d.Audit == nil {
@@ -197,7 +209,7 @@ func validate(d Deps, in BootstrapInput) (BootstrapInput, error) {
 		if d.Provisioner == nil {
 			return BootstrapInput{}, errors.New("tenancy: a DomainProvisioner is required for an active domain")
 		}
-		name, err := domain.NormalizeName(in.ActiveDomain)
+		name, err := d.Provisioner.CheckProvision(in.ActiveDomain)
 		if err != nil {
 			return BootstrapInput{}, fmt.Errorf("tenancy: active domain: %w", err)
 		}
@@ -206,10 +218,21 @@ func validate(d Deps, in BootstrapInput) (BootstrapInput, error) {
 	return in, nil
 }
 
+// createOrganization stores the new organization. With a preset key the
+// organization ID is derived from the key ID, so a seed whose credential
+// write failed after the organization was stored (for example because the
+// seed domain is owned by another organization) can be retried: the retry
+// adopts the organization when it still has the same slug and no
+// credentials at all.
 func createOrganization(ctx context.Context, d Deps, in BootstrapInput) (model.Organization, error) {
-	u, err := d.IDs.NewUUID()
-	if err != nil {
-		return model.Organization{}, fmt.Errorf("tenancy: new id: %w", err)
+	var u model.UUID
+	if in.Key != nil {
+		u = seedOrgUUID(in.Key.KeyID())
+	} else {
+		var err error
+		if u, err = d.IDs.NewUUID(); err != nil {
+			return model.Organization{}, fmt.Errorf("tenancy: new id: %w", err)
+		}
 	}
 	org := model.Organization{
 		ID:             model.NewOrgID(u),
@@ -219,10 +242,48 @@ func createOrganization(ctx context.Context, d Deps, in BootstrapInput) (model.O
 		DailySendQuota: in.DailySendQuota,
 		CreatedAt:      d.Clock.Now(),
 	}
-	if err := d.Organizations.CreateOrganization(ctx, org); err != nil {
-		return model.Organization{}, fmt.Errorf("tenancy: create organization: %w", err)
+	err := d.Organizations.CreateOrganization(ctx, org)
+	if err == nil {
+		return org, nil
 	}
-	return org, nil
+	if in.Key != nil && errors.Is(err, model.ErrConflict) {
+		if adopted, ok, aerr := adopt(ctx, d, org.ID, in.Slug); aerr != nil {
+			return model.Organization{}, aerr
+		} else if ok {
+			return adopted, nil
+		}
+	}
+	return model.Organization{}, fmt.Errorf("tenancy: create organization: %w", err)
+}
+
+// adopt returns the organization a failed seed with the same preset key left
+// behind: same derived ID, same slug and no credential, revoked or not.
+func adopt(ctx context.Context, d Deps, id model.OrgID, slug string) (model.Organization, bool, error) {
+	org, err := d.Organizations.GetOrganization(ctx, id)
+	if errors.Is(err, model.ErrNotFound) {
+		return model.Organization{}, false, nil
+	}
+	if err != nil {
+		return model.Organization{}, false, fmt.Errorf("tenancy: find seed organization: %w", err)
+	}
+	if org.Slug != slug {
+		return model.Organization{}, false, nil
+	}
+	creds, err := d.Credentials.ListCredentials(ctx, id, true, model.PageRequest{Size: 1})
+	if err != nil {
+		return model.Organization{}, false, fmt.Errorf("tenancy: seed organization credentials: %w", err)
+	}
+	return org, len(creds.Items) == 0, nil
+}
+
+// seedOrgUUID derives a stable version 8 UUID from a preset key ID.
+func seedOrgUUID(keyID string) model.UUID {
+	sum := sha256.Sum256([]byte("concord.tenancy.seed-org:" + keyID))
+	var u model.UUID
+	copy(u[:], sum[:16])
+	u[6] = (u[6] & 0x0f) | 0x80 // version 8 (RFC 9562 custom)
+	u[8] = (u[8] & 0x3f) | 0x80 // RFC 9562 variant
+	return u
 }
 
 // reuse returns the existing seed when the preset key is already stored. The

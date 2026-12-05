@@ -172,15 +172,27 @@ func (s *Service) validateName(raw string) (string, error) {
 // in the given status (pending for customers; active only for the dev seed).
 // It is a platform operation: no principal check and no audit event.
 func (s *Service) Provision(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, error) {
-	name, err := s.validateName(name)
+	name, err := s.CheckProvision(name)
 	if err != nil {
 		return model.Domain{}, err
 	}
-	if s.keys == nil {
-		return model.Domain{}, fmt.Errorf("domain: no key manager configured for DKIM keys: %w", model.ErrUnavailable)
-	}
 	d, _, err := s.provision(ctx, tx, orgID, name, status)
 	return d, err
+}
+
+// CheckProvision returns the normalized name, or the error Provision would
+// return for it whatever the store holds: ErrInvalid for an invalid or
+// platform domain, ErrUnavailable when no KeyManager is configured. It
+// writes nothing.
+func (s *Service) CheckProvision(name string) (string, error) {
+	name, err := s.validateName(name)
+	if err != nil {
+		return "", err
+	}
+	if s.keys == nil {
+		return "", fmt.Errorf("domain: no key manager configured for DKIM keys: %w", model.ErrUnavailable)
+	}
+	return name, nil
 }
 
 func (s *Service) provision(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, []model.DKIMKey, error) {
