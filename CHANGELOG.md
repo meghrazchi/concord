@@ -4,6 +4,14 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
+
+### Fixed
+
+- Release CLI archives are signed with a Sigstore bundle (`checksums.txt.sigstore.json`), which cosign v3 requires.
+- Container images are published one service at a time and retried when the registry denies the first push of a new package, so every image of a release is published.
+- Pull requests into `main` rehearse the CLI release and its signature before merging.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
