@@ -325,12 +325,15 @@ func (ln *lane) consumer(ctx context.Context, org string) (jetstream.Consumer, e
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cons, err := ln.js.CreateOrUpdateConsumer(cctx, ln.l.Stream(), jetstream.ConsumerConfig{
-		Durable:           ln.consumerName(org),
-		Description:       "concord-worker fair-share consumer",
-		FilterSubject:     mailq.OrgFilter(ln.l, org),
-		AckPolicy:         jetstream.AckExplicitPolicy,
-		AckWait:           ln.cfg.AckWait(),
-		MaxDeliver:        ln.cfg.MaxDeliver,
+		Durable:       ln.consumerName(org),
+		Description:   "concord-worker fair-share consumer",
+		FilterSubject: mailq.OrgFilter(ln.l, org),
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       ln.cfg.AckWait(),
+		// Unlimited: the handler decides the give-up from NumDelivered
+		// (Config.lastAttempt), so an interrupted final attempt is
+		// redelivered instead of stranded by the server's limit.
+		MaxDeliver:        -1,
 		MaxAckPending:     ln.cfg.OrgMaxAckPending,
 		DeliverPolicy:     jetstream.DeliverAllPolicy,
 		InactiveThreshold: ln.cfg.ConsumerInactiveThreshold,

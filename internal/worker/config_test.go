@@ -41,6 +41,7 @@ func TestConfigDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tx", "mkt"}, cfg.Lanes)
 	assert.Equal(t, 8, cfg.MaxDeliver)
+	assert.Equal(t, 24, cfg.FinalRetries)
 	assert.Equal(t, 90*time.Second, cfg.AckWait())
 }
 
@@ -50,18 +51,22 @@ func TestConfigValidation(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		"core url":        {map[string]string{"CONCORD_CORE_URL": "core:8080"}, "CONCORD_CORE_URL"},
-		"token":           {map[string]string{"CONCORD_WORKER_TOKEN": "short"}, "CONCORD_WORKER_TOKEN"},
-		"nats url":        {map[string]string{"CONCORD_NATS_URL": "http://x"}, "CONCORD_NATS_URL"},
-		"prod nats auth":  {map[string]string{"CONCORD_ENV": "prod"}, "CONCORD_NATS_URL"},
-		"unknown lane":    {map[string]string{"CONCORD_WORKER_LANES": "tx,ops"}, "CONCORD_WORKER_LANES"},
-		"no lane":         {map[string]string{"CONCORD_WORKER_LANES": ","}, "CONCORD_WORKER_LANES"},
-		"concurrency":     {map[string]string{"CONCORD_WORKER_TX_CONCURRENCY": "0"}, "CONCORD_WORKER_TX_CONCURRENCY"},
-		"max deliver":     {map[string]string{"CONCORD_WORKER_MAX_DELIVER": "0"}, "CONCORD_WORKER_MAX_DELIVER"},
-		"ack pending":     {map[string]string{"CONCORD_WORKER_ORG_INFLIGHT": "10", "CONCORD_WORKER_ORG_MAX_ACK_PENDING": "5"}, "CONCORD_WORKER_ORG_MAX_ACK_PENDING"},
-		"call timeout":    {map[string]string{"CONCORD_WORKER_CALL_TIMEOUT": "0s"}, "CONCORD_WORKER_CALL_TIMEOUT"},
-		"backoff order":   {map[string]string{"CONCORD_WORKER_BACKOFF_MIN": "1m", "CONCORD_WORKER_BACKOFF_MAX": "1s"}, "CONCORD_WORKER_BACKOFF_MAX"},
-		"inactive thresh": {map[string]string{"CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD": "1s"}, "CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD"},
+		"core url":       {map[string]string{"CONCORD_CORE_URL": "core:8080"}, "CONCORD_CORE_URL"},
+		"token":          {map[string]string{"CONCORD_WORKER_TOKEN": "short"}, "CONCORD_WORKER_TOKEN"},
+		"nats url":       {map[string]string{"CONCORD_NATS_URL": "http://x"}, "CONCORD_NATS_URL"},
+		"prod nats auth": {map[string]string{"CONCORD_ENV": "prod"}, "CONCORD_NATS_URL"},
+		"unknown lane":   {map[string]string{"CONCORD_WORKER_LANES": "tx,ops"}, "CONCORD_WORKER_LANES"},
+		"no lane":        {map[string]string{"CONCORD_WORKER_LANES": ","}, "CONCORD_WORKER_LANES"},
+		"concurrency":    {map[string]string{"CONCORD_WORKER_TX_CONCURRENCY": "0"}, "CONCORD_WORKER_TX_CONCURRENCY"},
+		"max deliver":    {map[string]string{"CONCORD_WORKER_MAX_DELIVER": "0"}, "CONCORD_WORKER_MAX_DELIVER"},
+		"ack pending":    {map[string]string{"CONCORD_WORKER_ORG_INFLIGHT": "10", "CONCORD_WORKER_ORG_MAX_ACK_PENDING": "5"}, "CONCORD_WORKER_ORG_MAX_ACK_PENDING"},
+		"call timeout":   {map[string]string{"CONCORD_WORKER_CALL_TIMEOUT": "0s"}, "CONCORD_WORKER_CALL_TIMEOUT"},
+		// Regression: the core serves DeliveryService for at most
+		// mailq.MaxDeliverCallTimeout; a longer call would be cut short.
+		"call over core bound": {map[string]string{"CONCORD_WORKER_CALL_TIMEOUT": "6m"}, "CONCORD_WORKER_CALL_TIMEOUT"},
+		"final retries":        {map[string]string{"CONCORD_WORKER_FINAL_RETRIES": "-1"}, "CONCORD_WORKER_FINAL_RETRIES"},
+		"backoff order":        {map[string]string{"CONCORD_WORKER_BACKOFF_MIN": "1m", "CONCORD_WORKER_BACKOFF_MAX": "1s"}, "CONCORD_WORKER_BACKOFF_MAX"},
+		"inactive thresh":      {map[string]string{"CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD": "1s"}, "CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

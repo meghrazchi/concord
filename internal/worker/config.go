@@ -52,11 +52,21 @@ type Config struct {
 	// lane across every replica, including those waiting for a delayed
 	// redelivery (CONCORD_WORKER_ORG_MAX_ACK_PENDING).
 	OrgMaxAckPending int `env:"WORKER_ORG_MAX_ACK_PENDING" envDefault:"1000"`
-	// MaxDeliver is the number of attempts per entry; the last one asks the
-	// core to bounce what is still pending (CONCORD_WORKER_MAX_DELIVER).
+	// MaxDeliver is the attempt from which the worker asks the core to
+	// give up: attempt MaxDeliver and later ones are final, so the core
+	// bounces what is still pending (CONCORD_WORKER_MAX_DELIVER).
 	MaxDeliver int `env:"WORKER_MAX_DELIVER" envDefault:"8"`
+	// FinalRetries is how many more times a final attempt is retried when
+	// it ends without an outcome from the core (core unreachable, call
+	// failed, worker interrupted or crashed). Only after attempt
+	// MaxDeliver+FinalRetries is the entry dead-lettered
+	// (CONCORD_WORKER_FINAL_RETRIES). The give-up is decided here, not by
+	// the server's max deliveries, so an interrupted final attempt is
+	// always redelivered.
+	FinalRetries int `env:"WORKER_FINAL_RETRIES" envDefault:"24"`
 	// CallTimeout bounds one DeliverMessage call
-	// (CONCORD_WORKER_CALL_TIMEOUT).
+	// (CONCORD_WORKER_CALL_TIMEOUT, at most mailq.MaxDeliverCallTimeout,
+	// which the core's DeliveryService is served for).
 	CallTimeout time.Duration `env:"WORKER_CALL_TIMEOUT" envDefault:"60s"`
 	// BackoffMin and BackoffMax bound the doubling redelivery delay
 	// (CONCORD_WORKER_BACKOFF_MIN, _MAX).
@@ -78,6 +88,11 @@ type Config struct {
 // AckWait is how long the server waits for an outcome before redelivering:
 // the call timeout plus a margin for the ack itself.
 func (c *Config) AckWait() time.Duration { return c.CallTimeout + 30*time.Second }
+
+// lastAttempt is the attempt after which an entry is dead-lettered.
+func (c *Config) lastAttempt() uint64 {
+	return uint64(max(c.MaxDeliver, 1) + max(c.FinalRetries, 0))
+}
 
 // lanes returns the selected lanes, transactional first.
 func (c *Config) lanes() []mailq.Lane {
@@ -133,6 +148,7 @@ func (c *Config) validateLimits() []error {
 		{"WORKER_ORG_INFLIGHT", c.OrgInFlight, 1, 10000},
 		{"WORKER_ORG_MAX_ACK_PENDING", c.OrgMaxAckPending, 1, 1000000},
 		{"WORKER_MAX_DELIVER", c.MaxDeliver, 1, 100},
+		{"WORKER_FINAL_RETRIES", c.FinalRetries, 0, 1000},
 	} {
 		if n.value < n.a || n.value > n.b {
 			errs = append(errs, config.Invalid(n.key, fmt.Sprintf("must be between %d and %d", n.a, n.b)))
@@ -146,7 +162,7 @@ func (c *Config) validateLimits() []error {
 		value    time.Duration
 		min, max time.Duration
 	}{
-		{"WORKER_CALL_TIMEOUT", c.CallTimeout, time.Second, 10 * time.Minute},
+		{"WORKER_CALL_TIMEOUT", c.CallTimeout, time.Second, mailq.MaxDeliverCallTimeout},
 		{"WORKER_BACKOFF_MIN", c.BackoffMin, 10 * time.Millisecond, 24 * time.Hour},
 		{"WORKER_BACKOFF_MAX", c.BackoffMax, 10 * time.Millisecond, 24 * time.Hour},
 		{"WORKER_TX_DISCOVER_INTERVAL", c.TxDiscoverInterval, 10 * time.Millisecond, time.Minute},

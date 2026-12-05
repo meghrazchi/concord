@@ -16,10 +16,16 @@
 //     with work waiting, so transactional mail is always served first.
 //
 // Outcomes: success acknowledges the entry; deferred recipients or a core
-// failure redeliver it after a doubling delay; malformed entries and the
-// last attempt are copied to CONCORD_DLQ and terminated. Shutdown stops
-// fetching, lets in-flight deliveries finish within the budget and
-// redelivers the rest at once.
+// failure redeliver it after a doubling delay. From attempt
+// CONCORD_WORKER_MAX_DELIVER on, attempts are final and the core bounces
+// what is still pending; a final attempt that ends without an outcome from
+// the core is retried (CONCORD_WORKER_FINAL_RETRIES more times) instead of
+// dropped. The worker, not the server's max deliveries, decides the give-up,
+// so an interrupted attempt is always redelivered. Malformed entries,
+// entries the core rejects and entries past the last attempt are copied to
+// CONCORD_DLQ and terminated; "concord-worker dlq-replay" puts them back.
+// Shutdown stops fetching, lets in-flight deliveries finish within the
+// budget and redelivers the rest at once.
 package worker
 
 import (

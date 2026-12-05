@@ -26,7 +26,7 @@ const (
 	outcomeRetry     = "retry"     // deferred recipients, redelivered later
 	outcomeError     = "error"     // core unavailable, redelivered later
 	outcomeRejected  = "rejected"  // malformed entry or identifiers: dead-lettered
-	outcomeExhausted = "exhausted" // max deliveries reached: dead-lettered
+	outcomeExhausted = "exhausted" // no outcome after the last attempt: dead-lettered
 	outcomeShutdown  = "shutdown"  // shutdown interrupted the call: redelivered now
 )
 
@@ -85,6 +85,13 @@ func (h *handler) process(callCtx context.Context, msg jetstream.Msg) string {
 	attempt := md.NumDelivered
 	final := attempt >= uint64(h.cfg.MaxDeliver) //nolint:gosec // MaxDeliver is validated positive
 	log := h.log.With("org_id", env.OrgID, "message_id", env.MessageID, "stream", string(h.lane), "attempt", attempt)
+	if attempt > h.cfg.lastAttempt() {
+		// The last attempt ended without an outcome (worker crash or
+		// interrupted call): never leave the entry to age out silently.
+		log.ErrorContext(ctx, "delivery attempts exhausted without an outcome from the core; dead-lettering")
+		h.deadLetter(ctx, msg, org, outcomeExhausted)
+		return outcomeExhausted
+	}
 
 	tctx := mailq.ExtractTrace(callCtx, msg.Headers())
 	tctx, span := h.tracer.Start(tctx, "worker.deliver", trace.WithSpanKind(trace.SpanKindConsumer),
@@ -110,11 +117,15 @@ func (h *handler) process(callCtx context.Context, msg jetstream.Msg) string {
 			return outcomeGaveUp
 		}
 		return outcomeDone
-	case final:
+	case final && attempt >= h.cfg.lastAttempt():
 		// The core gives up on final attempts; a retry here is a bug.
-		log.ErrorContext(ctx, "core asked to retry a final attempt; dead-lettering")
+		log.ErrorContext(ctx, "core asked to retry the last attempt; dead-lettering")
 		h.deadLetter(ctx, msg, org, outcomeExhausted)
 		return outcomeExhausted
+	case final:
+		log.ErrorContext(ctx, "core asked to retry a final attempt; retrying")
+		h.nak(ctx, msg, h.backoff(attempt))
+		return outcomeRetry
 	default:
 		h.nak(ctx, msg, h.backoff(attempt))
 		return outcomeRetry
@@ -123,7 +134,9 @@ func (h *handler) process(callCtx context.Context, msg jetstream.Msg) string {
 
 // failed handles a core error: permanent errors and the last attempt are
 // dead-lettered, a shutdown redelivers at once, anything else is retried
-// with backoff.
+// with backoff. A failed final attempt is retried as final: the core has
+// not bounced the pending recipients, so the entry must not be dropped
+// until it does (or the last attempt has passed).
 func (h *handler) failed(ctx, callCtx context.Context, log *slog.Logger, msg jetstream.Msg, org string, attempt uint64, final bool, err error) string {
 	switch {
 	case callCtx.Err() != nil:
@@ -133,10 +146,14 @@ func (h *handler) failed(ctx, callCtx context.Context, log *slog.Logger, msg jet
 		log.WarnContext(ctx, "core rejected the queue entry; dead-lettering", "error", err)
 		h.deadLetter(ctx, msg, org, outcomeRejected)
 		return outcomeRejected
-	case final:
+	case attempt >= h.cfg.lastAttempt():
 		log.ErrorContext(ctx, "delivery attempts exhausted; dead-lettering", "error", err)
 		h.deadLetter(ctx, msg, org, outcomeExhausted)
 		return outcomeExhausted
+	case final:
+		log.WarnContext(ctx, "final delivery attempt failed before the core gave up; retrying", "error", err)
+		h.nak(ctx, msg, h.backoff(attempt))
+		return outcomeError
 	default:
 		log.InfoContext(ctx, "delivery attempt failed; retrying", "error", err)
 		h.nak(ctx, msg, h.backoff(attempt))
@@ -188,8 +205,9 @@ func (h *handler) nak(ctx context.Context, msg jetstream.Msg, delay time.Duratio
 	}
 }
 
-// deadLetter copies the entry to CONCORD_DLQ (best effort) and terminates
-// it so it is never redelivered.
+// deadLetter copies the entry to CONCORD_DLQ and terminates it so it is
+// never redelivered. When the copy fails the entry is redelivered instead,
+// so it is never lost.
 func (h *handler) deadLetter(ctx context.Context, msg jetstream.Msg, org, reason string) {
 	if org == "" {
 		org = "unknown"
@@ -201,7 +219,10 @@ func (h *handler) deadLetter(ctx context.Context, msg jetstream.Msg, org, reason
 	_, err := h.js.PublishMsg(pctx, dlq, jetstream.WithExpectStream(mailq.StreamDLQ))
 	cancel()
 	if err != nil {
-		h.log.ErrorContext(ctx, "dead-letter publish failed", "stream", string(h.lane), "error", err)
+		// Never drop an entry that is not in the DLQ: try again later.
+		h.log.ErrorContext(ctx, "dead-letter publish failed; redelivering", "stream", string(h.lane), "error", err)
+		h.nak(ctx, msg, h.cfg.BackoffMin)
+		return
 	}
 	if err := msg.Term(); err != nil && !errors.Is(err, nats.ErrMsgAlreadyAckd) {
 		h.log.WarnContext(ctx, "queue term failed", "stream", string(h.lane), "error", err)

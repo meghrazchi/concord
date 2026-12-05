@@ -92,11 +92,11 @@ func TestDeadLetters(t *testing.T) {
 	}{
 		"exhausted": {func(context.Context, call) (*corev1.DeliverMessageResponse, error) {
 			return nil, connect.NewError(connect.CodeUnavailable, errors.New("down"))
-		}, 4, "exhausted"},
+		}, 6, "exhausted"},
 		"rejected": {func(context.Context, call) (*corev1.DeliverMessageResponse, error) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("bad id"))
 		}, 1, "rejected"},
-		"retry on final": {respondWith(&corev1.DeliverMessageResponse{Retry: true}), 4, "exhausted"},
+		"retry on final": {respondWith(&corev1.DeliverMessageResponse{Retry: true}), 6, "exhausted"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -305,4 +305,107 @@ func TestAckPendingCapHoldsAnOrganization(t *testing.T) {
 	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamMkt) == 0 }, wait, tick)
 	assert.Len(t, e.core.callsFor(msgID(1)), 2)
 	assert.Len(t, e.core.callsFor(msgID(2)), 1)
+}
+
+// TestInterruptedFinalAttemptIsRetried is the regression for a final
+// attempt cut short (rolling deploy, eviction): the server's max
+// deliveries used to strand the entry, neither redelivered nor
+// dead-lettered, with its recipients pending forever.
+func TestInterruptedFinalAttemptIsRetried(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	cfg := testConfig()
+	cfg.MaxDeliver = 1
+	started := make(chan struct{}, 1)
+	e.core.respond = func(ctx context.Context, c call) (*corev1.DeliverMessageResponse, error) {
+		if c.attempt == 1 {
+			started <- struct{}{}
+			<-ctx.Done()
+			return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
+		}
+		return &corev1.DeliverMessageResponse{Outcomes: &corev1.RecipientOutcomes{Bounced: 1}, GaveUp: true}, nil
+	}
+	w := e.start(t, cfg)
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	<-started
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_ = w.Shutdown(ctx)
+
+	e.start(t, cfg)
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+	calls := e.core.callsFor(msgID(1))
+	require.Len(t, calls, 2)
+	assert.True(t, calls[1].final, "retried as a final attempt")
+	assert.Equal(t, uint32(2), calls[1].attempt)
+	assert.Empty(t, e.dlq(t), "the core gave up on the retry")
+}
+
+// TestInterruptedLastAttemptIsDeadLettered: when even the last attempt ends
+// without an outcome, the entry is dead-lettered on its next delivery
+// instead of aging out of the stream unnoticed.
+func TestInterruptedLastAttemptIsDeadLettered(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	cfg := testConfig()
+	cfg.MaxDeliver, cfg.FinalRetries = 1, 0
+	started := make(chan struct{}, 1)
+	e.core.respond = func(ctx context.Context, _ call) (*corev1.DeliverMessageResponse, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, connect.NewError(connect.CodeCanceled, ctx.Err())
+	}
+	w := e.start(t, cfg)
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	<-started
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_ = w.Shutdown(ctx)
+
+	e.start(t, cfg)
+	require.Eventually(t, func() bool { return len(e.dlq(t)) == 1 }, wait, tick)
+	assert.Equal(t, []string{"exhausted"}, e.dlq(t))
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+	assert.Len(t, e.core.callsFor(msgID(1)), 1, "the core is not called past the last attempt")
+}
+
+// TestFailedFinalAttemptIsRetriedUntilTheCoreGivesUp is the regression for
+// a final attempt that failed in transit (core or database down, wrong
+// token): it used to be dead-lettered although the core never bounced the
+// pending recipients.
+func TestFailedFinalAttemptIsRetriedUntilTheCoreGivesUp(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.core.respond = func(_ context.Context, c call) (*corev1.DeliverMessageResponse, error) {
+		if c.attempt < 5 {
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("core down"))
+		}
+		return &corev1.DeliverMessageResponse{Outcomes: &corev1.RecipientOutcomes{Bounced: 1}, GaveUp: true}, nil
+	}
+	e.start(t, testConfig()) // MaxDeliver 4, FinalRetries 2
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+	calls := e.core.callsFor(msgID(1))
+	require.Len(t, calls, 5)
+	assert.True(t, calls[3].final)
+	assert.True(t, calls[4].final)
+	assert.Empty(t, e.dlq(t))
+}
+
+// TestDeadLetterFailureKeepsTheEntry: an entry is terminated only once its
+// copy is in CONCORD_DLQ, so a DLQ outage never loses it.
+func TestDeadLetterFailureKeepsTheEntry(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	require.NoError(t, e.js.DeleteStream(t.Context(), mailq.StreamDLQ))
+	cfg := testConfig()
+	cfg.BackoffMin = 50 * time.Millisecond
+	e.start(t, cfg)
+	_, err := e.js.Publish(t.Context(), "tx.instant."+orgA, []byte("garbage"))
+	require.NoError(t, err)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, uint64(1), e.pending(t, mailq.StreamTx), "kept while the DLQ is unavailable")
+	require.NoError(t, mailq.Provision(t.Context(), e.js, mailq.StreamConfig{Replicas: 1, Storage: mailq.StorageMemory}))
+	require.Eventually(t, func() bool { return len(e.dlq(t)) == 1 }, wait, tick)
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
 }

@@ -94,7 +94,7 @@ func newEnv(t *testing.T) *env {
 func testConfig() worker.Config {
 	return worker.Config{
 		Lanes: []string{"tx", "mkt"}, TxConcurrency: 8, MktConcurrency: 4, OrgInFlight: 2, OrgMaxAckPending: 1000,
-		MaxDeliver: 4, CallTimeout: 5 * time.Second, BackoffMin: 20 * time.Millisecond, BackoffMax: 100 * time.Millisecond,
+		MaxDeliver: 4, FinalRetries: 2, CallTimeout: 5 * time.Second, BackoffMin: 20 * time.Millisecond, BackoffMax: 100 * time.Millisecond,
 		TxDiscoverInterval: 20 * time.Millisecond, MktDiscoverInterval: 20 * time.Millisecond,
 		ConsumerInactiveThreshold: time.Minute,
 	}
