@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +45,10 @@ type Resolver struct {
 	timeout time.Duration
 }
 
-var _ ports.Resolver = (*Resolver)(nil)
+var (
+	_ ports.Resolver     = (*Resolver)(nil)
+	_ ports.HostResolver = (*Resolver)(nil)
+)
 
 // New returns a resolver configured by cfg.
 func New(cfg Config) *Resolver {
@@ -145,4 +149,26 @@ func (r *Resolver) LookupCNAME(ctx context.Context, name string) (string, error)
 		return "", model.ErrNotFound
 	}
 	return strings.TrimSuffix(target, "."), nil
+}
+
+// LookupIP implements ports.HostResolver: the IPv4 and IPv6 addresses of
+// host, unmapped (an IPv4-mapped IPv6 answer becomes IPv4).
+func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	q, err := fqdn(host)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	addrs, err := r.r.LookupNetIP(ctx, "ip", q)
+	if err != nil {
+		return nil, r.mapErr(ctx, err)
+	}
+	if len(addrs) == 0 {
+		return nil, model.ErrNotFound
+	}
+	for i := range addrs {
+		addrs[i] = addrs[i].Unmap()
+	}
+	return addrs, nil
 }
