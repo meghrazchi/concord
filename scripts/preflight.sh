@@ -63,11 +63,8 @@ if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
 fi
 if touches '\.sh$'; then
-  if command -v shellcheck >/dev/null; then
-    step "shellcheck" sh -c "git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning"
-  else
-    echo ">> preflight: shellcheck not installed, CI will run it (brew install shellcheck)"
-  fi
+  shellcheck_all() { git ls-files -z '*.sh' | xargs -0 "$tool" shellcheck --severity=warning; }
+  step "shellcheck" shellcheck_all
 fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies

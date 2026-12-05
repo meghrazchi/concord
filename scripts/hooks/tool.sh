@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs a check tool the same way on every machine: the binary on PATH when
 # installed, otherwise the pinned version CI uses (go tool, Docker or npx).
-# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno> [args...]
+# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck> [args...]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 tool="$1"; shift
@@ -23,6 +23,9 @@ case "$tool" in
   kyverno)
     if command -v kyverno >/dev/null; then exec kyverno "$@"; fi
     exec docker run --rm -v "$root:/repo" -w /repo ghcr.io/kyverno/kyverno-cli:v1.20.0 "$@" ;;
+  shellcheck)
+    if command -v shellcheck >/dev/null; then exec shellcheck "$@"; fi
+    exec docker run --rm -v "$root:/repo" -w /repo koalaman/shellcheck:v0.11.0 "$@" ;;
   *)
     echo "unknown tool: $tool" >&2; exit 2 ;;
 esac
