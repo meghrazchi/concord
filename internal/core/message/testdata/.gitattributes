@@ -1,0 +1,2 @@
+# Golden MIME files must keep their CRLF line endings byte for byte.
+*.golden -text
