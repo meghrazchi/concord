@@ -338,7 +338,7 @@ func (c *Client) once(ctx context.Context, method, target string, payload []byte
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		if out == nil || resp.StatusCode == http.StatusNoContent {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes)) //nolint:gosec // draining only to reuse the connection
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes)) //nolint:errcheck,gosec // draining only to reuse the connection
 			return resp.StatusCode, resp.Header, nil
 		}
 		dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes))
