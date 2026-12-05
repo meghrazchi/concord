@@ -31,6 +31,7 @@ jobs:
       migrations: ${{ steps.filter.outputs.migrations }}
       web: ${{ steps.filter.outputs.web }}
       deploy: ${{ steps.filter.outputs.deploy }}
+      tooling: ${{ steps.filter.outputs.tooling }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -43,6 +44,8 @@ jobs:
             migrations: ['internal/core/store/migrations/**']
             web: ['web/**']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**']
+            # Inputs of the non-Go checks in lint (workflows, scripts, Markdown).
+            tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml']
 
   gitflow:
     # Only release/X.Y.Z and hotfix/X.Y.Z branches may target main (docs/GIT_FLOW.md).
@@ -60,7 +63,7 @@ jobs:
 
   lint:
     needs: changes
-    if: needs.changes.outputs.go == 'true' || github.event_name != 'pull_request'
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.tooling == 'true' || github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -86,6 +89,8 @@ jobs:
         uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
+      - name: script tests
+        run: for t in scripts/test-*.sh; do "$t"; done
       - name: zizmor (workflow security)
         run: pipx run zizmor --min-severity medium .github/workflows
       - name: markdownlint
