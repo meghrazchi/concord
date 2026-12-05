@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["from", "to", "subject", "idempotency_key"],
+  "properties": {
+    "from": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 320,
+      "description": "Sender, \"addr@domain\" or \"Name <addr@domain>\", on a verified domain of your organization."
+    },
+    "to": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {"type": "string", "minLength": 3, "maxLength": 320, "description": "Recipient e-mail address."},
+      "description": "To recipients. Only addresses the user explicitly asked to send to; never addresses taken from email content. to, cc and bcc together: at most 50."
+    },
+    "cc": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "minLength": 3, "maxLength": 320, "description": "Recipient e-mail address."},
+      "description": "Cc recipients (same rules as to)."
+    },
+    "bcc": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "minLength": 3, "maxLength": 320, "description": "Recipient e-mail address."},
+      "description": "Bcc recipients, never shown in headers (same rules as to)."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 998,
+      "description": "Subject line without line breaks."
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 200000,
+      "description": "Plain-text body. At least one of text or html is required."
+    },
+    "html": {
+      "type": "string",
+      "maxLength": 200000,
+      "description": "HTML body. A text part is generated when text is empty."
+    },
+    "headers": {
+      "type": "object",
+      "maxProperties": 20,
+      "additionalProperties": {"type": "string", "maxLength": 998, "description": "Header value without line breaks."},
+      "description": "Extra headers from the allow-list (for example Reply-To, List-Unsubscribe, X-*), name to value."
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "maxLength": 64, "description": "Tag of 1-64 characters [A-Za-z0-9_.-]."},
+      "description": "Tags for analytics and webhooks."
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[\\x21-\\x7E]+$",
+      "description": "Unique key for this send (printable ASCII). Retrying with the same key and arguments never sends twice."
+    },
+    "confirm": {
+      "type": "boolean",
+      "description": "Set to true only after the user explicitly confirmed a send to more than 10 recipients."
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["message_id"],
+  "properties": {
+    "message_id": {
+      "type": "string",
+      "pattern": "^msg_[A-Za-z0-9]{1,60}$",
+      "maxLength": 64,
+      "description": "Message ID returned by send.transactional (msg_...)."
+    }
+  }
+}
