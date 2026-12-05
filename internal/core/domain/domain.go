@@ -392,42 +392,51 @@ func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempote
 	}
 	var change *model.DomainStatusChange
 	err = s.tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		cur, err := current(ctx, tx, p.OrgID, d.ID) // locks the domain first
-		if err != nil {
-			return err
-		}
-		stored, stale, err := superseded(ctx, tx, cur, checks)
-		if err != nil {
-			return err
-		}
-		if stale {
-			// A check that looked the records up after this one committed
-			// first: report its result instead of overwriting it.
-			d, checks = cur, stored
-			_, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionVerify})
-			return err //nolint:wrapcheck // audit errors are already wrapped
-		}
-		if err := tx.Domains.PutDNSChecks(ctx, p.OrgID, d.ID, checks); err != nil {
-			return fmt.Errorf("domain: store checks: %w", err)
-		}
-		updated, ch, err := s.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
-			_, err := s.audit.Record(ctx, tx.Audit, p, e)
-			return err //nolint:wrapcheck // audit errors are already wrapped
-		})
-		if err != nil {
-			return err
-		}
-		d, change = updated, ch
-		if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionVerify}); err != nil {
-			return err //nolint:wrapcheck // audit errors are already wrapped
-		}
-		return nil
+		var err error
+		d, checks, change, err = s.storeVerification(ctx, tx, p, d.ID, checks)
+		return err
 	})
 	if err != nil {
 		return model.Domain{}, nil, err //nolint:wrapcheck // errors are wrapped inside the transaction
 	}
 	s.committed(ctx, change, triggerManual)
 	return d, checks, nil
+}
+
+// storeVerification commits a verification inside tx: it locks the
+// domain, stores checks and applies the transition they call for, and
+// audits the verification. When a check whose lookups started later
+// committed first, it keeps and returns that result instead.
+func (s *Service) storeVerification(ctx context.Context, tx ports.Stores, p model.Principal, id model.DomainID, checks []model.DNSCheck) (
+	model.Domain, []model.DNSCheck, *model.DomainStatusChange, error,
+) {
+	d, err := current(ctx, tx, p.OrgID, id) // locks the domain first
+	if err != nil {
+		return model.Domain{}, nil, nil, err
+	}
+	stored, stale, err := superseded(ctx, tx, d, checks)
+	if err != nil {
+		return model.Domain{}, nil, nil, err
+	}
+	var change *model.DomainStatusChange
+	if stale {
+		checks = stored
+	} else {
+		if err := tx.Domains.PutDNSChecks(ctx, p.OrgID, id, checks); err != nil {
+			return model.Domain{}, nil, nil, fmt.Errorf("domain: store checks: %w", err)
+		}
+		d, change, err = s.apply(ctx, tx, d, checks, func(ctx context.Context, e audit.Entry) error {
+			_, err := s.audit.Record(ctx, tx.Audit, p, e)
+			return err //nolint:wrapcheck // audit errors are already wrapped
+		})
+		if err != nil {
+			return model.Domain{}, nil, nil, err
+		}
+	}
+	if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionVerify}); err != nil {
+		return model.Domain{}, nil, nil, err //nolint:wrapcheck // audit errors are already wrapped
+	}
+	return d, checks, change, nil
 }
 
 func requireScope(p model.Principal, scope model.Scope) error {

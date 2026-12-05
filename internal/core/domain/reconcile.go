@@ -226,50 +226,9 @@ func (r *Reconciler) reconcile(ctx context.Context, d model.Domain) {
 	now := s.clock.Now()
 	var change *model.DomainStatusChange
 	err = s.tx.InTenantTx(ctx, d.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		// Locks the domain first: no other check or status write commits
-		// until this transaction ends.
-		cur, err := current(ctx, tx, d.OrgID, d.ID)
-		if err != nil {
-			return err
-		}
-		stored, stale, err := superseded(ctx, tx, cur, checks)
-		if err != nil {
-			return err
-		}
-		if stale {
-			// A verification that looked the records up after this check
-			// committed first: keep its result and status, and schedule
-			// from it.
-			checks = stored
-		}
-		sched := model.DomainCheckSchedule{Claim: d.NextCheckAt, CheckedAt: now}
-		if nextStatus(cur.Status, checks) == model.DomainActive && allVerified(checks) {
-			sched.NextCheckAt = now.Add(r.cfg.ActiveInterval)
-		} else {
-			sched.Failures = d.CheckFailures + 1
-			sched.NextCheckAt = now.Add(r.Backoff(sched.Failures))
-		}
-		// Fenced by the claim: when another replica took the domain over,
-		// this fails with ErrConflict before anything else is written or
-		// reported.
-		if err := tx.Domains.ScheduleDomainCheck(ctx, d.OrgID, d.ID, sched); err != nil {
-			return fmt.Errorf("domain: schedule check: %w", err)
-		}
-		if stale {
-			return nil
-		}
-		if err := tx.Domains.PutDNSChecks(ctx, d.OrgID, d.ID, checks); err != nil {
-			return fmt.Errorf("domain: store checks: %w", err)
-		}
-		_, ch, err := s.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
-			_, err := s.audit.RecordSystem(ctx, tx.Audit, d.OrgID, e)
-			return err //nolint:wrapcheck // audit errors are already wrapped
-		})
-		if err != nil {
-			return err
-		}
-		change = ch
-		return nil
+		var err error
+		change, err = r.store(ctx, tx, d, checks, now)
+		return err
 	})
 	switch {
 	case errors.Is(err, model.ErrConflict):
@@ -281,4 +240,50 @@ func (r *Reconciler) reconcile(ctx context.Context, d model.Domain) {
 	default:
 		s.committed(ctx, change, triggerScheduled)
 	}
+}
+
+// store commits the result of a scheduled check of claimed domain d inside
+// tx and returns the transition (nil when the status stays).
+func (r *Reconciler) store(ctx context.Context, tx ports.Stores, d model.Domain, checks []model.DNSCheck, now time.Time) (*model.DomainStatusChange, error) {
+	s := r.svc
+	// Locks the domain first: no other check or status write commits
+	// until this transaction ends.
+	cur, err := current(ctx, tx, d.OrgID, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	stored, stale, err := superseded(ctx, tx, cur, checks)
+	if err != nil {
+		return nil, err
+	}
+	if stale {
+		// A verification that looked the records up after this check
+		// committed first: keep its result and status, and schedule
+		// from it.
+		checks = stored
+	}
+	sched := model.DomainCheckSchedule{Claim: d.NextCheckAt, CheckedAt: now}
+	if nextStatus(cur.Status, checks) == model.DomainActive && allVerified(checks) {
+		sched.NextCheckAt = now.Add(r.cfg.ActiveInterval)
+	} else {
+		sched.Failures = d.CheckFailures + 1
+		sched.NextCheckAt = now.Add(r.Backoff(sched.Failures))
+	}
+	// Fenced by the claim: when another replica took the domain over,
+	// this fails with ErrConflict before anything else is written or
+	// reported.
+	if err := tx.Domains.ScheduleDomainCheck(ctx, d.OrgID, d.ID, sched); err != nil {
+		return nil, fmt.Errorf("domain: schedule check: %w", err)
+	}
+	if stale {
+		return nil, nil //nolint:nilnil // no transition: the fresher check already applied its own
+	}
+	if err := tx.Domains.PutDNSChecks(ctx, d.OrgID, d.ID, checks); err != nil {
+		return nil, fmt.Errorf("domain: store checks: %w", err)
+	}
+	_, change, err := s.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
+		_, err := s.audit.RecordSystem(ctx, tx.Audit, d.OrgID, e)
+		return err //nolint:wrapcheck // audit errors are already wrapped
+	})
+	return change, err
 }
