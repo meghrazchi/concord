@@ -50,8 +50,8 @@ func TestCanceledContext(t *testing.T) {
 		s.RemoveSuppression(ctx, org, "", ""),
 		s.CreateMessage(ctx, org, model.Message{}),
 		s.AppendEvents(ctx, org, nil),
-		s.Complete(ctx, org, "", "", "", nil, now),
-		s.Release(ctx, org, "", ""),
+		s.Complete(ctx, org, model.IdempotencyRecord{}, "", nil, now, time.Hour),
+		s.Release(ctx, org, model.IdempotencyRecord{}),
 		s.AppendAudit(ctx, org, model.AuditEvent{}),
 	)
 	_, err := s.GetOrganization(ctx, org)

@@ -26,7 +26,7 @@ Authorization: Bearer concord_live_8f92a1…
 | Topic | Rule |
 | :--- | :--- |
 | Format | JSON, UTF-8. Timestamps are RFC 3339 UTC. IDs are prefixed strings (`msg_…`, `dom_…`) |
-| Idempotency | `Idempotency-Key` header on every `POST` that creates or sends. The same key with the same body returns the original response for 24 h; with a different body it returns `409` |
+| Idempotency | `Idempotency-Key` header on every `POST` that creates or sends. The same key with the same body returns the original response for 24 h after the first request completed; with a different body it returns `409`. A request that crashes mid-flight stops blocking its key after at most 5 minutes |
 | Pagination | `?limit=` (max 100) and `?cursor=`; the response has `next_cursor` or `null` |
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |

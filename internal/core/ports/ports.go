@@ -153,27 +153,48 @@ type MessageStore interface {
 
 // IdempotencyStore implements reserve/complete idempotency for mutating RPCs.
 // Keys are scoped by (orgID, operation, key).
+//
+// A record has two separate lifetimes:
+//
+//   - Lease: Reserve stores an in-progress record that blocks duplicates
+//     until now+lease (model.IdempotencyLease, longer than any request
+//     deadline). If the request crashes or hangs, the key is free again
+//     once the lease ends, and the next Reserve takes it over.
+//   - Retention: Complete stores the response and keeps it for replay until
+//     completion time + retention (model.IdempotencyTTL, 24 h).
+//
+// Complete and Release take the reservation returned by Reserve and act only
+// while that exact reservation (model.IdempotencyRecord.SameReservation)
+// still holds the key, so a request whose lease ran out can never complete
+// or release a retry's reservation. Call Complete in the same transaction
+// (Transactor) as the writes it covers.
 type IdempotencyStore interface {
 	// Reserve claims (orgID, operation, key) for a request with hash.
 	//
 	//   - No live record (absent or expired at now): a new in-progress record
-	//     expiring at now+ttl is stored and returned with reserved == true.
+	//     with CreatedAt == now and ExpiresAt == now+lease is stored and
+	//     returned with reserved == true.
 	//   - A live record with the same hash: it is returned with reserved ==
 	//     false; State tells the caller to replay the stored response
 	//     (completed) or to report a concurrent duplicate (in progress).
 	//   - A live record with a different hash: model.ErrIdempotencyConflict.
 	//
-	// Errors also: ErrInvalid for an empty key or operation, or ttl <= 0.
-	Reserve(ctx context.Context, orgID model.OrgID, operation, key string, hash model.RequestHash, now time.Time, ttl time.Duration) (rec model.IdempotencyRecord, reserved bool, err error)
-	// Complete stores the response of a reserved key and marks it completed.
-	// Errors: ErrNotFound when no live reservation exists; ErrConflict when it
-	// is already completed.
-	Complete(ctx context.Context, orgID model.OrgID, operation, key, resourceID string, response []byte, now time.Time) error
-	// Release deletes an in-progress reservation after a failed request so
-	// the client may retry. Errors: ErrNotFound when no reservation exists;
-	// ErrConflict when it is already completed (completed results are never
-	// released).
-	Release(ctx context.Context, orgID model.OrgID, operation, key string) error
+	// Concurrent calls for one key are atomic: exactly one reserves it.
+	// Errors also: ErrInvalid for an empty key or operation, or lease <= 0.
+	Reserve(ctx context.Context, orgID model.OrgID, operation, key string, hash model.RequestHash, now time.Time, lease time.Duration) (rec model.IdempotencyRecord, reserved bool, err error)
+	// Complete stores the response of reservation, marks it completed and
+	// sets ExpiresAt to now+retention. Errors: ErrNotFound when reservation no
+	// longer holds the key (released, lease expired at now, or taken over);
+	// ErrConflict when it is already completed; ErrInvalid when retention <=
+	// 0 or reservation.OrgID != orgID.
+	Complete(ctx context.Context, orgID model.OrgID, reservation model.IdempotencyRecord, resourceID string, response []byte, now time.Time, retention time.Duration) error
+	// Release deletes reservation after a failed request so the client may
+	// retry at once; an expired lease that was not taken over is released
+	// too. Errors: ErrNotFound when reservation no longer holds the key
+	// (released or taken over); ErrConflict when it is completed (completed
+	// results are never released); ErrInvalid when reservation.OrgID !=
+	// orgID.
+	Release(ctx context.Context, orgID model.OrgID, reservation model.IdempotencyRecord) error
 }
 
 // AuditStore is the append-only audit log.

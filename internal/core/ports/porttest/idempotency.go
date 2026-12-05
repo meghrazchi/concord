@@ -16,36 +16,41 @@ func RunIdempotencyStoreSuite(t *testing.T, newStores Factory) {
 	t.Helper()
 	hashA := model.RequestHash(sha256.Sum256([]byte("request A")))
 	hashB := model.RequestHash(sha256.Sum256([]byte("request B")))
-	ttl := model.IdempotencyTTL
+	lease := model.IdempotencyLease
+	retention := model.IdempotencyTTL
 
 	t.Run("reserve, duplicate in flight, complete and replay", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		ctx := t.Context()
 
-		rec, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), ttl)
+		res, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), lease)
 		require.NoError(t, err)
 		assert.True(t, reserved)
-		assert.Equal(t, model.IdempotencyInProgress, rec.State)
-		assert.Equal(t, hashA, rec.RequestHash)
-		sameTime(t, at(0), rec.CreatedAt)
-		sameTime(t, at(0).Add(ttl), rec.ExpiresAt)
+		assert.Equal(t, org.ID, res.OrgID)
+		assert.Equal(t, "SendMessage", res.Operation)
+		assert.Equal(t, "k1", res.Key)
+		assert.Equal(t, model.IdempotencyInProgress, res.State)
+		assert.Equal(t, hashA, res.RequestHash)
+		sameTime(t, at(0), res.CreatedAt)
+		sameTime(t, at(0).Add(lease), res.ExpiresAt, "an in-progress record lives for the lease")
 
-		rec, reserved, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(1), ttl)
+		rec, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(1), lease)
 		require.NoError(t, err)
 		assert.False(t, reserved)
 		assert.Equal(t, model.IdempotencyInProgress, rec.State, "concurrent duplicate sees in-progress")
 
-		require.NoError(t, s.Idempotency.Complete(ctx, org.ID, "SendMessage", "k1", "msg_X", []byte(`{"id":"msg_X"}`), at(2)))
-		require.ErrorIs(t, s.Idempotency.Complete(ctx, org.ID, "SendMessage", "k1", "msg_Y", nil, at(3)), model.ErrConflict)
+		require.NoError(t, s.Idempotency.Complete(ctx, org.ID, res, "msg_X", []byte(`{"id":"msg_X"}`), at(2), retention))
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, org.ID, res, "msg_Y", nil, at(3), retention), model.ErrConflict)
 
-		rec, reserved, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(4), ttl)
+		rec, reserved, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(4), lease)
 		require.NoError(t, err)
 		assert.False(t, reserved)
 		assert.Equal(t, model.IdempotencyCompleted, rec.State)
 		assert.Equal(t, "msg_X", rec.ResourceID)
 		assert.JSONEq(t, `{"id":"msg_X"}`, string(rec.Response))
-		require.ErrorIs(t, s.Idempotency.Release(ctx, org.ID, "SendMessage", "k1"), model.ErrConflict,
+		sameTime(t, at(2).Add(retention), rec.ExpiresAt, "retention counts from completion")
+		require.ErrorIs(t, s.Idempotency.Release(ctx, org.ID, res), model.ErrConflict,
 			"completed results are never released")
 	})
 
@@ -53,9 +58,9 @@ func RunIdempotencyStoreSuite(t *testing.T, newStores Factory) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		ctx := t.Context()
-		_, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), ttl)
+		_, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), lease)
 		require.NoError(t, err)
-		_, _, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashB, at(1), ttl)
+		_, _, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashB, at(1), lease)
 		require.ErrorIs(t, err, model.ErrIdempotencyConflict)
 	})
 
@@ -63,64 +68,117 @@ func RunIdempotencyStoreSuite(t *testing.T, newStores Factory) {
 		s := newStores(t)
 		a, b := newOrg(t, s), newOrg(t, s)
 		ctx := t.Context()
-		_, reserved, err := s.Idempotency.Reserve(ctx, a.ID, "SendMessage", "k1", hashA, at(0), ttl)
+		_, reserved, err := s.Idempotency.Reserve(ctx, a.ID, "SendMessage", "k1", hashA, at(0), lease)
 		require.NoError(t, err)
 		require.True(t, reserved)
-		_, reserved, err = s.Idempotency.Reserve(ctx, a.ID, "CreateDomain", "k1", hashB, at(0), ttl)
+		_, reserved, err = s.Idempotency.Reserve(ctx, a.ID, "CreateDomain", "k1", hashB, at(0), lease)
 		require.NoError(t, err)
 		assert.True(t, reserved, "another operation")
-		_, reserved, err = s.Idempotency.Reserve(ctx, b.ID, "SendMessage", "k1", hashB, at(0), ttl)
+		resB, reserved, err := s.Idempotency.Reserve(ctx, b.ID, "SendMessage", "k1", hashB, at(0), lease)
 		require.NoError(t, err)
 		assert.True(t, reserved, "another organization")
 
-		require.ErrorIs(t, s.Idempotency.Complete(ctx, b.ID, "SendMessage", "missing", "x", nil, at(1)), model.ErrNotFound)
-		require.NoError(t, s.Idempotency.Complete(ctx, b.ID, "SendMessage", "k1", "x", nil, at(1)))
-		rec, _, err := s.Idempotency.Reserve(ctx, a.ID, "SendMessage", "k1", hashA, at(2), ttl)
+		missing := resB
+		missing.Key = "missing"
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, b.ID, missing, "x", nil, at(1), retention), model.ErrNotFound)
+		require.NoError(t, s.Idempotency.Complete(ctx, b.ID, resB, "x", nil, at(1), retention))
+		rec, _, err := s.Idempotency.Reserve(ctx, a.ID, "SendMessage", "k1", hashA, at(2), lease)
 		require.NoError(t, err)
 		assert.Equal(t, model.IdempotencyInProgress, rec.State, "org B completing its key does not touch org A's")
+
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, a.ID, resB, "x", nil, at(3), retention), model.ErrInvalid,
+			"a reservation of another organization")
+		require.ErrorIs(t, s.Idempotency.Release(ctx, a.ID, resB), model.ErrInvalid)
 	})
 
 	t.Run("release allows retry", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		ctx := t.Context()
-		_, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), ttl)
+		res, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), lease)
 		require.NoError(t, err)
-		require.NoError(t, s.Idempotency.Release(ctx, org.ID, "SendMessage", "k1"))
-		require.ErrorIs(t, s.Idempotency.Release(ctx, org.ID, "SendMessage", "k1"), model.ErrNotFound)
-		_, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashB, at(1), ttl)
+		require.NoError(t, s.Idempotency.Release(ctx, org.ID, res))
+		require.ErrorIs(t, s.Idempotency.Release(ctx, org.ID, res), model.ErrNotFound)
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, org.ID, res, "x", nil, at(1), retention), model.ErrNotFound,
+			"a released reservation cannot be completed")
+		_, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashB, at(1), lease)
 		require.NoError(t, err)
 		assert.True(t, reserved, "a released key may be reused with another request")
 	})
 
-	t.Run("expired records are replaced", func(t *testing.T) {
+	t.Run("a stale reservation is taken over after its lease", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		ctx := t.Context()
-		_, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), time.Minute)
+		stale, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), time.Minute)
 		require.NoError(t, err)
-		require.NoError(t, s.Idempotency.Complete(ctx, org.ID, "SendMessage", "k1", "msg_X", nil, at(1)))
-		rec, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashB, at(60), time.Minute)
+		rec, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(59), time.Minute)
 		require.NoError(t, err)
-		assert.True(t, reserved)
-		assert.Equal(t, hashB, rec.RequestHash)
+		assert.False(t, reserved, "still blocked within the lease")
 		assert.Equal(t, model.IdempotencyInProgress, rec.State)
 
-		_, _, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k2", hashA, at(0), time.Minute)
+		retry, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(60), time.Minute)
 		require.NoError(t, err)
-		require.ErrorIs(t, s.Idempotency.Complete(ctx, org.ID, "SendMessage", "k2", "x", nil, at(61)), model.ErrNotFound,
-			"an expired reservation cannot be completed")
+		require.True(t, reserved, "the retry takes the key over once the lease ended")
+		sameTime(t, at(60), retry.CreatedAt)
+
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, org.ID, stale, "msg_stale", nil, at(61), retention), model.ErrNotFound,
+			"the stale request cannot complete the retry's reservation")
+		require.ErrorIs(t, s.Idempotency.Release(ctx, org.ID, stale), model.ErrNotFound,
+			"the stale request cannot release the retry's reservation")
+		require.NoError(t, s.Idempotency.Complete(ctx, org.ID, retry, "msg_retry", nil, at(62), retention))
+		rec, _, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(63), time.Minute)
+		require.NoError(t, err)
+		assert.Equal(t, "msg_retry", rec.ResourceID)
+	})
+
+	t.Run("completion starts the retention period", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		res, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(0), time.Minute)
+		require.NoError(t, err)
+		require.NoError(t, s.Idempotency.Complete(ctx, org.ID, res, "msg_X", nil, at(30), time.Hour))
+
+		rec, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashA, at(30).Add(59*time.Minute), time.Minute)
+		require.NoError(t, err)
+		assert.False(t, reserved, "replayed long after the lease")
+		assert.Equal(t, model.IdempotencyCompleted, rec.State)
+		_, _, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashB, at(30).Add(59*time.Minute), time.Minute)
+		require.ErrorIs(t, err, model.ErrIdempotencyConflict)
+
+		rec, reserved, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k1", hashB, at(30).Add(time.Hour), time.Minute)
+		require.NoError(t, err)
+		assert.True(t, reserved, "forgotten after the retention")
+		assert.Equal(t, hashB, rec.RequestHash)
+		assert.Equal(t, model.IdempotencyInProgress, rec.State)
+	})
+
+	t.Run("an expired reservation cannot be completed", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		res, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k2", hashA, at(0), time.Minute)
+		require.NoError(t, err)
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, org.ID, res, "x", nil, at(60), retention), model.ErrNotFound)
+		require.NoError(t, s.Idempotency.Release(ctx, org.ID, res), "an expired lease that was not taken over can be released")
 	})
 
 	t.Run("invalid input", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)
 		ctx := t.Context()
-		_, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "", hashA, at(0), ttl)
+		_, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "", hashA, at(0), lease)
 		require.ErrorIs(t, err, model.ErrInvalid)
-		_, _, err = s.Idempotency.Reserve(ctx, org.ID, "", "k", hashA, at(0), ttl)
+		_, _, err = s.Idempotency.Reserve(ctx, org.ID, "", "k", hashA, at(0), lease)
 		require.ErrorIs(t, err, model.ErrInvalid)
 		_, _, err = s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k", hashA, at(0), 0)
 		require.ErrorIs(t, err, model.ErrInvalid)
+
+		res, _, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k", hashA, at(0), lease)
+		require.NoError(t, err)
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, org.ID, res, "x", nil, at(1), 0), model.ErrInvalid)
+		require.ErrorIs(t, s.Idempotency.Complete(ctx, "", res, "x", nil, at(1), retention), model.ErrInvalid)
+		require.ErrorIs(t, s.Idempotency.Release(ctx, "", res), model.ErrInvalid)
 	})
 }

@@ -5,9 +5,14 @@ import (
 	"time"
 )
 
-// IdempotencyTTL is how long a completed idempotent result is replayed
-// (docs/API.md §2).
+// IdempotencyTTL is how long a completed idempotent result is replayed,
+// counted from completion (docs/API.md §2).
 const IdempotencyTTL = 24 * time.Hour
+
+// IdempotencyLease is how long a reservation blocks duplicates while its
+// request runs. It must exceed the longest request deadline; after it a
+// crashed or hung request no longer blocks retries.
+const IdempotencyLease = 5 * time.Minute
 
 // MaxIdempotencyKeyLen bounds idempotency keys.
 const MaxIdempotencyKeyLen = 255
@@ -45,14 +50,25 @@ type IdempotencyRecord struct {
 	// Response is the encoded response replayed for duplicates (set on
 	// completion).
 	Response []byte
-	// CreatedAt is the reservation time.
+	// CreatedAt is the reservation time. Together with the scope and
+	// RequestHash it identifies one reservation (see SameReservation).
 	CreatedAt time.Time
-	// ExpiresAt is when the record may be forgotten.
+	// ExpiresAt is the end of the reservation lease while in progress, and
+	// the end of the replay retention once completed. An expired record is
+	// treated as absent.
 	ExpiresAt time.Time
 }
 
 // Expired reports whether the record has expired at now.
 func (r IdempotencyRecord) Expired(now time.Time) bool { return !now.Before(r.ExpiresAt) }
+
+// SameReservation reports whether r and other are the same reservation: same
+// scope, request hash and reservation time. It fences a request whose lease
+// ran out and whose key was taken over by a retry.
+func (r IdempotencyRecord) SameReservation(other IdempotencyRecord) bool {
+	return r.OrgID == other.OrgID && r.Operation == other.Operation && r.Key == other.Key &&
+		r.RequestHash == other.RequestHash && r.CreatedAt.Equal(other.CreatedAt)
+}
 
 // ValidateIdempotencyKey checks that key is 1-255 printable ASCII characters.
 func ValidateIdempotencyKey(key string) error {

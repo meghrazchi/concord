@@ -138,6 +138,23 @@ func TestIdempotency(t *testing.T) {
 	assert.False(t, r.Expired(now))
 	assert.True(t, r.Expired(now.Add(time.Second)))
 
+	res := IdempotencyRecord{OrgID: "org_a", Operation: "SendMessage", Key: "k", RequestHash: RequestHash{1}, CreatedAt: now}
+	same := res
+	same.CreatedAt = now.In(time.FixedZone("x", 3600))
+	same.State, same.ExpiresAt, same.Response = IdempotencyCompleted, now.Add(time.Hour), []byte("r")
+	assert.True(t, res.SameReservation(same), "state, expiry, response and time zone do not matter")
+	for _, mutate := range []func(*IdempotencyRecord){
+		func(r *IdempotencyRecord) { r.OrgID = "org_b" },
+		func(r *IdempotencyRecord) { r.Operation = "CreateDomain" },
+		func(r *IdempotencyRecord) { r.Key = "k2" },
+		func(r *IdempotencyRecord) { r.RequestHash = RequestHash{2} },
+		func(r *IdempotencyRecord) { r.CreatedAt = now.Add(time.Nanosecond) },
+	} {
+		other := res
+		mutate(&other)
+		assert.False(t, res.SameReservation(other))
+	}
+
 	require.NoError(t, ValidateIdempotencyKey("order-1042-receipt"))
 	require.NoError(t, ValidateIdempotencyKey(strings.Repeat("k", 255)))
 	for _, bad := range []string{"", strings.Repeat("k", 256), "has space", "tab\t", "é", "nul\x00"} {
