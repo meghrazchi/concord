@@ -3,6 +3,7 @@ package webhookhttp_test
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,4 +107,59 @@ func TestPostHonorsTheDeadline(t *testing.T) {
 	_, err := p.Post(ctx, ports.WebhookRequest{URL: srv.URL, Body: []byte(`{}`)})
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// TestPostErrorsNeverNameTheHost is the regression test for transport
+// errors that carried the customer's host or address into the dispatcher's
+// logs: every failure is reduced to a fixed category.
+func TestPostErrorsNeverNameTheHost(t *testing.T) {
+	t.Parallel()
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(tlsSrv.Close)
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	dev := netguard.Policy{AllowPrivate: true}
+	for name, tc := range map[string]struct {
+		cfg      webhookhttp.Config
+		url      string
+		category string
+		secrets  []string
+	}{
+		"dns": {
+			cfg: webhookhttp.Config{Policy: dev}, url: "https://secret-tenant-host.invalid/hook?token=abc",
+			category: "dns lookup failed", secrets: []string{"secret-tenant-host", "token=abc"},
+		},
+		"tls hostname mismatch": {
+			cfg:      webhookhttp.Config{Policy: dev, RootCAs: pool(tlsSrv)},
+			url:      strings.Replace(tlsSrv.URL, "127.0.0.1", "localhost", 1) + "/hook?token=abc",
+			category: "tls handshake failed", secrets: []string{"localhost", "127.0.0.1", "token=abc"},
+		},
+		"tls unknown authority": {
+			cfg: webhookhttp.Config{Policy: dev}, url: tlsSrv.URL + "/hook",
+			category: "tls handshake failed", secrets: []string{"127.0.0.1", strings.TrimPrefix(tlsSrv.URL, "https://")},
+		},
+		"connect": {
+			cfg: webhookhttp.Config{Policy: dev, AllowHTTP: true}, url: closedURL + "/hook",
+			category: "connect failed", secrets: []string{strings.TrimPrefix(closedURL, "http://")},
+		},
+		"blocked": {
+			cfg: webhookhttp.Config{RootCAs: pool(tlsSrv)}, url: tlsSrv.URL + "/hook",
+			category: "blocked address", secrets: []string{"127.0.0.1"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, err := webhookhttp.New(tc.cfg).Post(ctx, ports.WebhookRequest{URL: tc.url, Body: []byte(`{}`)})
+			require.ErrorIs(t, err, model.ErrUnavailable)
+			if !errors.Is(err, context.DeadlineExceeded) { // a resolver without network may time out instead
+				assert.Contains(t, err.Error(), tc.category)
+			}
+			for _, s := range tc.secrets {
+				assert.NotContains(t, err.Error(), s)
+			}
+		})
+	}
 }

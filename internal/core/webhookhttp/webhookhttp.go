@@ -11,7 +11,9 @@
 //   - plain http is refused unless the policy allows private addresses
 //     (development).
 //
-// Errors never include the URL (it may carry tokens chosen by the customer).
+// Errors never include the URL, the host or the dialed address (the URL may
+// carry tokens chosen by the customer): transport failures are reduced to a
+// fixed category (dns, connect, tls, timeout, blocked).
 package webhookhttp
 
 import (
@@ -108,7 +110,7 @@ func (p *Poster) Post(ctx context.Context, req ports.WebhookRequest) (ports.Webh
 	}
 	resp, err := p.client.Do(hr)
 	if err != nil {
-		return ports.WebhookResponse{}, unavailable("no response", stripURL(err))
+		return ports.WebhookResponse{}, transportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()                                //nolint:gosec // close error is not actionable
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes)) //nolint:errcheck,gosec // the status is all that matters
@@ -119,12 +121,50 @@ func (p *Poster) schemeAllowed(scheme string) bool {
 	return scheme == "https" || (scheme == "http" && p.allowHTTP)
 }
 
-// stripURL removes the request URL from a client error (url.Error) so it
-// never reaches logs.
-func stripURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
+// transportError reduces a client error to a fixed category. The errors of
+// net/http, net and crypto/tls name the host, the dialed address or the
+// certificate's names, and the dispatcher logs this error, so only the
+// category and detail-free sentinels (ErrUnavailable, netguard.ErrBlocked,
+// the context errors) are kept.
+func transportError(err error) error {
+	switch {
+	case errors.Is(err, netguard.ErrBlocked):
+		return unavailable("blocked address", netguard.ErrBlocked)
+	case errors.Is(err, context.DeadlineExceeded):
+		return unavailable("timeout", context.DeadlineExceeded)
+	case errors.Is(err, context.Canceled):
+		return unavailable("canceled", context.Canceled)
 	}
-	return err
+	var (
+		dnsErr *net.DNSError
+		netErr net.Error
+		opErr  *net.OpError
+	)
+	switch {
+	case errors.As(err, &dnsErr):
+		return unavailable("dns lookup failed", nil)
+	case isTLSFailure(err):
+		return unavailable("tls handshake failed", nil)
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return unavailable("timeout", nil)
+	case errors.As(err, &opErr) && opErr.Op == "dial":
+		return unavailable("connect failed", nil)
+	default:
+		return unavailable("request failed", nil)
+	}
+}
+
+// isTLSFailure reports whether err is a failed TLS handshake or
+// certificate verification.
+func isTLSFailure(err error) bool {
+	var (
+		verifyErr  *tls.CertificateVerificationError
+		alertErr   tls.AlertError
+		hostErr    x509.HostnameError
+		authErr    x509.UnknownAuthorityError
+		invalidErr x509.CertificateInvalidError
+		recordErr  tls.RecordHeaderError
+	)
+	return errors.As(err, &verifyErr) || errors.As(err, &alertErr) || errors.As(err, &hostErr) ||
+		errors.As(err, &authErr) || errors.As(err, &invalidErr) || errors.As(err, &recordErr)
 }
