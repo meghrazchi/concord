@@ -14,6 +14,10 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - `domain.verified` and `domain.dns_degraded` webhooks, queued in the same transaction as the domain's status change.
 - DNS drift reconciler in the Mail Core: pending domains are re-checked with backoff until they verify, active domains every 6 h; status transitions are audited and reported to a `DomainEvents` hook (ADR-016 addendum, docs/DNS.md §2).
 - Sending from a `degraded_dns` domain is refused while its DKIM or return-path record is missing or wrong and allowed with a warning otherwise (including when a lookup failed temporarily).
+- KumoMTA delivery: `CONCORD_TRANSPORT_DRIVER=kumomta` injects each recipient through KumoMTA's HTTP API with a signed VERP return path on `bounce.<domain>` (`CONCORD_VERP_SECRETS`) and tenant, pool and stream metadata for shaping. Only failures that prove KumoMTA did not take the message are retried; production requires https and credentials.
+- `DeliveryEventService.RecordDeliveryResults`, a service-only RPC authorized by `CONCORD_SERVICE_TOKEN`: KumoMTA's delivery, deferral, bounce, expiration and feedback records become message events (and webhooks), bounces are classified by RFC 3463 status into hard, soft, block and policy, hard bounces are suppressed (platform-wide for invalid addresses) and complaints are suppressed for the tenant, idempotently and in one transaction per organization.
+- concord-worker serves `POST /kumomta/events` for KumoMTA's log hook (`CONCORD_KUMO_HOOK_SECRET`) and relays the records to the core.
+- `deploy/kumomta`: KumoMTA policy (`init.lua`), per-ISP `shaping.toml` and development egress pools; `make dev KUMO=1` runs KumoMTA and concord-worker in the local stack.
 
 ## [0.1.2] - 2026-12-05
 

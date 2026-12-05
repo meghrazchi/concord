@@ -142,7 +142,8 @@ Every service reads its configuration from environment variables with the `CONCO
 | :--- | :--- | :--- |
 | `CONCORD_STORE_DRIVER` | `memory` | `memory` (not allowed with `CONCORD_ENV=prod`); `postgres` (PostgreSQL 18 with row-level security; needs `CONCORD_DATABASE_URL` and a schema applied by `concord-core migrate`) |
 | `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` is accepted by validation but not implemented yet |
-| `CONCORD_DISPATCH_DRIVER` | empty | Empty: messages stay queued in the outbox. `inline`: an in-process outbox relay DKIM-signs each message and relays it over SMTP to `CONCORD_RELAY_ADDR` (needs `CONCORD_KEYS_DRIVER`). `nats` is planned and fails at startup |
+| `CONCORD_DISPATCH_DRIVER` | empty | Empty: messages stay queued in the outbox. `inline`: an in-process outbox relay DKIM-signs each message and hands it to the transport chosen by `CONCORD_TRANSPORT_DRIVER` (needs `CONCORD_KEYS_DRIVER`). `nats` is planned and fails at startup |
+| `CONCORD_TRANSPORT_DRIVER` | `smtp` | Next hop of `inline` dispatch. `smtp`: relay over SMTP to `CONCORD_RELAY_ADDR` (Mailpit locally). `kumomta`: inject each recipient through KumoMTA's HTTP API at `CONCORD_KUMOMTA_URL` with a signed VERP return path (needs `CONCORD_VERP_SECRETS`; in production also https, credentials and `CONCORD_SERVICE_TOKEN`) |
 | `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` (AES-256-GCM key encryption keys from `CONCORD_KEYS_LOCAL_KEKS`); `openbao` is planned and fails at startup |
 | `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `postgres` (table `message_blobs` under tenant row-level security; needs `CONCORD_DATABASE_URL`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
 | `CONCORD_DATABASE_URL` | empty | PostgreSQL connection string for the `postgres` drivers, connecting as `concord_app`. Required when either postgres driver is selected; never logged. Put the password in a mounted `PGPASSFILE`, not in the URL |
@@ -155,10 +156,15 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_KEYS_LOCAL_KEKS` | empty | Keyring of the `local` keys driver: `id:base64(32 bytes)`, comma-separated, current key first. Required with `CONCORD_KEYS_DRIVER=local` |
 | `CONCORD_RESOLVER_DRIVER` | `system` | `system` (recursive DNS, optionally through `CONCORD_RESOLVER_SERVER` as `host:port`); `static` (in-memory answers for tests; not allowed with `CONCORD_ENV=prod`) |
 | `CONCORD_SCAN_DRIVER` | `noop` | `noop` (no malware scan); `clamd` (needs `CONCORD_CLAMD_ADDR`, for example `tcp://clamav:3310`) |
-| `CONCORD_RELAY_ADDR` | empty | SMTP relay of `inline` dispatch (`host:port`). Required with `CONCORD_DISPATCH_DRIVER=inline` |
+| `CONCORD_RELAY_ADDR` | empty | SMTP relay of `inline` dispatch (`host:port`). Required with `CONCORD_DISPATCH_DRIVER=inline` and the `smtp` transport |
 | `CONCORD_RELAY_TLS` | `starttls` | `starttls`, `tls` (implicit), or `none` (not allowed with `CONCORD_ENV=prod`) |
 | `CONCORD_RELAY_USERNAME`, `CONCORD_RELAY_PASSWORD` | empty | Optional relay authentication |
 | `CONCORD_RELAY_HELLO_NAME` | host name | EHLO name sent to the relay |
+| `CONCORD_KUMOMTA_URL` | empty | KumoMTA HTTP listener of the `kumomta` transport, for example `https://kumomta:8000`. Must be https when `CONCORD_ENV=prod` |
+| `CONCORD_KUMOMTA_TOKEN` | empty | Bearer token for the injection API (KumoMTA's `KUMO_INJECT_TOKEN`). Or `CONCORD_KUMOMTA_USERNAME` and `CONCORD_KUMOMTA_PASSWORD` for basic auth, not both. One is required in production; credentials over plain http are refused there |
+| `CONCORD_KUMOMTA_TIMEOUT` | `30s` | Bound on one injection request. Only failures that prove KumoMTA did not take the message (refused connection, 429, 503) are retried, up to 3 attempts |
+| `CONCORD_VERP_SECRETS` | empty | Keyring of the signed VERP return paths: comma-separated secrets of at least 32 bytes, the signing one first (keep the old one listed for 3 days after a rotation so late bounces still verify). Required by the `kumomta` transport and by `CONCORD_SERVICE_TOKEN` |
+| `CONCORD_SERVICE_TOKEN` | empty | Shared secret (at least 32 bytes) that platform services present for service-only RPCs. Set, it enables `DeliveryEventService` (KumoMTA delivery results relayed by concord-worker). Tenant keys are never accepted there |
 | `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
 | `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
 | `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
@@ -168,7 +174,17 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_DNS_RECONCILE_POLL_INTERVAL`, `CONCORD_DNS_RECONCILE_CONCURRENCY` | `30s`, `4` | Idle wait between claims and domains checked at once per replica (1 to 64) |
 | `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
-Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
+`concord-worker` serves the KumoMTA log-hook endpoint `POST /kumomta/events` ([DELIVERABILITY.md §4.4](./DELIVERABILITY.md#44-feedback-loops--signals-ingested-automatically)):
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_KUMO_HOOK_SECRET` | empty | Bearer secret KumoMTA's log hook presents (KumoMTA's `KUMO_HOOK_SECRET`, at least 32 bytes). Empty disables the endpoint |
+| `CONCORD_CORE_URL` | empty | Mail Core base URL. Required with `CONCORD_KUMO_HOOK_SECRET` |
+| `CONCORD_SERVICE_TOKEN` | empty | The core's service token. Required with `CONCORD_KUMO_HOOK_SECRET` |
+
+`make dev KUMO=1` adds `deploy/compose/compose.kumomta.yaml`: KumoMTA (routed to Mailpit, so nothing leaves the machine) and concord-worker, with the core switched to the `kumomta` transport.
+
+Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_SERVICE_TOKEN`, `CONCORD_KUMO_HOOK_SECRET`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
 
 ## 4. Repository map
 
