@@ -38,7 +38,7 @@ func TestSubmitAccepted(t *testing.T) {
 	res, err := f.svc.SubmitMessage(ctxA(t), envelope(), iotest.OneByteReader(strings.NewReader(raw)))
 	require.NoError(t, err)
 	require.Len(t, res.Recipients, 2)
-	assert.Equal(t, raw, f.blob(t, orgA, res.MessageID), "raw bytes are stored unchanged")
+	assert.Equal(t, raw, f.blob(t, res.MessageID), "raw bytes are stored unchanged")
 
 	m, err := f.svc.GetMessage(ctxA(t), string(res.MessageID))
 	require.NoError(t, err)
@@ -109,9 +109,11 @@ func TestSubmitRewritesHeaders(t *testing.T) {
 		name, body string
 		wantBody   string
 	}{
-		{"bcc removed, folded too", "From: billing@acme.com\r\nBcc: secret@x.org,\r\n\tother@x.org\r\nTo: ana@example.org\r\n" +
-			"BCC: third@x.org\r\nMessage-ID: <m@acme.com>\r\nDate: Sat, 05 Dec 2026 09:59:00 +0000\r\n\r\nBcc: kept in the body\r\n",
-			"Bcc: kept in the body\r\n"},
+		{
+			"bcc removed, folded too", "From: billing@acme.com\r\nBcc: secret@x.org,\r\n\tother@x.org\r\nTo: ana@example.org\r\n" +
+				"BCC: third@x.org\r\nMessage-ID: <m@acme.com>\r\nDate: Sat, 05 Dec 2026 09:59:00 +0000\r\n\r\nBcc: kept in the body\r\n",
+			"Bcc: kept in the body\r\n",
+		},
 		{"missing message-id and date added", "From: billing@acme.com\r\nTo: ana@example.org\r\n\r\nHi\r\n", "Hi\r\n"},
 		{"header only", "From: billing@acme.com\r\nBcc: secret@x.org\r\n", ""},
 	}
@@ -121,7 +123,7 @@ func TestSubmitRewritesHeaders(t *testing.T) {
 			f := newFixture(t)
 			res, err := f.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader(tc.body))
 			require.NoError(t, err)
-			stored := f.blob(t, orgA, res.MessageID)
+			stored := f.blob(t, res.MessageID)
 			assert.NotContains(t, stored, "secret@x.org")
 			assert.NotContains(t, stored, "other@x.org")
 			assert.NotContains(t, stored, "third@x.org")
@@ -141,7 +143,7 @@ func TestSubmitRewritesHeaders(t *testing.T) {
 	f := newFixture(t)
 	res, err := f.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader("From: billing@acme.com\r\n\r\nHi\r\n"))
 	require.NoError(t, err)
-	assert.Contains(t, f.blob(t, orgA, res.MessageID), "Message-ID: <"+string(res.MessageID)+"@acme.com>\r\n")
+	assert.Contains(t, f.blob(t, res.MessageID), "Message-ID: <"+string(res.MessageID)+"@acme.com>\r\n")
 }
 
 func TestSubmitMarketingCompliant(t *testing.T) {

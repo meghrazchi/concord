@@ -77,6 +77,9 @@ var statusToProto = map[model.RecipientStatus]corev1.RecipientStatus{
 	model.RecipientRejected:   corev1.RecipientStatus_RECIPIENT_STATUS_REJECTED,
 }
 
+// typeToProto maps recipient types. model.RecipientEnvelope (raw SMTP
+// submissions) has no proto value yet and is returned as
+// RECIPIENT_TYPE_UNSPECIFIED until the proto gains RECIPIENT_TYPE_ENVELOPE.
 var typeToProto = map[model.RecipientType]corev1.RecipientType{
 	model.RecipientTo:  corev1.RecipientType_RECIPIENT_TYPE_TO,
 	model.RecipientCc:  corev1.RecipientType_RECIPIENT_TYPE_CC,

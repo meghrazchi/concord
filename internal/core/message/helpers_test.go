@@ -145,9 +145,9 @@ func request() *message.SendRequest {
 	}
 }
 
-func (f *fixture) blob(t *testing.T, org model.OrgID, id model.MessageID) string {
+func (f *fixture) blob(t *testing.T, id model.MessageID) string {
 	t.Helper()
-	rc, err := f.blobs.Get(t.Context(), org, message.BlobKey(id))
+	rc, err := f.blobs.Get(t.Context(), orgA, message.BlobKey(id))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, rc.Close()) }()
 	b, err := io.ReadAll(rc)

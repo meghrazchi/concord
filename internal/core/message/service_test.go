@@ -58,7 +58,7 @@ func TestSendMessageAccepted(t *testing.T) {
 	assert.Equal(t, model.RecipientBcc, m.Recipients[2].Type)
 	assert.Len(t, m.SubjectSHA256, 32)
 
-	content := f.blob(t, orgA, res.MessageID)
+	content := f.blob(t, res.MessageID)
 	assert.Equal(t, int64(len(content)), m.SizeBytes)
 	assert.NotContains(t, content, "audit@example.net", "Bcc never appears in headers")
 	assert.Contains(t, content, "Message-ID: <"+string(res.MessageID)+"@acme.com>")
@@ -128,7 +128,7 @@ func TestGolden(t *testing.T) {
 			mutate(req)
 			res, err := f.svc.SendMessage(ctxA(t), req)
 			require.NoError(t, err)
-			got := f.blob(t, orgA, res.MessageID)
+			got := f.blob(t, res.MessageID)
 			for _, line := range strings.Split(got, "\r\n") {
 				assert.LessOrEqual(t, len(line), 78, "line too long: %q", line)
 				assert.NotContains(t, line, "\n")
@@ -159,7 +159,7 @@ func TestSubjectRoundTrip(t *testing.T) {
 			req.Subject = subject
 			res, err := f.svc.SendMessage(ctxA(t), req)
 			require.NoError(t, err)
-			raw := f.blob(t, orgA, res.MessageID)
+			raw := f.blob(t, res.MessageID)
 			for _, line := range strings.Split(raw, "\r\n") {
 				assert.LessOrEqual(t, len(line), 78)
 			}
