@@ -80,6 +80,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` is accepted by validation but not implemented yet |
 | `CONCORD_DISPATCH_DRIVER` | empty | `inline` and `nats` are planned; selecting one fails at startup until it exists |
 | `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` and `openbao` are planned and fail at startup until they exist |
+| `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
 
 Secrets are never passed in these variables; drivers that need credentials will read them from mounted files.
 

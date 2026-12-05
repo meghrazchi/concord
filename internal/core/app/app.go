@@ -9,6 +9,7 @@
 //	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey (not yet available)
 //	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline, nats (not yet available)
 //	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local, openbao (not yet available)
+//	CONCORD_BLOB_DRIVER       memory (default) | s3 (not yet available)
 //
 // memory drivers are for tests and local development and are rejected when
 // CONCORD_ENV=prod.
@@ -26,6 +27,7 @@ import (
 	"slices"
 	"strings"
 
+	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
@@ -45,6 +47,7 @@ var (
 	rateLimitDrivers = []string{ratememory.Name, "valkey"}
 	dispatchDrivers  = []string{"inline", "nats"}
 	keysDrivers      = []string{keysmemory.Name, "local", "openbao"}
+	blobDrivers      = []string{blobmemory.Name, "s3"}
 )
 
 // Config is the Mail Core configuration.
@@ -61,31 +64,39 @@ type Config struct {
 	// KeysDriver selects the KeyManager (CONCORD_KEYS_DRIVER); empty disables
 	// envelope encryption.
 	KeysDriver string `env:"KEYS_DRIVER"`
+	// BlobDriver selects the BlobStore for raw message content
+	// (CONCORD_BLOB_DRIVER).
+	BlobDriver string `env:"BLOB_DRIVER" envDefault:"memory"`
 }
 
 // Validate checks driver names and environment rules.
 func (c *Config) Validate() error {
+	checks := []struct {
+		variable, value string
+		names           []string
+		optional        bool
+		prodReason      string // set when the memory driver is refused in prod
+	}{
+		{"STORE_DRIVER", c.StoreDriver, storeDrivers, false, ""},
+		{"RATELIMIT_DRIVER", c.RateLimitDriver, rateLimitDrivers, false, " (limits would be per instance)"},
+		{"DISPATCH_DRIVER", c.DispatchDriver, dispatchDrivers, true, ""},
+		{"KEYS_DRIVER", c.KeysDriver, keysDrivers, true, " (keys are lost on restart)"},
+		{"BLOB_DRIVER", c.BlobDriver, blobDrivers, false, " (content is lost on restart)"},
+	}
 	var errs []error
-	if !slices.Contains(storeDrivers, c.StoreDriver) {
-		errs = append(errs, config.Invalid("STORE_DRIVER", "must be one of "+strings.Join(storeDrivers, ", ")))
-	}
-	if c.StoreDriver == memory.Name && c.Env == config.EnvProd {
-		errs = append(errs, config.Invalid("STORE_DRIVER", "memory is not allowed when CONCORD_ENV=prod"))
-	}
-	if !slices.Contains(rateLimitDrivers, c.RateLimitDriver) {
-		errs = append(errs, config.Invalid("RATELIMIT_DRIVER", "must be one of "+strings.Join(rateLimitDrivers, ", ")))
-	}
-	if c.RateLimitDriver == ratememory.Name && c.Env == config.EnvProd {
-		errs = append(errs, config.Invalid("RATELIMIT_DRIVER", "memory is not allowed when CONCORD_ENV=prod (limits would be per instance)"))
-	}
-	if c.DispatchDriver != "" && !slices.Contains(dispatchDrivers, c.DispatchDriver) {
-		errs = append(errs, config.Invalid("DISPATCH_DRIVER", "must be empty or one of "+strings.Join(dispatchDrivers, ", ")))
-	}
-	if c.KeysDriver != "" && !slices.Contains(keysDrivers, c.KeysDriver) {
-		errs = append(errs, config.Invalid("KEYS_DRIVER", "must be empty or one of "+strings.Join(keysDrivers, ", ")))
-	}
-	if c.KeysDriver == keysmemory.Name && c.Env == config.EnvProd {
-		errs = append(errs, config.Invalid("KEYS_DRIVER", "memory is not allowed when CONCORD_ENV=prod (keys are lost on restart)"))
+	for _, ch := range checks {
+		switch {
+		case ch.optional && ch.value == "":
+			continue
+		case !slices.Contains(ch.names, ch.value):
+			prefix := "must be one of "
+			if ch.optional {
+				prefix = "must be empty or one of "
+			}
+			errs = append(errs, config.Invalid(ch.variable, prefix+strings.Join(ch.names, ", ")))
+		case ch.value == memory.Name && c.Env == config.EnvProd:
+			errs = append(errs, config.Invalid(ch.variable, "memory is not allowed when CONCORD_ENV=prod"+ch.prodReason))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -108,6 +119,8 @@ type Drivers struct {
 	Dispatcher ports.Dispatcher
 	// Keys is nil when envelope encryption is disabled.
 	Keys ports.KeyManager
+	// Blobs stores raw message content.
+	Blobs ports.BlobStore
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -129,6 +142,9 @@ func Build(ctx context.Context, cfg Config) (Drivers, error) {
 		return Drivers{}, err
 	}
 	if d.Keys, err = buildKeys(cfg.KeysDriver); err != nil {
+		return Drivers{}, err
+	}
+	if d.Blobs, err = buildBlobs(cfg.BlobDriver); err != nil {
 		return Drivers{}, err
 	}
 	return d, nil
@@ -153,6 +169,16 @@ func buildKeys(name string) (ports.KeyManager, error) {
 		return k, nil
 	}
 	return nil, checkPlanned("CONCORD_KEYS_DRIVER", name, keysDrivers)
+}
+
+func buildBlobs(name string) (ports.BlobStore, error) {
+	if name == blobmemory.Name {
+		return blobmemory.New(), nil
+	}
+	if err := checkPlanned("CONCORD_BLOB_DRIVER", name, blobDrivers); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("CONCORD_BLOB_DRIVER: a driver is required")
 }
 
 func buildStores(_ context.Context, name string) (ports.Stores, ports.Transactor, ports.Pinger, error) {
@@ -194,7 +220,7 @@ func Setup(cfg Config) service.Setup {
 		deps.OnShutdown(d.Close)
 		deps.Logger.InfoContext(ctx, "drivers ready",
 			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
-			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver)
+			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver)
 		return http.NewServeMux(), nil
 	}
 }

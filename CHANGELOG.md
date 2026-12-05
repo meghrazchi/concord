@@ -11,3 +11,5 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - Platform packages: configuration, structured logging with redaction, OpenTelemetry, health endpoints, graceful HTTP server lifecycle, and API key parsing.
 - Service entry points in `cmd/` and the `concordctl` CLI skeleton.
 - CI workflows, the git flow release check, and the tag-on-merge release pipeline.
+- `BlobStore` port for raw message content, with a memory driver, contract suite and `CONCORD_BLOB_DRIVER`.
+- Principal context helpers and the `Authenticator` interface for Mail Core RPC handlers.
