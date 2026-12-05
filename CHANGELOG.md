@@ -7,7 +7,7 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 ### Added
 
 - DNS drift reconciler in the Mail Core: pending domains are re-checked with backoff until they verify, active domains every 6 h; status transitions are audited and reported to a `DomainEvents` hook (ADR-016 addendum, docs/DNS.md §2).
-- Sending from a `degraded_dns` domain is refused while its DKIM or return-path record fails and allowed with a warning otherwise.
+- Sending from a `degraded_dns` domain is refused while its DKIM or return-path record is missing or wrong and allowed with a warning otherwise (including when a lookup failed temporarily).
 
 ## [0.1.2] - 2026-12-05
 

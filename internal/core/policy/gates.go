@@ -90,13 +90,25 @@ func (g DomainGate) Check(ctx context.Context, e *Evaluation) error {
 // blockingPurposes are the records without which mail from a domain fails
 // authentication: DKIM (no aligned signature) and the return-path (no
 // aligned SPF, and bounces are lost). A degraded_dns domain whose stored
-// checks do not verify every one of them may not send; a domain degraded by
-// any other record (SPF include, DMARC, ownership) sends with a warning
+// checks found one of them missing or wrong may not send; a domain degraded
+// by any other record (SPF include, DMARC, ownership) sends with a warning
 // (docs/DELIVERABILITY.md §2, gate 2).
 var blockingPurposes = []model.DNSRecordPurpose{model.DNSDKIM, model.DNSReturnPath}
 
+// definitiveFailure reports whether a check found the record absent or
+// wrong. A temporary lookup error (or a check that never ran) says nothing
+// about the record: like the reconciler, which never degrades a domain on
+// one, the gate does not refuse on it.
+func definitiveFailure(s model.DNSCheckStatus) bool {
+	return s == model.DNSCheckMissing || s == model.DNSCheckMismatch
+}
+
 // degraded applies gate 2 to a degraded_dns domain from its last stored
-// checks. It fails closed: no stored check of a blocking purpose blocks.
+// checks. A blocking record found missing or wrong refuses the message;
+// one whose lookup failed temporarily does not (the record was verified
+// when the domain last became active, and a resolver hiccup on our side
+// must not turn into a permanent 550). It fails closed when no check of a
+// blocking purpose was ever stored.
 func (g DomainGate) degraded(ctx context.Context, e *Evaluation, d model.Domain) error {
 	checks, err := g.Domains.ListDNSChecks(ctx, e.Input.Principal.OrgID, d.ID)
 	if err != nil {
@@ -110,7 +122,7 @@ func (g DomainGate) degraded(ctx context.Context, e *Evaluation, d model.Domain)
 				continue
 			}
 			found = true
-			if c.Status != model.DNSCheckVerified {
+			if definitiveFailure(c.Status) {
 				return reject(reason.DomainNotVerified, "domain "+d.Name+" fails its "+string(purpose)+
 					" DNS check ("+string(c.Status)+" at "+c.Record.Name+"); fix the record and verify the domain before sending")
 			}

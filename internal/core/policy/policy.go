@@ -149,7 +149,7 @@ type Warning string
 // Warnings.
 const (
 	// WarnDomainDNSDegraded: the sending domain is degraded_dns, but its
-	// DKIM and return-path records still verify.
+	// last check found no DKIM or return-path record missing or wrong.
 	WarnDomainDNSDegraded Warning = "domain_dns_degraded"
 )
 

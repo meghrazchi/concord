@@ -622,7 +622,14 @@ func TestDegradedDomain(t *testing.T) {
 		{"optional records are ignored", verified, ""},
 		{"dkim mismatch blocks", with(3, model.DNSCheckMismatch), "fails its dkim DNS check (mismatch"},
 		{"return path missing blocks", with(4, model.DNSCheckMissing), "fails its return_path DNS check"},
-		{"dkim lookup error blocks", with(2, model.DNSCheckError), "dkim"},
+		{"dkim lookup error warns", with(2, model.DNSCheckError), ""},
+		{"return path lookup error warns", with(4, model.DNSCheckError), ""},
+		{"pending dkim check warns", with(3, model.DNSCheckPending), ""},
+		{"a lookup error does not hide a mismatch", func() []model.DNSCheck {
+			out := with(2, model.DNSCheckError)
+			out[3].Status = model.DNSCheckMismatch
+			return out
+		}(), "fails its dkim DNS check (mismatch"},
 		{"no stored checks blocks", nil, "has no verified dkim DNS record"},
 		{"no return path check blocks", verified[:4], "has no verified return_path DNS record"},
 	}
