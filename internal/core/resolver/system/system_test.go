@@ -1,0 +1,211 @@
+package system_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/resolver/system"
+)
+
+// fakeDNS is a minimal UDP DNS server answering from fixed tables.
+type fakeDNS struct {
+	txt   map[string][]string
+	mx    map[string][]dnsmessage.MXResource
+	cname map[string]string
+	fail  map[string]bool // SERVFAIL
+	drop  map[string]bool // never answer (timeout)
+}
+
+func (f *fakeDNS) serve(t *testing.T) string {
+	t.Helper()
+	var lc net.ListenConfig
+	pc, err := lc.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			resp, ok := f.answer(buf[:n])
+			if !ok {
+				continue
+			}
+			_, _ = pc.WriteTo(resp, addr)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func (f *fakeDNS) answer(req []byte) ([]byte, bool) {
+	var p dnsmessage.Parser
+	hdr, err := p.Start(req)
+	if err != nil {
+		return nil, false
+	}
+	q, err := p.Question()
+	if err != nil {
+		return nil, false
+	}
+	name := strings.ToLower(q.Name.String())
+	if f.drop[name] {
+		return nil, false
+	}
+	rh := dnsmessage.Header{ID: hdr.ID, Response: true, RecursionAvailable: true, RecursionDesired: hdr.RecursionDesired}
+	switch {
+	case f.fail[name]:
+		rh.RCode = dnsmessage.RCodeServerFailure
+	case !f.known(name):
+		rh.RCode = dnsmessage.RCodeNameError
+	}
+	b := dnsmessage.NewBuilder(nil, rh)
+	b.EnableCompression()
+	_ = b.StartQuestions()
+	_ = b.Question(q)
+	_ = b.StartAnswers()
+	if rh.RCode == dnsmessage.RCodeSuccess {
+		rr := dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 60}
+		switch q.Type {
+		case dnsmessage.TypeTXT:
+			for _, v := range f.txt[name] {
+				_ = b.TXTResource(rr, dnsmessage.TXTResource{TXT: []string{v}})
+			}
+		case dnsmessage.TypeMX:
+			for _, v := range f.mx[name] {
+				_ = b.MXResource(rr, v)
+			}
+		case dnsmessage.TypeCNAME, dnsmessage.TypeA:
+			if target, ok := f.cname[name]; ok {
+				_ = b.CNAMEResource(rr, dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(target)})
+				if q.Type == dnsmessage.TypeA {
+					tr := rr
+					tr.Name = dnsmessage.MustNewName(target)
+					_ = b.AResource(tr, dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}})
+				}
+			} else if q.Type == dnsmessage.TypeA {
+				_ = b.AResource(rr, dnsmessage.AResource{A: [4]byte{192, 0, 2, 2}})
+			}
+		default:
+		}
+	}
+	out, err := b.Finish()
+	return out, err == nil
+}
+
+func (f *fakeDNS) known(name string) bool {
+	_, a := f.txt[name]
+	_, b := f.mx[name]
+	_, c := f.cname[name]
+	return a || b || c
+}
+
+func newServer(t *testing.T) *system.Resolver {
+	t.Helper()
+	f := &fakeDNS{
+		txt: map[string][]string{
+			"acme.test.":       {"v=spf1 include:spf.concord.example ~all", "google-site-verification=x"},
+			"empty.acme.test.": {},
+		},
+		mx: map[string][]dnsmessage.MXResource{
+			"acme.test.": {
+				{Pref: 20, MX: dnsmessage.MustNewName("mx2.concord.example.")},
+				{Pref: 10, MX: dnsmessage.MustNewName("mx1.concord.example.")},
+			},
+			"nomx.acme.test.": {},
+		},
+		cname: map[string]string{"bounce.acme.test.": "bounce.concord.example."},
+		fail:  map[string]bool{"broken.acme.test.": true},
+		drop:  map[string]bool{"slow.acme.test.": true},
+	}
+	return system.New(system.Config{Server: f.serve(t), Timeout: 300 * time.Millisecond})
+}
+
+func TestLookups(t *testing.T) {
+	t.Parallel()
+	r := newServer(t)
+	ctx := t.Context()
+
+	txt, err := r.LookupTXT(ctx, "ACME.test")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"v=spf1 include:spf.concord.example ~all", "google-site-verification=x"}, txt)
+
+	mx, err := r.LookupMX(ctx, "acme.test.")
+	require.NoError(t, err)
+	assert.Equal(t, []model.MX{{Host: "mx1.concord.example", Preference: 10}, {Host: "mx2.concord.example", Preference: 20}}, mx)
+
+	cname, err := r.LookupCNAME(ctx, "bounce.acme.test")
+	require.NoError(t, err)
+	assert.Equal(t, "bounce.concord.example", cname)
+}
+
+func TestErrors(t *testing.T) {
+	t.Parallel()
+	r := newServer(t)
+	tests := []struct {
+		name   string
+		lookup func(context.Context, string) error
+		host   string
+		want   error
+	}{
+		{"txt nxdomain", txt(r), "missing.acme.test", model.ErrNotFound},
+		{"txt no records", txt(r), "empty.acme.test", model.ErrNotFound},
+		{"txt servfail", txt(r), "broken.acme.test", model.ErrUnavailable},
+		{"txt timeout", txt(r), "slow.acme.test", model.ErrUnavailable},
+		{"txt invalid name", txt(r), "", model.ErrInvalid},
+		{"txt long name", txt(r), strings.Repeat("a.", 130) + "test", model.ErrInvalid},
+		{"mx nxdomain", mx(r), "missing.acme.test", model.ErrNotFound},
+		{"mx no records", mx(r), "nomx.acme.test", model.ErrNotFound},
+		{"mx servfail", mx(r), "broken.acme.test", model.ErrUnavailable},
+		{"mx invalid", mx(r), "a b", model.ErrInvalid},
+		{"cname none", cname(r), "empty.acme.test", model.ErrNotFound},
+		{"cname nxdomain", cname(r), "missing.acme.test", model.ErrNotFound},
+		{"cname servfail", cname(r), "broken.acme.test", model.ErrUnavailable},
+		{"cname invalid", cname(r), "\x00", model.ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := tt.lookup(t.Context(), tt.host)
+			require.ErrorIs(t, err, tt.want)
+			assert.NotContains(t, err.Error(), "127.0.0.1", "server details are not leaked")
+		})
+	}
+}
+
+func TestCanceled(t *testing.T) {
+	t.Parallel()
+	r := newServer(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := r.LookupTXT(ctx, "acme.test")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, errors.Is(err, model.ErrNotFound))
+}
+
+func TestDefaults(t *testing.T) {
+	t.Parallel()
+	require.NotNil(t, system.New(system.Config{}))
+}
+
+func txt(r *system.Resolver) func(context.Context, string) error {
+	return func(ctx context.Context, n string) error { _, err := r.LookupTXT(ctx, n); return err }
+}
+
+func mx(r *system.Resolver) func(context.Context, string) error {
+	return func(ctx context.Context, n string) error { _, err := r.LookupMX(ctx, n); return err }
+}
+
+func cname(r *system.Resolver) func(context.Context, string) error {
+	return func(ctx context.Context, n string) error { _, err := r.LookupCNAME(ctx, n); return err }
+}
