@@ -133,7 +133,7 @@ func TestSubmitAllowedFrom(t *testing.T) {
 	p.AllowedFrom = "billing@acme.com"
 	ctx := rpc.WithPrincipal(t.Context(), p)
 	_, err := f.svc.SubmitMessage(ctx, envelope(), strings.NewReader(raw))
-	requireReason(t, err, reason.DomainNotAligned) // the envelope sender differs
+	requireReason(t, err, reason.UnauthorizedScope) // the envelope sender differs
 
 	env := envelope()
 	env.MailFrom = "billing@acme.com"

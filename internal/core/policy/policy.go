@@ -7,7 +7,13 @@
 // whole message with a *model.RejectionError carrying a stable reason code,
 // or refuses individual recipients (suppression), in which case evaluation
 // continues with the remaining recipients. When no recipient is left the
-// remaining gates are skipped and no quota is consumed. Gates are
+// remaining gates are skipped and no quota is consumed.
+//
+// The limiter cannot give units back, so every gate that spends nothing
+// (trust tier, scan) runs before the first limiter call, and the limiters run
+// from the narrowest to the widest: MCP credential budget, probation cap,
+// organization hourly rate, organization daily quota. A refusal by one of
+// them leaves every wider counter untouched. Gates are
 // deterministic given their dependencies and fail closed: a dependency error
 // is an UNAVAILABLE rejection, never a pass.
 package policy
@@ -209,10 +215,12 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 		ScopeGate{},
 		ComplianceGate{},
 		SuppressionGate{Suppressions: deps.Suppressions},
-		RateGate{Limiter: deps.Limiter, HourlyLimit: cfg.OrgHourlyLimit},
-		MCPBudgetGate{Limiter: deps.Limiter, Budget: cfg.MCPHourlyBudget},
-		TrustTierGate{Limiter: deps.Limiter, ProbationDailyCap: cfg.ProbationDailyCap},
+		TrustTierGate{},
 		ScanGate{Scanner: deps.Scanner},
+		MCPBudgetGate{Limiter: deps.Limiter, Budget: cfg.MCPHourlyBudget},
+		ProbationGate{Limiter: deps.Limiter, DailyCap: cfg.ProbationDailyCap},
+		HourlyRateGate{Limiter: deps.Limiter, HourlyLimit: cfg.OrgHourlyLimit},
+		DailyQuotaGate{Limiter: deps.Limiter},
 	}}, nil
 }
 

@@ -14,7 +14,9 @@ import (
 )
 
 // BindingGate enforces the credential's bindings: AllowedFrom (the only
-// sender address, header and envelope) and DomainID (the only domain).
+// sender address, header and envelope) and DomainID (the only domain). It is
+// the credential gate of docs/DELIVERABILITY.md §2, so a binding violation is
+// UNAUTHORIZED_SCOPE on every path, like model.ErrPermissionDenied.
 type BindingGate struct {
 	// Domains loads the bound domain.
 	Domains DomainReader
@@ -30,7 +32,7 @@ func (g BindingGate) Check(ctx context.Context, e *Evaluation) error {
 		allowed, err := model.NormalizeEmail(p.AllowedFrom)
 		if err != nil || !strings.EqualFold(allowed, e.Input.From) ||
 			(e.Input.EnvelopeFrom != "" && !strings.EqualFold(allowed, e.Input.EnvelopeFrom)) {
-			return reject(reason.DomainNotAligned, "this key may only send from its allowed sender address")
+			return reject(reason.UnauthorizedScope, "this key may only send from its allowed sender address")
 		}
 	}
 	if p.DomainID == "" {
@@ -39,12 +41,12 @@ func (g BindingGate) Check(ctx context.Context, e *Evaluation) error {
 	d, err := g.Domains.GetDomain(ctx, p.OrgID, p.DomainID)
 	switch {
 	case errors.Is(err, model.ErrNotFound):
-		return reject(reason.DomainNotAligned, "the domain this key is bound to no longer exists")
+		return reject(reason.UnauthorizedScope, "the domain this key is bound to no longer exists")
 	case err != nil:
 		return unavailable("bound domain", err)
 	}
 	if !aligned(e.Input.From, d.Name) || (e.Input.EnvelopeFrom != "" && !aligned(e.Input.EnvelopeFrom, d.Name)) {
-		return reject(reason.DomainNotAligned, "this key may only send from "+d.Name)
+		return reject(reason.UnauthorizedScope, "this key may only send from "+d.Name)
 	}
 	return nil
 }
@@ -174,9 +176,9 @@ func consume(ctx context.Context, l ports.RateLimiter, key string, limit ports.R
 	}
 }
 
-// RateGate enforces the organization's hourly rate and daily quota
-// (recipients across all streams).
-type RateGate struct {
+// HourlyRateGate enforces the organization's hourly rate (recipients across
+// all streams).
+type HourlyRateGate struct {
 	// Limiter counts units.
 	Limiter ports.RateLimiter
 	// HourlyLimit is the recipients per hour.
@@ -184,17 +186,29 @@ type RateGate struct {
 }
 
 // Name implements Gate.
-func (RateGate) Name() string { return "rate" }
+func (HourlyRateGate) Name() string { return "hourly_rate" }
 
 // Check implements Gate.
-func (g RateGate) Check(ctx context.Context, e *Evaluation) error {
-	n, org := len(e.Accepted()), string(e.Organization.ID)
-	if err := consume(ctx, g.Limiter, "org:"+org+":send:hour",
-		ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, n, reason.RateLimited, "hourly send rate"); err != nil {
-		return err
-	}
-	return consume(ctx, g.Limiter, "org:"+org+":send:day",
-		ports.RateLimit{Limit: e.Organization.DailySendQuota, Window: 24 * time.Hour}, n, reason.QuotaExceeded, "daily send quota")
+func (g HourlyRateGate) Check(ctx context.Context, e *Evaluation) error {
+	return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":send:hour",
+		ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, len(e.Accepted()), reason.RateLimited, "hourly send rate")
+}
+
+// DailyQuotaGate enforces the organization's daily quota
+// (Organization.DailySendQuota, recipients across all streams).
+type DailyQuotaGate struct {
+	// Limiter counts units.
+	Limiter ports.RateLimiter
+}
+
+// Name implements Gate.
+func (DailyQuotaGate) Name() string { return "daily_quota" }
+
+// Check implements Gate.
+func (g DailyQuotaGate) Check(ctx context.Context, e *Evaluation) error {
+	return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":send:day",
+		ports.RateLimit{Limit: e.Organization.DailySendQuota, Window: 24 * time.Hour}, len(e.Accepted()),
+		reason.QuotaExceeded, "daily send quota")
 }
 
 // MCPBudgetGate limits the recipients an MCP credential may send to per
@@ -219,30 +233,41 @@ func (g MCPBudgetGate) Check(ctx context.Context, e *Evaluation) error {
 		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(e.Accepted()), reason.QuotaExceeded, "MCP send budget")
 }
 
-// TrustTierGate applies the organization's trust tier: suspended tenants
-// cannot send and probation tenants have a small daily cap.
-type TrustTierGate struct {
-	// Limiter counts units.
-	Limiter ports.RateLimiter
-	// ProbationDailyCap is the recipients per day in probation.
-	ProbationDailyCap int
-}
+// TrustTierGate refuses organizations whose trust tier is suspended. It
+// spends nothing.
+type TrustTierGate struct{}
 
 // Name implements Gate.
 func (TrustTierGate) Name() string { return "trust_tier" }
 
 // Check implements Gate.
-func (g TrustTierGate) Check(ctx context.Context, e *Evaluation) error {
-	switch e.Organization.TrustTier {
-	case model.TrustSuspended:
+func (TrustTierGate) Check(_ context.Context, e *Evaluation) error {
+	if e.Organization.TrustTier == model.TrustSuspended {
 		return reject(reason.SendingPaused, "sending is suspended for this organization; contact support")
-	case model.TrustProbation:
-		return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":probation:day",
-			ports.RateLimit{Limit: g.ProbationDailyCap, Window: 24 * time.Hour}, len(e.Accepted()),
-			reason.QuotaExceeded, "probation daily cap")
-	default:
+	}
+	return nil
+}
+
+// ProbationGate applies the small daily cap of organizations in the
+// probation trust tier.
+type ProbationGate struct {
+	// Limiter counts units.
+	Limiter ports.RateLimiter
+	// DailyCap is the recipients per day in probation.
+	DailyCap int
+}
+
+// Name implements Gate.
+func (ProbationGate) Name() string { return "probation" }
+
+// Check implements Gate.
+func (g ProbationGate) Check(ctx context.Context, e *Evaluation) error {
+	if e.Organization.TrustTier != model.TrustProbation {
 		return nil
 	}
+	return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":probation:day",
+		ports.RateLimit{Limit: g.DailyCap, Window: 24 * time.Hour}, len(e.Accepted()),
+		reason.QuotaExceeded, "probation daily cap")
 }
 
 // ScanGate scans the message for malware.

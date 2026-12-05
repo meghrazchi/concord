@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,7 +181,7 @@ func TestGateOrder(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{
 		"binding", "domain", "alignment", "scope", "compliance", "suppression",
-		"rate", "mcp_budget", "trust_tier", "scan",
+		"trust_tier", "scan", "mcp_budget", "probation", "hourly_rate", "daily_quota",
 	}, newEnv().engine(t).Gates())
 }
 
@@ -238,22 +239,22 @@ func TestMessageGates(t *testing.T) {
 		reason reason.Reason
 		cause  bool // the dependency error stays in the chain
 	}{
-		{"allowed from mismatch", func(_ *env, in *policy.Input) { in.Principal.AllowedFrom = "other@acme.com" }, reason.DomainNotAligned, false},
-		{"allowed from invalid", func(_ *env, in *policy.Input) { in.Principal.AllowedFrom = "not an address" }, reason.DomainNotAligned, false},
+		{"allowed from mismatch", func(_ *env, in *policy.Input) { in.Principal.AllowedFrom = "other@acme.com" }, reason.UnauthorizedScope, false},
+		{"allowed from invalid", func(_ *env, in *policy.Input) { in.Principal.AllowedFrom = "not an address" }, reason.UnauthorizedScope, false},
 		{"allowed from envelope mismatch", func(_ *env, in *policy.Input) {
 			in.Principal.AllowedFrom = "billing@acme.com"
 			in.EnvelopeFrom = "bounce@acme.com"
-		}, reason.DomainNotAligned, false},
-		{"bound domain missing", func(_ *env, in *policy.Input) { in.Principal.DomainID = "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2Z" }, reason.DomainNotAligned, false},
+		}, reason.UnauthorizedScope, false},
+		{"bound domain missing", func(_ *env, in *policy.Input) { in.Principal.DomainID = "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2Z" }, reason.UnauthorizedScope, false},
 		{"bound domain lookup fails", func(e *env, in *policy.Input) {
 			in.Principal.DomainID = domID
 			e.domains.getErr = errBoom
 		}, reason.Unavailable, true},
-		{"bound to other domain", func(_ *env, in *policy.Input) { in.Principal.DomainID = dom2ID }, reason.DomainNotAligned, false},
+		{"bound to other domain", func(_ *env, in *policy.Input) { in.Principal.DomainID = dom2ID }, reason.UnauthorizedScope, false},
 		{"bound domain envelope mismatch", func(_ *env, in *policy.Input) {
 			in.Principal.DomainID = domID
 			in.EnvelopeFrom = "x@pending.io"
-		}, reason.DomainNotAligned, false},
+		}, reason.UnauthorizedScope, false},
 		{"unknown domain", func(_ *env, in *policy.Input) { in.From = "a@unknown.org" }, reason.DomainNotAligned, false},
 		{"domain lookup fails", func(e *env, _ *policy.Input) { e.domains.byNameErr = errBoom }, reason.Unavailable, true},
 		{"domain not verified", func(_ *env, in *policy.Input) { in.From = "a@pending.io" }, reason.DomainNotVerified, false},
@@ -441,7 +442,7 @@ func TestPrecedence(t *testing.T) {
 	in.Stream = model.StreamMarketing
 	e.scanner.res = ports.ScanResult{Signature: "x"}
 	_, err := e.engine(t).Evaluate(t.Context(), in)
-	requireReason(t, err, reason.DomainNotAligned)
+	requireReason(t, err, reason.UnauthorizedScope)
 
 	e, in = newEnv(), input()
 	in.From = "a@pending.io"
@@ -464,4 +465,79 @@ func TestErrorMessagesContainNoLocalPart(t *testing.T) {
 	_, err := e.engine(t).Evaluate(t.Context(), in)
 	rej := requireReason(t, err, reason.DomainNotAligned)
 	assert.NotContains(t, rej.Message, "secret.person")
+}
+
+// recordingLimiter counts the units granted per key.
+type recordingLimiter struct {
+	ports.RateLimiter
+	used map[string]int
+}
+
+func (r *recordingLimiter) Allow(ctx context.Context, key string, l ports.RateLimit, n int) (ports.RateDecision, error) {
+	d, err := r.RateLimiter.Allow(ctx, key, l, n)
+	if err == nil && d.Allowed {
+		r.used[key] += n
+	}
+	return d, err
+}
+
+func (r *recordingLimiter) org() int {
+	n := 0
+	for k, v := range r.used {
+		if strings.HasSuffix(k, ":send:hour") || strings.HasSuffix(k, ":send:day") {
+			n += v
+		}
+	}
+	return n
+}
+
+func TestRefusalsSpendNoOrgQuota(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		setup  func(*env, *policy.Input)
+		reason reason.Reason
+	}{
+		{"suspended", func(e *env, _ *policy.Input) { e.orgs.org.TrustTier = model.TrustSuspended }, reason.SendingPaused},
+		{"malware", func(e *env, _ *policy.Input) { e.scanner.res = ports.ScanResult{Signature: "Eicar-Test"} }, reason.MalwareDetected},
+		{"scanner down", func(e *env, _ *policy.Input) { e.scanner.err = errBoom }, reason.Unavailable},
+		{"mcp budget spent", func(e *env, in *policy.Input) {
+			e.cfg.MCPHourlyBudget = 1
+			in.Principal.Kind = model.CredentialMCP
+		}, reason.QuotaExceeded},
+		{"probation cap spent", func(e *env, _ *policy.Input) {
+			e.orgs.org.TrustTier = model.TrustProbation
+			e.cfg.ProbationDailyCap = 1
+		}, reason.QuotaExceeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, in := newEnv(), input()
+			rec := &recordingLimiter{RateLimiter: e.limiter, used: map[string]int{}}
+			e.limiter = rec
+			tc.setup(e, &in)
+			en := e.engine(t)
+			for range 5 {
+				_, err := en.Evaluate(t.Context(), in)
+				requireReason(t, err, tc.reason)
+			}
+			assert.Zero(t, rec.org(), "the organization's rate and quota are untouched")
+		})
+	}
+}
+
+func TestDailyRefusalKeepsNarrowerCounters(t *testing.T) {
+	t.Parallel()
+	e, in := newEnv(), input()
+	rec := &recordingLimiter{RateLimiter: e.limiter, used: map[string]int{}}
+	e.limiter = rec
+	e.orgs.org.DailySendQuota = 1
+	in.Principal.Kind = model.CredentialMCP
+	_, err := e.engine(t).Evaluate(t.Context(), in)
+	requireReason(t, err, reason.QuotaExceeded)
+	for k, v := range rec.used {
+		assert.NotContains(t, k, ":send:day", "the daily quota was refused, so nothing was taken from it")
+		assert.Equal(t, 2, v, k)
+	}
 }
