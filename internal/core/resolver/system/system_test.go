@@ -2,7 +2,6 @@ package system_test
 
 import (
 	"context"
-	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -82,8 +81,8 @@ func (f *fakeDNS) answer(req []byte) ([]byte, bool) {
 				_ = b.TXTResource(rr, dnsmessage.TXTResource{TXT: []string{v}})
 			}
 		case dnsmessage.TypeMX:
-			for _, v := range f.mx[name] {
-				_ = b.MXResource(rr, v)
+			for i := range f.mx[name] {
+				_ = b.MXResource(rr, f.mx[name][i])
 			}
 		case dnsmessage.TypeCNAME, dnsmessage.TypeA:
 			if target, ok := f.cname[name]; ok {
@@ -190,7 +189,7 @@ func TestCanceled(t *testing.T) {
 	cancel()
 	_, err := r.LookupTXT(ctx, "acme.test")
 	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, errors.Is(err, model.ErrNotFound))
+	assert.NotErrorIs(t, err, model.ErrNotFound)
 }
 
 func TestDefaults(t *testing.T) {

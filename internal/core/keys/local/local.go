@@ -183,7 +183,7 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 
 func header(id string) []byte {
 	h := make([]byte, 0, 2+len(id))
-	h = append(h, formatV1, byte(len(id)))
+	h = append(h, formatV1, byte(len(id))) //nolint:gosec // G115: ids are validated to at most maxIDLen (16) bytes
 	return append(h, id...)
 }
 
