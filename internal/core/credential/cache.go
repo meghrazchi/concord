@@ -17,6 +17,10 @@ type cache struct {
 	max     int
 	entries map[[sha256.Size]byte]cacheEntry
 	byCred  map[model.CredentialID][sha256.Size]byte
+	// gen counts invalidations. Authenticate reads it before loading a
+	// credential and put refuses the entry when an invalidation happened in
+	// between, so a load that raced a revocation is never cached.
+	gen uint64
 }
 
 type cacheEntry struct {
@@ -52,12 +56,23 @@ func (c *cache) get(k [sha256.Size]byte, now time.Time) (model.Principal, bool) 
 	return clonePrincipal(e.principal), true
 }
 
-func (c *cache) put(k [sha256.Size]byte, p model.Principal, now time.Time) {
+// generation returns the invalidation count to pass to put.
+func (c *cache) generation() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen
+}
+
+// put caches p unless a credential was invalidated since gen was read.
+func (c *cache) put(k [sha256.Size]byte, p model.Principal, now time.Time, gen uint64) {
 	if !c.enabled() {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.gen != gen {
+		return
+	}
 	if _, exists := c.entries[k]; !exists && len(c.entries) >= c.max {
 		c.evictLocked(now)
 	}
@@ -94,6 +109,7 @@ func (c *cache) deleteLocked(k [sha256.Size]byte, id model.CredentialID) {
 func (c *cache) invalidate(id model.CredentialID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gen++
 	if k, ok := c.byCred[id]; ok {
 		c.deleteLocked(k, id)
 	}

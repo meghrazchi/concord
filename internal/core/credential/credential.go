@@ -173,6 +173,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (model.Princi
 		s.touch(ctx, p.OrgID, p.CredentialID, now)
 		return p, nil
 	}
+	gen := s.cache.generation()
 	cred, err := s.creds.GetCredentialByKeyID(ctx, key.KeyID())
 	if errors.Is(err, model.ErrNotFound) {
 		// Equal work for unknown key ids: verify against a dummy hash.
@@ -194,7 +195,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (model.Princi
 		return model.Principal{}, model.ErrUnauthenticated
 	}
 	p := cred.Principal()
-	s.cache.put(ck, p, now)
+	s.cache.put(ck, p, now, gen)
 	s.touch(ctx, cred.OrgID, cred.ID, now)
 	return p, nil
 }
