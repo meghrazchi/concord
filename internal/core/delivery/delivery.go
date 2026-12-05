@@ -126,25 +126,39 @@ func pending(m *model.Message) []string {
 // keys or transport are unavailable; model.ErrNotFound when the message or
 // its credential is gone.
 func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.MessageID, _ model.Stream) error {
+	events, err := d.attempt(ctx, orgID, id)
+	if err != nil {
+		return err
+	}
+	if deferred(events) {
+		return ErrDeferred
+	}
+	return nil
+}
+
+// attempt delivers the pending recipients of one message and records one
+// event per outcome; it returns the recorded events (none when nothing was
+// pending).
+func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.MessageID) ([]model.Event, error) {
 	m, err := d.d.Messages.GetMessage(ctx, orgID, id)
 	if err != nil {
-		return fmt.Errorf("delivery: loading message: %w", err)
+		return nil, fmt.Errorf("delivery: loading message: %w", err)
 	}
 	to := pending(&m)
 	if len(to) == 0 {
-		return nil
+		return nil, nil
 	}
 	cred, err := d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID)
 	if err != nil {
-		return fmt.Errorf("delivery: loading credential: %w", err)
+		return nil, fmt.Errorf("delivery: loading credential: %w", err)
 	}
 	content, err := d.load(ctx, orgID, m.BlobKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	signed, err := d.sign(ctx, &m, content, cred.Kind == model.CredentialTest)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var events []model.Event
 	if cred.Kind == model.CredentialTest {
@@ -153,17 +167,22 @@ func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.M
 		events, err = d.live(ctx, &m, to, signed)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := d.d.Messages.AppendEvents(ctx, orgID, events); err != nil {
-		return fmt.Errorf("delivery: appending events: %w", err)
+		return nil, fmt.Errorf("delivery: appending events: %w", err)
 	}
+	return events, nil
+}
+
+// deferred reports whether a recipient ended the attempt deferred.
+func deferred(events []model.Event) bool {
 	for i := range events {
 		if events[i].Type == model.EventDeferred && !hasLaterEvent(events, &events[i]) {
-			return ErrDeferred
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 // hasLaterEvent reports whether another event for e's recipient follows it

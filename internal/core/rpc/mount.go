@@ -38,6 +38,12 @@ type Services struct {
 	Messages corev1connect.MessageServiceHandler
 	// Webhooks serves WebhookService.
 	Webhooks corev1connect.WebhookServiceHandler
+	// Delivery serves the worker-only DeliveryService; it requires
+	// ServiceAuth and is mounted behind the service interceptor instead of
+	// the tenant one.
+	Delivery corev1connect.DeliveryServiceHandler
+	// ServiceAuth verifies the worker's service token.
+	ServiceAuth *ServiceAuthenticator
 }
 
 // Mount registers every non-nil handler of s on mux behind the
@@ -48,6 +54,9 @@ type Services struct {
 func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
 	if mux == nil || s.Authenticator == nil {
 		return errors.New("rpc: a mux and an Authenticator are required")
+	}
+	if s.Delivery != nil && s.ServiceAuth == nil {
+		return errors.New("rpc: DeliveryService requires a ServiceAuthenticator")
 	}
 	withLimit := func(limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
@@ -73,6 +82,13 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	}
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
+	}
+	if s.Delivery != nil {
+		svc := make([]connect.HandlerOption, 0, len(opts)+2)
+		svc = append(svc, connect.WithReadMaxBytes(IdentityReadMaxBytes))
+		svc = append(svc, opts...)
+		svc = append(svc, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuth}))
+		mux.Handle(corev1connect.NewDeliveryServiceHandler(s.Delivery, svc...))
 	}
 	return nil
 }

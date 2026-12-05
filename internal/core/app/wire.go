@@ -11,10 +11,12 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
+	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/message"
+	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -40,7 +42,8 @@ type Core struct {
 	Credentials *credential.Service
 	// Domains manages sending domains.
 	Domains *domain.Service
-	// Relay drains the outbox; nil when CONCORD_DISPATCH_DRIVER is empty.
+	// Relay drains the outbox (delivering inline or publishing to NATS);
+	// nil when CONCORD_DISPATCH_DRIVER is empty.
 	Relay *outbox.Relay
 	// Webhooks delivers customer webhooks; nil when CONCORD_KEYS_DRIVER is
 	// empty (signing secrets are sealed) or the resolver cannot resolve
@@ -49,6 +52,10 @@ type Core struct {
 	// Reconciler is the DNS drift loop; nil when CONCORD_DNS_RECONCILE is
 	// false.
 	Reconciler *domain.Reconciler
+	// queue provisions the queue's streams (nats dispatch); nil otherwise.
+	queue interface {
+		Run(ctx context.Context) error
+	}
 	// bootstrap carries what tenancy.Bootstrap needs.
 	bootstrap tenancy.Deps
 }
@@ -116,7 +123,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 			return nil, err
 		}
 	}
-	notify, err := core.addRelay(cfg, d, ids, clk, log)
+	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +148,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if hooks != nil {
 		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
 	}
+	if err := addDeliveryService(cfg, &services, deliverer, log); err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	if err := rpc.Mount(mux, services); err != nil {
 		return nil, fmt.Errorf("app: mount: %w", err)
@@ -153,15 +163,44 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	return core, nil
 }
 
-// addRelay builds the relay of inline dispatch and returns the function that
-// wakes the background workers after a message is accepted (its queued
-// event may have enqueued webhook deliveries).
-func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (func(), error) {
+// addRelay builds the outbox relay and the core delivery path when dispatch
+// is enabled, and returns the function that wakes the background workers
+// after a message is accepted (its queued event may have enqueued webhook
+// deliveries) and the delivery dispatcher (nil when dispatch is disabled).
+//
+// inline: the relay delivers each entry itself. nats: the relay publishes
+// each entry to JetStream (falling back to retries while NATS cannot
+// acknowledge) and concord-worker delivers it through DeliveryService.
+func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (func(), *delivery.Dispatcher, error) {
 	var wakers []func()
-	if cfg.DispatchDriver == dispatchInline {
-		relay, err := buildRelay(cfg, d, ids, clk, log)
+	var deliverer *delivery.Dispatcher
+	if cfg.DispatchDriver == dispatchInline || cfg.DispatchDriver == dispatchnats.Name {
+		var err error
+		if deliverer, err = buildDelivery(cfg, d, ids, clk, log); err != nil {
+			return nil, nil, err
+		}
+		var target ports.Dispatcher = deliverer
+		relayCfg := outbox.Config{}
+		if cfg.DispatchDriver == dispatchnats.Name {
+			if d.Dispatcher == nil {
+				return nil, nil, errors.New("app: CONCORD_DISPATCH_DRIVER=nats: the NATS dispatcher was not built")
+			}
+			target = d.Dispatcher
+			// A publish fails only while NATS is unreachable: keep retrying
+			// for about two days (backoff capped at one hour) before the
+			// pending recipients are bounced.
+			relayCfg.MaxAttempts = natsRelayMaxAttempts
+			if q, ok := d.Dispatcher.(interface {
+				Run(ctx context.Context) error
+			}); ok {
+				c.queue = q
+			}
+		}
+		relay, err := outbox.New(outbox.Deps{
+			Outbox: d.Stores.Outbox, Transactor: d.Tx, Dispatcher: target, IDs: ids, Clock: clk, Logger: log, Meter: d.Meter,
+		}, relayCfg)
 		if err != nil {
-			return nil, err
+			return nil, nil, fmt.Errorf("app: outbox: %w", err)
 		}
 		c.Relay = relay
 		wakers = append(wakers, relay.Wake)
@@ -173,6 +212,42 @@ func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.
 		for _, w := range wakers {
 			w()
 		}
+	}, deliverer, nil
+}
+
+// addDeliveryService mounts the worker-only DeliveryService under nats
+// dispatch, authenticated by CONCORD_WORKER_TOKEN.
+func addDeliveryService(cfg Config, services *rpc.Services, deliverer *delivery.Dispatcher, log *slog.Logger) error {
+	if cfg.DispatchDriver != dispatchnats.Name {
+		return nil
+	}
+	auth, err := rpc.NewServiceAuthenticator(rpc.WorkerService, cfg.WorkerToken)
+	if err != nil {
+		return fmt.Errorf("CONCORD_WORKER_TOKEN: %w", err)
+	}
+	services.ServiceAuth = auth
+	services.Delivery = rpc.NewDeliveryHandler(deliveryAdapter{deliverer}, log)
+	return nil
+}
+
+// natsRelayMaxAttempts bounds the publish attempts of one outbox entry
+// under nats dispatch.
+const natsRelayMaxAttempts = 54
+
+// deliveryAdapter adapts the delivery dispatcher to rpc.DeliveryUseCase.
+type deliveryAdapter struct {
+	d *delivery.Dispatcher
+}
+
+// Deliver implements rpc.DeliveryUseCase.
+func (a deliveryAdapter) Deliver(ctx context.Context, orgID model.OrgID, id model.MessageID, at rpc.DeliveryAttempt) (rpc.DeliveryResult, error) {
+	r, err := a.d.Deliver(ctx, orgID, id, delivery.Attempt{Number: at.Number, Final: at.Final})
+	if err != nil {
+		return rpc.DeliveryResult{}, fmt.Errorf("app: deliver: %w", err)
+	}
+	return rpc.DeliveryResult{
+		Sent: r.Sent, Delivered: r.Delivered, Deferred: r.Deferred, Bounced: r.Bounced, Complained: r.Complained,
+		Retry: r.Retry, GaveUp: r.GaveUp,
 	}, nil
 }
 
@@ -200,12 +275,12 @@ func buildWebhooks(cfg Config, d Drivers, hosts ports.HostResolver, ids ports.ID
 	return svc, disp, nil
 }
 
-// buildRelay wires inline dispatch: the outbox relay hands each queued
-// message to the delivery dispatcher, which DKIM-signs it and relays it over
-// SMTP to CONCORD_RELAY_ADDR.
-func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (*outbox.Relay, error) {
+// buildDelivery wires the core delivery path shared by inline and nats
+// dispatch: it DKIM-signs each message and relays it over SMTP to
+// CONCORD_RELAY_ADDR.
+func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (*delivery.Dispatcher, error) {
 	if d.Keys == nil {
-		return nil, errors.New("CONCORD_DISPATCH_DRIVER=inline: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)")
+		return nil, fmt.Errorf("CONCORD_DISPATCH_DRIVER=%s: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)", cfg.DispatchDriver)
 	}
 	transport, err := smtptransport.New(smtptransport.Config{
 		Addr: cfg.RelayAddr, TLS: smtptransport.TLSMode(cfg.RelayTLS),
@@ -225,13 +300,7 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 	if err != nil {
 		return nil, fmt.Errorf("app: delivery: %w", err)
 	}
-	relay, err := outbox.New(outbox.Deps{
-		Outbox: s.Outbox, Transactor: d.Tx, Dispatcher: disp, IDs: ids, Clock: clk, Logger: log, Meter: d.Meter,
-	}, outbox.Config{})
-	if err != nil {
-		return nil, fmt.Errorf("app: outbox: %w", err)
-	}
-	return relay, nil
+	return disp, nil
 }
 
 // wrapWebhooks enables webhooks when the drivers can seal signing secrets
@@ -254,6 +323,13 @@ func wrapWebhooks(d *Drivers, ids ports.IDGenerator, clk ports.Clock) (ports.Hos
 func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	var wg sync.WaitGroup
+	if c.queue != nil {
+		wg.Go(func() {
+			if err := c.queue.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "queue provisioning stopped", "error", err)
+			}
+		})
+	}
 	if c.Relay != nil {
 		wg.Go(func() {
 			if err := c.Relay.Run(ctx); err != nil {

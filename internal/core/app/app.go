@@ -7,7 +7,7 @@
 //
 //	CONCORD_STORE_DRIVER      memory (default) | postgres
 //	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey (not yet available)
-//	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats (not yet available)
+//	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats
 //	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
@@ -29,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -39,6 +40,7 @@ import (
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	blobpg "github.com/meghrazchi/concord/internal/core/blob/postgres"
+	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
@@ -46,12 +48,14 @@ import (
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
+	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/clamd"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
+	"github.com/meghrazchi/concord/internal/platform/mailq"
 	"github.com/meghrazchi/concord/internal/platform/service"
 )
 
@@ -63,7 +67,7 @@ const ServiceName = "concord-core"
 var (
 	storeDrivers     = []string{memory.Name, storepg.Name}
 	rateLimitDrivers = []string{ratememory.Name, "valkey"}
-	dispatchDrivers  = []string{dispatchInline, "nats"}
+	dispatchDrivers  = []string{dispatchInline, dispatchnats.Name}
 	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
 	resolverDrivers  = []string{resolverSystem, resolverStatic}
 	scanDrivers      = []string{scanNoop, scanClamd}
@@ -122,6 +126,37 @@ type Config struct {
 	RelayPassword string `env:"RELAY_PASSWORD"`
 	// RelayHelloName is the EHLO name (CONCORD_RELAY_HELLO_NAME).
 	RelayHelloName string `env:"RELAY_HELLO_NAME"`
+
+	// NATSURL lists the NATS servers of CONCORD_DISPATCH_DRIVER=nats
+	// (CONCORD_NATS_URL, comma-separated nats:// or tls:// URLs). Never
+	// logged: it may carry credentials.
+	NATSURL string `env:"NATS_URL"`
+	// NATSCredsFile is an optional NATS credentials file
+	// (CONCORD_NATS_CREDS_FILE).
+	NATSCredsFile string `env:"NATS_CREDS_FILE"`
+	// NATSReplicas is the replication factor of the provisioned streams
+	// (CONCORD_NATS_REPLICAS: 1, 3 or 5; at least 3 when CONCORD_ENV=prod).
+	NATSReplicas int `env:"NATS_REPLICAS" envDefault:"1"`
+	// NATSStorage is file or memory (CONCORD_NATS_STORAGE; file in prod).
+	NATSStorage string `env:"NATS_STORAGE" envDefault:"file"`
+	// NATSDuplicateWindow is the Nats-Msg-Id de-duplication window
+	// (CONCORD_NATS_DUPLICATE_WINDOW).
+	NATSDuplicateWindow time.Duration `env:"NATS_DUPLICATE_WINDOW" envDefault:"2m"`
+	// NATSTxMaxAge and NATSMktMaxAge bound how long an entry waits in
+	// CONCORD_TX and CONCORD_MKT (CONCORD_NATS_TX_MAX_AGE, _MKT_MAX_AGE).
+	NATSTxMaxAge time.Duration `env:"NATS_TX_MAX_AGE" envDefault:"72h"`
+	// NATSMktMaxAge bounds the age of marketing entries.
+	NATSMktMaxAge time.Duration `env:"NATS_MKT_MAX_AGE" envDefault:"168h"`
+	// NATSMaxBytes caps each stream (CONCORD_NATS_MAX_BYTES); 0 is
+	// unlimited. A full stream rejects entries and the outbox keeps them.
+	NATSMaxBytes int64 `env:"NATS_MAX_BYTES"`
+	// NATSPublishTimeout bounds one publish and its acknowledgement
+	// (CONCORD_NATS_PUBLISH_TIMEOUT).
+	NATSPublishTimeout time.Duration `env:"NATS_PUBLISH_TIMEOUT" envDefault:"5s"`
+	// WorkerToken is the service token concord-worker presents to
+	// DeliveryService (CONCORD_WORKER_TOKEN, at least 32 bytes). Required
+	// when CONCORD_DISPATCH_DRIVER=nats. Never logged.
+	WorkerToken string `env:"WORKER_TOKEN"`
 
 	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
@@ -372,20 +407,68 @@ func (c *Config) validateServices() []error {
 	return errs
 }
 
-// validateDispatch checks the relay variables of inline dispatch.
+// validateDispatch checks the relay variables shared by the inline and nats
+// drivers (both deliver from the core) and the NATS variables.
 func (c *Config) validateDispatch() []error {
-	if c.DispatchDriver != dispatchInline {
+	if c.DispatchDriver != dispatchInline && c.DispatchDriver != dispatchnats.Name {
 		return nil
 	}
 	var errs []error
+	when := "is required when CONCORD_DISPATCH_DRIVER=" + c.DispatchDriver
 	if strings.TrimSpace(c.RelayAddr) == "" {
-		errs = append(errs, config.Invalid("RELAY_ADDR", "is required when CONCORD_DISPATCH_DRIVER=inline"))
+		errs = append(errs, config.Invalid("RELAY_ADDR", when))
 	}
 	if c.KeysDriver == "" {
-		errs = append(errs, config.Invalid("KEYS_DRIVER", "is required when CONCORD_DISPATCH_DRIVER=inline (DKIM keys are sealed)"))
+		errs = append(errs, config.Invalid("KEYS_DRIVER", when+" (DKIM keys are sealed)"))
 	}
 	if c.Env == config.EnvProd && c.RelayTLS == "none" {
 		errs = append(errs, config.Invalid("RELAY_TLS", "none is not allowed when CONCORD_ENV=prod"))
+	}
+	if c.DispatchDriver == dispatchnats.Name {
+		errs = append(errs, c.validateNATS()...)
+	}
+	return errs
+}
+
+// natsConn is the NATS connection configuration of the nats driver.
+func (c *Config) natsConn() mailq.ConnConfig {
+	return mailq.ConnConfig{URL: c.NATSURL, CredsFile: c.NATSCredsFile, Name: c.ServiceName}
+}
+
+// natsStreams is the stream configuration of the nats driver.
+func (c *Config) natsStreams() mailq.StreamConfig {
+	return mailq.StreamConfig{
+		Replicas: c.NATSReplicas, Storage: c.NATSStorage, DuplicateWindow: c.NATSDuplicateWindow,
+		TxMaxAge: c.NATSTxMaxAge, MktMaxAge: c.NATSMktMaxAge, MaxBytes: c.NATSMaxBytes,
+	}
+}
+
+// validateNATS checks the CONCORD_NATS_* variables and the worker token.
+// Production refuses in-memory or unreplicated streams and an
+// unauthenticated connection.
+func (c *Config) validateNATS() []error {
+	var errs []error
+	prod := c.Env == config.EnvProd
+	if err := c.natsConn().Validate(prod); err != nil {
+		errs = append(errs, config.Invalid("NATS_URL", err.Error()))
+	}
+	if err := c.natsStreams().Validate(); err != nil {
+		errs = append(errs, config.Invalid("NATS_*", err.Error()))
+	}
+	if prod && c.NATSStorage == mailq.StorageMemory {
+		errs = append(errs, config.Invalid("NATS_STORAGE", "memory is not allowed when CONCORD_ENV=prod (entries are lost on restart)"))
+	}
+	if prod && c.NATSReplicas < 3 {
+		errs = append(errs, config.Invalid("NATS_REPLICAS", "must be at least 3 when CONCORD_ENV=prod"))
+	}
+	if c.NATSPublishTimeout <= 0 || c.NATSPublishTimeout > time.Minute {
+		errs = append(errs, config.Invalid("NATS_PUBLISH_TIMEOUT", "must be greater than 0s and at most 1m"))
+	}
+	if c.NATSMaxBytes < 0 {
+		errs = append(errs, config.Invalid("NATS_MAX_BYTES", "must not be negative (0 is unlimited)"))
+	}
+	if len(c.WorkerToken) < rpc.MinServiceTokenBytes {
+		errs = append(errs, config.Invalid("WORKER_TOKEN", "must be at least 32 bytes when CONCORD_DISPATCH_DRIVER=nats"))
 	}
 	return errs
 }
@@ -420,10 +503,14 @@ type Drivers struct {
 	Close func(ctx context.Context) error
 }
 
-// Build constructs every driver selected by cfg. The postgres drivers share
+// Build constructs every driver selected by cfg (logger, which may be nil,
+// receives driver connection events). The postgres drivers share
 // one pool, opened lazily (an unreachable server fails /readyz, not Build)
 // and closed by Drivers.Close.
-func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
+func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err error) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	d = Drivers{Close: func(context.Context) error { return nil }}
 	var pool *pgxpool.Pool
 	if cfg.usesPostgres() {
@@ -448,13 +535,6 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 	if d.RateLimiter, err = buildRateLimiter(cfg.RateLimitDriver); err != nil {
 		return Drivers{}, err
 	}
-	// inline dispatch is wired by Wire (it needs the use cases); an empty
-	// name disables dispatch and nats is not implemented yet.
-	if cfg.DispatchDriver != dispatchInline {
-		if err := checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers); err != nil {
-			return Drivers{}, err
-		}
-	}
 	if d.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
 		return Drivers{}, err
 	}
@@ -467,7 +547,42 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 	if d.Scanner, err = buildScanner(cfg); err != nil {
 		return Drivers{}, err
 	}
+	// Last, so no later failure leaks the NATS connection.
+	if err := d.addDispatch(cfg, logger); err != nil {
+		return Drivers{}, err
+	}
 	return d, nil
+}
+
+// addDispatch builds the nats Dispatcher. inline dispatch is wired by Wire
+// (it needs the use cases); an empty name disables dispatch.
+func (d *Drivers) addDispatch(cfg Config, logger *slog.Logger) error {
+	switch cfg.DispatchDriver {
+	case dispatchnats.Name:
+		return d.addNATS(cfg, logger)
+	case dispatchInline:
+		return nil
+	}
+	return checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers)
+}
+
+// addNATS connects to NATS (retrying in the background when unreachable)
+// and installs the nats Dispatcher; Close drains the connection before the
+// previous Close runs.
+func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
+	nc, err := mailq.Connect(cfg.natsConn(), logger)
+	if err != nil {
+		return fmt.Errorf("CONCORD_NATS_URL: %w", err)
+	}
+	disp, err := dispatchnats.New(nc, dispatchnats.Config{Streams: cfg.natsStreams(), PublishTimeout: cfg.NATSPublishTimeout}, logger)
+	if err != nil {
+		nc.Close()
+		return fmt.Errorf("CONCORD_NATS_*: %w", err)
+	}
+	d.Dispatcher = disp
+	prev := d.Close
+	d.Close = func(ctx context.Context) error { return errors.Join(disp.Close(ctx), prev(ctx)) }
+	return nil
 }
 
 func buildRateLimiter(name string) (ports.RateLimiter, error) {
@@ -567,7 +682,7 @@ func checkPlanned(variable, name string, planned []string) error {
 // stops them before the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
-		d, err := Build(ctx, cfg)
+		d, err := Build(ctx, cfg, deps.Logger)
 		if err != nil {
 			return nil, err
 		}

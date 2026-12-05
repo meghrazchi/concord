@@ -150,7 +150,7 @@ func TestConfigValidation(t *testing.T) {
 
 func TestBuildMemory(t *testing.T) {
 	t.Parallel()
-	d, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory"})
+	d, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory"}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, d.Blobs)
 	require.NotNil(t, d.Stores.Organizations)
@@ -168,7 +168,7 @@ func TestBuildMemory(t *testing.T) {
 	assert.Nil(t, d.Keys)
 	require.NoError(t, d.Close(t.Context()))
 
-	d, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "memory"})
+	d, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "memory"}, nil)
 	require.NoError(t, err)
 	ct, err := d.Keys.Encrypt(t.Context(), []byte("x"), []byte("aad"))
 	require.NoError(t, err)
@@ -188,8 +188,8 @@ func TestBuildErrors(t *testing.T) {
 		"postgres blob url":   {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "postgres"}, false, "CONCORD_DATABASE_URL"},
 		"postgres then fail":  {app.Config{StoreDriver: "postgres", DatabaseURL: unreachable}, false, "CONCORD_RATELIMIT_DRIVER"},
 		"unknown store":       {app.Config{StoreDriver: "x"}, false, "CONCORD_STORE_DRIVER"},
-		"nats not yet":        {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", DispatchDriver: "nats"}, true, "CONCORD_DISPATCH_DRIVER=nats"},
-		"unknown dispatch":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", DispatchDriver: "x"}, false, "CONCORD_DISPATCH_DRIVER"},
+		"nats bad streams":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", DispatchDriver: "nats", NATSURL: "nats://127.0.0.1:1"}, false, "CONCORD_NATS_*"},
+		"unknown dispatch":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", DispatchDriver: "x"}, false, "CONCORD_DISPATCH_DRIVER"},
 		"openbao not yet":     {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "openbao"}, true, "CONCORD_KEYS_DRIVER=openbao"},
 		"local keys bad ring": {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "local", KeysLocalKEKs: "nope"}, false, "CONCORD_KEYS_LOCAL_KEKS"},
 		"unknown resolver":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", ResolverDriver: "x"}, false, "CONCORD_RESOLVER_DRIVER"},
@@ -206,7 +206,7 @@ func TestBuildErrors(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := app.Build(t.Context(), tc.cfg)
+			_, err := app.Build(t.Context(), tc.cfg, nil)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 			if tc.unavailable {
@@ -228,7 +228,7 @@ func TestBuildPostgres(t *testing.T) {
 		{StoreDriver: "postgres", RateLimitDriver: "memory", BlobDriver: "memory", DatabaseURL: unreachable, DatabaseStatementTimeout: time.Second},
 		{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "postgres", DatabaseURL: unreachable},
 	} {
-		d, err := app.Build(t.Context(), cfg)
+		d, err := app.Build(t.Context(), cfg, nil)
 		require.NoError(t, err, "the pool connects lazily")
 		require.NotNil(t, d.Blobs)
 		require.NotNil(t, d.Stores.Organizations)
