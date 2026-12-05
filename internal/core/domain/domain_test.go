@@ -305,7 +305,15 @@ func TestVerifyLifecycle(t *testing.T) {
 
 	page, err := f.stores.Audit.ListAudit(ctx, f.orgA, model.PageRequest{})
 	require.NoError(t, err)
-	assert.Len(t, page.Items, 6, "one create and five verifications")
+	actions := make([]string, 0, len(page.Items))
+	for _, e := range page.Items {
+		actions = append(actions, e.Action)
+	}
+	assert.ElementsMatch(t, []string{
+		ActionCreate, ActionVerify,
+		ActionVerify, ActionStatusPrefix + "active", ActionVerify, ActionStatusPrefix + "degraded_dns", ActionVerify,
+		ActionStatusPrefix + "active", ActionVerify,
+	}, actions, "one create, five verifications and each transition")
 }
 
 func TestVerifyRejects(t *testing.T) {

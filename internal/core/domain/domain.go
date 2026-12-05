@@ -2,7 +2,9 @@
 // domains with fresh DKIM keys, returns the DNS plan the customer publishes
 // (docs/DNS.md §2), and verifies the published records through a
 // ports.Resolver, moving the domain between pending, active and
-// degraded_dns.
+// degraded_dns. Verification runs on demand (Verify) and on a schedule
+// (Reconciler, the DNS drift loop); both audit every status transition and
+// report it to ports.DomainEvents.
 //
 // DKIM private keys (RSA-2048 and Ed25519, dual signing) are generated per
 // domain, sealed with the ports.KeyManager bound to model.DKIMKeyAAD and
@@ -19,6 +21,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -65,6 +69,20 @@ type Deps struct {
 	Config Config
 	// KeyGen generates DKIM keys (GenerateKeys when nil).
 	KeyGen KeyGenerator
+	// Events receives status transitions inside their transaction
+	// (NoEvents when nil).
+	Events ports.DomainEvents
+	// Meter records checks, failing records and transitions; optional (nil
+	// records nothing).
+	Meter metric.Meter
+}
+
+// NoEvents is the ports.DomainEvents that ignores every transition.
+type NoEvents struct{}
+
+// DomainStatusChanged implements ports.DomainEvents.
+func (NoEvents) DomainStatusChanged(context.Context, ports.Stores, model.DomainStatusChange) error {
+	return nil
 }
 
 // Service is the domain use case. It is safe for concurrent use.
@@ -82,6 +100,8 @@ type Service struct {
 	once     audit.Idempotent
 	random   io.Reader
 	platform []string
+	events   ports.DomainEvents
+	metrics  *metrics
 }
 
 // New returns the domain service.
@@ -93,7 +113,15 @@ func New(d Deps) (*Service, error) {
 	if d.KeyGen == nil {
 		d.KeyGen = GenerateKeys
 	}
+	if d.Events == nil {
+		d.Events = NoEvents{}
+	}
+	m, err := newMetrics(d.Meter)
+	if err != nil {
+		return nil, err
+	}
 	s := &Service{
+		events: d.Events, metrics: m,
 		domains: d.Domains, tx: d.Tx, keys: d.Keys, resolver: d.Resolver, ids: d.IDs, clock: d.Clock,
 		audit: d.Audit, log: d.Logger, cfg: cfg, keyGen: d.KeyGen, random: rand.Reader,
 		once: audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock},
@@ -358,26 +386,27 @@ func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempote
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, VerifyTimeout)
-	defer cancel()
-	now := s.clock.Now()
-	checks := newChecker(s.resolver, s.cfg, now).checkAll(lookupCtx, plan)
-	if err := ctx.Err(); err != nil {
-		return model.Domain{}, nil, fmt.Errorf("domain: verify: %w", err)
+	checks, err := s.check(ctx, plan, triggerManual)
+	if err != nil {
+		return model.Domain{}, nil, err
 	}
-	prev := d.Status
-	next := nextStatus(prev, checks)
+	var change *model.DomainStatusChange
 	err = s.tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		if err := tx.Domains.PutDNSChecks(ctx, p.OrgID, d.ID, checks); err != nil {
 			return fmt.Errorf("domain: store checks: %w", err)
 		}
-		if next != prev {
-			updated, err := tx.Domains.UpdateDomainStatus(ctx, p.OrgID, d.ID, next, now)
-			if err != nil {
-				return fmt.Errorf("domain: set status: %w", err)
-			}
-			d = updated
+		cur, err := current(ctx, tx, p.OrgID, d.ID)
+		if err != nil {
+			return err
 		}
+		updated, ch, err := s.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
+			_, err := s.audit.Record(ctx, tx.Audit, p, e)
+			return err //nolint:wrapcheck // audit errors are already wrapped
+		})
+		if err != nil {
+			return err
+		}
+		d, change = updated, ch
 		if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionVerify}); err != nil {
 			return err //nolint:wrapcheck // audit errors are already wrapped
 		}
@@ -386,9 +415,7 @@ func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempote
 	if err != nil {
 		return model.Domain{}, nil, err //nolint:wrapcheck // errors are wrapped inside the transaction
 	}
-	if next != prev {
-		s.log.InfoContext(ctx, "domain status changed", "domain_id", string(d.ID), "from", string(prev), "to", string(next))
-	}
+	s.committed(ctx, change, triggerManual)
 	return d, checks, nil
 }
 
