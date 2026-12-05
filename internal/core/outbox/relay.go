@@ -1,0 +1,247 @@
+// Package outbox implements the transactional-outbox relay (ADR-010): a
+// background loop that claims outbox entries written by the intake
+// transaction, hands them to the ports.Dispatcher and acknowledges them. A
+// failed dispatch keeps the entry and reschedules it with exponential backoff
+// by attempt; after MaxAttempts the remaining recipients are bounced and the
+// entry is acknowledged.
+package outbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/meghrazchi/concord/internal/core/delivery"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+)
+
+// Defaults for Config.
+const (
+	DefaultLease        = 2 * time.Minute
+	DefaultBatchSize    = 16
+	DefaultConcurrency  = 4
+	DefaultPollInterval = 5 * time.Second
+	DefaultMaxAttempts  = 8
+	DefaultBaseBackoff  = 30 * time.Second
+	DefaultMaxBackoff   = time.Hour
+)
+
+// Config tunes the relay.
+type Config struct {
+	// Lease is how long a claimed entry is hidden from other relays; it must
+	// exceed DispatchTimeout.
+	Lease time.Duration
+	// BatchSize is the number of entries claimed at once.
+	BatchSize int
+	// Concurrency bounds the dispatches running at the same time.
+	Concurrency int
+	// PollInterval is the idle wait between claims (Wake ends it early).
+	PollInterval time.Duration
+	// MaxAttempts is the number of attempts before giving up.
+	MaxAttempts int
+	// BaseBackoff is the wait after the first failure; it doubles per
+	// attempt up to MaxBackoff.
+	BaseBackoff time.Duration
+	// MaxBackoff caps the wait.
+	MaxBackoff time.Duration
+	// DispatchTimeout bounds one dispatch; <= 0 means Lease/2.
+	DispatchTimeout time.Duration
+}
+
+func (c Config) withDefaults() Config {
+	pick := func(v, def time.Duration) time.Duration {
+		if v <= 0 {
+			return def
+		}
+		return v
+	}
+	c.Lease = pick(c.Lease, DefaultLease)
+	c.PollInterval = pick(c.PollInterval, DefaultPollInterval)
+	c.BaseBackoff = pick(c.BaseBackoff, DefaultBaseBackoff)
+	c.MaxBackoff = pick(c.MaxBackoff, DefaultMaxBackoff)
+	c.DispatchTimeout = pick(c.DispatchTimeout, c.Lease/2)
+	if c.BatchSize <= 0 {
+		c.BatchSize = DefaultBatchSize
+	}
+	if c.Concurrency <= 0 {
+		c.Concurrency = DefaultConcurrency
+	}
+	if c.MaxAttempts <= 0 {
+		c.MaxAttempts = DefaultMaxAttempts
+	}
+	return c
+}
+
+// Deps are the relay's dependencies; all are required.
+type Deps struct {
+	// Outbox claims and acknowledges entries.
+	Outbox ports.OutboxStore
+	// Transactor reschedules entries and records final bounces atomically.
+	Transactor ports.Transactor
+	// Dispatcher delivers or enqueues messages.
+	Dispatcher ports.Dispatcher
+	// IDs generates event IDs.
+	IDs ports.IDGenerator
+	// Clock is the time source.
+	Clock ports.Clock
+	// Logger receives operational logs.
+	Logger *slog.Logger
+}
+
+// Relay is the outbox relay. Its owner runs Run in one goroutine and may
+// call Wake from any goroutine.
+type Relay struct {
+	d    Deps
+	cfg  Config
+	wake chan struct{}
+}
+
+// New validates deps and returns a relay.
+func New(d Deps, cfg Config) (*Relay, error) {
+	if d.Outbox == nil || d.Transactor == nil || d.Dispatcher == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
+		return nil, errors.New("outbox: every dependency is required")
+	}
+	return &Relay{d: d, cfg: cfg.withDefaults(), wake: make(chan struct{}, 1)}, nil
+}
+
+// Wake asks the relay to claim right away (for example after an intake
+// commit). It never blocks.
+func (r *Relay) Wake() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Backoff returns the wait after the attempt-th failed attempt (1-based).
+func (r *Relay) Backoff(attempt int) time.Duration {
+	d := r.cfg.BaseBackoff
+	for i := 1; i < attempt && d < r.cfg.MaxBackoff; i++ {
+		d *= 2
+	}
+	return min(d, r.cfg.MaxBackoff)
+}
+
+// Run claims and dispatches entries until ctx ends, then returns nil after
+// the batch in flight has finished.
+func (r *Relay) Run(ctx context.Context) error {
+	timer := time.NewTimer(r.cfg.PollInterval)
+	defer timer.Stop()
+	for {
+		n, err := r.RunOnce(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			r.d.Logger.WarnContext(ctx, "outbox claim failed", "error", err)
+		}
+		if err == nil && n == r.cfg.BatchSize {
+			continue // more work is likely waiting
+		}
+		timer.Reset(r.cfg.PollInterval)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-r.wake:
+		case <-timer.C:
+		}
+	}
+}
+
+// RunOnce claims one batch, processes it with bounded concurrency and
+// returns the number of entries claimed.
+func (r *Relay) RunOnce(ctx context.Context) (int, error) {
+	entries, err := r.d.Outbox.Claim(ctx, r.d.Clock.Now(), r.cfg.Lease, r.cfg.BatchSize)
+	if err != nil {
+		return 0, fmt.Errorf("outbox: claim: %w", err)
+	}
+	sem := make(chan struct{}, r.cfg.Concurrency)
+	var wg sync.WaitGroup
+	for _, e := range entries {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			r.process(ctx, e)
+		})
+	}
+	wg.Wait()
+	return len(entries), nil
+}
+
+func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
+	dctx, cancel := context.WithTimeout(ctx, r.cfg.DispatchTimeout)
+	err := r.d.Dispatcher.Dispatch(dctx, e.OrgID, e.MessageID, e.Stream)
+	cancel()
+	log := r.d.Logger.With("org_id", string(e.OrgID), "message_id", string(e.MessageID),
+		"attempts", e.Attempts)
+	if err == nil {
+		if aerr := r.d.Outbox.Ack(ctx, e.OrgID, e.MessageID); aerr != nil && !errors.Is(aerr, model.ErrNotFound) {
+			log.WarnContext(ctx, "outbox ack failed", "error", aerr)
+		}
+		return
+	}
+	if e.Attempts >= r.cfg.MaxAttempts {
+		log.WarnContext(ctx, "outbox dispatch abandoned", "error", err)
+		if gerr := r.giveUp(ctx, e); gerr != nil {
+			log.ErrorContext(ctx, "outbox give-up failed", "error", gerr)
+		}
+		return
+	}
+	log.InfoContext(ctx, "outbox dispatch failed; retrying", "error", err)
+	if rerr := r.reschedule(ctx, e); rerr != nil {
+		// The lease still expires, so the entry is retried anyway.
+		log.WarnContext(ctx, "outbox reschedule failed", "error", rerr)
+	}
+}
+
+// reschedule replaces the entry with one that becomes claimable after the
+// backoff, keeping its attempt count.
+func (r *Relay) reschedule(ctx context.Context, e model.OutboxEntry) error {
+	next := e
+	next.LeaseUntil = r.d.Clock.Now().Add(r.Backoff(e.Attempts))
+	err := r.d.Transactor.InTenantTx(ctx, e.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		if err := tx.Outbox.Ack(ctx, e.OrgID, e.MessageID); err != nil {
+			return fmt.Errorf("remove entry: %w", err)
+		}
+		if err := tx.Outbox.Enqueue(ctx, e.OrgID, next); err != nil {
+			return fmt.Errorf("re-enqueue entry: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("outbox: reschedule: %w", err)
+	}
+	return nil
+}
+
+// giveUp bounces every recipient still pending and acknowledges the entry.
+func (r *Relay) giveUp(ctx context.Context, e model.OutboxEntry) error {
+	err := r.d.Transactor.InTenantTx(ctx, e.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		m, err := tx.Messages.GetMessage(ctx, e.OrgID, e.MessageID)
+		switch {
+		case errors.Is(err, model.ErrNotFound): // nothing left to bounce
+		case err != nil:
+			return fmt.Errorf("load message: %w", err)
+		default:
+			events, err := delivery.ExhaustedEvents(&m, r.d.IDs, r.d.Clock.Now(), e.Attempts)
+			if err != nil {
+				return fmt.Errorf("build events: %w", err)
+			}
+			if err := tx.Messages.AppendEvents(ctx, e.OrgID, events); err != nil {
+				return fmt.Errorf("append events: %w", err)
+			}
+		}
+		if err := tx.Outbox.Ack(ctx, e.OrgID, e.MessageID); err != nil {
+			return fmt.Errorf("ack: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("outbox: give up: %w", err)
+	}
+	return nil
+}
