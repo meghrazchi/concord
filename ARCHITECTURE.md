@@ -110,7 +110,8 @@ flowchart LR
 | `UsageService` | `GetUsage`, `GetPlanLimits` ([ADR-027](./docs/adr/ADR-027-usage-metering-and-billing-boundary.md)) |
 | `PrivacyService` | `EraseSubject`, `ExportSubject`, `DeleteOrganization` |
 | `AdminService` | Staff only: `ListAbuseCases`, `SuspendOrganization`, `GrantTenantAccess`, `ReviewSignup` ([ADR-026](./docs/adr/ADR-026-platform-admin-plane-and-abuse-desk.md)) |
-| `DeliveryService` | `RecordDeliveryEvents` (batch, worker-only), `ClaimSchedule` |
+| `DeliveryEventService` | `RecordDeliveryResults` (KumoMTA results, batch, service principal only) |
+| `DeliveryService` | `ClaimSchedule` |
 
 ### 2.2 Key flows
 
