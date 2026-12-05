@@ -5,7 +5,8 @@
 // deploy/kumomta/init.lua).
 //
 // The endpoint is POST /kumomta/events. KumoMTA authenticates with a shared
-// bearer secret (CONCORD_KUMO_HOOK_SECRET), compared in constant time. The
+// bearer secret (CONCORD_KUMO_HOOK_SECRET, and CONCORD_KUMO_HOOK_SECRET_PREVIOUS
+// during a rotation), compared in constant time. The
 // body is one JSON log record or an array of them, at most MaxBodyBytes.
 // Records are translated, never trusted: the core attributes each one from
 // its signed VERP return path, and redelivered records are harmless because
@@ -13,8 +14,9 @@
 // message id, record type, attempt and time.
 //
 // Status codes tell KumoMTA's hook what to do: 200 recorded (or dropped as
-// unattributable), 400/401/413/415 permanent (do not retry), 503 retry
-// later (the core is unavailable).
+// unattributable); 400, 413 and 415 permanent (the record can never be
+// accepted, so KumoMTA drops it); anything else, including 401 and 503, is
+// retried by KumoMTA for up to 3 days (deploy/kumomta/init.lua).
 //
 // The package holds no tenant state and calls the core only through the
 // generated client; Mount adds it to any mux, so the worker can serve it
@@ -106,6 +108,9 @@ type Config struct {
 	// (CONCORD_KUMO_HOOK_SECRET, at least 32 bytes); empty disables the
 	// endpoint. Never logged.
 	HookSecret string `env:"KUMO_HOOK_SECRET"`
+	// HookSecretPrevious is also accepted during a rotation
+	// (CONCORD_KUMO_HOOK_SECRET_PREVIOUS); empty when none. Never logged.
+	HookSecretPrevious string `env:"KUMO_HOOK_SECRET_PREVIOUS"`
 	// CoreURL is the Mail Core base URL (CONCORD_CORE_URL).
 	CoreURL string `env:"CORE_URL"`
 	// ServiceToken authenticates the worker to the core's service RPCs
@@ -125,6 +130,9 @@ func (c *Config) Validate() error {
 	if len(c.HookSecret) < MinSecretBytes {
 		errs = append(errs, config.Invalid("KUMO_HOOK_SECRET", "must be at least 32 bytes"))
 	}
+	if c.HookSecretPrevious != "" && len(c.HookSecretPrevious) < MinSecretBytes {
+		errs = append(errs, config.Invalid("KUMO_HOOK_SECRET_PREVIOUS", "must be at least 32 bytes when set"))
+	}
 	if u, err := url.Parse(c.CoreURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		errs = append(errs, config.Invalid("CORE_URL", "must be an absolute http(s) URL when CONCORD_KUMO_HOOK_SECRET is set"))
 	}
@@ -141,7 +149,9 @@ func Setup(cfg Config, client connect.HTTPClient, log *slog.Logger) (http.Handle
 	if !cfg.Enabled() {
 		return mux, nil
 	}
-	h, err := New(NewCoreClient(client, cfg.CoreURL, cfg.ServiceToken), Options{Secret: cfg.HookSecret, Logger: log})
+	h, err := New(NewCoreClient(client, cfg.CoreURL, cfg.ServiceToken), Options{
+		Secret: cfg.HookSecret, PreviousSecret: cfg.HookSecretPrevious, Logger: log,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +163,9 @@ func Setup(cfg Config, client connect.HTTPClient, log *slog.Logger) (http.Handle
 type Options struct {
 	// Secret is the bearer secret KumoMTA presents; at least MinSecretBytes.
 	Secret string
+	// PreviousSecret, when set, is accepted too, so the hook secret can be
+	// rotated without refusing records; at least MinSecretBytes.
+	PreviousSecret string
 	// CoreTimeout bounds the core calls of one request; 0 uses
 	// DefaultCoreTimeout.
 	CoreTimeout time.Duration
@@ -163,7 +176,7 @@ type Options struct {
 // Handler serves the ingestion endpoint.
 type Handler struct {
 	rec     Recorder
-	secret  [sha256.Size]byte
+	secrets [][sha256.Size]byte
 	timeout time.Duration
 	log     *slog.Logger
 }
@@ -176,7 +189,13 @@ func New(rec Recorder, opts Options) (*Handler, error) {
 	if len(opts.Secret) < MinSecretBytes {
 		return nil, fmt.Errorf("kumoevents: the hook secret must be at least %d bytes", MinSecretBytes)
 	}
-	h := &Handler{rec: rec, secret: sha256.Sum256([]byte(opts.Secret)), timeout: opts.CoreTimeout, log: opts.Logger}
+	h := &Handler{rec: rec, secrets: [][sha256.Size]byte{sha256.Sum256([]byte(opts.Secret))}, timeout: opts.CoreTimeout, log: opts.Logger}
+	if opts.PreviousSecret != "" {
+		if len(opts.PreviousSecret) < MinSecretBytes {
+			return nil, fmt.Errorf("kumoevents: the previous hook secret must be at least %d bytes", MinSecretBytes)
+		}
+		h.secrets = append(h.secrets, sha256.Sum256([]byte(opts.PreviousSecret)))
+	}
 	if h.timeout <= 0 {
 		h.timeout = DefaultCoreTimeout
 	}
@@ -243,7 +262,11 @@ func (h *Handler) authorized(r *http.Request) bool {
 		return false
 	}
 	got := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(got[:], h.secret[:]) == 1
+	ok := 0
+	for i := range h.secrets {
+		ok |= subtle.ConstantTimeCompare(got[:], h.secrets[i][:])
+	}
+	return ok == 1
 }
 
 // ServeHTTP implements http.Handler.

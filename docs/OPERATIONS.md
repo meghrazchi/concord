@@ -77,7 +77,7 @@ The core injects into KumoMTA over HTTPS; KumoMTA's log hook posts results to co
 | Secret | Held by | Rotation |
 | :--- | :--- | :--- |
 | Injection token (`CONCORD_KUMOMTA_TOKEN` = `KUMO_INJECT_TOKEN`) | concord-core, KumoMTA | Change both together: injections refused in between are deferred and the outbox retries them |
-| Hook secret (`CONCORD_KUMO_HOOK_SECRET` = `KUMO_HOOK_SECRET`) | KumoMTA, concord-worker | KumoMTA retries rejected hook posts for 3 days, so a mismatch delays results but loses none |
+| Hook secret (`CONCORD_KUMO_HOOK_SECRET` = `KUMO_HOOK_SECRET`) | KumoMTA, concord-worker | Set the new value as `CONCORD_KUMO_HOOK_SECRET` and the old one as `CONCORD_KUMO_HOOK_SECRET_PREVIOUS` on the worker, then change `KUMO_HOOK_SECRET`, then remove the previous value. A mismatch is still not fatal: the hook retries 401, 403 and 404 replies (as well as 429 and 5xx) for 3 days and drops only 400, 413 and 415, so a mismatch or a worker without the endpoint delays results but loses none |
 | Service token (`CONCORD_SERVICE_TOKEN`) | concord-core, concord-worker | Same: the worker answers 503 and KumoMTA retries |
 | VERP keyring (`CONCORD_VERP_SECRETS`) | concord-core | Prepend the new secret; remove the old one no earlier than 3 days later (KumoMTA's maximum queue age), or late bounces are rejected as unattributable |
 

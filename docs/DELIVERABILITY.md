@@ -92,12 +92,12 @@ With `CONCORD_TRANSPORT_DRIVER=kumomta` the core injects every recipient separat
 
 **Injection outcomes.** KumoMTA's acceptance is the `sent` event. A refused connection, 429 or 503 is retried (KumoMTA did not take the message); a timeout, other 5xx, failed authentication or a route error (404, 405 and other 4xx: a wrong `CONCORD_KUMOMTA_URL` or KumoMTA version) defers the recipient and the outbox retries later. Only a refusal of the message itself (400, 413, 422) bounces the recipient (`554 5.3.0`).
 
-**Results.** KumoMTA's log hook posts `Delivery`, `TransientFailure`, `Bounce`, `Expiration` and `Feedback` records to concord-worker (`POST /kumomta/events`, bearer secret), which relays them to `DeliveryEventService.RecordDeliveryResults`. The core records, in one transaction per organization:
+**Results.** KumoMTA's log hook posts `Delivery`, `TransientFailure`, `Bounce`, `Expiration` and `Feedback` records to concord-worker (`POST /kumomta/events`, bearer secret; 400, 413 and 415 replies drop a record, every other failure is retried for 3 days), which relays them to `DeliveryEventService.RecordDeliveryResults`. The core records, in one transaction per organization:
 
 | Record | Event | Suppression |
 | :--- | :--- | :--- |
 | `Delivery` | `delivered` | — |
-| `TransientFailure` | `deferred` (class in the detail) | never |
+| `TransientFailure` | `deferred` (class in the detail); the recipient stays `sent`, since KumoMTA owns the retry | never |
 | `Bounce`, class **hard** | `bounced` | tenant, every stream; platform-wide too when the status is X.1.x (bad mailbox, bad domain, null MX) |
 | `Bounce`, class **soft**, **block** or **policy** | `bounced` | never (block and policy feed reputation monitoring, they are not the recipient's fault) |
 | `Expiration` | `bounced` (`expired …`) | never |
@@ -106,9 +106,9 @@ With `CONCORD_TRANSPORT_DRIVER=kumomta` the core injects every recipient separat
 
 Bounce classes (`internal/core/bounce`), from the enhanced status code first and the reply text when the code is missing or ambiguous: **hard** — 5.1.x except 5.1.7/5.1.8 (sender-side), 5.2.1, 5.4.4, and 5.0.0/5.2.0/5.7.1 or a bare 5xx whose text says the user is unknown; **soft** — every 4xx, 5.2.2 mailbox full, 5.3.x, 5.4.x, 5.5.x; **block** — 5.7.1/5.7.0 mentioning a blocklist, reputation, spam or rate limit, 4.7.28/5.7.28; **policy** — 5.1.7, 5.1.8, 5.2.3, 5.3.4, 5.6.x and the rest of 5.7.x (SPF, DMARC, PTR, relay denied). A 4xx is never hard.
 
-Recording is idempotent by KumoMTA's record (spool ID, type, attempt, time): event and suppression IDs derive from it, and events already in the timeline are skipped, so KumoMTA may redeliver. Every recorded event enqueues customer webhooks in the same transaction (`email.delivered`, `email.bounced`, `email.complained`, …).
+Recording is idempotent by KumoMTA's record (spool ID, type, attempt, time): event and suppression IDs derive from it, and events already in the timeline are skipped, so KumoMTA may redeliver. A redelivered hard bounce writes its platform-wide suppression again, because that write happens after the tenant transaction and may have failed. A recipient's status never moves back to an earlier stage (queued or deferred, sent, settled), so a result recorded before the dispatcher's own `sent` event is kept. Every recorded event enqueues customer webhooks in the same transaction (`email.delivered`, `email.bounced`, `email.complained`, …).
 
-Not yet covered: DMARC aggregate and TLS-RPT ingestion, out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`), and IP warmup.
+Not yet covered: DMARC aggregate and TLS-RPT ingestion, out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`; its recipient comes only from `Original-Rcpt-To`, and the VERP token decides when an FBL redacts it), and IP warmup.
 
 ---
 

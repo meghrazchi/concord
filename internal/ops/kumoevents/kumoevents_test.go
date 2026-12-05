@@ -269,3 +269,30 @@ func TestConfigValidate(t *testing.T) {
 	good := kumoevents.Config{HookSecret: secret, CoreURL: "https://core", ServiceToken: token}
 	require.NoError(t, good.Validate())
 }
+
+// TestRotationAcceptsBothSecrets guards the hook-secret rotation: records
+// signed with either secret are accepted, so no window refuses them.
+func TestRotationAcceptsBothSecrets(t *testing.T) {
+	t.Parallel()
+	core := &fakeCore{}
+	next := strings.Repeat("n", 32)
+	h, err := kumoevents.New(core, kumoevents.Options{Secret: next, PreviousSecret: secret})
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	h.Mount(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	for _, s := range []string{next, secret} {
+		resp, body := post(t, srv, s, "application/json", bounce)
+		require.Equal(t, http.StatusOK, resp.StatusCode, body)
+	}
+	resp, _ := post(t, srv, strings.Repeat("x", 32), "application/json", bounce)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	_, err = kumoevents.New(core, kumoevents.Options{Secret: next, PreviousSecret: "short"})
+	require.Error(t, err)
+	cfg := kumoevents.Config{HookSecret: next, HookSecretPrevious: "short", CoreURL: "https://core", ServiceToken: token}
+	require.Error(t, cfg.Validate())
+	cfg.HookSecretPrevious = secret
+	require.NoError(t, cfg.Validate())
+}

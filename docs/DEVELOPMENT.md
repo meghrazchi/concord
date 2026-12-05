@@ -179,12 +179,13 @@ Every service reads its configuration from environment variables with the `CONCO
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
 | `CONCORD_KUMO_HOOK_SECRET` | empty | Bearer secret KumoMTA's log hook presents (KumoMTA's `KUMO_HOOK_SECRET`, at least 32 bytes). Empty disables the endpoint |
+| `CONCORD_KUMO_HOOK_SECRET_PREVIOUS` | empty | Also accepted during a hook-secret rotation (at least 32 bytes when set; [OPERATIONS.md](./OPERATIONS.md)) |
 | `CONCORD_CORE_URL` | empty | Mail Core base URL. Required with `CONCORD_KUMO_HOOK_SECRET` |
 | `CONCORD_SERVICE_TOKEN` | empty | The core's service token. Required with `CONCORD_KUMO_HOOK_SECRET` |
 
 `make dev KUMO=1` adds `deploy/compose/compose.kumomta.yaml`: KumoMTA (routed to Mailpit, so nothing leaves the machine) and concord-worker, with the core switched to the `kumomta` transport.
 
-Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_SERVICE_TOKEN`, `CONCORD_KUMO_HOOK_SECRET`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
+Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_SERVICE_TOKEN`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
 
 ## 4. Repository map
 

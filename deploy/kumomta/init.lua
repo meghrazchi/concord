@@ -19,7 +19,9 @@
 -- Secrets come from the environment, never from this file:
 --   KUMO_INJECT_TOKEN   bearer token concord-core presents (CONCORD_KUMOMTA_TOKEN)
 --   KUMO_HOOK_URL       concord-worker endpoint, e.g. http://concord-worker:8080/kumomta/events
---   KUMO_HOOK_SECRET    bearer secret for the hook (CONCORD_KUMO_HOOK_SECRET)
+--   KUMO_HOOK_SECRET    bearer secret for the hook (CONCORD_KUMO_HOOK_SECRET;
+--                       during a rotation concord-worker also accepts
+--                       CONCORD_KUMO_HOOK_SECRET_PREVIOUS)
 -- Optional:
 --   KUMO_HTTP_LISTEN    default 0.0.0.0:8000
 --   KUMO_HTTP_TLS       "true" to serve the injection API over TLS (production)
@@ -67,6 +69,28 @@ sources:setup { POLICY_DIR .. '/egress.toml' }
 local get_shaping_config = shaping:setup { POLICY_DIR .. '/shaping.toml' }
 kumo.on('get_egress_path_config', get_shaping_config)
 
+-- Compares two strings in a time that depends only on the expected value's
+-- length, never on where they differ (Lua's == stops at the first
+-- difference). The core and concord-worker compare secrets the same way.
+local function constant_time_equals(given, expected)
+  if type(given) ~= 'string' or type(expected) ~= 'string' then
+    return false
+  end
+  local diff = #given ~ #expected
+  for i = 1, #expected do
+    diff = diff | ((string.byte(given, i) or 0) ~ string.byte(expected, i))
+  end
+  return diff == 0
+end
+
+-- Hook replies after which a record is dropped: concord-worker can never
+-- accept it (malformed, too large, wrong content type). Everything else,
+-- including 401, 403 and 404 (a secret mismatch during a rotation, or the
+-- endpoint disabled by a worker deploy without CONCORD_KUMO_HOOK_SECRET),
+-- is a configuration or availability problem: the record is retried for up
+-- to max_age, so results are delayed, not lost.
+local PERMANENT = { [400] = true, [413] = true, [415] = true }
+
 -- Records the core needs; Reception, rebinds and others are not posted.
 local WANTED = {
   Delivery = true,
@@ -103,12 +127,13 @@ log_hooks:new {
       if response:status_is_success() then
         return disposition
       end
-      if status == 429 or status >= 500 then
-        -- concord-worker or the core is unavailable: retry later.
-        kumo.reject(400, disposition)
+      if PERMANENT[status] then
+        -- The record itself is unacceptable; retrying cannot help.
+        kumo.reject(500, disposition)
       end
-      -- 4xx: the record is malformed or unauthorized; retrying cannot help.
-      kumo.reject(500, disposition)
+      -- Unavailable or misconfigured (429, 5xx, 401, 403, 404, ...):
+      -- retry later.
+      kumo.reject(400, disposition)
     end
     function connection:close()
       client:close()
@@ -150,7 +175,7 @@ end)
 
 -- The injection API accepts only concord-core's bearer token.
 kumo.on('http_server_validate_auth_bearer', function(token)
-  return token == INJECT_TOKEN
+  return constant_time_equals(token, INJECT_TOKEN)
 end)
 
 kumo.on('http_server_validate_auth_basic', function(_user, _password)
