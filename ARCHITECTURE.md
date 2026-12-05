@@ -110,7 +110,7 @@ flowchart LR
 | `UsageService` | `GetUsage`, `GetPlanLimits` ([ADR-027](./docs/adr/ADR-027-usage-metering-and-billing-boundary.md)) |
 | `PrivacyService` | `EraseSubject`, `ExportSubject`, `DeleteOrganization` |
 | `AdminService` | Staff only: `ListAbuseCases`, `SuspendOrganization`, `GrantTenantAccess`, `ReviewSignup` ([ADR-026](./docs/adr/ADR-026-platform-admin-plane-and-abuse-desk.md)) |
-| `DeliveryService` | `RecordDeliveryEvents` (batch, worker-only), `ClaimSchedule` |
+| `DeliveryService` | `DeliverMessage` (worker-only, service token), `RecordDeliveryEvents` (batch, worker-only), `ClaimSchedule` |
 
 ### 2.2 Key flows
 
@@ -136,6 +136,8 @@ sequenceDiagram
     K-->>W: delivered / bounced webhook
     W->>Core: RecordDeliveryEvents (batched)
 ```
+
+As built today (`CONCORD_DISPATCH_DRIVER=nats`), the publish goes through the transactional outbox relay, and the worker asks the core to deliver each entry with `DeliveryService.DeliverMessage`; the core DKIM-signs and relays to `CONCORD_RELAY_ADDR` (KumoMTA in production), so DKIM keys stay in the core ([OPERATIONS.md](./docs/OPERATIONS.md#delivery-queue)).
 
 **SMTP submission (apps, devices, webmail)**: `client → concord-smtp :587 (STARTTLS, AUTH) → stream DATA → core.SubmitMessage → same policy + queue → SMTP reply code from core`. Stalwart relays mailbox-user mail via `:2525` mTLS into the same path ([ADR-015](./docs/adr/ADR-015-transactional-smtp-submission-service.md)).
 

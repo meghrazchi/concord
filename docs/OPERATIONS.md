@@ -46,6 +46,17 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `region-loss.md` | Rebuild in the secondary region |
 | `deploy-rollback.md` | Failed canary, bad migration (expand/contract forward-fix) |
 
+### Delivery queue
+
+With `CONCORD_DISPATCH_DRIVER=nats` ([ADR-004](./adr/ADR-004-fair-share-queuing-nats-jetstream-and-valkey.md)) an accepted message takes this path:
+
+1. Intake stores the message and an outbox entry in one transaction.
+2. The core's outbox relay publishes `{org_id, message_id, stream}` to `CONCORD_TX` (`tx.instant.<org>`) or `CONCORD_MKT` (`mkt.batch.<org>.<campaign>`) with `Nats-Msg-Id` set to the message ID, and acknowledges the outbox entry only after JetStream acknowledged the publish. While NATS is down the entry stays in the outbox and is retried.
+3. `concord-worker` pulls the entry through the organization's own durable consumer and calls `DeliveryService.DeliverMessage`. The core signs and relays the message; the worker never sees content or keys.
+4. The worker acknowledges on success, redelivers after a doubling delay when recipients were deferred or the core failed, and on the last attempt (`CONCORD_WORKER_MAX_DELIVER`) lets the core bounce what is still pending. Malformed entries and entries the core could not finish are copied to `CONCORD_DLQ` (`dlq.<lane>.<org>`, header `Concord-Dlq-Reason`, kept 14 days) and terminated.
+
+The core creates or updates the three streams at startup. It refuses to change a stream whose retention or storage differs (that needs a migration by hand: drain, delete, restart the core). Signals: `concord_outbox_dispatches_total` (publishing), `concord_worker_deliveries_total{stream,outcome}`, `concord_worker_delivery_duration_seconds`, `concord_worker_inflight`, consumer lag per stream, and `CONCORD_DLQ` message count. To replay a dead-lettered entry, publish its body back to the lane subject (the duplicate window has long passed); delivery skips recipients that already have an outcome.
+
 ## 3. Backup, restore & disaster recovery
 
 One Hetzner network zone (`eu-central`) across its three locations, with an encrypted copy of all durable data at a second provider ([ADR-025](./adr/ADR-025-backup-disaster-recovery-and-region-strategy.md)).
