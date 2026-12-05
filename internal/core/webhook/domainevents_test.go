@@ -29,7 +29,11 @@ func TestDomainEventsPublishesDocumentedTransitions(t *testing.T) {
 		{model.DomainActive, model.DomainActive, ""},
 	} {
 		d.Status = c.to
-		before := len(f.deliveries(f.orgA, sub.Endpoint.ID))
+		seen := map[model.WebhookDeliveryID]bool{}
+		for _, w := range f.deliveries(f.orgA, sub.Endpoint.ID) {
+			seen[w.ID] = true
+		}
+		before := len(seen)
 		require.NoError(t, ev.DomainStatusChanged(t.Context(), f.stores, model.DomainStatusChange{Domain: d, From: c.from, At: epoch}))
 		got := f.deliveries(f.orgA, sub.Endpoint.ID)
 		if c.want == "" {
@@ -37,11 +41,19 @@ func TestDomainEventsPublishesDocumentedTransitions(t *testing.T) {
 			continue
 		}
 		require.Len(t, got, before+1, "%s -> %s", c.from, c.to)
+		// Deliveries list in ID order, which a fixed clock does not tie to
+		// insertion order: pick the one this transition added.
+		var added []byte
+		for _, w := range got {
+			if !seen[w.ID] {
+				added = w.Payload
+			}
+		}
 		var body struct {
 			Type string            `json:"type"`
 			Data map[string]string `json:"data"`
 		}
-		require.NoError(t, json.Unmarshal(got[len(got)-1].Payload, &body))
+		require.NoError(t, json.Unmarshal(added, &body))
 		assert.Equal(t, c.want, body.Type)
 		assert.Equal(t, map[string]string{
 			"domain_id": "dom_1", "domain": "mail.example.org", "status": string(c.to), "previous_status": string(c.from),
