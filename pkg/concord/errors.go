@@ -1,0 +1,96 @@
+package concord
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Error is a failed API call decoded from an RFC 9457 problem document.
+//
+// Branch on Reason (stable) or use errors.Is with the Err* sentinels; never
+// match on Detail text.
+type Error struct {
+	// Status is the HTTP status code.
+	Status int
+	// Reason is the stable machine-readable code, for example "SUPPRESSED".
+	Reason string
+	// Title is the short problem title.
+	Title string
+	// Detail is the human-readable explanation, including how to fix it.
+	Detail string
+	// Field names the offending request field for validation errors.
+	Field string
+	// RequestID is the X-Request-Id of the failed call; quote it to support.
+	RequestID string
+	// RetryAfter is the server-requested wait for 429 and 503, zero otherwise.
+	RetryAfter time.Duration
+}
+
+// Error implements error. It never contains credentials or request bodies.
+func (e *Error) Error() string {
+	var b strings.Builder
+	b.WriteString("concord: ")
+	b.WriteString(strconv.Itoa(e.Status))
+	if e.Reason != "" {
+		b.WriteString(" ")
+		b.WriteString(e.Reason)
+	}
+	if e.Detail != "" {
+		b.WriteString(": ")
+		b.WriteString(e.Detail)
+	} else if e.Title != "" {
+		b.WriteString(": ")
+		b.WriteString(e.Title)
+	}
+	if e.Field != "" {
+		fmt.Fprintf(&b, " (field %s)", e.Field)
+	}
+	if e.RequestID != "" {
+		fmt.Fprintf(&b, " [request_id=%s]", e.RequestID)
+	}
+	return b.String()
+}
+
+// Is makes errors.Is(err, concord.ErrSuppressed) match on Reason. A target
+// with an empty Reason matches on Status alone.
+func (e *Error) Is(target error) bool {
+	t, ok := target.(*Error)
+	if !ok || t == nil {
+		return false
+	}
+	if t.Reason != "" {
+		return t.Reason == e.Reason
+	}
+	return t.Status != 0 && t.Status == e.Status
+}
+
+// Temporary reports whether retrying the same request later may succeed.
+func (e *Error) Temporary() bool {
+	return e.Status == 429 || e.Status == 503
+}
+
+// Sentinels for errors.Is, one per reason code in docs/API.md section 2.
+var (
+	ErrUnauthenticated     = &Error{Reason: "UNAUTHENTICATED"}      // ErrUnauthenticated: missing or revoked key.
+	ErrUnauthorizedScope   = &Error{Reason: "UNAUTHORIZED_SCOPE"}   // ErrUnauthorizedScope: key lacks the scope.
+	ErrInvalidArgument     = &Error{Reason: "INVALID_ARGUMENT"}     // ErrInvalidArgument: malformed request.
+	ErrInvalidRecipient    = &Error{Reason: "INVALID_RECIPIENT"}    // ErrInvalidRecipient: bad address.
+	ErrMessageTooLarge     = &Error{Reason: "MESSAGE_TOO_LARGE"}    // ErrMessageTooLarge: over the size limit.
+	ErrNotFound            = &Error{Reason: "NOT_FOUND"}            // ErrNotFound: no such resource.
+	ErrAlreadyExists       = &Error{Reason: "ALREADY_EXISTS"}       // ErrAlreadyExists: duplicate resource.
+	ErrIdempotencyConflict = &Error{Reason: "IDEMPOTENCY_CONFLICT"} // ErrIdempotencyConflict: key reused with another body.
+	ErrDomainNotVerified   = &Error{Reason: "DOMAIN_NOT_VERIFIED"}  // ErrDomainNotVerified: sender domain not active.
+	ErrDomainNotAligned    = &Error{Reason: "DOMAIN_NOT_ALIGNED"}   // ErrDomainNotAligned: From does not align.
+	ErrSuppressed          = &Error{Reason: "SUPPRESSED"}           // ErrSuppressed: recipient is suppressed.
+	ErrQuotaExceeded       = &Error{Reason: "QUOTA_EXCEEDED"}       // ErrQuotaExceeded: plan quota used up.
+	ErrRateLimited         = &Error{Reason: "RATE_LIMITED"}         // ErrRateLimited: slow down and retry.
+	ErrSendingPaused       = &Error{Reason: "SENDING_PAUSED"}       // ErrSendingPaused: circuit breaker tripped.
+	ErrMalwareDetected     = &Error{Reason: "MALWARE_DETECTED"}     // ErrMalwareDetected: attachment rejected.
+	ErrContentRejected     = &Error{Reason: "CONTENT_REJECTED"}     // ErrContentRejected: content policy failure.
+	ErrComplianceMissing   = &Error{Reason: "COMPLIANCE_MISSING"}   // ErrComplianceMissing: required footer or header absent.
+	ErrSpamScoreTooHigh    = &Error{Reason: "SPAM_SCORE_TOO_HIGH"}  // ErrSpamScoreTooHigh: content looks like spam.
+	ErrUnavailable         = &Error{Reason: "UNAVAILABLE"}          // ErrUnavailable: temporary outage.
+	ErrInternal            = &Error{Reason: "INTERNAL"}             // ErrInternal: server fault.
+)

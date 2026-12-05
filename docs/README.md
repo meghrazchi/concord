@@ -19,6 +19,7 @@ Start with the [project README](../README.md) for what Concord is, then use this
 | Document | Read it for |
 | :--- | :--- |
 | [API.md](./API.md) | REST conventions, sending, webhooks, sandbox |
+| [INTEGRATIONS.md](./INTEGRATIONS.md) | Choosing REST, SMTP, MCP, or tool calling; SDK, webhook verification, examples |
 | [SMTP.md](./SMTP.md) | SMTP submission settings, headers, reply codes |
 | [MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md) | Connecting AI agents, the tool catalog, the safety model |
 | [INBOX.md](./INBOX.md) | Mailboxes, inbound pipeline, webmail, search, migration |
