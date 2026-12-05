@@ -276,6 +276,41 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	assert.Equal(t, len(tenantTables)+2, n)
 }
 
+// TestMigrateRefusesInvalidIndex covers a failed CREATE INDEX CONCURRENTLY:
+// Migrate refuses to report success while the invalid leftover exists, and
+// re-running 00004 replaces the leftover instead of skipping it.
+func TestMigrateRefusesInvalidIndex(t *testing.T) {
+	t.Parallel()
+	db := server.EmptyDatabase(t)
+	dsn := server.MigratorDSN(db)
+	ctx := t.Context()
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	valid := func() bool {
+		var ok bool
+		require.NoError(t, super.QueryRow(ctx,
+			`SELECT indisvalid FROM pg_index WHERE indexrelid = 'domains_next_check_idx'::regclass`).Scan(&ok))
+		return ok
+	}
+	require.True(t, valid(), "every index is valid after migrate up")
+	var invalid int
+	require.NoError(t, super.QueryRow(ctx, `SELECT count(*) FROM pg_index WHERE NOT indisvalid`).Scan(&invalid))
+	require.Zero(t, invalid)
+
+	// What a lock or statement timeout during the concurrent build leaves.
+	_, err := super.Exec(ctx, `UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'domains_next_check_idx'::regclass`)
+	require.NoError(t, err)
+	err = Migrate(ctx, dsn, discard())
+	require.ErrorIs(t, err, ErrInvalidIndex, "an up-to-date schema with an invalid index is not reported as migrated")
+	assert.Contains(t, err.Error(), "domains_next_check_idx")
+
+	// The retry of a failed 00004 (goose did not record it).
+	_, err = super.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id = 4`)
+	require.NoError(t, err)
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	assert.True(t, valid(), "the retry rebuilds the index instead of skipping it")
+}
+
 func TestMigrateAsAppRoleFails(t *testing.T) {
 	t.Parallel()
 	err := Migrate(t.Context(), server.AppDSN(server.EmptyDatabase(t)), discard())

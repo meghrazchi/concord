@@ -213,7 +213,7 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 ### Add a migration
 
 1. `go run ./cmd/concordctl migrate create <name>` creates a goose file in `internal/core/store/migrations`.
-2. Follow expand/contract: this release adds; a later release removes. Set `lock_timeout`, create indexes `CONCURRENTLY`, and never rewrite a large table in one statement.
+2. Follow expand/contract: this release adds; a later release removes. Set `lock_timeout`, create indexes `CONCURRENTLY`, and never rewrite a large table in one statement. A concurrent index build runs without `lock_timeout` and first drops an invalid leftover of itself; `migrate up` fails while any index is invalid.
 3. New tenant tables need `org_id`, an index on it, and the RLS policy in the same migration.
 4. Add queries in `internal/core/store/queries/*.sql`, then `make generate`.
 
