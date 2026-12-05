@@ -296,9 +296,35 @@ jobs:
       - run: pnpm build && pnpm size-limit   # entry chunk budget < 90 KB gz
 
   # Single status for branch protection (stable name even when jobs are skipped by path filters)
+  # Release rehearsal: the steps that only run after a merge to main (CLI
+  # archives and their keyless signature) run here first, without
+  # publishing, so a broken release config fails the release PR instead.
+  release-dry-run:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write        # keyless cosign signing of the snapshot checksums
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod, cache: false }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: '~> v2'
+          args: release --snapshot --clean
+      - name: The checksums signature verifies
+        run: |
+          cosign verify-blob --bundle dist/checksums.txt.sigstore.json \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com dist/checksums.txt
+
   ci-ok:
     if: always()
-    needs: [gitflow, lint, proto, migrations, test, integration, coverage, fuzz-smoke, build, helm, web]
+    needs: [gitflow, lint, proto, migrations, test, integration, coverage, fuzz-smoke, build, helm, web, release-dry-run]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

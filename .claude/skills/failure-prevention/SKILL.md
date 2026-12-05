@@ -67,12 +67,15 @@ next one.
 | Build and deploy naming drift | Deploy or verification can't find the built artifact | One naming source; a check that every reference matches the build flags |
 | Environment privilege mismatch | Works with superuser or in tests, fails with the real role | E2E run with the production role set |
 | Check not runnable locally | "Tool not installed", so the check was skipped | Pinned fallback in `scripts/hooks/tool.sh` |
+| Check depends on one runtime | A broken Docker or full disk disables every containerized check at once | Prefer a native pinned build (`go run tool@version`); containers only as the last fallback; the same version pin locally and in CI |
 | Bypassed hook or gate | CI catches what a local hook would have caught | Hooks installed by `make setup`; preflight on pre-push; never bypass |
 | Scanner false positive | Secret or lint scanner flags test data | Synthetic fixtures; a pinned, fingerprinted exception |
 | Generated or lock file drift | Generated code or go.sum is out of date | Regenerate, then a diff check in preflight |
 | Tools disagree | A linter rejects what a formatter produces (tabs from gofmt in Markdown code blocks) | Configure the linter to accept the formatter's output for the whole class, not per file |
 | Unbounded input arithmetic | Fuzzing finds overflow, wraparound or panics on extreme values (a huge Retry-After wrapping to a negative delay) | Saturate or reject at the parse boundary; keep the input as a fuzz seed; short fuzz of changed packages in preflight |
 | Flaky infrastructure | A check fails with no reproducible finding (fuzz engine timeout on a busy runner) | Retry only that specific, recognized engine failure, once; any real finding still fails at once |
+| Path that only runs after merge | Release, tag or deploy jobs fail on main, where nothing can be fixed before it ships | Rehearse the same steps without publishing on the PR into main (release dry run) |
+| Eventually consistent external service | A registry or API denies the first write while it creates the resource, then accepts the same write | Serialize the writes and retry with backoff a bounded number of times; a persistent error still fails |
 | Test asserts assumed behavior | A new test fails against correct code | Assert against the documented contract (API.md, proto), not memory |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because
