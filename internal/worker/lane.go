@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -21,11 +22,12 @@ import (
 // active set (its consumer stays on the server until InactiveThreshold).
 const idleRounds = 3
 
-// orgState is one organization's consumer and local in-flight count.
+// orgState is one active organization's scheduling state.
 type orgState struct {
-	cons     jetstream.Consumer
 	inflight int
 	idle     int
+	hold     time.Time // skipped until then (at its ack-pending cap)
+	fetching bool      // a pull is in progress
 }
 
 // lane schedules one stream with fair share: every organization has its
@@ -48,10 +50,11 @@ type lane struct {
 
 	mu        sync.Mutex
 	orgs      map[string]*orgState
-	order     []string // round-robin order
-	next      int      // round-robin start
-	busy      int      // slots in use
-	saturated bool     // every slot was busy at the last round with work waiting
+	cons      map[string]jetstream.Consumer // consumer handles; kept when an organization goes idle
+	order     []string                      // round-robin order
+	next      int                           // round-robin start
+	busy      int                           // slots in use
+	saturated bool                          // every slot was busy at the last round with work waiting
 
 	wg sync.WaitGroup // in-flight handlers
 }
@@ -60,7 +63,7 @@ func newLane(l mailq.Lane, js jetstream.JetStream, h *handler, cfg Config, log *
 	return &lane{
 		l: l, js: js, h: h, cfg: cfg, log: log.With("stream", string(l)), slots: slots, discov: discover,
 		yield: func() bool { return false }, inflGau: gauge,
-		kick: make(chan struct{}, 1), orgs: map[string]*orgState{},
+		kick: make(chan struct{}, 1), orgs: map[string]*orgState{}, cons: map[string]jetstream.Consumer{},
 	}
 }
 
@@ -154,8 +157,7 @@ func (ln *lane) round(runCtx, callCtx context.Context) bool {
 		// Share the free slots evenly among the organizations left in
 		// this pass, never exceeding the organization's own cap.
 		share := max(1, free/(len(orgs)-i))
-		n := ln.fetch(runCtx, callCtx, org, share)
-		started = started || n > 0
+		started = ln.fetch(runCtx, callCtx, org, share) || started
 	}
 	ln.setSaturated(false)
 	return started
@@ -189,103 +191,161 @@ func (ln *lane) setSaturated(v bool) {
 	ln.mu.Unlock()
 }
 
-// fetch pulls up to share entries of org without waiting and starts a
-// handler for each; it returns how many it started.
-func (ln *lane) fetch(runCtx, callCtx context.Context, org string, share int) int {
-	cons, want := ln.reserve(runCtx, org, share)
+// fetch reserves up to share slots for org and pulls its entries in the
+// background, so a slow pull or consumer setup never holds up the other
+// organizations of the round. It reports whether it started a pull.
+func (ln *lane) fetch(runCtx, callCtx context.Context, org string, share int) bool {
+	cons, want := ln.reserve(org, share)
 	if want == 0 {
-		return 0
+		return false
+	}
+	ln.wg.Go(func() { ln.pull(runCtx, callCtx, org, cons, want) })
+	return true
+}
+
+// pull fetches up to want entries of org without waiting and starts a
+// handler for each. It creates the organization's consumer on first use.
+func (ln *lane) pull(runCtx, callCtx context.Context, org string, cons jetstream.Consumer, want int) {
+	start, got, failed := time.Now(), 0, false
+	defer func() { ln.endPull(runCtx, org, want, got, failed, time.Since(start)) }()
+	if cons == nil {
+		c, err := ln.consumer(runCtx, org)
+		if err != nil {
+			failed = true
+			if runCtx.Err() == nil {
+				ln.log.WarnContext(runCtx, "queue consumer setup failed", "error", err)
+			}
+			return
+		}
+		ln.mu.Lock()
+		ln.cons[org] = c
+		ln.mu.Unlock()
+		cons = c
 	}
 	batch, err := cons.FetchNoWait(want)
 	if err != nil {
-		ln.release(org, want)
+		failed = true
 		ln.fetchFailed(runCtx, org, err)
-		return 0
+		return
 	}
-	got := 0
+	attrs := metric.WithAttributes(attribute.String("stream", string(ln.l)))
 	for msg := range batch.Messages() {
 		got++
+		ln.inflGau.Add(context.WithoutCancel(runCtx), 1, attrs)
 		ln.wg.Go(func() {
 			defer ln.done(callCtx, org)
+			if runCtx.Err() != nil {
+				// Shutting down: hand the entry to another worker now.
+				ln.h.nak(context.WithoutCancel(callCtx), msg, 0)
+				return
+			}
 			ln.h.handle(callCtx, msg)
 		})
 	}
 	if err := batch.Error(); err != nil && !errors.Is(err, jetstream.ErrNoMessages) {
+		failed = true
 		ln.fetchFailed(runCtx, org, err)
 	}
+}
+
+// slowEmptyPull is how long an empty pull may take before the organization
+// is held off: the server holds a no-wait pull open while the organization
+// is at its ack-pending cap (entries waiting for a delayed redelivery).
+const slowEmptyPull = 250 * time.Millisecond
+
+// endPull releases the unused reservation of a pull, updates the
+// organization's idle count and hold-off, and wakes the scheduler.
+func (ln *lane) endPull(ctx context.Context, org string, want, got int, failed bool, took time.Duration) {
 	ln.release(org, want-got)
 	ln.mu.Lock()
 	if st, ok := ln.orgs[org]; ok {
-		if got == 0 {
+		st.fetching = false
+		switch {
+		case got > 0:
+			st.idle = 0
+		case !failed && took >= slowEmptyPull:
+			// At its ack-pending cap: skip it for a while, but keep it
+			// active (its entries come back after their delay).
+			st.hold = time.Now().Add(ln.holdOff())
+		default:
 			st.idle++
 			if st.idle >= idleRounds && st.inflight == 0 {
 				ln.drop(org)
 			}
-		} else {
-			st.idle = 0
 		}
 	}
 	ln.mu.Unlock()
-	if got > 0 {
-		ln.inflGau.Add(runCtx, int64(got), metric.WithAttributes(attribute.String("stream", string(ln.l))))
+	if got > 0 || failed {
+		ln.log.DebugContext(ctx, "queue pull finished", "entries", got, "failed", failed)
 	}
-	return got
+	ln.wake()
 }
 
-// fetchFailed logs a failed pull and forgets the organization's consumer
-// handle, so the next round creates it again (it may have been removed by
-// the server). An organization at its ack-pending cap (entries waiting for
-// a delayed redelivery) is normal and logged at debug level.
+// fetchFailed logs a failed pull. Only an error that says the consumer is
+// gone forgets the organization's consumer handle, so the next pull
+// creates it again; anything else keeps it, because creating a consumer is
+// a JetStream API (and, replicated, raft) write. An organization at its
+// ack-pending cap is normal: it is held off and logged at debug level.
 func (ln *lane) fetchFailed(ctx context.Context, org string, err error) {
+	capped := ackPendingCapped(err)
 	ln.mu.Lock()
-	if st, ok := ln.orgs[org]; ok {
-		st.cons = nil
+	switch {
+	case consumerGone(err):
+		delete(ln.cons, org)
+	case capped:
+		if st, ok := ln.orgs[org]; ok {
+			st.hold = time.Now().Add(ln.holdOff())
+		}
 	}
 	ln.mu.Unlock()
 	switch {
 	case ctx.Err() != nil:
-	case strings.Contains(strings.ToLower(err.Error()), "maxackpending"):
+	case capped:
 		ln.log.DebugContext(ctx, "organization at its ack-pending cap")
 	default:
 		ln.log.WarnContext(ctx, "queue fetch failed", "error", err)
 	}
 }
 
-// reserve claims up to share slots for org (bounded by its cap) and
-// returns its consumer, creating it on first use.
-func (ln *lane) reserve(ctx context.Context, org string, share int) (jetstream.Consumer, int) {
+// holdOff is how long an organization at its ack-pending cap is skipped:
+// its entries come back no sooner than the shortest redelivery delay.
+func (ln *lane) holdOff() time.Duration { return min(ln.cfg.BackoffMin, maxHoldOff) }
+
+// maxHoldOff caps holdOff.
+const maxHoldOff = time.Second
+
+// consumerGone reports whether a pull failed because the consumer no
+// longer exists on the server (removed by its inactive threshold or by
+// hand).
+func consumerGone(err error) bool {
+	return errors.Is(err, jetstream.ErrConsumerDeleted) || errors.Is(err, jetstream.ErrConsumerNotFound) ||
+		errors.Is(err, jetstream.ErrConsumerDoesNotExist) || errors.Is(err, nats.ErrNoResponders)
+}
+
+// ackPendingCapped reports the server's "Exceeded MaxAckPending" pull
+// status (older servers), which has no sentinel error.
+func ackPendingCapped(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "maxackpending")
+}
+
+// reserve claims up to share slots for org (bounded by its cap) and marks
+// a pull in progress; it returns the organization's consumer (nil until
+// created) and the claimed slots. It does no I/O.
+func (ln *lane) reserve(org string, share int) (jetstream.Consumer, int) {
 	ln.mu.Lock()
+	defer ln.mu.Unlock()
 	st, ok := ln.orgs[org]
-	if !ok {
-		ln.mu.Unlock()
+	if !ok || st.fetching || time.Now().Before(st.hold) {
 		return nil, 0
 	}
 	want := min(share, ln.cfg.OrgInFlight-st.inflight, ln.slots-ln.busy)
 	if want <= 0 {
-		ln.mu.Unlock()
 		return nil, 0
 	}
 	st.inflight += want
 	ln.busy += want
-	cons := st.cons
-	ln.mu.Unlock()
-	if cons != nil {
-		return cons, want
-	}
-	cons, err := ln.consumer(ctx, org)
-	if err != nil {
-		ln.release(org, want)
-		if ctx.Err() == nil {
-			ln.log.WarnContext(ctx, "queue consumer setup failed", "error", err)
-		}
-		return nil, 0
-	}
-	ln.mu.Lock()
-	if st, ok := ln.orgs[org]; ok {
-		st.cons = cons
-	}
-	ln.mu.Unlock()
-	return cons, want
+	st.fetching = true
+	return ln.cons[org], want
 }
 
 // release returns n reserved slots of org.
@@ -320,9 +380,13 @@ func (ln *lane) drop(org string) {
 // worker replica.
 func (ln *lane) consumerName(org string) string { return "worker_" + ln.l.Short() + "_" + org }
 
+// consumerSetupTimeout bounds creating a consumer. It runs inside a round,
+// so it is kept short: a slow JetStream API delays the other organizations.
+const consumerSetupTimeout = 3 * time.Second
+
 // consumer creates or updates the durable consumer of org.
 func (ln *lane) consumer(ctx context.Context, org string) (jetstream.Consumer, error) {
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, consumerSetupTimeout)
 	defer cancel()
 	cons, err := ln.js.CreateOrUpdateConsumer(cctx, ln.l.Stream(), jetstream.ConsumerConfig{
 		Durable:       ln.consumerName(org),

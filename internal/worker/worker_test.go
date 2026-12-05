@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -390,6 +393,73 @@ func TestFailedFinalAttemptIsRetriedUntilTheCoreGivesUp(t *testing.T) {
 	assert.True(t, calls[3].final)
 	assert.True(t, calls[4].final)
 	assert.Empty(t, e.dlq(t))
+}
+
+// TestAckPendingCapKeepsTheConsumer is the regression for an organization
+// at its ack-pending cap: every round used to recreate its consumer (a
+// JetStream API write) and stall the lane meanwhile.
+func TestAckPendingCapKeepsTheConsumer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	var mu sync.Mutex
+	creates := 0
+	sub, err := e.nc.Subscribe("$JS.API.CONSUMER.>", func(m *nats.Msg) {
+		if strings.Contains(m.Subject, "CREATE") && strings.Contains(m.Subject, "worker_mkt_"+orgA) {
+			mu.Lock()
+			creates++
+			mu.Unlock()
+		}
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	cfg := testConfig()
+	cfg.OrgInFlight, cfg.OrgMaxAckPending = 1, 1
+	cfg.BackoffMin, cfg.BackoffMax = 1500*time.Millisecond, 1500*time.Millisecond
+	e.core.respond = func(_ context.Context, c call) (*corev1.DeliverMessageResponse, error) {
+		if c.msg == msgID(1) && c.attempt == 1 {
+			return &corev1.DeliverMessageResponse{Retry: true}, nil
+		}
+		return &corev1.DeliverMessageResponse{}, nil
+	}
+	e.start(t, cfg)
+	e.publish(t, mailq.LaneMkt, orgA, msgID(1))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(1))) == 1 }, wait, tick)
+	e.publish(t, mailq.LaneMkt, orgA, msgID(2)) // waits behind the cap
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamMkt) == 0 }, wait, tick)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 1, creates, "the consumer is created once, not on every capped round")
+}
+
+// TestCappedOrganizationDoesNotStallTheLane is the regression for a pull of
+// an organization at its ack-pending cap: the server holds such a no-wait
+// pull open (up to a second), and the round used to wait for it before
+// serving any other organization, transactional ones included.
+func TestCappedOrganizationDoesNotStallTheLane(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	cfg := testConfig()
+	cfg.OrgInFlight, cfg.OrgMaxAckPending = 1, 1
+	cfg.BackoffMin, cfg.BackoffMax = 5*time.Second, 5*time.Second
+	cfg.TxDiscoverInterval = time.Minute // only the doorbell wakes the lane
+	e.core.respond = func(_ context.Context, c call) (*corev1.DeliverMessageResponse, error) {
+		if c.msg == msgID(1) {
+			return &corev1.DeliverMessageResponse{Retry: true}, nil
+		}
+		return &corev1.DeliverMessageResponse{}, nil
+	}
+	e.start(t, cfg)
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(1))) == 1 }, wait, tick)
+	for i := 2; i <= 4; i++ {
+		e.publish(t, mailq.LaneTx, orgA, msgID(i)) // each wakes the lane; A stays capped
+		time.Sleep(50 * time.Millisecond)
+	}
+	published := time.Now()
+	e.publish(t, mailq.LaneTx, orgB, msgID(10))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(10))) == 1 }, wait, time.Millisecond)
+	latency := e.core.callsFor(msgID(10))[0].at.Sub(published)
+	assert.Less(t, latency, 300*time.Millisecond, "organization B waited behind A's capped pull")
 }
 
 // TestDeadLetterFailureKeepsTheEntry: an entry is terminated only once its
