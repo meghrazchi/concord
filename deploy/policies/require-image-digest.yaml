@@ -1,0 +1,28 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-image-digest
+  annotations:
+    policies.kyverno.io/title: Require image digests
+    policies.kyverno.io/category: Supply Chain
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Every workload in the `concord` namespace (each environment is its own cluster and GitOps always pins digests) reference images by immutable digest, never by tag (ADR-018, docs/DEPLOYMENT.md). 
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: concord-namespaces
+      expression: "object.metadata.namespace.== 'concord'"
+  validations:
+    - message: "Images must be referenced by digest (repo@sha256:<64 hex>)."
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])).all(c, c.image.matches('@sha256:[0-9a-f]{64}$'))

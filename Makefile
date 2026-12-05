@@ -94,12 +94,16 @@ mutation:
 
 ## images-local: build all service images into the local Docker daemon
 images-local:
-	$(KO) build --bare=false --platform=linux/$(shell go env GOARCH) ./cmd/*
+	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) ./cmd/*
 
 ## dev: start the local stack with live services
 dev: images-local compose-up compose-wait
 
-compose-up:
+## compose-certs: self-signed dev certificate for concord-smtp
+compose-certs:
+	./scripts/dev-tls.sh
+
+compose-up: compose-certs
 	$(COMPOSE) up -d --wait-timeout 180
 
 compose-wait:
@@ -156,5 +160,5 @@ dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
 .PHONY: help setup generate lint fmt test test-integration fuzz cover mutation images-local dev \
-	compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check dns-audit

@@ -1,0 +1,69 @@
+# Defaults are production-shaped. Environment overlays live in deploy/gitops/envs/*.
+# Production images are referenced by digest (Kyverno enforces it).
+replicaCount: 2
+
+image:
+  repository: ghcr.io/meghrazchi/concord/github.com/meghrazchi/concord/cmd/mcp
+  # sha256:<64 hex>; when set it wins over tag. An empty tag means the chart appVersion.
+  digest: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Public listeners exposed by the Service. containerPort must match the
+# CONCORD_* listener variables in env.
+ports:
+  - name: http
+    port: 80
+    containerPort: 8080
+
+# Admin listener (/livez /readyz /metrics). Never exposed by the Service.
+adminPort: 9090
+
+# Plain environment variables. Do not put secrets here.
+env:
+  CONCORD_ENV: prod
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_CORE_URL: http://concord-core:80
+
+# Secret references: name of the env var -> {secretName, key}. Secrets are
+# materialised by External Secrets from OpenBao, never committed.
+secretEnv: {}
+#  CONCORD_DATABASE_URL:
+#    secretName: concord-core-db
+#    key: url
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+terminationGracePeriodSeconds: 45
+
+podDisruptionBudget:
+  maxUnavailable: 1
+
+serviceAccount:
+  create: true
+  annotations: {}
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+
+networkPolicy:
+  enabled: true
+  # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
+  allowedIngressNamespaces: []
+  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
+  allowedIngressCIDRs: []
+  # Allow ingress from the namespace's own pods (service-to-service calls).
+  allowSameNamespace: true
+  # Namespace that scrapes the admin port.
+  monitoringNamespace: monitoring
+  # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
+  egress: []

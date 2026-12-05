@@ -2,7 +2,7 @@
 
 > Related: [CLAUDE.md](../CLAUDE.md) · [TESTING.md](./TESTING.md) · [CI_CD.md](./CI_CD.md) · [`go-service` skill](../.claude/skills/go-service/SKILL.md) · [CONTRIBUTING.md](../CONTRIBUTING.md)
 >
-> **Status:** Phase 0 is in progress ([PLAN.md §6](../PLAN.md#6-implementation-roadmap)). What works today: the Go module and pinned tools, the Mail Core contracts in `proto/concord/core/v1` (with generated code in `gen/`), the shared `internal/platform` packages, the Mail Core domain model, ports, contract suites and in-memory store, and every `cmd/*` binary as a runnable shell with health, metrics, and graceful shutdown. Targets that need the compose stack (`make dev`, `make e2e`, `make compose-*`), Helm charts, or the `scripts/` they call do not work yet; this guide marks them as planned.
+> **Status:** Phase 0 is in progress ([PLAN.md §6](../PLAN.md#6-implementation-roadmap)). What works today: the Go module and pinned tools, the Mail Core contracts in `proto/concord/core/v1` (with generated code in `gen/`), the shared `internal/platform` packages, the Mail Core domain model, ports, contract suites and in-memory store, and every `cmd/*` binary as a runnable shell with health, metrics, and graceful shutdown. The local compose stack (`make dev`, see "Local stack"), the Helm charts and the Kyverno policies exist; they run the real services only as far as the other modules have landed.
 
 ## 1. Prerequisites
 
@@ -29,13 +29,13 @@ go run ./cmd/core        # Mail Core with the in-memory store: public :8080, adm
 curl -s localhost:9090/readyz   # {"status":"ok","checks":{"store":"ok"}}
 ```
 
-Planned (the compose stack does not exist yet):
+The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, SMTP, PostgreSQL, and Mailpit:
 
 ```bash
-make dev          # compose stack + all services with live reload; ready in under 60 s
+make dev          # build ko images, start the compose stack, wait for /readyz
 ```
 
-`make dev` starts PostgreSQL, NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS (a local authoritative server for test zones), and Mailpit, runs migrations, seeds a demo organization, and prints its credentials.
+The fuller stack below (NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
 
 | URL | What |
 | :--- | :--- |
@@ -54,6 +54,70 @@ go run ./cmd/concordctl send --api http://localhost:8080 --key "$DEMO_KEY" \
 ```
 
 For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the same services in a local kind cluster.
+
+### Local stack
+
+The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Mailpit, `concord-core` (Postgres store and blobs, local dev keyring, inline dispatch to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
+
+```bash
+make dev        # make images-local + self-signed cert + docker compose up + wait for /readyz
+make compose-logs
+make compose-down   # stop and delete volumes
+```
+
+`make dev` builds the ko images (`ko.local/github.com/meghrazchi/concord/cmd/<service>:latest`, because `make images-local` passes `--preserve-import-paths` to ko; override the prefix with `CONCORD_IMAGE_PREFIX`), starts the stack, and `scripts/wait-healthy.sh` polls each service's admin `/readyz` from the host, because the images have no shell for container healthchecks. The one-shot `migrate` service runs `concordctl migrate up` as the `concord_migrator` role before the core starts, which then serves as `concord_app` (no `BYPASSRLS`).
+
+| URL / address | What |
+| :--- | :--- |
+| `http://localhost:8080` | `concord-api` (admin `:9091`) |
+| `http://localhost:8081/mcp` | `concord-mcp` (admin `:9092`) |
+| `localhost:5870` (STARTTLS), `localhost:4650` (implicit TLS) | `concord-smtp`, stand-ins for 587 and 465 (admin `:9093`) |
+| `http://localhost:8082` | `concord-core` ConnectRPC (admin `:9090`) |
+| `http://localhost:8025` | Mailpit UI; SMTP on `localhost:1025` |
+| `localhost:5432` | PostgreSQL (`postgres` / `postgres_dev_only`; roles `concord_migrator`, `concord_app`) |
+
+**Dev seed.** The core seeds one credential with every scope and a domain that is already active (`CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN`). Both are dev only. The core is expected to refuse them when `CONCORD_ENV` is not `dev` (this guard belongs to the core module; verify it before relying on it):
+
+```bash
+export CONCORD_KEY=concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow
+# domain: example.test   (send from any address at that domain)
+```
+
+**Send with the REST API:**
+
+```bash
+curl -sS http://localhost:8080/v1/send/transactional \
+  -H "Authorization: Bearer $CONCORD_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"from":"hello@example.test","to":["ana@recipient.test"],"subject":"Hello","text":"It works"}'
+# 202 {"message_id":"msg_...","status":"queued","accepted":["ana@recipient.test"],"rejected":[]}
+```
+
+**Send over SMTP submission** (the username is `concord_smtp_<keyid12>` and the password is the 52-character secret of an `smtp` key; create one with `POST /v1/credentials`, kind `smtp`). The seed key is a `live` key, so create the SMTP key first:
+
+```bash
+SMTP_KEY=$(curl -sS http://localhost:8080/v1/credentials -H "Authorization: Bearer $CONCORD_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"local smtp","kind":"smtp","scopes":["send:tx"]}' | jq -r .secret)
+swaks --server localhost:5870 --tls \
+  --auth-user "$(cut -d_ -f1-3 <<<"$SMTP_KEY")" --auth-password "$(cut -d_ -f4 <<<"$SMTP_KEY")" \
+  --from hello@example.test --to ana@recipient.test --header "Subject: Hello" --body "It works" \
+  --tls-verify-off   # self-signed dev certificate
+```
+
+**Look at the result.** Open `http://localhost:8025`: the relayed message is there with its headers and DKIM signature. `curl -H "Authorization: Bearer $CONCORD_KEY" http://localhost:8080/v1/messages/<message_id>/events` shows the delivery events.
+
+**Connect an MCP client** to the Streamable HTTP endpoint with the same key as a bearer token:
+
+```bash
+claude mcp add --transport http concord http://localhost:8081/mcp \
+  --header "Authorization: Bearer $CONCORD_KEY"
+```
+
+Other clients take `{"url": "http://localhost:8081/mcp", "headers": {"Authorization": "Bearer <key>"}}`. For a stdio client use `CONCORD_MCP_URL=http://localhost:8081/mcp CONCORD_MCP_KEY=$CONCORD_KEY go run ./cmd/concordctl mcp`. The tools you see depend on the key's scopes.
+
+Troubleshooting: `make compose-logs`; `docker compose -f deploy/compose/compose.yaml ps`; a port already in use means another local service holds `5432`, `8025`, `1025` or `8080-8082` (set `CONCORD_PG_PORT` for Postgres). The Helm charts (`deploy/charts`) and Kyverno policies (`deploy/policies`) are checked with `make helm-check` and `make policy-test`; those need `helm`, `kubeconform` and the `kyverno` CLI (v1.16 or newer, `ValidatingPolicy`).
 
 ## 3. Configuration
 

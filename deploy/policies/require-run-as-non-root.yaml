@@ -1,0 +1,50 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-run-as-non-root
+  annotations:
+    policies.kyverno.io/title: Require non-root, hardened containers
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Containers run as non-root with a read-only root filesystem, no privilege escalation, all capabilities dropped and the RuntimeDefault seccomp profile (ADR-018, ADR-022). Covers containers, initContainers and ephemeralContainers in the `concord` application namespace only; third-party operators in concord-data and the mail pool in concord-mail are managed separately.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  matchConditions:
+    - name: concord-namespaces
+      expression: "object.metadata.namespace.== 'concord'"
+  variables:
+    - name: allContainers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])
+  validations:
+    - message: "No container may set runAsNonRoot: false, and runAsNonRoot: true must be set on the pod or on every container."
+      expression: >-
+        variables.allContainers.all(c,
+          c.?securityContext.?runAsNonRoot.orValue(true) &&
+          (object.spec.?securityContext.?runAsNonRoot.orValue(false) || c.?securityContext.?runAsNonRoot.orValue(false)))
+    - message: "Containers must set readOnlyRootFilesystem: true."
+      expression: >-
+        variables.allContainers.all(c, c.?securityContext.?readOnlyRootFilesystem.orValue(false))
+    - message: "Containers must set allowPrivilegeEscalation: false."
+      expression: >-
+        variables.allContainers.all(c, !c.?securityContext.?allowPrivilegeEscalation.orValue(true))
+    - message: "Containers must drop ALL capabilities."
+      expression: >-
+        variables.allContainers.all(c, c.?securityContext.?capabilities.?drop.orValue([]).exists(d, d == 'ALL'))
+    - message: "Containers may only add the NET_BIND_SERVICE capability."
+      expression: >-
+        variables.allContainers.all(c, c.?securityContext.?capabilities.?add.orValue([]).all(a, a == 'NET_BIND_SERVICE'))
+    - message: "The effective seccomp profile of every container (container level, else pod level) must be RuntimeDefault or Localhost."
+      expression: >-
+        variables.allContainers.all(c,
+          c.?securityContext.?seccompProfile.?type.orValue(object.spec.?securityContext.?seccompProfile.?type.orValue('')) in ['RuntimeDefault', 'Localhost'])

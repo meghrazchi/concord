@@ -1,0 +1,38 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-privileged
+  annotations:
+    policies.kyverno.io/title: Disallow privileged containers and host namespaces
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Privileged containers, host namespaces and hostPath volumes are denied in the `concord` and `concord-mail` namespaces. Documented exception: the mail pool in `concord-mail` (KumoMTA, Stalwart) may use hostNetwork, and only hostNetwork (docs/DEPLOYMENT.md section 4). Third-party operators in concord-data are not matched.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  matchConditions:
+    - name: concord-namespaces
+      expression: "object.metadata.namespace in ['concord', 'concord-mail']"
+  variables:
+    - name: allContainers
+      expression: >-
+        object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([])
+  validations:
+    - message: "Privileged containers are not allowed."
+      expression: >-
+        variables.allContainers.all(c, !c.?securityContext.?privileged.orValue(false))
+    - message: "hostNetwork (outside concord-mail), hostPID and hostIPC are not allowed."
+      expression: >-
+        (object.metadata.namespace == 'concord-mail' || !object.spec.?hostNetwork.orValue(false)) && !object.spec.?hostPID.orValue(false) && !object.spec.?hostIPC.orValue(false)
+    - message: "hostPath volumes are not allowed."
+      expression: >-
+        object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))
