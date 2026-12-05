@@ -330,14 +330,17 @@ type Dispatcher interface {
 // KeyManager envelope-encrypts secrets at rest (DKIM keys, provider tokens,
 // webhook secrets) with AES-256-GCM data keys under a KMS/OpenBao key
 // encryption key. Associated data binds a ciphertext to its owner, for
-// example org_id || resource_id.
+// example org_id || resource_id. Encrypting the same plaintext twice yields
+// different ciphertexts (fresh data key and nonce). The contract suite is
+// porttest.RunKeyManagerSuite.
 type KeyManager interface {
-	// Encrypt seals plaintext bound to associatedData. Errors: ErrUnavailable
-	// when the KMS cannot be reached.
+	// Encrypt seals plaintext (which may be empty) bound to associatedData.
+	// Errors: ErrUnavailable when the KMS cannot be reached.
 	Encrypt(ctx context.Context, plaintext, associatedData []byte) ([]byte, error)
-	// Decrypt opens ciphertext. Errors: ErrInvalid when the ciphertext is
-	// corrupt or associatedData does not match; ErrUnavailable when the KMS
-	// cannot be reached.
+	// Decrypt opens ciphertext and returns the original plaintext. Errors:
+	// ErrInvalid when the ciphertext is corrupt, truncated, sealed by
+	// another key, or associatedData does not match; ErrUnavailable when the
+	// KMS cannot be reached.
 	Decrypt(ctx context.Context, ciphertext, associatedData []byte) ([]byte, error)
 }
 
@@ -375,12 +378,24 @@ type RateDecision struct {
 	ResetAt time.Time
 }
 
-// RateLimiter enforces quotas and rate limits (Valkey in production).
+// RateLimiter enforces quotas and rate limits (Valkey in production) with
+// fixed windows. Drivers read time from an injected Clock. The contract suite
+// is porttest.RunRateLimiterSuite.
+//
+//   - The first granted call for a key after its previous window ended opens
+//     a window of limit.Window; ResetAt is its end.
+//   - A call is allowed when the units used in the window plus n do not
+//     exceed limit.Limit; the units are then consumed. A denied call
+//     consumes nothing (all or nothing).
+//   - Remaining is limit.Limit minus the units used after the call.
+//     RetryAfter is zero when allowed and ResetAt-now when denied.
+//   - Keys are independent of each other.
 type RateLimiter interface {
 	// Allow tries to consume n units of key under limit. Keys are built by the
 	// caller and must include the tenant (for example "org:<id>:tx:hour").
-	// Errors: ErrInvalid for n <= 0 or an invalid limit; ErrUnavailable when
-	// the backend is down (policy then fails closed).
+	// Errors: ErrInvalid for an empty key, n <= 0, n > limit.Limit (it could
+	// never be granted), limit.Limit <= 0 or limit.Window <= 0;
+	// ErrUnavailable when the backend is down (policy then fails closed).
 	Allow(ctx context.Context, key string, limit RateLimit, n int) (RateDecision, error)
 }
 
