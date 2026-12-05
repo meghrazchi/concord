@@ -403,6 +403,9 @@ func TestValidationErrors(t *testing.T) {
 		{"send long subject", send(`{"from":"a@example.com","to":["a@example.org"],"subject":"` + strings.Repeat("x", 999) + `"}`), "subject"},
 		{"send many tags", send(`{"from":"a@example.com","to":["a@example.org"],"tags":["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21"]}`), "tags"},
 		{"send many headers", send(`{"from":"a@example.com","to":["a@example.org"],"headers":{` + manyHeaders(51) + `}}`), "headers"},
+		{"header reserved", send(`{"from":"a@example.com","to":["a@example.org"],"headers":{"Bcc":"x@example.org"}}`), "headers"},
+		{"header bad name", send(`{"from":"a@example.com","to":["a@example.org"],"headers":{"X Bad:":"1"}}`), "headers"},
+		{"header crlf value", send(`{"from":"a@example.com","to":["a@example.org"],"headers":{"X-A":"1\r\nBcc: x"}}`), "headers"},
 		{"unknown field", send(`{"from":"a@example.com","to":["a@example.org"],"bogus":1}`), ""},
 		{"wrong type", send(`{"from":5}`), ""},
 		{"two objects", send(`{"from":"a"}{"from":"b"}`), ""},
@@ -577,6 +580,23 @@ func TestRateLimitHeadersAndRefill(t *testing.T) {
 
 	clk.advance(2)
 	assert.Equal(t, 200, do(t, api, r).Code)
+}
+
+func TestRateLimitForgedSecretDoesNotUseVictimBucket(t *testing.T) {
+	t.Parallel()
+	clk := &manualClock{t: fixedTime}
+	api, _ := newAPI(t, func(o *httpapi.Options) {
+		o.RateLimit = httpapi.RateLimit{Rate: 1, Burst: 2}
+		o.Now = clk.Now
+	})
+	victim := reqSpec{method: "GET", path: "/v1/domains/dom_1"}
+	forged := reqSpec{method: "GET", path: "/v1/domains/dom_1", headers: map[string]string{
+		"Authorization": "Bearer " + strings.Replace(testKey, testKey[len(testKey)-4:], "ZZZZ", 1),
+	}}
+	do(t, api, forged)
+	do(t, api, forged)
+	assert.Equal(t, 429, do(t, api, forged).Code)
+	assert.Equal(t, 200, do(t, api, victim).Code)
 }
 
 func TestRateLimitUnparseableKeyBucketsByAddress(t *testing.T) {

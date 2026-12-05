@@ -55,7 +55,39 @@ func validateSend(in *sendRequest) (field, msg string) {
 	case len(in.Headers) > maxHeaders:
 		return "headers", "At most 50 custom headers are allowed."
 	}
+	for n, v := range in.Headers {
+		if !validHeaderName(n) {
+			return "headers", "A custom header name is not a valid RFC 5322 field name or is reserved."
+		}
+		if strings.ContainsAny(v, "\r\n\x00") || len(v) > maxHeaderValue {
+			return "headers", "A custom header value must be a single line of at most 998 characters."
+		}
+	}
 	return "", ""
+}
+
+const maxHeaderValue = 998
+
+// reservedHeaders are set by Concord and may not be supplied by callers.
+var reservedHeaders = map[string]bool{
+	"from": true, "to": true, "cc": true, "bcc": true, "subject": true, "date": true,
+	"message-id": true, "return-path": true, "dkim-signature": true, "sender": true,
+	"reply-to-envelope": true, "received": true, "mime-version": true, "content-type": true,
+	"content-transfer-encoding": true,
+}
+
+// validHeaderName reports whether n is an RFC 5322 field name (printable
+// ASCII without ':' or space) that callers are allowed to set.
+func validHeaderName(n string) bool {
+	if n == "" || len(n) > 78 || reservedHeaders[strings.ToLower(n)] {
+		return false
+	}
+	for i := range len(n) {
+		if c := n[i]; c < 0x21 || c > 0x7e || c == ':' {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *API) sendTransactional(w http.ResponseWriter, r *http.Request) {

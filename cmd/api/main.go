@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"os"
 
 	"github.com/meghrazchi/concord/internal/httpapi"
@@ -27,7 +28,7 @@ type apiConfig struct {
 
 // Validate checks the API-specific variables; Base is validated separately.
 func (c *apiConfig) Validate() error {
-	if _, err := httpapi.New(httpapi.Options{CoreURL: c.CoreURL}); err != nil {
+	if u, err := url.Parse(c.CoreURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return config.Invalid("CORE_URL", "must be an absolute http(s) URL")
 	}
 	return nil

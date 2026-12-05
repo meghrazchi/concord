@@ -129,7 +129,7 @@ func New(opts Options) (*API, error) {
 
 	var h http.Handler = http.HandlerFunc(a.dispatch)
 	h = bodyLimit(opts.MaxBodyBytes, h)
-	h = rateLimit(newLimiter(opts.RateLimit, opts.Now), h)
+	h = rateLimit(opts.RateLimit, opts.Now, h)
 	h = recoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
 	h = requestID(h)

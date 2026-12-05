@@ -20,7 +20,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		var mbe *http.MaxBytesError
 		switch {
 		case errors.As(err, &mbe):
-			writeProblem(w, r, 0, reason.MessageTooLarge, "The request body exceeds the 1 MB limit.", "", 0)
+			writeProblem(w, r, 0, reason.MessageTooLarge, tooLargeDetail(mbe.Limit), "", 0)
 		case errors.Is(err, io.EOF):
 			invalid(w, r, "", "The request body must be a JSON object.")
 		default:
@@ -31,13 +31,17 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			writeProblem(w, r, 0, reason.MessageTooLarge, "The request body exceeds the 1 MB limit.", "", 0)
+			writeProblem(w, r, 0, reason.MessageTooLarge, tooLargeDetail(mbe.Limit), "", 0)
 			return false
 		}
 		invalid(w, r, "", "The request body must contain exactly one JSON object.")
 		return false
 	}
 	return true
+}
+
+func tooLargeDetail(limit int64) string {
+	return "The request body exceeds the " + strconv.FormatInt(limit, 10) + " byte limit."
 }
 
 // jsonErrorHint describes a decode error without echoing request content.

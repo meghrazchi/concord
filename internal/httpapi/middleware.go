@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -150,38 +151,66 @@ func typeName(v any) string {
 	return "value"
 }
 
-// rateLimit enforces the per-credential token bucket and emits RateLimit-*.
-// The bucket key is the key prefix (kind and key ID, never the secret); a
-// request without a parseable key is bucketed by remote address.
-func rateLimit(l *limiter, next http.Handler) http.Handler {
+// ipBurstFactor scales the per-address limiter relative to the per-key one,
+// so many credentials behind one NAT are not starved while key-ID rotation by
+// an unauthenticated client is still bounded.
+const ipBurstFactor = 10
+
+// rateLimit enforces two token buckets and emits RateLimit-*. Every request
+// is charged to a per-address bucket first, so rotating key IDs does not
+// escape throttling. It is then charged to a per-credential bucket keyed by
+// the non-secret prefix plus a short hash of the whole token, so a forged
+// secret can never share (and drain) a real credential's bucket.
+func rateLimit(cfg RateLimit, now func() time.Time, next http.Handler) http.Handler {
+	perKey := newLimiter(cfg, now)
+	perIP := newLimiter(RateLimit{Rate: cfg.Rate * ipBurstFactor, Burst: cfg.Burst * ipBurstFactor}, now)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		d := l.allow(limiterKey(r))
+		ipDec := perIP.allow("ip:" + remoteHost(r))
+		d := ipDec
+		if ipDec.allowed {
+			if key, ok := credentialKey(r); ok {
+				d = perKey.allow(key)
+			} else {
+				d = perKey.allow("ip:" + remoteHost(r))
+			}
+		}
 		h := w.Header()
 		h.Set("RateLimit-Limit", strconv.Itoa(d.limit))
 		h.Set("RateLimit-Remaining", strconv.Itoa(d.remaining))
 		h.Set("RateLimit-Reset", strconv.Itoa(d.resetSecs))
 		if !d.allowed {
-			writeProblem(w, r, 0, reason.RateLimited, "Too many requests for this key; slow down.", "", d.retryAfter)
+			writeProblem(w, r, 0, reason.RateLimited, "Too many requests; slow down.", "", d.retryAfter)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func limiterKey(r *http.Request) string {
-	if tok, err := authn.BearerToken(r.Header); err == nil {
-		// Only the non-secret prefix is inspected; the core validates the key.
-		if parts := strings.SplitN(tok, "_", 4); len(parts) == 4 {
-			if kind, id, perr := authn.ParsePrefix(strings.Join(parts[:3], "_")); perr == nil {
-				return "key:" + authn.Prefix(kind, id)
-			}
-		}
-	}
+func remoteHost(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		host = r.RemoteAddr
+		return r.RemoteAddr
 	}
-	return "ip:" + host
+	return host
+}
+
+// credentialKey returns the bucket key for a well-formed bearer token. The
+// secret is only hashed, never stored.
+func credentialKey(r *http.Request) (string, bool) {
+	tok, err := authn.BearerToken(r.Header)
+	if err != nil {
+		return "", false
+	}
+	parts := strings.SplitN(tok, "_", 4)
+	if len(parts) != 4 {
+		return "", false
+	}
+	kind, id, perr := authn.ParsePrefix(strings.Join(parts[:3], "_"))
+	if perr != nil {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(tok))
+	return "key:" + authn.Prefix(kind, id) + ":" + hex.EncodeToString(sum[:8]), true
 }
 
 // bodyLimit caps the request body.
