@@ -32,12 +32,28 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: matrix.language == 'go'
         with: { go-version-file: go.mod }
+      # CodeQL fails on a language with no source files, so JavaScript and
+      # TypeScript are analyzed only once the repository contains some.
+      - name: Detect source files
+        id: detect
+        env:
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          found=true
+          if [ "$LANGUAGE" = "javascript-typescript" ] && [ -z "$(git ls-files '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx' | head -n 1)" ]; then
+            found=false
+            echo "::notice::No JavaScript or TypeScript sources yet; CodeQL skipped for this language"
+          fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: steps.detect.outputs.found == 'true'
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
       - uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: steps.detect.outputs.found == 'true'
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: steps.detect.outputs.found == 'true'
 
   govulncheck:
     runs-on: ubuntu-latest
