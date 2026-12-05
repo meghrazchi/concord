@@ -39,6 +39,7 @@ func newDKIMKey(d model.Domain, selector string, alg model.DKIMAlgorithm, n int)
 // RunDomainStoreSuite checks ports.DomainStore.
 func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 	t.Helper()
+	t.Run("checks", func(t *testing.T) { runDomainCheckSuite(t, newStores) })
 
 	t.Run("create, get and get by name", func(t *testing.T) {
 		s := newStores(t)
@@ -69,6 +70,8 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		ctx := t.Context()
 		missing := model.NewDomainID(newUUID(t))
 		_, err := s.Domains.GetDomain(ctx, org.ID, missing)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Domains.LockDomain(ctx, org.ID, missing)
 		require.ErrorIs(t, err, model.ErrNotFound)
 		_, err = s.Domains.GetDomainByName(ctx, org.ID, "missing.example")
 		require.ErrorIs(t, err, model.ErrNotFound)
@@ -273,6 +276,8 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 
 		_, err := s.Domains.GetDomain(ctx, b.ID, d.ID)
 		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Domains.LockDomain(ctx, b.ID, d.ID)
+		require.ErrorIs(t, err, model.ErrNotFound)
 		_, err = s.Domains.GetDomainByName(ctx, b.ID, d.Name)
 		require.ErrorIs(t, err, model.ErrNotFound)
 		_, err = s.Domains.UpdateDomainStatus(ctx, b.ID, d.ID, model.DomainSuspended, at(1))
@@ -287,6 +292,9 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		got, err := s.Domains.GetDomain(ctx, a.ID, d.ID)
 		require.NoError(t, err)
 		assert.Equal(t, model.DomainPending, got.Status, "org B could not change org A's domain")
+		locked, err := s.Domains.LockDomain(ctx, a.ID, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, got, locked, "outside a transaction LockDomain reads like GetDomain")
 		checks, err := s.Domains.ListDNSChecks(ctx, a.ID, d.ID)
 		require.NoError(t, err)
 		assert.Empty(t, checks)

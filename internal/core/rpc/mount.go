@@ -3,11 +3,20 @@ package rpc
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/platform/mailq"
 )
+
+// DeliveryWriteTimeout is the write deadline of a DeliveryService request.
+// It replaces the server-wide WriteTimeout (30 s by default) for that
+// route only, because a delivery may legitimately take up to
+// mailq.MaxDeliverCallTimeout: over HTTP/2 the server timeout would reset
+// the stream and cancel the delivery mid-SMTP.
+const DeliveryWriteTimeout = mailq.MaxDeliverCallTimeout + 30*time.Second
 
 // DefaultReadMaxBytes bounds one MessageService request message (raw
 // submissions arrive in 1 MiB frames; a SendMessage with attachments stays
@@ -15,10 +24,15 @@ import (
 const DefaultReadMaxBytes = 40 << 20
 
 // IdentityReadMaxBytes bounds one request message of the credential, domain,
-// suppression and audit services, whose messages are small. Connect reads a
-// unary body before the authentication interceptor runs, so this is also the
-// most an unauthenticated caller can make the core buffer per request.
+// suppression, audit and webhook services, whose messages are small.
+// Connect reads a unary body before the authentication interceptor runs, so
+// this is also the most an unauthenticated caller can make the core buffer
+// per request.
 const IdentityReadMaxBytes = 1 << 20
+
+// DeliveryEventsReadMaxBytes bounds one DeliveryEventService request (500
+// results with diagnostics).
+const DeliveryEventsReadMaxBytes = 4 << 20
 
 // Services are the Mail Core handlers Mount serves. Nil handlers are not
 // mounted.
@@ -35,16 +49,35 @@ type Services struct {
 	Audit corev1connect.AuditServiceHandler
 	// Messages serves MessageService.
 	Messages corev1connect.MessageServiceHandler
+	// Webhooks serves WebhookService.
+	Webhooks corev1connect.WebhookServiceHandler
+
+	// ServiceAuthenticator authenticates platform services; required when
+	// a service-only handler (Delivery, DeliveryEvents) is set.
+	ServiceAuthenticator ServiceAuthenticator
+	// Delivery serves the worker-only DeliveryService behind the service
+	// interceptor (tenant credentials are refused).
+	Delivery corev1connect.DeliveryServiceHandler
+	// DeliveryEvents serves DeliveryEventService behind the service
+	// interceptor (tenant credentials are refused).
+	DeliveryEvents corev1connect.DeliveryEventServiceHandler
 }
 
 // Mount registers every non-nil handler of s on mux behind the
 // authentication interceptor, which runs after any interceptor passed in
 // opts (so tracing and metrics see authentication failures). Requests are
 // bounded by IdentityReadMaxBytes, MessageService requests by
-// DefaultReadMaxBytes; a connect.WithReadMaxBytes in opts overrides both.
+// DefaultReadMaxBytes, DeliveryEventService requests by
+// DeliveryEventsReadMaxBytes; a connect.WithReadMaxBytes in opts overrides
+// them. The service-only handlers (Delivery, DeliveryEvents) use the service
+// interceptor over s.ServiceAuthenticator instead of the tenant one, and
+// DeliveryService gets its own write deadline (DeliveryWriteTimeout).
 func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
 	if mux == nil || s.Authenticator == nil {
 		return errors.New("rpc: a mux and an Authenticator are required")
+	}
+	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
+		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
 	}
 	withLimit := func(limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
@@ -65,8 +98,38 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	if s.Audit != nil {
 		mux.Handle(corev1connect.NewAuditServiceHandler(s.Audit, all...))
 	}
+	if s.Webhooks != nil {
+		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
+	}
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
+	withService := func(limit int) []connect.HandlerOption {
+		out := make([]connect.HandlerOption, 0, len(opts)+2)
+		out = append(out, connect.WithReadMaxBytes(limit))
+		out = append(out, opts...)
+		return append(out, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuthenticator}))
+	}
+	if s.Delivery != nil {
+		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
+		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
+	}
+	if s.DeliveryEvents != nil {
+		mux.Handle(corev1connect.NewDeliveryEventServiceHandler(s.DeliveryEvents, withService(DeliveryEventsReadMaxBytes)...))
+	}
 	return nil
+}
+
+// withWriteDeadline sets the write deadline of every request of h to d from
+// its start, overriding the server's WriteTimeout. A writer that cannot set
+// deadlines keeps the server's.
+func withWriteDeadline(h http.Handler, d time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil {
+			// Unsupported writer: the server's WriteTimeout applies.
+			h.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }

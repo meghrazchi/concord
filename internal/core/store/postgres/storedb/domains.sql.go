@@ -12,6 +12,60 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimDomainChecks = `-- name: ClaimDomainChecks :many
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM concord_claim_domain_checks(
+    $1::timestamptz, $2::timestamptz, $3::timestamptz, $4::bigint)
+ORDER BY last_checked_at NULLS FIRST, id
+LIMIT $4::bigint
+`
+
+type ClaimDomainChecksParams struct {
+	ClaimedAt    time.Time
+	LeaseUntil   time.Time
+	PendingSince time.Time
+	RowLimit     int64
+}
+
+// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
+func (q *Queries) ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]Domain, error) {
+	rows, err := q.db.Query(ctx, claimDomainChecks,
+		arg.ClaimedAt,
+		arg.LeaseUntil,
+		arg.PendingSince,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Domain{}
+	for rows.Next() {
+		var i Domain
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.Name,
+			&i.Status,
+			&i.VerifyToken,
+			&i.DkimSelector,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.NextCheckAt,
+			&i.LastCheckedAt,
+			&i.CheckFailures,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createDomain = `-- name: CreateDomain :exec
 INSERT INTO domains (id, org_id, name, status, verify_token, dkim_selector, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -71,7 +125,8 @@ func (q *Queries) DomainExists(ctx context.Context, arg DomainExistsParams) (boo
 }
 
 const getDomain = `-- name: GetDomain :one
-SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
 FROM domains
 WHERE org_id = $1 AND id = $2
 `
@@ -93,12 +148,16 @@ func (q *Queries) GetDomain(ctx context.Context, arg GetDomainParams) (Domain, e
 		&i.DkimSelector,
 		&i.CreatedAt,
 		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
 	)
 	return i, err
 }
 
 const getDomainByName = `-- name: GetDomainByName :one
-SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
 FROM domains
 WHERE org_id = $1 AND name = $2::citext
 `
@@ -120,6 +179,9 @@ func (q *Queries) GetDomainByName(ctx context.Context, arg GetDomainByNameParams
 		&i.DkimSelector,
 		&i.CreatedAt,
 		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
 	)
 	return i, err
 }
@@ -226,7 +288,8 @@ func (q *Queries) ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([
 }
 
 const listDomains = `-- name: ListDomains :many
-SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
 FROM domains
 WHERE org_id = $1
   AND (created_at, id) < ($2::timestamptz, $3::uuid)
@@ -264,6 +327,9 @@ func (q *Queries) ListDomains(ctx context.Context, arg ListDomainsParams) ([]Dom
 			&i.DkimSelector,
 			&i.CreatedAt,
 			&i.VerifiedAt,
+			&i.NextCheckAt,
+			&i.LastCheckedAt,
+			&i.CheckFailures,
 		); err != nil {
 			return nil, err
 		}
@@ -273,6 +339,40 @@ func (q *Queries) ListDomains(ctx context.Context, arg ListDomainsParams) ([]Dom
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockDomain = `-- name: LockDomain :one
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM domains
+WHERE org_id = $1 AND id = $2
+FOR NO KEY UPDATE
+`
+
+type LockDomainParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
+// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
+func (q *Queries) LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, lockDomain, arg.OrgID, arg.ID)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+	)
+	return i, err
 }
 
 const putDKIMKey = `-- name: PutDKIMKey :exec
@@ -310,12 +410,45 @@ func (q *Queries) PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error {
 	return err
 }
 
+const scheduleDomainCheck = `-- name: ScheduleDomainCheck :execrows
+UPDATE domains
+SET last_checked_at = $1::timestamptz,
+    next_check_at = $2::timestamptz,
+    check_failures = $3::bigint
+WHERE org_id = $4 AND id = $5 AND next_check_at = $6::timestamptz
+`
+
+type ScheduleDomainCheckParams struct {
+	CheckedAt   time.Time
+	NextCheckAt time.Time
+	Failures    int64
+	OrgID       uuid.UUID
+	ID          uuid.UUID
+	Claim       time.Time
+}
+
+func (q *Queries) ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error) {
+	result, err := q.db.Exec(ctx, scheduleDomainCheck,
+		arg.CheckedAt,
+		arg.NextCheckAt,
+		arg.Failures,
+		arg.OrgID,
+		arg.ID,
+		arg.Claim,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateDomainStatus = `-- name: UpdateDomainStatus :one
 UPDATE domains
 SET status = $1::text,
     verified_at = CASE WHEN $1::text = 'active' AND verified_at IS NULL THEN $2::timestamptz ELSE verified_at END
 WHERE org_id = $3 AND id = $4
-RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures
 `
 
 type UpdateDomainStatusParams struct {
@@ -342,6 +475,9 @@ func (q *Queries) UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatus
 		&i.DkimSelector,
 		&i.CreatedAt,
 		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
 	)
 	return i, err
 }

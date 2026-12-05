@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 )
@@ -62,6 +64,7 @@ type identStack struct {
 	suppressions corev1connect.SuppressionServiceClient
 	audit        corev1connect.AuditServiceClient
 	messages     corev1connect.MessageServiceClient
+	webhooks     corev1connect.WebhookServiceClient
 }
 
 func newIdentStack(t *testing.T) *identStack {
@@ -93,6 +96,12 @@ func newIdentStack(t *testing.T) *identStack {
 	})
 	require.NoError(t, err)
 
+	r.SetIP("hooks.acme.example", netip.MustParseAddr("93.184.216.34"))
+	hooks, err := webhook.New(webhook.Deps{
+		Webhooks: s.Webhooks, Tx: m, Idempotency: s.Idempotency, Keys: km, Resolver: r, IDs: ids, Clock: clk, Audit: rec,
+	})
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: creds,
@@ -101,6 +110,7 @@ func newIdentStack(t *testing.T) *identStack {
 		Suppressions:  rpc.NewSuppressionHandler(sups, nil),
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      identFakeMessages{},
+		Webhooks:      rpc.NewWebhookHandler(hooks, log),
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -112,6 +122,7 @@ func newIdentStack(t *testing.T) *identStack {
 		suppressions: corev1connect.NewSuppressionServiceClient(srv.Client(), srv.URL),
 		audit:        corev1connect.NewAuditServiceClient(srv.Client(), srv.URL),
 		messages:     corev1connect.NewMessageServiceClient(srv.Client(), srv.URL),
+		webhooks:     corev1connect.NewWebhookServiceClient(srv.Client(), srv.URL),
 	}
 	deps := tenancy.Deps{
 		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains, Tx: m, IDs: ids,

@@ -387,6 +387,19 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 		"too many checks": func() error {
 			return st.Domains.PutDNSChecks(ctx, org, dom.ID, make([]model.DNSCheck, maxDNSChecks+1))
 		},
+		"domain claim lease": func() error { _, err := st.Domains.ClaimDomainChecks(ctx, now, 0, now, 1); return err },
+		"domain claim limit": func() error { _, err := st.Domains.ClaimDomainChecks(ctx, now, time.Minute, now, 0); return err },
+		"domain claim time": func() error {
+			_, err := st.Domains.ClaimDomainChecks(ctx, time.Time{}, time.Minute, now, 1)
+			return err
+		},
+		"schedule time": func() error {
+			return st.Domains.ScheduleDomainCheck(ctx, org, dom.ID, model.DomainCheckSchedule{Claim: now, CheckedAt: now})
+		},
+		"schedule failures": func() error {
+			return st.Domains.ScheduleDomainCheck(ctx, org, dom.ID,
+				model.DomainCheckSchedule{Claim: now, CheckedAt: now, NextCheckAt: now, Failures: -1})
+		},
 		"dkim time":          func() error { k := key; k.CreatedAt = time.Time{}; return st.Domains.PutDKIMKey(ctx, org, k) },
 		"suppression id":     func() error { x := sup; x.ID = "sup_bad"; return st.Suppressions.AddSuppression(ctx, org, x) },
 		"suppression stream": func() error { x := sup; x.Stream = "sms"; return st.Suppressions.AddSuppression(ctx, org, x) },
@@ -571,3 +584,19 @@ func (b fakeBatch) Exec(f func(int, error)) {
 }
 
 func (b fakeBatch) Close() error { return b.closeErr }
+
+func TestKeptStatuses(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"sent", "delivered", "bounced", "complained", "suppressed", "rejected"},
+		keptStatuses(model.RecipientDeferred), "an MTA deferral keeps a recipient the MTA holds")
+	assert.Equal(t, []string{"delivered", "bounced", "complained", "suppressed", "rejected"},
+		keptStatuses(model.RecipientSent), "sent never undoes a settled state")
+	assert.Empty(t, keptStatuses(model.RecipientDelivered))
+	org := model.NewOrgID(model.UUID{3})
+	params, _, err := eventParams(org, uuid.UUID{3}, []model.Event{{
+		ID: model.NewEventID(model.UUID{1}), OrgID: org, MessageID: model.NewMessageID(model.UUID{2}),
+		Type: model.EventSent, Recipient: "a@example.org", OccurredAt: time.Unix(1, 0),
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, keptStatuses(model.RecipientSent), params[0].KeptStatuses)
+}

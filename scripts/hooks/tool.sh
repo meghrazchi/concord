@@ -3,7 +3,7 @@
 # installed, otherwise the pinned version CI uses: built with Go when the tool
 # is written in Go, so a broken or missing Docker never disables a check;
 # Docker or npx otherwise.
-# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck> [args...]
+# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck|squawk> [args...]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 tool="$1"; shift
@@ -21,6 +21,10 @@ case "$tool" in
   markdownlint)
     if command -v markdownlint-cli2 >/dev/null; then exec markdownlint-cli2 "$@"; fi
     exec npx --yes markdownlint-cli2@0.24.2 "$@" ;;
+  squawk)
+    # PostgreSQL migration linter (CI: sbdchd/squawk-action).
+    if command -v squawk >/dev/null; then exec squawk "$@"; fi
+    exec npx --yes squawk-cli@2.74.0 "$@" ;;
   actionlint)
     exec go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 "$@" ;;
   kyverno)

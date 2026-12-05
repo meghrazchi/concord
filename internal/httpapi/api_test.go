@@ -268,6 +268,79 @@ func TestHappyPaths(t *testing.T) {
 				assert.Equal(t, "2026-01-02T03:04:05Z", m["revoked_at"])
 			},
 		},
+		{
+			name: "create webhook", status: 201, method: "CreateWebhookEndpoint",
+			spec: reqSpec{method: "POST", path: "/v1/webhooks", headers: idem, body: `{"url":"https://hooks.example.com/concord","events":["email.delivered"]}`},
+			check: func(t *testing.T, m map[string]any, f *fakeCore) {
+				t.Helper()
+				req := f.last().msg.(*corev1.CreateWebhookEndpointRequest)
+				assert.Equal(t, "https://hooks.example.com/concord", req.GetUrl())
+				assert.Equal(t, []string{"email.delivered"}, req.GetEvents())
+				assert.Equal(t, "k-1", req.GetIdempotencyKey())
+				assert.Equal(t, "whsec_test", m["signing_secret"])
+				e := m["endpoint"].(map[string]any)
+				assert.Equal(t, "whk_1", e["id"])
+				assert.Equal(t, true, e["active"])
+				assert.Nil(t, e["disabled_reason"])
+				assert.Nil(t, e["failing_since"])
+				assert.Equal(t, "2026-01-02T03:04:05Z", e["created_at"])
+			},
+		},
+		{
+			name: "list webhooks", status: 200, method: "ListWebhookEndpoints",
+			spec: reqSpec{method: "GET", path: "/v1/webhooks?limit=5&cursor=c1"},
+			check: func(t *testing.T, m map[string]any, f *fakeCore) {
+				t.Helper()
+				req := f.last().msg.(*corev1.ListWebhookEndpointsRequest)
+				assert.Equal(t, int32(5), req.GetPage().GetPageSize())
+				assert.Equal(t, "c1", req.GetPage().GetPageToken())
+				data := m["data"].([]any)
+				require.Len(t, data, 2)
+				assert.Equal(t, []any{}, data[1].(map[string]any)["events"])
+			},
+		},
+		{
+			name: "delete webhook", status: 204, method: "DeleteWebhookEndpoint",
+			spec: reqSpec{method: "DELETE", path: "/v1/webhooks/whk_1", headers: idem},
+			check: func(t *testing.T, _ map[string]any, f *fakeCore) {
+				t.Helper()
+				req := f.last().msg.(*corev1.DeleteWebhookEndpointRequest)
+				assert.Equal(t, "whk_1", req.GetEndpointId())
+				assert.Equal(t, "k-1", req.GetIdempotencyKey())
+			},
+		},
+		{
+			name: "list webhook deliveries", status: 200, method: "ListWebhookDeliveries",
+			spec: reqSpec{method: "GET", path: "/v1/webhooks/whk_1/deliveries"},
+			check: func(t *testing.T, m map[string]any, f *fakeCore) {
+				t.Helper()
+				assert.Equal(t, "whk_1", f.last().msg.(*corev1.ListWebhookDeliveriesRequest).GetEndpointId())
+				data := m["data"].([]any)
+				require.Len(t, data, 2)
+				d := data[0].(map[string]any)
+				assert.Equal(t, "retrying", d["status"])
+				assert.InDelta(t, 503, d["last_http_code"], 0)
+				assert.InDelta(t, 2, d["attempts"], 0)
+				assert.Equal(t, "2026-01-02T03:04:05Z", d["next_retry_at"])
+				d = data[1].(map[string]any)
+				assert.Equal(t, "delivered", d["status"])
+				assert.Nil(t, d["last_http_code"])
+				assert.Nil(t, d["next_retry_at"])
+			},
+		},
+		{
+			name: "replay webhook delivery", status: 202, method: "ReplayWebhookDelivery",
+			spec: reqSpec{method: "POST", path: "/v1/webhooks/deliveries/whd_1/replay", headers: idem},
+			check: func(t *testing.T, m map[string]any, f *fakeCore) {
+				t.Helper()
+				req := f.last().msg.(*corev1.ReplayWebhookDeliveryRequest)
+				assert.Equal(t, "whd_1", req.GetDeliveryId())
+				assert.Equal(t, "k-1", req.GetIdempotencyKey())
+				assert.Equal(t, "whd_3", m["id"])
+				assert.Equal(t, "pending", m["status"])
+				assert.Equal(t, "evt_1", m["event_id"])
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -366,6 +439,8 @@ func TestMissingIdempotencyKey(t *testing.T) {
 		{method: "POST", path: "/v1/domains", body: `{"name":"example.com"}`},
 		{method: "POST", path: "/v1/suppressions", body: `{"email":"a@example.org"}`},
 		{method: "POST", path: "/v1/credentials", body: `{"name":"n","kind":"live","scopes":["s"]}`},
+		{method: "POST", path: "/v1/webhooks", body: `{"url":"https://hooks.example.com","events":["email.sent"]}`},
+		{method: "POST", path: "/v1/webhooks/deliveries/whd_1/replay"},
 	}
 	for _, s := range posts {
 		t.Run(s.path, func(t *testing.T) {
@@ -434,6 +509,17 @@ func TestValidationErrors(t *testing.T) {
 		{"remove bad email", reqSpec{method: "DELETE", path: "/v1/suppressions/nope"}, "email"},
 		{"remove bad stream", reqSpec{method: "DELETE", path: "/v1/suppressions/a@b.co?stream=zz"}, "stream"},
 		{"id too long", reqSpec{method: "GET", path: "/v1/domains/" + strings.Repeat("a", 129)}, "id"},
+		{"webhook no url", reqSpec{method: "POST", path: "/v1/webhooks", headers: idem, body: `{"events":["email.sent"]}`}, "url"},
+		{"webhook long url", reqSpec{method: "POST", path: "/v1/webhooks", headers: idem, body: `{"url":"https://a.example/` + strings.Repeat("a", 2048) + `","events":["email.sent"]}`}, "url"},
+		{"webhook url with space", reqSpec{method: "POST", path: "/v1/webhooks", headers: idem, body: `{"url":"https://a.example/a b","events":["email.sent"]}`}, "url"},
+		{"webhook no events", reqSpec{method: "POST", path: "/v1/webhooks", headers: idem, body: `{"url":"https://a.example"}`}, "events"},
+		{"webhook empty event", reqSpec{method: "POST", path: "/v1/webhooks", headers: idem, body: `{"url":"https://a.example","events":[""]}`}, "events"},
+		{"webhook deliveries bad id", reqSpec{method: "GET", path: "/v1/webhooks/" + strings.Repeat("a", 129) + "/deliveries"}, "id"},
+		{"webhook deliveries bad limit", reqSpec{method: "GET", path: "/v1/webhooks/whk_1/deliveries?limit=0"}, "limit"},
+		{"webhook delete bad id", reqSpec{method: "DELETE", path: "/v1/webhooks/" + strings.Repeat("a", 129)}, "id"},
+		{"webhook replay bad id", reqSpec{method: "POST", path: "/v1/webhooks/deliveries/" + strings.Repeat("a", 129) + "/replay", headers: idem}, "id"},
+		{"webhooks bad cursor", reqSpec{method: "GET", path: "/v1/webhooks?cursor=" + strings.Repeat("a", 1025)}, "cursor"},
+		{"webhook bad idempotency on delete", reqSpec{method: "DELETE", path: "/v1/webhooks/whk_1", headers: map[string]string{"Idempotency-Key": "a b"}}, "Idempotency-Key"},
 		{"bad idempotency on delete", reqSpec{method: "DELETE", path: "/v1/credentials/c", headers: map[string]string{"Idempotency-Key": "a b"}}, "Idempotency-Key"},
 	}
 	for _, tt := range tests {

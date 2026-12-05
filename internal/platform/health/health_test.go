@@ -67,6 +67,24 @@ func TestReadyzChecks(t *testing.T) {
 	}, resp.Checks)
 }
 
+func TestReadyzAdvisoryChecksDoNotFailReadiness(t *testing.T) {
+	t.Parallel()
+	c := health.New(time.Second)
+	require.NoError(t, c.Register("db", func(context.Context) error { return nil }))
+	require.NoError(t, c.RegisterAdvisory("cache", func(context.Context) error { return errors.New("down") }))
+	require.NoError(t, c.RegisterAdvisory("search", func(context.Context) error { return nil }))
+	code, resp := get(t, c.ReadyzHandler(), "/readyz")
+	assert.Equal(t, http.StatusOK, code, "a failing advisory check is reported, not gating")
+	assert.Equal(t, health.StatusOK, resp.Status)
+	assert.Equal(t, map[string]string{"db": "ok", "cache": "degraded", "search": "ok"}, resp.Checks)
+
+	require.NoError(t, c.Register("core", func(context.Context) error { return errors.New("down") }))
+	code, resp = get(t, c.ReadyzHandler(), "/readyz")
+	assert.Equal(t, http.StatusServiceUnavailable, code, "a gating check still fails readiness")
+	assert.Equal(t, "degraded", resp.Checks["cache"])
+	assert.Equal(t, "failing", resp.Checks["core"])
+}
+
 func TestRegisterErrors(t *testing.T) {
 	t.Parallel()
 	c := health.New(time.Second)
@@ -75,6 +93,8 @@ func TestRegisterErrors(t *testing.T) {
 	require.ErrorIs(t, c.Register("x", nil), health.ErrInvalidCheck)
 	require.NoError(t, c.Register("x", ok))
 	require.ErrorIs(t, c.Register("x", ok), health.ErrDuplicateCheck)
+	require.ErrorIs(t, c.RegisterAdvisory("x", ok), health.ErrDuplicateCheck, "names are shared with gating checks")
+	require.ErrorIs(t, c.RegisterAdvisory("", ok), health.ErrInvalidCheck)
 }
 
 func TestDraining(t *testing.T) {

@@ -1,0 +1,100 @@
+# Per-ISP traffic shaping for KumoMTA (docs/DELIVERABILITY.md §4.3).
+#
+# Keys are destination domains; KumoMTA rolls them up to the MX site, so
+# "gmail.com" also covers googlemail.com and Google Workspace domains that
+# share Google's MX. Values are conservative starting points for warmed IPs;
+# warmup caps per IP come from concord-scheduler (not here).
+#
+# The [[<domain>.automation]] rules react to throttling replies. They take
+# effect when the Traffic Shaping Automation daemon runs
+# (shaping:setup_with_automation); without it they are ignored.
+
+["default"]
+connection_limit = 10
+max_connection_rate = "100/min"
+max_deliveries_per_connection = 100
+max_message_rate = "50/s"
+idle_timeout = "60s"
+connect_timeout = "60s"
+data_timeout = "60s"
+data_dot_timeout = "300s"
+enable_tls = "Opportunistic"
+consecutive_connection_failures_before_delay = 100
+
+[["default".automation]]
+# Generic "slow down" replies.
+regex = [
+  '(?i)4\.7\.0 .*(rate|throttl|too many)',
+  '(?i)421 .*(rate|throttl|too many)',
+]
+action = [
+  { SetConfig = { name = "max_message_rate", value = "5/min" } },
+  { SetConfig = { name = "connection_limit", value = "2" } },
+]
+duration = "90m"
+
+["gmail.com"]
+connection_limit = 20
+max_deliveries_per_connection = 50
+max_message_rate = "100/s"
+
+[["gmail.com".automation]]
+# 421-4.7.28 / 4.7.0: unusual rate or reputation; back off hard.
+regex = '(?i)4\.7\.(0|28) .*(unusual rate|reputation|rate limited)'
+action = [
+  { SetConfig = { name = "max_message_rate", value = "10/min" } },
+  { SetConfig = { name = "connection_limit", value = "2" } },
+]
+duration = "2h"
+
+["outlook.com"]
+# Microsoft consumer (hotmail.com, live.com, msn.com share the MX site).
+connection_limit = 8
+max_deliveries_per_connection = 20
+max_message_rate = "30/s"
+
+[["outlook.com".automation]]
+# 4.7.650 / 4.7.651: IP throttled for reputation.
+regex = '(?i)4\.7\.65[01]'
+action = "Suspend"
+duration = "1h"
+
+["yahoo.com"]
+# Yahoo, AOL and Verizon share the MX site.
+connection_limit = 10
+max_deliveries_per_connection = 20
+max_message_rate = "20/s"
+
+[["yahoo.com".automation]]
+# [TS01]-[TS03]: temporarily deferred for reputation or complaints.
+regex = '\[TS0[1-3]\]'
+action = "Suspend"
+duration = "2h"
+
+["icloud.com"]
+# Apple (me.com, mac.com).
+connection_limit = 5
+max_deliveries_per_connection = 20
+max_message_rate = "10/s"
+
+["gmx.net"]
+# GMX and Web.de (1&1 / United Internet).
+connection_limit = 5
+max_deliveries_per_connection = 50
+max_message_rate = "10/s"
+
+["web.de"]
+connection_limit = 5
+max_deliveries_per_connection = 50
+max_message_rate = "10/s"
+
+["t-online.de"]
+# Deutsche Telekom requires a valid PTR and imprint; keep it gentle.
+connection_limit = 3
+max_deliveries_per_connection = 20
+max_message_rate = "5/s"
+
+["comcast.net"]
+connection_limit = 5
+max_deliveries_per_connection = 20
+max_message_rate = "10/s"

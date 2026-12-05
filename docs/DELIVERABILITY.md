@@ -35,7 +35,7 @@ Evaluated by `internal/core/policy` on **every** message from every path (REST, 
 | # | Gate | Reason code | SMTP mapping |
 | :--- | :--- | :--- | :--- |
 | 1 | Credential valid, scope includes stream | `UNAUTHORIZED_SCOPE` | `535 5.7.8` / `550 5.7.1` |
-| 2 | Sending domain `active` (SPF/DKIM/DMARC verified) | `DOMAIN_NOT_VERIFIED` | `550 5.7.1` |
+| 2 | Sending domain `active` (SPF/DKIM/DMARC verified); a `degraded_dns` domain unless its last check found a DKIM or return-path record missing or wrong (sent with a `domain_dns_degraded` warning; a temporary lookup error does not refuse) | `DOMAIN_NOT_VERIFIED` | `550 5.7.1` |
 | 3 | `From:` domain == DKIM `d=` (alignment) and owned by org | `DOMAIN_NOT_ALIGNED` | `550 5.7.1` |
 | 4 | Recipient syntax, IDN normalization, MX exists (cached) | `INVALID_RECIPIENT` | `550 5.1.3` |
 | 5 | Suppression (global hard bounce, complaint, unsubscribe, tenant list) | `SUPPRESSED` | `550 5.7.1` (per-RCPT) |
@@ -77,10 +77,38 @@ KumoMTA `shaping.toml` sets connection, message-rate, and concurrency limits per
 
 ### 4.4 Feedback loops & signals ingested automatically
 
-- **Bounces:** VERP return-path → RFC 3463 classification → hard bounces suppressed instantly (globally for invalid mailboxes).
+- **Bounces:** VERP return-path → RFC 3463 classification → hard bounces suppressed instantly (globally for invalid mailboxes). See §4.5.
 - **Complaints:** Yahoo CFL, Microsoft JMRP, and ARF reports → suppression for the tenant plus a breaker counter. Gmail Postmaster Tools API supplies spam-rate signals.
 - **DMARC `rua` / TLS-RPT** reports → per-domain dashboards and shadow-sender detection.
 - **DNSBL watchdog** (Spamhaus ZEN/DBL, Barracuda, SpamCop, …) every 5 min. Whole-network listings such as UCEPROTECT Level 3 are recorded only ([ADR-029](./adr/ADR-029-hetzner-cloud-hosting.md)). A listed IP is drained from its pool automatically, an alert pages, and the delisting runbook is linked.
+
+### 4.5 Delivery through KumoMTA and asynchronous results
+
+With `CONCORD_TRANSPORT_DRIVER=kumomta` the core injects every recipient separately through KumoMTA's HTTP API (`POST /api/inject/v1`, bearer or basic auth over TLS). The message is the core's DKIM-signed MIME, sent verbatim (`template_dialect: Static`); KumoMTA never signs.
+
+**VERP return path.** Each recipient's envelope sender is `<token>@bounce.<verified domain>`, the aligned return path that customers CNAME to the platform bounce host ([DNS.md](./DNS.md)). It is built from the verified sending domain, not from the From address, which the alignment gate also allows on a subdomain that has no return-path record. The token (`internal/core/verp`) is `b` + 63 lower-case base32 characters, exactly the 64-character local-part limit: organization ID, message ID and the recipient's position in the message, with a 48-bit truncated HMAC-SHA256 under `CONCORD_VERP_SECRETS`. A result is attributed from the token alone; the reported recipient must match the one the token names, and nothing else in a report can select a tenant. The keyring rotates: the first secret signs, all verify.
+
+**Shaping metadata.** The core prepends `X-Concord-Tenant`, `X-Concord-Pool` and `X-Concord-Stream`. `deploy/kumomta/init.lua` turns them into the queue's tenant and campaign (so queues are per tenant and pool, `campaign:tenant@domain`) and removes them before delivery. Pools: `dedicated` (→ `ded_<org>`) for enterprise-dedicated tenants, `mkt` for marketing and `tx` for transactional mail of verified organizations, and `probation` for every other tier (probation, suspended, unknown). An unknown pool falls back to `probation` in KumoMTA too, never to a better reputation. Per-ISP limits are in `deploy/kumomta/shaping.toml`.
+
+**Injection outcomes.** KumoMTA's acceptance is the `sent` event. A refused connection, 429 or 503 is retried (KumoMTA did not take the message); a timeout, other 5xx, failed authentication or a route error (404, 405 and other 4xx: a wrong `CONCORD_KUMOMTA_URL` or KumoMTA version) defers the recipient and the outbox retries later. Only a refusal of the message itself (400, 413, 422) bounces the recipient (`554 5.3.0`).
+
+**Results.** KumoMTA's log hook posts `Delivery`, `TransientFailure`, `Bounce`, `Expiration` and `Feedback` records to concord-worker (`POST /kumomta/events`, bearer secret; 400, 413 and 415 replies drop a record, every other failure is retried for 3 days), which relays them to `DeliveryEventService.RecordDeliveryResults`. The core records, in one transaction per organization:
+
+| Record | Event | Suppression |
+| :--- | :--- | :--- |
+| `Delivery` | `delivered` | — |
+| `TransientFailure` | `deferred` (class in the detail); the recipient stays `sent`, since KumoMTA owns the retry | never |
+| `Bounce`, class **hard** | `bounced` | tenant, every stream; platform-wide too when the status is X.1.x (bad mailbox, bad domain, null MX) |
+| `Bounce`, class **soft**, **block** or **policy** | `bounced` | never (block and policy feed reputation monitoring, they are not the recipient's fault) |
+| `Expiration` | `bounced` (`expired …`) | never |
+| `Feedback` (`abuse`, `fraud`, `virus`, `other`) | `complained` | tenant, the message's stream |
+| `Feedback` (`not-spam`, `auth-failure`, …) | — (ignored) | — |
+
+Bounce classes (`internal/core/bounce`), from the enhanced status code first and the reply text when the code is missing or ambiguous: **hard** — 5.1.x except 5.1.7/5.1.8 (sender-side), 5.2.1, 5.4.4, and 5.0.0/5.2.0/5.7.1 or a bare 5xx whose text says the user is unknown; **soft** — every 4xx, 5.2.2 mailbox full, 5.3.x, 5.4.x, 5.5.x; **block** — 5.7.1/5.7.0 mentioning a blocklist, reputation, spam or rate limit, 4.7.28/5.7.28; **policy** — 5.1.7, 5.1.8, 5.2.3, 5.3.4, 5.6.x and the rest of 5.7.x (SPF, DMARC, PTR, relay denied). A 4xx is never hard.
+
+Recording is idempotent by KumoMTA's record (spool ID, type, attempt, time): event and suppression IDs derive from it, and events already in the timeline are skipped, so KumoMTA may redeliver. A redelivered hard bounce writes its platform-wide suppression again, because that write happens after the tenant transaction and may have failed. A recipient's status never moves back to an earlier stage (queued or deferred, sent, settled), so a result recorded before the dispatcher's own `sent` event is kept. Every recorded event enqueues customer webhooks in the same transaction (`email.delivered`, `email.bounced`, `email.complained`, …).
+
+Not yet covered: DMARC aggregate and TLS-RPT ingestion, out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`; its recipient comes only from `Original-Rcpt-To`, and the VERP token decides when an FBL redacts it), and IP warmup.
 
 ---
 

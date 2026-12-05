@@ -53,6 +53,9 @@ type state struct {
 	auditBy map[model.OrgID][]model.AuditEventID
 
 	outbox map[model.MessageID]model.OutboxEntry
+
+	whEndpoints  map[model.WebhookEndpointID]model.WebhookEndpoint
+	whDeliveries map[model.WebhookDeliveryID]model.WebhookDelivery
 }
 
 type supKey struct {
@@ -86,6 +89,8 @@ func newState() *state {
 		audit:        map[model.AuditEventID]model.AuditEvent{},
 		auditBy:      map[model.OrgID][]model.AuditEventID{},
 		outbox:       map[model.MessageID]model.OutboxEntry{},
+		whEndpoints:  map[model.WebhookEndpointID]model.WebhookEndpoint{},
+		whDeliveries: map[model.WebhookDeliveryID]model.WebhookDelivery{},
 	}
 }
 
@@ -135,6 +140,7 @@ var (
 	_ ports.IdempotencyStore  = (*Store)(nil)
 	_ ports.AuditStore        = (*Store)(nil)
 	_ ports.OutboxStore       = (*Store)(nil)
+	_ ports.WebhookStore      = (*Store)(nil)
 	_ ports.Transactor        = (*Store)(nil)
 	_ ports.Pinger            = (*Store)(nil)
 )
@@ -152,7 +158,7 @@ func (s *Store) Stores() ports.Stores { return s.stores() }
 func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
-		Messages: s, Idempotency: s, Audit: s, Outbox: s,
+		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s,
 	}
 }
 

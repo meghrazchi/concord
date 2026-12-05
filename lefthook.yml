@@ -6,6 +6,12 @@ pre-commit:
   commands:
     gofumpt:
       glob: "*.go"
+      # Generated code is committed exactly as buf and sqlc write it;
+      # preflight regenerates and diffs it, so formatting it here breaks
+      # that check.
+      exclude:
+        - "gen/**"
+        - "internal/core/store/postgres/storedb/**"
       run: go tool gofumpt -w {staged_files}
       stage_fixed: true
     golangci-lint:

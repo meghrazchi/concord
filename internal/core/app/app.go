@@ -6,8 +6,9 @@
 // Driver selection (see docs/DEVELOPMENT.md for every variable):
 //
 //	CONCORD_STORE_DRIVER      memory (default) | postgres
-//	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey (not yet available)
-//	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats (not yet available)
+//	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey
+//	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats
+//	CONCORD_TRANSPORT_DRIVER  smtp (default) | kumomta (the core's next hop with inline or nats dispatch)
 //	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
@@ -15,7 +16,9 @@
 //
 // The postgres drivers share one connection pool configured by
 // CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
-// separately by "concord-core migrate" as concord_migrator.
+// separately by "concord-core migrate" as concord_migrator. The valkey rate
+// limiter is configured by CONCORD_VALKEY_*; in prod it must use TLS
+// (valkeys://) and a password.
 //
 // memory drivers are for tests and local development and are rejected when
 // CONCORD_ENV=prod.
@@ -29,27 +32,38 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/metric"
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	blobpg "github.com/meghrazchi/concord/internal/core/blob/postgres"
+	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
+	"github.com/meghrazchi/concord/internal/core/domain"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
+	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
+	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/clamd"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
+	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
+	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
+	"github.com/meghrazchi/concord/internal/platform/mailq"
 	"github.com/meghrazchi/concord/internal/platform/service"
 )
 
@@ -60,17 +74,19 @@ const ServiceName = "concord-core"
 // are reserved for drivers that are planned but not implemented yet.
 var (
 	storeDrivers     = []string{memory.Name, storepg.Name}
-	rateLimitDrivers = []string{ratememory.Name, "valkey"}
-	dispatchDrivers  = []string{dispatchInline, "nats"}
+	rateLimitDrivers = []string{ratememory.Name, ratevalkey.Name}
+	dispatchDrivers  = []string{dispatchInline, dispatchnats.Name}
 	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
 	resolverDrivers  = []string{resolverSystem, resolverStatic}
 	scanDrivers      = []string{scanNoop, scanClamd}
 	blobDrivers      = []string{blobmemory.Name, blobpg.Name, "s3"}
+	transportDrivers = []string{transportSMTP, kumomta.Name}
 )
 
 // Driver names defined by this package (the drivers have no Name constant).
 const (
 	dispatchInline = "inline"
+	transportSMTP  = "smtp"
 	resolverSystem = "system"
 	resolverStatic = "static"
 	scanNoop       = "noop"
@@ -109,6 +125,28 @@ type Config struct {
 	// first). Never logged.
 	KeysLocalKEKs string `env:"KEYS_LOCAL_KEKS"`
 
+	// TransportDriver selects the core's next hop (inline or nats dispatch)
+	// (CONCORD_TRANSPORT_DRIVER): smtp relays to CONCORD_RELAY_ADDR, kumomta
+	// injects through KumoMTA's HTTP API at CONCORD_KUMOMTA_URL.
+	TransportDriver string `env:"TRANSPORT_DRIVER" envDefault:"smtp"`
+	// KumoMTAURL is KumoMTA's HTTP listener (CONCORD_KUMOMTA_URL).
+	KumoMTAURL string `env:"KUMOMTA_URL"`
+	// KumoMTAToken is the bearer token of the injection API
+	// (CONCORD_KUMOMTA_TOKEN). Never logged.
+	KumoMTAToken string `env:"KUMOMTA_TOKEN"`
+	// KumoMTAUsername and KumoMTAPassword use basic auth instead
+	// (CONCORD_KUMOMTA_USERNAME, CONCORD_KUMOMTA_PASSWORD).
+	KumoMTAUsername string `env:"KUMOMTA_USERNAME"`
+	// KumoMTAPassword is never logged.
+	KumoMTAPassword string `env:"KUMOMTA_PASSWORD"`
+	// KumoMTATimeout bounds one injection request (CONCORD_KUMOMTA_TIMEOUT).
+	KumoMTATimeout time.Duration `env:"KUMOMTA_TIMEOUT" envDefault:"30s"`
+	// VERPSecrets is the keyring of the signed VERP return paths
+	// (CONCORD_VERP_SECRETS, comma-separated, each at least 32 bytes, the
+	// signing secret first). Required by the kumomta transport and by
+	// delivery-result ingestion. Never logged.
+	VERPSecrets string `env:"VERP_SECRETS"`
+
 	// RelayAddr is the SMTP relay of inline dispatch (CONCORD_RELAY_ADDR),
 	// for example KumoMTA, or Mailpit in development.
 	RelayAddr string `env:"RELAY_ADDR"`
@@ -120,6 +158,42 @@ type Config struct {
 	RelayPassword string `env:"RELAY_PASSWORD"`
 	// RelayHelloName is the EHLO name (CONCORD_RELAY_HELLO_NAME).
 	RelayHelloName string `env:"RELAY_HELLO_NAME"`
+
+	// NATSURL lists the NATS servers of CONCORD_DISPATCH_DRIVER=nats
+	// (CONCORD_NATS_URL, comma-separated nats:// or tls:// URLs). Never
+	// logged: it may carry credentials.
+	NATSURL string `env:"NATS_URL"`
+	// NATSCredsFile is an optional NATS credentials file
+	// (CONCORD_NATS_CREDS_FILE).
+	NATSCredsFile string `env:"NATS_CREDS_FILE"`
+	// NATSReplicas is the replication factor of the provisioned streams
+	// (CONCORD_NATS_REPLICAS: 1, 3 or 5; at least 3 when CONCORD_ENV=prod).
+	NATSReplicas int `env:"NATS_REPLICAS" envDefault:"1"`
+	// NATSStorage is file or memory (CONCORD_NATS_STORAGE; file in prod).
+	NATSStorage string `env:"NATS_STORAGE" envDefault:"file"`
+	// NATSDuplicateWindow is the Nats-Msg-Id de-duplication window
+	// (CONCORD_NATS_DUPLICATE_WINDOW). It must exceed the outbox lease plus
+	// poll interval, after which the relay replays a published entry whose
+	// outbox acknowledgement was lost.
+	NATSDuplicateWindow time.Duration `env:"NATS_DUPLICATE_WINDOW" envDefault:"30m"`
+	// NATSTxMaxAge and NATSMktMaxAge bound how long an entry waits in
+	// CONCORD_TX and CONCORD_MKT (CONCORD_NATS_TX_MAX_AGE, _MKT_MAX_AGE).
+	NATSTxMaxAge time.Duration `env:"NATS_TX_MAX_AGE" envDefault:"72h"`
+	// NATSMktMaxAge bounds the age of marketing entries.
+	NATSMktMaxAge time.Duration `env:"NATS_MKT_MAX_AGE" envDefault:"168h"`
+	// NATSMaxBytes caps each stream (CONCORD_NATS_MAX_BYTES); 0 is
+	// unlimited. A full stream rejects entries and the outbox keeps them.
+	NATSMaxBytes int64 `env:"NATS_MAX_BYTES"`
+	// NATSPublishTimeout bounds one publish and its acknowledgement
+	// (CONCORD_NATS_PUBLISH_TIMEOUT).
+	NATSPublishTimeout time.Duration `env:"NATS_PUBLISH_TIMEOUT" envDefault:"5s"`
+	// WorkerToken is the service token concord-worker presents to the
+	// service-only RPCs, DeliveryService and DeliveryEventService
+	// (CONCORD_WORKER_TOKEN, at least 32 bytes). Required when
+	// CONCORD_DISPATCH_DRIVER=nats, and with CONCORD_TRANSPORT_DRIVER=kumomta
+	// in production (delivery results are ingested through it). Empty
+	// disables both RPCs. Never logged.
+	WorkerToken string `env:"WORKER_TOKEN"`
 
 	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
@@ -141,6 +215,37 @@ type Config struct {
 	// DNSDMARCRUA is the DMARC aggregate report address.
 	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
 
+	// WebhookAllowInsecure accepts http:// webhook endpoints and loopback,
+	// private, CGNAT and unique-local addresses
+	// (CONCORD_WEBHOOK_ALLOW_INSECURE). Development only: refused when
+	// CONCORD_ENV=prod.
+	WebhookAllowInsecure bool `env:"WEBHOOK_ALLOW_INSECURE"`
+	// DNSReconcile runs the DNS drift reconciler in this process
+	// (CONCORD_DNS_RECONCILE, default true). Every replica may run it; a
+	// lease per domain keeps them apart. Disable it where the domains
+	// cannot resolve (the local stack's seed domain).
+	DNSReconcile bool `env:"DNS_RECONCILE" envDefault:"true"`
+	// DNSReconcilePollInterval is the reconciler's idle wait between claims
+	// (CONCORD_DNS_RECONCILE_POLL_INTERVAL); 0 uses the default (30s).
+	DNSReconcilePollInterval time.Duration `env:"DNS_RECONCILE_POLL_INTERVAL"`
+	// DNSReconcileActiveInterval is the drift-check period of healthy
+	// active domains (CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL); 0 uses the
+	// default (6h).
+	DNSReconcileActiveInterval time.Duration `env:"DNS_RECONCILE_ACTIVE_INTERVAL"`
+	// DNSReconcileRetryMin and DNSReconcileRetryMax bound the doubling wait
+	// between failed checks of pending and degraded domains
+	// (CONCORD_DNS_RECONCILE_RETRY_MIN, _MAX); 0 uses the defaults (1m, 1h).
+	DNSReconcileRetryMin time.Duration `env:"DNS_RECONCILE_RETRY_MIN"`
+	// DNSReconcileRetryMax caps the wait between failed checks.
+	DNSReconcileRetryMax time.Duration `env:"DNS_RECONCILE_RETRY_MAX"`
+	// DNSReconcilePendingExpiry stops scheduled checks of a pending domain
+	// this long after it was added (CONCORD_DNS_RECONCILE_PENDING_EXPIRY);
+	// 0 uses the default (168h).
+	DNSReconcilePendingExpiry time.Duration `env:"DNS_RECONCILE_PENDING_EXPIRY"`
+	// DNSReconcileConcurrency bounds the domains one replica checks at once
+	// (CONCORD_DNS_RECONCILE_CONCURRENCY); 0 uses the default (4).
+	DNSReconcileConcurrency int `env:"DNS_RECONCILE_CONCURRENCY"`
+
 	// DevSeedKey is a preset live key seeded at startup with an
 	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
 	// when CONCORD_ENV=prod. Never logged.
@@ -148,6 +253,20 @@ type Config struct {
 	// DevSeedDomain is an active sending domain added to the dev seed
 	// (CONCORD_DEV_SEED_DOMAIN).
 	DevSeedDomain string `env:"DEV_SEED_DOMAIN"`
+
+	// ValkeyURL is the server of CONCORD_RATELIMIT_DRIVER=valkey
+	// (CONCORD_VALKEY_URL): valkeys://[user]:password@host:port[/db] (TLS) or
+	// valkey:// (plaintext, refused when CONCORD_ENV=prod, as are a URL
+	// without a password and skip_verify). Never logged.
+	ValkeyURL string `env:"VALKEY_URL"`
+	// ValkeyPoolSize is the number of pipelined connections per replica,
+	// rounded up to a power of two (CONCORD_VALKEY_POOL_SIZE).
+	ValkeyPoolSize int `env:"VALKEY_POOL_SIZE" envDefault:"4"`
+	// ValkeyTimeout bounds one rate-limit check; past it the check fails
+	// closed (CONCORD_VALKEY_TIMEOUT).
+	ValkeyTimeout time.Duration `env:"VALKEY_TIMEOUT" envDefault:"100ms"`
+	// ValkeyDialTimeout bounds connecting (CONCORD_VALKEY_DIAL_TIMEOUT).
+	ValkeyDialTimeout time.Duration `env:"VALKEY_DIAL_TIMEOUT" envDefault:"2s"`
 
 	// DatabaseURL is the PostgreSQL connection string of the postgres drivers
 	// (CONCORD_DATABASE_URL), connecting as concord_app. Required when a
@@ -172,6 +291,48 @@ type Config struct {
 	DatabaseConnectTimeout time.Duration `env:"DATABASE_CONNECT_TIMEOUT" envDefault:"5s"`
 }
 
+// reconcileConfig is the DNS reconciler configuration (zero fields take the
+// defaults).
+func (c *Config) reconcileConfig() domain.ReconcileConfig {
+	return domain.ReconcileConfig{
+		PollInterval: c.DNSReconcilePollInterval, ActiveInterval: c.DNSReconcileActiveInterval,
+		RetryMin: c.DNSReconcileRetryMin, RetryMax: c.DNSReconcileRetryMax,
+		PendingExpiry: c.DNSReconcilePendingExpiry, Concurrency: c.DNSReconcileConcurrency,
+	}
+}
+
+// validateReconcile checks the CONCORD_DNS_RECONCILE_* variables.
+func (c *Config) validateReconcile() []error {
+	if !c.DNSReconcile {
+		return nil
+	}
+	var errs []error
+	for _, d := range []struct {
+		variable string
+		value    time.Duration
+	}{
+		{"DNS_RECONCILE_POLL_INTERVAL", c.DNSReconcilePollInterval},
+		{"DNS_RECONCILE_ACTIVE_INTERVAL", c.DNSReconcileActiveInterval},
+		{"DNS_RECONCILE_RETRY_MIN", c.DNSReconcileRetryMin},
+		{"DNS_RECONCILE_RETRY_MAX", c.DNSReconcileRetryMax},
+		{"DNS_RECONCILE_PENDING_EXPIRY", c.DNSReconcilePendingExpiry},
+	} {
+		if d.value < 0 {
+			errs = append(errs, config.Invalid(d.variable, "must not be negative (0 uses the default)"))
+		}
+	}
+	if c.DNSReconcileConcurrency < 0 {
+		errs = append(errs, config.Invalid("DNS_RECONCILE_CONCURRENCY", "must not be negative (0 uses the default)"))
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	if err := c.reconcileConfig().WithDefaults().Validate(); err != nil {
+		errs = append(errs, config.Invalid("DNS_RECONCILE_*", err.Error()))
+	}
+	return errs
+}
+
 // maxDatabaseConns caps CONCORD_DATABASE_MAX_CONNS.
 const maxDatabaseConns = 1000
 
@@ -192,6 +353,48 @@ func (c *Config) poolConfig() storepg.PoolConfig {
 		ConnectTimeout:   c.DatabaseConnectTimeout,
 		ApplicationName:  c.ServiceName,
 	}
+}
+
+// valkeyConfig is the configuration of the valkey rate limiter.
+func (c *Config) valkeyConfig() ratevalkey.Config {
+	return ratevalkey.Config{
+		URL: c.ValkeyURL, PoolSize: c.ValkeyPoolSize, Timeout: c.ValkeyTimeout, DialTimeout: c.ValkeyDialTimeout,
+	}
+}
+
+// validateValkey checks the CONCORD_VALKEY_* variables when the valkey rate
+// limiter is selected. Messages never include the URL (it may hold a
+// password).
+func (c *Config) validateValkey() []error {
+	if c.RateLimitDriver != ratevalkey.Name {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.ValkeyURL) == "" {
+		errs = append(errs, config.Invalid("VALKEY_URL", "is required when CONCORD_RATELIMIT_DRIVER=valkey"))
+	} else if sec, err := ratevalkey.ParseURL(c.ValkeyURL); err != nil {
+		errs = append(errs, config.Invalid("VALKEY_URL", "must be a valkey://, valkeys://, redis:// or rediss:// URL"))
+	} else if c.Env == config.EnvProd {
+		if !sec.TLS {
+			errs = append(errs, config.Invalid("VALKEY_URL", "must use TLS (valkeys:// or rediss://) when CONCORD_ENV=prod"))
+		}
+		if !sec.Auth {
+			errs = append(errs, config.Invalid("VALKEY_URL", "must carry a password when CONCORD_ENV=prod"))
+		}
+		if sec.SkipVerify {
+			errs = append(errs, config.Invalid("VALKEY_URL", "skip_verify is not allowed when CONCORD_ENV=prod"))
+		}
+	}
+	if c.ValkeyPoolSize < 1 || c.ValkeyPoolSize > ratevalkey.MaxPoolSize {
+		errs = append(errs, config.Invalid("VALKEY_POOL_SIZE", fmt.Sprintf("must be between 1 and %d", ratevalkey.MaxPoolSize)))
+	}
+	if c.ValkeyTimeout <= 0 {
+		errs = append(errs, config.Invalid("VALKEY_TIMEOUT", "must be positive"))
+	}
+	if c.ValkeyDialTimeout <= 0 {
+		errs = append(errs, config.Invalid("VALKEY_DIAL_TIMEOUT", "must be positive"))
+	}
+	return errs
 }
 
 // validateDatabase checks the CONCORD_DATABASE_* variables when a postgres
@@ -245,6 +448,7 @@ func (c *Config) Validate() error {
 		{"BLOB_DRIVER", c.BlobDriver, blobDrivers, false, " (content is lost on restart)"},
 		{"RESOLVER_DRIVER", c.ResolverDriver, resolverDrivers, false, ""},
 		{"SCAN_DRIVER", c.ScanDriver, scanDrivers, false, ""},
+		{"TRANSPORT_DRIVER", c.TransportDriver, transportDrivers, false, ""},
 	}
 	var errs []error
 	for _, ch := range checks {
@@ -262,7 +466,9 @@ func (c *Config) Validate() error {
 		}
 	}
 	errs = append(errs, c.validateDatabase()...)
+	errs = append(errs, c.validateValkey()...)
 	errs = append(errs, c.validateServices()...)
+	errs = append(errs, c.validateReconcile()...)
 	return errors.Join(errs...)
 }
 
@@ -284,6 +490,9 @@ func (c *Config) validateServices() []error {
 	if c.MaxMessageBytes < 1024 {
 		errs = append(errs, config.Invalid("MAX_MESSAGE_BYTES", "must be at least 1024"))
 	}
+	if c.WebhookAllowInsecure && prod {
+		errs = append(errs, config.Invalid("WEBHOOK_ALLOW_INSECURE", "is not allowed when CONCORD_ENV=prod"))
+	}
 	if c.DevSeedKey != "" && prod {
 		errs = append(errs, config.Invalid("DEV_SEED_KEY", "is not allowed when CONCORD_ENV=prod"))
 	}
@@ -293,22 +502,153 @@ func (c *Config) validateServices() []error {
 	return errs
 }
 
-// validateDispatch checks the relay variables of inline dispatch.
+// validateDispatch checks the service token and delivery-result variables,
+// the transport variables shared by the inline and nats drivers (both
+// deliver from the core) and the NATS variables.
 func (c *Config) validateDispatch() []error {
-	if c.DispatchDriver != dispatchInline {
-		return nil
-	}
 	var errs []error
-	if strings.TrimSpace(c.RelayAddr) == "" {
-		errs = append(errs, config.Invalid("RELAY_ADDR", "is required when CONCORD_DISPATCH_DRIVER=inline"))
+	errs = append(errs, c.validateDeliveryResults()...)
+	if c.DispatchDriver != dispatchInline && c.DispatchDriver != dispatchnats.Name {
+		return errs
 	}
+	when := "is required when CONCORD_DISPATCH_DRIVER=" + c.DispatchDriver
 	if c.KeysDriver == "" {
-		errs = append(errs, config.Invalid("KEYS_DRIVER", "is required when CONCORD_DISPATCH_DRIVER=inline (DKIM keys are sealed)"))
+		errs = append(errs, config.Invalid("KEYS_DRIVER", when+" (DKIM keys are sealed)"))
 	}
-	if c.Env == config.EnvProd && c.RelayTLS == "none" {
-		errs = append(errs, config.Invalid("RELAY_TLS", "none is not allowed when CONCORD_ENV=prod"))
+	if c.TransportDriver == kumomta.Name {
+		errs = append(errs, c.validateKumoMTA()...)
+	} else {
+		if strings.TrimSpace(c.RelayAddr) == "" {
+			errs = append(errs, config.Invalid("RELAY_ADDR", when))
+		}
+		if c.Env == config.EnvProd && c.RelayTLS == "none" {
+			errs = append(errs, config.Invalid("RELAY_TLS", "none is not allowed when CONCORD_ENV=prod"))
+		}
+	}
+	if c.DispatchDriver == dispatchnats.Name {
+		errs = append(errs, c.validateNATS()...)
 	}
 	return errs
+}
+
+// minDuplicateWindow is the earliest an outbox entry whose publish was
+// acknowledged by NATS but not recorded in the outbox can be replayed.
+const minDuplicateWindow = outbox.DefaultLease + outbox.DefaultPollInterval
+
+// natsConn is the NATS connection configuration of the nats driver.
+func (c *Config) natsConn() mailq.ConnConfig {
+	return mailq.ConnConfig{URL: c.NATSURL, CredsFile: c.NATSCredsFile, Name: c.ServiceName}
+}
+
+// natsStreams is the stream configuration of the nats driver.
+func (c *Config) natsStreams() mailq.StreamConfig {
+	return mailq.StreamConfig{
+		Replicas: c.NATSReplicas, Storage: c.NATSStorage, DuplicateWindow: c.NATSDuplicateWindow,
+		TxMaxAge: c.NATSTxMaxAge, MktMaxAge: c.NATSMktMaxAge, MaxBytes: c.NATSMaxBytes,
+	}
+}
+
+// validateNATS checks the CONCORD_NATS_* variables and the worker token.
+// Production refuses in-memory or unreplicated streams and an
+// unauthenticated connection.
+func (c *Config) validateNATS() []error {
+	var errs []error
+	prod := c.Env == config.EnvProd
+	if err := c.natsConn().Validate(prod); err != nil {
+		errs = append(errs, config.Invalid("NATS_URL", err.Error()))
+	}
+	if err := c.natsStreams().Validate(); err != nil {
+		errs = append(errs, config.Invalid("NATS_*", err.Error()))
+	}
+	if prod && c.NATSStorage == mailq.StorageMemory {
+		errs = append(errs, config.Invalid("NATS_STORAGE", "memory is not allowed when CONCORD_ENV=prod (entries are lost on restart)"))
+	}
+	if prod && c.NATSReplicas < 3 {
+		errs = append(errs, config.Invalid("NATS_REPLICAS", "must be at least 3 when CONCORD_ENV=prod"))
+	}
+	if w := c.NATSDuplicateWindow; w > 0 && w <= minDuplicateWindow {
+		errs = append(errs, config.Invalid("NATS_DUPLICATE_WINDOW",
+			"must exceed "+minDuplicateWindow.String()+" (the outbox lease plus poll interval), or a replayed publish is enqueued twice"))
+	}
+	if c.NATSPublishTimeout <= 0 || c.NATSPublishTimeout > time.Minute {
+		errs = append(errs, config.Invalid("NATS_PUBLISH_TIMEOUT", "must be greater than 0s and at most 1m"))
+	}
+	if c.NATSMaxBytes < 0 {
+		errs = append(errs, config.Invalid("NATS_MAX_BYTES", "must not be negative (0 is unlimited)"))
+	}
+	if c.WorkerToken == "" {
+		errs = append(errs, config.Invalid("WORKER_TOKEN", "is required when CONCORD_DISPATCH_DRIVER=nats (at least 32 bytes)"))
+	}
+	return errs
+}
+
+// validateKumoMTA checks the CONCORD_KUMOMTA_* variables. Production
+// requires TLS, credentials and result ingestion (the worker token).
+func (c *Config) validateKumoMTA() []error {
+	var errs []error
+	prod := c.Env == config.EnvProd
+	if strings.TrimSpace(c.KumoMTAURL) == "" {
+		errs = append(errs, config.Invalid("KUMOMTA_URL", "is required when CONCORD_TRANSPORT_DRIVER=kumomta"))
+	} else if u, err := url.Parse(c.KumoMTAURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		errs = append(errs, config.Invalid("KUMOMTA_URL", "must be an absolute http(s) URL"))
+	}
+	if c.KumoMTAToken != "" && c.KumoMTAUsername != "" {
+		errs = append(errs, config.Invalid("KUMOMTA_TOKEN", "set a bearer token or CONCORD_KUMOMTA_USERNAME, not both"))
+	}
+	if strings.TrimSpace(c.VERPSecrets) == "" {
+		errs = append(errs, config.Invalid("VERP_SECRETS", "is required when CONCORD_TRANSPORT_DRIVER=kumomta"))
+	}
+	if c.KumoMTATimeout <= 0 {
+		errs = append(errs, config.Invalid("KUMOMTA_TIMEOUT", "must be positive"))
+	}
+	if prod {
+		if !strings.HasPrefix(strings.ToLower(c.KumoMTAURL), "https://") {
+			errs = append(errs, config.Invalid("KUMOMTA_URL", "must be https when CONCORD_ENV=prod"))
+		}
+		if c.KumoMTAToken == "" && c.KumoMTAUsername == "" {
+			errs = append(errs, config.Invalid("KUMOMTA_TOKEN", "or CONCORD_KUMOMTA_USERNAME is required when CONCORD_ENV=prod"))
+		}
+		if c.WorkerToken == "" {
+			errs = append(errs, config.Invalid("WORKER_TOKEN", "is required when CONCORD_TRANSPORT_DRIVER=kumomta and CONCORD_ENV=prod (delivery results are ingested through it)"))
+		}
+	}
+	return errs
+}
+
+// validateDeliveryResults checks the worker token of the service-only RPCs
+// and the variables of delivery-result ingestion (enabled by the worker
+// token with CONCORD_VERP_SECRETS; the kumomta transport needs it).
+func (c *Config) validateDeliveryResults() []error {
+	var errs []error
+	if c.WorkerToken != "" && len(c.WorkerToken) < rpc.MinServiceTokenBytes {
+		errs = append(errs, config.Invalid("WORKER_TOKEN", "must be at least 32 bytes"))
+	}
+	if c.WorkerToken != "" && c.TransportDriver == kumomta.Name && strings.TrimSpace(c.VERPSecrets) == "" {
+		errs = append(errs, config.Invalid("VERP_SECRETS",
+			"is required when CONCORD_WORKER_TOKEN is set with CONCORD_TRANSPORT_DRIVER=kumomta (delivery results are attributed by VERP)"))
+	}
+	if strings.TrimSpace(c.VERPSecrets) != "" {
+		if _, err := verp.ParseSecrets(c.VERPSecrets); err != nil {
+			errs = append(errs, config.Invalid("VERP_SECRETS", "must be comma-separated secrets of at least 32 bytes each"))
+		}
+	}
+	return errs
+}
+
+// kumoInjector builds the KumoMTA transport.
+func (c *Config) kumoInjector() (*kumomta.Injector, error) {
+	codec, err := verp.ParseSecrets(c.VERPSecrets)
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_VERP_SECRETS: %w", err)
+	}
+	inj, err := kumomta.New(kumomta.Config{
+		URL: c.KumoMTAURL, Token: c.KumoMTAToken, Username: c.KumoMTAUsername, Password: c.KumoMTAPassword,
+		AllowInsecure: c.Env != config.EnvProd, Codec: codec, Timeout: c.KumoMTATimeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_KUMOMTA_*: %w", err)
+	}
+	return inj, nil
 }
 
 // ErrDriverUnavailable is returned for a known driver name whose
@@ -325,6 +665,11 @@ type Drivers struct {
 	StorePinger ports.Pinger
 	// RateLimiter enforces quotas and rate limits.
 	RateLimiter ports.RateLimiter
+	// RateLimiterPinger checks the rate limiter's backend; nil when it has
+	// none (memory). It is an advisory /readyz check: a rate-limiter outage
+	// refuses sends (the policy gates fail closed) but must not pull the
+	// whole Mail Core out of service.
+	RateLimiterPinger ports.Pinger
 	// Dispatcher is nil when dispatch is disabled.
 	Dispatcher ports.Dispatcher
 	// Keys is nil when envelope encryption is disabled.
@@ -335,14 +680,20 @@ type Drivers struct {
 	Resolver ports.Resolver
 	// Scanner checks message content for malware.
 	Scanner ports.Scanner
+	// Meter records the use cases' metrics; nil records nothing.
+	Meter metric.Meter
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
 
-// Build constructs every driver selected by cfg. The postgres drivers share
+// Build constructs every driver selected by cfg (logger, which may be nil,
+// receives driver connection events). The postgres drivers share
 // one pool, opened lazily (an unreachable server fails /readyz, not Build)
 // and closed by Drivers.Close.
-func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
+func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err error) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	d = Drivers{Close: func(context.Context) error { return nil }}
 	var pool *pgxpool.Pool
 	if cfg.usesPostgres() {
@@ -364,15 +715,10 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 		return Drivers{}, err
 	}
 	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
-	if d.RateLimiter, err = buildRateLimiter(cfg.RateLimitDriver); err != nil {
+	// The valkey limiter holds no connection until its first call, so a
+	// later failure here leaks nothing.
+	if err := buildRateLimiter(cfg, &d); err != nil {
 		return Drivers{}, err
-	}
-	// inline dispatch is wired by Wire (it needs the use cases); an empty
-	// name disables dispatch and nats is not implemented yet.
-	if cfg.DispatchDriver != dispatchInline {
-		if err := checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers); err != nil {
-			return Drivers{}, err
-		}
 	}
 	if d.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
 		return Drivers{}, err
@@ -386,17 +732,69 @@ func Build(ctx context.Context, cfg Config) (d Drivers, err error) {
 	if d.Scanner, err = buildScanner(cfg); err != nil {
 		return Drivers{}, err
 	}
+	// Last, so no later failure leaks the NATS connection.
+	if err := d.addDispatch(cfg, logger); err != nil {
+		return Drivers{}, err
+	}
 	return d, nil
 }
 
-func buildRateLimiter(name string) (ports.RateLimiter, error) {
-	if name == ratememory.Name {
-		return ratememory.New(clock.Real{}), nil
+// addDispatch builds the nats Dispatcher. inline dispatch is wired by Wire
+// (it needs the use cases); an empty name disables dispatch.
+func (d *Drivers) addDispatch(cfg Config, logger *slog.Logger) error {
+	switch cfg.DispatchDriver {
+	case dispatchnats.Name:
+		return d.addNATS(cfg, logger)
+	case dispatchInline:
+		return nil
 	}
-	if err := checkPlanned("CONCORD_RATELIMIT_DRIVER", name, rateLimitDrivers); err != nil {
-		return nil, err
+	return checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers)
+}
+
+// addNATS connects to NATS (retrying in the background when unreachable)
+// and installs the nats Dispatcher; Close drains the connection before the
+// previous Close runs.
+func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
+	nc, err := mailq.Connect(cfg.natsConn(), logger)
+	if err != nil {
+		return fmt.Errorf("CONCORD_NATS_URL: %w", err)
 	}
-	return nil, errors.New("CONCORD_RATELIMIT_DRIVER: a driver is required")
+	disp, err := dispatchnats.New(nc, dispatchnats.Config{Streams: cfg.natsStreams(), PublishTimeout: cfg.NATSPublishTimeout}, logger)
+	if err != nil {
+		nc.Close()
+		return fmt.Errorf("CONCORD_NATS_*: %w", err)
+	}
+	d.Dispatcher = disp
+	prev := d.Close
+	d.Close = func(ctx context.Context) error { return errors.Join(disp.Close(ctx), prev(ctx)) }
+	return nil
+}
+
+// buildRateLimiter sets d.RateLimiter and, for valkey, its pinger and
+// close. The valkey client connects lazily: an unreachable server shows as
+// a degraded /readyz check and refused sends, not a failed Build.
+func buildRateLimiter(cfg Config, d *Drivers) error {
+	switch name := cfg.RateLimitDriver; name {
+	case ratememory.Name:
+		d.RateLimiter = ratememory.New(clock.Real{})
+		return nil
+	case ratevalkey.Name:
+		l, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
+		if err != nil {
+			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
+		}
+		d.RateLimiter, d.RateLimiterPinger = l, l
+		closeNext := d.Close
+		d.Close = func(ctx context.Context) error {
+			l.Close()
+			return closeNext(ctx)
+		}
+		return nil
+	case "":
+		return errors.New("CONCORD_RATELIMIT_DRIVER: a driver is required")
+	default:
+		return fmt.Errorf("CONCORD_RATELIMIT_DRIVER=%q: unknown driver", name)
+	}
 }
 
 func buildKeys(name, keks string) (ports.KeyManager, error) {
@@ -482,19 +880,30 @@ func checkPlanned(variable, name string, planned []string) error {
 
 // Setup returns the service.Setup hook of concord-core: it builds the
 // drivers, wires the use cases, applies the dev seed, starts the outbox
-// relay, and returns the ConnectRPC handler. Shutdown stops the relay before
-// the drivers are closed.
+// relay and the DNS reconciler, and returns the ConnectRPC handler. Shutdown
+// stops them before the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
-		d, err := Build(ctx, cfg)
+		d, err := Build(ctx, cfg, deps.Logger)
 		if err != nil {
 			return nil, err
 		}
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
 		}
+		if deps.Telemetry != nil {
+			d.Meter = deps.Telemetry.Meter(ServiceName)
+		}
 		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
 			return fail(fmt.Errorf("app: %w", err))
+		}
+		if d.RateLimiterPinger != nil {
+			// Advisory: only sends need the rate limiter, and they fail closed
+			// on their own. Gating readiness on it would remove every core
+			// pod from the Service during a Valkey outage (ARCHITECTURE §6).
+			if err := deps.Health.RegisterAdvisory("ratelimit", d.RateLimiterPinger.Ping); err != nil {
+				return fail(fmt.Errorf("app: %w", err))
+			}
 		}
 		core, err := Wire(cfg, d, deps.Logger)
 		if err != nil {
@@ -510,7 +919,7 @@ func Setup(cfg Config) service.Setup {
 		deps.Logger.InfoContext(ctx, "drivers ready",
 			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
 			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver,
-			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver)
+			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver, "transport_driver", cfg.TransportDriver)
 		return core.Handler, nil
 	}
 }

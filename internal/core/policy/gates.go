@@ -72,6 +72,11 @@ func (g DomainGate) Check(ctx context.Context, e *Evaluation) error {
 				return reject(reason.DomainNotVerified, "domain "+d.Name+" is "+string(d.Status)+
 					"; publish its DNS records and verify it before sending")
 			}
+			if d.Status == model.DomainDegradedDNS {
+				if err := g.degraded(ctx, e, d); err != nil {
+					return err
+				}
+			}
 			e.Domain = d
 			return nil
 		case !errors.Is(err, model.ErrNotFound):
@@ -80,6 +85,55 @@ func (g DomainGate) Check(ctx context.Context, e *Evaluation) error {
 		_, candidate, _ = strings.Cut(candidate, ".")
 	}
 	return reject(reason.DomainNotAligned, "sender domain "+name+" is not a domain of this organization")
+}
+
+// blockingPurposes are the records without which mail from a domain fails
+// authentication: DKIM (no aligned signature) and the return-path (no
+// aligned SPF, and bounces are lost). A degraded_dns domain whose stored
+// checks found one of them missing or wrong may not send; a domain degraded
+// by any other record (SPF include, DMARC, ownership) sends with a warning
+// (docs/DELIVERABILITY.md §2, gate 2).
+var blockingPurposes = []model.DNSRecordPurpose{model.DNSDKIM, model.DNSReturnPath}
+
+// definitiveFailure reports whether a check found the record absent or
+// wrong. A temporary lookup error (or a check that never ran) says nothing
+// about the record: like the reconciler, which never degrades a domain on
+// one, the gate does not refuse on it.
+func definitiveFailure(s model.DNSCheckStatus) bool {
+	return s == model.DNSCheckMissing || s == model.DNSCheckMismatch
+}
+
+// degraded applies gate 2 to a degraded_dns domain from its last stored
+// checks. A blocking record found missing or wrong refuses the message;
+// one whose lookup failed temporarily does not (the record was verified
+// when the domain last became active, and a resolver hiccup on our side
+// must not turn into a permanent 550). It fails closed when no check of a
+// blocking purpose was ever stored.
+func (g DomainGate) degraded(ctx context.Context, e *Evaluation, d model.Domain) error {
+	checks, err := g.Domains.ListDNSChecks(ctx, e.Input.Principal.OrgID, d.ID)
+	if err != nil {
+		return unavailable("domain checks", err)
+	}
+	for _, purpose := range blockingPurposes {
+		found := false
+		for i := range checks {
+			c := &checks[i]
+			if c.Record.Purpose != purpose || !c.Record.Required {
+				continue
+			}
+			found = true
+			if definitiveFailure(c.Status) {
+				return reject(reason.DomainNotVerified, "domain "+d.Name+" fails its "+string(purpose)+
+					" DNS check ("+string(c.Status)+" at "+c.Record.Name+"); fix the record and verify the domain before sending")
+			}
+		}
+		if !found {
+			return reject(reason.DomainNotVerified, "domain "+d.Name+" has no verified "+string(purpose)+
+				" DNS record; verify the domain before sending")
+		}
+	}
+	e.Warn(WarnDomainDNSDegraded)
+	return nil
 }
 
 // AlignmentGate requires the header and envelope senders to be on the
@@ -158,6 +212,11 @@ func (g SuppressionGate) Check(ctx context.Context, e *Evaluation) error {
 }
 
 // consume takes n units of key; a refusal carries retry_after metadata.
+//
+// Units are not returned when a later gate refuses the send or the limiter
+// fails, and a limiter call that times out may still have consumed on the
+// server. Both over-count, which fails closed; checking every limit in one
+// call that consumes only if all allow is the follow-up of ADR-031.
 func consume(ctx context.Context, l ports.RateLimiter, key string, limit ports.RateLimit, n int, r reason.Reason, what string) error {
 	if limit.Limit <= 0 || n > limit.Limit {
 		return reject(r, "this message has more recipients than the "+what+" allows ("+strconv.Itoa(max(limit.Limit, 0))+")")

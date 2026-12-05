@@ -27,6 +27,17 @@ git rev-parse --verify -q "$base" >/dev/null || base="$(git rev-list --max-paren
 changed="$( { git diff --name-only "$base"...HEAD; git diff --name-only HEAD; } | sort -u)"
 touches() { $all || grep -Eq "$1" <<<"$changed"; }
 
+# Resources first: a full disk makes Go report "build failed" and Docker
+# fail in unrelated ways, which reads as a code problem.
+min_free_gb="${PREFLIGHT_MIN_FREE_GB:-3}"
+cache="$(go env GOCACHE 2>/dev/null || echo "$HOME")"
+free_kb="$(df -Pk "$(dirname "$cache")" | awk 'NR==2 {print $4}')"
+if (( free_kb < min_free_gb * 1024 * 1024 )); then
+  echo "!! preflight: only $((free_kb / 1024)) MiB free on the Go cache's disk (need ${min_free_gb} GiB)." >&2
+  echo "   Free space first, for example: go clean -cache (it is rebuilt on demand)." >&2
+  exit 1
+fi
+
 failed=()
 step() {
   local name="$1"; shift
@@ -53,12 +64,29 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "go mod tidy" go mod tidy -diff
   step "go build + vet" sh -c 'go build ./... && go vet ./...'
   step "golangci-lint" "$tool" golangci-lint run ./...
-  step "unit tests (-race)" go test -short -race -count=1 ./...
-  # Short fuzz run of the changed packages (CI fuzzes every target).
-  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^|./|' | tr '\n' ' ' || true)"
+  step "unit tests (-race)" go test -short -race -shuffle=on -count=1 ./...
+  # Packages this branch changed (existing directories only).
+  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | while read -r d; do [[ -d "$d" ]] && echo "./$d"; done | tr '\n' ' ' || true)"
   if [[ -n "$fuzz_pkgs" ]]; then
+    # Repeat their tests in random order: one run misses tests that depend
+    # on ordering, timing or map iteration.
+    # shellcheck disable=SC2086 # one word per package
+    step "stress tests (changed packages)" go test -short -race -shuffle=on -count="${PREFLIGHT_STRESS_COUNT:-10}" $fuzz_pkgs
+    # Short fuzz run of the changed packages (CI fuzzes every target).
     step "fuzz smoke (changed packages)" env FUZZ_PKGS="$fuzz_pkgs" FUZZTIME="${PREFLIGHT_FUZZTIME:-10s}" "$root/scripts/fuzz.sh"
   fi
+fi
+if touches '^internal/core/store/postgres/migrations/|^\.github/workflows/ci\.yml$'; then
+  # CI lints the same glob; a stale path there silently lints nothing.
+  migrations_linted() {
+    grep -q "pattern: internal/core/store/postgres/migrations/\*.sql" .github/workflows/ci.yml \
+      || { echo "ci.yml squawk pattern does not match internal/core/store/postgres/migrations" >&2; return 1; }
+    "$tool" squawk internal/core/store/postgres/migrations/*.sql
+  }
+  step "squawk (migrations)" migrations_linted
+fi
+if touches '^internal/core/store/postgres/(migrations|queries|storedb)/|^sqlc\.yaml$'; then
+  step "sqlc code is current" sh -c 'go tool sqlc vet && go tool sqlc generate && git diff --exit-code -- internal/core/store/postgres/storedb/'
 fi
 if touches '^proto/|^buf\.'; then
   step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'

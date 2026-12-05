@@ -6,29 +6,41 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
+	"github.com/meghrazchi/concord/internal/core/deliveryresult"
+	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/message"
+	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/ratelimit"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/transport"
+	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
+	"github.com/meghrazchi/concord/internal/core/verp"
+	"github.com/meghrazchi/concord/internal/core/webhook"
+	"github.com/meghrazchi/concord/internal/core/webhookhttp"
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 )
 
-// Core is the wired Mail Core: its use cases, the RPC mux and the outbox
-// relay (nil when dispatch is disabled).
+// Core is the wired Mail Core: its use cases, the RPC mux, the outbox relay
+// (nil when dispatch is disabled), the webhook dispatcher (nil when
+// envelope encryption is disabled) and the DNS reconciler (nil when
+// CONCORD_DNS_RECONCILE is false).
 type Core struct {
 	// Handler serves every ConnectRPC service.
 	Handler http.Handler
@@ -36,17 +48,35 @@ type Core struct {
 	Credentials *credential.Service
 	// Domains manages sending domains.
 	Domains *domain.Service
-	// Relay drains the outbox; nil when CONCORD_DISPATCH_DRIVER is empty.
+	// Relay drains the outbox (delivering inline or publishing to NATS);
+	// nil when CONCORD_DISPATCH_DRIVER is empty.
 	Relay *outbox.Relay
+	// Webhooks delivers customer webhooks; nil when CONCORD_KEYS_DRIVER is
+	// empty (signing secrets are sealed) or the resolver cannot resolve
+	// hosts.
+	Webhooks *webhook.Dispatcher
+	// Reconciler is the DNS drift loop; nil when CONCORD_DNS_RECONCILE is
+	// false.
+	Reconciler *domain.Reconciler
+	// queue provisions the queue's streams (nats dispatch); nil otherwise.
+	queue interface {
+		Run(ctx context.Context) error
+	}
 	// bootstrap carries what tenancy.Bootstrap needs.
 	bootstrap tenancy.Deps
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
-// starts goroutines; the caller runs Core.Relay.
+// starts goroutines; Core.Start runs the relay, the webhook dispatcher and
+// the reconciler.
+//
+// When webhooks are enabled, the stores and transactor are wrapped by the
+// webhook fan-out first, so every message event any use case records
+// enqueues its webhook deliveries in the same transaction.
 func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	clk := clock.Real{}
 	ids := idgen.New(clk)
+	hosts, domainEvents, webhooksOn := wrapWebhooks(&d, ids, clk)
 	s := d.Stores
 
 	auditSvc, err := audit.NewService(audit.Deps{Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk})
@@ -65,6 +95,8 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domain.Config{SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA},
+		// domain.verified and domain.dns_degraded webhooks when enabled.
+		Events: domainEvents, Meter: d.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: domains: %w", err)
@@ -75,9 +107,13 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: suppressions: %w", err)
 	}
+	limiter, err := ratelimit.Instrument(d.RateLimiter, cfg.RateLimitDriver, d.Meter)
+	if err != nil {
+		return nil, fmt.Errorf("app: rate limiter: %w", err)
+	}
 	engine, err := policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
-		Limiter: d.RateLimiter, Scanner: d.Scanner,
+		Limiter: limiter, Scanner: d.Scanner, Meter: d.Meter,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 	}, clk)
@@ -86,12 +122,20 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	}
 
 	core := &Core{Credentials: creds, Domains: doms}
-	notify := func() {}
-	if cfg.DispatchDriver == dispatchInline {
-		if core.Relay, err = buildRelay(cfg, d, ids, clk, log); err != nil {
+	if cfg.DNSReconcile {
+		if core.Reconciler, err = doms.NewReconciler(cfg.reconcileConfig()); err != nil {
+			return nil, fmt.Errorf("app: dns reconciler: %w", err)
+		}
+	}
+	var hooks *webhook.Service
+	if webhooksOn {
+		if hooks, core.Webhooks, err = buildWebhooks(cfg, d, hosts, ids, clk, rec, log); err != nil {
 			return nil, err
 		}
-		notify = core.Relay.Wake
+	}
+	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log)
+	if err != nil {
+		return nil, err
 	}
 
 	msgs, err := message.NewService(message.Deps{
@@ -103,18 +147,20 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		return nil, fmt.Errorf("app: messages: %w", err)
 	}
 
-	mux := http.NewServeMux()
-	if err := rpc.Mount(mux, rpc.Services{
+	services := rpc.Services{
 		Authenticator: creds,
 		Credentials:   rpc.NewCredentialHandler(creds, log),
 		Domains:       rpc.NewDomainHandler(doms, log),
 		Suppressions:  rpc.NewSuppressionHandler(sups, log),
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      rpc.NewMessageHandler(msgs, log),
-	}); err != nil {
-		return nil, fmt.Errorf("app: mount: %w", err)
 	}
-	core.Handler = mux
+	if hooks != nil {
+		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	}
+	if core.Handler, err = mountServices(cfg, services, deliverer, d, clk, log); err != nil {
+		return nil, err
+	}
 	core.bootstrap = tenancy.Deps{
 		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains,
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
@@ -122,14 +168,193 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	return core, nil
 }
 
-// buildRelay wires inline dispatch: the outbox relay hands each queued
-// message to the delivery dispatcher, which DKIM-signs it and relays it over
-// SMTP to CONCORD_RELAY_ADDR.
-func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (*outbox.Relay, error) {
-	if d.Keys == nil {
-		return nil, errors.New("CONCORD_DISPATCH_DRIVER=inline: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)")
+// mountServices adds the service-only RPCs to services and mounts them all.
+func mountServices(cfg Config, services rpc.Services, deliverer *delivery.Dispatcher, d Drivers, clk clock.Clock, log *slog.Logger) (http.Handler, error) {
+	if err := addServiceRPCs(cfg, &services, deliverer, d, clk, log); err != nil {
+		return nil, err
 	}
-	transport, err := smtptransport.New(smtptransport.Config{
+	mux := http.NewServeMux()
+	if err := rpc.Mount(mux, services); err != nil {
+		return nil, fmt.Errorf("app: mount: %w", err)
+	}
+	return mux, nil
+}
+
+// addRelay builds the outbox relay and the core delivery path when dispatch
+// is enabled, and returns the function that wakes the background workers
+// after a message is accepted (its queued event may have enqueued webhook
+// deliveries) and the delivery dispatcher (nil when dispatch is disabled).
+//
+// inline: the relay delivers each entry itself. nats: the relay publishes
+// each entry to JetStream (falling back to retries while NATS cannot
+// acknowledge) and concord-worker delivers it through DeliveryService.
+func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (func(), *delivery.Dispatcher, error) {
+	var wakers []func()
+	var deliverer *delivery.Dispatcher
+	if cfg.DispatchDriver == dispatchInline || cfg.DispatchDriver == dispatchnats.Name {
+		var err error
+		if deliverer, err = buildDelivery(cfg, d, ids, clk, log); err != nil {
+			return nil, nil, err
+		}
+		var target ports.Dispatcher = deliverer
+		relayCfg := outbox.Config{}
+		if cfg.DispatchDriver == dispatchnats.Name {
+			if d.Dispatcher == nil {
+				return nil, nil, errors.New("app: CONCORD_DISPATCH_DRIVER=nats: the NATS dispatcher was not built")
+			}
+			target = d.Dispatcher
+			// A publish fails only while NATS is unreachable: keep retrying
+			// for about two days (backoff capped at one hour) before the
+			// pending recipients are bounced.
+			relayCfg.MaxAttempts = natsRelayMaxAttempts
+			if q, ok := d.Dispatcher.(interface {
+				Run(ctx context.Context) error
+			}); ok {
+				c.queue = q
+			}
+		}
+		relay, err := outbox.New(outbox.Deps{
+			Outbox: d.Stores.Outbox, Transactor: d.Tx, Dispatcher: target, IDs: ids, Clock: clk, Logger: log, Meter: d.Meter,
+		}, relayCfg)
+		if err != nil {
+			return nil, nil, fmt.Errorf("app: outbox: %w", err)
+		}
+		c.Relay = relay
+		wakers = append(wakers, relay.Wake)
+	}
+	if c.Webhooks != nil {
+		wakers = append(wakers, c.Webhooks.Wake)
+	}
+	return func() {
+		for _, w := range wakers {
+			w()
+		}
+	}, deliverer, nil
+}
+
+// addServiceRPCs serves the service-only RPCs, authenticated by
+// CONCORD_WORKER_TOKEN: DeliveryService under nats dispatch, and
+// DeliveryEventService when CONCORD_VERP_SECRETS is configured too.
+func addServiceRPCs(cfg Config, services *rpc.Services, deliverer *delivery.Dispatcher, d Drivers, clk clock.Clock, log *slog.Logger) error {
+	if cfg.WorkerToken == "" {
+		if cfg.DispatchDriver == dispatchnats.Name {
+			return errors.New("CONCORD_WORKER_TOKEN: is required when CONCORD_DISPATCH_DRIVER=nats")
+		}
+		return nil
+	}
+	auth, err := rpc.NewServiceToken(rpc.WorkerService, cfg.WorkerToken)
+	if err != nil {
+		return fmt.Errorf("CONCORD_WORKER_TOKEN: %w", err)
+	}
+	services.ServiceAuthenticator = auth
+	if cfg.DispatchDriver == dispatchnats.Name {
+		if deliverer == nil {
+			return errors.New("app: CONCORD_DISPATCH_DRIVER=nats: the delivery path was not built")
+		}
+		services.Delivery = rpc.NewDeliveryHandler(deliveryAdapter{deliverer}, log)
+	}
+	return addDeliveryEvents(services, cfg, d, clk, log)
+}
+
+// natsRelayMaxAttempts bounds the publish attempts of one outbox entry
+// under nats dispatch.
+const natsRelayMaxAttempts = 54
+
+// deliveryAdapter adapts the delivery dispatcher to rpc.DeliveryUseCase.
+type deliveryAdapter struct {
+	d *delivery.Dispatcher
+}
+
+// Deliver implements rpc.DeliveryUseCase.
+func (a deliveryAdapter) Deliver(ctx context.Context, orgID model.OrgID, id model.MessageID, at rpc.DeliveryAttempt) (rpc.DeliveryResult, error) {
+	r, err := a.d.Deliver(ctx, orgID, id, delivery.Attempt{Number: at.Number, Final: at.Final})
+	if err != nil {
+		return rpc.DeliveryResult{}, fmt.Errorf("app: deliver: %w", err)
+	}
+	return rpc.DeliveryResult{
+		Sent: r.Sent, Delivered: r.Delivered, Deferred: r.Deferred, Bounced: r.Bounced, Complained: r.Complained,
+		Retry: r.Retry, GaveUp: r.GaveUp,
+	}, nil
+}
+
+// buildWebhooks wires customer webhooks: the endpoint use cases and the
+// dispatcher, whose SSRF-safe poster enforces the same address policy as
+// endpoint creation on every connection.
+func buildWebhooks(cfg Config, d Drivers, hosts ports.HostResolver, ids ports.IDGenerator, clk clock.Clock,
+	rec *audit.Recorder, log *slog.Logger,
+) (*webhook.Service, *webhook.Dispatcher, error) {
+	urls := webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure}
+	disp, err := webhook.NewDispatcher(webhook.DispatcherDeps{
+		Webhooks: d.Stores.Webhooks, Keys: d.Keys, Clock: clk, Logger: log,
+		Poster: webhookhttp.New(webhookhttp.Config{Policy: urls.Addresses(), AllowHTTP: cfg.WebhookAllowInsecure}),
+	}, webhook.DispatcherConfig{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("app: webhook dispatcher: %w", err)
+	}
+	svc, err := webhook.New(webhook.Deps{
+		Webhooks: d.Stores.Webhooks, Tx: d.Tx, Idempotency: d.Stores.Idempotency, Keys: d.Keys, Resolver: hosts,
+		IDs: ids, Clock: clk, Audit: rec, Policy: urls, Notify: disp.Wake,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("app: webhooks: %w", err)
+	}
+	return svc, disp, nil
+}
+
+// buildDelivery wires the core delivery path shared by inline and nats
+// dispatch: it DKIM-signs each message and hands it to the transport
+// (SMTP to CONCORD_RELAY_ADDR, or KumoMTA's injection API).
+func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (*delivery.Dispatcher, error) {
+	if d.Keys == nil {
+		return nil, fmt.Errorf("CONCORD_DISPATCH_DRIVER=%s: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)", cfg.DispatchDriver)
+	}
+	next, err := buildTransport(cfg)
+	if err != nil {
+		return nil, err
+	}
+	s := d.Stores
+	disp, err := delivery.New(delivery.Deps{
+		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
+		Organizations: s.Organizations,
+		Blobs:         d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: next,
+		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
+		AllowUnsigned: cfg.Env != config.EnvProd,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: delivery: %w", err)
+	}
+	return disp, nil
+}
+
+// addDeliveryEvents serves DeliveryEventService when CONCORD_VERP_SECRETS
+// is configured (the caller set the service authenticator): KumoMTA's
+// results, relayed by concord-worker, become message events (and, through
+// the fan-out, webhooks) and suppressions.
+func addDeliveryEvents(services *rpc.Services, cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
+	if strings.TrimSpace(cfg.VERPSecrets) == "" {
+		return nil
+	}
+	codec, err := verp.ParseSecrets(cfg.VERPSecrets)
+	if err != nil {
+		return fmt.Errorf("CONCORD_VERP_SECRETS: %w", err)
+	}
+	results, err := deliveryresult.New(deliveryresult.Deps{
+		Tx: d.Tx, Suppressions: d.Stores.Suppressions, Codec: codec, Clock: clk, Logger: log, Meter: d.Meter,
+	})
+	if err != nil {
+		return fmt.Errorf("app: delivery results: %w", err)
+	}
+	services.DeliveryEvents = rpc.NewDeliveryEventHandler(results, log)
+	return nil
+}
+
+// buildTransport selects the core's next hop under inline or nats dispatch
+// (CONCORD_TRANSPORT_DRIVER).
+func buildTransport(cfg Config) (transport.Transport, error) {
+	if cfg.TransportDriver == kumomta.Name {
+		return cfg.kumoInjector()
+	}
+	relay, err := smtptransport.New(smtptransport.Config{
 		Addr: cfg.RelayAddr, TLS: smtptransport.TLSMode(cfg.RelayTLS),
 		Username: cfg.RelayUsername, Password: cfg.RelayPassword,
 		AllowInsecureAuth: cfg.Env != config.EnvProd, HelloName: cfg.RelayHelloName,
@@ -137,39 +362,57 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 	if err != nil {
 		return nil, fmt.Errorf("CONCORD_RELAY_*: %w", err)
 	}
-	s := d.Stores
-	disp, err := delivery.New(delivery.Deps{
-		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
-		Blobs: d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: transport,
-		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
-		AllowUnsigned: cfg.Env != config.EnvProd,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("app: delivery: %w", err)
-	}
-	relay, err := outbox.New(outbox.Deps{
-		Outbox: s.Outbox, Transactor: d.Tx, Dispatcher: disp, IDs: ids, Clock: clk, Logger: log,
-	}, outbox.Config{})
-	if err != nil {
-		return nil, fmt.Errorf("app: outbox: %w", err)
-	}
 	return relay, nil
 }
 
-// Start runs the relay until the returned stop function is called; stop
-// waits for it to return. Without a relay it does nothing.
-// The relay outlives parent's cancellation; only stop ends it.
-func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(context.Context) error) {
-	if c.Relay == nil {
-		return func(context.Context) error { return nil }
+// wrapWebhooks enables webhooks when the drivers can seal signing secrets
+// and resolve hosts: it wraps d's stores and transactor in the fan-out and
+// returns the domain events adapter. Otherwise d is unchanged and domain
+// transitions are only audited.
+func wrapWebhooks(d *Drivers, ids ports.IDGenerator, clk ports.Clock) (ports.HostResolver, ports.DomainEvents, bool) {
+	hosts, resolvesHosts := d.Resolver.(ports.HostResolver)
+	if d.Keys == nil || !resolvesHosts {
+		return nil, domain.NoEvents{}, false
 	}
+	fanout := webhook.NewFanout(ids, clk)
+	d.Stores, d.Tx = fanout.Wrap(d.Stores, d.Tx)
+	return hosts, webhook.DomainEvents{Fanout: fanout}, true
+}
+
+// Start runs the relay, the webhook dispatcher and the reconciler (those
+// that are wired) until the returned stop function is called; stop waits for
+// them to return. They outlive parent's cancellation; only stop ends them.
+func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := c.Relay.Run(ctx); err != nil {
-			log.ErrorContext(ctx, "outbox relay stopped", "error", err)
-		}
-	})
+	if c.queue != nil {
+		wg.Go(func() {
+			if err := c.queue.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "queue provisioning stopped", "error", err)
+			}
+		})
+	}
+	if c.Relay != nil {
+		wg.Go(func() {
+			if err := c.Relay.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "outbox relay stopped", "error", err)
+			}
+		})
+	}
+	if c.Webhooks != nil {
+		wg.Go(func() {
+			if err := c.Webhooks.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "webhook dispatcher stopped", "error", err)
+			}
+		})
+	}
+	if c.Reconciler != nil {
+		wg.Go(func() {
+			if err := c.Reconciler.Run(ctx); err != nil {
+				log.ErrorContext(ctx, "dns reconciler stopped", "error", err)
+			}
+		})
+	}
 	return func(context.Context) error {
 		cancel()
 		wg.Wait()
@@ -202,6 +445,9 @@ func (c *Core) Seed(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	log.InfoContext(ctx, "dev seed applied", "org_id", res.Organization.ID, "credential_id", res.Credential.ID,
 		"key_prefix", key.Prefix(), "existing", res.Existing)
+	if cfg.DevSeedDomain != "" && cfg.DNSReconcile {
+		log.WarnContext(ctx, "the DNS reconciler checks the seed domain; set CONCORD_DNS_RECONCILE=false unless its records resolve")
+	}
 	return nil
 }
 

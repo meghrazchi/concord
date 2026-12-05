@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
+- **Amended by:** ADR-031 (rate limits are fixed windows, one Valkey script per policy gate)
 
 ## Context
 

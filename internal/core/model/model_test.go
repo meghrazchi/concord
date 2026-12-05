@@ -171,3 +171,22 @@ func TestErrorsAreDistinct(t *testing.T) {
 		}
 	}
 }
+
+func TestRecipientStatusReplaces(t *testing.T) {
+	t.Parallel()
+	for _, s := range RecipientStatuses() {
+		assert.True(t, s.Valid())
+		assert.True(t, s.Replaces(s), s)
+		assert.True(t, s.Replaces(RecipientQueued), s)
+	}
+	assert.True(t, RecipientSent.Replaces(RecipientDeferred))
+	assert.True(t, RecipientDeferred.Replaces(RecipientQueued))
+	assert.True(t, RecipientDelivered.Replaces(RecipientSent))
+	assert.True(t, RecipientComplained.Replaces(RecipientDelivered))
+	assert.True(t, RecipientBounced.Replaces(RecipientDelivered))
+	assert.False(t, RecipientSent.Replaces(RecipientDelivered))
+	assert.False(t, RecipientSent.Replaces(RecipientBounced))
+	assert.False(t, RecipientDeferred.Replaces(RecipientSent))
+	assert.True(t, RecipientQueued.Replaces(RecipientDeferred), "same stage: the later event wins")
+	assert.False(t, RecipientDeferred.Replaces(RecipientComplained))
+}

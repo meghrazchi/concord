@@ -110,7 +110,8 @@ flowchart LR
 | `UsageService` | `GetUsage`, `GetPlanLimits` ([ADR-027](./docs/adr/ADR-027-usage-metering-and-billing-boundary.md)) |
 | `PrivacyService` | `EraseSubject`, `ExportSubject`, `DeleteOrganization` |
 | `AdminService` | Staff only: `ListAbuseCases`, `SuspendOrganization`, `GrantTenantAccess`, `ReviewSignup` ([ADR-026](./docs/adr/ADR-026-platform-admin-plane-and-abuse-desk.md)) |
-| `DeliveryService` | `RecordDeliveryEvents` (batch, worker-only), `ClaimSchedule` |
+| `DeliveryService` | `DeliverMessage` (worker-only, `CONCORD_WORKER_TOKEN`), `ClaimSchedule` |
+| `DeliveryEventService` | `RecordDeliveryResults` (KumoMTA results, batch, worker-only, `CONCORD_WORKER_TOKEN`) |
 
 ### 2.2 Key flows
 
@@ -134,8 +135,10 @@ sequenceDiagram
     N->>W: deliver
     W->>K: inject (DKIM-signed, VERP, pool=tx/probation)
     K-->>W: delivered / bounced webhook
-    W->>Core: RecordDeliveryEvents (batched)
+    W->>Core: RecordDeliveryResults (batched)
 ```
+
+As built today (`CONCORD_DISPATCH_DRIVER=nats`), the publish goes through the transactional outbox relay, and the worker asks the core to deliver each entry with `DeliveryService.DeliverMessage`; the core DKIM-signs and hands the message to its transport (`CONCORD_TRANSPORT_DRIVER`: SMTP to `CONCORD_RELAY_ADDR`, or KumoMTA's injection API with a signed VERP return path), so DKIM keys stay in the core ([OPERATIONS.md](./docs/OPERATIONS.md#delivery-queue)). KumoMTA's log hook posts its results to `concord-worker`, which relays them with `DeliveryEventService.RecordDeliveryResults`; both service-only RPCs accept only `CONCORD_WORKER_TOKEN`.
 
 **SMTP submission (apps, devices, webmail)**: `client → concord-smtp :587 (STARTTLS, AUTH) → stream DATA → core.SubmitMessage → same policy + queue → SMTP reply code from core`. Stalwart relays mailbox-user mail via `:2525` mTLS into the same path ([ADR-015](./docs/adr/ADR-015-transactional-smtp-submission-service.md)).
 
@@ -232,6 +235,7 @@ Querying PostgreSQL on every send becomes a bottleneck past ~5,000 reqs/sec. `co
      2. Sliding-window credential & tenant rate-limit token consumption.
      3. Domain circuit-breaker open/closed flag check.
      4. Hot suppression-list Bloom/Hash lookup (`supp:hot:<org_id>`).
+   - **Current state (ADR-031):** only rate limits are in Valkey so far. Each policy gate (MCP budget, probation, hourly rate, daily quota) runs its own atomic fixed-window script, so a send makes up to four round trips and fails closed within at most 4 × `CONCORD_VALKEY_TIMEOUT`. Fixed windows allow up to 2× a limit across a window boundary. Units consumed by an earlier gate are not returned when a later gate refuses. The combined sliding-window script above is the planned follow-up.
 3. **Zero-Allocation Streaming & `sync.Pool` Buffers:**
    - MIME assembly, base64 encoding, and `SHA-256` hashing operate over pooled `64 KB` byte slices (`sync.Pool`) and `io.Pipe` streams. Even 100 concurrent `25 MB` attachment uploads use `< 25 MB` of Go heap with near-zero GC pause pressure (`GOGC` + `GOMEMLIMIT` tuned per container).
 
@@ -296,7 +300,7 @@ Every external or internal failure mode has a deterministic, tested behavior—*
 | **Single Go Pod Crash / Deploy** | Kubernetes readiness probe removes pod; `SIGTERM` drains in-flight HTTP & NATS consumers (`30s` grace). | **Zero impact** |
 | **NATS JetStream Quorum Degraded** | `concord-core` flips in `< 150ms` to PostgreSQL ACID `outbox_messages` table; background relay replays to NATS on recovery. | **Zero lost sends** (`p99` intake rises ~10ms during failover) |
 | **PostgreSQL Primary Crash** | CloudNativePG promotes synchronous standby (`< 10s`); `PgBouncer` pauses & reconnects transactions; L1 cached sends continue via NATS. | Brief `< 10s` pause on console writes; cached transactional sends keep flowing |
-| **Valkey Node Failover** | Sentinel/Cluster promotes replica (`< 3s`); Go rate-limiter falls back to local in-memory token bucket (`fail-safe bounded rate`) during election. | **Zero downtime** |
+| **Valkey Unavailable / Failover** | Rate-limit checks fail closed within `CONCORD_VALKEY_TIMEOUT` (`100ms`) per gate, and a per-pod breaker refuses at once after 5 failures, so sends get a retryable refusal and are never unbounded. The `ratelimit` check on `/readyz` is advisory (reported as `degraded`), so `concord-core` stays in service for every RPC that does not send. The driver talks to one address (no Sentinel/Cluster client, ADR-031): refusals last until `CONCORD_VALKEY_URL` reaches a writable primary again. A demoted primary at the same address answers `READONLY`, which also fails closed. | Sends refused (retryable) until the configured endpoint reaches a writable primary; reads and management RPCs unaffected |
 | **ClamAV Pod Overloaded / Down** | Load balancer routes to healthy `clamd` replicas; if entire pool fails, **fail closed safely**: API returns `503 Retry-After: 5`, Inbound MX returns `451 4.3.0` temporary deferral (remote MTA retries automatically). | Zero unscanned malware ever enters storage or IP pools |
 | **Meilisearch Node Restart / Reindex** | Inbound/outbound mail flow unaffected; `CONCORD_INDEX` buffers search documents in NATS JetStream (`7d` retention) until Meilisearch acks; IMAP search still works via Stalwart Tantivy. | Zero mail delay; search catches up automatically in seconds |
 | **Gmail / M365 `421` Throttling Spike** | KumoMTA `shaping.toml` halves per-IP concurrency & rate for that ISP automatically, holding messages in NVMe spool. | Automatic reputation preservation; zero IP blocklisting |

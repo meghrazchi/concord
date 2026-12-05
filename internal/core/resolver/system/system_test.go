@@ -208,3 +208,18 @@ func mx(r *system.Resolver) func(context.Context, string) error {
 func cname(r *system.Resolver) func(context.Context, string) error {
 	return func(ctx context.Context, n string) error { _, err := r.LookupCNAME(ctx, n); return err }
 }
+
+func TestLookupIP(t *testing.T) {
+	t.Parallel()
+	r := newServer(t)
+	addrs, err := r.LookupIP(t.Context(), "acme.test")
+	require.NoError(t, err)
+	require.Len(t, addrs, 1)
+	assert.Equal(t, "192.0.2.2", addrs[0].String())
+	_, err = r.LookupIP(t.Context(), "missing.acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = r.LookupIP(t.Context(), "broken.acme.test")
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	_, err = r.LookupIP(t.Context(), "")
+	require.ErrorIs(t, err, model.ErrInvalid)
+}

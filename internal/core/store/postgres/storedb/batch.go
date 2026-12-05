@@ -21,7 +21,7 @@ var (
 const appendEvent = `-- name: AppendEvent :batchexec
 WITH ins AS (
     INSERT INTO message_events (id, org_id, message_id, event_type, recipient, smtp_code, detail, occurred_at)
-    VALUES ($5, $4, $6, $7, $8, $2, $9, $10)
+    VALUES ($6, $4, $7, $8, $9, $2, $10, $11)
     ON CONFLICT (id) DO NOTHING
     RETURNING message_id, recipient, occurred_at
 )
@@ -36,6 +36,7 @@ WHERE $3::boolean
   AND r.message_id = ins.message_id
   AND r.email = ins.recipient
   AND (r.last_event_at IS NULL OR r.last_event_at <= ins.occurred_at)
+  AND NOT (r.status = ANY ($5::text[]))
 `
 
 type AppendEventBatchResults struct {
@@ -49,6 +50,7 @@ type AppendEventParams struct {
 	SmtpCode      *int64
 	ChangesStatus bool
 	OrgID         uuid.UUID
+	KeptStatuses  []string
 	ID            uuid.UUID
 	MessageID     uuid.UUID
 	EventType     string
@@ -58,7 +60,9 @@ type AppendEventParams struct {
 }
 
 // Stores the event unless its ID exists and, for a stored event that moves a
-// recipient, applies it when it is not older than the recipient's last event.
+// recipient, applies it when it is not older than the recipient's last event
+// and the recipient's status is not one the new status may not replace
+// (model.RecipientStatus.Replaces: no move back to an earlier stage).
 func (q *Queries) AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults {
 	batch := &pgx.Batch{}
 	for _, a := range arg {
@@ -67,6 +71,7 @@ func (q *Queries) AppendEvent(ctx context.Context, arg []AppendEventParams) *App
 			a.SmtpCode,
 			a.ChangesStatus,
 			a.OrgID,
+			a.KeptStatuses,
 			a.ID,
 			a.MessageID,
 			a.EventType,
@@ -237,6 +242,68 @@ func (b *InsertRecipientBatchResults) Exec(f func(int, error)) {
 }
 
 func (b *InsertRecipientBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const insertWebhookDelivery = `-- name: InsertWebhookDelivery :batchexec
+INSERT INTO webhook_deliveries (id, org_id, endpoint_id, event_id, event_type, payload_json, status, next_retry_at, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8)
+`
+
+type InsertWebhookDeliveryBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type InsertWebhookDeliveryParams struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	EndpointID  uuid.UUID
+	EventID     uuid.UUID
+	EventType   string
+	PayloadJson []byte
+	NextRetryAt *time.Time
+	CreatedAt   time.Time
+}
+
+func (q *Queries) InsertWebhookDelivery(ctx context.Context, arg []InsertWebhookDeliveryParams) *InsertWebhookDeliveryBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ID,
+			a.OrgID,
+			a.EndpointID,
+			a.EventID,
+			a.EventType,
+			a.PayloadJson,
+			a.NextRetryAt,
+			a.CreatedAt,
+		}
+		batch.Queue(insertWebhookDelivery, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &InsertWebhookDeliveryBatchResults{br, len(arg), false}
+}
+
+func (b *InsertWebhookDeliveryBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *InsertWebhookDeliveryBatchResults) Close() error {
 	b.closed = true
 	return b.br.Close()
 }

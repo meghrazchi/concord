@@ -2,6 +2,7 @@ package static_test
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,4 +63,24 @@ func TestResolver(t *testing.T) {
 	_, err = r.LookupTXT(canceled, "acme.test")
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 12, r.Lookups(), "canceled lookups are not served")
+}
+
+func TestLookupIP(t *testing.T) {
+	t.Parallel()
+	r := static.New()
+	ctx := t.Context()
+	_, err := r.LookupIP(ctx, "hooks.acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	want := []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("2606:4700::1")}
+	r.SetIP("Hooks.acme.test.", want...)
+	got, err := r.LookupIP(ctx, "hooks.acme.test")
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	r.SetError("hooks.acme.test", model.ErrUnavailable)
+	_, err = r.LookupIP(ctx, "hooks.acme.test")
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	r.SetError("hooks.acme.test", nil)
+	r.SetIP("hooks.acme.test")
+	_, err = r.LookupIP(ctx, "hooks.acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
 }

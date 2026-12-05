@@ -111,7 +111,7 @@ func (s *view) applyEvent(e *model.Event) {
 	}
 	m := s.messages[e.MessageID]
 	for i, r := range m.Recipients {
-		if fold(r.Email) != fold(e.Recipient) || e.OccurredAt.Before(r.LastEventAt) {
+		if fold(r.Email) != fold(e.Recipient) || e.OccurredAt.Before(r.LastEventAt) || !status.Replaces(r.Status) {
 			continue
 		}
 		r.Status = status

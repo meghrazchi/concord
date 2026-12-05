@@ -25,6 +25,7 @@ Guide: [docs/GIT_FLOW.md](../../../docs/GIT_FLOW.md). Decision: [ADR-030](../../
 - Integrate a branch into `develop` with `git merge --no-ff <branch>` (or a PR), after `develop` has been merged into the branch or the branch rebased onto `develop` and all checks pass.
 - Resolve `go.mod`/`go.sum` conflicts by taking both sides and running `go mod tidy`; regenerate code rather than hand-merging `gen/`.
 - Merge release and hotfix branches into `main` with a merge commit only.
+- Delete merged branches and their worktrees only with `scripts/cleanup-merged.sh <branch>...` (`-t origin/main` for release and hotfix branches), never with a chained `git branch -D` or `git push --delete`: the script refuses any branch the remote target does not contain.
 
 ## Releases
 

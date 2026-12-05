@@ -68,14 +68,17 @@ type DnsCheck struct {
 }
 
 type Domain struct {
-	ID           uuid.UUID
-	OrgID        uuid.UUID
-	Name         string
-	Status       string
-	VerifyToken  string
-	DkimSelector string
-	CreatedAt    time.Time
-	VerifiedAt   *time.Time
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	Name          string
+	Status        string
+	VerifyToken   string
+	DkimSelector  string
+	CreatedAt     time.Time
+	VerifiedAt    *time.Time
+	NextCheckAt   *time.Time
+	LastCheckedAt *time.Time
+	CheckFailures int64
 }
 
 type IdempotencyKey struct {
@@ -165,4 +168,30 @@ type SuppressionList struct {
 	Stream       string
 	SourceDetail *string
 	CreatedAt    time.Time
+}
+
+type WebhookDelivery struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	EndpointID   uuid.UUID
+	EventID      uuid.UUID
+	EventType    string
+	PayloadJson  []byte
+	Status       string
+	Attempts     int64
+	LastHttpCode *int64
+	NextRetryAt  *time.Time
+	CreatedAt    time.Time
+}
+
+type WebhookEndpoint struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	Url              string
+	Events           []string
+	SigningSecretEnc []byte
+	IsActive         bool
+	DisabledReason   *string
+	FailingSince     *time.Time
+	CreatedAt        time.Time
 }

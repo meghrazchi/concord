@@ -46,6 +46,19 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `region-loss.md` | Rebuild in the secondary region |
 | `deploy-rollback.md` | Failed canary, bad migration (expand/contract forward-fix) |
 
+### Delivery queue
+
+With `CONCORD_DISPATCH_DRIVER=nats` ([ADR-004](./adr/ADR-004-fair-share-queuing-nats-jetstream-and-valkey.md)) an accepted message takes this path:
+
+1. Intake stores the message and an outbox entry in one transaction.
+2. The core's outbox relay publishes `{org_id, message_id, stream}` to `CONCORD_TX` (`tx.instant.<org>`) or `CONCORD_MKT` (`mkt.batch.<org>.<campaign>`) with `Nats-Msg-Id` set to the message ID, and acknowledges the outbox entry only after JetStream acknowledged the publish. While NATS is down the entry stays in the outbox and is retried.
+3. `concord-worker` pulls the entry through the organization's own durable consumer and calls `DeliveryService.DeliverMessage`. The core signs and relays the message; the worker never sees content or keys.
+4. The worker acknowledges on success and redelivers after a doubling delay when recipients were deferred or the core failed. From attempt `CONCORD_WORKER_MAX_DELIVER` on, attempts are final and the core bounces what is still pending. The worker, not the server's max-deliveries limit, decides when to give up: a final attempt that ends without an answer from the core (core or database down, wrong token, rolling deploy, crash) is retried `CONCORD_WORKER_FINAL_RETRIES` more times. Only then, or for malformed entries and entries the core rejects, is the entry copied to `CONCORD_DLQ` (`dlq.<lane>.<org>`, header `Concord-Dlq-Reason`, kept 14 days) and terminated. If the copy fails the entry is redelivered instead.
+
+The core creates or updates the three streams at startup. It refuses to change a stream whose retention or storage differs (that needs a migration by hand: drain, delete, restart the core). Signals: `concord_outbox_dispatches_total` (publishing), `concord_worker_deliveries_total{stream,outcome}`, `concord_worker_delivery_duration_seconds`, `concord_worker_inflight`, consumer lag per stream, and `CONCORD_DLQ` message count. An `exhausted` dead letter means the core never bounced its pending recipients, so no customer webhook was sent for them: alert on any growth of the `CONCORD_DLQ` message count and on `concord_worker_deliveries_total{outcome="exhausted"}`. Once the cause is fixed, replay with `concord-worker dlq-replay` (same environment as the worker; `-lane tx|mkt`, `-reason exhausted|rejected|any` with `exhausted` the default, `-limit N`, `-dry-run`). Replayed entries start again at attempt 1, and delivery skips recipients that already have an outcome. Each replay publish carries its own `Nats-Msg-Id`, so rerunning an interrupted replay does not enqueue an entry twice.
+
+`DeliveryService` calls may take up to 5 minutes (`mailq.MaxDeliverCallTimeout`). The core serves that route with its own write deadline instead of the server-wide 30-second `WriteTimeout`. It stops the SMTP transaction ahead of the caller's deadline, and it records the outcome even when the caller has already gone, so a slow relay cannot cause a duplicate send.
+
 ## 3. Backup, restore & disaster recovery
 
 One Hetzner network zone (`eu-central`) across its three locations, with an encrypted copy of all durable data at a second provider ([ADR-025](./adr/ADR-025-backup-disaster-recovery-and-region-strategy.md)).
@@ -69,6 +82,26 @@ Rules:
 - Backups are encrypted with a key that the production cluster can write with but not read with (separate restore role).
 - GDPR erasure reaches backups by expiry: backups older than 35 days are deleted, so erased data is gone from every copy within 35 days ([COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights)).
 - **Region loss** (all of `eu-central`, or the Hetzner account): MX records carry a secondary MX at the second provider that accepts and queues mail (store-and-forward only) so inbound mail is deferred, not bounced, while the primary region is rebuilt. Sending resumes once the rebuild completes; SMTP and API clients receive retryable errors in the meantime.
+
+### KumoMTA delivery pipeline
+
+The core injects into KumoMTA over HTTPS; KumoMTA's log hook posts results to concord-worker, which relays them to the core ([DELIVERABILITY.md §4.5](./DELIVERABILITY.md#45-delivery-through-kumomta-and-asynchronous-results)). Configuration is `deploy/kumomta/` plus environment secrets.
+
+| Secret | Held by | Rotation |
+| :--- | :--- | :--- |
+| Injection token (`CONCORD_KUMOMTA_TOKEN` = `KUMO_INJECT_TOKEN`) | concord-core, KumoMTA | Change both together: injections refused in between are deferred and the outbox retries them |
+| Hook secret (`CONCORD_KUMO_HOOK_SECRET` = `KUMO_HOOK_SECRET`) | KumoMTA, concord-worker | Set the new value as `CONCORD_KUMO_HOOK_SECRET` and the old one as `CONCORD_KUMO_HOOK_SECRET_PREVIOUS` on the worker, then change `KUMO_HOOK_SECRET`, then remove the previous value. A mismatch is still not fatal: the hook retries 401, 403 and 404 replies (as well as 429 and 5xx) for 3 days and drops only 400, 413 and 415, so a mismatch or a worker without the endpoint delays results but loses none |
+| Worker token (`CONCORD_WORKER_TOKEN`) | concord-core, concord-worker | The one token of both service-only RPCs (`DeliveryService` and `DeliveryEventService`): change it on both together with a rolling restart of core and worker. In between, the hook's relay gets 401 so the worker answers 503 and KumoMTA retries, and queued deliveries are redelivered with backoff ([Delivery queue](#delivery-queue)) |
+| VERP keyring (`CONCORD_VERP_SECRETS`) | concord-core | Prepend the new secret; remove the old one no earlier than 3 days later (KumoMTA's maximum queue age), or late bounces are rejected as unattributable |
+
+Signals:
+
+- `concord_delivery_results_total{kind,outcome}`: `rejected` above zero means records that no VERP token explains (a wrong keyring, or forged reports reaching the hook); `duplicate` is normal after retries.
+- `concord_bounces_total{class,kind}`: a rise of `block` is a reputation problem at an ISP (check the pool's IPs and Postmaster data), a rise of `hard` is list quality (breaker territory).
+- KumoMTA's own queue metrics and the `concord.log_hook` queue: a growing hook queue means concord-worker or the core is down; results are delayed, not lost, for up to 3 days.
+- `kumomta-queue.md` is the runbook for queue growth, ISP deferrals and spool disk.
+
+Limits today: delivery results are only as durable as KumoMTA's hook queue (3 days). A recipient's status never moves back to an earlier stage (queued or deferred, then sent, then delivered, bounced or complained), so a KumoMTA deferral stays in the timeline but leaves the recipient `sent`, and an outbox retry for another recipient does not inject it again.
 
 ## 4. Upgrades & maintenance (all through pull requests)
 
