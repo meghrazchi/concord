@@ -1,0 +1,213 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.DeliveryService/DeliverMessage:
+    post:
+      tags:
+        - concord.core.v1.DeliveryService
+      summary: DeliverMessage
+      description: |-
+        DeliverMessage runs the core delivery path (DKIM signing and relay) for
+         one queued message. It is idempotent: only recipients that are still
+         queued or deferred are attempted, so a redelivered queue entry never
+         sends twice to a recipient that already has a final outcome. Errors:
+         INVALID_ARGUMENT for malformed identifiers (the entry can be dropped);
+         UNAVAILABLE or INTERNAL when the attempt should be retried later.
+      operationId: concord.core.v1.DeliveryService.DeliverMessage
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeliverMessageRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeliverMessageResponse'
+components:
+  schemas:
+    concord.core.v1.DeliverMessageRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization that owns the message ("org_...").
+        messageId:
+          type: string
+          title: message_id
+          description: Message to deliver ("msg_...").
+        attempt:
+          type: integer
+          title: attempt
+          description: Queue delivery attempt, starting at 1 (informational; logged).
+        finalAttempt:
+          type: boolean
+          title: final_attempt
+          description: |-
+            Whether this is the last attempt the queue will make. When it is and
+             recipients are still deferred, the core bounces them ("delivery retries
+             exhausted") and reports retry = false.
+      title: DeliverMessageRequest
+      additionalProperties: false
+      description: DeliverMessageRequest names the message and the queue attempt.
+    concord.core.v1.DeliverMessageResponse:
+      type: object
+      properties:
+        outcomes:
+          title: outcomes
+          description: |-
+            Per-recipient outcome counts of this attempt. All zero when nothing was
+             pending (an earlier attempt already finished the message).
+          $ref: '#/components/schemas/concord.core.v1.RecipientOutcomes'
+        retry:
+          type: boolean
+          title: retry
+          description: |-
+            Whether the queue must retry the message later (recipients deferred or
+             the relay unavailable without an error worth surfacing).
+        gaveUp:
+          type: boolean
+          title: gave_up
+          description: |-
+            Whether the core gave up on the message: its pending recipients were
+             bounced because the attempt was final or the message can never be
+             delivered (its credential, domain or content is gone).
+      title: DeliverMessageResponse
+      additionalProperties: false
+      description: DeliverMessageResponse reports the outcome of the attempt.
+    concord.core.v1.RecipientOutcomes:
+      type: object
+      properties:
+        sent:
+          type: integer
+          title: sent
+          description: Recipients handed to the relay (accepted for delivery).
+        delivered:
+          type: integer
+          title: delivered
+          description: Recipients reported delivered (sandbox).
+        deferred:
+          type: integer
+          title: deferred
+          description: Recipients deferred by the relay; retried on the next attempt.
+        bounced:
+          type: integer
+          title: bounced
+          description: Recipients bounced (permanent failure or retries exhausted).
+        complained:
+          type: integer
+          title: complained
+          description: Complaints recorded (sandbox).
+      title: RecipientOutcomes
+      additionalProperties: false
+      description: RecipientOutcomes counts the events this attempt recorded, by type.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+security: []
+tags:
+  - name: concord.core.v1.DeliveryService
+    description: |-
+      DeliveryService is the worker-facing delivery surface of the Mail Core
+       (ADR-013). It is not part of the public API: it accepts only the service
+       credential of concord-worker (CONCORD_WORKER_TOKEN), never tenant keys
+       (docs/THREAT_MODEL.md T14). Policy and DKIM keys never leave the core: the
+       worker only names the message to deliver.
