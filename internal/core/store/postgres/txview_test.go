@@ -31,6 +31,8 @@ type fixture struct {
 	audit model.AuditEvent
 	entry model.OutboxEntry
 	res   model.IdempotencyRecord
+	hook  model.WebhookEndpoint
+	whd   model.WebhookDelivery
 }
 
 func newFixture(t *testing.T) fixture {
@@ -57,6 +59,14 @@ func newFixture(t *testing.T) fixture {
 	f.audit = model.AuditEvent{ID: model.NewAuditEventID(uuid7(t)), OrgID: org, ActorType: model.ActorSystem, OccurredAt: now}
 	f.entry = model.OutboxEntry{OrgID: org, MessageID: f.msg.ID, Stream: model.StreamTransactional, CreatedAt: now}
 	f.res = model.IdempotencyRecord{OrgID: org, Operation: "Op", Key: "k", CreatedAt: now}
+	f.hook = model.WebhookEndpoint{
+		ID: model.NewWebhookEndpointID(uuid7(t)), OrgID: org, URL: "https://h.example/x",
+		Events: []model.WebhookEventType{model.WebhookEmailSent}, SecretSealed: []byte{1}, Active: true, CreatedAt: now,
+	}
+	f.whd = model.WebhookDelivery{
+		ID: model.NewWebhookDeliveryID(uuid7(t)), OrgID: org, EndpointID: f.hook.ID, EventID: f.event.ID,
+		EventType: model.WebhookEmailSent, Payload: []byte(`{}`), Status: model.WebhookPending, CreatedAt: now, NextRetryAt: now,
+	}
 	return f
 }
 
@@ -108,6 +118,7 @@ func calls(ctx context.Context, st ports.Stores, f *fixture) map[string]error {
 	_, errs["claim"] = st.Outbox.Claim(ctx, f.now, time.Minute, 5)
 	errs["ack"] = st.Outbox.Ack(ctx, f.org, f.msg.ID)
 	errs["create org"] = st.Organizations.CreateOrganization(ctx, model.Organization{ID: f.org, Slug: "s", CreatedAt: f.now})
+	webhookCalls(ctx, st, f, errs)
 	return errs
 }
 
@@ -119,6 +130,7 @@ func TestTransactionViewWithoutRows(t *testing.T) {
 	ok := []string{
 		"create cred", "list creds", "create domain", "list domains", "put dkim", "add sup", "find sups",
 		"list sups", "create msg", "list audit", "enqueue", "claim", "create org",
+		"create endpoint", "list endpoints", "subscribed", "claim deliveries",
 	}
 	for _, name := range ok {
 		require.NoError(t, errs[name], name)
@@ -139,7 +151,10 @@ func TestTransactionViewWithRows(t *testing.T) {
 	tx.rowErr, tx.rows = nil, 1
 	errs := calls(t.Context(), txView(t, f.org, tx), &f)
 	// Existence checks scan false and counts scan zero.
-	for _, name := range []string{"put checks", "list checks", "list dkim", "append", "list events", "append audit", "add global", "remove global"} {
+	for _, name := range []string{
+		"put checks", "list checks", "list dkim", "append", "list events", "append audit", "add global", "remove global",
+		"enqueue deliveries", "list deliveries",
+	} {
 		require.ErrorIs(t, errs[name], model.ErrNotFound, name)
 		delete(errs, name)
 	}
@@ -171,7 +186,7 @@ func TestTransactionViewScope(t *testing.T) {
 	other := newFixture(t)
 	v := &view{s: offlineStore(t), tx: newFakeTx(), tenant: f.org, done: new(atomic.Bool)}
 	errs := calls(t.Context(), v.stores(), &other)
-	for _, name := range []string{"key lookup", "claim"} { // platform calls see only the tenant (SQL side)
+	for _, name := range []string{"key lookup", "claim", "claim deliveries"} { // platform calls see only the tenant (SQL side)
 		delete(errs, name)
 	}
 	delete(errs, "reserve")

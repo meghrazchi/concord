@@ -68,6 +68,7 @@ func TestContract(t *testing.T) {
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
+	"webhook_endpoints", "webhook_deliveries",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -153,6 +154,16 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		ActorType: model.ActorSystem, ActorID: "x", Action: "test", OccurredAt: org.CreatedAt,
 	}))
 	require.NoError(t, st.Outbox.Enqueue(ctx, org.ID, model.OutboxEntry{OrgID: org.ID, MessageID: msg.ID, Stream: msg.Stream, CreatedAt: org.CreatedAt}))
+	hook := model.WebhookEndpoint{
+		ID: model.NewWebhookEndpointID(uuid7(t)), OrgID: org.ID, URL: "https://hooks.example/" + tag,
+		Events: []model.WebhookEventType{model.WebhookEmailSent}, SecretSealed: []byte{1}, Active: true, CreatedAt: org.CreatedAt,
+	}
+	require.NoError(t, st.Webhooks.CreateWebhookEndpoint(ctx, org.ID, hook))
+	require.NoError(t, st.Webhooks.EnqueueWebhookDeliveries(ctx, org.ID, []model.WebhookDelivery{{
+		ID: model.NewWebhookDeliveryID(uuid7(t)), OrgID: org.ID, EndpointID: hook.ID, EventID: model.NewEventID(uuid7(t)),
+		EventType: model.WebhookEmailSent, Payload: []byte(`{"type":"email.sent"}`), Status: model.WebhookPending,
+		CreatedAt: org.CreatedAt, NextRetryAt: org.CreatedAt,
+	}}))
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -327,4 +338,33 @@ func TestStatementTimeoutIsUnavailable(t *testing.T) {
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(t.Context(), "SELECT pg_sleep(1)")
 	require.ErrorIs(t, mapErr("sleep", err), model.ErrUnavailable)
+}
+
+func TestWebhookTablesAreTenantScoped(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	orgB, _, _ := seedTenant(t, s)
+	app := pgtest.Pool(t, server.AppDSN(db))
+	a, err := orgUUID(orgA)
+	require.NoError(t, err)
+	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(t.Context(), "UPDATE webhook_endpoints SET is_active = false WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot disable org A's endpoint")
+		tag, err = tx.Exec(t.Context(), "DELETE FROM webhook_deliveries WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot delete org A's deliveries")
+		rows, err := tx.Query(t.Context(),
+			"SELECT org_id FROM concord_claim_webhook_deliveries(now() + interval '1 day', now() + interval '2 days', 100)")
+		require.NoError(t, err)
+		orgs, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+		require.NoError(t, err)
+		require.Len(t, orgs, 1, "the claim inside a tenant transaction sees that tenant only")
+		return nil
+	}))
+	// Without a tenant the dispatcher claims across organizations.
+	claimed, err := s.Stores().Webhooks.ClaimWebhookDeliveries(t.Context(), time.Now().Add(72*time.Hour), time.Minute, 100)
+	require.NoError(t, err)
+	assert.Len(t, claimed, 2)
 }

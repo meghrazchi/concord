@@ -148,6 +148,7 @@ var (
 	_ ports.IdempotencyStore  = (*view)(nil)
 	_ ports.AuditStore        = (*view)(nil)
 	_ ports.OutboxStore       = (*view)(nil)
+	_ ports.WebhookStore      = (*view)(nil)
 	_ ports.Transactor        = (*Store)(nil)
 	_ ports.Pinger            = (*Store)(nil)
 )
