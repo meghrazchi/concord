@@ -1,0 +1,644 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.WebhookService/CreateWebhookEndpoint:
+    post:
+      tags:
+        - concord.core.v1.WebhookService
+      summary: CreateWebhookEndpoint
+      description: |-
+        CreateWebhookEndpoint registers an HTTPS endpoint for a set of event
+         types. The URL must resolve to public addresses only. The signing secret
+         is returned exactly once, in CreateWebhookEndpointResponse.signing_secret
+         (and in idempotent replays of the same request).
+      operationId: concord.core.v1.WebhookService.CreateWebhookEndpoint
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateWebhookEndpointRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateWebhookEndpointResponse'
+  /concord.core.v1.WebhookService/DeleteWebhookEndpoint:
+    post:
+      tags:
+        - concord.core.v1.WebhookService
+      summary: DeleteWebhookEndpoint
+      description: |-
+        DeleteWebhookEndpoint deletes an endpoint and its delivery log. Pending
+         deliveries are dropped.
+      operationId: concord.core.v1.WebhookService.DeleteWebhookEndpoint
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteWebhookEndpointRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteWebhookEndpointResponse'
+  /concord.core.v1.WebhookService/ListWebhookDeliveries:
+    post:
+      tags:
+        - concord.core.v1.WebhookService
+      summary: ListWebhookDeliveries
+      description: ListWebhookDeliveries lists the deliveries of one endpoint, newest
+        first.
+      operationId: concord.core.v1.WebhookService.ListWebhookDeliveries
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListWebhookDeliveriesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListWebhookDeliveriesResponse'
+  /concord.core.v1.WebhookService/ListWebhookEndpoints:
+    post:
+      tags:
+        - concord.core.v1.WebhookService
+      summary: ListWebhookEndpoints
+      description: |-
+        ListWebhookEndpoints lists the organization's endpoints, newest first.
+         Signing secrets are never returned.
+      operationId: concord.core.v1.WebhookService.ListWebhookEndpoints
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListWebhookEndpointsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListWebhookEndpointsResponse'
+  /concord.core.v1.WebhookService/ReplayWebhookDelivery:
+    post:
+      tags:
+        - concord.core.v1.WebhookService
+      summary: ReplayWebhookDelivery
+      description: |-
+        ReplayWebhookDelivery queues a new delivery of the same event (same
+         event ID and payload) to the same endpoint, to be sent right away. The
+         endpoint must be active.
+      operationId: concord.core.v1.WebhookService.ReplayWebhookDelivery
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ReplayWebhookDeliveryRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ReplayWebhookDeliveryResponse'
+components:
+  schemas:
+    concord.core.v1.CreateWebhookEndpointRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          title: url
+          description: HTTPS URL, at most 2048 characters, on a public address.
+        events:
+          type: array
+          items:
+            type: string
+          title: events
+          description: |-
+            Event types to subscribe to (at least one), from the documented set
+             (docs/API.md §5).
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: CreateWebhookEndpointRequest
+      additionalProperties: false
+      description: CreateWebhookEndpointRequest describes the endpoint to register.
+    concord.core.v1.CreateWebhookEndpointResponse:
+      type: object
+      properties:
+        endpoint:
+          title: endpoint
+          description: The stored endpoint.
+          $ref: '#/components/schemas/concord.core.v1.WebhookEndpoint'
+        signingSecret:
+          type: string
+          title: signing_secret
+          description: |-
+            The signing secret ("whsec_..."). Returned only by this response (and
+             its idempotent replays); store it securely.
+      title: CreateWebhookEndpointResponse
+      additionalProperties: false
+      description: CreateWebhookEndpointResponse returns the new endpoint.
+    concord.core.v1.DeleteWebhookEndpointRequest:
+      type: object
+      properties:
+        endpointId:
+          type: string
+          title: endpoint_id
+          description: Endpoint ID ("whk_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: DeleteWebhookEndpointRequest
+      additionalProperties: false
+      description: DeleteWebhookEndpointRequest identifies the endpoint to delete.
+    concord.core.v1.DeleteWebhookEndpointResponse:
+      type: object
+      title: DeleteWebhookEndpointResponse
+      additionalProperties: false
+      description: DeleteWebhookEndpointResponse confirms the deletion.
+    concord.core.v1.ListWebhookDeliveriesRequest:
+      type: object
+      properties:
+        endpointId:
+          type: string
+          title: endpoint_id
+          description: Endpoint ID ("whk_...").
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListWebhookDeliveriesRequest
+      additionalProperties: false
+      description: ListWebhookDeliveriesRequest pages through one endpoint's deliveries.
+    concord.core.v1.ListWebhookDeliveriesResponse:
+      type: object
+      properties:
+        deliveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.WebhookDelivery'
+          title: deliveries
+          description: Deliveries, newest first.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListWebhookDeliveriesResponse
+      additionalProperties: false
+      description: ListWebhookDeliveriesResponse is one page of deliveries.
+    concord.core.v1.ListWebhookEndpointsRequest:
+      type: object
+      properties:
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListWebhookEndpointsRequest
+      additionalProperties: false
+      description: ListWebhookEndpointsRequest pages through the organization's endpoints.
+    concord.core.v1.ListWebhookEndpointsResponse:
+      type: object
+      properties:
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.WebhookEndpoint'
+          title: endpoints
+          description: Endpoints, newest first.
+        page:
+          title: page
+          description: Pagination.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListWebhookEndpointsResponse
+      additionalProperties: false
+      description: ListWebhookEndpointsResponse is one page of endpoints.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.ReplayWebhookDeliveryRequest:
+      type: object
+      properties:
+        deliveryId:
+          type: string
+          title: delivery_id
+          description: Delivery ID ("whd_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: ReplayWebhookDeliveryRequest
+      additionalProperties: false
+      description: ReplayWebhookDeliveryRequest identifies the delivery to send again.
+    concord.core.v1.ReplayWebhookDeliveryResponse:
+      type: object
+      properties:
+        delivery:
+          title: delivery
+          description: The queued delivery.
+          $ref: '#/components/schemas/concord.core.v1.WebhookDelivery'
+      title: ReplayWebhookDeliveryResponse
+      additionalProperties: false
+      description: ReplayWebhookDeliveryResponse returns the new delivery.
+    concord.core.v1.WebhookDelivery:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Delivery ID ("whd_...").
+        endpointId:
+          type: string
+          title: endpoint_id
+          description: Endpoint ID ("whk_...").
+        eventId:
+          type: string
+          title: event_id
+          description: Event ID ("evt_..."), sent as X-Concord-Event-Id; replays keep
+            it.
+        eventType:
+          type: string
+          title: event_type
+          description: Event type, for example "email.bounced".
+        status:
+          title: status
+          description: Current state.
+          $ref: '#/components/schemas/concord.core.v1.WebhookDeliveryStatus'
+        attempts:
+          type: integer
+          title: attempts
+          format: int32
+          description: Number of attempts made.
+        lastHttpCode:
+          type: integer
+          title: last_http_code
+          format: int32
+          description: HTTP status of the last attempt; 0 when none was received.
+        nextRetryTime:
+          title: next_retry_time
+          description: When the next attempt is due; unset when none is scheduled.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: WebhookDelivery
+      additionalProperties: false
+      description: WebhookDelivery is one event queued for one endpoint.
+    concord.core.v1.WebhookDeliveryStatus:
+      type: string
+      title: WebhookDeliveryStatus
+      enum:
+        - WEBHOOK_DELIVERY_STATUS_UNSPECIFIED
+        - WEBHOOK_DELIVERY_STATUS_PENDING
+        - WEBHOOK_DELIVERY_STATUS_DELIVERED
+        - WEBHOOK_DELIVERY_STATUS_RETRYING
+        - WEBHOOK_DELIVERY_STATUS_DLQ
+      description: WebhookDeliveryStatus is the state of one delivery.
+    concord.core.v1.WebhookEndpoint:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Endpoint ID ("whk_...").
+        url:
+          type: string
+          title: url
+          description: HTTPS URL deliveries are posted to.
+        events:
+          type: array
+          items:
+            type: string
+          title: events
+          description: Subscribed event types, for example "email.delivered".
+        active:
+          type: boolean
+          title: active
+          description: False once the endpoint was disabled (it failed for 72 hours).
+        disabledReason:
+          type: string
+          title: disabled_reason
+          description: Why the endpoint was disabled; empty while active.
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        failingSinceTime:
+          title: failing_since_time
+          description: Start of the current run of failed deliveries; unset while
+            healthy.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: WebhookEndpoint
+      additionalProperties: false
+      description: WebhookEndpoint is a registered endpoint without its signing secret.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.WebhookService
+    description: |-
+      WebhookService manages customer outbound webhooks (docs/API.md §5): the
+       endpoints Concord posts events to and the delivery log of each endpoint.
+       Deliveries are signed with
+       "X-Concord-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>"
+       and carry "X-Concord-Event-Id" for de-duplication; delivery is at least
+       once.
+
+       Scopes: webhook:read for the List RPCs, webhook:write for the others.
