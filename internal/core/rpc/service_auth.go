@@ -19,7 +19,7 @@ const MinServiceTokenBytes = 32
 // ServiceAuthenticator verifies the shared service token of a platform
 // service (concord-worker) in constant time. Service tokens are not tenant
 // keys: they authenticate only the worker-only services (DeliveryService),
-// and tenant keys never authenticate there (docs/THREAT_MODEL.md T14).
+// and tenant keys never authenticate there (docs/THREAT_MODEL.md T26).
 type ServiceAuthenticator struct {
 	name string
 	sum  [sha256.Size]byte

@@ -209,5 +209,5 @@ tags:
       DeliveryService is the worker-facing delivery surface of the Mail Core
        (ADR-013). It is not part of the public API: it accepts only the service
        credential of concord-worker (CONCORD_WORKER_TOKEN), never tenant keys
-       (docs/THREAT_MODEL.md T14). Policy and DKIM keys never leave the core: the
+       (docs/THREAT_MODEL.md T26). Policy and DKIM keys never leave the core: the
        worker only names the message to deliver.
