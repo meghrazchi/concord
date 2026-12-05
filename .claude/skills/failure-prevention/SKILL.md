@@ -73,6 +73,7 @@ next one.
 | Tools disagree | A linter rejects what a formatter produces (tabs from gofmt in Markdown code blocks) | Configure the linter to accept the formatter's output for the whole class, not per file |
 | Unbounded input arithmetic | Fuzzing finds overflow, wraparound or panics on extreme values (a huge Retry-After wrapping to a negative delay) | Saturate or reject at the parse boundary; keep the input as a fuzz seed; short fuzz of changed packages in preflight |
 | Flaky infrastructure | A check fails with no reproducible finding (fuzz engine timeout on a busy runner) | Retry only that specific, recognized engine failure, once; any real finding still fails at once |
+| Missing platform prerequisite | An external API answers 401/403/404 because a repository, cloud or account setting is off | A pre-step that probes the prerequisite and fails with the exact setting to change; never skip the gate |
 | Test asserts assumed behavior | A new test fails against correct code | Assert against the documented contract (API.md, proto), not memory |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because

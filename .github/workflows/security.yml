@@ -105,6 +105,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      # The action needs the repository's dependency graph; without it the API
+      # answers an unexplained 403. Fail with the fix instead (the gate stays).
+      - name: Check that the dependency graph is enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" --silent; then
+            echo "::error::The dependency graph is disabled. Enable it in Settings > Advanced Security > Dependency graph, then re-run this job."
+            exit 1
+          fi
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
