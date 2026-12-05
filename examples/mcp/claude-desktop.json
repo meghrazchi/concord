@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "concord": {
+      "command": "concordctl",
+      "args": ["mcp"],
+      "env": {
+        "CONCORD_MCP_URL": "https://mcp.concord.example/mcp",
+        "CONCORD_MCP_KEY": "concord_mcp_<keyid12>_<secret52>"
+      }
+    }
+  }
+}
