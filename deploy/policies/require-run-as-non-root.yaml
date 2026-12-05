@@ -21,7 +21,7 @@ spec:
         resources: ["pods", "pods/ephemeralcontainers"]
   matchConditions:
     - name: concord-namespaces
-      expression: "object.metadata.namespace.== 'concord'"
+      expression: "object.metadata.namespace == 'concord'"
   variables:
     - name: allContainers
       expression: >-
