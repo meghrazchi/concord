@@ -1,0 +1,227 @@
+// Package httpapi is the public REST adapter of concord-api. It converts JSON
+// to the Mail Core's ConnectRPC messages and back, forwards the caller's
+// Authorization header unchanged (the core is the only authority for tenant
+// and scope), and renders every failure as RFC 9457 problem+json using the
+// shared reason table. It never imports internal/core (depguard).
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+
+	"connectrpc.com/connect"
+
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/logging"
+	"github.com/meghrazchi/concord/internal/platform/reason"
+)
+
+// Defaults.
+const (
+	// DefaultMaxBodyBytes is the request body limit (1 MB).
+	DefaultMaxBodyBytes = 1 << 20
+	// DefaultCoreTimeout bounds one call to the core.
+	DefaultCoreTimeout = 30 * time.Second
+)
+
+// ToolsPrefix is where the optional tools handler is mounted (Options.Extra).
+const ToolsPrefix = "/v1/tools"
+
+// Options configures New.
+type Options struct {
+	// CoreURL is the base URL of the Mail Core (CONCORD_CORE_URL). Required.
+	CoreURL string
+	// HTTPClient talks to the core; nil uses a client with CoreTimeout.
+	HTTPClient connect.HTTPClient
+	// CoreTimeout bounds each core call; zero means DefaultCoreTimeout.
+	CoreTimeout time.Duration
+	// Logger receives access logs; nil discards them.
+	Logger *slog.Logger
+	// Now is the clock; nil uses time.Now.
+	Now func() time.Time
+	// RateLimit configures the per-credential limiter; zero uses DefaultRateLimit.
+	RateLimit RateLimit
+	// MaxBodyBytes caps request bodies; zero means DefaultMaxBodyBytes.
+	MaxBodyBytes int64
+	// Extra mounts additional handlers behind the same middleware. The only
+	// supported key is ToolsPrefix ("/v1/tools"): the handler serves that path
+	// and everything below it.
+	Extra map[string]http.Handler
+}
+
+func (o Options) withDefaults() Options {
+	if o.Logger == nil {
+		o.Logger = logging.Discard()
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.RateLimit.Rate <= 0 || o.RateLimit.Burst <= 0 {
+		o.RateLimit = DefaultRateLimit
+	}
+	if o.MaxBodyBytes <= 0 {
+		o.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+	if o.CoreTimeout <= 0 {
+		o.CoreTimeout = DefaultCoreTimeout
+	}
+	return o
+}
+
+type route struct {
+	method, path string
+	handler      http.HandlerFunc
+}
+
+// API is the REST adapter handler.
+type API struct {
+	http.Handler
+	mux         *http.ServeMux
+	routes      []route
+	messages    corev1connect.MessageServiceClient
+	domains     corev1connect.DomainServiceClient
+	suppress    corev1connect.SuppressionServiceClient
+	credentials corev1connect.CredentialServiceClient
+	timeout     time.Duration
+}
+
+// New builds the REST API. It never opens a connection: the core is dialed on
+// the first request.
+func New(opts Options) (*API, error) {
+	u, err := url.Parse(opts.CoreURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("httpapi: CoreURL must be an absolute http(s) URL")
+	}
+	for k := range opts.Extra {
+		if k != ToolsPrefix {
+			return nil, fmt.Errorf("httpapi: unsupported Extra mount %q", k)
+		}
+	}
+	opts = opts.withDefaults()
+	hc := opts.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: opts.CoreTimeout}
+	}
+	base := u.String()
+	a := &API{
+		mux:         http.NewServeMux(),
+		messages:    corev1connect.NewMessageServiceClient(hc, base),
+		domains:     corev1connect.NewDomainServiceClient(hc, base),
+		suppress:    corev1connect.NewSuppressionServiceClient(hc, base),
+		credentials: corev1connect.NewCredentialServiceClient(hc, base),
+		timeout:     opts.CoreTimeout,
+	}
+	a.routes = a.buildRoutes()
+	for _, rt := range a.routes {
+		a.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
+	}
+	if h, ok := opts.Extra[ToolsPrefix]; ok && h != nil {
+		a.mux.Handle(ToolsPrefix, h)
+		a.mux.Handle(ToolsPrefix+"/", h)
+	}
+
+	var h http.Handler = http.HandlerFunc(a.dispatch)
+	h = bodyLimit(opts.MaxBodyBytes, h)
+	h = rateLimit(newLimiter(opts.RateLimit, opts.Now), h)
+	h = recoverer(opts.Logger, h)
+	h = accessLog(opts.Logger, opts.Now, h)
+	h = requestID(h)
+	a.Handler = h
+	return a, nil
+}
+
+// Routes lists the registered routes as "METHOD /path" (tools excluded).
+func (a *API) Routes() []string {
+	out := mapSlice(a.routes, func(r route) string { return r.method + " " + r.path })
+	slices.Sort(out)
+	return out
+}
+
+func (a *API) buildRoutes() []route {
+	return []route{
+		{"GET", "/v1/openapi.json", serveOpenAPI},
+		{"POST", "/v1/send/transactional", a.sendTransactional},
+		{"GET", "/v1/messages/{id}", a.getMessage},
+		{"GET", "/v1/messages/{id}/events", a.listMessageEvents},
+		{"POST", "/v1/domains", a.createDomain},
+		{"GET", "/v1/domains", a.listDomains},
+		{"GET", "/v1/domains/{id}", a.getDomain},
+		{"GET", "/v1/domains/{id}/dns-plan", a.getDNSPlan},
+		{"POST", "/v1/domains/{id}/verify", a.verifyDomain},
+		{"GET", "/v1/suppressions", a.listSuppressions},
+		{"POST", "/v1/suppressions", a.addSuppression},
+		{"GET", "/v1/suppressions/check", a.checkSuppression},
+		{"DELETE", "/v1/suppressions/{email}", a.removeSuppression},
+		{"POST", "/v1/credentials", a.createCredential},
+		{"GET", "/v1/credentials", a.listCredentials},
+		{"DELETE", "/v1/credentials/{id}", a.revokeCredential},
+	}
+}
+
+// probe captures the status the mux would write for an unmatched request.
+type probe struct {
+	h    http.Header
+	code int
+}
+
+func (p *probe) Header() http.Header         { return p.h }
+func (p *probe) Write(b []byte) (int, error) { return len(b), nil }
+func (p *probe) WriteHeader(c int)           { p.code = c }
+
+// dispatch routes the request. Unmatched paths and methods get problem+json
+// instead of the mux's plain-text bodies.
+func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
+	h, pattern := a.mux.Handler(r)
+	if pattern == "" {
+		p := &probe{h: http.Header{}}
+		h.ServeHTTP(p, r)
+		if p.code == http.StatusMethodNotAllowed {
+			w.Header().Set("Allow", p.h.Get("Allow"))
+			writeProblem(w, r, http.StatusMethodNotAllowed, reason.InvalidArgument, "This method is not allowed for this path.", "", 0)
+			return
+		}
+		writeProblem(w, r, http.StatusNotFound, reason.NotFound, "No such endpoint.", "", 0)
+		return
+	}
+	if rh, ok := r.Context().Value(ctxRoute).(*routeHolder); ok {
+		rh.pattern = pattern
+	}
+	a.mux.ServeHTTP(w, r)
+}
+
+// call performs one core RPC: it requires a Bearer Authorization header,
+// forwards it unchanged with the request ID, and applies the call timeout.
+// On failure it writes the problem and returns ok=false.
+func call[Req, Resp any](a *API, w http.ResponseWriter, r *http.Request, msg *Req,
+	rpc func(context.Context, *connect.Request[Req]) (*connect.Response[Resp], error),
+) (*Resp, bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), a.timeout)
+	defer cancel()
+	req := connect.NewRequest(msg)
+	req.Header().Set(authn.AuthorizationHeader, r.Header.Get(authn.AuthorizationHeader))
+	req.Header().Set(requestIDHeader, requestIDFrom(r.Context()))
+	res, err := rpc(ctx, req)
+	if err != nil {
+		writeCoreError(w, r, err)
+		return nil, false
+	}
+	return res.Msg, true
+}
+
+// authorize rejects a request without a well-formed Bearer header before any
+// core call is made.
+func authorize(w http.ResponseWriter, r *http.Request) bool {
+	if _, err := authn.BearerToken(r.Header); err != nil {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="concord"`)
+		writeProblem(w, r, 0, reason.Unauthenticated, "", "", 0)
+		return false
+	}
+	return true
+}
