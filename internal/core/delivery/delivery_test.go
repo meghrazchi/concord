@@ -331,3 +331,39 @@ func TestExhaustedEvents(t *testing.T) {
 	assert.Equal(t, "c@x.org", events[1].Recipient)
 	assert.Contains(t, events[0].Detail, "8 attempts")
 }
+
+func TestDispatchPassesMessageMetadata(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, true)
+	f.deps.Organizations = f.store
+	f.message(t, liveCred, "a@example.org", "later@example.org", "b@example.org")
+	d := f.dispatcher(t)
+	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
+	// The deferred recipient is retried alone, with its original position.
+	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
+	require.Len(t, f.transport.calls, 2)
+	first := f.transport.calls[0]
+	assert.Equal(t, orgID, first.OrgID)
+	assert.Equal(t, msgID, first.MessageID)
+	assert.Equal(t, model.StreamTransactional, first.Stream)
+	assert.Equal(t, model.TrustTier(""), first.Tier, "the fixture organization has no tier")
+	assert.Equal(t, []int{0, 1, 2}, first.Positions)
+	assert.Equal(t, []string{"later@example.org"}, f.transport.calls[1].To)
+	assert.Equal(t, []int{1}, f.transport.calls[1].Positions)
+}
+
+type failingOrgs struct{}
+
+func (failingOrgs) GetOrganization(context.Context, model.OrgID) (model.Organization, error) {
+	return model.Organization{}, model.ErrUnavailable
+}
+
+func TestDispatchOrganizationUnavailable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, true)
+	f.deps.Organizations = failingOrgs{}
+	f.message(t, liveCred, "a@example.org")
+	err := f.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional)
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	assert.Empty(t, f.transport.calls)
+}

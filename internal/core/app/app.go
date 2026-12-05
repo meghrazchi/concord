@@ -8,6 +8,7 @@
 //	CONCORD_STORE_DRIVER      memory (default) | postgres
 //	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey (not yet available)
 //	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats (not yet available)
+//	CONCORD_TRANSPORT_DRIVER  smtp (default) | kumomta (the next hop of inline dispatch)
 //	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
@@ -30,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -50,6 +52,8 @@ import (
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
+	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
+	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
@@ -68,11 +72,13 @@ var (
 	resolverDrivers  = []string{resolverSystem, resolverStatic}
 	scanDrivers      = []string{scanNoop, scanClamd}
 	blobDrivers      = []string{blobmemory.Name, blobpg.Name, "s3"}
+	transportDrivers = []string{transportSMTP, kumomta.Name}
 )
 
 // Driver names defined by this package (the drivers have no Name constant).
 const (
 	dispatchInline = "inline"
+	transportSMTP  = "smtp"
 	resolverSystem = "system"
 	resolverStatic = "static"
 	scanNoop       = "noop"
@@ -110,6 +116,33 @@ type Config struct {
 	// (CONCORD_KEYS_LOCAL_KEKS, "id:base64key,..." with the current key
 	// first). Never logged.
 	KeysLocalKEKs string `env:"KEYS_LOCAL_KEKS"`
+
+	// TransportDriver selects the next hop of inline dispatch
+	// (CONCORD_TRANSPORT_DRIVER): smtp relays to CONCORD_RELAY_ADDR, kumomta
+	// injects through KumoMTA's HTTP API at CONCORD_KUMOMTA_URL.
+	TransportDriver string `env:"TRANSPORT_DRIVER" envDefault:"smtp"`
+	// KumoMTAURL is KumoMTA's HTTP listener (CONCORD_KUMOMTA_URL).
+	KumoMTAURL string `env:"KUMOMTA_URL"`
+	// KumoMTAToken is the bearer token of the injection API
+	// (CONCORD_KUMOMTA_TOKEN). Never logged.
+	KumoMTAToken string `env:"KUMOMTA_TOKEN"`
+	// KumoMTAUsername and KumoMTAPassword use basic auth instead
+	// (CONCORD_KUMOMTA_USERNAME, CONCORD_KUMOMTA_PASSWORD).
+	KumoMTAUsername string `env:"KUMOMTA_USERNAME"`
+	// KumoMTAPassword is never logged.
+	KumoMTAPassword string `env:"KUMOMTA_PASSWORD"`
+	// KumoMTATimeout bounds one injection request (CONCORD_KUMOMTA_TIMEOUT).
+	KumoMTATimeout time.Duration `env:"KUMOMTA_TIMEOUT" envDefault:"30s"`
+	// VERPSecrets is the keyring of the signed VERP return paths
+	// (CONCORD_VERP_SECRETS, comma-separated, each at least 32 bytes, the
+	// signing secret first). Required by the kumomta transport and by
+	// delivery-result ingestion. Never logged.
+	VERPSecrets string `env:"VERP_SECRETS"`
+	// ServiceToken authenticates platform services (concord-worker) to the
+	// service-only RPCs such as DeliveryEventService
+	// (CONCORD_SERVICE_TOKEN, at least 32 bytes). Empty disables those RPCs.
+	// Never logged.
+	ServiceToken string `env:"SERVICE_TOKEN"`
 
 	// RelayAddr is the SMTP relay of inline dispatch (CONCORD_RELAY_ADDR),
 	// for example KumoMTA, or Mailpit in development.
@@ -320,6 +353,7 @@ func (c *Config) Validate() error {
 		{"BLOB_DRIVER", c.BlobDriver, blobDrivers, false, " (content is lost on restart)"},
 		{"RESOLVER_DRIVER", c.ResolverDriver, resolverDrivers, false, ""},
 		{"SCAN_DRIVER", c.ScanDriver, scanDrivers, false, ""},
+		{"TRANSPORT_DRIVER", c.TransportDriver, transportDrivers, false, ""},
 	}
 	var errs []error
 	for _, ch := range checks {
@@ -372,22 +406,93 @@ func (c *Config) validateServices() []error {
 	return errs
 }
 
-// validateDispatch checks the relay variables of inline dispatch.
+// minServiceTokenBytes is the minimum length of CONCORD_SERVICE_TOKEN.
+const minServiceTokenBytes = 32
+
+// validateDispatch checks the transport variables of inline dispatch.
 func (c *Config) validateDispatch() []error {
-	if c.DispatchDriver != dispatchInline {
-		return nil
-	}
 	var errs []error
-	if strings.TrimSpace(c.RelayAddr) == "" {
-		errs = append(errs, config.Invalid("RELAY_ADDR", "is required when CONCORD_DISPATCH_DRIVER=inline"))
+	errs = append(errs, c.validateDeliveryResults()...)
+	if c.DispatchDriver != dispatchInline {
+		return errs
 	}
 	if c.KeysDriver == "" {
 		errs = append(errs, config.Invalid("KEYS_DRIVER", "is required when CONCORD_DISPATCH_DRIVER=inline (DKIM keys are sealed)"))
+	}
+	if c.TransportDriver == kumomta.Name {
+		return append(errs, c.validateKumoMTA()...)
+	}
+	if strings.TrimSpace(c.RelayAddr) == "" {
+		errs = append(errs, config.Invalid("RELAY_ADDR", "is required when CONCORD_DISPATCH_DRIVER=inline"))
 	}
 	if c.Env == config.EnvProd && c.RelayTLS == "none" {
 		errs = append(errs, config.Invalid("RELAY_TLS", "none is not allowed when CONCORD_ENV=prod"))
 	}
 	return errs
+}
+
+// validateKumoMTA checks the CONCORD_KUMOMTA_* variables. Production
+// requires TLS, credentials and result ingestion (a service token).
+func (c *Config) validateKumoMTA() []error {
+	var errs []error
+	prod := c.Env == config.EnvProd
+	if strings.TrimSpace(c.KumoMTAURL) == "" {
+		errs = append(errs, config.Invalid("KUMOMTA_URL", "is required when CONCORD_TRANSPORT_DRIVER=kumomta"))
+	} else if u, err := url.Parse(c.KumoMTAURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		errs = append(errs, config.Invalid("KUMOMTA_URL", "must be an absolute http(s) URL"))
+	}
+	if c.KumoMTAToken != "" && c.KumoMTAUsername != "" {
+		errs = append(errs, config.Invalid("KUMOMTA_TOKEN", "set a bearer token or CONCORD_KUMOMTA_USERNAME, not both"))
+	}
+	if strings.TrimSpace(c.VERPSecrets) == "" {
+		errs = append(errs, config.Invalid("VERP_SECRETS", "is required when CONCORD_TRANSPORT_DRIVER=kumomta"))
+	}
+	if c.KumoMTATimeout <= 0 {
+		errs = append(errs, config.Invalid("KUMOMTA_TIMEOUT", "must be positive"))
+	}
+	if prod {
+		if !strings.HasPrefix(strings.ToLower(c.KumoMTAURL), "https://") {
+			errs = append(errs, config.Invalid("KUMOMTA_URL", "must be https when CONCORD_ENV=prod"))
+		}
+		if c.KumoMTAToken == "" && c.KumoMTAUsername == "" {
+			errs = append(errs, config.Invalid("KUMOMTA_TOKEN", "or CONCORD_KUMOMTA_USERNAME is required when CONCORD_ENV=prod"))
+		}
+		if c.ServiceToken == "" {
+			errs = append(errs, config.Invalid("SERVICE_TOKEN", "is required when CONCORD_TRANSPORT_DRIVER=kumomta and CONCORD_ENV=prod (delivery results are ingested through it)"))
+		}
+	}
+	return errs
+}
+
+// validateDeliveryResults checks the variables of the service-only
+// delivery-result RPC.
+func (c *Config) validateDeliveryResults() []error {
+	var errs []error
+	if c.ServiceToken != "" && len(c.ServiceToken) < minServiceTokenBytes {
+		errs = append(errs, config.Invalid("SERVICE_TOKEN", "must be at least 32 bytes"))
+	}
+	if strings.TrimSpace(c.VERPSecrets) != "" {
+		if _, err := verp.ParseSecrets(c.VERPSecrets); err != nil {
+			errs = append(errs, config.Invalid("VERP_SECRETS", "must be comma-separated secrets of at least 32 bytes each"))
+		}
+	}
+	return errs
+}
+
+// kumoInjector builds the KumoMTA transport.
+func (c *Config) kumoInjector() (*kumomta.Injector, error) {
+	codec, err := verp.ParseSecrets(c.VERPSecrets)
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_VERP_SECRETS: %w", err)
+	}
+	inj, err := kumomta.New(kumomta.Config{
+		URL: c.KumoMTAURL, Token: c.KumoMTAToken, Username: c.KumoMTAUsername, Password: c.KumoMTAPassword,
+		AllowInsecure: c.Env != config.EnvProd, Codec: codec, Timeout: c.KumoMTATimeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_KUMOMTA_*: %w", err)
+	}
+	return inj, nil
 }
 
 // ErrDriverUnavailable is returned for a known driver name whose
@@ -594,7 +699,7 @@ func Setup(cfg Config) service.Setup {
 		deps.Logger.InfoContext(ctx, "drivers ready",
 			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
 			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver,
-			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver)
+			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver, "transport_driver", cfg.TransportDriver)
 		return core.Handler, nil
 	}
 }

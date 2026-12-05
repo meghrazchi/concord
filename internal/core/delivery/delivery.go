@@ -55,13 +55,21 @@ type CredentialReader interface {
 	GetCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID) (model.Credential, error)
 }
 
+// OrganizationReader reads organizations (the trust tier selects the IP
+// pool).
+type OrganizationReader interface {
+	// GetOrganization returns the organization.
+	GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+}
+
 // SuppressionWriter records suppressions.
 type SuppressionWriter interface {
 	// AddSuppression stores an entry.
 	AddSuppression(ctx context.Context, orgID model.OrgID, s model.Suppression) error
 }
 
-// Deps are the dispatcher's dependencies; all are required.
+// Deps are the dispatcher's dependencies; all but Organizations are
+// required.
 type Deps struct {
 	// Messages reads messages and appends events.
 	Messages ports.MessageStore
@@ -69,6 +77,9 @@ type Deps struct {
 	Domains DomainReader
 	// Credentials tells sandbox messages apart.
 	Credentials CredentialReader
+	// Organizations, when set, supplies the trust tier passed to the
+	// transport (pool selection); nil sends without it.
+	Organizations OrganizationReader
 	// Suppressions records hard bounces.
 	Suppressions SuppressionWriter
 	// Blobs holds message content.
@@ -111,13 +122,20 @@ func New(d Deps) (*Dispatcher, error) {
 
 // pending returns the recipients still waiting for delivery.
 func pending(m *model.Message) []string {
-	var out []string
-	for _, r := range m.Recipients {
+	out, _ := pendingAt(m)
+	return out
+}
+
+// pendingAt returns the recipients still waiting for delivery and their
+// positions in m.Recipients.
+func pendingAt(m *model.Message) (emails []string, positions []int) {
+	for i, r := range m.Recipients {
 		if r.Status == model.RecipientQueued || r.Status == model.RecipientDeferred {
-			out = append(out, r.Email)
+			emails = append(emails, r.Email)
+			positions = append(positions, i)
 		}
 	}
-	return out
+	return emails, positions
 }
 
 // Dispatch implements ports.Dispatcher. It is idempotent per recipient:
@@ -150,7 +168,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.M
 	if cred.Kind == model.CredentialTest {
 		events, err = d.sandbox(ctx, &m, to)
 	} else {
-		events, err = d.live(ctx, &m, to, signed)
+		events, err = d.live(ctx, &m, signed)
 	}
 	if err != nil {
 		return err
@@ -235,8 +253,19 @@ var outcomeEvent = map[transport.Outcome]model.EventType{
 	transport.OutcomeBounced:  model.EventBounced,
 }
 
-func (d *Dispatcher) live(ctx context.Context, m *model.Message, to []string, msg []byte) ([]model.Event, error) {
-	results, err := d.d.Transport.Send(ctx, transport.Envelope{From: m.From, To: to}, msg)
+func (d *Dispatcher) live(ctx context.Context, m *model.Message, msg []byte) ([]model.Event, error) {
+	to, positions := pendingAt(m)
+	env := transport.Envelope{
+		From: m.From, To: to, OrgID: m.OrgID, MessageID: m.ID, Stream: m.Stream, Positions: positions,
+	}
+	if d.d.Organizations != nil {
+		org, err := d.d.Organizations.GetOrganization(ctx, m.OrgID)
+		if err != nil {
+			return nil, fmt.Errorf("delivery: loading organization: %w", err)
+		}
+		env.Tier = org.TrustTier
+	}
+	results, err := d.d.Transport.Send(ctx, env, msg)
 	if err != nil {
 		return nil, fmt.Errorf("delivery: transport: %w", err)
 	}

@@ -6,6 +6,8 @@ package transport
 import (
 	"context"
 	"strings"
+
+	"github.com/meghrazchi/concord/internal/core/model"
 )
 
 // Outcome is the per-recipient result of one delivery attempt.
@@ -38,6 +40,22 @@ type Envelope struct {
 	From string
 	// To are the envelope recipients (RCPT TO), in order.
 	To []string
+
+	// The fields below describe the message for drivers that track
+	// recipients after the hand-off (VERP return paths, traffic shaping).
+	// The SMTP relay ignores them.
+
+	// OrgID is the sending organization.
+	OrgID model.OrgID
+	// MessageID is the message.
+	MessageID model.MessageID
+	// Stream is the message's traffic stream.
+	Stream model.Stream
+	// Tier is the organization's trust tier; empty when unknown.
+	Tier model.TrustTier
+	// Positions holds, for each To[i], the recipient's index in
+	// model.Message.Recipients; nil when unknown.
+	Positions []int
 }
 
 // Result is the outcome for one envelope recipient.

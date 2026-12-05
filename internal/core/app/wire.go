@@ -21,6 +21,8 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/transport"
+	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/core/webhookhttp"
@@ -207,18 +209,15 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 	if d.Keys == nil {
 		return nil, errors.New("CONCORD_DISPATCH_DRIVER=inline: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)")
 	}
-	transport, err := smtptransport.New(smtptransport.Config{
-		Addr: cfg.RelayAddr, TLS: smtptransport.TLSMode(cfg.RelayTLS),
-		Username: cfg.RelayUsername, Password: cfg.RelayPassword,
-		AllowInsecureAuth: cfg.Env != config.EnvProd, HelloName: cfg.RelayHelloName,
-	})
+	next, err := buildTransport(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("CONCORD_RELAY_*: %w", err)
+		return nil, err
 	}
 	s := d.Stores
 	disp, err := delivery.New(delivery.Deps{
 		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
-		Blobs: d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: transport,
+		Organizations: s.Organizations,
+		Blobs:         d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
 		AllowUnsigned: cfg.Env != config.EnvProd,
 	})
@@ -230,6 +229,23 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 	}, outbox.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("app: outbox: %w", err)
+	}
+	return relay, nil
+}
+
+// buildTransport selects the next hop of inline dispatch
+// (CONCORD_TRANSPORT_DRIVER).
+func buildTransport(cfg Config) (transport.Transport, error) {
+	if cfg.TransportDriver == kumomta.Name {
+		return cfg.kumoInjector()
+	}
+	relay, err := smtptransport.New(smtptransport.Config{
+		Addr: cfg.RelayAddr, TLS: smtptransport.TLSMode(cfg.RelayTLS),
+		Username: cfg.RelayUsername, Password: cfg.RelayPassword,
+		AllowInsecureAuth: cfg.Env != config.EnvProd, HelloName: cfg.RelayHelloName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_RELAY_*: %w", err)
 	}
 	return relay, nil
 }
