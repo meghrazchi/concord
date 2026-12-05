@@ -1,0 +1,80 @@
+// Shared types of the Concord Mail Core API (ADR-013).
+//
+// Conventions for every service in this package:
+//
+// * Authentication: adapters forward the caller's credential on every RPC in
+//   the "authorization: Bearer <key>" header. The Mail Core resolves it into a
+//   Principal; tenant (org_id) is never taken from a request body.
+// * Errors are not encoded in response messages. Failures use Connect status
+//   codes plus a google.rpc.ErrorInfo detail with domain "concord.dev" and a
+//   reason from the shared reason table (internal/platform/reason), for
+//   example DOMAIN_NOT_ALIGNED or SUPPRESSED.
+// * Mutating RPCs carry an idempotency_key (1-255 printable ASCII characters).
+//   The same key with the same request returns the original result for 24 h;
+//   with a different request it fails with IDEMPOTENCY_CONFLICT.
+// * Lists use opaque cursor pagination (PageRequest / PageResponse).
+// * IDs are opaque prefixed strings: org_, key_, dom_, msg_, sup_, evt_, aud_.
+// * Timestamps are UTC.
+syntax = "proto3";
+
+package concord.core.v1;
+
+// PageRequest asks for one page of a list.
+message PageRequest {
+  // Maximum number of items to return. 0 means the default (50); values above
+  // 100 are clamped to 100.
+  int32 page_size = 1;
+  // Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+  // first page. A token is only valid for the same list and filters.
+  string page_token = 2;
+}
+
+// PageResponse describes where the next page starts.
+message PageResponse {
+  // Cursor for the next page; empty when this is the last page.
+  string next_page_token = 1;
+}
+
+// CredentialKind is the kind of credential, encoded in the key prefix
+// (concord_<kind>_...).
+enum CredentialKind {
+  // Not set. Invalid in requests.
+  CREDENTIAL_KIND_UNSPECIFIED = 0;
+  // Production API key (concord_live_). Sends real mail.
+  CREDENTIAL_KIND_LIVE = 1;
+  // Sandbox key (concord_test_). Runs the full pipeline; never delivers.
+  CREDENTIAL_KIND_TEST = 2;
+  // SMTP submission only (concord_smtp_).
+  CREDENTIAL_KIND_SMTP = 3;
+  // MCP and tool calling only (concord_mcp_), subject to a send budget.
+  CREDENTIAL_KIND_MCP = 4;
+}
+
+// Stream separates transactional from marketing traffic. Streams use separate
+// IP pools, quotas and compliance rules.
+enum Stream {
+  // Not set. Means "all streams" where documented, otherwise invalid.
+  STREAM_UNSPECIFIED = 0;
+  // One-to-one messages triggered by a user action (receipts, resets).
+  STREAM_TRANSACTIONAL = 1;
+  // Bulk or promotional messages (requires unsubscribe and consent).
+  STREAM_MARKETING = 2;
+}
+
+// Principal is the authenticated caller, resolved by the Mail Core from the
+// forwarded credential.
+message Principal {
+  // Organization (tenant) the credential belongs to, for example "org_01JE...".
+  string org_id = 1;
+  // Credential that authenticated the call, for example "key_01JE...".
+  string credential_id = 2;
+  // Kind of the credential.
+  CredentialKind kind = 3;
+  // Granted scopes, for example "send:tx", "dns:read" (docs/MCP_AND_TOOLS.md).
+  repeated string scopes = 4;
+  // When set, the credential may only act on this domain ID ("dom_...").
+  string domain_id = 5;
+  // When set, the only envelope and header sender address the credential may
+  // use.
+  string allowed_from = 6;
+}

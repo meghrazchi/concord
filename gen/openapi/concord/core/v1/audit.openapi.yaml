@@ -1,0 +1,240 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.AuditService/RecordEvent:
+    post:
+      tags:
+        - concord.core.v1.AuditService
+      summary: RecordEvent
+      description: |-
+        RecordEvent appends one audit event. Recording the same idempotency_key
+         twice stores one event.
+      operationId: concord.core.v1.AuditService.RecordEvent
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RecordEventRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RecordEventResponse'
+components:
+  schemas:
+    concord.core.v1.RecordEventRequest:
+      type: object
+      properties:
+        action:
+          type: string
+          title: action
+          description: Action name, for example "mcp.tool_call" or "rest.tool_invoke".
+        toolName:
+          type: string
+          title: tool_name
+          description: Tool name for tool calls, for example "send.transactional".
+        argsSha256:
+          type: string
+          title: args_sha256
+          description: Lower-case hex SHA-256 of the canonical JSON arguments (64
+            characters).
+        resultReason:
+          type: string
+          title: result_reason
+          description: Result reason code from the shared table, or "OK" on success.
+        duration:
+          title: duration
+          description: Wall-clock duration of the action.
+          $ref: '#/components/schemas/google.protobuf.Duration'
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID (X-Request-Id) for correlation.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: RecordEventRequest
+      additionalProperties: false
+      description: |-
+        RecordEventRequest describes one audited action, for example an MCP tool
+         call. It never contains tool arguments, message content or secrets.
+    concord.core.v1.RecordEventResponse:
+      type: object
+      properties:
+        eventId:
+          type: string
+          title: event_id
+          description: Audit event ID ("aud_...").
+      title: RecordEventResponse
+      additionalProperties: false
+      description: RecordEventResponse identifies the stored event.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Duration:
+      type: string
+      format: duration
+      description: |-
+        A Duration represents a signed, fixed-length span of time represented
+         as a count of seconds and fractions of seconds at nanosecond
+         resolution. It is independent of any calendar and concepts like "day"
+         or "month". It is related to Timestamp in that the difference between
+         two Timestamp values is a Duration and it can be added or subtracted
+         from a Timestamp. Range is approximately +-10,000 years.
+
+         # Examples
+
+         Example 1: Compute Duration from two Timestamps in pseudo code.
+
+             Timestamp start = ...;
+             Timestamp end = ...;
+             Duration duration = ...;
+
+             duration.seconds = end.seconds - start.seconds;
+             duration.nanos = end.nanos - start.nanos;
+
+             if (duration.seconds < 0 && duration.nanos > 0) {
+               duration.seconds += 1;
+               duration.nanos -= 1000000000;
+             } else if (duration.seconds > 0 && duration.nanos < 0) {
+               duration.seconds -= 1;
+               duration.nanos += 1000000000;
+             }
+
+         Example 2: Compute Timestamp from Timestamp + Duration in pseudo code.
+
+             Timestamp start = ...;
+             Duration duration = ...;
+             Timestamp end = ...;
+
+             end.seconds = start.seconds + duration.seconds;
+             end.nanos = start.nanos + duration.nanos;
+
+             if (end.nanos < 0) {
+               end.seconds -= 1;
+               end.nanos += 1000000000;
+             } else if (end.nanos >= 1000000000) {
+               end.seconds += 1;
+               end.nanos -= 1000000000;
+             }
+
+         Example 3: Compute Duration from datetime.timedelta in Python.
+
+             td = datetime.timedelta(days=3, minutes=10)
+             duration = Duration()
+             duration.FromTimedelta(td)
+
+         # JSON Mapping
+
+         In JSON format, the Duration type is encoded as a string rather than an
+         object, where the string ends in the suffix "s" (indicating seconds) and
+         is preceded by the number of seconds, with nanoseconds expressed as
+         fractional seconds. For example, 3 seconds with 0 nanoseconds should be
+         encoded in JSON format as "3s", while 3 seconds and 1 nanosecond should
+         be expressed in JSON format as "3.000000001s", and 3 seconds and 1
+         microsecond should be expressed in JSON format as "3.000001s".
+security: []
+tags:
+  - name: concord.core.v1.AuditService
+    description: |-
+      AuditService records actions performed by adapters on behalf of a principal
+       in the append-only audit log (docs/MCP_AND_TOOLS.md §4.6). The actor is the
+       principal resolved from the forwarded credential.

@@ -1,0 +1,105 @@
+package model
+
+import "slices"
+
+// Scope is a permission granted to a credential (docs/MCP_AND_TOOLS.md §3,
+// docs/API.md §1).
+type Scope string
+
+// Scopes. The first group comes from the documented tool catalog and API
+// guide; the management scopes guard the v0.1 RPCs that change tenant state.
+const (
+	ScopeMailSearch      Scope = "mail:search"
+	ScopeMailRead        Scope = "mail:read"
+	ScopeMailDraft       Scope = "mail:draft"
+	ScopeSendTx          Scope = "send:tx"
+	ScopeSendMkt         Scope = "send:mkt"
+	ScopeSendRead        Scope = "send:read"
+	ScopeTemplateWrite   Scope = "template:write"
+	ScopeDNSRead         Scope = "dns:read"
+	ScopeAnalyticsRead   Scope = "analytics:read"
+	ScopeSuppressionRead Scope = "suppression:read"
+	ScopeCampaignDraft   Scope = "campaign:draft"
+
+	// ScopeDNSWrite allows creating and verifying domains.
+	ScopeDNSWrite Scope = "dns:write"
+	// ScopeSuppressionWrite allows adding and removing suppressions.
+	ScopeSuppressionWrite Scope = "suppression:write"
+	// ScopeCredentialWrite allows creating, listing and revoking credentials.
+	ScopeCredentialWrite Scope = "credential:write" //nolint:gosec // G101: a scope name, not a credential
+	// ScopeAuditWrite allows adapters to record audit events for the principal.
+	ScopeAuditWrite Scope = "audit:write"
+)
+
+var allScopes = []Scope{
+	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
+	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
+	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
+}
+
+// AllScopes returns every known scope (a copy).
+func AllScopes() []Scope { return slices.Clone(allScopes) }
+
+// Valid reports whether s is a known scope.
+func (s Scope) Valid() bool { return slices.Contains(allScopes, s) }
+
+// ParseScopes validates and de-duplicates scopes, preserving order.
+func ParseScopes(in []string) ([]Scope, error) {
+	out := make([]Scope, 0, len(in))
+	for _, raw := range in {
+		s := Scope(raw)
+		if !s.Valid() {
+			return nil, Invalid("scopes", "unknown scope "+quoteShort(raw))
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// StreamScope returns the scope required to send on stream.
+func StreamScope(stream Stream) Scope {
+	if stream == StreamMarketing {
+		return ScopeSendMkt
+	}
+	return ScopeSendTx
+}
+
+// Principal is the authenticated caller of a Mail Core RPC. It is derived
+// from the credential, never from request bodies.
+type Principal struct {
+	// OrgID is the tenant every operation is scoped to.
+	OrgID OrgID
+	// CredentialID is the credential that authenticated the call.
+	CredentialID CredentialID
+	// Kind is the credential kind.
+	Kind CredentialKind
+	// Scopes are the granted permissions.
+	Scopes []Scope
+	// DomainID, when set, restricts the principal to one domain.
+	DomainID DomainID
+	// AllowedFrom, when set, is the only sender address allowed.
+	AllowedFrom string
+}
+
+// HasScope reports whether the principal was granted s.
+func (p Principal) HasScope(s Scope) bool { return slices.Contains(p.Scopes, s) }
+
+// HasAllScopes reports whether the principal was granted every scope in ss.
+func (p Principal) HasAllScopes(ss ...Scope) bool {
+	for _, s := range ss {
+		if !p.HasScope(s) {
+			return false
+		}
+	}
+	return true
+}
+
+func quoteShort(s string) string {
+	const maxLen = 40
+	if len(s) > maxLen {
+		s = s[:maxLen] + "..."
+	}
+	return `"` + s + `"`
+}

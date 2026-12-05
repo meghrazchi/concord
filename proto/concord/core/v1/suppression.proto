@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// SuppressionService manages the organization's suppression list. Every send
+// path checks it (policy gate 5, docs/DELIVERABILITY.md §2).
+service SuppressionService {
+  // CheckSuppression reports whether an address is suppressed for a stream.
+  rpc CheckSuppression(CheckSuppressionRequest) returns (CheckSuppressionResponse) {}
+  // AddSuppression suppresses an address. Adding an existing entry returns
+  // the existing entry.
+  rpc AddSuppression(AddSuppressionRequest) returns (AddSuppressionResponse) {}
+  // RemoveSuppression removes an entry. Errors: NOT_FOUND.
+  rpc RemoveSuppression(RemoveSuppressionRequest) returns (RemoveSuppressionResponse) {}
+  // ListSuppressions lists entries, newest first.
+  rpc ListSuppressions(ListSuppressionsRequest) returns (ListSuppressionsResponse) {}
+}
+
+// SuppressionReason says why an address is suppressed.
+enum SuppressionReason {
+  // Not set.
+  SUPPRESSION_REASON_UNSPECIFIED = 0;
+  // Permanent delivery failure (5xx bounce).
+  SUPPRESSION_REASON_HARD_BOUNCE = 1;
+  // Feedback-loop spam complaint.
+  SUPPRESSION_REASON_COMPLAINT = 2;
+  // Recipient unsubscribed.
+  SUPPRESSION_REASON_UNSUBSCRIBED = 3;
+  // Sender address associated with malware.
+  SUPPRESSION_REASON_VIRUS_SENDER = 4;
+  // Added by the customer or an operator.
+  SUPPRESSION_REASON_MANUAL = 5;
+}
+
+// Suppression is one suppression-list entry.
+message Suppression {
+  // Entry ID ("sup_...").
+  string id = 1;
+  // Normalized e-mail address (lower-case domain in A-label form).
+  string email = 2;
+  // Why the address is suppressed.
+  SuppressionReason reason = 3;
+  // Stream the entry applies to; UNSPECIFIED means every stream.
+  Stream stream = 4;
+  // Optional free-text detail (for example the bounce diagnostic). Never
+  // contains message content.
+  string detail = 5;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 6;
+}
+
+// CheckSuppressionRequest names the address to check.
+message CheckSuppressionRequest {
+  // E-mail address to check.
+  string email = 1;
+  // Stream of the intended send; UNSPECIFIED checks entries for every stream.
+  Stream stream = 2;
+}
+
+// CheckSuppressionResponse reports the result.
+message CheckSuppressionResponse {
+  // Whether the address may not receive mail on the stream.
+  bool suppressed = 1;
+  // The matching entry when suppressed.
+  Suppression suppression = 2;
+}
+
+// AddSuppressionRequest describes the entry to add.
+message AddSuppressionRequest {
+  // E-mail address to suppress.
+  string email = 1;
+  // Reason; customers may only use MANUAL or UNSUBSCRIBED.
+  SuppressionReason reason = 2;
+  // Stream; UNSPECIFIED suppresses every stream.
+  Stream stream = 3;
+  // Optional detail, at most 500 characters.
+  string detail = 4;
+  // Idempotency key for safe retries.
+  string idempotency_key = 5;
+}
+
+// AddSuppressionResponse returns the stored entry.
+message AddSuppressionResponse {
+  // The new or existing entry.
+  Suppression suppression = 1;
+}
+
+// RemoveSuppressionRequest identifies the entry to remove.
+message RemoveSuppressionRequest {
+  // E-mail address.
+  string email = 1;
+  // Stream of the entry; UNSPECIFIED removes the every-stream entry.
+  Stream stream = 2;
+  // Idempotency key for safe retries.
+  string idempotency_key = 3;
+}
+
+// RemoveSuppressionResponse is empty on success.
+message RemoveSuppressionResponse {}
+
+// ListSuppressionsRequest pages through entries.
+message ListSuppressionsRequest {
+  // Pagination.
+  PageRequest page = 1;
+  // Only entries with this reason; UNSPECIFIED means all reasons.
+  SuppressionReason reason = 2;
+}
+
+// ListSuppressionsResponse is one page of entries.
+message ListSuppressionsResponse {
+  // Entries, newest first.
+  repeated Suppression suppressions = 1;
+  // Pagination.
+  PageResponse page = 2;
+}

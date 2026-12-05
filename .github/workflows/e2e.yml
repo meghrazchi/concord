@@ -1,0 +1,76 @@
+name: e2e
+
+on:
+  merge_group:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    # Enabled once deploy/compose provides the full stack (PLAN.md Phase 2).
+    if: vars.E2E_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+      - name: Build images into local Docker
+        env: { KO_DOCKER_REPO: ko.local }
+        run: make images-local
+      - name: Start stack (PG, NATS, Valkey, SeaweedFS, ClamAV, Meili, Stalwart, KumoMTA, Mailpit, PowerDNS, Unbound, Concord services)
+        run: make compose-up E2E=1
+      - name: Wait for readiness
+        run: make compose-wait TIMEOUT=180s
+      - name: Run end-to-end suite with binary coverage
+        env:
+          GOCOVERDIR: ${{ runner.temp }}/e2ecov
+        run: make e2e
+      - name: Dump logs on failure
+        if: failure()
+        run: make compose-logs > compose.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-artifacts
+          path: |
+            compose.log
+            test/e2e/out/**
+          retention-days: 7
+      - name: Tear down
+        if: always()
+        run: make compose-down
+
+  load-smoke:
+    if: vars.E2E_ENABLED == 'true'
+    needs: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+      - run: make images-local compose-up compose-wait E2E=1 TIMEOUT=180s
+        env: { KO_DOCKER_REPO: ko.local }
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+      - name: k6 smoke with SLO thresholds (fails on breach)
+        uses: grafana/run-k6-action@54385d2a25c222a08b4a3aec6b653b8fb370a1ed # v1.6.0
+        with:
+          path: test/load/smoke.js
+      - if: always()
+        run: make compose-down

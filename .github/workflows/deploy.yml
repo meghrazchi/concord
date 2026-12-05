@@ -1,0 +1,86 @@
+# GitOps promotion: CI never touches the cluster. It bumps image digests in deploy/gitops
+# and Argo CD reconciles. Production requires approval on the `production` environment.
+# Called by release.yml after a release, or manually to re-promote a version.
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+    secrets:
+      ARGOCD_STAGING_TOKEN: { required: true }
+      ARGOCD_PROD_TOKEN: { required: true }
+      SEED_IMAP_CREDENTIALS: { required: true }
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag to promote (e.g. v1.4.0)
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Verify signatures + provenance before promoting
+        run: make verify-images VERSION="$VERSION"
+      - name: Bump digests in envs/staging and open auto-merge PR (gh CLI auth)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          make gitops-bump ENV=staging VERSION="$VERSION"
+          make gitops-pr ENV=staging VERSION="$VERSION" AUTOMERGE=1
+      - name: Wait for Argo CD sync + Rollouts healthy
+        env: { ARGOCD_AUTH_TOKEN: '${{ secrets.ARGOCD_STAGING_TOKEN }}' }
+        run: make argocd-wait ENV=staging TIMEOUT=20m
+      - name: Smoke tests
+        run: make smoke ENV=staging
+      - name: Deliverability gate (seed inbox + auth results)
+        env:
+          SEED_IMAP_CREDENTIALS: ${{ secrets.SEED_IMAP_CREDENTIALS }}
+        run: make deliverability-gate ENV=staging
+
+  production:
+    needs: staging
+    runs-on: ubuntu-latest
+    environment: production      # required reviewers + wait timer
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Bump digests in envs/prod and open auto-merge PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          make gitops-bump ENV=prod VERSION="$VERSION"
+          make gitops-pr ENV=prod VERSION="$VERSION" AUTOMERGE=1
+      - name: Wait for canary analysis to complete
+        env: { ARGOCD_AUTH_TOKEN: '${{ secrets.ARGOCD_PROD_TOKEN }}' }
+        run: make argocd-wait ENV=prod TIMEOUT=60m
+      - name: Post-deploy smoke
+        run: make smoke ENV=prod

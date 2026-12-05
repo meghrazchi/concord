@@ -1,0 +1,165 @@
+# Git flow releases (docs/GIT_FLOW.md, ADR-030). A release/X.Y.Z or hotfix/X.Y.Z branch bumps
+# VERSION and CHANGELOG.md and is merged into main by pull request. On that push to main this
+# workflow creates the annotated tag vX.Y.Z and the GitHub release, then builds, signs and
+# attests images and the CLI in the same run (tags created with GITHUB_TOKEN do not trigger
+# other workflows), opens the back-merge pull request into develop, and calls deploy.yml.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      created: ${{ steps.tag.outputs.created }}
+      tag_name: ${{ steps.version.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Read VERSION
+        id: version
+        run: |
+          v="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION must be MAJOR.MINOR.PATCH (got '$v')"; exit 1
+          fi
+          echo "tag_name=v$v" >> "$GITHUB_OUTPUT"
+      - name: Create annotated tag and GitHub release (idempotent)
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag_name }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" > /dev/null; then
+            echo "Tag ${TAG} already exists; nothing to release."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "${TAG}" == "v0.0.0" ]]; then
+            echo "VERSION is 0.0.0 (pre-release baseline); nothing to release."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ./scripts/changelog-section.sh "${TAG#v}" > notes.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -F notes.md "${GITHUB_SHA}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}"
+          gh release create "${TAG}" --verify-tag --title "${TAG}" --notes-file notes.md
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
+  back-merge:
+    needs: tag
+    if: needs.tag.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Open the main -> develop back-merge pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag_name }}
+        run: |
+          if ! gh pr create --repo "${GITHUB_REPOSITORY}" --base develop --head main \
+              --title "chore(release): back-merge ${TAG} into develop" \
+              --body "Git flow back-merge after releasing ${TAG}. Merge with a merge commit (not squash)."; then
+            echo "::warning::Could not open the back-merge PR (it may already exist, or Actions may not be allowed to create PRs). Run: git switch develop && git merge --no-ff main && git push"
+          fi
+
+  images:
+    needs: tag
+    if: needs.tag.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+      id-token: write        # cosign keyless + attestations
+      attestations: write
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with: { egress-policy: audit }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.tag.outputs.tag_name }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod, cache: false }   # no shared cache in release builds
+      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: Build & push multi-arch images
+        env:
+          KO_DOCKER_REPO: ghcr.io/${{ github.repository }}
+          VERSION: ${{ needs.tag.outputs.tag_name }}
+        run: |
+          ko build --bare=false --sbom=none \
+            --platform=linux/amd64,linux/arm64 \
+            --tags="${VERSION}" --image-refs=refs.txt ./cmd/*
+      - name: Sign, SBOM, and attest each image
+        run: |
+          while read -r ref; do
+            cosign sign --yes "$ref"
+            syft "$ref" -o spdx-json > sbom.spdx.json
+            cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$ref"
+          done < refs.txt
+      - name: SLSA build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: refs.txt
+          push-to-registry: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: image-refs, path: refs.txt }
+
+  cli:
+    needs: tag
+    if: needs.tag.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.tag.outputs.tag_name }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod, cache: false }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: 'dist/*.tar.gz' }
+
+  deploy:
+    needs: [tag, images]
+    if: needs.tag.outputs.created == 'true' && vars.DEPLOY_ENABLED == 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      version: ${{ needs.tag.outputs.tag_name }}
+    secrets:
+      ARGOCD_STAGING_TOKEN: ${{ secrets.ARGOCD_STAGING_TOKEN }}
+      ARGOCD_PROD_TOKEN: ${{ secrets.ARGOCD_PROD_TOKEN }}
+      SEED_IMAP_CREDENTIALS: ${{ secrets.SEED_IMAP_CREDENTIALS }}

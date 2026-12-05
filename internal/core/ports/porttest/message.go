@@ -1,0 +1,217 @@
+package porttest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+)
+
+func newMessage(t *testing.T, orgID model.OrgID) model.Message {
+	t.Helper()
+	return model.Message{
+		ID:             model.NewMessageID(newUUID(t)),
+		OrgID:          orgID,
+		DomainID:       model.NewDomainID(newUUID(t)),
+		CredentialID:   model.NewCredentialID(newUUID(t)),
+		Stream:         model.StreamTransactional,
+		Source:         model.SourceREST,
+		IdempotencyKey: unique("idem-"),
+		From:           "billing@acme.example",
+		SubjectSHA256:  []byte{1, 2, 3},
+		Recipients: []model.Recipient{
+			{Email: "ana@example.org", Type: model.RecipientTo, Status: model.RecipientQueued},
+			{Email: "bob@example.org", Type: model.RecipientCc, Status: model.RecipientQueued},
+		},
+		Tags:      []string{"receipt"},
+		SizeBytes: 2048,
+		CreatedAt: base,
+	}
+}
+
+func newEvent(t *testing.T, m model.Message, typ model.EventType, rcpt string, n int) model.Event {
+	t.Helper()
+	return model.Event{
+		ID:         model.NewEventID(newUUID(t)),
+		OrgID:      m.OrgID,
+		MessageID:  m.ID,
+		Type:       typ,
+		Recipient:  rcpt,
+		SMTPCode:   250,
+		Detail:     "2.0.0 OK",
+		OccurredAt: at(n),
+	}
+}
+
+func recipient(t *testing.T, m model.Message, email string) model.Recipient {
+	t.Helper()
+	for _, r := range m.Recipients {
+		if r.Email == email {
+			return r
+		}
+	}
+	require.FailNow(t, "recipient not found", email)
+	return model.Recipient{}
+}
+
+// RunMessageStoreSuite checks ports.MessageStore.
+func RunMessageStoreSuite(t *testing.T, newStores Factory) {
+	t.Helper()
+
+	t.Run("create and get", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		m := newMessage(t, org.ID)
+		require.NoError(t, s.Messages.CreateMessage(t.Context(), m.OrgID, m))
+		got, err := s.Messages.GetMessage(t.Context(), org.ID, m.ID)
+		require.NoError(t, err)
+		assert.Equal(t, m.ID, got.ID)
+		assert.Equal(t, m.OrgID, got.OrgID)
+		assert.Equal(t, m.DomainID, got.DomainID)
+		assert.Equal(t, m.CredentialID, got.CredentialID)
+		assert.Equal(t, m.Stream, got.Stream)
+		assert.Equal(t, m.Source, got.Source)
+		assert.Equal(t, m.IdempotencyKey, got.IdempotencyKey)
+		assert.Equal(t, m.From, got.From)
+		assert.Equal(t, m.SubjectSHA256, got.SubjectSHA256)
+		assert.Equal(t, m.Tags, got.Tags)
+		assert.Equal(t, m.SizeBytes, got.SizeBytes)
+		sameTime(t, m.CreatedAt, got.CreatedAt)
+		require.Len(t, got.Recipients, 2)
+		assert.ElementsMatch(t, m.Recipients, got.Recipients)
+	})
+
+	t.Run("not found, conflict and invalid", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		m := newMessage(t, org.ID)
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
+		require.ErrorIs(t, s.Messages.CreateMessage(ctx, m.OrgID, m), model.ErrConflict)
+		ghostOrg := missingOrg(t)
+		require.ErrorIs(t, s.Messages.CreateMessage(ctx, ghostOrg, newMessage(t, ghostOrg)), model.ErrNotFound)
+		for _, mutate := range []func(*model.Message){
+			func(m *model.Message) { m.ID = "" },
+			func(m *model.Message) { m.CreatedAt = time.Time{} },
+			func(m *model.Message) { m.Stream = model.StreamAll },
+			func(m *model.Message) { m.Stream = "sms" },
+		} {
+			bad := newMessage(t, org.ID)
+			mutate(&bad)
+			require.ErrorIs(t, s.Messages.CreateMessage(ctx, org.ID, bad), model.ErrInvalid)
+		}
+		other := newOrg(t, s)
+		var last model.Message
+		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
+			last = newMessage(t, org.ID)
+			return s.Messages.CreateMessage(ctx, tenant, last)
+		})
+		_, err := s.Messages.GetMessage(ctx, org.ID, last.ID)
+		require.NoError(t, err)
+
+		missing := model.NewMessageID(newUUID(t))
+		_, err = s.Messages.GetMessage(ctx, org.ID, missing)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Messages.ListMessageEvents(ctx, org.ID, missing, model.PageRequest{})
+		require.ErrorIs(t, err, model.ErrNotFound)
+		ghost := newMessage(t, org.ID)
+		require.ErrorIs(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{newEvent(t, ghost, model.EventSent, "ana@example.org", 1)}), model.ErrNotFound)
+	})
+
+	t.Run("events update recipients", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		m := newMessage(t, org.ID)
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
+
+		delivered := newEvent(t, m, model.EventDelivered, "ana@example.org", 10)
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{
+			newEvent(t, m, model.EventSent, "ana@example.org", 5),
+			delivered,
+			newEvent(t, m, model.EventOpened, "ana@example.org", 20),
+		}))
+		bounce := newEvent(t, m, model.EventBounced, "bob@example.org", 7)
+		bounce.SMTPCode = 550
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{bounce}))
+		// A late, older event must not roll the state back.
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{newEvent(t, m, model.EventDeferred, "ana@example.org", 8)}))
+		// Redelivery of the same event is skipped.
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{delivered}))
+
+		got, err := s.Messages.GetMessage(ctx, org.ID, m.ID)
+		require.NoError(t, err)
+		ana := recipient(t, got, "ana@example.org")
+		assert.Equal(t, model.RecipientDelivered, ana.Status)
+		assert.Equal(t, 250, ana.LastSMTPCode)
+		sameTime(t, at(10), ana.LastEventAt)
+		bob := recipient(t, got, "bob@example.org")
+		assert.Equal(t, model.RecipientBounced, bob.Status)
+		assert.Equal(t, 550, bob.LastSMTPCode)
+
+		events := collect(t, 2, func(p model.PageRequest) (model.Page[model.Event], error) {
+			return s.Messages.ListMessageEvents(ctx, org.ID, m.ID, p)
+		})
+		require.Len(t, events, 5, "duplicate event stored once")
+		for i := 1; i < len(events); i++ {
+			assert.False(t, events[i].OccurredAt.Before(events[i-1].OccurredAt), "oldest first")
+		}
+		assert.Equal(t, model.EventSent, events[0].Type)
+		assert.Equal(t, model.EventOpened, events[4].Type)
+		assert.Equal(t, delivered.Detail, events[3].Detail)
+		_, err = s.Messages.ListMessageEvents(ctx, org.ID, m.ID, model.PageRequest{Cursor: "%%bad%%"})
+		require.ErrorIs(t, err, model.ErrInvalid)
+	})
+
+	t.Run("append is atomic", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		m := newMessage(t, org.ID)
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
+		ghost := newMessage(t, org.ID)
+		err := s.Messages.AppendEvents(ctx, org.ID, []model.Event{
+			newEvent(t, m, model.EventSent, "ana@example.org", 1),
+			newEvent(t, ghost, model.EventSent, "ana@example.org", 1),
+		})
+		require.ErrorIs(t, err, model.ErrNotFound)
+		page, err := s.Messages.ListMessageEvents(ctx, org.ID, m.ID, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, page.Items, "nothing stored when one event fails")
+
+		noID := newEvent(t, m, model.EventSent, "ana@example.org", 1)
+		noID.ID = ""
+		require.ErrorIs(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{noID}), model.ErrInvalid)
+		noTime := newEvent(t, m, model.EventSent, "ana@example.org", 1)
+		noTime.OccurredAt = time.Time{}
+		require.ErrorIs(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{noTime}), model.ErrInvalid)
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, nil))
+	})
+
+	t.Run("tenant isolation", func(t *testing.T) {
+		s := newStores(t)
+		a, b := newOrg(t, s), newOrg(t, s)
+		ctx := t.Context()
+		m := newMessage(t, a.ID)
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
+
+		_, err := s.Messages.GetMessage(ctx, b.ID, m.ID)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Messages.ListMessageEvents(ctx, b.ID, m.ID, model.PageRequest{})
+		require.ErrorIs(t, err, model.ErrNotFound)
+
+		forged := newEvent(t, m, model.EventComplained, "ana@example.org", 3)
+		require.ErrorIs(t, s.Messages.AppendEvents(ctx, b.ID, []model.Event{forged}), model.ErrInvalid,
+			"event org must match the caller's org")
+		forged.OrgID = b.ID
+		require.ErrorIs(t, s.Messages.AppendEvents(ctx, b.ID, []model.Event{forged}), model.ErrNotFound,
+			"org B cannot append to org A's message")
+
+		got, err := s.Messages.GetMessage(ctx, a.ID, m.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.RecipientQueued, recipient(t, got, "ana@example.org").Status)
+	})
+}

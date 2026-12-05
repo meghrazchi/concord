@@ -20,12 +20,14 @@ override:
     threshold: 95
 
 exclude:
+  # Regular expressions matched against module-relative file paths
+  # (for example "gen/concord/core/v1/message.pb.go").
   paths:
-    - /gen/
-    - /mocks/
-    - /cmd/.*/main\.go$
+    - ^gen/
+    - (^|/)mocks/
+    - ^cmd/.*/main\.go$
     - _string\.go$
-    - /test/
+    - ^test/
 
 # Diff gate (total may not drop > 0.5 points vs main): enable in Phase 0 once the `coverage`
 # job on main uploads a baseline profile artifact that PR runs download as `base.out`:

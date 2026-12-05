@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "google/protobuf/duration.proto";
+
+// AuditService records actions performed by adapters on behalf of a principal
+// in the append-only audit log (docs/MCP_AND_TOOLS.md §4.6). The actor is the
+// principal resolved from the forwarded credential.
+service AuditService {
+  // RecordEvent appends one audit event. Recording the same idempotency_key
+  // twice stores one event.
+  rpc RecordEvent(RecordEventRequest) returns (RecordEventResponse) {}
+}
+
+// RecordEventRequest describes one audited action, for example an MCP tool
+// call. It never contains tool arguments, message content or secrets.
+message RecordEventRequest {
+  // Action name, for example "mcp.tool_call" or "rest.tool_invoke".
+  string action = 1;
+  // Tool name for tool calls, for example "send.transactional".
+  string tool_name = 2;
+  // Lower-case hex SHA-256 of the canonical JSON arguments (64 characters).
+  string args_sha256 = 3;
+  // Result reason code from the shared table, or "OK" on success.
+  string result_reason = 4;
+  // Wall-clock duration of the action.
+  google.protobuf.Duration duration = 5;
+  // Adapter request ID (X-Request-Id) for correlation.
+  string request_id = 6;
+  // Idempotency key for safe retries.
+  string idempotency_key = 7;
+}
+
+// RecordEventResponse identifies the stored event.
+message RecordEventResponse {
+  // Audit event ID ("aud_...").
+  string event_id = 1;
+}

@@ -1,0 +1,220 @@
+// Package reason is the single table of stable error reason codes shared by
+// every Concord surface.
+//
+// The Mail Core returns failures as Connect errors carrying a
+// google.rpc.ErrorInfo detail whose Reason is one of the codes below and whose
+// Domain is "concord.dev". Adapters translate the same code into an HTTP
+// problem document (concord-api), an SMTP reply with an enhanced status code
+// (concord-smtp), or a tool error (concord-mcp). Never copy this table: import
+// it. Sources: docs/DELIVERABILITY.md §2, docs/API.md §2, docs/SMTP.md §4.
+package reason
+
+import (
+	"net/http"
+	"slices"
+
+	"connectrpc.com/connect"
+)
+
+// Domain is the google.rpc.ErrorInfo domain of every Concord error.
+const Domain = "concord.dev"
+
+// Reason is a stable, machine-readable failure code. Clients may branch on it.
+type Reason string
+
+// Reason codes. Adding a code is backwards compatible; renaming or removing one
+// is a breaking API change.
+const (
+	Unauthenticated     Reason = "UNAUTHENTICATED"
+	UnauthorizedScope   Reason = "UNAUTHORIZED_SCOPE"
+	InvalidArgument     Reason = "INVALID_ARGUMENT"
+	InvalidRecipient    Reason = "INVALID_RECIPIENT"
+	MessageTooLarge     Reason = "MESSAGE_TOO_LARGE"
+	NotFound            Reason = "NOT_FOUND"
+	AlreadyExists       Reason = "ALREADY_EXISTS"
+	IdempotencyConflict Reason = "IDEMPOTENCY_CONFLICT"
+	DomainNotVerified   Reason = "DOMAIN_NOT_VERIFIED"
+	DomainNotAligned    Reason = "DOMAIN_NOT_ALIGNED"
+	Suppressed          Reason = "SUPPRESSED"
+	QuotaExceeded       Reason = "QUOTA_EXCEEDED"
+	RateLimited         Reason = "RATE_LIMITED"
+	SendingPaused       Reason = "SENDING_PAUSED"
+	MalwareDetected     Reason = "MALWARE_DETECTED"
+	ContentRejected     Reason = "CONTENT_REJECTED"
+	ComplianceMissing   Reason = "COMPLIANCE_MISSING"
+	SpamScoreTooHigh    Reason = "SPAM_SCORE_TOO_HIGH"
+	Unavailable         Reason = "UNAVAILABLE"
+	Internal            Reason = "INTERNAL"
+)
+
+// SMTPReply is an SMTP reply code with its RFC 3463 enhanced status code.
+type SMTPReply struct {
+	// Code is the three-digit SMTP reply code, for example 550.
+	Code int
+	// Enhanced is the RFC 3463 enhanced status code, for example "5.7.1".
+	Enhanced string
+}
+
+// Temporary reports whether the reply is a transient (4xx) failure.
+func (r SMTPReply) Temporary() bool { return r.Code >= 400 && r.Code < 500 }
+
+// Info describes how one reason code is presented on every surface.
+type Info struct {
+	// Reason is the code itself.
+	Reason Reason
+	// Code is the Connect (gRPC) status code returned by the Mail Core.
+	Code connect.Code
+	// HTTPStatus is the status used in REST problem documents.
+	HTTPStatus int
+	// SMTP is the submission-server reply.
+	SMTP SMTPReply
+	// Retryable reports whether the same request may succeed later without
+	// changes (after Retry-After or with backoff).
+	Retryable bool
+	// Fix is a default, human-readable sentence telling the caller what to do.
+	// Use cases may return a more specific message.
+	Fix string
+}
+
+var (
+	smtpBadCredentials   = SMTPReply{Code: 535, Enhanced: "5.7.8"}
+	smtpPolicy           = SMTPReply{Code: 550, Enhanced: "5.7.1"}
+	smtpBadRecipient     = SMTPReply{Code: 550, Enhanced: "5.1.3"}
+	smtpBadArguments     = SMTPReply{Code: 501, Enhanced: "5.5.4"}
+	smtpTooLarge         = SMTPReply{Code: 552, Enhanced: "5.3.4"}
+	smtpPermanentOther   = SMTPReply{Code: 554, Enhanced: "5.0.0"}
+	smtpMalware          = SMTPReply{Code: 554, Enhanced: "5.7.1"}
+	smtpTryLaterPolicy   = SMTPReply{Code: 451, Enhanced: "4.7.1"}
+	smtpTryLaterInternal = SMTPReply{Code: 451, Enhanced: "4.3.0"}
+)
+
+// table is ordered as in docs/API.md §2; keep it sorted that way.
+var table = []Info{
+	{
+		Unauthenticated, connect.CodeUnauthenticated, http.StatusUnauthorized, smtpBadCredentials, false,
+		"Send a valid, unrevoked key in the Authorization header as \"Bearer <key>\".",
+	},
+	{
+		UnauthorizedScope, connect.CodePermissionDenied, http.StatusForbidden, smtpPolicy, false,
+		"Use a key whose scopes include this operation, or ask an organization admin to grant the scope.",
+	},
+	{
+		InvalidArgument, connect.CodeInvalidArgument, http.StatusBadRequest, smtpBadArguments, false,
+		"Correct the request fields named in the error detail and send it again.",
+	},
+	{
+		InvalidRecipient, connect.CodeInvalidArgument, http.StatusBadRequest, smtpBadRecipient, false,
+		"Fix the recipient address: it must be a valid address on a domain that accepts mail.",
+	},
+	{
+		// InvalidArgument, not ResourceExhausted: the request must change, and
+		// clients treat ResourceExhausted as "retry later".
+		MessageTooLarge, connect.CodeInvalidArgument, http.StatusRequestEntityTooLarge, smtpTooLarge, false,
+		"Reduce the message size (body and attachments) below the organization's limit, 25 MB by default.",
+	},
+	{
+		NotFound, connect.CodeNotFound, http.StatusNotFound, smtpPermanentOther, false,
+		"Check the identifier: the resource does not exist in this organization.",
+	},
+	{
+		AlreadyExists, connect.CodeAlreadyExists, http.StatusConflict, smtpPermanentOther, false,
+		"The resource already exists; fetch it instead of creating it again.",
+	},
+	{
+		IdempotencyConflict, connect.CodeAborted, http.StatusConflict, smtpPermanentOther, false,
+		"Reuse an idempotency key only with an identical request body, or use a new key for a new request.",
+	},
+	{
+		DomainNotVerified, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Publish the records from the domain's DNS plan and verify the domain before sending from it.",
+	},
+	{
+		DomainNotAligned, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Send from an address on a verified domain owned by your organization (and allowed for this key).",
+	},
+	{
+		Suppressed, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Do not send to this recipient: it is on a suppression list (bounce, complaint or unsubscribe).",
+	},
+	{
+		QuotaExceeded, connect.CodeResourceExhausted, http.StatusTooManyRequests, smtpTryLaterPolicy, true,
+		"Retry after the quota window resets, or ask to raise the organization's sending quota.",
+	},
+	{
+		RateLimited, connect.CodeResourceExhausted, http.StatusTooManyRequests, smtpTryLaterPolicy, true,
+		"Slow down and retry after the Retry-After interval.",
+	},
+	{
+		SendingPaused, connect.CodeResourceExhausted, http.StatusTooManyRequests, smtpTryLaterPolicy, true,
+		"Sending is paused for this domain or stream by a circuit breaker; retry later and check deliverability health.",
+	},
+	{
+		MalwareDetected, connect.CodeFailedPrecondition, 422, smtpMalware, false,
+		"Remove the infected or disallowed attachment; do not retry the message unchanged.",
+	},
+	{
+		ContentRejected, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Change the content flagged by the content rules; do not retry the message unchanged.",
+	},
+	{
+		ComplianceMissing, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Add the required unsubscribe headers, physical address and consent provenance for marketing mail.",
+	},
+	{
+		SpamScoreTooHigh, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Reduce spam signals (links, wording, reputation of linked domains) and send again.",
+	},
+	{
+		Unavailable, connect.CodeUnavailable, http.StatusServiceUnavailable, smtpTryLaterInternal, true,
+		"A required service is temporarily unavailable; retry with exponential backoff.",
+	},
+	{
+		Internal, connect.CodeInternal, http.StatusInternalServerError, smtpTryLaterInternal, true,
+		"An internal error occurred; retry with backoff and contact support with the request ID if it persists.",
+	},
+}
+
+var index = func() map[Reason]Info {
+	m := make(map[Reason]Info, len(table))
+	for _, i := range table {
+		m[i.Reason] = i
+	}
+	return m
+}()
+
+// Lookup returns the table entry for r.
+func Lookup(r Reason) (Info, bool) {
+	i, ok := index[r]
+	return i, ok
+}
+
+// MustInfo returns the table entry for r, or the INTERNAL entry when r is not
+// a known reason. It never fails, so adapters can always render a response.
+func MustInfo(r Reason) Info {
+	if i, ok := index[r]; ok {
+		return i
+	}
+	return index[Internal]
+}
+
+// All returns every entry in documentation order. The slice is a copy.
+func All() []Info { return slices.Clone(table) }
+
+// Parse returns the Reason for s if s is a known code.
+func Parse(s string) (Reason, bool) {
+	r := Reason(s)
+	_, ok := index[r]
+	return r, ok
+}
+
+// Valid reports whether r is a known code.
+func (r Reason) Valid() bool {
+	_, ok := index[r]
+	return ok
+}
+
+// String returns the code.
+func (r Reason) String() string { return string(r) }
+
+// Info returns the table entry for r (INTERNAL for unknown codes).
+func (r Reason) Info() Info { return MustInfo(r) }
