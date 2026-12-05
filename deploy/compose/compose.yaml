@@ -39,6 +39,22 @@ services:
       retries: 30
     restart: unless-stopped
 
+  # Shared rate-limit counters (ADR-004). Plaintext with a dev password;
+  # production uses valkeys:// with a real secret (refused otherwise).
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--requirepass", "valkey_dev_only", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]   # gitleaks:allow
+    volumes:
+      - valkeydata:/data
+    ports:
+      - "127.0.0.1:${CONCORD_VALKEY_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a valkey_dev_only --no-auth-warning ping | grep -q PONG"]   # gitleaks:allow
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   mailpit:
     image: axllent/mailpit:v1.27
     environment:
@@ -77,6 +93,8 @@ services:
       CONCORD_STORE_DRIVER: postgres
       CONCORD_DATABASE_URL: postgres://concord_app:concord_app_dev@postgres:5432/concord?sslmode=disable
       CONCORD_BLOB_DRIVER: postgres
+      CONCORD_RATELIMIT_DRIVER: valkey
+      CONCORD_VALKEY_URL: valkey://:valkey_dev_only@valkey:6379/0   # gitleaks:allow
       CONCORD_KEYS_DRIVER: local
       # DEV ONLY key-encryption key: base64 of the 32 ASCII bytes "concord-dev-kek-not-for-prod!!!!".
       CONCORD_KEYS_LOCAL_KEKS: "v1:Y29uY29yZC1kZXYta2VrLW5vdC1mb3ItcHJvZCEhISE="
@@ -97,6 +115,7 @@ services:
       - "127.0.0.1:9090:9090"
     depends_on:
       postgres: {condition: service_healthy}
+      valkey: {condition: service_healthy}
       mailpit: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
 
@@ -154,3 +173,4 @@ services:
 
 volumes:
   pgdata:
+  valkeydata:

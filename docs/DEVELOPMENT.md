@@ -29,13 +29,13 @@ go run ./cmd/core        # Mail Core with the in-memory store: public :8080, adm
 curl -s localhost:9090/readyz   # {"status":"ok","checks":{"store":"ok"}}
 ```
 
-The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, SMTP, PostgreSQL, and Mailpit:
+The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, SMTP, PostgreSQL, Valkey, and Mailpit:
 
 ```bash
 make dev          # build ko images, start the compose stack, wait for /readyz
 ```
 
-The fuller stack below (NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
+The fuller stack below (NATS, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
 
 | URL | What |
 | :--- | :--- |
@@ -57,7 +57,7 @@ For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the sa
 
 ### Local stack
 
-The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Mailpit, `concord-core` (Postgres store and blobs, local dev keyring, inline dispatch to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
+The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, inline dispatch to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
 
 ```bash
 make dev        # make images-local + self-signed cert + docker compose up + wait for /readyz
@@ -75,6 +75,7 @@ make compose-down   # stop and delete volumes
 | `http://localhost:8082` | `concord-core` ConnectRPC (admin `:9090`) |
 | `http://localhost:8025` | Mailpit UI; SMTP on `localhost:1025` |
 | `localhost:5432` | PostgreSQL (`postgres` / `postgres_dev_only`; roles `concord_migrator`, `concord_app`) |
+| `localhost:6379` | Valkey (password `valkey_dev_only`; rate-limit windows under `rl:`) |
 
 **Dev seed.** The core seeds one credential with every scope and a domain that is already active (`CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN`). Both are dev only. The core is expected to refuse them when `CONCORD_ENV` is not `dev` (this guard belongs to the core module; verify it before relying on it):
 
@@ -141,7 +142,11 @@ Every service reads its configuration from environment variables with the `CONCO
 | Variable | Default | Values today |
 | :--- | :--- | :--- |
 | `CONCORD_STORE_DRIVER` | `memory` | `memory` (not allowed with `CONCORD_ENV=prod`); `postgres` (PostgreSQL 18 with row-level security; needs `CONCORD_DATABASE_URL` and a schema applied by `concord-core migrate`) |
-| `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` is accepted by validation but not implemented yet |
+| `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` (counters shared by every replica, one Lua round trip per check; needs `CONCORD_VALKEY_URL`) |
+| `CONCORD_VALKEY_URL` | empty | Server of the `valkey` rate limiter: `valkeys://[user]:password@host:port[/db]` (TLS) or `valkey://` (plaintext). Required with `CONCORD_RATELIMIT_DRIVER=valkey`; never logged. With `CONCORD_ENV=prod` it must use TLS and carry a password, and `skip_verify` is refused |
+| `CONCORD_VALKEY_POOL_SIZE` | `4` | Pipelined connections per replica (1 to 256, rounded up to a power of two) |
+| `CONCORD_VALKEY_TIMEOUT` | `100ms` | Bound on one rate-limit check. A slow or unreachable server fails the check closed (the send is refused as retryable); after 5 consecutive failures the limiter refuses at once for 1 s, then probes |
+| `CONCORD_VALKEY_DIAL_TIMEOUT` | `2s` | Bound on connecting. The client connects on first use, so an unreachable server fails `/readyz` (check `ratelimit`), not startup |
 | `CONCORD_DISPATCH_DRIVER` | empty | Empty: messages stay queued in the outbox. `inline`: an in-process outbox relay DKIM-signs each message and relays it over SMTP to `CONCORD_RELAY_ADDR` (needs `CONCORD_KEYS_DRIVER`). `nats` is planned and fails at startup |
 | `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` (AES-256-GCM key encryption keys from `CONCORD_KEYS_LOCAL_KEKS`); `openbao` is planned and fails at startup |
 | `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `postgres` (table `message_blobs` under tenant row-level security; needs `CONCORD_DATABASE_URL`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
@@ -168,7 +173,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_DNS_RECONCILE_POLL_INTERVAL`, `CONCORD_DNS_RECONCILE_CONCURRENCY` | `30s`, `4` | Idle wait between claims and domains checked at once per replica (1 to 64) |
 | `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
-Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
+Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
 
 ## 4. Repository map
 
