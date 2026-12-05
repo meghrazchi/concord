@@ -403,6 +403,15 @@ func TestVerifyRecordRules(t *testing.T) {
 		{"return path ok with dot", model.DNSReturnPath, model.DNSTypeCNAME, func(f *fixture, _ model.Domain) {
 			f.resolver.SetCNAME("bounce.acme.test", "Bounce.Concord.Example.")
 		}, model.DNSCheckVerified, ""},
+		{"return path through a platform cname chain", model.DNSReturnPath, model.DNSTypeCNAME, func(f *fixture, _ model.Domain) {
+			// A chain-following resolver reports the end of both chains.
+			f.resolver.SetCNAME("bounce.acme.test", "lb-1.concord.example.")
+			f.resolver.SetCNAME("bounce.concord.example", "LB-1.concord.example")
+		}, model.DNSCheckVerified, ""},
+		{"return path to another chain end", model.DNSReturnPath, model.DNSTypeCNAME, func(f *fixture, _ model.Domain) {
+			f.resolver.SetCNAME("bounce.acme.test", "lb-2.concord.example")
+			f.resolver.SetCNAME("bounce.concord.example", "lb-1.concord.example")
+		}, model.DNSCheckMismatch, `Change the CNAME record at bounce.acme.test to the value "bounce.concord.example".`},
 		{"mx elsewhere", model.DNSMX, model.DNSTypeMX, func(f *fixture, d model.Domain) {
 			f.resolver.SetMX(d.Name, model.MX{Host: "aspmx.l.google.com", Preference: 1})
 		}, model.DNSCheckMismatch, "Add an MX record at acme.test with priority 10 pointing to mx1.concord.example."},

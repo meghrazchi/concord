@@ -126,7 +126,10 @@ func (r *Resolver) LookupMX(ctx context.Context, name string) ([]model.MX, error
 }
 
 // LookupCNAME implements ports.Resolver. A name without a CNAME record is
-// model.ErrNotFound (the Go resolver would return the name itself).
+// model.ErrNotFound (the Go resolver would return the name itself). The Go
+// resolver follows the whole chain, so the result is the final canonical
+// name, not the first hop; domain verification therefore also accepts a
+// record whose chain ends where the platform target's chain ends.
 func (r *Resolver) LookupCNAME(ctx context.Context, name string) (string, error) {
 	q, err := fqdn(name)
 	if err != nil {

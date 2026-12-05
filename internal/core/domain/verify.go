@@ -185,7 +185,15 @@ func (c *checker) checkCNAME(ctx context.Context, rec model.DNSRecord) model.DNS
 		return lookupFailure(rec, err)
 	}
 	observed := []string{target}
-	if strings.EqualFold(strings.TrimSuffix(target, "."), rec.Value) {
+	target = strings.TrimSuffix(target, ".")
+	if strings.EqualFold(target, rec.Value) {
+		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: observed}
+	}
+	// Resolvers such as the system one follow the whole chain and return the
+	// final canonical name. When the platform target is itself a CNAME (for
+	// example to a load balancer), the customer's record is right when both
+	// chains end at the same name.
+	if final, err := c.cname(ctx, rec.Value); err == nil && strings.EqualFold(strings.TrimSuffix(final, "."), target) {
 		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: observed}
 	}
 	return model.DNSCheck{Status: model.DNSCheckMismatch, Observed: observed, Fix: replaceFix(rec)}
