@@ -61,7 +61,9 @@ components:
         resultReason:
           type: string
           title: result_reason
-          description: Result reason code from the shared table, or "OK" on success.
+          description: |-
+            Result reason code from the shared table, "OK" on success, or "PENDING"
+             for the record an adapter writes before it runs a side-effecting action.
         duration:
           title: duration
           description: Wall-clock duration of the action.

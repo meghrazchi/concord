@@ -65,7 +65,7 @@ make compose-logs
 make compose-down   # stop and delete volumes
 ```
 
-`make dev` builds the ko images (`ko.local/github.com/meghrazchi/concord/cmd/<service>:latest`, because `make images-local` passes `--preserve-import-paths` to ko; override the prefix with `CONCORD_IMAGE_PREFIX`), starts the stack, and `scripts/wait-healthy.sh` polls each service's admin `/readyz` from the host, because the images have no shell for container healthchecks. The one-shot `migrate` service runs `concordctl migrate up` as the `concord_migrator` role before the core starts, which then serves as `concord_app` (no `BYPASSRLS`).
+`make dev` builds the ko images (`ko.local/github.com/meghrazchi/concord/cmd/<service>:latest`, because `make images-local` passes `--preserve-import-paths` to ko; override the prefix with `CONCORD_IMAGE_PREFIX`), starts the stack, and `scripts/wait-healthy.sh` polls each service's admin `/readyz` from the host, because the images have no shell for container healthchecks. The one-shot `migrate` service runs `concord-core migrate up` as the `concord_migrator` role before the core starts, which then serves as `concord_app` (no `BYPASSRLS`).
 
 | URL / address | What |
 | :--- | :--- |
@@ -142,8 +142,8 @@ Every service reads its configuration from environment variables with the `CONCO
 | :--- | :--- | :--- |
 | `CONCORD_STORE_DRIVER` | `memory` | `memory` (not allowed with `CONCORD_ENV=prod`); `postgres` (PostgreSQL 18 with row-level security; needs `CONCORD_DATABASE_URL` and a schema applied by `concord-core migrate`) |
 | `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` is accepted by validation but not implemented yet |
-| `CONCORD_DISPATCH_DRIVER` | empty | `inline` and `nats` are planned; selecting one fails at startup until it exists |
-| `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` and `openbao` are planned and fail at startup until they exist |
+| `CONCORD_DISPATCH_DRIVER` | empty | Empty: messages stay queued in the outbox. `inline`: an in-process outbox relay DKIM-signs each message and relays it over SMTP to `CONCORD_RELAY_ADDR` (needs `CONCORD_KEYS_DRIVER`). `nats` is planned and fails at startup |
+| `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` (AES-256-GCM key encryption keys from `CONCORD_KEYS_LOCAL_KEKS`); `openbao` is planned and fails at startup |
 | `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `postgres` (table `message_blobs` under tenant row-level security; needs `CONCORD_DATABASE_URL`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
 | `CONCORD_DATABASE_URL` | empty | PostgreSQL connection string for the `postgres` drivers, connecting as `concord_app`. Required when either postgres driver is selected; never logged. Put the password in a mounted `PGPASSFILE`, not in the URL |
 | `CONCORD_DATABASE_MAX_CONNS` | `20` | Pool size of the postgres drivers (1 to 1000) |
@@ -152,8 +152,19 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_DATABASE_MAX_CONN_IDLE_TIME` | `5m` | Idle connections are closed after this long |
 | `CONCORD_DATABASE_STATEMENT_TIMEOUT` | `5s` | Bound on every store statement (blob statements use 30s) |
 | `CONCORD_DATABASE_CONNECT_TIMEOUT` | `5s` | Bound on dialing the server (a `connect_timeout` in the URL wins) |
+| `CONCORD_KEYS_LOCAL_KEKS` | empty | Keyring of the `local` keys driver: `id:base64(32 bytes)`, comma-separated, current key first. Required with `CONCORD_KEYS_DRIVER=local` |
+| `CONCORD_RESOLVER_DRIVER` | `system` | `system` (recursive DNS, optionally through `CONCORD_RESOLVER_SERVER` as `host:port`); `static` (in-memory answers for tests; not allowed with `CONCORD_ENV=prod`) |
+| `CONCORD_SCAN_DRIVER` | `noop` | `noop` (no malware scan); `clamd` (needs `CONCORD_CLAMD_ADDR`, for example `tcp://clamav:3310`) |
+| `CONCORD_RELAY_ADDR` | empty | SMTP relay of `inline` dispatch (`host:port`). Required with `CONCORD_DISPATCH_DRIVER=inline` |
+| `CONCORD_RELAY_TLS` | `starttls` | `starttls`, `tls` (implicit), or `none` (not allowed with `CONCORD_ENV=prod`) |
+| `CONCORD_RELAY_USERNAME`, `CONCORD_RELAY_PASSWORD` | empty | Optional relay authentication |
+| `CONCORD_RELAY_HELLO_NAME` | host name | EHLO name sent to the relay |
+| `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
+| `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
+| `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
+| `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
-Secrets are never passed in these variables; drivers that need credentials will read them from mounted files.
+Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
 
 ## 4. Repository map
 

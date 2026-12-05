@@ -2,8 +2,10 @@
 -- "concord" database. Passwords are public development values: never reuse them.
 -- Production roles come from CloudNativePG + OpenBao (docs/DEPLOYMENT.md §5).
 
--- concord_migrator owns the schema and runs migrations (concordctl migrate up).
-CREATE ROLE concord_migrator LOGIN PASSWORD 'concord_migrator_dev' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+-- concord_migrator owns the schema and runs migrations (concord-core migrate
+-- up). It needs CREATEROLE (not SUPERUSER) because the first migration creates
+-- the NOLOGIN concord_platform role that owns the cross-tenant functions.
+CREATE ROLE concord_migrator LOGIN PASSWORD 'concord_migrator_dev' NOSUPERUSER NOCREATEDB CREATEROLE NOBYPASSRLS;
 -- concord_app serves traffic: not the table owner, no BYPASSRLS, so row-level
 -- security always applies (data-access skill).
 CREATE ROLE concord_app LOGIN PASSWORD 'concord_app_dev' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;

@@ -11,5 +11,5 @@ import (
 )
 
 func main() {
-	os.Exit(app.Main(context.Background(), app.Options{}))
+	os.Exit(app.Main(context.Background(), app.Options{Args: os.Args[1:]}))
 }

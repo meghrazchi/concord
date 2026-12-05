@@ -11,10 +11,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/httpapi"
+	"github.com/meghrazchi/concord/internal/platform/authn"
+	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/tools"
+	"github.com/meghrazchi/concord/internal/tools/toolsrest"
 )
 
 const serviceName = "concord-api"
@@ -51,11 +56,30 @@ func run(ctx context.Context, environ map[string]string) int {
 	return service.RunProgram(ctx, prog, cfg.Base, setup(cfg))
 }
 
-// setup builds the public handler. The orchestrator mounts the tools handler
-// by adding Extra: {httpapi.ToolsPrefix: tools.Handler(...)} here.
+// coreTimeout bounds every call to the Mail Core.
+const coreTimeout = 30 * time.Second
+
+// setup builds the public handler: the REST API, with the tool-calling
+// endpoints (internal/tools/toolsrest) mounted at /v1/tools.
 func setup(cfg apiConfig) service.Setup {
 	return func(_ context.Context, d service.Deps) (http.Handler, error) {
-		api, err := httpapi.New(httpapi.Options{CoreURL: cfg.CoreURL, Logger: d.Logger})
+		core := tools.NewCore(&http.Client{Timeout: coreTimeout}, cfg.CoreURL)
+		reg, err := tools.NewDefaultRegistry(core)
+		if err != nil {
+			return nil, err
+		}
+		invOpts := tools.InvokerOptions{Logger: d.Logger}
+		if d.Telemetry != nil {
+			invOpts.MeterProvider = d.Telemetry.MeterProvider()
+		}
+		inv := tools.NewInvoker(reg, core.Audit, invOpts)
+		toolsHandler := toolsrest.NewHandler(inv, tools.NewAuthenticator(core.Credentials, clock.Real{}), toolsrest.Config{
+			AllowedKinds: []authn.Kind{authn.KindMCP, authn.KindLive, authn.KindTest},
+		}, d.Logger)
+		api, err := httpapi.New(httpapi.Options{
+			CoreURL: cfg.CoreURL, Logger: d.Logger,
+			Extra: map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
+		})
 		if err != nil {
 			return nil, err
 		}

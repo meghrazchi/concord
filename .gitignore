@@ -27,3 +27,7 @@ coverage.out
 web/node_modules/
 web/dist/
 .claude/settings.local.json
+
+# Python bytecode (examples)
+__pycache__/
+*.pyc

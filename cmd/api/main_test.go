@@ -44,3 +44,12 @@ func TestSetupServesOpenAPI(t *testing.T) {
 	_, err = setup(apiConfig{CoreURL: "bad"})(context.Background(), service.Deps{})
 	assert.Error(t, err)
 }
+
+func TestSetupMountsTools(t *testing.T) {
+	t.Parallel()
+	h, err := setup(apiConfig{CoreURL: "http://core:8080"})(context.Background(), service.Deps{Logger: logging.Discard()})
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/tools", http.NoBody))
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "the tools handler answers and requires a key")
+}

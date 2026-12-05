@@ -14,3 +14,17 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - `BlobStore` port for raw message content, with a memory driver, contract suite and `CONCORD_BLOB_DRIVER`.
 - Principal context helpers and the `Authenticator` interface for Mail Core RPC handlers.
 - DKIM key storage on `DomainStore` (sealed private keys bound to their domain) and `rpc.ToConnect`, which maps every use-case error to a stable reason code.
+- Identity in the Mail Core: Argon2id API keys for the live, test, SMTP and MCP kinds; domain registration with a DNS plan, verification and sealed RSA and Ed25519 DKIM keys; suppressions; audit events; organization bootstrap; and an authentication interceptor on every RPC.
+- Sending: one policy pipeline for every entry point (sender alignment, suppressions, rate and quota limits, MCP budget, malware scan), MIME assembly, an idempotent intake through the outbox, DKIM signing, and SMTP relay delivery with retries and bounce handling.
+- PostgreSQL drivers for every store and for message content, with row-level security on every tenant table and `concord-core migrate up`.
+- `concord-core bootstrap`, which creates an organization and prints its first key once.
+- Public REST API (`concord-api`) with problem+json errors, idempotency keys, per-key rate limits and an OpenAPI document at `/v1/openapi.json`.
+- AI-agent access: one tool registry served over MCP (Streamable HTTP, `concord-mcp`), over REST at `/v1/tools`, and over stdio through `concordctl mcp`. Sends require confirmation above 10 recipients, and every call is audited.
+- Authenticated SMTP submission (`concord-smtp`) on 587 with STARTTLS and 465 with implicit TLS, AUTH only after TLS, and per-IP lockout.
+- Go SDK (`pkg/concord`), webhook signature verification (`pkg/webhook`), and examples in Go, Python, Node.js and curl.
+- Local stack (`make dev`) with PostgreSQL, Mailpit and every service; Helm charts and Kyverno admission policies.
+
+### Changed
+
+- `pkg/concord.New` returns `(*Client, error)` so that an invalid configuration fails at construction.
+- Container images keep their import path (`ko --preserve-import-paths`), matching the charts and image verification.

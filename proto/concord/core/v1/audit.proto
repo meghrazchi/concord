@@ -22,7 +22,8 @@ message RecordEventRequest {
   string tool_name = 2;
   // Lower-case hex SHA-256 of the canonical JSON arguments (64 characters).
   string args_sha256 = 3;
-  // Result reason code from the shared table, or "OK" on success.
+  // Result reason code from the shared table, "OK" on success, or "PENDING"
+  // for the record an adapter writes before it runs a side-effecting action.
   string result_reason = 4;
   // Wall-clock duration of the action.
   google.protobuf.Duration duration = 5;

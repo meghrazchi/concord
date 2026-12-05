@@ -104,7 +104,7 @@ jobs:
           KO_DOCKER_REPO: ghcr.io/${{ github.repository }}
           VERSION: ${{ needs.tag.outputs.tag_name }}
         run: |
-          ko build --bare=false --sbom=none \
+          ko build --bare=false --preserve-import-paths --sbom=none \
             --platform=linux/amd64,linux/arm64 \
             --tags="${VERSION}" --image-refs=refs.txt ./cmd/*
       - name: Sign, SBOM, and attest each image
