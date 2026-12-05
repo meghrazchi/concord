@@ -1,0 +1,30 @@
+From: "Acme Billing" <billing@acme.com>
+To: <ana@example.org>
+Cc: <carl@example.org>
+Subject: Your receipt
+Date: Sat, 05 Dec 2026 10:00:00 +0000
+Message-ID: <msg_01M92TAW80E41861050R3GG28A@acme.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="=_concord_7efe9ccbdad0fdc40cf854e0"
+
+--=_concord_7efe9ccbdad0fdc40cf854e0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Receipt
+Thanks for your order.
+View order (https://acme.com/o/1042) top
+One
+Two
+
+--=_concord_7efe9ccbdad0fdc40cf854e0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><head><title>x</title><style>p{}</style></head><body><h1>Receipt</h1>=
+<p>Thanks for your <b>order</b>.</p><p><a href=3D"https://acme.com/o/1042">=
+View order</a><a href=3D"#top">top</a></p><script>alert(1)</script><ul><li>=
+One</li><li>Two</li></ul></body></html>
+
+--=_concord_7efe9ccbdad0fdc40cf854e0--

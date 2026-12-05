@@ -1,0 +1,579 @@
+package policy_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/policy"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/reason"
+)
+
+var (
+	errBoom = errors.New("backend down")
+	t0      = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+)
+
+const (
+	orgID  model.OrgID        = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V"
+	domID  model.DomainID     = "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V"
+	dom2ID model.DomainID     = "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2W"
+	credID model.CredentialID = "key_01JE5Z3W3Q8V7K2N4M6P8R0T2V"
+)
+
+type fakeOrgs struct {
+	org model.Organization
+	err error
+}
+
+func (f *fakeOrgs) GetOrganization(_ context.Context, id model.OrgID) (model.Organization, error) {
+	if f.err != nil {
+		return model.Organization{}, f.err
+	}
+	if id != f.org.ID {
+		return model.Organization{}, model.ErrNotFound
+	}
+	return f.org, nil
+}
+
+type fakeDomains struct {
+	byID      map[model.DomainID]model.Domain
+	getErr    error
+	byNameErr error
+}
+
+func (f *fakeDomains) GetDomain(_ context.Context, org model.OrgID, id model.DomainID) (model.Domain, error) {
+	if f.getErr != nil {
+		return model.Domain{}, f.getErr
+	}
+	d, ok := f.byID[id]
+	if !ok || d.OrgID != org {
+		return model.Domain{}, model.ErrNotFound
+	}
+	return d, nil
+}
+
+func (f *fakeDomains) GetDomainByName(_ context.Context, org model.OrgID, name string) (model.Domain, error) {
+	if f.byNameErr != nil {
+		return model.Domain{}, f.byNameErr
+	}
+	for id := range f.byID {
+		if d := f.byID[id]; d.Name == name && d.OrgID == org {
+			return d, nil
+		}
+	}
+	return model.Domain{}, model.ErrNotFound
+}
+
+type fakeSuppressions struct {
+	list map[string]bool
+	err  error
+	seen []string
+}
+
+func (f *fakeSuppressions) FindSuppressions(_ context.Context, _ model.OrgID, emails []string, _ model.Stream) (map[string]model.Suppression, error) {
+	f.seen = append(f.seen, emails...)
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[string]model.Suppression{}
+	for _, e := range emails {
+		if f.list[e] {
+			out[e] = model.Suppression{Email: e, Reason: model.SuppressHardBounce}
+		}
+	}
+	return out, nil
+}
+
+type errLimiter struct{}
+
+func (errLimiter) Allow(context.Context, string, ports.RateLimit, int) (ports.RateDecision, error) {
+	return ports.RateDecision{}, errBoom
+}
+
+type fakeScanner struct {
+	res   ports.ScanResult
+	err   error
+	calls int
+	got   string
+}
+
+func (f *fakeScanner) Scan(_ context.Context, r io.Reader) (ports.ScanResult, error) {
+	f.calls++
+	b, _ := io.ReadAll(r)
+	f.got = string(b)
+	return f.res, f.err
+}
+
+type env struct {
+	orgs    *fakeOrgs
+	domains *fakeDomains
+	sups    *fakeSuppressions
+	limiter ports.RateLimiter
+	scanner *fakeScanner
+	clock   *clock.Manual
+	cfg     policy.Config
+}
+
+func newEnv() *env {
+	clk := clock.NewManual(t0)
+	return &env{
+		orgs: &fakeOrgs{org: model.Organization{ID: orgID, TrustTier: model.TrustVerified, DailySendQuota: 1000}},
+		domains: &fakeDomains{byID: map[model.DomainID]model.Domain{
+			domID:  {ID: domID, OrgID: orgID, Name: "acme.com", Status: model.DomainActive},
+			dom2ID: {ID: dom2ID, OrgID: orgID, Name: "pending.io", Status: model.DomainPending},
+		}},
+		sups:    &fakeSuppressions{list: map[string]bool{}},
+		limiter: ratememory.New(clk),
+		scanner: &fakeScanner{res: ports.ScanResult{Clean: true}},
+		clock:   clk,
+	}
+}
+
+func (e *env) engine(t *testing.T) *policy.Engine {
+	t.Helper()
+	en, err := policy.New(policy.Deps{
+		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
+	}, e.cfg, e.clock)
+	require.NoError(t, err)
+	return en
+}
+
+func principal() model.Principal {
+	return model.Principal{
+		OrgID: orgID, CredentialID: credID, Kind: model.CredentialLive,
+		Scopes: []model.Scope{model.ScopeSendTx, model.ScopeSendMkt},
+	}
+}
+
+func input() policy.Input {
+	return policy.Input{
+		Principal: principal(), Stream: model.StreamTransactional, From: "billing@acme.com",
+		Recipients: []string{"ana@example.org", "bob@example.net"}, Content: []byte("MIME"),
+	}
+}
+
+func requireReason(t *testing.T, err error, want reason.Reason) *model.RejectionError {
+	t.Helper()
+	var rej *model.RejectionError
+	require.ErrorAs(t, err, &rej)
+	assert.Equal(t, want, rej.Reason)
+	return rej
+}
+
+func TestNewRequiresDeps(t *testing.T) {
+	t.Parallel()
+	_, err := policy.New(policy.Deps{}, policy.Config{}, clock.NewManual(t0))
+	require.Error(t, err)
+}
+
+func TestGateOrder(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{
+		"binding", "domain", "alignment", "scope", "compliance", "suppression",
+		"trust_tier", "scan", "mcp_budget", "probation", "hourly_rate", "daily_quota",
+	}, newEnv().engine(t).Gates())
+}
+
+func TestAccepts(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	d, err := e.engine(t).Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	assert.Equal(t, domID, d.Domain.ID)
+	assert.Equal(t, orgID, d.Organization.ID)
+	assert.Equal(t, 2, d.AcceptedCount())
+	assert.True(t, d.Recipients[0].Accepted())
+	assert.Equal(t, 1, e.scanner.calls)
+	assert.Equal(t, "MIME", e.scanner.got)
+}
+
+func TestInvalidInput(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(*policy.Input){
+		"no org":        func(in *policy.Input) { in.Principal.OrgID = "" },
+		"bad stream":    func(in *policy.Input) { in.Stream = model.StreamAll },
+		"no sender":     func(in *policy.Input) { in.From = "" },
+		"no recipients": func(in *policy.Input) { in.Recipients = nil },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := input()
+			mutate(&in)
+			_, err := newEnv().engine(t).Evaluate(t.Context(), in)
+			require.ErrorIs(t, err, model.ErrInvalid)
+		})
+	}
+}
+
+func TestOrganizationLookup(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.orgs.org.ID = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2X"
+	_, err := e.engine(t).Evaluate(t.Context(), input())
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
+
+	e = newEnv()
+	e.orgs.err = errBoom
+	_, err = e.engine(t).Evaluate(t.Context(), input())
+	requireReason(t, err, reason.Unavailable)
+	require.ErrorIs(t, err, errBoom)
+}
+
+func TestMessageGates(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		setup  func(*env, *policy.Input)
+		reason reason.Reason
+		cause  bool // the dependency error stays in the chain
+	}{
+		{"allowed from mismatch", func(_ *env, in *policy.Input) { in.Principal.AllowedFrom = "other@acme.com" }, reason.UnauthorizedScope, false},
+		{"allowed from invalid", func(_ *env, in *policy.Input) { in.Principal.AllowedFrom = "not an address" }, reason.UnauthorizedScope, false},
+		{"allowed from envelope mismatch", func(_ *env, in *policy.Input) {
+			in.Principal.AllowedFrom = "billing@acme.com"
+			in.EnvelopeFrom = "bounce@acme.com"
+		}, reason.UnauthorizedScope, false},
+		{"bound domain missing", func(_ *env, in *policy.Input) { in.Principal.DomainID = "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2Z" }, reason.UnauthorizedScope, false},
+		{"bound domain lookup fails", func(e *env, in *policy.Input) {
+			in.Principal.DomainID = domID
+			e.domains.getErr = errBoom
+		}, reason.Unavailable, true},
+		{"bound to other domain", func(_ *env, in *policy.Input) { in.Principal.DomainID = dom2ID }, reason.UnauthorizedScope, false},
+		{"bound domain envelope mismatch", func(_ *env, in *policy.Input) {
+			in.Principal.DomainID = domID
+			in.EnvelopeFrom = "x@pending.io"
+		}, reason.UnauthorizedScope, false},
+		{"unknown domain", func(_ *env, in *policy.Input) { in.From = "a@unknown.org" }, reason.DomainNotAligned, false},
+		{"domain lookup fails", func(e *env, _ *policy.Input) { e.domains.byNameErr = errBoom }, reason.Unavailable, true},
+		{"domain not verified", func(_ *env, in *policy.Input) { in.From = "a@pending.io" }, reason.DomainNotVerified, false},
+		{"envelope not aligned", func(_ *env, in *policy.Input) { in.EnvelopeFrom = "bounce@other.org" }, reason.DomainNotAligned, false},
+		{"missing stream scope", func(_ *env, in *policy.Input) {
+			in.Stream = model.StreamMarketing
+			in.Principal.Scopes = []model.Scope{model.ScopeSendTx}
+		}, reason.UnauthorizedScope, false},
+		{"marketing without unsubscribe", func(_ *env, in *policy.Input) { in.Stream = model.StreamMarketing }, reason.ComplianceMissing, false},
+		{"marketing without one-click", func(_ *env, in *policy.Input) {
+			in.Stream = model.StreamMarketing
+			in.ListUnsubscribe = "<https://u.acme.com/x>"
+			in.ListUnsubscribePost = "yes"
+		}, reason.ComplianceMissing, false},
+		{"suppression lookup fails", func(e *env, _ *policy.Input) { e.sups.err = errBoom }, reason.Unavailable, true},
+		{"limiter fails", func(e *env, _ *policy.Input) { e.limiter = errLimiter{} }, reason.Unavailable, true},
+		{"suspended tenant", func(e *env, _ *policy.Input) { e.orgs.org.TrustTier = model.TrustSuspended }, reason.SendingPaused, false},
+		{"malware", func(e *env, _ *policy.Input) { e.scanner.res = ports.ScanResult{Signature: "Eicar-Test"} }, reason.MalwareDetected, false},
+		{"scanner fails", func(e *env, _ *policy.Input) { e.scanner.err = errBoom }, reason.Unavailable, true},
+		{"zero daily quota", func(e *env, _ *policy.Input) { e.orgs.org.DailySendQuota = 0 }, reason.QuotaExceeded, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, in := newEnv(), input()
+			tc.setup(e, &in)
+			_, err := e.engine(t).Evaluate(t.Context(), in)
+			requireReason(t, err, tc.reason)
+			if tc.cause {
+				require.ErrorIs(t, err, errBoom)
+			}
+		})
+	}
+}
+
+func TestPassingBindingsAndSubdomain(t *testing.T) {
+	t.Parallel()
+	e, in := newEnv(), input()
+	in.From = "news@mail.eu.acme.com"
+	in.EnvelopeFrom = "bounce@acme.com"
+	in.Principal.DomainID = domID
+	d, err := e.engine(t).Evaluate(t.Context(), in)
+	require.NoError(t, err)
+	assert.Equal(t, "acme.com", d.Domain.Name)
+
+	e, in = newEnv(), input()
+	in.Principal.AllowedFrom = "Billing@acme.com"
+	_, err = e.engine(t).Evaluate(t.Context(), in)
+	require.NoError(t, err)
+}
+
+func TestMarketingCompliant(t *testing.T) {
+	t.Parallel()
+	in := input()
+	in.Stream = model.StreamMarketing
+	in.ListUnsubscribe = "<https://u.acme.com/x>, <mailto:u@acme.com>"
+	in.ListUnsubscribePost = policy.OneClickValue
+	_, err := newEnv().engine(t).Evaluate(t.Context(), in)
+	require.NoError(t, err)
+}
+
+func TestSuppressionPartial(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.sups.list["bob@example.net"] = true
+	d, err := e.engine(t).Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.AcceptedCount())
+	assert.True(t, d.Recipients[0].Accepted())
+	assert.Equal(t, reason.Suppressed, d.Recipients[1].Reason)
+}
+
+func TestAllSuppressedSkipsRemainingGates(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.sups.list["ana@example.org"] = true
+	e.sups.list["bob@example.net"] = true
+	e.limiter = errLimiter{} // would fail closed if reached
+	d, err := e.engine(t).Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	assert.Zero(t, d.AcceptedCount())
+	assert.Zero(t, e.scanner.calls)
+}
+
+func TestHourlyRate(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.cfg.OrgHourlyLimit = 3
+	en := e.engine(t)
+	_, err := en.Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), input())
+	rej := requireReason(t, err, reason.RateLimited)
+	assert.Equal(t, "3600", rej.Metadata["retry_after"])
+
+	e.clock.Advance(time.Hour)
+	_, err = en.Evaluate(t.Context(), input())
+	require.NoError(t, err)
+
+	in := input()
+	in.Recipients = []string{"a@x.org", "b@x.org", "c@x.org", "d@x.org"}
+	_, err = en.Evaluate(t.Context(), in)
+	rej = requireReason(t, err, reason.RateLimited)
+	assert.Empty(t, rej.Metadata)
+}
+
+func TestDailyQuota(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.orgs.org.DailySendQuota = 2
+	en := e.engine(t)
+	_, err := en.Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	e.clock.Advance(30 * time.Minute)
+	_, err = en.Evaluate(t.Context(), input())
+	rej := requireReason(t, err, reason.QuotaExceeded)
+	assert.Equal(t, "84600", rej.Metadata["retry_after"])
+}
+
+func TestMCPBudget(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.cfg.MCPHourlyBudget = 3
+	en := e.engine(t)
+	in := input()
+	in.Principal.Kind = model.CredentialMCP
+	_, err := en.Evaluate(t.Context(), in)
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), in)
+	rej := requireReason(t, err, reason.QuotaExceeded)
+	assert.Contains(t, rej.Message, "MCP")
+	assert.NotEmpty(t, rej.Metadata["retry_after"])
+
+	// Live keys of the same organization are not limited by the budget.
+	_, err = en.Evaluate(t.Context(), input())
+	require.NoError(t, err)
+}
+
+func TestMCPBudgetDefault(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.orgs.org.DailySendQuota = 10000
+	en := e.engine(t)
+	in := input()
+	in.Principal.Kind = model.CredentialMCP
+	for range 50 {
+		_, err := en.Evaluate(t.Context(), in)
+		require.NoError(t, err)
+	}
+	_, err := en.Evaluate(t.Context(), in)
+	requireReason(t, err, reason.QuotaExceeded)
+}
+
+func TestProbationCap(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.orgs.org.TrustTier = model.TrustProbation
+	e.cfg.ProbationDailyCap = 2
+	en := e.engine(t)
+	_, err := en.Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), input())
+	requireReason(t, err, reason.QuotaExceeded)
+}
+
+func TestProbationDefaultCap(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.orgs.org.TrustTier = model.TrustProbation
+	en := e.engine(t)
+	for range policy.DefaultProbationDailyCap / 2 {
+		_, err := en.Evaluate(t.Context(), input())
+		require.NoError(t, err)
+	}
+	_, err := en.Evaluate(t.Context(), input())
+	requireReason(t, err, reason.QuotaExceeded)
+}
+
+func TestPrecedence(t *testing.T) {
+	t.Parallel()
+	// Every gate would fail; the first one in order wins.
+	e, in := newEnv(), input()
+	in.Principal.AllowedFrom = "x@acme.com"
+	in.From = "a@pending.io"
+	in.Stream = model.StreamMarketing
+	e.scanner.res = ports.ScanResult{Signature: "x"}
+	_, err := e.engine(t).Evaluate(t.Context(), in)
+	requireReason(t, err, reason.UnauthorizedScope)
+
+	e, in = newEnv(), input()
+	in.From = "a@pending.io"
+	in.Stream = model.StreamMarketing
+	_, err = e.engine(t).Evaluate(t.Context(), in)
+	requireReason(t, err, reason.DomainNotVerified)
+
+	e, in = newEnv(), input()
+	in.Stream = model.StreamMarketing
+	e.scanner.res = ports.ScanResult{Signature: "x"}
+	_, err = e.engine(t).Evaluate(t.Context(), in)
+	requireReason(t, err, reason.ComplianceMissing)
+	assert.Zero(t, e.scanner.calls)
+}
+
+func TestErrorMessagesContainNoLocalPart(t *testing.T) {
+	t.Parallel()
+	e, in := newEnv(), input()
+	in.From = "secret.person@unknown.org"
+	_, err := e.engine(t).Evaluate(t.Context(), in)
+	rej := requireReason(t, err, reason.DomainNotAligned)
+	assert.NotContains(t, rej.Message, "secret.person")
+}
+
+// recordingLimiter counts the units granted per key.
+type recordingLimiter struct {
+	ports.RateLimiter
+	used map[string]int
+}
+
+func (r *recordingLimiter) Allow(ctx context.Context, key string, l ports.RateLimit, n int) (ports.RateDecision, error) {
+	d, err := r.RateLimiter.Allow(ctx, key, l, n)
+	if err == nil && d.Allowed {
+		r.used[key] += n
+	}
+	return d, err
+}
+
+func (r *recordingLimiter) org() int {
+	n := 0
+	for k, v := range r.used {
+		if strings.HasSuffix(k, ":send:hour") || strings.HasSuffix(k, ":send:day") {
+			n += v
+		}
+	}
+	return n
+}
+
+func TestRefusalsSpendNoOrgQuota(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		setup  func(*env, *policy.Input)
+		reason reason.Reason
+	}{
+		{"suspended", func(e *env, _ *policy.Input) { e.orgs.org.TrustTier = model.TrustSuspended }, reason.SendingPaused},
+		{"malware", func(e *env, _ *policy.Input) { e.scanner.res = ports.ScanResult{Signature: "Eicar-Test"} }, reason.MalwareDetected},
+		{"scanner down", func(e *env, _ *policy.Input) { e.scanner.err = errBoom }, reason.Unavailable},
+		{"mcp budget spent", func(e *env, in *policy.Input) {
+			e.cfg.MCPHourlyBudget = 1
+			in.Principal.Kind = model.CredentialMCP
+		}, reason.QuotaExceeded},
+		{"probation cap spent", func(e *env, _ *policy.Input) {
+			e.orgs.org.TrustTier = model.TrustProbation
+			e.cfg.ProbationDailyCap = 1
+		}, reason.QuotaExceeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, in := newEnv(), input()
+			rec := &recordingLimiter{RateLimiter: e.limiter, used: map[string]int{}}
+			e.limiter = rec
+			tc.setup(e, &in)
+			en := e.engine(t)
+			for range 5 {
+				_, err := en.Evaluate(t.Context(), in)
+				requireReason(t, err, tc.reason)
+			}
+			assert.Zero(t, rec.org(), "the organization's rate and quota are untouched")
+		})
+	}
+}
+
+func TestDailyRefusalKeepsNarrowerCounters(t *testing.T) {
+	t.Parallel()
+	e, in := newEnv(), input()
+	rec := &recordingLimiter{RateLimiter: e.limiter, used: map[string]int{}}
+	e.limiter = rec
+	e.orgs.org.DailySendQuota = 1
+	in.Principal.Kind = model.CredentialMCP
+	_, err := e.engine(t).Evaluate(t.Context(), in)
+	requireReason(t, err, reason.QuotaExceeded)
+	for k, v := range rec.used {
+		assert.NotContains(t, k, ":send:day", "the daily quota was refused, so nothing was taken from it")
+		assert.Equal(t, 2, v, k)
+	}
+}
+
+func TestGateMetrics(t *testing.T) {
+	t.Parallel()
+	reader := sdkmetric.NewManualReader()
+	e := newEnv()
+	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+	e.sups.list["bob@example.net"] = true
+	en, err := policy.New(policy.Deps{
+		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner, Meter: meter,
+	}, e.cfg, e.clock)
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	e.scanner.err = errBoom
+	_, err = en.Evaluate(t.Context(), input())
+	requireReason(t, err, reason.Unavailable)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	got := map[string]string{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				gate, _ := dp.Attributes.Value("gate")
+				r, _ := dp.Attributes.Value("reason")
+				got[m.Name] = gate.AsString() + "/" + r.AsString()
+			}
+		}
+	}
+	assert.Equal(t, map[string]string{
+		"concord_policy_rejections_total":         "scan/UNAVAILABLE",
+		"concord_policy_recipient_refusals_total": "/SUPPRESSED",
+	}, got)
+}
