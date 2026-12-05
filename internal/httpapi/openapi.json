@@ -210,7 +210,7 @@
     "/v1/webhooks/deliveries/{id}/replay": {
       "post": {
         "operationId": "replayWebhookDelivery", "summary": "Send a delivery's event again (webhook:write)",
-        "description": "Queues a new delivery with the same event ID and payload, due at once. The endpoint must be active.",
+        "description": "Queues a new delivery with the same event ID and payload, due at once. A disabled endpoint is enabled again.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
         "responses": {
           "202": { "description": "The new delivery", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookDelivery" } } } },
@@ -448,7 +448,7 @@
         "properties": {
           "id": { "type": "string" }, "url": { "type": "string" },
           "events": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookEventType" } },
-          "active": { "type": "boolean", "description": "False once disabled after 72 hours of failed deliveries." },
+          "active": { "type": "boolean", "description": "False once disabled after 72 hours of failed deliveries; replaying one of its deliveries enables it again." },
           "disabled_reason": { "type": ["string", "null"] },
           "created_at": { "type": ["string", "null"], "format": "date-time" },
           "failing_since": { "type": ["string", "null"], "format": "date-time" }

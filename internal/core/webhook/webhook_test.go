@@ -225,11 +225,15 @@ func TestReplay(t *testing.T) {
 	_, err = f.svc.Replay(t.Context(), f.adminA, "nope", idemKey())
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	// A disabled endpoint receives no replays.
+	// Replaying to a disabled endpoint enables it again.
 	for range 2 {
 		_, err = f.stores.Webhooks.RecordWebhookEndpointHealth(t.Context(), f.orgA, c.Endpoint.ID, false, f.clock.Advance(73*time.Hour), 72*time.Hour, DisabledReason)
 		require.NoError(t, err)
 	}
 	_, err = f.svc.Replay(t.Context(), f.adminA, string(orig[0].ID), idemKey())
-	require.ErrorIs(t, err, model.ErrInvalid)
+	require.NoError(t, err)
+	e, err := f.stores.Webhooks.GetWebhookEndpoint(t.Context(), f.orgA, c.Endpoint.ID)
+	require.NoError(t, err)
+	assert.True(t, e.Active)
+	assert.Contains(t, f.auditActions(f.orgA), ActionEnable)
 }

@@ -24,6 +24,7 @@ func webhookCalls(ctx context.Context, st ports.Stores, f *fixture, errs map[str
 	_, errs["subscribed"] = w.ListSubscribedWebhookEndpoints(ctx, f.org, []model.WebhookEventType{model.WebhookEmailSent})
 	errs["delete endpoint"] = w.DeleteWebhookEndpoint(ctx, f.org, f.hook.ID)
 	_, errs["health"] = w.RecordWebhookEndpointHealth(ctx, f.org, f.hook.ID, false, f.now, time.Hour, "r")
+	_, errs["enable endpoint"] = w.EnableWebhookEndpoint(ctx, f.org, f.hook.ID)
 	errs["enqueue deliveries"] = w.EnqueueWebhookDeliveries(ctx, f.org, []model.WebhookDelivery{f.whd})
 	_, errs["get delivery"] = w.GetWebhookDelivery(ctx, f.org, f.whd.ID)
 	_, errs["list deliveries"] = w.ListWebhookDeliveries(ctx, f.org, f.hook.ID, model.PageRequest{})
@@ -78,6 +79,8 @@ func TestWebhookValidationNeedsNoDatabase(t *testing.T) {
 	}
 	require.NoError(t, st.EnqueueWebhookDeliveries(ctx, f.org, nil), "an empty batch needs no database")
 	require.ErrorIs(t, st.DeleteWebhookEndpoint(ctx, f.org, "whk_bad"), model.ErrNotFound)
+	_, err = st.EnableWebhookEndpoint(ctx, f.org, "whk_bad")
+	require.ErrorIs(t, err, model.ErrNotFound)
 }
 
 func TestWebhookRowConversions(t *testing.T) {

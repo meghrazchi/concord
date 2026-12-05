@@ -28,8 +28,9 @@ service WebhookService {
   // ListWebhookDeliveries lists the deliveries of one endpoint, newest first.
   rpc ListWebhookDeliveries(ListWebhookDeliveriesRequest) returns (ListWebhookDeliveriesResponse) {}
   // ReplayWebhookDelivery queues a new delivery of the same event (same
-  // event ID and payload) to the same endpoint, to be sent right away. The
-  // endpoint must be active.
+  // event ID and payload) to the same endpoint, to be sent right away. A
+  // disabled endpoint is enabled again (the replay says the receiver is
+  // fixed).
   rpc ReplayWebhookDelivery(ReplayWebhookDeliveryRequest) returns (ReplayWebhookDeliveryResponse) {}
 }
 

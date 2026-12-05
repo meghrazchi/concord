@@ -176,6 +176,35 @@ func (q *Queries) DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEn
 	return result.RowsAffected(), nil
 }
 
+const enableWebhookEndpoint = `-- name: EnableWebhookEndpoint :one
+UPDATE webhook_endpoints
+SET is_active = true, disabled_reason = NULL, failing_since = NULL
+WHERE org_id = $1 AND id = $2
+RETURNING id, org_id, url, events, signing_secret_enc, is_active, disabled_reason, failing_since, created_at
+`
+
+type EnableWebhookEndpointParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+func (q *Queries) EnableWebhookEndpoint(ctx context.Context, arg EnableWebhookEndpointParams) (WebhookEndpoint, error) {
+	row := q.db.QueryRow(ctx, enableWebhookEndpoint, arg.OrgID, arg.ID)
+	var i WebhookEndpoint
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Url,
+		&i.Events,
+		&i.SigningSecretEnc,
+		&i.IsActive,
+		&i.DisabledReason,
+		&i.FailingSince,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getWebhookDelivery = `-- name: GetWebhookDelivery :one
 SELECT id, org_id, endpoint_id, event_id, event_type, payload_json, status, attempts, last_http_code, next_retry_at, created_at
 FROM webhook_deliveries

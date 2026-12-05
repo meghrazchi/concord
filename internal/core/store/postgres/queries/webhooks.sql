@@ -58,6 +58,12 @@ FROM run
 WHERE e.org_id = sqlc.arg(org_id) AND e.id = run.id
 RETURNING e.id, e.org_id, e.url, e.events, e.signing_secret_enc, e.is_active, e.disabled_reason, e.failing_since, e.created_at;
 
+-- name: EnableWebhookEndpoint :one
+UPDATE webhook_endpoints
+SET is_active = true, disabled_reason = NULL, failing_since = NULL
+WHERE org_id = @org_id AND id = @id
+RETURNING id, org_id, url, events, signing_secret_enc, is_active, disabled_reason, failing_since, created_at;
+
 -- name: InsertWebhookDelivery :batchexec
 INSERT INTO webhook_deliveries (id, org_id, endpoint_id, event_id, event_type, payload_json, status, next_retry_at, created_at)
 VALUES (@id, @org_id, @endpoint_id, @event_id, @event_type, @payload_json, 'pending', @next_retry_at, @created_at);

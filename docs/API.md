@@ -107,7 +107,7 @@ The `201` response holds the `endpoint` and its `signing_secret` (`whsec_...`). 
 | `GET /v1/webhooks` | `webhook:read` | List endpoints, newest first (`limit`, `cursor`) |
 | `DELETE /v1/webhooks/{id}` | `webhook:write` | Delete an endpoint and its deliveries (`204`) |
 | `GET /v1/webhooks/{id}/deliveries` | `webhook:read` | List an endpoint's deliveries with `status` (`pending`, `retrying`, `delivered`, `dlq`), `attempts`, `last_http_code` and `next_retry_at` |
-| `POST /v1/webhooks/deliveries/{id}/replay` | `webhook:write` | Queue the same event again as a new delivery (`202`, `Idempotency-Key` required) |
+| `POST /v1/webhooks/deliveries/{id}/replay` | `webhook:write` | Queue the same event again as a new delivery (`202`, `Idempotency-Key` required); enables a disabled endpoint again |
 
 Every delivery is a `POST` with a JSON body and these headers:
 
@@ -146,7 +146,7 @@ Message events are delivered as soon as the core records them. The tracking, inb
 
 - Respond with any `2xx` within 10 s. Redirects are not followed and count as failures. Other responses and timeouts are retried 10 s, 1 min, 10 min, 1 h and then every 6 h after each failed attempt. A delivery still failing 72 h after it was created moves to the dead-letter queue (`dlq`). You can replay it once the receiver is fixed.
 - Endpoint URLs must be `https` without credentials or a fragment. The host must resolve only to public addresses: loopback, private, link-local (including cloud metadata), CGNAT, multicast and reserved IPv4 and IPv6 ranges are refused. Concord checks this when the endpoint is created, and again on every connection, so a host cannot later re-point to an internal address.
-- An endpoint whose deliveries keep failing for 72 h is disabled (`active: false`, `disabled_reason`). Its queued deliveries move to the dead-letter queue, and new events are no longer queued for it. To resume, create a new endpoint.
+- An endpoint whose deliveries keep failing for 72 h is disabled (`active: false`, `disabled_reason`). Its queued deliveries move to the dead-letter queue, and new events are no longer queued for it. Events that occur while it is disabled are not kept. Once the receiver is fixed, replay a dead-lettered delivery: the replay enables the endpoint again (`active: true`, a fresh 72 h window) and new events are queued for it from then on. Replay each delivery you still need.
 
 ## 6. Sandbox
 

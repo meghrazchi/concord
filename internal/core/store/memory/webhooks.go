@@ -178,6 +178,22 @@ func (s *view) RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgI
 	return cloneEndpoint(e), nil
 }
 
+// EnableWebhookEndpoint implements ports.WebhookStore.
+func (s *view) EnableWebhookEndpoint(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID) (model.WebhookEndpoint, error) {
+	if err := s.begin(ctx, orgID); err != nil {
+		return model.WebhookEndpoint{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, err := s.endpoint(orgID, id)
+	if err != nil {
+		return model.WebhookEndpoint{}, err
+	}
+	e.Active, e.DisabledReason, e.FailingSince = true, "", time.Time{}
+	s.whEndpoints[id] = e
+	return cloneEndpoint(e), nil
+}
+
 // EnqueueWebhookDeliveries implements ports.WebhookStore.
 func (s *view) EnqueueWebhookDeliveries(ctx context.Context, orgID model.OrgID, ds []model.WebhookDelivery) error {
 	if err := s.begin(ctx, orgID); err != nil {

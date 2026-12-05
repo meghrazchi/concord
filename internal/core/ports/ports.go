@@ -334,6 +334,12 @@ type WebhookStore interface {
 	// endpoint. Errors: ErrNotFound; ErrInvalid for disableAfter <= 0 or a
 	// zero at.
 	RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID, ok bool, at time.Time, disableAfter time.Duration, reason string) (model.WebhookEndpoint, error)
+	// EnableWebhookEndpoint makes the endpoint active again: Active is set,
+	// DisabledReason and FailingSince are cleared (a new failure run starts
+	// from the next failed attempt). Enabling an active endpoint only
+	// clears its failure run. It returns the updated endpoint. Errors:
+	// ErrNotFound.
+	EnableWebhookEndpoint(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID) (model.WebhookEndpoint, error)
 	// EnqueueWebhookDeliveries stores ds in orgID atomically (Attempts and
 	// LastHTTPCode are stored as zero). Errors:
 	// ErrNotFound when an endpoint does not exist in orgID (nothing is

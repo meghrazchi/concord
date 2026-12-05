@@ -135,6 +135,53 @@ func TestDispatchRetriesThenDeadLettersAndDisables(t *testing.T) {
 	}
 }
 
+// TestReplayAfterTheOutageThatDisabledTheEndpoint is the regression test
+// for docs/API.md §5 ("you can replay it once the receiver is fixed"): the
+// 72 h outage that dead-letters a delivery also disables its endpoint, and
+// the replay must still reach the fixed receiver.
+func TestReplayAfterTheOutageThatDisabledTheEndpoint(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.endpoint(f.adminA, "email.delivered")
+	f.publish(f.orgA, model.WebhookEmailDelivered)
+	down := true
+	p := &fakePoster{respond: func(ports.WebhookRequest) (ports.WebhookResponse, error) {
+		if down {
+			return ports.WebhookResponse{StatusCode: 503}, nil
+		}
+		return ports.WebhookResponse{StatusCode: 204}, nil
+	}}
+	d := f.dispatcher(p, DispatcherConfig{})
+	var dead model.WebhookDelivery
+	for range 100 {
+		_, err := d.RunOnce(t.Context())
+		require.NoError(t, err)
+		if dead = f.deliveries(f.orgA, c.Endpoint.ID)[0]; dead.Status != model.WebhookRetrying {
+			break
+		}
+		f.clock.Set(dead.NextRetryAt)
+	}
+	require.Equal(t, model.WebhookDLQ, dead.Status)
+	e, err := f.stores.Webhooks.GetWebhookEndpoint(t.Context(), f.orgA, c.Endpoint.ID)
+	require.NoError(t, err)
+	require.False(t, e.Active, "the outage disabled the endpoint")
+
+	down = false
+	replayed, err := f.svc.Replay(t.Context(), f.adminA, string(dead.ID), idemKey())
+	require.NoError(t, err)
+	n, err := d.RunOnce(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	got, err := f.stores.Webhooks.GetWebhookDelivery(t.Context(), f.orgA, replayed.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.WebhookDelivered, got.Status, "the replay reaches the fixed receiver")
+	assert.Equal(t, string(dead.EventID), p.last().Headers["X-Concord-Event-Id"])
+	e, err = f.stores.Webhooks.GetWebhookEndpoint(t.Context(), f.orgA, c.Endpoint.ID)
+	require.NoError(t, err)
+	assert.True(t, e.Active, "and the endpoint receives new events again")
+	assert.Empty(t, e.DisabledReason)
+}
+
 func TestDispatchRecoversWhenTheEndpointAnswers(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

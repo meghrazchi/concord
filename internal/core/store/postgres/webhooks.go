@@ -210,6 +210,23 @@ func (v *view) RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgI
 	return toEndpoint(&row), nil
 }
 
+// EnableWebhookEndpoint implements ports.WebhookStore.
+func (v *view) EnableWebhookEndpoint(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID) (model.WebhookEndpoint, error) {
+	org, ep, err := endpointKey(orgID, id)
+	if err != nil {
+		return model.WebhookEndpoint{}, err
+	}
+	var row storedb.WebhookEndpoint
+	err = v.tenantCall(ctx, "enable webhook endpoint", orgID, true, func(q *storedb.Queries) error {
+		row, err = q.EnableWebhookEndpoint(ctx, storedb.EnableWebhookEndpointParams{OrgID: org, ID: ep})
+		return err
+	})
+	if err != nil {
+		return model.WebhookEndpoint{}, err
+	}
+	return toEndpoint(&row), nil
+}
+
 // EnqueueWebhookDeliveries implements ports.WebhookStore: every endpoint is
 // checked in orgID, then one batch inserts every row (atomic behind the
 // call's transaction or savepoint).

@@ -66,8 +66,9 @@ type WebhookServiceClient interface {
 	// ListWebhookDeliveries lists the deliveries of one endpoint, newest first.
 	ListWebhookDeliveries(context.Context, *connect.Request[v1.ListWebhookDeliveriesRequest]) (*connect.Response[v1.ListWebhookDeliveriesResponse], error)
 	// ReplayWebhookDelivery queues a new delivery of the same event (same
-	// event ID and payload) to the same endpoint, to be sent right away. The
-	// endpoint must be active.
+	// event ID and payload) to the same endpoint, to be sent right away. A
+	// disabled endpoint is enabled again (the replay says the receiver is
+	// fixed).
 	ReplayWebhookDelivery(context.Context, *connect.Request[v1.ReplayWebhookDeliveryRequest]) (*connect.Response[v1.ReplayWebhookDeliveryResponse], error)
 }
 
@@ -165,8 +166,9 @@ type WebhookServiceHandler interface {
 	// ListWebhookDeliveries lists the deliveries of one endpoint, newest first.
 	ListWebhookDeliveries(context.Context, *connect.Request[v1.ListWebhookDeliveriesRequest]) (*connect.Response[v1.ListWebhookDeliveriesResponse], error)
 	// ReplayWebhookDelivery queues a new delivery of the same event (same
-	// event ID and payload) to the same endpoint, to be sent right away. The
-	// endpoint must be active.
+	// event ID and payload) to the same endpoint, to be sent right away. A
+	// disabled endpoint is enabled again (the replay says the receiver is
+	// fixed).
 	ReplayWebhookDelivery(context.Context, *connect.Request[v1.ReplayWebhookDeliveryRequest]) (*connect.Response[v1.ReplayWebhookDeliveryResponse], error)
 }
 

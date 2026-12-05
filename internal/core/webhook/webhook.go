@@ -40,6 +40,7 @@ const (
 	ActionCreate    = "webhook.create"
 	ActionDelete    = "webhook.delete"
 	ActionReplay    = "webhook.replay"
+	ActionEnable    = "webhook.enable"
 )
 
 // SecretPrefix starts every signing secret.
@@ -271,8 +272,11 @@ func (s *Service) ListDeliveries(ctx context.Context, p model.Principal, rawEndp
 }
 
 // Replay queues a new delivery of the same event (same event ID and
-// payload) to the same endpoint, due at once (webhook:write). The endpoint
-// must be active. The same idempotency key returns the same new delivery.
+// payload) to the same endpoint, due at once (webhook:write). Replaying a
+// delivery of a disabled endpoint enables the endpoint again (a replay says
+// the receiver is fixed; docs/API.md §5): without that, the deliveries
+// dead-lettered by the outage that disabled it could never be replayed. The
+// same idempotency key returns the same new delivery.
 func (s *Service) Replay(ctx context.Context, p model.Principal, rawDeliveryID, idempotencyKey string) (model.WebhookDelivery, error) {
 	if err := requireScope(p, model.ScopeWebhookWrite); err != nil {
 		return model.WebhookDelivery{}, err
@@ -314,7 +318,12 @@ func (s *Service) replay(ctx context.Context, tx ports.Stores, p model.Principal
 		return model.WebhookDelivery{}, fmt.Errorf("webhook: replay: endpoint: %w", err)
 	}
 	if !e.Active {
-		return model.WebhookDelivery{}, model.Invalid("delivery_id", "the endpoint is disabled; create a new endpoint to receive events again")
+		if _, err := tx.Webhooks.EnableWebhookEndpoint(ctx, p.OrgID, e.ID); err != nil {
+			return model.WebhookDelivery{}, fmt.Errorf("webhook: replay: enable the endpoint: %w", err)
+		}
+		if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionEnable}); err != nil {
+			return model.WebhookDelivery{}, err //nolint:wrapcheck // audit errors are already wrapped
+		}
 	}
 	u, err := s.d.IDs.NewUUID()
 	if err != nil {
