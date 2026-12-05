@@ -21,7 +21,7 @@ spec:
         resources: ["pods"]
   matchConditions:
     - name: concord-namespaces
-      expression: "object.metadata.namespace.== 'concord'"
+      expression: "object.metadata.namespace == 'concord'"
   validations:
     - message: "Images must be referenced by digest (repo@sha256:<64 hex>)."
       expression: >-
