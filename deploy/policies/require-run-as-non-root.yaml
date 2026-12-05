@@ -1,0 +1,41 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-run-as-non-root
+  annotations:
+    policies.kyverno.io/title: Require non-root, hardened containers
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Containers run as non-root with a read-only root filesystem, no privilege escalation, all capabilities dropped and the RuntimeDefault seccomp profile (ADR-018, ADR-022). Applies to namespaces named concord*.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: concord-namespaces
+      expression: "object.metadata.namespace.startsWith('concord')"
+  validations:
+    - message: "Pods must set runAsNonRoot: true on the pod or on every container."
+      expression: >-
+        object.spec.?securityContext.?runAsNonRoot.orValue(false) ||
+        object.spec.containers.all(c, c.?securityContext.?runAsNonRoot.orValue(false))
+    - message: "Containers must set readOnlyRootFilesystem: true."
+      expression: >-
+        object.spec.containers.all(c, c.?securityContext.?readOnlyRootFilesystem.orValue(false))
+    - message: "Containers must set allowPrivilegeEscalation: false."
+      expression: >-
+        object.spec.containers.all(c, !c.?securityContext.?allowPrivilegeEscalation.orValue(true))
+    - message: "Containers must drop ALL capabilities."
+      expression: >-
+        object.spec.containers.all(c, c.?securityContext.?capabilities.?drop.orValue([]).exists(d, d == 'ALL'))
+    - message: "The seccomp profile must be RuntimeDefault or Localhost."
+      expression: >-
+        object.spec.?securityContext.?seccompProfile.?type.orValue('') in ['RuntimeDefault', 'Localhost']

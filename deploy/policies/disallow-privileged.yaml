@@ -1,0 +1,34 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-privileged
+  annotations:
+    policies.kyverno.io/title: Disallow privileged containers and host namespaces
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Privileged containers, host namespaces and hostPath volumes are denied in Concord namespaces. The mail pool (hostNetwork) lives in its own namespace, which is not matched (ADR-018).
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: concord-namespaces
+      expression: "object.metadata.namespace.startsWith('concord')"
+  validations:
+    - message: "Privileged containers are not allowed."
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c, !c.?securityContext.?privileged.orValue(false))
+    - message: "hostNetwork, hostPID and hostIPC are not allowed."
+      expression: >-
+        !object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false) && !object.spec.?hostIPC.orValue(false)
+    - message: "hostPath volumes are not allowed."
+      expression: >-
+        object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))

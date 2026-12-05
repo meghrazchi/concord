@@ -1,0 +1,67 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: concord-policies
+policies:
+  - ../require-run-as-non-root.yaml
+  - ../disallow-privileged.yaml
+  - ../require-resource-limits.yaml
+  - ../require-image-digest.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [good]
+    result: pass
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [root]
+    result: fail
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [rw-rootfs]
+    result: fail
+  - policy: require-run-as-non-root
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [no-seccomp]
+    result: fail
+  - policy: disallow-privileged
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [good]
+    result: pass
+  - policy: disallow-privileged
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [privileged]
+    result: fail
+  - policy: disallow-privileged
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [host-net]
+    result: fail
+  - policy: require-resource-limits
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [good]
+    result: pass
+  - policy: require-resource-limits
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [no-limits]
+    result: fail
+  - policy: require-image-digest
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [prod-digest]
+    result: pass
+  - policy: require-image-digest
+    isValidatingPolicy: true
+    kind: Pod
+    resources: [prod-tag]
+    result: fail
