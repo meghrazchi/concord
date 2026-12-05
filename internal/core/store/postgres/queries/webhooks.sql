@@ -16,6 +16,13 @@ WHERE org_id = @org_id
 ORDER BY created_at DESC, id DESC
 LIMIT @row_limit;
 
+-- name: LockOrgWebhookEndpoints :exec
+-- Serializes endpoint creates of one organization until the transaction
+-- ends, so the count before an insert cannot go stale (the limit of
+-- ports.MaxWebhookEndpoints). A hash collision only serializes the creates
+-- of two organizations.
+SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(@lock_key::text, 0));
+
 -- name: CountWebhookEndpoints :one
 SELECT count(*) FROM webhook_endpoints WHERE org_id = @org_id;
 

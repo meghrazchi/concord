@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"slices"
 	"time"
 )
@@ -171,6 +172,12 @@ type OrgEvent struct {
 	// Data is the event's "data" object; it must be JSON-encodable and must
 	// not contain secrets.
 	Data map[string]any
+}
+
+// TooManyWebhookEndpoints is the error of a create beyond the limit of max
+// endpoints per organization (ports.MaxWebhookEndpoints).
+func TooManyWebhookEndpoints(maxEndpoints int) error {
+	return Invalid("url", fmt.Sprintf("the organization already has the maximum of %d endpoints; delete one first", maxEndpoints))
 }
 
 // CheckWebhookEndpoint applies the ports.WebhookStore write rules to e for

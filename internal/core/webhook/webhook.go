@@ -170,13 +170,6 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 }
 
 func (s *Service) create(ctx context.Context, tx ports.Stores, p model.Principal, rawURL string, events []model.WebhookEventType) (Created, error) {
-	n, err := tx.Webhooks.CountWebhookEndpoints(ctx, p.OrgID)
-	if err != nil {
-		return Created{}, fmt.Errorf("webhook: count endpoints: %w", err)
-	}
-	if n >= ports.MaxWebhookEndpoints {
-		return Created{}, model.Invalid("url", fmt.Sprintf("the organization already has the maximum of %d endpoints; delete one first", ports.MaxWebhookEndpoints))
-	}
 	u, err := s.d.IDs.NewUUID()
 	if err != nil {
 		return Created{}, fmt.Errorf("webhook: new id: %w", err)
@@ -193,6 +186,8 @@ func (s *Service) create(ctx context.Context, tx ports.Stores, p model.Principal
 	if e.SecretSealed, err = s.d.Keys.Encrypt(ctx, []byte(secret), SecretAAD(p.OrgID, e.ID)); err != nil {
 		return Created{}, fmt.Errorf("webhook: sealing the secret: %w", err)
 	}
+	// The store enforces ports.MaxWebhookEndpoints atomically with the
+	// insert (a count here could go stale under concurrent creates).
 	if err := tx.Webhooks.CreateWebhookEndpoint(ctx, p.OrgID, e); err != nil {
 		return Created{}, fmt.Errorf("webhook: create: %w", err)
 	}

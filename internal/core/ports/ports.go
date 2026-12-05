@@ -287,8 +287,9 @@ type OutboxStore interface {
 	Ack(ctx context.Context, orgID model.OrgID, messageID model.MessageID) error
 }
 
-// MaxWebhookEndpoints bounds the endpoints of one organization; it also
-// bounds ListSubscribedWebhookEndpoints.
+// MaxWebhookEndpoints bounds the endpoints of one organization
+// (CreateWebhookEndpoint enforces it); it also bounds
+// ListSubscribedWebhookEndpoints.
 const MaxWebhookEndpoints = 20
 
 // MaxWebhookDeliveriesPerEnqueue bounds one EnqueueWebhookDeliveries call.
@@ -304,9 +305,12 @@ const MaxWebhookDeliveriesPerEnqueue = 1000
 // webhook_deliveries adds event_id. A claim moves next_retry_at to the end
 // of its lease, so next_retry_at is both the due time and the lease.
 type WebhookStore interface {
-	// CreateWebhookEndpoint stores e in orgID. Errors: ErrNotFound when the
+	// CreateWebhookEndpoint stores e in orgID. The organization's endpoint
+	// count is checked atomically with the insert: concurrent creates never
+	// exceed MaxWebhookEndpoints. Errors: ErrNotFound when the
 	// organization does not exist; ErrConflict when e.ID exists;
-	// ErrInvalid when ID or URL is empty, e.OrgID != orgID, Events is
+	// ErrInvalid (model.TooManyWebhookEndpoints) when orgID already has
+	// MaxWebhookEndpoints endpoints, or when ID or URL is empty, e.OrgID != orgID, Events is
 	// empty or holds an unknown type, SecretSealed is empty or CreatedAt is
 	// zero.
 	CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e model.WebhookEndpoint) error

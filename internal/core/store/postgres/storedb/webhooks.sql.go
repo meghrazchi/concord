@@ -417,6 +417,19 @@ func (q *Queries) ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpo
 	return items, nil
 }
 
+const lockOrgWebhookEndpoints = `-- name: LockOrgWebhookEndpoints :exec
+SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0))
+`
+
+// Serializes endpoint creates of one organization until the transaction
+// ends, so the count before an insert cannot go stale (the limit of
+// ports.MaxWebhookEndpoints). A hash collision only serializes the creates
+// of two organizations.
+func (q *Queries) LockOrgWebhookEndpoints(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, lockOrgWebhookEndpoints, lockKey)
+	return err
+}
+
 const recordWebhookEndpointHealth = `-- name: RecordWebhookEndpointHealth :one
 WITH run AS (
     SELECT e.id,

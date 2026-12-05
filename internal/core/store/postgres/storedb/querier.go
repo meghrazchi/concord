@@ -72,6 +72,11 @@ type Querier interface {
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpointsParams) ([]WebhookEndpoint, error)
+	// Serializes endpoint creates of one organization until the transaction
+	// ends, so the count before an insert cannot go stale (the limit of
+	// ports.MaxWebhookEndpoints). A hash collision only serializes the creates
+	// of two organizations.
+	LockOrgWebhookEndpoints(ctx context.Context, lockKey string) error
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)

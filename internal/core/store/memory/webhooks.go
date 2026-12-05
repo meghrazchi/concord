@@ -62,6 +62,9 @@ func (s *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e m
 	if _, dup := s.whEndpoints[e.ID]; dup {
 		return conflict("webhook endpoint id")
 	}
+	if len(s.orgEndpoints(orgID)) >= ports.MaxWebhookEndpoints {
+		return fmt.Errorf("memory: %w", model.TooManyWebhookEndpoints(ports.MaxWebhookEndpoints))
+	}
 	s.whEndpoints[e.ID] = cloneEndpoint(e)
 	return nil
 }

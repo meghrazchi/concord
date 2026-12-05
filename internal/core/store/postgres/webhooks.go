@@ -63,8 +63,10 @@ func toDelivery(r *storedb.WebhookDelivery) model.WebhookDelivery {
 	}
 }
 
-// CreateWebhookEndpoint implements ports.WebhookStore. A missing
-// organization fails the foreign key and is reported as not found.
+// CreateWebhookEndpoint implements ports.WebhookStore. A per-organization
+// advisory lock, held until the transaction ends, makes the count and the
+// insert atomic against concurrent creates. A missing organization fails
+// the foreign key and is reported as not found.
 func (v *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e model.WebhookEndpoint) error {
 	if err := v.scope(orgID); err != nil {
 		return err
@@ -81,6 +83,16 @@ func (v *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e m
 		events[i] = string(t)
 	}
 	return v.tenantCall(ctx, "create webhook endpoint", orgID, true, func(q *storedb.Queries) error {
+		if err := q.LockOrgWebhookEndpoints(ctx, "concord.webhook_endpoints:"+org.String()); err != nil {
+			return fmt.Errorf("lock: %w", err)
+		}
+		n, err := q.CountWebhookEndpoints(ctx, org)
+		if err != nil {
+			return fmt.Errorf("count: %w", err)
+		}
+		if n >= ports.MaxWebhookEndpoints {
+			return model.TooManyWebhookEndpoints(ports.MaxWebhookEndpoints)
+		}
 		return q.CreateWebhookEndpoint(ctx, storedb.CreateWebhookEndpointParams{
 			ID: id, OrgID: org, Url: e.URL, Events: events, SigningSecretEnc: e.SecretSealed, IsActive: e.Active,
 			DisabledReason: nullString(e.DisabledReason), FailingSince: nullTime(e.FailingSince), CreatedAt: e.CreatedAt,

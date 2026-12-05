@@ -130,7 +130,7 @@ func TestTransactionViewWithoutRows(t *testing.T) {
 	ok := []string{
 		"create cred", "list creds", "create domain", "list domains", "put dkim", "add sup", "find sups",
 		"list sups", "create msg", "list audit", "enqueue", "claim", "create org",
-		"create endpoint", "list endpoints", "subscribed", "claim deliveries",
+		"list endpoints", "subscribed", "claim deliveries", // create endpoint: its count finds no row
 	}
 	for _, name := range ok {
 		require.NoError(t, errs[name], name)

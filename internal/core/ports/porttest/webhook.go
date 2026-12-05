@@ -43,6 +43,15 @@ func newDelivery(t *testing.T, e *model.WebhookEndpoint, n int) model.WebhookDel
 	}
 }
 
+// newestID returns the ID of orgID's newest endpoint.
+func newestID(t *testing.T, s ports.Stores, orgID model.OrgID) model.WebhookEndpointID {
+	t.Helper()
+	page, err := s.Webhooks.ListWebhookEndpoints(t.Context(), orgID, model.PageRequest{Size: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, page.Items)
+	return page.Items[0].ID
+}
+
 func jsonEqual(t *testing.T, want, got []byte) {
 	t.Helper()
 	var w, g any
@@ -125,6 +134,34 @@ func webhookEndpointCases(t *testing.T, newStores Factory) {
 			mutate(&bad)
 			require.ErrorIs(t, s.Webhooks.CreateWebhookEndpoint(ctx, a.ID, bad), model.ErrInvalid, name)
 		}
+	})
+
+	t.Run("endpoint limit, also under concurrent creates", func(t *testing.T) {
+		s := newStores(t)
+		a, b := newOrg(t, s), newOrg(t, s)
+		ctx := t.Context()
+		for i := range ports.MaxWebhookEndpoints - 2 {
+			storedEndpoint(ctx, t, s, a.ID, i)
+		}
+		errs := race(6, func(i int) error {
+			return s.Webhooks.CreateWebhookEndpoint(ctx, a.ID, newEndpoint(t, a.ID, 100+i))
+		})
+		created := 0
+		for _, err := range errs {
+			if err == nil {
+				created++
+				continue
+			}
+			require.ErrorIs(t, err, model.ErrInvalid, "only the limit refuses a create")
+		}
+		assert.Equal(t, 2, created, "concurrent creates stop exactly at the limit")
+		n, err := s.Webhooks.CountWebhookEndpoints(ctx, a.ID)
+		require.NoError(t, err)
+		assert.Equal(t, ports.MaxWebhookEndpoints, n)
+		require.ErrorIs(t, s.Webhooks.CreateWebhookEndpoint(ctx, a.ID, newEndpoint(t, a.ID, 200)), model.ErrInvalid)
+		storedEndpoint(ctx, t, s, b.ID, 1) // the limit is per organization
+		require.NoError(t, s.Webhooks.DeleteWebhookEndpoint(ctx, a.ID, newestID(t, s, a.ID)))
+		storedEndpoint(ctx, t, s, a.ID, 300) // a delete frees a slot
 	})
 
 	t.Run("subscribed endpoints", func(t *testing.T) {
