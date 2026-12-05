@@ -1,0 +1,115 @@
+package rpc
+
+import (
+	"context"
+	"log/slog"
+
+	"connectrpc.com/connect"
+
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/model"
+)
+
+// DomainUseCases is what the domain handler needs (implemented by
+// *domain.Service).
+type DomainUseCases interface {
+	// Create registers a domain.
+	Create(ctx context.Context, p model.Principal, in domain.CreateInput) (model.Domain, []model.DNSRecord, error)
+	// Get returns a domain.
+	Get(ctx context.Context, p model.Principal, id string) (model.Domain, error)
+	// List lists domains.
+	List(ctx context.Context, p model.Principal, page model.PageRequest) (model.Page[model.Domain], error)
+	// GetDNSPlan returns a domain's records.
+	GetDNSPlan(ctx context.Context, p model.Principal, id string) (model.Domain, []model.DNSRecord, error)
+	// Verify checks a domain's records.
+	Verify(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DNSCheck, error)
+}
+
+// DomainHandler implements corev1connect.DomainServiceHandler.
+type DomainHandler struct {
+	uc  DomainUseCases
+	log *slog.Logger
+}
+
+var _ corev1connect.DomainServiceHandler = (*DomainHandler)(nil)
+
+// NewDomainHandler returns the DomainService handler (log may be nil).
+func NewDomainHandler(uc DomainUseCases, log *slog.Logger) *DomainHandler {
+	return &DomainHandler{uc: uc, log: orDiscard(log)}
+}
+
+// CreateDomain registers a pending domain and returns its DNS plan.
+func (h *DomainHandler) CreateDomain(ctx context.Context, req *connect.Request[corev1.CreateDomainRequest]) (*connect.Response[corev1.CreateDomainResponse], error) {
+	const proc = corev1connect.DomainServiceCreateDomainProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	d, plan, err := h.uc.Create(ctx, p, domain.CreateInput{Name: req.Msg.GetName(), IdempotencyKey: req.Msg.GetIdempotencyKey()})
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.CreateDomainResponse{Domain: identDomain(&d), Records: identRecords(plan)}), nil
+}
+
+// GetDomain returns one domain.
+func (h *DomainHandler) GetDomain(ctx context.Context, req *connect.Request[corev1.GetDomainRequest]) (*connect.Response[corev1.GetDomainResponse], error) {
+	const proc = corev1connect.DomainServiceGetDomainProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSRead)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	d, err := h.uc.Get(ctx, p, req.Msg.GetDomainId())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.GetDomainResponse{Domain: identDomain(&d)}), nil
+}
+
+// ListDomains lists the organization's domains.
+func (h *DomainHandler) ListDomains(ctx context.Context, req *connect.Request[corev1.ListDomainsRequest]) (*connect.Response[corev1.ListDomainsResponse], error) {
+	const proc = corev1connect.DomainServiceListDomainsProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSRead)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	page, err := h.uc.List(ctx, p, identPageRequest(req.Msg.GetPage()))
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	out := make([]*corev1.Domain, len(page.Items))
+	for i := range page.Items {
+		out[i] = identDomain(&page.Items[i])
+	}
+	return connect.NewResponse(&corev1.ListDomainsResponse{Domains: out, Page: identPageResponse(page.NextCursor)}), nil
+}
+
+// GetDNSPlan returns the records to publish.
+func (h *DomainHandler) GetDNSPlan(ctx context.Context, req *connect.Request[corev1.GetDNSPlanRequest]) (*connect.Response[corev1.GetDNSPlanResponse], error) {
+	const proc = corev1connect.DomainServiceGetDNSPlanProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSRead)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	d, plan, err := h.uc.GetDNSPlan(ctx, p, req.Msg.GetDomainId())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.GetDNSPlanResponse{Domain: identDomain(&d), Records: identRecords(plan)}), nil
+}
+
+// VerifyDomain checks the records now.
+func (h *DomainHandler) VerifyDomain(ctx context.Context, req *connect.Request[corev1.VerifyDomainRequest]) (*connect.Response[corev1.VerifyDomainResponse], error) {
+	const proc = corev1connect.DomainServiceVerifyDomainProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	d, checks, err := h.uc.Verify(ctx, p, req.Msg.GetDomainId(), req.Msg.GetIdempotencyKey())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.VerifyDomainResponse{Domain: identDomain(&d), Checks: identChecks(checks)}), nil
+}

@@ -1,0 +1,110 @@
+[
+  {
+    "purpose": "ownership",
+    "type": "TXT",
+    "name": "_concord.acme.com",
+    "value": "concord-verify=abcdefghijklmnopqrstuvwxyz234567",
+    "priority": 0,
+    "ttl": 3600,
+    "required": true
+  },
+  {
+    "purpose": "spf",
+    "type": "TXT",
+    "name": "acme.com",
+    "value": "v=spf1 include:spf.concord.example ~all",
+    "priority": 0,
+    "ttl": 3600,
+    "required": true
+  },
+  {
+    "purpose": "dkim",
+    "type": "TXT",
+    "name": "c202612._domainkey.acme.com",
+    "value": "v=DKIM1; k=rsa; p=MDAwMDAwMDAwMDAw",
+    "priority": 0,
+    "ttl": 3600,
+    "required": true
+  },
+  {
+    "purpose": "dkim",
+    "type": "TXT",
+    "name": "c202612e._domainkey.acme.com",
+    "value": "v=DKIM1; k=ed25519; p=ERERERERERERERERERERERERERERERERERERERERERE=",
+    "priority": 0,
+    "ttl": 3600,
+    "required": true
+  },
+  {
+    "purpose": "dkim",
+    "type": "TXT",
+    "name": "c202609._domainkey.acme.com",
+    "value": "v=DKIM1; k=rsa; p=AQID",
+    "priority": 0,
+    "ttl": 3600,
+    "required": false
+  },
+  {
+    "purpose": "return_path",
+    "type": "CNAME",
+    "name": "bounce.acme.com",
+    "value": "bounce.concord.example",
+    "priority": 0,
+    "ttl": 3600,
+    "required": true
+  },
+  {
+    "purpose": "dmarc",
+    "type": "TXT",
+    "name": "_dmarc.acme.com",
+    "value": "v=DMARC1; p=none; rua=mailto:dmarc@concord.example",
+    "priority": 0,
+    "ttl": 3600,
+    "required": true
+  },
+  {
+    "purpose": "mx",
+    "type": "MX",
+    "name": "acme.com",
+    "value": "mx1.concord.example",
+    "priority": 10,
+    "ttl": 3600,
+    "required": false
+  },
+  {
+    "purpose": "mx",
+    "type": "MX",
+    "name": "acme.com",
+    "value": "mx2.concord.example",
+    "priority": 20,
+    "ttl": 3600,
+    "required": false
+  },
+  {
+    "purpose": "mta_sts",
+    "type": "TXT",
+    "name": "_mta-sts.acme.com",
+    "value": "v=STSv1; id=20261201T100000",
+    "priority": 0,
+    "ttl": 3600,
+    "required": false
+  },
+  {
+    "purpose": "mta_sts",
+    "type": "CNAME",
+    "name": "mta-sts.acme.com",
+    "value": "mta-sts.concord.example",
+    "priority": 0,
+    "ttl": 3600,
+    "required": false
+  },
+  {
+    "purpose": "tls_rpt",
+    "type": "TXT",
+    "name": "_smtp._tls.acme.com",
+    "value": "v=TLSRPTv1; rua=mailto:tlsrpt@concord.example",
+    "priority": 0,
+    "ttl": 3600,
+    "required": false
+  }
+]
