@@ -103,6 +103,22 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 
+	t.Run("concurrent creates with one name", func(t *testing.T) {
+		s := newStores(t)
+		ctx := t.Context()
+		name := unique("race") + ".example"
+		orgs := make([]model.OrgID, raceCount)
+		domains := make([]model.Domain, raceCount)
+		for i := range domains {
+			orgs[i] = newOrg(t, s).ID // different tenants: names are globally unique
+			domains[i] = newDomain(t, orgs[i], i)
+			domains[i].Name = name
+		}
+		exactlyOneWins(t, race(raceCount, func(i int) error {
+			return s.Domains.CreateDomain(ctx, orgs[i], domains[i])
+		}), model.ErrConflict)
+	})
+
 	t.Run("status transitions", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)

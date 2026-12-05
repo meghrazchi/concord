@@ -128,6 +128,24 @@ func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
 		assert.Empty(t, page.Items, "nothing stored for the other organization")
 	})
 
+	t.Run("concurrent creates with one key id", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		keyID := unique("kid")
+		creds := make([]model.Credential, raceCount)
+		for i := range creds {
+			creds[i] = newCredential(t, org.ID, i)
+			creds[i].KeyID = keyID
+		}
+		exactlyOneWins(t, race(raceCount, func(i int) error {
+			return s.Credentials.CreateCredential(ctx, org.ID, creds[i])
+		}), model.ErrConflict)
+		page, err := s.Credentials.ListCredentials(ctx, org.ID, true, model.PageRequest{Size: model.MaxPageSize})
+		require.NoError(t, err)
+		assert.Len(t, page.Items, 1)
+	})
+
 	t.Run("revoke is idempotent", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)

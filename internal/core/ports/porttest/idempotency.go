@@ -54,6 +54,31 @@ func RunIdempotencyStoreSuite(t *testing.T, newStores Factory) {
 			"completed results are never released")
 	})
 
+	t.Run("concurrent reservations are atomic", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		type result struct {
+			rec      model.IdempotencyRecord
+			reserved bool
+			err      error
+		}
+		results := race(raceCount, func(int) result {
+			rec, reserved, err := s.Idempotency.Reserve(ctx, org.ID, "SendMessage", "same", hashA, at(0), lease)
+			return result{rec, reserved, err}
+		})
+		wins := 0
+		for i := range results {
+			r := &results[i]
+			require.NoError(t, r.err)
+			assert.Equal(t, model.IdempotencyInProgress, r.rec.State)
+			if r.reserved {
+				wins++
+			}
+		}
+		assert.Equal(t, 1, wins, "exactly one concurrent Reserve gets reserved == true")
+	})
+
 	t.Run("different request with same key conflicts", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)

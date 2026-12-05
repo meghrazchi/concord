@@ -122,32 +122,22 @@ func TestReturnedValuesAreCopies(t *testing.T) {
 	assert.Equal(t, "x@example.org", gm2.Recipients[0].Email)
 }
 
+// TestConcurrentAccess mixes writes and reads under -race. Atomicity of
+// uniqueness rules and reservations is checked by the contract suites.
 func TestConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	s := memory.New()
 	ctx := t.Context()
 	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
 	var wg sync.WaitGroup
-	reserved := make(chan bool, 64)
 	for i := range 64 {
 		wg.Go(func() {
 			_ = s.CreateCredential(ctx, "org_a", model.Credential{ID: model.CredentialID(fmt.Sprintf("key_%d", i)), OrgID: "org_a", KeyID: fmt.Sprintf("k%d", i), CreatedAt: time.Unix(int64(i), 0)})
 			_, _ = s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 5})
-			_, ok, err := s.Reserve(ctx, "org_a", "SendMessage", "same", model.RequestHash{1}, time.Unix(0, 0), time.Hour)
-			if err == nil {
-				reserved <- ok
-			}
+			_, _, _ = s.Reserve(ctx, "org_a", "SendMessage", fmt.Sprintf("k%d", i%8), model.RequestHash{1}, time.Unix(0, 0), time.Hour)
 		})
 	}
 	wg.Wait()
-	close(reserved)
-	wins := 0
-	for ok := range reserved {
-		if ok {
-			wins++
-		}
-	}
-	assert.Equal(t, 1, wins, "exactly one concurrent reservation wins")
 	page, err := s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 64)

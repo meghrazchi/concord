@@ -119,6 +119,22 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 		assert.Empty(t, page.Items, "nothing stored for the other organization")
 	})
 
+	t.Run("concurrent adds of one entry", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		entries := make([]model.Suppression, raceCount)
+		for i := range entries {
+			entries[i] = newSuppression(t, org.ID, "race@example.org", model.StreamMarketing, model.SuppressUnsubscribed, i)
+		}
+		exactlyOneWins(t, race(raceCount, func(i int) error {
+			return s.Suppressions.AddSuppression(ctx, org.ID, entries[i])
+		}), model.ErrConflict)
+		page, err := s.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{}, model.PageRequest{Size: model.MaxPageSize})
+		require.NoError(t, err)
+		assert.Len(t, page.Items, 1)
+	})
+
 	t.Run("remove", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)

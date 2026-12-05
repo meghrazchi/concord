@@ -9,7 +9,10 @@
 //
 // The suites cover happy paths, not-found and conflict errors, tenant
 // isolation (organization B can never read or modify organization A's
-// data), pagination limits and idempotency semantics. Times used by the
+// data), pagination limits, idempotency semantics, and atomicity under
+// concurrency: racing creates that hit a uniqueness rule, and racing
+// idempotency reservations, must let exactly one caller win. A driver with a
+// check-then-insert race fails these cases (run them with -race). Times used by the
 // suites are UTC and microsecond-aligned so that SQL drivers round-trip them
 // exactly.
 package porttest
@@ -17,6 +20,7 @@ package porttest
 import (
 	"crypto/rand"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,4 +125,38 @@ func collect[T any](t *testing.T, size int, list func(model.PageRequest) (model.
 	}
 	require.FailNow(t, "pagination did not terminate")
 	return nil
+}
+
+// raceCount is the number of concurrent callers in the race cases.
+const raceCount = 32
+
+// race runs fn(0..n-1) concurrently, releasing every goroutine at once, and
+// returns the results in call order. fn must not call t.FailNow.
+func race[T any](n int, fn func(i int) T) []T {
+	out := make([]T, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			out[i] = fn(i)
+		})
+	}
+	close(start)
+	wg.Wait()
+	return out
+}
+
+// exactlyOneWins checks that one error is nil and every other matches loser.
+func exactlyOneWins(t *testing.T, errs []error, loser error) {
+	t.Helper()
+	wins := 0
+	for _, err := range errs {
+		if err == nil {
+			wins++
+			continue
+		}
+		require.ErrorIs(t, err, loser)
+	}
+	assert.Equal(t, 1, wins, "exactly one concurrent caller wins")
 }

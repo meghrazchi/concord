@@ -44,6 +44,18 @@ func RunOrganizationStoreSuite(t *testing.T, newStores Factory) {
 		require.ErrorIs(t, s.Organizations.CreateOrganization(t.Context(), dupSlug), model.ErrConflict)
 	})
 
+	t.Run("concurrent creates with one slug", func(t *testing.T) {
+		s := newStores(t)
+		slug := unique("race-")
+		orgs := make([]model.Organization, raceCount)
+		for i := range orgs {
+			orgs[i] = model.Organization{ID: missingOrg(t), Slug: slug, Name: "Race", CreatedAt: base}
+		}
+		exactlyOneWins(t, race(raceCount, func(i int) error {
+			return s.Organizations.CreateOrganization(t.Context(), orgs[i])
+		}), model.ErrConflict)
+	})
+
 	t.Run("invalid", func(t *testing.T) {
 		s := newStores(t)
 		require.ErrorIs(t, s.Organizations.CreateOrganization(t.Context(), model.Organization{Slug: "x"}), model.ErrInvalid)
