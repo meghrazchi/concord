@@ -6,7 +6,8 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ### Added
 
-- Valkey rate limiter (`CONCORD_RATELIMIT_DRIVER=valkey`, ADR-004): each check is one atomic Lua round trip (`EVALSHA` with `EVAL` fallback) over fixed-window counters under `rl:` keys that expire at their reset, so quotas hold across replicas. Configured by `CONCORD_VALKEY_URL`, `_POOL_SIZE`, `_TIMEOUT` and `_DIAL_TIMEOUT`; production requires TLS and a password. Failures fail closed within the call timeout, a breaker refuses at once after repeated failures, and `/readyz` checks Valkey.
+- Valkey rate limiter (`CONCORD_RATELIMIT_DRIVER=valkey`, ADR-004): each check is one atomic Lua round trip (`EVALSHA` with `EVAL` fallback) over fixed-window counters under `rl:` keys that expire at their reset, so quotas hold across replicas. Configured by `CONCORD_VALKEY_URL`, `_POOL_SIZE`, `_TIMEOUT` and `_DIAL_TIMEOUT`; production requires TLS and a password. Failures fail closed within the call timeout, and a breaker refuses at once after repeated failures. `/readyz` reports Valkey as an advisory `ratelimit` check (`degraded`, not failing), because an outage refuses sends but must not pull the whole Mail Core out of service. The check runs the rate-limit script, so it also catches refused writes. URL query parameters other than `db` and `skip_verify` are refused (no Sentinel, Cluster or extra addresses). ADR-031 records the fixed-window, one-script-per-gate design.
+- `/readyz` advisory checks (`health.Checker.RegisterAdvisory`): reported as `degraded` without failing readiness.
 - `concord_ratelimit_decisions_total` (by driver and decision: allowed, denied, invalid, error) and `concord_ratelimit_check_duration_seconds`.
 - Valkey 8 in the local compose stack; `concord-core` uses it for rate limits.
 

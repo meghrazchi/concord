@@ -212,6 +212,11 @@ func (g SuppressionGate) Check(ctx context.Context, e *Evaluation) error {
 }
 
 // consume takes n units of key; a refusal carries retry_after metadata.
+//
+// Units are not returned when a later gate refuses the send or the limiter
+// fails, and a limiter call that times out may still have consumed on the
+// server. Both over-count, which fails closed; checking every limit in one
+// call that consumes only if all allow is the follow-up of ADR-031.
 func consume(ctx context.Context, l ports.RateLimiter, key string, limit ports.RateLimit, n int, r reason.Reason, what string) error {
 	if limit.Limit <= 0 || n > limit.Limit {
 		return reject(r, "this message has more recipients than the "+what+" allows ("+strconv.Itoa(max(limit.Limit, 0))+")")
