@@ -7,11 +7,13 @@ import (
 	"net"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/meghrazchi/concord/internal/core/app"
+	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
 )
@@ -35,6 +37,63 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, "memory", cfg.RateLimitDriver)
 	assert.Empty(t, cfg.DispatchDriver)
 	assert.Empty(t, cfg.KeysDriver)
+	assert.Empty(t, cfg.DatabaseURL)
+	assert.Equal(t, int32(20), cfg.DatabaseMaxConns)
+	assert.Equal(t, int32(0), cfg.DatabaseMinConns)
+	assert.Equal(t, 30*time.Minute, cfg.DatabaseMaxConnLifetime)
+	assert.Equal(t, 5*time.Minute, cfg.DatabaseMaxConnIdleTime)
+	assert.Equal(t, 5*time.Second, cfg.DatabaseStatementTimeout)
+	assert.Equal(t, 5*time.Second, cfg.DatabaseConnectTimeout)
+}
+
+func TestConfigDatabase(t *testing.T) {
+	t.Parallel()
+	const url = "postgres://concord_app:s3cret-pw@db.internal:5432/concord"
+	pg := func(extra map[string]string) map[string]string {
+		env := map[string]string{"CONCORD_STORE_DRIVER": "postgres", "CONCORD_DATABASE_URL": url}
+		for k, v := range extra {
+			env[k] = v
+		}
+		return env
+	}
+	cases := map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"store without url": {map[string]string{"CONCORD_STORE_DRIVER": "postgres"}, "CONCORD_DATABASE_URL: is required"},
+		"blob without url":  {map[string]string{"CONCORD_BLOB_DRIVER": "postgres"}, "CONCORD_DATABASE_URL: is required"},
+		"blank url":         {pg(map[string]string{"CONCORD_DATABASE_URL": "  "}), "CONCORD_DATABASE_URL: is required"},
+		"bad url": {
+			pg(map[string]string{"CONCORD_DATABASE_URL": "postgres://u:s3cret-pw@[::1"}), "CONCORD_DATABASE_URL: is not a valid",
+		},
+		"zero max conns":     {pg(map[string]string{"CONCORD_DATABASE_MAX_CONNS": "0"}), "CONCORD_DATABASE_MAX_CONNS"},
+		"huge max conns":     {pg(map[string]string{"CONCORD_DATABASE_MAX_CONNS": "5000"}), "CONCORD_DATABASE_MAX_CONNS"},
+		"negative min conns": {pg(map[string]string{"CONCORD_DATABASE_MIN_CONNS": "-1"}), "CONCORD_DATABASE_MIN_CONNS"},
+		"min above max": {
+			pg(map[string]string{"CONCORD_DATABASE_MIN_CONNS": "30"}), "CONCORD_DATABASE_MIN_CONNS",
+		},
+		"zero lifetime":  {pg(map[string]string{"CONCORD_DATABASE_MAX_CONN_LIFETIME": "0s"}), "CONCORD_DATABASE_MAX_CONN_LIFETIME"},
+		"zero idle":      {pg(map[string]string{"CONCORD_DATABASE_MAX_CONN_IDLE_TIME": "0s"}), "CONCORD_DATABASE_MAX_CONN_IDLE_TIME"},
+		"zero statement": {pg(map[string]string{"CONCORD_DATABASE_STATEMENT_TIMEOUT": "0s"}), "CONCORD_DATABASE_STATEMENT_TIMEOUT"},
+		"zero connect":   {pg(map[string]string{"CONCORD_DATABASE_CONNECT_TIMEOUT": "-1s"}), "CONCORD_DATABASE_CONNECT_TIMEOUT"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := load(t, tc.env)
+			require.ErrorIs(t, err, config.ErrInvalid)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.NotContains(t, err.Error(), "s3cret-pw", "the URL must never be echoed")
+		})
+	}
+
+	cfg, err := load(t, pg(map[string]string{"CONCORD_BLOB_DRIVER": "postgres", "CONCORD_DATABASE_MAX_CONNS": "8", "CONCORD_DATABASE_MIN_CONNS": "2"}))
+	require.NoError(t, err)
+	assert.Equal(t, int32(8), cfg.DatabaseMaxConns)
+	assert.Equal(t, int32(2), cfg.DatabaseMinConns)
+
+	_, err = load(t, map[string]string{"CONCORD_DATABASE_MAX_CONNS": "0"})
+	require.NoError(t, err, "database variables are not checked without a postgres driver")
 }
 
 func TestConfigValidation(t *testing.T) {
@@ -69,7 +128,10 @@ func TestConfigValidation(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
-	_, err := load(t, map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3"})
+	_, err := load(t, map[string]string{
+		"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3",
+		"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord",
+	})
 	require.NoError(t, err, "postgres, valkey and s3 are valid names in prod")
 }
 
@@ -109,7 +171,9 @@ func TestBuildErrors(t *testing.T) {
 		unavailable bool
 		want        string
 	}{
-		"postgres not yet":   {app.Config{StoreDriver: "postgres"}, true, "CONCORD_STORE_DRIVER=postgres"},
+		"postgres no url":    {app.Config{StoreDriver: "postgres"}, false, "CONCORD_DATABASE_URL"},
+		"postgres blob url":  {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "postgres"}, false, "CONCORD_DATABASE_URL"},
+		"postgres then fail": {app.Config{StoreDriver: "postgres", DatabaseURL: unreachable}, false, "CONCORD_RATELIMIT_DRIVER"},
 		"unknown store":      {app.Config{StoreDriver: "x"}, false, "CONCORD_STORE_DRIVER"},
 		"nats not yet":       {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", DispatchDriver: "nats"}, true, "CONCORD_DISPATCH_DRIVER=nats"},
 		"inline not yet":     {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", DispatchDriver: "inline"}, true, "CONCORD_DISPATCH_DRIVER=inline"},
@@ -136,6 +200,31 @@ func TestBuildErrors(t *testing.T) {
 				require.NotErrorIs(t, err, app.ErrDriverUnavailable)
 			}
 		})
+	}
+}
+
+// unreachable is a PostgreSQL URL nothing listens on.
+const unreachable = "postgres://concord_app:pw@127.0.0.1:1/concord?connect_timeout=1"
+
+func TestBuildPostgres(t *testing.T) {
+	t.Parallel()
+	for _, cfg := range []app.Config{
+		{StoreDriver: "postgres", RateLimitDriver: "memory", BlobDriver: "postgres", DatabaseURL: unreachable},
+		{StoreDriver: "postgres", RateLimitDriver: "memory", BlobDriver: "memory", DatabaseURL: unreachable, DatabaseStatementTimeout: time.Second},
+		{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "postgres", DatabaseURL: unreachable},
+	} {
+		d, err := app.Build(t.Context(), cfg)
+		require.NoError(t, err, "the pool connects lazily")
+		require.NotNil(t, d.Blobs)
+		require.NotNil(t, d.Stores.Organizations)
+		require.NotNil(t, d.Stores.Outbox)
+		require.NotNil(t, d.Tx)
+		if cfg.StoreDriver == "postgres" {
+			err := d.StorePinger.Ping(t.Context())
+			require.ErrorIs(t, err, model.ErrUnavailable)
+			assert.NotContains(t, err.Error(), "pw@")
+		}
+		require.NoError(t, d.Close(t.Context()))
 	}
 }
 
@@ -184,8 +273,17 @@ func TestMainConfigAndBuildErrors(t *testing.T) {
 	assert.Contains(t, stderr.String(), "concord-core: ")
 	assert.Contains(t, stderr.String(), "CONCORD_STORE_DRIVER")
 
+	stderr.Reset()
 	env = baseEnv()
 	env["CONCORD_STORE_DRIVER"] = "postgres"
+	code = app.Main(t.Context(), app.Options{Program: service.Program{Environ: env, Stderr: &stderr}})
+	assert.Equal(t, service.ExitConfigError, code)
+	assert.Contains(t, stderr.String(), "CONCORD_DATABASE_URL")
+
+	env = baseEnv()
+	env["CONCORD_STORE_DRIVER"] = "postgres"
+	env["CONCORD_DATABASE_URL"] = unreachable
+	env["CONCORD_RATELIMIT_DRIVER"] = "valkey"
 	code = app.Main(t.Context(), app.Options{Program: service.Program{Environ: env, Stdout: io.Discard}})
 	assert.Equal(t, service.ExitRuntime, code)
 }
