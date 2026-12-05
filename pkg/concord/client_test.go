@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -692,6 +693,7 @@ func Example() {
 
 func FuzzParseRetryAfter(f *testing.F) {
 	f.Add("5")
+	f.Add("27700000000") // overflowed time.Duration before saturation
 	f.Add("Wed, 21 Oct 2026 07:28:00 GMT")
 	f.Add("")
 	f.Fuzz(func(t *testing.T, s string) {
@@ -699,4 +701,13 @@ func FuzzParseRetryAfter(f *testing.F) {
 			t.Fatalf("negative duration for %q", s)
 		}
 	})
+}
+
+func TestParseRetryAfterSaturates(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{"27700000000", "9223372036854775807"} {
+		d := parseRetryAfter(v, time.Unix(0, 0))
+		assert.Equal(t, time.Duration(math.MaxInt64), d, v)
+		assert.Greater(t, d, maxRetryAfter, "never retried")
+	}
 }
