@@ -365,6 +365,11 @@ func (w *writer) add(ctx context.Context, it attributed) error {
 	w.out.recorded++
 	if msg.known[evID] {
 		w.out.tallies = append(w.out.tallies, tally{kind: r.Kind, outcome: "duplicate"})
+		// The tenant suppression committed with the event, but the
+		// platform-wide one is written after the commit and may be missing
+		// (a failed write or a crash in between): queue it again. Its
+		// derived ID makes the retry idempotent.
+		w.globalOnly(r, rcpt, class, at)
 		return nil
 	}
 	msg.known[evID] = true
@@ -437,17 +442,25 @@ func (w *writer) suppress(r *Result, m *model.Message, rcpt string, class *bounc
 	case class != nil && class.Scope != bounce.ScopeNone:
 		base.Reason, base.Stream = model.SuppressHardBounce, model.StreamAll
 		base.Detail = detail("hard bounce", class.Enhanced)
-		if class.Scope == bounce.ScopeGlobal {
-			g := base
-			g.OrgID = ""
-			g.ID = model.NewSuppressionID(derivedID(w.org, r.EventKey, "global"))
-			w.out.globals = append(w.out.globals, g)
-		}
+		w.globalOnly(r, rcpt, class, at)
 	default:
 		return
 	}
 	base.ID = model.NewSuppressionID(derivedID(w.org, r.EventKey, "suppression"))
 	w.sups = append(w.sups, base)
+}
+
+// globalOnly queues the platform-wide suppression of an invalid address
+// (an RFC 3463 X.1.x hard bounce); other results call for none.
+func (w *writer) globalOnly(r *Result, rcpt string, class *bounce.Classification, at time.Time) {
+	if r.Kind == KindFeedback || class == nil || class.Scope != bounce.ScopeGlobal {
+		return
+	}
+	w.out.globals = append(w.out.globals, model.Suppression{
+		ID:    model.NewSuppressionID(derivedID(w.org, r.EventKey, "global")),
+		Email: rcpt, Reason: model.SuppressHardBounce, Stream: model.StreamAll,
+		Detail: detail("hard bounce", class.Enhanced), CreatedAt: at,
+	})
 }
 
 // flush appends the events, then adds the tenant suppressions; an existing

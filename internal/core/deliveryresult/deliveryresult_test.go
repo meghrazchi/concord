@@ -332,3 +332,34 @@ func TestNewRequiresDeps(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, model.ErrInvalid)
 }
+
+// TestRecordReplayRestoresLostGlobalSuppression guards the window between
+// the tenant commit and the platform-wide write: a replay of the batch, now
+// a duplicate in the timeline, must still write the global entry.
+func TestRecordReplayRestoresLostGlobalSuppression(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	res := []deliveryresult.Result{{
+		EventKey: "hb-lost", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 1),
+		Recipient: "bo@example.org", SMTPCode: 550, Enhanced: "5.1.1", Diagnostic: "user unknown",
+	}}
+	broken, err := deliveryresult.New(deliveryresult.Deps{
+		Tx: f.store, Suppressions: failingSups{SuppressionStore: f.store, failOn: "global"},
+		Codec: f.codec, Clock: f.clock, Logger: slog.New(slog.DiscardHandler),
+	})
+	require.NoError(t, err)
+	_, err = broken.Record(t.Context(), res)
+	require.ErrorIs(t, err, model.ErrUnavailable, "the MTA must redeliver")
+	require.Len(t, f.events(t, orgA, msgA), 1, "the tenant transaction committed")
+	_, err = f.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
+	require.ErrorIs(t, err, model.ErrNotFound)
+
+	sum, err := f.svc.Record(t.Context(), res)
+	require.NoError(t, err)
+	assert.Equal(t, deliveryresult.Summary{Recorded: 1}, sum)
+	assert.Len(t, f.events(t, orgA, msgA), 1, "the replay adds no event")
+	global, err := f.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
+	require.NoError(t, err, "the replay writes the platform-wide suppression")
+	assert.Empty(t, global.OrgID)
+	assert.Equal(t, model.SuppressHardBounce, global.Reason)
+}
