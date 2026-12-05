@@ -27,6 +27,17 @@ git rev-parse --verify -q "$base" >/dev/null || base="$(git rev-list --max-paren
 changed="$( { git diff --name-only "$base"...HEAD; git diff --name-only HEAD; } | sort -u)"
 touches() { $all || grep -Eq "$1" <<<"$changed"; }
 
+# Resources first: a full disk makes Go report "build failed" and Docker
+# fail in unrelated ways, which reads as a code problem.
+min_free_gb="${PREFLIGHT_MIN_FREE_GB:-3}"
+cache="$(go env GOCACHE 2>/dev/null || echo "$HOME")"
+free_kb="$(df -Pk "$(dirname "$cache")" | awk 'NR==2 {print $4}')"
+if (( free_kb < min_free_gb * 1024 * 1024 )); then
+  echo "!! preflight: only $((free_kb / 1024)) MiB free on the Go cache's disk (need ${min_free_gb} GiB)." >&2
+  echo "   Free space first, for example: go clean -cache (it is rebuilt on demand)." >&2
+  exit 1
+fi
+
 failed=()
 step() {
   local name="$1"; shift

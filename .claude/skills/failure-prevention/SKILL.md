@@ -83,6 +83,8 @@ next one.
 | Hook rewrites generated output | A formatter hook reformats committed generated code, so the regenerate-and-diff check fails later | Every rewriting hook excludes generated paths (`gen/**`, `storedb/**`); preflight regenerates buf and sqlc output and diffs it |
 | Partial failure recorded as success | A retried step skips what its failed run left half-done (`CREATE INDEX CONCURRENTLY IF NOT EXISTS` skipping the INVALID index a timeout left) | Make the retry repair the leftover, and a post-condition check that fails while the leftover exists (`Migrate` refuses invalid indexes) |
 | Test depends on chance | A test passes alone and fails in a later run (it assumed list order, timing or map iteration) | Assert on identity, not position; preflight and CI repeat the changed packages' tests in random order (`-shuffle=on -count=10`) |
+| Resource exhaustion reported as a code failure | "build failed" or a container error with no code cause (a full disk) | Check the resource before the checks run and fail with the resource named and the fix (preflight's free-disk check) |
+| Cleanup runs after a failed step | A branch, worktree or file is deleted although the push or merge before it failed (a pull request closed unmerged) | Destructive cleanup goes through a script that verifies the precondition itself (`scripts/cleanup-merged.sh` deletes only branches contained in the remote target) |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because
 policies were never run locally (unexecuted DSL). The tools adapter wrote a
