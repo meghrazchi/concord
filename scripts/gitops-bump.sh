@@ -27,7 +27,7 @@ registry="$(tr '[:upper:]' '[:lower:]' <<<"$registry")"
 digest_for() {
   local svc="$1" ref
   if [[ -n "${IMAGE_REFS_FILE:-}" ]]; then
-    ref="$(grep -E "/cmd/${svc}[:@]" "$IMAGE_REFS_FILE" | head -n1 || true)"
+    ref="$(grep -E "/(cmd/)?${svc}(-[0-9a-f]{32})?[:@]" "$IMAGE_REFS_FILE" | head -n1 || true)"
     [[ "$ref" == *@sha256:* ]] && { echo "${ref##*@}"; return; }
   fi
   command -v crane >/dev/null 2>&1 || { echo "gitops-bump: need IMAGE_REFS_FILE or crane to resolve digests" >&2; return 1; }
@@ -41,8 +41,13 @@ for svc in $services; do
   digest="$(digest_for "$svc")"
   [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "gitops-bump: bad digest for $svc" >&2; exit 1; }
   tmp="$(mktemp)"
-  # Replace the image.digest and image.tag lines in place; the file layout is owned by deploy/gitops.
-  sed -E "s#^([[:space:]]*digest:).*#\1 ${digest}#; s#^([[:space:]]*tag:).*#\1 ${version}#" "$file" >"$tmp"
+  # Rewrite digest and tag only inside the top-level "image:" block (a line
+  # starting in column 0 ends the block), so unrelated keys are untouched.
+  awk -v digest="$digest" -v tag="$version" '
+    /^[^[:space:]#]/ { in_image = ($0 ~ /^image:/) }
+    in_image && /^[[:space:]]+digest:/ { sub(/digest:.*/, "digest: " digest) }
+    in_image && /^[[:space:]]+tag:/ { sub(/tag:.*/, "tag: " tag) }
+    { print }' "$file" >"$tmp"
   cat "$tmp" >"$file"
   rm -f "$tmp"
   echo "bumped $svc -> $version ($digest)"

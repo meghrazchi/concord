@@ -26,8 +26,8 @@ if compgen -G "deploy/charts/*/Chart.yaml" >/dev/null; then
       rendered="$(helm template "$name" "$c" 2>/dev/null)" || { fail "$name renders"; continue; }
       reps="$(awk '/^kind: Deployment/{d=1} d&&/^  replicas:/{print $2; exit}' <<<"$rendered")"
       if [[ "${reps:-0}" -ge 2 ]]; then pass "$name replicas >= 2"; else fail "$name replicas >= 2 (got ${reps:-none})"; fi
-      grep -q '^kind: PodDisruptionBudget' <<<"$rendered" && pass "$name has PodDisruptionBudget" || fail "$name has PodDisruptionBudget"
-      grep -q 'requests:' <<<"$rendered" && pass "$name has resource requests" || fail "$name has resource requests"
+      if grep -q '^kind: PodDisruptionBudget' <<<"$rendered"; then pass "$name has PodDisruptionBudget"; else fail "$name has PodDisruptionBudget"; fi
+      if grep -q 'requests:' <<<"$rendered"; then pass "$name has resource requests"; else fail "$name has resource requests"; fi
     done
   else
     skip "chart replica/PDB/requests checks (helm missing)"

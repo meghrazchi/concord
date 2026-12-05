@@ -19,13 +19,17 @@ path="deploy/gitops/envs/$env_name"
 [[ -d "$path" ]] || { echo "gitops-pr: not configured: $path does not exist" >&2; exit 3; }
 command -v gh >/dev/null 2>&1 || { echo "gitops-pr: gh is required" >&2; exit 1; }
 
-if git diff --quiet -- "$path"; then
+if [[ -z "$(git status --porcelain -- "$path")" ]]; then
   echo "gitops-pr: no changes under $path, nothing to do"
   exit 0
 fi
 
 branch="chore/gitops-${env_name}-${version}"
 base="${GITOPS_BASE_BRANCH:-main}"
+# CI-only script: it moves the checkout to the bump branch and restores the
+# original ref on exit so a local caller is not left stranded.
+orig_ref="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
+trap 'git checkout --quiet "$orig_ref" || true' EXIT
 git checkout -B "$branch"
 git add -- "$path"
 git commit -m "chore(gitops): bump ${env_name} to ${version}"
