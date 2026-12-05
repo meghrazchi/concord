@@ -93,14 +93,44 @@ Details and the full record list are in [DNS.md](./DNS.md).
 
 ## 5. Webhooks
 
-Create an endpoint with `POST /v1/webhooks` (`url`, `events[]`). Concord signs every delivery:
+Register an endpoint with `POST /v1/webhooks` (scope `webhook:write`, `Idempotency-Key` required):
 
-```http
-X-Concord-Signature: t=1767225600,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
-X-Concord-Event-Id: evt_01JE…
+```json
+{ "url": "https://hooks.example.com/concord", "events": ["email.delivered", "email.bounced"] }
 ```
 
-Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, compare in constant time with `v1`, and reject timestamps older than 5 minutes. Use `X-Concord-Event-Id` to de-duplicate; delivery is at least once.
+The `201` response holds the `endpoint` and its `signing_secret` (`whsec_...`). The secret is shown only once; a retry with the same `Idempotency-Key` returns it again. An organization can have at most 20 endpoints.
+
+| Endpoint | Scope | Purpose |
+| :--- | :--- | :--- |
+| `POST /v1/webhooks` | `webhook:write` | Register an endpoint |
+| `GET /v1/webhooks` | `webhook:read` | List endpoints, newest first (`limit`, `cursor`) |
+| `DELETE /v1/webhooks/{id}` | `webhook:write` | Delete an endpoint and its deliveries (`204`) |
+| `GET /v1/webhooks/{id}/deliveries` | `webhook:read` | List an endpoint's deliveries with `status` (`pending`, `retrying`, `delivered`, `dlq`), `attempts`, `last_http_code` and `next_retry_at` |
+| `POST /v1/webhooks/deliveries/{id}/replay` | `webhook:write` | Queue the same event again as a new delivery (`202`, `Idempotency-Key` required) |
+
+Every delivery is a `POST` with a JSON body and these headers:
+
+```http
+Content-Type: application/json
+User-Agent: Concord-Webhooks/1
+X-Concord-Signature: t=1767225600,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
+X-Concord-Event-Id: evt_01JE…
+X-Concord-Event-Type: email.delivered
+X-Concord-Delivery-Id: whd_01JE…
+```
+
+```json
+{
+  "id": "evt_01JE…",
+  "type": "email.delivered",
+  "version": "2026-12-01",
+  "created_at": "2026-12-01T10:00:00Z",
+  "data": { "message_id": "msg_01JE…", "recipient": "user@example.org", "smtp_code": 250, "detail": "2.0.0 OK" }
+}
+```
+
+Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, using the whole `whsec_...` string as the key. Compare it in constant time with `v1`, and reject timestamps more than 5 minutes away. The Go SDK does this with `concord.VerifyWebhook(secret, header, body, time.Now(), 0)`; `pkg/webhook.Middleware` wraps it for `net/http`. Delivery is at least once: de-duplicate with `X-Concord-Event-Id`. It stays the same across retries and replays, while `X-Concord-Delivery-Id` changes on a replay. The event ID is the one returned by `GET /v1/messages/{id}/events`.
 
 | Event | When |
 | :--- | :--- |
@@ -112,9 +142,11 @@ Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, compare in constant t
 | `domain.verified`, `domain.dns_degraded` | Domain status changes |
 | `sending.paused`, `sending.resumed` | A circuit breaker tripped or was cleared |
 
-- Respond with any `2xx` within 10 s. Other responses retry at 10 s, 1 min, 10 min, 1 h, 6 h, then move to the dead-letter queue after 72 h.
-- Replay from the console or `POST /v1/webhooks/deliveries/{id}/replay`.
-- Endpoint URLs must be HTTPS on a public address; private and link-local ranges are refused. An endpoint that fails for 72 h is disabled and the organization is notified.
+Message events are delivered as soon as the core records them. The tracking, inbound, domain and sending events can be subscribed to now, and are delivered once their producers exist.
+
+- Respond with any `2xx` within 10 s. Redirects are not followed and count as failures. Other responses and timeouts are retried 10 s, 1 min, 10 min, 1 h and then every 6 h after each failed attempt. A delivery still failing 72 h after it was created moves to the dead-letter queue (`dlq`). You can replay it once the receiver is fixed.
+- Endpoint URLs must be `https` without credentials or a fragment. The host must resolve only to public addresses: loopback, private, link-local (including cloud metadata), CGNAT, multicast and reserved IPv4 and IPv6 ranges are refused. Concord checks this when the endpoint is created, and again on every connection, so a host cannot later re-point to an internal address.
+- An endpoint whose deliveries keep failing for 72 h is disabled (`active: false`, `disabled_reason`). Its queued deliveries move to the dead-letter queue, and new events are no longer queued for it. To resume, create a new endpoint.
 
 ## 6. Sandbox
 
