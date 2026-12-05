@@ -1,0 +1,267 @@
+package policy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/platform/reason"
+)
+
+// BindingGate enforces the credential's bindings: AllowedFrom (the only
+// sender address, header and envelope) and DomainID (the only domain).
+type BindingGate struct {
+	// Domains loads the bound domain.
+	Domains DomainReader
+}
+
+// Name implements Gate.
+func (BindingGate) Name() string { return "binding" }
+
+// Check implements Gate.
+func (g BindingGate) Check(ctx context.Context, e *Evaluation) error {
+	p := e.Input.Principal
+	if p.AllowedFrom != "" {
+		allowed, err := model.NormalizeEmail(p.AllowedFrom)
+		if err != nil || !strings.EqualFold(allowed, e.Input.From) ||
+			(e.Input.EnvelopeFrom != "" && !strings.EqualFold(allowed, e.Input.EnvelopeFrom)) {
+			return reject(reason.DomainNotAligned, "this key may only send from its allowed sender address")
+		}
+	}
+	if p.DomainID == "" {
+		return nil
+	}
+	d, err := g.Domains.GetDomain(ctx, p.OrgID, p.DomainID)
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		return reject(reason.DomainNotAligned, "the domain this key is bound to no longer exists")
+	case err != nil:
+		return unavailable("bound domain", err)
+	}
+	if !aligned(e.Input.From, d.Name) || (e.Input.EnvelopeFrom != "" && !aligned(e.Input.EnvelopeFrom, d.Name)) {
+		return reject(reason.DomainNotAligned, "this key may only send from "+d.Name)
+	}
+	return nil
+}
+
+// DomainGate resolves the sending domain from the From address (the domain
+// itself or its closest registered parent) and requires that it may send.
+type DomainGate struct {
+	// Domains looks domains up by name.
+	Domains DomainReader
+}
+
+// Name implements Gate.
+func (DomainGate) Name() string { return "domain" }
+
+// Check implements Gate.
+func (g DomainGate) Check(ctx context.Context, e *Evaluation) error {
+	name := model.EmailDomain(e.Input.From)
+	for candidate := name; strings.Contains(candidate, "."); {
+		d, err := g.Domains.GetDomainByName(ctx, e.Input.Principal.OrgID, candidate)
+		switch {
+		case err == nil:
+			if !d.Status.CanSend() {
+				return reject(reason.DomainNotVerified, "domain "+d.Name+" is "+string(d.Status)+
+					"; publish its DNS records and verify it before sending")
+			}
+			e.Domain = d
+			return nil
+		case !errors.Is(err, model.ErrNotFound):
+			return unavailable("domain lookup", err)
+		}
+		_, candidate, _ = strings.Cut(candidate, ".")
+	}
+	return reject(reason.DomainNotAligned, "sender domain "+name+" is not a domain of this organization")
+}
+
+// AlignmentGate requires the header and envelope senders to be on the
+// sending domain or a subdomain of it (DKIM d= and SPF alignment).
+type AlignmentGate struct{}
+
+// Name implements Gate.
+func (AlignmentGate) Name() string { return "alignment" }
+
+// Check implements Gate.
+func (AlignmentGate) Check(_ context.Context, e *Evaluation) error {
+	if !aligned(e.Input.From, e.Domain.Name) {
+		return reject(reason.DomainNotAligned, "the From address is not aligned with the sending domain")
+	}
+	if e.Input.EnvelopeFrom != "" && !aligned(e.Input.EnvelopeFrom, e.Domain.Name) {
+		return reject(reason.DomainNotAligned, "the envelope sender is not aligned with the From domain "+e.Domain.Name)
+	}
+	return nil
+}
+
+// ScopeGate requires the scope of the message's stream.
+type ScopeGate struct{}
+
+// Name implements Gate.
+func (ScopeGate) Name() string { return "scope" }
+
+// Check implements Gate.
+func (ScopeGate) Check(_ context.Context, e *Evaluation) error {
+	if s := model.StreamScope(e.Input.Stream); !e.Input.Principal.HasScope(s) {
+		return reject(reason.UnauthorizedScope, "sending on the "+string(e.Input.Stream)+" stream requires the "+string(s)+" scope")
+	}
+	return nil
+}
+
+// OneClickValue is the required List-Unsubscribe-Post value (RFC 8058).
+const OneClickValue = "List-Unsubscribe=One-Click"
+
+// ComplianceGate requires one-click unsubscribe headers on marketing mail.
+type ComplianceGate struct{}
+
+// Name implements Gate.
+func (ComplianceGate) Name() string { return "compliance" }
+
+// Check implements Gate.
+func (ComplianceGate) Check(_ context.Context, e *Evaluation) error {
+	if e.Input.Stream != model.StreamMarketing {
+		return nil
+	}
+	if strings.TrimSpace(e.Input.ListUnsubscribe) == "" ||
+		strings.TrimSpace(e.Input.ListUnsubscribePost) != OneClickValue {
+		return reject(reason.ComplianceMissing,
+			"marketing mail requires List-Unsubscribe and \"List-Unsubscribe-Post: "+OneClickValue+"\" headers")
+	}
+	return nil
+}
+
+// SuppressionGate refuses suppressed recipients one by one.
+type SuppressionGate struct {
+	// Suppressions looks recipients up.
+	Suppressions SuppressionFinder
+}
+
+// Name implements Gate.
+func (SuppressionGate) Name() string { return "suppression" }
+
+// Check implements Gate.
+func (g SuppressionGate) Check(ctx context.Context, e *Evaluation) error {
+	found, err := g.Suppressions.FindSuppressions(ctx, e.Input.Principal.OrgID, e.Accepted(), e.Input.Stream)
+	if err != nil {
+		return unavailable("suppression lookup", err)
+	}
+	for email := range found {
+		e.Refuse(email, reason.Suppressed)
+	}
+	return nil
+}
+
+// consume takes n units of key; a refusal carries retry_after metadata.
+func consume(ctx context.Context, l ports.RateLimiter, key string, limit ports.RateLimit, n int, r reason.Reason, what string) error {
+	if limit.Limit <= 0 || n > limit.Limit {
+		return reject(r, "this message has more recipients than the "+what+" allows ("+strconv.Itoa(max(limit.Limit, 0))+")")
+	}
+	d, err := l.Allow(ctx, key, limit, n)
+	if err != nil {
+		return unavailable("rate limiter", err)
+	}
+	if d.Allowed {
+		return nil
+	}
+	return &model.RejectionError{
+		Reason:   r,
+		Message:  "the " + what + " is exhausted; retry after " + retryAfter(d.RetryAfter) + " seconds",
+		Metadata: map[string]string{"retry_after": retryAfter(d.RetryAfter)},
+	}
+}
+
+// RateGate enforces the organization's hourly rate and daily quota
+// (recipients across all streams).
+type RateGate struct {
+	// Limiter counts units.
+	Limiter ports.RateLimiter
+	// HourlyLimit is the recipients per hour.
+	HourlyLimit int
+}
+
+// Name implements Gate.
+func (RateGate) Name() string { return "rate" }
+
+// Check implements Gate.
+func (g RateGate) Check(ctx context.Context, e *Evaluation) error {
+	n, org := len(e.Accepted()), string(e.Organization.ID)
+	if err := consume(ctx, g.Limiter, "org:"+org+":send:hour",
+		ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, n, reason.RateLimited, "hourly send rate"); err != nil {
+		return err
+	}
+	return consume(ctx, g.Limiter, "org:"+org+":send:day",
+		ports.RateLimit{Limit: e.Organization.DailySendQuota, Window: 24 * time.Hour}, n, reason.QuotaExceeded, "daily send quota")
+}
+
+// MCPBudgetGate limits the recipients an MCP credential may send to per
+// hour, so an agent cannot be turned into a spam cannon.
+type MCPBudgetGate struct {
+	// Limiter counts units.
+	Limiter ports.RateLimiter
+	// Budget is the recipients per credential per hour.
+	Budget int
+}
+
+// Name implements Gate.
+func (MCPBudgetGate) Name() string { return "mcp_budget" }
+
+// Check implements Gate.
+func (g MCPBudgetGate) Check(ctx context.Context, e *Evaluation) error {
+	p := e.Input.Principal
+	if p.Kind != model.CredentialMCP {
+		return nil
+	}
+	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+string(p.CredentialID)+":mcp:hour",
+		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(e.Accepted()), reason.QuotaExceeded, "MCP send budget")
+}
+
+// TrustTierGate applies the organization's trust tier: suspended tenants
+// cannot send and probation tenants have a small daily cap.
+type TrustTierGate struct {
+	// Limiter counts units.
+	Limiter ports.RateLimiter
+	// ProbationDailyCap is the recipients per day in probation.
+	ProbationDailyCap int
+}
+
+// Name implements Gate.
+func (TrustTierGate) Name() string { return "trust_tier" }
+
+// Check implements Gate.
+func (g TrustTierGate) Check(ctx context.Context, e *Evaluation) error {
+	switch e.Organization.TrustTier {
+	case model.TrustSuspended:
+		return reject(reason.SendingPaused, "sending is suspended for this organization; contact support")
+	case model.TrustProbation:
+		return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":probation:day",
+			ports.RateLimit{Limit: g.ProbationDailyCap, Window: 24 * time.Hour}, len(e.Accepted()),
+			reason.QuotaExceeded, "probation daily cap")
+	default:
+		return nil
+	}
+}
+
+// ScanGate scans the message for malware.
+type ScanGate struct {
+	// Scanner returns the verdict.
+	Scanner ports.Scanner
+}
+
+// Name implements Gate.
+func (ScanGate) Name() string { return "scan" }
+
+// Check implements Gate.
+func (g ScanGate) Check(ctx context.Context, e *Evaluation) error {
+	res, err := g.Scanner.Scan(ctx, bytes.NewReader(e.Input.Content))
+	if err != nil {
+		return unavailable("scanner", err)
+	}
+	if !res.Clean {
+		return reject(reason.MalwareDetected, "malware detected ("+res.Signature+"); remove the infected content")
+	}
+	return nil
+}
