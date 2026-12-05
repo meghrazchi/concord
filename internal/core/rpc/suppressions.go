@@ -92,7 +92,10 @@ func (h *SuppressionHandler) RemoveSuppression(ctx context.Context, req *connect
 	return connect.NewResponse(&corev1.RemoveSuppressionResponse{}), nil
 }
 
-// ListSuppressions lists entries.
+// ListSuppressions lists entries, optionally of one reason. The request has
+// no email or stream filter (a proto addition is pending), so the REST
+// adapter serves GET /v1/suppressions?email= through CheckSuppression and
+// filters ?stream= on the page it receives.
 func (h *SuppressionHandler) ListSuppressions(ctx context.Context, req *connect.Request[corev1.ListSuppressionsRequest]) (*connect.Response[corev1.ListSuppressionsResponse], error) {
 	const proc = corev1connect.SuppressionServiceListSuppressionsProcedure
 	p, err := RequirePrincipal(ctx, model.ScopeSuppressionRead)
