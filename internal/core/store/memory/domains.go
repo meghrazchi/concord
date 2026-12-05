@@ -9,8 +9,11 @@ import (
 )
 
 // CreateDomain implements ports.DomainStore.
-func (s *Store) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error {
-	if err := live(ctx); err != nil {
+func (s *view) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	if d.ID == "" || d.Name == "" || !sameTenant(orgID, d.OrgID) {
@@ -36,7 +39,7 @@ func (s *Store) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Dom
 }
 
 // domain must be called with s.mu held.
-func (s *Store) domain(orgID model.OrgID, id model.DomainID) (model.Domain, error) {
+func (s *view) domain(orgID model.OrgID, id model.DomainID) (model.Domain, error) {
 	d, ok := s.domains[id]
 	if !ok || d.OrgID != orgID {
 		return model.Domain{}, notFound("domain")
@@ -45,8 +48,11 @@ func (s *Store) domain(orgID model.OrgID, id model.DomainID) (model.Domain, erro
 }
 
 // GetDomain implements ports.DomainStore.
-func (s *Store) GetDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error) {
-	if err := live(ctx); err != nil {
+func (s *view) GetDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Domain{}, err
 	}
 	s.mu.RLock()
@@ -55,8 +61,11 @@ func (s *Store) GetDomain(ctx context.Context, orgID model.OrgID, id model.Domai
 }
 
 // GetDomainByName implements ports.DomainStore.
-func (s *Store) GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error) {
-	if err := live(ctx); err != nil {
+func (s *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Domain{}, err
 	}
 	s.mu.RLock()
@@ -69,8 +78,11 @@ func (s *Store) GetDomainByName(ctx context.Context, orgID model.OrgID, name str
 }
 
 // ListDomains implements ports.DomainStore.
-func (s *Store) ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error) {
-	if err := live(ctx); err != nil {
+func (s *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error) {
+	if err := s.live(ctx); err != nil {
+		return model.Page[model.Domain]{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Page[model.Domain]{}, err
 	}
 	s.mu.RLock()
@@ -85,8 +97,11 @@ func (s *Store) ListDomains(ctx context.Context, orgID model.OrgID, page model.P
 }
 
 // UpdateDomainStatus implements ports.DomainStore.
-func (s *Store) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error) {
-	if err := live(ctx); err != nil {
+func (s *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Domain{}, err
 	}
 	if !status.Valid() {
@@ -115,8 +130,11 @@ func cloneChecks(in []model.DNSCheck) []model.DNSCheck {
 }
 
 // PutDNSChecks implements ports.DomainStore.
-func (s *Store) PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID, checks []model.DNSCheck) error {
-	if err := live(ctx); err != nil {
+func (s *view) PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID, checks []model.DNSCheck) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -129,8 +147,11 @@ func (s *Store) PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.Do
 }
 
 // ListDNSChecks implements ports.DomainStore.
-func (s *Store) ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error) {
-	if err := live(ctx); err != nil {
+func (s *view) ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return nil, err
 	}
 	s.mu.RLock()

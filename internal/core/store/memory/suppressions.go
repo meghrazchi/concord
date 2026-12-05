@@ -7,8 +7,11 @@ import (
 )
 
 // AddSuppression implements ports.SuppressionStore.
-func (s *Store) AddSuppression(ctx context.Context, orgID model.OrgID, sup model.Suppression) error {
-	if err := live(ctx); err != nil {
+func (s *view) AddSuppression(ctx context.Context, orgID model.OrgID, sup model.Suppression) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	if sup.ID == "" || sup.Email == "" || !sameTenant(orgID, sup.OrgID) {
@@ -41,8 +44,11 @@ func (s *Store) AddSuppression(ctx context.Context, orgID model.OrgID, sup model
 }
 
 // FindSuppression implements ports.SuppressionStore.
-func (s *Store) FindSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) (model.Suppression, error) {
-	if err := live(ctx); err != nil {
+func (s *view) FindSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) (model.Suppression, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Suppression{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Suppression{}, err
 	}
 	s.mu.RLock()
@@ -60,8 +66,11 @@ func (s *Store) FindSuppression(ctx context.Context, orgID model.OrgID, email st
 }
 
 // RemoveSuppression implements ports.SuppressionStore.
-func (s *Store) RemoveSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) error {
-	if err := live(ctx); err != nil {
+func (s *view) RemoveSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -77,8 +86,11 @@ func (s *Store) RemoveSuppression(ctx context.Context, orgID model.OrgID, email 
 }
 
 // ListSuppressions implements ports.SuppressionStore.
-func (s *Store) ListSuppressions(ctx context.Context, orgID model.OrgID, filter model.SuppressionFilter, page model.PageRequest) (model.Page[model.Suppression], error) {
-	if err := live(ctx); err != nil {
+func (s *view) ListSuppressions(ctx context.Context, orgID model.OrgID, filter model.SuppressionFilter, page model.PageRequest) (model.Page[model.Suppression], error) {
+	if err := s.live(ctx); err != nil {
+		return model.Page[model.Suppression]{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Page[model.Suppression]{}, err
 	}
 	s.mu.RLock()

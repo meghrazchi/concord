@@ -9,8 +9,11 @@ import (
 )
 
 // Reserve implements ports.IdempotencyStore.
-func (s *Store) Reserve(ctx context.Context, orgID model.OrgID, operation, key string, hash model.RequestHash, now time.Time, lease time.Duration) (model.IdempotencyRecord, bool, error) {
-	if err := live(ctx); err != nil {
+func (s *view) Reserve(ctx context.Context, orgID model.OrgID, operation, key string, hash model.RequestHash, now time.Time, lease time.Duration) (model.IdempotencyRecord, bool, error) {
+	if err := s.live(ctx); err != nil {
+		return model.IdempotencyRecord{}, false, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.IdempotencyRecord{}, false, err
 	}
 	if operation == "" || key == "" || lease <= 0 {
@@ -37,7 +40,7 @@ func (s *Store) Reserve(ctx context.Context, orgID model.OrgID, operation, key s
 // heldReservation returns the stored record of reservation if that exact
 // reservation still holds its key (completed or not, expired or not). It must
 // be called with s.mu held.
-func (s *Store) heldReservation(orgID model.OrgID, reservation model.IdempotencyRecord) (idemKey, model.IdempotencyRecord, error) {
+func (s *view) heldReservation(orgID model.OrgID, reservation model.IdempotencyRecord) (idemKey, model.IdempotencyRecord, error) {
 	if orgID == "" || reservation.OrgID != orgID {
 		return idemKey{}, model.IdempotencyRecord{}, model.Invalid("idempotency_key", "reservation must belong to the tenant")
 	}
@@ -50,8 +53,11 @@ func (s *Store) heldReservation(orgID model.OrgID, reservation model.Idempotency
 }
 
 // Complete implements ports.IdempotencyStore.
-func (s *Store) Complete(ctx context.Context, orgID model.OrgID, reservation model.IdempotencyRecord, resourceID string, response []byte, now time.Time, retention time.Duration) error {
-	if err := live(ctx); err != nil {
+func (s *view) Complete(ctx context.Context, orgID model.OrgID, reservation model.IdempotencyRecord, resourceID string, response []byte, now time.Time, retention time.Duration) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	if retention <= 0 {
@@ -78,8 +84,11 @@ func (s *Store) Complete(ctx context.Context, orgID model.OrgID, reservation mod
 }
 
 // Release implements ports.IdempotencyStore.
-func (s *Store) Release(ctx context.Context, orgID model.OrgID, reservation model.IdempotencyRecord) error {
-	if err := live(ctx); err != nil {
+func (s *view) Release(ctx context.Context, orgID model.OrgID, reservation model.IdempotencyRecord) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -96,8 +105,11 @@ func (s *Store) Release(ctx context.Context, orgID model.OrgID, reservation mode
 }
 
 // AppendAudit implements ports.AuditStore.
-func (s *Store) AppendAudit(ctx context.Context, orgID model.OrgID, e model.AuditEvent) error {
-	if err := live(ctx); err != nil {
+func (s *view) AppendAudit(ctx context.Context, orgID model.OrgID, e model.AuditEvent) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	if e.ID == "" || !sameTenant(orgID, e.OrgID) {
@@ -120,8 +132,11 @@ func (s *Store) AppendAudit(ctx context.Context, orgID model.OrgID, e model.Audi
 }
 
 // ListAudit implements ports.AuditStore.
-func (s *Store) ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error) {
-	if err := live(ctx); err != nil {
+func (s *view) ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error) {
+	if err := s.live(ctx); err != nil {
+		return model.Page[model.AuditEvent]{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Page[model.AuditEvent]{}, err
 	}
 	s.mu.RLock()

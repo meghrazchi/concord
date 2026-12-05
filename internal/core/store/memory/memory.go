@@ -1,7 +1,11 @@
-// Package memory is the in-memory driver of every Mail Core store port. It is
-// used by unit tests and local development (CONCORD_STORE_DRIVER=memory) and
-// passes the same contract suites (ports/porttest) as the PostgreSQL driver.
-// It is safe for concurrent use; data is lost when the process exits.
+// Package memory is the in-memory driver of every Mail Core store port and of
+// the Transactor. It is used by unit tests and local development
+// (CONCORD_STORE_DRIVER=memory) and passes the same contract suites
+// (ports/porttest) as the PostgreSQL driver. It is safe for concurrent use;
+// data is lost when the process exits.
+//
+// Transactions are serialized: InTenantTx holds the store's write lock for
+// the whole transaction and restores a snapshot of every table on rollback.
 package memory
 
 import (
@@ -13,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -22,10 +27,8 @@ import (
 // Name is the driver name used in CONCORD_STORE_DRIVER.
 const Name = "memory"
 
-// Store implements every store port in memory.
-type Store struct {
-	mu sync.RWMutex
-
+// state holds every table. It is only accessed through a view.
+type state struct {
 	orgs  map[model.OrgID]model.Organization
 	slugs map[string]model.OrgID
 
@@ -47,6 +50,8 @@ type Store struct {
 
 	audit   map[model.AuditEventID]model.AuditEvent
 	auditBy map[model.OrgID][]model.AuditEventID
+
+	outbox map[model.MessageID]model.OutboxEntry
 }
 
 type supKey struct {
@@ -61,20 +66,8 @@ type idemKey struct {
 	key       string
 }
 
-var (
-	_ ports.OrganizationStore = (*Store)(nil)
-	_ ports.CredentialStore   = (*Store)(nil)
-	_ ports.DomainStore       = (*Store)(nil)
-	_ ports.SuppressionStore  = (*Store)(nil)
-	_ ports.MessageStore      = (*Store)(nil)
-	_ ports.IdempotencyStore  = (*Store)(nil)
-	_ ports.AuditStore        = (*Store)(nil)
-	_ ports.Pinger            = (*Store)(nil)
-)
-
-// New returns an empty store.
-func New() *Store {
-	return &Store{
+func newState() *state {
+	return &state{
 		orgs:         map[model.OrgID]model.Organization{},
 		slugs:        map[string]model.OrgID{},
 		creds:        map[model.CredentialID]model.Credential{},
@@ -90,24 +83,104 @@ func New() *Store {
 		idem:         map[idemKey]model.IdempotencyRecord{},
 		audit:        map[model.AuditEventID]model.AuditEvent{},
 		auditBy:      map[model.OrgID][]model.AuditEventID{},
+		outbox:       map[model.MessageID]model.OutboxEntry{},
 	}
 }
 
+// locker is the subset of sync.RWMutex a view uses.
+type locker interface {
+	Lock()
+	Unlock()
+	RLock()
+	RUnlock()
+}
+
+// noLock is the locker of a transaction view: InTenantTx already holds the
+// store's write lock for the whole transaction.
+type noLock struct{}
+
+func (noLock) Lock()    {}
+func (noLock) Unlock()  {}
+func (noLock) RLock()   {}
+func (noLock) RUnlock() {}
+
+// view implements every store port over a state. The Store's own view locks
+// a mutex per call; a transaction view is bound to one tenant and runs under
+// the lock InTenantTx holds.
+type view struct {
+	*state
+	mu locker
+	// tenant binds a transaction view to one organization; empty outside a
+	// transaction.
+	tenant model.OrgID
+	// done is set when the transaction of a transaction view has finished;
+	// nil for the Store's own view.
+	done *atomic.Bool
+}
+
+// Store implements every store port and the Transactor in memory.
+type Store struct {
+	view
+	rw sync.RWMutex
+}
+
+var (
+	_ ports.OrganizationStore = (*Store)(nil)
+	_ ports.CredentialStore   = (*Store)(nil)
+	_ ports.DomainStore       = (*Store)(nil)
+	_ ports.SuppressionStore  = (*Store)(nil)
+	_ ports.MessageStore      = (*Store)(nil)
+	_ ports.IdempotencyStore  = (*Store)(nil)
+	_ ports.AuditStore        = (*Store)(nil)
+	_ ports.OutboxStore       = (*Store)(nil)
+	_ ports.Transactor        = (*Store)(nil)
+	_ ports.Pinger            = (*Store)(nil)
+)
+
+// New returns an empty store.
+func New() *Store {
+	s := &Store{}
+	s.view = view{state: newState(), mu: &s.rw}
+	return s
+}
+
 // Stores returns the store as a ports.Stores set.
-func (s *Store) Stores() ports.Stores {
+func (s *Store) Stores() ports.Stores { return s.stores() }
+
+func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
-		Messages: s, Idempotency: s, Audit: s,
+		Messages: s, Idempotency: s, Audit: s, Outbox: s,
 	}
 }
 
 // Ping always succeeds unless ctx is done.
-func (s *Store) Ping(ctx context.Context) error { return live(ctx) }
+func (s *view) Ping(ctx context.Context) error { return s.live(ctx) }
 
-// live reports ctx's error, wrapped, once ctx is done.
-func live(ctx context.Context) error {
+// txKey marks a context derived inside InTenantTx of the store whose state
+// is the value.
+type txKey struct{}
+
+// live checks that the call may proceed: ctx is not done, a transaction
+// view is still open, and the Store's own view is not called from inside one
+// of its transactions (that would deadlock).
+func (s *view) live(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("memory: %w", err)
+	}
+	if s.done != nil && s.done.Load() {
+		return model.Invalid("transaction", "the transaction has finished; its stores cannot be used")
+	}
+	if s.done == nil && ctx.Value(txKey{}) == s.state {
+		return model.Invalid("transaction", "use the stores passed to the transaction function; transactions do not nest")
+	}
+	return nil
+}
+
+// scope binds tenant-scoped calls of a transaction view to its tenant.
+func (s *view) scope(orgID model.OrgID) error {
+	if s.tenant != "" && orgID != s.tenant {
+		return notFound("organization")
 	}
 	return nil
 }
@@ -119,8 +192,8 @@ func conflict(what string) error { return fmt.Errorf("memory: %s: %w", what, mod
 // call for orgID.
 func sameTenant(orgID, entityOrg model.OrgID) bool { return orgID != "" && entityOrg == orgID }
 
-// requireOrg must be called with s.mu held.
-func (s *Store) requireOrg(id model.OrgID) error {
+// requireOrg must be called with v.mu held.
+func (s *view) requireOrg(id model.OrgID) error {
 	if _, ok := s.orgs[id]; !ok {
 		return notFound("organization")
 	}

@@ -399,8 +399,10 @@ CREATE TABLE outbox_messages (
     id                BIGSERIAL PRIMARY KEY,
     org_id            UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     nats_subject      TEXT NOT NULL,
-    nats_msg_id       TEXT UNIQUE NOT NULL,           -- Preserves NATS deduplication on replay
+    nats_msg_id       TEXT UNIQUE NOT NULL,           -- Preserves NATS deduplication on replay (= message id; ports.OutboxStore)
     payload_bytes     BYTEA NOT NULL,
+    attempts          INT NOT NULL DEFAULT 0,         -- Relay claims (ports.OutboxStore.Claim)
+    lease_until       TIMESTAMPTZ,                    -- Claimed by a relay until then; NULL = free
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_outbox_pending ON outbox_messages (id ASC);

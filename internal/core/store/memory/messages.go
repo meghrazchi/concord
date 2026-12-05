@@ -15,8 +15,11 @@ func cloneMessage(m model.Message) model.Message {
 }
 
 // CreateMessage implements ports.MessageStore.
-func (s *Store) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Message) error {
-	if err := live(ctx); err != nil {
+func (s *view) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Message) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	if m.ID == "" || !sameTenant(orgID, m.OrgID) {
@@ -41,7 +44,7 @@ func (s *Store) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Me
 }
 
 // message must be called with s.mu held.
-func (s *Store) message(orgID model.OrgID, id model.MessageID) (model.Message, error) {
+func (s *view) message(orgID model.OrgID, id model.MessageID) (model.Message, error) {
 	m, ok := s.messages[id]
 	if !ok || m.OrgID != orgID {
 		return model.Message{}, notFound("message")
@@ -50,8 +53,11 @@ func (s *Store) message(orgID model.OrgID, id model.MessageID) (model.Message, e
 }
 
 // GetMessage implements ports.MessageStore.
-func (s *Store) GetMessage(ctx context.Context, orgID model.OrgID, id model.MessageID) (model.Message, error) {
-	if err := live(ctx); err != nil {
+func (s *view) GetMessage(ctx context.Context, orgID model.OrgID, id model.MessageID) (model.Message, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Message{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Message{}, err
 	}
 	s.mu.RLock()
@@ -64,8 +70,11 @@ func (s *Store) GetMessage(ctx context.Context, orgID model.OrgID, id model.Mess
 }
 
 // AppendEvents implements ports.MessageStore.
-func (s *Store) AppendEvents(ctx context.Context, orgID model.OrgID, events []model.Event) error {
-	if err := live(ctx); err != nil {
+func (s *view) AppendEvents(ctx context.Context, orgID model.OrgID, events []model.Event) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -95,7 +104,7 @@ func (s *Store) AppendEvents(ctx context.Context, orgID model.OrgID, events []mo
 }
 
 // applyEvent must be called with s.mu held.
-func (s *Store) applyEvent(e *model.Event) {
+func (s *view) applyEvent(e *model.Event) {
 	status, changes := e.Type.RecipientStatus()
 	if !changes || e.Recipient == "" {
 		return
@@ -116,8 +125,11 @@ func (s *Store) applyEvent(e *model.Event) {
 }
 
 // ListMessageEvents implements ports.MessageStore.
-func (s *Store) ListMessageEvents(ctx context.Context, orgID model.OrgID, id model.MessageID, page model.PageRequest) (model.Page[model.Event], error) {
-	if err := live(ctx); err != nil {
+func (s *view) ListMessageEvents(ctx context.Context, orgID model.OrgID, id model.MessageID, page model.PageRequest) (model.Page[model.Event], error) {
+	if err := s.live(ctx); err != nil {
+		return model.Page[model.Event]{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Page[model.Event]{}, err
 	}
 	s.mu.RLock()

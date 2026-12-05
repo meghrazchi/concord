@@ -1,10 +1,14 @@
 // Package porttest holds the contract suites every store driver must pass.
 //
-// A driver test calls RunAll (or the individual Run*Suite functions) with a
-// factory that returns a fresh, empty set of stores for each subtest:
+// A driver test calls RunAll with a factory that returns a fresh, empty set
+// of stores and the Transactor over them for each subtest (the individual
+// Run*Suite functions are available too):
 //
 //	func TestContract(t *testing.T) {
-//		porttest.RunAll(t, func(t *testing.T) ports.Stores { return memory.New().Stores() })
+//		porttest.RunAll(t, func(t *testing.T) (ports.Stores, ports.Transactor) {
+//			s := memory.New()
+//			return s.Stores(), s
+//		})
 //	}
 //
 // The suites cover happy paths, not-found and conflict errors, tenant
@@ -36,9 +40,18 @@ import (
 // subtest; cleanup belongs in t.Cleanup.
 type Factory func(t *testing.T) ports.Stores
 
-// RunAll runs every store contract suite.
-func RunAll(t *testing.T, newStores Factory) {
+// TxFactory returns a fresh, empty set of stores and the Transactor whose
+// transactions write to them.
+type TxFactory func(t *testing.T) (ports.Stores, ports.Transactor)
+
+// RunAll runs every store contract suite and the Transactor suite.
+func RunAll(t *testing.T, newDriver TxFactory) {
 	t.Helper()
+	newStores := func(t *testing.T) ports.Stores {
+		t.Helper()
+		s, _ := newDriver(t)
+		return s
+	}
 	t.Run("OrganizationStore", func(t *testing.T) { RunOrganizationStoreSuite(t, newStores) })
 	t.Run("CredentialStore", func(t *testing.T) { RunCredentialStoreSuite(t, newStores) })
 	t.Run("DomainStore", func(t *testing.T) { RunDomainStoreSuite(t, newStores) })
@@ -46,6 +59,8 @@ func RunAll(t *testing.T, newStores Factory) {
 	t.Run("MessageStore", func(t *testing.T) { RunMessageStoreSuite(t, newStores) })
 	t.Run("IdempotencyStore", func(t *testing.T) { RunIdempotencyStoreSuite(t, newStores) })
 	t.Run("AuditStore", func(t *testing.T) { RunAuditStoreSuite(t, newStores) })
+	t.Run("OutboxStore", func(t *testing.T) { RunOutboxStoreSuite(t, newStores) })
+	t.Run("Transactor", func(t *testing.T) { RunTransactorSuite(t, newDriver) })
 }
 
 // base is the reference time of every suite.

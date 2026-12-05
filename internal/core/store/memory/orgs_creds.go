@@ -9,8 +9,11 @@ import (
 )
 
 // CreateOrganization implements ports.OrganizationStore.
-func (s *Store) CreateOrganization(ctx context.Context, org model.Organization) error {
-	if err := live(ctx); err != nil {
+func (s *view) CreateOrganization(ctx context.Context, org model.Organization) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(org.ID); err != nil {
 		return err
 	}
 	if org.ID == "" || org.Slug == "" {
@@ -33,8 +36,11 @@ func (s *Store) CreateOrganization(ctx context.Context, org model.Organization) 
 }
 
 // GetOrganization implements ports.OrganizationStore.
-func (s *Store) GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error) {
-	if err := live(ctx); err != nil {
+func (s *view) GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Organization{}, err
+	}
+	if err := s.scope(id); err != nil {
 		return model.Organization{}, err
 	}
 	s.mu.RLock()
@@ -52,8 +58,11 @@ func cloneCredential(c model.Credential) model.Credential {
 }
 
 // CreateCredential implements ports.CredentialStore.
-func (s *Store) CreateCredential(ctx context.Context, orgID model.OrgID, c model.Credential) error {
-	if err := live(ctx); err != nil {
+func (s *view) CreateCredential(ctx context.Context, orgID model.OrgID, c model.Credential) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	if c.ID == "" || c.KeyID == "" || !sameTenant(orgID, c.OrgID) {
@@ -79,21 +88,21 @@ func (s *Store) CreateCredential(ctx context.Context, orgID model.OrgID, c model
 }
 
 // GetCredentialByKeyID implements ports.CredentialStore.
-func (s *Store) GetCredentialByKeyID(ctx context.Context, keyID string) (model.Credential, error) {
-	if err := live(ctx); err != nil {
+func (s *view) GetCredentialByKeyID(ctx context.Context, keyID string) (model.Credential, error) {
+	if err := s.live(ctx); err != nil {
 		return model.Credential{}, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	id, ok := s.keyIDs[keyID]
-	if !ok {
+	if !ok || s.scope(s.creds[id].OrgID) != nil {
 		return model.Credential{}, notFound("credential")
 	}
 	return cloneCredential(s.creds[id]), nil
 }
 
 // credential must be called with s.mu held.
-func (s *Store) credential(orgID model.OrgID, id model.CredentialID) (model.Credential, error) {
+func (s *view) credential(orgID model.OrgID, id model.CredentialID) (model.Credential, error) {
 	c, ok := s.creds[id]
 	if !ok || c.OrgID != orgID {
 		return model.Credential{}, notFound("credential")
@@ -102,8 +111,11 @@ func (s *Store) credential(orgID model.OrgID, id model.CredentialID) (model.Cred
 }
 
 // GetCredential implements ports.CredentialStore.
-func (s *Store) GetCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID) (model.Credential, error) {
-	if err := live(ctx); err != nil {
+func (s *view) GetCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID) (model.Credential, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Credential{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Credential{}, err
 	}
 	s.mu.RLock()
@@ -116,8 +128,11 @@ func (s *Store) GetCredential(ctx context.Context, orgID model.OrgID, id model.C
 }
 
 // RevokeCredential implements ports.CredentialStore.
-func (s *Store) RevokeCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) (model.Credential, error) {
-	if err := live(ctx); err != nil {
+func (s *view) RevokeCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) (model.Credential, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Credential{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Credential{}, err
 	}
 	s.mu.Lock()
@@ -134,8 +149,11 @@ func (s *Store) RevokeCredential(ctx context.Context, orgID model.OrgID, id mode
 }
 
 // TouchCredential implements ports.CredentialStore.
-func (s *Store) TouchCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) error {
-	if err := live(ctx); err != nil {
+func (s *view) TouchCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -152,8 +170,11 @@ func (s *Store) TouchCredential(ctx context.Context, orgID model.OrgID, id model
 }
 
 // ListCredentials implements ports.CredentialStore.
-func (s *Store) ListCredentials(ctx context.Context, orgID model.OrgID, includeRevoked bool, page model.PageRequest) (model.Page[model.Credential], error) {
-	if err := live(ctx); err != nil {
+func (s *view) ListCredentials(ctx context.Context, orgID model.OrgID, includeRevoked bool, page model.PageRequest) (model.Page[model.Credential], error) {
+	if err := s.live(ctx); err != nil {
+		return model.Page[model.Credential]{}, err
+	}
+	if err := s.scope(orgID); err != nil {
 		return model.Page[model.Credential]{}, err
 	}
 	s.mu.RLock()

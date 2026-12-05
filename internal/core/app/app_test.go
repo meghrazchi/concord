@@ -70,6 +70,8 @@ func TestBuildMemory(t *testing.T) {
 	require.NotNil(t, d.Stores.Messages)
 	require.NotNil(t, d.Stores.Idempotency)
 	require.NotNil(t, d.Stores.Audit)
+	require.NotNil(t, d.Stores.Outbox)
+	require.NotNil(t, d.Tx)
 	require.NoError(t, d.StorePinger.Ping(t.Context()))
 	assert.Nil(t, d.Dispatcher)
 	assert.Nil(t, d.Keys)

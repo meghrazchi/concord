@@ -2,6 +2,7 @@ package memory_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -16,7 +17,11 @@ import (
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 )
 
-func factory(*testing.T) ports.Stores { return memory.New().Stores() }
+func factory(*testing.T) (ports.Stores, ports.Transactor) {
+	s := memory.New()
+	stores := s.Stores()
+	return stores, s
+}
 
 func TestContract(t *testing.T) {
 	t.Parallel()
@@ -53,6 +58,9 @@ func TestCanceledContext(t *testing.T) {
 		s.Complete(ctx, org, model.IdempotencyRecord{}, "", nil, now, time.Hour),
 		s.Release(ctx, org, model.IdempotencyRecord{}),
 		s.AppendAudit(ctx, org, model.AuditEvent{}),
+		s.Enqueue(ctx, org, model.OutboxEntry{}),
+		s.Ack(ctx, org, ""),
+		s.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil }),
 	)
 	_, err := s.GetOrganization(ctx, org)
 	errs = append(errs, err)
@@ -85,6 +93,8 @@ func TestCanceledContext(t *testing.T) {
 	_, _, err = s.Reserve(ctx, org, "op", "k", model.RequestHash{}, now, time.Minute)
 	errs = append(errs, err)
 	_, err = s.ListAudit(ctx, org, model.PageRequest{})
+	errs = append(errs, err)
+	_, err = s.Claim(ctx, now, time.Minute, 1)
 	errs = append(errs, err)
 	for i, err := range errs {
 		require.ErrorIs(t, err, context.Canceled, "call %d", i)
@@ -141,4 +151,56 @@ func TestConcurrentAccess(t *testing.T) {
 	page, err := s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 64)
+}
+
+func TestTransactionMisuse(t *testing.T) {
+	t.Parallel()
+	s := memory.New()
+	ctx := t.Context()
+	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
+
+	var leaked ports.Stores
+	err := s.InTenantTx(ctx, "org_a", func(ctx context.Context, tx ports.Stores) error {
+		leaked = tx
+		_, err := s.GetOrganization(ctx, "org_a")
+		require.ErrorIs(t, err, model.ErrInvalid, "the store's own methods are refused instead of deadlocking")
+		require.ErrorIs(t, s.InTenantTx(ctx, "org_a", func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid,
+			"transactions do not nest")
+		other := memory.New()
+		require.NoError(t, other.Ping(ctx), "another store is not affected by this transaction")
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = leaked.Organizations.GetOrganization(ctx, "org_a")
+	require.ErrorIs(t, err, model.ErrInvalid, "stores of a finished transaction cannot be used")
+	got, err := s.GetOrganization(ctx, "org_a")
+	require.NoError(t, err)
+	assert.Equal(t, model.OrgID("org_a"), got.ID)
+}
+
+func TestTransactionsAreSerialized(t *testing.T) {
+	t.Parallel()
+	s := memory.New()
+	ctx := t.Context()
+	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			_ = s.InTenantTx(ctx, "org_a", func(ctx context.Context, tx ports.Stores) error {
+				id := model.CredentialID(fmt.Sprintf("key_%d", i))
+				if err := tx.Credentials.CreateCredential(ctx, "org_a", model.Credential{ID: id, OrgID: "org_a", KeyID: string(id), CreatedAt: time.Unix(int64(i)+1, 0)}); err != nil {
+					return err
+				}
+				if i%2 == 1 {
+					return errors.New("roll back odd transactions")
+				}
+				return nil
+			})
+			_, _ = s.ListCredentials(ctx, "org_a", true, model.PageRequest{})
+		})
+	}
+	wg.Wait()
+	page, err := s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 100})
+	require.NoError(t, err)
+	assert.Len(t, page.Items, 8, "only the committed half is stored")
 }

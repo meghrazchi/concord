@@ -6,11 +6,14 @@
 // Contract rules shared by every port:
 //
 //   - context.Context is the first parameter and every call honors it.
+//
 //   - Parameters and results are model types, never driver types.
+//
 //   - Errors are the model sentinels (model.ErrNotFound, model.ErrConflict,
 //     model.ErrInvalid, …), possibly wrapped; compare with errors.Is. Any
 //     other error is an infrastructure failure the caller treats as
 //     UNAVAILABLE/INTERNAL.
+//
 //   - Tenant-scoped methods take the organization ID explicitly and only ever
 //     see that organization's rows. An entity owned by another organization is
 //     reported as model.ErrNotFound, exactly like a missing one. Create and
@@ -18,17 +21,24 @@
 //     an empty orgID, or an entity whose OrgID differs from it, is
 //     model.ErrInvalid. A driver sets its tenant context (for example the
 //     PostgreSQL app.current_org_id) from orgID only.
+//
 //   - Lists take a model.PageRequest (size clamped to model.MaxPageSize) and
 //     return a model.Page whose NextCursor is empty on the last page. A
 //     malformed cursor yields model.ErrInvalid. Lists are keyset-paged on
 //     (timestamp, ID), so create and append methods reject an entity whose
 //     CreatedAt or OccurredAt is the zero time with model.ErrInvalid, and
 //     cursors must encode any representable time losslessly.
+//
 //   - Enumerations (streams, statuses, reasons) are validated on write; an
 //     unknown value is model.ErrInvalid.
 //
-// Every store port has a contract suite in ports/porttest that each driver
-// runs.
+//   - Writes that must be atomic together (the message row, its outbox
+//     entry and the idempotency completion of SendMessage) run inside
+//     Transactor.InTenantTx; outside a transaction every call is its own
+//     unit of work.
+//
+// Every store port and the Transactor have a contract suite in ports/porttest
+// that each driver runs.
 package ports
 
 import (
@@ -207,6 +217,34 @@ type AuditStore interface {
 	ListAudit(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.AuditEvent], error)
 }
 
+// OutboxStore is the transactional outbox (PLAN.md §3 11b, ADR-010).
+// SendMessage enqueues an entry in the same transaction that stores the
+// message; when the Dispatcher accepts the message right away the entry is
+// acknowledged, otherwise a relay claims it later, calls Dispatcher.Dispatch
+// and acknowledges it. Dispatch is therefore at least once; the queue
+// de-duplicates by message ID.
+//
+// Mapping to the PLAN.md outbox_messages table: nats_msg_id holds the message
+// ID, nats_subject is derived from Stream, and the claim adds two columns
+// (attempts, lease_until) in the migration that creates the table.
+type OutboxStore interface {
+	// Enqueue stores e in orgID. Errors: ErrNotFound when the message does
+	// not exist in orgID; ErrConflict when an entry for e.MessageID exists;
+	// ErrInvalid when e.OrgID != orgID, Stream is not a concrete stream or
+	// CreatedAt is zero.
+	Enqueue(ctx context.Context, orgID model.OrgID, e model.OutboxEntry) error
+	// Claim leases up to limit entries whose lease has ended at now, oldest
+	// first (by CreatedAt, then MessageID): it sets LeaseUntil to now+lease,
+	// increments Attempts and returns the updated entries. Concurrent claims
+	// never return the same entry while its lease runs. It serves the relay,
+	// a platform worker, and spans every organization (inside InTenantTx it
+	// only sees that organization's entries). Errors: ErrInvalid for limit
+	// <= 0 or lease <= 0.
+	Claim(ctx context.Context, now time.Time, lease time.Duration, limit int) ([]model.OutboxEntry, error)
+	// Ack deletes the entry of a dispatched message. Errors: ErrNotFound.
+	Ack(ctx context.Context, orgID model.OrgID, messageID model.MessageID) error
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
@@ -217,6 +255,26 @@ type Stores struct {
 	Messages      MessageStore
 	Idempotency   IdempotencyStore
 	Audit         AuditStore
+	Outbox        OutboxStore
+}
+
+// Transactor runs units of work atomically (the data-access skill's
+// WithTenantTx). The PostgreSQL driver opens a transaction and sets the
+// transaction-local tenant (app.current_org_id) for row-level security.
+type Transactor interface {
+	// InTenantTx calls fn with stores bound to one transaction of orgID and
+	// commits when fn returns nil. When fn returns an error or panics, every
+	// write made through those stores is rolled back and the error is
+	// returned (errors.Is matches it) or the panic propagates.
+	//
+	// Inside, every call is bound to orgID: a call naming another
+	// organization fails with ErrNotFound and changes nothing, and the
+	// platform lookups (GetOrganization, GetCredentialByKeyID,
+	// OutboxStore.Claim) only see orgID's rows. fn must use only the stores
+	// it is given, must not keep them after it returns, and must not call
+	// InTenantTx again (drivers that detect it return ErrInvalid). Errors
+	// also: ErrInvalid for an empty orgID or a nil fn; a commit failure.
+	InTenantTx(ctx context.Context, orgID model.OrgID, fn func(ctx context.Context, tx Stores) error) error
 }
 
 // Pinger is implemented by drivers that can check their backend; the

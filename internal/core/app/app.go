@@ -79,6 +79,8 @@ var ErrDriverUnavailable = errors.New("driver not available yet")
 type Drivers struct {
 	// Stores holds every store port.
 	Stores ports.Stores
+	// Tx runs atomic units of work over Stores.
+	Tx ports.Transactor
 	// StorePinger checks the store backend for /readyz.
 	StorePinger ports.Pinger
 	// Dispatcher is nil when dispatch is disabled.
@@ -92,11 +94,11 @@ type Drivers struct {
 // Build constructs every driver selected by cfg.
 func Build(ctx context.Context, cfg Config) (Drivers, error) {
 	d := Drivers{Close: func(context.Context) error { return nil }}
-	stores, pinger, err := buildStores(ctx, cfg.StoreDriver)
+	stores, tx, pinger, err := buildStores(ctx, cfg.StoreDriver)
 	if err != nil {
 		return Drivers{}, err
 	}
-	d.Stores, d.StorePinger = stores, pinger
+	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
 	// No dispatcher or key manager driver exists yet: an empty name disables
 	// the port and every known name reports ErrDriverUnavailable.
 	if err := checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers); err != nil {
@@ -108,16 +110,16 @@ func Build(ctx context.Context, cfg Config) (Drivers, error) {
 	return d, nil
 }
 
-func buildStores(_ context.Context, name string) (ports.Stores, ports.Pinger, error) {
+func buildStores(_ context.Context, name string) (ports.Stores, ports.Transactor, ports.Pinger, error) {
 	switch name {
 	case memory.Name:
 		s := memory.New()
 		stores := s.Stores()
-		return stores, s, nil
+		return stores, s, s, nil
 	case "postgres":
-		return ports.Stores{}, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%s: %w", name, ErrDriverUnavailable)
+		return ports.Stores{}, nil, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%s: %w", name, ErrDriverUnavailable)
 	default:
-		return ports.Stores{}, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%q: unknown driver", name)
+		return ports.Stores{}, nil, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%q: unknown driver", name)
 	}
 }
 
