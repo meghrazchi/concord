@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -198,9 +199,7 @@ func (ln *lane) fetch(runCtx, callCtx context.Context, org string, share int) in
 	batch, err := cons.FetchNoWait(want)
 	if err != nil {
 		ln.release(org, want)
-		if runCtx.Err() == nil {
-			ln.log.WarnContext(runCtx, "queue fetch failed", "error", err)
-		}
+		ln.fetchFailed(runCtx, org, err)
 		return 0
 	}
 	got := 0
@@ -211,8 +210,8 @@ func (ln *lane) fetch(runCtx, callCtx context.Context, org string, share int) in
 			ln.h.handle(callCtx, msg)
 		})
 	}
-	if err := batch.Error(); err != nil && !errors.Is(err, jetstream.ErrNoMessages) && runCtx.Err() == nil {
-		ln.log.WarnContext(runCtx, "queue fetch failed", "error", err)
+	if err := batch.Error(); err != nil && !errors.Is(err, jetstream.ErrNoMessages) {
+		ln.fetchFailed(runCtx, org, err)
 	}
 	ln.release(org, want-got)
 	ln.mu.Lock()
@@ -231,6 +230,25 @@ func (ln *lane) fetch(runCtx, callCtx context.Context, org string, share int) in
 		ln.inflGau.Add(runCtx, int64(got), metric.WithAttributes(attribute.String("stream", string(ln.l))))
 	}
 	return got
+}
+
+// fetchFailed logs a failed pull and forgets the organization's consumer
+// handle, so the next round creates it again (it may have been removed by
+// the server). An organization at its ack-pending cap (entries waiting for
+// a delayed redelivery) is normal and logged at debug level.
+func (ln *lane) fetchFailed(ctx context.Context, org string, err error) {
+	ln.mu.Lock()
+	if st, ok := ln.orgs[org]; ok {
+		st.cons = nil
+	}
+	ln.mu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+	case strings.Contains(strings.ToLower(err.Error()), "maxackpending"):
+		ln.log.DebugContext(ctx, "organization at its ack-pending cap")
+	default:
+		ln.log.WarnContext(ctx, "queue fetch failed", "error", err)
+	}
 }
 
 // reserve claims up to share slots for org (bounded by its cap) and

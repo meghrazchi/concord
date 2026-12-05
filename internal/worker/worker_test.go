@@ -266,3 +266,43 @@ func TestNewAndStartErrors(t *testing.T) {
 	require.Error(t, w.Start(t.Context()), "started twice")
 	require.NoError(t, w.Shutdown(t.Context()))
 }
+
+// TestConsumerRecreatedAfterRemoval: a consumer removed on the server (for
+// example by its inactive threshold) is created again on the next round.
+func TestConsumerRecreatedAfterRemoval(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.start(t, testConfig())
+	e.publish(t, mailq.LaneTx, orgA, msgID(1))
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+	require.NoError(t, e.js.DeleteConsumer(t.Context(), mailq.StreamTx, "worker_tx_"+orgA))
+	e.publish(t, mailq.LaneTx, orgA, msgID(2))
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
+	assert.Len(t, e.core.callsFor(msgID(2)), 1)
+}
+
+// TestAckPendingCapHoldsAnOrganization: with every unacknowledged slot of
+// an organization taken by delayed redeliveries, its next entry waits while
+// other organizations keep flowing.
+func TestAckPendingCapHoldsAnOrganization(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	cfg := testConfig()
+	cfg.OrgInFlight, cfg.OrgMaxAckPending = 1, 1
+	cfg.BackoffMin, cfg.BackoffMax = 300*time.Millisecond, 300*time.Millisecond
+	e.core.respond = func(_ context.Context, c call) (*corev1.DeliverMessageResponse, error) {
+		if c.msg == msgID(1) && c.attempt == 1 {
+			return &corev1.DeliverMessageResponse{Retry: true}, nil
+		}
+		return &corev1.DeliverMessageResponse{}, nil
+	}
+	e.start(t, cfg)
+	e.publish(t, mailq.LaneMkt, orgA, msgID(1))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(1))) == 1 }, wait, tick)
+	e.publish(t, mailq.LaneMkt, orgA, msgID(2))
+	e.publish(t, mailq.LaneMkt, orgB, msgID(3))
+	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(3))) == 1 }, wait, tick)
+	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamMkt) == 0 }, wait, tick)
+	assert.Len(t, e.core.callsFor(msgID(1)), 2)
+	assert.Len(t, e.core.callsFor(msgID(2)), 1)
+}
