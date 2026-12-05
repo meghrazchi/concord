@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -436,4 +438,36 @@ func TestExpiredLeaseIsNotDispatched(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Zero(t, f.disp.count(), "another relay may own the entry now")
+}
+
+func TestOutcomeMetrics(t *testing.T) {
+	t.Parallel()
+	reader := sdkmetric.NewManualReader()
+	clk := clock.NewManual(t0)
+	f := newFixture(t, clk)
+	f.deps.Meter = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+	f.enqueue(t, 1)
+	f.enqueue(t, 2)
+	f.disp.fail = model.ErrUnavailable
+	r := f.relay(t, outbox.Config{MaxAttempts: 2, Lease: time.Minute})
+	_, err := r.RunOnce(t.Context())
+	require.NoError(t, err)
+	clk.Advance(time.Minute)
+	f.disp.fail = model.ErrNotFound
+	_, err = r.RunOnce(t.Context())
+	require.NoError(t, err)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	got := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			require.Equal(t, "concord_outbox_dispatches_total", m.Name)
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				v, _ := dp.Attributes.Value("outcome")
+				got[v.AsString()] += dp.Value
+			}
+		}
+	}
+	assert.Equal(t, map[string]int64{"retry": 2, "gave_up_permanent": 2}, got)
 }

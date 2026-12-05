@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/policy"
@@ -540,4 +542,38 @@ func TestDailyRefusalKeepsNarrowerCounters(t *testing.T) {
 		assert.NotContains(t, k, ":send:day", "the daily quota was refused, so nothing was taken from it")
 		assert.Equal(t, 2, v, k)
 	}
+}
+
+func TestGateMetrics(t *testing.T) {
+	t.Parallel()
+	reader := sdkmetric.NewManualReader()
+	e := newEnv()
+	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+	e.sups.list["bob@example.net"] = true
+	en, err := policy.New(policy.Deps{
+		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner, Meter: meter,
+	}, e.cfg, e.clock)
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), input())
+	require.NoError(t, err)
+	e.scanner.err = errBoom
+	_, err = en.Evaluate(t.Context(), input())
+	requireReason(t, err, reason.Unavailable)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	got := map[string]string{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				gate, _ := dp.Attributes.Value("gate")
+				r, _ := dp.Attributes.Value("reason")
+				got[m.Name] = gate.AsString() + "/" + r.AsString()
+			}
+		}
+	}
+	assert.Equal(t, map[string]string{
+		"concord_policy_rejections_total":         "scan/UNAVAILABLE",
+		"concord_policy_recipient_refusals_total": "/SUPPRESSED",
+	}, got)
 }

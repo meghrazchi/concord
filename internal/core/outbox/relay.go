@@ -21,6 +21,10 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -98,7 +102,7 @@ type Rescheduler interface {
 	Reschedule(ctx context.Context, orgID model.OrgID, messageID model.MessageID, notBefore time.Time) error
 }
 
-// Deps are the relay's dependencies; all are required.
+// Deps are the relay's dependencies; all but Meter are required.
 type Deps struct {
 	// Outbox claims and acknowledges entries. When it also implements
 	// Rescheduler, failed entries are retried with exponential backoff.
@@ -113,14 +117,26 @@ type Deps struct {
 	Clock ports.Clock
 	// Logger receives operational logs.
 	Logger *slog.Logger
+	// Meter records dispatch outcomes; optional (nil records nothing).
+	Meter metric.Meter
 }
+
+// Dispatch outcomes recorded in concord_outbox_dispatches_total.
+const (
+	outcomeSent      = "sent"
+	outcomeRetry     = "retry"
+	outcomePermanent = "gave_up_permanent"
+	outcomeExhausted = "gave_up_exhausted"
+	outcomeExpired   = "lease_expired"
+)
 
 // Relay is the outbox relay. Its owner runs Run in one goroutine and may
 // call Wake from any goroutine.
 type Relay struct {
-	d    Deps
-	cfg  Config
-	wake chan struct{}
+	d        Deps
+	cfg      Config
+	wake     chan struct{}
+	outcomes metric.Int64Counter
 }
 
 // New validates deps and returns a relay.
@@ -128,7 +144,16 @@ func New(d Deps, cfg Config) (*Relay, error) {
 	if d.Outbox == nil || d.Transactor == nil || d.Dispatcher == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
 		return nil, errors.New("outbox: every dependency is required")
 	}
-	return &Relay{d: d, cfg: cfg.withDefaults(), wake: make(chan struct{}, 1)}, nil
+	meter := d.Meter
+	if meter == nil {
+		meter = noop.NewMeterProvider().Meter("outbox")
+	}
+	outcomes, err := meter.Int64Counter("concord_outbox_dispatches_total",
+		metric.WithDescription("Outbox dispatch attempts by outcome."))
+	if err != nil {
+		return nil, fmt.Errorf("outbox: metrics: %w", err)
+	}
+	return &Relay{d: d, cfg: cfg.withDefaults(), wake: make(chan struct{}, 1), outcomes: outcomes}, nil
 }
 
 // Wake asks the relay to claim right away (for example after an intake
@@ -207,12 +232,14 @@ func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
 	timeout := deadline.Sub(r.d.Clock.Now())
 	if timeout <= 0 {
 		log.WarnContext(ctx, "outbox lease ended before dispatch; leaving it to the next claim")
+		r.record(ctx, outcomeExpired)
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	err := r.d.Dispatcher.Dispatch(dctx, e.OrgID, e.MessageID, e.Stream)
 	cancel()
 	if err == nil {
+		r.record(ctx, outcomeSent)
 		if aerr := r.d.Outbox.Ack(ctx, e.OrgID, e.MessageID); aerr != nil && !errors.Is(aerr, model.ErrNotFound) {
 			log.WarnContext(ctx, "outbox ack failed", "error", aerr)
 		}
@@ -220,12 +247,18 @@ func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
 	}
 	if permanent(err) || e.Attempts >= r.cfg.MaxAttempts {
 		log.WarnContext(ctx, "outbox dispatch abandoned", "error", err)
+		if permanent(err) {
+			r.record(ctx, outcomePermanent)
+		} else {
+			r.record(ctx, outcomeExhausted)
+		}
 		if gerr := r.giveUp(ctx, e); gerr != nil {
 			log.ErrorContext(ctx, "outbox give-up failed", "error", gerr)
 		}
 		return
 	}
 	log.InfoContext(ctx, "outbox dispatch failed; retrying", "error", err)
+	r.record(ctx, outcomeRetry)
 	rs, ok := r.d.Outbox.(Rescheduler)
 	if !ok {
 		return // retried when the claim lease ends; Claim keeps counting attempts
@@ -234,6 +267,10 @@ func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
 		// The lease still expires, so the entry is retried anyway.
 		log.WarnContext(ctx, "outbox reschedule failed", "error", rerr)
 	}
+}
+
+func (r *Relay) record(ctx context.Context, outcome string) {
+	r.outcomes.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
 }
 
 // permanent reports whether a dispatch error can never succeed on retry: the

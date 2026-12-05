@@ -27,6 +27,10 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
@@ -97,6 +101,8 @@ type Deps struct {
 	Limiter ports.RateLimiter
 	// Scanner scans the message content.
 	Scanner ports.Scanner
+	// Meter records gate outcomes; optional (nil records nothing).
+	Meter metric.Meter
 }
 
 // Input is one message to evaluate. Addresses must already be normalized
@@ -196,9 +202,11 @@ type Gate interface {
 
 // Engine evaluates the gate pipeline.
 type Engine struct {
-	orgs  OrganizationReader
-	clock ports.Clock
-	gates []Gate
+	orgs      OrganizationReader
+	clock     ports.Clock
+	gates     []Gate
+	rejected  metric.Int64Counter
+	recipient metric.Int64Counter
 }
 
 // New returns an engine with the standard gates in their documented order.
@@ -208,7 +216,21 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 		return nil, errors.New("policy: every dependency is required")
 	}
 	cfg = cfg.withDefaults()
-	return &Engine{orgs: deps.Organizations, clock: clk, gates: []Gate{
+	meter := deps.Meter
+	if meter == nil {
+		meter = noop.NewMeterProvider().Meter("policy")
+	}
+	rejected, err := meter.Int64Counter("concord_policy_rejections_total",
+		metric.WithDescription("Messages refused by a policy gate, by gate and reason."))
+	if err != nil {
+		return nil, fmt.Errorf("policy: metrics: %w", err)
+	}
+	recipient, err := meter.Int64Counter("concord_policy_recipient_refusals_total",
+		metric.WithDescription("Single recipients refused by a policy gate, by reason."))
+	if err != nil {
+		return nil, fmt.Errorf("policy: metrics: %w", err)
+	}
+	return &Engine{orgs: deps.Organizations, clock: clk, rejected: rejected, recipient: recipient, gates: []Gate{
 		BindingGate{Domains: deps.Domains},
 		DomainGate{Domains: deps.Domains},
 		AlignmentGate{},
@@ -254,12 +276,21 @@ func (en *Engine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 			break
 		}
 		if err := g.Check(ctx, e); err != nil {
+			r := reason.Unavailable
+			if rej, ok := errors.AsType[*model.RejectionError](err); ok {
+				r = rej.Reason
+			}
+			en.rejected.Add(ctx, 1, metric.WithAttributes(
+				attribute.String("gate", g.Name()), attribute.String("reason", string(r))))
 			return Decision{}, fmt.Errorf("policy: %s gate: %w", g.Name(), err)
 		}
 	}
 	d := Decision{Organization: org, Domain: e.Domain, Recipients: make([]RecipientDecision, len(in.Recipients))}
 	for i, r := range in.Recipients {
 		d.Recipients[i] = RecipientDecision{Email: r, Reason: e.refused[r]}
+		if !d.Recipients[i].Accepted() {
+			en.recipient.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", string(e.refused[r]))))
+		}
 	}
 	return d, nil
 }
