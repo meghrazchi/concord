@@ -84,6 +84,8 @@ jobs:
         with: { version: '${{ env.GOLANGCI_LINT_VERSION }}' }
       - name: actionlint
         uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+      - name: shellcheck
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
       - name: zizmor (workflow security)
         run: pipx run zizmor --min-severity medium .github/workflows
       - name: markdownlint
@@ -231,7 +233,7 @@ jobs:
         env:
           KO_DOCKER_REPO: ko.local
         # ko does not expand ./cmd/... into several main packages; list them.
-        run: ko build --bare=false --platform=linux/amd64,linux/arm64 --push=false ./cmd/*
+        run: ko build --bare=false --preserve-import-paths --platform=linux/amd64,linux/arm64 --push=false ./cmd/*
       - name: Trivy scan of built images
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -251,6 +253,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      # Pinned release archives, verified by SHA-256 before extraction.
+      - name: Install kubeconform and the kyverno CLI
+        env:
+          KUBECONFORM_VERSION: v0.8.0
+          KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+          KYVERNO_VERSION: v1.20.0
+          KYVERNO_SHA256: 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLo kubeconform.tar.gz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf kubeconform.tar.gz -C "$bin" kubeconform
+          curl -fsSLo kyverno.tar.gz "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz"
+          echo "${KYVERNO_SHA256}  kyverno.tar.gz" | sha256sum -c -
+          tar -xzf kyverno.tar.gz -C "$bin" kyverno
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Helm lint + template + kubeconform
         run: make helm-check
       - name: Kyverno policy tests
