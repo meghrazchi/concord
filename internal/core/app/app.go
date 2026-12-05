@@ -35,9 +35,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/metric"
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	blobpg "github.com/meghrazchi/concord/internal/core/blob/postgres"
+	"github.com/meghrazchi/concord/internal/core/domain"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -141,6 +143,37 @@ type Config struct {
 	// DNSDMARCRUA is the DMARC aggregate report address.
 	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
 
+	// WebhookAllowInsecure accepts http:// webhook endpoints and loopback,
+	// private, CGNAT and unique-local addresses
+	// (CONCORD_WEBHOOK_ALLOW_INSECURE). Development only: refused when
+	// CONCORD_ENV=prod.
+	WebhookAllowInsecure bool `env:"WEBHOOK_ALLOW_INSECURE"`
+	// DNSReconcile runs the DNS drift reconciler in this process
+	// (CONCORD_DNS_RECONCILE, default true). Every replica may run it; a
+	// lease per domain keeps them apart. Disable it where the domains
+	// cannot resolve (the local stack's seed domain).
+	DNSReconcile bool `env:"DNS_RECONCILE" envDefault:"true"`
+	// DNSReconcilePollInterval is the reconciler's idle wait between claims
+	// (CONCORD_DNS_RECONCILE_POLL_INTERVAL); 0 uses the default (30s).
+	DNSReconcilePollInterval time.Duration `env:"DNS_RECONCILE_POLL_INTERVAL"`
+	// DNSReconcileActiveInterval is the drift-check period of healthy
+	// active domains (CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL); 0 uses the
+	// default (6h).
+	DNSReconcileActiveInterval time.Duration `env:"DNS_RECONCILE_ACTIVE_INTERVAL"`
+	// DNSReconcileRetryMin and DNSReconcileRetryMax bound the doubling wait
+	// between failed checks of pending and degraded domains
+	// (CONCORD_DNS_RECONCILE_RETRY_MIN, _MAX); 0 uses the defaults (1m, 1h).
+	DNSReconcileRetryMin time.Duration `env:"DNS_RECONCILE_RETRY_MIN"`
+	// DNSReconcileRetryMax caps the wait between failed checks.
+	DNSReconcileRetryMax time.Duration `env:"DNS_RECONCILE_RETRY_MAX"`
+	// DNSReconcilePendingExpiry stops scheduled checks of a pending domain
+	// this long after it was added (CONCORD_DNS_RECONCILE_PENDING_EXPIRY);
+	// 0 uses the default (168h).
+	DNSReconcilePendingExpiry time.Duration `env:"DNS_RECONCILE_PENDING_EXPIRY"`
+	// DNSReconcileConcurrency bounds the domains one replica checks at once
+	// (CONCORD_DNS_RECONCILE_CONCURRENCY); 0 uses the default (4).
+	DNSReconcileConcurrency int `env:"DNS_RECONCILE_CONCURRENCY"`
+
 	// DevSeedKey is a preset live key seeded at startup with an
 	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
 	// when CONCORD_ENV=prod. Never logged.
@@ -170,6 +203,48 @@ type Config struct {
 	DatabaseStatementTimeout time.Duration `env:"DATABASE_STATEMENT_TIMEOUT" envDefault:"5s"`
 	// DatabaseConnectTimeout bounds dialing (CONCORD_DATABASE_CONNECT_TIMEOUT).
 	DatabaseConnectTimeout time.Duration `env:"DATABASE_CONNECT_TIMEOUT" envDefault:"5s"`
+}
+
+// reconcileConfig is the DNS reconciler configuration (zero fields take the
+// defaults).
+func (c *Config) reconcileConfig() domain.ReconcileConfig {
+	return domain.ReconcileConfig{
+		PollInterval: c.DNSReconcilePollInterval, ActiveInterval: c.DNSReconcileActiveInterval,
+		RetryMin: c.DNSReconcileRetryMin, RetryMax: c.DNSReconcileRetryMax,
+		PendingExpiry: c.DNSReconcilePendingExpiry, Concurrency: c.DNSReconcileConcurrency,
+	}
+}
+
+// validateReconcile checks the CONCORD_DNS_RECONCILE_* variables.
+func (c *Config) validateReconcile() []error {
+	if !c.DNSReconcile {
+		return nil
+	}
+	var errs []error
+	for _, d := range []struct {
+		variable string
+		value    time.Duration
+	}{
+		{"DNS_RECONCILE_POLL_INTERVAL", c.DNSReconcilePollInterval},
+		{"DNS_RECONCILE_ACTIVE_INTERVAL", c.DNSReconcileActiveInterval},
+		{"DNS_RECONCILE_RETRY_MIN", c.DNSReconcileRetryMin},
+		{"DNS_RECONCILE_RETRY_MAX", c.DNSReconcileRetryMax},
+		{"DNS_RECONCILE_PENDING_EXPIRY", c.DNSReconcilePendingExpiry},
+	} {
+		if d.value < 0 {
+			errs = append(errs, config.Invalid(d.variable, "must not be negative (0 uses the default)"))
+		}
+	}
+	if c.DNSReconcileConcurrency < 0 {
+		errs = append(errs, config.Invalid("DNS_RECONCILE_CONCURRENCY", "must not be negative (0 uses the default)"))
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	if err := c.reconcileConfig().WithDefaults().Validate(); err != nil {
+		errs = append(errs, config.Invalid("DNS_RECONCILE_*", err.Error()))
+	}
+	return errs
 }
 
 // maxDatabaseConns caps CONCORD_DATABASE_MAX_CONNS.
@@ -263,6 +338,7 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.validateDatabase()...)
 	errs = append(errs, c.validateServices()...)
+	errs = append(errs, c.validateReconcile()...)
 	return errors.Join(errs...)
 }
 
@@ -283,6 +359,9 @@ func (c *Config) validateServices() []error {
 	}
 	if c.MaxMessageBytes < 1024 {
 		errs = append(errs, config.Invalid("MAX_MESSAGE_BYTES", "must be at least 1024"))
+	}
+	if c.WebhookAllowInsecure && prod {
+		errs = append(errs, config.Invalid("WEBHOOK_ALLOW_INSECURE", "is not allowed when CONCORD_ENV=prod"))
 	}
 	if c.DevSeedKey != "" && prod {
 		errs = append(errs, config.Invalid("DEV_SEED_KEY", "is not allowed when CONCORD_ENV=prod"))
@@ -335,6 +414,8 @@ type Drivers struct {
 	Resolver ports.Resolver
 	// Scanner checks message content for malware.
 	Scanner ports.Scanner
+	// Meter records the use cases' metrics; nil records nothing.
+	Meter metric.Meter
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -482,8 +563,8 @@ func checkPlanned(variable, name string, planned []string) error {
 
 // Setup returns the service.Setup hook of concord-core: it builds the
 // drivers, wires the use cases, applies the dev seed, starts the outbox
-// relay, and returns the ConnectRPC handler. Shutdown stops the relay before
-// the drivers are closed.
+// relay and the DNS reconciler, and returns the ConnectRPC handler. Shutdown
+// stops them before the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
 		d, err := Build(ctx, cfg)
@@ -492,6 +573,9 @@ func Setup(cfg Config) service.Setup {
 		}
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
+		}
+		if deps.Telemetry != nil {
+			d.Meter = deps.Telemetry.Meter(ServiceName)
 		}
 		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
 			return fail(fmt.Errorf("app: %w", err))

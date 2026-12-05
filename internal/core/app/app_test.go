@@ -44,6 +44,7 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, 5*time.Minute, cfg.DatabaseMaxConnIdleTime)
 	assert.Equal(t, 5*time.Second, cfg.DatabaseStatementTimeout)
 	assert.Equal(t, 5*time.Second, cfg.DatabaseConnectTimeout)
+	assert.True(t, cfg.DNSReconcile, "the DNS reconciler runs by default")
 }
 
 func TestConfigDatabase(t *testing.T) {
@@ -115,6 +116,13 @@ func TestConfigValidation(t *testing.T) {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey"},
 			"CONCORD_BLOB_DRIVER",
 		},
+		"negative reconcile interval": {map[string]string{"CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL": "-1h"}, "CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL"},
+		"negative reconcile concurrency": {
+			map[string]string{"CONCORD_DNS_RECONCILE_CONCURRENCY": "-2"}, "CONCORD_DNS_RECONCILE_CONCURRENCY",
+		},
+		"reconcile retry above max": {
+			map[string]string{"CONCORD_DNS_RECONCILE_RETRY_MIN": "2h", "CONCORD_DNS_RECONCILE_RETRY_MAX": "1h"}, "retry_min",
+		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -133,6 +141,11 @@ func TestConfigValidation(t *testing.T) {
 		"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord",
 	})
 	require.NoError(t, err, "postgres, valkey and s3 are valid names in prod")
+	cfg, err := load(t, map[string]string{
+		"CONCORD_DNS_RECONCILE": "false", "CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL": "-1h",
+	})
+	require.NoError(t, err, "the reconciler variables are ignored when it is disabled")
+	assert.False(t, cfg.DNSReconcile)
 }
 
 func TestBuildMemory(t *testing.T) {

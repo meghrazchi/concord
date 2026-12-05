@@ -53,12 +53,29 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "go mod tidy" go mod tidy -diff
   step "go build + vet" sh -c 'go build ./... && go vet ./...'
   step "golangci-lint" "$tool" golangci-lint run ./...
-  step "unit tests (-race)" go test -short -race -count=1 ./...
-  # Short fuzz run of the changed packages (CI fuzzes every target).
-  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | sed 's|^|./|' | tr '\n' ' ' || true)"
+  step "unit tests (-race)" go test -short -race -shuffle=on -count=1 ./...
+  # Packages this branch changed (existing directories only).
+  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | while read -r d; do [[ -d "$d" ]] && echo "./$d"; done | tr '\n' ' ' || true)"
   if [[ -n "$fuzz_pkgs" ]]; then
+    # Repeat their tests in random order: one run misses tests that depend
+    # on ordering, timing or map iteration.
+    # shellcheck disable=SC2086 # one word per package
+    step "stress tests (changed packages)" go test -short -race -shuffle=on -count="${PREFLIGHT_STRESS_COUNT:-10}" $fuzz_pkgs
+    # Short fuzz run of the changed packages (CI fuzzes every target).
     step "fuzz smoke (changed packages)" env FUZZ_PKGS="$fuzz_pkgs" FUZZTIME="${PREFLIGHT_FUZZTIME:-10s}" "$root/scripts/fuzz.sh"
   fi
+fi
+if touches '^internal/core/store/postgres/migrations/|^\.github/workflows/ci\.yml$'; then
+  # CI lints the same glob; a stale path there silently lints nothing.
+  migrations_linted() {
+    grep -q "pattern: internal/core/store/postgres/migrations/\*.sql" .github/workflows/ci.yml \
+      || { echo "ci.yml squawk pattern does not match internal/core/store/postgres/migrations" >&2; return 1; }
+    "$tool" squawk internal/core/store/postgres/migrations/*.sql
+  }
+  step "squawk (migrations)" migrations_linted
+fi
+if touches '^internal/core/store/postgres/(migrations|queries|storedb)/|^sqlc\.yaml$'; then
+  step "sqlc code is current" sh -c 'go tool sqlc vet && go tool sqlc generate && git diff --exit-code -- internal/core/store/postgres/storedb/'
 fi
 if touches '^proto/|^buf\.'; then
   step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'

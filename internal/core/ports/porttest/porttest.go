@@ -60,7 +60,9 @@ func RunAll(t *testing.T, newDriver TxFactory) {
 	t.Run("IdempotencyStore", func(t *testing.T) { RunIdempotencyStoreSuite(t, newStores) })
 	t.Run("AuditStore", func(t *testing.T) { RunAuditStoreSuite(t, newStores) })
 	t.Run("OutboxStore", func(t *testing.T) { RunOutboxStoreSuite(t, newStores) })
+	t.Run("WebhookStore", func(t *testing.T) { RunWebhookStoreSuite(t, newStores) })
 	t.Run("Transactor", func(t *testing.T) { RunTransactorSuite(t, newDriver) })
+	t.Run("WebhookTx", func(t *testing.T) { RunWebhookTxSuite(t, newDriver) })
 }
 
 // base is the reference time of every suite.

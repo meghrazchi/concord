@@ -170,6 +170,54 @@
         }
       }
     },
+    "/v1/webhooks": {
+      "post": {
+        "operationId": "createWebhook", "summary": "Register a webhook endpoint (webhook:write)",
+        "description": "The URL must be https and resolve only to public addresses. The signing secret is returned once. At most 20 endpoints per organization.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateWebhookRequest" } } } },
+        "responses": {
+          "201": { "description": "Created; the signing secret is shown once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreatedWebhook" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listWebhooks", "summary": "List webhook endpoints (webhook:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of endpoints, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookEndpointPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/webhooks/{id}": {
+      "delete": {
+        "operationId": "deleteWebhook", "summary": "Delete a webhook endpoint and its deliveries (webhook:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/webhooks/{id}/deliveries": {
+      "get": {
+        "operationId": "listWebhookDeliveries", "summary": "List an endpoint's deliveries (webhook:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of deliveries, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookDeliveryPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/webhooks/deliveries/{id}/replay": {
+      "post": {
+        "operationId": "replayWebhookDelivery", "summary": "Send a delivery's event again (webhook:write)",
+        "description": "Queues a new delivery with the same event ID and payload, due at once. A disabled endpoint is enabled again.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": {
+          "202": { "description": "The new delivery", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookDelivery" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/tools": {
       "get": {
         "operationId": "listTools", "summary": "Tool definitions for LLM tool calling",
@@ -383,6 +431,52 @@
       "CredentialPage": {
         "type": "object", "required": ["data", "next_cursor"],
         "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Credential" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "WebhookEventType": {
+        "type": "string",
+        "enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "sending.paused", "sending.resumed"]
+      },
+      "CreateWebhookRequest": {
+        "type": "object", "required": ["url", "events"], "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "https URL on a public address." },
+          "events": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/components/schemas/WebhookEventType" } }
+        }
+      },
+      "WebhookEndpoint": {
+        "type": "object", "required": ["id", "url", "events", "active"],
+        "properties": {
+          "id": { "type": "string" }, "url": { "type": "string" },
+          "events": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookEventType" } },
+          "active": { "type": "boolean", "description": "False once disabled after 72 hours of failed deliveries; replaying one of its deliveries enables it again." },
+          "disabled_reason": { "type": ["string", "null"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "failing_since": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CreatedWebhook": {
+        "type": "object", "required": ["endpoint", "signing_secret"],
+        "properties": { "endpoint": { "$ref": "#/components/schemas/WebhookEndpoint" }, "signing_secret": { "type": "string", "description": "whsec_...; shown once." } }
+      },
+      "WebhookEndpointPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookEndpoint" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "WebhookDelivery": {
+        "type": "object", "required": ["id", "endpoint_id", "event_id", "event_type", "status", "attempts"],
+        "properties": {
+          "id": { "type": "string" }, "endpoint_id": { "type": "string" }, "event_id": { "type": "string" },
+          "event_type": { "$ref": "#/components/schemas/WebhookEventType" },
+          "status": { "type": "string", "enum": ["pending", "delivered", "retrying", "dlq"] },
+          "attempts": { "type": "integer" },
+          "last_http_code": { "type": ["integer", "null"] },
+          "next_retry_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "WebhookDeliveryPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookDelivery" } }, "next_cursor": { "type": ["string", "null"] } }
       },
       "ToolResult": {
         "type": "object", "required": ["content", "is_error"],

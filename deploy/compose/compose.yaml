@@ -89,6 +89,9 @@ services:
       # Syntactically valid: concord_<kind>_<keyid12>_<secret52>.
       CONCORD_DEV_SEED_KEY: concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow
       CONCORD_DEV_SEED_DOMAIN: example.test
+      # example.test never resolves, so the DNS drift loop would degrade the
+      # seed domain and block sending; verify domains on demand instead.
+      CONCORD_DNS_RECONCILE: "false"
     ports:
       - "127.0.0.1:8082:8080"
       - "127.0.0.1:9090:9090"

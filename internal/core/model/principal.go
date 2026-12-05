@@ -29,12 +29,18 @@ const (
 	ScopeCredentialWrite Scope = "credential:write" //nolint:gosec // G101: a scope name, not a credential
 	// ScopeAuditWrite allows adapters to record audit events for the principal.
 	ScopeAuditWrite Scope = "audit:write"
+	// ScopeWebhookRead allows listing webhook endpoints and deliveries.
+	ScopeWebhookRead Scope = "webhook:read"
+	// ScopeWebhookWrite allows creating and deleting webhook endpoints and
+	// replaying deliveries.
+	ScopeWebhookWrite Scope = "webhook:write"
 )
 
 var allScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
 	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
+	ScopeWebhookRead, ScopeWebhookWrite,
 }
 
 // AllScopes returns every known scope (a copy).

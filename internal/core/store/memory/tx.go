@@ -59,6 +59,14 @@ func (st *state) clone() *state {
 		audit:        maps.Clone(st.audit),
 		auditBy:      make(map[model.OrgID][]model.AuditEventID, len(st.auditBy)),
 		outbox:       maps.Clone(st.outbox),
+		whEndpoints:  make(map[model.WebhookEndpointID]model.WebhookEndpoint, len(st.whEndpoints)),
+		whDeliveries: make(map[model.WebhookDeliveryID]model.WebhookDelivery, len(st.whDeliveries)),
+	}
+	for k := range st.whEndpoints {
+		c.whEndpoints[k] = cloneEndpoint(st.whEndpoints[k])
+	}
+	for k := range st.whDeliveries {
+		c.whDeliveries[k] = cloneDelivery(st.whDeliveries[k])
 	}
 	for k := range st.creds {
 		c.creds[k] = cloneCredential(st.creds[k])

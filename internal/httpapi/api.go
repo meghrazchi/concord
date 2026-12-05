@@ -89,6 +89,7 @@ type API struct {
 	domains     corev1connect.DomainServiceClient
 	suppress    corev1connect.SuppressionServiceClient
 	credentials corev1connect.CredentialServiceClient
+	webhooks    corev1connect.WebhookServiceClient
 	timeout     time.Duration
 }
 
@@ -116,6 +117,7 @@ func New(opts Options) (*API, error) {
 		domains:     corev1connect.NewDomainServiceClient(hc, base),
 		suppress:    corev1connect.NewSuppressionServiceClient(hc, base),
 		credentials: corev1connect.NewCredentialServiceClient(hc, base),
+		webhooks:    corev1connect.NewWebhookServiceClient(hc, base),
 		timeout:     opts.CoreTimeout,
 	}
 	a.routes = a.buildRoutes()
@@ -162,6 +164,11 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/credentials", a.createCredential},
 		{"GET", "/v1/credentials", a.listCredentials},
 		{"DELETE", "/v1/credentials/{id}", a.revokeCredential},
+		{"POST", "/v1/webhooks", a.createWebhook},
+		{"GET", "/v1/webhooks", a.listWebhooks},
+		{"DELETE", "/v1/webhooks/{id}", a.deleteWebhook},
+		{"GET", "/v1/webhooks/{id}/deliveries", a.listWebhookDeliveries},
+		{"POST", "/v1/webhooks/deliveries/{id}/replay", a.replayWebhookDelivery},
 	}
 }
 

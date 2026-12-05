@@ -68,6 +68,7 @@ func TestContract(t *testing.T) {
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
+	"webhook_endpoints", "webhook_deliveries",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -153,6 +154,16 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		ActorType: model.ActorSystem, ActorID: "x", Action: "test", OccurredAt: org.CreatedAt,
 	}))
 	require.NoError(t, st.Outbox.Enqueue(ctx, org.ID, model.OutboxEntry{OrgID: org.ID, MessageID: msg.ID, Stream: msg.Stream, CreatedAt: org.CreatedAt}))
+	hook := model.WebhookEndpoint{
+		ID: model.NewWebhookEndpointID(uuid7(t)), OrgID: org.ID, URL: "https://hooks.example/" + tag,
+		Events: []model.WebhookEventType{model.WebhookEmailSent}, SecretSealed: []byte{1}, Active: true, CreatedAt: org.CreatedAt,
+	}
+	require.NoError(t, st.Webhooks.CreateWebhookEndpoint(ctx, org.ID, hook))
+	require.NoError(t, st.Webhooks.EnqueueWebhookDeliveries(ctx, org.ID, []model.WebhookDelivery{{
+		ID: model.NewWebhookDeliveryID(uuid7(t)), OrgID: org.ID, EndpointID: hook.ID, EventID: model.NewEventID(uuid7(t)),
+		EventType: model.WebhookEmailSent, Payload: []byte(`{"type":"email.sent"}`), Status: model.WebhookPending,
+		CreatedAt: org.CreatedAt, NextRetryAt: org.CreatedAt,
+	}}))
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -276,6 +287,41 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	assert.Equal(t, len(tenantTables)+2, n)
 }
 
+// TestMigrateRefusesInvalidIndex covers a failed CREATE INDEX CONCURRENTLY:
+// Migrate refuses to report success while the invalid leftover exists, and
+// re-running 00004 replaces the leftover instead of skipping it.
+func TestMigrateRefusesInvalidIndex(t *testing.T) {
+	t.Parallel()
+	db := server.EmptyDatabase(t)
+	dsn := server.MigratorDSN(db)
+	ctx := t.Context()
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	valid := func() bool {
+		var ok bool
+		require.NoError(t, super.QueryRow(ctx,
+			`SELECT indisvalid FROM pg_index WHERE indexrelid = 'domains_next_check_idx'::regclass`).Scan(&ok))
+		return ok
+	}
+	require.True(t, valid(), "every index is valid after migrate up")
+	var invalid int
+	require.NoError(t, super.QueryRow(ctx, `SELECT count(*) FROM pg_index WHERE NOT indisvalid`).Scan(&invalid))
+	require.Zero(t, invalid)
+
+	// What a lock or statement timeout during the concurrent build leaves.
+	_, err := super.Exec(ctx, `UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'domains_next_check_idx'::regclass`)
+	require.NoError(t, err)
+	err = Migrate(ctx, dsn, discard())
+	require.ErrorIs(t, err, ErrInvalidIndex, "an up-to-date schema with an invalid index is not reported as migrated")
+	assert.Contains(t, err.Error(), "domains_next_check_idx")
+
+	// The retry of a failed 00004 (goose did not record it).
+	_, err = super.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id = 4`)
+	require.NoError(t, err)
+	require.NoError(t, Migrate(ctx, dsn, discard()))
+	assert.True(t, valid(), "the retry rebuilds the index instead of skipping it")
+}
+
 func TestMigrateAsAppRoleFails(t *testing.T) {
 	t.Parallel()
 	err := Migrate(t.Context(), server.AppDSN(server.EmptyDatabase(t)), discard())
@@ -327,4 +373,69 @@ func TestStatementTimeoutIsUnavailable(t *testing.T) {
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(t.Context(), "SELECT pg_sleep(1)")
 	require.ErrorIs(t, mapErr("sleep", err), model.ErrUnavailable)
+}
+
+func TestWebhookTablesAreTenantScoped(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	orgB, _, _ := seedTenant(t, s)
+	app := pgtest.Pool(t, server.AppDSN(db))
+	a, err := orgUUID(orgA)
+	require.NoError(t, err)
+	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(t.Context(), "UPDATE webhook_endpoints SET is_active = false WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot disable org A's endpoint")
+		tag, err = tx.Exec(t.Context(), "DELETE FROM webhook_deliveries WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot delete org A's deliveries")
+		rows, err := tx.Query(t.Context(),
+			"SELECT org_id FROM concord_claim_webhook_deliveries(now() + interval '1 day', now() + interval '2 days', 100)")
+		require.NoError(t, err)
+		orgs, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+		require.NoError(t, err)
+		require.Len(t, orgs, 1, "the claim inside a tenant transaction sees that tenant only")
+		return nil
+	}))
+	// Without a tenant the dispatcher claims across organizations.
+	claimed, err := s.Stores().Webhooks.ClaimWebhookDeliveries(t.Context(), time.Now().Add(72*time.Hour), time.Minute, 100)
+	require.NoError(t, err)
+	assert.Len(t, claimed, 2)
+}
+
+// TestDomainClaimRoleIsNarrow checks that the cross-tenant domain claim
+// (00003) widens nothing but the schedule: concord_platform may only move
+// next_check_at, and concord_app still sees one tenant's domains.
+func TestDomainClaimRoleIsNarrow(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	seedTenant(t, s)
+	ctx := t.Context()
+	super := pgtest.Pool(t, server.SuperDSN(db))
+
+	tx, err := super.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	_, err = tx.Exec(ctx, `SET LOCAL ROLE concord_platform`)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `UPDATE domains SET status = 'active'`)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "42501", pgErr.Code, "concord_platform may not change a domain's status")
+	require.NoError(t, tx.Rollback(ctx))
+
+	app := pgtest.Pool(t, server.AppDSN(db))
+	var n int
+	require.NoError(t, app.QueryRow(ctx, `SELECT count(*) FROM domains`).Scan(&n))
+	assert.Zero(t, n, "concord_app without a tenant sees no domains")
+
+	claimed, err := s.Stores().Domains.ClaimDomainChecks(ctx, time.Now(), time.Minute, time.Now().Add(-time.Hour), 10)
+	require.NoError(t, err)
+	assert.Len(t, claimed, 2, "the claim function spans tenants")
+	_, err = s.Stores().Domains.GetDomain(ctx, orgA, claimed[0].ID)
+	if claimed[0].OrgID != orgA {
+		require.ErrorIs(t, err, model.ErrNotFound)
+	}
 }

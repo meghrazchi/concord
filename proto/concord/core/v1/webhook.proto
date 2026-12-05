@@ -1,0 +1,165 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// WebhookService manages customer outbound webhooks (docs/API.md §5): the
+// endpoints Concord posts events to and the delivery log of each endpoint.
+// Deliveries are signed with
+// "X-Concord-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>"
+// and carry "X-Concord-Event-Id" for de-duplication; delivery is at least
+// once.
+//
+// Scopes: webhook:read for the List RPCs, webhook:write for the others.
+service WebhookService {
+  // CreateWebhookEndpoint registers an HTTPS endpoint for a set of event
+  // types. The URL must resolve to public addresses only. The signing secret
+  // is returned exactly once, in CreateWebhookEndpointResponse.signing_secret
+  // (and in idempotent replays of the same request).
+  rpc CreateWebhookEndpoint(CreateWebhookEndpointRequest) returns (CreateWebhookEndpointResponse) {}
+  // ListWebhookEndpoints lists the organization's endpoints, newest first.
+  // Signing secrets are never returned.
+  rpc ListWebhookEndpoints(ListWebhookEndpointsRequest) returns (ListWebhookEndpointsResponse) {}
+  // DeleteWebhookEndpoint deletes an endpoint and its delivery log. Pending
+  // deliveries are dropped.
+  rpc DeleteWebhookEndpoint(DeleteWebhookEndpointRequest) returns (DeleteWebhookEndpointResponse) {}
+  // ListWebhookDeliveries lists the deliveries of one endpoint, newest first.
+  rpc ListWebhookDeliveries(ListWebhookDeliveriesRequest) returns (ListWebhookDeliveriesResponse) {}
+  // ReplayWebhookDelivery queues a new delivery of the same event (same
+  // event ID and payload) to the same endpoint, to be sent right away. A
+  // disabled endpoint is enabled again (the replay says the receiver is
+  // fixed).
+  rpc ReplayWebhookDelivery(ReplayWebhookDeliveryRequest) returns (ReplayWebhookDeliveryResponse) {}
+}
+
+// WebhookEndpoint is a registered endpoint without its signing secret.
+message WebhookEndpoint {
+  // Endpoint ID ("whk_...").
+  string id = 1;
+  // HTTPS URL deliveries are posted to.
+  string url = 2;
+  // Subscribed event types, for example "email.delivered".
+  repeated string events = 3;
+  // False once the endpoint was disabled (it failed for 72 hours).
+  bool active = 4;
+  // Why the endpoint was disabled; empty while active.
+  string disabled_reason = 5;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 6;
+  // Start of the current run of failed deliveries; unset while healthy.
+  google.protobuf.Timestamp failing_since_time = 7;
+}
+
+// WebhookDeliveryStatus is the state of one delivery.
+enum WebhookDeliveryStatus {
+  // Not set.
+  WEBHOOK_DELIVERY_STATUS_UNSPECIFIED = 0;
+  // Waiting for its first attempt.
+  WEBHOOK_DELIVERY_STATUS_PENDING = 1;
+  // The endpoint answered 2xx.
+  WEBHOOK_DELIVERY_STATUS_DELIVERED = 2;
+  // An attempt failed; another is scheduled at next_retry_time.
+  WEBHOOK_DELIVERY_STATUS_RETRYING = 3;
+  // Retries ran out after 72 hours or the endpoint was disabled; replay it
+  // with ReplayWebhookDelivery.
+  WEBHOOK_DELIVERY_STATUS_DLQ = 4;
+}
+
+// WebhookDelivery is one event queued for one endpoint.
+message WebhookDelivery {
+  // Delivery ID ("whd_...").
+  string id = 1;
+  // Endpoint ID ("whk_...").
+  string endpoint_id = 2;
+  // Event ID ("evt_..."), sent as X-Concord-Event-Id; replays keep it.
+  string event_id = 3;
+  // Event type, for example "email.bounced".
+  string event_type = 4;
+  // Current state.
+  WebhookDeliveryStatus status = 5;
+  // Number of attempts made.
+  int32 attempts = 6;
+  // HTTP status of the last attempt; 0 when none was received.
+  int32 last_http_code = 7;
+  // When the next attempt is due; unset when none is scheduled.
+  google.protobuf.Timestamp next_retry_time = 8;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 9;
+}
+
+// CreateWebhookEndpointRequest describes the endpoint to register.
+message CreateWebhookEndpointRequest {
+  // HTTPS URL, at most 2048 characters, on a public address.
+  string url = 1;
+  // Event types to subscribe to (at least one), from the documented set
+  // (docs/API.md §5).
+  repeated string events = 2;
+  // Idempotency key for safe retries.
+  string idempotency_key = 3;
+}
+
+// CreateWebhookEndpointResponse returns the new endpoint.
+message CreateWebhookEndpointResponse {
+  // The stored endpoint.
+  WebhookEndpoint endpoint = 1;
+  // The signing secret ("whsec_..."). Returned only by this response (and
+  // its idempotent replays); store it securely.
+  string signing_secret = 2;
+}
+
+// ListWebhookEndpointsRequest pages through the organization's endpoints.
+message ListWebhookEndpointsRequest {
+  // Pagination.
+  PageRequest page = 1;
+}
+
+// ListWebhookEndpointsResponse is one page of endpoints.
+message ListWebhookEndpointsResponse {
+  // Endpoints, newest first.
+  repeated WebhookEndpoint endpoints = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// DeleteWebhookEndpointRequest identifies the endpoint to delete.
+message DeleteWebhookEndpointRequest {
+  // Endpoint ID ("whk_...").
+  string endpoint_id = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// DeleteWebhookEndpointResponse confirms the deletion.
+message DeleteWebhookEndpointResponse {}
+
+// ListWebhookDeliveriesRequest pages through one endpoint's deliveries.
+message ListWebhookDeliveriesRequest {
+  // Endpoint ID ("whk_...").
+  string endpoint_id = 1;
+  // Pagination.
+  PageRequest page = 2;
+}
+
+// ListWebhookDeliveriesResponse is one page of deliveries.
+message ListWebhookDeliveriesResponse {
+  // Deliveries, newest first.
+  repeated WebhookDelivery deliveries = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// ReplayWebhookDeliveryRequest identifies the delivery to send again.
+message ReplayWebhookDeliveryRequest {
+  // Delivery ID ("whd_...").
+  string delivery_id = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// ReplayWebhookDeliveryResponse returns the new delivery.
+message ReplayWebhookDeliveryResponse {
+  // The queued delivery.
+  WebhookDelivery delivery = 1;
+}

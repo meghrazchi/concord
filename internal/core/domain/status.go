@@ -1,0 +1,186 @@
+package domain
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
+	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+)
+
+// ActionStatusPrefix starts the audit action of a status transition; the new
+// status follows it ("domain.status.active", "domain.status.degraded_dns").
+const ActionStatusPrefix = "domain.status."
+
+// Triggers of a check (metric attribute values).
+const (
+	triggerManual    = "manual"
+	triggerScheduled = "scheduled"
+)
+
+// Check outcomes (concord_domain_dns_checks_total{outcome}).
+const (
+	outcomeVerified   = "verified"   // every required record verified
+	outcomeFailing    = "failing"    // a required record is missing or wrong
+	outcomeUnresolved = "unresolved" // only temporary lookup errors
+)
+
+// metrics are the domain use case's instruments. Attributes are bounded
+// enumerations (trigger, outcome, purpose, status); domain names and IDs are
+// never attributes (cardinality, privacy).
+type metrics struct {
+	checks      metric.Int64Counter
+	failures    metric.Int64Counter
+	transitions metric.Int64Counter
+	duration    metric.Float64Histogram
+	reconcile   metric.Int64Counter
+}
+
+func newMetrics(meter metric.Meter) (*metrics, error) {
+	if meter == nil {
+		meter = noop.NewMeterProvider().Meter("domain")
+	}
+	var m metrics
+	var errs [5]error
+	m.checks, errs[0] = meter.Int64Counter("concord_domain_dns_checks_total",
+		metric.WithDescription("Domain DNS verifications, by trigger (manual, scheduled) and outcome (verified, failing, unresolved)."))
+	m.failures, errs[1] = meter.Int64Counter("concord_domain_dns_record_failures_total",
+		metric.WithDescription("Required DNS records found not verified, by purpose and check status."))
+	m.transitions, errs[2] = meter.Int64Counter("concord_domain_status_transitions_total",
+		metric.WithDescription("Domain status transitions, by from, to and trigger."))
+	m.duration, errs[3] = meter.Float64Histogram("concord_domain_dns_check_duration_seconds",
+		metric.WithDescription("Duration of the DNS lookups of one domain verification, by trigger."), metric.WithUnit("s"))
+	m.reconcile, errs[4] = meter.Int64Counter("concord_domain_reconcile_errors_total",
+		metric.WithDescription("DNS reconciler errors, by stage (claim, check, commit, claim_lost)."))
+	for _, err := range errs {
+		if err != nil {
+			return nil, fmt.Errorf("domain: metrics: %w", err)
+		}
+	}
+	return &m, nil
+}
+
+// check verifies every record of plan (bounded by VerifyTimeout) and
+// records the outcome. It fails only when ctx ends.
+func (s *Service) check(ctx context.Context, plan []model.DNSRecord, trigger string) ([]model.DNSCheck, error) {
+	lookupCtx, cancel := context.WithTimeout(ctx, VerifyTimeout)
+	defer cancel()
+	start := s.clock.Now()
+	checks := newChecker(s.resolver, s.cfg, start).checkAll(lookupCtx, plan)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("domain: verify: %w", err)
+	}
+	s.metrics.duration.Record(ctx, s.clock.Now().Sub(start).Seconds(),
+		metric.WithAttributes(attribute.String("trigger", trigger)))
+	outcome := outcomeVerified
+	for i := range checks {
+		c := &checks[i]
+		if !c.Record.Required || c.Status == model.DNSCheckVerified {
+			continue
+		}
+		s.metrics.failures.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("purpose", string(c.Record.Purpose)), attribute.String("status", string(c.Status))))
+		if c.Status == model.DNSCheckMissing || c.Status == model.DNSCheckMismatch {
+			outcome = outcomeFailing
+		} else if outcome == outcomeVerified {
+			outcome = outcomeUnresolved
+		}
+	}
+	s.metrics.checks.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("trigger", trigger), attribute.String("outcome", outcome)))
+	return checks, nil
+}
+
+// allVerified reports whether every required record verified.
+func allVerified(checks []model.DNSCheck) bool {
+	for i := range checks {
+		if checks[i].Record.Required && checks[i].Status != model.DNSCheckVerified {
+			return false
+		}
+	}
+	return true
+}
+
+// current reads and locks the domain inside tx (ports.DomainStore.
+// LockDomain), so a transition is decided on the latest committed status
+// and no other check or status write can commit until tx ends. The DNS
+// answers a caller holds may still be older than a check another
+// transaction committed while they were looked up: callers drop them when
+// superseded says so.
+func current(ctx context.Context, tx ports.Stores, orgID model.OrgID, id model.DomainID) (model.Domain, error) {
+	d, err := tx.Domains.LockDomain(ctx, orgID, id)
+	if err != nil {
+		return model.Domain{}, fmt.Errorf("domain: get: %w", err)
+	}
+	return d, nil
+}
+
+// superseded reports whether the stored checks of the domain (read after
+// current locked it) come from lookups that started after the lookups of
+// checks: a concurrent verification or scheduled check committed a fresher
+// result, which a stale one must not overwrite. It returns the stored
+// checks.
+func superseded(ctx context.Context, tx ports.Stores, d model.Domain, checks []model.DNSCheck) ([]model.DNSCheck, bool, error) {
+	stored, err := tx.Domains.ListDNSChecks(ctx, d.OrgID, d.ID)
+	if err != nil {
+		return nil, false, fmt.Errorf("domain: stored checks: %w", err)
+	}
+	return stored, checkedAt(stored).After(checkedAt(checks)), nil
+}
+
+// checkedAt is the start of the lookups behind checks (the latest
+// CheckedAt; zero when there are none).
+func checkedAt(checks []model.DNSCheck) time.Time {
+	var t time.Time
+	for i := range checks {
+		if checks[i].CheckedAt.After(t) {
+			t = checks[i].CheckedAt
+		}
+	}
+	return t
+}
+
+// apply moves d (read inside tx) to the status the checks call for. A
+// transition is audited through record and reported to the DomainEvents
+// hook; the change is returned (nil when the status stays).
+func (s *Service) apply(ctx context.Context, tx ports.Stores, d model.Domain, checks []model.DNSCheck,
+	record func(context.Context, audit.Entry) error,
+) (model.Domain, *model.DomainStatusChange, error) {
+	prev := d.Status
+	next := nextStatus(prev, checks)
+	if next == prev {
+		return d, nil, nil
+	}
+	now := s.clock.Now()
+	d, err := tx.Domains.UpdateDomainStatus(ctx, d.OrgID, d.ID, next, now)
+	if err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: set status: %w", err)
+	}
+	if err := record(ctx, audit.Entry{Action: ActionStatusPrefix + string(next)}); err != nil {
+		return model.Domain{}, nil, err
+	}
+	change := model.DomainStatusChange{Domain: d, From: prev, At: now}
+	if err := s.events.DomainStatusChanged(ctx, tx, change); err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: status event: %w", err)
+	}
+	return d, &change, nil
+}
+
+// committed records and logs a transition once its transaction committed.
+func (s *Service) committed(ctx context.Context, change *model.DomainStatusChange, trigger string) {
+	if change == nil {
+		return
+	}
+	s.metrics.transitions.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("from", string(change.From)), attribute.String("to", string(change.Domain.Status)),
+		attribute.String("trigger", trigger)))
+	s.log.InfoContext(ctx, "domain status changed", "org_id", string(change.Domain.OrgID),
+		"domain_id", string(change.Domain.ID), "from", string(change.From), "to", string(change.Domain.Status),
+		"trigger", trigger)
+}
