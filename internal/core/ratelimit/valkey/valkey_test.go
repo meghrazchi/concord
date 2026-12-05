@@ -27,7 +27,8 @@ var base = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 func newLimiter(t *testing.T, addr string, clk ports.Clock, mod ...func(*Config)) *Limiter {
 	t.Helper()
 	// A generous timeout keeps loaded CI runners (-race, stress runs) from
-	// failing calls; the timeout tests set their own.
+	// failing calls. A test that needs a short bound sets it (l.cfg.Timeout)
+	// only for the call that must time out, never for calls that must pass.
 	cfg := Config{URL: "valkey://" + addr, Timeout: 5 * time.Second}
 	for _, m := range mod {
 		m(&cfg)
@@ -225,8 +226,12 @@ func TestHungServerTimesOutQuickly(t *testing.T) {
 	t.Parallel()
 	m := miniredis.RunT(t)
 	p := newStallProxy(t, m.Addr())
-	l := newLimiter(t, p.ln.Addr().String(), clock.NewManual(base), func(c *Config) { c.Timeout = 50 * time.Millisecond })
+	l := newLimiter(t, p.ln.Addr().String(), clock.NewManual(base))
+	// Warm up (connect, load the script) under newLimiter's generous
+	// timeout: on a loaded runner those round trips can exceed 50ms. Only
+	// the call that must time out runs under the short bound.
 	require.NoError(t, l.Ping(t.Context()))
+	l.cfg.Timeout = 50 * time.Millisecond
 	p.stalled.Store(true)
 	start := time.Now()
 	_, err := l.Allow(t.Context(), "k", ports.RateLimit{Limit: 1, Window: time.Second}, 1)
@@ -289,7 +294,7 @@ func TestBreakerAdmitsOneProbeAtATime(t *testing.T) {
 func TestConcurrentCallersShareOneConnect(t *testing.T) {
 	t.Parallel()
 	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base), func(c *Config) { c.Timeout = time.Second })
+	l := newLimiter(t, m.Addr(), clock.NewManual(base))
 	release := make(chan struct{})
 	var dials atomic.Int64
 	l.dial = func(opt vk.ClientOption) (vk.Client, error) {
@@ -353,7 +358,7 @@ func TestClosed(t *testing.T) {
 	assert.Contains(t, err.Error(), "closed")
 
 	// A connect that finishes after Close is discarded.
-	l2 := newLimiter(t, m.Addr(), clock.NewManual(base), func(c *Config) { c.Timeout = time.Second })
+	l2 := newLimiter(t, m.Addr(), clock.NewManual(base))
 	release := make(chan struct{})
 	dialReal := l2.dial
 	l2.dial = func(opt vk.ClientOption) (vk.Client, error) {
@@ -388,6 +393,7 @@ func TestParseURL(t *testing.T) {
 		"redis://:pw@localhost:6379/2":              {Auth: true},
 		"valkeys://user:pw@valkey.internal:6380":    {TLS: true, Auth: true},
 		"rediss://valkey.internal?skip_verify=true": {TLS: true, SkipVerify: true},
+		"valkeys://:pw@valkey.internal?db=3":        {TLS: true, Auth: true},
 	} {
 		got, err := ParseURL(raw)
 		require.NoError(t, err, raw)
@@ -400,6 +406,84 @@ func TestParseURL(t *testing.T) {
 			assert.NotContains(t, err.Error(), "pw")
 		}
 	}
+}
+
+// Regression: valkey-go turns master_set into a Sentinel client whose
+// sentinel connections get no TLS and no password, while Security still
+// reported TLS and Auth, so the prod rules passed. Every query parameter but
+// db and skip_verify is refused, without echoing the URL.
+func TestParseURLRefusesUnsupportedQueryParameters(t *testing.T) {
+	t.Parallel()
+	for _, q := range []string{
+		"master_set=mymaster", "addr=other.internal:6379", "dial_timeout=1h", "write_timeout=0s",
+		"protocol=2", "client_cache=1", "max_retries=3", "client_name=x", "db=1&master_set=mymaster", "unknown=1",
+	} {
+		raw := "valkeys://:s3cret@sentinel.internal:26379/0?" + q
+		_, err := ParseURL(raw)
+		require.ErrorIs(t, err, model.ErrInvalid, q)
+		assert.NotContains(t, err.Error(), "s3cret", q)
+		assert.NotContains(t, err.Error(), "sentinel.internal", q)
+		_, err = New(Config{URL: raw}, clock.Real{})
+		require.ErrorIs(t, err, model.ErrInvalid, q)
+	}
+	opt, err := Config{URL: "valkeys://:pw@h?db=2"}.withDefaults().clientOption()
+	require.NoError(t, err)
+	assert.Empty(t, opt.Sentinel.MasterSet)
+	assert.Equal(t, []string{"h:6379"}, opt.InitAddress)
+	assert.Equal(t, 2, opt.SelectDB)
+	assert.True(t, opt.ForceSingleClient)
+}
+
+// Regression: PING answered while the script's writes failed (OOM under
+// noeviction), so the health check stayed green while every send was
+// refused. Ping now runs the script itself.
+func TestPingExercisesTheWritePath(t *testing.T) {
+	t.Parallel()
+	m := miniredis.RunT(t)
+	l := newLimiter(t, m.Addr(), clock.NewManual(base))
+	require.NoError(t, l.Ping(t.Context()))
+	assert.Equal(t, []string{"rl:" + HealthKey}, m.Keys())
+	assert.Equal(t, time.Second, m.TTL("rl:"+HealthKey), "the health window expires")
+
+	// A key of the wrong type makes the script fail where PING would not.
+	m.Del("rl:" + HealthKey)
+	require.NoError(t, m.Set("rl:"+HealthKey, "x"))
+	err := l.Ping(t.Context())
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	assert.Contains(t, err.Error(), "server error")
+}
+
+// Regression: Ping shared the breaker's counter, so a passing readiness
+// check reset the failures that sends were seeing.
+func TestPingNeitherFeedsNorClearsTheBreaker(t *testing.T) {
+	t.Parallel()
+	m := miniredis.RunT(t)
+	clk := clock.NewManual(base)
+	l := newLimiter(t, m.Addr(), clk, func(c *Config) { c.BreakerThreshold = 3 })
+
+	l.failures.Store(2)
+	require.NoError(t, l.Ping(t.Context()))
+	assert.Equal(t, int64(2), l.failures.Load(), "a passing Ping does not clear Allow's failures")
+
+	m.SetError("ERR down")
+	require.ErrorIs(t, l.Ping(t.Context()), model.ErrUnavailable)
+	assert.Equal(t, int64(2), l.failures.Load(), "a failing Ping does not open the breaker")
+
+	m.SetError("")
+	l.failures.Store(3)
+	l.openUntil.Store(clk.Now().Add(time.Hour).UnixNano())
+	require.NoError(t, l.Ping(t.Context()), "Ping reports the server, not the breaker")
+	_, err := l.Allow(t.Context(), "k", ports.RateLimit{Limit: 1, Window: time.Second}, 1)
+	require.ErrorIs(t, err, errBreakerOpen)
+}
+
+func TestPingClockOutOfRange(t *testing.T) {
+	t.Parallel()
+	m := miniredis.RunT(t)
+	l := newLimiter(t, m.Addr(), clock.NewManual(time.UnixMilli(maxMillis)))
+	err := l.Ping(t.Context())
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	assert.Contains(t, err.Error(), "clock out of range")
 }
 
 func TestConfigValidate(t *testing.T) {

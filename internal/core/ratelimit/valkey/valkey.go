@@ -22,9 +22,26 @@
 // policy engine turns into a refusal. After Config.BreakerThreshold
 // consecutive failures the breaker opens and calls fail at once for
 // Config.BreakerCooldown, then one call at a time probes the server until it
-// answers. The client connects lazily, so an unreachable server fails
-// /readyz (Ping) rather than startup. Keys, URLs and credentials are never
-// put in errors.
+// answers. The client connects lazily, so an unreachable server shows in
+// Ping (an advisory /readyz check) rather than failing startup. Keys, URLs
+// and credentials are never put in errors.
+//
+// Ping runs the same script as Allow on a reserved key (HealthKey), so it
+// fails whenever writes fail (for example OOM under noeviction) even though
+// PING would answer. It bypasses the breaker and does not touch its count:
+// a successful health check must not clear failures that sends are seeing.
+//
+// The driver talks to one fixed address (ForceSingleClient). Sentinel and
+// Cluster are not supported: URL query parameters other than db and
+// skip_verify are refused, because valkey-go would otherwise build, for
+// example, a Sentinel client whose sentinel connections have no TLS, no
+// password and no dial timeout. In an HA deployment the URL must name an
+// endpoint that always routes to the current primary; a demoted primary
+// answers writes with READONLY, which fails closed until the endpoint moves.
+//
+// Each policy gate is a separate Allow, so a send makes up to four round
+// trips and units consumed by an earlier gate are not returned when a later
+// one refuses (see ADR-004, amendment 2026-12).
 package valkey
 
 import (
@@ -32,6 +49,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"math"
 	"math/bits"
 	"net/url"
 	"strconv"
@@ -88,6 +106,20 @@ return {1, used, reset}
 
 // maxMillis keeps now+window exact in the script (see script).
 const maxMillis = 1e14
+
+// HealthKey is the key (after Prefix) that Ping writes. Policy keys start
+// with "org:", so it never collides with a tenant's window.
+const HealthKey = "_health"
+
+// healthLimit is Ping's window: large enough never to deny.
+var healthLimit = ports.RateLimit{Limit: math.MaxInt32, Window: time.Second}
+
+// allowedQuery lists the URL query parameters the driver accepts. Every other
+// valkey-go parameter changes the client in ways the driver and the prod
+// rules do not account for: master_set builds a Sentinel client whose
+// sentinel connections ignore the URL's TLS and password, addr adds hosts,
+// and the timeouts, retries, protocol and cache are set by Config.
+var allowedQuery = map[string]bool{"db": true, "skip_verify": true}
 
 // Config configures the driver.
 type Config struct {
@@ -154,6 +186,15 @@ func ParseURL(raw string) (Security, error) {
 	if err != nil || u.Scheme == "unix" {
 		return Security{}, model.Invalid("valkey_url", "must use the valkey, valkeys, redis or rediss scheme")
 	}
+	for k := range u.Query() {
+		if !allowedQuery[k] {
+			// The parameter is not named: the URL may hold a password.
+			return Security{}, model.Invalid("valkey_url", "supports only the db and skip_verify query parameters (no Sentinel, Cluster or extra addresses)")
+		}
+	}
+	if len(opt.InitAddress) != 1 || opt.Sentinel.MasterSet != "" {
+		return Security{}, model.Invalid("valkey_url", "must name exactly one server")
+	}
 	return Security{
 		TLS:        opt.TLSConfig != nil,
 		Auth:       opt.Password != "",
@@ -197,6 +238,7 @@ func (c Config) clientOption() (vk.ClientOption, error) {
 	opt.DisableCache = true
 	opt.DisableRetry = true
 	opt.ForceSingleClient = true
+	opt.Sentinel = vk.SentinelOption{} // refused by ParseURL; never inherited
 	opt.ClientName = "concord-ratelimit"
 	return opt, nil
 }
@@ -250,27 +292,17 @@ func (l *Limiter) Allow(ctx context.Context, key string, limit ports.RateLimit, 
 	if key == "" || n <= 0 || limit.Limit <= 0 || limit.Window <= 0 || n > limit.Limit {
 		return ports.RateDecision{}, model.Invalid("rate_limit", "key, a positive limit and window, and 0 < n <= limit are required")
 	}
-	now := l.clock.Now()
-	nowMs := now.UnixMilli()
+	nowMs := l.clock.Now().UnixMilli()
 	// Sub-millisecond windows round up so that a window never has length 0.
 	windowMs := (limit.Window + time.Millisecond - 1).Milliseconds()
 	if nowMs < 0 || nowMs+windowMs >= maxMillis {
-		return ports.RateDecision{}, model.Invalid("rate_limit", "the clock or window is out of range")
+		return ports.RateDecision{}, model.Invalid("rate_limit", errOutOfRange.Error())
 	}
 	var res []int64
 	err := l.do(ctx, func(ctx context.Context, c vk.Client) error {
-		vals, err := l.script.Exec(ctx, c, []string{l.cfg.Prefix + key}, []string{
-			strconv.FormatInt(nowMs, 10), strconv.FormatInt(windowMs, 10),
-			strconv.Itoa(limit.Limit), strconv.Itoa(n),
-		}).AsIntSlice()
-		if err != nil {
-			return err //nolint:wrapcheck // do wraps it as ErrUnavailable
-		}
-		if len(vals) != 3 {
-			return errors.New("unexpected script reply")
-		}
-		res = vals
-		return nil
+		var err error
+		res, err = l.exec(ctx, c, key, limit, n)
+		return err
 	})
 	if err != nil {
 		return ports.RateDecision{}, err
@@ -284,12 +316,38 @@ func (l *Limiter) Allow(ctx context.Context, key string, limit ports.RateLimit, 
 	return d, nil
 }
 
-// Ping implements ports.Pinger for /readyz.
+// Ping implements ports.Pinger. It runs the rate-limit script on HealthKey,
+// so it checks the write path, and it neither waits for nor feeds the
+// breaker (see the package doc).
 func (l *Limiter) Ping(ctx context.Context) error {
-	return l.do(ctx, func(ctx context.Context, c vk.Client) error {
-		return c.Do(ctx, c.B().Ping().Build()).Error()
+	return l.call(ctx, func(ctx context.Context, c vk.Client) error {
+		_, err := l.exec(ctx, c, HealthKey, healthLimit, 1)
+		return err
 	})
 }
+
+// exec runs the script for key and returns its three-value reply.
+func (l *Limiter) exec(ctx context.Context, c vk.Client, key string, limit ports.RateLimit, n int) ([]int64, error) {
+	nowMs := l.clock.Now().UnixMilli()
+	windowMs := (limit.Window + time.Millisecond - 1).Milliseconds()
+	if nowMs < 0 || nowMs+windowMs >= maxMillis {
+		return nil, errOutOfRange
+	}
+	vals, err := l.script.Exec(ctx, c, []string{l.cfg.Prefix + key}, []string{
+		strconv.FormatInt(nowMs, 10), strconv.FormatInt(windowMs, 10),
+		strconv.Itoa(limit.Limit), strconv.Itoa(n),
+	}).AsIntSlice()
+	if err != nil {
+		return nil, err //nolint:wrapcheck // callers wrap it as ErrUnavailable
+	}
+	if len(vals) != 3 {
+		return nil, errors.New("unexpected script reply")
+	}
+	return vals, nil
+}
+
+// errOutOfRange is the clock or window beyond what the script keeps exact.
+var errOutOfRange = errors.New("the clock or window is out of range")
 
 // Close releases the connections. Calls after Close fail.
 func (l *Limiter) Close() {
@@ -304,9 +362,9 @@ func (l *Limiter) Close() {
 // errBreakerOpen is the cause of calls refused by the open breaker.
 var errBreakerOpen = errors.New("circuit open after repeated failures")
 
-// do runs fn with a connected client under the call timeout and the
-// breaker. Every failure that is not the caller's own cancellation is
-// model.ErrUnavailable.
+// do runs fn through call under the breaker: a success closes it, an
+// ErrUnavailable failure counts toward opening it, and the caller's own
+// cancellation does neither.
 func (l *Limiter) do(ctx context.Context, fn func(context.Context, vk.Client) error) error {
 	probe, err := l.admit()
 	if err != nil {
@@ -315,24 +373,37 @@ func (l *Limiter) do(ctx context.Context, fn func(context.Context, vk.Client) er
 	if probe {
 		defer l.probing.Store(false)
 	}
+	err = l.call(ctx, fn)
+	switch {
+	case err == nil:
+		l.failures.Store(0)
+	case errors.Is(err, model.ErrUnavailable):
+		if l.failures.Add(1) >= int64(l.cfg.BreakerThreshold) {
+			l.openUntil.Store(l.clock.Now().Add(l.cfg.BreakerCooldown).UnixNano())
+		}
+	}
+	return err
+}
+
+// call runs fn with a connected client under the call timeout, without the
+// breaker. Every failure that is not the caller's own cancellation is
+// model.ErrUnavailable.
+func (l *Limiter) call(ctx context.Context, fn func(context.Context, vk.Client) error) error {
 	cctx, cancel := context.WithTimeout(ctx, l.cfg.Timeout)
 	c, err := l.connect(cctx)
 	if err == nil {
 		err = fn(cctx, c)
 	}
 	cancel()
-	if err == nil {
-		l.failures.Store(0)
+	switch {
+	case err == nil:
 		return nil
-	}
-	if ctx.Err() != nil {
+	case ctx.Err() != nil:
 		// The caller gave up: not the server's fault.
 		return fmt.Errorf("ratelimit valkey: %w", ctx.Err())
+	default:
+		return fmt.Errorf("ratelimit valkey: %w: %s", model.ErrUnavailable, describe(err))
 	}
-	if l.failures.Add(1) >= int64(l.cfg.BreakerThreshold) {
-		l.openUntil.Store(l.clock.Now().Add(l.cfg.BreakerCooldown).UnixNano())
-	}
-	return fmt.Errorf("ratelimit valkey: %w: %s", model.ErrUnavailable, describe(err))
 }
 
 // admit applies the breaker: closed lets every call through; open refuses
@@ -421,6 +492,8 @@ func describe(err error) string {
 		return "timeout"
 	case errors.Is(err, errClosed):
 		return "closed"
+	case errors.Is(err, errOutOfRange):
+		return "clock out of range"
 	case errors.As(err, &verr):
 		if verr.IsNoScript() {
 			return "script not loaded"
