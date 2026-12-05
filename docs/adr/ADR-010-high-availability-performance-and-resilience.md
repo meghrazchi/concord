@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
+- **Amended by:** ADR-031 (until the combined gate is built, each rate limit is its own fixed-window script round trip)
 
 ## Context
 

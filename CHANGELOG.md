@@ -6,6 +6,11 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ### Added
 
+- Valkey rate limiter (`CONCORD_RATELIMIT_DRIVER=valkey`, ADR-004): each check is one atomic Lua round trip (`EVALSHA` with `EVAL` fallback) over fixed-window counters under `rl:` keys that expire at their reset, so quotas hold across replicas. Configured by `CONCORD_VALKEY_URL`, `_POOL_SIZE`, `_TIMEOUT` and `_DIAL_TIMEOUT`; production requires TLS and a password. Failures fail closed within the call timeout, and a breaker refuses at once after repeated failures. `/readyz` reports Valkey as an advisory `ratelimit` check (`degraded`, not failing), because an outage refuses sends but must not pull the whole Mail Core out of service. The check runs the rate-limit script, so it also catches refused writes. URL query parameters other than `db` and `skip_verify` are refused (no Sentinel, Cluster or extra addresses). ADR-031 records the fixed-window, one-script-per-gate design.
+- `/readyz` advisory checks (`health.Checker.RegisterAdvisory`): reported as `degraded` without failing readiness.
+- `concord_ratelimit_decisions_total` (by driver and decision: allowed, denied, invalid, error) and `concord_ratelimit_check_duration_seconds`.
+- Valkey 8 in the local compose stack; `concord-core` uses it for rate limits.
+
 - Customer outbound webhooks. `WebhookService` in the Mail Core and the REST endpoints `POST /v1/webhooks`, `GET /v1/webhooks`, `DELETE /v1/webhooks/{id}`, `GET /v1/webhooks/{id}/deliveries` and `POST /v1/webhooks/deliveries/{id}/replay`, with the `webhook:read` and `webhook:write` scopes.
 - Message events are queued as webhook deliveries in the same transaction as the event. A background dispatcher signs each delivery (`X-Concord-Signature`), posts it with a 10 s timeout, retries at 10 s, 1 min, 10 min, 1 h and 6 h, and moves deliveries still failing after 72 h to a dead-letter queue. It also disables endpoints that have failed for 72 h; replaying one of their deliveries enables them again.
 - Endpoint URLs must be https on public addresses. The address is checked when the endpoint is created and again on every connection, and redirects are never followed. `CONCORD_WEBHOOK_ALLOW_INSECURE` relaxes this for local development and is refused in production.
