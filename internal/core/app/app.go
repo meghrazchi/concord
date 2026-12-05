@@ -44,6 +44,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/domain"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
@@ -140,8 +141,10 @@ type Config struct {
 	// NATSStorage is file or memory (CONCORD_NATS_STORAGE; file in prod).
 	NATSStorage string `env:"NATS_STORAGE" envDefault:"file"`
 	// NATSDuplicateWindow is the Nats-Msg-Id de-duplication window
-	// (CONCORD_NATS_DUPLICATE_WINDOW).
-	NATSDuplicateWindow time.Duration `env:"NATS_DUPLICATE_WINDOW" envDefault:"2m"`
+	// (CONCORD_NATS_DUPLICATE_WINDOW). It must exceed the outbox lease plus
+	// poll interval, after which the relay replays a published entry whose
+	// outbox acknowledgement was lost.
+	NATSDuplicateWindow time.Duration `env:"NATS_DUPLICATE_WINDOW" envDefault:"30m"`
 	// NATSTxMaxAge and NATSMktMaxAge bound how long an entry waits in
 	// CONCORD_TX and CONCORD_MKT (CONCORD_NATS_TX_MAX_AGE, _MKT_MAX_AGE).
 	NATSTxMaxAge time.Duration `env:"NATS_TX_MAX_AGE" envDefault:"72h"`
@@ -430,6 +433,10 @@ func (c *Config) validateDispatch() []error {
 	return errs
 }
 
+// minDuplicateWindow is the earliest an outbox entry whose publish was
+// acknowledged by NATS but not recorded in the outbox can be replayed.
+const minDuplicateWindow = outbox.DefaultLease + outbox.DefaultPollInterval
+
 // natsConn is the NATS connection configuration of the nats driver.
 func (c *Config) natsConn() mailq.ConnConfig {
 	return mailq.ConnConfig{URL: c.NATSURL, CredsFile: c.NATSCredsFile, Name: c.ServiceName}
@@ -460,6 +467,10 @@ func (c *Config) validateNATS() []error {
 	}
 	if prod && c.NATSReplicas < 3 {
 		errs = append(errs, config.Invalid("NATS_REPLICAS", "must be at least 3 when CONCORD_ENV=prod"))
+	}
+	if w := c.NATSDuplicateWindow; w > 0 && w <= minDuplicateWindow {
+		errs = append(errs, config.Invalid("NATS_DUPLICATE_WINDOW",
+			"must exceed "+minDuplicateWindow.String()+" (the outbox lease plus poll interval), or a replayed publish is enqueued twice"))
 	}
 	if c.NATSPublishTimeout <= 0 || c.NATSPublishTimeout > time.Minute {
 		errs = append(errs, config.Invalid("NATS_PUBLISH_TIMEOUT", "must be greater than 0s and at most 1m"))

@@ -18,7 +18,10 @@ const (
 
 // Defaults of StreamConfig.
 const (
-	DefaultDuplicateWindow = 2 * time.Minute
+	// DefaultDuplicateWindow is well above the outbox relay's lease (2m)
+	// plus its poll interval: a publish is replayed only after the lease
+	// of its outbox entry ends, so a shorter window would never catch it.
+	DefaultDuplicateWindow = 30 * time.Minute
 	DefaultTxMaxAge        = 72 * time.Hour
 	DefaultMktMaxAge       = 7 * 24 * time.Hour
 	DefaultDLQMaxAge       = 14 * 24 * time.Hour

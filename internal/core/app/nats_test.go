@@ -40,22 +40,25 @@ func TestNATSConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, cfg.NATSReplicas)
 	assert.Equal(t, "file", cfg.NATSStorage)
-	assert.Equal(t, 2*time.Minute, cfg.NATSDuplicateWindow)
+	assert.Equal(t, 30*time.Minute, cfg.NATSDuplicateWindow)
 	assert.Equal(t, 5*time.Second, cfg.NATSPublishTimeout)
 
 	cases := map[string]struct {
 		env  map[string]string
 		want []string
 	}{
-		"needs relay":      {map[string]string{"CONCORD_RELAY_ADDR": ""}, []string{"CONCORD_RELAY_ADDR"}},
-		"needs url":        {map[string]string{"CONCORD_NATS_URL": ""}, []string{"CONCORD_NATS_URL"}},
-		"bad url":          {map[string]string{"CONCORD_NATS_URL": "http://u:hunter2@nats"}, []string{"CONCORD_NATS_URL"}},
-		"needs token":      {map[string]string{"CONCORD_WORKER_TOKEN": "short"}, []string{"CONCORD_WORKER_TOKEN"}},
-		"bad replicas":     {map[string]string{"CONCORD_NATS_REPLICAS": "2"}, []string{"CONCORD_NATS_*"}},
-		"publish timeout":  {map[string]string{"CONCORD_NATS_PUBLISH_TIMEOUT": "0s"}, []string{"CONCORD_NATS_PUBLISH_TIMEOUT"}},
-		"negative max":     {map[string]string{"CONCORD_NATS_MAX_BYTES": "-1"}, []string{"CONCORD_NATS_MAX_BYTES"}},
-		"prod storage":     {map[string]string{"CONCORD_ENV": "prod", "CONCORD_NATS_STORAGE": "memory"}, []string{"CONCORD_NATS_STORAGE", "CONCORD_NATS_REPLICAS", "CONCORD_NATS_URL"}},
-		"prod needs creds": {map[string]string{"CONCORD_ENV": "prod", "CONCORD_NATS_REPLICAS": "3"}, []string{"CONCORD_NATS_URL"}},
+		"needs relay":  {map[string]string{"CONCORD_RELAY_ADDR": ""}, []string{"CONCORD_RELAY_ADDR"}},
+		"needs url":    {map[string]string{"CONCORD_NATS_URL": ""}, []string{"CONCORD_NATS_URL"}},
+		"bad url":      {map[string]string{"CONCORD_NATS_URL": "http://u:hunter2@nats"}, []string{"CONCORD_NATS_URL"}},
+		"needs token":  {map[string]string{"CONCORD_WORKER_TOKEN": "short"}, []string{"CONCORD_WORKER_TOKEN"}},
+		"bad replicas": {map[string]string{"CONCORD_NATS_REPLICAS": "2"}, []string{"CONCORD_NATS_*"}},
+		// Regression: a window not longer than the outbox lease plus poll
+		// interval never catches the relay's replay of a published entry.
+		"dup window = lease": {map[string]string{"CONCORD_NATS_DUPLICATE_WINDOW": "2m"}, []string{"CONCORD_NATS_DUPLICATE_WINDOW"}},
+		"publish timeout":    {map[string]string{"CONCORD_NATS_PUBLISH_TIMEOUT": "0s"}, []string{"CONCORD_NATS_PUBLISH_TIMEOUT"}},
+		"negative max":       {map[string]string{"CONCORD_NATS_MAX_BYTES": "-1"}, []string{"CONCORD_NATS_MAX_BYTES"}},
+		"prod storage":       {map[string]string{"CONCORD_ENV": "prod", "CONCORD_NATS_STORAGE": "memory"}, []string{"CONCORD_NATS_STORAGE", "CONCORD_NATS_REPLICAS", "CONCORD_NATS_URL"}},
+		"prod needs creds":   {map[string]string{"CONCORD_ENV": "prod", "CONCORD_NATS_REPLICAS": "3"}, []string{"CONCORD_NATS_URL"}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
