@@ -114,6 +114,15 @@ type DomainStore interface {
 	// ListDNSChecks returns the stored check results in the order they were
 	// put (empty before the first check). Errors: ErrNotFound.
 	ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error)
+	// PutDKIMKey stores k for its domain, replacing the key with the same
+	// (selector, algorithm). Errors: ErrNotFound when the domain does not
+	// exist in orgID; ErrInvalid when k.OrgID != orgID, Selector, PublicKey
+	// or PrivateKeySealed is empty, Algorithm or Status is unknown, or
+	// CreatedAt is zero.
+	PutDKIMKey(ctx context.Context, orgID model.OrgID, k model.DKIMKey) error
+	// ListDKIMKeys returns the domain's keys ordered by CreatedAt, then
+	// selector, then algorithm (empty when none). Errors: ErrNotFound.
+	ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DKIMKey, error)
 }
 
 // MaxSuppressionLookup bounds the addresses of one FindSuppressions call.

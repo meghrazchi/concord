@@ -23,6 +23,19 @@ func newDomain(t *testing.T, orgID model.OrgID, n int) model.Domain {
 	}
 }
 
+func newDKIMKey(d model.Domain, selector string, alg model.DKIMAlgorithm, n int) model.DKIMKey {
+	return model.DKIMKey{
+		OrgID:            d.OrgID,
+		DomainID:         d.ID,
+		Selector:         selector,
+		Algorithm:        alg,
+		PublicKey:        []byte("public-" + selector + "-" + string(alg)),
+		PrivateKeySealed: []byte("sealed-" + selector + "-" + string(alg)),
+		Status:           model.DKIMKeyActive,
+		CreatedAt:        at(n),
+	}
+}
+
 // RunDomainStoreSuite checks ports.DomainStore.
 func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 	t.Helper()
@@ -181,6 +194,74 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		got, err = s.Domains.ListDNSChecks(ctx, org.ID, d.ID)
 		require.NoError(t, err)
 		assert.Len(t, got, 1, "put replaces")
+	})
+
+	t.Run("dkim keys", func(t *testing.T) {
+		s := newStores(t)
+		a, b := newOrg(t, s), newOrg(t, s)
+		ctx := t.Context()
+		d := newDomain(t, a.ID, 0)
+		require.NoError(t, s.Domains.CreateDomain(ctx, d.OrgID, d))
+
+		keys, err := s.Domains.ListDKIMKeys(ctx, a.ID, d.ID)
+		require.NoError(t, err)
+		assert.Empty(t, keys)
+
+		ed := newDKIMKey(d, "s1", model.DKIMEd25519SHA256, 2)
+		rsa := newDKIMKey(d, "s1", model.DKIMRSASHA256, 1)
+		next := newDKIMKey(d, "s2", model.DKIMEd25519SHA256, 3)
+		next.Status = model.DKIMKeyPending
+		for _, k := range []*model.DKIMKey{&ed, &rsa, &next} {
+			require.NoError(t, s.Domains.PutDKIMKey(ctx, a.ID, *k))
+		}
+		keys, err = s.Domains.ListDKIMKeys(ctx, a.ID, d.ID)
+		require.NoError(t, err)
+		require.Len(t, keys, 3)
+		assert.Equal(t, []model.DKIMAlgorithm{model.DKIMRSASHA256, model.DKIMEd25519SHA256, model.DKIMEd25519SHA256},
+			[]model.DKIMAlgorithm{keys[0].Algorithm, keys[1].Algorithm, keys[2].Algorithm}, "ordered by created_at")
+		assert.Equal(t, rsa.PublicKey, keys[0].PublicKey)
+		assert.Equal(t, rsa.PrivateKeySealed, keys[0].PrivateKeySealed)
+		assert.Equal(t, a.ID, keys[0].OrgID)
+		assert.Equal(t, d.ID, keys[0].DomainID)
+		assert.Equal(t, "s1", keys[0].Selector)
+		assert.Equal(t, model.DKIMKeyActive, keys[0].Status)
+		sameTime(t, at(1), keys[0].CreatedAt)
+
+		rsa.Status = model.DKIMKeyRetired
+		require.NoError(t, s.Domains.PutDKIMKey(ctx, a.ID, rsa), "put replaces the same selector and algorithm")
+		keys, err = s.Domains.ListDKIMKeys(ctx, a.ID, d.ID)
+		require.NoError(t, err)
+		require.Len(t, keys, 3)
+		assert.Equal(t, model.DKIMKeyRetired, keys[0].Status)
+
+		bad := []func(k *model.DKIMKey){
+			func(k *model.DKIMKey) { k.OrgID = b.ID },
+			func(k *model.DKIMKey) { k.Selector = "" },
+			func(k *model.DKIMKey) { k.PublicKey = nil },
+			func(k *model.DKIMKey) { k.PrivateKeySealed = nil },
+			func(k *model.DKIMKey) { k.Algorithm = "rsa-sha1" },
+			func(k *model.DKIMKey) { k.Status = "lost" },
+			func(k *model.DKIMKey) { k.CreatedAt = time.Time{} },
+		}
+		for i, mutate := range bad {
+			k := newDKIMKey(d, "bad", model.DKIMEd25519SHA256, 9)
+			mutate(&k)
+			require.ErrorIs(t, s.Domains.PutDKIMKey(ctx, a.ID, k), model.ErrInvalid, "case %d", i)
+		}
+
+		other := newDKIMKey(d, "x", model.DKIMEd25519SHA256, 9)
+		other.OrgID = b.ID
+		require.ErrorIs(t, s.Domains.PutDKIMKey(ctx, b.ID, other), model.ErrNotFound, "org B cannot add keys to org A's domain")
+		_, err = s.Domains.ListDKIMKeys(ctx, b.ID, d.ID)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		missing := newDKIMKey(d, "x", model.DKIMEd25519SHA256, 9)
+		missing.DomainID = model.NewDomainID(newUUID(t))
+		require.ErrorIs(t, s.Domains.PutDKIMKey(ctx, a.ID, missing), model.ErrNotFound)
+
+		keys[0].PublicKey[0] ^= 0xFF
+		again, err := s.Domains.ListDKIMKeys(ctx, a.ID, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, rsa.PublicKey, again[0].PublicKey, "returned keys are copies")
 	})
 
 	t.Run("tenant isolation", func(t *testing.T) {

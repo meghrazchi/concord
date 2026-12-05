@@ -13,3 +13,4 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - CI workflows, the git flow release check, and the tag-on-merge release pipeline.
 - `BlobStore` port for raw message content, with a memory driver, contract suite and `CONCORD_BLOB_DRIVER`.
 - Principal context helpers and the `Authenticator` interface for Mail Core RPC handlers.
+- DKIM key storage on `DomainStore` (sealed private keys bound to their domain) and `rpc.ToConnect`, which maps every use-case error to a stable reason code.

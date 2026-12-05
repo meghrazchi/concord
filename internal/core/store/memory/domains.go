@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -160,4 +161,71 @@ func (s *view) ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.Do
 		return nil, err
 	}
 	return cloneChecks(s.dnsChecks[id]), nil
+}
+
+func cloneDKIMKeys(in []model.DKIMKey) []model.DKIMKey {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].PublicKey = slices.Clone(out[i].PublicKey)
+		out[i].PrivateKeySealed = slices.Clone(out[i].PrivateKeySealed)
+	}
+	return out
+}
+
+func validDKIMKey(orgID model.OrgID, k model.DKIMKey) error {
+	if !sameTenant(orgID, k.OrgID) || k.Selector == "" || len(k.PublicKey) == 0 || len(k.PrivateKeySealed) == 0 {
+		return model.Invalid("dkim_key", "selector and keys are required and org_id must match the tenant")
+	}
+	if !k.Algorithm.Valid() || !k.Status.Valid() {
+		return model.Invalid("dkim_key", "unknown algorithm or status")
+	}
+	return requireTime("created_at", k.CreatedAt)
+}
+
+// PutDKIMKey implements ports.DomainStore.
+func (s *view) PutDKIMKey(ctx context.Context, orgID model.OrgID, k model.DKIMKey) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
+		return err
+	}
+	if err := validDKIMKey(orgID, k); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.domain(orgID, k.DomainID); err != nil {
+		return err
+	}
+	k = cloneDKIMKeys([]model.DKIMKey{k})[0]
+	keys := slices.DeleteFunc(slices.Clone(s.dkimKeys[k.DomainID]), func(o model.DKIMKey) bool {
+		return o.Selector == k.Selector && o.Algorithm == k.Algorithm
+	})
+	keys = append(keys, k)
+	slices.SortStableFunc(keys, func(a, b model.DKIMKey) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.Selector, b.Selector), cmp.Compare(a.Algorithm, b.Algorithm))
+	})
+	s.dkimKeys[k.DomainID] = keys
+	return nil
+}
+
+// ListDKIMKeys implements ports.DomainStore.
+func (s *view) ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DKIMKey, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.scope(orgID); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, err := s.domain(orgID, id); err != nil {
+		return nil, err
+	}
+	out := cloneDKIMKeys(s.dkimKeys[id])
+	if out == nil {
+		out = []model.DKIMKey{}
+	}
+	return out, nil
 }

@@ -3,6 +3,8 @@ package model
 import (
 	"errors"
 	"fmt"
+
+	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
 // Sentinel errors returned across port boundaries. Drivers translate their
@@ -45,4 +47,30 @@ func (e *ValidationError) Error() string {
 func (e *ValidationError) Is(target error) bool { return target == ErrInvalid }
 
 // Invalid returns a *ValidationError.
-func Invalid(field, reason string) error { return &ValidationError{Field: field, Reason: reason} }
+func Invalid(field, why string) error { return &ValidationError{Field: field, Reason: why} }
+
+// RejectionError is a refusal with a stable reason code (internal/platform/reason)
+// that every adapter maps to HTTP, SMTP and MCP: policy gates, quotas,
+// suppressions. Message is safe to show to the caller and must not contain
+// secrets or message content.
+type RejectionError struct {
+	// Reason is the stable reason code.
+	Reason reason.Reason
+	// Message explains the refusal and how to fix it (empty: the reason's
+	// default fix).
+	Message string
+	// Metadata carries machine-readable details (for example retry_after).
+	Metadata map[string]string
+}
+
+func (r *RejectionError) Error() string {
+	if r.Message == "" {
+		return string(r.Reason)
+	}
+	return string(r.Reason) + ": " + r.Message
+}
+
+// Reject returns a *RejectionError.
+func Reject(r reason.Reason, msg string) *RejectionError {
+	return &RejectionError{Reason: r, Message: msg}
+}
