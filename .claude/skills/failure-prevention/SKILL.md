@@ -78,6 +78,7 @@ next one.
 | Eventually consistent external service | A registry or API denies the first write while it creates the resource, then accepts the same write | Serialize the writes and retry with backoff a bounded number of times; a persistent error still fails |
 | Test asserts assumed behavior | A new test fails against correct code | Assert against the documented contract (API.md, proto), not memory |
 | Wrong input shape for a third-party step | An action or tool rejects its input only when the release runs (a list of image refs passed where a file path was expected) | Move the transform into a script with a golden `scripts/test-*.sh`, run by preflight and CI; read the step's documented input format |
+| Check skipped by a path filter | A CI job reports "skipping" on a PR that changes the files its checks read | Every job's `if:` filter covers the inputs of every step in it; when a step is added to a job, extend the filter in the same change |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because
 policies were never run locally (unexecuted DSL). The tools adapter wrote a
