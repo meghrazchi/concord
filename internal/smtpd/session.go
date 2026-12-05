@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/emersion/go-sasl"
@@ -40,27 +41,36 @@ type backend struct{ srv *Server }
 // NewSession implements smtp.Backend. It is called on EHLO/HELO, and again
 // after STARTTLS, so authentication never survives the TLS upgrade.
 func (b backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
-	ip := ""
-	if addr := c.Conn().RemoteAddr(); addr != nil {
-		if host, _, err := net.SplitHostPort(addr.String()); err == nil {
-			ip = host
-		}
-	}
-	return &session{srv: b.srv, conn: c, tracked: trackedOf(c.Conn()), clientIP: ip}, nil
+	return &session{srv: b.srv, conn: c, tracked: trackedOf(c.Conn()), clientIP: hostOf(c.Conn().RemoteAddr())}, nil
 }
 
 // session is one SMTP session. key holds the authenticated credential, which
 // is forwarded to the core on every call and never logged.
+//
+// go-smtp runs Data on its own goroutine for BDAT while the connection
+// goroutine keeps calling Reset and Logout (RSET, QUIT, a closed socket), so
+// the transaction state is guarded by mu, and Data works on a copy taken
+// under it.
+//
+// go-smtp itself is not safe when a BDAT transfer is abandoned: its Data
+// goroutine still reports into a per-connection field that the next BDAT
+// command replaces, so a later transaction could receive the aborted one's
+// result. A connection whose BDAT transfer did not run to its end is
+// therefore closed (421) instead of starting another transaction.
 type session struct {
 	srv      *Server
 	conn     *smtp.Conn
 	tracked  *trackedConn
 	clientIP string
 
+	mu       sync.Mutex
 	key      string
+	keyID    string // credential holding a per-key connection slot
 	from     string
 	rcpts    []string
 	messages int
+	bdat     int  // BDAT transfers whose Data call has not returned
+	aborted  bool // a BDAT transfer ended before its last chunk
 }
 
 var _ smtp.AuthSession = (*session)(nil)
@@ -100,50 +110,83 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 
 // authenticate rebuilds the key from username and password and resolves it
 // through the core. Only smtp keys are accepted.
+//
+// The attempt is counted against the client address before the core is
+// asked (Lockout.Reserve), so parallel connections cannot exceed the
+// failure limit; it is taken back when the key is valid or the core could
+// not be reached.
 func (s *session) authenticate(username, password string) error {
-	if s.srv.lockout.Locked(s.clientIP) {
+	if !s.srv.lockout.Reserve(s.clientIP) {
 		s.srv.metrics.auth("locked")
 		return errAuthLocked
 	}
+	key, p, err := s.resolve(username, password)
+	switch {
+	case errors.Is(err, errAuthTempFail):
+		s.srv.lockout.Release(s.clientIP)
+		return err
+	case err != nil:
+		return s.authFailed(p)
+	}
+	s.srv.lockout.Release(s.clientIP)
+	id := p.GetCredentialId()
+	if !s.srv.keyConns.acquire(id) {
+		s.srv.metrics.auth("key_busy")
+		return errKeyBusy
+	}
+	s.mu.Lock()
+	if s.keyID != "" {
+		s.srv.keyConns.release(s.keyID)
+	}
+	s.key, s.keyID = key, id
+	s.mu.Unlock()
+	if s.tracked != nil {
+		s.tracked.setAuthenticated(true)
+	}
+	s.srv.metrics.auth("success")
+	s.srv.log.Debug("smtp auth succeeded", "credential_id", id)
+	return nil
+}
+
+// resolve rebuilds the key and resolves it through the core. A refused key
+// returns errAuthInvalid (with the principal when the core knew the key), a
+// core failure errAuthTempFail.
+func (s *session) resolve(username, password string) (string, *corev1.Principal, error) {
 	if kind, _, err := authn.ParsePrefix(username); err != nil || kind != authn.KindSMTP {
-		return s.authFailed(nil)
+		return "", nil, errAuthInvalid
 	}
 	key := username + "_" + password
 	if _, err := authn.Parse(key); err != nil {
-		return s.authFailed(nil)
+		return "", nil, errAuthInvalid
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), s.srv.opts.AuthTimeout)
+	ctx, cancel := context.WithTimeout(s.srv.baseCtx, s.srv.opts.AuthTimeout)
 	defer cancel()
 	req := connect.NewRequest(&corev1.AuthenticateRequest{})
 	authn.SetBearerToken(req.Header(), key)
 	resp, err := s.srv.creds.Authenticate(ctx, req)
 	if err != nil {
 		if r, _, ok := reason.FromError(err); ok && r == reason.Unauthenticated {
-			return s.authFailed(nil)
+			return "", nil, errAuthInvalid
 		}
 		s.srv.metrics.auth("error")
 		s.srv.log.Warn("smtp auth: core unavailable", "reason", errorReply(err).Code)
-		return errAuthTempFail
+		return "", nil, errAuthTempFail
 	}
 	p := resp.Msg.GetPrincipal()
-	if p.GetKind() != corev1.CredentialKind_CREDENTIAL_KIND_SMTP || p.GetOrgId() == "" {
-		return s.authFailed(p)
+	if p.GetKind() != corev1.CredentialKind_CREDENTIAL_KIND_SMTP || p.GetOrgId() == "" || p.GetCredentialId() == "" {
+		return "", p, errAuthInvalid
 	}
-	s.key = key
-	s.srv.metrics.auth("success")
-	s.srv.log.Debug("smtp auth succeeded", "credential_id", p.GetCredentialId())
-	return nil
+	return key, p, nil
 }
 
-// authFailed records a failed attempt for the client address and returns the
-// generic 535 reply (the same for every cause).
+// authFailed reports a failed attempt (already counted by Reserve) and
+// returns the generic 535 reply (the same for every cause).
 func (s *session) authFailed(p *corev1.Principal) error {
-	locked := s.srv.lockout.Fail(s.clientIP)
 	s.srv.metrics.auth("failure")
 	if p != nil {
 		s.srv.log.Info("smtp auth refused: not an smtp key", "credential_id", p.GetCredentialId())
 	}
-	if locked {
+	if s.srv.lockout.Locked(s.clientIP) {
 		s.srv.log.Warn("smtp auth lockout engaged")
 	}
 	return errAuthInvalid
@@ -152,9 +195,13 @@ func (s *session) authFailed(p *corev1.Principal) error {
 // Mail sets the envelope sender. AUTH is required first: the server never
 // relays for unauthenticated clients.
 func (s *session) Mail(from string, _ *smtp.MailOptions) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	switch {
 	case s.key == "":
 		return errAuthRequired
+	case s.aborted:
+		return errTransferAborted
 	case s.messages >= s.srv.opts.MaxMessagesPerConn:
 		return errTooManyMsgs
 	case from == "":
@@ -168,6 +215,8 @@ func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 
 // Rcpt adds an envelope recipient (go-smtp enforces the recipient limit).
 func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.key == "" {
 		return errAuthRequired
 	}
@@ -180,24 +229,52 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 
 // Data streams the message to the core and returns its reply. A nil return
 // is never used: success is a 250 reply carrying the message ID.
+//
+// For BDAT, go-smtp calls Data on its own goroutine, so the session state is
+// copied under the lock first and never touched again here.
 func (s *session) Data(r io.Reader) error {
-	if s.key == "" {
+	_, bdat := r.(*io.PipeReader)
+	s.mu.Lock()
+	key, aborted := s.key, s.aborted
+	env := &corev1.SubmitEnvelope{MailFrom: s.from, RcptTo: slices.Clone(s.rcpts)}
+	if key != "" && !aborted {
+		s.messages++
+		if bdat {
+			s.bdat++
+		}
+	}
+	s.mu.Unlock()
+	switch {
+	case key == "":
 		return errAuthRequired
+	case aborted:
+		return errTransferAborted
 	}
+	s.srv.data.begin()
+	defer s.srv.data.end()
+	// The whole transfer, however steadily the client trickles bytes, ends
+	// by the submit timeout.
+	until := time.Now().Add(s.srv.opts.SubmitTimeout)
 	if s.tracked != nil {
-		s.tracked.setBusy(true)
-		defer s.tracked.setBusy(false)
+		s.tracked.beginData(until)
+		defer s.tracked.endData(until)
 	}
-	s.messages++
 	start := s.srv.clock.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), s.srv.opts.SubmitTimeout)
+	ctx, cancel := context.WithDeadline(s.srv.baseCtx, until)
 	defer cancel()
 	ctx, span := s.srv.tracer.Start(ctx, "smtp.DATA")
 	defer span.End()
 
-	env := &corev1.SubmitEnvelope{MailFrom: s.from, RcptTo: slices.Clone(s.rcpts)}
-	in := &deadlineReader{r: r, conn: s.conn.Conn(), timeout: s.srv.opts.DataTimeout}
-	resp, err := s.srv.submit(ctx, s.key, env, in)
+	in := &deadlineReader{r: r, conn: s.conn.Conn(), timeout: s.srv.opts.DataTimeout, until: until}
+	if bdat {
+		defer func() {
+			s.mu.Lock()
+			s.bdat--
+			s.aborted = s.aborted || !in.eof
+			s.mu.Unlock()
+		}()
+	}
+	resp, err := s.srv.submit(ctx, key, env, in)
 	var reply *smtp.SMTPError
 	var messageID string
 	if err != nil {
@@ -213,16 +290,31 @@ func (s *session) Data(r io.Reader) error {
 	return reply
 }
 
-// Reset clears the transaction.
+// Reset clears the transaction. A BDAT transfer still running or abandoned
+// ends the connection (see session).
 func (s *session) Reset() {
-	s.from = ""
-	s.rcpts = nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.from, s.rcpts = "", nil
+	if s.bdat > 0 || s.aborted {
+		s.aborted = true
+		if s.tracked != nil {
+			s.tracked.expire()
+		}
+	}
 }
 
-// Logout drops the session's credential.
+// Logout drops the session's credential and its per-key connection slot.
 func (s *session) Logout() error {
-	s.key = ""
-	s.Reset()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keyID != "" {
+		s.srv.keyConns.release(s.keyID)
+	}
+	s.key, s.keyID, s.from, s.rcpts = "", "", "", nil
+	if s.tracked != nil {
+		s.tracked.setAuthenticated(false)
+	}
 	return nil
 }
 

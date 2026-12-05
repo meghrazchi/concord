@@ -14,6 +14,7 @@ import (
 // are low-cardinality only (no organization, address or key).
 type metrics struct {
 	sessions metric.Int64UpDownCounter
+	rejects  metric.Int64Counter
 	auths    metric.Int64Counter
 	messages metric.Int64Counter
 	duration metric.Float64Histogram
@@ -30,6 +31,11 @@ func newMetrics(m metric.Meter) *metrics {
 	if err != nil {
 		sessions = noop.Int64UpDownCounter{}
 	}
+	rejects, err := m.Int64Counter("concord_smtp_connections_rejected_total",
+		metric.WithDescription("Connections refused at accept for exceeding a connection limit."))
+	if err != nil {
+		rejects = noop.Int64Counter{}
+	}
 	auths, err := m.Int64Counter("concord_smtp_auth_total",
 		metric.WithDescription("SMTP AUTH attempts by result."))
 	if err != nil {
@@ -45,11 +51,15 @@ func newMetrics(m metric.Meter) *metrics {
 	if err != nil {
 		duration = noop.Float64Histogram{}
 	}
-	return &metrics{sessions: sessions, auths: auths, messages: messages, duration: duration}
+	return &metrics{sessions: sessions, rejects: rejects, auths: auths, messages: messages, duration: duration}
 }
 
 func (m *metrics) session(delta int64) {
 	m.sessions.Add(context.Background(), delta)
+}
+
+func (m *metrics) rejected() {
+	m.rejects.Add(context.Background(), 1)
 }
 
 func (m *metrics) auth(result string) {

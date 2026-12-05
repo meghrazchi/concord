@@ -51,6 +51,17 @@ type Config struct {
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
 	// MaxConnections caps open SMTP connections (CONCORD_SMTP_MAX_CONNECTIONS).
 	MaxConnections int `env:"SMTP_MAX_CONNECTIONS" envDefault:"1000"`
+	// MaxConnsPerIP caps open SMTP connections per client IP
+	// (CONCORD_SMTP_MAX_CONNECTIONS_PER_IP). The pod must see real client
+	// addresses (externalTrafficPolicy: Local): behind source NAT every
+	// client shares this cap and the AUTH lockout.
+	MaxConnsPerIP int `env:"SMTP_MAX_CONNECTIONS_PER_IP" envDefault:"20"`
+	// MaxConnsPerKey caps authenticated connections per credential
+	// (CONCORD_SMTP_MAX_CONNECTIONS_PER_KEY).
+	MaxConnsPerKey int `env:"SMTP_MAX_CONNECTIONS_PER_KEY" envDefault:"20"`
+	// AuthDeadline bounds the time from connect to AUTH
+	// (CONCORD_SMTP_AUTH_DEADLINE).
+	AuthDeadline time.Duration `env:"SMTP_AUTH_DEADLINE" envDefault:"60s"`
 	// IdleTimeout bounds the wait for a command (CONCORD_SMTP_IDLE_TIMEOUT).
 	IdleTimeout time.Duration `env:"SMTP_IDLE_TIMEOUT" envDefault:"60s"`
 	// DataTimeout bounds each read during DATA (CONCORD_SMTP_DATA_TIMEOUT).
@@ -101,8 +112,14 @@ func (c *Config) validateLimits() error {
 	if c.MaxConnections < 1 || c.MaxConnections > 1_000_000 {
 		errs = append(errs, config.Invalid("SMTP_MAX_CONNECTIONS", "must be between 1 and 1000000"))
 	}
+	for key, n := range map[string]int{"SMTP_MAX_CONNECTIONS_PER_IP": c.MaxConnsPerIP, "SMTP_MAX_CONNECTIONS_PER_KEY": c.MaxConnsPerKey} {
+		if n < 1 || n > 100_000 {
+			errs = append(errs, config.Invalid(key, "must be between 1 and 100000"))
+		}
+	}
 	for key, d := range map[string]time.Duration{
 		"SMTP_TLS_RELOAD_INTERVAL": c.TLSReloadInterval, "SMTP_IDLE_TIMEOUT": c.IdleTimeout, "SMTP_DATA_TIMEOUT": c.DataTimeout,
+		"SMTP_AUTH_DEADLINE": c.AuthDeadline,
 	} {
 		if d <= 0 || d > time.Hour {
 			errs = append(errs, config.Invalid(key, "must be greater than 0s and at most 1h"))
@@ -194,6 +211,9 @@ func Setup(cfg Config) service.Setup {
 			Tracer:          d.Telemetry.Tracer("github.com/meghrazchi/concord/internal/smtpd"),
 			MaxMessageBytes: cfg.MaxMessageBytes,
 			MaxConnections:  cfg.MaxConnections,
+			MaxConnsPerIP:   cfg.MaxConnsPerIP,
+			MaxConnsPerKey:  cfg.MaxConnsPerKey,
+			AuthDeadline:    cfg.AuthDeadline,
 			IdleTimeout:     cfg.IdleTimeout,
 			DataTimeout:     cfg.DataTimeout,
 		})

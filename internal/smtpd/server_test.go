@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -253,9 +254,14 @@ func TestSmugglingVectors(t *testing.T) {
 			code, msg := r.read(t)
 			assert.Equal(t, 550, code)
 			assert.True(t, strings.HasPrefix(msg, "5.6.0"), msg)
-			// Exactly one reply: the smuggled commands were consumed as data.
-			code, _ = r.cmd(t, "NOOP")
-			assert.Equal(t, 250, code)
+			// Exactly one reply: the smuggled commands were consumed as data,
+			// so the next reply is HELP's own (no 250 of a smuggled MAIL).
+			code, _ = r.cmd(t, "HELP")
+			assert.Equal(t, 502, code)
+			code, _ = r.cmd(t, "QUIT")
+			assert.Equal(t, 221, code)
+			_, err := r.tp.ReadLine()
+			require.ErrorIs(t, err, io.EOF)
 			assert.Zero(t, h.core.cleanSubmissions(), "nothing may reach the core")
 		})
 	}

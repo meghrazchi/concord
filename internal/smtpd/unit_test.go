@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
@@ -98,6 +99,13 @@ func TestDeadlineReaderAndFill(t *testing.T) {
 	_, err := (&deadlineReader{r: strings.NewReader("x"), conn: failingDeadline{}, timeout: time.Second}).Read(make([]byte, 1))
 	require.Error(t, err)
 
+	// The absolute deadline caps the sliding one.
+	rec := &deadlineRecorder{}
+	until := time.Now().Add(time.Second)
+	_, err = (&deadlineReader{r: strings.NewReader("x"), conn: rec, timeout: time.Hour, until: until}).Read(make([]byte, 1))
+	require.NoError(t, err)
+	assert.Equal(t, until, rec.last)
+
 	// A dropped connection (io.ErrUnexpectedEOF) is an error, not an end.
 	_, _, err = fill(iotest.DataErrReader(io.MultiReader(strings.NewReader("abc"), iotest.ErrReader(io.ErrUnexpectedEOF))), make([]byte, 16))
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
@@ -121,7 +129,9 @@ func TestParseControls(t *testing.T) {
 		{"incomplete header section", "Subject: x\r\n", false, controls{}, errHeaderSize},
 		{"continuation without a header", " folded\r\nSubject: x\r\n\r\n", true, controls{}, nil},
 		{"line without colon ignored", "garbage\r\nX-Concord-Stream: marketing\r\n\r\n", true, controls{stream: corev1.Stream_STREAM_MARKETING}, nil},
-		{"first occurrence wins", "X-Concord-Stream: marketing\r\nX-Concord-Stream: bulk\r\n\r\n", true, controls{stream: corev1.Stream_STREAM_MARKETING}, nil},
+		{"repeated stream refused", "X-Concord-Stream: marketing\r\nX-Concord-Stream: transactional\r\n\r\n", true, controls{}, errBadControl},
+		{"repeated key refused", "X-Concord-Idempotency-Key: a\r\nx-concord-idempotency-key: a\r\n\r\n", true, controls{}, errBadControl},
+		{"repeated message-id not used", "Message-ID: <a@b>\r\nMessage-ID: <c@d>\r\n\r\n", true, controls{}, nil},
 		{"name with trailing space", "X-Concord-Idempotency-Key : k\r\n\r\n", true, controls{idempotencyKey: "k"}, nil},
 		{"oversized message-id ignored", "Message-ID: <" + strings.Repeat("a", 300) + ">\r\n\r\n", true, controls{}, nil},
 		{"empty idempotency key refused", "X-Concord-Idempotency-Key:\r\n\r\n", true, controls{}, errBadControl},
@@ -263,6 +273,32 @@ func TestLockoutUnit(t *testing.T) {
 	assert.True(t, def.Fail("x"))
 }
 
+func TestLockoutReserve(t *testing.T) {
+	t.Parallel()
+	l := NewLockout(clock.NewManual(time.Unix(0, 0)), 5, time.Hour, 10)
+	// A burst of parallel attempts never exceeds the limit.
+	var allowed atomic.Int64
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			if l.Reserve("ip") {
+				allowed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, int64(5), allowed.Load())
+	assert.True(t, l.Locked("ip"))
+
+	// Release takes an attempt back; releasing the last one forgets the key.
+	l.Release("ip")
+	assert.False(t, l.Locked("ip"))
+	assert.True(t, l.Reserve("other"))
+	l.Release("other")
+	l.Release("other")
+	assert.Equal(t, 1, l.Len())
+}
+
 func TestLockoutUnlinkMiddle(t *testing.T) {
 	t.Parallel()
 	l := NewLockout(clock.NewManual(time.Unix(0, 0)), 5, time.Hour, 10)
@@ -401,55 +437,164 @@ func TestBufferPool(t *testing.T) {
 	assert.Len(t, s.getBuffer(), ChunkSize)
 }
 
+func testLimits(maxConns, perIP int) trackerLimits {
+	return trackerLimits{maxConns: maxConns, maxPerIP: perIP, authDeadline: time.Minute, maxPreAuthCommands: 100}
+}
+
 func TestLimitListener(t *testing.T) {
 	t.Parallel()
-	var lc net.ListenConfig
-	inner, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	var open atomic.Int64
-	tr := newConnTracker(1, func(d int64) { open.Add(d) })
-	l := newLimitListener(inner, tr)
+	tests := []struct {
+		name            string
+		maxConns, perIP int
+		implicitTLS     bool
+		wantReply       string
+	}{
+		{"global cap", 1, 5, false, replyServerBusy},
+		{"per-IP cap", 5, 1, false, replyIPBusy},
+		{"implicit TLS closes without a reply", 1, 5, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var lc net.ListenConfig
+			inner, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			var open, rejected atomic.Int64
+			tr := newConnTracker(testLimits(tt.maxConns, tt.perIP), func(d int64) { open.Add(d) }, func() { rejected.Add(1) })
+			l := newLimitListener(inner, tr, tt.implicitTLS)
+			t.Cleanup(func() { _ = l.Close() })
 
-	var d net.Dialer
-	c1, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c1.Close() })
-	s1, err := l.Accept()
-	require.NoError(t, err)
-	assert.Equal(t, int64(1), open.Load())
-	assert.NotNil(t, trackedOf(s1))
-	assert.Nil(t, trackedOf(c1), "untracked connections are not tracked")
+			var d net.Dialer
+			c1, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = c1.Close() })
+			s1, err := l.Accept()
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), open.Load())
+			assert.NotNil(t, trackedOf(s1))
+			assert.Nil(t, trackedOf(c1), "untracked connections are not tracked")
 
-	// The single slot is taken: Accept waits until it is released.
-	accepted := make(chan error, 1)
-	go func() {
-		c, err := l.Accept()
-		if err == nil {
-			_ = c.Close()
-		}
-		accepted <- err
-	}()
-	c2, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c2.Close() })
-	require.NoError(t, s1.Close())
-	require.NoError(t, <-accepted)
+			// Over the limit: answered and closed, and Accept moves on to
+			// the next connection, which fits once s1 is gone.
+			c2, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = c2.Close() })
+			accepted := make(chan net.Conn, 1)
+			go func() {
+				c, err := l.Accept()
+				assert.NoError(t, err)
+				accepted <- c
+			}()
+			require.NoError(t, c2.SetReadDeadline(time.Now().Add(waitTimeout)))
+			got, err := io.ReadAll(c2)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantReply, string(got))
+			assert.Equal(t, int64(1), rejected.Load())
 
-	// Close wakes a waiting Accept; a closed inner listener fails Accept.
-	tr.sem <- struct{}{}
-	go func() { _, err := l.Accept(); accepted <- err }()
-	require.NoError(t, l.Close())
-	require.ErrorIs(t, <-accepted, net.ErrClosed)
-	<-tr.sem
-	l2 := newLimitListener(inner, tr)
-	_, err = l2.Accept()
-	require.Error(t, err)
-	assert.Empty(t, tr.sem, "a failed Accept releases its slot")
+			require.NoError(t, s1.Close())
+			_ = s1.Close() // closing twice frees the slot once
+			assert.Empty(t, tr.sem)
+			assert.Zero(t, tr.perIP.len())
+			c3, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = c3.Close() })
+			s3 := <-accepted
+			require.NotNil(t, s3)
+			require.NoError(t, s3.Close())
+			assert.Zero(t, open.Load())
+
+			// A closed inner listener fails Accept.
+			require.NoError(t, l.Close())
+			_, err = l.Accept()
+			require.Error(t, err)
+			assert.Empty(t, tr.sem)
+		})
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, hostOf(nil))
+	assert.Equal(t, "192.0.2.1", hostOf(&net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 25}))
+	assert.Equal(t, "/tmp/sock", hostOf(&net.UnixAddr{Name: "/tmp/sock", Net: "unix"}))
+}
+
+func TestTrackedConnDeadlines(t *testing.T) {
+	t.Parallel()
+	rec := &deadlineRecorder{}
+	tr := newConnTracker(trackerLimits{maxConns: 1, maxPerIP: 1, authDeadline: time.Minute, maxPreAuthCommands: 2}, func(int64) {}, func() {})
+	accepted := time.Now().Round(0)
+	c := &trackedConn{Conn: rec, t: tr, acceptedAt: accepted}
+	far := accepted.Add(time.Hour)
+
+	require.NoError(t, c.SetReadDeadline(far))
+	assert.Equal(t, accepted.Add(time.Minute), rec.last, "before AUTH the auth deadline caps reads")
+	require.NoError(t, c.SetReadDeadline(far))
+	require.NoError(t, c.SetReadDeadline(far))
+	assert.Equal(t, pastDeadline, rec.last, "the pre-AUTH command budget is spent")
+
+	c.setAuthenticated(true)
+	require.NoError(t, c.SetReadDeadline(far))
+	assert.Equal(t, far, rec.last, "after AUTH the caller's deadline applies")
+
+	until := accepted.Add(10 * time.Minute)
+	c.beginData(until)
+	require.NoError(t, c.SetReadDeadline(far))
+	assert.Equal(t, until, rec.last, "DATA never runs past its absolute deadline")
+	c.kick()
+	assert.Equal(t, until, rec.last, "a DATA transfer is not kicked")
+	tr.draining.Store(true)
+	require.NoError(t, c.SetReadDeadline(far))
+	assert.Equal(t, until, rec.last, "nor expired while draining")
+	c.endData(until)
+	require.NoError(t, c.SetReadDeadline(far))
+	assert.Equal(t, pastDeadline, rec.last, "idle connections expire while draining")
+}
+
+type deadlineRecorder struct {
+	net.Conn
+	last time.Time
+}
+
+func (d *deadlineRecorder) SetReadDeadline(t time.Time) error {
+	d.last = t
+	return nil
+}
+
+func TestConnCountsAndActivity(t *testing.T) {
+	t.Parallel()
+	c := newConnCounts(2)
+	assert.True(t, c.acquire("a"))
+	assert.True(t, c.acquire("a"))
+	assert.False(t, c.acquire("a"))
+	assert.True(t, c.acquire("b"))
+	c.release("a")
+	assert.Equal(t, 2, c.len())
+	c.release("a")
+	c.release("b")
+	c.release("missing")
+	assert.Zero(t, c.len(), "keys are forgotten at zero")
+
+	a := newActivity()
+	require.NoError(t, a.wait(t.Context()))
+	a.begin()
+	a.begin()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, a.wait(ctx), context.Canceled)
+	a.end()
+	a.end()
+	require.NoError(t, a.wait(t.Context()))
+
+	now := time.Now()
+	assert.Equal(t, now, earliest(time.Time{}, now))
+	assert.Equal(t, now, earliest(now, time.Time{}))
+	assert.Equal(t, now, earliest(now.Add(time.Second), now))
 }
 
 func TestListenErrors(t *testing.T) {
 	t.Parallel()
-	tr := newConnTracker(1, func(int64) {})
+	tr := newConnTracker(testLimits(1, 1), func(int64) {}, func() {})
 	_, err := tr.listen(t.Context(), "not-an-address", nil)
 	require.Error(t, err)
 }
@@ -551,6 +696,7 @@ func validConfig() Config {
 		CoreURL: "http://core:8080", Hostname: "smtp.test", SubmissionAddr: ":587", SMTPSAddr: ":465",
 		TLSReloadInterval: 30 * time.Second, MaxMessageBytes: 26214400, MaxConnections: 1000,
 		IdleTimeout: time.Minute, DataTimeout: 5 * time.Minute,
+		MaxConnsPerIP: 20, MaxConnsPerKey: 20, AuthDeadline: time.Minute,
 	}
 }
 
@@ -571,6 +717,9 @@ func TestConfigValidate(t *testing.T) {
 		{"size", func(c *Config) { c.MaxMessageBytes = 10 }, "CONCORD_MAX_MESSAGE_BYTES"},
 		{"connections", func(c *Config) { c.MaxConnections = 0 }, "CONCORD_SMTP_MAX_CONNECTIONS"},
 		{"timeout", func(c *Config) { c.DataTimeout = 2 * time.Hour }, "CONCORD_SMTP_DATA_TIMEOUT"},
+		{"per ip", func(c *Config) { c.MaxConnsPerIP = 0 }, "CONCORD_SMTP_MAX_CONNECTIONS_PER_IP"},
+		{"per key", func(c *Config) { c.MaxConnsPerKey = 200_000 }, "CONCORD_SMTP_MAX_CONNECTIONS_PER_KEY"},
+		{"auth deadline", func(c *Config) { c.AuthDeadline = 0 }, "CONCORD_SMTP_AUTH_DEADLINE"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -598,6 +747,9 @@ func TestConfigLoadDefaults(t *testing.T) {
 	assert.Equal(t, ":465", c.SMTPSAddr)
 	assert.Equal(t, int64(26214400), c.MaxMessageBytes)
 	assert.Equal(t, time.Minute, c.IdleTimeout)
+	assert.Equal(t, 20, c.MaxConnsPerIP)
+	assert.Equal(t, 20, c.MaxConnsPerKey)
+	assert.Equal(t, time.Minute, c.AuthDeadline)
 }
 
 func TestConfigTLS(t *testing.T) {

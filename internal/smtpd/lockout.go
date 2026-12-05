@@ -60,11 +60,46 @@ func (l *Lockout) Locked(key string) bool {
 	return e != nil && len(e.failures) >= l.limit
 }
 
+// Reserve atomically checks that key is not locked out and records an
+// attempt for it as a failure, reporting whether the attempt may proceed.
+// Counting before the credential is checked means concurrent attempts from
+// parallel connections cannot exceed the limit. Release takes the attempt
+// back when it did not fail.
+func (l *Lockout) Reserve(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e := l.lookup(key); e != nil && len(e.failures) >= l.limit {
+		return false
+	}
+	l.fail(key)
+	return true
+}
+
+// Release takes back one attempt recorded by Reserve, for an attempt that
+// succeeded or could not be checked.
+func (l *Lockout) Release(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.lookup(key)
+	if e == nil {
+		return
+	}
+	e.failures = e.failures[:len(e.failures)-1]
+	if len(e.failures) == 0 {
+		l.remove(e)
+	}
+}
+
 // Fail records a failed attempt for key and reports whether key is now
 // locked out.
 func (l *Lockout) Fail(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.fail(key)
+}
+
+// fail records a failure; l.mu must be held.
+func (l *Lockout) fail(key string) bool {
 	e := l.lookup(key)
 	if e == nil {
 		for len(l.entries) >= l.capacity {

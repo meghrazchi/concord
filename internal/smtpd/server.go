@@ -24,6 +24,10 @@ const (
 	DefaultMaxMessageBytes    = 25 << 20
 	DefaultMaxRecipients      = 50
 	DefaultMaxConnections     = 1000
+	DefaultMaxConnsPerIP      = 20
+	DefaultMaxConnsPerKey     = 20
+	DefaultMaxPreAuthCommands = 20
+	DefaultAuthDeadline       = 60 * time.Second
 	DefaultMaxLineLength      = 2000
 	DefaultMaxMessagesPerConn = 100
 	DefaultIdleTimeout        = 60 * time.Second
@@ -63,8 +67,23 @@ type Options struct {
 	MaxMessageBytes int64
 	// MaxRecipients caps RCPT commands per message.
 	MaxRecipients int
-	// MaxConnections caps open connections across both listeners.
+	// MaxConnections caps open connections across both listeners. A
+	// connection over the cap is answered 421 and closed.
 	MaxConnections int
+	// MaxConnsPerIP caps open connections from one client IP (421 above it).
+	// The server sees the TCP peer: deploy it behind a load balancer that
+	// preserves client source addresses (externalTrafficPolicy: Local), or
+	// every client shares this limit and the AUTH lockout.
+	MaxConnsPerIP int
+	// MaxConnsPerKey caps authenticated connections per credential (454 on
+	// AUTH above it).
+	MaxConnsPerKey int
+	// MaxPreAuthCommands caps the commands read before AUTH succeeds; the
+	// connection is then closed with 421.
+	MaxPreAuthCommands int
+	// AuthDeadline bounds the time from accept to a successful AUTH; the
+	// connection is then closed with 421.
+	AuthDeadline time.Duration
 	// MaxLineLength caps command and DATA line length.
 	MaxLineLength int
 	// MaxMessagesPerConn caps transactions per connection.
@@ -77,7 +96,8 @@ type Options struct {
 	WriteTimeout time.Duration
 	// AuthTimeout bounds the core Authenticate call.
 	AuthTimeout time.Duration
-	// SubmitTimeout bounds the whole SubmitMessage call.
+	// SubmitTimeout bounds a whole DATA or BDAT transfer and its
+	// SubmitMessage call.
 	SubmitTimeout time.Duration
 }
 
@@ -93,7 +113,14 @@ type Server struct {
 	tracer   trace.Tracer
 	metrics  *metrics
 	tracker  *connTracker
+	keyConns *connCounts
+	data     *activity
 	bufs     sync.Pool
+
+	// baseCtx parents every core call; cancelCalls ends them on a forced
+	// shutdown.
+	baseCtx     context.Context //nolint:containedctx // server lifetime, canceled by Shutdown
+	cancelCalls context.CancelFunc
 
 	servers   []*smtp.Server
 	listeners []net.Listener
@@ -121,9 +148,16 @@ func New(opts Options) (*Server, error) {
 	s := &Server{
 		opts: opts, creds: opts.Credentials, messages: opts.Messages, lockout: opts.Lockout,
 		clock: opts.Clock, log: opts.Logger, tracer: opts.Tracer, metrics: newMetrics(opts.Meter),
+		keyConns: newConnCounts(opts.MaxConnsPerKey), data: newActivity(),
 		addrs: map[string]net.Addr{},
 	}
-	s.tracker = newConnTracker(opts.MaxConnections, s.metrics.session)
+	s.baseCtx, s.cancelCalls = context.WithCancel(context.Background())
+	s.tracker = newConnTracker(trackerLimits{
+		maxConns:           opts.MaxConnections,
+		maxPerIP:           opts.MaxConnsPerIP,
+		authDeadline:       opts.AuthDeadline,
+		maxPreAuthCommands: int64(opts.MaxPreAuthCommands),
+	}, s.metrics.session, s.metrics.rejected)
 	return s, nil
 }
 
@@ -159,6 +193,10 @@ func (o *Options) normalize() error {
 	setDefault(&o.MaxMessageBytes, DefaultMaxMessageBytes)
 	setDefault(&o.MaxRecipients, DefaultMaxRecipients)
 	setDefault(&o.MaxConnections, DefaultMaxConnections)
+	setDefault(&o.MaxConnsPerIP, DefaultMaxConnsPerIP)
+	setDefault(&o.MaxConnsPerKey, DefaultMaxConnsPerKey)
+	setDefault(&o.MaxPreAuthCommands, DefaultMaxPreAuthCommands)
+	setDefault(&o.AuthDeadline, DefaultAuthDeadline)
 	setDefault(&o.MaxLineLength, DefaultMaxLineLength)
 	setDefault(&o.MaxMessagesPerConn, DefaultMaxMessagesPerConn)
 	setDefault(&o.IdleTimeout, DefaultIdleTimeout)
@@ -259,10 +297,15 @@ func (s *Server) Ready(context.Context) error {
 	}
 }
 
+// forcedDataWait bounds the wait for DATA transfers after a forced shutdown
+// has canceled their core calls and closed their connections.
+const forcedDataWait = 5 * time.Second
+
 // Shutdown stops accepting connections and drains open sessions: idle ones
-// are answered 421 and closed at their next command, while a DATA transfer
-// in progress is allowed to finish. When ctx ends first, the remaining
-// connections are closed and ctx's error is returned.
+// are answered 421 and closed at their next command, while a DATA or BDAT
+// transfer in progress is allowed to finish. When ctx ends first, core calls
+// are canceled, the remaining connections are closed and ctx's error is
+// returned.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	servers, listeners := s.servers, s.listeners
@@ -285,13 +328,25 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			out = append(out, err)
 		}
 	}
+	if len(out) == 0 {
+		// BDAT transfers run on goroutines of their own that go-smtp does
+		// not wait for.
+		if err := s.data.wait(ctx); err != nil {
+			out = append(out, err)
+		}
+	}
 	if len(out) > 0 {
+		s.cancelCalls()
 		s.tracker.closeAll()
 	}
 	s.wg.Wait()
 	if len(out) > 0 {
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forcedDataWait)
+		defer cancel()
+		_ = s.data.wait(wctx) //nolint:errcheck,gosec // best effort: ctx's error is returned below
 		return fmt.Errorf("smtpd: shutdown: %w", errors.Join(out...))
 	}
+	s.cancelCalls()
 	return nil
 }
 

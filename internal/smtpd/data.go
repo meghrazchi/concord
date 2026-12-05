@@ -92,18 +92,26 @@ type readDeadliner interface {
 }
 
 // deadlineReader extends the connection's read deadline before every read,
-// so a DATA transfer may take as long as it keeps making progress.
+// so a DATA transfer may continue while it keeps making progress, but never
+// past until (when set): a client trickling a byte per timeout cannot hold
+// the connection indefinitely.
 type deadlineReader struct {
 	r       io.Reader
 	conn    readDeadliner
 	timeout time.Duration
+	until   time.Time
+	eof     bool // the end of the message was read
 }
 
 func (d *deadlineReader) Read(p []byte) (int, error) {
-	if err := d.conn.SetReadDeadline(time.Now().Add(d.timeout)); err != nil {
+	if err := d.conn.SetReadDeadline(earliest(time.Now().Add(d.timeout), d.until)); err != nil {
 		return 0, err //nolint:wrapcheck // surfaced as a temporary failure by errorReply
 	}
-	return d.r.Read(p) //nolint:wrapcheck // io.Reader contract: io.EOF must pass through unwrapped
+	n, err := d.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		d.eof = true
+	}
+	return n, err //nolint:wrapcheck // io.Reader contract: io.EOF must pass through unwrapped
 }
 
 // fill reads into buf until it is full or the reader reports io.EOF. Every
@@ -133,47 +141,84 @@ type controls struct {
 // holds the first bytes of the message; complete reports that head is the
 // whole message. The header section must end inside head.
 func parseControls(head []byte, complete bool) (controls, error) {
-	var end int
-	switch i := bytes.Index(head, []byte("\r\n\r\n")); {
-	case bytes.HasPrefix(head, []byte("\r\n")):
-		end = 0
-	case i >= 0:
-		end = i + 2
-	case complete:
-		end = len(head)
-	default:
-		return controls{}, errHeaderSize
+	end, err := headerEnd(head, complete)
+	if err != nil {
+		return controls{}, err
 	}
-	fields := map[string]string{}
-	var name string
-	var value strings.Builder
-	flush := func() {
-		if _, seen := fields[name]; name != "" && !seen {
-			fields[name] = strings.TrimSpace(value.String())
-		}
-		name = ""
-		value.Reset()
-	}
+	f := controlFields{values: map[string]string{}}
 	for line := range bytes.SplitSeq(head[:end], []byte("\r\n")) {
 		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
-			if name != "" {
-				value.Write(line)
-			}
+			f.fold(line)
 			continue
 		}
-		flush()
+		f.flush()
 		k, v, ok := bytes.Cut(line, []byte(":"))
 		if !ok {
 			continue
 		}
-		switch n := strings.ToLower(string(bytes.TrimRight(k, " \t"))); n {
-		case "x-concord-stream", "x-concord-idempotency-key", "message-id":
-			name = n
-			value.Write(v)
+		f.start(strings.ToLower(string(bytes.TrimRight(k, " \t"))), v)
+	}
+	f.flush()
+	if f.repeated {
+		return controls{}, errBadControl
+	}
+	return controlsFrom(f.values)
+}
+
+// controlFields collects the control headers (and Message-ID) of a header
+// section, unfolding continuation lines.
+type controlFields struct {
+	values   map[string]string
+	repeated bool // an X-Concord-* header occurs more than once
+	name     string
+	value    strings.Builder
+}
+
+// start begins a header line; only the fields of interest are collected.
+func (f *controlFields) start(name string, value []byte) {
+	switch name {
+	case "x-concord-stream", "x-concord-idempotency-key", "message-id":
+		f.name = name
+		f.value.Write(value)
+	}
+}
+
+// fold appends a continuation line to the current field.
+func (f *controlFields) fold(line []byte) {
+	if f.name != "" {
+		f.value.Write(line)
+	}
+}
+
+// flush stores the current field. A repeated control header is ambiguous
+// (another parser could pick the other value than the envelope carries), so
+// it is refused; a repeated Message-ID is not used as idempotency key.
+func (f *controlFields) flush() {
+	if f.name != "" {
+		if _, seen := f.values[f.name]; seen {
+			f.repeated = f.repeated || f.name != "message-id"
+			f.values[f.name] = ""
+		} else {
+			f.values[f.name] = strings.TrimSpace(f.value.String())
 		}
 	}
-	flush()
-	return controlsFrom(fields)
+	f.name = ""
+	f.value.Reset()
+}
+
+// headerEnd returns the length of the header section at the start of head,
+// including the CRLF of its last line.
+func headerEnd(head []byte, complete bool) (int, error) {
+	switch i := bytes.Index(head, []byte("\r\n\r\n")); {
+	case bytes.HasPrefix(head, []byte("\r\n")):
+		return 0, nil
+	case i >= 0:
+		return i + 2, nil
+	case complete:
+		return len(head), nil
+	default:
+		return 0, errHeaderSize
+	}
 }
 
 func controlsFrom(fields map[string]string) (controls, error) {

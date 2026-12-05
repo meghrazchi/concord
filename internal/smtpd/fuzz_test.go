@@ -24,6 +24,7 @@ func hasBareLineEnding(b []byte) bool {
 func FuzzLineChecker(f *testing.F) {
 	for _, s := range []string{
 		"", "a\r\nb\r\n", "\n.\r\n", "\r\n.\n", "\r.\r", "\n.\n", "a\r", "\r\r\n", ".\r\n", "x\r\n.\r\nMAIL FROM:<a@b>\r\n",
+		"\r\n.\r\r\n.\r\n",
 	} {
 		f.Add([]byte(s), uint8(0))
 	}
@@ -54,6 +55,7 @@ func FuzzParseControls(f *testing.F) {
 		"\r\nbody",
 		" folded\r\n",
 		"X-Concord-Idempotency-Key: a b\r\n\r\n",
+		"X-Concord-Stream: marketing\r\nX-Concord-Stream: transactional\r\n\r\n",
 	} {
 		f.Add([]byte(s), true)
 	}
@@ -61,6 +63,13 @@ func FuzzParseControls(f *testing.F) {
 		c, err := parseControls(head, complete)
 		if err != nil {
 			return
+		}
+		hdr := head
+		if i := bytes.Index(head, []byte("\r\n\r\n")); i >= 0 {
+			hdr = head[:i+2]
+		}
+		if bytes.Count(bytes.ToLower(append([]byte("\r\n"), hdr...)), []byte("\r\nx-concord-stream:")) > 1 && c.stream != 0 {
+			t.Fatalf("a repeated stream header was accepted in %q", head)
 		}
 		if c.idempotencyKey != "" && !validControlValue(c.idempotencyKey) {
 			t.Fatalf("unsafe idempotency key %q", c.idempotencyKey)
