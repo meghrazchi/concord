@@ -1,0 +1,269 @@
+package httpapi_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/httpapi"
+)
+
+const testKey = "concord_live_abcdefghijkl_abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx"
+
+var fixedTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// recorded is one RPC the fake core received.
+type recorded struct {
+	method string
+	auth   string
+	reqID  string
+	msg    proto.Message
+}
+
+// fakeCore implements every core service the REST adapter calls.
+type fakeCore struct {
+	corev1connect.UnimplementedMessageServiceHandler
+	corev1connect.UnimplementedDomainServiceHandler
+	corev1connect.UnimplementedSuppressionServiceHandler
+	corev1connect.UnimplementedCredentialServiceHandler
+
+	mu    sync.Mutex
+	calls []recorded
+	fail  error // returned by every RPC when set
+	next  string
+
+	suppressed bool
+}
+
+func (f *fakeCore) record(method string, h http.Header, msg proto.Message) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, recorded{method, h.Get("Authorization"), h.Get("X-Request-Id"), msg})
+	return f.fail
+}
+
+func (f *fakeCore) last() recorded {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.calls) == 0 {
+		return recorded{}
+	}
+	return f.calls[len(f.calls)-1]
+}
+
+func (f *fakeCore) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func (f *fakeCore) setFail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = err
+}
+
+func (f *fakeCore) page() *corev1.PageResponse { return &corev1.PageResponse{NextPageToken: f.next} }
+
+func testDomain() *corev1.Domain {
+	return &corev1.Domain{
+		Id: "dom_1", Name: "example.com", Status: corev1.DomainStatus_DOMAIN_STATUS_DEGRADED_DNS,
+		CreateTime: timestamppb.New(fixedTime),
+	}
+}
+
+func testRecord() *corev1.DNSRecord {
+	return &corev1.DNSRecord{
+		Purpose: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM, Type: corev1.DNSRecordType_DNS_RECORD_TYPE_CNAME,
+		Name: "s._domainkey.example.com", Value: "v", Ttl: 300, Required: true,
+	}
+}
+
+func testSuppression() *corev1.Suppression {
+	return &corev1.Suppression{
+		Id: "sup_1", Email: "a@example.org", Reason: corev1.SuppressionReason_SUPPRESSION_REASON_HARD_BOUNCE,
+		Stream: corev1.Stream_STREAM_MARKETING, CreateTime: timestamppb.New(fixedTime),
+	}
+}
+
+func testCredential() *corev1.Credential {
+	return &corev1.Credential{
+		Id: "cred_1", Name: "ci", Kind: corev1.CredentialKind_CREDENTIAL_KIND_LIVE, Prefix: "concord_live_abcdefghijkl",
+		Scopes: []string{"send:tx"}, CreateTime: timestamppb.New(fixedTime),
+	}
+}
+
+func (f *fakeCore) SendMessage(_ context.Context, r *connect.Request[corev1.SendMessageRequest]) (*connect.Response[corev1.SendMessageResponse], error) {
+	if err := f.record("SendMessage", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.SendMessageResponse{MessageId: "msg_1", Recipients: []*corev1.RecipientResult{
+		{Email: "ok@example.org", Status: corev1.RecipientStatus_RECIPIENT_STATUS_QUEUED},
+		{Email: "bad@example.org", Status: corev1.RecipientStatus_RECIPIENT_STATUS_SUPPRESSED, Reason: "SUPPRESSED"},
+		{Email: "rej@example.org", Status: corev1.RecipientStatus_RECIPIENT_STATUS_REJECTED},
+	}}), nil
+}
+
+func (f *fakeCore) GetMessage(_ context.Context, r *connect.Request[corev1.GetMessageRequest]) (*connect.Response[corev1.GetMessageResponse], error) {
+	if err := f.record("GetMessage", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.GetMessageResponse{Message: &corev1.Message{
+		Id: r.Msg.GetMessageId(), Stream: corev1.Stream_STREAM_TRANSACTIONAL, From: "a@example.com", SizeBytes: 42,
+		CreateTime: timestamppb.New(fixedTime),
+		Recipients: []*corev1.Recipient{
+			{Email: "b@example.org", Type: corev1.RecipientType_RECIPIENT_TYPE_TO, Status: corev1.RecipientStatus_RECIPIENT_STATUS_DELIVERED, LastSmtpCode: 250, LastEventTime: timestamppb.New(fixedTime)},
+			{Email: "c@example.org", Type: corev1.RecipientType_RECIPIENT_TYPE_CC, Status: corev1.RecipientStatus_RECIPIENT_STATUS_QUEUED},
+		},
+	}}), nil
+}
+
+func (f *fakeCore) ListMessageEvents(_ context.Context, r *connect.Request[corev1.ListMessageEventsRequest]) (*connect.Response[corev1.ListMessageEventsResponse], error) {
+	if err := f.record("ListMessageEvents", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.ListMessageEventsResponse{
+		Events: []*corev1.MessageEvent{
+			{Id: "evt_1", Type: corev1.EventType_EVENT_TYPE_DELIVERED, Recipient: "b@example.org", SmtpCode: 250, Detail: "ok", OccurTime: timestamppb.New(fixedTime)},
+			{Id: "evt_2", Type: corev1.EventType_EVENT_TYPE_QUEUED},
+		},
+		Page: f.page(),
+	}), nil
+}
+
+func (f *fakeCore) CreateDomain(_ context.Context, r *connect.Request[corev1.CreateDomainRequest]) (*connect.Response[corev1.CreateDomainResponse], error) {
+	if err := f.record("CreateDomain", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.CreateDomainResponse{Domain: testDomain(), Records: []*corev1.DNSRecord{testRecord()}}), nil
+}
+
+func (f *fakeCore) GetDomain(_ context.Context, r *connect.Request[corev1.GetDomainRequest]) (*connect.Response[corev1.GetDomainResponse], error) {
+	if err := f.record("GetDomain", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.GetDomainResponse{Domain: testDomain()}), nil
+}
+
+func (f *fakeCore) ListDomains(_ context.Context, r *connect.Request[corev1.ListDomainsRequest]) (*connect.Response[corev1.ListDomainsResponse], error) {
+	if err := f.record("ListDomains", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.ListDomainsResponse{Domains: []*corev1.Domain{testDomain()}, Page: f.page()}), nil
+}
+
+func (f *fakeCore) GetDNSPlan(_ context.Context, r *connect.Request[corev1.GetDNSPlanRequest]) (*connect.Response[corev1.GetDNSPlanResponse], error) {
+	if err := f.record("GetDNSPlan", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.GetDNSPlanResponse{Domain: testDomain(), Records: []*corev1.DNSRecord{testRecord()}}), nil
+}
+
+func (f *fakeCore) VerifyDomain(_ context.Context, r *connect.Request[corev1.VerifyDomainRequest]) (*connect.Response[corev1.VerifyDomainResponse], error) {
+	if err := f.record("VerifyDomain", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.VerifyDomainResponse{Domain: testDomain(), Checks: []*corev1.DNSRecordCheck{
+		{Record: testRecord(), Status: corev1.DNSCheckStatus_DNS_CHECK_STATUS_MISMATCH, ObservedValues: []string{"x"}, Fix: "fix it", CheckTime: timestamppb.New(fixedTime)},
+		{Record: testRecord(), Status: corev1.DNSCheckStatus_DNS_CHECK_STATUS_MISSING},
+	}}), nil
+}
+
+func (f *fakeCore) CheckSuppression(_ context.Context, r *connect.Request[corev1.CheckSuppressionRequest]) (*connect.Response[corev1.CheckSuppressionResponse], error) {
+	if err := f.record("CheckSuppression", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	if !f.suppressed {
+		return connect.NewResponse(&corev1.CheckSuppressionResponse{}), nil
+	}
+	return connect.NewResponse(&corev1.CheckSuppressionResponse{Suppressed: true, Suppression: testSuppression()}), nil
+}
+
+func (f *fakeCore) AddSuppression(_ context.Context, r *connect.Request[corev1.AddSuppressionRequest]) (*connect.Response[corev1.AddSuppressionResponse], error) {
+	if err := f.record("AddSuppression", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.AddSuppressionResponse{Suppression: testSuppression()}), nil
+}
+
+func (f *fakeCore) RemoveSuppression(_ context.Context, r *connect.Request[corev1.RemoveSuppressionRequest]) (*connect.Response[corev1.RemoveSuppressionResponse], error) {
+	if err := f.record("RemoveSuppression", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.RemoveSuppressionResponse{}), nil
+}
+
+func (f *fakeCore) ListSuppressions(_ context.Context, r *connect.Request[corev1.ListSuppressionsRequest]) (*connect.Response[corev1.ListSuppressionsResponse], error) {
+	if err := f.record("ListSuppressions", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	other := testSuppression()
+	other.Id, other.Stream = "sup_2", corev1.Stream_STREAM_TRANSACTIONAL
+	return connect.NewResponse(&corev1.ListSuppressionsResponse{Suppressions: []*corev1.Suppression{testSuppression(), other}, Page: f.page()}), nil
+}
+
+func (f *fakeCore) CreateCredential(_ context.Context, r *connect.Request[corev1.CreateCredentialRequest]) (*connect.Response[corev1.CreateCredentialResponse], error) {
+	if err := f.record("CreateCredential", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.CreateCredentialResponse{Credential: testCredential(), Secret: testKey}), nil
+}
+
+func (f *fakeCore) ListCredentials(_ context.Context, r *connect.Request[corev1.ListCredentialsRequest]) (*connect.Response[corev1.ListCredentialsResponse], error) {
+	if err := f.record("ListCredentials", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.ListCredentialsResponse{Credentials: []*corev1.Credential{testCredential()}, Page: f.page()}), nil
+}
+
+func (f *fakeCore) RevokeCredential(_ context.Context, r *connect.Request[corev1.RevokeCredentialRequest]) (*connect.Response[corev1.RevokeCredentialResponse], error) {
+	if err := f.record("RevokeCredential", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	c := testCredential()
+	c.RevokeTime = timestamppb.New(fixedTime)
+	return connect.NewResponse(&corev1.RevokeCredentialResponse{Credential: c}), nil
+}
+
+// newFakeCore starts the fake core and returns it with its URL.
+func newFakeCore(t *testing.T) (*fakeCore, string) {
+	t.Helper()
+	f := &fakeCore{}
+	mux := http.NewServeMux()
+	for _, mount := range []func() (string, http.Handler){
+		func() (string, http.Handler) { return corev1connect.NewMessageServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewDomainServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewSuppressionServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(f) },
+	} {
+		p, h := mount()
+		mux.Handle(p, h)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return f, srv.URL
+}
+
+// newAPI builds the adapter against a fresh fake core.
+func newAPI(t *testing.T, mutate func(*httpapi.Options)) (*httpapi.API, *fakeCore) {
+	t.Helper()
+	f, url := newFakeCore(t)
+	opts := httpapi.Options{CoreURL: url, RateLimit: httpapi.RateLimit{Rate: 1000, Burst: 1000}}
+	if mutate != nil {
+		mutate(&opts)
+	}
+	api, err := httpapi.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api, f
+}
