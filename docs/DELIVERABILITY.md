@@ -35,7 +35,7 @@ Evaluated by `internal/core/policy` on **every** message from every path (REST, 
 | # | Gate | Reason code | SMTP mapping |
 | :--- | :--- | :--- | :--- |
 | 1 | Credential valid, scope includes stream | `UNAUTHORIZED_SCOPE` | `535 5.7.8` / `550 5.7.1` |
-| 2 | Sending domain `active` (SPF/DKIM/DMARC verified) | `DOMAIN_NOT_VERIFIED` | `550 5.7.1` |
+| 2 | Sending domain `active` (SPF/DKIM/DMARC verified); a `degraded_dns` domain only while its DKIM and return-path records still verify (sent with a `domain_dns_degraded` warning) | `DOMAIN_NOT_VERIFIED` | `550 5.7.1` |
 | 3 | `From:` domain == DKIM `d=` (alignment) and owned by org | `DOMAIN_NOT_ALIGNED` | `550 5.7.1` |
 | 4 | Recipient syntax, IDN normalization, MX exists (cached) | `INVALID_RECIPIENT` | `550 5.1.3` |
 | 5 | Suppression (global hard bounce, complaint, unsubscribe, tenant list) | `SUPPRESSED` | `550 5.7.1` (per-RCPT) |

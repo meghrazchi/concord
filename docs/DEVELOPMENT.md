@@ -162,6 +162,9 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
 | `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
 | `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
+| `CONCORD_DNS_RECONCILE` | `true` | Runs the DNS drift reconciler in this replica ([DNS.md §2](./DNS.md#drift-reconciler)). The local stack sets `false` because the seed domain does not resolve |
+| `CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL`, `CONCORD_DNS_RECONCILE_RETRY_MIN`, `CONCORD_DNS_RECONCILE_RETRY_MAX`, `CONCORD_DNS_RECONCILE_PENDING_EXPIRY` | `6h`, `1m`, `1h`, `168h` | Drift-check period of healthy domains; the doubling retry wait of pending and degraded domains; how long a pending domain is polled. 0 keeps the default; `RETRY_MIN` ≤ `RETRY_MAX` ≤ `ACTIVE_INTERVAL` |
+| `CONCORD_DNS_RECONCILE_POLL_INTERVAL`, `CONCORD_DNS_RECONCILE_CONCURRENCY` | `30s`, `4` | Idle wait between claims and domains checked at once per replica (1 to 64) |
 | `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
 Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.

@@ -74,6 +74,25 @@ stateDiagram-v2
     rotating_dkim --> active
 ```
 
+### Drift reconciler
+
+The verification and drift loop of `concord-dns` runs **inside the Mail Core** (`internal/core/domain.Reconciler`, started with the outbox relay; [ADR-016 addendum](./adr/ADR-016-dns-automation-libdns-dnscontrol-dnssec.md#addendum-2026-12-05-the-drift-loop-runs-in-the-mail-core)). The Mail Core owns domain state (ADR-013), so the loop needs no cross-tenant RPC or service principal. `concord-dns` stays the home of provider writes (libdns, Domain Connect).
+
+- **Claim, not leader election.** Every replica runs the loop. Each pass claims due domains through `concord_claim_domain_checks` (`FOR UPDATE SKIP LOCKED`), a `SECURITY DEFINER` function owned by `concord_platform` that can only move `next_check_at` forward. The claim is a lease (2 min) written to `next_check_at`. The check result is committed only while that lease still holds (the lease is the fencing token), so a replica that stalls past its lease commits nothing.
+- **Schedule.** A domain is due when `next_check_at` is empty or past. After a check:
+
+  | Result | Next check | `check_failures` |
+  | :--- | :--- | :--- |
+  | Every required record verified (domain is or becomes `active`) | `+6h` | reset to 0 |
+  | Anything else (pending, degraded, or a temporary lookup error) | `+1m`, doubling per consecutive failure, at most `+1h` | +1 |
+
+  Pending domains are polled for 7 days after they are added. After that only an on-demand `domains.verify_dns` checks them. Paused and suspended domains are never polled. Every value is configurable (`CONCORD_DNS_RECONCILE_*`, [DEVELOPMENT.md §3](./DEVELOPMENT.md)).
+- **Transitions** use the same rules as an on-demand verification: `pending → active` and `degraded_dns → active` when every required record verifies, and `active → degraded_dns` when a required record is missing or wrong. Temporary lookup errors never degrade a domain. Every transition is audited (`domain.status.<new status>`, actor `system` for the loop) and reported in its transaction to the `ports.DomainEvents` hook, which the webhook adapter turns into `domain.verified` and `domain.dns_degraded`.
+- **Sending from a degraded domain** ([DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking), gate 2) is refused while its DKIM or return-path record fails, and allowed with a `domain_dns_degraded` warning when only another record (SPF include, DMARC, ownership) fails.
+- **Metrics** (no domain names or IDs as labels): `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`, and `concord_policy_warnings_total{warning}`.
+
+Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, authoritative-only queries (the loop uses the configured resolver), provider auto-repair, and DKIM rotation.
+
 ### Records generated per customer domain
 
 | Purpose | Host | Type | Value (example for `acme.com`) | Required |
