@@ -162,7 +162,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_NATS_CREDS_FILE` | empty | NATS credentials file (JWT and NKey seed) |
 | `CONCORD_NATS_REPLICAS` | `1` | Replicas of the provisioned streams: 1, 3 or 5; at least 3 with `CONCORD_ENV=prod` |
 | `CONCORD_NATS_STORAGE` | `file` | `file` or `memory` (not allowed with `CONCORD_ENV=prod`) |
-| `CONCORD_NATS_DUPLICATE_WINDOW` | `2m` | `Nats-Msg-Id` de-duplication window; an outbox replay inside it is dropped by the server |
+| `CONCORD_NATS_DUPLICATE_WINDOW` | `30m` | `Nats-Msg-Id` de-duplication window. It must exceed the outbox lease plus poll interval (2m05s): the relay replays a published entry only after its lease ends, and the window must still cover that replay |
 | `CONCORD_NATS_TX_MAX_AGE`, `CONCORD_NATS_MKT_MAX_AGE` | `72h`, `168h` | How long an entry waits in `CONCORD_TX` and `CONCORD_MKT` |
 | `CONCORD_NATS_MAX_BYTES` | `0` | Size cap of each stream (0 is unlimited). A full stream rejects entries and the outbox keeps them |
 | `CONCORD_NATS_PUBLISH_TIMEOUT` | `5s` | Bound on one publish and its acknowledgement (up to 1m) |
@@ -189,8 +189,9 @@ Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CO
 | `CONCORD_WORKER_TX_CONCURRENCY`, `CONCORD_WORKER_MKT_CONCURRENCY` | `32`, `16` | Deliveries in flight per lane (separate pools; marketing pauses while every transactional slot is busy with work waiting) |
 | `CONCORD_WORKER_ORG_INFLIGHT` | `4` | Fair share: one organization's deliveries in flight per lane in this replica |
 | `CONCORD_WORKER_ORG_MAX_ACK_PENDING` | `1000` | One organization's unacknowledged entries per lane across every replica, including delayed redeliveries |
-| `CONCORD_WORKER_MAX_DELIVER` | `8` | Attempts per entry; on the last one the core bounces the recipients still pending |
-| `CONCORD_WORKER_CALL_TIMEOUT` | `60s` | Bound on one `DeliverMessage` call (the queue's ack wait is this plus 30s) |
+| `CONCORD_WORKER_MAX_DELIVER` | `8` | Attempt from which attempts are final: the core bounces the recipients still pending |
+| `CONCORD_WORKER_FINAL_RETRIES` | `24` | Extra tries of a final attempt that ended without an outcome from the core (core down, call failed, worker interrupted or crashed). Only after attempt `MAX_DELIVER + FINAL_RETRIES` is the entry dead-lettered. With the default backoff that is about 25 hours, inside the 72-hour transactional stream age |
+| `CONCORD_WORKER_CALL_TIMEOUT` | `60s` | Bound on one `DeliverMessage` call, at most `5m` (the core serves `DeliveryService` with a write deadline beyond that; the queue's ack wait is this plus 30s) |
 | `CONCORD_WORKER_BACKOFF_MIN`, `CONCORD_WORKER_BACKOFF_MAX` | `30s`, `1h` | Doubling redelivery delay after a deferral or a core failure |
 | `CONCORD_WORKER_TX_DISCOVER_INTERVAL`, `CONCORD_WORKER_MKT_DISCOVER_INTERVAL` | `1s`, `1s` | How often the stream is scanned for organizations with waiting entries (transactional publishes also wake the lane at once) |
 | `CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD` | `1h` | An organization's consumer is removed by the server after this long unused |
