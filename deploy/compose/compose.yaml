@@ -58,10 +58,11 @@ services:
   # One-shot: applies migrations as concord_migrator, then exits.
   migrate:
     <<: *service
-    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/concordctl:latest
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/core:latest
     command: ["migrate", "up"]
     restart: "no"
     environment:
+      CONCORD_ENV: dev
       CONCORD_DATABASE_URL: postgres://concord_migrator:concord_migrator_dev@postgres:5432/concord?sslmode=disable
     depends_on:
       postgres:
