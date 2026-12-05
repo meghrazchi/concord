@@ -4,6 +4,13 @@
 // failed dispatch keeps the entry and reschedules it with exponential backoff
 // by attempt; after MaxAttempts the remaining recipients are bounced and the
 // entry is acknowledged.
+//
+// Backoff needs a store that can move an entry's lease forward while keeping
+// its attempt count (Rescheduler). The ports.OutboxStore contract has no such
+// method yet, so the relay uses it only when the store offers it; otherwise a
+// failed entry keeps its claim lease and is retried when that lease ends.
+// Claim increments Attempts in every driver, so the give-up after MaxAttempts
+// works either way.
 package outbox
 
 import (
@@ -35,7 +42,9 @@ type Config struct {
 	// Lease is how long a claimed entry is hidden from other relays; it must
 	// exceed DispatchTimeout.
 	Lease time.Duration
-	// BatchSize is the number of entries claimed at once.
+	// BatchSize is the number of entries claimed at once. It is capped at
+	// Concurrency so every claimed entry starts right away, well inside its
+	// lease.
 	BatchSize int
 	// Concurrency bounds the dispatches running at the same time.
 	Concurrency int
@@ -48,7 +57,8 @@ type Config struct {
 	BaseBackoff time.Duration
 	// MaxBackoff caps the wait.
 	MaxBackoff time.Duration
-	// DispatchTimeout bounds one dispatch; <= 0 means Lease/2.
+	// DispatchTimeout bounds one dispatch; <= 0 or >= Lease means Lease/2.
+	// A dispatch never runs past its entry's lease either.
 	DispatchTimeout time.Duration
 }
 
@@ -63,24 +73,37 @@ func (c Config) withDefaults() Config {
 	c.PollInterval = pick(c.PollInterval, DefaultPollInterval)
 	c.BaseBackoff = pick(c.BaseBackoff, DefaultBaseBackoff)
 	c.MaxBackoff = pick(c.MaxBackoff, DefaultMaxBackoff)
-	c.DispatchTimeout = pick(c.DispatchTimeout, c.Lease/2)
+	if c.DispatchTimeout <= 0 || c.DispatchTimeout >= c.Lease {
+		c.DispatchTimeout = c.Lease / 2
+	}
 	if c.BatchSize <= 0 {
 		c.BatchSize = DefaultBatchSize
 	}
 	if c.Concurrency <= 0 {
 		c.Concurrency = DefaultConcurrency
 	}
+	// A claimed entry waiting for a free slot could outlive its lease and be
+	// claimed by another relay, so never claim more than can run at once.
+	c.BatchSize = min(c.BatchSize, c.Concurrency)
 	if c.MaxAttempts <= 0 {
 		c.MaxAttempts = DefaultMaxAttempts
 	}
 	return c
 }
 
+// Rescheduler is an optional OutboxStore extension: it hides an entry until
+// notBefore while keeping its Attempts. Errors: ErrNotFound.
+type Rescheduler interface {
+	// Reschedule sets the entry's LeaseUntil to notBefore.
+	Reschedule(ctx context.Context, orgID model.OrgID, messageID model.MessageID, notBefore time.Time) error
+}
+
 // Deps are the relay's dependencies; all are required.
 type Deps struct {
-	// Outbox claims and acknowledges entries.
+	// Outbox claims and acknowledges entries. When it also implements
+	// Rescheduler, failed entries are retried with exponential backoff.
 	Outbox ports.OutboxStore
-	// Transactor reschedules entries and records final bounces atomically.
+	// Transactor records final bounces atomically.
 	Transactor ports.Transactor
 	// Dispatcher delivers or enqueues messages.
 	Dispatcher ports.Dispatcher
@@ -173,18 +196,29 @@ func (r *Relay) RunOnce(ctx context.Context) (int, error) {
 }
 
 func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
-	dctx, cancel := context.WithTimeout(ctx, r.cfg.DispatchTimeout)
-	err := r.d.Dispatcher.Dispatch(dctx, e.OrgID, e.MessageID, e.Stream)
-	cancel()
 	log := r.d.Logger.With("org_id", string(e.OrgID), "message_id", string(e.MessageID),
 		"attempts", e.Attempts)
+	// Stop before the lease ends so no other relay can claim the entry
+	// while this dispatch is still running.
+	deadline := r.d.Clock.Now().Add(r.cfg.DispatchTimeout)
+	if !e.LeaseUntil.IsZero() && e.LeaseUntil.Before(deadline) {
+		deadline = e.LeaseUntil
+	}
+	timeout := deadline.Sub(r.d.Clock.Now())
+	if timeout <= 0 {
+		log.WarnContext(ctx, "outbox lease ended before dispatch; leaving it to the next claim")
+		return
+	}
+	dctx, cancel := context.WithTimeout(ctx, timeout)
+	err := r.d.Dispatcher.Dispatch(dctx, e.OrgID, e.MessageID, e.Stream)
+	cancel()
 	if err == nil {
 		if aerr := r.d.Outbox.Ack(ctx, e.OrgID, e.MessageID); aerr != nil && !errors.Is(aerr, model.ErrNotFound) {
 			log.WarnContext(ctx, "outbox ack failed", "error", aerr)
 		}
 		return
 	}
-	if e.Attempts >= r.cfg.MaxAttempts {
+	if permanent(err) || e.Attempts >= r.cfg.MaxAttempts {
 		log.WarnContext(ctx, "outbox dispatch abandoned", "error", err)
 		if gerr := r.giveUp(ctx, e); gerr != nil {
 			log.ErrorContext(ctx, "outbox give-up failed", "error", gerr)
@@ -192,30 +226,24 @@ func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
 		return
 	}
 	log.InfoContext(ctx, "outbox dispatch failed; retrying", "error", err)
-	if rerr := r.reschedule(ctx, e); rerr != nil {
+	rs, ok := r.d.Outbox.(Rescheduler)
+	if !ok {
+		return // retried when the claim lease ends; Claim keeps counting attempts
+	}
+	if rerr := rs.Reschedule(ctx, e.OrgID, e.MessageID, r.d.Clock.Now().Add(r.Backoff(e.Attempts))); rerr != nil {
 		// The lease still expires, so the entry is retried anyway.
 		log.WarnContext(ctx, "outbox reschedule failed", "error", rerr)
 	}
 }
 
-// reschedule replaces the entry with one that becomes claimable after the
-// backoff, keeping its attempt count.
-func (r *Relay) reschedule(ctx context.Context, e model.OutboxEntry) error {
-	next := e
-	next.LeaseUntil = r.d.Clock.Now().Add(r.Backoff(e.Attempts))
-	err := r.d.Transactor.InTenantTx(ctx, e.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		if err := tx.Outbox.Ack(ctx, e.OrgID, e.MessageID); err != nil {
-			return fmt.Errorf("remove entry: %w", err)
-		}
-		if err := tx.Outbox.Enqueue(ctx, e.OrgID, next); err != nil {
-			return fmt.Errorf("re-enqueue entry: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("outbox: reschedule: %w", err)
+// permanent reports whether a dispatch error can never succeed on retry: the
+// message, its credential or domain is gone, or the stored content is
+// unusable. Unavailable and deferred errors stay retryable.
+func permanent(err error) bool {
+	if errors.Is(err, model.ErrUnavailable) {
+		return false
 	}
-	return nil
+	return errors.Is(err, model.ErrNotFound) || errors.Is(err, model.ErrInvalid)
 }
 
 // giveUp bounces every recipient still pending and acknowledges the entry.
