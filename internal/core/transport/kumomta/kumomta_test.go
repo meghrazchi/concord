@@ -99,7 +99,7 @@ func envelope(to ...string) transport.Envelope {
 	}
 	return transport.Envelope{
 		From: "billing@Acme.com", To: to, OrgID: orgID, MessageID: msgID,
-		Stream: model.StreamMarketing, Tier: model.TrustVerified, Positions: pos,
+		Stream: model.StreamMarketing, Tier: model.TrustVerified, Positions: pos, Domain: "Acme.com",
 	}
 }
 
@@ -281,16 +281,47 @@ func TestSendRejectsIncompleteEnvelope(t *testing.T) {
 	t.Parallel()
 	inj := newInjector(t, &kumo{})
 	cases := map[string]transport.Envelope{
-		"no recipients": {From: "a@acme.com", OrgID: orgID, MessageID: msgID},
-		"no positions":  {From: "a@acme.com", To: []string{"x@example.org"}, OrgID: orgID, MessageID: msgID},
-		"no org":        {From: "a@acme.com", To: []string{"x@example.org"}, MessageID: msgID, Positions: []int{0}},
-		"bad from":      {From: "acme.com", To: []string{"x@example.org"}, OrgID: orgID, MessageID: msgID, Positions: []int{0}},
-		"bad position":  {From: "a@acme.com", To: []string{"x@example.org"}, OrgID: orgID, MessageID: msgID, Positions: []int{999}},
+		"no recipients": {From: "a@acme.com", OrgID: orgID, MessageID: msgID, Domain: "acme.com"},
+		"no positions":  {From: "a@acme.com", To: []string{"x@example.org"}, OrgID: orgID, MessageID: msgID, Domain: "acme.com"},
+		"no org":        {From: "a@acme.com", To: []string{"x@example.org"}, MessageID: msgID, Positions: []int{0}, Domain: "acme.com"},
+		"no domain":     {From: "a@acme.com", To: []string{"x@example.org"}, OrgID: orgID, MessageID: msgID, Positions: []int{0}},
+		"bad domain":    {From: "a@acme.com", To: []string{"x@example.org"}, OrgID: orgID, MessageID: msgID, Positions: []int{0}, Domain: "a@acme.com"},
+		"bad position":  {From: "a@acme.com", To: []string{"x@example.org"}, OrgID: orgID, MessageID: msgID, Positions: []int{999}, Domain: "acme.com"},
 	}
 	for name, env := range cases {
 		_, err := inj.Send(t.Context(), env, []byte(body))
 		require.ErrorIs(t, err, model.ErrInvalid, name)
 	}
+}
+
+// TestSendReturnPathUsesVerifiedDomain guards alignment: From may be on a
+// subdomain of the verified domain, but only bounce.<verified domain> is
+// published as the return-path CNAME.
+func TestSendReturnPathUsesVerifiedDomain(t *testing.T) {
+	t.Parallel()
+	k := &kumo{}
+	inj := newInjector(t, k)
+	env := envelope("a@example.org")
+	env.From = "news@mail.acme.com"
+	env.Domain = "acme.com."
+	_, err := inj.Send(t.Context(), env, []byte(body))
+	require.NoError(t, err)
+	require.Len(t, k.got, 1)
+	_, host, _ := strings.Cut(k.got[0].EnvelopeSender, "@")
+	assert.Equal(t, "bounce.acme.com", host)
+}
+
+// TestSendBadReturnPathInjectsNothing guards against injections left
+// running after Send returns: every return path is built first.
+func TestSendBadReturnPathInjectsNothing(t *testing.T) {
+	t.Parallel()
+	k := &kumo{}
+	inj := newInjector(t, k)
+	env := envelope("a@example.org", "b@example.org", "c@example.org")
+	env.Positions[2] = 999
+	_, err := inj.Send(t.Context(), env, []byte(body))
+	require.ErrorIs(t, err, model.ErrInvalid)
+	assert.Zero(t, k.calls.Load(), "no recipient was injected")
 }
 
 func TestNewValidates(t *testing.T) {

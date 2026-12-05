@@ -56,6 +56,10 @@ type Envelope struct {
 	// Positions holds, for each To[i], the recipient's index in
 	// model.Message.Recipients; nil when unknown.
 	Positions []int
+	// Domain is the verified sending domain the message is signed for. The
+	// From address may be on a subdomain of it, but the return-path host
+	// customers publish is bounce.<Domain>.
+	Domain string
 }
 
 // Result is the outcome for one envelope recipient.

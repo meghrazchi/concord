@@ -354,6 +354,7 @@ func TestDispatchPassesMessageMetadata(t *testing.T) {
 	assert.Equal(t, model.StreamTransactional, first.Stream)
 	assert.Equal(t, model.TrustTier(""), first.Tier, "the fixture organization has no tier")
 	assert.Equal(t, []int{0, 1, 2}, first.Positions)
+	assert.Equal(t, "acme.com", first.Domain, "the verified domain names the return-path host")
 	assert.Equal(t, []string{"later@example.org"}, f.transport.calls[1].To)
 	assert.Equal(t, []int{1}, f.transport.calls[1].Positions)
 }

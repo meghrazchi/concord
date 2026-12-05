@@ -5,7 +5,7 @@
 // docs/DELIVERABILITY.md §4).
 //
 // Every recipient gets its own envelope sender, a VERP address on the
-// aligned return-path host bounce.<sending domain> whose local part is a
+// aligned return-path host bounce.<verified sending domain> whose local part is a
 // signed verp.Token (organization, message, recipient position). KumoMTA's
 // log hook reports Delivery, TransientFailure, Bounce, Expiration and
 // Feedback records with that sender, and the core ties them back to the
@@ -200,9 +200,23 @@ func (k *Injector) Send(ctx context.Context, env transport.Envelope, msg []byte)
 	if len(env.Positions) != len(env.To) || env.OrgID == "" || env.MessageID == "" {
 		return nil, model.Invalid("envelope", "the message identity and recipient positions are required")
 	}
-	_, domain, ok := strings.Cut(env.From, "@")
-	if !ok || domain == "" {
-		return nil, model.Invalid("from", "must be an address")
+	domain := strings.ToLower(strings.TrimSuffix(env.Domain, "."))
+	if domain == "" || strings.ContainsAny(domain, "@ ") {
+		return nil, model.Invalid("domain", "the verified sending domain is required")
+	}
+	// The return-path host is the one customers CNAME: bounce.<verified
+	// domain>, even when From is on a subdomain of it. Every address is
+	// built before any injection starts, so a failure leaves nothing
+	// running.
+	senders := make([]string, len(env.To))
+	for i := range env.To {
+		sender, err := k.cfg.Codec.Address(verp.Token{
+			OrgID: env.OrgID, MessageID: env.MessageID, Recipient: env.Positions[i],
+		}, "bounce."+domain)
+		if err != nil {
+			return nil, fmt.Errorf("kumomta: return path: %w", err)
+		}
+		senders[i] = sender
 	}
 	content := k.withHeaders(env, msg)
 	results := make([]transport.Result, len(env.To))
@@ -210,16 +224,10 @@ func (k *Injector) Send(ctx context.Context, env transport.Envelope, msg []byte)
 	sem := make(chan struct{}, k.cfg.Concurrency)
 	var wg sync.WaitGroup
 	for i := range env.To {
-		sender, err := k.cfg.Codec.Address(verp.Token{
-			OrgID: env.OrgID, MessageID: env.MessageID, Recipient: env.Positions[i],
-		}, "bounce."+strings.ToLower(domain))
-		if err != nil {
-			return nil, fmt.Errorf("kumomta: return path: %w", err)
-		}
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[i], errs[i] = k.inject(ctx, sender, env.To[i], content)
+			results[i], errs[i] = k.inject(ctx, senders[i], env.To[i], content)
 		})
 	}
 	wg.Wait()

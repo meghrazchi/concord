@@ -160,7 +160,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.M
 	if err != nil {
 		return err
 	}
-	signed, err := d.sign(ctx, &m, content, cred.Kind == model.CredentialTest)
+	signed, domain, err := d.sign(ctx, &m, content, cred.Kind == model.CredentialTest)
 	if err != nil {
 		return err
 	}
@@ -168,7 +168,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.M
 	if cred.Kind == model.CredentialTest {
 		events, err = d.sandbox(ctx, &m, to)
 	} else {
-		events, err = d.live(ctx, &m, signed)
+		events, err = d.live(ctx, &m, domain, signed)
 	}
 	if err != nil {
 		return err
@@ -218,21 +218,23 @@ func (d *Dispatcher) load(ctx context.Context, orgID model.OrgID, key string) ([
 	return b, nil
 }
 
-func (d *Dispatcher) sign(ctx context.Context, m *model.Message, content []byte, sandbox bool) ([]byte, error) {
+// sign returns the signed message and the name of its verified sending
+// domain.
+func (d *Dispatcher) sign(ctx context.Context, m *model.Message, content []byte, sandbox bool) ([]byte, string, error) {
 	domain, err := d.d.Domains.GetDomain(ctx, m.OrgID, m.DomainID)
 	if err != nil {
-		return nil, fmt.Errorf("delivery: loading domain: %w", err)
+		return nil, "", fmt.Errorf("delivery: loading domain: %w", err)
 	}
 	signed, err := d.d.Signer.Sign(ctx, m.OrgID, domain, content)
 	switch {
 	case err == nil:
-		return signed, nil
+		return signed, domain.Name, nil
 	case errors.Is(err, dkim.ErrNoActiveKey) && (sandbox || d.d.AllowUnsigned):
 		d.d.Logger.WarnContext(ctx, "sending without dkim signature",
 			"message_id", string(m.ID), "domain_id", string(m.DomainID))
-		return content, nil
+		return content, domain.Name, nil
 	default:
-		return nil, fmt.Errorf("delivery: dkim: %w", err)
+		return nil, "", fmt.Errorf("delivery: dkim: %w", err)
 	}
 }
 
@@ -253,10 +255,10 @@ var outcomeEvent = map[transport.Outcome]model.EventType{
 	transport.OutcomeBounced:  model.EventBounced,
 }
 
-func (d *Dispatcher) live(ctx context.Context, m *model.Message, msg []byte) ([]model.Event, error) {
+func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, msg []byte) ([]model.Event, error) {
 	to, positions := pendingAt(m)
 	env := transport.Envelope{
-		From: m.From, To: to, OrgID: m.OrgID, MessageID: m.ID, Stream: m.Stream, Positions: positions,
+		From: m.From, To: to, OrgID: m.OrgID, MessageID: m.ID, Stream: m.Stream, Positions: positions, Domain: domain,
 	}
 	if d.d.Organizations != nil {
 		org, err := d.d.Organizations.GetOrganization(ctx, m.OrgID)
