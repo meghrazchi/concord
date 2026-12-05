@@ -11,7 +11,7 @@ FUZZTIME     ?= 30s
 TIMEOUT      ?= 120s
 ENV          ?= dev
 VERSION      ?= $(shell git describe --tags --always --dirty)
-COMPOSE      := docker compose -f deploy/compose/compose.yaml $(if $(E2E),-f deploy/compose/compose.e2e.yaml,)
+COMPOSE      := docker compose -f deploy/compose/compose.yaml $(if $(E2E),-f deploy/compose/compose.e2e.yaml,) $(if $(KUMO),-f deploy/compose/compose.kumomta.yaml,)
 KO_DOCKER_REPO ?= ko.local
 export KO_DOCKER_REPO
 
@@ -103,7 +103,7 @@ mutation:
 images-local:
 	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) ./cmd/*
 
-## dev: start the local stack with live services
+## dev: start the local stack with live services (KUMO=1 delivers through KumoMTA)
 dev: images-local compose-up compose-wait
 
 ## compose-certs: self-signed dev certificate for concord-smtp
@@ -114,7 +114,7 @@ compose-up: compose-certs
 	$(COMPOSE) up -d --wait-timeout 180
 
 compose-wait:
-	./scripts/wait-healthy.sh $(TIMEOUT)
+	$(if $(KUMO),CONCORD_WAIT_TARGETS="concord-core=http://127.0.0.1:9090 concord-api=http://127.0.0.1:9091 concord-mcp=http://127.0.0.1:9092 concord-smtp=http://127.0.0.1:9093 concord-worker=http://127.0.0.1:9094") ./scripts/wait-healthy.sh $(TIMEOUT)
 
 compose-logs:
 	$(COMPOSE) logs --no-color

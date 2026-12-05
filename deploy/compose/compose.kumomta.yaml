@@ -1,0 +1,73 @@
+# KumoMTA overlay for the local stack (ADR-002): concord-core injects through
+# KumoMTA's HTTP API instead of relaying to Mailpit over SMTP, and
+# concord-worker ingests KumoMTA's delivery results.
+#
+#   make dev KUMO=1     (or: docker compose -f compose.yaml -f compose.kumomta.yaml up)
+#
+# DEV ONLY. Every secret below is a public development value. KumoMTA routes
+# every message to Mailpit (KUMO_SMART_HOST), so nothing reaches the
+# internet. Production takes these values from mounted secrets.
+x-dev-secrets:
+  inject-token: &inject-token concord-dev-kumo-inject-token-not-for-prod   # gitleaks:allow
+  hook-secret: &hook-secret concord-dev-kumo-hook-secret-not-for-prod-ok   # gitleaks:allow
+  service-token: &service-token concord-dev-service-token-not-for-prod-ok  # gitleaks:allow
+
+services:
+  kumomta:
+    image: ghcr.io/kumocorp/kumomta:2026.09.29-b90d8bc1
+    command: ["/opt/kumomta/sbin/kumod", "--policy", "/opt/kumomta/etc/policy/init.lua", "--user", "kumod"]
+    environment:
+      KUMO_INJECT_TOKEN: *inject-token
+      KUMO_HOOK_SECRET: *hook-secret
+      KUMO_HOOK_URL: http://concord-worker:8080/kumomta/events
+      KUMO_HTTP_LISTEN: 0.0.0.0:8000
+      KUMO_SMART_HOST: mailpit:1025
+    volumes:
+      - ../kumomta:/opt/kumomta/etc/policy:ro
+      - kumospool:/var/spool/kumomta
+      - kumologs:/var/log/kumomta
+    ports:
+      - "127.0.0.1:8083:8000"
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN]   # kumod drops to the kumod user
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      mailpit: {condition: service_healthy}
+    restart: unless-stopped
+
+  concord-worker:
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/worker:latest
+    environment:
+      CONCORD_ENV: dev
+      CONCORD_LOG_LEVEL: ${CONCORD_LOG_LEVEL:-info}
+      CONCORD_HTTP_ADDR: ":8080"
+      CONCORD_ADMIN_ADDR: ":9090"
+      CONCORD_OTLP_INSECURE: "true"
+      CONCORD_SERVICE_NAME: concord-worker
+      CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_SERVICE_TOKEN: *service-token
+      CONCORD_KUMO_HOOK_SECRET: *hook-secret
+    ports:
+      - "127.0.0.1:9094:9090"
+    depends_on:
+      - concord-core
+    restart: unless-stopped
+
+  concord-core:
+    environment:
+      CONCORD_TRANSPORT_DRIVER: kumomta
+      CONCORD_KUMOMTA_URL: http://kumomta:8000
+      CONCORD_KUMOMTA_TOKEN: *inject-token
+      CONCORD_SERVICE_TOKEN: *service-token
+      # DEV ONLY VERP keyring (one 32+ byte secret).
+      CONCORD_VERP_SECRETS: concord-dev-verp-secret-not-for-prod-0001   # gitleaks:allow
+    depends_on:
+      kumomta: {condition: service_started}
+
+volumes:
+  kumospool:
+  kumologs:
