@@ -7,13 +7,12 @@
 package corev1
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -913,29 +912,26 @@ func file_concord_core_v1_webhook_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_webhook_proto_rawDescData
 }
 
-var (
-	file_concord_core_v1_webhook_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-	file_concord_core_v1_webhook_proto_msgTypes  = make([]protoimpl.MessageInfo, 12)
-	file_concord_core_v1_webhook_proto_goTypes   = []any{
-		WebhookDeliveryStatus(0),              // 0: concord.core.v1.WebhookDeliveryStatus
-		(*WebhookEndpoint)(nil),               // 1: concord.core.v1.WebhookEndpoint
-		(*WebhookDelivery)(nil),               // 2: concord.core.v1.WebhookDelivery
-		(*CreateWebhookEndpointRequest)(nil),  // 3: concord.core.v1.CreateWebhookEndpointRequest
-		(*CreateWebhookEndpointResponse)(nil), // 4: concord.core.v1.CreateWebhookEndpointResponse
-		(*ListWebhookEndpointsRequest)(nil),   // 5: concord.core.v1.ListWebhookEndpointsRequest
-		(*ListWebhookEndpointsResponse)(nil),  // 6: concord.core.v1.ListWebhookEndpointsResponse
-		(*DeleteWebhookEndpointRequest)(nil),  // 7: concord.core.v1.DeleteWebhookEndpointRequest
-		(*DeleteWebhookEndpointResponse)(nil), // 8: concord.core.v1.DeleteWebhookEndpointResponse
-		(*ListWebhookDeliveriesRequest)(nil),  // 9: concord.core.v1.ListWebhookDeliveriesRequest
-		(*ListWebhookDeliveriesResponse)(nil), // 10: concord.core.v1.ListWebhookDeliveriesResponse
-		(*ReplayWebhookDeliveryRequest)(nil),  // 11: concord.core.v1.ReplayWebhookDeliveryRequest
-		(*ReplayWebhookDeliveryResponse)(nil), // 12: concord.core.v1.ReplayWebhookDeliveryResponse
-		(*timestamppb.Timestamp)(nil),         // 13: google.protobuf.Timestamp
-		(*PageRequest)(nil),                   // 14: concord.core.v1.PageRequest
-		(*PageResponse)(nil),                  // 15: concord.core.v1.PageResponse
-	}
-)
-
+var file_concord_core_v1_webhook_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_concord_core_v1_webhook_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_concord_core_v1_webhook_proto_goTypes = []any{
+	(WebhookDeliveryStatus)(0),            // 0: concord.core.v1.WebhookDeliveryStatus
+	(*WebhookEndpoint)(nil),               // 1: concord.core.v1.WebhookEndpoint
+	(*WebhookDelivery)(nil),               // 2: concord.core.v1.WebhookDelivery
+	(*CreateWebhookEndpointRequest)(nil),  // 3: concord.core.v1.CreateWebhookEndpointRequest
+	(*CreateWebhookEndpointResponse)(nil), // 4: concord.core.v1.CreateWebhookEndpointResponse
+	(*ListWebhookEndpointsRequest)(nil),   // 5: concord.core.v1.ListWebhookEndpointsRequest
+	(*ListWebhookEndpointsResponse)(nil),  // 6: concord.core.v1.ListWebhookEndpointsResponse
+	(*DeleteWebhookEndpointRequest)(nil),  // 7: concord.core.v1.DeleteWebhookEndpointRequest
+	(*DeleteWebhookEndpointResponse)(nil), // 8: concord.core.v1.DeleteWebhookEndpointResponse
+	(*ListWebhookDeliveriesRequest)(nil),  // 9: concord.core.v1.ListWebhookDeliveriesRequest
+	(*ListWebhookDeliveriesResponse)(nil), // 10: concord.core.v1.ListWebhookDeliveriesResponse
+	(*ReplayWebhookDeliveryRequest)(nil),  // 11: concord.core.v1.ReplayWebhookDeliveryRequest
+	(*ReplayWebhookDeliveryResponse)(nil), // 12: concord.core.v1.ReplayWebhookDeliveryResponse
+	(*timestamppb.Timestamp)(nil),         // 13: google.protobuf.Timestamp
+	(*PageRequest)(nil),                   // 14: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                  // 15: concord.core.v1.PageResponse
+}
 var file_concord_core_v1_webhook_proto_depIdxs = []int32{
 	13, // 0: concord.core.v1.WebhookEndpoint.create_time:type_name -> google.protobuf.Timestamp
 	13, // 1: concord.core.v1.WebhookEndpoint.failing_since_time:type_name -> google.protobuf.Timestamp

@@ -6,6 +6,10 @@ pre-commit:
   commands:
     gofumpt:
       glob: "*.go"
+      # Generated code is committed exactly as buf generates it; preflight
+      # regenerates and diffs gen/, so formatting it here breaks that check.
+      exclude:
+        - "gen/**"
       run: go tool gofumpt -w {staged_files}
       stage_fixed: true
     golangci-lint:
