@@ -33,8 +33,20 @@ help:
 	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/## //' | column -t -s ':'
 
 ## setup: install git hooks
-setup:
+setup: hooks
+
+## hooks: install the git hooks (pre-commit, commit-msg, pre-push)
+hooks:
+	git config --unset core.hooksPath || true
 	go tool lefthook install
+
+## preflight: run locally every CI check that matches the changed files (E2E=1 adds the local e2e)
+preflight:
+	./scripts/preflight.sh $(if $(E2E),--e2e)
+
+## e2e-local: boot a throwaway stack and run test/e2e against it
+e2e-local:
+	./scripts/e2e-local.sh
 
 ## generate: protobuf/connect/openapi, sqlc (once queries exist), go:generate
 generate:
@@ -159,6 +171,6 @@ launch-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup generate lint fmt test test-integration fuzz cover mutation images-local dev \
+.PHONY: help setup hooks preflight e2e-local generate lint fmt test test-integration fuzz cover mutation images-local dev \
 	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check dns-audit

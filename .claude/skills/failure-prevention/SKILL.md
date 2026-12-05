@@ -1,0 +1,88 @@
+---
+name: failure-prevention
+description: Turn every failure into a guard so the same class of problem cannot happen again — CI or check failures, failed deploys, broken builds, bugs found in review or end-to-end runs, flaky tests, bypassed hooks. Covers reproducing, root cause, fixing, generalizing to the whole failure class, adding the cheapest automated guard (test, pre-commit or pre-push check, preflight step, CI job), and recording the class. Use whenever something fails and is fixed, before pushing, and when adding a new kind of file, config language or tool to the repo.
+---
+
+# Failure prevention
+
+A failure is fixed only when the **class** of failure it belongs to is guarded
+by something automatic. A fix alone repairs one instance; a guard prevents the
+next one.
+
+## When something fails
+
+1. **Reproduce locally** with the same tool and version CI uses
+   (`scripts/hooks/tool.sh <tool>` runs the pinned one). If it cannot be
+   reproduced locally, that is a gap: fix the gap first.
+2. **Find the root cause**, not the symptom. Ask "why did nothing catch this
+   before it was pushed?" — that answer is the real defect.
+3. **Fix** it on a `fix/` or `bugfix/` branch (git-flow skill).
+4. **Generalize.** Name the class (table below), then search the repo for
+   other instances of the same pattern and fix those too.
+5. **Guard** the class with the cheapest automatic check that would have
+   failed (order of preference):
+   1. a unit or contract test next to the code;
+   2. a pre-commit hook (`lefthook.yml`), for anything decidable from staged files;
+   3. a step in `scripts/preflight.sh` (pre-push), triggered by the paths it concerns;
+   4. `test/e2e` via `scripts/e2e-local.sh`, for failures that only appear when services are connected;
+   5. a CI job, only for what cannot run locally.
+   Prove the guard works: it must fail on the broken version and pass on the fix.
+6. **Record** the class below if it is new (one row, generic wording, one
+   example at most). Keep the table about classes, never a changelog of incidents.
+
+## Rules that prevent whole classes
+
+- **Run what CI runs, before pushing.** `make preflight` (and the pre-push
+  hook) mirror every CI check that matches the changed paths. When CI gains a
+  check, preflight gains it in the same change.
+- **Never bypass hooks** (`--no-verify`, `core.hooksPath=/dev/null`). If a hook
+  cannot run on a machine, make it runnable (`scripts/hooks/tool.sh` falls back
+  to `go tool`, Docker or `npx` at the pinned version) instead of skipping it.
+- **Execute every file type you change.** Any new config language, DSL or
+  script type (CEL, Rego, YAML policies, shell, SQL, Helm, workflow files) needs
+  a validator in preflight before the first change to it is merged. Text that is
+  never executed locally will fail in CI or production.
+- **Test across boundaries, not only inside them.** Each side of a contract
+  (adapter and core, client and server, migration and runtime role, build
+  output and deploy reference) passing its own tests proves nothing about the
+  pair. Every cross-service path gets an end-to-end assertion.
+- **One source of truth for names and versions.** Image names, tool versions,
+  ports, env var names and enum strings are defined once and referenced; a
+  check compares any copy that cannot reference the source.
+- **Least privilege, verified by running it.** Roles, permissions and
+  capabilities are exercised by the e2e run with the real role, never assumed.
+- **Fixtures look fake on purpose.** Test secrets are obviously synthetic; a
+  scanner false positive is pinned by fingerprint in `.gitleaksignore`, never
+  silenced broadly.
+- **Generated and lock files are regenerated, never hand-merged.** Resolve
+  conflicts by regenerating (`go mod tidy`, `make generate`) and check that the
+  result is current.
+
+## Failure classes
+
+| Class | Typical signal | Guard |
+|---|---|---|
+| Unexecuted config or DSL | Policy, workflow or script fails only in CI | Validator for that file type in preflight and pre-commit |
+| Cross-boundary contract mismatch | Each side's tests pass, the integrated path fails | E2E assertion through the real services; contract test on the shared enum or value |
+| Build and deploy naming drift | Deploy or verification can't find the built artifact | One naming source; a check that every reference matches the build flags |
+| Environment privilege mismatch | Works with superuser or in tests, fails with the real role | E2E run with the production role set |
+| Check not runnable locally | "Tool not installed", so the check was skipped | Pinned fallback in `scripts/hooks/tool.sh` |
+| Bypassed hook or gate | CI catches what a local hook would have caught | Hooks installed by `make setup`; preflight on pre-push; never bypass |
+| Scanner false positive | Secret or lint scanner flags test data | Synthetic fixtures; a pinned, fingerprinted exception |
+| Generated or lock file drift | Generated code or go.sum is out of date | Regenerate, then a diff check in preflight |
+| Tools disagree | A linter rejects what a formatter produces (tabs from gofmt in Markdown code blocks) | Configure the linter to accept the formatter's output for the whole class, not per file |
+| Test asserts assumed behavior | A new test fails against correct code | Assert against the documented contract (API.md, proto), not memory |
+
+Examples, one line each: a CEL typo in a Kyverno policy reached CI because
+policies were never run locally (unexecuted DSL). The tools adapter wrote a
+`PENDING` audit result that the core rejected (cross-boundary contract). ko
+image names differed between the build and the charts (naming drift). The
+migrator role lacked `CREATEROLE` that the first migration needed (privilege
+mismatch).
+
+## Before declaring any change done
+
+```bash
+make preflight          # every CI check matching the changed paths
+make preflight E2E=1    # plus the local end-to-end run, for cmd/, internal/ or deploy/compose changes
+```

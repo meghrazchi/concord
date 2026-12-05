@@ -3,6 +3,7 @@ config:
   MD013: false          # long table rows are expected in ADRs and guides
   MD033: false          # inline HTML (badges, <br/> in mermaid labels)
   MD024: { siblings_only: true }
+  MD010: { code_blocks: false } # Go snippets are gofmt-formatted with tabs
   MD041: false
   MD060: false
 ignores:
