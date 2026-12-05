@@ -156,13 +156,16 @@ func (cfg Config) withDefaults() Config {
 	return cfg
 }
 
-// PoolFor selects the egress pool of a message.
+// PoolFor selects the egress pool of a message. Only verified and
+// enterprise organizations reach the shared or dedicated pools; every other
+// tier (probation, suspended, empty or unknown) falls back to probation,
+// never to a better reputation.
 func PoolFor(tier model.TrustTier, stream model.Stream) string {
 	switch {
-	case tier == model.TrustProbation:
-		return PoolProbation
 	case tier == model.TrustEnterpriseDedicated:
 		return PoolDedicated
+	case tier != model.TrustVerified:
+		return PoolProbation
 	case stream == model.StreamMarketing:
 		return PoolMkt
 	default:
@@ -343,15 +346,31 @@ func classifyResponse(rcpt string, status int, raw []byte) (transport.Result, bo
 		return transport.Result{}, true, fmt.Errorf("%w: http %d", ErrUnreachable, status)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return transport.Result{}, false, fmt.Errorf("%w: http %d: check the KumoMTA credentials", ErrUnreachable, status)
-	case status >= 400 && status < 500 && status != http.StatusRequestTimeout:
-		// KumoMTA refused the request itself (malformed, too large): retrying
-		// the same bytes cannot succeed.
+	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
+		// A wrong URL (a proxy path prefix) or an incompatible KumoMTA: a
+		// platform fault, never the recipient's, so the outbox retries.
+		return transport.Result{}, false, fmt.Errorf("%w: http %d: check CONCORD_KUMOMTA_URL and the KumoMTA version", ErrUnreachable, status)
+	case contentRefusal(status):
+		// KumoMTA refused the message itself (malformed, too large):
+		// retrying the same bytes cannot succeed.
 		return transport.Result{
 			Recipient: rcpt, Outcome: transport.OutcomeBounced, Code: 554, Enhanced: "5.3.0",
 			Detail: "kumomta refused the injection (http " + strconv.Itoa(status) + ")",
 		}, false, nil
 	default:
 		return transport.Result{}, false, fmt.Errorf("%w: http %d", ErrUnreachable, status)
+	}
+}
+
+// contentRefusal reports the statuses with which KumoMTA's injection API
+// refuses the message itself rather than the request's route or
+// credentials. Every other status leaves the message to a retry.
+func contentRefusal(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	default:
+		return false
 	}
 }
 

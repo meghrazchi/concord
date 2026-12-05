@@ -161,6 +161,11 @@ func TestSendRetriesOnlySafeFailures(t *testing.T) {
 		{"500 not retried", []int{500, 200}, 1, true},
 		{"502 not retried", []int{502, 200}, 1, true},
 		{"401 not retried", []int{401, 200}, 1, true},
+		// A wrong URL or KumoMTA version is a platform fault: unavailable
+		// (the outbox retries), never a bounce.
+		{"404 unavailable", []int{404, 200}, 1, true},
+		{"405 unavailable", []int{405, 200}, 1, true},
+		{"409 unavailable", []int{409, 200}, 1, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -202,6 +207,10 @@ func TestSendPerRecipientOutcomes(t *testing.T) {
 			return 422, "template error"
 		case "down@example.org":
 			return 504, "gateway timeout"
+		case "route@example.org":
+			return 404, "no such route"
+		case "big@example.org":
+			return 413, "too large"
 		case "garbage@example.org":
 			return 200, "not json"
 		}
@@ -210,6 +219,7 @@ func TestSendPerRecipientOutcomes(t *testing.T) {
 	to := []string{
 		"ok@example.org", "policy@example.org", "later@example.org", "odd@example.org",
 		"none@example.org", "bad@example.org", "down@example.org", "garbage@example.org",
+		"route@example.org", "big@example.org",
 	}
 	res, err := newInjector(t, k).Send(t.Context(), envelope(to...), []byte(body))
 	require.NoError(t, err)
@@ -225,6 +235,9 @@ func TestSendPerRecipientOutcomes(t *testing.T) {
 	assert.Equal(t, transport.Result{Recipient: "bad@example.org", Outcome: transport.OutcomeBounced, Code: 554, Enhanced: "5.3.0", Detail: "kumomta refused the injection (http 422)"}, got["bad@example.org"])
 	assert.Equal(t, transport.OutcomeDeferred, got["down@example.org"].Outcome, "an unreachable recipient is deferred when others were taken")
 	assert.Contains(t, got["down@example.org"].Detail, "http 504")
+	assert.Equal(t, transport.OutcomeDeferred, got["route@example.org"].Outcome, "a wrong URL never bounces the recipient")
+	assert.Contains(t, got["route@example.org"].Detail, "CONCORD_KUMOMTA_URL")
+	assert.Equal(t, transport.OutcomeBounced, got["big@example.org"].Outcome, "a message too large for KumoMTA cannot succeed")
 	assert.Equal(t, transport.OutcomeDeferred, got["garbage@example.org"].Outcome)
 }
 
@@ -352,5 +365,12 @@ func TestPoolFor(t *testing.T) {
 	assert.Equal(t, kumomta.PoolDedicated, kumomta.PoolFor(model.TrustEnterpriseDedicated, model.StreamTransactional))
 	assert.Equal(t, kumomta.PoolMkt, kumomta.PoolFor(model.TrustVerified, model.StreamMarketing))
 	assert.Equal(t, kumomta.PoolTx, kumomta.PoolFor(model.TrustVerified, model.StreamTransactional))
-	assert.Equal(t, kumomta.PoolTx, kumomta.PoolFor("", ""))
+	// Anything not verified falls back to probation, never to a shared
+	// pool with a better reputation.
+	for _, tier := range []model.TrustTier{model.TrustSuspended, "", "gold"} {
+		for _, stream := range []model.Stream{model.StreamTransactional, model.StreamMarketing, ""} {
+			assert.Equal(t, kumomta.PoolProbation, kumomta.PoolFor(tier, stream), "%q %q", tier, stream)
+		}
+	}
+	assert.Equal(t, kumomta.PoolTx, kumomta.PoolFor(model.TrustVerified, ""))
 }
