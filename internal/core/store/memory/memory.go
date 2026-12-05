@@ -38,6 +38,7 @@ type state struct {
 	domains     map[model.DomainID]model.Domain
 	domainNames map[string]model.DomainID
 	dnsChecks   map[model.DomainID][]model.DNSCheck
+	dkimKeys    map[model.DomainID][]model.DKIMKey
 
 	suppressions map[model.SuppressionID]model.Suppression
 	supIndex     map[supKey]model.SuppressionID
@@ -75,6 +76,7 @@ func newState() *state {
 		domains:      map[model.DomainID]model.Domain{},
 		domainNames:  map[string]model.DomainID{},
 		dnsChecks:    map[model.DomainID][]model.DNSCheck{},
+		dkimKeys:     map[model.DomainID][]model.DKIMKey{},
 		suppressions: map[model.SuppressionID]model.Suppression{},
 		supIndex:     map[supKey]model.SuppressionID{},
 		messages:     map[model.MessageID]model.Message{},

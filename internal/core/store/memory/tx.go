@@ -49,6 +49,7 @@ func (st *state) clone() *state {
 		domains:      maps.Clone(st.domains),
 		domainNames:  maps.Clone(st.domainNames),
 		dnsChecks:    make(map[model.DomainID][]model.DNSCheck, len(st.dnsChecks)),
+		dkimKeys:     make(map[model.DomainID][]model.DKIMKey, len(st.dkimKeys)),
 		suppressions: maps.Clone(st.suppressions),
 		supIndex:     maps.Clone(st.supIndex),
 		messages:     make(map[model.MessageID]model.Message, len(st.messages)),
@@ -64,6 +65,9 @@ func (st *state) clone() *state {
 	}
 	for k, v := range st.dnsChecks {
 		c.dnsChecks[k] = cloneChecks(v)
+	}
+	for k, v := range st.dkimKeys {
+		c.dkimKeys[k] = cloneDKIMKeys(v)
 	}
 	for k := range st.messages {
 		c.messages[k] = cloneMessage(st.messages[k])
