@@ -1,0 +1,65 @@
+-- name: CreateDomain :exec
+INSERT INTO domains (id, org_id, name, status, verify_token, dkim_selector, created_at)
+VALUES (@id, @org_id, @name, @status, @verify_token, @dkim_selector, @created_at);
+
+-- name: GetDomain :one
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+FROM domains
+WHERE org_id = @org_id AND id = @id;
+
+-- name: GetDomainByName :one
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+FROM domains
+WHERE org_id = @org_id AND name = @name::citext;
+
+-- name: DomainExists :one
+SELECT EXISTS (SELECT 1 FROM domains WHERE org_id = @org_id AND id = @id);
+
+-- name: ListDomains :many
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at
+FROM domains
+WHERE org_id = @org_id
+  AND (created_at, id) < (@before_created_at::timestamptz, @before_id::uuid)
+ORDER BY created_at DESC, id DESC
+LIMIT @row_limit;
+
+-- name: UpdateDomainStatus :one
+UPDATE domains
+SET status = @status::text,
+    verified_at = CASE WHEN @status::text = 'active' AND verified_at IS NULL THEN @changed_at::timestamptz ELSE verified_at END
+WHERE org_id = @org_id AND id = @id
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at;
+
+-- name: DeleteDNSChecks :exec
+DELETE FROM dns_checks WHERE org_id = @org_id AND domain_id = @domain_id;
+
+-- name: InsertDNSCheck :batchexec
+INSERT INTO dns_checks (
+    org_id, domain_id, position, purpose, record_type, name, value, priority, ttl, required,
+    status, observed, fix, checked_at)
+VALUES (
+    @org_id, @domain_id, @position, @purpose, @record_type, @name, @value, @priority, @ttl, @required,
+    @status, @observed, @fix, sqlc.narg('checked_at'));
+
+-- name: ListDNSChecks :many
+SELECT purpose, record_type, name, value, priority, ttl, required, status, observed, fix, checked_at
+FROM dns_checks
+WHERE org_id = @org_id AND domain_id = @domain_id
+ORDER BY position
+LIMIT 1000;
+
+-- name: PutDKIMKey :exec
+INSERT INTO dkim_keys (org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at)
+VALUES (@org_id, @domain_id, @selector, @algorithm, @public_key, @private_key_sealed, @status, @created_at)
+ON CONFLICT (org_id, domain_id, selector, algorithm) DO UPDATE
+SET public_key = EXCLUDED.public_key,
+    private_key_sealed = EXCLUDED.private_key_sealed,
+    status = EXCLUDED.status,
+    created_at = EXCLUDED.created_at;
+
+-- name: ListDKIMKeys :many
+SELECT org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at
+FROM dkim_keys
+WHERE org_id = @org_id AND domain_id = @domain_id
+ORDER BY created_at, selector COLLATE "C", algorithm COLLATE "C"
+LIMIT 1000;

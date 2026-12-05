@@ -76,11 +76,18 @@ Every service reads its configuration from environment variables with the `CONCO
 
 | Variable | Default | Values today |
 | :--- | :--- | :--- |
-| `CONCORD_STORE_DRIVER` | `memory` | `memory` (not allowed with `CONCORD_ENV=prod`); `postgres` is accepted by validation but not implemented yet |
+| `CONCORD_STORE_DRIVER` | `memory` | `memory` (not allowed with `CONCORD_ENV=prod`); `postgres` (PostgreSQL 18 with row-level security; needs `CONCORD_DATABASE_URL` and a schema applied by `concord-core migrate`) |
 | `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` is accepted by validation but not implemented yet |
 | `CONCORD_DISPATCH_DRIVER` | empty | `inline` and `nats` are planned; selecting one fails at startup until it exists |
 | `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` and `openbao` are planned and fail at startup until they exist |
-| `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
+| `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `postgres` (table `message_blobs` under tenant row-level security; needs `CONCORD_DATABASE_URL`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
+| `CONCORD_DATABASE_URL` | empty | PostgreSQL connection string for the `postgres` drivers, connecting as `concord_app`. Required when either postgres driver is selected; never logged. Put the password in a mounted `PGPASSFILE`, not in the URL |
+| `CONCORD_DATABASE_MAX_CONNS` | `20` | Pool size of the postgres drivers (1 to 1000) |
+| `CONCORD_DATABASE_MIN_CONNS` | `0` | Idle connections kept open (0 to `CONCORD_DATABASE_MAX_CONNS`) |
+| `CONCORD_DATABASE_MAX_CONN_LIFETIME` | `30m` | Connections are recycled after this long (plus up to 10% jitter) |
+| `CONCORD_DATABASE_MAX_CONN_IDLE_TIME` | `5m` | Idle connections are closed after this long |
+| `CONCORD_DATABASE_STATEMENT_TIMEOUT` | `5s` | Bound on every store statement (blob statements use 30s) |
+| `CONCORD_DATABASE_CONNECT_TIMEOUT` | `5s` | Bound on dialing the server (a `connect_timeout` in the URL wins) |
 
 Secrets are never passed in these variables; drivers that need credentials will read them from mounted files.
 
