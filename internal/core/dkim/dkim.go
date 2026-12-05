@@ -23,9 +23,18 @@ import (
 
 // SignedHeaders are the header fields covered by every signature. Fields that
 // are absent are still listed, which prevents them from being added later.
+// The fields a reader sees (From, To, Cc, Subject, Date, Message-ID,
+// Reply-To) are listed twice: the second entry signs the absence of another
+// copy (oversigning, RFC 6376 §8.15), so a second From or Subject cannot be
+// prepended without breaking the signature.
+//
+// The signature timestamp t= is set by go-msgauth from the wall clock, not
+// from the injected clock, so signatures are not byte-for-byte reproducible
+// under a test clock; tests verify them instead of comparing them.
 var SignedHeaders = []string{
-	"From", "To", "Cc", "Subject", "Date", "Message-ID", "MIME-Version", "Content-Type",
-	"Reply-To", "List-Unsubscribe", "List-Unsubscribe-Post",
+	"From", "From", "To", "To", "Cc", "Cc", "Subject", "Subject", "Date", "Date",
+	"Message-ID", "Message-ID", "MIME-Version", "Content-Type",
+	"Reply-To", "Reply-To", "List-Unsubscribe", "List-Unsubscribe-Post",
 }
 
 // ErrNoActiveKey reports a domain without an active key of any algorithm.

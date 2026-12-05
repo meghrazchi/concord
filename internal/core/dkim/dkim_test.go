@@ -165,6 +165,22 @@ func TestTamperingBreaksSignatures(t *testing.T) {
 	require.Error(t, vs[0].Err)
 }
 
+func TestOversigningRejectsAddedHeaders(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.add(t, "ed1", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), time.Unix(1, 0))
+	signed, err := dkim.NewSigner(f.keys, f.km).Sign(t.Context(), orgID, domain, []byte(message))
+	require.NoError(t, err)
+	vs := f.verify(t, signed)
+	require.Len(t, vs, 1)
+	require.NoError(t, vs[0].Err, "the untouched message verifies")
+	for _, extra := range []string{"From: ceo@globex.com\r\n", "Subject: Invoice\r\n", "Reply-To: x@globex.com\r\n"} {
+		vs := f.verify(t, append([]byte(extra), signed...))
+		require.Len(t, vs, 1)
+		require.Error(t, vs[0].Err, "a prepended %q breaks the signature", extra)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("down")
