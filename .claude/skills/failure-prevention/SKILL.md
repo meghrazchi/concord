@@ -78,6 +78,7 @@ next one.
 | Path that only runs after merge | Release, tag or deploy jobs fail on main, where nothing can be fixed before it ships | Rehearse the same steps without publishing on the PR into main (release dry run) |
 | Eventually consistent external service | A registry or API denies the first write while it creates the resource, then accepts the same write | Serialize the writes and retry with backoff a bounded number of times; a persistent error still fails |
 | Test asserts assumed behavior | A new test fails against correct code | Assert against the documented contract (API.md, proto), not memory |
+| Wrong input shape for a third-party step | An action or tool rejects its input only when the release runs (a list of image refs passed where a file path was expected) | Move the transform into a script with a golden `scripts/test-*.sh`, run by preflight and CI; read the step's documented input format |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because
 policies were never run locally (unexecuted DSL). The tools adapter wrote a
