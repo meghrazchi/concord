@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"testing"
 	"time"
 
@@ -67,8 +66,8 @@ func (f *fakeDomains) GetDomainByName(_ context.Context, org model.OrgID, name s
 	if f.byNameErr != nil {
 		return model.Domain{}, f.byNameErr
 	}
-	for _, d := range f.byID {
-		if d.Name == name && d.OrgID == org {
+	for id := range f.byID {
+		if d := f.byID[id]; d.Name == name && d.OrgID == org {
 			return d, nil
 		}
 	}
@@ -464,5 +463,5 @@ func TestErrorMessagesContainNoLocalPart(t *testing.T) {
 	in.From = "secret.person@unknown.org"
 	_, err := e.engine(t).Evaluate(t.Context(), in)
 	rej := requireReason(t, err, reason.DomainNotAligned)
-	assert.False(t, strings.Contains(rej.Message, "secret.person"))
+	assert.NotContains(t, rej.Message, "secret.person")
 }
