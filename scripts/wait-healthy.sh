@@ -24,7 +24,7 @@ timeout_s="$(parse_duration "${1:-120s}")" || { echo "wait-healthy: invalid time
 [[ "$timeout_s" =~ ^[0-9]+$ && "$timeout_s" -gt 0 ]] || { echo "wait-healthy: timeout must be positive" >&2; exit 2; }
 command -v curl >/dev/null 2>&1 || { echo "wait-healthy: curl is required" >&2; exit 1; }
 
-default_targets="concord-core=http://127.0.0.1:9090 concord-api=http://127.0.0.1:9091 concord-mcp=http://127.0.0.1:9092 concord-smtp=http://127.0.0.1:9093"
+default_targets="concord-core=http://127.0.0.1:9090 concord-api=http://127.0.0.1:9091 concord-mcp=http://127.0.0.1:9092 concord-smtp=http://127.0.0.1:9093 concord-worker=http://127.0.0.1:9094"
 read -r -a targets <<<"${CONCORD_WAIT_TARGETS:-$default_targets}"
 
 for t in "${targets[@]}"; do

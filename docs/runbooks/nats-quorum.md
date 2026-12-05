@@ -1,10 +1,11 @@
 # Runbook: NATS JetStream Quorum Loss
 
-**Severity:** P2 (P1 if the outbox is also failing) · **Alert:** `concord_core_outbox_fallback_total` rate above zero; JetStream meta leader missing; stream replicas behind
+**Severity:** P2 (P1 if the outbox is also failing) · **Alert:** `concord_outbox_dispatches_total{outcome="retry"}` rate above zero with `CONCORD_DISPATCH_DRIVER=nats`; JetStream meta leader missing; stream replicas behind
 
 ## Symptoms
 
-- The core is writing to `outbox_messages` instead of NATS.
+- Outbox entries are not acknowledged: the relay cannot publish to NATS and retries with backoff (about two days, then the pending recipients are bounced).
+- `concord-worker` `/readyz` fails (NATS not connected).
 - Workers idle while messages are accepted; consumer lag flat or growing.
 
 ## Impact
@@ -33,5 +34,5 @@ No mail is lost: intake falls back to the PostgreSQL outbox and replays on recov
 ## Verification
 
 - All streams show 3 current replicas and a leader.
-- `concord_core_outbox_fallback_total` rate is zero and `outbox_messages` drains to empty (the relay preserves `Nats-Msg-Id`, so replays do not duplicate).
-- Consumer lag returns to baseline; transactional end-to-end SLO recovering.
+- `concord_outbox_dispatches_total{outcome="retry"}` rate is zero and `outbox_messages` drains to empty (the relay preserves `Nats-Msg-Id`, so replays do not duplicate).
+- Consumer lag (per-organization consumers `worker_tx_<org>`, `worker_mkt_<org>`) returns to baseline and `concord_worker_deliveries_total{outcome="error"}` stops rising; transactional end-to-end SLO recovering.

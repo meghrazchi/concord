@@ -46,6 +46,19 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `region-loss.md` | Rebuild in the secondary region |
 | `deploy-rollback.md` | Failed canary, bad migration (expand/contract forward-fix) |
 
+### Delivery queue
+
+With `CONCORD_DISPATCH_DRIVER=nats` ([ADR-004](./adr/ADR-004-fair-share-queuing-nats-jetstream-and-valkey.md)) an accepted message takes this path:
+
+1. Intake stores the message and an outbox entry in one transaction.
+2. The core's outbox relay publishes `{org_id, message_id, stream}` to `CONCORD_TX` (`tx.instant.<org>`) or `CONCORD_MKT` (`mkt.batch.<org>.<campaign>`) with `Nats-Msg-Id` set to the message ID, and acknowledges the outbox entry only after JetStream acknowledged the publish. While NATS is down the entry stays in the outbox and is retried.
+3. `concord-worker` pulls the entry through the organization's own durable consumer and calls `DeliveryService.DeliverMessage`. The core signs and relays the message; the worker never sees content or keys.
+4. The worker acknowledges on success and redelivers after a doubling delay when recipients were deferred or the core failed. From attempt `CONCORD_WORKER_MAX_DELIVER` on, attempts are final and the core bounces what is still pending. The worker, not the server's max-deliveries limit, decides when to give up: a final attempt that ends without an answer from the core (core or database down, wrong token, rolling deploy, crash) is retried `CONCORD_WORKER_FINAL_RETRIES` more times. Only then, or for malformed entries and entries the core rejects, is the entry copied to `CONCORD_DLQ` (`dlq.<lane>.<org>`, header `Concord-Dlq-Reason`, kept 14 days) and terminated. If the copy fails the entry is redelivered instead.
+
+The core creates or updates the three streams at startup. It refuses to change a stream whose retention or storage differs (that needs a migration by hand: drain, delete, restart the core). Signals: `concord_outbox_dispatches_total` (publishing), `concord_worker_deliveries_total{stream,outcome}`, `concord_worker_delivery_duration_seconds`, `concord_worker_inflight`, consumer lag per stream, and `CONCORD_DLQ` message count. An `exhausted` dead letter means the core never bounced its pending recipients, so no customer webhook was sent for them: alert on any growth of the `CONCORD_DLQ` message count and on `concord_worker_deliveries_total{outcome="exhausted"}`. Once the cause is fixed, replay with `concord-worker dlq-replay` (same environment as the worker; `-lane tx|mkt`, `-reason exhausted|rejected|any` with `exhausted` the default, `-limit N`, `-dry-run`). Replayed entries start again at attempt 1, and delivery skips recipients that already have an outcome. Each replay publish carries its own `Nats-Msg-Id`, so rerunning an interrupted replay does not enqueue an entry twice.
+
+`DeliveryService` calls may take up to 5 minutes (`mailq.MaxDeliverCallTimeout`). The core serves that route with its own write deadline instead of the server-wide 30-second `WriteTimeout`. It stops the SMTP transaction ahead of the caller's deadline, and it records the outcome even when the caller has already gone, so a slow relay cannot cause a duplicate send.
+
 ## 3. Backup, restore & disaster recovery
 
 One Hetzner network zone (`eu-central`) across its three locations, with an encrypted copy of all durable data at a second provider ([ADR-025](./adr/ADR-025-backup-disaster-recovery-and-region-strategy.md)).

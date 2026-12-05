@@ -126,25 +126,39 @@ func pending(m *model.Message) []string {
 // keys or transport are unavailable; model.ErrNotFound when the message or
 // its credential is gone.
 func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.MessageID, _ model.Stream) error {
+	events, err := d.attempt(ctx, orgID, id)
+	if err != nil {
+		return err
+	}
+	if deferred(events) {
+		return ErrDeferred
+	}
+	return nil
+}
+
+// attempt delivers the pending recipients of one message and records one
+// event per outcome; it returns the recorded events (none when nothing was
+// pending).
+func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.MessageID) ([]model.Event, error) {
 	m, err := d.d.Messages.GetMessage(ctx, orgID, id)
 	if err != nil {
-		return fmt.Errorf("delivery: loading message: %w", err)
+		return nil, fmt.Errorf("delivery: loading message: %w", err)
 	}
 	to := pending(&m)
 	if len(to) == 0 {
-		return nil
+		return nil, nil
 	}
 	cred, err := d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID)
 	if err != nil {
-		return fmt.Errorf("delivery: loading credential: %w", err)
+		return nil, fmt.Errorf("delivery: loading credential: %w", err)
 	}
 	content, err := d.load(ctx, orgID, m.BlobKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	signed, err := d.sign(ctx, &m, content, cred.Kind == model.CredentialTest)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var events []model.Event
 	if cred.Kind == model.CredentialTest {
@@ -153,17 +167,49 @@ func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.M
 		events, err = d.live(ctx, &m, to, signed)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := d.d.Messages.AppendEvents(ctx, orgID, events); err != nil {
-		return fmt.Errorf("delivery: appending events: %w", err)
+	rctx, cancel := recordContext(ctx)
+	defer cancel()
+	if err := d.d.Messages.AppendEvents(rctx, orgID, events); err != nil {
+		return nil, fmt.Errorf("delivery: appending events: %w", err)
 	}
+	return events, nil
+}
+
+// recordReserve is the most of a caller's deadline kept back from the
+// transport, so a send that completes still leaves time to record it.
+const recordReserve = 10 * time.Second
+
+// recordTimeout bounds recording the outcome of a send.
+const recordTimeout = 10 * time.Second
+
+// sendContext bounds the transport: it ends recordReserve (at most a
+// quarter of the time left) before ctx's deadline.
+func sendContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	reserve := min(recordReserve, time.Until(dl)/4)
+	return context.WithDeadline(ctx, dl.Add(-reserve))
+}
+
+// recordContext detaches recording from the caller's cancellation: once the
+// relay accepted a message its outcome must be stored even if the caller
+// gave up meanwhile, or the next attempt sends it again.
+func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+}
+
+// deferred reports whether a recipient ended the attempt deferred.
+func deferred(events []model.Event) bool {
 	for i := range events {
 		if events[i].Type == model.EventDeferred && !hasLaterEvent(events, &events[i]) {
-			return ErrDeferred
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 // hasLaterEvent reports whether another event for e's recipient follows it
@@ -236,10 +282,14 @@ var outcomeEvent = map[transport.Outcome]model.EventType{
 }
 
 func (d *Dispatcher) live(ctx context.Context, m *model.Message, to []string, msg []byte) ([]model.Event, error) {
-	results, err := d.d.Transport.Send(ctx, transport.Envelope{From: m.From, To: to}, msg)
+	sctx, cancel := sendContext(ctx)
+	results, err := d.d.Transport.Send(sctx, transport.Envelope{From: m.From, To: to}, msg)
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("delivery: transport: %w", err)
 	}
+	ctx, cancel = recordContext(ctx)
+	defer cancel()
 	now := d.d.Clock.Now()
 	events := make([]model.Event, 0, len(results))
 	for _, r := range results {

@@ -38,7 +38,7 @@ func memoryConfig() app.Config {
 
 func wired(t *testing.T, cfg app.Config) (*app.Core, *bytes.Buffer) {
 	t.Helper()
-	d, err := app.Build(t.Context(), cfg)
+	d, err := app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close(context.Background())) })
 	var logs bytes.Buffer
@@ -117,14 +117,14 @@ func TestWireInlineDispatchErrors(t *testing.T) {
 	t.Parallel()
 	cfg := memoryConfig()
 	cfg.DispatchDriver, cfg.RelayAddr, cfg.KeysDriver = "inline", "127.0.0.1:1", ""
-	d, err := app.Build(t.Context(), cfg)
+	d, err := app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
 	_, err = app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorContains(t, err, "CONCORD_KEYS_DRIVER is required")
 
 	cfg = memoryConfig()
 	cfg.DispatchDriver, cfg.RelayAddr, cfg.RelayTLS = "inline", "127.0.0.1:1", "bogus"
-	d, err = app.Build(t.Context(), cfg)
+	d, err = app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
 	_, err = app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorContains(t, err, "CONCORD_RELAY_")
@@ -307,7 +307,7 @@ func TestWireRunsTheDNSReconciler(t *testing.T) {
 	bad := memoryConfig()
 	bad.DNSReconcile = true
 	bad.DNSReconcileRetryMin = 2 * time.Hour
-	d, err := app.Build(t.Context(), bad)
+	d, err := app.Build(t.Context(), bad, nil)
 	require.NoError(t, err)
 	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorIs(t, err, model.ErrInvalid)

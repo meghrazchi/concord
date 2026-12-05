@@ -13,6 +13,9 @@ x-service: &service
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
+# DEV ONLY service token concord-worker presents to the core's DeliveryService.
+x-worker-token: &worker-token "concord-dev-worker-token-not-for-prod"   # gitleaks:allow
+
 x-env-common: &env-common
   CONCORD_ENV: dev
   CONCORD_LOG_LEVEL: ${CONCORD_LOG_LEVEL:-info}
@@ -71,6 +74,23 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # NATS with JetStream: the delivery queues (CONCORD_TX, CONCORD_MKT,
+  # CONCORD_DLQ), provisioned by concord-core at startup. Monitoring on 8222.
+  nats:
+    image: nats:2.15-alpine
+    command: ["--jetstream", "--store_dir", "/data", "--http_port", "8222"]
+    volumes:
+      - natsdata:/data
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   # One-shot: applies migrations as concord_migrator, then exits.
   migrate:
     <<: *service
@@ -98,7 +118,11 @@ services:
       CONCORD_KEYS_DRIVER: local
       # DEV ONLY key-encryption key: base64 of the 32 ASCII bytes "concord-dev-kek-not-for-prod!!!!".
       CONCORD_KEYS_LOCAL_KEKS: "v1:Y29uY29yZC1kZXYta2VrLW5vdC1mb3ItcHJvZCEhISE="
-      CONCORD_DISPATCH_DRIVER: inline
+      # The core publishes accepted messages to NATS; concord-worker asks the
+      # core to deliver them (DKIM signing and the relay stay in the core).
+      CONCORD_DISPATCH_DRIVER: nats
+      CONCORD_NATS_URL: nats://nats:4222
+      CONCORD_WORKER_TOKEN: *worker-token
       CONCORD_RELAY_ADDR: mailpit:1025
       CONCORD_RELAY_TLS: none
       CONCORD_SCAN_DRIVER: noop
@@ -117,7 +141,26 @@ services:
       postgres: {condition: service_healthy}
       valkey: {condition: service_healthy}
       mailpit: {condition: service_healthy}
+      nats: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
+
+  concord-worker:
+    <<: *service
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/worker:latest
+    environment:
+      <<: *env-common
+      CONCORD_SERVICE_NAME: concord-worker
+      CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_NATS_URL: nats://nats:4222
+      CONCORD_WORKER_TOKEN: *worker-token
+      # Retry deferred mail quickly in development.
+      CONCORD_WORKER_BACKOFF_MIN: 5s
+      CONCORD_WORKER_BACKOFF_MAX: 1m
+    ports:
+      - "127.0.0.1:9094:9090"
+    depends_on:
+      nats: {condition: service_healthy}
+      concord-core: {condition: service_started}
 
   concord-api:
     <<: *service
@@ -174,3 +217,4 @@ services:
 volumes:
   pgdata:
   valkeydata:
+  natsdata:
