@@ -20,7 +20,9 @@ type Querier interface {
 	AddSuppression(ctx context.Context, arg AddSuppressionParams) error
 	AppendAudit(ctx context.Context, arg AppendAuditParams) error
 	// Stores the event unless its ID exists and, for a stored event that moves a
-	// recipient, applies it when it is not older than the recipient's last event.
+	// recipient, applies it when it is not older than the recipient's last event
+	// and the recipient's status is not one the new status may not replace
+	// (model.RecipientStatus.Replaces: no move back to an earlier stage).
 	AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults
 	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
 	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]Domain, error)

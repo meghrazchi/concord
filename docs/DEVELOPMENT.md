@@ -29,13 +29,13 @@ go run ./cmd/core        # Mail Core with the in-memory store: public :8080, adm
 curl -s localhost:9090/readyz   # {"status":"ok","checks":{"store":"ok"}}
 ```
 
-The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, SMTP, PostgreSQL, and Mailpit:
+The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, SMTP, PostgreSQL, Valkey, and Mailpit:
 
 ```bash
 make dev          # build ko images, start the compose stack, wait for /readyz
 ```
 
-The fuller stack below (NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
+The fuller stack below (NATS, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
 
 | URL | What |
 | :--- | :--- |
@@ -57,7 +57,7 @@ For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the sa
 
 ### Local stack
 
-The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Mailpit, `concord-core` (Postgres store and blobs, local dev keyring, inline dispatch to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
+The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
 
 ```bash
 make dev        # make images-local + self-signed cert + docker compose up + wait for /readyz
@@ -74,7 +74,10 @@ make compose-down   # stop and delete volumes
 | `localhost:5870` (STARTTLS), `localhost:4650` (implicit TLS) | `concord-smtp`, stand-ins for 587 and 465 (admin `:9093`) |
 | `http://localhost:8082` | `concord-core` ConnectRPC (admin `:9090`) |
 | `http://localhost:8025` | Mailpit UI; SMTP on `localhost:1025` |
+| `localhost:4222` | NATS (monitoring on `http://localhost:8222`) |
+| admin `:9094` | `concord-worker` |
 | `localhost:5432` | PostgreSQL (`postgres` / `postgres_dev_only`; roles `concord_migrator`, `concord_app`) |
+| `localhost:6379` | Valkey (password `valkey_dev_only`; rate-limit windows under `rl:`) |
 
 **Dev seed.** The core seeds one credential with every scope and a domain that is already active (`CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN`). Both are dev only. The core is expected to refuse them when `CONCORD_ENV` is not `dev` (this guard belongs to the core module; verify it before relying on it):
 
@@ -141,8 +144,13 @@ Every service reads its configuration from environment variables with the `CONCO
 | Variable | Default | Values today |
 | :--- | :--- | :--- |
 | `CONCORD_STORE_DRIVER` | `memory` | `memory` (not allowed with `CONCORD_ENV=prod`); `postgres` (PostgreSQL 18 with row-level security; needs `CONCORD_DATABASE_URL` and a schema applied by `concord-core migrate`) |
-| `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` is accepted by validation but not implemented yet |
-| `CONCORD_DISPATCH_DRIVER` | empty | Empty: messages stay queued in the outbox. `inline`: an in-process outbox relay DKIM-signs each message and relays it over SMTP to `CONCORD_RELAY_ADDR` (needs `CONCORD_KEYS_DRIVER`). `nats` is planned and fails at startup |
+| `CONCORD_RATELIMIT_DRIVER` | `memory` | `memory` (per-instance counters; not allowed with `CONCORD_ENV=prod`); `valkey` (counters shared by every replica, one Lua round trip per check; needs `CONCORD_VALKEY_URL`) |
+| `CONCORD_VALKEY_URL` | empty | Server of the `valkey` rate limiter: `valkeys://[user]:password@host:port[/db]` (TLS) or `valkey://` (plaintext). Required with `CONCORD_RATELIMIT_DRIVER=valkey`; never logged. Only the `db` and `skip_verify` query parameters are accepted: one server, no Sentinel or Cluster (ADR-031). With `CONCORD_ENV=prod` it must use TLS and carry a password, and `skip_verify` is refused |
+| `CONCORD_VALKEY_POOL_SIZE` | `4` | Pipelined connections per replica (1 to 256, rounded up to a power of two) |
+| `CONCORD_VALKEY_TIMEOUT` | `100ms` | Bound on one rate-limit check. A slow or unreachable server fails the check closed (the send is refused as retryable); after 5 consecutive failures the limiter refuses at once for 1 s, then probes |
+| `CONCORD_VALKEY_DIAL_TIMEOUT` | `2s` | Bound on connecting. The client connects on first use, so an unreachable server refuses sends and shows as `"ratelimit":"degraded"` on `/readyz` (advisory; readiness stays ok), not a failed startup |
+| `CONCORD_DISPATCH_DRIVER` | empty | Empty: messages stay queued in the outbox. `inline`: an in-process outbox relay DKIM-signs each message and hands it to the transport chosen by `CONCORD_TRANSPORT_DRIVER` (needs `CONCORD_KEYS_DRIVER`). `nats`: the outbox relay publishes each message to JetStream (`CONCORD_TX` or `CONCORD_MKT`, `Nats-Msg-Id` = message ID) and `concord-worker` asks the core to deliver it through `DeliveryService`; the core still DKIM-signs and hands it to the same transport (needs `CONCORD_KEYS_DRIVER`, `CONCORD_NATS_URL` and `CONCORD_WORKER_TOKEN`) |
+| `CONCORD_TRANSPORT_DRIVER` | `smtp` | Next hop of the core's delivery path (`inline` or `nats` dispatch). `smtp`: relay over SMTP to `CONCORD_RELAY_ADDR` (Mailpit locally). `kumomta`: inject each recipient through KumoMTA's HTTP API at `CONCORD_KUMOMTA_URL` with a signed VERP return path (needs `CONCORD_VERP_SECRETS`; in production also https, credentials and `CONCORD_WORKER_TOKEN` for result ingestion) |
 | `CONCORD_KEYS_DRIVER` | empty | `memory` (ephemeral key encryption key, ciphertexts are unreadable after a restart; not allowed with `CONCORD_ENV=prod`); `local` (AES-256-GCM key encryption keys from `CONCORD_KEYS_LOCAL_KEKS`); `openbao` is planned and fails at startup |
 | `CONCORD_BLOB_DRIVER` | `memory` | `memory` (raw message content kept in process memory; not allowed with `CONCORD_ENV=prod`); `postgres` (table `message_blobs` under tenant row-level security; needs `CONCORD_DATABASE_URL`); `s3` (S3-compatible object storage) is planned and fails at startup until it exists |
 | `CONCORD_DATABASE_URL` | empty | PostgreSQL connection string for the `postgres` drivers, connecting as `concord_app`. Required when either postgres driver is selected; never logged. Put the password in a mounted `PGPASSFILE`, not in the URL |
@@ -155,10 +163,23 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_KEYS_LOCAL_KEKS` | empty | Keyring of the `local` keys driver: `id:base64(32 bytes)`, comma-separated, current key first. Required with `CONCORD_KEYS_DRIVER=local` |
 | `CONCORD_RESOLVER_DRIVER` | `system` | `system` (recursive DNS, optionally through `CONCORD_RESOLVER_SERVER` as `host:port`); `static` (in-memory answers for tests; not allowed with `CONCORD_ENV=prod`) |
 | `CONCORD_SCAN_DRIVER` | `noop` | `noop` (no malware scan); `clamd` (needs `CONCORD_CLAMD_ADDR`, for example `tcp://clamav:3310`) |
-| `CONCORD_RELAY_ADDR` | empty | SMTP relay of `inline` dispatch (`host:port`). Required with `CONCORD_DISPATCH_DRIVER=inline` |
+| `CONCORD_RELAY_ADDR` | empty | SMTP relay of the core's delivery path (`host:port`). Required with `CONCORD_DISPATCH_DRIVER=inline` or `nats` and the `smtp` transport |
+| `CONCORD_NATS_URL` | empty | NATS servers of `nats` dispatch: comma-separated `nats://` or `tls://` URLs. Never logged. With `CONCORD_ENV=prod` the connection must authenticate (user information in the URL or `CONCORD_NATS_CREDS_FILE`) |
+| `CONCORD_NATS_CREDS_FILE` | empty | NATS credentials file (JWT and NKey seed) |
+| `CONCORD_NATS_REPLICAS` | `1` | Replicas of the provisioned streams: 1, 3 or 5; at least 3 with `CONCORD_ENV=prod` |
+| `CONCORD_NATS_STORAGE` | `file` | `file` or `memory` (not allowed with `CONCORD_ENV=prod`) |
+| `CONCORD_NATS_DUPLICATE_WINDOW` | `30m` | `Nats-Msg-Id` de-duplication window. It must exceed the outbox lease plus poll interval (2m05s): the relay replays a published entry only after its lease ends, and the window must still cover that replay |
+| `CONCORD_NATS_TX_MAX_AGE`, `CONCORD_NATS_MKT_MAX_AGE` | `72h`, `168h` | How long an entry waits in `CONCORD_TX` and `CONCORD_MKT` |
+| `CONCORD_NATS_MAX_BYTES` | `0` | Size cap of each stream (0 is unlimited). A full stream rejects entries and the outbox keeps them |
+| `CONCORD_NATS_PUBLISH_TIMEOUT` | `5s` | Bound on one publish and its acknowledgement (up to 1m) |
 | `CONCORD_RELAY_TLS` | `starttls` | `starttls`, `tls` (implicit), or `none` (not allowed with `CONCORD_ENV=prod`) |
 | `CONCORD_RELAY_USERNAME`, `CONCORD_RELAY_PASSWORD` | empty | Optional relay authentication |
 | `CONCORD_RELAY_HELLO_NAME` | host name | EHLO name sent to the relay |
+| `CONCORD_KUMOMTA_URL` | empty | KumoMTA HTTP listener of the `kumomta` transport, for example `https://kumomta:8000`. Must be https when `CONCORD_ENV=prod` |
+| `CONCORD_KUMOMTA_TOKEN` | empty | Bearer token for the injection API (KumoMTA's `KUMO_INJECT_TOKEN`). Or `CONCORD_KUMOMTA_USERNAME` and `CONCORD_KUMOMTA_PASSWORD` for basic auth, not both. One is required in production; credentials over plain http are refused there |
+| `CONCORD_KUMOMTA_TIMEOUT` | `30s` | Bound on one injection request. Only failures that prove KumoMTA did not take the message (refused connection, 429, 503) are retried, up to 3 attempts |
+| `CONCORD_VERP_SECRETS` | empty | Keyring of the signed VERP return paths: comma-separated secrets of at least 32 bytes, the signing one first (keep the old one listed for 3 days after a rotation so late bounces still verify). Required by the `kumomta` transport. Set together with `CONCORD_WORKER_TOKEN`, it enables `DeliveryEventService` (KumoMTA delivery results relayed by concord-worker) |
+| `CONCORD_WORKER_TOKEN` | empty | Service token `concord-worker` presents to the service-only RPCs, `DeliveryService` and `DeliveryEventService` (at least 32 bytes, compared in constant time). Tenant keys are never accepted there. Required with `CONCORD_DISPATCH_DRIVER=nats`, and with the `kumomta` transport when `CONCORD_ENV=prod`; never logged ([THREAT_MODEL.md](./THREAT_MODEL.md) T26) |
 | `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
 | `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
 | `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
@@ -168,7 +189,26 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_DNS_RECONCILE_POLL_INTERVAL`, `CONCORD_DNS_RECONCILE_CONCURRENCY` | `30s`, `4` | Idle wait between claims and domains checked at once per replica (1 to 64) |
 | `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
-Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
+Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_NATS_URL`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_WORKER_TOKEN`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
+
+`concord-worker` consumes the delivery queues ([OPERATIONS.md](./OPERATIONS.md#delivery-queue)). It needs `CONCORD_CORE_URL`, `CONCORD_WORKER_TOKEN` (the core's value), `CONCORD_NATS_URL` and optionally `CONCORD_NATS_CREDS_FILE`, and adds:
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_WORKER_LANES` | `tx,mkt` | Lanes this replica consumes, so transactional and marketing workers can be scaled apart |
+| `CONCORD_WORKER_TX_CONCURRENCY`, `CONCORD_WORKER_MKT_CONCURRENCY` | `32`, `16` | Deliveries in flight per lane (separate pools; marketing pauses while every transactional slot is busy with work waiting) |
+| `CONCORD_WORKER_ORG_INFLIGHT` | `4` | Fair share: one organization's deliveries in flight per lane in this replica |
+| `CONCORD_WORKER_ORG_MAX_ACK_PENDING` | `1000` | One organization's unacknowledged entries per lane across every replica, including delayed redeliveries |
+| `CONCORD_WORKER_MAX_DELIVER` | `8` | Attempt from which attempts are final: the core bounces the recipients still pending |
+| `CONCORD_WORKER_FINAL_RETRIES` | `24` | Extra tries of a final attempt that ended without an outcome from the core (core down, call failed, worker interrupted or crashed). Only after attempt `MAX_DELIVER + FINAL_RETRIES` is the entry dead-lettered. With the default backoff that is about 25 hours, inside the 72-hour transactional stream age |
+| `CONCORD_WORKER_CALL_TIMEOUT` | `60s` | Bound on one `DeliverMessage` call, at most `5m` (the core serves `DeliveryService` with a write deadline beyond that; the queue's ack wait is this plus 30s) |
+| `CONCORD_WORKER_BACKOFF_MIN`, `CONCORD_WORKER_BACKOFF_MAX` | `30s`, `1h` | Doubling redelivery delay after a deferral or a core failure |
+| `CONCORD_WORKER_TX_DISCOVER_INTERVAL`, `CONCORD_WORKER_MKT_DISCOVER_INTERVAL` | `1s`, `1s` | How often the stream is scanned for organizations with waiting entries (transactional publishes also wake the lane at once) |
+| `CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD` | `1h` | An organization's consumer is removed by the server after this long unused |
+| `CONCORD_KUMO_HOOK_SECRET` | empty | Bearer secret KumoMTA's log hook presents (KumoMTA's `KUMO_HOOK_SECRET`, at least 32 bytes). Set, the public listener serves the log-hook endpoint `POST /kumomta/events` ([DELIVERABILITY.md §4.4](./DELIVERABILITY.md#44-feedback-loops--signals-ingested-automatically)) and relays the records to the core's `DeliveryEventService` with `CONCORD_CORE_URL` and `CONCORD_WORKER_TOKEN`. Empty disables the endpoint |
+| `CONCORD_KUMO_HOOK_SECRET_PREVIOUS` | empty | Also accepted during a hook-secret rotation (at least 32 bytes when set; [OPERATIONS.md](./OPERATIONS.md)) |
+
+`make dev KUMO=1` adds `deploy/compose/compose.kumomta.yaml`: KumoMTA (routed to Mailpit, so nothing leaves the machine), the core switched to the `kumomta` transport, and the worker's log hook.
 
 ## 4. Repository map
 

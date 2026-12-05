@@ -1,0 +1,4 @@
+go test fuzz v1
+string("BAudAoCAjBifqYdioB4iBCeqtCt5pt6hX6327j47s6hYo73Xn5tVqp5q5f22hflK")
+[]byte("0")
+byte('\t')

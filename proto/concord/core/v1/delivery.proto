@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+// DeliveryService is the worker-facing delivery surface of the Mail Core
+// (ADR-013). It is not part of the public API: it accepts only the service
+// credential of concord-worker (CONCORD_WORKER_TOKEN), never tenant keys
+// (docs/THREAT_MODEL.md T26). Policy and DKIM keys never leave the core: the
+// worker only names the message to deliver.
+service DeliveryService {
+  // DeliverMessage runs the core delivery path (DKIM signing and relay) for
+  // one queued message. It is idempotent: only recipients that are still
+  // queued or deferred are attempted, so a redelivered queue entry never
+  // sends twice to a recipient that already has a final outcome. Errors:
+  // INVALID_ARGUMENT for malformed identifiers (the entry can be dropped);
+  // UNAVAILABLE or INTERNAL when the attempt should be retried later.
+  rpc DeliverMessage(DeliverMessageRequest) returns (DeliverMessageResponse) {}
+}
+
+// DeliverMessageRequest names the message and the queue attempt.
+message DeliverMessageRequest {
+  // Organization that owns the message ("org_...").
+  string org_id = 1;
+  // Message to deliver ("msg_...").
+  string message_id = 2;
+  // Queue delivery attempt, starting at 1 (informational; logged).
+  uint32 attempt = 3;
+  // Whether this is the last attempt the queue will make. When it is and
+  // recipients are still deferred, the core bounces them ("delivery retries
+  // exhausted") and reports retry = false.
+  bool final_attempt = 4;
+}
+
+// RecipientOutcomes counts the events this attempt recorded, by type.
+message RecipientOutcomes {
+  // Recipients handed to the relay (accepted for delivery).
+  uint32 sent = 1;
+  // Recipients reported delivered (sandbox).
+  uint32 delivered = 2;
+  // Recipients deferred by the relay; retried on the next attempt.
+  uint32 deferred = 3;
+  // Recipients bounced (permanent failure or retries exhausted).
+  uint32 bounced = 4;
+  // Complaints recorded (sandbox).
+  uint32 complained = 5;
+}
+
+// DeliverMessageResponse reports the outcome of the attempt.
+message DeliverMessageResponse {
+  // Per-recipient outcome counts of this attempt. All zero when nothing was
+  // pending (an earlier attempt already finished the message).
+  RecipientOutcomes outcomes = 1;
+  // Whether the queue must retry the message later (recipients deferred or
+  // the relay unavailable without an error worth surfacing).
+  bool retry = 2;
+  // Whether the core gave up on the message: its pending recipients were
+  // bounced because the attempt was final or the message can never be
+  // delivered (its credential, domain or content is gone).
+  bool gave_up = 3;
+}

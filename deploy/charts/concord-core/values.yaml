@@ -34,6 +34,25 @@ secretEnv: {}
 #  CONCORD_DATABASE_URL:
 #    secretName: concord-core-db
 #    key: url
+#  # Required with CONCORD_DISPATCH_DRIVER=nats, and with the kumomta
+#  # transport in prod: the token concord-worker presents to DeliveryService
+#  # and DeliveryEventService (the same secret as the worker chart's).
+#  CONCORD_WORKER_TOKEN:
+#    secretName: concord-worker-token
+#    key: token
+#  CONCORD_NATS_URL:
+#    secretName: concord-nats
+#    key: url
+#  CONCORD_VALKEY_URL:
+#    secretName: concord-valkey
+#    key: url
+#  # Required with CONCORD_TRANSPORT_DRIVER=kumomta (signed VERP return paths).
+#  CONCORD_VERP_SECRETS:
+#    secretName: concord-verp
+#    key: secrets
+#  CONCORD_KUMOMTA_TOKEN:
+#    secretName: concord-kumomta
+#    key: token
 
 resources:
   requests:

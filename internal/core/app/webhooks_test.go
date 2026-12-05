@@ -89,7 +89,7 @@ func TestWireWebhooksNeedKeys(t *testing.T) {
 	t.Parallel()
 	cfg := memoryConfig()
 	cfg.KeysDriver = ""
-	d, err := app.Build(t.Context(), cfg)
+	d, err := app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
 	core, err := app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
 	require.NoError(t, err)

@@ -95,12 +95,12 @@ func runBootstrap(ctx context.Context, cfg Config, args []string, stdout, stderr
 	if *slug == "" || fs.NArg() > 0 {
 		return fmt.Errorf("%w: -slug is required and no positional arguments are accepted", errUsage)
 	}
-	d, err := Build(ctx, cfg)
+	log := logging.New(stderr, logging.Options{Level: cfg.LogLevel, Service: cfg.ServiceName})
+	d, err := Build(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, d.Close(context.WithoutCancel(ctx))) }()
-	log := logging.New(stderr, logging.Options{Level: cfg.LogLevel, Service: cfg.ServiceName})
 	core, err := Wire(cfg, d, log)
 	if err != nil {
 		return err

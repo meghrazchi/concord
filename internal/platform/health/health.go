@@ -5,6 +5,11 @@
 // named checks (database, core reachability, …) concurrently with a timeout
 // and reports 503 when any fails or once draining has started. Draining is
 // the first step of the graceful shutdown contract (docs/DEPLOYMENT.md §4).
+//
+// An advisory check (RegisterAdvisory) is run and reported the same way but
+// never fails readiness: it is for a dependency whose outage the service
+// handles itself (for example by refusing only the requests that need it),
+// where pulling every replica from the load balancer would widen the outage.
 package health
 
 import (
@@ -30,14 +35,16 @@ const (
 	StatusOK       = "ok"
 	StatusFailing  = "failing"
 	StatusDraining = "draining"
+	// StatusDegraded marks a failing advisory check; readiness stays ok.
+	StatusDegraded = "degraded"
 )
 
 // Response is the JSON body of /livez and /readyz.
 type Response struct {
 	// Status is "ok", "failing" or "draining".
 	Status string `json:"status"`
-	// Checks maps each check name to "ok" or "failing". Error messages are not
-	// exposed.
+	// Checks maps each check name to "ok", "failing" or, for an advisory
+	// check, "degraded". Error messages are not exposed.
 	Checks map[string]string `json:"checks,omitempty"`
 }
 
@@ -46,7 +53,7 @@ type Response struct {
 type Checker struct {
 	timeout  time.Duration
 	mu       sync.RWMutex
-	checks   map[string]Check
+	checks   map[string]entry
 	draining atomic.Bool
 }
 
@@ -56,7 +63,13 @@ func New(timeout time.Duration) *Checker {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	return &Checker{timeout: timeout, checks: map[string]Check{}}
+	return &Checker{timeout: timeout, checks: map[string]entry{}}
+}
+
+// entry is a registered check.
+type entry struct {
+	check    Check
+	advisory bool
 }
 
 // ErrDuplicateCheck is returned when a check name is registered twice.
@@ -65,9 +78,19 @@ var ErrDuplicateCheck = errors.New("health: duplicate check name")
 // ErrInvalidCheck is returned for an empty name or nil check.
 var ErrInvalidCheck = errors.New("health: invalid check")
 
-// Register adds a named readiness check.
+// Register adds a named readiness check: /readyz fails while it fails.
 func (c *Checker) Register(name string, check Check) error {
-	if name == "" || check == nil {
+	return c.add(name, entry{check: check})
+}
+
+// RegisterAdvisory adds a named check that /readyz reports ("degraded" while
+// it fails) without failing readiness.
+func (c *Checker) RegisterAdvisory(name string, check Check) error {
+	return c.add(name, entry{check: check, advisory: true})
+}
+
+func (c *Checker) add(name string, e entry) error {
+	if name == "" || e.check == nil {
 		return ErrInvalidCheck
 	}
 	c.mu.Lock()
@@ -75,7 +98,7 @@ func (c *Checker) Register(name string, check Check) error {
 	if _, dup := c.checks[name]; dup {
 		return ErrDuplicateCheck
 	}
-	c.checks[name] = check
+	c.checks[name] = e
 	return nil
 }
 
@@ -95,7 +118,7 @@ func (c *Checker) Ready(ctx context.Context) Response {
 	for n := range c.checks {
 		names = append(names, n)
 	}
-	checks := make([]Check, len(names))
+	checks := make([]entry, len(names))
 	slices.Sort(names)
 	for i, n := range names {
 		checks[i] = c.checks[n]
@@ -104,18 +127,22 @@ func (c *Checker) Ready(ctx context.Context) Response {
 
 	results := make([]error, len(names))
 	var wg sync.WaitGroup
-	for i, check := range checks {
+	for i, e := range checks {
 		wg.Go(func() {
 			cctx, cancel := context.WithTimeout(ctx, c.timeout)
 			defer cancel()
-			results[i] = run(cctx, check)
+			results[i] = run(cctx, e.check)
 		})
 	}
 	wg.Wait()
 
 	resp := Response{Status: StatusOK, Checks: make(map[string]string, len(names))}
 	for i, n := range names {
-		if results[i] != nil {
+		switch {
+		case results[i] != nil && checks[i].advisory:
+			resp.Checks[n] = StatusDegraded
+			continue
+		case results[i] != nil:
 			resp.Status = StatusFailing
 			resp.Checks[n] = StatusFailing
 			continue

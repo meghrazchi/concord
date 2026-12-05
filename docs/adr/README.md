@@ -31,10 +31,11 @@ This directory records every significant architecture and tooling decision behin
 | ADR | Title | Status | Summary |
 | :--- | :--- | :--- | :--- |
 | [ADR-003](./ADR-003-multi-tenant-b2b-isolation-postgres-rls.md) | Multi-Tenant Isolation with PostgreSQL RLS | Accepted | `FORCE ROW LEVEL SECURITY` + transaction-scoped `SET LOCAL`. |
-| [ADR-004](./ADR-004-fair-share-queuing-nats-jetstream-and-valkey.md) | Fair-Share Queuing: NATS JetStream + Valkey | Accepted | Separate tx/mkt lanes, per-tenant fairness, rate limits. |
+| [ADR-004](./ADR-004-fair-share-queuing-nats-jetstream-and-valkey.md) | Fair-Share Queuing: NATS JetStream + Valkey | Accepted (amended by 031) | Separate tx/mkt lanes, per-tenant fairness, rate limits. |
 | [ADR-005](./ADR-005-attachment-storage-seaweedfs-and-clamav.md) | SeaweedFS Storage & Dual-Path ClamAV | Accepted | Content-addressed blobs; inbound+outbound malware scanning. |
 | [ADR-006](./ADR-006-fulltext-search-meilisearch-and-ast-filters.md) | Meilisearch + Validated Filter AST | Accepted | Sub-50 ms tenant-scoped search. |
-| [ADR-010](./ADR-010-high-availability-performance-and-resilience.md) | Hot Path, Outbox & HA Resilience | Accepted | L1/L2 caching, NATS R=3 + Postgres outbox, PgBouncer, COPY batching. |
+| [ADR-010](./ADR-010-high-availability-performance-and-resilience.md) | Hot Path, Outbox & HA Resilience | Accepted (amended by 031) | L1/L2 caching, NATS R=3 + Postgres outbox, PgBouncer, COPY batching. |
+| [ADR-031](./ADR-031-fixed-window-rate-limits-one-script-per-gate.md) | Fixed-Window Rate Limits, One Script per Gate | Accepted | Valkey rate limits are atomic fixed windows checked gate by gate; the combined sliding-window gate is a follow-up. |
 
 ### Deliverability, DNS & anti-spam
 

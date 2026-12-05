@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -139,6 +140,7 @@ func TestConfigValidation(t *testing.T) {
 	_, err := load(t, map[string]string{
 		"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3",
 		"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord",
+		"CONCORD_VALKEY_URL":   "valkeys://concord:pw@valkey.internal:6380",
 	})
 	require.NoError(t, err, "postgres, valkey and s3 are valid names in prod")
 	cfg, err := load(t, map[string]string{
@@ -148,9 +150,112 @@ func TestConfigValidation(t *testing.T) {
 	assert.False(t, cfg.DNSReconcile)
 }
 
+func TestConfigValkey(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(t, map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_VALKEY_URL": "valkey://localhost:6379"})
+	require.NoError(t, err, "plaintext without a password is allowed outside prod")
+	assert.Equal(t, 4, cfg.ValkeyPoolSize)
+	assert.Equal(t, 100*time.Millisecond, cfg.ValkeyTimeout)
+	assert.Equal(t, 2*time.Second, cfg.ValkeyDialTimeout)
+
+	prod := func(env map[string]string) map[string]string {
+		full := map[string]string{
+			"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_BLOB_DRIVER": "postgres",
+			"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord", "CONCORD_RATELIMIT_DRIVER": "valkey",
+		}
+		for k, v := range env {
+			full[k] = v
+		}
+		return full
+	}
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"no url":         {map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey"}, "CONCORD_VALKEY_URL: is required"},
+		"bad url":        {map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_VALKEY_URL": "http://:secretpw@h"}, "CONCORD_VALKEY_URL"},
+		"pool":           {map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_VALKEY_URL": "valkey://h", "CONCORD_VALKEY_POOL_SIZE": "0"}, "CONCORD_VALKEY_POOL_SIZE"},
+		"timeout":        {map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_VALKEY_URL": "valkey://h", "CONCORD_VALKEY_TIMEOUT": "0s"}, "CONCORD_VALKEY_TIMEOUT"},
+		"dial timeout":   {map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_VALKEY_URL": "valkey://h", "CONCORD_VALKEY_DIAL_TIMEOUT": "-1s"}, "CONCORD_VALKEY_DIAL_TIMEOUT"},
+		"prod plaintext": {prod(map[string]string{"CONCORD_VALKEY_URL": "valkey://:secretpw@valkey.internal"}), "must use TLS"},
+		"prod no auth":   {prod(map[string]string{"CONCORD_VALKEY_URL": "valkeys://valkey.internal"}), "must carry a password"},
+		"prod skip verify": {
+			prod(map[string]string{"CONCORD_VALKEY_URL": "valkeys://:secretpw@valkey.internal?skip_verify=true"}), "skip_verify",
+		},
+		// Regression: master_set built a Sentinel client with plaintext,
+		// unauthenticated sentinel connections that passed the prod rules.
+		"prod sentinel": {
+			prod(map[string]string{"CONCORD_VALKEY_URL": "valkeys://:secretpw@sentinel.example:26379/0?master_set=mymaster"}), "CONCORD_VALKEY_URL",
+		},
+		"extra address": {
+			map[string]string{"CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_VALKEY_URL": "valkey://:secretpw@h?addr=other:6379"}, "CONCORD_VALKEY_URL",
+		},
+	} {
+		_, err := load(t, tc.env)
+		require.ErrorIs(t, err, config.ErrInvalid, name)
+		assert.Contains(t, err.Error(), tc.want, name)
+		assert.NotContains(t, err.Error(), "secretpw", "the URL is never echoed")
+	}
+	_, err = load(t, prod(map[string]string{"CONCORD_VALKEY_URL": "valkeys://concord:secretpw@valkey.internal:6380"}))
+	require.NoError(t, err)
+}
+
+func TestBuildValkeyConnectsLazily(t *testing.T) {
+	t.Parallel()
+	d, err := app.Build(t.Context(), app.Config{
+		StoreDriver: "memory", RateLimitDriver: "valkey", BlobDriver: "memory",
+		ValkeyURL: "valkey://127.0.0.1:1", ValkeyPoolSize: 1, ValkeyTimeout: 50 * time.Millisecond, ValkeyDialTimeout: 50 * time.Millisecond,
+	}, nil)
+	require.NoError(t, err, "an unreachable server degrades readiness, not Build")
+	require.NotNil(t, d.RateLimiter)
+	require.NotNil(t, d.RateLimiterPinger)
+	require.ErrorIs(t, d.RateLimiterPinger.Ping(t.Context()), model.ErrUnavailable)
+	require.NoError(t, d.Close(t.Context()))
+}
+
+func TestMainRunsCoreWithValkeyReadiness(t *testing.T) {
+	t.Parallel()
+	m := miniredis.RunT(t)
+	env := baseEnv()
+	env["CONCORD_RATELIMIT_DRIVER"] = "valkey"
+	env["CONCORD_VALKEY_URL"] = "valkey://" + m.Addr()
+	env["CONCORD_VALKEY_TIMEOUT"] = "5s" // loaded CI runners
+	ctx, cancel := context.WithCancel(t.Context())
+	admin := make(chan net.Addr, 1)
+	code := make(chan int, 1)
+	go func() {
+		code <- app.Main(ctx, app.Options{Program: service.Program{
+			Environ: env, Stdout: io.Discard,
+			OnListening: func(_, a net.Addr) { admin <- a },
+		}})
+	}()
+	url := "http://" + (<-admin).String() + "/readyz"
+	ready := func() (int, string) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp.StatusCode, string(body)
+	}
+	status, body := ready()
+	assert.Equal(t, http.StatusOK, status)
+	assert.Contains(t, body, `"ratelimit":"ok"`)
+	m.SetError("ERR down")
+	status, body = ready()
+	// A Valkey outage refuses sends (fail closed) but must not pull every
+	// core pod from the Service: the check is reported, not gating.
+	assert.Equal(t, http.StatusOK, status, "the core stays ready when Valkey fails")
+	assert.Contains(t, body, `"ratelimit":"degraded"`)
+	cancel()
+	assert.Equal(t, service.ExitOK, <-code)
+}
+
 func TestBuildMemory(t *testing.T) {
 	t.Parallel()
-	d, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory"})
+	d, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory"}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, d.Blobs)
 	require.NotNil(t, d.Stores.Organizations)
@@ -168,7 +273,7 @@ func TestBuildMemory(t *testing.T) {
 	assert.Nil(t, d.Keys)
 	require.NoError(t, d.Close(t.Context()))
 
-	d, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "memory"})
+	d, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "memory"}, nil)
 	require.NoError(t, err)
 	ct, err := d.Keys.Encrypt(t.Context(), []byte("x"), []byte("aad"))
 	require.NoError(t, err)
@@ -188,15 +293,15 @@ func TestBuildErrors(t *testing.T) {
 		"postgres blob url":   {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "postgres"}, false, "CONCORD_DATABASE_URL"},
 		"postgres then fail":  {app.Config{StoreDriver: "postgres", DatabaseURL: unreachable}, false, "CONCORD_RATELIMIT_DRIVER"},
 		"unknown store":       {app.Config{StoreDriver: "x"}, false, "CONCORD_STORE_DRIVER"},
-		"nats not yet":        {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", DispatchDriver: "nats"}, true, "CONCORD_DISPATCH_DRIVER=nats"},
-		"unknown dispatch":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", DispatchDriver: "x"}, false, "CONCORD_DISPATCH_DRIVER"},
+		"nats bad streams":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", DispatchDriver: "nats", NATSURL: "nats://127.0.0.1:1"}, false, "CONCORD_NATS_*"},
+		"unknown dispatch":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", DispatchDriver: "x"}, false, "CONCORD_DISPATCH_DRIVER"},
 		"openbao not yet":     {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "openbao"}, true, "CONCORD_KEYS_DRIVER=openbao"},
 		"local keys bad ring": {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "local", KeysLocalKEKs: "nope"}, false, "CONCORD_KEYS_LOCAL_KEKS"},
 		"unknown resolver":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", ResolverDriver: "x"}, false, "CONCORD_RESOLVER_DRIVER"},
 		"unknown scan":        {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", ScanDriver: "x"}, false, "CONCORD_SCAN_DRIVER"},
 		"clamd bad addr":      {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", ScanDriver: "clamd", ClamdAddr: "::bad"}, false, "CONCORD_CLAMD_ADDR"},
 		"unknown keys":        {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "x"}, false, "CONCORD_KEYS_DRIVER"},
-		"valkey not yet":      {app.Config{StoreDriver: "memory", RateLimitDriver: "valkey"}, true, "CONCORD_RATELIMIT_DRIVER=valkey"},
+		"valkey bad url":      {app.Config{StoreDriver: "memory", RateLimitDriver: "valkey", ValkeyURL: "nope://"}, false, "CONCORD_VALKEY_*"},
 		"unknown ratelimit":   {app.Config{StoreDriver: "memory", RateLimitDriver: "x"}, false, "CONCORD_RATELIMIT_DRIVER"},
 		"no ratelimit":        {app.Config{StoreDriver: "memory"}, false, "CONCORD_RATELIMIT_DRIVER"},
 		"s3 not yet":          {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "s3"}, true, "CONCORD_BLOB_DRIVER=s3"},
@@ -206,7 +311,7 @@ func TestBuildErrors(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := app.Build(t.Context(), tc.cfg)
+			_, err := app.Build(t.Context(), tc.cfg, nil)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 			if tc.unavailable {
@@ -228,7 +333,7 @@ func TestBuildPostgres(t *testing.T) {
 		{StoreDriver: "postgres", RateLimitDriver: "memory", BlobDriver: "memory", DatabaseURL: unreachable, DatabaseStatementTimeout: time.Second},
 		{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "postgres", DatabaseURL: unreachable},
 	} {
-		d, err := app.Build(t.Context(), cfg)
+		d, err := app.Build(t.Context(), cfg, nil)
 		require.NoError(t, err, "the pool connects lazily")
 		require.NotNil(t, d.Blobs)
 		require.NotNil(t, d.Stores.Organizations)
@@ -298,7 +403,7 @@ func TestMainConfigAndBuildErrors(t *testing.T) {
 	env = baseEnv()
 	env["CONCORD_STORE_DRIVER"] = "postgres"
 	env["CONCORD_DATABASE_URL"] = unreachable
-	env["CONCORD_RATELIMIT_DRIVER"] = "valkey"
+	env["CONCORD_BLOB_DRIVER"] = "s3"
 	code = app.Main(t.Context(), app.Options{Program: service.Program{Environ: env, Stdout: io.Discard}})
 	assert.Equal(t, service.ExitRuntime, code)
 }

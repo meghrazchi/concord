@@ -55,13 +55,21 @@ type CredentialReader interface {
 	GetCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID) (model.Credential, error)
 }
 
+// OrganizationReader reads organizations (the trust tier selects the IP
+// pool).
+type OrganizationReader interface {
+	// GetOrganization returns the organization.
+	GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+}
+
 // SuppressionWriter records suppressions.
 type SuppressionWriter interface {
 	// AddSuppression stores an entry.
 	AddSuppression(ctx context.Context, orgID model.OrgID, s model.Suppression) error
 }
 
-// Deps are the dispatcher's dependencies; all are required.
+// Deps are the dispatcher's dependencies; all but Organizations are
+// required.
 type Deps struct {
 	// Messages reads messages and appends events.
 	Messages ports.MessageStore
@@ -69,6 +77,9 @@ type Deps struct {
 	Domains DomainReader
 	// Credentials tells sandbox messages apart.
 	Credentials CredentialReader
+	// Organizations, when set, supplies the trust tier passed to the
+	// transport (pool selection); nil sends without it.
+	Organizations OrganizationReader
 	// Suppressions records hard bounces.
 	Suppressions SuppressionWriter
 	// Blobs holds message content.
@@ -111,13 +122,20 @@ func New(d Deps) (*Dispatcher, error) {
 
 // pending returns the recipients still waiting for delivery.
 func pending(m *model.Message) []string {
-	var out []string
-	for _, r := range m.Recipients {
+	out, _ := pendingAt(m)
+	return out
+}
+
+// pendingAt returns the recipients still waiting for delivery and their
+// positions in m.Recipients.
+func pendingAt(m *model.Message) (emails []string, positions []int) {
+	for i, r := range m.Recipients {
 		if r.Status == model.RecipientQueued || r.Status == model.RecipientDeferred {
-			out = append(out, r.Email)
+			emails = append(emails, r.Email)
+			positions = append(positions, i)
 		}
 	}
-	return out
+	return emails, positions
 }
 
 // Dispatch implements ports.Dispatcher. It is idempotent per recipient:
@@ -126,44 +144,90 @@ func pending(m *model.Message) []string {
 // keys or transport are unavailable; model.ErrNotFound when the message or
 // its credential is gone.
 func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.MessageID, _ model.Stream) error {
+	events, err := d.attempt(ctx, orgID, id)
+	if err != nil {
+		return err
+	}
+	if deferred(events) {
+		return ErrDeferred
+	}
+	return nil
+}
+
+// attempt delivers the pending recipients of one message and records one
+// event per outcome; it returns the recorded events (none when nothing was
+// pending).
+func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.MessageID) ([]model.Event, error) {
 	m, err := d.d.Messages.GetMessage(ctx, orgID, id)
 	if err != nil {
-		return fmt.Errorf("delivery: loading message: %w", err)
+		return nil, fmt.Errorf("delivery: loading message: %w", err)
 	}
 	to := pending(&m)
 	if len(to) == 0 {
-		return nil
+		return nil, nil
 	}
 	cred, err := d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID)
 	if err != nil {
-		return fmt.Errorf("delivery: loading credential: %w", err)
+		return nil, fmt.Errorf("delivery: loading credential: %w", err)
 	}
 	content, err := d.load(ctx, orgID, m.BlobKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	signed, err := d.sign(ctx, &m, content, cred.Kind == model.CredentialTest)
+	signed, domain, err := d.sign(ctx, &m, content, cred.Kind == model.CredentialTest)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var events []model.Event
 	if cred.Kind == model.CredentialTest {
 		events, err = d.sandbox(ctx, &m, to)
 	} else {
-		events, err = d.live(ctx, &m, to, signed)
+		events, err = d.live(ctx, &m, domain, signed)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := d.d.Messages.AppendEvents(ctx, orgID, events); err != nil {
-		return fmt.Errorf("delivery: appending events: %w", err)
+	rctx, cancel := recordContext(ctx)
+	defer cancel()
+	if err := d.d.Messages.AppendEvents(rctx, orgID, events); err != nil {
+		return nil, fmt.Errorf("delivery: appending events: %w", err)
 	}
+	return events, nil
+}
+
+// recordReserve is the most of a caller's deadline kept back from the
+// transport, so a send that completes still leaves time to record it.
+const recordReserve = 10 * time.Second
+
+// recordTimeout bounds recording the outcome of a send.
+const recordTimeout = 10 * time.Second
+
+// sendContext bounds the transport: it ends recordReserve (at most a
+// quarter of the time left) before ctx's deadline.
+func sendContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	dl, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	reserve := min(recordReserve, time.Until(dl)/4)
+	return context.WithDeadline(ctx, dl.Add(-reserve))
+}
+
+// recordContext detaches recording from the caller's cancellation: once the
+// relay accepted a message its outcome must be stored even if the caller
+// gave up meanwhile, or the next attempt sends it again.
+func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+}
+
+// deferred reports whether a recipient ended the attempt deferred.
+func deferred(events []model.Event) bool {
 	for i := range events {
 		if events[i].Type == model.EventDeferred && !hasLaterEvent(events, &events[i]) {
-			return ErrDeferred
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 // hasLaterEvent reports whether another event for e's recipient follows it
@@ -200,21 +264,23 @@ func (d *Dispatcher) load(ctx context.Context, orgID model.OrgID, key string) ([
 	return b, nil
 }
 
-func (d *Dispatcher) sign(ctx context.Context, m *model.Message, content []byte, sandbox bool) ([]byte, error) {
+// sign returns the signed message and the name of its verified sending
+// domain.
+func (d *Dispatcher) sign(ctx context.Context, m *model.Message, content []byte, sandbox bool) ([]byte, string, error) {
 	domain, err := d.d.Domains.GetDomain(ctx, m.OrgID, m.DomainID)
 	if err != nil {
-		return nil, fmt.Errorf("delivery: loading domain: %w", err)
+		return nil, "", fmt.Errorf("delivery: loading domain: %w", err)
 	}
 	signed, err := d.d.Signer.Sign(ctx, m.OrgID, domain, content)
 	switch {
 	case err == nil:
-		return signed, nil
+		return signed, domain.Name, nil
 	case errors.Is(err, dkim.ErrNoActiveKey) && (sandbox || d.d.AllowUnsigned):
 		d.d.Logger.WarnContext(ctx, "sending without dkim signature",
 			"message_id", string(m.ID), "domain_id", string(m.DomainID))
-		return content, nil
+		return content, domain.Name, nil
 	default:
-		return nil, fmt.Errorf("delivery: dkim: %w", err)
+		return nil, "", fmt.Errorf("delivery: dkim: %w", err)
 	}
 }
 
@@ -235,11 +301,26 @@ var outcomeEvent = map[transport.Outcome]model.EventType{
 	transport.OutcomeBounced:  model.EventBounced,
 }
 
-func (d *Dispatcher) live(ctx context.Context, m *model.Message, to []string, msg []byte) ([]model.Event, error) {
-	results, err := d.d.Transport.Send(ctx, transport.Envelope{From: m.From, To: to}, msg)
+func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, msg []byte) ([]model.Event, error) {
+	to, positions := pendingAt(m)
+	env := transport.Envelope{
+		From: m.From, To: to, OrgID: m.OrgID, MessageID: m.ID, Stream: m.Stream, Positions: positions, Domain: domain,
+	}
+	if d.d.Organizations != nil {
+		org, err := d.d.Organizations.GetOrganization(ctx, m.OrgID)
+		if err != nil {
+			return nil, fmt.Errorf("delivery: loading organization: %w", err)
+		}
+		env.Tier = org.TrustTier
+	}
+	sctx, cancel := sendContext(ctx)
+	results, err := d.d.Transport.Send(sctx, env, msg)
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("delivery: transport: %w", err)
 	}
+	ctx, cancel = recordContext(ctx)
+	defer cancel()
 	now := d.d.Clock.Now()
 	events := make([]model.Event, 0, len(results))
 	for _, r := range results {
