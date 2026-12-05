@@ -116,8 +116,22 @@ type DomainStore interface {
 	ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error)
 }
 
-// SuppressionStore persists tenant suppression lists. Addresses are compared
-// case-insensitively (citext); callers pass model.NormalizeEmail output.
+// MaxSuppressionLookup bounds the addresses of one FindSuppressions call.
+const MaxSuppressionLookup = 1000
+
+// SuppressionStore persists suppression lists: per-tenant entries and
+// platform-wide entries (OrgID empty: global hard bounces, spam traps) that
+// block every tenant (docs/DELIVERABILITY.md §2 gate 5). Addresses are
+// compared case-insensitively (citext); callers pass model.NormalizeEmail
+// output.
+//
+// Mapping to the PLAN.md §3 suppression_list table: the table has a stream
+// column ('all' for model.StreamAll) and its unique key is (org_id,
+// domain_id, email, stream) NULLS NOT DISTINCT. Platform-wide rows have
+// org_id NULL and stream 'all'. domain_id stays NULL for every row these
+// ports write (per-domain entries are not modeled yet). Tenant rows are
+// under row-level security; concord_app reads platform rows through a
+// SELECT-only policy (org_id IS NULL) and only the platform role writes them.
 type SuppressionStore interface {
 	// AddSuppression stores s in orgID. Errors: ErrNotFound when the
 	// organization does not exist; ErrConflict when s.ID exists or an entry
@@ -125,16 +139,34 @@ type SuppressionStore interface {
 	// empty, s.OrgID != orgID, or Stream (StreamAll or a concrete stream) or
 	// Reason is unknown.
 	AddSuppression(ctx context.Context, orgID model.OrgID, s model.Suppression) error
-	// FindSuppression returns the entry that blocks sending to email on
-	// stream: an entry for exactly that stream or an every-stream entry
-	// (StreamAll), preferring the exact one. With stream == StreamAll any
-	// entry for the address matches. Errors: ErrNotFound.
+	// FindSuppression returns the entry that blocks sending from orgID to
+	// email on stream, preferring, in order: orgID's entry for exactly that
+	// stream, orgID's every-stream entry (StreamAll), a platform-wide entry.
+	// With stream == StreamAll any entry for the address matches. Errors:
+	// ErrNotFound.
 	FindSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) (model.Suppression, error)
-	// RemoveSuppression deletes the entry for exactly (email, stream).
-	// Errors: ErrNotFound.
+	// FindSuppressions is FindSuppression for many addresses in one round
+	// trip (the recipients of one message). The result maps each suppressed
+	// address, as passed, to its blocking entry; addresses that are not
+	// suppressed are absent. Errors: ErrInvalid for more than
+	// MaxSuppressionLookup addresses.
+	FindSuppressions(ctx context.Context, orgID model.OrgID, emails []string, stream model.Stream) (map[string]model.Suppression, error)
+	// RemoveSuppression deletes orgID's entry for exactly (email, stream);
+	// platform-wide entries are not affected. Errors: ErrNotFound.
 	RemoveSuppression(ctx context.Context, orgID model.OrgID, email string, stream model.Stream) error
-	// ListSuppressions returns orgID's entries matching filter, newest first.
+	// ListSuppressions returns orgID's entries matching filter, newest first
+	// (platform-wide entries are not listed).
 	ListSuppressions(ctx context.Context, orgID model.OrgID, filter model.SuppressionFilter, page model.PageRequest) (model.Page[model.Suppression], error)
+	// AddGlobalSuppression stores a platform-wide entry. It is a platform
+	// operation (bounce processing, operators), never reached with a tenant's
+	// credentials. Errors: ErrConflict when s.ID exists or a platform-wide
+	// entry for the address exists; ErrInvalid when ID or Email is empty,
+	// s.OrgID is set, Stream is not StreamAll, Reason is unknown or
+	// CreatedAt is zero.
+	AddGlobalSuppression(ctx context.Context, s model.Suppression) error
+	// RemoveGlobalSuppression deletes the platform-wide entry for email.
+	// Errors: ErrNotFound.
+	RemoveGlobalSuppression(ctx context.Context, email string) error
 }
 
 // MessageStore is the message ledger and event timeline.
@@ -268,9 +300,11 @@ type Transactor interface {
 	// returned (errors.Is matches it) or the panic propagates.
 	//
 	// Inside, every call is bound to orgID: a call naming another
-	// organization fails with ErrNotFound and changes nothing, and the
-	// platform lookups (GetOrganization, GetCredentialByKeyID,
-	// OutboxStore.Claim) only see orgID's rows. fn must use only the stores
+	// organization, and a platform-wide write (AddGlobalSuppression,
+	// RemoveGlobalSuppression), fails with ErrNotFound and changes nothing;
+	// the platform lookups (GetOrganization, GetCredentialByKeyID,
+	// OutboxStore.Claim) only see orgID's rows, while FindSuppression(s)
+	// still honors platform-wide entries. fn must use only the stores
 	// it is given, must not keep them after it returns, and must not call
 	// InTenantTx again (drivers that detect it return ErrInvalid). Errors
 	// also: ErrInvalid for an empty orgID or a nil fn; a commit failure.

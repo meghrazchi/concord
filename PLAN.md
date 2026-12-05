@@ -325,9 +325,10 @@ CREATE TABLE suppression_list (
     domain_id         UUID REFERENCES domains(id) ON DELETE CASCADE,
     email             CITEXT NOT NULL,
     reason            TEXT NOT NULL CHECK (reason IN ('hard_bounce', 'complaint', 'unsubscribed', 'virus_sender', 'manual')),
+    stream            TEXT NOT NULL DEFAULT 'all' CHECK (stream IN ('all', 'transactional', 'marketing')), -- platform-wide rows: 'all'
     source_detail     TEXT,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    UNIQUE NULLS NOT DISTINCT (org_id, domain_id, email)
+    UNIQUE NULLS NOT DISTINCT (org_id, domain_id, email, stream)  -- see ports.SuppressionStore for the mapping
 );
 
 -- 10. Customer Outbound Webhooks, Inbound Parse Routes & DMARC/TLS-RPT Intelligence

@@ -163,6 +163,7 @@ func RunTransactorSuite(t *testing.T, newDriver TxFactory) {
 		otherMsg := storedMessage(ctx, t, s, f.other.ID)
 		require.NoError(t, s.Outbox.Enqueue(ctx, f.other.ID, newOutboxEntry(otherMsg, 0)))
 		require.NoError(t, s.Outbox.Enqueue(ctx, f.org.ID, newOutboxEntry(f.msg, 0)))
+		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 0)))
 
 		err := tr.InTenantTx(ctx, f.org.ID, func(ctx context.Context, tx ports.Stores) error {
 			_, err := tx.Organizations.GetOrganization(ctx, f.other.ID)
@@ -182,6 +183,12 @@ func RunTransactorSuite(t *testing.T, newDriver TxFactory) {
 			_, err = tx.Messages.GetMessage(ctx, f.other.ID, otherMsg.ID)
 			require.ErrorIs(t, err, model.ErrNotFound)
 			require.ErrorIs(t, tx.Outbox.Ack(ctx, f.other.ID, otherMsg.ID), model.ErrNotFound)
+			require.ErrorIs(t, tx.Suppressions.AddGlobalSuppression(ctx, newSuppression(t, "", "g@example.org", model.StreamAll, model.SuppressHardBounce, 0)),
+				model.ErrNotFound, "no platform-wide writes inside a tenant transaction")
+			require.ErrorIs(t, tx.Suppressions.RemoveGlobalSuppression(ctx, "trap@example.org"), model.ErrNotFound)
+			sup, err := tx.Suppressions.FindSuppression(ctx, f.org.ID, "trap@example.org", model.StreamTransactional)
+			require.NoError(t, err, "platform-wide entries still block inside a transaction")
+			assert.Empty(t, sup.OrgID)
 
 			claimed, err := tx.Outbox.Claim(ctx, at(10), time.Minute, 10)
 			require.NoError(t, err)

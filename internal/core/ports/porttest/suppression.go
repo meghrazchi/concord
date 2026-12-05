@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
 )
 
 func newSuppression(t *testing.T, orgID model.OrgID, email string, stream model.Stream, reason model.SuppressionReason, n int) model.Suppression {
@@ -168,6 +169,9 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 		assert.Equal(t, model.SuppressHardBounce, got.Reason, "org B could not change org A's entry")
 	})
 
+	runGlobalSuppressionCases(t, newStores)
+	runSuppressionBatchCases(t, newStores)
+
 	t.Run("list pagination and filter", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)
@@ -196,6 +200,126 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 			assert.Equal(t, bounces[len(bounces)-1-i].ID, e.ID, "newest first")
 		}
 		_, err := s.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{}, model.PageRequest{Cursor: "%%bad%%"})
+		require.ErrorIs(t, err, model.ErrInvalid)
+	})
+}
+
+// runGlobalSuppressionCases checks platform-wide entries.
+func runGlobalSuppressionCases(t *testing.T, newStores Factory) {
+	t.Helper()
+	t.Run("platform-wide entries block every tenant", func(t *testing.T) {
+		s := newStores(t)
+		a, b := newOrg(t, s), newOrg(t, s)
+		ctx := t.Context()
+		global := newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 0)
+		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, global))
+
+		for _, org := range []model.OrgID{a.ID, b.ID} {
+			for _, stream := range []model.Stream{model.StreamAll, model.StreamTransactional, model.StreamMarketing} {
+				got, err := s.Suppressions.FindSuppression(ctx, org, "TRAP@example.org", stream)
+				require.NoError(t, err)
+				assert.Equal(t, global.ID, got.ID)
+				assert.Empty(t, got.OrgID)
+				assert.Equal(t, global.Reason, got.Reason)
+				sameTime(t, global.CreatedAt, got.CreatedAt)
+			}
+		}
+
+		own := newSuppression(t, a.ID, "trap@example.org", model.StreamMarketing, model.SuppressUnsubscribed, 1)
+		require.NoError(t, s.Suppressions.AddSuppression(ctx, a.ID, own), "a tenant may add its own entry")
+		got, err := s.Suppressions.FindSuppression(ctx, a.ID, "trap@example.org", model.StreamMarketing)
+		require.NoError(t, err)
+		assert.Equal(t, own.ID, got.ID, "the tenant's own entry is preferred")
+		got, err = s.Suppressions.FindSuppression(ctx, a.ID, "trap@example.org", model.StreamTransactional)
+		require.NoError(t, err)
+		assert.Equal(t, global.ID, got.ID)
+
+		page, err := s.Suppressions.ListSuppressions(ctx, b.ID, model.SuppressionFilter{}, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, page.Items, "platform-wide entries are not listed for tenants")
+		page, err = s.Suppressions.ListSuppressions(ctx, "", model.SuppressionFilter{}, model.PageRequest{})
+		require.NoError(t, err)
+		assert.Empty(t, page.Items, "an empty tenant lists nothing")
+		require.ErrorIs(t, s.Suppressions.RemoveSuppression(ctx, b.ID, "trap@example.org", model.StreamAll), model.ErrNotFound)
+		require.ErrorIs(t, s.Suppressions.RemoveSuppression(ctx, "", "trap@example.org", model.StreamAll), model.ErrNotFound,
+			"tenant removal never reaches platform-wide entries")
+
+		require.NoError(t, s.Suppressions.RemoveGlobalSuppression(ctx, "Trap@Example.org"))
+		_, err = s.Suppressions.FindSuppression(ctx, b.ID, "trap@example.org", model.StreamAll)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		require.ErrorIs(t, s.Suppressions.RemoveGlobalSuppression(ctx, "trap@example.org"), model.ErrNotFound)
+		got, err = s.Suppressions.FindSuppression(ctx, a.ID, "trap@example.org", model.StreamMarketing)
+		require.NoError(t, err)
+		assert.Equal(t, own.ID, got.ID, "the tenant's entry survives")
+	})
+
+	t.Run("platform-wide entry errors", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		global := newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 0)
+		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, global))
+		dup := newSuppression(t, "", "TRAP@example.org", model.StreamAll, model.SuppressComplaint, 1)
+		require.ErrorIs(t, s.Suppressions.AddGlobalSuppression(ctx, dup), model.ErrConflict)
+		tenant := newSuppression(t, org.ID, "x@example.org", model.StreamAll, model.SuppressManual, 0)
+		require.NoError(t, s.Suppressions.AddSuppression(ctx, org.ID, tenant))
+		dupID := newSuppression(t, "", "y@example.org", model.StreamAll, model.SuppressManual, 0)
+		dupID.ID = tenant.ID
+		require.ErrorIs(t, s.Suppressions.AddGlobalSuppression(ctx, dupID), model.ErrConflict, "ids are unique across scopes")
+
+		for _, mutate := range []func(*model.Suppression){
+			func(s *model.Suppression) { s.ID = "" },
+			func(s *model.Suppression) { s.Email = "" },
+			func(s *model.Suppression) { s.OrgID = org.ID },
+			func(s *model.Suppression) { s.Stream = model.StreamMarketing },
+			func(s *model.Suppression) { s.Reason = "bored" },
+			func(s *model.Suppression) { s.CreatedAt = time.Time{} },
+		} {
+			bad := newSuppression(t, "", "new@example.org", model.StreamAll, model.SuppressHardBounce, 0)
+			mutate(&bad)
+			require.ErrorIs(t, s.Suppressions.AddGlobalSuppression(ctx, bad), model.ErrInvalid)
+		}
+	})
+}
+
+// runSuppressionBatchCases checks FindSuppressions.
+func runSuppressionBatchCases(t *testing.T, newStores Factory) {
+	t.Helper()
+	t.Run("batch lookup", func(t *testing.T) {
+		s := newStores(t)
+		a, b := newOrg(t, s), newOrg(t, s)
+		ctx := t.Context()
+		all := newSuppression(t, a.ID, "all@example.org", model.StreamAll, model.SuppressComplaint, 0)
+		mkt := newSuppression(t, a.ID, "mkt@example.org", model.StreamMarketing, model.SuppressUnsubscribed, 1)
+		global := newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 2)
+		require.NoError(t, s.Suppressions.AddSuppression(ctx, a.ID, all))
+		require.NoError(t, s.Suppressions.AddSuppression(ctx, a.ID, mkt))
+		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, global))
+		emails := []string{"all@example.org", "mkt@example.org", "trap@example.org", "ok@example.org", "ALL@example.org"}
+
+		got, err := s.Suppressions.FindSuppressions(ctx, a.ID, emails, model.StreamTransactional)
+		require.NoError(t, err)
+		require.Len(t, got, 3)
+		assert.Equal(t, all.ID, got["all@example.org"].ID)
+		assert.Equal(t, all.ID, got["ALL@example.org"].ID, "keyed by the address as passed")
+		assert.Equal(t, global.ID, got["trap@example.org"].ID)
+		assert.NotContains(t, got, "mkt@example.org", "marketing entry does not block transactional mail")
+		assert.NotContains(t, got, "ok@example.org")
+
+		got, err = s.Suppressions.FindSuppressions(ctx, a.ID, emails, model.StreamMarketing)
+		require.NoError(t, err)
+		assert.Len(t, got, 4)
+		assert.Equal(t, mkt.ID, got["mkt@example.org"].ID)
+
+		got, err = s.Suppressions.FindSuppressions(ctx, b.ID, emails, model.StreamMarketing)
+		require.NoError(t, err)
+		require.Len(t, got, 1, "org B sees only platform-wide entries")
+		assert.Equal(t, global.ID, got["trap@example.org"].ID)
+
+		got, err = s.Suppressions.FindSuppressions(ctx, a.ID, nil, model.StreamAll)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		_, err = s.Suppressions.FindSuppressions(ctx, a.ID, make([]string, ports.MaxSuppressionLookup+1), model.StreamAll)
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 }

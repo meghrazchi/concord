@@ -52,6 +52,8 @@ func TestCanceledContext(t *testing.T) {
 		s.CreateDomain(ctx, org, model.Domain{}),
 		s.PutDNSChecks(ctx, org, "", nil),
 		s.AddSuppression(ctx, org, model.Suppression{}),
+		s.AddGlobalSuppression(ctx, model.Suppression{}),
+		s.RemoveGlobalSuppression(ctx, ""),
 		s.RemoveSuppression(ctx, org, "", ""),
 		s.CreateMessage(ctx, org, model.Message{}),
 		s.AppendEvents(ctx, org, nil),
@@ -83,6 +85,8 @@ func TestCanceledContext(t *testing.T) {
 	_, err = s.ListDNSChecks(ctx, org, "")
 	errs = append(errs, err)
 	_, err = s.FindSuppression(ctx, org, "", "")
+	errs = append(errs, err)
+	_, err = s.FindSuppressions(ctx, org, nil, "")
 	errs = append(errs, err)
 	_, err = s.ListSuppressions(ctx, org, model.SuppressionFilter{}, model.PageRequest{})
 	errs = append(errs, err)

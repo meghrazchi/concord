@@ -24,12 +24,13 @@ func (r SuppressionReason) Valid() bool {
 	}
 }
 
-// Suppression is one tenant suppression-list entry. An entry whose Stream is
-// StreamAll applies to every stream.
+// Suppression is one suppression-list entry. An entry whose Stream is
+// StreamAll applies to every stream; an entry without OrgID is platform-wide
+// and applies to every organization.
 type Suppression struct {
 	// ID is the entry ID.
 	ID SuppressionID
-	// OrgID is the owning organization.
+	// OrgID is the owning organization; empty for a platform-wide entry.
 	OrgID OrgID
 	// Email is the normalized address (see NormalizeEmail).
 	Email string
