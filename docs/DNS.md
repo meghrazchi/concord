@@ -8,7 +8,7 @@ Concord treats DNS as code. **No record is ever edited by hand** in a provider d
 | :--- | :--- | :--- | :--- |
 | Platform zones (`concord.example`) | **DNSControl** | `deploy/dns/dnsconfig.js` | PR → `dnscontrol preview` comment → merge → `dnscontrol push` |
 | Reverse DNS (PTR) for egress IPs | **OpenTofu** (provider API) | `deploy/infra/` | PR → `tofu plan` → approved apply |
-| Customer domains | **`concord-dns`** reconciler | `domains` + `domain_dns_records` tables | Console/API/MCP → automated publish or guided manual |
+| Customer domains | Mail Core drift reconciler (`internal/core/domain.Reconciler`); `concord-dns` for provider writes | `domains` + `domain_dns_records` tables | Console/API/MCP → automated publish or guided manual |
 | Recursive resolution | **Unbound** DaemonSet | `deploy/charts/unbound` | GitOps |
 
 ---
@@ -56,7 +56,7 @@ D("concord.example", REG, DnsProvider(CF), DefaultTTL(300),
 
 ---
 
-## 2. Customer domain lifecycle (`concord-dns`)
+## 2. Customer domain lifecycle (Mail Core reconciler, `concord-dns` provider writes)
 
 ```mermaid
 stateDiagram-v2
@@ -151,6 +151,6 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | `dns.yml` | `dnscontrol check` + `preview` on PRs (posted as a comment); `push` on merge to `main` (environment: `dns-prod`, approval required) |
 | `infra.yml` | PTR records and egress IP allocation via OpenTofu |
 | `deliverability.yml` | Every 30 min: audit platform auth records, FCrDNS, TLSA ↔ certificate match, MTA-STS policy and certificate expiry |
-| `concord-dns` runtime | 6 h drift loop for customer domains, emits `email.domain.dns_degraded` webhooks and metrics `concord_domain_dns_status{status}` |
+| Mail Core runtime | 6 h drift loop for customer domains (`internal/core/domain.Reconciler`, through the configured validating recursive resolver). Metrics: `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`. Planned: `email.domain.dns_degraded` webhooks and the `concord_domain_dns_status{status}` gauge |
 
 Provider integrations are tested with a shared **libdns contract test suite** run against a local PowerDNS container in CI, plus a nightly job against real sandbox zones for Cloudflare and Route 53.
