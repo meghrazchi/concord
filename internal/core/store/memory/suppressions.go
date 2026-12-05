@@ -14,6 +14,15 @@ func (s *Store) AddSuppression(ctx context.Context, orgID model.OrgID, sup model
 	if sup.ID == "" || sup.Email == "" || !sameTenant(orgID, sup.OrgID) {
 		return model.Invalid("suppression", "id and email are required and org_id must match the tenant")
 	}
+	if sup.Stream != model.StreamAll && !sup.Stream.Valid() {
+		return model.Invalid("stream", "unknown stream")
+	}
+	if !sup.Reason.Valid() {
+		return model.Invalid("reason", "unknown suppression reason")
+	}
+	if err := requireTime("created_at", sup.CreatedAt); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireOrg(sup.OrgID); err != nil {

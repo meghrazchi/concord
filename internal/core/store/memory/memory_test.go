@@ -95,9 +95,10 @@ func TestReturnedValuesAreCopies(t *testing.T) {
 	t.Parallel()
 	s := memory.New()
 	ctx := t.Context()
-	org := model.Organization{ID: "org_a", Slug: "a"}
+	now := time.Unix(1, 0).UTC()
+	org := model.Organization{ID: "org_a", Slug: "a", CreatedAt: now}
 	require.NoError(t, s.CreateOrganization(ctx, org))
-	c := model.Credential{ID: "key_a", OrgID: org.ID, KeyID: "kid", Scopes: []model.Scope{model.ScopeSendTx}}
+	c := model.Credential{ID: "key_a", OrgID: org.ID, KeyID: "kid", Scopes: []model.Scope{model.ScopeSendTx}, CreatedAt: now}
 	require.NoError(t, s.CreateCredential(ctx, c.OrgID, c))
 	c.Scopes[0] = model.ScopeSendMkt
 	got, err := s.GetCredential(ctx, org.ID, "key_a")
@@ -108,7 +109,10 @@ func TestReturnedValuesAreCopies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.ScopeSendTx, again.Scopes[0], "output slice not shared")
 
-	m := model.Message{ID: "msg_a", OrgID: org.ID, Recipients: []model.Recipient{{Email: "x@example.org"}}}
+	m := model.Message{
+		ID: "msg_a", OrgID: org.ID, Stream: model.StreamTransactional, CreatedAt: now,
+		Recipients: []model.Recipient{{Email: "x@example.org"}},
+	}
 	require.NoError(t, s.CreateMessage(ctx, m.OrgID, m))
 	gm, err := s.GetMessage(ctx, org.ID, "msg_a")
 	require.NoError(t, err)
@@ -122,12 +126,12 @@ func TestConcurrentAccess(t *testing.T) {
 	t.Parallel()
 	s := memory.New()
 	ctx := t.Context()
-	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a"}))
+	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
 	var wg sync.WaitGroup
 	reserved := make(chan bool, 64)
 	for i := range 64 {
 		wg.Go(func() {
-			_ = s.CreateCredential(ctx, "org_a", model.Credential{ID: model.CredentialID(fmt.Sprintf("key_%d", i)), OrgID: "org_a", KeyID: fmt.Sprintf("k%d", i)})
+			_ = s.CreateCredential(ctx, "org_a", model.Credential{ID: model.CredentialID(fmt.Sprintf("key_%d", i)), OrgID: "org_a", KeyID: fmt.Sprintf("k%d", i), CreatedAt: time.Unix(int64(i), 0)})
 			_, _ = s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 5})
 			_, ok, err := s.Reserve(ctx, "org_a", "SendMessage", "same", model.RequestHash{1}, time.Unix(0, 0), time.Hour)
 			if err == nil {

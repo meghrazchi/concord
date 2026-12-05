@@ -16,6 +16,9 @@ func (s *Store) CreateOrganization(ctx context.Context, org model.Organization) 
 	if org.ID == "" || org.Slug == "" {
 		return model.Invalid("organization", "id and slug are required")
 	}
+	if err := requireTime("created_at", org.CreatedAt); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, dup := s.orgs[org.ID]; dup {
@@ -55,6 +58,9 @@ func (s *Store) CreateCredential(ctx context.Context, orgID model.OrgID, c model
 	}
 	if c.ID == "" || c.KeyID == "" || !sameTenant(orgID, c.OrgID) {
 		return model.Invalid("credential", "id and key_id are required and org_id must match the tenant")
+	}
+	if err := requireTime("created_at", c.CreatedAt); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

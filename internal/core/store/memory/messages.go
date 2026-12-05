@@ -22,6 +22,12 @@ func (s *Store) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Me
 	if m.ID == "" || !sameTenant(orgID, m.OrgID) {
 		return model.Invalid("message", "id is required and org_id must match the tenant")
 	}
+	if !m.Stream.Valid() {
+		return model.Invalid("stream", "unknown stream")
+	}
+	if err := requireTime("created_at", m.CreatedAt); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireOrg(m.OrgID); err != nil {
@@ -68,6 +74,9 @@ func (s *Store) AppendEvents(ctx context.Context, orgID model.OrgID, events []mo
 	for i := range events {
 		if events[i].ID == "" || events[i].OrgID != orgID {
 			return model.Invalid("event", "id is required and org_id must match")
+		}
+		if err := requireTime("occurred_at", events[i].OccurredAt); err != nil {
+			return err
 		}
 		if _, err := s.message(orgID, events[i].MessageID); err != nil {
 			return err

@@ -2,6 +2,7 @@ package porttest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,6 +108,7 @@ func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
 			func(c *model.Credential) { c.ID = "" },
 			func(c *model.Credential) { c.OrgID = "" },
 			func(c *model.Credential) { c.KeyID = "" },
+			func(c *model.Credential) { c.CreatedAt = time.Time{} },
 		} {
 			bad := newCredential(t, org.ID, 2)
 			mutate(&bad)
@@ -207,6 +209,32 @@ func RunCredentialStoreSuite(t *testing.T, newStores Factory) {
 
 		_, err = s.Credentials.ListCredentials(ctx, org.ID, true, model.PageRequest{Cursor: "%%not-a-cursor%%"})
 		require.ErrorIs(t, err, model.ErrInvalid)
+	})
+
+	t.Run("pagination over extreme timestamps", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		// Outside the years 1678-2262 that time.UnixNano can represent.
+		times := []time.Time{
+			time.Date(1200, 1, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(1677, 6, 1, 0, 0, 0, 1000, time.UTC),
+			time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2263, 1, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC),
+		}
+		for _, ts := range times {
+			c := newCredential(t, org.ID, 0)
+			c.CreatedAt = ts
+			require.NoError(t, s.Credentials.CreateCredential(ctx, org.ID, c))
+		}
+		got := collect(t, 1, func(p model.PageRequest) (model.Page[model.Credential], error) {
+			return s.Credentials.ListCredentials(ctx, org.ID, true, p)
+		})
+		require.Len(t, got, len(times), "every item is returned exactly once")
+		for i := range got {
+			sameTime(t, times[len(times)-1-i], got[i].CreatedAt, "newest first")
+		}
 	})
 
 	t.Run("page size limits", func(t *testing.T) {

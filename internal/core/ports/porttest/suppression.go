@@ -3,6 +3,7 @@ package porttest
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -100,6 +101,10 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 			func(s *model.Suppression) { s.ID = "" },
 			func(s *model.Suppression) { s.OrgID = "" },
 			func(s *model.Suppression) { s.Email = "" },
+			func(s *model.Suppression) { s.CreatedAt = time.Time{} },
+			func(s *model.Suppression) { s.Stream = "sms" },
+			func(s *model.Suppression) { s.Reason = "" },
+			func(s *model.Suppression) { s.Reason = "bored" },
 		} {
 			bad := newSuppression(t, org.ID, "new@example.org", model.StreamAll, model.SuppressManual, 0)
 			mutate(&bad)

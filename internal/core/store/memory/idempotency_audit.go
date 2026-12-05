@@ -83,6 +83,9 @@ func (s *Store) AppendAudit(ctx context.Context, orgID model.OrgID, e model.Audi
 	if e.ID == "" || !sameTenant(orgID, e.OrgID) {
 		return model.Invalid("audit_event", "id is required and org_id must match the tenant")
 	}
+	if err := requireTime("occurred_at", e.OccurredAt); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireOrg(e.OrgID); err != nil {

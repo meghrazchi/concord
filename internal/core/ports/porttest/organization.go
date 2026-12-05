@@ -48,5 +48,7 @@ func RunOrganizationStoreSuite(t *testing.T, newStores Factory) {
 		s := newStores(t)
 		require.ErrorIs(t, s.Organizations.CreateOrganization(t.Context(), model.Organization{Slug: "x"}), model.ErrInvalid)
 		require.ErrorIs(t, s.Organizations.CreateOrganization(t.Context(), model.Organization{ID: missingOrg(t)}), model.ErrInvalid)
+		require.ErrorIs(t, s.Organizations.CreateOrganization(t.Context(), model.Organization{ID: missingOrg(t), Slug: unique("org-")}), model.ErrInvalid,
+			"created_at is required")
 	})
 }

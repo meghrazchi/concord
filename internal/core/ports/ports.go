@@ -20,7 +20,12 @@
 //     PostgreSQL app.current_org_id) from orgID only.
 //   - Lists take a model.PageRequest (size clamped to model.MaxPageSize) and
 //     return a model.Page whose NextCursor is empty on the last page. A
-//     malformed cursor yields model.ErrInvalid.
+//     malformed cursor yields model.ErrInvalid. Lists are keyset-paged on
+//     (timestamp, ID), so create and append methods reject an entity whose
+//     CreatedAt or OccurredAt is the zero time with model.ErrInvalid, and
+//     cursors must encode any representable time losslessly.
+//   - Enumerations (streams, statuses, reasons) are validated on write; an
+//     unknown value is model.ErrInvalid.
 //
 // Every store port has a contract suite in ports/porttest that each driver
 // runs.
@@ -43,7 +48,7 @@ type Clock = clock.Clock
 // methods are not tenant-scoped.
 type OrganizationStore interface {
 	// CreateOrganization stores org. Errors: ErrConflict when the ID or slug
-	// exists; ErrInvalid when ID or slug is empty.
+	// exists; ErrInvalid when ID or slug is empty or CreatedAt is zero.
 	CreateOrganization(ctx context.Context, org model.Organization) error
 	// GetOrganization returns the organization. Errors: ErrNotFound.
 	GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
@@ -107,7 +112,8 @@ type SuppressionStore interface {
 	// AddSuppression stores s in orgID. Errors: ErrNotFound when the
 	// organization does not exist; ErrConflict when s.ID exists or an entry
 	// for the same (email, stream) exists; ErrInvalid when ID or Email is
-	// empty or s.OrgID != orgID.
+	// empty, s.OrgID != orgID, or Stream (StreamAll or a concrete stream) or
+	// Reason is unknown.
 	AddSuppression(ctx context.Context, orgID model.OrgID, s model.Suppression) error
 	// FindSuppression returns the entry that blocks sending to email on
 	// stream: an entry for exactly that stream or an every-stream entry
@@ -125,7 +131,8 @@ type SuppressionStore interface {
 type MessageStore interface {
 	// CreateMessage stores m with its recipients in orgID. Errors:
 	// ErrNotFound when the organization does not exist; ErrConflict when m.ID
-	// exists; ErrInvalid when ID is empty or m.OrgID != orgID.
+	// exists; ErrInvalid when ID is empty, m.OrgID != orgID or Stream is not
+	// a concrete stream.
 	CreateMessage(ctx context.Context, orgID model.OrgID, m model.Message) error
 	// GetMessage returns one message of orgID with its recipients. Errors:
 	// ErrNotFound.

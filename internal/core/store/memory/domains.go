@@ -16,6 +16,9 @@ func (s *Store) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Dom
 	if d.ID == "" || d.Name == "" || !sameTenant(orgID, d.OrgID) {
 		return model.Invalid("domain", "id and name are required and org_id must match the tenant")
 	}
+	if err := requireTime("created_at", d.CreatedAt); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireOrg(d.OrgID); err != nil {

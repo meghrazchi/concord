@@ -144,21 +144,39 @@ func compareKeys(a, b sortKey) int {
 	return cmp.Compare(a.id, b.id)
 }
 
+// encodeCursor encodes k losslessly: Unix seconds and nanoseconds are kept
+// apart, because UnixNano is undefined outside the years 1678-2262.
 func encodeCursor(k sortKey) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(k.t.UnixNano(), 10) + "|" + k.id))
+	raw := strconv.FormatInt(k.t.Unix(), 10) + "." + strconv.Itoa(k.t.Nanosecond()) + "|" + k.id
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
 func decodeCursor(c string) (sortKey, error) {
+	bad := model.Invalid("page_token", "malformed cursor")
 	raw, err := base64.RawURLEncoding.DecodeString(c)
 	if err != nil {
-		return sortKey{}, model.Invalid("page_token", "malformed cursor")
+		return sortKey{}, bad
 	}
-	ns, id, ok := strings.Cut(string(raw), "|")
-	n, perr := strconv.ParseInt(ns, 10, 64)
-	if !ok || perr != nil || id == "" {
-		return sortKey{}, model.Invalid("page_token", "malformed cursor")
+	ts, id, ok := strings.Cut(string(raw), "|")
+	if !ok || id == "" {
+		return sortKey{}, bad
 	}
-	return sortKey{t: time.Unix(0, n).UTC(), id: id}, nil
+	secs, nanos, ok := strings.Cut(ts, ".")
+	sec, serr := strconv.ParseInt(secs, 10, 64)
+	nsec, nerr := strconv.ParseInt(nanos, 10, 64)
+	if !ok || serr != nil || nerr != nil || nsec < 0 || nsec >= int64(time.Second) {
+		return sortKey{}, bad
+	}
+	return sortKey{t: time.Unix(sec, nsec).UTC(), id: id}, nil
+}
+
+// requireTime reports ErrInvalid for a zero timestamp. Lists are ordered and
+// paged by these timestamps, so every stored entity must have one.
+func requireTime(field string, t time.Time) error {
+	if t.IsZero() {
+		return model.Invalid(field, "must be set")
+	}
+	return nil
 }
 
 // paginate sorts items (newest first when desc) and returns the page after

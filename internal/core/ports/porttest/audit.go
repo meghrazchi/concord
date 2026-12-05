@@ -77,6 +77,9 @@ func RunAuditStoreSuite(t *testing.T, newStores Factory) {
 		bad := newAudit(t, org.ID, 0)
 		bad.ID = ""
 		require.ErrorIs(t, s.Audit.AppendAudit(ctx, org.ID, bad), model.ErrInvalid)
+		bad = newAudit(t, org.ID, 0)
+		bad.OccurredAt = time.Time{}
+		require.ErrorIs(t, s.Audit.AppendAudit(ctx, org.ID, bad), model.ErrInvalid)
 		other := newOrg(t, s)
 		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
 			return s.Audit.AppendAudit(ctx, tenant, newAudit(t, org.ID, 1))

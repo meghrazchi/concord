@@ -2,6 +2,7 @@ package porttest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,9 +93,16 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		require.ErrorIs(t, s.Messages.CreateMessage(ctx, m.OrgID, m), model.ErrConflict)
 		ghostOrg := missingOrg(t)
 		require.ErrorIs(t, s.Messages.CreateMessage(ctx, ghostOrg, newMessage(t, ghostOrg)), model.ErrNotFound)
-		bad := newMessage(t, org.ID)
-		bad.ID = ""
-		require.ErrorIs(t, s.Messages.CreateMessage(ctx, org.ID, bad), model.ErrInvalid)
+		for _, mutate := range []func(*model.Message){
+			func(m *model.Message) { m.ID = "" },
+			func(m *model.Message) { m.CreatedAt = time.Time{} },
+			func(m *model.Message) { m.Stream = model.StreamAll },
+			func(m *model.Message) { m.Stream = "sms" },
+		} {
+			bad := newMessage(t, org.ID)
+			mutate(&bad)
+			require.ErrorIs(t, s.Messages.CreateMessage(ctx, org.ID, bad), model.ErrInvalid)
+		}
 		other := newOrg(t, s)
 		var last model.Message
 		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
@@ -177,6 +185,9 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		noID := newEvent(t, m, model.EventSent, "ana@example.org", 1)
 		noID.ID = ""
 		require.ErrorIs(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{noID}), model.ErrInvalid)
+		noTime := newEvent(t, m, model.EventSent, "ana@example.org", 1)
+		noTime.OccurredAt = time.Time{}
+		require.ErrorIs(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{noTime}), model.ErrInvalid)
 		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, nil))
 	})
 

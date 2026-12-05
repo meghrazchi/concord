@@ -2,6 +2,7 @@ package porttest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,6 +87,7 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 			func(d *model.Domain) { d.ID = "" },
 			func(d *model.Domain) { d.OrgID = "" },
 			func(d *model.Domain) { d.Name = "" },
+			func(d *model.Domain) { d.CreatedAt = time.Time{} },
 		} {
 			bad := newDomain(t, a.ID, 2)
 			mutate(&bad)
