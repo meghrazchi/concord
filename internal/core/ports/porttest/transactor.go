@@ -211,6 +211,50 @@ func RunTransactorSuite(t *testing.T, newDriver TxFactory) {
 		assert.Len(t, page.Items, 1)
 	})
 
+	t.Run("a locked domain waits for the transaction", func(t *testing.T) {
+		s, tr := newDriver(t)
+		f := newTxFixture(t, s)
+		ctx := t.Context()
+		locked, release := make(chan struct{}), make(chan struct{})
+		first := make(chan error, 1)
+		go func() {
+			first <- tr.InTenantTx(ctx, f.org.ID, func(ctx context.Context, tx ports.Stores) error {
+				defer func() { <-release }()
+				defer close(locked)
+				d, err := tx.Domains.LockDomain(ctx, f.org.ID, f.domain.ID)
+				if err != nil {
+					return wrap("lock", err)
+				}
+				if d.ID != f.domain.ID || d.Status != model.DomainPending {
+					return fmt.Errorf("porttest: locked %v", d)
+				}
+				_, err = tx.Domains.UpdateDomainStatus(ctx, f.org.ID, f.domain.ID, model.DomainActive, at(1))
+				return wrap("update", err)
+			})
+		}()
+		<-locked
+		second := make(chan model.Domain, 1)
+		secondErr := make(chan error, 1)
+		go func() {
+			var got model.Domain
+			secondErr <- tr.InTenantTx(ctx, f.org.ID, func(ctx context.Context, tx ports.Stores) error {
+				var err error
+				got, err = tx.Domains.LockDomain(ctx, f.org.ID, f.domain.ID)
+				return wrap("lock", err)
+			})
+			second <- got
+		}()
+		select {
+		case err := <-secondErr:
+			t.Fatalf("the second lock did not wait for the first transaction: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		close(release)
+		require.NoError(t, <-first)
+		require.NoError(t, <-secondErr)
+		assert.Equal(t, model.DomainActive, (<-second).Status, "the waiting lock reads the committed status")
+	})
+
 	t.Run("invalid input", func(t *testing.T) {
 		_, tr := newDriver(t)
 		called := false

@@ -57,6 +57,9 @@ type Querier interface {
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]MessageEvent, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
+	// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
+	// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
+	LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error)
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)

@@ -8,6 +8,15 @@ SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verifi
 FROM domains
 WHERE org_id = @org_id AND id = @id;
 
+-- name: LockDomain :one
+-- FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
+-- but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM domains
+WHERE org_id = @org_id AND id = @id
+FOR NO KEY UPDATE;
+
 -- name: GetDomainByName :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
        next_check_at, last_checked_at, check_failures

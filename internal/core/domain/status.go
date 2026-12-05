@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -106,15 +107,43 @@ func allVerified(checks []model.DNSCheck) bool {
 	return true
 }
 
-// current reads the domain inside tx, so a transition is decided on the
-// status the transaction sees and a concurrent verification is not undone by
-// a stale one.
+// current reads and locks the domain inside tx (ports.DomainStore.
+// LockDomain), so a transition is decided on the latest committed status
+// and no other check or status write can commit until tx ends. The DNS
+// answers a caller holds may still be older than a check another
+// transaction committed while they were looked up: callers drop them when
+// superseded says so.
 func current(ctx context.Context, tx ports.Stores, orgID model.OrgID, id model.DomainID) (model.Domain, error) {
-	d, err := tx.Domains.GetDomain(ctx, orgID, id)
+	d, err := tx.Domains.LockDomain(ctx, orgID, id)
 	if err != nil {
 		return model.Domain{}, fmt.Errorf("domain: get: %w", err)
 	}
 	return d, nil
+}
+
+// superseded reports whether the stored checks of the domain (read after
+// current locked it) come from lookups that started after the lookups of
+// checks: a concurrent verification or scheduled check committed a fresher
+// result, which a stale one must not overwrite. It returns the stored
+// checks.
+func superseded(ctx context.Context, tx ports.Stores, d model.Domain, checks []model.DNSCheck) ([]model.DNSCheck, bool, error) {
+	stored, err := tx.Domains.ListDNSChecks(ctx, d.OrgID, d.ID)
+	if err != nil {
+		return nil, false, fmt.Errorf("domain: stored checks: %w", err)
+	}
+	return stored, checkedAt(stored).After(checkedAt(checks)), nil
+}
+
+// checkedAt is the start of the lookups behind checks (the latest
+// CheckedAt; zero when there are none).
+func checkedAt(checks []model.DNSCheck) time.Time {
+	var t time.Time
+	for i := range checks {
+		if checks[i].CheckedAt.After(t) {
+			t = checks[i].CheckedAt
+		}
+	}
+	return t
 }
 
 // apply moves d (read inside tx) to the status the checks call for. A

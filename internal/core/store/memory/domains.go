@@ -61,6 +61,13 @@ func (s *view) GetDomain(ctx context.Context, orgID model.OrgID, id model.Domain
 	return s.domain(orgID, id)
 }
 
+// LockDomain implements ports.DomainStore. Memory transactions run one at
+// a time, so the read inside one is already the latest state and nothing
+// can change the domain before the transaction ends.
+func (s *view) LockDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error) {
+	return s.GetDomain(ctx, orgID, id)
+}
+
 // GetDomainByName implements ports.DomainStore.
 func (s *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error) {
 	if err := s.live(ctx); err != nil {

@@ -92,6 +92,24 @@ func (v *view) GetDomain(ctx context.Context, orgID model.OrgID, id model.Domain
 	return toDomain(&row), nil
 }
 
+// LockDomain implements ports.DomainStore: SELECT ... FOR NO KEY UPDATE, so
+// inside InTenantTx the row stays locked until the transaction ends.
+func (v *view) LockDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error) {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "lock domain", orgID, false, func(q *storedb.Queries) error {
+		row, err = q.LockDomain(ctx, storedb.LockDomainParams{OrgID: org, ID: dom})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
 // GetDomainByName implements ports.DomainStore.
 func (v *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error) {
 	org, err := orgParam(orgID)

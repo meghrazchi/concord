@@ -99,6 +99,14 @@ type DomainStore interface {
 	CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error
 	// GetDomain returns one domain of orgID. Errors: ErrNotFound.
 	GetDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error)
+	// LockDomain returns the domain like GetDomain and, inside InTenantTx,
+	// locks it until the transaction ends: a concurrent LockDomain or write
+	// of the domain row waits, and the returned state is the latest
+	// committed one. Writers that decide a status from the domain's state
+	// read it this way, so two checks never overwrite each other's result
+	// from a stale read. Outside a transaction it is GetDomain. Errors:
+	// ErrNotFound.
+	LockDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, error)
 	// GetDomainByName returns orgID's domain with the normalized name.
 	// Errors: ErrNotFound (also when another organization owns the name).
 	GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error)

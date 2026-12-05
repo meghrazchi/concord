@@ -341,6 +341,40 @@ func (q *Queries) ListDomains(ctx context.Context, arg ListDomainsParams) ([]Dom
 	return items, nil
 }
 
+const lockDomain = `-- name: LockDomain :one
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM domains
+WHERE org_id = $1 AND id = $2
+FOR NO KEY UPDATE
+`
+
+type LockDomainParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
+// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
+func (q *Queries) LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, lockDomain, arg.OrgID, arg.ID)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+	)
+	return i, err
+}
+
 const putDKIMKey = `-- name: PutDKIMKey :exec
 INSERT INTO dkim_keys (org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)

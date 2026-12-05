@@ -119,7 +119,9 @@ func (c ReconcileConfig) Validate() error {
 // Transitions are audited with the platform as the actor and reported to
 // ports.DomainEvents, in the transaction that writes the schedule. The
 // schedule write is fenced by the claim, so a replica whose lease ran out
-// commits nothing. The owner runs Run in one goroutine.
+// commits nothing. The commit locks the domain first and drops the result
+// when a check whose lookups started later (a customer's Verify) committed
+// in the meantime. The owner runs Run in one goroutine.
 type Reconciler struct {
 	svc     *Service
 	domains ports.DomainStore
@@ -224,9 +226,21 @@ func (r *Reconciler) reconcile(ctx context.Context, d model.Domain) {
 	now := s.clock.Now()
 	var change *model.DomainStatusChange
 	err = s.tx.InTenantTx(ctx, d.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		// Locks the domain first: no other check or status write commits
+		// until this transaction ends.
 		cur, err := current(ctx, tx, d.OrgID, d.ID)
 		if err != nil {
 			return err
+		}
+		stored, stale, err := superseded(ctx, tx, cur, checks)
+		if err != nil {
+			return err
+		}
+		if stale {
+			// A verification that looked the records up after this check
+			// committed first: keep its result and status, and schedule
+			// from it.
+			checks = stored
 		}
 		sched := model.DomainCheckSchedule{Claim: d.NextCheckAt, CheckedAt: now}
 		if nextStatus(cur.Status, checks) == model.DomainActive && allVerified(checks) {
@@ -235,11 +249,14 @@ func (r *Reconciler) reconcile(ctx context.Context, d model.Domain) {
 			sched.Failures = d.CheckFailures + 1
 			sched.NextCheckAt = now.Add(r.Backoff(sched.Failures))
 		}
-		// Fenced by the claim, and first: when another replica took the
-		// domain over, this fails with ErrConflict before anything else is
-		// written or reported.
+		// Fenced by the claim: when another replica took the domain over,
+		// this fails with ErrConflict before anything else is written or
+		// reported.
 		if err := tx.Domains.ScheduleDomainCheck(ctx, d.OrgID, d.ID, sched); err != nil {
 			return fmt.Errorf("domain: schedule check: %w", err)
+		}
+		if stale {
+			return nil
 		}
 		if err := tx.Domains.PutDNSChecks(ctx, d.OrgID, d.ID, checks); err != nil {
 			return fmt.Errorf("domain: store checks: %w", err)

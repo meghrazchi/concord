@@ -392,12 +392,23 @@ func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempote
 	}
 	var change *model.DomainStatusChange
 	err = s.tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		if err := tx.Domains.PutDNSChecks(ctx, p.OrgID, d.ID, checks); err != nil {
-			return fmt.Errorf("domain: store checks: %w", err)
-		}
-		cur, err := current(ctx, tx, p.OrgID, d.ID)
+		cur, err := current(ctx, tx, p.OrgID, d.ID) // locks the domain first
 		if err != nil {
 			return err
+		}
+		stored, stale, err := superseded(ctx, tx, cur, checks)
+		if err != nil {
+			return err
+		}
+		if stale {
+			// A check that looked the records up after this one committed
+			// first: report its result instead of overwriting it.
+			d, checks = cur, stored
+			_, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionVerify})
+			return err //nolint:wrapcheck // audit errors are already wrapped
+		}
+		if err := tx.Domains.PutDNSChecks(ctx, p.OrgID, d.ID, checks); err != nil {
+			return fmt.Errorf("domain: store checks: %w", err)
 		}
 		updated, ch, err := s.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
 			_, err := s.audit.Record(ctx, tx.Audit, p, e)
