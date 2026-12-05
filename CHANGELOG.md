@@ -11,6 +11,7 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - Endpoint URLs must be https on public addresses. The address is checked when the endpoint is created and again on every connection, and redirects are never followed. `CONCORD_WEBHOOK_ALLOW_INSECURE` relaxes this for local development and is refused in production.
 - Migration `00002_webhooks` adds the `webhook_endpoints` and `webhook_deliveries` tables under tenant row-level security.
 - `concord.VerifyWebhook` and webhook endpoint methods in the Go SDK.
+- `domain.verified` and `domain.dns_degraded` webhooks, queued in the same transaction as the domain's status change.
 - DNS drift reconciler in the Mail Core: pending domains are re-checked with backoff until they verify, active domains every 6 h; status transitions are audited and reported to a `DomainEvents` hook (ADR-016 addendum, docs/DNS.md §2).
 - Sending from a `degraded_dns` domain is refused while its DKIM or return-path record is missing or wrong and allowed with a warning otherwise (including when a lookup failed temporarily).
 

@@ -139,7 +139,7 @@ Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, using the whole `whse
 | `email.complained`, `email.unsubscribed` | Feedback-loop complaint; one-click or link unsubscribe |
 | `email.opened`, `email.clicked` | Tracking events, with `bot_or_mpp: true` when a scanner or privacy proxy caused them |
 | `email.inbound_parsed` | An inbound route matched ([INBOX.md](./INBOX.md)) |
-| `domain.verified`, `domain.dns_degraded` | Domain status changes |
+| `domain.verified`, `domain.dns_degraded` | A domain became active (first verification or recovery from drift); a required DNS record stopped matching. `data` has `domain_id`, `domain`, `status` and `previous_status` |
 | `sending.paused`, `sending.resumed` | A circuit breaker tripped or was cleared |
 
 Message events are delivered as soon as the core records them. The tracking, inbound, domain and sending events can be subscribed to now, and are delivered once their producers exist.

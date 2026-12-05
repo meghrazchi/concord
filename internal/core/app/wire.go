@@ -63,11 +63,7 @@ type Core struct {
 func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	clk := clock.Real{}
 	ids := idgen.New(clk)
-	hosts, resolvesHosts := d.Resolver.(ports.HostResolver)
-	webhooksOn := d.Keys != nil && resolvesHosts
-	if webhooksOn {
-		d.Stores, d.Tx = webhook.NewFanout(ids, clk).Wrap(d.Stores, d.Tx)
-	}
+	hosts, domainEvents, webhooksOn := wrapWebhooks(&d, ids, clk)
 	s := d.Stores
 
 	auditSvc, err := audit.NewService(audit.Deps{Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk})
@@ -86,9 +82,8 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domain.Config{SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA},
-		// The webhook adapter will report domain.verified and
-		// domain.dns_degraded here; until then transitions are only audited.
-		Events: domain.NoEvents{}, Meter: d.Meter,
+		// domain.verified and domain.dns_degraded webhooks when enabled.
+		Events: domainEvents, Meter: d.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: domains: %w", err)
@@ -237,6 +232,20 @@ func buildRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, l
 		return nil, fmt.Errorf("app: outbox: %w", err)
 	}
 	return relay, nil
+}
+
+// wrapWebhooks enables webhooks when the drivers can seal signing secrets
+// and resolve hosts: it wraps d's stores and transactor in the fan-out and
+// returns the domain events adapter. Otherwise d is unchanged and domain
+// transitions are only audited.
+func wrapWebhooks(d *Drivers, ids ports.IDGenerator, clk ports.Clock) (ports.HostResolver, ports.DomainEvents, bool) {
+	hosts, resolvesHosts := d.Resolver.(ports.HostResolver)
+	if d.Keys == nil || !resolvesHosts {
+		return nil, domain.NoEvents{}, false
+	}
+	fanout := webhook.NewFanout(ids, clk)
+	d.Stores, d.Tx = fanout.Wrap(d.Stores, d.Tx)
+	return hosts, webhook.DomainEvents{Fanout: fanout}, true
 }
 
 // Start runs the relay, the webhook dispatcher and the reconciler (those
