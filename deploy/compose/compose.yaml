@@ -13,7 +13,8 @@ x-service: &service
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 
-# DEV ONLY service token concord-worker presents to the core's DeliveryService.
+# DEV ONLY service token concord-worker presents to the core's service-only
+# RPCs (DeliveryService, and DeliveryEventService with compose.kumomta.yaml).
 x-worker-token: &worker-token "concord-dev-worker-token-not-for-prod"   # gitleaks:allow
 
 x-env-common: &env-common

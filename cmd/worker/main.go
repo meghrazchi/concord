@@ -6,31 +6,78 @@
 // shared bootstrap (internal/platform/service): logging, telemetry, /livez
 // /readyz /metrics on the admin address, and the graceful shutdown
 // contract, under which in-flight deliveries are drained before the
-// process exits. "concord-worker dlq-replay" publishes dead-lettered
-// entries back to their lane (docs/OPERATIONS.md).
+// process exits. The public listener serves the KumoMTA log-hook endpoint
+// (internal/ops/kumoevents) when CONCORD_KUMO_HOOK_SECRET is set. Both
+// call the core with the same CONCORD_CORE_URL and CONCORD_WORKER_TOKEN.
+// "concord-worker dlq-replay" publishes dead-lettered entries back to
+// their lane (docs/OPERATIONS.md).
 package main
 
 import (
 	"context"
+	"net/http"
 	"os"
 
+	"github.com/meghrazchi/concord/internal/ops/kumoevents"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
 	"github.com/meghrazchi/concord/internal/worker"
 )
 
-func main() {
-	os.Exit(run(context.Background(), os.Args[1:]))
+// workerConfig is the worker configuration plus the KumoMTA log hook's
+// variables. The hook reaches the core through the worker's CoreURL and
+// WorkerToken (one source for each variable).
+type workerConfig struct {
+	// Worker configures the queue consumers and the core client
+	// (CONCORD_CORE_URL, CONCORD_WORKER_TOKEN, CONCORD_NATS_*, ...).
+	Worker worker.Config
+	// Kumo configures the log-hook endpoint (CONCORD_KUMO_HOOK_SECRET*).
+	Kumo kumoevents.Config
 }
 
-func run(ctx context.Context, args []string) int {
+// kumo returns the log hook's configuration with the worker's core
+// settings.
+func (c *workerConfig) kumo() kumoevents.Config {
+	k := c.Kumo
+	k.CoreURL, k.WorkerToken = c.Worker.CoreURL, c.Worker.WorkerToken
+	return k
+}
+
+func main() {
+	os.Exit(run(context.Background(), os.Args[1:], nil))
+}
+
+// run loads the configuration (environ replaces the process environment
+// when non-nil) and runs a subcommand when args names one, otherwise the
+// service.
+func run(ctx context.Context, args []string, environ map[string]string) int {
 	p := service.Program{Name: worker.ServiceName}
-	var cfg worker.Config
-	if err := config.Load(&cfg, config.WithDefaults(map[string]string{"SERVICE_NAME": p.Name})); err != nil {
+	var cfg workerConfig
+	opts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": p.Name})}
+	if environ != nil {
+		opts = append(opts, config.WithEnvironment(environ))
+	}
+	if err := config.Load(&cfg, opts...); err != nil {
 		return service.ReportConfigError(p, err)
 	}
 	if len(args) > 0 {
-		return worker.RunCommand(ctx, &cfg, args, os.Stdout, os.Stderr)
+		return worker.RunCommand(ctx, &cfg.Worker, args, os.Stdout, os.Stderr)
 	}
-	return service.RunProgram(ctx, p, cfg.Base, worker.Setup(cfg))
+	return service.RunProgram(ctx, p, cfg.Worker.Base, setup(cfg))
+}
+
+// setup builds the log-hook handler first (it has no side effects), then
+// starts the queue consumers; the public listener serves the hook (404
+// everywhere when it is off).
+func setup(cfg workerConfig) service.Setup {
+	return func(ctx context.Context, d service.Deps) (http.Handler, error) {
+		hook, err := kumoevents.Setup(cfg.kumo(), worker.NewCoreHTTPClient(cfg.Worker.CoreURL), d.Logger)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := worker.Setup(cfg.Worker)(ctx, d); err != nil {
+			return nil, err
+		}
+		return hook, nil
+	}
 }

@@ -156,4 +156,8 @@ func TestBuildNATSErrors(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close(t.Context()) })
 	_, err = app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorContains(t, err, "CONCORD_WORKER_TOKEN")
+
+	cfg.WorkerToken = ""
+	_, err = app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
+	require.ErrorContains(t, err, "CONCORD_WORKER_TOKEN", "nats dispatch never serves DeliveryService without the token")
 }

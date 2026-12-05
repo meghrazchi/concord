@@ -83,6 +83,26 @@ Rules:
 - GDPR erasure reaches backups by expiry: backups older than 35 days are deleted, so erased data is gone from every copy within 35 days ([COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights)).
 - **Region loss** (all of `eu-central`, or the Hetzner account): MX records carry a secondary MX at the second provider that accepts and queues mail (store-and-forward only) so inbound mail is deferred, not bounced, while the primary region is rebuilt. Sending resumes once the rebuild completes; SMTP and API clients receive retryable errors in the meantime.
 
+### KumoMTA delivery pipeline
+
+The core injects into KumoMTA over HTTPS; KumoMTA's log hook posts results to concord-worker, which relays them to the core ([DELIVERABILITY.md §4.5](./DELIVERABILITY.md#45-delivery-through-kumomta-and-asynchronous-results)). Configuration is `deploy/kumomta/` plus environment secrets.
+
+| Secret | Held by | Rotation |
+| :--- | :--- | :--- |
+| Injection token (`CONCORD_KUMOMTA_TOKEN` = `KUMO_INJECT_TOKEN`) | concord-core, KumoMTA | Change both together: injections refused in between are deferred and the outbox retries them |
+| Hook secret (`CONCORD_KUMO_HOOK_SECRET` = `KUMO_HOOK_SECRET`) | KumoMTA, concord-worker | Set the new value as `CONCORD_KUMO_HOOK_SECRET` and the old one as `CONCORD_KUMO_HOOK_SECRET_PREVIOUS` on the worker, then change `KUMO_HOOK_SECRET`, then remove the previous value. A mismatch is still not fatal: the hook retries 401, 403 and 404 replies (as well as 429 and 5xx) for 3 days and drops only 400, 413 and 415, so a mismatch or a worker without the endpoint delays results but loses none |
+| Worker token (`CONCORD_WORKER_TOKEN`) | concord-core, concord-worker | The one token of both service-only RPCs (`DeliveryService` and `DeliveryEventService`): change it on both together with a rolling restart of core and worker. In between, the hook's relay gets 401 so the worker answers 503 and KumoMTA retries, and queued deliveries are redelivered with backoff ([Delivery queue](#delivery-queue)) |
+| VERP keyring (`CONCORD_VERP_SECRETS`) | concord-core | Prepend the new secret; remove the old one no earlier than 3 days later (KumoMTA's maximum queue age), or late bounces are rejected as unattributable |
+
+Signals:
+
+- `concord_delivery_results_total{kind,outcome}`: `rejected` above zero means records that no VERP token explains (a wrong keyring, or forged reports reaching the hook); `duplicate` is normal after retries.
+- `concord_bounces_total{class,kind}`: a rise of `block` is a reputation problem at an ISP (check the pool's IPs and Postmaster data), a rise of `hard` is list quality (breaker territory).
+- KumoMTA's own queue metrics and the `concord.log_hook` queue: a growing hook queue means concord-worker or the core is down; results are delayed, not lost, for up to 3 days.
+- `kumomta-queue.md` is the runbook for queue growth, ISP deferrals and spool disk.
+
+Limits today: delivery results are only as durable as KumoMTA's hook queue (3 days). A recipient's status never moves back to an earlier stage (queued or deferred, then sent, then delivered, bounced or complained), so a KumoMTA deferral stays in the timeline but leaves the recipient `sent`, and an outbox retry for another recipient does not inject it again.
+
 ## 4. Upgrades & maintenance (all through pull requests)
 
 | Component | Cadence | Method |

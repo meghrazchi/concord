@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
+	"github.com/meghrazchi/concord/internal/core/deliveryresult"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/domain"
@@ -24,7 +26,10 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/transport"
+	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
+	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/core/webhookhttp"
 	"github.com/meghrazchi/concord/internal/platform/authn"
@@ -153,19 +158,26 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if hooks != nil {
 		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
 	}
-	if err := addDeliveryService(cfg, &services, deliverer, log); err != nil {
+	if core.Handler, err = mountServices(cfg, services, deliverer, d, clk, log); err != nil {
+		return nil, err
+	}
+	core.bootstrap = tenancy.Deps{
+		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains,
+		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
+	}
+	return core, nil
+}
+
+// mountServices adds the service-only RPCs to services and mounts them all.
+func mountServices(cfg Config, services rpc.Services, deliverer *delivery.Dispatcher, d Drivers, clk clock.Clock, log *slog.Logger) (http.Handler, error) {
+	if err := addServiceRPCs(cfg, &services, deliverer, d, clk, log); err != nil {
 		return nil, err
 	}
 	mux := http.NewServeMux()
 	if err := rpc.Mount(mux, services); err != nil {
 		return nil, fmt.Errorf("app: mount: %w", err)
 	}
-	core.Handler = mux
-	core.bootstrap = tenancy.Deps{
-		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains,
-		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
-	}
-	return core, nil
+	return mux, nil
 }
 
 // addRelay builds the outbox relay and the core delivery path when dispatch
@@ -220,19 +232,28 @@ func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.
 	}, deliverer, nil
 }
 
-// addDeliveryService mounts the worker-only DeliveryService under nats
-// dispatch, authenticated by CONCORD_WORKER_TOKEN.
-func addDeliveryService(cfg Config, services *rpc.Services, deliverer *delivery.Dispatcher, log *slog.Logger) error {
-	if cfg.DispatchDriver != dispatchnats.Name {
+// addServiceRPCs serves the service-only RPCs, authenticated by
+// CONCORD_WORKER_TOKEN: DeliveryService under nats dispatch, and
+// DeliveryEventService when CONCORD_VERP_SECRETS is configured too.
+func addServiceRPCs(cfg Config, services *rpc.Services, deliverer *delivery.Dispatcher, d Drivers, clk clock.Clock, log *slog.Logger) error {
+	if cfg.WorkerToken == "" {
+		if cfg.DispatchDriver == dispatchnats.Name {
+			return errors.New("CONCORD_WORKER_TOKEN: is required when CONCORD_DISPATCH_DRIVER=nats")
+		}
 		return nil
 	}
-	auth, err := rpc.NewServiceAuthenticator(rpc.WorkerService, cfg.WorkerToken)
+	auth, err := rpc.NewServiceToken(rpc.WorkerService, cfg.WorkerToken)
 	if err != nil {
 		return fmt.Errorf("CONCORD_WORKER_TOKEN: %w", err)
 	}
-	services.ServiceAuth = auth
-	services.Delivery = rpc.NewDeliveryHandler(deliveryAdapter{deliverer}, log)
-	return nil
+	services.ServiceAuthenticator = auth
+	if cfg.DispatchDriver == dispatchnats.Name {
+		if deliverer == nil {
+			return errors.New("app: CONCORD_DISPATCH_DRIVER=nats: the delivery path was not built")
+		}
+		services.Delivery = rpc.NewDeliveryHandler(deliveryAdapter{deliverer}, log)
+	}
+	return addDeliveryEvents(services, cfg, d, clk, log)
 }
 
 // natsRelayMaxAttempts bounds the publish attempts of one outbox entry
@@ -281,24 +302,21 @@ func buildWebhooks(cfg Config, d Drivers, hosts ports.HostResolver, ids ports.ID
 }
 
 // buildDelivery wires the core delivery path shared by inline and nats
-// dispatch: it DKIM-signs each message and relays it over SMTP to
-// CONCORD_RELAY_ADDR.
+// dispatch: it DKIM-signs each message and hands it to the transport
+// (SMTP to CONCORD_RELAY_ADDR, or KumoMTA's injection API).
 func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (*delivery.Dispatcher, error) {
 	if d.Keys == nil {
 		return nil, fmt.Errorf("CONCORD_DISPATCH_DRIVER=%s: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)", cfg.DispatchDriver)
 	}
-	transport, err := smtptransport.New(smtptransport.Config{
-		Addr: cfg.RelayAddr, TLS: smtptransport.TLSMode(cfg.RelayTLS),
-		Username: cfg.RelayUsername, Password: cfg.RelayPassword,
-		AllowInsecureAuth: cfg.Env != config.EnvProd, HelloName: cfg.RelayHelloName,
-	})
+	next, err := buildTransport(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("CONCORD_RELAY_*: %w", err)
+		return nil, err
 	}
 	s := d.Stores
 	disp, err := delivery.New(delivery.Deps{
 		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
-		Blobs: d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: transport,
+		Organizations: s.Organizations,
+		Blobs:         d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
 		AllowUnsigned: cfg.Env != config.EnvProd,
 	})
@@ -306,6 +324,45 @@ func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock
 		return nil, fmt.Errorf("app: delivery: %w", err)
 	}
 	return disp, nil
+}
+
+// addDeliveryEvents serves DeliveryEventService when CONCORD_VERP_SECRETS
+// is configured (the caller set the service authenticator): KumoMTA's
+// results, relayed by concord-worker, become message events (and, through
+// the fan-out, webhooks) and suppressions.
+func addDeliveryEvents(services *rpc.Services, cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
+	if strings.TrimSpace(cfg.VERPSecrets) == "" {
+		return nil
+	}
+	codec, err := verp.ParseSecrets(cfg.VERPSecrets)
+	if err != nil {
+		return fmt.Errorf("CONCORD_VERP_SECRETS: %w", err)
+	}
+	results, err := deliveryresult.New(deliveryresult.Deps{
+		Tx: d.Tx, Suppressions: d.Stores.Suppressions, Codec: codec, Clock: clk, Logger: log, Meter: d.Meter,
+	})
+	if err != nil {
+		return fmt.Errorf("app: delivery results: %w", err)
+	}
+	services.DeliveryEvents = rpc.NewDeliveryEventHandler(results, log)
+	return nil
+}
+
+// buildTransport selects the core's next hop under inline or nats dispatch
+// (CONCORD_TRANSPORT_DRIVER).
+func buildTransport(cfg Config) (transport.Transport, error) {
+	if cfg.TransportDriver == kumomta.Name {
+		return cfg.kumoInjector()
+	}
+	relay, err := smtptransport.New(smtptransport.Config{
+		Addr: cfg.RelayAddr, TLS: smtptransport.TLSMode(cfg.RelayTLS),
+		Username: cfg.RelayUsername, Password: cfg.RelayPassword,
+		AllowInsecureAuth: cfg.Env != config.EnvProd, HelloName: cfg.RelayHelloName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_RELAY_*: %w", err)
+	}
+	return relay, nil
 }
 
 // wrapWebhooks enables webhooks when the drivers can seal signing secrets

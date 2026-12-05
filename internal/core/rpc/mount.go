@@ -30,6 +30,10 @@ const DefaultReadMaxBytes = 40 << 20
 // per request.
 const IdentityReadMaxBytes = 1 << 20
 
+// DeliveryEventsReadMaxBytes bounds one DeliveryEventService request (500
+// results with diagnostics).
+const DeliveryEventsReadMaxBytes = 4 << 20
+
 // Services are the Mail Core handlers Mount serves. Nil handlers are not
 // mounted.
 type Services struct {
@@ -47,25 +51,33 @@ type Services struct {
 	Messages corev1connect.MessageServiceHandler
 	// Webhooks serves WebhookService.
 	Webhooks corev1connect.WebhookServiceHandler
-	// Delivery serves the worker-only DeliveryService; it requires
-	// ServiceAuth and is mounted behind the service interceptor instead of
-	// the tenant one.
+
+	// ServiceAuthenticator authenticates platform services; required when
+	// a service-only handler (Delivery, DeliveryEvents) is set.
+	ServiceAuthenticator ServiceAuthenticator
+	// Delivery serves the worker-only DeliveryService behind the service
+	// interceptor (tenant credentials are refused).
 	Delivery corev1connect.DeliveryServiceHandler
-	// ServiceAuth verifies the worker's service token.
-	ServiceAuth *ServiceAuthenticator
+	// DeliveryEvents serves DeliveryEventService behind the service
+	// interceptor (tenant credentials are refused).
+	DeliveryEvents corev1connect.DeliveryEventServiceHandler
 }
 
 // Mount registers every non-nil handler of s on mux behind the
 // authentication interceptor, which runs after any interceptor passed in
 // opts (so tracing and metrics see authentication failures). Requests are
 // bounded by IdentityReadMaxBytes, MessageService requests by
-// DefaultReadMaxBytes; a connect.WithReadMaxBytes in opts overrides both.
+// DefaultReadMaxBytes, DeliveryEventService requests by
+// DeliveryEventsReadMaxBytes; a connect.WithReadMaxBytes in opts overrides
+// them. The service-only handlers (Delivery, DeliveryEvents) use the service
+// interceptor over s.ServiceAuthenticator instead of the tenant one, and
+// DeliveryService gets its own write deadline (DeliveryWriteTimeout).
 func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
 	if mux == nil || s.Authenticator == nil {
 		return errors.New("rpc: a mux and an Authenticator are required")
 	}
-	if s.Delivery != nil && s.ServiceAuth == nil {
-		return errors.New("rpc: DeliveryService requires a ServiceAuthenticator")
+	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
+		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
 	}
 	withLimit := func(limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
@@ -92,13 +104,18 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
+	withService := func(limit int) []connect.HandlerOption {
+		out := make([]connect.HandlerOption, 0, len(opts)+2)
+		out = append(out, connect.WithReadMaxBytes(limit))
+		out = append(out, opts...)
+		return append(out, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuthenticator}))
+	}
 	if s.Delivery != nil {
-		svc := make([]connect.HandlerOption, 0, len(opts)+2)
-		svc = append(svc, connect.WithReadMaxBytes(IdentityReadMaxBytes))
-		svc = append(svc, opts...)
-		svc = append(svc, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuth}))
-		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, svc...)
+		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
 		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
+	}
+	if s.DeliveryEvents != nil {
+		mux.Handle(corev1connect.NewDeliveryEventServiceHandler(s.DeliveryEvents, withService(DeliveryEventsReadMaxBytes)...))
 	}
 	return nil
 }

@@ -25,8 +25,10 @@ type Config struct {
 
 	// CoreURL is the Mail Core base URL (CONCORD_CORE_URL).
 	CoreURL string `env:"CORE_URL"`
-	// WorkerToken is the service token presented to DeliveryService
-	// (CONCORD_WORKER_TOKEN, the same value the core is configured with).
+	// WorkerToken is the service token presented to the core's
+	// service-only RPCs, DeliveryService and (through the KumoMTA log hook)
+	// DeliveryEventService (CONCORD_WORKER_TOKEN, the same value the core
+	// is configured with).
 	// Never logged.
 	WorkerToken string `env:"WORKER_TOKEN"`
 	// NATSURL lists the NATS servers (CONCORD_NATS_URL). Never logged.

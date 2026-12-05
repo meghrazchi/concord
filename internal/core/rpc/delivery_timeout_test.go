@@ -52,11 +52,11 @@ func TestDeliveryOutlivesServerWriteTimeout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			uc := &slowDeliverer{delay: 600 * time.Millisecond, canceled: make(chan bool, 1), deadline: make(chan time.Duration, 1)}
-			auth, err := rpc.NewServiceAuthenticator(rpc.WorkerService, workerToken)
+			auth, err := rpc.NewServiceToken(rpc.WorkerService, workerToken)
 			require.NoError(t, err)
 			mux := http.NewServeMux()
 			require.NoError(t, rpc.Mount(mux, rpc.Services{
-				Authenticator: identStubAuth{}, Delivery: rpc.NewDeliveryHandler(uc, nil), ServiceAuth: auth,
+				Authenticator: identStubAuth{}, Delivery: rpc.NewDeliveryHandler(uc, nil), ServiceAuthenticator: auth,
 			}))
 			cfg := server.DefaultConfig()
 			cfg.WriteTimeout = 150 * time.Millisecond

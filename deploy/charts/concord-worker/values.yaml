@@ -12,8 +12,9 @@ image:
 imagePullSecrets: []
 
 # Public listeners exposed by the Service. containerPort must match the
-# CONCORD_* listener variables in env. The worker serves no API on it (404);
-# it is kept so every Concord chart has the same shape.
+# CONCORD_* listener variables in env. With CONCORD_KUMO_HOOK_SECRET set it
+# serves KumoMTA's log hook (POST /kumomta/events); otherwise 404 everywhere.
+# Allow KumoMTA's namespace in networkPolicy.allowedIngressNamespaces.
 ports:
   - name: http
     port: 80
@@ -38,10 +39,15 @@ env:
 # Secret references: name of the env var -> {secretName, key}. Secrets are
 # materialised by External Secrets from OpenBao, never committed.
 secretEnv:
-  # The service token DeliveryService accepts (same value as the core's).
+  # The one service token the core's service-only RPCs accept
+  # (DeliveryService and DeliveryEventService; same value as the core's).
   CONCORD_WORKER_TOKEN:
     secretName: concord-worker-token
     key: token
+  # Enables the KumoMTA log hook (same value as KumoMTA's KUMO_HOOK_SECRET).
+  # CONCORD_KUMO_HOOK_SECRET:
+  #   secretName: concord-kumo-hook
+  #   key: secret
 
 # NATS credentials Secret (key concord-worker.creds), mounted read-only at
 # /nats; matches CONCORD_NATS_CREDS_FILE.

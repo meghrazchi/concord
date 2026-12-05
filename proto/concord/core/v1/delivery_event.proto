@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// DeliveryEventService records what the outbound MTA (KumoMTA) reports after
+// a message left the core: deliveries, deferrals, bounces, expirations and
+// feedback-loop complaints (docs/DELIVERABILITY.md §4.4). It is a platform
+// RPC: only a service principal (concord-worker, authenticated with the
+// service token CONCORD_WORKER_TOKEN) may call it; tenant credentials are
+// refused.
+//
+// The organization, message and recipient of every result are taken from the
+// signed VERP return path alone; the other fields are reported data and never
+// select a tenant.
+service DeliveryEventService {
+  // RecordDeliveryResults maps results to message events, classifies
+  // bounces (RFC 3463) and suppresses hard-bounced and complaining
+  // recipients, in one transaction per organization. It is idempotent by
+  // DeliveryResult.event_key: a redelivered batch changes nothing. Results
+  // that cannot be attributed (no or a forged VERP return path, an unknown
+  // message or recipient) are counted as rejected, never stored. Errors:
+  // UNAUTHENTICATED without the service token (CONCORD_WORKER_TOKEN);
+  // INVALID_ARGUMENT for a malformed request; UNAVAILABLE when the store is
+  // down (retry the batch).
+  rpc RecordDeliveryResults(RecordDeliveryResultsRequest) returns (RecordDeliveryResultsResponse) {}
+}
+
+// DeliveryResultKind is the kind of an MTA log record.
+enum DeliveryResultKind {
+  // Not set.
+  DELIVERY_RESULT_KIND_UNSPECIFIED = 0;
+  // The receiving server accepted the message (KumoMTA Delivery).
+  DELIVERY_RESULT_KIND_DELIVERED = 1;
+  // A temporary failure; the MTA retries (KumoMTA TransientFailure).
+  DELIVERY_RESULT_KIND_TRANSIENT_FAILURE = 2;
+  // A permanent failure (KumoMTA Bounce, or an out-of-band DSN).
+  DELIVERY_RESULT_KIND_BOUNCE = 3;
+  // The MTA gave up after the message expired in its queue (KumoMTA
+  // Expiration).
+  DELIVERY_RESULT_KIND_EXPIRATION = 4;
+  // A feedback-loop report (ARF) about the message (KumoMTA Feedback).
+  DELIVERY_RESULT_KIND_FEEDBACK = 5;
+}
+
+// DeliveryResult is one MTA log record.
+message DeliveryResult {
+  // Unique key of the record at its source, at most 200 bytes, for
+  // de-duplication (concord-worker derives it from KumoMTA's message id,
+  // record type, attempt and time).
+  string event_key = 1;
+  // Kind of record.
+  DeliveryResultKind kind = 2;
+  // Envelope sender of the message: the VERP return path that identifies
+  // the organization, message and recipient.
+  string return_path = 3;
+  // Recipient as reported; must match the recipient the VERP token names.
+  string recipient = 4;
+  // SMTP reply code of the receiving server; 0 when none.
+  uint32 smtp_code = 5;
+  // RFC 3463 enhanced status code ("5.1.1"), when reported separately.
+  string enhanced_status = 6;
+  // Diagnostic text of the reply (truncated and sanitized by the core).
+  string diagnostic = 7;
+  // ARF feedback type for FEEDBACK records ("abuse", "fraud", ...).
+  string feedback_type = 8;
+  // Time the MTA recorded the result.
+  google.protobuf.Timestamp occur_time = 9;
+}
+
+// RecordDeliveryResultsRequest is a batch of results, at most 500.
+message RecordDeliveryResultsRequest {
+  // The results.
+  repeated DeliveryResult results = 1;
+}
+
+// RecordDeliveryResultsResponse counts what happened to the batch.
+message RecordDeliveryResultsResponse {
+  // Results recorded as message events (including redelivered ones).
+  uint32 recorded = 1;
+  // Results that could not be attributed to a message and were dropped.
+  uint32 rejected = 2;
+  // Results that carry no delivery state (an unspecified kind, a VERP-less
+  // sender) and were ignored.
+  uint32 ignored = 3;
+}

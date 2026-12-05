@@ -41,13 +41,13 @@ func (f *fakeDeliverer) Deliver(_ context.Context, orgID model.OrgID, _ model.Me
 
 func newDeliveryServer(t *testing.T, uc rpc.DeliveryUseCase) corev1connect.DeliveryServiceClient {
 	t.Helper()
-	auth, err := rpc.NewServiceAuthenticator(rpc.WorkerService, workerToken)
+	auth, err := rpc.NewServiceToken(rpc.WorkerService, workerToken)
 	require.NoError(t, err)
 	// The tenant authenticator accepts anything: DeliveryService must not use it.
 	tenant := identStubAuth{p: model.Principal{OrgID: delivOrg, Scopes: model.AllScopes()}}
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
-		Authenticator: tenant, Delivery: rpc.NewDeliveryHandler(uc, nil), ServiceAuth: auth,
+		Authenticator: tenant, Delivery: rpc.NewDeliveryHandler(uc, nil), ServiceAuthenticator: auth,
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -116,26 +116,35 @@ func TestDeliveryHandlerRequiresServicePrincipal(t *testing.T) {
 	// A tenant principal in the context is not enough.
 	ctx := rpc.WithPrincipal(t.Context(), model.Principal{OrgID: delivOrg, Scopes: model.AllScopes()})
 	_, err := h.DeliverMessage(ctx, connect.NewRequest(&corev1.DeliverMessageRequest{OrgId: delivOrg, MessageId: delivMsg}))
-	requireReason(t, err, reason.UnauthorizedScope)
-	_, err = h.DeliverMessage(rpc.WithService(t.Context(), "concord-other"), connect.NewRequest(&corev1.DeliverMessageRequest{OrgId: delivOrg, MessageId: delivMsg}))
+	requireReason(t, err, reason.Unauthenticated)
+	// Another platform service is authenticated but not allowed.
+	other := rpc.WithServicePrincipal(t.Context(), rpc.ServicePrincipal{Name: "concord-other"})
+	_, err = h.DeliverMessage(other, connect.NewRequest(&corev1.DeliverMessageRequest{OrgId: delivOrg, MessageId: delivMsg}))
 	requireReason(t, err, reason.UnauthorizedScope)
 	assert.Empty(t, uc.got)
 }
 
-func TestServiceAuthenticator(t *testing.T) {
+func TestServiceTokenForTheWorker(t *testing.T) {
 	t.Parallel()
-	_, err := rpc.NewServiceAuthenticator(rpc.WorkerService, "short")
-	require.Error(t, err)
-	_, err = rpc.NewServiceAuthenticator("", workerToken)
-	require.Error(t, err)
-	a, err := rpc.NewServiceAuthenticator(rpc.WorkerService, workerToken)
+	_, err := rpc.NewServiceToken(rpc.WorkerService, "short")
+	require.ErrorIs(t, err, model.ErrInvalid)
+	_, err = rpc.NewServiceToken("", workerToken)
+	require.ErrorIs(t, err, model.ErrInvalid)
+	a, err := rpc.NewServiceToken(rpc.WorkerService, workerToken)
 	require.NoError(t, err)
-	assert.True(t, a.Verify(workerToken))
-	assert.False(t, a.Verify(workerToken+"x"))
-	assert.False(t, a.Verify(""))
+	p, err := a.AuthenticateService(t.Context(), workerToken)
+	require.NoError(t, err)
+	assert.Equal(t, rpc.WorkerService, p.Name)
+	for _, bad := range []string{"", workerToken + "x", workerToken[:32]} {
+		_, err = a.AuthenticateService(t.Context(), bad)
+		require.ErrorIs(t, err, model.ErrUnauthenticated)
+	}
 
-	require.NoError(t, rpc.RequireService(rpc.WithService(t.Context(), rpc.WorkerService), rpc.WorkerService))
-	require.ErrorIs(t, rpc.RequireService(t.Context(), rpc.WorkerService), model.ErrPermissionDenied)
+	got, err := rpc.RequireServicePrincipal(rpc.WithServicePrincipal(t.Context(), rpc.ServicePrincipal{Name: rpc.WorkerService}))
+	require.NoError(t, err)
+	assert.Equal(t, rpc.WorkerService, got.Name)
+	_, err = rpc.RequireServicePrincipal(t.Context())
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
 }
 
 func TestMountDeliveryRequiresServiceAuth(t *testing.T) {

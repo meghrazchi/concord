@@ -61,8 +61,12 @@ func (h *DeliveryHandler) DeliverMessage(ctx context.Context, req *connect.Reque
 	// Defense in depth: the service interceptor is the only one that sets
 	// the service principal, so a tenant key never reaches the use case
 	// even if the service were mounted behind the tenant interceptor.
-	if err := RequireService(ctx, WorkerService); err != nil {
+	svc, err := RequireServicePrincipal(ctx)
+	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
+	}
+	if svc.Name != WorkerService {
+		return nil, identFail(ctx, h.log, proc, model.ErrPermissionDenied)
 	}
 	m := req.Msg
 	orgID, err := model.ParseOrgID(m.GetOrgId())

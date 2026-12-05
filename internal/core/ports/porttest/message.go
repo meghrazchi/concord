@@ -168,6 +168,44 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 
+	t.Run("recipients never move back to an earlier stage", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		ctx := t.Context()
+		m := newMessage(t, org.ID)
+		require.NoError(t, s.Messages.CreateMessage(ctx, m.OrgID, m))
+		// The MTA reports ana delivered before the dispatcher records its
+		// (later stamped) "sent"; bob is sent, then the MTA defers him.
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{
+			newEvent(t, m, model.EventDelivered, "ana@example.org", 1),
+			newEvent(t, m, model.EventSent, "bob@example.org", 1),
+		}))
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{
+			newEvent(t, m, model.EventSent, "ana@example.org", 2),
+			newEvent(t, m, model.EventDeferred, "bob@example.org", 3),
+		}))
+		got, err := s.Messages.GetMessage(ctx, org.ID, m.ID)
+		require.NoError(t, err)
+		ana := recipient(t, got, "ana@example.org")
+		assert.Equal(t, model.RecipientDelivered, ana.Status, "a later sent does not undo a delivery")
+		sameTime(t, at(1), ana.LastEventAt)
+		assert.Equal(t, model.RecipientSent, recipient(t, got, "bob@example.org").Status,
+			"an MTA deferral keeps the recipient with the MTA")
+		// A settled state still follows a later settled one.
+		require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{
+			newEvent(t, m, model.EventComplained, "ana@example.org", 4),
+			newEvent(t, m, model.EventBounced, "bob@example.org", 4),
+		}))
+		got, err = s.Messages.GetMessage(ctx, org.ID, m.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.RecipientComplained, recipient(t, got, "ana@example.org").Status)
+		assert.Equal(t, model.RecipientBounced, recipient(t, got, "bob@example.org").Status)
+		events := collect(t, 10, func(p model.PageRequest) (model.Page[model.Event], error) {
+			return s.Messages.ListMessageEvents(ctx, org.ID, m.ID, p)
+		})
+		assert.Len(t, events, 6, "every event stays in the timeline")
+	})
+
 	t.Run("append is atomic", func(t *testing.T) {
 		s := newStores(t)
 		org := newOrg(t, s)

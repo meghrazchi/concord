@@ -1,0 +1,22 @@
+# Egress sources and pools for KumoMTA (docs/DELIVERABILITY.md §4.1,
+# ADR-008). Production values are generated from deploy/infra (one source per
+# egress IP, PTR <-> A <-> EHLO matching); this file is the development
+# default: one source without a bound address in every pool.
+#
+# Pools named by concord-core: probation, tx, mkt; "dedicated" becomes
+# ded_<org id>, which deploy/infra adds per enterprise tenant.
+
+[source."dev"]
+ehlo_domain = "localhost"
+
+[pool."probation"]
+[pool."probation"."dev"]
+weight = 1
+
+[pool."tx"]
+[pool."tx"."dev"]
+weight = 1
+
+[pool."mkt"]
+[pool."mkt"."dev"]
+weight = 1

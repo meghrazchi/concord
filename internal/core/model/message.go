@@ -64,6 +64,37 @@ func (s RecipientStatus) Valid() bool {
 	}
 }
 
+// stage orders the recipient lifecycle: waiting for the core (queued,
+// deferred), handed to the next hop (sent), and settled (every other state).
+func (s RecipientStatus) stage() int {
+	switch s {
+	case "", RecipientQueued, RecipientDeferred:
+		return 0
+	case RecipientSent:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// Replaces reports whether an event moving a recipient to s may replace
+// its current status cur: a recipient never moves back to an earlier stage.
+// A delivery or bounce the MTA reports before the dispatcher records "sent"
+// stays settled, and an MTA deferral of a recipient it already holds keeps
+// it "sent", so the outbox does not inject it again. Within a stage the
+// later event wins (the stores compare times).
+func (s RecipientStatus) Replaces(cur RecipientStatus) bool {
+	return s.stage() >= cur.stage()
+}
+
+// RecipientStatuses lists every recipient status.
+func RecipientStatuses() []RecipientStatus {
+	return []RecipientStatus{
+		RecipientQueued, RecipientSent, RecipientDelivered, RecipientDeferred,
+		RecipientBounced, RecipientComplained, RecipientSuppressed, RecipientRejected,
+	}
+}
+
 // Recipient is one recipient of a message and its delivery state.
 type Recipient struct {
 	// Email is the normalized address.
