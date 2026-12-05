@@ -5,6 +5,8 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"mime"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,6 +109,9 @@ func TestGolden(t *testing.T) {
 				{Name: "X-Entity-Ref-ID", Value: "order-1042"},
 			}
 		},
+		"long_subject": func(r *message.SendRequest) {
+			r.Subject = strings.Repeat("Order_1042=?ok", 72)[:message.MaxSubjectOctets]
+		},
 		"marketing": func(r *message.SendRequest) {
 			r.Stream = model.StreamMarketing
 			r.Headers = []message.Header{
@@ -135,6 +140,34 @@ func TestGolden(t *testing.T) {
 			want, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, string(want), got)
+		})
+	}
+}
+
+func TestSubjectRoundTrip(t *testing.T) {
+	t.Parallel()
+	for name, subject := range map[string]string{
+		"998 octets without a space": strings.Repeat("x", message.MaxSubjectOctets),
+		"long word among short ones": "Re: " + strings.Repeat("ab_=?", 40) + " done",
+		"short ascii":                "Your receipt",
+		"international":              "Ihre Bestellung bei Café Müller",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			req := request()
+			req.Subject = subject
+			res, err := f.svc.SendMessage(ctxA(t), req)
+			require.NoError(t, err)
+			raw := f.blob(t, orgA, res.MessageID)
+			for _, line := range strings.Split(raw, "\r\n") {
+				assert.LessOrEqual(t, len(line), 78)
+			}
+			msg, err := mail.ReadMessage(strings.NewReader(raw))
+			require.NoError(t, err)
+			got, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+			require.NoError(t, err)
+			assert.Equal(t, subject, got)
 		})
 	}
 }

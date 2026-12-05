@@ -76,13 +76,66 @@ func addressList(addrs []string) string {
 	return strings.Join(parts, ", ")
 }
 
-// encodeText returns s unchanged when it is printable ASCII and as RFC 2047
-// encoded-words otherwise.
+// maxEncodedWord is the longest RFC 2047 encoded-word (§2).
+const maxEncodedWord = 75
+
+// encodeText returns s unchanged when it is printable ASCII that can be
+// folded at spaces, and as RFC 2047 encoded-words otherwise. A word too long
+// to fold (up to 998 octets without a space) is encoded too, because
+// encoded-words can be split, so no header line exceeds the 998-octet limit
+// of RFC 5322 §2.1.1.
 func encodeText(s string) string {
-	if printableASCII(s) {
-		return s
+	if !printableASCII(s) {
+		return mime.QEncoding.Encode("utf-8", s)
 	}
-	return mime.QEncoding.Encode("utf-8", s)
+	for word := range strings.SplitSeq(s, " ") {
+		if len(word) > maxEncodedWord {
+			return qEncodeASCII(s)
+		}
+	}
+	return s
+}
+
+// qEncodeASCII encodes printable ASCII as "Q" encoded-words of at most
+// maxEncodedWord characters separated by spaces (mime.QEncoding leaves
+// printable ASCII as it is).
+func qEncodeASCII(s string) string {
+	const prefix, suffix = "=?utf-8?q?", "?="
+	limit := maxEncodedWord - len(prefix) - len(suffix)
+	var out, word strings.Builder
+	flush := func() {
+		if word.Len() == 0 {
+			return
+		}
+		if out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString(prefix + word.String() + suffix)
+		word.Reset()
+	}
+	for i := range len(s) {
+		c := s[i]
+		tok := string(c)
+		switch {
+		case c == ' ':
+			tok = "_"
+		case c == '=' || c == '?' || c == '_' || !isQSafe(c):
+			tok = "=" + strings.ToUpper(hex.EncodeToString([]byte{c}))
+		}
+		if word.Len()+len(tok) > limit {
+			flush()
+		}
+		word.WriteString(tok)
+	}
+	flush()
+	return out.String()
+}
+
+// isQSafe reports whether c may appear literally in a "Q" encoded-word of a
+// header (RFC 2047 §5 rule 3).
+func isQSafe(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '!' || c == '*' || c == '+' || c == '-' || c == '/'
 }
 
 // writePart writes Content-Type and Content-Transfer-Encoding, a blank line
