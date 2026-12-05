@@ -84,14 +84,20 @@ func TestRecordEvent(t *testing.T) {
 	assert.Equal(t, "req-123", ev.RequestID)
 	assert.Equal(t, epoch, ev.OccurredAt)
 
+	in.ResultReason = audit.ResultPending
+	in.IdempotencyKey += "-pending"
+	_, err = f.svc.RecordEvent(ctx, f.principal(model.CredentialLive), in)
+	require.NoError(t, err, "adapters record PENDING before a send")
+
 	in.ResultReason = ""
+	in.IdempotencyKey += "-empty"
 	_, err = f.svc.RecordEvent(ctx, f.principal(model.CredentialLive), in)
 	require.NoError(t, err)
 	page, err = f.stores.Audit.ListAudit(ctx, f.org, model.PageRequest{})
 	require.NoError(t, err)
-	require.Len(t, page.Items, 2)
+	require.Len(t, page.Items, 3)
 	for _, e := range page.Items {
-		if e.ID != id {
+		if e.ID != id && e.ResultReason != audit.ResultPending {
 			assert.Equal(t, audit.ResultOK, e.ResultReason, "an empty result is OK")
 			assert.Equal(t, model.ActorCredential, e.ActorType)
 		}

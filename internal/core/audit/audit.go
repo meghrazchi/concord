@@ -21,8 +21,15 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
-// ResultOK is the result reason of a successful action.
-const ResultOK = "OK"
+// Result reasons that are not reason codes.
+const (
+	// ResultOK is the result reason of a successful action.
+	ResultOK = "OK"
+	// ResultPending marks the record an adapter writes before it runs a
+	// side-effecting action (a tool send), so the attempt is audited even
+	// if the adapter dies before it records the outcome.
+	ResultPending = "PENDING"
+)
 
 // Operation is the idempotency operation name of RecordEvent.
 const Operation = "audit.record_event"
@@ -46,7 +53,8 @@ type Entry struct {
 	// ArgsSHA256 is the lower-case hex SHA-256 of the canonical arguments
 	// (optional).
 	ArgsSHA256 string
-	// ResultReason is a reason code or ResultOK (empty means ResultOK).
+	// ResultReason is a reason code, ResultOK or ResultPending (empty
+	// means ResultOK).
 	ResultReason string
 	// Duration is the wall-clock duration of the action.
 	Duration time.Duration
@@ -65,7 +73,7 @@ func (e Entry) Validate() error {
 	if e.ArgsSHA256 != "" && !argsHashRE.MatchString(e.ArgsSHA256) {
 		return model.Invalid("args_sha256", "must be 64 lower-case hex characters")
 	}
-	if e.ResultReason != "" && e.ResultReason != ResultOK {
+	if e.ResultReason != "" && e.ResultReason != ResultOK && e.ResultReason != ResultPending {
 		if _, known := reason.Parse(e.ResultReason); !known {
 			return model.Invalid("result_reason", "must be OK or a known reason code")
 		}

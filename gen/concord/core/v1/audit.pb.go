@@ -32,7 +32,8 @@ type RecordEventRequest struct {
 	ToolName string `protobuf:"bytes,2,opt,name=tool_name,json=toolName,proto3" json:"tool_name,omitempty"`
 	// Lower-case hex SHA-256 of the canonical JSON arguments (64 characters).
 	ArgsSha256 string `protobuf:"bytes,3,opt,name=args_sha256,json=argsSha256,proto3" json:"args_sha256,omitempty"`
-	// Result reason code from the shared table, or "OK" on success.
+	// Result reason code from the shared table, "OK" on success, or "PENDING"
+	// for the record an adapter writes before it runs a side-effecting action.
 	ResultReason string `protobuf:"bytes,4,opt,name=result_reason,json=resultReason,proto3" json:"result_reason,omitempty"`
 	// Wall-clock duration of the action.
 	Duration *durationpb.Duration `protobuf:"bytes,5,opt,name=duration,proto3" json:"duration,omitempty"`
