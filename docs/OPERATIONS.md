@@ -88,7 +88,7 @@ Signals:
 - KumoMTA's own queue metrics and the `concord.log_hook` queue: a growing hook queue means concord-worker or the core is down; results are delayed, not lost, for up to 3 days.
 - `kumomta-queue.md` is the runbook for queue growth, ISP deferrals and spool disk.
 
-Limits today: delivery results are only as durable as KumoMTA's hook queue (3 days); a recipient deferred by KumoMTA can be injected again if the outbox retries the same message for another recipient.
+Limits today: delivery results are only as durable as KumoMTA's hook queue (3 days). A recipient's status never moves back to an earlier stage (queued or deferred, then sent, then delivered, bounced or complained), so a KumoMTA deferral stays in the timeline but leaves the recipient `sent`, and an outbox retry for another recipient does not inject it again.
 
 ## 4. Upgrades & maintenance (all through pull requests)
 

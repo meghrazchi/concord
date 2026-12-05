@@ -584,3 +584,19 @@ func (b fakeBatch) Exec(f func(int, error)) {
 }
 
 func (b fakeBatch) Close() error { return b.closeErr }
+
+func TestKeptStatuses(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"sent", "delivered", "bounced", "complained", "suppressed", "rejected"},
+		keptStatuses(model.RecipientDeferred), "an MTA deferral keeps a recipient the MTA holds")
+	assert.Equal(t, []string{"delivered", "bounced", "complained", "suppressed", "rejected"},
+		keptStatuses(model.RecipientSent), "sent never undoes a settled state")
+	assert.Empty(t, keptStatuses(model.RecipientDelivered))
+	org := model.NewOrgID(model.UUID{3})
+	params, _, err := eventParams(org, uuid.UUID{3}, []model.Event{{
+		ID: model.NewEventID(model.UUID{1}), OrgID: org, MessageID: model.NewMessageID(model.UUID{2}),
+		Type: model.EventSent, Recipient: "a@example.org", OccurredAt: time.Unix(1, 0),
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, keptStatuses(model.RecipientSent), params[0].KeptStatuses)
+}

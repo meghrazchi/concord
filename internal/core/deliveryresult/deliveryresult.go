@@ -396,6 +396,9 @@ func (w *writer) event(r *Result, m *model.Message, rcpt string, at time.Time) (
 		ev.Detail = detail("complaint", strings.ToLower(strings.TrimSpace(r.FeedbackType)))
 		return ev, nil
 	case KindTransientFailure:
+		// The timeline shows the deferral, but the recipient stays "sent"
+		// (model.RecipientStatus.Replaces): the MTA owns its retries, and
+		// the outbox must not inject the recipient again.
 		ev.Type = model.EventDeferred
 		return failure(ev, r, "")
 	case KindExpiration:

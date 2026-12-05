@@ -234,12 +234,24 @@ func eventParams(orgID model.OrgID, org uuid.UUID, events []model.Event) ([]stor
 		}
 		status, changes := e.Type.RecipientStatus()
 		params[i] = storedb.AppendEventParams{
-			NewStatus: string(status), SmtpCode: nullCode(e.SMTPCode), ChangesStatus: changes,
+			NewStatus: string(status), KeptStatuses: keptStatuses(status), SmtpCode: nullCode(e.SMTPCode), ChangesStatus: changes,
 			OrgID: org, ID: id, MessageID: msg, EventType: string(e.Type), Recipient: e.Recipient,
 			Detail: e.Detail, OccurredAt: e.OccurredAt,
 		}
 	}
 	return params, messages, nil
+}
+
+// keptStatuses returns the recipient statuses an event moving a recipient
+// to status may not replace.
+func keptStatuses(status model.RecipientStatus) []string {
+	kept := []string{}
+	for _, cur := range model.RecipientStatuses() {
+		if !status.Replaces(cur) {
+			kept = append(kept, string(cur))
+		}
+	}
+	return kept
 }
 
 func toEvent(r *storedb.MessageEvent) model.Event {

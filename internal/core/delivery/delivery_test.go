@@ -45,6 +45,9 @@ type fakeTransport struct {
 	err   error
 	calls []transport.Envelope
 	msgs  [][]byte
+	// during, when set, runs inside Send (results the MTA reports while
+	// the dispatcher is still injecting).
+	during func(env transport.Envelope)
 }
 
 func (f *fakeTransport) Send(_ context.Context, env transport.Envelope, msg []byte) ([]transport.Result, error) {
@@ -55,6 +58,9 @@ func (f *fakeTransport) Send(_ context.Context, env transport.Envelope, msg []by
 	}
 	f.calls = append(f.calls, env)
 	f.msgs = append(f.msgs, msg)
+	if f.during != nil {
+		f.during(env)
+	}
 	out := make([]transport.Result, len(env.To))
 	for i, to := range env.To {
 		r := transport.Result{Recipient: to, Outcome: transport.OutcomeSent, Code: 250}
@@ -366,4 +372,52 @@ func TestDispatchOrganizationUnavailable(t *testing.T) {
 	err := f.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Empty(t, f.transport.calls)
+}
+
+// mtaEvent is an event as DeliveryEventService records it.
+func mtaEvent(typ model.EventType, rcpt string, n byte, at time.Time) model.Event {
+	return model.Event{
+		ID: model.NewEventID(model.UUID{0xee, n}), OrgID: orgID, MessageID: msgID, Type: typ,
+		Recipient: rcpt, SMTPCode: 250, OccurredAt: at,
+	}
+}
+
+// TestMTAResultDuringDispatchIsKept guards the race between the
+// dispatcher's "sent" events, stamped after every recipient was injected,
+// and MTA results recorded meanwhile.
+func TestMTAResultDuringDispatchIsKept(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, true)
+	f.message(t, liveCred, "ana@example.org", "bo@example.org")
+	f.transport.during = func(transport.Envelope) {
+		// KumoMTA delivers ana while bo is still being injected.
+		require.NoError(t, f.store.AppendEvents(context.Background(), orgID, []model.Event{
+			mtaEvent(model.EventDelivered, "ana@example.org", 1, t0.Add(time.Second)),
+		}))
+		f.clock.Advance(2 * time.Second)
+	}
+	require.NoError(t, f.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional))
+	assert.Equal(t, map[string]model.RecipientStatus{
+		"ana@example.org": model.RecipientDelivered, "bo@example.org": model.RecipientSent,
+	}, f.statuses(t))
+}
+
+// TestMTADeferralIsNotInjectedAgain guards against a second copy: a
+// recipient the MTA deferred is in the MTA's retry queue, so an outbox retry
+// for another recipient must not inject it again.
+func TestMTADeferralIsNotInjectedAgain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, true)
+	f.message(t, liveCred, "later@example.org", "bo@example.org")
+	d := f.dispatcher(t)
+	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
+	f.clock.Advance(time.Minute)
+	require.NoError(t, f.store.AppendEvents(t.Context(), orgID, []model.Event{
+		mtaEvent(model.EventDeferred, "bo@example.org", 2, f.clock.Now()),
+	}))
+	assert.Equal(t, model.RecipientSent, f.statuses(t)["bo@example.org"])
+	f.clock.Advance(time.Minute)
+	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
+	require.Len(t, f.transport.calls, 2)
+	assert.Equal(t, []string{"later@example.org"}, f.transport.calls[1].To, "only the core's own deferral is retried")
 }
