@@ -70,6 +70,7 @@ next one.
 | Bypassed hook or gate | CI catches what a local hook would have caught | Hooks installed by `make setup`; preflight on pre-push; never bypass |
 | Scanner false positive | Secret or lint scanner flags test data | Synthetic fixtures; a pinned, fingerprinted exception |
 | Generated or lock file drift | Generated code or go.sum is out of date | Regenerate, then a diff check in preflight |
+| Tools disagree | A linter rejects what a formatter produces (tabs from gofmt in Markdown code blocks) | Configure the linter to accept the formatter's output for the whole class, not per file |
 | Test asserts assumed behavior | A new test fails against correct code | Assert against the documented contract (API.md, proto), not memory |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because
