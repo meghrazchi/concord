@@ -1,0 +1,391 @@
+// Package domain is the sending-domain use case: it registers customer
+// domains with fresh DKIM keys, returns the DNS plan the customer publishes
+// (docs/DNS.md §2), and verifies the published records through a
+// ports.Resolver, moving the domain between pending, active and
+// degraded_dns.
+//
+// DKIM private keys (RSA-2048 and Ed25519, dual signing) are generated per
+// domain, sealed with the ports.KeyManager bound to model.DKIMKeyAAD and
+// never leave the Mail Core in clear.
+package domain
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+)
+
+// Idempotency operation and audit action names.
+const (
+	OperationCreate = "domain.create"
+	ActionCreate    = "domain.create"
+	ActionVerify    = "domain.verify"
+)
+
+// VerifyTimeout bounds all DNS lookups of one verification.
+const VerifyTimeout = 20 * time.Second
+
+const verifyTokenBytes = 20
+
+var tokenEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+
+// Deps are the dependencies of Service.
+type Deps struct {
+	// Domains reads domains outside transactions.
+	Domains ports.DomainStore
+	// Tx runs writes atomically with their audit events.
+	Tx ports.Transactor
+	// Idempotency reserves idempotency keys of Create.
+	Idempotency ports.IdempotencyStore
+	// Keys seals DKIM private keys. When nil, Create fails with
+	// model.ErrUnavailable.
+	Keys ports.KeyManager
+	// Resolver looks records up for Verify. When nil, Verify fails with
+	// model.ErrUnavailable.
+	Resolver ports.Resolver
+	// IDs generates domain IDs.
+	IDs ports.IDGenerator
+	// Clock is the time source.
+	Clock ports.Clock
+	// Audit records create and verify events.
+	Audit *audit.Recorder
+	// Logger receives operational messages.
+	Logger *slog.Logger
+	// Config holds the platform DNS values (defaults fill empty fields).
+	Config Config
+	// KeyGen generates DKIM keys (GenerateKeys when nil).
+	KeyGen KeyGenerator
+}
+
+// Service is the domain use case. It is safe for concurrent use.
+type Service struct {
+	domains  ports.DomainStore
+	tx       ports.Transactor
+	keys     ports.KeyManager
+	resolver ports.Resolver
+	ids      ports.IDGenerator
+	clock    ports.Clock
+	audit    *audit.Recorder
+	log      *slog.Logger
+	cfg      Config
+	keyGen   KeyGenerator
+	once     audit.Idempotent
+	random   io.Reader
+	platform []string
+}
+
+// New returns the domain service.
+func New(d Deps) (*Service, error) {
+	if d.Domains == nil || d.Tx == nil || d.Idempotency == nil || d.IDs == nil || d.Clock == nil || d.Audit == nil || d.Logger == nil {
+		return nil, errors.New("domain: Domains, Tx, Idempotency, IDs, Clock, Audit and Logger are required")
+	}
+	cfg := d.Config.withDefaults()
+	if d.KeyGen == nil {
+		d.KeyGen = GenerateKeys
+	}
+	s := &Service{
+		domains: d.Domains, tx: d.Tx, keys: d.Keys, resolver: d.Resolver, ids: d.IDs, clock: d.Clock,
+		audit: d.Audit, log: d.Logger, cfg: cfg, keyGen: d.KeyGen, random: rand.Reader,
+		once: audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock},
+	}
+	for _, host := range append([]string{cfg.SPFInclude, cfg.ReturnPathHost, cfg.MTASTSHost}, cfg.MXHosts...) {
+		s.platform = append(s.platform, registrable(host))
+	}
+	return s, nil
+}
+
+// Config returns the effective DNS configuration.
+func (s *Service) Config() Config { return s.cfg }
+
+// CreateInput names a domain to register.
+type CreateInput struct {
+	// Name is the domain (U-label or A-label).
+	Name string
+	// IdempotencyKey makes retries return the same domain (optional).
+	IdempotencyKey string
+}
+
+// Create registers a pending domain for the caller's organization with a
+// verification token and DKIM keys, and returns it with its DNS plan.
+// Requires dns:write and an unbound principal.
+func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput) (model.Domain, []model.DNSRecord, error) {
+	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+		return model.Domain{}, nil, err
+	}
+	if p.DomainID != "" {
+		return model.Domain{}, nil, fmt.Errorf("a domain-bound key cannot add domains: %w", model.ErrPermissionDenied)
+	}
+	name, err := s.validateName(in.Name)
+	if err != nil {
+		return model.Domain{}, nil, err
+	}
+	if s.keys == nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: no key manager configured for DKIM keys: %w", model.ErrUnavailable)
+	}
+	var created model.Domain
+	var plan []model.DNSRecord
+	out, err := s.once.Run(ctx, p.OrgID, OperationCreate, in.IdempotencyKey, audit.RequestHash(name),
+		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
+			d, keys, err := s.provision(ctx, tx, p.OrgID, name, model.DomainPending)
+			if err != nil {
+				return "", nil, err
+			}
+			if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionCreate}); err != nil {
+				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
+			}
+			created, plan = d, s.cfg.Plan(d, keys)
+			return string(d.ID), nil, nil
+		})
+	if err != nil {
+		return model.Domain{}, nil, err //nolint:wrapcheck // use-case errors are returned unchanged
+	}
+	if out.Replayed {
+		return s.planOf(ctx, p.OrgID, model.DomainID(out.ResourceID))
+	}
+	return created, plan, nil
+}
+
+func (s *Service) validateName(raw string) (string, error) {
+	name, err := NormalizeName(raw)
+	if err != nil {
+		return "", err
+	}
+	for _, base := range s.platform {
+		if within(name, base) {
+			return "", model.Invalid("name", "is a platform domain")
+		}
+	}
+	return name, nil
+}
+
+// Provision creates domain name for orgID through tx with fresh DKIM keys,
+// in the given status (pending for customers; active only for the dev seed).
+// It is a platform operation: no principal check and no audit event.
+func (s *Service) Provision(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, error) {
+	name, err := s.validateName(name)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	if s.keys == nil {
+		return model.Domain{}, fmt.Errorf("domain: no key manager configured for DKIM keys: %w", model.ErrUnavailable)
+	}
+	d, _, err := s.provision(ctx, tx, orgID, name, status)
+	return d, err
+}
+
+func (s *Service) provision(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, []model.DKIMKey, error) {
+	u, err := s.ids.NewUUID()
+	if err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: new id: %w", err)
+	}
+	token := make([]byte, verifyTokenBytes)
+	if _, err := io.ReadFull(s.random, token); err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: verify token: %w", err)
+	}
+	now := s.clock.Now()
+	d := model.Domain{
+		ID:           model.NewDomainID(u),
+		OrgID:        orgID,
+		Name:         name,
+		Status:       model.DomainPending,
+		VerifyToken:  tokenEncoding.EncodeToString(token),
+		DKIMSelector: "c" + now.UTC().Format("200601"),
+		CreatedAt:    now,
+	}
+	keys, err := s.sealKeys(ctx, d)
+	if err != nil {
+		return model.Domain{}, nil, err
+	}
+	if err := tx.Domains.CreateDomain(ctx, orgID, d); err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: create: %w", err)
+	}
+	for i := range keys {
+		if err := tx.Domains.PutDKIMKey(ctx, orgID, keys[i]); err != nil {
+			return model.Domain{}, nil, fmt.Errorf("domain: store dkim key: %w", err)
+		}
+	}
+	if status != model.DomainPending {
+		if d, err = tx.Domains.UpdateDomainStatus(ctx, orgID, d.ID, status, now); err != nil {
+			return model.Domain{}, nil, fmt.Errorf("domain: set status: %w", err)
+		}
+	}
+	return d, keys, nil
+}
+
+func (s *Service) sealKeys(ctx context.Context, d model.Domain) ([]model.DKIMKey, error) {
+	pairs, err := s.keyGen()
+	if err != nil {
+		return nil, fmt.Errorf("domain: dkim keys: %w", err)
+	}
+	defer func() {
+		for i := range pairs {
+			clear(pairs[i].PrivateKey)
+		}
+	}()
+	out := make([]model.DKIMKey, 0, len(pairs))
+	for _, kp := range pairs {
+		selector := selectorFor(d.DKIMSelector, kp.Algorithm)
+		sealed, err := s.keys.Encrypt(ctx, kp.PrivateKey, model.DKIMKeyAAD(d.OrgID, d.ID, selector, kp.Algorithm))
+		if err != nil {
+			return nil, fmt.Errorf("domain: seal dkim key: %w", err)
+		}
+		out = append(out, model.DKIMKey{
+			OrgID: d.OrgID, DomainID: d.ID, Selector: selector, Algorithm: kp.Algorithm,
+			PublicKey: kp.PublicKey, PrivateKeySealed: sealed, Status: model.DKIMKeyActive, CreatedAt: d.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+// Get returns one domain. Requires dns:read; a domain-bound principal only
+// sees its own domain.
+func (s *Service) Get(ctx context.Context, p model.Principal, rawID string) (model.Domain, error) {
+	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+		return model.Domain{}, err
+	}
+	return s.get(ctx, p, rawID)
+}
+
+func (s *Service) get(ctx context.Context, p model.Principal, rawID string) (model.Domain, error) {
+	id, err := model.ParseDomainID(strings.TrimSpace(rawID))
+	if err != nil {
+		return model.Domain{}, fmt.Errorf("domain: %w", err)
+	}
+	if p.DomainID != "" && id != p.DomainID {
+		return model.Domain{}, fmt.Errorf("domain: %w", model.ErrNotFound)
+	}
+	d, err := s.domains.GetDomain(ctx, p.OrgID, id)
+	if err != nil {
+		return model.Domain{}, fmt.Errorf("domain: get: %w", err)
+	}
+	return d, nil
+}
+
+// List returns the organization's domains, newest first. Requires dns:read; a
+// domain-bound principal only sees its own domain.
+func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRequest) (model.Page[model.Domain], error) {
+	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+		return model.Page[model.Domain]{}, err
+	}
+	if p.DomainID != "" {
+		if page.Cursor != "" {
+			return model.Page[model.Domain]{}, model.Invalid("page_token", "malformed cursor")
+		}
+		d, err := s.domains.GetDomain(ctx, p.OrgID, p.DomainID)
+		if errors.Is(err, model.ErrNotFound) {
+			return model.Page[model.Domain]{}, nil
+		}
+		if err != nil {
+			return model.Page[model.Domain]{}, fmt.Errorf("domain: list: %w", err)
+		}
+		return model.Page[model.Domain]{Items: []model.Domain{d}}, nil
+	}
+	out, err := s.domains.ListDomains(ctx, p.OrgID, page)
+	if err != nil {
+		return model.Page[model.Domain]{}, fmt.Errorf("domain: list: %w", err)
+	}
+	return out, nil
+}
+
+// GetDNSPlan returns the domain and the records to publish. Requires
+// dns:read.
+func (s *Service) GetDNSPlan(ctx context.Context, p model.Principal, rawID string) (model.Domain, []model.DNSRecord, error) {
+	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+		return model.Domain{}, nil, err
+	}
+	d, err := s.get(ctx, p, rawID)
+	if err != nil {
+		return model.Domain{}, nil, err
+	}
+	return s.planOf(ctx, p.OrgID, d.ID)
+}
+
+func (s *Service) planOf(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, []model.DNSRecord, error) {
+	d, err := s.domains.GetDomain(ctx, orgID, id)
+	if err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: get: %w", err)
+	}
+	keys, err := s.domains.ListDKIMKeys(ctx, orgID, id)
+	if err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: dkim keys: %w", err)
+	}
+	return d, s.cfg.Plan(d, keys), nil
+}
+
+// Verify checks every record of the domain's plan now, stores the results
+// and moves the domain between pending, active and degraded_dns. Requires
+// dns:write. Verification is naturally idempotent; a non-empty idempotency
+// key is only validated.
+func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempotencyKey string) (model.Domain, []model.DNSCheck, error) {
+	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+		return model.Domain{}, nil, err
+	}
+	if idempotencyKey != "" {
+		if err := model.ValidateIdempotencyKey(idempotencyKey); err != nil {
+			return model.Domain{}, nil, fmt.Errorf("domain: %w", err)
+		}
+	}
+	d, err := s.get(ctx, p, rawID)
+	if err != nil {
+		return model.Domain{}, nil, err
+	}
+	if s.resolver == nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: no DNS resolver configured: %w", model.ErrUnavailable)
+	}
+	_, plan, err := s.planOf(ctx, p.OrgID, d.ID)
+	if err != nil {
+		return model.Domain{}, nil, err
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, VerifyTimeout)
+	defer cancel()
+	now := s.clock.Now()
+	checks := newChecker(s.resolver, s.cfg, now).checkAll(lookupCtx, plan)
+	if err := ctx.Err(); err != nil {
+		return model.Domain{}, nil, fmt.Errorf("domain: verify: %w", err)
+	}
+	prev := d.Status
+	next := nextStatus(prev, checks)
+	err = s.tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		if err := tx.Domains.PutDNSChecks(ctx, p.OrgID, d.ID, checks); err != nil {
+			return fmt.Errorf("domain: store checks: %w", err)
+		}
+		if next != prev {
+			updated, err := tx.Domains.UpdateDomainStatus(ctx, p.OrgID, d.ID, next, now)
+			if err != nil {
+				return fmt.Errorf("domain: set status: %w", err)
+			}
+			d = updated
+		}
+		if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionVerify}); err != nil {
+			return err //nolint:wrapcheck // audit errors are already wrapped
+		}
+		return nil
+	})
+	if err != nil {
+		return model.Domain{}, nil, err //nolint:wrapcheck // errors are wrapped inside the transaction
+	}
+	if next != prev {
+		s.log.InfoContext(ctx, "domain status changed", "domain_id", string(d.ID), "from", string(prev), "to", string(next))
+	}
+	return d, checks, nil
+}
+
+func requireScope(p model.Principal, scope model.Scope) error {
+	if p.OrgID == "" {
+		return model.ErrUnauthenticated
+	}
+	if !p.HasScope(scope) {
+		return model.ErrPermissionDenied
+	}
+	return nil
+}

@@ -1,0 +1,64 @@
+package domain
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/meghrazchi/concord/internal/core/model"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+func TestPlanGolden(t *testing.T) {
+	t.Parallel()
+	d := model.Domain{
+		ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com",
+		Status: model.DomainPending, VerifyToken: "abcdefghijklmnopqrstuvwxyz234567", DKIMSelector: "c202612", CreatedAt: epoch,
+	}
+	keys := []model.DKIMKey{
+		{Selector: "c202612", Algorithm: model.DKIMRSASHA256, PublicKey: bytes.Repeat([]byte{0x30}, 12), Status: model.DKIMKeyActive},
+		{Selector: "c202612e", Algorithm: model.DKIMEd25519SHA256, PublicKey: bytes.Repeat([]byte{0x11}, 32), Status: model.DKIMKeyActive},
+		{Selector: "c202609", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{1, 2, 3}, Status: model.DKIMKeyRetired},
+	}
+	type goldenRecord struct {
+		Purpose  string `json:"purpose"`
+		Type     string `json:"type"`
+		Name     string `json:"name"`
+		Value    string `json:"value"`
+		Priority uint16 `json:"priority"`
+		TTL      uint32 `json:"ttl"`
+		Required bool   `json:"required"`
+	}
+	plan := Config{}.withDefaults().Plan(d, keys)
+	records := make([]goldenRecord, 0, len(plan))
+	for _, r := range plan {
+		records = append(records, goldenRecord{string(r.Purpose), string(r.Type), r.Name, r.Value, r.Priority, r.TTL, r.Required})
+	}
+	got, err := json.MarshalIndent(records, "", "  ")
+	require.NoError(t, err)
+	got = append(got, '\n')
+	path := filepath.Join("testdata", "plan.golden")
+	if *update {
+		require.NoError(t, os.WriteFile(path, got, 0o600))
+	}
+	want, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
+}
+
+func TestConfigDefaults(t *testing.T) {
+	t.Parallel()
+	c := Config{SPFInclude: "SPF.Example.Net.", MXHosts: []string{"in.example.net"}, TTL: 300}.withDefaults()
+	assert.Equal(t, "spf.example.net", c.SPFInclude)
+	assert.Equal(t, []string{"in.example.net"}, c.MXHosts)
+	assert.Equal(t, uint32(300), c.TTL)
+	assert.Equal(t, DefaultConfig().ReturnPathHost, c.ReturnPathHost)
+	assert.Equal(t, DefaultConfig().DMARCRUA, c.DMARCRUA)
+}
