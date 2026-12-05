@@ -28,6 +28,9 @@ exclude:
     - ^cmd/.*/main\.go$
     - _string\.go$
     - ^test/
+    # Runnable samples and test-only helpers are not product code.
+    - ^examples/
+    - (^|/)pgtest/
 
 # Diff gate (total may not drop > 0.5 points vs main): enable in Phase 0 once the `coverage`
 # job on main uploads a baseline profile artifact that PR runs download as `base.out`:
