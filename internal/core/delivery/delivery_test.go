@@ -45,11 +45,16 @@ type fakeTransport struct {
 	err   error
 	calls []transport.Envelope
 	msgs  [][]byte
+	// onSend, when set, runs with the send's context before it answers.
+	onSend func(ctx context.Context)
 }
 
-func (f *fakeTransport) Send(_ context.Context, env transport.Envelope, msg []byte) ([]transport.Result, error) {
+func (f *fakeTransport) Send(ctx context.Context, env transport.Envelope, msg []byte) ([]transport.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onSend != nil {
+		f.onSend(ctx)
+	}
 	if f.err != nil {
 		return nil, f.err
 	}

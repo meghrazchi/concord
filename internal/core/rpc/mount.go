@@ -3,11 +3,20 @@ package rpc
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"connectrpc.com/connect"
 
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/platform/mailq"
 )
+
+// DeliveryWriteTimeout is the write deadline of a DeliveryService request.
+// It replaces the server-wide WriteTimeout (30 s by default) for that
+// route only, because a delivery may legitimately take up to
+// mailq.MaxDeliverCallTimeout: over HTTP/2 the server timeout would reset
+// the stream and cancel the delivery mid-SMTP.
+const DeliveryWriteTimeout = mailq.MaxDeliverCallTimeout + 30*time.Second
 
 // DefaultReadMaxBytes bounds one MessageService request message (raw
 // submissions arrive in 1 MiB frames; a SendMessage with attachments stays
@@ -88,7 +97,22 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 		svc = append(svc, connect.WithReadMaxBytes(IdentityReadMaxBytes))
 		svc = append(svc, opts...)
 		svc = append(svc, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuth}))
-		mux.Handle(corev1connect.NewDeliveryServiceHandler(s.Delivery, svc...))
+		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, svc...)
+		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
 	}
 	return nil
+}
+
+// withWriteDeadline sets the write deadline of every request of h to d from
+// its start, overriding the server's WriteTimeout. A writer that cannot set
+// deadlines keeps the server's.
+func withWriteDeadline(h http.Handler, d time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil {
+			// Unsupported writer: the server's WriteTimeout applies.
+			h.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }

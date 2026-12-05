@@ -10,6 +10,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/platform/mailq"
 )
 
 // WorkerService is the service principal allowed to call DeliveryService.
@@ -73,6 +74,10 @@ func (h *DeliveryHandler) DeliverMessage(ctx context.Context, req *connect.Reque
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	attempt := int(min(m.GetAttempt(), math.MaxInt32))
+	// Never run past the bound the route is served for (the worker sets a
+	// shorter deadline; a caller without one is capped here).
+	ctx, cancel := context.WithTimeout(ctx, mailq.MaxDeliverCallTimeout)
+	defer cancel()
 	res, err := h.uc.Deliver(ctx, orgID, id, DeliveryAttempt{Number: attempt, Final: m.GetFinalAttempt()})
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)

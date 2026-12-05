@@ -107,3 +107,46 @@ func TestDeliverGiveUpFailure(t *testing.T) {
 	_, err := d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 8, Final: true})
 	require.ErrorIs(t, err, model.ErrUnavailable, "the store failed while giving up")
 }
+
+// ctxCheckingStore fails AppendEvents on a done context, as a database
+// driver does.
+type ctxCheckingStore struct {
+	ports.MessageStore
+}
+
+func (s ctxCheckingStore) AppendEvents(ctx context.Context, orgID model.OrgID, events []model.Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.MessageStore.AppendEvents(ctx, orgID, events)
+}
+
+// TestDeliverRecordsAfterCallerGaveUp is the regression for a relay that
+// accepted the message just as the caller's deadline ended: the outcome
+// must still be recorded, or the next attempt sends it again. The
+// transport also stops before the caller's deadline to leave time for it.
+func TestDeliverRecordsAfterCallerGaveUp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, true)
+	f.message(t, liveCred, "ana@example.org")
+	f.deps.Messages = ctxCheckingStore{f.store}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	callerDeadline, _ := ctx.Deadline()
+	var sendDeadline time.Time
+	f.transport.onSend = func(sctx context.Context) {
+		sendDeadline, _ = sctx.Deadline()
+		cancel() // the caller gives up while the relay answers
+	}
+	r, err := f.dispatcher(t).Deliver(ctx, orgID, msgID, delivery.Attempt{Number: 1})
+	require.NoError(t, err)
+	assert.Equal(t, 1, r.Sent)
+	assert.Equal(t, model.RecipientSent, f.statuses(t)["ana@example.org"], "the send was recorded")
+	assert.WithinDuration(t, callerDeadline.Add(-10*time.Second), sendDeadline, time.Second,
+		"the transport ends before the caller's deadline")
+
+	// Another attempt sends nothing.
+	_, err = f.dispatcher(t).Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 2})
+	require.NoError(t, err)
+	assert.Len(t, f.transport.calls, 1)
+}

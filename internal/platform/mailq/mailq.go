@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Stream names.
@@ -49,6 +50,12 @@ const maxToken = 128
 
 // ErrInvalid reports a malformed lane, identifier or envelope.
 var ErrInvalid = errors.New("mailq: invalid")
+
+// MaxDeliverCallTimeout bounds one DeliveryService.DeliverMessage call.
+// concord-worker refuses a longer CONCORD_WORKER_CALL_TIMEOUT, and the core
+// serves DeliveryService with a write deadline beyond it, so a slow delivery
+// is never cut short by the core's server timeouts.
+const MaxDeliverCallTimeout = 5 * time.Minute
 
 // Valid reports whether l is a known lane.
 func (l Lane) Valid() bool { return l == LaneTx || l == LaneMkt }
