@@ -10,12 +10,12 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 )
 
-func newServeMux() *http.ServeMux { return http.NewServeMux() }
+func newIdentServeMux() *http.ServeMux { return http.NewServeMux() }
 
-// newMux serves a CredentialService whose use cases are never reached.
-func newMux(t *testing.T, auth rpc.Authenticator) *httptest.Server {
+// newIdentMux serves a CredentialService whose use cases are never reached.
+func newIdentMux(t *testing.T, auth rpc.Authenticator) *httptest.Server {
 	t.Helper()
-	mux := newServeMux()
+	mux := newIdentServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{Authenticator: auth, Credentials: rpc.NewCredentialHandler(nil, nil)}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

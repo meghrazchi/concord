@@ -28,26 +28,26 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clock"
 )
 
-var epoch = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+var identEpoch = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
 var (
-	keysOnce sync.Once
-	keyPairs []domain.KeyPair
-	errKeys  error
+	identKeysOnce sync.Once
+	identKeyPairs []domain.KeyPair
+	errIdentKeys  error
 )
 
-func testKeys() ([]domain.KeyPair, error) {
-	keysOnce.Do(func() { keyPairs, errKeys = domain.GenerateKeys() })
-	out := make([]domain.KeyPair, len(keyPairs))
-	for i, kp := range keyPairs {
+func identTestKeys() ([]domain.KeyPair, error) {
+	identKeysOnce.Do(func() { identKeyPairs, errIdentKeys = domain.GenerateKeys() })
+	out := make([]domain.KeyPair, len(identKeyPairs))
+	for i, kp := range identKeyPairs {
 		out[i] = domain.KeyPair{Algorithm: kp.Algorithm, PublicKey: bytes.Clone(kp.PublicKey), PrivateKey: bytes.Clone(kp.PrivateKey)}
 	}
-	return out, errKeys
+	return out, errIdentKeys
 }
 
-// stack is a Mail Core identity server over the memory store, served by
+// identStack is a Mail Core identity server over the memory store, served by
 // httptest and reached through real Connect clients.
-type stack struct {
+type identStack struct {
 	t        *testing.T
 	store    *memory.Store
 	resolver *static.Resolver
@@ -64,11 +64,11 @@ type stack struct {
 	messages     corev1connect.MessageServiceClient
 }
 
-func newStack(t *testing.T) *stack {
+func newIdentStack(t *testing.T) *identStack {
 	t.Helper()
 	m := memory.New()
 	s := m.Stores()
-	clk := clock.NewManual(epoch)
+	clk := clock.NewManual(identEpoch)
 	ids := idgen.New(clk)
 	log := slog.New(slog.DiscardHandler)
 	km, err := keysmemory.New(nil)
@@ -85,7 +85,7 @@ func newStack(t *testing.T) *stack {
 	r := static.New()
 	doms, err := domain.New(domain.Deps{
 		Domains: s.Domains, Tx: m, Idempotency: s.Idempotency, Keys: km, Resolver: r, IDs: ids, Clock: clk,
-		Audit: rec, Logger: log, KeyGen: testKeys,
+		Audit: rec, Logger: log, KeyGen: identTestKeys,
 	})
 	require.NoError(t, err)
 	sups, err := suppression.New(suppression.Deps{
@@ -100,12 +100,12 @@ func newStack(t *testing.T) *stack {
 		Domains:       rpc.NewDomainHandler(doms, log),
 		Suppressions:  rpc.NewSuppressionHandler(sups, nil),
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
-		Messages:      fakeMessages{},
+		Messages:      identFakeMessages{},
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	st := &stack{
+	st := &identStack{
 		t: t, store: m, resolver: r, creds: creds,
 		credentials:  corev1connect.NewCredentialServiceClient(srv.Client(), srv.URL),
 		domains:      corev1connect.NewDomainServiceClient(srv.Client(), srv.URL),
@@ -129,8 +129,8 @@ func newStack(t *testing.T) *stack {
 	return st
 }
 
-// authed wraps msg in a request carrying key as a bearer token.
-func authed[T any](key string, msg *T) *connect.Request[T] {
+// identAuthed wraps msg in a request carrying key as a bearer token.
+func identAuthed[T any](key string, msg *T) *connect.Request[T] {
 	req := connect.NewRequest(msg)
 	if key != "" {
 		authn.SetBearerToken(req.Header(), key)
