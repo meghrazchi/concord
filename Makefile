@@ -94,7 +94,7 @@ mutation:
 
 ## images-local: build all service images into the local Docker daemon
 images-local:
-	$(KO) build --bare=false --platform=linux/$(shell go env GOARCH) ./cmd/*
+	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) ./cmd/*
 
 ## dev: start the local stack with live services
 dev: images-local compose-up compose-wait

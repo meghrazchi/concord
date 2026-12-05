@@ -29,13 +29,13 @@ go run ./cmd/core        # Mail Core with the in-memory store: public :8080, adm
 curl -s localhost:9090/readyz   # {"status":"ok","checks":{"store":"ok"}}
 ```
 
-Planned (the compose stack does not exist yet):
+The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, SMTP, PostgreSQL, and Mailpit:
 
 ```bash
-make dev          # compose stack + all services with live reload; ready in under 60 s
+make dev          # build ko images, start the compose stack, wait for /readyz
 ```
 
-`make dev` starts PostgreSQL, NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS (a local authoritative server for test zones), and Mailpit, runs migrations, seeds a demo organization, and prints its credentials.
+The fuller stack below (NATS, Valkey, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
 
 | URL | What |
 | :--- | :--- |
@@ -65,7 +65,7 @@ make compose-logs
 make compose-down   # stop and delete volumes
 ```
 
-`make dev` builds the ko images (`ko.local/github.com/meghrazchi/concord/cmd/<service>:latest`; override the prefix with `CONCORD_IMAGE_PREFIX`), starts the stack, and `scripts/wait-healthy.sh` polls each service's admin `/readyz` from the host, because the images have no shell for container healthchecks. The one-shot `migrate` service runs `concordctl migrate up` as the `concord_migrator` role before the core starts, which then serves as `concord_app` (no `BYPASSRLS`).
+`make dev` builds the ko images (`ko.local/github.com/meghrazchi/concord/cmd/<service>:latest`, because `make images-local` passes `--preserve-import-paths` to ko; override the prefix with `CONCORD_IMAGE_PREFIX`), starts the stack, and `scripts/wait-healthy.sh` polls each service's admin `/readyz` from the host, because the images have no shell for container healthchecks. The one-shot `migrate` service runs `concordctl migrate up` as the `concord_migrator` role before the core starts, which then serves as `concord_app` (no `BYPASSRLS`).
 
 | URL / address | What |
 | :--- | :--- |
@@ -76,7 +76,7 @@ make compose-down   # stop and delete volumes
 | `http://localhost:8025` | Mailpit UI; SMTP on `localhost:1025` |
 | `localhost:5432` | PostgreSQL (`postgres` / `postgres_dev_only`; roles `concord_migrator`, `concord_app`) |
 
-**Dev seed.** The core seeds one credential with every scope and a domain that is already active (`CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN`). Both are dev only and ignored outside `CONCORD_ENV=dev`:
+**Dev seed.** The core seeds one credential with every scope and a domain that is already active (`CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN`). Both are dev only. The core is expected to refuse them when `CONCORD_ENV` is not `dev` (this guard belongs to the core module; verify it before relying on it):
 
 ```bash
 export CONCORD_KEY=concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow

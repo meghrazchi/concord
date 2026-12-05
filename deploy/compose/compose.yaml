@@ -1,5 +1,5 @@
 # Local development stack (ADR-017). Started by `make dev`; images come from
-# `make images-local` (ko, KO_DOCKER_REPO=ko.local, non-bare names).
+# `make images-local` (ko, KO_DOCKER_REPO=ko.local, preserved import paths, ko -P).
 #
 # DEV ONLY. Every secret below is a public development value. Nothing here is
 # reachable from outside your machine: all ports bind to 127.0.0.1, and every
@@ -9,6 +9,7 @@ name: concord
 x-service: &service
   restart: unless-stopped
   read_only: true
+  tmpfs: [/tmp]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
 

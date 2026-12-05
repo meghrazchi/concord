@@ -23,6 +23,8 @@ umask 077
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
   -keyout "$out/tls.key" -out "$out/tls.crt" -days 365 \
   -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" >/dev/null 2>&1
-# The container runs as a non-root user and must be able to read the files.
+# The container runs as a non-root user (uid 65532) that is neither the owner
+# nor in the owner's group, so the dev key must be world-readable. DEV ONLY:
+# the directory is git-ignored and the certificate is self-signed.
 chmod 644 "$out/tls.crt" "$out/tls.key"
 echo "dev-tls: wrote $out/tls.crt and $out/tls.key (self-signed, dev only)"
