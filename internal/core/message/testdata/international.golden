@@ -1,0 +1,16 @@
+From: =?utf-8?q?Caf=C3=A9_M=C3=BCller?= <billing@acme.com>
+To: <ana@example.org>
+Cc: <carl@example.org>
+Subject:
+ =?utf-8?q?Ihre_Bestellung_bei_Caf=C3=A9_M=C3=BCller_ist_unterwegs_und_kom?=
+ =?utf-8?q?mt_bald_an,_vielen_Dank_f=C3=BCr_Ihren_Einkauf?=
+Date: Sat, 05 Dec 2026 10:00:00 +0000
+Message-ID: <msg_01M92TAW80E41861050R3GG28A@acme.com>
+MIME-Version: 1.0
+Reply-To: "Support" <support@acme.com>, <sales@acme.com>
+X-Campaign: =?utf-8?q?Winter_=E2=98=83_sale?=
+X-Entity-Ref-ID: order-1042
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Thanks for your order.

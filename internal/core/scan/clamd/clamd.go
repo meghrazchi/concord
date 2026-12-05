@@ -196,11 +196,11 @@ func readReply(conn io.Reader) (string, error) {
 // parseReply interprets "stream: OK", "stream: <sig> FOUND" and
 // "<text> ERROR".
 func parseReply(reply string) (ports.ScanResult, error) {
-	body := strings.TrimPrefix(reply, "stream: ")
+	body, stream := strings.CutPrefix(reply, "stream: ")
 	switch {
-	case body == "OK":
+	case stream && body == "OK":
 		return ports.ScanResult{Clean: true}, nil
-	case strings.HasSuffix(body, " FOUND"):
+	case stream && strings.HasSuffix(body, " FOUND"):
 		sig := sanitize(strings.TrimSuffix(body, " FOUND"))
 		return ports.ScanResult{Clean: false, Signature: sig}, nil
 	case strings.Contains(body, "size limit exceeded"):
