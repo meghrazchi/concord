@@ -65,8 +65,9 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "go build + vet" sh -c 'go build ./... && go vet ./...'
   step "golangci-lint" "$tool" golangci-lint run ./...
   step "unit tests (-race)" go test -short -race -shuffle=on -count=1 ./...
-  # Packages this branch changed (existing directories only).
-  fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | while read -r d; do [[ -d "$d" ]] && echo "./$d"; done | tr '\n' ' ' || true)"
+  # Packages this branch changed that build without tags (one definition,
+  # shared with CI's stress step).
+  fuzz_pkgs="$("$root/scripts/changed-go-packages.sh" "$base")"
   if [[ -n "$fuzz_pkgs" ]]; then
     # Repeat their tests in random order: one run misses tests that depend
     # on ordering, timing or map iteration.
@@ -84,6 +85,8 @@ if touches '^internal/core/store/postgres/migrations/|^\.github/workflows/ci\.ym
     "$tool" squawk internal/core/store/postgres/migrations/*.sql
   }
   step "squawk (migrations)" migrations_linted
+  # goose refuses migrations numbered below the database's version.
+  step "migration order" "$root/scripts/check-migration-order.sh" "$base"
 fi
 if touches '^internal/core/store/postgres/(migrations|queries|storedb)/|^sqlc\.yaml$'; then
   step "sqlc code is current" sh -c 'go tool sqlc vet && go tool sqlc generate && git diff --exit-code -- internal/core/store/postgres/storedb/'

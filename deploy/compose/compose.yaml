@@ -16,6 +16,9 @@ x-service: &service
 # DEV ONLY service token concord-worker presents to the core's service-only
 # RPCs (DeliveryService, and DeliveryEventService with compose.kumomta.yaml).
 x-worker-token: &worker-token "concord-dev-worker-token-not-for-prod"   # gitleaks:allow
+# DEV ONLY service token concord-api's console adapter presents to the core's
+# IdentityService (CONCORD_CONSOLE_TOKEN); it must differ from the worker's.
+x-console-token: &console-token "concord-dev-console-token-not-for-prod"   # gitleaks:allow
 
 x-env-common: &env-common
   CONCORD_ENV: dev
@@ -135,6 +138,15 @@ services:
       # example.test never resolves, so the DNS drift loop would degrade the
       # seed domain and block sending; verify domains on demand instead.
       CONCORD_DNS_RECONCILE: "false"
+      # Console identity plane: users and sessions live in platform tables
+      # only concord_identity reaches. Identity mail (verification, reset,
+      # invitations) is sent as the dev seed organization (its ID is derived
+      # from the seed key) from the seed domain, so it lands in Mailpit.
+      CONCORD_CONSOLE_TOKEN: *console-token
+      CONCORD_IDENTITY_DATABASE_URL: postgres://concord_identity:concord_identity_dev@postgres:5432/concord?sslmode=disable
+      CONCORD_IDENTITY_MAIL_ORG_ID: org_5BWR8G4K1CHW192MEX8TT8KTB6
+      CONCORD_IDENTITY_MAIL_FROM: no-reply@example.test
+      CONCORD_CONSOLE_URL: http://localhost:8080
     ports:
       - "127.0.0.1:8082:8080"
       - "127.0.0.1:9090:9090"
@@ -170,6 +182,8 @@ services:
       <<: *env-common
       CONCORD_SERVICE_NAME: concord-api
       CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_CONSOLE_TOKEN: *console-token
+      CONCORD_CONSOLE_ORIGIN: http://localhost:8080
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:9091:9090"

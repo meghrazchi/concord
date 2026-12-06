@@ -294,6 +294,10 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 			_, err := s.audit.RecordEvent(ctx, identAuthed(k, &corev1.RecordEventRequest{Action: "test.call"}))
 			return err
 		}},
+		{"GetUsage", "usage:read", func(ctx context.Context, k string) error {
+			_, err := s.usage.GetUsage(ctx, identAuthed(k, &corev1.GetUsageRequest{}))
+			return err
+		}},
 		{"SubmitMessage", "", func(ctx context.Context, k string) error {
 			stream := s.messages.SubmitMessage(ctx)
 			if k != "" {

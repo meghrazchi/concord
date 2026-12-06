@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["domain"],
+  "properties": {
+    "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "description": "Domain name (for example acme.com) or domain ID (dom_...)."
+    },
+    "dry_run": {
+      "type": "boolean",
+      "default": true,
+      "description": "Report the changes without writing them (default true). Set false only after the user approved the dry run."
+    },
+    "confirm": {
+      "type": "boolean",
+      "description": "Set true only after the user explicitly confirmed writing the records (needed when dry_run is false)."
+    }
+  }
+}

@@ -33,7 +33,7 @@
 | `internal/core/tenancy` | RLS isolation (integration, real PG), `WithTenantTx` resets context, system-role restrictions |
 | `internal/core/message` | Header injection, MIME golden files, size limits, idempotency, outbox fallback (NATS down via testcontainers pause) |
 | `internal/smtpd` | Fuzz command/DATA parser; smuggling vectors; STARTTLS required before AUTH; lockout; streaming backpressure |
-| `internal/dnsctl` | SPF lookup counter (fuzz + RFC 7208 test suite vectors), SPF merge, DKIM rotation state machine, libdns contract suite (PowerDNS container) |
+| `internal/core/domain`, `internal/core/dnsprovider`, `internal/core/dnszone` | SPF lookup counter; SPF merge table tests and fuzzing (`FuzzMergeSPF`); zone diff fuzzing that proves an apply never deletes a record Concord does not own (`FuzzDiffNeverDeletesForeignRecords`); `porttest.RunDNSZoneClientSuite` over the memory driver, a fake libdns provider and an `httptest` fake of the Cloudflare API; TXT quoting fuzz (`FuzzTXTRoundTrip`); credential never-leak tests over logs, errors and results; tenant isolation. Planned: DKIM rotation state machine, PowerDNS-backed contract runs |
 | `internal/inbox/search` | AST parser fuzz, filter compilation golden files, tenant token scoping |
 | `internal/tools` | Schema golden files (Anthropic/OpenAI/JSON Schema), scope and budget enforcement, untrusted-content wrapping, MCP conformance |
 | `internal/delivery` | Bounce classification table (RFC 3463 corpus), webhook HMAC verification, VERP encode/decode round-trip (fuzz) |

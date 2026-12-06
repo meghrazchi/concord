@@ -121,6 +121,15 @@ func (r *Recorder) RecordSystem(ctx context.Context, store ports.AuditStore, org
 	return r.append(ctx, store, orgID, model.ActorSystem, "system", e)
 }
 
+// RecordUser appends e for orgID with a console user as the actor
+// (membership and invitation changes made through a console session).
+func (r *Recorder) RecordUser(ctx context.Context, store ports.AuditStore, orgID model.OrgID, userID model.UserID, e Entry) (model.AuditEvent, error) {
+	if orgID == "" || userID == "" {
+		return model.AuditEvent{}, model.ErrUnauthenticated
+	}
+	return r.append(ctx, store, orgID, model.ActorUser, string(userID), e)
+}
+
 func (r *Recorder) append(ctx context.Context, store ports.AuditStore, orgID model.OrgID, actor model.ActorType, actorID string, e Entry) (model.AuditEvent, error) {
 	if err := e.Validate(); err != nil {
 		return model.AuditEvent{}, err

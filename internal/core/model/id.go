@@ -129,6 +129,10 @@ const (
 	PrefixAudit       = "aud"
 	PrefixWebhook     = "whk"
 	PrefixDelivery    = "whd"
+	PrefixUser        = "usr"
+	PrefixSession     = "ses"
+	PrefixInvitation  = "inv"
+	PrefixDNSConn     = "dnc"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -289,4 +293,66 @@ func ParseWebhookDeliveryID(s string) (WebhookDeliveryID, error) {
 // UUID returns the underlying UUID.
 func (id WebhookDeliveryID) UUID() (UUID, error) {
 	return parseID(PrefixDelivery, "delivery_id", string(id))
+}
+
+// UserID identifies a console user ("usr_..."). Users are platform rows:
+// one user can be a member of several organizations.
+type UserID string
+
+// NewUserID formats u as a UserID.
+func NewUserID(u UUID) UserID { return UserID(formatID(PrefixUser, u)) }
+
+// ParseUserID validates s and returns it as a UserID.
+func ParseUserID(s string) (UserID, error) {
+	return parseTyped[UserID](PrefixUser, "user_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id UserID) UUID() (UUID, error) { return parseID(PrefixUser, "user_id", string(id)) }
+
+// SessionID identifies a console session ("ses_..."). It is not the
+// session token: the ID is safe to show and to log, the token is a secret.
+type SessionID string
+
+// NewSessionID formats u as a SessionID.
+func NewSessionID(u UUID) SessionID { return SessionID(formatID(PrefixSession, u)) }
+
+// ParseSessionID validates s and returns it as a SessionID.
+func ParseSessionID(s string) (SessionID, error) {
+	return parseTyped[SessionID](PrefixSession, "session_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id SessionID) UUID() (UUID, error) { return parseID(PrefixSession, "session_id", string(id)) }
+
+// InvitationID identifies an organization invitation ("inv_...").
+type InvitationID string
+
+// NewInvitationID formats u as an InvitationID.
+func NewInvitationID(u UUID) InvitationID { return InvitationID(formatID(PrefixInvitation, u)) }
+
+// ParseInvitationID validates s and returns it as an InvitationID.
+func ParseInvitationID(s string) (InvitationID, error) {
+	return parseTyped[InvitationID](PrefixInvitation, "invitation_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id InvitationID) UUID() (UUID, error) {
+	return parseID(PrefixInvitation, "invitation_id", string(id))
+}
+
+// DNSConnectionID identifies a DNS provider connection ("dnc_...").
+type DNSConnectionID string
+
+// NewDNSConnectionID formats u as a DNSConnectionID.
+func NewDNSConnectionID(u UUID) DNSConnectionID { return DNSConnectionID(formatID(PrefixDNSConn, u)) }
+
+// ParseDNSConnectionID validates s and returns it as a DNSConnectionID.
+func ParseDNSConnectionID(s string) (DNSConnectionID, error) {
+	return parseTyped[DNSConnectionID](PrefixDNSConn, "connection_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id DNSConnectionID) UUID() (UUID, error) {
+	return parseID(PrefixDNSConn, "connection_id", string(id))
 }

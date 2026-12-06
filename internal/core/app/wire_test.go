@@ -312,3 +312,30 @@ func TestWireRunsTheDNSReconciler(t *testing.T) {
 	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
+
+// TestWireRunsTheUsageAggregator checks that the aggregator is wired when
+// enabled, that Start and stop run it, and that UsageService is served.
+func TestWireRunsTheUsageAggregator(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.UsageAggregator = true
+	cfg.UsageAggregatorInterval = 5 * time.Second
+	core, _ := wired(t, cfg)
+	require.NotNil(t, core.Usage)
+	require.NotNil(t, core.Aggregator)
+	assert.Equal(t, 5*time.Second, core.Aggregator.Config().Interval)
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	require.NoError(t, stop(t.Context()))
+
+	off, _ := wired(t, memoryConfig())
+	assert.Nil(t, off.Aggregator, "disabled by CONCORD_USAGE_AGGREGATOR=false")
+	assert.NotNil(t, off.Usage, "the read side is always served")
+
+	bad := memoryConfig()
+	bad.UsageAggregator = true
+	bad.UsageAggregatorBatch = -5
+	d, err := app.Build(t.Context(), bad, nil)
+	require.NoError(t, err)
+	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
+	require.ErrorIs(t, err, model.ErrInvalid)
+}

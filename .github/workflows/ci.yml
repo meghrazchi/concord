@@ -136,7 +136,11 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Migration order (added migrations numbered above the target branch's)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: ./scripts/check-migration-order.sh "${BASE_REF:+origin/$BASE_REF}"
       - name: squawk (PostgreSQL migration safety)
         uses: sbdchd/squawk-action@f972c01c35289cf7611464dae9a214bb84cce5e4 # v2.2.0
         with:
@@ -171,8 +175,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          pkgs=$(git diff --name-only "origin/$BASE_REF...HEAD" -- '*.go' | xargs -r -n1 dirname | sort -u |
-            while read -r d; do [ -d "$d" ] && echo "./$d"; done)
+          pkgs=$(scripts/changed-go-packages.sh "origin/$BASE_REF")
           if [ -n "$pkgs" ]; then
             # shellcheck disable=SC2086
             go test -short -race -shuffle=on -count=10 $pkgs

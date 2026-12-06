@@ -179,6 +179,14 @@ func TestRecorder(t *testing.T) {
 	assert.Equal(t, model.ActorSystem, ev.ActorType)
 	assert.Equal(t, "system", ev.ActorID)
 
+	uid := model.UserID("usr_01JE5Z3W3Q8V7K2N4M6P8R0T2V")
+	ev, err = r.RecordUser(ctx, f.stores.Audit, f.org, uid, audit.Entry{Action: "member.role_change"})
+	require.NoError(t, err)
+	assert.Equal(t, model.ActorUser, ev.ActorType)
+	assert.Equal(t, string(uid), ev.ActorID)
+	_, err = r.RecordUser(ctx, f.stores.Audit, f.org, "", audit.Entry{Action: "x"})
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
+
 	_, err = r.Record(ctx, f.stores.Audit, model.Principal{}, audit.Entry{Action: "x"})
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
 	_, err = r.Record(ctx, f.stores.Audit, f.principal(model.CredentialLive), audit.Entry{})

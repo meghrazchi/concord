@@ -415,18 +415,94 @@ type WebhookStore interface {
 	CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID, res model.WebhookResult) (model.WebhookDelivery, error)
 }
 
+// MaxMeterBatch bounds the messages and the events one MeterUsage call
+// rolls up (each).
+const MaxMeterBatch = 10000
+
+// UsageStore is the durable usage record (PLAN.md §3 block 17 usage_daily,
+// ADR-027): per organization, UTC day and stream. It is written only by
+// MeterUsage, which rolls the message ledger up into it; tenants can only
+// read it.
+//
+// Mapping to the PLAN.md usage_daily table: the counters are those of
+// model.UsageCounters (PLAN.md's accepted, delivered, bounced and
+// complained, plus messages, rejected, suppressed, size_bytes, sent and
+// deferred); storage_bytes is added with the mailbox storage snapshot.
+// messages and message_events gain a metered_at column that marks the rows
+// already counted.
+type UsageStore interface {
+	// MeterUsage counts up to limit messages and up to limit events that
+	// were not metered yet into the usage record and marks them metered, in
+	// one atomic step: a message adds to Messages and SizeBytes on the UTC
+	// day of its CreatedAt, an event adds to its counter
+	// (model.UsageCounters.CountEvent) on the UTC day of its OccurredAt,
+	// both under the message's stream. Every message and event is counted
+	// exactly once, however often MeterUsage runs and however many callers
+	// run it at once (concurrent calls skip each other's rows). Oldest rows
+	// are metered first. It serves the usage aggregator, a platform worker,
+	// and spans every organization (inside InTenantTx it only meters that
+	// organization's rows). Errors: ErrInvalid for limit <= 0 or a zero now.
+	MeterUsage(ctx context.Context, now time.Time, limit int) (model.MeterResult, error)
+	// ListUsage returns orgID's rows within filter, ordered by day, then
+	// stream. Days and streams without traffic have no row. Errors:
+	// ErrInvalid when filter is invalid (model.UsageFilter.Validate).
+	ListUsage(ctx context.Context, orgID model.OrgID, filter model.UsageFilter) ([]model.UsageDay, error)
+}
+
+// DNSConnectionStore persists DNS provider connections (ADR-016,
+// PLAN.md §3 dns_provider_connections): one per domain, its credentials
+// sealed by the caller. The contract suite is
+// porttest.RunDNSConnectionStoreSuite.
+type DNSConnectionStore interface {
+	// CreateDNSConnection stores a new connection (model.CheckDNSConnection
+	// rules). Errors: ErrConflict when the domain already has a connection or
+	// the ID exists; ErrNotFound when the domain does not exist in orgID;
+	// ErrInvalid for a malformed connection.
+	CreateDNSConnection(ctx context.Context, orgID model.OrgID, c model.DNSConnection) error
+	// GetDNSConnection returns the connection of a domain. Errors:
+	// ErrNotFound.
+	GetDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DNSConnection, error)
+	// ListDNSConnections lists the organization's connections, newest first.
+	ListDNSConnections(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.DNSConnection], error)
+	// UpdateDNSConnectionState records the outcome of a provider call on
+	// connection id and returns the updated connection. It is keyed by the
+	// connection, not the domain, so the outcome of a call made with a
+	// connection that was since deleted and replaced is never written onto
+	// the replacement. A zero AppliedAt keeps LastAppliedAt. Errors:
+	// ErrNotFound (also for a deleted connection); ErrInvalid for an
+	// invalid state.
+	UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, s model.DNSConnectionState) (model.DNSConnection, error)
+	// DeleteDNSConnection deletes the connection of a domain (and with it
+	// the sealed credentials). Errors: ErrNotFound.
+	DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) error
+	// AcquireDNSApplyLease gives holder the apply lease of a domain until
+	// now+ttl, so that one apply at a time writes to the domain's zone
+	// across replicas. The lease is per domain (it outlives a replaced
+	// connection). A free or expired lease is taken; holder's own lease is
+	// extended. Errors: ErrConflict while another holder's lease is live;
+	// ErrNotFound for a domain not in orgID; ErrInvalid for a holder that
+	// is empty or longer than 64 bytes, or ttl <= 0.
+	AcquireDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string, now time.Time, ttl time.Duration) error
+	// ReleaseDNSApplyLease ends holder's lease of a domain. Releasing a
+	// lease holder does not hold (expired and taken over, or never taken)
+	// changes nothing and is not an error.
+	ReleaseDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string) error
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
-	Organizations OrganizationStore
-	Credentials   CredentialStore
-	Domains       DomainStore
-	Suppressions  SuppressionStore
-	Messages      MessageStore
-	Idempotency   IdempotencyStore
-	Audit         AuditStore
-	Outbox        OutboxStore
-	Webhooks      WebhookStore
+	Organizations  OrganizationStore
+	Credentials    CredentialStore
+	Domains        DomainStore
+	Suppressions   SuppressionStore
+	Messages       MessageStore
+	Idempotency    IdempotencyStore
+	Audit          AuditStore
+	Outbox         OutboxStore
+	Webhooks       WebhookStore
+	Usage          UsageStore
+	DNSConnections DNSConnectionStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -442,7 +518,8 @@ type Transactor interface {
 	// organization, and a platform-wide write (AddGlobalSuppression,
 	// RemoveGlobalSuppression), fails with ErrNotFound and changes nothing;
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
-	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries) only see
+	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries,
+	// UsageStore.MeterUsage) only see
 	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores
 	// it is given, must not keep them after it returns, and must not call
@@ -502,15 +579,77 @@ type Dispatcher interface {
 // example org_id || resource_id. Encrypting the same plaintext twice yields
 // different ciphertexts (fresh data key and nonce). The contract suite is
 // porttest.RunKeyManagerSuite.
+// MaxKeyPlaintextBytes bounds what a KeyManager seals. Envelope encryption
+// protects small secrets (API key secrets, DKIM private keys, TOTP and
+// webhook secrets, DNS provider credentials), never message content, so a
+// larger plaintext is a caller bug or a hostile input.
+const MaxKeyPlaintextBytes = 64 << 10
+
 type KeyManager interface {
-	// Encrypt seals plaintext (which may be empty) bound to associatedData.
-	// Errors: ErrUnavailable when the KMS cannot be reached.
+	// Encrypt seals plaintext (which may be empty, at most
+	// MaxKeyPlaintextBytes) bound to associatedData. Errors: ErrInvalid for
+	// a larger plaintext; ErrUnavailable when the KMS cannot be reached.
 	Encrypt(ctx context.Context, plaintext, associatedData []byte) ([]byte, error)
 	// Decrypt opens ciphertext and returns the original plaintext. Errors:
 	// ErrInvalid when the ciphertext is corrupt, truncated, sealed by
 	// another key, or associatedData does not match; ErrUnavailable when the
 	// KMS cannot be reached.
 	Decrypt(ctx context.Context, ciphertext, associatedData []byte) ([]byte, error)
+}
+
+// DNSCredentialField describes one credential field of a DNS provider.
+type DNSCredentialField struct {
+	// Name is the JSON field name ("api_token").
+	Name string
+	// Description says what to paste and which permissions it needs.
+	Description string
+	// Required reports whether the field must be set.
+	Required bool
+}
+
+// DNSProviderInfo describes a supported DNS provider.
+type DNSProviderInfo struct {
+	// Name is the provider name used in connections ("cloudflare").
+	Name string
+	// Title is the human-readable name ("Cloudflare").
+	Title string
+	// Fields are the credential fields, in display order.
+	Fields []DNSCredentialField
+}
+
+// DNSZoneClient reads and writes one provider account's zones with the
+// credentials it was opened with. Writes are per record (exact-match
+// delete, append), never whole-set replacement: libdns providers disagree on
+// set semantics, and a set write could remove a customer's own records. Implementations never include provider
+// response text or credentials in their errors: failures are
+// *model.DNSProviderError (or the context's error). The contract suite is
+// porttest.RunDNSZoneClientSuite.
+type DNSZoneClient interface {
+	// GetRecords returns every record of zone (any type), names as FQDNs.
+	GetRecords(ctx context.Context, zone string) ([]model.ZoneRecord, error)
+	// DeleteRecords deletes each record that exactly matches (name, type,
+	// value and, for MX, priority) one in zone; records that do not exist
+	// are ignored and nothing else is touched. A nil error means the
+	// records are gone: drivers whose provider can report a delete it did
+	// not make check by reading the zone again. Errors: ErrInvalid for a
+	// record outside zone or an unsupported type; a *model.DNSProviderError
+	// with DNSErrIncomplete when a record is still there afterwards.
+	DeleteRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
+	// AppendRecords adds records to zone next to the existing ones of the
+	// same name and type. Errors: ErrInvalid for a record outside zone or
+	// an unsupported type (only TXT, CNAME and MX are written).
+	AppendRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
+}
+
+// DNSProviders is the registry of DNS provider drivers (libdns behind the
+// port). The composition root decides which providers are enabled.
+type DNSProviders interface {
+	// Providers lists the enabled providers, sorted by name.
+	Providers() []DNSProviderInfo
+	// Open validates credentials for provider and returns a client. It makes
+	// no network call. Errors: ErrInvalid for an unknown provider or
+	// malformed credentials (the message never echoes a value).
+	Open(provider string, credentials map[string]string) (DNSZoneClient, error)
 }
 
 // Resolver performs DNS lookups for verification and recipient checks

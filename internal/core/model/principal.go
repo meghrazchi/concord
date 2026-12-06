@@ -34,13 +34,21 @@ const (
 	// ScopeWebhookWrite allows creating and deleting webhook endpoints and
 	// replaying deliveries.
 	ScopeWebhookWrite Scope = "webhook:write"
+	// ScopeMemberRead allows listing the organization's members and
+	// invitations.
+	ScopeMemberRead Scope = "member:read"
+	// ScopeMemberWrite allows inviting members, changing their roles and
+	// removing them (owners stay protected: see Role.CanManage).
+	ScopeMemberWrite Scope = "member:write"
+	// ScopeUsageRead allows reading the organization's metered usage.
+	ScopeUsageRead Scope = "usage:read"
 )
 
 var allScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
 	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
-	ScopeWebhookRead, ScopeWebhookWrite,
+	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeUsageRead,
 }
 
 // AllScopes returns every known scope (a copy).

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"time"
@@ -54,6 +55,20 @@ type Options struct {
 	// supported key is ToolsPrefix ("/v1/tools"): the handler serves that path
 	// and everything below it.
 	Extra map[string]http.Handler
+	// ConsoleToken is the service token of the console identity plane
+	// (CONCORD_CONSOLE_TOKEN). When set, the console endpoints are served
+	// under ConsolePrefix; empty disables them.
+	ConsoleToken string
+	// ConsoleOrigin is the only origin allowed to make unsafe console
+	// requests (CONCORD_CONSOLE_ORIGIN), for example
+	// https://console.example.com. Required with ConsoleToken.
+	ConsoleOrigin string
+	// TrustedProxies are the proxies in front of the API
+	// (CONCORD_TRUSTED_PROXIES): when the TCP peer is one of them, the
+	// client is the right-most X-Forwarded-For entry that is not. Empty
+	// trusts no header: the peer is the client (every per-address limit
+	// then applies to the proxy as a whole).
+	TrustedProxies []netip.Prefix
 }
 
 func (o Options) withDefaults() Options {
@@ -83,14 +98,16 @@ type route struct {
 // API is the REST adapter handler.
 type API struct {
 	http.Handler
-	mux         *http.ServeMux
-	routes      []route
-	messages    corev1connect.MessageServiceClient
-	domains     corev1connect.DomainServiceClient
-	suppress    corev1connect.SuppressionServiceClient
-	credentials corev1connect.CredentialServiceClient
-	webhooks    corev1connect.WebhookServiceClient
-	timeout     time.Duration
+	mux          *http.ServeMux
+	routes       []route
+	messages     corev1connect.MessageServiceClient
+	domains      corev1connect.DomainServiceClient
+	suppress     corev1connect.SuppressionServiceClient
+	credentials  corev1connect.CredentialServiceClient
+	webhooks     corev1connect.WebhookServiceClient
+	usage        corev1connect.UsageServiceClient
+	dnsProviders corev1connect.DNSProviderServiceClient
+	timeout      time.Duration
 }
 
 // New builds the REST API. It never opens a connection: the core is dialed on
@@ -112,15 +129,24 @@ func New(opts Options) (*API, error) {
 	}
 	base := u.String()
 	a := &API{
-		mux:         http.NewServeMux(),
-		messages:    corev1connect.NewMessageServiceClient(hc, base),
-		domains:     corev1connect.NewDomainServiceClient(hc, base),
-		suppress:    corev1connect.NewSuppressionServiceClient(hc, base),
-		credentials: corev1connect.NewCredentialServiceClient(hc, base),
-		webhooks:    corev1connect.NewWebhookServiceClient(hc, base),
-		timeout:     opts.CoreTimeout,
+		mux:          http.NewServeMux(),
+		messages:     corev1connect.NewMessageServiceClient(hc, base),
+		domains:      corev1connect.NewDomainServiceClient(hc, base),
+		suppress:     corev1connect.NewSuppressionServiceClient(hc, base),
+		credentials:  corev1connect.NewCredentialServiceClient(hc, base),
+		webhooks:     corev1connect.NewWebhookServiceClient(hc, base),
+		usage:        corev1connect.NewUsageServiceClient(hc, base),
+		dnsProviders: corev1connect.NewDNSProviderServiceClient(hc, base),
+		timeout:      opts.CoreTimeout,
 	}
 	a.routes = a.buildRoutes()
+	if opts.ConsoleToken != "" {
+		c, err := newConsole(a, hc, base, opts.ConsoleToken, opts.ConsoleOrigin, opts.Now)
+		if err != nil {
+			return nil, err
+		}
+		a.routes = append(a.routes, c.routes()...)
+	}
 	for _, rt := range a.routes {
 		a.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
 	}
@@ -134,6 +160,7 @@ func New(opts Options) (*API, error) {
 	h = rateLimit(opts.RateLimit, opts.Now, h)
 	h = recoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
+	h = clientAddress(opts.TrustedProxies, h)
 	h = requestID(h)
 	a.Handler = h
 	return a, nil
@@ -157,6 +184,12 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/domains/{id}", a.getDomain},
 		{"GET", "/v1/domains/{id}/dns-plan", a.getDNSPlan},
 		{"POST", "/v1/domains/{id}/verify", a.verifyDomain},
+		{"POST", "/v1/domains/{id}/dns-connection", a.connectDNSProvider},
+		{"GET", "/v1/domains/{id}/dns-connection", a.getDNSConnection},
+		{"DELETE", "/v1/domains/{id}/dns-connection", a.deleteDNSConnection},
+		{"POST", "/v1/domains/{id}/dns-connection/apply", a.applyDNSPlan},
+		{"GET", "/v1/dns-providers", a.listDNSProviders},
+		{"GET", "/v1/dns-connections", a.listDNSConnections},
 		{"GET", "/v1/suppressions", a.listSuppressions},
 		{"POST", "/v1/suppressions", a.addSuppression},
 		{"GET", "/v1/suppressions/check", a.checkSuppression},
@@ -169,6 +202,7 @@ func (a *API) buildRoutes() []route {
 		{"DELETE", "/v1/webhooks/{id}", a.deleteWebhook},
 		{"GET", "/v1/webhooks/{id}/deliveries", a.listWebhookDeliveries},
 		{"POST", "/v1/webhooks/deliveries/{id}/replay", a.replayWebhookDelivery},
+		{"GET", "/v1/usage", a.getUsage},
 	}
 }
 

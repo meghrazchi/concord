@@ -85,4 +85,7 @@ networkPolicy:
   # Namespace that scrapes the admin port.
   monitoringNamespace: monitoring
   # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
+  # Customer webhooks and DNS provider automation (CONCORD_DNS_PROVIDERS:
+  # api.cloudflare.com, api.hetzner.cloud) need HTTPS (443) egress to public
+  # addresses, never to cluster or metadata ranges.
   egress: []

@@ -13,13 +13,13 @@ Authorization: Bearer concord_live_8f92a1…
 | Key prefix | Use | Sends real mail |
 | :--- | :--- | :--- |
 | `concord_live_` | Production API key | Yes |
-| `concord_test_` | Sandbox key ([§6](#6-sandbox)) | No |
+| `concord_test_` | Sandbox key ([§7](#7-sandbox)) | No |
 | `concord_smtp_` | SMTP submission only ([SMTP.md](./SMTP.md)) | Yes |
 | `concord_mcp_` | MCP and tool calling only | Yes, within its budget |
 
 - A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, …), an optional domain binding, and an optional `allowed_from` address.
 - The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect in under a second.
-- The console uses a session cookie, not API keys.
+- The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
 
 ## 2. Conventions
 
@@ -91,6 +91,19 @@ curl -s https://api.concord.example/v1/send/transactional \
 
 Details and the full record list are in [DNS.md](./DNS.md).
 
+### DNS provider connections
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/dns-providers` | `dns:read` | Enabled providers and the credential fields each needs |
+| `POST /v1/domains/{id}/dns-connection` | `dns:write` | `{"provider":"cloudflare","zone":"acme.com","credentials":{"api_token":"…"}}`; `Idempotency-Key` required; `201`. The token is checked with one read call, then stored encrypted. `zone` is optional (defaults to the registrable domain). `409` when the domain already has a connection |
+| `GET /v1/domains/{id}/dns-connection` | `dns:read` | The connection: provider, zone, `status` (`active`, `failing`), `last_error`, `last_applied_at`. Never the credentials |
+| `GET /v1/dns-connections` | `dns:read` | All connections, paginated |
+| `DELETE /v1/domains/{id}/dns-connection` | `dns:write` | `204`; deletes the stored credentials, leaves published records in place |
+| `POST /v1/domains/{id}/dns-connection/apply` | `dns:write` | Optional body `{"dry_run":true}`. Returns one change per record (`create`, `update`, `unchanged`, `conflict` with a `detail` to fix by hand, `skip` for MX, MTA-STS and TLS-RPT) and, after a real apply, the verification checks |
+
+Credentials are write-only: no response, log or error ever contains them. Provider failures are problems with an extra `dns_provider_error` field (`auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` → 400; `rate_limited` → 429; `timeout`, `provider_unavailable`, `change_incomplete` → 503); the provider's own error text is never returned. Apply rules (SPF merge, owned records, conflicts) are in [DNS.md §2](./DNS.md#provider-api-libdns).
+
 ## 5. Webhooks
 
 Register an endpoint with `POST /v1/webhooks` (scope `webhook:write`, `Idempotency-Key` required):
@@ -148,7 +161,30 @@ Message events are delivered as soon as the core records them. The tracking, inb
 - Endpoint URLs must be `https` without credentials or a fragment. The host must resolve only to public addresses: loopback, private, link-local (including cloud metadata), CGNAT, multicast and reserved IPv4 and IPv6 ranges are refused. Concord checks this when the endpoint is created, and again on every connection, so a host cannot later re-point to an internal address.
 - An endpoint whose deliveries keep failing for 72 h is disabled (`active: false`, `disabled_reason`). Its queued deliveries move to the dead-letter queue, and new events are no longer queued for it. Events that occur while it is disabled are not kept. Once the receiver is fixed, replay a dead-lettered delivery: the replay enables the endpoint again (`active: true`, a fresh 72 h window) and new events are queued for it from then on. Replay each delivery you still need.
 
-## 6. Sandbox
+## 6. Usage
+
+`GET /v1/usage?from=2026-11-01&to=2026-11-30&stream=transactional` (scope `usage:read`) returns the organization's metered usage per UTC day and stream, plus totals for the range:
+
+```json
+{
+  "from": "2026-11-01", "to": "2026-11-30", "stream": "transactional",
+  "data": [
+    { "date": "2026-11-03", "stream": "transactional", "messages": 120, "accepted": 131, "rejected": 2, "suppressed": 1,
+      "size_bytes": 2350112, "sent": 131, "delivered": 127, "deferred": 6, "bounced": 4, "complained": 0 }
+  ],
+  "totals": { "messages": 120, "accepted": 131, "rejected": 2, "suppressed": 1, "size_bytes": 2350112,
+              "sent": 131, "delivered": 127, "deferred": 6, "bounced": 4, "complained": 0 }
+}
+```
+
+- `from` and `to` are inclusive UTC days (`YYYY-MM-DD`). Without `to` the range ends today; without `from` it spans 30 days. A range may cover at most 366 days, so the response is not paginated. `stream` is optional (`transactional` or `marketing`).
+- `accepted`, `rejected` and `suppressed` count recipients at intake; `accepted` is the unit of the daily send quota. `sent`, `delivered`, `deferred`, `bounced` and `complained` count delivery events, so a recipient deferred twice adds 2 to `deferred`. Intake counts fall on the day the message was accepted, delivery events on the day they happened.
+- Sandbox traffic (`concord_test_` keys, [§7](#7-sandbox)) is not usage: it never appears here and never counts toward quotas or invoices.
+- Days without traffic are omitted. The figures are the durable usage record ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)); they trail live traffic by about one minute.
+
+The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
+
+## 7. Sandbox
 
 Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. Magic recipients produce deterministic outcomes:
 
@@ -161,6 +197,51 @@ Requests with a `concord_test_` key run the full pipeline (validation, rendering
 
 Sandbox data is isolated from live data and purged after 7 days.
 
-## 7. Privacy and account endpoints
+## 8. Privacy and account endpoints
 
-`DELETE /v1/privacy/erase`, `GET /v1/privacy/export`, `GET /v1/audit-logs`, `GET /v1/usage`, and `DELETE /v1/orgs/{orgId}` are described in [COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights). They require the `owner` or `admin` role.
+`DELETE /v1/privacy/erase`, `GET /v1/privacy/export`, `GET /v1/audit-logs`, and `DELETE /v1/orgs/{orgId}` are described in [COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights). They require the `owner` or `admin` role. `GET /v1/usage` (§6) needs the `usage:read` scope, which API keys can carry and every console role except `mailbox_user` grants.
+
+## 9. Console endpoints
+
+`concord-api` serves the web console's JSON endpoints under `/console/v1` when `CONCORD_CONSOLE_TOKEN` and `CONCORD_CONSOLE_ORIGIN` are set. They are a backend for the console, not a public integration surface: use API keys for automation. The adapter keeps no identity state; every call goes to the Mail Core's `IdentityService` with the console's service token.
+
+### Session and browser protections
+
+- Signing in sets `__Host-concord_session`: an opaque token, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`. The core stores only its SHA-256. A session ends after 12 h without use or 7 days in all, and on logout.
+- Every unsafe request (`POST`, `PATCH`, `DELETE`) must carry an `Origin` equal to the console origin or, when the browser sends none, `Sec-Fetch-Site: same-origin`. Requests with a session also need `X-CSRF-Token`, which the console reads from `GET /console/v1/session` or the sign-in response. No CORS headers are sent, and responses are `Cache-Control: no-store`.
+- Login always issues a new session and ends one presented with the request. Changing the password, turning TOTP on or off, and completing a password reset end every session of the user; the first three return a new cookie. Confirming the address for the first time also ends every session, so sign in again afterwards.
+- Signing up again for an address whose account is not yet confirmed keeps neither password: the account gets a random password nobody knows, its sessions end and any second factor is cleared, and the address is e-mailed a link to choose a password (`/reset-password`, which also confirms the address). Only the mailbox owner can then set a password. TOTP can only be turned on once the address is confirmed.
+- Sign-up, resend-verification and password-reset requests answer `202` whether or not the address has an account, and take the same time: the token and the e-mail are made after the answer. Every failed login is the same `401 UNAUTHENTICATED`. Attempts are limited per client address and per account (failures included) with `429 RATE_LIMITED` and `Retry-After`; using an e-mailed or second-step token is also limited per client address. The client address is the one the trusted ingress reports (`CONCORD_TRUSTED_PROXIES`), never an `X-Forwarded-For` the client wrote.
+- Invitation e-mails come from the platform and contain no text the inviting organization controls (not even its name); the invitee sees the organization after signing in. Invitations are limited per organization and per inviting user (50 a day each).
+
+### Endpoints
+
+| Method and path | Purpose |
+| :--- | :--- |
+| `POST /console/v1/signup` | Create an account (`email`, `password` of 12 to 128 characters); a verification link is e-mailed |
+| `POST /console/v1/verify-email`, `POST /console/v1/verify-email/resend` | Confirm the address with the e-mailed token; send a new link |
+| `POST /console/v1/login`, `POST /console/v1/login/mfa` | Password step; with TOTP on it returns `mfa_token` (5 minutes, single use) for the second step with a `code` or a `recovery_code` |
+| `POST /console/v1/logout` | End this session |
+| `GET /console/v1/session` | User, session, memberships and `csrf_token` |
+| `GET /console/v1/sessions`, `DELETE /console/v1/sessions/{id}` | List and end this user's sessions |
+| `POST /console/v1/password` | Change the password (current password required) |
+| `POST /console/v1/password-reset`, `POST /console/v1/password-reset/complete` | E-mail a reset link (30 minutes, single use); set a new password with it |
+| `POST /console/v1/totp/enroll`, `/totp/confirm`, `/totp/disable` | TOTP (RFC 6238, 6 digits, 30 s): enrolling needs the password, confirming returns 10 recovery codes once, disabling needs the password and a code |
+| `POST /console/v1/orgs`, `GET /console/v1/memberships` | Create an organization (you become its owner; a confirmed address is required); list yours |
+| `GET /console/v1/orgs/{org}/members`, `PATCH` and `DELETE /console/v1/orgs/{org}/members/{user}` | List members (`member:read`), change a role or remove a member (`member:write`; anyone may leave) |
+| `POST`, `GET /console/v1/orgs/{org}/invitations`, `DELETE /console/v1/orgs/{org}/invitations/{id}` | Invite an address with a role (the token is only e-mailed, valid 7 days), list and withdraw invitations |
+| `POST /console/v1/invitations/accept` | Join with an invitation addressed to your confirmed address |
+
+### Roles
+
+| Role | Permissions |
+| :--- | :--- |
+| `owner` | Everything, including managing owners. An organization always keeps at least one owner |
+| `admin` | Everything except managing owners |
+| `developer` | Transactional sending, templates, DNS, credentials, webhooks, suppressions, analytics, read usage and members |
+| `marketer` | Marketing sending, templates, campaign drafts, suppressions, analytics, read DNS, usage and members |
+| `mailbox_user` | Mailbox search, read and drafts |
+
+Permissions are the same scopes API keys carry (`model.Role.Scopes`), so a console member and a key are checked by one rule. A member may assign or change only roles their own role can manage. An organization the caller does not belong to answers `404`; a missing permission answers `403`.
+
+Passkeys (WebAuthn) are not offered yet: they need a WebAuthn library and a credential table, planned as a follow-up (`users.passkey_enabled` is reserved for it).

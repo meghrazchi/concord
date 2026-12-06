@@ -61,6 +61,15 @@ func (st *state) clone() *state {
 		outbox:       maps.Clone(st.outbox),
 		whEndpoints:  make(map[model.WebhookEndpointID]model.WebhookEndpoint, len(st.whEndpoints)),
 		whDeliveries: make(map[model.WebhookDeliveryID]model.WebhookDelivery, len(st.whDeliveries)),
+		dnsConns:     make(map[model.DomainID]model.DNSConnection, len(st.dnsConns)),
+		dnsLeases:    maps.Clone(st.dnsLeases),
+
+		unmeteredMsgs:   slices.Clone(st.unmeteredMsgs),
+		unmeteredEvents: slices.Clone(st.unmeteredEvents),
+		usage:           maps.Clone(st.usage),
+	}
+	for k := range st.dnsConns {
+		c.dnsConns[k] = cloneDNSConnection(st.dnsConns[k])
 	}
 	for k := range st.whEndpoints {
 		c.whEndpoints[k] = cloneEndpoint(st.whEndpoints[k])

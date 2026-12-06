@@ -775,7 +775,9 @@ func TestAccessLogHasNoSensitiveData(t *testing.T) {
 
 func TestOpenAPIRoutesMatch(t *testing.T) {
 	t.Parallel()
-	api, _ := newAPI(t, nil)
+	api, _ := newAPI(t, func(o *httpapi.Options) {
+		o.ConsoleToken, o.ConsoleOrigin = strings.Repeat("c", 32), "https://console.example.test"
+	})
 	var doc struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}

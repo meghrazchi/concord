@@ -180,16 +180,24 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_KUMOMTA_TIMEOUT` | `30s` | Bound on one injection request. Only failures that prove KumoMTA did not take the message (refused connection, 429, 503) are retried, up to 3 attempts |
 | `CONCORD_VERP_SECRETS` | empty | Keyring of the signed VERP return paths: comma-separated secrets of at least 32 bytes, the signing one first (keep the old one listed for 3 days after a rotation so late bounces still verify). Required by the `kumomta` transport. Set together with `CONCORD_WORKER_TOKEN`, it enables `DeliveryEventService` (KumoMTA delivery results relayed by concord-worker) |
 | `CONCORD_WORKER_TOKEN` | empty | Service token `concord-worker` presents to the service-only RPCs, `DeliveryService` and `DeliveryEventService` (at least 32 bytes, compared in constant time). Tenant keys are never accepted there. Required with `CONCORD_DISPATCH_DRIVER=nats`, and with the `kumomta` transport when `CONCORD_ENV=prod`; never logged ([THREAT_MODEL.md](./THREAT_MODEL.md) T26) |
+| `CONCORD_CONSOLE_TOKEN` | empty | Service token the console adapter in `concord-api` presents to the core's `IdentityService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, compared in constant time). Set, the core serves the console identity plane (sign-up, login, sessions, TOTP, memberships, invitations) and needs `CONCORD_KEYS_DRIVER` (TOTP secrets are sealed). Empty disables it; never logged ([THREAT_MODEL.md](./THREAT_MODEL.md) T5, T27) |
+| `CONCORD_IDENTITY_DATABASE_URL` | empty | Connection string of the identity store, connecting as `concord_identity`, the only role that reaches the platform identity tables (users, sessions, tokens). Required with `CONCORD_STORE_DRIVER=postgres` when `CONCORD_CONSOLE_TOKEN` is set; never logged |
+| `CONCORD_IDENTITY_MAIL_ORG_ID`, `CONCORD_IDENTITY_MAIL_FROM` | empty | Platform organization and sender address of identity e-mail (verification, password reset, invitations, notices). The mail goes through the normal send path, so the policy applies and the sender must be on a verified domain of that organization. Required when `CONCORD_ENV=prod` and the console is on; unset in development, the mail is dropped with a warning. The local stack uses the dev seed organization, so the mail lands in Mailpit |
+| `CONCORD_CONSOLE_URL` | `http://localhost:3000` | Base URL of the console in e-mailed links (the token travels in the URL fragment). https required when `CONCORD_ENV=prod` |
 | `CONCORD_MAX_MESSAGE_BYTES` | `26214400` | Largest accepted message (at least 1024) |
 | `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
 | `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
 | `CONCORD_WEBHOOK_ALLOW_INSECURE` | `false` | Accept `http://` webhook endpoints and loopback, private, CGNAT and unique-local addresses, so a receiver on `localhost` works in development. Link-local (cloud metadata) and other reserved ranges stay blocked. Rejected when `CONCORD_ENV=prod`. Webhooks are enabled only when `CONCORD_KEYS_DRIVER` is set (signing secrets are sealed) |
+| `CONCORD_DNS_PROVIDERS` | `cloudflare,hetzner` | DNS providers customers may connect for automatic DNS ([DNS.md §2](./DNS.md#provider-api-libdns)), comma-separated: `cloudflare`, `hetzner`, or `memory` (in-process, development only, rejected when `CONCORD_ENV=prod`, cannot be combined). Empty disables provider connections. Needs `CONCORD_KEYS_DRIVER` (credentials are sealed); the core then needs HTTPS egress to the providers' APIs |
+| `CONCORD_DNS_PROVIDER_TIMEOUT` | `20s` | Bounds the provider calls of one connect or apply request together (1s to 25s, so an apply fits concord-api's 30 s write timeout) |
 | `CONCORD_DNS_RECONCILE` | `true` | Runs the DNS drift reconciler in this replica ([DNS.md §2](./DNS.md#drift-reconciler)). The local stack sets `false` because the seed domain does not resolve |
 | `CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL`, `CONCORD_DNS_RECONCILE_RETRY_MIN`, `CONCORD_DNS_RECONCILE_RETRY_MAX`, `CONCORD_DNS_RECONCILE_PENDING_EXPIRY` | `6h`, `1m`, `1h`, `168h` | Drift-check period of healthy domains; the doubling retry wait of pending and degraded domains; how long a pending domain is polled. 0 keeps the default; `RETRY_MIN` ≤ `RETRY_MAX` ≤ `ACTIVE_INTERVAL` |
 | `CONCORD_DNS_RECONCILE_POLL_INTERVAL`, `CONCORD_DNS_RECONCILE_CONCURRENCY` | `30s`, `4` | Idle wait between claims and domains checked at once per replica (1 to 64) |
+| `CONCORD_USAGE_AGGREGATOR` | `true` | Runs the usage aggregator in this replica: it rolls the message ledger up into `usage_daily` ([OPERATIONS.md §6](./OPERATIONS.md#usage-metering)). Every replica may run it; each message and event is counted once |
+| `CONCORD_USAGE_AGGREGATOR_INTERVAL`, `CONCORD_USAGE_AGGREGATOR_BATCH` | `1m`, `1000` | Idle wait between metering passes (at least `1s`; also the usual lag of `GET /v1/usage`) and the messages and events one pass meters, each (1 to 10000). Passes follow each other at once while a backlog remains. 0 keeps the default |
 | `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
-Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_NATS_URL`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_WORKER_TOKEN`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
+Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_NATS_URL`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_IDENTITY_DATABASE_URL`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once.
 
 `concord-worker` consumes the delivery queues ([OPERATIONS.md](./OPERATIONS.md#delivery-queue)). It needs `CONCORD_CORE_URL`, `CONCORD_WORKER_TOKEN` (the core's value), `CONCORD_NATS_URL` and optionally `CONCORD_NATS_CREDS_FILE`, and adds:
 
@@ -207,6 +215,10 @@ Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD
 | `CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD` | `1h` | An organization's consumer is removed by the server after this long unused |
 | `CONCORD_KUMO_HOOK_SECRET` | empty | Bearer secret KumoMTA's log hook presents (KumoMTA's `KUMO_HOOK_SECRET`, at least 32 bytes). Set, the public listener serves the log-hook endpoint `POST /kumomta/events` ([DELIVERABILITY.md §4.4](./DELIVERABILITY.md#44-feedback-loops--signals-ingested-automatically)) and relays the records to the core's `DeliveryEventService` with `CONCORD_CORE_URL` and `CONCORD_WORKER_TOKEN`. Empty disables the endpoint |
 | `CONCORD_KUMO_HOOK_SECRET_PREVIOUS` | empty | Also accepted during a hook-secret rotation (at least 32 bytes when set; [OPERATIONS.md](./OPERATIONS.md)) |
+
+`concord-api` serves the console endpoints (`/console/v1`, [API.md §9](./API.md#9-console-endpoints)) when `CONCORD_CONSOLE_TOKEN` (the core's value) and `CONCORD_CONSOLE_ORIGIN` are set. `CONCORD_CONSOLE_ORIGIN` is the only origin allowed to make unsafe console requests, for example `https://console.concord.example` (https required when `CONCORD_ENV=prod`; the local stack uses `http://localhost:8080`).
+
+`CONCORD_TRUSTED_PROXIES` (`concord-api`, empty by default) lists the addresses or CIDR prefixes of the proxies in front of the API, comma-separated, for example `10.0.0.0/8`. When the TCP peer is one of them, the client address used for per-address rate limits and the identity trail is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy; entries the client wrote further left are ignored. Empty ignores `X-Forwarded-For` entirely (the peer is the client), which is right for the local stack. It is required when `CONCORD_ENV=prod`: behind the ingress every request has the same peer, so every client would share one limit.
 
 `make dev KUMO=1` adds `deploy/compose/compose.kumomta.yaml`: KumoMTA (routed to Mailpit, so nothing leaves the machine), the core switched to the `kumomta` transport, and the worker's log hook.
 
@@ -256,7 +268,8 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 1. `go run ./cmd/concordctl migrate create <name>` creates a goose file in `internal/core/store/postgres/migrations`.
 2. Follow expand/contract: this release adds; a later release removes. Set `lock_timeout`, create indexes `CONCURRENTLY`, and never rewrite a large table in one statement. A concurrent index build runs without `lock_timeout` and first drops an invalid leftover of itself; `migrate up` fails while any index is invalid.
 3. New tenant tables need `org_id`, an index on it, and the RLS policy in the same migration.
-4. Add queries in `internal/core/store/postgres/queries/*.sql`, then `make generate`.
+4. Number it above the highest migration on `develop` when the branch merges, not when it starts. goose refuses to apply a migration numbered below the database's current version, so a branch that lands after another branch's higher-numbered migrations would block the rollout. `scripts/check-migration-order.sh` (preflight and CI) fails such a branch and duplicate versions; renumber the files and rebase.
+5. Add queries in `internal/core/store/postgres/queries/*.sql`, then `make generate`.
 
 ### Add a pre-send policy gate
 
@@ -264,7 +277,12 @@ Follow the [`deliverability` skill](../.claude/skills/deliverability/SKILL.md): 
 
 ### Add a DNS provider
 
-Implement the libdns interface wrapper in `internal/dnsctl/providers`, add it to the contract test suite (it runs against PowerDNS locally and a real test zone nightly), and document the token scope the customer must grant.
+Customer DNS providers are libdns drivers behind `ports.DNSProviders` (ADR-016 addendum 2026-12-06):
+
+1. Add a `Factory` in `internal/core/dnszone/libdnszone` (see `cloudflare.go`, `hetzner.go`): the credential fields (`ports.DNSCredentialField`, with the exact token permissions in the description), `New` building the libdns provider from validated credentials (inject the given `*http.Client` when the library allows it, and never fall back to environment variables or ambient cloud credentials), `Classify` mapping the library's errors to `model.DNSProviderErrorCode` without keeping their text, and a TXT codec when the provider quotes or splits values.
+2. Run it through `porttest.RunDNSZoneClientSuite` against an `httptest` fake of the provider's API (see `fakes_test.go`), and add classification and never-echo tests (credentials and provider text must not appear in errors).
+3. Add the name to `dnsProviderNames` and `buildDNSProviders` in `internal/core/app/dnsproviders.go`, and document it in [DNS.md §2](./DNS.md#provider-api-libdns) and the `CONCORD_DNS_PROVIDERS` row above.
+4. Allow the provider's API host in the core's egress policy.
 
 ## 7. Debugging
 

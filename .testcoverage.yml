@@ -14,12 +14,20 @@ override:
     threshold: 95
   - path: internal/core/credential
     threshold: 95
+  # Console identity: passwords, sessions, tokens, TOTP (docs/THREAT_MODEL.md T5).
+  - path: internal/core/identity
+    threshold: 95
   - path: internal/platform/crypto
     threshold: 95
   - path: internal/smtpd
     threshold: 95
   # SSRF guard of customer webhooks (docs/THREAT_MODEL.md T12).
   - path: internal/platform/netguard
+    threshold: 95
+  # Customer DNS provider credentials and zone writes (ADR-016, docs/DNS.md).
+  - path: internal/core/dnsprovider
+    threshold: 95
+  - path: internal/core/dnszone/libdnszone
     threshold: 95
 
 exclude:

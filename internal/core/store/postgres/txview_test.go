@@ -33,6 +33,7 @@ type fixture struct {
 	res   model.IdempotencyRecord
 	hook  model.WebhookEndpoint
 	whd   model.WebhookDelivery
+	dnc   model.DNSConnection
 }
 
 func newFixture(t *testing.T) fixture {
@@ -66,6 +67,10 @@ func newFixture(t *testing.T) fixture {
 	f.whd = model.WebhookDelivery{
 		ID: model.NewWebhookDeliveryID(uuid7(t)), OrgID: org, EndpointID: f.hook.ID, EventID: f.event.ID,
 		EventType: model.WebhookEmailSent, Payload: []byte(`{}`), Status: model.WebhookPending, CreatedAt: now, NextRetryAt: now,
+	}
+	f.dnc = model.DNSConnection{
+		ID: model.NewDNSConnectionID(uuid7(t)), OrgID: org, DomainID: f.dom.ID, Provider: "cloudflare", Zone: "d.example",
+		CredentialsSealed: []byte{1}, Status: model.DNSConnectionActive, CreatedAt: now,
 	}
 	return f
 }
@@ -122,6 +127,7 @@ func calls(ctx context.Context, st ports.Stores, f *fixture) map[string]error {
 	errs["ack"] = st.Outbox.Ack(ctx, f.org, f.msg.ID)
 	errs["create org"] = st.Organizations.CreateOrganization(ctx, model.Organization{ID: f.org, Slug: "s", CreatedAt: f.now})
 	webhookCalls(ctx, st, f, errs)
+	dnsConnectionCalls(ctx, st, f, errs)
 	return errs
 }
 
@@ -134,6 +140,7 @@ func TestTransactionViewWithoutRows(t *testing.T) {
 		"create cred", "list creds", "create domain", "list domains", "put dkim", "add sup", "find sups",
 		"list sups", "create msg", "list audit", "enqueue", "claim", "create org", "claim domains",
 		"list endpoints", "subscribed", "claim deliveries", // create endpoint: its count finds no row
+		"create dns connection", "list dns connections", "release dns apply lease",
 	}
 	for _, name := range ok {
 		require.NoError(t, errs[name], name)
@@ -141,6 +148,8 @@ func TestTransactionViewWithoutRows(t *testing.T) {
 	}
 	require.ErrorIs(t, errs["reserve"], model.ErrUnavailable, "a key that keeps disappearing")
 	delete(errs, "reserve")
+	require.ErrorIs(t, errs["acquire dns apply lease"], model.ErrConflict, "no row: another holder's live lease")
+	delete(errs, "acquire dns apply lease")
 	for name, err := range errs {
 		require.ErrorIs(t, err, model.ErrNotFound, name)
 	}
@@ -235,7 +244,7 @@ func TestRowConversions(t *testing.T) {
 	assert.Equal(t, model.StreamAll, s.Stream)
 
 	code := int64(550)
-	e := toEvent(&storedb.MessageEvent{ID: id, OrgID: org, MessageID: dom, EventType: "bounced", SmtpCode: &code, OccurredAt: local})
+	e := toEvent(&storedb.ListMessageEventsRow{ID: id, OrgID: org, MessageID: dom, EventType: "bounced", SmtpCode: &code, OccurredAt: local})
 	assert.Equal(t, 550, e.SMTPCode)
 	assert.Equal(t, model.NewMessageID(model.UUID(dom)), e.MessageID)
 

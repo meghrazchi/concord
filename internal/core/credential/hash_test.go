@@ -83,3 +83,20 @@ func FuzzParseHash(f *testing.F) {
 		require.LessOrEqual(t, len(sum), maxHashLen)
 	})
 }
+
+func TestExportedHashing(t *testing.T) {
+	t.Parallel()
+	p := Params{Memory: 64, Time: 1, Threads: 1}
+	h, err := HashSecret([]byte("correct horse"), p)
+	require.NoError(t, err)
+	ok, err := VerifySecret(h, []byte("correct horse"))
+	require.NoError(t, err)
+	assert.True(t, ok)
+	ok, err = VerifySecret(h, []byte("wrong"))
+	require.NoError(t, err)
+	assert.False(t, ok)
+	_, err = VerifySecret("$bcrypt$", []byte("x"))
+	require.Error(t, err)
+	_, err = HashSecret([]byte("x"), Params{})
+	require.Error(t, err)
+}

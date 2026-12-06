@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"os"
@@ -68,8 +69,13 @@ func TestContract(t *testing.T) {
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
-	"webhook_endpoints", "webhook_deliveries",
+	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations", "usage_daily",
+	"dns_provider_connections", "dns_apply_leases",
 }
+
+// platformTables are the identity tables without org_id, reached only by
+// concord_identity (no row-level security, not granted to concord_app).
+var platformTables = []string{"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users"}
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
 	t.Parallel()
@@ -79,7 +85,8 @@ func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
 		SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
 		FROM pg_class c
 		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND c.relname <> 'goose_db_version'
-		ORDER BY c.relname`)
+		  AND c.relname <> ALL ($1::text[])
+		ORDER BY c.relname`, platformTables)
 	require.NoError(t, err)
 	type table struct {
 		name       string
@@ -164,19 +171,55 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		EventType: model.WebhookEmailSent, Payload: []byte(`{"type":"email.sent"}`), Status: model.WebhookPending,
 		CreatedAt: org.CreatedAt, NextRetryAt: org.CreatedAt,
 	}}))
+	require.NoError(t, st.DNSConnections.CreateDNSConnection(ctx, org.ID, model.DNSConnection{
+		ID: model.NewDNSConnectionID(uuid7(t)), OrgID: org.ID, DomainID: dom.ID, Provider: "cloudflare", Zone: dom.Name,
+		CredentialsSealed: []byte{1}, Status: model.DNSConnectionActive, CreatedAt: org.CreatedAt,
+	}))
+	require.NoError(t, st.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
 		_, err := q.PutBlob(ctx, storedb.PutBlobParams{OrgID: ou, BlobKey: "k", Content: []byte("x"), SizeBytes: 1, CreatedAt: org.CreatedAt})
 		return err
 	}))
+	// usage_daily: meter this organization's rows only.
+	require.NoError(t, s.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		_, err := tx.Usage.MeterUsage(ctx, org.CreatedAt, 100)
+		return err
+	}))
 	return org.ID, msg, cred
+}
+
+// seedMembers writes the identity plane's tenant rows of org (a member and
+// an invitation) through concord_identity, the only role that writes them.
+func seedMembers(t *testing.T, db string, org model.OrgID) {
+	t.Helper()
+	ctx := t.Context()
+	pool, err := OpenPool(ctx, PoolConfig{URL: server.IdentityDSN(db), MaxConns: 2, ApplicationName: "concord-seed"})
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	id := NewIdentityStore(pool, Options{})
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	user := model.User{ID: model.NewUserID(uuid7(t)), Email: "member-" + strings.ToLower(string(org)[len(org)-12:]) + "@example.org", CreatedAt: now}
+	require.NoError(t, id.CreateUser(ctx, user))
+	require.NoError(t, id.AddMembership(ctx, model.Membership{OrgID: org, UserID: user.ID, Role: model.RoleOwner, CreatedAt: now}))
+	require.NoError(t, id.CreateInvitation(ctx, model.Invitation{
+		ID: model.NewInvitationID(uuid7(t)), OrgID: org, Email: "invitee@example.org", Role: model.RoleDeveloper,
+		TokenHash: tokenHashOf(org), InvitedBy: user.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}))
+}
+
+// tokenHashOf returns a distinct 32-byte token hash per organization.
+func tokenHashOf(org model.OrgID) []byte {
+	sum := sha256.Sum256([]byte(org))
+	return sum[:]
 }
 
 func TestAppRoleWithoutTenantSeesNoTenantRows(t *testing.T) {
 	t.Parallel()
 	s, db := newStore(t)
-	seedTenant(t, s)
+	org, _, _ := seedTenant(t, s)
+	seedMembers(t, db, org)
 	app := pgtest.Pool(t, server.AppDSN(db))
 	for _, table := range append([]string{"organizations", "suppression_list"}, tenantTables...) {
 		var n int
@@ -212,6 +255,8 @@ func TestRawSQLCannotCrossTenants(t *testing.T) {
 	s, db := newStore(t)
 	orgA, msgA, credA := seedTenant(t, s)
 	orgB, _, _ := seedTenant(t, s)
+	seedMembers(t, db, orgA)
+	seedMembers(t, db, orgB)
 	app := pgtest.Pool(t, server.AppDSN(db))
 	a, err := orgUUID(orgA)
 	require.NoError(t, err)
@@ -315,8 +360,19 @@ func TestMigrateRefusesInvalidIndex(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidIndex, "an up-to-date schema with an invalid index is not reported as migrated")
 	assert.Contains(t, err.Error(), "domains_next_check_idx")
 
-	// The retry of a failed 00004 (goose did not record it).
-	_, err = super.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id = 4`)
+	// The retry of a failed 00004. Goose records nothing from the failed
+	// migration on, so the schema is back at 3 with the invalid leftover of
+	// the concurrent build still present; the later migrations are pending
+	// too (goose refuses a gap below the current version).
+	_, err = super.Exec(ctx, `UPDATE pg_index SET indisvalid = true WHERE indexrelid = 'domains_next_check_idx'::regclass`)
+	require.NoError(t, err)
+	require.NoError(t, migrateDownTo(ctx, dsn, 3, discard()))
+	// The leftover belongs to the role that ran the build (only pg_index
+	// needs the superuser).
+	migrator := pgtest.Pool(t, dsn)
+	_, err = migrator.Exec(ctx, `CREATE INDEX domains_next_check_idx ON domains (next_check_at NULLS FIRST, id)`)
+	require.NoError(t, err)
+	_, err = super.Exec(ctx, `UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'domains_next_check_idx'::regclass`)
 	require.NoError(t, err)
 	require.NoError(t, Migrate(ctx, dsn, discard()))
 	assert.True(t, valid(), "the retry rebuilds the index instead of skipping it")
@@ -402,6 +458,37 @@ func TestWebhookTablesAreTenantScoped(t *testing.T) {
 	claimed, err := s.Stores().Webhooks.ClaimWebhookDeliveries(t.Context(), time.Now().Add(72*time.Hour), time.Minute, 100)
 	require.NoError(t, err)
 	assert.Len(t, claimed, 2)
+}
+
+// TestDNSConnectionsAreTenantScoped checks that sealed provider
+// credentials can be neither read nor rewritten across tenants, and that no
+// platform role was granted the table (00009).
+func TestDNSConnectionsAreTenantScoped(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	orgB, _, _ := seedTenant(t, s)
+	app := pgtest.Pool(t, server.AppDSN(db))
+	a, err := orgUUID(orgA)
+	require.NoError(t, err)
+	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		var n int
+		require.NoError(t, tx.QueryRow(t.Context(),
+			"SELECT count(*) FROM dns_provider_connections WHERE org_id = $1", a).Scan(&n))
+		assert.Zero(t, n, "org B reads none of org A's connections")
+		tag, err := tx.Exec(t.Context(), "UPDATE dns_provider_connections SET credentials_enc = '\\x01' WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot replace org A's credentials")
+		tag, err = tx.Exec(t.Context(), "DELETE FROM dns_provider_connections WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot delete org A's connection")
+		return nil
+	}))
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	var grants int
+	require.NoError(t, super.QueryRow(t.Context(),
+		"SELECT count(*) FROM information_schema.role_table_grants WHERE table_name = 'dns_provider_connections' AND grantee = 'concord_platform'").Scan(&grants))
+	assert.Zero(t, grants, "no platform role reaches the credentials")
 }
 
 // TestDomainClaimRoleIsNarrow checks that the cross-tenant domain claim

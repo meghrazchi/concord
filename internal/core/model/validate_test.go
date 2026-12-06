@@ -17,6 +17,7 @@ func TestNormalizeDomain(t *testing.T) {
 		{"bücher.example", "xn--bcher-kva.example"},
 		{"xn--bcher-kva.example", "xn--bcher-kva.example"},
 		{"ＥＸＡＭＰＬＥ.com", "example.com"},
+		{"example.com.\u00ad", "example.com"}, // mapping leaves a trailing dot, trimmed again
 	}
 	for _, pair := range ok {
 		in, want := pair[0], pair[1]
@@ -24,7 +25,7 @@ func TestNormalizeDomain(t *testing.T) {
 		require.NoError(t, err, in)
 		assert.Equal(t, want, got, in)
 	}
-	for _, bad := range []string{"", ".", "localhost", "exa mple.com", "-bad.example", "a..b", "foo_bar.example", strings.Repeat("a", 64) + ".com", "\xff.com", "xn--a.example"} {
+	for _, bad := range []string{"", ".", "localhost", "exa mple.com", "-bad.example", "a..b", "foo_bar.example", strings.Repeat("a", 64) + ".com", "\xff.com", "xn--a.example", "0.\u00ad", "a.\u00ad.example"} {
 		_, err := NormalizeDomain(bad)
 		require.ErrorIs(t, err, ErrInvalid, bad)
 	}
@@ -47,6 +48,7 @@ func TestNormalizeEmail(t *testing.T) {
 		"ana@example.org\r\nBcc: x@y.z", "ana@exa\x00mple.org", "ana@localhost", "ana@[127.0.0.1]",
 		strings.Repeat("a", 65) + "@example.org", "a@" + strings.Repeat("b", 250) + ".com",
 		"ana@example.org ", " ana@example.org", strings.Repeat("x", 2000), `"quoted local"@example.org`,
+		"0@0.\u00ad", // a label emptied by IDNA mapping (found by FuzzNormalizeEmail)
 	}
 	for _, in := range bad {
 		_, err := NormalizeEmail(in)
@@ -106,6 +108,24 @@ func FuzzNormalizeEmail(f *testing.F) {
 			t.Fatalf("unsafe normalized address %q from %q", out, in)
 		}
 		again, err := NormalizeEmail(out)
+		if err != nil || again != out {
+			t.Fatalf("normalization is not idempotent: %q -> %q (%v)", out, again, err)
+		}
+	})
+}
+
+// FuzzNormalizeDomain checks that a normalized domain normalizes to itself
+// (IDNA mapping can remove characters next to the trailing dot).
+func FuzzNormalizeDomain(f *testing.F) {
+	for _, s := range []string{"example.org", "Bücher.Example.", "0.\u00ad", "a..b", "xn--bcher-kva.example"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		out, err := NormalizeDomain(in)
+		if err != nil {
+			return
+		}
+		again, err := NormalizeDomain(out)
 		if err != nil || again != out {
 			t.Fatalf("normalization is not idempotent: %q -> %q (%v)", out, again, err)
 		}

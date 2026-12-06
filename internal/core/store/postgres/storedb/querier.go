@@ -11,19 +11,26 @@ import (
 )
 
 type Querier interface {
+	AcceptInvitation(ctx context.Context, arg AcceptInvitationParams) (AcceptInvitationRow, error)
 	AckOutbox(ctx context.Context, arg AckOutboxParams) (int64, error)
+	// Takes the lease when it is free, expired or already the holder's. Zero
+	// rows: another holder's lease is live.
+	AcquireDNSApplyLease(ctx context.Context, arg AcquireDNSApplyLeaseParams) (int64, error)
 	AddGlobalSuppression(ctx context.Context, arg AddGlobalSuppressionParams) (int64, error)
+	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	// Blocking order (ports.SuppressionStore.FindSuppression): the tenant's entry
 	// for exactly the stream, the tenant's every-stream entry, any other entry of
 	// the tenant (only matched when the lookup is for every stream, transactional
 	// first), then a platform-wide entry.
 	AddSuppression(ctx context.Context, arg AddSuppressionParams) error
+	AdvanceTOTPStep(ctx context.Context, arg AdvanceTOTPStepParams) (int64, error)
 	AppendAudit(ctx context.Context, arg AppendAuditParams) error
 	// Stores the event unless its ID exists and, for a stored event that moves a
 	// recipient, applies it when it is not older than the recipient's last event
 	// and the recipient's status is not one the new status may not replace
 	// (model.RecipientStatus.Replaces: no move back to an earlier stage).
 	AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults
+	AppendIdentityEvent(ctx context.Context, arg AppendIdentityEventParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
 	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]Domain, error)
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
@@ -34,18 +41,34 @@ type Querier interface {
 	// Fenced by the claim: a dispatcher whose lease expired and whose delivery
 	// was claimed again (attempts moved on) or completed matches no row.
 	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
+	ConsumeCredentialTokens(ctx context.Context, arg ConsumeCredentialTokensParams) error
+	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
+	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
 	CreateCredential(ctx context.Context, arg CreateCredentialParams) error
+	CreateDNSConnection(ctx context.Context, arg CreateDNSConnectionParams) error
 	CreateDomain(ctx context.Context, arg CreateDomainParams) error
+	CreateInvitation(ctx context.Context, arg CreateInvitationParams) error
 	CreateMessage(ctx context.Context, arg CreateMessageParams) error
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error
+	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	CreateToken(ctx context.Context, arg CreateTokenParams) error
+	// Console identity (ports.IdentityStore), reached by the identity pool as
+	// concord_identity. Users, sessions, tokens and recovery codes are platform
+	// tables without row-level security; org_members and org_invitations are
+	// tenant tables whose identity_plane policy admits concord_identity.
+	CreateUser(ctx context.Context, arg CreateUserParams) error
 	CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEndpointParams) error
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams) error
+	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
+	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
+	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
 	DomainExists(ctx context.Context, arg DomainExistsParams) (bool, error)
+	EnableTOTP(ctx context.Context, arg EnableTOTPParams) (int64, error)
 	EnableWebhookEndpoint(ctx context.Context, arg EnableWebhookEndpointParams) (WebhookEndpoint, error)
 	EnqueueOutbox(ctx context.Context, arg EnqueueOutboxParams) error
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
@@ -54,59 +77,92 @@ type Querier interface {
 	GetCredential(ctx context.Context, arg GetCredentialParams) (Credential, error)
 	// Cross-tenant through the SECURITY DEFINER function (authentication).
 	GetCredentialByKeyID(ctx context.Context, keyID string) (Credential, error)
+	GetDNSConnection(ctx context.Context, arg GetDNSConnectionParams) (DnsProviderConnection, error)
 	GetDomain(ctx context.Context, arg GetDomainParams) (Domain, error)
 	GetDomainByName(ctx context.Context, arg GetDomainByNameParams) (Domain, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
-	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
+	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
+	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
+	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
+	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
+	GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
+	GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error)
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
 	InsertDNSCheck(ctx context.Context, arg []InsertDNSCheckParams) *InsertDNSCheckBatchResults
 	InsertRecipient(ctx context.Context, arg []InsertRecipientParams) *InsertRecipientBatchResults
+	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
 	InsertWebhookDelivery(ctx context.Context, arg []InsertWebhookDeliveryParams) *InsertWebhookDeliveryBatchResults
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
 	ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([]ListDNSChecksRow, error)
+	ListDNSConnections(ctx context.Context, arg ListDNSConnectionsParams) ([]DnsProviderConnection, error)
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
-	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]MessageEvent, error)
+	ListIdentityEvents(ctx context.Context, arg ListIdentityEventsParams) ([]IdentityEvent, error)
+	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
+	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
+	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
+	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
 	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
 	// fan-out's transaction ends, so its deliveries cannot lose their endpoint
 	// between this list and the insert (health updates are not blocked).
 	ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
+	ListUsage(ctx context.Context, arg ListUsageParams) ([]ListUsageRow, error)
+	ListUserMemberships(ctx context.Context, arg ListUserMembershipsParams) ([]ListUserMembershipsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
 	// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
 	LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error)
+	LockMemberRole(ctx context.Context, arg LockMemberRoleParams) (string, error)
 	// Serializes endpoint creates of one organization until the transaction
 	// ends, so the count before an insert cannot go stale (the limit of
 	// ports.MaxWebhookEndpoints). A hash collision only serializes the creates
 	// of two organizations.
 	LockOrgWebhookEndpoints(ctx context.Context, lockKey string) error
+	// Locks every owner of the organization, so two concurrent demotions of the
+	// last two owners serialize and the second sees the first.
+	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
+	MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedParams) (int64, error)
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
+	// Cross-tenant through the SECURITY DEFINER function (the usage aggregator).
+	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
+	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.
 	RecordWebhookEndpointHealth(ctx context.Context, arg RecordWebhookEndpointHealthParams) (WebhookEndpoint, error)
+	ReleaseDNSApplyLease(ctx context.Context, arg ReleaseDNSApplyLeaseParams) error
 	ReleaseIdempotencyKey(ctx context.Context, arg ReleaseIdempotencyKeyParams) (int64, error)
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
+	RemoveMember(ctx context.Context, arg RemoveMemberParams) error
 	RemoveSuppression(ctx context.Context, arg RemoveSuppressionParams) (int64, error)
 	// Inserts a reservation or takes over an expired record atomically; no row
 	// means a live record holds the key.
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)
+	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
+	RevokeSession(ctx context.Context, arg RevokeSessionParams) (int64, error)
+	RevokeUserSessions(ctx context.Context, arg RevokeUserSessionsParams) (int64, error)
 	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
+	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
+	SetPassword(ctx context.Context, arg SetPasswordParams) (int64, error)
 	// Transaction context. Both settings are transaction-local (is_local =
 	// true), so nothing leaks to the next user of the pooled connection. An
 	// empty org_id leaves current_app_org_id() NULL: no tenant row is visible.
 	SetTenant(ctx context.Context, arg SetTenantParams) error
 	TouchCredential(ctx context.Context, arg TouchCredentialParams) (int64, error)
+	TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error)
+	UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (Domain, error)
+	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
+	UserExists(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
 var _ Querier = (*Queries)(nil)

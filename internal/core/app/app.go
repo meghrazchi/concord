@@ -13,6 +13,7 @@
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
 //	CONCORD_SCAN_DRIVER       noop (default) | clamd
+//	CONCORD_DNS_PROVIDERS     cloudflare,hetzner (default) | memory | empty (disabled)
 //
 // The postgres drivers share one connection pool configured by
 // CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
@@ -60,6 +61,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
+	metering "github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
@@ -194,6 +196,28 @@ type Config struct {
 	// in production (delivery results are ingested through it). Empty
 	// disables both RPCs. Never logged.
 	WorkerToken string `env:"WORKER_TOKEN"`
+	// ConsoleToken is the service token concord-api's console adapter
+	// presents to IdentityService (CONCORD_CONSOLE_TOKEN, at least 32 bytes,
+	// different from the worker token). Empty disables the console identity
+	// plane. Never logged.
+	ConsoleToken string `env:"CONSOLE_TOKEN"`
+	// IdentityDatabaseURL is the connection string of the identity store
+	// (CONCORD_IDENTITY_DATABASE_URL), connecting as concord_identity, the
+	// only role that reaches the platform tables (users, sessions, tokens).
+	// Required with CONCORD_STORE_DRIVER=postgres when the console is on.
+	// Never logged.
+	IdentityDatabaseURL string `env:"IDENTITY_DATABASE_URL"`
+	// IdentityMailOrgID is the platform organization that sends identity
+	// e-mail (verification, reset, invitations) through the normal message
+	// path (CONCORD_IDENTITY_MAIL_ORG_ID). Required when CONCORD_ENV=prod
+	// and the console is on; unset in development drops those mails.
+	IdentityMailOrgID string `env:"IDENTITY_MAIL_ORG_ID"`
+	// IdentityMailFrom is the sender of identity e-mail, on a verified
+	// domain of the platform organization (CONCORD_IDENTITY_MAIL_FROM).
+	IdentityMailFrom string `env:"IDENTITY_MAIL_FROM"`
+	// ConsoleURL is the console's base URL used in e-mailed links
+	// (CONCORD_CONSOLE_URL); https required when CONCORD_ENV=prod.
+	ConsoleURL string `env:"CONSOLE_URL"`
 
 	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
@@ -214,6 +238,16 @@ type Config struct {
 	DNSReturnPathHost string `env:"DNS_RETURN_PATH_HOST"`
 	// DNSDMARCRUA is the DMARC aggregate report address.
 	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
+
+	// DNSProviders lists the DNS provider drivers customers may connect
+	// (CONCORD_DNS_PROVIDERS, comma-separated: cloudflare, hetzner, or
+	// memory for development); empty disables DNS provider automation. It
+	// also needs CONCORD_KEYS_DRIVER (credentials are sealed). The core then
+	// calls the providers' APIs over HTTPS (egress).
+	DNSProviders string `env:"DNS_PROVIDERS" envDefault:"cloudflare,hetzner"`
+	// DNSProviderTimeout bounds one request's DNS provider calls
+	// (CONCORD_DNS_PROVIDER_TIMEOUT, 1s-25s, default 20s).
+	DNSProviderTimeout time.Duration `env:"DNS_PROVIDER_TIMEOUT" envDefault:"20s"`
 
 	// WebhookAllowInsecure accepts http:// webhook endpoints and loopback,
 	// private, CGNAT and unique-local addresses
@@ -245,6 +279,19 @@ type Config struct {
 	// DNSReconcileConcurrency bounds the domains one replica checks at once
 	// (CONCORD_DNS_RECONCILE_CONCURRENCY); 0 uses the default (4).
 	DNSReconcileConcurrency int `env:"DNS_RECONCILE_CONCURRENCY"`
+	// UsageAggregator runs the usage aggregator in this process
+	// (CONCORD_USAGE_AGGREGATOR, default true): it rolls the message ledger
+	// up into usage_daily. Every replica may run it; metering skips rows
+	// another replica holds and counts each row once.
+	UsageAggregator bool `env:"USAGE_AGGREGATOR" envDefault:"true"`
+	// UsageAggregatorInterval is the aggregator's idle wait between passes,
+	// and so the usual lag of usage_daily (CONCORD_USAGE_AGGREGATOR_INTERVAL);
+	// 0 uses the default (1m), otherwise at least 1s.
+	UsageAggregatorInterval time.Duration `env:"USAGE_AGGREGATOR_INTERVAL"`
+	// UsageAggregatorBatch bounds the messages and the events of one pass
+	// (CONCORD_USAGE_AGGREGATOR_BATCH); 0 uses the default (1000), at most
+	// 10000.
+	UsageAggregatorBatch int `env:"USAGE_AGGREGATOR_BATCH"`
 
 	// DevSeedKey is a preset live key seeded at startup with an
 	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
@@ -299,6 +346,26 @@ func (c *Config) reconcileConfig() domain.ReconcileConfig {
 		RetryMin: c.DNSReconcileRetryMin, RetryMax: c.DNSReconcileRetryMax,
 		PendingExpiry: c.DNSReconcilePendingExpiry, Concurrency: c.DNSReconcileConcurrency,
 	}
+}
+
+// aggregatorConfig is the usage aggregator configuration (zero fields take
+// the defaults).
+func (c *Config) aggregatorConfig() metering.AggregatorConfig {
+	return metering.AggregatorConfig{Interval: c.UsageAggregatorInterval, BatchSize: c.UsageAggregatorBatch}
+}
+
+// validateUsage checks the CONCORD_USAGE_AGGREGATOR_* variables.
+func (c *Config) validateUsage() []error {
+	if !c.UsageAggregator {
+		return nil
+	}
+	if c.UsageAggregatorInterval < 0 || c.UsageAggregatorBatch < 0 {
+		return []error{config.Invalid("USAGE_AGGREGATOR_*", "must not be negative (0 uses the default)")}
+	}
+	if err := c.aggregatorConfig().WithDefaults().Validate(); err != nil {
+		return []error{config.Invalid("USAGE_AGGREGATOR_*", err.Error())}
+	}
+	return nil
 }
 
 // validateReconcile checks the CONCORD_DNS_RECONCILE_* variables.
@@ -469,6 +536,9 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateValkey()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
+	errs = append(errs, c.validateConsole()...)
+	errs = append(errs, c.validateUsage()...)
+	errs = append(errs, c.validateDNSProviders()...)
 	return errors.Join(errs...)
 }
 
@@ -678,10 +748,15 @@ type Drivers struct {
 	Blobs ports.BlobStore
 	// Resolver answers DNS queries for domain verification.
 	Resolver ports.Resolver
+	// DNSProviders opens customer DNS provider clients; nil when
+	// CONCORD_DNS_PROVIDERS is empty.
+	DNSProviders ports.DNSProviders
 	// Scanner checks message content for malware.
 	Scanner ports.Scanner
 	// Meter records the use cases' metrics; nil records nothing.
 	Meter metric.Meter
+	// Identity is the console identity store; nil when the console is off.
+	Identity ports.IdentityStore
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -715,6 +790,9 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 		return Drivers{}, err
 	}
 	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
+	if err := d.addIdentity(ctx, cfg); err != nil {
+		return Drivers{}, err
+	}
 	// The valkey limiter holds no connection until its first call, so a
 	// later failure here leaks nothing.
 	if err := buildRateLimiter(cfg, &d); err != nil {
@@ -730,6 +808,9 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 		return Drivers{}, err
 	}
 	if d.Scanner, err = buildScanner(cfg); err != nil {
+		return Drivers{}, err
+	}
+	if d.DNSProviders, err = buildDNSProviders(cfg); err != nil {
 		return Drivers{}, err
 	}
 	// Last, so no later failure leaks the NATS connection.
@@ -880,7 +961,7 @@ func checkPlanned(variable, name string, planned []string) error {
 
 // Setup returns the service.Setup hook of concord-core: it builds the
 // drivers, wires the use cases, applies the dev seed, starts the outbox
-// relay and the DNS reconciler, and returns the ConnectRPC handler. Shutdown
+// relay, the DNS reconciler and the usage aggregator, and returns the ConnectRPC handler. Shutdown
 // stops them before the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {

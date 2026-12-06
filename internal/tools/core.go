@@ -21,10 +21,14 @@ type Core struct {
 	Messages corev1connect.MessageServiceClient
 	// Domains manages domains and DNS.
 	Domains corev1connect.DomainServiceClient
+	// DNSProviders publishes DNS plans through connected providers.
+	DNSProviders corev1connect.DNSProviderServiceClient
 	// Suppressions checks suppression lists.
 	Suppressions corev1connect.SuppressionServiceClient
 	// Audit records tool calls.
 	Audit corev1connect.AuditServiceClient
+	// Usage reports metered usage.
+	Usage corev1connect.UsageServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -39,8 +43,10 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Credentials:  corev1connect.NewCredentialServiceClient(httpClient, baseURL, opts...),
 		Messages:     corev1connect.NewMessageServiceClient(httpClient, baseURL, opts...),
 		Domains:      corev1connect.NewDomainServiceClient(httpClient, baseURL, opts...),
+		DNSProviders: corev1connect.NewDNSProviderServiceClient(httpClient, baseURL, opts...),
 		Suppressions: corev1connect.NewSuppressionServiceClient(httpClient, baseURL, opts...),
 		Audit:        corev1connect.NewAuditServiceClient(httpClient, baseURL, opts...),
+		Usage:        corev1connect.NewUsageServiceClient(httpClient, baseURL, opts...),
 	}
 }
 

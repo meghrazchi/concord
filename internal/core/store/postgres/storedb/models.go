@@ -5,9 +5,11 @@
 package storedb
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type AuditLog struct {
@@ -50,6 +52,13 @@ type DkimKey struct {
 	CreatedAt        time.Time
 }
 
+type DnsApplyLease struct {
+	OrgID     uuid.UUID
+	DomainID  uuid.UUID
+	Holder    string
+	ExpiresAt time.Time
+}
+
 type DnsCheck struct {
 	OrgID      uuid.UUID
 	DomainID   uuid.UUID
@@ -65,6 +74,20 @@ type DnsCheck struct {
 	Observed   []string
 	Fix        string
 	CheckedAt  *time.Time
+}
+
+type DnsProviderConnection struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	DomainID       uuid.UUID
+	Provider       string
+	ZoneName       string
+	CredentialsEnc []byte
+	Status         string
+	LastErrorCode  *string
+	LastAppliedAt  *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type Domain struct {
@@ -93,6 +116,17 @@ type IdempotencyKey struct {
 	ExpiresAt   time.Time
 }
 
+type IdentityEvent struct {
+	ID         uuid.UUID
+	UserID     *uuid.UUID
+	OrgID      *uuid.UUID
+	Action     string
+	Result     string
+	IpAddress  *netip.Addr
+	RequestID  string
+	OccurredAt time.Time
+}
+
 type Message struct {
 	ID             uuid.UUID
 	OrgID          uuid.UUID
@@ -107,6 +141,7 @@ type Message struct {
 	SizeBytes      int64
 	BlobKey        *string
 	CreatedAt      time.Time
+	MeteredAt      *time.Time
 }
 
 type MessageBlob struct {
@@ -126,6 +161,7 @@ type MessageEvent struct {
 	SmtpCode   *int64
 	Detail     string
 	OccurredAt time.Time
+	MeteredAt  *time.Time
 }
 
 type MessageRecipient struct {
@@ -137,6 +173,26 @@ type MessageRecipient struct {
 	Status        string
 	LastSmtpCode  *int64
 	LastEventAt   *time.Time
+}
+
+type OrgInvitation struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	Email      string
+	Role       string
+	TokenHash  []byte
+	InvitedBy  uuid.UUID
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	AcceptedAt *time.Time
+	RevokedAt  *time.Time
+}
+
+type OrgMember struct {
+	OrgID     uuid.UUID
+	UserID    uuid.UUID
+	Role      string
+	CreatedAt time.Time
 }
 
 type Organization struct {
@@ -168,6 +224,66 @@ type SuppressionList struct {
 	Stream       string
 	SourceDetail *string
 	CreatedAt    time.Time
+}
+
+type UsageDaily struct {
+	OrgID      uuid.UUID
+	Day        pgtype.Date
+	Stream     string
+	Messages   int64
+	Accepted   int64
+	Rejected   int64
+	Suppressed int64
+	SizeBytes  int64
+	Sent       int64
+	Delivered  int64
+	Deferred   int64
+	Bounced    int64
+	Complained int64
+	UpdatedAt  time.Time
+}
+
+type User struct {
+	ID                uuid.UUID
+	Email             string
+	PasswordHash      *string
+	EmailVerifiedAt   *time.Time
+	TotpSecretEnc     []byte
+	TotpEnabledAt     *time.Time
+	TotpLastStep      int64
+	PasskeyEnabled    bool
+	PasswordChangedAt *time.Time
+	CreatedAt         time.Time
+}
+
+type UserRecoveryCode struct {
+	UserID    uuid.UUID
+	CodeHash  []byte
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type UserSession struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	TokenHash         []byte
+	MfaAt             *time.Time
+	IpAddress         *netip.Addr
+	UserAgent         string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+}
+
+type UserToken struct {
+	TokenHash []byte
+	UserID    uuid.UUID
+	Purpose   string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	UsedAt    *time.Time
 }
 
 type WebhookDelivery struct {

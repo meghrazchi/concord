@@ -24,11 +24,18 @@ const DeliveryWriteTimeout = mailq.MaxDeliverCallTimeout + 30*time.Second
 const DefaultReadMaxBytes = 40 << 20
 
 // IdentityReadMaxBytes bounds one request message of the credential, domain,
-// suppression, audit and webhook services, whose messages are small.
+// suppression, audit, webhook and usage services, whose messages are small.
 // Connect reads a unary body before the authentication interceptor runs, so
 // this is also the most an unauthenticated caller can make the core buffer
 // per request.
 const IdentityReadMaxBytes = 1 << 20
+
+// DNSProviderWriteTimeout is the write deadline of a DNSProviderService
+// request. It replaces the server-wide WriteTimeout for that route only:
+// an apply makes several calls to a third-party DNS API (each bounded by
+// CONCORD_DNS_PROVIDER_TIMEOUT, at most 25 s), may restore deleted records,
+// and then verifies the domain.
+const DNSProviderWriteTimeout = 2*time.Minute + 30*time.Second
 
 // DeliveryEventsReadMaxBytes bounds one DeliveryEventService request (500
 // results with diagnostics).
@@ -51,6 +58,11 @@ type Services struct {
 	Messages corev1connect.MessageServiceHandler
 	// Webhooks serves WebhookService.
 	Webhooks corev1connect.WebhookServiceHandler
+	// Usage serves UsageService.
+	Usage corev1connect.UsageServiceHandler
+	// DNSProviders serves DNSProviderService (with its own write deadline,
+	// DNSProviderWriteTimeout).
+	DNSProviders corev1connect.DNSProviderServiceHandler
 
 	// ServiceAuthenticator authenticates platform services; required when
 	// a service-only handler (Delivery, DeliveryEvents) is set.
@@ -61,6 +73,28 @@ type Services struct {
 	// DeliveryEvents serves DeliveryEventService behind the service
 	// interceptor (tenant credentials are refused).
 	DeliveryEvents corev1connect.DeliveryEventServiceHandler
+
+	// ConsoleAuthenticator authenticates the console adapter
+	// (CONCORD_CONSOLE_TOKEN); required when Identity is set. It is separate
+	// from ServiceAuthenticator so the worker token cannot reach the
+	// identity plane and the console token cannot reach delivery.
+	ConsoleAuthenticator ServiceAuthenticator
+	// Identity serves the console-only IdentityService.
+	Identity corev1connect.IdentityServiceHandler
+}
+
+// validate checks that every mounted handler has its authenticator.
+func (s *Services) validate() error {
+	if s.Authenticator == nil {
+		return errors.New("rpc: a mux and an Authenticator are required")
+	}
+	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
+		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
+	}
+	if s.Identity != nil && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: IdentityService requires a ConsoleAuthenticator")
+	}
+	return nil
 }
 
 // Mount registers every non-nil handler of s on mux behind the
@@ -73,11 +107,11 @@ type Services struct {
 // interceptor over s.ServiceAuthenticator instead of the tenant one, and
 // DeliveryService gets its own write deadline (DeliveryWriteTimeout).
 func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
-	if mux == nil || s.Authenticator == nil {
-		return errors.New("rpc: a mux and an Authenticator are required")
+	if mux == nil {
+		return errors.New("rpc: a mux is required")
 	}
-	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
-		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
+	if err := s.validate(); err != nil {
+		return err
 	}
 	withLimit := func(limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
@@ -101,14 +135,25 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	if s.Webhooks != nil {
 		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
 	}
+	if s.Usage != nil {
+		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
+	}
+	if s.DNSProviders != nil {
+		path, h := corev1connect.NewDNSProviderServiceHandler(s.DNSProviders, all...)
+		mux.Handle(path, withWriteDeadline(h, DNSProviderWriteTimeout))
+	}
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
-	withService := func(limit int) []connect.HandlerOption {
+	withServiceAuth := func(auth ServiceAuthenticator, limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuthenticator}))
+		return append(out, connect.WithInterceptors(serviceInterceptor{auth: auth}))
+	}
+	withService := func(limit int) []connect.HandlerOption { return withServiceAuth(s.ServiceAuthenticator, limit) }
+	if s.Identity != nil {
+		mux.Handle(corev1connect.NewIdentityServiceHandler(s.Identity, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
 	}
 	if s.Delivery != nil {
 		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)

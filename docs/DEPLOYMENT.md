@@ -121,7 +121,7 @@ KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a ti
 | Quorums | One member per location for the control plane, NATS, OpenBao, and Valkey sentinels |
 | PostgreSQL | Primary and synchronous standby in the two German locations; asynchronous replica in Helsinki |
 | Node storage | Local server disk via a local-volume provisioner for databases, queues, and spools; `hcloud-csi` Volumes for SeaweedFS and observability stores |
-| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587; MX, IMAP, and POP3 directly on mail-node addresses |
+| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587; MX, IMAP, and POP3 directly on mail-node addresses. The HTTPS ingress reads the PROXY header and passes the client address to `concord-api` in `X-Forwarded-For`; `concord-api` believes it only from the addresses in `CONCORD_TRUSTED_PROXIES` (required in production) |
 | CNI | Cilium, tunnel mode over the private Network, WireGuard on |
 | Talos image | Hetzner's public Talos ISO or an Image Factory snapshot, pinned by schematic ID in `deploy/infra` |
 | Egress | IPv4 only in v1; Floating IPs survive node replacement |

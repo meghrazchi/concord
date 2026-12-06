@@ -15,7 +15,9 @@ import (
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/dkim"
+	"github.com/meghrazchi/concord/internal/core/dnsprovider"
 	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/identity"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -29,6 +31,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
+	metering "github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/core/webhookhttp"
@@ -58,17 +61,27 @@ type Core struct {
 	// Reconciler is the DNS drift loop; nil when CONCORD_DNS_RECONCILE is
 	// false.
 	Reconciler *domain.Reconciler
+	// Usage reads the usage record (GetUsage, and the day and
+	// month-to-date totals for the quota gate).
+	Usage *metering.Service
+	// Aggregator rolls the message ledger up into the usage record; nil
+	// when CONCORD_USAGE_AGGREGATOR is false.
+	Aggregator *metering.Aggregator
 	// queue provisions the queue's streams (nats dispatch); nil otherwise.
 	queue interface {
 		Run(ctx context.Context) error
 	}
 	// bootstrap carries what tenancy.Bootstrap needs.
 	bootstrap tenancy.Deps
+	// identity is the console identity use case; nil when the console is
+	// off. Stop waits for its background steps (mail of sign-up, resend
+	// and reset).
+	identity *identity.Service
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
-// starts goroutines; Core.Start runs the relay, the webhook dispatcher and
-// the reconciler.
+// starts goroutines; Core.Start runs the relay, the webhook dispatcher, the
+// reconciler and the usage aggregator.
 //
 // When webhooks are enabled, the stores and transactor are wrapped by the
 // webhook fan-out first, so every message event any use case records
@@ -122,16 +135,18 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	}
 
 	core := &Core{Credentials: creds, Domains: doms}
-	if cfg.DNSReconcile {
-		if core.Reconciler, err = doms.NewReconciler(cfg.reconcileConfig()); err != nil {
-			return nil, fmt.Errorf("app: dns reconciler: %w", err)
-		}
+	if err := core.addLoops(cfg, d, clk, log); err != nil {
+		return nil, err
 	}
 	var hooks *webhook.Service
 	if webhooksOn {
 		if hooks, core.Webhooks, err = buildWebhooks(cfg, d, hosts, ids, clk, rec, log); err != nil {
 			return nil, err
 		}
+	}
+	dnsProviders, err := buildDNSProviderService(cfg, d, doms, ids, clk, rec, log)
+	if err != nil {
+		return nil, err
 	}
 	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log)
 	if err != nil {
@@ -154,9 +169,11 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Suppressions:  rpc.NewSuppressionHandler(sups, log),
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      rpc.NewMessageHandler(msgs, log),
+		Usage:         rpc.NewUsageHandler(core.Usage, log),
 	}
-	if hooks != nil {
-		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	addOptionalHandlers(&services, hooks, dnsProviders, log)
+	if core.identity, err = addIdentityService(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
+		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, d, clk, log); err != nil {
 		return nil, err
@@ -166,6 +183,42 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// addLoops wires the DNS reconciler (when CONCORD_DNS_RECONCILE is set),
+// the usage read side and the usage aggregator (when
+// CONCORD_USAGE_AGGREGATOR is set). c.Domains must be wired.
+func (c *Core) addLoops(cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
+	var err error
+	if cfg.DNSReconcile {
+		if c.Reconciler, err = c.Domains.NewReconciler(cfg.reconcileConfig()); err != nil {
+			return fmt.Errorf("app: dns reconciler: %w", err)
+		}
+	}
+	if c.Usage, err = metering.New(metering.Deps{Usage: d.Stores.Usage, Clock: clk}); err != nil {
+		return fmt.Errorf("app: usage: %w", err)
+	}
+	if !cfg.UsageAggregator {
+		return nil
+	}
+	c.Aggregator, err = metering.NewAggregator(metering.AggregatorDeps{
+		Usage: d.Stores.Usage, Clock: clk, Logger: log, Meter: d.Meter,
+	}, cfg.aggregatorConfig())
+	if err != nil {
+		return fmt.Errorf("app: usage aggregator: %w", err)
+	}
+	return nil
+}
+
+// addOptionalHandlers adds the handlers of the services that are enabled
+// (non-nil).
+func addOptionalHandlers(services *rpc.Services, hooks *webhook.Service, dnsProviders *dnsprovider.Service, log *slog.Logger) {
+	if hooks != nil {
+		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	}
+	if dnsProviders != nil {
+		services.DNSProviders = rpc.NewDNSProviderHandler(dnsProviders, log)
+	}
 }
 
 // mountServices adds the service-only RPCs to services and mounts them all.
@@ -379,45 +432,54 @@ func wrapWebhooks(d *Drivers, ids ports.IDGenerator, clk ports.Clock) (ports.Hos
 	return hosts, webhook.DomainEvents{Fanout: fanout}, true
 }
 
-// Start runs the relay, the webhook dispatcher and the reconciler (those
-// that are wired) until the returned stop function is called; stop waits for
-// them to return. They outlive parent's cancellation; only stop ends them.
+// Start runs the relay, the webhook dispatcher, the reconciler and the
+// usage aggregator (those that are wired) until the returned stop function
+// is called; stop waits for them to return. They outlive parent's cancellation; only stop ends them.
 func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(context.Context) error) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	var wg sync.WaitGroup
-	if c.queue != nil {
+	for _, l := range c.loops() {
 		wg.Go(func() {
-			if err := c.queue.Run(ctx); err != nil {
-				log.ErrorContext(ctx, "queue provisioning stopped", "error", err)
+			if err := l.run(ctx); err != nil {
+				log.ErrorContext(ctx, "background loop stopped", "loop", l.name, "error", err)
 			}
 		})
 	}
-	if c.Relay != nil {
-		wg.Go(func() {
-			if err := c.Relay.Run(ctx); err != nil {
-				log.ErrorContext(ctx, "outbox relay stopped", "error", err)
-			}
-		})
-	}
-	if c.Webhooks != nil {
-		wg.Go(func() {
-			if err := c.Webhooks.Run(ctx); err != nil {
-				log.ErrorContext(ctx, "webhook dispatcher stopped", "error", err)
-			}
-		})
-	}
-	if c.Reconciler != nil {
-		wg.Go(func() {
-			if err := c.Reconciler.Run(ctx); err != nil {
-				log.ErrorContext(ctx, "dns reconciler stopped", "error", err)
-			}
-		})
-	}
-	return func(context.Context) error {
+	return func(ctx context.Context) error {
 		cancel()
 		wg.Wait()
+		if c.identity != nil {
+			return c.identity.Close(ctx)
+		}
 		return nil
 	}
+}
+
+// loop is one background loop Start runs.
+type loop struct {
+	name string
+	run  func(context.Context) error
+}
+
+// loops lists the background loops that are wired, in start order.
+func (c *Core) loops() []loop {
+	var ls []loop
+	if c.queue != nil {
+		ls = append(ls, loop{"queue provisioning", c.queue.Run})
+	}
+	if c.Relay != nil {
+		ls = append(ls, loop{"outbox relay", c.Relay.Run})
+	}
+	if c.Webhooks != nil {
+		ls = append(ls, loop{"webhook dispatcher", c.Webhooks.Run})
+	}
+	if c.Reconciler != nil {
+		ls = append(ls, loop{"dns reconciler", c.Reconciler.Run})
+	}
+	if c.Aggregator != nil {
+		ls = append(ls, loop{"usage aggregator", c.Aggregator.Run})
+	}
+	return ls
 }
 
 // ErrSeedInProd is returned when a dev seed is configured with CONCORD_ENV=prod.

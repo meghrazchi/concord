@@ -81,6 +81,9 @@ func (k *KeyManager) Encrypt(ctx context.Context, plaintext, associatedData []by
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("keys memory: %w", err)
 	}
+	if len(plaintext) > ports.MaxKeyPlaintextBytes {
+		return nil, model.Invalid("plaintext", "must be at most 64 KiB")
+	}
 	// One read for the data key and both nonces.
 	random := make([]byte, keySize+2*nonceSize)
 	if _, err := io.ReadFull(k.rand, random); err != nil {
