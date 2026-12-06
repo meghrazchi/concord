@@ -155,8 +155,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      rpc.NewMessageHandler(msgs, log),
 	}
-	if hooks != nil {
-		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	addWebhookRPC(&services, hooks, log)
+	if err := addIdentityService(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
+		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, d, clk, log); err != nil {
 		return nil, err
@@ -166,6 +167,13 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// addWebhookRPC serves WebhookService when webhooks are enabled.
+func addWebhookRPC(services *rpc.Services, hooks *webhook.Service, log *slog.Logger) {
+	if hooks != nil {
+		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	}
 }
 
 // mountServices adds the service-only RPCs to services and mounts them all.
