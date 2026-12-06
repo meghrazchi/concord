@@ -44,6 +44,7 @@ func Catalog(core Core) []Tool {
 		messagesGetStatus(core.Messages),
 		domainsGetDNSPlan(core.Domains),
 		domainsVerifyDNS(core.Domains),
+		domainsApplyDNS(core.Domains, core.DNSProviders),
 		suppressionsCheck(core.Suppressions),
 	}
 }
