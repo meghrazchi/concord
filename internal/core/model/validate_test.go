@@ -115,7 +115,7 @@ func FuzzNormalizeEmail(f *testing.F) {
 // FuzzNormalizeDomain checks that a normalized domain normalizes to itself
 // (IDNA mapping can remove characters next to the trailing dot).
 func FuzzNormalizeDomain(f *testing.F) {
-	for _, s := range []string{"example.org", "Bücher.Example.", "0.­", "a..b", "xn--bcher-kva.example"} {
+	for _, s := range []string{"example.org", "Bücher.Example.", "0.\u00ad", "a..b", "xn--bcher-kva.example"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
