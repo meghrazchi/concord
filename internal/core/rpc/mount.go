@@ -61,6 +61,28 @@ type Services struct {
 	// DeliveryEvents serves DeliveryEventService behind the service
 	// interceptor (tenant credentials are refused).
 	DeliveryEvents corev1connect.DeliveryEventServiceHandler
+
+	// ConsoleAuthenticator authenticates the console adapter
+	// (CONCORD_CONSOLE_TOKEN); required when Identity is set. It is separate
+	// from ServiceAuthenticator so the worker token cannot reach the
+	// identity plane and the console token cannot reach delivery.
+	ConsoleAuthenticator ServiceAuthenticator
+	// Identity serves the console-only IdentityService.
+	Identity corev1connect.IdentityServiceHandler
+}
+
+// validate checks that every mounted handler has its authenticator.
+func (s *Services) validate() error {
+	if s.Authenticator == nil {
+		return errors.New("rpc: a mux and an Authenticator are required")
+	}
+	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
+		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
+	}
+	if s.Identity != nil && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: IdentityService requires a ConsoleAuthenticator")
+	}
+	return nil
 }
 
 // Mount registers every non-nil handler of s on mux behind the
@@ -73,11 +95,11 @@ type Services struct {
 // interceptor over s.ServiceAuthenticator instead of the tenant one, and
 // DeliveryService gets its own write deadline (DeliveryWriteTimeout).
 func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
-	if mux == nil || s.Authenticator == nil {
-		return errors.New("rpc: a mux and an Authenticator are required")
+	if mux == nil {
+		return errors.New("rpc: a mux is required")
 	}
-	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
-		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
+	if err := s.validate(); err != nil {
+		return err
 	}
 	withLimit := func(limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
@@ -104,11 +126,15 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
-	withService := func(limit int) []connect.HandlerOption {
+	withServiceAuth := func(auth ServiceAuthenticator, limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuthenticator}))
+		return append(out, connect.WithInterceptors(serviceInterceptor{auth: auth}))
+	}
+	withService := func(limit int) []connect.HandlerOption { return withServiceAuth(s.ServiceAuthenticator, limit) }
+	if s.Identity != nil {
+		mux.Handle(corev1connect.NewIdentityServiceHandler(s.Identity, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
 	}
 	if s.Delivery != nil {
 		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
