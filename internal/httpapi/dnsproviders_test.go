@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
 const restCanary = "canary-provider-credential"
@@ -120,4 +121,20 @@ func TestApplyDNSPlanRejectsBadBody(t *testing.T) {
 	w := do(t, api, reqSpec{method: "POST", path: "/v1/domains/dom_1/dns-connection/apply", body: `{"dry_run":"yes"}`})
 	require.Equal(t, 400, w.Code)
 	assert.Zero(t, f.callCount())
+}
+
+func TestDNSProviderErrorInProblem(t *testing.T) {
+	t.Parallel()
+	api, f := newAPI(t, nil)
+	f.setFail(reason.NewError(reason.InvalidArgument, "The DNS provider rejected the credentials.", map[string]string{"dns_provider_error": "auth_failed"}))
+	w := do(t, api, reqSpec{method: "POST", path: "/v1/domains/dom_1/dns-connection/apply"})
+	require.Equal(t, 400, w.Code)
+	m := decode(t, w)
+	assert.Equal(t, "auth_failed", m["dns_provider_error"])
+	assert.Equal(t, "The DNS provider rejected the credentials.", m["detail"])
+
+	f.setFail(reason.NewError(reason.Unavailable, "x", map[string]string{"dns_provider_error": "Not A Code <script>"}))
+	w = do(t, api, reqSpec{method: "POST", path: "/v1/domains/dom_1/dns-connection/apply"})
+	require.Equal(t, 503, w.Code)
+	assert.NotContains(t, decode(t, w), "dns_provider_error", "only code-shaped values are copied")
 }

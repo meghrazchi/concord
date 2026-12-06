@@ -326,7 +326,8 @@
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
           "reason": { "type": "string", "enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
-          "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" }
+          "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
+          "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected"], "description": "Set on DNS provider failures." }
         }
       },
       "Stream": { "type": "string", "enum": ["transactional", "marketing"] },
