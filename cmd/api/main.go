@@ -29,12 +29,32 @@ type apiConfig struct {
 	config.Base
 	// CoreURL is the Mail Core base URL, for example http://core:8080.
 	CoreURL string `env:"CORE_URL,required"`
+	// ConsoleToken is the service token the console adapter presents to the
+	// core's IdentityService (CONCORD_CONSOLE_TOKEN, at least 32 bytes).
+	// Empty disables the /console/v1 endpoints. Never logged.
+	ConsoleToken string `env:"CONSOLE_TOKEN"`
+	// ConsoleOrigin is the only origin allowed to make unsafe console
+	// requests (CONCORD_CONSOLE_ORIGIN); https required in production.
+	ConsoleOrigin string `env:"CONSOLE_ORIGIN"`
 }
 
 // Validate checks the API-specific variables; Base is validated separately.
 func (c *apiConfig) Validate() error {
 	if u, err := url.Parse(c.CoreURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return config.Invalid("CORE_URL", "must be an absolute http(s) URL")
+	}
+	if c.ConsoleToken == "" {
+		return nil
+	}
+	if len(c.ConsoleToken) < 32 {
+		return config.Invalid("CONSOLE_TOKEN", "must be at least 32 bytes")
+	}
+	u, err := url.Parse(c.ConsoleOrigin)
+	if err != nil || u.Host == "" || u.Path != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return config.Invalid("CONSOLE_ORIGIN", "must be an origin such as https://console.example.com when CONCORD_CONSOLE_TOKEN is set")
+	}
+	if c.Env == config.EnvProd && u.Scheme != "https" {
+		return config.Invalid("CONSOLE_ORIGIN", "must use https when CONCORD_ENV=prod (the session cookie is Secure)")
 	}
 	return nil
 }
@@ -78,7 +98,8 @@ func setup(cfg apiConfig) service.Setup {
 		}, d.Logger)
 		api, err := httpapi.New(httpapi.Options{
 			CoreURL: cfg.CoreURL, Logger: d.Logger,
-			Extra: map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
+			Extra:        map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
+			ConsoleToken: cfg.ConsoleToken, ConsoleOrigin: cfg.ConsoleOrigin,
 		})
 		if err != nil {
 			return nil, err

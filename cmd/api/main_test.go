@@ -53,3 +53,33 @@ func TestSetupMountsTools(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/tools", http.NoBody))
 	assert.Equal(t, http.StatusUnauthorized, w.Code, "the tools handler answers and requires a key")
 }
+
+func TestConsoleConfig(t *testing.T) {
+	t.Parallel()
+	base := func(kv ...string) map[string]string {
+		m := map[string]string{"CONCORD_CORE_URL": "http://core:8080", "CONCORD_SERVICE_NAME": "x"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	token := "console-service-token-0123456789abcdef"
+	for name, env := range map[string]map[string]string{
+		"short token": base("CONCORD_CONSOLE_TOKEN", "short", "CONCORD_CONSOLE_ORIGIN", "https://c.example"),
+		"no origin":   base("CONCORD_CONSOLE_TOKEN", token),
+		"path":        base("CONCORD_CONSOLE_TOKEN", token, "CONCORD_CONSOLE_ORIGIN", "https://c.example/app"),
+		"prod http":   base("CONCORD_CONSOLE_TOKEN", token, "CONCORD_CONSOLE_ORIGIN", "http://c.example", "CONCORD_ENV", "prod"),
+	} {
+		var cfg apiConfig
+		err := config.Load(&cfg, config.WithEnvironment(env))
+		require.Error(t, err, name)
+		assert.NotContains(t, err.Error(), token, "%s: the token is never echoed", name)
+	}
+	var cfg apiConfig
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(base("CONCORD_CONSOLE_TOKEN", token, "CONCORD_CONSOLE_ORIGIN", "http://localhost:8080"))))
+	h, err := setup(cfg)(context.Background(), service.Deps{Logger: logging.Discard()})
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/console/v1/session", http.NoBody))
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "the console answers and requires a session")
+}
