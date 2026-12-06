@@ -2,6 +2,7 @@ package model
 
 import (
 	"net/mail"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -40,6 +41,16 @@ func NormalizeDomain(name string) (string, error) {
 	ascii = strings.ToLower(ascii)
 	if !strings.Contains(ascii, ".") {
 		return "", Invalid("domain", "must have at least two labels")
+	}
+	// Mapping can empty a label (a soft hyphen is removed), leaving "a." or
+	// "a..b", and can yield an A-label that does not pass validation as
+	// itself (it decodes to a label the rules refuse): refuse both, so a
+	// normalized name always normalizes to itself.
+	if slices.Contains(strings.Split(ascii, "."), "") {
+		return "", Invalid("domain", "must not have an empty label")
+	}
+	if again, err := idnaProfile.ToASCII(ascii); err != nil || !strings.EqualFold(again, ascii) {
+		return "", Invalid("domain", "not a valid internationalized domain name")
 	}
 	return ascii, nil
 }

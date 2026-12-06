@@ -68,8 +68,12 @@ func TestContract(t *testing.T) {
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
-	"webhook_endpoints", "webhook_deliveries",
+	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations",
 }
+
+// platformTables are the identity tables without org_id, reached only by
+// concord_identity (no row-level security, not granted to concord_app).
+var platformTables = []string{"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users"}
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
 	t.Parallel()
@@ -79,7 +83,8 @@ func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
 		SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, pg_get_userbyid(c.relowner)
 		FROM pg_class c
 		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND c.relname <> 'goose_db_version'
-		ORDER BY c.relname`)
+		  AND c.relname <> ALL ($1::text[])
+		ORDER BY c.relname`, platformTables)
 	require.NoError(t, err)
 	type table struct {
 		name       string

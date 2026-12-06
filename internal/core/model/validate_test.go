@@ -24,7 +24,7 @@ func TestNormalizeDomain(t *testing.T) {
 		require.NoError(t, err, in)
 		assert.Equal(t, want, got, in)
 	}
-	for _, bad := range []string{"", ".", "localhost", "exa mple.com", "-bad.example", "a..b", "foo_bar.example", strings.Repeat("a", 64) + ".com", "\xff.com", "xn--a.example"} {
+	for _, bad := range []string{"", ".", "localhost", "exa mple.com", "-bad.example", "a..b", "foo_bar.example", strings.Repeat("a", 64) + ".com", "\xff.com", "xn--a.example", "0.\u00ad", "a.\u00ad.example"} {
 		_, err := NormalizeDomain(bad)
 		require.ErrorIs(t, err, ErrInvalid, bad)
 	}
@@ -47,6 +47,7 @@ func TestNormalizeEmail(t *testing.T) {
 		"ana@example.org\r\nBcc: x@y.z", "ana@exa\x00mple.org", "ana@localhost", "ana@[127.0.0.1]",
 		strings.Repeat("a", 65) + "@example.org", "a@" + strings.Repeat("b", 250) + ".com",
 		"ana@example.org ", " ana@example.org", strings.Repeat("x", 2000), `"quoted local"@example.org`,
+		"0@0.\u00ad", // a label emptied by IDNA mapping (found by FuzzNormalizeEmail)
 	}
 	for _, in := range bad {
 		_, err := NormalizeEmail(in)

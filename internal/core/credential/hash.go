@@ -152,3 +152,13 @@ func (a argonHasher) hash(secret []byte) (string, error) { return hashSecret(sec
 func (argonHasher) verify(encoded string, secret []byte) (bool, error) {
 	return verifySecret(encoded, secret)
 }
+
+// HashSecret returns the Argon2id PHC string of secret under p with a fresh
+// random salt. It is the one Argon2id implementation of the Mail Core:
+// console passwords (internal/core/identity) use it too.
+func HashSecret(secret []byte, p Params) (string, error) { return hashSecret(secret, p, nil) }
+
+// VerifySecret reports whether secret matches a PHC string made by
+// HashSecret, comparing in constant time. A string that is not a supported
+// Argon2id PHC string (or whose parameters are out of bounds) is an error.
+func VerifySecret(encoded string, secret []byte) (bool, error) { return verifySecret(encoded, secret) }

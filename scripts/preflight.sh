@@ -67,6 +67,13 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "unit tests (-race)" go test -short -race -shuffle=on -count=1 ./...
   # Packages this branch changed (existing directories only).
   fuzz_pkgs="$(grep -E '\.go$' <<<"$changed" | xargs -n1 dirname 2>/dev/null | sort -u | while read -r d; do [[ -d "$d" ]] && echo "./$d"; done | tr '\n' ' ' || true)"
+  # Keep only packages with files in the default build: one whose files
+  # all carry a build tag (integration helpers such as pgtest) has nothing
+  # to stress or fuzz, and naming it fails go test.
+  if [[ -n "$fuzz_pkgs" ]]; then
+    # shellcheck disable=SC2086 # one word per package
+    fuzz_pkgs="$(go list -e -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' $fuzz_pkgs | tr '\n' ' ' | sed 's/ *$//')"
+  fi
   if [[ -n "$fuzz_pkgs" ]]; then
     # Repeat their tests in random order: one run misses tests that depend
     # on ordering, timing or map iteration.

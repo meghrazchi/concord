@@ -194,6 +194,28 @@ type Config struct {
 	// in production (delivery results are ingested through it). Empty
 	// disables both RPCs. Never logged.
 	WorkerToken string `env:"WORKER_TOKEN"`
+	// ConsoleToken is the service token concord-api's console adapter
+	// presents to IdentityService (CONCORD_CONSOLE_TOKEN, at least 32 bytes,
+	// different from the worker token). Empty disables the console identity
+	// plane. Never logged.
+	ConsoleToken string `env:"CONSOLE_TOKEN"`
+	// IdentityDatabaseURL is the connection string of the identity store
+	// (CONCORD_IDENTITY_DATABASE_URL), connecting as concord_identity, the
+	// only role that reaches the platform tables (users, sessions, tokens).
+	// Required with CONCORD_STORE_DRIVER=postgres when the console is on.
+	// Never logged.
+	IdentityDatabaseURL string `env:"IDENTITY_DATABASE_URL"`
+	// IdentityMailOrgID is the platform organization that sends identity
+	// e-mail (verification, reset, invitations) through the normal message
+	// path (CONCORD_IDENTITY_MAIL_ORG_ID). Required when CONCORD_ENV=prod
+	// and the console is on; unset in development drops those mails.
+	IdentityMailOrgID string `env:"IDENTITY_MAIL_ORG_ID"`
+	// IdentityMailFrom is the sender of identity e-mail, on a verified
+	// domain of the platform organization (CONCORD_IDENTITY_MAIL_FROM).
+	IdentityMailFrom string `env:"IDENTITY_MAIL_FROM"`
+	// ConsoleURL is the console's base URL used in e-mailed links
+	// (CONCORD_CONSOLE_URL); https required when CONCORD_ENV=prod.
+	ConsoleURL string `env:"CONSOLE_URL"`
 
 	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
@@ -469,6 +491,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateValkey()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
+	errs = append(errs, c.validateConsole()...)
 	return errors.Join(errs...)
 }
 
@@ -682,6 +705,8 @@ type Drivers struct {
 	Scanner ports.Scanner
 	// Meter records the use cases' metrics; nil records nothing.
 	Meter metric.Meter
+	// Identity is the console identity store; nil when the console is off.
+	Identity ports.IdentityStore
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -715,6 +740,9 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 		return Drivers{}, err
 	}
 	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
+	if err := d.addIdentity(ctx, cfg); err != nil {
+		return Drivers{}, err
+	}
 	// The valkey limiter holds no connection until its first call, so a
 	// later failure here leaks nothing.
 	if err := buildRateLimiter(cfg, &d); err != nil {

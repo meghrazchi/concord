@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"time"
@@ -54,6 +55,20 @@ type Options struct {
 	// supported key is ToolsPrefix ("/v1/tools"): the handler serves that path
 	// and everything below it.
 	Extra map[string]http.Handler
+	// ConsoleToken is the service token of the console identity plane
+	// (CONCORD_CONSOLE_TOKEN). When set, the console endpoints are served
+	// under ConsolePrefix; empty disables them.
+	ConsoleToken string
+	// ConsoleOrigin is the only origin allowed to make unsafe console
+	// requests (CONCORD_CONSOLE_ORIGIN), for example
+	// https://console.example.com. Required with ConsoleToken.
+	ConsoleOrigin string
+	// TrustedProxies are the proxies in front of the API
+	// (CONCORD_TRUSTED_PROXIES): when the TCP peer is one of them, the
+	// client is the right-most X-Forwarded-For entry that is not. Empty
+	// trusts no header: the peer is the client (every per-address limit
+	// then applies to the proxy as a whole).
+	TrustedProxies []netip.Prefix
 }
 
 func (o Options) withDefaults() Options {
@@ -121,6 +136,13 @@ func New(opts Options) (*API, error) {
 		timeout:     opts.CoreTimeout,
 	}
 	a.routes = a.buildRoutes()
+	if opts.ConsoleToken != "" {
+		c, err := newConsole(a, hc, base, opts.ConsoleToken, opts.ConsoleOrigin, opts.Now)
+		if err != nil {
+			return nil, err
+		}
+		a.routes = append(a.routes, c.routes()...)
+	}
 	for _, rt := range a.routes {
 		a.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
 	}
@@ -134,6 +156,7 @@ func New(opts Options) (*API, error) {
 	h = rateLimit(opts.RateLimit, opts.Now, h)
 	h = recoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
+	h = clientAddress(opts.TrustedProxies, h)
 	h = requestID(h)
 	a.Handler = h
 	return a, nil

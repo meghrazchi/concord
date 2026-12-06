@@ -5,6 +5,7 @@
 package storedb
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -93,6 +94,17 @@ type IdempotencyKey struct {
 	ExpiresAt   time.Time
 }
 
+type IdentityEvent struct {
+	ID         uuid.UUID
+	UserID     *uuid.UUID
+	OrgID      *uuid.UUID
+	Action     string
+	Result     string
+	IpAddress  *netip.Addr
+	RequestID  string
+	OccurredAt time.Time
+}
+
 type Message struct {
 	ID             uuid.UUID
 	OrgID          uuid.UUID
@@ -139,6 +151,26 @@ type MessageRecipient struct {
 	LastEventAt   *time.Time
 }
 
+type OrgInvitation struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	Email      string
+	Role       string
+	TokenHash  []byte
+	InvitedBy  uuid.UUID
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	AcceptedAt *time.Time
+	RevokedAt  *time.Time
+}
+
+type OrgMember struct {
+	OrgID     uuid.UUID
+	UserID    uuid.UUID
+	Role      string
+	CreatedAt time.Time
+}
+
 type Organization struct {
 	ID             uuid.UUID
 	Slug           string
@@ -168,6 +200,49 @@ type SuppressionList struct {
 	Stream       string
 	SourceDetail *string
 	CreatedAt    time.Time
+}
+
+type User struct {
+	ID                uuid.UUID
+	Email             string
+	PasswordHash      *string
+	EmailVerifiedAt   *time.Time
+	TotpSecretEnc     []byte
+	TotpEnabledAt     *time.Time
+	TotpLastStep      int64
+	PasskeyEnabled    bool
+	PasswordChangedAt *time.Time
+	CreatedAt         time.Time
+}
+
+type UserRecoveryCode struct {
+	UserID    uuid.UUID
+	CodeHash  []byte
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type UserSession struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	TokenHash         []byte
+	MfaAt             *time.Time
+	IpAddress         *netip.Addr
+	UserAgent         string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+}
+
+type UserToken struct {
+	TokenHash []byte
+	UserID    uuid.UUID
+	Purpose   string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	UsedAt    *time.Time
 }
 
 type WebhookDelivery struct {

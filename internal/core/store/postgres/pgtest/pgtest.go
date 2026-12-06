@@ -31,6 +31,7 @@ const (
 	superPassword    = "super-test-only"
 	migratorPassword = "migrator-test-only"
 	appPassword      = "app-test-only"
+	identityPassword = "identity-test-only"
 	templateDB       = "concord_template"
 )
 
@@ -94,6 +95,9 @@ func (s *Server) init(ctx context.Context, migrate MigrateFunc) error {
 	if _, err := s.admin.Exec(ctx, "ALTER ROLE concord_app LOGIN PASSWORD '"+appPassword+"'"); err != nil {
 		return fmt.Errorf("pgtest: enable concord_app: %w", err)
 	}
+	if _, err := s.admin.Exec(ctx, "ALTER ROLE concord_identity LOGIN PASSWORD '"+identityPassword+"'"); err != nil {
+		return fmt.Errorf("pgtest: enable concord_identity: %w", err)
+	}
 	return nil
 }
 
@@ -123,6 +127,11 @@ func (s *Server) MigratorDSN(db string) string {
 
 // AppDSN connects to db as concord_app.
 func (s *Server) AppDSN(db string) string { return s.dsn("concord_app", appPassword, db) }
+
+// IdentityDSN connects to db as concord_identity (the identity pool).
+func (s *Server) IdentityDSN(db string) string {
+	return s.dsn("concord_identity", identityPassword, db)
+}
 
 // SuperDSN connects to db as the superuser (assertions on the catalog only).
 func (s *Server) SuperDSN(db string) string { return s.dsn("postgres", superPassword, db) }
