@@ -68,7 +68,7 @@ func TestContract(t *testing.T) {
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
-	"webhook_endpoints", "webhook_deliveries",
+	"webhook_endpoints", "webhook_deliveries", "usage_daily",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -168,6 +168,11 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
 		_, err := q.PutBlob(ctx, storedb.PutBlobParams{OrgID: ou, BlobKey: "k", Content: []byte("x"), SizeBytes: 1, CreatedAt: org.CreatedAt})
+		return err
+	}))
+	// usage_daily: meter this organization's rows only.
+	require.NoError(t, s.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		_, err := tx.Usage.MeterUsage(ctx, org.CreatedAt, 100)
 		return err
 	}))
 	return org.ID, msg, cred

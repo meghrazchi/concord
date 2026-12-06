@@ -57,7 +57,7 @@ type Querier interface {
 	GetDomain(ctx context.Context, arg GetDomainParams) (Domain, error)
 	GetDomainByName(ctx context.Context, arg GetDomainByNameParams) (Domain, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
-	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
+	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
@@ -69,13 +69,14 @@ type Querier interface {
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
 	ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([]ListDNSChecksRow, error)
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
-	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]MessageEvent, error)
+	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
 	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
 	// fan-out's transaction ends, so its deliveries cannot lose their endpoint
 	// between this list and the insert (health updates are not blocked).
 	ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
+	ListUsage(ctx context.Context, arg ListUsageParams) ([]ListUsageRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
@@ -87,6 +88,8 @@ type Querier interface {
 	// of two organizations.
 	LockOrgWebhookEndpoints(ctx context.Context, lockKey string) error
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
+	// Cross-tenant through the SECURITY DEFINER function (the usage aggregator).
+	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type AuditLog struct {
@@ -107,6 +108,7 @@ type Message struct {
 	SizeBytes      int64
 	BlobKey        *string
 	CreatedAt      time.Time
+	MeteredAt      *time.Time
 }
 
 type MessageBlob struct {
@@ -126,6 +128,7 @@ type MessageEvent struct {
 	SmtpCode   *int64
 	Detail     string
 	OccurredAt time.Time
+	MeteredAt  *time.Time
 }
 
 type MessageRecipient struct {
@@ -168,6 +171,23 @@ type SuppressionList struct {
 	Stream       string
 	SourceDetail *string
 	CreatedAt    time.Time
+}
+
+type UsageDaily struct {
+	OrgID      uuid.UUID
+	Day        pgtype.Date
+	Stream     string
+	Messages   int64
+	Accepted   int64
+	Rejected   int64
+	Suppressed int64
+	SizeBytes  int64
+	Sent       int64
+	Delivered  int64
+	Deferred   int64
+	Bounced    int64
+	Complained int64
+	UpdatedAt  time.Time
 }
 
 type WebhookDelivery struct {

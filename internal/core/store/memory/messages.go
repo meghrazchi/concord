@@ -40,6 +40,7 @@ func (s *view) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Mes
 		return conflict("message id")
 	}
 	s.messages[m.ID] = cloneMessage(m)
+	s.unmeteredMsgs = append(s.unmeteredMsgs, m.ID)
 	return nil
 }
 
@@ -98,6 +99,7 @@ func (s *view) AppendEvents(ctx context.Context, orgID model.OrgID, events []mod
 		}
 		s.eventIDs[e.ID] = struct{}{}
 		s.events[e.MessageID] = append(s.events[e.MessageID], *e)
+		s.unmeteredEvents = append(s.unmeteredEvents, *e)
 		s.applyEvent(e)
 	}
 	return nil
