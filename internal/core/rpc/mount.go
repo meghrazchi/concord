@@ -33,7 +33,7 @@ const IdentityReadMaxBytes = 1 << 20
 // DNSProviderWriteTimeout is the write deadline of a DNSProviderService
 // request. It replaces the server-wide WriteTimeout for that route only:
 // an apply makes several calls to a third-party DNS API (each bounded by
-// CONCORD_DNS_PROVIDER_TIMEOUT, at most 45 s), may restore deleted records,
+// CONCORD_DNS_PROVIDER_TIMEOUT, at most 25 s), may restore deleted records,
 // and then verifies the domain.
 const DNSProviderWriteTimeout = 2*time.Minute + 30*time.Second
 

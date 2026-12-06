@@ -47,7 +47,7 @@ const (
 )
 
 // DefaultTimeout bounds one use case's provider calls.
-const DefaultTimeout = 60 * time.Second
+const DefaultTimeout = 20 * time.Second
 
 // MetadataErrorCode is the error metadata key carrying the
 // model.DNSProviderErrorCode of a provider failure.

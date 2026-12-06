@@ -22,7 +22,7 @@ func TestConfigDNSProviders(t *testing.T) {
 	cfg, err := load(t, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "cloudflare,hetzner", cfg.DNSProviders)
-	assert.Equal(t, 30*time.Second, cfg.DNSProviderTimeout)
+	assert.Equal(t, 20*time.Second, cfg.DNSProviderTimeout)
 
 	cases := map[string]struct {
 		env  map[string]string

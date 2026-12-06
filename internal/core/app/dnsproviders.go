@@ -26,12 +26,13 @@ const (
 // dnsProviderNames are the provider drivers CONCORD_DNS_PROVIDERS accepts.
 var dnsProviderNames = []string{dnsCloudflare, dnsHetzner, dnszonememory.Name}
 
-// Bounds of CONCORD_DNS_PROVIDER_TIMEOUT. The upper bound keeps an apply
-// (read, delete, append, restore, verify) inside
-// rpc.DNSProviderWriteTimeout.
+// Bounds of CONCORD_DNS_PROVIDER_TIMEOUT. The timeout bounds the read,
+// delete and append of one apply together; the upper bound keeps an apply
+// with its verification inside concord-api's 30 s write timeout in the
+// common case, and a rare restore inside rpc.DNSProviderWriteTimeout.
 const (
 	minDNSProviderTimeout = time.Second
-	maxDNSProviderTimeout = 45 * time.Second
+	maxDNSProviderTimeout = 25 * time.Second
 )
 
 // dnsProviderList returns the configured provider names, trimmed, without

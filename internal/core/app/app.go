@@ -223,8 +223,8 @@ type Config struct {
 	// calls the providers' APIs over HTTPS (egress).
 	DNSProviders string `env:"DNS_PROVIDERS" envDefault:"cloudflare,hetzner"`
 	// DNSProviderTimeout bounds one request's DNS provider calls
-	// (CONCORD_DNS_PROVIDER_TIMEOUT, 1s-45s).
-	DNSProviderTimeout time.Duration `env:"DNS_PROVIDER_TIMEOUT" envDefault:"30s"`
+	// (CONCORD_DNS_PROVIDER_TIMEOUT, 1s-25s, default 20s).
+	DNSProviderTimeout time.Duration `env:"DNS_PROVIDER_TIMEOUT" envDefault:"20s"`
 
 	// WebhookAllowInsecure accepts http:// webhook endpoints and loopback,
 	// private, CGNAT and unique-local addresses
