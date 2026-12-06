@@ -13,6 +13,7 @@
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
 //	CONCORD_SCAN_DRIVER       noop (default) | clamd
+//	CONCORD_DNS_PROVIDERS     cloudflare,hetzner (default) | memory | empty (disabled)
 //
 // The postgres drivers share one connection pool configured by
 // CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
@@ -214,6 +215,16 @@ type Config struct {
 	DNSReturnPathHost string `env:"DNS_RETURN_PATH_HOST"`
 	// DNSDMARCRUA is the DMARC aggregate report address.
 	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
+
+	// DNSProviders lists the DNS provider drivers customers may connect
+	// (CONCORD_DNS_PROVIDERS, comma-separated: cloudflare, hetzner, or
+	// memory for development); empty disables DNS provider automation. It
+	// also needs CONCORD_KEYS_DRIVER (credentials are sealed). The core then
+	// calls the providers' APIs over HTTPS (egress).
+	DNSProviders string `env:"DNS_PROVIDERS" envDefault:"cloudflare,hetzner"`
+	// DNSProviderTimeout bounds one request's DNS provider calls
+	// (CONCORD_DNS_PROVIDER_TIMEOUT, 1s-45s).
+	DNSProviderTimeout time.Duration `env:"DNS_PROVIDER_TIMEOUT" envDefault:"30s"`
 
 	// WebhookAllowInsecure accepts http:// webhook endpoints and loopback,
 	// private, CGNAT and unique-local addresses
@@ -469,6 +480,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateValkey()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
+	errs = append(errs, c.validateDNSProviders()...)
 	return errors.Join(errs...)
 }
 
@@ -678,6 +690,9 @@ type Drivers struct {
 	Blobs ports.BlobStore
 	// Resolver answers DNS queries for domain verification.
 	Resolver ports.Resolver
+	// DNSProviders opens customer DNS provider clients; nil when
+	// CONCORD_DNS_PROVIDERS is empty.
+	DNSProviders ports.DNSProviders
 	// Scanner checks message content for malware.
 	Scanner ports.Scanner
 	// Meter records the use cases' metrics; nil records nothing.
@@ -730,6 +745,9 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 		return Drivers{}, err
 	}
 	if d.Scanner, err = buildScanner(cfg); err != nil {
+		return Drivers{}, err
+	}
+	if d.DNSProviders, err = buildDNSProviders(cfg); err != nil {
 		return Drivers{}, err
 	}
 	// Last, so no later failure leaks the NATS connection.

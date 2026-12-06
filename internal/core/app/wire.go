@@ -15,6 +15,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/dkim"
+	"github.com/meghrazchi/concord/internal/core/dnsprovider"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/message"
@@ -133,6 +134,10 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 			return nil, err
 		}
 	}
+	dnsProviders, err := buildDNSProviderService(cfg, d, doms, ids, clk, rec, log)
+	if err != nil {
+		return nil, err
+	}
 	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log)
 	if err != nil {
 		return nil, err
@@ -155,9 +160,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      rpc.NewMessageHandler(msgs, log),
 	}
-	if hooks != nil {
-		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
-	}
+	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if core.Handler, err = mountServices(cfg, services, deliverer, d, clk, log); err != nil {
 		return nil, err
 	}
@@ -166,6 +169,17 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// addOptionalHandlers adds the handlers of the services that are enabled
+// (non-nil).
+func addOptionalHandlers(services *rpc.Services, hooks *webhook.Service, dnsProviders *dnsprovider.Service, log *slog.Logger) {
+	if hooks != nil {
+		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	}
+	if dnsProviders != nil {
+		services.DNSProviders = rpc.NewDNSProviderHandler(dnsProviders, log)
+	}
 }
 
 // mountServices adds the service-only RPCs to services and mounts them all.

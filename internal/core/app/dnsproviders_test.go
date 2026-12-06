@@ -1,0 +1,109 @@
+package app_test
+
+import (
+	"io"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/core/app"
+	"github.com/meghrazchi/concord/internal/platform/config"
+	"github.com/meghrazchi/concord/internal/platform/logging"
+)
+
+func TestConfigDNSProviders(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(t, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "cloudflare,hetzner", cfg.DNSProviders)
+	assert.Equal(t, 30*time.Second, cfg.DNSProviderTimeout)
+
+	cases := map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"unknown provider":   {map[string]string{"CONCORD_DNS_PROVIDERS": "cloudflare,route53"}, "CONCORD_DNS_PROVIDERS"},
+		"duplicate provider": {map[string]string{"CONCORD_DNS_PROVIDERS": "hetzner, hetzner"}, "twice"},
+		"timeout too long":   {map[string]string{"CONCORD_DNS_PROVIDER_TIMEOUT": "2m"}, "CONCORD_DNS_PROVIDER_TIMEOUT"},
+		"timeout too short":  {map[string]string{"CONCORD_DNS_PROVIDER_TIMEOUT": "10ms"}, "CONCORD_DNS_PROVIDER_TIMEOUT"},
+		"memory in prod": {
+			map[string]string{
+				"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3",
+				"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord",
+				"CONCORD_VALKEY_URL":   "valkeys://concord:pw@valkey.internal:6380", "CONCORD_DNS_PROVIDERS": "memory",
+			},
+			"CONCORD_DNS_PROVIDERS",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := load(t, tc.env)
+			require.ErrorIs(t, err, config.ErrInvalid)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+	cfg, err = load(t, map[string]string{"CONCORD_DNS_PROVIDERS": " , ", "CONCORD_DNS_PROVIDER_TIMEOUT": "0s"})
+	require.NoError(t, err, "the timeout is ignored when no provider is enabled")
+	assert.Equal(t, " , ", cfg.DNSProviders)
+}
+
+func TestBuildDNSProviders(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.DNSProviders, cfg.DNSProviderTimeout = "cloudflare, hetzner", 10*time.Second
+	d, err := app.Build(t.Context(), cfg, nil)
+	require.NoError(t, err)
+	require.NotNil(t, d.DNSProviders)
+	provs := d.DNSProviders.Providers()
+	names := make([]string, 0, len(provs))
+	for _, p := range provs {
+		names = append(names, p.Name)
+	}
+	assert.Equal(t, []string{"cloudflare", "hetzner"}, names)
+
+	cfg.DNSProviders = "memory,cloudflare"
+	_, err = app.Build(t.Context(), cfg, nil)
+	require.ErrorContains(t, err, "cannot be combined")
+	cfg.DNSProviders = "route53"
+	_, err = app.Build(t.Context(), cfg, nil)
+	require.ErrorContains(t, err, "unknown provider")
+	cfg.DNSProviders = ""
+	d, err = app.Build(t.Context(), cfg, nil)
+	require.NoError(t, err)
+	assert.Nil(t, d.DNSProviders)
+}
+
+// TestWireServesDNSProviders mounts DNSProviderService when providers and
+// envelope encryption are enabled, and leaves it out otherwise.
+func TestWireServesDNSProviders(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.DNSProviders, cfg.DNSProviderTimeout = "memory", 5*time.Second
+	core, _ := wired(t, cfg)
+	require.NoError(t, core.Seed(t.Context(), cfg, logging.New(io.Discard, logging.Options{})))
+	srv := httptest.NewServer(core.Handler)
+	t.Cleanup(srv.Close)
+	client := corev1connect.NewDNSProviderServiceClient(srv.Client(), srv.URL)
+	res, err := client.ListDNSProviders(t.Context(), bearer(&corev1.ListDNSProvidersRequest{}))
+	require.NoError(t, err)
+	require.Len(t, res.Msg.GetProviders(), 1)
+	assert.Equal(t, "memory", res.Msg.GetProviders()[0].GetName())
+
+	noKeys := memoryConfig()
+	noKeys.KeysDriver, noKeys.DNSProviders, noKeys.DevSeedDomain = "", "memory", ""
+	core, logs := wired(t, noKeys)
+	require.NoError(t, core.Seed(t.Context(), noKeys, logging.New(io.Discard, logging.Options{})))
+	srv2 := httptest.NewServer(core.Handler)
+	t.Cleanup(srv2.Close)
+	_, err = corev1connect.NewDNSProviderServiceClient(srv2.Client(), srv2.URL).
+		ListDNSProviders(t.Context(), bearer(&corev1.ListDNSProvidersRequest{}))
+	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err), "not mounted without a key manager")
+	assert.Contains(t, logs.String(), "CONCORD_KEYS_DRIVER is required")
+}
