@@ -14,6 +14,9 @@ override:
     threshold: 95
   - path: internal/core/credential
     threshold: 95
+  # Console identity: passwords, sessions, tokens, TOTP (docs/THREAT_MODEL.md T5).
+  - path: internal/core/identity
+    threshold: 95
   - path: internal/platform/crypto
     threshold: 95
   - path: internal/smtpd
