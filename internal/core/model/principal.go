@@ -34,13 +34,15 @@ const (
 	// ScopeWebhookWrite allows creating and deleting webhook endpoints and
 	// replaying deliveries.
 	ScopeWebhookWrite Scope = "webhook:write"
+	// ScopeUsageRead allows reading the organization's metered usage.
+	ScopeUsageRead Scope = "usage:read"
 )
 
 var allScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
 	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
-	ScopeWebhookRead, ScopeWebhookWrite,
+	ScopeWebhookRead, ScopeWebhookWrite, ScopeUsageRead,
 }
 
 // AllScopes returns every known scope (a copy).

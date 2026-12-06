@@ -1,0 +1,287 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.UsageService/GetUsage:
+    post:
+      tags:
+        - concord.core.v1.UsageService
+      summary: GetUsage
+      description: |-
+        GetUsage returns the daily usage of a date range. Errors:
+         INVALID_ARGUMENT for a malformed date, a reversed range, a range of more
+         than 366 days or an unknown stream.
+      operationId: concord.core.v1.UsageService.GetUsage
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetUsageRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetUsageResponse'
+components:
+  schemas:
+    concord.core.v1.GetUsageRequest:
+      type: object
+      properties:
+        startDate:
+          type: string
+          title: start_date
+          description: |-
+            First day, an RFC 3339 full-date ("2026-12-01"), inclusive. Empty: 29
+             days before end_date (a 30-day range).
+        endDate:
+          type: string
+          title: end_date
+          description: 'Last day, inclusive. Empty: today (UTC).'
+        stream:
+          title: stream
+          description: Restricts the result to one stream; unspecified returns every
+            stream.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+      title: GetUsageRequest
+      additionalProperties: false
+      description: GetUsageRequest selects a range of UTC days.
+    concord.core.v1.GetUsageResponse:
+      type: object
+      properties:
+        startDate:
+          type: string
+          title: start_date
+          description: Resolved first day.
+        endDate:
+          type: string
+          title: end_date
+          description: Resolved last day.
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.UsageDay'
+          title: days
+          description: |-
+            Days and streams with traffic, by date, then stream. Days without
+             traffic are omitted.
+        totals:
+          title: totals
+          description: Sum of days.
+          $ref: '#/components/schemas/concord.core.v1.UsageCounters'
+      title: GetUsageResponse
+      additionalProperties: false
+      description: GetUsageResponse is the usage of the resolved range.
+    concord.core.v1.Stream:
+      type: string
+      title: Stream
+      enum:
+        - STREAM_UNSPECIFIED
+        - STREAM_TRANSACTIONAL
+        - STREAM_MARKETING
+      description: |-
+        Stream separates transactional from marketing traffic. Streams use separate
+         IP pools, quotas and compliance rules.
+    concord.core.v1.UsageCounters:
+      type: object
+      properties:
+        messages:
+          type:
+            - integer
+            - string
+          title: messages
+          format: int64
+          description: Messages accepted at intake.
+        accepted:
+          type:
+            - integer
+            - string
+          title: accepted
+          format: int64
+          description: Recipients accepted at intake (the unit of the daily send quota).
+        rejected:
+          type:
+            - integer
+            - string
+          title: rejected
+          format: int64
+          description: Recipients refused by a policy gate at intake.
+        suppressed:
+          type:
+            - integer
+            - string
+          title: suppressed
+          format: int64
+          description: Recipients skipped at intake because they are suppressed.
+        sizeBytes:
+          type:
+            - integer
+            - string
+          title: size_bytes
+          format: int64
+          description: Total size of the accepted messages in bytes.
+        sent:
+          type:
+            - integer
+            - string
+          title: sent
+          format: int64
+          description: Hand-offs to the next hop.
+        delivered:
+          type:
+            - integer
+            - string
+          title: delivered
+          format: int64
+          description: Acceptances by the receiving server.
+        deferred:
+          type:
+            - integer
+            - string
+          title: deferred
+          format: int64
+          description: Temporary delivery failures.
+        bounced:
+          type:
+            - integer
+            - string
+          title: bounced
+          format: int64
+          description: Permanent delivery failures.
+        complained:
+          type:
+            - integer
+            - string
+          title: complained
+          format: int64
+          description: Feedback-loop complaints.
+      title: UsageCounters
+      additionalProperties: false
+      description: |-
+        UsageCounters are metered totals. Recipient counters count recipients;
+         delivery counters count delivery events.
+    concord.core.v1.UsageDay:
+      type: object
+      properties:
+        date:
+          type: string
+          title: date
+          description: The day, an RFC 3339 full-date.
+        stream:
+          title: stream
+          description: The stream.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+        counters:
+          title: counters
+          description: The day's totals.
+          $ref: '#/components/schemas/concord.core.v1.UsageCounters'
+      title: UsageDay
+      additionalProperties: false
+      description: UsageDay is the usage of one UTC day and stream.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+security: []
+tags:
+  - name: concord.core.v1.UsageService
+    description: |-
+      UsageService reads the organization's metered usage (ADR-027): the
+       durable record per UTC day and stream that quotas, invoices and
+       dashboards share. The record is rolled up from the message ledger by the
+       core's usage aggregator and lags it by about one aggregation interval.
+       Scope: usage:read.

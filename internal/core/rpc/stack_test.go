@@ -25,6 +25,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -65,6 +66,7 @@ type identStack struct {
 	audit        corev1connect.AuditServiceClient
 	messages     corev1connect.MessageServiceClient
 	webhooks     corev1connect.WebhookServiceClient
+	usage        corev1connect.UsageServiceClient
 }
 
 func newIdentStack(t *testing.T) *identStack {
@@ -102,6 +104,9 @@ func newIdentStack(t *testing.T) *identStack {
 	})
 	require.NoError(t, err)
 
+	use, err := usage.New(usage.Deps{Usage: s.Usage, Clock: clk})
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: creds,
@@ -111,6 +116,7 @@ func newIdentStack(t *testing.T) *identStack {
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      identFakeMessages{},
 		Webhooks:      rpc.NewWebhookHandler(hooks, log),
+		Usage:         rpc.NewUsageHandler(use, log),
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -123,6 +129,7 @@ func newIdentStack(t *testing.T) *identStack {
 		audit:        corev1connect.NewAuditServiceClient(srv.Client(), srv.URL),
 		messages:     corev1connect.NewMessageServiceClient(srv.Client(), srv.URL),
 		webhooks:     corev1connect.NewWebhookServiceClient(srv.Client(), srv.URL),
+		usage:        corev1connect.NewUsageServiceClient(srv.Client(), srv.URL),
 	}
 	deps := tenancy.Deps{
 		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains, Tx: m, IDs: ids,

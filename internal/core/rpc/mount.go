@@ -24,7 +24,7 @@ const DeliveryWriteTimeout = mailq.MaxDeliverCallTimeout + 30*time.Second
 const DefaultReadMaxBytes = 40 << 20
 
 // IdentityReadMaxBytes bounds one request message of the credential, domain,
-// suppression, audit and webhook services, whose messages are small.
+// suppression, audit, webhook and usage services, whose messages are small.
 // Connect reads a unary body before the authentication interceptor runs, so
 // this is also the most an unauthenticated caller can make the core buffer
 // per request.
@@ -51,6 +51,8 @@ type Services struct {
 	Messages corev1connect.MessageServiceHandler
 	// Webhooks serves WebhookService.
 	Webhooks corev1connect.WebhookServiceHandler
+	// Usage serves UsageService.
+	Usage corev1connect.UsageServiceHandler
 
 	// ServiceAuthenticator authenticates platform services; required when
 	// a service-only handler (Delivery, DeliveryEvents) is set.
@@ -100,6 +102,9 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	}
 	if s.Webhooks != nil {
 		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
+	}
+	if s.Usage != nil {
+		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
 	}
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
