@@ -559,17 +559,24 @@ type DNSProviderInfo struct {
 }
 
 // DNSZoneClient reads and writes one provider account's zones with the
-// credentials it was opened with. Implementations never include provider
+// credentials it was opened with. Writes are per record (exact-match
+// delete, append), never whole-set replacement: libdns providers disagree on
+// set semantics, and a set write could remove a customer's own records. Implementations never include provider
 // response text or credentials in their errors: failures are
 // *model.DNSProviderError (or the context's error). The contract suite is
 // porttest.RunDNSZoneClientSuite.
 type DNSZoneClient interface {
 	// GetRecords returns every record of zone (any type), names as FQDNs.
 	GetRecords(ctx context.Context, zone string) ([]model.ZoneRecord, error)
-	// SetRRSets replaces each listed (name, type) set in zone with exactly
-	// its records; other names and types are untouched. Errors: ErrInvalid
-	// for a set outside zone, an empty set or an unsupported type.
-	SetRRSets(ctx context.Context, zone string, sets []model.ZoneRRSet) error
+	// DeleteRecords deletes each record that exactly matches (name, type,
+	// value and, for MX, priority) one in zone; records that do not exist
+	// are ignored and nothing else is touched. Errors: ErrInvalid for a
+	// record outside zone or an unsupported type.
+	DeleteRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
+	// AppendRecords adds records to zone next to the existing ones of the
+	// same name and type. Errors: ErrInvalid for a record outside zone or
+	// an unsupported type (only TXT, CNAME and MX are written).
+	AppendRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
 }
 
 // DNSProviders is the registry of DNS provider drivers (libdns behind the

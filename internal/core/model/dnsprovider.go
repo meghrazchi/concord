@@ -187,20 +187,6 @@ type ZoneRecord struct {
 	TTL uint32
 }
 
-// ZoneRRSet is the complete set of records of one (name, type) a provider
-// write replaces. Records of the same name and type that are not listed are
-// removed by the write, so callers always pass the records they keep.
-type ZoneRRSet struct {
-	// Name is the FQDN owner name.
-	Name string
-	// Type is the record type (TXT, CNAME or MX).
-	Type DNSRecordType
-	// TTL is the TTL of the whole set.
-	TTL uint32
-	// Records are the values of the set (at least one).
-	Records []ZoneRecord
-}
-
 // DNSApplyAction is what applying the plan does (or would do) to one record.
 type DNSApplyAction string
 
