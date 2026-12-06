@@ -2,6 +2,7 @@ package model
 
 import (
 	"net/mail"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -37,8 +38,11 @@ func NormalizeDomain(name string) (string, error) {
 	if err != nil {
 		return "", Invalid("domain", "not a valid internationalized domain name")
 	}
-	ascii = strings.ToLower(ascii)
-	if !strings.Contains(ascii, ".") {
+	// IDNA mapping can remove characters (a soft hyphen after the trailing
+	// dot), so the trailing dot is trimmed again on the result: the output
+	// must normalize to itself.
+	ascii = strings.TrimSuffix(strings.ToLower(ascii), ".")
+	if !strings.Contains(ascii, ".") || slices.Contains(strings.Split(ascii, "."), "") {
 		return "", Invalid("domain", "must have at least two labels")
 	}
 	return ascii, nil
