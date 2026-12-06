@@ -15,6 +15,9 @@
 //   - Writes are per record (exact-match delete, append). libdns providers
 //     disagree on SetRecords semantics (whole set or single record), and
 //     either could overwrite a customer's own records.
+//   - A delete is verified by reading the zone again: a provider that
+//     reports success without deleting (libdns/cloudflare v0.2.2 ignores a
+//     failed TXT lookup) fails with DNSErrIncomplete instead.
 //   - Provider endpoints are fixed by the provider module; no URL comes from
 //     the tenant, so there is no SSRF surface.
 package libdnszone
@@ -291,6 +294,23 @@ func (c *client) DeleteRecords(ctx context.Context, zone string, records []model
 		return err //nolint:wrapcheck // classified by fail
 	}); err != nil {
 		return c.fail(ctx, opDelete, err)
+	}
+	return c.verifyDeleted(ctx, zone, records)
+}
+
+// verifyDeleted re-reads zone and fails with DNSErrIncomplete when one of
+// records is still there. Some libdns providers report success for a
+// delete they did not make: libdns/cloudflare v0.2.2 drops the error of the
+// lookup that finds a TXT record's ID and then deletes nothing.
+func (c *client) verifyDeleted(ctx context.Context, zone string, records []model.ZoneRecord) error {
+	have, err := c.GetRecords(ctx, zone)
+	if err != nil {
+		return err
+	}
+	for _, r := range records {
+		if slices.ContainsFunc(have, func(h model.ZoneRecord) bool { return h.Same(r) }) {
+			return &model.DNSProviderError{Code: model.DNSErrIncomplete}
+		}
 	}
 	return nil
 }

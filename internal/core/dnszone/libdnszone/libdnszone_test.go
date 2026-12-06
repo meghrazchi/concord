@@ -33,7 +33,14 @@ func fakeFactory(p *fakeProvider) libdnszone.Factory {
 
 func openFake(t *testing.T, p *fakeProvider) ports.DNSZoneClient {
 	t.Helper()
-	reg, err := libdnszone.New(libdnszone.Options{}, fakeFactory(p))
+	return openProvider(t, p)
+}
+
+func openProvider(t *testing.T, p libdnszone.Provider) ports.DNSZoneClient {
+	t.Helper()
+	f := fakeFactory(nil)
+	f.New = func(map[string]string, *http.Client) (libdnszone.Provider, error) { return p, nil }
+	reg, err := libdnszone.New(libdnszone.Options{}, f)
 	require.NoError(t, err)
 	c, err := reg.Open("fake", map[string]string{"api_token": "secret-token"})
 	require.NoError(t, err)
@@ -324,4 +331,49 @@ func TestHetznerRefusesAnEmptyToken(t *testing.T) {
 	t.Parallel()
 	_, err := libdnszone.Hetzner().New(map[string]string{}, nil)
 	require.Error(t, err)
+}
+
+// TestDeletesAreVerified covers providers that report a delete they did not
+// make: the driver reads the zone again and reports change_incomplete.
+func TestDeletesAreVerified(t *testing.T) {
+	t.Parallel()
+	spf := model.ZoneRecord{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300}
+
+	t.Run("silent libdns provider", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeProvider()
+		c := openFake(t, p)
+		require.NoError(t, c.AppendRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
+		p.ignoreDeletes = true
+		err := c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf})
+		assert.Equal(t, model.DNSErrIncomplete, providerCode(t, err))
+
+		p.ignoreDeletes = false
+		require.NoError(t, c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
+		require.NoError(t, c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}), "a missing record is not an error")
+
+		require.NoError(t, c.AppendRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
+		c = openProvider(t, &unreadableAfterDelete{fakeProvider: p})
+		err = c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf})
+		assert.Equal(t, model.DNSErrUnavailable, providerCode(t, err), "an unreadable zone cannot confirm the delete")
+	})
+
+	t.Run("cloudflare v0.2.2 ignores a failed TXT lookup", func(t *testing.T) {
+		t.Parallel()
+		cf := &fakeCloudflare{token: "cf-token", zone: "acme.com"}
+		reg, err := libdnszone.New(libdnszone.Options{Transport: serveCloudflare(t, cf)}, libdnszone.Cloudflare())
+		require.NoError(t, err)
+		c, err := reg.Open("cloudflare", map[string]string{"api_token": "cf-token"})
+		require.NoError(t, err)
+		require.NoError(t, c.AppendRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
+
+		cf.mu.Lock()
+		cf.lookupStatus = http.StatusBadGateway
+		cf.mu.Unlock()
+		err = c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf})
+		assert.Equal(t, model.DNSErrIncomplete, providerCode(t, err), "the provider said yes, the zone says no")
+		recs, err := c.GetRecords(t.Context(), "acme.com")
+		require.NoError(t, err)
+		assert.Len(t, recs, 1, "the record is still there")
+	})
 }

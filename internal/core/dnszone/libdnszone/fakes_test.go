@@ -3,6 +3,7 @@ package libdnszone_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,9 @@ type fakeProvider struct {
 	recs map[string][]libdns.RR // zone (FQDN) -> records (relative names)
 	err  error
 	pan  bool
+	// ignoreDeletes makes DeleteRecords report success without deleting,
+	// like libdns/cloudflare v0.2.2 when its TXT lookup fails.
+	ignoreDeletes bool
 }
 
 func newFakeProvider() *fakeProvider { return &fakeProvider{recs: map[string][]libdns.RR{}} }
@@ -59,6 +63,9 @@ func (f *fakeProvider) DeleteRecords(_ context.Context, zone string, recs []libd
 	if f.err != nil {
 		return nil, f.err
 	}
+	if f.ignoreDeletes {
+		return recs, nil
+	}
 	kept := f.recs[zone][:0]
 	for _, have := range f.recs[zone] {
 		drop := false
@@ -74,6 +81,24 @@ func (f *fakeProvider) DeleteRecords(_ context.Context, zone string, recs []libd
 	return recs, nil
 }
 
+// unreadableAfterDelete deletes, then fails every read.
+type unreadableAfterDelete struct {
+	*fakeProvider
+	deleted bool
+}
+
+func (u *unreadableAfterDelete) DeleteRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	u.deleted = true
+	return u.fakeProvider.DeleteRecords(ctx, zone, recs)
+}
+
+func (u *unreadableAfterDelete) GetRecords(ctx context.Context, zone string) ([]libdns.Record, error) {
+	if u.deleted {
+		return nil, errors.New("read failed")
+	}
+	return u.fakeProvider.GetRecords(ctx, zone)
+}
+
 // fakeCloudflare is a minimal Cloudflare v4 API: one zone, dns_records list,
 // create and delete, bearer authentication. Errors echo the presented token
 // to prove that the driver drops provider text.
@@ -82,8 +107,11 @@ type fakeCloudflare struct {
 	token  string
 	zone   string
 	status int // forced status for every request (0: normal)
-	recs   []map[string]any
-	next   int
+	// lookupStatus, when set, fails the record lookups by content that
+	// libdns/cloudflare makes before a delete.
+	lookupStatus int
+	recs         []map[string]any
+	next         int
 }
 
 func (f *fakeCloudflare) reply(w http.ResponseWriter, status int, result any, errMsg string) {
@@ -120,6 +148,9 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			zones = append(zones, map[string]string{"id": "z1", "name": f.zone})
 		}
 		f.reply(w, http.StatusOK, zones, "")
+	case r.Method == http.MethodGet && path == "/zones/z1/dns_records" && f.lookupStatus != 0 &&
+		(q.Has("content.contains") || q.Has("content.exact")):
+		f.reply(w, f.lookupStatus, nil, "lookup failed")
 	case r.Method == http.MethodGet && path == "/zones/z1/dns_records":
 		out := []map[string]any{}
 		for _, rec := range f.recs {

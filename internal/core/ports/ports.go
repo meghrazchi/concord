@@ -570,8 +570,11 @@ type DNSZoneClient interface {
 	GetRecords(ctx context.Context, zone string) ([]model.ZoneRecord, error)
 	// DeleteRecords deletes each record that exactly matches (name, type,
 	// value and, for MX, priority) one in zone; records that do not exist
-	// are ignored and nothing else is touched. Errors: ErrInvalid for a
-	// record outside zone or an unsupported type.
+	// are ignored and nothing else is touched. A nil error means the
+	// records are gone: drivers whose provider can report a delete it did
+	// not make check by reading the zone again. Errors: ErrInvalid for a
+	// record outside zone or an unsupported type; a *model.DNSProviderError
+	// with DNSErrIncomplete when a record is still there afterwards.
 	DeleteRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
 	// AppendRecords adds records to zone next to the existing ones of the
 	// same name and type. Errors: ErrInvalid for a record outside zone or
