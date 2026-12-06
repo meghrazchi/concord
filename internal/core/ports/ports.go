@@ -430,10 +430,14 @@ type DNSConnectionStore interface {
 	GetDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DNSConnection, error)
 	// ListDNSConnections lists the organization's connections, newest first.
 	ListDNSConnections(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.DNSConnection], error)
-	// UpdateDNSConnectionState records the outcome of a provider call and
-	// returns the updated connection. A zero AppliedAt keeps LastAppliedAt.
-	// Errors: ErrNotFound; ErrInvalid for an invalid state.
-	UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, domainID model.DomainID, s model.DNSConnectionState) (model.DNSConnection, error)
+	// UpdateDNSConnectionState records the outcome of a provider call on
+	// connection id and returns the updated connection. It is keyed by the
+	// connection, not the domain, so the outcome of a call made with a
+	// connection that was since deleted and replaced is never written onto
+	// the replacement. A zero AppliedAt keeps LastAppliedAt. Errors:
+	// ErrNotFound (also for a deleted connection); ErrInvalid for an
+	// invalid state.
+	UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, s model.DNSConnectionState) (model.DNSConnection, error)
 	// DeleteDNSConnection deletes the connection of a domain (and with it
 	// the sealed credentials). Errors: ErrNotFound.
 	DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) error

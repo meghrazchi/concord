@@ -628,7 +628,7 @@ func (s *Service) setState(ctx context.Context, conn model.DNSConnection, st mod
 	var out model.DNSConnection
 	err := s.d.Tx.InTenantTx(ctx, conn.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		var err error
-		if out, err = tx.DNSConnections.UpdateDNSConnectionState(ctx, conn.OrgID, conn.DomainID, st); err != nil {
+		if out, err = tx.DNSConnections.UpdateDNSConnectionState(ctx, conn.OrgID, conn.ID, st); err != nil {
 			return fmt.Errorf("dnsprovider: update state: %w", err)
 		}
 		if p != nil {

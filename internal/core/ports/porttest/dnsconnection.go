@@ -115,9 +115,10 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		org := newOrg(t, s)
 		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
 		ctx := t.Context()
-		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, newDNSConnection(t, d, 2)))
+		c := newDNSConnection(t, d, 2)
+		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, c))
 
-		got, err := s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, d.ID, model.DNSConnectionState{
+		got, err := s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, At: at(3),
 		})
 		require.NoError(t, err)
@@ -126,7 +127,7 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		sameTime(t, at(3), got.UpdatedAt)
 		assert.True(t, got.LastAppliedAt.IsZero())
 
-		got, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, d.ID, model.DNSConnectionState{
+		got, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionActive, AppliedAt: at(4), At: at(4),
 		})
 		require.NoError(t, err)
@@ -134,7 +135,7 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		assert.Empty(t, got.LastErrorCode)
 		sameTime(t, at(4), got.LastAppliedAt)
 
-		got, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, d.ID, model.DNSConnectionState{
+		got, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionActive, At: at(5),
 		})
 		require.NoError(t, err)
@@ -143,14 +144,40 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		require.NoError(t, err)
 		sameTime(t, at(5), stored.UpdatedAt)
 
-		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, d.ID, model.DNSConnectionState{
+		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionActive, LastErrorCode: model.DNSErrAuth, At: at(6),
 		})
 		require.ErrorIs(t, err, model.ErrInvalid)
-		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, newDomain(t, org.ID, 7).ID, model.DNSConnectionState{
+		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, model.NewDNSConnectionID(newUUID(t)), model.DNSConnectionState{
 			Status: model.DNSConnectionActive, At: at(7),
 		})
 		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, "dnc_malformed", model.DNSConnectionState{
+			Status: model.DNSConnectionActive, At: at(7),
+		})
+		require.ErrorIs(t, err, model.ErrNotFound)
+	})
+
+	t.Run("UpdateStateOfAReplacedConnection", func(t *testing.T) {
+		t.Parallel()
+		s := newStores(t)
+		org := newOrg(t, s)
+		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
+		ctx := t.Context()
+		old := newDNSConnection(t, d, 2)
+		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, old))
+		require.NoError(t, s.DNSConnections.DeleteDNSConnection(ctx, org.ID, d.ID))
+		replacement := newDNSConnection(t, d, 3)
+		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, replacement))
+
+		_, err := s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, old.ID, model.DNSConnectionState{
+			Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, At: at(4),
+		})
+		require.ErrorIs(t, err, model.ErrNotFound, "the old connection's outcome is not written onto its replacement")
+		got, err := s.DNSConnections.GetDNSConnection(ctx, org.ID, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, replacement.ID, got.ID)
+		assert.Equal(t, model.DNSConnectionActive, got.Status)
 	})
 
 	t.Run("ListNewestFirstPaged", func(t *testing.T) {
@@ -199,14 +226,15 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		b := newOrg(t, s)
 		d := storedDNSDomain(t.Context(), t, s, a.ID, 1)
 		ctx := t.Context()
-		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, a.ID, newDNSConnection(t, d, 2)))
+		ca := newDNSConnection(t, d, 2)
+		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, a.ID, ca))
 
 		_, err := s.DNSConnections.GetDNSConnection(ctx, b.ID, d.ID)
 		require.ErrorIs(t, err, model.ErrNotFound)
 		page, err := s.DNSConnections.ListDNSConnections(ctx, b.ID, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items)
-		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, b.ID, d.ID, model.DNSConnectionState{
+		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, b.ID, ca.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, At: at(3),
 		})
 		require.ErrorIs(t, err, model.ErrNotFound)

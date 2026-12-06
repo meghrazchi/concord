@@ -88,18 +88,22 @@ func (v *view) ListDNSConnections(ctx context.Context, orgID model.OrgID, page m
 }
 
 // UpdateDNSConnectionState implements ports.DNSConnectionStore.
-func (v *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, domainID model.DomainID, s model.DNSConnectionState) (model.DNSConnection, error) {
+func (v *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, s model.DNSConnectionState) (model.DNSConnection, error) {
 	if err := model.CheckDNSConnectionState(s); err != nil {
 		return model.DNSConnection{}, err
 	}
-	org, dom, err := domainKey(orgID, domainID)
+	org, err := orgParam(orgID)
 	if err != nil {
 		return model.DNSConnection{}, err
+	}
+	conn, err := fromModel(id.UUID())
+	if err != nil {
+		return model.DNSConnection{}, notFound("dns connection")
 	}
 	var row storedb.DnsProviderConnection
 	err = v.tenantCall(ctx, "update dns connection", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.UpdateDNSConnectionState(ctx, storedb.UpdateDNSConnectionStateParams{
-			OrgID: org, DomainID: dom, Status: string(s.Status), LastErrorCode: nullString(string(s.LastErrorCode)),
+			OrgID: org, ID: conn, Status: string(s.Status), LastErrorCode: nullString(string(s.LastErrorCode)),
 			AppliedAt: nullTime(s.AppliedAt), UpdatedAt: s.At,
 		})
 		return err

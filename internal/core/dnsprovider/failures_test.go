@@ -210,3 +210,32 @@ func TestProviderFailureWithCanceledContext(t *testing.T) {
 	err := f.svc.providerFailure(ctx, f.orgA, f.domA.ID, "test", errors.New("x"))
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+// TestApplyOutcomeIsNotWrittenOntoAReplacementConnection: the connection is
+// deleted and replaced while an apply that loaded it runs. The apply's
+// outcome must not land on the replacement.
+func TestApplyOutcomeIsNotWrittenOntoAReplacementConnection(t *testing.T) {
+	t.Parallel()
+	h := &hookedProviders{}
+	f := newFixture(t, hooked(h))
+	f.connect(f.adminA, f.domA, secretToken)
+	var replacement model.DNSConnection
+	var once sync.Once
+	h.app = func(ctx context.Context, _ ports.DNSZoneClient, _ string, _ []model.ZoneRecord) error {
+		once.Do(func() {
+			require.NoError(t, f.svc.Delete(ctx, f.adminA, string(f.domA.ID), ""))
+			var err error
+			replacement, err = f.svc.Connect(ctx, f.adminA, ConnectInput{
+				DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
+			})
+			require.NoError(t, err)
+		})
+		return &model.DNSProviderError{Code: model.DNSErrAuth}
+	}
+	require.Error(t, f.apply(t))
+	got, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	require.NoError(t, err)
+	assert.Equal(t, replacement.ID, got.ID)
+	assert.Equal(t, model.DNSConnectionActive, got.Status, "the old connection's failure is not recorded on the new one")
+	assert.Empty(t, got.LastErrorCode)
+}

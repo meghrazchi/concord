@@ -25,7 +25,7 @@ SET status = @status,
     last_error_code = sqlc.narg('last_error_code'),
     last_applied_at = COALESCE(sqlc.narg('applied_at')::timestamptz, last_applied_at),
     updated_at = @updated_at
-WHERE org_id = @org_id AND domain_id = @domain_id
+WHERE org_id = @org_id AND id = @id
 RETURNING id, org_id, domain_id, provider, zone_name, credentials_enc, status, last_error_code, last_applied_at,
           created_at, updated_at;
 

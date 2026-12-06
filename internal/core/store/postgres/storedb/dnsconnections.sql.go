@@ -156,7 +156,7 @@ SET status = $1,
     last_error_code = $2,
     last_applied_at = COALESCE($3::timestamptz, last_applied_at),
     updated_at = $4
-WHERE org_id = $5 AND domain_id = $6
+WHERE org_id = $5 AND id = $6
 RETURNING id, org_id, domain_id, provider, zone_name, credentials_enc, status, last_error_code, last_applied_at,
           created_at, updated_at
 `
@@ -167,7 +167,7 @@ type UpdateDNSConnectionStateParams struct {
 	AppliedAt     *time.Time
 	UpdatedAt     time.Time
 	OrgID         uuid.UUID
-	DomainID      uuid.UUID
+	ID            uuid.UUID
 }
 
 func (q *Queries) UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error) {
@@ -177,7 +177,7 @@ func (q *Queries) UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSCon
 		arg.AppliedAt,
 		arg.UpdatedAt,
 		arg.OrgID,
-		arg.DomainID,
+		arg.ID,
 	)
 	var i DnsProviderConnection
 	err := row.Scan(

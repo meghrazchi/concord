@@ -81,7 +81,7 @@ func (s *view) ListDNSConnections(ctx context.Context, orgID model.OrgID, page m
 }
 
 // UpdateDNSConnectionState implements ports.DNSConnectionStore.
-func (s *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, domainID model.DomainID, st model.DNSConnectionState) (model.DNSConnection, error) {
+func (s *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, st model.DNSConnectionState) (model.DNSConnection, error) {
 	if err := s.begin(ctx, orgID); err != nil {
 		return model.DNSConnection{}, err
 	}
@@ -90,15 +90,20 @@ func (s *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, err := s.dnsConnection(orgID, domainID)
-	if err != nil {
-		return model.DNSConnection{}, err
+	var c model.DNSConnection
+	for k := range s.dnsConns {
+		if s.dnsConns[k].ID == id && s.dnsConns[k].OrgID == orgID {
+			c = s.dnsConns[k]
+		}
+	}
+	if c.ID == "" {
+		return model.DNSConnection{}, notFound("dns connection")
 	}
 	c.Status, c.LastErrorCode, c.UpdatedAt = st.Status, st.LastErrorCode, st.At
 	if !st.AppliedAt.IsZero() {
 		c.LastAppliedAt = st.AppliedAt
 	}
-	s.dnsConns[domainID] = c
+	s.dnsConns[c.DomainID] = c
 	return cloneDNSConnection(c), nil
 }
 

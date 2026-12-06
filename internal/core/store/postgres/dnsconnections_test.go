@@ -21,7 +21,7 @@ func dnsConnectionCalls(ctx context.Context, st ports.Stores, f *fixture, errs m
 	errs["create dns connection"] = c.CreateDNSConnection(ctx, f.org, f.dnc)
 	_, errs["get dns connection"] = c.GetDNSConnection(ctx, f.org, f.dom.ID)
 	_, errs["list dns connections"] = c.ListDNSConnections(ctx, f.org, model.PageRequest{})
-	_, errs["update dns connection"] = c.UpdateDNSConnectionState(ctx, f.org, f.dom.ID, model.DNSConnectionState{
+	_, errs["update dns connection"] = c.UpdateDNSConnectionState(ctx, f.org, f.dnc.ID, model.DNSConnectionState{
 		Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, AppliedAt: f.now, At: f.now,
 	})
 	errs["delete dns connection"] = c.DeleteDNSConnection(ctx, f.org, f.dom.ID)
@@ -45,9 +45,9 @@ func TestDNSConnectionValidationNeedsNoDatabase(t *testing.T) {
 
 	_, err := st.GetDNSConnection(ctx, f.org, "dom_bad")
 	require.ErrorIs(t, err, model.ErrNotFound, "a malformed id matches nothing")
-	_, err = st.UpdateDNSConnectionState(ctx, f.org, f.dom.ID, model.DNSConnectionState{Status: "x", At: f.now})
+	_, err = st.UpdateDNSConnectionState(ctx, f.org, f.dnc.ID, model.DNSConnectionState{Status: "x", At: f.now})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.UpdateDNSConnectionState(ctx, f.org, "dom_bad", model.DNSConnectionState{Status: model.DNSConnectionActive, At: f.now})
+	_, err = st.UpdateDNSConnectionState(ctx, f.org, "dnc_bad", model.DNSConnectionState{Status: model.DNSConnectionActive, At: f.now})
 	require.ErrorIs(t, err, model.ErrNotFound)
 	require.ErrorIs(t, st.DeleteDNSConnection(ctx, f.org, "dom_bad"), model.ErrNotFound)
 	_, err = st.ListDNSConnections(ctx, "org_bad", model.PageRequest{})
