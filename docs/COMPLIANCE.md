@@ -34,6 +34,7 @@ Enforced by partition drops (`pg_partman`), object lifecycle rules, and the purg
 | Mailbox content | Until the user deletes it ⚙ (retention policy per mailbox) | Trash and Junk purge after 30 days |
 | `webhook_deliveries` payloads | 30 days | |
 | `audit_logs` | 24 months | Append-only; survives organization deletion |
+| `usage_daily` | Life of the organization | Counters only (no addresses or content); deleted with the organization; billing keeps its own records |
 | DMARC and TLS-RPT reports | 13 months | |
 | Application logs (PII-redacted) | 30 days | |
 | Metrics / traces | 13 months / 14 days | |

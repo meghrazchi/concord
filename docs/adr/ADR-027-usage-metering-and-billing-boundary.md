@@ -30,3 +30,13 @@ Quotas, plan limits, invoices, capacity planning, and unit economics all need th
 ## Verification
 
 A nightly reconciliation job compares `usage_daily` with counts from `email_events` and with the provider's reported usage, and alerts on a difference above 0.1%. The launch checklist requires one full billing cycle reconciled for beta tenants.
+
+## Addendum (2026-12-06): metering runs in the Mail Core over the ledger
+
+**Decision.** Until `concord-worker-ops` writes `email_events` from `CONCORD_EVENTS`, the usage aggregator runs as a background job of the Mail Core (`internal/core/usage.Aggregator`) and meters the ledger the core already writes: `messages` (accepted messages and bytes) and `message_events` (intake and delivery outcomes per recipient). The aggregator meters rows, not stream messages. Instead of an event-ID dedupe table with 48 h retention, each ledger row carries `metered_at`. One `SECURITY DEFINER` statement claims unmetered rows with `FOR NO KEY UPDATE SKIP LOCKED`, stamps them and adds them to `usage_daily`, so the effect is exactly once for any lateness, retry or number of replicas.
+
+**Counters.** `usage_daily` has PLAN.md's `accepted`, `delivered`, `bounced` and `complained`, plus `messages`, `rejected`, `suppressed`, `size_bytes`, `sent` and `deferred`. `accepted` counts recipients, the unit of the daily quota. `storage_bytes` is added with the mailbox storage snapshot (Phase 4), and API and MCP call counts are not metered yet.
+
+**Read side.** `UsageService.GetUsage`, `GET /v1/usage` and the MCP tool `usage.get` (scope `usage:read`), with ranges of at most 366 days. `GetPlanLimits` and `plans.yaml` come with the quota-gate work; `usage.Service.Totals` already returns the day and month-to-date totals it needs.
+
+**Consequences.** One extra `UPDATE` per ledger row, on a column covered only by a partial index. When the ledger moves to `email_events` partitions, the same claim-stamp-count statement moves with it.

@@ -13,7 +13,7 @@ Authorization: Bearer concord_live_8f92a1…
 | Key prefix | Use | Sends real mail |
 | :--- | :--- | :--- |
 | `concord_live_` | Production API key | Yes |
-| `concord_test_` | Sandbox key ([§6](#6-sandbox)) | No |
+| `concord_test_` | Sandbox key ([§7](#7-sandbox)) | No |
 | `concord_smtp_` | SMTP submission only ([SMTP.md](./SMTP.md)) | Yes |
 | `concord_mcp_` | MCP and tool calling only | Yes, within its budget |
 
@@ -148,7 +148,29 @@ Message events are delivered as soon as the core records them. The tracking, inb
 - Endpoint URLs must be `https` without credentials or a fragment. The host must resolve only to public addresses: loopback, private, link-local (including cloud metadata), CGNAT, multicast and reserved IPv4 and IPv6 ranges are refused. Concord checks this when the endpoint is created, and again on every connection, so a host cannot later re-point to an internal address.
 - An endpoint whose deliveries keep failing for 72 h is disabled (`active: false`, `disabled_reason`). Its queued deliveries move to the dead-letter queue, and new events are no longer queued for it. Events that occur while it is disabled are not kept. Once the receiver is fixed, replay a dead-lettered delivery: the replay enables the endpoint again (`active: true`, a fresh 72 h window) and new events are queued for it from then on. Replay each delivery you still need.
 
-## 6. Sandbox
+## 6. Usage
+
+`GET /v1/usage?from=2026-11-01&to=2026-11-30&stream=transactional` (scope `usage:read`) returns the organization's metered usage per UTC day and stream, plus totals for the range:
+
+```json
+{
+  "from": "2026-11-01", "to": "2026-11-30", "stream": "transactional",
+  "data": [
+    { "date": "2026-11-03", "stream": "transactional", "messages": 120, "accepted": 131, "rejected": 2, "suppressed": 1,
+      "size_bytes": 2350112, "sent": 131, "delivered": 127, "deferred": 6, "bounced": 4, "complained": 0 }
+  ],
+  "totals": { "messages": 120, "accepted": 131, "rejected": 2, "suppressed": 1, "size_bytes": 2350112,
+              "sent": 131, "delivered": 127, "deferred": 6, "bounced": 4, "complained": 0 }
+}
+```
+
+- `from` and `to` are inclusive UTC days (`YYYY-MM-DD`). Without `to` the range ends today; without `from` it spans 30 days. A range may cover at most 366 days, so the response is not paginated. `stream` is optional (`transactional` or `marketing`).
+- `accepted`, `rejected` and `suppressed` count recipients at intake; `accepted` is the unit of the daily send quota. `sent`, `delivered`, `deferred`, `bounced` and `complained` count delivery events, so a recipient deferred twice adds 2 to `deferred`. Intake counts fall on the day the message was accepted, delivery events on the day they happened.
+- Days without traffic are omitted. The figures are the durable usage record ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)); they trail live traffic by about one minute.
+
+The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
+
+## 7. Sandbox
 
 Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. Magic recipients produce deterministic outcomes:
 
@@ -161,6 +183,6 @@ Requests with a `concord_test_` key run the full pipeline (validation, rendering
 
 Sandbox data is isolated from live data and purged after 7 days.
 
-## 7. Privacy and account endpoints
+## 8. Privacy and account endpoints
 
-`DELETE /v1/privacy/erase`, `GET /v1/privacy/export`, `GET /v1/audit-logs`, `GET /v1/usage`, and `DELETE /v1/orgs/{orgId}` are described in [COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights). They require the `owner` or `admin` role.
+`DELETE /v1/privacy/erase`, `GET /v1/privacy/export`, `GET /v1/audit-logs`, and `DELETE /v1/orgs/{orgId}` are described in [COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights). They require the `owner` or `admin` role. `GET /v1/usage` (§6) is available to API keys with the `usage:read` scope; console users will need the `owner` or `admin` role.

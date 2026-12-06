@@ -79,6 +79,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `domains.verify_dns` | `dns:read` | read | `domain` | per-record status + exact fix |
 | `deliverability.health` | `analytics:read` | read | `domain?` | trust tier, rates, breakers, blocklists |
 | `suppressions.check` | `suppression:read` | read | `email` | suppressed?, reason, since |
+| `usage.get` | `usage:read` | read | `from?`, `to?` (`YYYY-MM-DD`, ≤ 366 days), `stream?` | metered counters per UTC day and stream, totals |
 | `campaigns.create_draft` | `campaign:draft` | write | `name`, `template_slug`, `audience_id` | `campaign_id` (requires human approval in console to send) |
 
 Schemas are generated from `proto/concord/core/v1` and checked as golden files in CI.

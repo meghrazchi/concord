@@ -4,6 +4,17 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Usage metering (ADR-027 addendum). Migration `00007_usage_daily` adds `usage_daily`: per organization, UTC day and stream, the counts of messages, accepted, rejected and suppressed recipients, bytes, and sent, delivered, deferred, bounced and complained events. Tenants can read it under row-level security; only the metering function writes it. `00008` adds the concurrent partial indexes the aggregator scans.
+- Usage aggregator in the Mail Core (`CONCORD_USAGE_AGGREGATOR`, `_INTERVAL`, `_BATCH`). Every replica may run it. Each pass claims unmetered `messages` and `message_events` rows (`SKIP LOCKED`), stamps `metered_at` and adds them to `usage_daily` in one statement, so each row is counted exactly once. Rows written before the migration are metered on the first passes. Metrics: `concord_usage_metered_total{kind}`, `concord_usage_meter_failures_total` and `concord_usage_meter_duration_seconds` (no organization label).
+- `UsageService.GetUsage`, `GET /v1/usage?from=&to=&stream=` and the read-only MCP tool `usage.get`, with the new `usage:read` scope. Ranges are bounded to 366 days and default to the last 30 days.
+- `usage.Service.Totals`: an organization's day and month-to-date totals, for the quota gate and billing. Policy behaviour is unchanged.
+
+### Security
+
+- `audit_logs` stays append-only. `00007` revokes `UPDATE`, `DELETE` and `TRUNCATE` on it from `concord_app` and `concord_platform`. An integration test checks the privileges and the refused statements, and a unit test fails any migration that grants a mutating privilege on `audit_logs`, or anything but `SELECT` on `usage_daily` to `concord_app`.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
