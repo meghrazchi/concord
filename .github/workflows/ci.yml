@@ -175,8 +175,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          pkgs=$(git diff --name-only "origin/$BASE_REF...HEAD" -- '*.go' | xargs -r -n1 dirname | sort -u |
-            while read -r d; do [ -d "$d" ] && echo "./$d"; done)
+          pkgs=$(scripts/changed-go-packages.sh "origin/$BASE_REF")
           if [ -n "$pkgs" ]; then
             # shellcheck disable=SC2086
             go test -short -race -shuffle=on -count=10 $pkgs
