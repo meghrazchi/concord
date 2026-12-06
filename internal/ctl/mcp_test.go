@@ -91,8 +91,14 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 
 	res, err := cs.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, res.Tools, 5)
-	assert.Equal(t, "domains.get_dns_plan", res.Tools[0].Name)
+	// The bridge lists exactly the registry's tools (the key has every tool
+	// scope), so adding a tool does not need this test changed.
+	reg, err := tools.NewDefaultRegistry(tools.Core{})
+	require.NoError(t, err)
+	require.Len(t, res.Tools, len(reg.Tools()))
+	for i, tt := range reg.Tools() {
+		assert.Equal(t, tt.Name, res.Tools[i].Name)
+	}
 
 	call, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "suppressions.check", Arguments: map[string]any{"email": "gone@example.net"}})
 	require.NoError(t, err)
