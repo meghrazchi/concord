@@ -57,8 +57,17 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 			code, _ = r.cmd(t, tt.abort)
 			require.Equal(t, tt.code, code)
 			if tt.abort == "RSET" {
-				// No new transaction starts on this connection: it is closed.
+				// No new transaction completes on this connection: it is
+				// closed. A zero-length chunk is not synchronized with the
+				// connection goroutine, so MAIL may still be answered 250
+				// before the late transfer marks the connection abandoned;
+				// the connection must then end at a following command.
 				code, _ = r.cmd(t, "MAIL FROM:<billing@acme.test>")
+				require.Contains(t, []int{250, 421}, code)
+				for deadline := time.Now().Add(waitTimeout); code == 250 && time.Now().Before(deadline); {
+					time.Sleep(time.Millisecond)
+					code, _ = r.cmd(t, "NOOP")
+				}
 				require.Equal(t, 421, code)
 			}
 			_, err := r.tp.ReadLine()

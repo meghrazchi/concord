@@ -235,6 +235,13 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 func (s *session) Data(r io.Reader) error {
 	_, bdat := r.(*io.PipeReader)
 	s.mu.Lock()
+	if bdat && s.key != "" && (s.from == "" || len(s.rcpts) == 0) {
+		// go-smtp starts this goroutine only after MAIL and RCPT, so an empty
+		// envelope means the transaction was reset before the transfer began:
+		// a zero-length chunk is not synchronized with the connection
+		// goroutine, and RSET can win the race. Treat it as abandoned.
+		s.abandonLocked()
+	}
 	key, aborted := s.key, s.aborted
 	env := &corev1.SubmitEnvelope{MailFrom: s.from, RcptTo: slices.Clone(s.rcpts)}
 	if key != "" && !aborted {
@@ -297,10 +304,17 @@ func (s *session) Reset() {
 	defer s.mu.Unlock()
 	s.from, s.rcpts = "", nil
 	if s.bdat > 0 || s.aborted {
-		s.aborted = true
-		if s.tracked != nil {
-			s.tracked.expire()
-		}
+		s.abandonLocked()
+	}
+}
+
+// abandonLocked marks the connection's BDAT state unusable: no new
+// transaction starts and the connection is closed at its next command.
+// s.mu must be held.
+func (s *session) abandonLocked() {
+	s.aborted = true
+	if s.tracked != nil {
+		s.tracked.expire()
 	}
 }
 
