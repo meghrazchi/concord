@@ -579,9 +579,16 @@ type Dispatcher interface {
 // example org_id || resource_id. Encrypting the same plaintext twice yields
 // different ciphertexts (fresh data key and nonce). The contract suite is
 // porttest.RunKeyManagerSuite.
+// MaxKeyPlaintextBytes bounds what a KeyManager seals. Envelope encryption
+// protects small secrets (API key secrets, DKIM private keys, TOTP and
+// webhook secrets, DNS provider credentials), never message content, so a
+// larger plaintext is a caller bug or a hostile input.
+const MaxKeyPlaintextBytes = 64 << 10
+
 type KeyManager interface {
-	// Encrypt seals plaintext (which may be empty) bound to associatedData.
-	// Errors: ErrUnavailable when the KMS cannot be reached.
+	// Encrypt seals plaintext (which may be empty, at most
+	// MaxKeyPlaintextBytes) bound to associatedData. Errors: ErrInvalid for
+	// a larger plaintext; ErrUnavailable when the KMS cannot be reached.
 	Encrypt(ctx context.Context, plaintext, associatedData []byte) ([]byte, error)
 	// Decrypt opens ciphertext and returns the original plaintext. Errors:
 	// ErrInvalid when the ciphertext is corrupt, truncated, sealed by

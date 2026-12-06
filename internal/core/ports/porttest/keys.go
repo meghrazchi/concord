@@ -21,6 +21,14 @@ func RunKeyManagerSuite(t *testing.T, newKeys KeyManagerFactory) {
 	secret := []byte("-----BEGIN PRIVATE KEY----- test material, not a real key")
 	aad := []byte("org_a||dom_1")
 
+	t.Run("plaintext limit", func(t *testing.T) {
+		k := newKeys(t)
+		_, err := k.Encrypt(t.Context(), make([]byte, ports.MaxKeyPlaintextBytes+1), aad)
+		require.ErrorIs(t, err, model.ErrInvalid, "a plaintext above the limit is refused")
+		_, err = k.Encrypt(t.Context(), make([]byte, ports.MaxKeyPlaintextBytes), aad)
+		require.NoError(t, err, "the limit itself is accepted")
+	})
+
 	t.Run("round trip", func(t *testing.T) {
 		k := newKeys(t)
 		ctx := t.Context()
