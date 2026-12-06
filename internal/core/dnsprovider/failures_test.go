@@ -3,6 +3,7 @@ package dnsprovider
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -193,8 +194,9 @@ func TestApplyProviderEdgeCases(t *testing.T) {
 
 	// Deleted during the write: the applied state cannot be stored.
 	f.connect(f.adminA, f.domA, secretToken)
+	var deleteOnce sync.Once
 	h.app = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
-		require.NoError(t, f.stores.DNSConnections.DeleteDNSConnection(ctx, f.orgA, f.domA.ID))
+		deleteOnce.Do(func() { require.NoError(t, f.stores.DNSConnections.DeleteDNSConnection(ctx, f.orgA, f.domA.ID)) })
 		return next.AppendRecords(ctx, zone, recs)
 	}
 	require.ErrorIs(t, apply(), model.ErrNotFound)

@@ -12,12 +12,16 @@
 //     (model.DNSProviderErrorCode); provider response text is never stored,
 //     logged or returned, since it may echo request data.
 //   - Apply never deletes a record the plan does not own (domain.Service.Diff)
-//     and refuses to merge an SPF record it cannot keep valid.
+//     and refuses to merge an SPF record it cannot keep valid. Writes are
+//     read back and undone per record set when a provider stops partway or
+//     reports a change it did not make, and an SPF record is never added
+//     next to another one.
 //   - Provider calls run with a deadline (Deps.Timeout) against the fixed
 //     endpoints of the provider drivers; no tenant input selects a host.
 package dnsprovider
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -372,9 +376,12 @@ type ApplyInput struct {
 
 // Apply publishes the domain's DNS plan through its provider connection
 // (dns:write): it reads the zone, computes the changes (domain.Service.Diff)
-// and, unless DryRun, deletes the stale Concord-owned records and appends
-// the missing ones, then verifies the domain. Conflicts are reported, never
-// forced. The connection's status records the outcome.
+// and, unless DryRun, writes them one record set at a time (write), then
+// verifies the domain. Every write is read back; a set that did not change
+// as asked is undone and the apply fails with change_incomplete (or
+// partially_applied when the undo fails too), never claiming success.
+// Conflicts are reported, never forced. The connection's status records
+// the outcome.
 func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (model.DNSApplyResult, error) {
 	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
 		return model.DNSApplyResult{}, err
@@ -454,28 +461,166 @@ func (s *Service) open(ctx context.Context, conn model.DNSConnection) (ports.DNS
 	return client, nil
 }
 
-// write deletes, then appends. Deleting first keeps names that must hold a
-// single record (the SPF TXT, the return-path CNAME) valid for providers
-// that check. If the append fails, the deleted records are put back so a
-// customer's SPF record is never lost.
+// write applies diff one record set (name and type) at a time, so a
+// failure touches a single set and earlier sets stay correctly applied.
+// Within a set it deletes first, then appends, and reads the zone back
+// after each step: drivers write one record per provider call and are not
+// atomic, and a provider may report a change it did not make. A set whose
+// read-back does not show the change is undone (undo). An SPF record is
+// never appended next to another one at the same name.
 func (s *Service) write(ctx context.Context, client ports.DNSZoneClient, zone string, diff domain.ZoneDiff) error {
-	if len(diff.Delete) > 0 {
-		if err := client.DeleteRecords(ctx, zone, diff.Delete); err != nil {
-			return err //nolint:wrapcheck // provider errors are classified and secret-free
+	for _, set := range recordSets(diff) {
+		if err := s.writeSet(ctx, client, zone, set); err != nil {
+			return err
 		}
 	}
-	if len(diff.Append) == 0 {
+	return nil
+}
+
+// recordSet is the part of an apply that changes one name and type.
+type recordSet struct {
+	name string
+	typ  model.DNSRecordType
+	del  []model.ZoneRecord
+	add  []model.ZoneRecord
+}
+
+func recordKey(r model.ZoneRecord) string {
+	return strings.ToLower(strings.TrimSuffix(r.Name, ".")) + " " + string(r.Type)
+}
+
+// recordSets groups diff by name and type, in the order the sets first
+// appear (deletes before appends).
+func recordSets(diff domain.ZoneDiff) []*recordSet {
+	var out []*recordSet
+	byKey := map[string]*recordSet{}
+	get := func(r model.ZoneRecord) *recordSet {
+		k := recordKey(r)
+		if set, ok := byKey[k]; ok {
+			return set
+		}
+		set := &recordSet{name: strings.ToLower(strings.TrimSuffix(r.Name, ".")), typ: r.Type}
+		byKey[k] = set
+		out = append(out, set)
+		return set
+	}
+	for _, r := range diff.Delete {
+		set := get(r)
+		set.del = append(set.del, r)
+	}
+	for _, r := range diff.Append {
+		set := get(r)
+		set.add = append(set.add, r)
+	}
+	return out
+}
+
+// present returns the records of want that zone holds.
+func present(zone, want []model.ZoneRecord) []model.ZoneRecord {
+	var out []model.ZoneRecord
+	for _, w := range want {
+		if slices.ContainsFunc(zone, w.Same) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// missing returns the records of want that zone does not hold.
+func missing(zone, want []model.ZoneRecord) []model.ZoneRecord {
+	var out []model.ZoneRecord
+	for _, w := range want {
+		if !slices.ContainsFunc(zone, w.Same) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// spfCount counts the SPF records of zone at the set's name.
+func (set *recordSet) spfCount(zone []model.ZoneRecord) int {
+	n := 0
+	for _, r := range zone {
+		if r.Type == model.DNSTypeTXT && strings.EqualFold(strings.TrimSuffix(r.Name, "."), set.name) && domain.IsSPF(r.Value) {
+			n++
+		}
+	}
+	return n
+}
+
+func hasSPF(recs []model.ZoneRecord) bool {
+	return slices.ContainsFunc(recs, func(r model.ZoneRecord) bool { return r.Type == model.DNSTypeTXT && domain.IsSPF(r.Value) })
+}
+
+// writeSet deletes and appends one record set, checking each step by
+// reading the zone back, and undoes the set when a step did not happen as
+// asked.
+func (s *Service) writeSet(ctx context.Context, client ports.DNSZoneClient, zone string, set *recordSet) error {
+	var have []model.ZoneRecord
+	if len(set.del) > 0 {
+		derr := client.DeleteRecords(ctx, zone, set.del)
+		var gerr error
+		have, gerr = client.GetRecords(ctx, zone)
+		if err := cmp.Or(derr, gerr); err != nil || len(present(have, set.del)) > 0 {
+			return s.undo(ctx, client, zone, set, err)
+		}
+	}
+	if len(set.add) == 0 {
 		return nil
 	}
-	err := client.AppendRecords(ctx, zone, diff.Append)
-	if err != nil && len(diff.Delete) > 0 {
-		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.d.Timeout)
-		defer cancel()
-		if rerr := client.AppendRecords(restoreCtx, zone, diff.Delete); rerr != nil {
-			s.d.Logger.ErrorContext(ctx, "dns apply: restoring deleted records failed", "zone", zone, "code", string(errorCode(rerr)))
+	spf := hasSPF(set.add)
+	if spf && have == nil {
+		var gerr error
+		if have, gerr = client.GetRecords(ctx, zone); gerr != nil {
+			return s.undo(ctx, client, zone, set, gerr)
 		}
 	}
-	return err //nolint:wrapcheck // provider errors are classified and secret-free
+	if spf && set.spfCount(have) > 0 {
+		// Another SPF record appeared since the zone was read (or a delete
+		// did not happen): a second one would break SPF for the domain.
+		return s.undo(ctx, client, zone, set, nil)
+	}
+	aerr := client.AppendRecords(ctx, zone, set.add)
+	have, gerr := client.GetRecords(ctx, zone)
+	if err := cmp.Or(aerr, gerr); err != nil || len(missing(have, set.add)) > 0 || (spf && set.spfCount(have) > 1) {
+		return s.undo(ctx, client, zone, set, err)
+	}
+	return nil
+}
+
+// undo puts a record set back as it was before writeSet: it deletes the
+// records writeSet added that are present and re-adds the deleted ones
+// that are missing, never next to another SPF record. It runs on its own
+// deadline, so it also completes after the caller's context ends, and
+// trusts only what it reads back. It returns the error to report: cause
+// (change_incomplete when cause is nil) when the set is back as it was,
+// partially_applied, naming the set, when it is not.
+func (s *Service) undo(ctx context.Context, client ports.DNSZoneClient, zone string, set *recordSet, cause error) error {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.d.Timeout)
+	defer cancel()
+	// Write errors only explain a failed undo: success is judged by the
+	// reads.
+	var werr error
+	have, err := client.GetRecords(rctx, zone)
+	if added := present(have, set.add); err == nil && len(added) > 0 {
+		werr = client.DeleteRecords(rctx, zone, added)
+		have, err = client.GetRecords(rctx, zone)
+	}
+	if lost := missing(have, set.del); err == nil && len(lost) > 0 && (!hasSPF(lost) || set.spfCount(have) == 0) {
+		werr = cmp.Or(werr, client.AppendRecords(rctx, zone, lost))
+		have, err = client.GetRecords(rctx, zone)
+	}
+	if err != nil || len(present(have, set.add)) > 0 || len(missing(have, set.del)) > 0 {
+		s.d.Logger.ErrorContext(ctx, "dns apply: undoing a partial change failed",
+			"zone", zone, "name", set.name, "type", string(set.typ), "code", string(errorCode(cmp.Or(err, werr))))
+		return &model.DNSProviderError{Code: model.DNSErrPartial, Name: set.name, Type: set.typ}
+	}
+	s.d.Logger.WarnContext(ctx, "dns apply: a partial change was undone",
+		"zone", zone, "name", set.name, "type", string(set.typ), "code", string(errorCode(cause)))
+	if cause != nil {
+		return cause
+	}
+	return &model.DNSProviderError{Code: model.DNSErrIncomplete}
 }
 
 // setState records a connection state, with an audit event when p is set.
@@ -539,6 +684,10 @@ func (s *Service) providerFailure(ctx context.Context, orgID model.OrgID, id mod
 		return fmt.Errorf("dnsprovider: provider call failed: %w", model.ErrUnavailable)
 	}
 	rej := providerRejection(code)
+	var pe *model.DNSProviderError
+	if errors.As(err, &pe) && pe.Name != "" {
+		rej.Message += fmt.Sprintf(" Records: %s %s.", pe.Name, pe.Type)
+	}
 	rej.Metadata = map[string]string{MetadataErrorCode: string(code)}
 	if code == model.DNSErrRateLimited {
 		rej.Metadata["retry_after"] = "60"

@@ -369,9 +369,9 @@ func TestApplyRestoresDeletedRecordsWhenAppendFails(t *testing.T) {
 
 	wrapped.fails = 2
 	_, err = f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
-	require.Error(t, err)
-	assert.Contains(t, f.logs.String(), "restoring deleted records failed")
-	assert.Empty(t, f.zones.Records("acme.com"), "the failed restore is logged")
+	assert.Equal(t, string(model.DNSErrPartial), rejection(t, err).Metadata[MetadataErrorCode])
+	assert.Contains(t, f.logs.String(), "undoing a partial change failed")
+	assert.Empty(t, f.zones.Records("acme.com"), "the failed restore is reported, not hidden")
 }
 
 func TestApplyRefusals(t *testing.T) {

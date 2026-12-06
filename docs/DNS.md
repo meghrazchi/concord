@@ -132,7 +132,7 @@ Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/d
   | DMARC | Create when missing; an existing valid record is kept (it may be stricter than Concord's `p=none`); several or invalid records are a `conflict`. |
   | MX, MTA-STS, TLS-RPT | `skip`: they change how the customer receives mail and are never written automatically. |
 
-  Conflicts are reported with a plain-language `detail` and never forced. Writes are per record (exact-match delete first, then append); if the append fails, the deleted records are put back.
+  Conflicts are reported with a plain-language `detail` and never forced. Writes are per record, one record set (name and type) at a time: exact-match delete first, then append, and the zone is read back after each step because providers write one record per API call and some report deletes they did not make. A set that did not change as asked is undone (records it added are removed, records it deleted are put back) and the apply fails with `change_incomplete`; if the undo fails too, it fails with `partially_applied` and names the record set to check. An SPF record is never added at a name that already holds one.
 - **Failures** carry a stable code, never provider text: `auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` (400), `rate_limited` (429), `timeout`, `provider_unavailable`, `change_incomplete` (503), as the problem's `dns_provider_error`. The connection records the last code (`status: failing`) until a later call succeeds.
 - **Egress.** The core calls the providers' HTTPS APIs at the fixed endpoints of the drivers; the read and writes of one request share `CONCORD_DNS_PROVIDER_TIMEOUT` (default 20 s, at most 25 s).
 

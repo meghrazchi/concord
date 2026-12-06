@@ -72,6 +72,11 @@ func (c DNSProviderErrorCode) Temporary() bool {
 type DNSProviderError struct {
 	// Code classifies the failure.
 	Code DNSProviderErrorCode
+	// Name and Type identify the record set a DNSErrPartial failure left
+	// half changed (empty otherwise). They are the tenant's own record
+	// name, never provider text.
+	Name string
+	Type DNSRecordType
 }
 
 func (e *DNSProviderError) Error() string { return "dns provider: " + string(e.Code) }
