@@ -72,6 +72,9 @@ func consoleClient(t *testing.T) (corev1connect.IdentityServiceClient, *inbox) {
 		Store: memory.NewIdentity(m.Stores().Organizations),
 		Tx:    m, Audit: audit.NewRecorder(ids, clk), Keys: keys, Limiter: rlmem.New(clk), Mailer: box, IDs: ids, Clock: clk,
 		Logger: slog.New(slog.DiscardHandler),
+		// Mail is sent after the answer; run it before the call returns so
+		// the inbox holds it (internal/core/identity tests the real runner).
+		Spawn: func(step func()) { step() },
 	}, identity.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}})
 	require.NoError(t, err)
 	console, err := rpc.NewServiceToken(rpc.ConsoleService, consoleToken)
