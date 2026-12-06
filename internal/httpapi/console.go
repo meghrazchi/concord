@@ -21,7 +21,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
-// The console BFF (docs/API.md §8): JSON endpoints under ConsolePrefix for
+// The console BFF (docs/API.md §9): JSON endpoints under ConsolePrefix for
 // the web console, authenticated by an opaque session cookie instead of an
 // API key. The adapter holds no identity state: every call goes to the
 // core's IdentityService with the console's service token

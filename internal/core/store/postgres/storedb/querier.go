@@ -76,7 +76,7 @@ type Querier interface {
 	GetDomainByName(ctx context.Context, arg GetDomainByNameParams) (Domain, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
-	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
+	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
@@ -96,7 +96,7 @@ type Querier interface {
 	ListIdentityEvents(ctx context.Context, arg ListIdentityEventsParams) ([]IdentityEvent, error)
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
-	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]MessageEvent, error)
+	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
 	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
@@ -104,6 +104,7 @@ type Querier interface {
 	// between this list and the insert (health updates are not blocked).
 	ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
+	ListUsage(ctx context.Context, arg ListUsageParams) ([]ListUsageRow, error)
 	ListUserMemberships(ctx context.Context, arg ListUserMembershipsParams) ([]ListUserMembershipsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	ListWebhookEndpoints(ctx context.Context, arg ListWebhookEndpointsParams) ([]WebhookEndpoint, error)
@@ -121,6 +122,8 @@ type Querier interface {
 	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
 	MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedParams) (int64, error)
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
+	// Cross-tenant through the SECURITY DEFINER function (the usage aggregator).
+	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error

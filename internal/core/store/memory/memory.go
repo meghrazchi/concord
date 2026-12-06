@@ -56,6 +56,12 @@ type state struct {
 
 	whEndpoints  map[model.WebhookEndpointID]model.WebhookEndpoint
 	whDeliveries map[model.WebhookDeliveryID]model.WebhookDelivery
+
+	// unmeteredMsgs and unmeteredEvents are the ledger rows MeterUsage has
+	// not counted yet, in insertion order.
+	unmeteredMsgs   []model.MessageID
+	unmeteredEvents []model.Event
+	usage           map[usageKey]model.UsageCounters
 }
 
 type supKey struct {
@@ -91,6 +97,7 @@ func newState() *state {
 		outbox:       map[model.MessageID]model.OutboxEntry{},
 		whEndpoints:  map[model.WebhookEndpointID]model.WebhookEndpoint{},
 		whDeliveries: map[model.WebhookDeliveryID]model.WebhookDelivery{},
+		usage:        map[usageKey]model.UsageCounters{},
 	}
 }
 
@@ -141,6 +148,7 @@ var (
 	_ ports.AuditStore        = (*Store)(nil)
 	_ ports.OutboxStore       = (*Store)(nil)
 	_ ports.WebhookStore      = (*Store)(nil)
+	_ ports.UsageStore        = (*Store)(nil)
 	_ ports.Transactor        = (*Store)(nil)
 	_ ports.Pinger            = (*Store)(nil)
 )
@@ -158,7 +166,7 @@ func (s *Store) Stores() ports.Stores { return s.stores() }
 func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
-		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s,
+		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s,
 	}
 }
 

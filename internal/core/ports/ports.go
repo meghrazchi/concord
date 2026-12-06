@@ -415,6 +415,40 @@ type WebhookStore interface {
 	CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID, res model.WebhookResult) (model.WebhookDelivery, error)
 }
 
+// MaxMeterBatch bounds the messages and the events one MeterUsage call
+// rolls up (each).
+const MaxMeterBatch = 10000
+
+// UsageStore is the durable usage record (PLAN.md §3 block 17 usage_daily,
+// ADR-027): per organization, UTC day and stream. It is written only by
+// MeterUsage, which rolls the message ledger up into it; tenants can only
+// read it.
+//
+// Mapping to the PLAN.md usage_daily table: the counters are those of
+// model.UsageCounters (PLAN.md's accepted, delivered, bounced and
+// complained, plus messages, rejected, suppressed, size_bytes, sent and
+// deferred); storage_bytes is added with the mailbox storage snapshot.
+// messages and message_events gain a metered_at column that marks the rows
+// already counted.
+type UsageStore interface {
+	// MeterUsage counts up to limit messages and up to limit events that
+	// were not metered yet into the usage record and marks them metered, in
+	// one atomic step: a message adds to Messages and SizeBytes on the UTC
+	// day of its CreatedAt, an event adds to its counter
+	// (model.UsageCounters.CountEvent) on the UTC day of its OccurredAt,
+	// both under the message's stream. Every message and event is counted
+	// exactly once, however often MeterUsage runs and however many callers
+	// run it at once (concurrent calls skip each other's rows). Oldest rows
+	// are metered first. It serves the usage aggregator, a platform worker,
+	// and spans every organization (inside InTenantTx it only meters that
+	// organization's rows). Errors: ErrInvalid for limit <= 0 or a zero now.
+	MeterUsage(ctx context.Context, now time.Time, limit int) (model.MeterResult, error)
+	// ListUsage returns orgID's rows within filter, ordered by day, then
+	// stream. Days and streams without traffic have no row. Errors:
+	// ErrInvalid when filter is invalid (model.UsageFilter.Validate).
+	ListUsage(ctx context.Context, orgID model.OrgID, filter model.UsageFilter) ([]model.UsageDay, error)
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
@@ -427,6 +461,7 @@ type Stores struct {
 	Audit         AuditStore
 	Outbox        OutboxStore
 	Webhooks      WebhookStore
+	Usage         UsageStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -442,7 +477,8 @@ type Transactor interface {
 	// organization, and a platform-wide write (AddGlobalSuppression,
 	// RemoveGlobalSuppression), fails with ErrNotFound and changes nothing;
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
-	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries) only see
+	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries,
+	// UsageStore.MeterUsage) only see
 	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores
 	// it is given, must not keep them after it returns, and must not call

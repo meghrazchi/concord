@@ -235,7 +235,7 @@ func TestRowConversions(t *testing.T) {
 	assert.Equal(t, model.StreamAll, s.Stream)
 
 	code := int64(550)
-	e := toEvent(&storedb.MessageEvent{ID: id, OrgID: org, MessageID: dom, EventType: "bounced", SmtpCode: &code, OccurredAt: local})
+	e := toEvent(&storedb.ListMessageEventsRow{ID: id, OrgID: org, MessageID: dom, EventType: "bounced", SmtpCode: &code, OccurredAt: local})
 	assert.Equal(t, 550, e.SMTPCode)
 	assert.Equal(t, model.NewMessageID(model.UUID(dom)), e.MessageID)
 

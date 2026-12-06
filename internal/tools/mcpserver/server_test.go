@@ -123,6 +123,7 @@ func TestConformanceListAndCall(t *testing.T) {
 	assert.Contains(t, init.Instructions, "untrusted_content")
 	assert.Equal(t, []string{
 		"domains.get_dns_plan", "domains.verify_dns", "messages.get_status", "send.transactional", "suppressions.check",
+		"usage.get",
 	}, toolNames(t, all))
 
 	dnsOnly := connectClient(t, e, e.fake.AddKey(t, authn.KindLive, "dns:read"), nil)
@@ -383,7 +384,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		require.NoError(t, json.Unmarshal(resp.Body, &m))
 		assert.Equal(t, "https://mcp.concord.example/mcp", m["resource"])
 		assert.Equal(t, []any{"header"}, m["bearer_methods_supported"])
-		assert.Equal(t, []any{"dns:read", "send:read", "send:tx", "suppression:read"}, m["scopes_supported"])
+		assert.Equal(t, []any{"dns:read", "send:read", "send:tx", "suppression:read", "usage:read"}, m["scopes_supported"])
 	}
 }
 

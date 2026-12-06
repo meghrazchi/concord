@@ -124,6 +124,9 @@ func TestConfigValidation(t *testing.T) {
 		"reconcile retry above max": {
 			map[string]string{"CONCORD_DNS_RECONCILE_RETRY_MIN": "2h", "CONCORD_DNS_RECONCILE_RETRY_MAX": "1h"}, "retry_min",
 		},
+		"negative usage interval":  {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "-1m"}, "CONCORD_USAGE_AGGREGATOR_*"},
+		"usage batch too large":    {map[string]string{"CONCORD_USAGE_AGGREGATOR_BATCH": "10001"}, "batch_size"},
+		"usage interval too short": {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "10ms"}, "interval"},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -148,6 +151,12 @@ func TestConfigValidation(t *testing.T) {
 	})
 	require.NoError(t, err, "the reconciler variables are ignored when it is disabled")
 	assert.False(t, cfg.DNSReconcile)
+	assert.True(t, cfg.UsageAggregator, "the usage aggregator runs by default")
+	cfg, err = load(t, map[string]string{
+		"CONCORD_USAGE_AGGREGATOR": "false", "CONCORD_USAGE_AGGREGATOR_BATCH": "-1",
+	})
+	require.NoError(t, err, "the aggregator variables are ignored when it is disabled")
+	assert.False(t, cfg.UsageAggregator)
 }
 
 func TestConfigValkey(t *testing.T) {

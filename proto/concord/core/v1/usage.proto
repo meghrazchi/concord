@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+
+// UsageService reads the organization's metered usage (ADR-027): the
+// durable record per UTC day and stream that quotas, invoices and
+// dashboards share. The record is rolled up from the message ledger by the
+// core's usage aggregator and lags it by about one aggregation interval.
+// Scope: usage:read.
+service UsageService {
+  // GetUsage returns the daily usage of a date range. Errors:
+  // INVALID_ARGUMENT for a malformed date, a reversed range, a range of more
+  // than 366 days or an unknown stream.
+  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse) {}
+}
+
+// GetUsageRequest selects a range of UTC days.
+message GetUsageRequest {
+  // First day, an RFC 3339 full-date ("2026-12-01"), inclusive. Empty: 29
+  // days before end_date (a 30-day range).
+  string start_date = 1;
+  // Last day, inclusive. Empty: today (UTC).
+  string end_date = 2;
+  // Restricts the result to one stream; unspecified returns every stream.
+  Stream stream = 3;
+}
+
+// UsageCounters are metered totals. Recipient counters count recipients;
+// delivery counters count delivery events.
+message UsageCounters {
+  // Messages accepted at intake.
+  int64 messages = 1;
+  // Recipients accepted at intake (the unit of the daily send quota).
+  int64 accepted = 2;
+  // Recipients refused by a policy gate at intake.
+  int64 rejected = 3;
+  // Recipients skipped at intake because they are suppressed.
+  int64 suppressed = 4;
+  // Total size of the accepted messages in bytes.
+  int64 size_bytes = 5;
+  // Hand-offs to the next hop.
+  int64 sent = 6;
+  // Acceptances by the receiving server.
+  int64 delivered = 7;
+  // Temporary delivery failures.
+  int64 deferred = 8;
+  // Permanent delivery failures.
+  int64 bounced = 9;
+  // Feedback-loop complaints.
+  int64 complained = 10;
+}
+
+// UsageDay is the usage of one UTC day and stream.
+message UsageDay {
+  // The day, an RFC 3339 full-date.
+  string date = 1;
+  // The stream.
+  Stream stream = 2;
+  // The day's totals.
+  UsageCounters counters = 3;
+}
+
+// GetUsageResponse is the usage of the resolved range.
+message GetUsageResponse {
+  // Resolved first day.
+  string start_date = 1;
+  // Resolved last day.
+  string end_date = 2;
+  // Days and streams with traffic, by date, then stream. Days without
+  // traffic are omitted.
+  repeated UsageDay days = 3;
+  // Sum of days.
+  UsageCounters totals = 4;
+}

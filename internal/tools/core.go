@@ -25,6 +25,8 @@ type Core struct {
 	Suppressions corev1connect.SuppressionServiceClient
 	// Audit records tool calls.
 	Audit corev1connect.AuditServiceClient
+	// Usage reports metered usage.
+	Usage corev1connect.UsageServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -41,6 +43,7 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Domains:      corev1connect.NewDomainServiceClient(httpClient, baseURL, opts...),
 		Suppressions: corev1connect.NewSuppressionServiceClient(httpClient, baseURL, opts...),
 		Audit:        corev1connect.NewAuditServiceClient(httpClient, baseURL, opts...),
+		Usage:        corev1connect.NewUsageServiceClient(httpClient, baseURL, opts...),
 	}
 }
 

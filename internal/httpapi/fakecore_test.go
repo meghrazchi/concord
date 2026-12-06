@@ -36,6 +36,7 @@ type fakeCore struct {
 	corev1connect.UnimplementedSuppressionServiceHandler
 	corev1connect.UnimplementedCredentialServiceHandler
 	corev1connect.UnimplementedWebhookServiceHandler
+	corev1connect.UnimplementedUsageServiceHandler
 
 	mu    sync.Mutex
 	calls []recorded
@@ -301,6 +302,7 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewSuppressionServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(f) },
 	} {
 		p, h := mount()
 		mux.Handle(p, h)
@@ -323,4 +325,16 @@ func newAPI(t *testing.T, mutate func(*httpapi.Options)) (*httpapi.API, *fakeCor
 		t.Fatal(err)
 	}
 	return api, f
+}
+
+func (f *fakeCore) GetUsage(_ context.Context, r *connect.Request[corev1.GetUsageRequest]) (*connect.Response[corev1.GetUsageResponse], error) {
+	if err := f.record("GetUsage", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	day := &corev1.UsageCounters{Messages: 2, Accepted: 5, SizeBytes: 300, Delivered: 4, Bounced: 1}
+	return connect.NewResponse(&corev1.GetUsageResponse{
+		StartDate: "2026-11-07", EndDate: "2026-12-06",
+		Days:   []*corev1.UsageDay{{Date: "2026-12-01", Stream: corev1.Stream_STREAM_TRANSACTIONAL, Counters: day}},
+		Totals: day,
+	}), nil
 }
