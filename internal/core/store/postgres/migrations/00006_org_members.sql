@@ -9,7 +9,8 @@
 --
 -- PLAN.md's role list is kept: owner, admin, developer, marketer,
 -- mailbox_user. Expand only: two new tables with their indexes (created in
--- this transaction, so they block nothing), policies and grants.
+-- this transaction, so they block nothing), policies and grants (including
+-- INSERT on organizations for concord_identity).
 
 -- +goose Up
 SET lock_timeout = '5s';
@@ -68,10 +69,17 @@ REVOKE ALL ON org_members, org_invitations FROM concord_app;
 REVOKE ALL ON org_members, org_invitations FROM PUBLIC;
 GRANT SELECT ON org_members, org_invitations TO concord_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON org_members, org_invitations TO concord_identity;
+-- A console sign-up creates its organization and owner membership in one
+-- identity transaction, so concord_identity may insert organizations (in a
+-- transaction bound to the new organization, which org_self requires). It
+-- still cannot read, change or delete them.
+GRANT INSERT ON organizations TO concord_identity;
 
 -- +goose Down
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
+
+REVOKE INSERT ON organizations FROM concord_identity;
 
 -- squawk-ignore ban-drop-table
 DROP TABLE IF EXISTS org_invitations;

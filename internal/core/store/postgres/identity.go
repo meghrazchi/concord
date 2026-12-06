@@ -2,12 +2,15 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -20,7 +23,9 @@ import (
 // (CONCORD_IDENTITY_DATABASE_URL): the platform identity tables are not
 // granted to concord_app at all, and org_members and org_invitations admit
 // concord_identity through their identity_plane policy. Every call is one
-// transaction with a transaction-local statement timeout and no tenant.
+// transaction with a transaction-local statement timeout and no tenant,
+// except CreateOrganization, which binds the new organization so its
+// org_self policy admits the insert.
 type IdentityStore struct {
 	pool    *pgxpool.Pool
 	timeout string
@@ -505,6 +510,55 @@ func (s *IdentityStore) ConsumeToken(ctx context.Context, purpose model.TokenPur
 	return toToken(&row), nil
 }
 
+// CreateOrganization implements ports.IdentityStore: the organization and
+// its owner are inserted in one transaction bound to the new organization
+// (its org_self policy admits the insert; concord_identity may insert
+// organizations but not read them).
+func (s *IdentityStore) CreateOrganization(ctx context.Context, org model.Organization, owner model.Membership) error {
+	if org.ID == "" || org.Slug == "" {
+		return model.Invalid("organization", "id and slug are required")
+	}
+	if owner.OrgID != org.ID || owner.UserID == "" || !owner.Role.Valid() {
+		return model.Invalid("membership", "the owner must be a member of the new organization with a known role")
+	}
+	if err := requireTime("created_at", org.CreatedAt); err != nil {
+		return err
+	}
+	if err := requireTime("created_at", owner.CreatedAt); err != nil {
+		return err
+	}
+	tier := org.TrustTier
+	if tier == "" {
+		tier = model.TrustProbation
+	}
+	if !tier.Valid() {
+		return model.Invalid("trust_tier", "unknown trust tier")
+	}
+	if org.DailySendQuota < 0 {
+		return model.Invalid("daily_send_quota", "must not be negative")
+	}
+	id, err := orgUUID(org.ID)
+	if err != nil {
+		return err
+	}
+	uid, err := lookupUUID(owner.UserID, parseUser, "user")
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	return mapErr("create organization", runTenantTx(ctx, s.pool, org.ID, s.timeout, func(q *storedb.Queries) error {
+		if err := q.CreateOrganization(ctx, storedb.CreateOrganizationParams{
+			ID: id, Slug: org.Slug, Name: org.Name, TrustTier: string(tier),
+			DailySendQuota: int64(org.DailySendQuota), CreatedAt: org.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		return q.AddMembership(ctx, storedb.AddMembershipParams{OrgID: id, UserID: uid, Role: string(owner.Role), CreatedAt: owner.CreatedAt})
+	}))
+}
+
 // AddMembership implements ports.IdentityStore.
 func (s *IdentityStore) AddMembership(ctx context.Context, m model.Membership) error {
 	if m.OrgID == "" || m.UserID == "" || !m.Role.Valid() {
@@ -600,22 +654,41 @@ func (s *IdentityStore) ListMembers(ctx context.Context, orgID model.OrgID, page
 		}), nil
 }
 
-// lockMember locks the member row and every owner row of the organization,
-// and reports whether the member is the only owner.
-func lockMember(ctx context.Context, q *storedb.Queries, org, user uuid.UUID) (lastOwner bool, err error) {
+// lockForChange locks every owner row of the organization and the actor's
+// and the member's rows (in user-ID order, after the owners, so concurrent
+// changes lock in one order). It returns the member's and the actor's
+// roles (the actor's is empty when the actor is not a member) and whether
+// the member is the only owner.
+func lockForChange(ctx context.Context, q *storedb.Queries, org, actor, user uuid.UUID) (target, actorRole model.Role, lastOwner bool, err error) {
 	owners, err := q.LockOwners(ctx, org)
 	if err != nil {
-		return false, err
+		return "", "", false, err
 	}
-	role, err := q.LockMemberRole(ctx, storedb.LockMemberRoleParams{OrgID: org, UserID: user})
-	if err != nil {
-		return false, err
+	ids := []uuid.UUID{user}
+	if actor != user {
+		ids = append(ids, actor)
+		if bytes.Compare(actor[:], user[:]) < 0 {
+			ids[0], ids[1] = actor, user
+		}
 	}
-	return role == string(model.RoleOwner) && len(owners) <= 1, nil
+	roles := make(map[uuid.UUID]string, len(ids))
+	for _, id := range ids {
+		role, err := q.LockMemberRole(ctx, storedb.LockMemberRoleParams{OrgID: org, UserID: id})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows) && id == actor && actor != user:
+			// Not a member: refused below.
+		case err != nil:
+			return "", "", false, err
+		default:
+			roles[id] = role
+		}
+	}
+	target = model.Role(roles[user])
+	return target, model.Role(roles[actor]), target == model.RoleOwner && len(owners) <= 1, nil
 }
 
 // SetMemberRole implements ports.IdentityStore.
-func (s *IdentityStore) SetMemberRole(ctx context.Context, orgID model.OrgID, userID model.UserID, role model.Role) (model.Membership, error) {
+func (s *IdentityStore) SetMemberRole(ctx context.Context, orgID model.OrgID, actor, userID model.UserID, role model.Role) (model.Membership, error) {
 	if !role.Valid() {
 		return model.Membership{}, model.Invalid("role", "unknown role")
 	}
@@ -627,11 +700,18 @@ func (s *IdentityStore) SetMemberRole(ctx context.Context, orgID model.OrgID, us
 	if err != nil {
 		return model.Membership{}, err
 	}
+	aid, ok := maybeUUID(actor, parseUser, "user")
+	if !ok {
+		return model.Membership{}, model.ErrPermissionDenied
+	}
 	var out model.Membership
 	err = s.run(ctx, "set member role", func(q *storedb.Queries) error {
-		last, err := lockMember(ctx, q, org, uid)
+		target, by, last, err := lockForChange(ctx, q, org, aid, uid)
 		if err != nil {
 			return err
+		}
+		if !by.CanManage(target) || !by.CanManage(role) {
+			return model.ErrPermissionDenied
 		}
 		if last && role != model.RoleOwner {
 			return conflict("last owner")
@@ -650,7 +730,7 @@ func (s *IdentityStore) SetMemberRole(ctx context.Context, orgID model.OrgID, us
 }
 
 // RemoveMember implements ports.IdentityStore.
-func (s *IdentityStore) RemoveMember(ctx context.Context, orgID model.OrgID, userID model.UserID) error {
+func (s *IdentityStore) RemoveMember(ctx context.Context, orgID model.OrgID, actor, userID model.UserID) error {
 	org, err := lookupUUID(orgID, parseOrg, "membership")
 	if err != nil {
 		return err
@@ -659,10 +739,17 @@ func (s *IdentityStore) RemoveMember(ctx context.Context, orgID model.OrgID, use
 	if err != nil {
 		return err
 	}
+	aid, ok := maybeUUID(actor, parseUser, "user")
+	if !ok {
+		return model.ErrPermissionDenied
+	}
 	return s.run(ctx, "remove member", func(q *storedb.Queries) error {
-		last, err := lockMember(ctx, q, org, uid)
+		target, by, last, err := lockForChange(ctx, q, org, aid, uid)
 		if err != nil {
 			return err
+		}
+		if aid != uid && !by.CanManage(target) {
+			return model.ErrPermissionDenied
 		}
 		if last {
 			return conflict("last owner")

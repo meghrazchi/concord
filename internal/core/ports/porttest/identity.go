@@ -58,7 +58,9 @@ func RunIdentityStoreSuite(t *testing.T, newStore IdentityFactory) {
 	t.Run("totp and recovery codes", func(t *testing.T) { runIdentityTOTP(t, newStore) })
 	t.Run("sessions", func(t *testing.T) { runIdentitySessions(t, newStore) })
 	t.Run("tokens", func(t *testing.T) { runIdentityTokens(t, newStore) })
+	t.Run("create organization", func(t *testing.T) { runIdentityCreateOrganization(t, newStore) })
 	t.Run("memberships", func(t *testing.T) { runIdentityMembers(t, newStore) })
+	t.Run("member actors", func(t *testing.T) { runIdentityMemberActors(t, newStore) })
 	t.Run("invitations", func(t *testing.T) { runIdentityInvitations(t, newStore) })
 	t.Run("events", func(t *testing.T) { runIdentityEvents(t, newStore) })
 }
@@ -307,6 +309,53 @@ func runIdentityTokens(t *testing.T, newStore IdentityFactory) {
 	require.ErrorIs(t, err, model.ErrNotFound, "expired tokens cannot be consumed")
 }
 
+// runIdentityCreateOrganization checks that an organization and its owner
+// are created together or not at all.
+func runIdentityCreateOrganization(t *testing.T, newStore IdentityFactory) {
+	t.Helper()
+	ctx := t.Context()
+	s, tenants := newStore(t)
+	owner := newUser(t, s)
+	org := model.Organization{
+		ID: model.NewOrgID(newUUID(t)), Slug: unique("org-"), Name: "Console Org",
+		TrustTier: model.TrustProbation, CreatedAt: base,
+	}
+	member := model.Membership{OrgID: org.ID, UserID: owner.ID, Role: model.RoleOwner, CreatedAt: base}
+	require.NoError(t, s.CreateOrganization(ctx, org, member))
+	got, err := tenants.Organizations.GetOrganization(ctx, org.ID)
+	require.NoError(t, err)
+	assert.Equal(t, org.Slug, got.Slug)
+	m, err := s.GetMembership(ctx, org.ID, owner.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.RoleOwner, m.Role)
+	assert.Equal(t, owner.Email, m.Email)
+
+	// A taken slug, or an owner who does not exist, leaves nothing behind.
+	again := org
+	again.ID = model.NewOrgID(newUUID(t))
+	require.ErrorIs(t, s.CreateOrganization(ctx, again, model.Membership{OrgID: again.ID, UserID: owner.ID, Role: model.RoleOwner, CreatedAt: base}), model.ErrConflict)
+	ghost := model.Organization{ID: model.NewOrgID(newUUID(t)), Slug: unique("org-"), Name: "Ghost", CreatedAt: base}
+	err = s.CreateOrganization(ctx, ghost, model.Membership{OrgID: ghost.ID, UserID: model.NewUserID(newUUID(t)), Role: model.RoleOwner, CreatedAt: base})
+	require.ErrorIs(t, err, model.ErrNotFound)
+	for _, id := range []model.OrgID{again.ID, ghost.ID} {
+		_, err = tenants.Organizations.GetOrganization(ctx, id)
+		require.ErrorIs(t, err, model.ErrNotFound, "no organization without its owner")
+	}
+	// The ghost's slug is still free.
+	ghost.ID = model.NewOrgID(newUUID(t))
+	require.NoError(t, s.CreateOrganization(ctx, ghost, model.Membership{OrgID: ghost.ID, UserID: owner.ID, Role: model.RoleOwner, CreatedAt: base}))
+
+	other := model.Organization{ID: model.NewOrgID(newUUID(t)), Slug: unique("org-"), Name: "X", CreatedAt: base}
+	for name, owner := range map[string]model.Membership{
+		"another organization": {OrgID: missingOrg(t), UserID: owner.ID, Role: model.RoleOwner, CreatedAt: base},
+		"unknown role":         {OrgID: other.ID, UserID: owner.ID, Role: "god", CreatedAt: base},
+		"no time":              {OrgID: other.ID, UserID: owner.ID, Role: model.RoleOwner},
+		"no user":              {OrgID: other.ID, Role: model.RoleOwner, CreatedAt: base},
+	} {
+		require.ErrorIs(t, s.CreateOrganization(ctx, other, owner), model.ErrInvalid, name)
+	}
+}
+
 func runIdentityMembers(t *testing.T, newStore IdentityFactory) {
 	t.Helper()
 	ctx := t.Context()
@@ -344,32 +393,79 @@ func runIdentityMembers(t *testing.T, newStore IdentityFactory) {
 	require.ErrorIs(t, err, model.ErrInvalid)
 
 	// The last owner can be neither demoted nor removed.
-	_, err = s.SetMemberRole(ctx, orgA, owner.ID, model.RoleAdmin)
+	_, err = s.SetMemberRole(ctx, orgA, owner.ID, owner.ID, model.RoleAdmin)
 	require.ErrorIs(t, err, model.ErrConflict)
-	require.ErrorIs(t, s.RemoveMember(ctx, orgA, owner.ID), model.ErrConflict)
-	_, err = s.SetMemberRole(ctx, orgA, dev.ID, "god")
+	require.ErrorIs(t, s.RemoveMember(ctx, orgA, owner.ID, owner.ID), model.ErrConflict)
+	_, err = s.SetMemberRole(ctx, orgA, owner.ID, dev.ID, "god")
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = s.SetMemberRole(ctx, orgB, dev.ID, model.RoleAdmin)
+	_, err = s.SetMemberRole(ctx, orgB, outsider.ID, dev.ID, model.RoleAdmin)
 	require.ErrorIs(t, err, model.ErrNotFound, "not a member of orgB")
-	m, err = s.SetMemberRole(ctx, orgA, dev.ID, model.RoleOwner)
+	m, err = s.SetMemberRole(ctx, orgA, owner.ID, dev.ID, model.RoleOwner)
 	require.NoError(t, err)
 	assert.Equal(t, model.RoleOwner, m.Role)
 
-	// Two owners demoting each other at once: exactly one succeeds.
+	// Two owners demoting themselves at once: exactly one succeeds.
 	errs := race(2, func(i int) error {
-		target := []model.UserID{owner.ID, dev.ID}[i]
-		return errOf(s.SetMemberRole(ctx, orgA, target, model.RoleAdmin))
+		self := []model.UserID{owner.ID, dev.ID}[i]
+		return errOf(s.SetMemberRole(ctx, orgA, self, self, model.RoleAdmin))
 	})
 	exactlyOneWins(t, errs, model.ErrConflict)
 
-	require.ErrorIs(t, s.RemoveMember(ctx, orgB, dev.ID), model.ErrNotFound)
-	admin := owner.ID
+	require.ErrorIs(t, s.RemoveMember(ctx, orgB, outsider.ID, dev.ID), model.ErrNotFound)
+	admin, stillOwner := owner.ID, dev.ID
 	if m, err := s.GetMembership(ctx, orgA, owner.ID); err == nil && m.Role == model.RoleOwner {
-		admin = dev.ID
+		admin, stillOwner = dev.ID, owner.ID
 	}
-	require.NoError(t, s.RemoveMember(ctx, orgA, admin))
+	require.NoError(t, s.RemoveMember(ctx, orgA, stillOwner, admin))
 	_, err = s.GetMembership(ctx, orgA, admin)
 	require.ErrorIs(t, err, model.ErrNotFound)
+}
+
+// runIdentityMemberActors checks that SetMemberRole and RemoveMember judge
+// the actor against the rows they lock, not a role read earlier.
+func runIdentityMemberActors(t *testing.T, newStore IdentityFactory) {
+	t.Helper()
+	ctx := t.Context()
+	s, tenants := newStore(t)
+	org := newOrg(t, tenants).ID
+	owner, admin, dev, mkt, outsider := newUser(t, s), newUser(t, s), newUser(t, s), newUser(t, s), newUser(t, s)
+	for i, m := range []model.Membership{
+		{UserID: owner.ID, Role: model.RoleOwner},
+		{UserID: admin.ID, Role: model.RoleAdmin},
+		{UserID: dev.ID, Role: model.RoleDeveloper},
+		{UserID: mkt.ID, Role: model.RoleMarketer},
+	} {
+		m.OrgID, m.CreatedAt = org, at(i)
+		require.NoError(t, s.AddMembership(ctx, m))
+	}
+	denied := func(err error, what string) {
+		t.Helper()
+		require.ErrorIs(t, err, model.ErrPermissionDenied, what)
+	}
+
+	// An owner promotes dev; the admin's change, decided on the old role,
+	// is refused by the store.
+	_, err := s.SetMemberRole(ctx, org, owner.ID, dev.ID, model.RoleOwner)
+	require.NoError(t, err)
+	denied(errOf(s.SetMemberRole(ctx, org, admin.ID, dev.ID, model.RoleMarketer)), "an admin cannot demote an owner")
+	denied(s.RemoveMember(ctx, org, admin.ID, dev.ID), "an admin cannot remove an owner")
+	denied(errOf(s.SetMemberRole(ctx, org, admin.ID, mkt.ID, model.RoleOwner)), "an admin cannot make owners")
+	denied(errOf(s.SetMemberRole(ctx, org, outsider.ID, mkt.ID, model.RoleDeveloper)), "a non-member")
+	denied(s.RemoveMember(ctx, org, outsider.ID, mkt.ID), "a non-member")
+	denied(errOf(s.SetMemberRole(ctx, org, model.UserID("usr_bad"), mkt.ID, model.RoleDeveloper)), "a malformed actor")
+	denied(s.RemoveMember(ctx, org, model.UserID("usr_bad"), mkt.ID), "a malformed actor")
+
+	// The admin is demoted; what it may do is judged on the new role.
+	_, err = s.SetMemberRole(ctx, org, owner.ID, admin.ID, model.RoleDeveloper)
+	require.NoError(t, err)
+	denied(errOf(s.SetMemberRole(ctx, org, admin.ID, mkt.ID, model.RoleDeveloper)), "a developer has no member:write")
+	denied(s.RemoveMember(ctx, org, admin.ID, mkt.ID), "a developer has no member:write")
+
+	// Any member may leave; an owner may change anyone.
+	require.NoError(t, s.RemoveMember(ctx, org, mkt.ID, mkt.ID))
+	m, err := s.SetMemberRole(ctx, org, owner.ID, admin.ID, model.RoleAdmin)
+	require.NoError(t, err)
+	assert.Equal(t, model.RoleAdmin, m.Role)
 }
 
 func runIdentityInvitations(t *testing.T, newStore IdentityFactory) {

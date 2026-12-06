@@ -14,11 +14,11 @@ import (
 
 // Identity is the in-memory driver of ports.IdentityStore. It is safe for
 // concurrent use; every method runs under one mutex, so the methods the port
-// declares atomic are atomic. Organizations live in the tenant Store: the
-// identity store checks them through the lookup passed to NewIdentity.
+// declares atomic are atomic. Organizations live in the tenant Store passed
+// to NewIdentity.
 type Identity struct {
 	mu      sync.Mutex
-	orgs    func(ctx context.Context, id model.OrgID) error
+	orgs    ports.OrganizationStore
 	users   map[model.UserID]model.User
 	emails  map[string]model.UserID
 	codes   map[model.UserID][]recoveryCode
@@ -42,12 +42,11 @@ type memberKey struct {
 
 var _ ports.IdentityStore = (*Identity)(nil)
 
-// NewIdentity returns an empty identity store. orgExists reports
-// model.ErrNotFound for an unknown organization (for example the tenant
-// Store's GetOrganization); nil accepts every organization.
-func NewIdentity(orgExists func(ctx context.Context, id model.OrgID) error) *Identity {
+// NewIdentity returns an empty identity store over the tenant Store's
+// organizations (nil accepts every organization and cannot create one).
+func NewIdentity(orgs ports.OrganizationStore) *Identity {
 	return &Identity{
-		orgs:    orgExists,
+		orgs:    orgs,
 		users:   map[model.UserID]model.User{},
 		emails:  map[string]model.UserID{},
 		codes:   map[model.UserID][]recoveryCode{},
@@ -57,14 +56,6 @@ func NewIdentity(orgExists func(ctx context.Context, id model.OrgID) error) *Ide
 		members: map[memberKey]model.Membership{},
 		invites: map[model.InvitationID]model.Invitation{},
 		events:  map[model.UUID]model.IdentityEvent{},
-	}
-}
-
-// OrganizationLookup adapts a tenant Store for NewIdentity.
-func OrganizationLookup(s ports.OrganizationStore) func(ctx context.Context, id model.OrgID) error {
-	return func(ctx context.Context, id model.OrgID) error {
-		_, err := s.GetOrganization(ctx, id)
-		return err //nolint:wrapcheck // the store's error already speaks the port contract
 	}
 }
 
@@ -471,7 +462,34 @@ func (s *Identity) requireOrg(ctx context.Context, id model.OrgID) error {
 	if s.orgs == nil {
 		return nil
 	}
-	return s.orgs(ctx, id)
+	_, err := s.orgs.GetOrganization(ctx, id)
+	return err //nolint:wrapcheck // the store's error already speaks the port contract
+}
+
+// CreateOrganization implements ports.IdentityStore. The owner's user is
+// checked under the identity lock before the organization is created, so
+// the membership cannot fail afterwards: both exist or neither does.
+func (s *Identity) CreateOrganization(ctx context.Context, org model.Organization, owner model.Membership) error {
+	if s.orgs == nil {
+		return fmt.Errorf("memory: no organization store: %w", model.ErrUnavailable)
+	}
+	if owner.OrgID != org.ID || owner.UserID == "" || !owner.Role.Valid() {
+		return model.Invalid("membership", "the owner must be a member of the new organization with a known role")
+	}
+	if err := requireTime("created_at", owner.CreatedAt); err != nil {
+		return err
+	}
+	if err := s.lock(ctx); err != nil {
+		return err
+	}
+	defer s.mu.Unlock()
+	if _, ok := s.users[owner.UserID]; !ok {
+		return notFound("user")
+	}
+	if err := s.orgs.CreateOrganization(ctx, org); err != nil {
+		return err //nolint:wrapcheck // the store's error already speaks the port contract
+	}
+	return s.addMemberLocked(owner)
 }
 
 // AddMembership implements ports.IdentityStore.
@@ -573,8 +591,21 @@ func (s *Identity) ownersLocked(orgID model.OrgID) int {
 	return n
 }
 
+// manageLocked applies the actor checks of SetMemberRole and RemoveMember
+// to the member m: the actor must be a member who may manage m's role.
+func (s *Identity) manageLocked(orgID model.OrgID, actor model.UserID, m model.Membership) error {
+	if actor == m.UserID {
+		return nil
+	}
+	a, ok := s.members[memberKey{orgID, actor}]
+	if !ok || !a.Role.CanManage(m.Role) {
+		return model.ErrPermissionDenied
+	}
+	return nil
+}
+
 // SetMemberRole implements ports.IdentityStore.
-func (s *Identity) SetMemberRole(ctx context.Context, orgID model.OrgID, userID model.UserID, role model.Role) (model.Membership, error) {
+func (s *Identity) SetMemberRole(ctx context.Context, orgID model.OrgID, actor, userID model.UserID, role model.Role) (model.Membership, error) {
 	if !role.Valid() {
 		return model.Membership{}, model.Invalid("role", "unknown role")
 	}
@@ -587,6 +618,10 @@ func (s *Identity) SetMemberRole(ctx context.Context, orgID model.OrgID, userID 
 	if !ok {
 		return model.Membership{}, notFound("membership")
 	}
+	a, ok := s.members[memberKey{orgID, actor}]
+	if !ok || !a.Role.CanManage(m.Role) || !a.Role.CanManage(role) {
+		return model.Membership{}, model.ErrPermissionDenied
+	}
 	if m.Role == model.RoleOwner && role != model.RoleOwner && s.ownersLocked(orgID) <= 1 {
 		return model.Membership{}, conflict("last owner")
 	}
@@ -596,7 +631,7 @@ func (s *Identity) SetMemberRole(ctx context.Context, orgID model.OrgID, userID 
 }
 
 // RemoveMember implements ports.IdentityStore.
-func (s *Identity) RemoveMember(ctx context.Context, orgID model.OrgID, userID model.UserID) error {
+func (s *Identity) RemoveMember(ctx context.Context, orgID model.OrgID, actor, userID model.UserID) error {
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
@@ -605,6 +640,9 @@ func (s *Identity) RemoveMember(ctx context.Context, orgID model.OrgID, userID m
 	m, ok := s.members[k]
 	if !ok {
 		return notFound("membership")
+	}
+	if err := s.manageLocked(orgID, actor, m); err != nil {
+		return err
 	}
 	if m.Role == model.RoleOwner && s.ownersLocked(orgID) <= 1 {
 		return conflict("last owner")

@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -84,6 +85,7 @@ func TestWireServesIdentity(t *testing.T) {
 	cfg := memoryConfig()
 	cfg.ConsoleToken = consoleToken
 	core, logs := wired(t, cfg)
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
 	srv := httptest.NewServer(core.Handler)
 	t.Cleanup(srv.Close)
 	c := corev1connect.NewIdentityServiceClient(srv.Client(), srv.URL)
@@ -91,6 +93,9 @@ func TestWireServesIdentity(t *testing.T) {
 	req.Header().Set("Authorization", "Bearer "+consoleToken)
 	_, err := c.SignUp(t.Context(), req)
 	require.NoError(t, err)
+	// The verification mail is sent after the answer; stopping the core
+	// waits for it.
+	require.NoError(t, stop(t.Context()))
 	assert.Contains(t, logs.String(), "identity mail dropped")
 	assert.NotContains(t, logs.String(), "someone@example.com", "no PII in logs")
 	assert.NotContains(t, logs.String(), "correct horse battery")

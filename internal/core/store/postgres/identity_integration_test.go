@@ -71,6 +71,15 @@ func TestIdentityRoleSeparation(t *testing.T) {
 		_, err := ident.Exec(ctx, "SELECT 1 FROM "+table+" LIMIT 1")
 		requirePrivilegeDenied(t, err, "concord_identity reads "+table)
 	}
+	// concord_identity may insert an organization only in a transaction
+	// bound to it (IdentityStore.CreateOrganization), and never change one.
+	_, err = ident.Exec(ctx, "INSERT INTO organizations (id, slug, name, trust_tier, daily_send_quota, created_at) "+
+		"VALUES (gen_random_uuid(), 'rogue', 'Rogue', 'probation', 0, now())")
+	requirePrivilegeDenied(t, err, "concord_identity inserts an organization without binding it")
+	for _, stmt := range []string{"UPDATE organizations SET name = 'x'", "DELETE FROM organizations"} {
+		_, err = ident.Exec(ctx, stmt)
+		requirePrivilegeDenied(t, err, "concord_identity: "+stmt)
+	}
 	_, err = ident.Exec(ctx, "DELETE FROM identity_events")
 	requirePrivilegeDenied(t, err, "the identity trail is append-only")
 	_, err = app.Exec(ctx, "DELETE FROM org_members")

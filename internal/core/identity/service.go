@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -119,10 +120,9 @@ func (c Config) withDefaults() Config {
 
 // Deps are the service's ports.
 type Deps struct {
-	// Store holds users, sessions, tokens, memberships and invitations.
+	// Store holds users, sessions, tokens, memberships and invitations, and
+	// creates organizations from the console with their owner.
 	Store ports.IdentityStore
-	// Organizations creates organizations from the console.
-	Organizations ports.OrganizationStore
 	// Tx writes organization audit events in the tenant's transaction.
 	Tx ports.Transactor
 	// Audit builds organization audit events.
@@ -141,6 +141,11 @@ type Deps struct {
 	Logger *slog.Logger
 	// Rand is the randomness source (default crypto/rand).
 	Rand io.Reader
+	// Spawn runs a background step (token issue and mail of sign-up,
+	// resend and reset, which must not change how long the answer takes).
+	// Nil runs it on a goroutine owned by the Service, which Close waits
+	// for; tests pass a synchronous runner.
+	Spawn func(step func())
 }
 
 // Service is the identity use case.
@@ -148,12 +153,14 @@ type Service struct {
 	d         Deps
 	cfg       Config
 	dummyHash string
+	bg        sync.WaitGroup
+	slots     chan struct{}
 }
 
 // New returns a Service. It hashes a random password once, so a login for
 // an unknown address costs the same Argon2id work as a wrong password.
 func New(d Deps, cfg Config) (*Service, error) {
-	if d.Store == nil || d.Organizations == nil || d.Tx == nil || d.Audit == nil || d.Keys == nil ||
+	if d.Store == nil || d.Tx == nil || d.Audit == nil || d.Keys == nil ||
 		d.Limiter == nil || d.Mailer == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
 		return nil, errors.New("identity: every dependency except Rand is required")
 	}
@@ -169,7 +176,52 @@ func New(d Deps, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identity: dummy hash: %w", err)
 	}
-	return &Service{d: d, cfg: cfg, dummyHash: h}, nil
+	return &Service{d: d, cfg: cfg, dummyHash: h, slots: make(chan struct{}, maxBackground)}, nil
+}
+
+// later runs step after the caller has been answered, detached from the
+// request's cancellation. Work that only happens for an existing account
+// (issuing a token, sending mail) runs here, so the answer takes as long
+// for an unknown address as for a known one. A failure is logged.
+func (s *Service) later(ctx context.Context, op string, step func(ctx context.Context) error) {
+	detached := context.WithoutCancel(ctx)
+	run := func() {
+		ctx, cancel := context.WithTimeout(detached, backgroundTimeout)
+		defer cancel()
+		if err := step(ctx); err != nil {
+			s.d.Logger.WarnContext(ctx, "identity background step failed", "op", op, "error", err)
+		}
+	}
+	if s.d.Spawn != nil {
+		s.d.Spawn(run)
+		return
+	}
+	select {
+	case s.slots <- struct{}{}:
+	default:
+		s.d.Logger.WarnContext(ctx, "identity background step dropped", "op", op, "reason", "busy")
+		return
+	}
+	s.bg.Go(func() {
+		defer func() { <-s.slots }()
+		run()
+	})
+}
+
+// Close waits for background steps to finish, or for ctx. Call it after
+// the servers stopped taking requests.
+func (s *Service) Close(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.bg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("identity: background steps still running: %w", ctx.Err())
+	}
 }
 
 // Rate limits. Keys hash the address, so the limiter never holds PII.
@@ -182,7 +234,19 @@ var (
 	limitMailAccount  = ports.RateLimit{Limit: 5, Window: time.Hour}
 	limitPassword     = ports.RateLimit{Limit: 5, Window: 15 * time.Minute}
 	limitInviteOrg    = ports.RateLimit{Limit: 50, Window: 24 * time.Hour}
+	limitInviteUser   = ports.RateLimit{Limit: 50, Window: 24 * time.Hour}
 	limitCreateOrg    = ports.RateLimit{Limit: 10, Window: 24 * time.Hour}
+	// limitTokenIP bounds attempts to use an e-mailed or second-step token
+	// per client address, so unknown tokens cannot grow the identity trail
+	// without bound.
+	limitTokenIP = ports.RateLimit{Limit: 60, Window: 15 * time.Minute}
+)
+
+// Background work: at most maxBackground steps run at once (more are
+// dropped and logged), each within backgroundTimeout.
+const (
+	maxBackground     = 256
+	backgroundTimeout = 30 * time.Second
 )
 
 // Password policy (NIST SP 800-63B): length, not the address; no
@@ -323,7 +387,17 @@ func (s *Service) issueToken(ctx context.Context, kind Kind, purpose model.Token
 // SignUp creates an account and e-mails a verification link. The answer is
 // the same whether or not the address already has an account (that owner
 // gets a notice instead); only a malformed input or the per-address-of-client
-// limit is reported.
+// limit is reported. Everything after the insert runs in the background, so
+// the answer takes as long either way.
+//
+// Signing up again for an address whose account is still unverified
+// keeps neither registrant's password: the account gets a random one that
+// nobody knows, its sessions and second step end, and the address gets a
+// link to choose a password (a password-reset token, which also confirms
+// the address). Whoever proves the mailbox chooses the password, so an
+// earlier registrant cannot keep the account (account pre-hijacking), and
+// a later one cannot plant a password the mailbox owner then confirms by
+// following any verification link.
 func (s *Service) SignUp(ctx context.Context, c Client, email, password string) error {
 	email, err := normalizeEmail(email)
 	if err != nil {
@@ -346,29 +420,105 @@ func (s *Service) SignUp(ctx context.Context, c Client, email, password string) 
 	user := model.User{ID: model.NewUserID(u), Email: email, PasswordHash: hash, CreatedAt: s.d.Clock.Now()}
 	switch err := s.d.Store.CreateUser(ctx, user); {
 	case errors.Is(err, model.ErrConflict):
-		existing, gerr := s.d.Store.GetUserByEmail(ctx, email)
-		if gerr != nil {
-			return fmt.Errorf("identity: lookup: %w", gerr)
-		}
-		if !existing.EmailVerified() {
-			return s.sendVerification(ctx, existing)
-		}
-		s.mail(ctx, Mail{
-			To:      existing.Email,
-			Subject: "Sign-up attempt for your Concord account",
-			Text: "Someone tried to create a Concord account with this address, which already has one.\n\n" +
-				"If it was you, sign in or reset your password at " + s.cfg.ConsoleURL + "/reset-password\n" +
-				"If not, you can ignore this message.\n",
-			IdempotencyKey: "identity-signup-notice-" + string(existing.ID) + "-" + strconv.FormatInt(s.d.Clock.Now().Unix()/3600, 10),
-		})
+		s.later(ctx, "signup", func(ctx context.Context) error { return s.signUpTaken(ctx, c, email) })
 		return nil
 	case err != nil:
 		return fmt.Errorf("identity: create user: %w", err)
 	}
-	if err := s.event(ctx, c, user.ID, "", "identity.signup", audit.ResultOK); err != nil {
+	s.later(ctx, "signup", func(ctx context.Context) error {
+		if err := s.event(ctx, c, user.ID, "", "identity.signup", audit.ResultOK); err != nil {
+			return err
+		}
+		return s.sendVerification(ctx, user)
+	})
+	return nil
+}
+
+// signUpTaken handles a sign-up for an address that has an account: a
+// verified owner gets a notice; an unverified account gets a password
+// nobody knows and the address a link to choose one.
+func (s *Service) signUpTaken(ctx context.Context, c Client, email string) error {
+	existing, err := s.d.Store.GetUserByEmail(ctx, email)
+	if err != nil {
+		return fmt.Errorf("identity: lookup: %w", err)
+	}
+	if !existing.EmailVerified() {
+		unusable, err := s.unusableHash()
+		if err != nil {
+			return err
+		}
+		if err := s.resetUnverified(ctx, existing, unusable); err != nil {
+			return err
+		}
+		if err := s.event(ctx, c, existing.ID, "", "identity.signup", "PASSWORD_CLEARED"); err != nil {
+			return err
+		}
+		return s.sendFinishSignUp(ctx, existing)
+	}
+	s.mail(ctx, Mail{
+		To:      existing.Email,
+		Subject: "Sign-up attempt for your Concord account",
+		Text: "Someone tried to create a Concord account with this address, which already has one.\n\n" +
+			"If it was you, sign in or reset your password at " + s.cfg.ConsoleURL + "/reset-password\n" +
+			"If not, you can ignore this message.\n",
+		IdempotencyKey: "identity-signup-notice-" + string(existing.ID) + "-" + strconv.FormatInt(s.d.Clock.Now().Unix()/3600, 10),
+	})
+	return nil
+}
+
+// unusableHash hashes 32 random bytes that are then forgotten: a password
+// hash nothing can match.
+func (s *Service) unusableHash() (string, error) {
+	var pw [32]byte
+	if _, err := io.ReadFull(s.d.Rand, pw[:]); err != nil {
+		return "", fmt.Errorf("identity: randomness: %w", err)
+	}
+	h, err := credential.HashSecret(pw[:], s.cfg.Argon2)
+	if err != nil {
+		return "", fmt.Errorf("identity: hash password: %w", err)
+	}
+	return h, nil
+}
+
+// sendFinishSignUp mails a contested, unverified account a link to choose
+// its password (a password-reset token; completing it confirms the
+// address).
+func (s *Service) sendFinishSignUp(ctx context.Context, u model.User) error {
+	tok, hash, err := s.issueToken(ctx, KindResetPass, model.TokenPasswordReset, u.ID, s.cfg.ResetTTL)
+	if err != nil {
 		return err
 	}
-	return s.sendVerification(ctx, user)
+	s.mail(ctx, Mail{
+		To:      u.Email,
+		Subject: "Finish setting up your Concord account",
+		Text: "Someone, perhaps you, signed up for Concord with this address again before it was confirmed. " +
+			"To keep the account safe, no password chosen at sign-up is kept.\n\n" +
+			"To confirm your address and choose your password, open:\n\n" + s.link("/reset-password", tok) +
+			"\n\nThe link expires in " + s.cfg.ResetTTL.String() + " and works once. " +
+			"If you did not sign up, ignore this message.\n",
+		IdempotencyKey: mailKey("finish-signup", hash),
+	})
+	return nil
+}
+
+// resetUnverified gives an unverified account a fresh start: hash (when
+// set) becomes its password, and every session, pending reset or
+// second-step token and any TOTP secret or recovery code ends.
+func (s *Service) resetUnverified(ctx context.Context, u model.User, hash string) error {
+	now := s.d.Clock.Now()
+	if hash != "" {
+		if err := s.d.Store.ChangePassword(ctx, u.ID, hash, now); err != nil {
+			return fmt.Errorf("identity: replace password: %w", err)
+		}
+	} else if _, err := s.d.Store.RevokeUserSessions(ctx, u.ID, now); err != nil {
+		return fmt.Errorf("identity: revoke sessions: %w", err)
+	}
+	if u.TOTPEnabled() || len(u.TOTPSealed) > 0 {
+		if err := s.d.Store.DisableTOTP(ctx, u.ID); err != nil {
+			return fmt.Errorf("identity: clear totp: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *Service) sendVerification(ctx context.Context, u model.User) error {
@@ -406,15 +556,25 @@ func (s *Service) ResendVerification(ctx context.Context, c Client, email string
 	case u.EmailVerified():
 		return nil
 	}
-	return s.sendVerification(ctx, u)
+	s.later(ctx, "resend_verification", func(ctx context.Context) error { return s.sendVerification(ctx, u) })
+	return nil
 }
 
 // VerifyEmail consumes a verification token. An unknown, used or expired
 // token is ErrUnauthenticated.
+//
+// The first verification is the first proof that the account's holder
+// controls the mailbox, so nothing set up before it survives: every
+// session ends and any TOTP secret or recovery code is cleared, before the
+// address is marked verified and once more after (a login racing the
+// verification ends too).
 func (s *Service) VerifyEmail(ctx context.Context, c Client, token string) error {
 	hash, err := ParseToken(KindVerifyEmail, token)
 	if err != nil {
 		return model.ErrUnauthenticated
+	}
+	if err := s.limit(ctx, "token:ip:"+c.IP, limitTokenIP); err != nil {
+		return err
 	}
 	now := s.d.Clock.Now()
 	t, err := s.d.Store.ConsumeToken(ctx, model.TokenEmailVerify, hash, now)
@@ -423,10 +583,23 @@ func (s *Service) VerifyEmail(ctx context.Context, c Client, token string) error
 	} else if err != nil {
 		return fmt.Errorf("identity: consume token: %w", err)
 	}
-	if err := s.d.Store.MarkEmailVerified(ctx, t.UserID, now); err != nil {
+	u, err := s.d.Store.GetUser(ctx, t.UserID)
+	if err != nil {
+		return fmt.Errorf("identity: user: %w", err)
+	}
+	if u.EmailVerified() {
+		return s.event(ctx, c, u.ID, "", "identity.verify_email", audit.ResultOK)
+	}
+	if err := s.resetUnverified(ctx, u, ""); err != nil {
+		return err
+	}
+	if err := s.d.Store.MarkEmailVerified(ctx, u.ID, now); err != nil {
 		return fmt.Errorf("identity: verify: %w", err)
 	}
-	return s.event(ctx, c, t.UserID, "", "identity.verify_email", audit.ResultOK)
+	if _, err := s.d.Store.RevokeUserSessions(ctx, u.ID, s.d.Clock.Now()); err != nil {
+		return fmt.Errorf("identity: revoke sessions: %w", err)
+	}
+	return s.event(ctx, c, u.ID, "", "identity.verify_email", audit.ResultOK)
 }
 
 // NewSession is a freshly issued session and its token (shown once, set as
@@ -523,6 +696,9 @@ func (s *Service) LoginMFA(ctx context.Context, c Client, mfaToken, code, recove
 	hash, err := ParseToken(KindMFALogin, mfaToken)
 	if err != nil {
 		return NewSession{}, model.ErrUnauthenticated
+	}
+	if err := s.limit(ctx, "token:ip:"+c.IP, limitTokenIP); err != nil {
+		return NewSession{}, err
 	}
 	now := s.d.Clock.Now()
 	t, err := s.d.Store.GetToken(ctx, model.TokenMFALogin, hash, now)
@@ -779,7 +955,8 @@ func (s *Service) setPassword(ctx context.Context, u model.User, next string) er
 }
 
 // RequestPasswordReset e-mails a reset link when the address has an
-// account; the answer is the same in every case.
+// account; the answer is the same in every case, and so is the time it
+// takes: the token and the mail are made in the background.
 func (s *Service) RequestPasswordReset(ctx context.Context, c Client, email string) error {
 	email, err := normalizeEmail(email)
 	if err != nil {
@@ -795,6 +972,11 @@ func (s *Service) RequestPasswordReset(ctx context.Context, c Client, email stri
 	case err != nil:
 		return fmt.Errorf("identity: lookup: %w", err)
 	}
+	s.later(ctx, "password_reset_request", func(ctx context.Context) error { return s.sendReset(ctx, c, u) })
+	return nil
+}
+
+func (s *Service) sendReset(ctx context.Context, c Client, u model.User) error {
 	tok, hash, err := s.issueToken(ctx, KindResetPass, model.TokenPasswordReset, u.ID, s.cfg.ResetTTL)
 	if err != nil {
 		return err
@@ -812,11 +994,16 @@ func (s *Service) RequestPasswordReset(ctx context.Context, c Client, email stri
 
 // CompletePasswordReset consumes a reset token and sets a new password,
 // ending every session. It also confirms the address (the link proved
-// control of the mailbox). A bad token is ErrUnauthenticated.
+// control of the mailbox); for an unverified account that is the first
+// proof, so, as in VerifyEmail, any TOTP secret set up before it is
+// cleared. A bad token is ErrUnauthenticated.
 func (s *Service) CompletePasswordReset(ctx context.Context, c Client, token, next string) error {
 	hash, err := ParseToken(KindResetPass, token)
 	if err != nil {
 		return model.ErrUnauthenticated
+	}
+	if err := s.limit(ctx, "token:ip:"+c.IP, limitTokenIP); err != nil {
+		return err
 	}
 	now := s.d.Clock.Now()
 	t, err := s.d.Store.GetToken(ctx, model.TokenPasswordReset, hash, now)
@@ -841,6 +1028,9 @@ func (s *Service) CompletePasswordReset(ctx context.Context, c Client, token, ne
 		return err
 	}
 	if !u.EmailVerified() {
+		if err := s.resetUnverified(ctx, u, ""); err != nil {
+			return err
+		}
 		if err := s.d.Store.MarkEmailVerified(ctx, u.ID, now); err != nil {
 			return fmt.Errorf("identity: verify: %w", err)
 		}
@@ -857,10 +1047,15 @@ type Enrollment struct {
 }
 
 // EnrollTOTP starts TOTP enrollment after checking the password. It
-// replaces any pending enrollment; an active one is ErrConflict.
+// replaces any pending enrollment; an active one is ErrConflict. The
+// address must be verified: an unverified registrant may not be the
+// mailbox's owner and must not leave a second factor behind.
 func (s *Service) EnrollTOTP(ctx context.Context, c Client, token, password string) (Enrollment, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
+		return Enrollment{}, err
+	}
+	if err := requireVerified(cur.User); err != nil {
 		return Enrollment{}, err
 	}
 	if cur.User.TOTPEnabled() {
@@ -895,6 +1090,9 @@ func (s *Service) ConfirmTOTP(ctx context.Context, c Client, token, code string)
 		return nil, NewSession{}, err
 	}
 	u := cur.User
+	if err := requireVerified(u); err != nil {
+		return nil, NewSession{}, err
+	}
 	if u.TOTPEnabled() || len(u.TOTPSealed) == 0 {
 		return nil, NewSession{}, reject(reason.InvalidArgument, "there is no pending two-factor enrollment")
 	}

@@ -64,6 +64,11 @@ func TestSignUpVerifyLogin(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, u.EmailVerified())
 
+	// Verification ends every session opened before it.
+	_, err = f.svc.Authenticate(ctx, res.Session.Token)
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
+	res, err = f.svc.Login(ctx, f.c, "ann@example.com", pw)
+	require.NoError(t, err)
 	cur, err := f.svc.Authenticate(ctx, res.Session.Token)
 	require.NoError(t, err)
 	assert.Equal(t, u.ID, cur.User.ID)
@@ -93,13 +98,18 @@ func TestSignUpDoesNotRevealAccounts(t *testing.T) {
 	assert.Contains(t, notice.Subject, "Sign-up attempt")
 	assert.NotContains(t, notice.Text, "#token=")
 
-	// An unverified account gets a fresh verification link instead.
+	// An unverified account gets a link to choose its password instead.
 	require.NoError(t, f.svc.SignUp(ctx, f.c, "pending@example.com", pw))
 	require.NoError(t, f.svc.SignUp(ctx, f.c, "pending@example.com", pw))
-	assert.Contains(t, f.mail.last(t, "pending@example.com").Text, "#token=cver_")
+	assert.Contains(t, f.mail.last(t, "pending@example.com").Text, "/reset-password#token=crst_")
 
+	// What follows the insert runs in the background: a failure there is
+	// logged, and the answer is still the generic one.
 	f.store.set("GetUserByEmail", errBoom)
-	require.ErrorIs(t, f.svc.SignUp(ctx, f.c, "taken@example.com", pw), errBoom)
+	before = len(f.mail.all())
+	require.NoError(t, f.svc.SignUp(ctx, f.c, "taken@example.com", pw))
+	assert.Len(t, f.mail.all(), before)
+	assert.Contains(t, f.logs.String(), "identity background step failed")
 }
 
 func TestSignUpFailures(t *testing.T) {
@@ -109,11 +119,16 @@ func TestSignUpFailures(t *testing.T) {
 	f.store.set("CreateUser", errBoom)
 	require.ErrorIs(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw), errBoom)
 	f.store.set("CreateUser", nil)
+	// Failures after the insert are background failures: logged, not
+	// answered, and no mail goes out.
 	f.store.set("AppendIdentityEvent", errBoom)
-	require.ErrorIs(t, f.svc.SignUp(ctx, f.c, "b@example.com", pw), errBoom)
+	require.NoError(t, f.svc.SignUp(ctx, f.c, "b@example.com", pw))
 	f.store.set("AppendIdentityEvent", nil)
 	f.store.set("CreateToken", errBoom)
-	require.ErrorIs(t, f.svc.SignUp(ctx, f.c, "c@example.com", pw), errBoom)
+	require.NoError(t, f.svc.SignUp(ctx, f.c, "c@example.com", pw))
+	f.store.set("CreateToken", nil)
+	assert.Empty(t, f.mail.all())
+	assert.Contains(t, f.logs.String(), "identity background step failed")
 
 	svc := f.with(t, func(d *Deps) { d.IDs = failIDs{} })
 	require.ErrorIs(t, svc.SignUp(ctx, f.c, "d@example.com", pw), errBoom)
@@ -539,7 +554,9 @@ func TestPasswordResetFailures(t *testing.T) {
 	require.ErrorIs(t, f.svc.RequestPasswordReset(ctx, f.c, "a@example.com"), errBoom)
 	f.store.set("GetUserByEmail", nil)
 	f.store.set("CreateToken", errBoom)
-	require.ErrorIs(t, f.svc.RequestPasswordReset(ctx, f.c, "a@example.com"), errBoom)
+	before := len(f.mail.all())
+	require.NoError(t, f.svc.RequestPasswordReset(ctx, f.c, "a@example.com"), "a background failure is not answered")
+	assert.Len(t, f.mail.all(), before)
 	f.store.set("CreateToken", nil)
 	svc := f.with(t, func(d *Deps) { d.Limiter = failLimiter{} })
 	require.ErrorIs(t, svc.RequestPasswordReset(ctx, f.c, "a@example.com"), model.ErrUnavailable)

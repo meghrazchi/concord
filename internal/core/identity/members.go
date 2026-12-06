@@ -111,12 +111,10 @@ func (s *Service) CreateOrganization(ctx context.Context, c Client, token, slug,
 	}
 	now := s.d.Clock.Now()
 	org := model.Organization{ID: model.NewOrgID(u), Slug: slug, Name: name, TrustTier: model.TrustProbation, CreatedAt: now}
-	if err := s.d.Organizations.CreateOrganization(ctx, org); err != nil {
-		return model.Organization{}, model.Membership{}, fmt.Errorf("identity: create organization: %w", err)
-	}
 	m := model.Membership{OrgID: org.ID, UserID: cur.User.ID, Role: model.RoleOwner, CreatedAt: now}
-	if err := s.d.Store.AddMembership(ctx, m); err != nil {
-		return model.Organization{}, model.Membership{}, fmt.Errorf("identity: add owner: %w", err)
+	// One transaction: an organization never exists without its owner.
+	if err := s.d.Store.CreateOrganization(ctx, org, m); err != nil {
+		return model.Organization{}, model.Membership{}, fmt.Errorf("identity: create organization: %w", err)
 	}
 	m.Email = cur.User.Email
 	return org, m, s.orgAudit(ctx, c, org.ID, cur.User.ID, "org.create")
@@ -165,7 +163,9 @@ func (s *Service) target(ctx context.Context, actor Member, user model.UserID) e
 
 // UpdateMemberRole changes a member's role (member:write). The actor must
 // be allowed to manage both the current and the new role; removing the last
-// owner is ErrConflict.
+// owner is ErrConflict. The checks here answer early; the store repeats
+// them on the rows it locks, so a role changed meanwhile (the actor's or
+// the member's) is judged as it is when the change is made.
 func (s *Service) UpdateMemberRole(ctx context.Context, c Client, token string, org model.OrgID, user model.UserID, role model.Role) (model.Membership, error) {
 	if !role.Valid() {
 		return model.Membership{}, model.Invalid("role", "must be one of owner, admin, developer, marketer, mailbox_user")
@@ -180,7 +180,7 @@ func (s *Service) UpdateMemberRole(ctx context.Context, c Client, token string, 
 	if !actor.Membership.Role.CanManage(role) {
 		return model.Membership{}, model.ErrPermissionDenied
 	}
-	m, err := s.d.Store.SetMemberRole(ctx, org, user, role)
+	m, err := s.d.Store.SetMemberRole(ctx, org, actor.Current.User.ID, user, role)
 	if err != nil {
 		return model.Membership{}, fmt.Errorf("identity: set role: %w", err)
 	}
@@ -188,7 +188,8 @@ func (s *Service) UpdateMemberRole(ctx context.Context, c Client, token string, 
 }
 
 // RemoveMember removes a member (member:write and a manageable role); any
-// member may remove themselves. Removing the last owner is ErrConflict.
+// member may remove themselves. Removing the last owner is ErrConflict. As
+// for UpdateMemberRole, the store repeats the checks under its locks.
 func (s *Service) RemoveMember(ctx context.Context, c Client, token string, org model.OrgID, user model.UserID) error {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
@@ -208,7 +209,7 @@ func (s *Service) RemoveMember(ctx context.Context, c Client, token string, org 
 			return err
 		}
 	}
-	if err := s.d.Store.RemoveMember(ctx, org, user); err != nil {
+	if err := s.d.Store.RemoveMember(ctx, org, cur.User.ID, user); err != nil {
 		return fmt.Errorf("identity: remove member: %w", err)
 	}
 	return s.orgAudit(ctx, c, org, cur.User.ID, "member.remove")
@@ -247,6 +248,11 @@ func (s *Service) CreateInvitation(ctx context.Context, c Client, token string, 
 	if err := s.limit(ctx, "invite:org:"+string(org), limitInviteOrg); err != nil {
 		return model.Invitation{}, err
 	}
+	// Per inviter as well: one account cannot multiply its allowance by
+	// creating organizations.
+	if err := s.limit(ctx, "invite:usr:"+string(actor.Current.User.ID), limitInviteUser); err != nil {
+		return model.Invitation{}, err
+	}
 	now := s.d.Clock.Now()
 	pending, err := s.d.Store.ListInvitations(ctx, org, now)
 	if err != nil {
@@ -270,30 +276,20 @@ func (s *Service) CreateInvitation(ctx context.Context, c Client, token string, 
 	if err := s.d.Store.CreateInvitation(ctx, inv); err != nil {
 		return model.Invitation{}, fmt.Errorf("identity: create invitation: %w", err)
 	}
-	orgName := string(org)
-	if o, err := s.d.Organizations.GetOrganization(ctx, org); err == nil {
-		orgName = o.Name
-	}
+	// The mail is sent as the platform, so it carries no text the inviter
+	// controls (not even the organization's name): the platform's domain
+	// must not lend its reputation to a phishing subject or body. The
+	// invitee sees the organization after signing in.
 	s.mail(ctx, Mail{
 		To:      email,
-		Subject: "You are invited to " + oneLine(orgName) + " on Concord",
-		Text: "You are invited to join " + oneLine(orgName) + " on Concord as " + string(role) + ".\n\n" +
-			"Sign in or create an account with this address, then accept:\n\n" + s.link("/accept-invitation", tok) +
-			"\n\nThe invitation expires in " + s.cfg.InviteTTL.String() + ".\n",
+		Subject: "You have been invited to an organization on Concord",
+		Text: "A member of an organization on Concord invited this address to join it as " + string(role) + ".\n\n" +
+			"To accept, sign in or create a Concord account with this address, then open:\n\n" + s.link("/accept-invitation", tok) +
+			"\n\nThe invitation expires in " + s.cfg.InviteTTL.String() + ". If you did not expect it, ignore this message.\n",
 		IdempotencyKey: mailKey("invite", hash),
 	})
 	inv.TokenHash = nil
 	return inv, s.orgAudit(ctx, c, org, actor.Current.User.ID, "member.invite")
-}
-
-// oneLine keeps an organization name to one header-safe line.
-func oneLine(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, s)
 }
 
 // ListInvitations lists an organization's pending invitations (member:read).

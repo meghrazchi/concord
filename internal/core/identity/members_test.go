@@ -92,7 +92,7 @@ func TestCreateOrganizationFailures(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	tok, _ := f.signup(t, "owner@example.com")
-	for i, method := range []string{"ListUserMemberships", "AddMembership", "AppendIdentityEvent"} {
+	for i, method := range []string{"ListUserMemberships", "CreateOrganization", "AppendIdentityEvent"} {
 		f.store.set(method, errBoom)
 		_, _, err := f.svc.CreateOrganization(ctx, f.c, tok, "org-"+string(rune('a'+i))+"-x", "Org")
 		require.ErrorIs(t, err, errBoom, method)
@@ -105,6 +105,28 @@ func TestCreateOrganizationFailures(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	_, _, err = f.with(t, func(d *Deps) { d.Tx = failTx{} }).CreateOrganization(ctx, f.c, tok, "org-w-x", "Org")
 	require.ErrorIs(t, err, errBoom, "the organization audit log is written")
+}
+
+// Regression: the organization and its owner are one store write, so a
+// failed creation leaves no ownerless organization holding the slug.
+func TestCreateOrganizationIsAtomic(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := t.Context()
+	tok, u := f.signup(t, "owner@example.com")
+	f.store.set("CreateOrganization", errBoom)
+	_, _, err := f.svc.CreateOrganization(ctx, f.c, tok, "acme", "Acme")
+	require.ErrorIs(t, err, errBoom)
+	f.store.set("CreateOrganization", nil)
+	mine, err := f.store.ListUserMemberships(ctx, u.ID)
+	require.NoError(t, err)
+	assert.Empty(t, mine)
+	o, m, err := f.svc.CreateOrganization(ctx, f.c, tok, "acme", "Acme")
+	require.NoError(t, err, "the slug is still free")
+	assert.Equal(t, model.RoleOwner, m.Role)
+	got, err := f.store.GetMembership(ctx, o.ID, u.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.RoleOwner, got.Role)
 }
 
 func TestMembershipQuota(t *testing.T) {
@@ -227,8 +249,8 @@ func TestInvitations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, inv.TokenHash, "the hash is not returned")
 	m := f.mail.last(t, "New@example.com")
-	assert.Contains(t, m.Subject, "Org acme")
 	assert.Contains(t, m.Text, "/accept-invitation#token=cinv_")
+	assert.NotContains(t, m.Subject+m.Text, "acme", "no inviter-controlled text in platform mail")
 	invTok := tokenIn(t, m)
 
 	list, err := f.svc.ListInvitations(ctx, owner, org)
@@ -250,6 +272,8 @@ func TestInvitations(t *testing.T) {
 	_, err = f.svc.AcceptInvitation(ctx, f.c, res.Session.Token, invTok)
 	requireReason(t, err, reason.UnauthorizedScope)
 	require.NoError(t, f.svc.VerifyEmail(ctx, f.c, tokenIn(t, f.mail.last(t, "new@example.com"))))
+	res, err = f.svc.Login(ctx, f.c, "new@example.com", pw)
+	require.NoError(t, err)
 	joined, err := f.svc.AcceptInvitation(ctx, f.c, res.Session.Token, invTok)
 	require.NoError(t, err)
 	assert.Equal(t, model.RoleDeveloper, joined.Role)
@@ -367,10 +391,4 @@ func TestMemberStoreFailures(t *testing.T) {
 	f.store.set("GetMembership", errBoom)
 	require.ErrorIs(t, f.svc.RemoveMember(ctx, f.c, owner, org, dev.ID), errBoom)
 	f.store.set("GetMembership", nil)
-
-	// The invitation mail falls back to the ID when the name is unreadable.
-	_, err = f.with(t, func(d *Deps) { d.Organizations = noOrgs{d.Organizations} }).CreateInvitation(ctx, f.c, owner, org, "fallback@example.com", model.RoleMarketer)
-	require.NoError(t, err)
-	assert.Contains(t, f.mail.last(t, "fallback@example.com").Subject, string(org))
-	assert.Equal(t, "a b", oneLine("a\nb"))
 }

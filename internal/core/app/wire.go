@@ -16,6 +16,7 @@ import (
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/identity"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -64,6 +65,10 @@ type Core struct {
 	}
 	// bootstrap carries what tenancy.Bootstrap needs.
 	bootstrap tenancy.Deps
+	// identity is the console identity use case; nil when the console is
+	// off. Stop waits for its background steps (mail of sign-up, resend
+	// and reset).
+	identity *identity.Service
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
@@ -156,7 +161,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Messages:      rpc.NewMessageHandler(msgs, log),
 	}
 	addWebhookRPC(&services, hooks, log)
-	if err := addIdentityService(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
+	if core.identity, err = addIdentityService(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, d, clk, log); err != nil {
@@ -421,9 +426,12 @@ func (c *Core) Start(parent context.Context, log *slog.Logger) (stop func(contex
 			}
 		})
 	}
-	return func(context.Context) error {
+	return func(ctx context.Context) error {
 		cancel()
 		wg.Wait()
+		if c.identity != nil {
+			return c.identity.Close(ctx)
+		}
 		return nil
 	}
 }

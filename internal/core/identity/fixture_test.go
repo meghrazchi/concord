@@ -77,11 +77,38 @@ func tokenIn(t *testing.T, m Mail) string {
 }
 
 // faults is a fault-injecting IdentityStore: a method named in fail
-// returns the error.
+// returns the error, a method named in hook runs it first, and every call
+// is recorded by name.
 type faults struct {
 	ports.IdentityStore
-	mu   sync.Mutex
-	fail map[string]error
+	mu    sync.Mutex
+	fail  map[string]error
+	hook  map[string]func()
+	calls []string
+}
+
+// before runs fn at the start of every call of method (fn must use the
+// wrapped store, not f).
+func (f *faults) before(method string, fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hook == nil {
+		f.hook = map[string]func(){}
+	}
+	f.hook[method] = fn
+}
+
+// record starts recording calls afresh and returns a function that returns
+// the calls since.
+func (f *faults) record() func() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = nil
+	return func() []string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return append([]string(nil), f.calls...)
+	}
 }
 
 func (f *faults) set(method string, err error) {
@@ -91,6 +118,13 @@ func (f *faults) set(method string, err error) {
 }
 
 func (f *faults) err(method string) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, method)
+	h := f.hook[method]
+	f.mu.Unlock()
+	if h != nil {
+		h()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.fail[method]
@@ -264,18 +298,25 @@ func (f *faults) ListMembers(ctx context.Context, o model.OrgID, p model.PageReq
 	return f.IdentityStore.ListMembers(ctx, o, p)
 }
 
-func (f *faults) SetMemberRole(ctx context.Context, o model.OrgID, u model.UserID, r model.Role) (model.Membership, error) {
+func (f *faults) SetMemberRole(ctx context.Context, o model.OrgID, a, u model.UserID, r model.Role) (model.Membership, error) {
 	if err := f.err("SetMemberRole"); err != nil {
 		return model.Membership{}, err
 	}
-	return f.IdentityStore.SetMemberRole(ctx, o, u, r)
+	return f.IdentityStore.SetMemberRole(ctx, o, a, u, r)
 }
 
-func (f *faults) RemoveMember(ctx context.Context, o model.OrgID, u model.UserID) error {
+func (f *faults) RemoveMember(ctx context.Context, o model.OrgID, a, u model.UserID) error {
 	if err := f.err("RemoveMember"); err != nil {
 		return err
 	}
-	return f.IdentityStore.RemoveMember(ctx, o, u)
+	return f.IdentityStore.RemoveMember(ctx, o, a, u)
+}
+
+func (f *faults) CreateOrganization(ctx context.Context, org model.Organization, owner model.Membership) error {
+	if err := f.err("CreateOrganization"); err != nil {
+		return err
+	}
+	return f.IdentityStore.CreateOrganization(ctx, org, owner)
 }
 
 func (f *faults) CreateInvitation(ctx context.Context, inv model.Invitation) error {
@@ -329,7 +370,26 @@ type emptyRand struct{}
 
 func (emptyRand) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
+// logBuffer collects log output for assertions.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type fixture struct {
+	logs  *logBuffer
 	svc   *Service
 	deps  Deps
 	clk   *clock.Manual
@@ -343,19 +403,23 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	clk := clock.NewManual(epoch)
 	m := memory.New()
-	st := &faults{IdentityStore: memory.NewIdentity(memory.OrganizationLookup(m.Stores().Organizations)), fail: map[string]error{}}
+	st := &faults{IdentityStore: memory.NewIdentity(m.Stores().Organizations), fail: map[string]error{}}
 	keys, err := keysmem.New(nil)
 	require.NoError(t, err)
 	ids := idgen.New(clk)
 	mail := &sentMail{}
+	logs := &logBuffer{}
 	d := Deps{
-		Store: st, Organizations: m.Stores().Organizations, Tx: m, Audit: audit.NewRecorder(ids, clk),
+		Store: st, Tx: m, Audit: audit.NewRecorder(ids, clk),
 		Keys: keys, Limiter: rlmem.New(clk), Mailer: mail, IDs: ids, Clock: clk,
-		Logger: slog.New(slog.DiscardHandler),
+		Logger: slog.New(slog.NewTextHandler(logs, nil)),
+		// Background steps run before the call returns, so tests see their
+		// mail; TestBackgroundSteps covers the real runner.
+		Spawn: func(step func()) { step() },
 	}
 	svc, err := New(d, Config{Argon2: cheap, ConsoleURL: "https://console.example.test/"})
 	require.NoError(t, err)
-	return &fixture{svc: svc, deps: d, clk: clk, store: st, mem: m, mail: mail, c: Client{IP: "192.0.2.1", UserAgent: "test", RequestID: "req-1"}}
+	return &fixture{logs: logs, svc: svc, deps: d, clk: clk, store: st, mem: m, mail: mail, c: Client{IP: "192.0.2.1", UserAgent: "test", RequestID: "req-1"}}
 }
 
 // with rebuilds the service with changed deps (same store and clock).
@@ -418,11 +482,4 @@ type failTx struct{}
 
 func (failTx) InTenantTx(context.Context, model.OrgID, func(context.Context, ports.Stores) error) error {
 	return errBoom
-}
-
-// noOrgs cannot read organizations.
-type noOrgs struct{ ports.OrganizationStore }
-
-func (noOrgs) GetOrganization(context.Context, model.OrgID) (model.Organization, error) {
-	return model.Organization{}, errBoom
 }

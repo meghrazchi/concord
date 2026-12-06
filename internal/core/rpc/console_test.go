@@ -69,8 +69,8 @@ func consoleClient(t *testing.T) (corev1connect.IdentityServiceClient, *inbox) {
 	ids := idgen.New(clk)
 	box := &inbox{}
 	svc, err := identity.New(identity.Deps{
-		Store: memory.NewIdentity(memory.OrganizationLookup(m.Stores().Organizations)), Organizations: m.Stores().Organizations,
-		Tx: m, Audit: audit.NewRecorder(ids, clk), Keys: keys, Limiter: rlmem.New(clk), Mailer: box, IDs: ids, Clock: clk,
+		Store: memory.NewIdentity(m.Stores().Organizations),
+		Tx:    m, Audit: audit.NewRecorder(ids, clk), Keys: keys, Limiter: rlmem.New(clk), Mailer: box, IDs: ids, Clock: clk,
 		Logger: slog.New(slog.DiscardHandler),
 	}, identity.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}})
 	require.NoError(t, err)

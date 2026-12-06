@@ -90,7 +90,7 @@ func (d *Drivers) addIdentity(ctx context.Context, cfg Config) error {
 		return nil
 	}
 	if cfg.StoreDriver != storepg.Name {
-		d.Identity = memory.NewIdentity(memory.OrganizationLookup(d.Stores.Organizations))
+		d.Identity = memory.NewIdentity(d.Stores.Organizations)
 		return nil
 	}
 	pool, err := storepg.OpenPool(ctx, cfg.identityPoolConfig())
@@ -148,31 +148,33 @@ func (m discardMailer) Send(ctx context.Context, mail identity.Mail) error {
 }
 
 // addIdentityService serves IdentityService when the console is enabled.
+// It returns the service (nil when the console is off), whose background
+// steps the shutdown waits for.
 func addIdentityService(cfg Config, d Drivers, services *rpc.Services, msgs sender, limiter ports.RateLimiter,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
-) error {
+) (*identity.Service, error) {
 	if !cfg.consoleEnabled() {
-		return nil
+		return nil, nil //nolint:nilnil // no console, no service and no error.
 	}
 	if d.Identity == nil || d.Keys == nil {
-		return errors.New("app: CONCORD_CONSOLE_TOKEN: the identity store and a KeyManager are required")
+		return nil, errors.New("app: CONCORD_CONSOLE_TOKEN: the identity store and a KeyManager are required")
 	}
 	var mailer identity.Mailer = discardMailer{log: log}
 	if cfg.IdentityMailOrgID != "" {
 		mailer = platformMailer{send: msgs, org: model.OrgID(cfg.IdentityMailOrgID), from: cfg.IdentityMailFrom}
 	}
 	svc, err := identity.New(identity.Deps{
-		Store: d.Identity, Organizations: d.Stores.Organizations, Tx: d.Tx, Audit: rec, Keys: d.Keys,
+		Store: d.Identity, Tx: d.Tx, Audit: rec, Keys: d.Keys,
 		Limiter: limiter, Mailer: mailer, IDs: ids, Clock: clk, Logger: log,
 	}, identity.Config{ConsoleURL: cfg.ConsoleURL})
 	if err != nil {
-		return fmt.Errorf("app: identity: %w", err)
+		return nil, fmt.Errorf("app: identity: %w", err)
 	}
 	auth, err := rpc.NewServiceToken(rpc.ConsoleService, cfg.ConsoleToken)
 	if err != nil {
-		return fmt.Errorf("CONCORD_CONSOLE_TOKEN: %w", err)
+		return nil, fmt.Errorf("CONCORD_CONSOLE_TOKEN: %w", err)
 	}
 	services.ConsoleAuthenticator = auth
 	services.Identity = rpc.NewConsoleHandler(svc, log)
-	return nil
+	return svc, nil
 }

@@ -106,6 +106,13 @@ type IdentityStore interface {
 	// unknown, used, expired or other-purpose token.
 	ConsumeToken(ctx context.Context, purpose model.TokenPurpose, hash []byte, now time.Time) (model.IdentityToken, error)
 
+	// CreateOrganization stores org and owner (its first membership, for
+	// org.ID) atomically: either both exist afterwards or neither does.
+	// Errors: ErrConflict when the organization ID or slug exists;
+	// ErrNotFound when the owner's user does not exist; ErrInvalid as for
+	// OrganizationStore.CreateOrganization and AddMembership, or when
+	// owner.OrgID is not org.ID.
+	CreateOrganization(ctx context.Context, org model.Organization, owner model.Membership) error
 	// AddMembership stores m. Errors: ErrNotFound when the user or the
 	// organization does not exist; ErrConflict when the user is already a
 	// member; ErrInvalid for an empty OrgID or UserID, an unknown role or a
@@ -120,15 +127,21 @@ type IdentityStore interface {
 	// ListMembers returns orgID's members, oldest first (by CreatedAt, then
 	// user ID), with their e-mail addresses.
 	ListMembers(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Membership], error)
-	// SetMemberRole changes the member's role and returns the membership.
-	// Demoting the organization's last owner is refused atomically (owners
-	// are locked while it checks). Errors: ErrNotFound; ErrConflict for the
-	// last owner; ErrInvalid for an unknown role.
-	SetMemberRole(ctx context.Context, orgID model.OrgID, userID model.UserID, role model.Role) (model.Membership, error)
-	// RemoveMember deletes the membership, refusing to remove the last
-	// owner atomically. Errors: ErrNotFound; ErrConflict for the last
-	// owner.
-	RemoveMember(ctx context.Context, orgID model.OrgID, userID model.UserID) error
+	// SetMemberRole changes the member's role on behalf of actor and
+	// returns the membership. In one transaction it locks the actor's and
+	// the member's rows and the organization's owners, then requires that
+	// the actor is a member whose role has member:write and may manage both
+	// the member's current role and role (model.Role.CanManage), and that
+	// the last owner is not demoted. Errors: ErrNotFound when the member
+	// does not exist; ErrPermissionDenied when the actor is not a member or
+	// may not make the change; ErrConflict for the last owner; ErrInvalid
+	// for an unknown role.
+	SetMemberRole(ctx context.Context, orgID model.OrgID, actor, userID model.UserID, role model.Role) (model.Membership, error)
+	// RemoveMember deletes the membership on behalf of actor, with the
+	// checks of SetMemberRole made under the same locks; a member removing
+	// themselves needs no scope. The last owner is never removed. Errors:
+	// ErrNotFound; ErrPermissionDenied; ErrConflict for the last owner.
+	RemoveMember(ctx context.Context, orgID model.OrgID, actor, userID model.UserID) error
 
 	// CreateInvitation stores inv. Errors: ErrNotFound when the
 	// organization or the inviting user does not exist; ErrConflict when

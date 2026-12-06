@@ -17,7 +17,7 @@ func TestIdentityContract(t *testing.T) {
 	t.Parallel()
 	porttest.RunIdentityStoreSuite(t, func(*testing.T) (ports.IdentityStore, ports.Stores) {
 		s := memory.New()
-		return memory.NewIdentity(memory.OrganizationLookup(s)), s.Stores()
+		return memory.NewIdentity(s.Stores().Organizations), s.Stores()
 	})
 }
 
@@ -47,8 +47,8 @@ func TestIdentityCanceledContext(t *testing.T) {
 		"membership":  func() error { _, err := s.GetMembership(ctx, "", u); return err },
 		"memberships": func() error { _, err := s.ListUserMemberships(ctx, u); return err },
 		"members":     func() error { _, err := s.ListMembers(ctx, "", model.PageRequest{}); return err },
-		"set role":    func() error { _, err := s.SetMemberRole(ctx, "", u, model.RoleAdmin); return err },
-		"remove":      func() error { return s.RemoveMember(ctx, "", u) },
+		"set role":    func() error { _, err := s.SetMemberRole(ctx, "", u, u, model.RoleAdmin); return err },
+		"remove":      func() error { return s.RemoveMember(ctx, "", u, u) },
 		"invitations": func() error { _, err := s.ListInvitations(ctx, "", now); return err },
 		"revoke inv":  func() error { return s.RevokeInvitation(ctx, "", "", now) },
 		"accept":      func() error { _, err := s.AcceptInvitation(ctx, nil, u, "", now); return err },
@@ -56,4 +56,18 @@ func TestIdentityCanceledContext(t *testing.T) {
 	} {
 		require.ErrorIs(t, call(), context.Canceled, name)
 	}
+}
+
+func TestIdentityCreateOrganizationNeedsOrganizations(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	org := model.Organization{ID: model.NewOrgID(model.UUID{1}), Slug: "acme", Name: "Acme", CreatedAt: now}
+	owner := model.Membership{OrgID: org.ID, UserID: "usr_x", Role: model.RoleOwner, CreatedAt: now}
+	require.ErrorIs(t, memory.NewIdentity(nil).CreateOrganization(t.Context(), org, owner), model.ErrUnavailable)
+
+	s := memory.New()
+	id := memory.NewIdentity(s.Stores().Organizations)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, id.CreateOrganization(ctx, org, owner), context.Canceled)
 }
