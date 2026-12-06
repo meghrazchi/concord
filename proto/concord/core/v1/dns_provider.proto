@@ -1,0 +1,237 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "concord/core/v1/domain.proto";
+import "google/protobuf/timestamp.proto";
+
+// DNSProviderService connects a domain to the DNS provider that hosts its
+// zone and publishes the domain's DNS plan there (ADR-016, docs/DNS.md).
+// Credentials are write-only: they are checked with one read call to the
+// provider, stored envelope-encrypted, and never returned or logged.
+// Provider failures carry the ErrorInfo metadata key "dns_provider_error"
+// with a DNSProviderError code; provider response text is never returned.
+service DNSProviderService {
+  // ListDNSProviders lists the enabled providers and the credential fields
+  // each needs.
+  rpc ListDNSProviders(ListDNSProvidersRequest) returns (ListDNSProvidersResponse) {}
+  // ConnectDNSProvider stores a provider connection for a domain after a
+  // read call proves the credentials can see the zone. Errors:
+  // ALREADY_EXISTS when the domain already has a connection (delete it
+  // first); INVALID_ARGUMENT for an unknown provider, malformed
+  // credentials, credentials the provider rejects or a zone it does not
+  // have; NOT_FOUND for an unknown domain.
+  rpc ConnectDNSProvider(ConnectDNSProviderRequest) returns (ConnectDNSProviderResponse) {}
+  // GetDNSProviderConnection returns a domain's connection. Errors:
+  // NOT_FOUND when the domain has none.
+  rpc GetDNSProviderConnection(GetDNSProviderConnectionRequest) returns (GetDNSProviderConnectionResponse) {}
+  // ListDNSProviderConnections lists the organization's connections,
+  // newest first.
+  rpc ListDNSProviderConnections(ListDNSProviderConnectionsRequest) returns (ListDNSProviderConnectionsResponse) {}
+  // DeleteDNSProviderConnection deletes a domain's connection and its
+  // credentials. Records already published stay in the zone.
+  rpc DeleteDNSProviderConnection(DeleteDNSProviderConnectionRequest) returns (DeleteDNSProviderConnectionResponse) {}
+  // ApplyDNSPlan publishes the domain's DNS plan through its connection:
+  // it adds missing records, replaces stale Concord-owned ones and merges
+  // the platform include into an existing SPF record. It never deletes a
+  // record the plan does not own and reports conflicts instead of forcing
+  // them. With dry_run nothing is written. A real apply verifies the
+  // domain afterwards.
+  rpc ApplyDNSPlan(ApplyDNSPlanRequest) returns (ApplyDNSPlanResponse) {}
+}
+
+// DNSConnectionStatus is the health of a connection.
+enum DNSConnectionStatus {
+  // Not set.
+  DNS_CONNECTION_STATUS_UNSPECIFIED = 0;
+  // The last provider call succeeded.
+  DNS_CONNECTION_STATUS_ACTIVE = 1;
+  // The last provider call failed; last_error says why.
+  DNS_CONNECTION_STATUS_FAILING = 2;
+}
+
+// DNSProviderError classifies a provider failure.
+enum DNSProviderError {
+  // Not set (no failure).
+  DNS_PROVIDER_ERROR_UNSPECIFIED = 0;
+  // The provider rejected the credentials.
+  DNS_PROVIDER_ERROR_AUTH_FAILED = 1;
+  // The zone does not exist or the credentials cannot see it.
+  DNS_PROVIDER_ERROR_ZONE_NOT_FOUND = 2;
+  // The provider throttled the request.
+  DNS_PROVIDER_ERROR_RATE_LIMITED = 3;
+  // The provider did not answer in time.
+  DNS_PROVIDER_ERROR_TIMEOUT = 4;
+  // The provider failed or could not be reached.
+  DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE = 5;
+  // The provider refused a change.
+  DNS_PROVIDER_ERROR_CHANGE_REJECTED = 6;
+}
+
+// DNSApplyAction is what applying the plan does to one record.
+enum DNSApplyAction {
+  // Not set.
+  DNS_APPLY_ACTION_UNSPECIFIED = 0;
+  // The record is missing and is added.
+  DNS_APPLY_ACTION_CREATE = 1;
+  // A Concord-owned record (or the merged SPF record) is replaced.
+  DNS_APPLY_ACTION_UPDATE = 2;
+  // The record is already right.
+  DNS_APPLY_ACTION_UNCHANGED = 3;
+  // The zone holds something Concord will not overwrite; detail says what
+  // to fix by hand.
+  DNS_APPLY_ACTION_CONFLICT = 4;
+  // The record is optional and never published automatically.
+  DNS_APPLY_ACTION_SKIP = 5;
+}
+
+// DNSCredentialField describes one credential field of a provider.
+message DNSCredentialField {
+  // Field name, the key in ConnectDNSProviderRequest.credentials.
+  string name = 1;
+  // What to paste and which permissions it needs.
+  string description = 2;
+  // Whether the field is required.
+  bool required = 3;
+}
+
+// DNSProvider is a supported DNS provider.
+message DNSProvider {
+  // Provider name, for example "cloudflare".
+  string name = 1;
+  // Human-readable name.
+  string title = 2;
+  // Credential fields, in display order.
+  repeated DNSCredentialField fields = 3;
+}
+
+// DNSProviderConnection is a domain's connection to its DNS provider. It
+// never contains the credentials.
+message DNSProviderConnection {
+  // Connection ID ("dnc_...").
+  string id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Provider name.
+  string provider = 3;
+  // Provider zone holding the domain.
+  string zone = 4;
+  // Health of the last provider call.
+  DNSConnectionStatus status = 5;
+  // Classification of the last failure; unspecified while active.
+  DNSProviderError last_error = 6;
+  // Time of the last applied (not dry-run) plan; unset before that.
+  google.protobuf.Timestamp last_apply_time = 7;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 8;
+  // Time of the last status change.
+  google.protobuf.Timestamp update_time = 9;
+}
+
+// DNSApplyChange is the outcome for one record of the plan.
+message DNSApplyChange {
+  // The record as it is (or would be) published; for SPF the merged record.
+  DNSRecord record = 1;
+  // What happens to it.
+  DNSApplyAction action = 2;
+  // Values found at the record's name and type before the apply. They come
+  // from the customer's zone: treat them as untrusted text.
+  repeated string previous_values = 3;
+  // Stable code for conflicts and skips, for example "spf_multiple".
+  string reason = 4;
+  // Plain-language explanation of a conflict or skip.
+  string detail = 5;
+}
+
+// ListDNSProvidersRequest is empty.
+message ListDNSProvidersRequest {}
+
+// ListDNSProvidersResponse lists the enabled providers.
+message ListDNSProvidersResponse {
+  // Providers, sorted by name.
+  repeated DNSProvider providers = 1;
+}
+
+// ConnectDNSProviderRequest describes a connection to create.
+message ConnectDNSProviderRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Provider name from ListDNSProviders.
+  string provider = 2;
+  // Provider zone holding the domain; empty means the domain's registrable
+  // name (for example "acme.com" for "mail.acme.com").
+  string zone = 3;
+  // Credential fields of the provider. Write-only: never returned.
+  map<string, string> credentials = 4 [debug_redact = true];
+  // Idempotency key for safe retries.
+  string idempotency_key = 5;
+}
+
+// ConnectDNSProviderResponse returns the new connection.
+message ConnectDNSProviderResponse {
+  // The connection.
+  DNSProviderConnection connection = 1;
+}
+
+// GetDNSProviderConnectionRequest identifies a domain.
+message GetDNSProviderConnectionRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+}
+
+// GetDNSProviderConnectionResponse returns a connection.
+message GetDNSProviderConnectionResponse {
+  // The connection.
+  DNSProviderConnection connection = 1;
+}
+
+// ListDNSProviderConnectionsRequest pages through connections.
+message ListDNSProviderConnectionsRequest {
+  // Pagination.
+  PageRequest page = 1;
+}
+
+// ListDNSProviderConnectionsResponse is one page of connections.
+message ListDNSProviderConnectionsResponse {
+  // Connections, newest first.
+  repeated DNSProviderConnection connections = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// DeleteDNSProviderConnectionRequest identifies a domain.
+message DeleteDNSProviderConnectionRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// DeleteDNSProviderConnectionResponse is empty.
+message DeleteDNSProviderConnectionResponse {}
+
+// ApplyDNSPlanRequest identifies the domain to apply.
+message ApplyDNSPlanRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Compute the changes without writing to the zone.
+  bool dry_run = 2;
+  // Idempotency key for safe retries (applying is naturally idempotent).
+  string idempotency_key = 3;
+}
+
+// ApplyDNSPlanResponse reports the changes.
+message ApplyDNSPlanResponse {
+  // The domain after the apply (and the verification that follows it).
+  Domain domain = 1;
+  // The connection after the apply.
+  DNSProviderConnection connection = 2;
+  // Whether nothing was written.
+  bool dry_run = 3;
+  // One change per record of the plan, in plan order.
+  repeated DNSApplyChange changes = 4;
+  // Verification results after a real apply; empty for a dry run or when
+  // verification could not run.
+  repeated DNSRecordCheck checks = 5;
+}
