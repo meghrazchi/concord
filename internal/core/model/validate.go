@@ -45,6 +45,12 @@ func NormalizeDomain(name string) (string, error) {
 	if !strings.Contains(ascii, ".") || slices.Contains(strings.Split(ascii, "."), "") {
 		return "", Invalid("domain", "must have at least two labels")
 	}
+	// ToASCII does not validate every label it encodes (combining marks can
+	// yield an A-label that fails the label rules when decoded), so the
+	// result must convert to itself: the output always normalizes to itself.
+	if again, err := idnaProfile.ToASCII(ascii); err != nil || !strings.EqualFold(again, ascii) {
+		return "", Invalid("domain", "not a valid internationalized domain name")
+	}
 	return ascii, nil
 }
 
