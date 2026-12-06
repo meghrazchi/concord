@@ -1,0 +1,576 @@
+// Package dnsprovider is the DNS provider automation use case (ADR-016,
+// docs/DNS.md): a customer connects the DNS provider that hosts a domain's
+// zone, and Concord publishes the domain's DNS plan there (ApplyDNSPlan),
+// with a dry run first.
+//
+// Security properties:
+//
+//   - Credentials are write-only. They are checked with one read call to
+//     the provider, sealed by the ports.KeyManager with
+//     model.DNSCredentialsAAD and never returned, logged or put in errors.
+//   - Provider failures surface only as a stable code
+//     (model.DNSProviderErrorCode); provider response text is never stored,
+//     logged or returned, since it may echo request data.
+//   - Apply never deletes a record the plan does not own (domain.Service.Diff)
+//     and refuses to merge an SPF record it cannot keep valid.
+//   - Provider calls run with a deadline (Deps.Timeout) against the fixed
+//     endpoints of the provider drivers; no tenant input selects a host.
+package dnsprovider
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/platform/reason"
+)
+
+// Idempotency operations and audit actions.
+const (
+	OperationConnect = "dns_provider.connect"
+	ActionConnect    = "dns_provider.connect"
+	ActionDelete     = "dns_provider.delete"
+	ActionApply      = "dns_provider.apply"
+)
+
+// DefaultTimeout bounds one use case's provider calls.
+const DefaultTimeout = 60 * time.Second
+
+// MetadataErrorCode is the error metadata key carrying the
+// model.DNSProviderErrorCode of a provider failure.
+const MetadataErrorCode = "dns_provider_error"
+
+// Domains is the part of domain.Service this use case needs.
+type Domains interface {
+	// Plan returns a domain and its DNS plan (no scope check).
+	Plan(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, []model.DNSRecord, error)
+	// Diff compares a plan with a zone.
+	Diff(ctx context.Context, plan []model.DNSRecord, zone []model.ZoneRecord) domain.ZoneDiff
+	// Verify checks the published records now (dns:write).
+	Verify(ctx context.Context, p model.Principal, rawID, idempotencyKey string) (model.Domain, []model.DNSCheck, error)
+}
+
+// Deps are the dependencies of Service; all but Logger and Timeout are
+// required.
+type Deps struct {
+	// Connections reads connections outside transactions.
+	Connections ports.DNSConnectionStore
+	// Domains plans, diffs and verifies.
+	Domains Domains
+	// Providers opens provider clients.
+	Providers ports.DNSProviders
+	// Tx runs writes atomically with their audit events.
+	Tx ports.Transactor
+	// Idempotency reserves idempotency keys of Connect.
+	Idempotency ports.IdempotencyStore
+	// Keys seals and opens credentials.
+	Keys ports.KeyManager
+	// IDs generates connection IDs.
+	IDs ports.IDGenerator
+	// Clock is the time source.
+	Clock ports.Clock
+	// Audit records connect, delete and apply.
+	Audit *audit.Recorder
+	// Logger receives provider failure codes (default: discard).
+	Logger *slog.Logger
+	// Timeout bounds the provider calls of one request (default
+	// DefaultTimeout).
+	Timeout time.Duration
+}
+
+// Service implements DNSProviderService. It is safe for concurrent use.
+type Service struct {
+	d    Deps
+	once audit.Idempotent
+}
+
+// New validates deps and returns the service.
+func New(d Deps) (*Service, error) {
+	if d.Connections == nil || d.Domains == nil || d.Providers == nil || d.Tx == nil || d.Idempotency == nil ||
+		d.Keys == nil || d.IDs == nil || d.Clock == nil || d.Audit == nil {
+		return nil, errors.New("dnsprovider: every dependency except Logger and Timeout is required")
+	}
+	if d.Logger == nil {
+		d.Logger = slog.New(slog.DiscardHandler)
+	}
+	if d.Timeout <= 0 {
+		d.Timeout = DefaultTimeout
+	}
+	return &Service{d: d, once: audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock}}, nil
+}
+
+func requireScope(p model.Principal, scope model.Scope) error {
+	if p.OrgID == "" {
+		return model.ErrUnauthenticated
+	}
+	if !p.HasScope(scope) {
+		return model.ErrPermissionDenied
+	}
+	return nil
+}
+
+// domainID parses rawID and applies the domain binding of p.
+func domainID(p model.Principal, rawID string) (model.DomainID, error) {
+	id, err := model.ParseDomainID(strings.TrimSpace(rawID))
+	if err != nil {
+		return "", fmt.Errorf("dnsprovider: %w", err)
+	}
+	if p.DomainID != "" && id != p.DomainID {
+		return "", fmt.Errorf("dnsprovider: %w", model.ErrNotFound)
+	}
+	return id, nil
+}
+
+func validateKey(key string) error {
+	if key == "" {
+		return nil
+	}
+	if err := model.ValidateIdempotencyKey(key); err != nil {
+		return fmt.Errorf("dnsprovider: %w", err)
+	}
+	return nil
+}
+
+// Providers lists the enabled providers and their credential fields
+// (dns:read).
+func (s *Service) Providers(p model.Principal) ([]ports.DNSProviderInfo, error) {
+	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+		return nil, err
+	}
+	return s.d.Providers.Providers(), nil
+}
+
+// ConnectInput describes a provider connection to create.
+type ConnectInput struct {
+	// DomainID is the domain whose records the connection publishes.
+	DomainID string
+	// Provider is the provider name ("cloudflare").
+	Provider string
+	// Zone is the provider zone holding the domain; empty means the
+	// domain's registrable name (eTLD+1).
+	Zone string
+	// Credentials are the provider credential fields. Write-only.
+	Credentials map[string]string
+	// IdempotencyKey makes retries return the same connection.
+	IdempotencyKey string
+}
+
+// Connect stores a provider connection for a domain (dns:write) after one
+// read call proves the credentials can see the zone. A domain has at most
+// one connection (ErrConflict); delete it to replace it.
+func (s *Service) Connect(ctx context.Context, p model.Principal, in ConnectInput) (model.DNSConnection, error) {
+	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+		return model.DNSConnection{}, err
+	}
+	id, err := domainID(p, in.DomainID)
+	if err != nil {
+		return model.DNSConnection{}, err
+	}
+	if err := validateKey(in.IdempotencyKey); err != nil {
+		return model.DNSConnection{}, err
+	}
+	provider := strings.TrimSpace(in.Provider)
+	if !model.ValidDNSProviderName(provider) {
+		return model.DNSConnection{}, model.Invalid("provider", "must be one of the providers ListDNSProviders returns")
+	}
+	d, _, err := s.d.Domains.Plan(ctx, p.OrgID, id)
+	if err != nil {
+		return model.DNSConnection{}, err //nolint:wrapcheck // domain errors are already wrapped
+	}
+	zone, err := zoneFor(d.Name, in.Zone)
+	if err != nil {
+		return model.DNSConnection{}, err
+	}
+	client, err := s.d.Providers.Open(provider, in.Credentials)
+	if err != nil {
+		return model.DNSConnection{}, fmt.Errorf("dnsprovider: %w", err)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, s.d.Timeout)
+	_, err = client.GetRecords(callCtx, zone)
+	cancel()
+	if err != nil {
+		return model.DNSConnection{}, s.providerFailure(ctx, p.OrgID, id, "connect", err)
+	}
+	var created model.DNSConnection
+	out, err := s.once.Run(ctx, p.OrgID, OperationConnect, in.IdempotencyKey,
+		audit.RequestHash(string(p.CredentialID), string(id), provider, zone, credentialsDigest(in.Credentials)),
+		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
+			var err error
+			if created, err = s.create(ctx, tx, p, d.ID, provider, zone, in.Credentials); err != nil {
+				return "", nil, err
+			}
+			return string(created.ID), nil, nil
+		})
+	if err != nil {
+		return model.DNSConnection{}, err //nolint:wrapcheck // use-case errors are returned unchanged
+	}
+	if !out.Replayed {
+		return created, nil
+	}
+	c, err := s.d.Connections.GetDNSConnection(ctx, p.OrgID, id)
+	if err != nil {
+		return model.DNSConnection{}, fmt.Errorf("dnsprovider: get: %w", err)
+	}
+	if string(c.ID) != out.ResourceID {
+		// The connection created by the first request was replaced since.
+		return model.DNSConnection{}, fmt.Errorf("dnsprovider: %w", model.ErrNotFound)
+	}
+	return c, nil
+}
+
+// credentialsDigest fingerprints credentials for the idempotency hash
+// without storing them.
+func credentialsDigest(creds map[string]string) string {
+	keys := slices.Sorted(maps.Keys(creds))
+	fields := make([]string, 0, 2*len(keys))
+	for _, k := range keys {
+		fields = append(fields, k, creds[k])
+	}
+	sum := audit.RequestHash(fields...)
+	return hex.EncodeToString(sum[:])
+}
+
+// zoneFor normalizes the zone of a connection for domain name: by default
+// the registrable domain, otherwise the given zone, which must be the
+// domain itself or one of its parents (and not a public suffix).
+func zoneFor(name, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		if z, err := publicsuffix.EffectiveTLDPlusOne(name); err == nil {
+			return z, nil
+		}
+		return name, nil
+	}
+	zone, err := domain.NormalizeName(raw)
+	if err != nil {
+		return "", model.Invalid("zone", "must be a domain name that is not a public suffix")
+	}
+	if zone != name && !strings.HasSuffix(name, "."+zone) {
+		return "", model.Invalid("zone", "must be the domain or one of its parent domains")
+	}
+	return zone, nil
+}
+
+func (s *Service) create(ctx context.Context, tx ports.Stores, p model.Principal, id model.DomainID, provider, zone string,
+	creds map[string]string,
+) (model.DNSConnection, error) {
+	u, err := s.d.IDs.NewUUID()
+	if err != nil {
+		return model.DNSConnection{}, fmt.Errorf("dnsprovider: new id: %w", err)
+	}
+	now := s.d.Clock.Now()
+	c := model.DNSConnection{
+		ID: model.NewDNSConnectionID(u), OrgID: p.OrgID, DomainID: id, Provider: provider, Zone: zone,
+		Status: model.DNSConnectionActive, CreatedAt: now, UpdatedAt: now,
+	}
+	plain, err := json.Marshal(creds)
+	if err != nil {
+		return model.DNSConnection{}, errors.New("dnsprovider: encoding the credentials failed")
+	}
+	if c.CredentialsSealed, err = s.d.Keys.Encrypt(ctx, plain, model.DNSCredentialsAAD(p.OrgID, c.ID, provider)); err != nil {
+		return model.DNSConnection{}, fmt.Errorf("dnsprovider: sealing the credentials: %w", err)
+	}
+	clear(plain)
+	if err := tx.DNSConnections.CreateDNSConnection(ctx, p.OrgID, c); err != nil {
+		return model.DNSConnection{}, fmt.Errorf("dnsprovider: create: %w", err)
+	}
+	if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionConnect}); err != nil {
+		return model.DNSConnection{}, err //nolint:wrapcheck // audit errors are already wrapped
+	}
+	return c, nil
+}
+
+// Get returns the connection of a domain (dns:read). Errors: ErrNotFound
+// when the domain has none.
+func (s *Service) Get(ctx context.Context, p model.Principal, rawDomainID string) (model.DNSConnection, error) {
+	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+		return model.DNSConnection{}, err
+	}
+	id, err := domainID(p, rawDomainID)
+	if err != nil {
+		return model.DNSConnection{}, err
+	}
+	c, err := s.d.Connections.GetDNSConnection(ctx, p.OrgID, id)
+	if err != nil {
+		return model.DNSConnection{}, fmt.Errorf("dnsprovider: get: %w", err)
+	}
+	return c, nil
+}
+
+// List returns the organization's connections, newest first (dns:read). A
+// domain-bound principal only sees its own domain's connection.
+func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRequest) (model.Page[model.DNSConnection], error) {
+	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+		return model.Page[model.DNSConnection]{}, err
+	}
+	if p.DomainID != "" {
+		if page.Cursor != "" {
+			return model.Page[model.DNSConnection]{}, model.Invalid("page_token", "malformed cursor")
+		}
+		c, err := s.d.Connections.GetDNSConnection(ctx, p.OrgID, p.DomainID)
+		if errors.Is(err, model.ErrNotFound) {
+			return model.Page[model.DNSConnection]{}, nil
+		}
+		if err != nil {
+			return model.Page[model.DNSConnection]{}, fmt.Errorf("dnsprovider: list: %w", err)
+		}
+		return model.Page[model.DNSConnection]{Items: []model.DNSConnection{c}}, nil
+	}
+	out, err := s.d.Connections.ListDNSConnections(ctx, p.OrgID, page)
+	if err != nil {
+		return model.Page[model.DNSConnection]{}, fmt.Errorf("dnsprovider: list: %w", err)
+	}
+	return out, nil
+}
+
+// Delete removes the connection of a domain and its sealed credentials
+// (dns:write). Records already published stay in the zone. Deleting is
+// naturally idempotent; a non-empty idempotency key is only validated.
+func (s *Service) Delete(ctx context.Context, p model.Principal, rawDomainID, idempotencyKey string) error {
+	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+		return err
+	}
+	id, err := domainID(p, rawDomainID)
+	if err != nil {
+		return err
+	}
+	if err := validateKey(idempotencyKey); err != nil {
+		return err
+	}
+	return s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
+		if err := tx.DNSConnections.DeleteDNSConnection(ctx, p.OrgID, id); err != nil {
+			return fmt.Errorf("dnsprovider: delete: %w", err)
+		}
+		_, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionDelete})
+		return err //nolint:wrapcheck // audit errors are already wrapped
+	})
+}
+
+// ApplyInput describes an apply.
+type ApplyInput struct {
+	// DomainID is the domain whose plan is applied.
+	DomainID string
+	// DryRun computes the changes without writing to the zone.
+	DryRun bool
+	// IdempotencyKey is validated only: applying is naturally idempotent
+	// (a second apply finds every record in place).
+	IdempotencyKey string
+}
+
+// Apply publishes the domain's DNS plan through its provider connection
+// (dns:write): it reads the zone, computes the changes (domain.Service.Diff)
+// and, unless DryRun, deletes the stale Concord-owned records and appends
+// the missing ones, then verifies the domain. Conflicts are reported, never
+// forced. The connection's status records the outcome.
+func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (model.DNSApplyResult, error) {
+	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+		return model.DNSApplyResult{}, err
+	}
+	id, err := domainID(p, in.DomainID)
+	if err != nil {
+		return model.DNSApplyResult{}, err
+	}
+	if err := validateKey(in.IdempotencyKey); err != nil {
+		return model.DNSApplyResult{}, err
+	}
+	conn, err := s.d.Connections.GetDNSConnection(ctx, p.OrgID, id)
+	if err != nil {
+		return model.DNSApplyResult{}, fmt.Errorf("dnsprovider: get: %w", err)
+	}
+	d, plan, err := s.d.Domains.Plan(ctx, p.OrgID, id)
+	if err != nil {
+		return model.DNSApplyResult{}, err //nolint:wrapcheck // domain errors are already wrapped
+	}
+	client, err := s.open(ctx, conn)
+	if err != nil {
+		return model.DNSApplyResult{}, err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, s.d.Timeout)
+	defer cancel()
+	zone, err := client.GetRecords(callCtx, conn.Zone)
+	if err != nil {
+		return model.DNSApplyResult{}, s.recordFailure(ctx, conn, "read", err)
+	}
+	diff := s.d.Domains.Diff(ctx, plan, zone)
+	res := model.DNSApplyResult{Domain: d, Connection: conn, DryRun: in.DryRun, Changes: diff.Changes}
+	if in.DryRun {
+		if conn.Status != model.DNSConnectionActive {
+			res.Connection, err = s.setState(ctx, conn, model.DNSConnectionState{Status: model.DNSConnectionActive, At: s.d.Clock.Now()}, nil)
+		}
+		return res, err
+	}
+	if err := s.write(callCtx, client, conn.Zone, diff); err != nil {
+		return model.DNSApplyResult{}, s.recordFailure(ctx, conn, "write", err)
+	}
+	now := s.d.Clock.Now()
+	res.Connection, err = s.setState(ctx, conn, model.DNSConnectionState{Status: model.DNSConnectionActive, AppliedAt: now, At: now}, &p)
+	if err != nil {
+		return model.DNSApplyResult{}, err
+	}
+	if dom, checks, err := s.d.Domains.Verify(ctx, p, string(id), ""); err == nil {
+		res.Domain, res.Checks = dom, checks
+	} else {
+		// The records are written; verification runs again in the drift
+		// loop. Only the class of the error is logged.
+		s.d.Logger.WarnContext(ctx, "dns apply: verification after apply failed",
+			"org_id", string(p.OrgID), "domain_id", string(id), "unavailable", errors.Is(err, model.ErrUnavailable))
+	}
+	return res, nil
+}
+
+// open decrypts a connection's credentials and opens its client.
+func (s *Service) open(ctx context.Context, conn model.DNSConnection) (ports.DNSZoneClient, error) {
+	plain, err := s.d.Keys.Decrypt(ctx, conn.CredentialsSealed, model.DNSCredentialsAAD(conn.OrgID, conn.ID, conn.Provider))
+	if err != nil {
+		return nil, fmt.Errorf("dnsprovider: opening the credentials: %w", err)
+	}
+	var creds map[string]string
+	err = json.Unmarshal(plain, &creds)
+	clear(plain)
+	if err != nil {
+		return nil, errors.New("dnsprovider: the stored credentials are corrupt")
+	}
+	client, err := s.d.Providers.Open(conn.Provider, creds)
+	if err != nil {
+		if errors.Is(err, model.ErrInvalid) {
+			return nil, model.Reject(reason.InvalidArgument, //nolint:wrapcheck // a rejection is returned as is
+				"The DNS provider of this connection is not enabled or its credentials are no longer accepted. Delete the connection and connect again.")
+		}
+		return nil, fmt.Errorf("dnsprovider: open: %w", err)
+	}
+	return client, nil
+}
+
+// write deletes, then appends. Deleting first keeps names that must hold a
+// single record (the SPF TXT, the return-path CNAME) valid for providers
+// that check. If the append fails, the deleted records are put back so a
+// customer's SPF record is never lost.
+func (s *Service) write(ctx context.Context, client ports.DNSZoneClient, zone string, diff domain.ZoneDiff) error {
+	if len(diff.Delete) > 0 {
+		if err := client.DeleteRecords(ctx, zone, diff.Delete); err != nil {
+			return err //nolint:wrapcheck // provider errors are classified and secret-free
+		}
+	}
+	if len(diff.Append) == 0 {
+		return nil
+	}
+	err := client.AppendRecords(ctx, zone, diff.Append)
+	if err != nil && len(diff.Delete) > 0 {
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.d.Timeout)
+		defer cancel()
+		if rerr := client.AppendRecords(restoreCtx, zone, diff.Delete); rerr != nil {
+			s.d.Logger.ErrorContext(ctx, "dns apply: restoring deleted records failed", "zone", zone, "code", string(errorCode(rerr)))
+		}
+	}
+	return err //nolint:wrapcheck // provider errors are classified and secret-free
+}
+
+// setState records a connection state, with an audit event when p is set.
+func (s *Service) setState(ctx context.Context, conn model.DNSConnection, st model.DNSConnectionState, p *model.Principal) (model.DNSConnection, error) {
+	var out model.DNSConnection
+	err := s.d.Tx.InTenantTx(ctx, conn.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		var err error
+		if out, err = tx.DNSConnections.UpdateDNSConnectionState(ctx, conn.OrgID, conn.DomainID, st); err != nil {
+			return fmt.Errorf("dnsprovider: update state: %w", err)
+		}
+		if p != nil {
+			_, err = s.d.Audit.Record(ctx, tx.Audit, *p, audit.Entry{Action: ActionApply})
+		}
+		return err //nolint:wrapcheck // audit errors are already wrapped
+	})
+	if err != nil {
+		return model.DNSConnection{}, err //nolint:wrapcheck // errors are wrapped inside the transaction
+	}
+	return out, nil
+}
+
+// recordFailure stores a provider failure on the connection and returns the
+// caller-facing error.
+func (s *Service) recordFailure(ctx context.Context, conn model.DNSConnection, op string, err error) error {
+	out := s.providerFailure(ctx, conn.OrgID, conn.DomainID, op, err)
+	code := errorCode(err)
+	if code == "" || ctx.Err() != nil {
+		return out
+	}
+	st := model.DNSConnectionState{Status: model.DNSConnectionFailing, LastErrorCode: code, At: s.d.Clock.Now()}
+	if _, serr := s.setState(context.WithoutCancel(ctx), conn, st, nil); serr != nil {
+		s.d.Logger.WarnContext(ctx, "dns apply: recording the connection state failed",
+			"org_id", string(conn.OrgID), "domain_id", string(conn.DomainID))
+	}
+	return out
+}
+
+// errorCode returns the provider error code of err (empty when err is not a
+// provider failure).
+func errorCode(err error) model.DNSProviderErrorCode {
+	var pe *model.DNSProviderError
+	if errors.As(err, &pe) {
+		return pe.Code
+	}
+	return ""
+}
+
+// providerFailure logs a provider failure by code and maps it to a
+// secret-free caller error.
+func (s *Service) providerFailure(ctx context.Context, orgID model.OrgID, id model.DomainID, op string, err error) error {
+	code := errorCode(err)
+	s.d.Logger.WarnContext(ctx, "dns provider call failed",
+		"org_id", string(orgID), "domain_id", string(id), "op", op, "code", string(code))
+	if code == "" {
+		if ctx.Err() != nil {
+			return ctx.Err() //nolint:wrapcheck // the caller's own cancellation
+		}
+		if errors.Is(err, model.ErrInvalid) {
+			return fmt.Errorf("dnsprovider: %w", err)
+		}
+		return fmt.Errorf("dnsprovider: provider call failed: %w", model.ErrUnavailable)
+	}
+	rej := providerRejection(code)
+	rej.Metadata = map[string]string{MetadataErrorCode: string(code)}
+	if code == model.DNSErrRateLimited {
+		rej.Metadata["retry_after"] = "60"
+	}
+	return rej
+}
+
+var providerMessages = map[model.DNSProviderErrorCode]struct {
+	reason reason.Reason
+	msg    string
+}{
+	model.DNSErrAuth: {
+		reason.InvalidArgument,
+		"The DNS provider rejected the credentials. Check the token and that it may read and edit DNS records of the zone.",
+	},
+	model.DNSErrZoneNotFound: {
+		reason.InvalidArgument,
+		"The DNS provider has no such zone, or the credentials cannot see it. Check the zone name and the token's zone access.",
+	},
+	model.DNSErrRejected: {
+		reason.InvalidArgument,
+		"The DNS provider refused the change. Check the zone for records that conflict with the DNS plan, or publish the plan by hand.",
+	},
+	model.DNSErrRateLimited: {reason.RateLimited, "The DNS provider is throttling requests. Retry later."},
+	model.DNSErrTimeout:     {reason.Unavailable, "The DNS provider did not answer in time. Retry later."},
+	model.DNSErrUnavailable: {reason.Unavailable, "The DNS provider is unavailable. Retry later."},
+}
+
+func providerRejection(code model.DNSProviderErrorCode) *model.RejectionError {
+	m, ok := providerMessages[code]
+	if !ok {
+		m = providerMessages[model.DNSErrUnavailable]
+	}
+	return model.Reject(m.reason, m.msg)
+}
