@@ -67,6 +67,20 @@ type DnsCheck struct {
 	CheckedAt  *time.Time
 }
 
+type DnsProviderConnection struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	DomainID       uuid.UUID
+	Provider       string
+	ZoneName       string
+	CredentialsEnc []byte
+	Status         string
+	LastErrorCode  *string
+	LastAppliedAt  *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Domain struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID

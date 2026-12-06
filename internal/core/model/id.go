@@ -129,6 +129,7 @@ const (
 	PrefixAudit       = "aud"
 	PrefixWebhook     = "whk"
 	PrefixDelivery    = "whd"
+	PrefixDNSConn     = "dnc"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -289,4 +290,20 @@ func ParseWebhookDeliveryID(s string) (WebhookDeliveryID, error) {
 // UUID returns the underlying UUID.
 func (id WebhookDeliveryID) UUID() (UUID, error) {
 	return parseID(PrefixDelivery, "delivery_id", string(id))
+}
+
+// DNSConnectionID identifies a DNS provider connection ("dnc_...").
+type DNSConnectionID string
+
+// NewDNSConnectionID formats u as a DNSConnectionID.
+func NewDNSConnectionID(u UUID) DNSConnectionID { return DNSConnectionID(formatID(PrefixDNSConn, u)) }
+
+// ParseDNSConnectionID validates s and returns it as a DNSConnectionID.
+func ParseDNSConnectionID(s string) (DNSConnectionID, error) {
+	return parseTyped[DNSConnectionID](PrefixDNSConn, "connection_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id DNSConnectionID) UUID() (UUID, error) {
+	return parseID(PrefixDNSConn, "connection_id", string(id))
 }

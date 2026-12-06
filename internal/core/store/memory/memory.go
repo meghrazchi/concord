@@ -56,6 +56,9 @@ type state struct {
 
 	whEndpoints  map[model.WebhookEndpointID]model.WebhookEndpoint
 	whDeliveries map[model.WebhookDeliveryID]model.WebhookDelivery
+
+	// dnsConns is keyed by domain: one connection per domain.
+	dnsConns map[model.DomainID]model.DNSConnection
 }
 
 type supKey struct {
@@ -91,6 +94,7 @@ func newState() *state {
 		outbox:       map[model.MessageID]model.OutboxEntry{},
 		whEndpoints:  map[model.WebhookEndpointID]model.WebhookEndpoint{},
 		whDeliveries: map[model.WebhookDeliveryID]model.WebhookDelivery{},
+		dnsConns:     map[model.DomainID]model.DNSConnection{},
 	}
 }
 
@@ -132,17 +136,18 @@ type Store struct {
 }
 
 var (
-	_ ports.OrganizationStore = (*Store)(nil)
-	_ ports.CredentialStore   = (*Store)(nil)
-	_ ports.DomainStore       = (*Store)(nil)
-	_ ports.SuppressionStore  = (*Store)(nil)
-	_ ports.MessageStore      = (*Store)(nil)
-	_ ports.IdempotencyStore  = (*Store)(nil)
-	_ ports.AuditStore        = (*Store)(nil)
-	_ ports.OutboxStore       = (*Store)(nil)
-	_ ports.WebhookStore      = (*Store)(nil)
-	_ ports.Transactor        = (*Store)(nil)
-	_ ports.Pinger            = (*Store)(nil)
+	_ ports.OrganizationStore  = (*Store)(nil)
+	_ ports.CredentialStore    = (*Store)(nil)
+	_ ports.DomainStore        = (*Store)(nil)
+	_ ports.SuppressionStore   = (*Store)(nil)
+	_ ports.MessageStore       = (*Store)(nil)
+	_ ports.IdempotencyStore   = (*Store)(nil)
+	_ ports.AuditStore         = (*Store)(nil)
+	_ ports.OutboxStore        = (*Store)(nil)
+	_ ports.WebhookStore       = (*Store)(nil)
+	_ ports.DNSConnectionStore = (*Store)(nil)
+	_ ports.Transactor         = (*Store)(nil)
+	_ ports.Pinger             = (*Store)(nil)
 )
 
 // New returns an empty store.
@@ -158,7 +163,7 @@ func (s *Store) Stores() ports.Stores { return s.stores() }
 func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
-		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s,
+		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, DNSConnections: s,
 	}
 }
 

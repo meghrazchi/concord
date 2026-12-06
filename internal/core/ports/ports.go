@@ -415,18 +415,43 @@ type WebhookStore interface {
 	CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID, res model.WebhookResult) (model.WebhookDelivery, error)
 }
 
+// DNSConnectionStore persists DNS provider connections (ADR-016,
+// PLAN.md §3 dns_provider_connections): one per domain, its credentials
+// sealed by the caller. The contract suite is
+// porttest.RunDNSConnectionStoreSuite.
+type DNSConnectionStore interface {
+	// CreateDNSConnection stores a new connection (model.CheckDNSConnection
+	// rules). Errors: ErrConflict when the domain already has a connection or
+	// the ID exists; ErrNotFound when the domain does not exist in orgID;
+	// ErrInvalid for a malformed connection.
+	CreateDNSConnection(ctx context.Context, orgID model.OrgID, c model.DNSConnection) error
+	// GetDNSConnection returns the connection of a domain. Errors:
+	// ErrNotFound.
+	GetDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DNSConnection, error)
+	// ListDNSConnections lists the organization's connections, newest first.
+	ListDNSConnections(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.DNSConnection], error)
+	// UpdateDNSConnectionState records the outcome of a provider call and
+	// returns the updated connection. A zero AppliedAt keeps LastAppliedAt.
+	// Errors: ErrNotFound; ErrInvalid for an invalid state.
+	UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, domainID model.DomainID, s model.DNSConnectionState) (model.DNSConnection, error)
+	// DeleteDNSConnection deletes the connection of a domain (and with it
+	// the sealed credentials). Errors: ErrNotFound.
+	DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) error
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
-	Organizations OrganizationStore
-	Credentials   CredentialStore
-	Domains       DomainStore
-	Suppressions  SuppressionStore
-	Messages      MessageStore
-	Idempotency   IdempotencyStore
-	Audit         AuditStore
-	Outbox        OutboxStore
-	Webhooks      WebhookStore
+	Organizations  OrganizationStore
+	Credentials    CredentialStore
+	Domains        DomainStore
+	Suppressions   SuppressionStore
+	Messages       MessageStore
+	Idempotency    IdempotencyStore
+	Audit          AuditStore
+	Outbox         OutboxStore
+	Webhooks       WebhookStore
+	DNSConnections DNSConnectionStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -511,6 +536,51 @@ type KeyManager interface {
 	// another key, or associatedData does not match; ErrUnavailable when the
 	// KMS cannot be reached.
 	Decrypt(ctx context.Context, ciphertext, associatedData []byte) ([]byte, error)
+}
+
+// DNSCredentialField describes one credential field of a DNS provider.
+type DNSCredentialField struct {
+	// Name is the JSON field name ("api_token").
+	Name string
+	// Description says what to paste and which permissions it needs.
+	Description string
+	// Required reports whether the field must be set.
+	Required bool
+}
+
+// DNSProviderInfo describes a supported DNS provider.
+type DNSProviderInfo struct {
+	// Name is the provider name used in connections ("cloudflare").
+	Name string
+	// Title is the human-readable name ("Cloudflare").
+	Title string
+	// Fields are the credential fields, in display order.
+	Fields []DNSCredentialField
+}
+
+// DNSZoneClient reads and writes one provider account's zones with the
+// credentials it was opened with. Implementations never include provider
+// response text or credentials in their errors: failures are
+// *model.DNSProviderError (or the context's error). The contract suite is
+// porttest.RunDNSZoneClientSuite.
+type DNSZoneClient interface {
+	// GetRecords returns every record of zone (any type), names as FQDNs.
+	GetRecords(ctx context.Context, zone string) ([]model.ZoneRecord, error)
+	// SetRRSets replaces each listed (name, type) set in zone with exactly
+	// its records; other names and types are untouched. Errors: ErrInvalid
+	// for a set outside zone, an empty set or an unsupported type.
+	SetRRSets(ctx context.Context, zone string, sets []model.ZoneRRSet) error
+}
+
+// DNSProviders is the registry of DNS provider drivers (libdns behind the
+// port). The composition root decides which providers are enabled.
+type DNSProviders interface {
+	// Providers lists the enabled providers, sorted by name.
+	Providers() []DNSProviderInfo
+	// Open validates credentials for provider and returns a client. It makes
+	// no network call. Errors: ErrInvalid for an unknown provider or
+	// malformed credentials (the message never echoes a value).
+	Open(provider string, credentials map[string]string) (DNSZoneClient, error)
 }
 
 // Resolver performs DNS lookups for verification and recipient checks

@@ -68,7 +68,7 @@ func TestContract(t *testing.T) {
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
-	"webhook_endpoints", "webhook_deliveries",
+	"webhook_endpoints", "webhook_deliveries", "dns_provider_connections",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -164,6 +164,10 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		EventType: model.WebhookEmailSent, Payload: []byte(`{"type":"email.sent"}`), Status: model.WebhookPending,
 		CreatedAt: org.CreatedAt, NextRetryAt: org.CreatedAt,
 	}}))
+	require.NoError(t, st.DNSConnections.CreateDNSConnection(ctx, org.ID, model.DNSConnection{
+		ID: model.NewDNSConnectionID(uuid7(t)), OrgID: org.ID, DomainID: dom.ID, Provider: "cloudflare", Zone: dom.Name,
+		CredentialsSealed: []byte{1}, Status: model.DNSConnectionActive, CreatedAt: org.CreatedAt,
+	}))
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -402,6 +406,37 @@ func TestWebhookTablesAreTenantScoped(t *testing.T) {
 	claimed, err := s.Stores().Webhooks.ClaimWebhookDeliveries(t.Context(), time.Now().Add(72*time.Hour), time.Minute, 100)
 	require.NoError(t, err)
 	assert.Len(t, claimed, 2)
+}
+
+// TestDNSConnectionsAreTenantScoped checks that sealed provider
+// credentials can be neither read nor rewritten across tenants, and that no
+// platform role was granted the table (00009).
+func TestDNSConnectionsAreTenantScoped(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	orgB, _, _ := seedTenant(t, s)
+	app := pgtest.Pool(t, server.AppDSN(db))
+	a, err := orgUUID(orgA)
+	require.NoError(t, err)
+	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		var n int
+		require.NoError(t, tx.QueryRow(t.Context(),
+			"SELECT count(*) FROM dns_provider_connections WHERE org_id = $1", a).Scan(&n))
+		assert.Zero(t, n, "org B reads none of org A's connections")
+		tag, err := tx.Exec(t.Context(), "UPDATE dns_provider_connections SET credentials_enc = '\\x01' WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot replace org A's credentials")
+		tag, err = tx.Exec(t.Context(), "DELETE FROM dns_provider_connections WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot delete org A's connection")
+		return nil
+	}))
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	var grants int
+	require.NoError(t, super.QueryRow(t.Context(),
+		"SELECT count(*) FROM information_schema.role_table_grants WHERE table_name = 'dns_provider_connections' AND grantee = 'concord_platform'").Scan(&grants))
+	assert.Zero(t, grants, "no platform role reaches the credentials")
 }
 
 // TestDomainClaimRoleIsNarrow checks that the cross-tenant domain claim
