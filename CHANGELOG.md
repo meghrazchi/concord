@@ -4,6 +4,14 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Console identity in the Mail Core (`internal/core/identity`): sign-up with e-mail verification, password login (Argon2id) with an optional TOTP second step and hashed recovery codes, opaque server-side sessions with idle and absolute expiry and rotation on login and privilege changes, password change and reset (ending every session), organizations created from the console, memberships with the roles owner, admin, developer, marketer and mailbox_user mapped onto API-key scopes (new `member:read` and `member:write`), and single-use invitations. Every token is stored as its SHA-256 only, answers never reveal whether an address has an account, attempts are limited per account and per client address, and every identity event is audited (membership changes also in the organization's audit log).
+- `IdentityService` (additive proto), served only to the console's service token `CONCORD_CONSOLE_TOKEN`.
+- Migrations `00005_console_identity` (users, recovery codes, sessions, tokens and identity events, reachable only by the new `concord_identity` role) and `00006_org_members` (memberships and invitations under tenant row-level security). The postgres identity store uses its own pool (`CONCORD_IDENTITY_DATABASE_URL`).
+- Identity e-mail is sent as a platform organization through the normal send path (`CONCORD_IDENTITY_MAIL_ORG_ID`, `CONCORD_IDENTITY_MAIL_FROM`, `CONCORD_CONSOLE_URL`); production refuses to start without them.
+- Console endpoints in `concord-api` under `/console/v1` (`CONCORD_CONSOLE_TOKEN`, `CONCORD_CONSOLE_ORIGIN`): `__Host-` session cookie (HttpOnly, Secure, SameSite=Lax), Origin and CSRF-token checks on unsafe requests, no CORS (docs/API.md §8, THREAT_MODEL T27).
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
