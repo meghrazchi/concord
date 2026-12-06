@@ -59,6 +59,8 @@ type state struct {
 
 	// dnsConns is keyed by domain: one connection per domain.
 	dnsConns map[model.DomainID]model.DNSConnection
+	// dnsLeases are the apply leases, keyed by domain.
+	dnsLeases map[model.DomainID]dnsLease
 }
 
 type supKey struct {
@@ -95,6 +97,7 @@ func newState() *state {
 		whEndpoints:  map[model.WebhookEndpointID]model.WebhookEndpoint{},
 		whDeliveries: map[model.WebhookDeliveryID]model.WebhookDelivery{},
 		dnsConns:     map[model.DomainID]model.DNSConnection{},
+		dnsLeases:    map[model.DomainID]dnsLease{},
 	}
 }
 

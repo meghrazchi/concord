@@ -12,6 +12,38 @@ import (
 	"github.com/google/uuid"
 )
 
+const acquireDNSApplyLease = `-- name: AcquireDNSApplyLease :execrows
+INSERT INTO dns_apply_leases (org_id, domain_id, holder, expires_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (org_id, domain_id) DO UPDATE
+SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+WHERE dns_apply_leases.expires_at <= $5::timestamptz OR dns_apply_leases.holder = EXCLUDED.holder
+`
+
+type AcquireDNSApplyLeaseParams struct {
+	OrgID     uuid.UUID
+	DomainID  uuid.UUID
+	Holder    string
+	ExpiresAt time.Time
+	Now       time.Time
+}
+
+// Takes the lease when it is free, expired or already the holder's. Zero
+// rows: another holder's lease is live.
+func (q *Queries) AcquireDNSApplyLease(ctx context.Context, arg AcquireDNSApplyLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acquireDNSApplyLease,
+		arg.OrgID,
+		arg.DomainID,
+		arg.Holder,
+		arg.ExpiresAt,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createDNSConnection = `-- name: CreateDNSConnection :exec
 INSERT INTO dns_provider_connections (id, org_id, domain_id, provider, zone_name, credentials_enc, status,
                                       last_error_code, last_applied_at, created_at, updated_at)
@@ -148,6 +180,21 @@ func (q *Queries) ListDNSConnections(ctx context.Context, arg ListDNSConnections
 		return nil, err
 	}
 	return items, nil
+}
+
+const releaseDNSApplyLease = `-- name: ReleaseDNSApplyLease :exec
+DELETE FROM dns_apply_leases WHERE org_id = $1 AND domain_id = $2 AND holder = $3
+`
+
+type ReleaseDNSApplyLeaseParams struct {
+	OrgID    uuid.UUID
+	DomainID uuid.UUID
+	Holder   string
+}
+
+func (q *Queries) ReleaseDNSApplyLease(ctx context.Context, arg ReleaseDNSApplyLeaseParams) error {
+	_, err := q.db.Exec(ctx, releaseDNSApplyLease, arg.OrgID, arg.DomainID, arg.Holder)
+	return err
 }
 
 const updateDNSConnectionState = `-- name: UpdateDNSConnectionState :one

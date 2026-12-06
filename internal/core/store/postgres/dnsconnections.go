@@ -3,6 +3,8 @@ package postgres
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/store/postgres/storedb"
@@ -126,5 +128,44 @@ func (v *view) DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domai
 			return notFound("dns connection")
 		}
 		return err
+	})
+}
+
+// AcquireDNSApplyLease implements ports.DNSConnectionStore. A domain
+// missing from the tenant fails the composite foreign key (not found); a
+// live lease of another holder leaves the upsert without a row.
+func (v *view) AcquireDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string,
+	now time.Time, ttl time.Duration,
+) error {
+	if err := model.CheckDNSApplyLease(holder, ttl); err != nil {
+		return err
+	}
+	org, dom, err := domainKey(orgID, domainID)
+	if err != nil {
+		return err
+	}
+	return v.tenantCall(ctx, "acquire dns apply lease", orgID, true, func(q *storedb.Queries) error {
+		n, err := q.AcquireDNSApplyLease(ctx, storedb.AcquireDNSApplyLeaseParams{
+			OrgID: org, DomainID: dom, Holder: holder, ExpiresAt: now.Add(ttl), Now: now,
+		})
+		if err == nil && n == 0 {
+			return fmt.Errorf("dns apply lease of the domain is held: %w", model.ErrConflict)
+		}
+		return err
+	})
+}
+
+// ReleaseDNSApplyLease implements ports.DNSConnectionStore.
+func (v *view) ReleaseDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string) error {
+	org, err := orgParam(orgID)
+	if err != nil {
+		return err
+	}
+	dom, err := fromModel(domainID.UUID())
+	if err != nil {
+		return nil //nolint:nilerr // a malformed domain id holds no lease
+	}
+	return v.tenantCall(ctx, "release dns apply lease", orgID, true, func(q *storedb.Queries) error {
+		return q.ReleaseDNSApplyLease(ctx, storedb.ReleaseDNSApplyLeaseParams{OrgID: org, DomainID: dom, Holder: holder})
 	})
 }

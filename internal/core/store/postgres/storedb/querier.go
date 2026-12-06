@@ -12,6 +12,9 @@ import (
 
 type Querier interface {
 	AckOutbox(ctx context.Context, arg AckOutboxParams) (int64, error)
+	// Takes the lease when it is free, expired or already the holder's. Zero
+	// rows: another holder's lease is live.
+	AcquireDNSApplyLease(ctx context.Context, arg AcquireDNSApplyLeaseParams) (int64, error)
 	AddGlobalSuppression(ctx context.Context, arg AddGlobalSuppressionParams) (int64, error)
 	// Blocking order (ports.SuppressionStore.FindSuppression): the tenant's entry
 	// for exactly the stream, the tenant's every-stream entry, any other entry of
@@ -97,6 +100,7 @@ type Querier interface {
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.
 	RecordWebhookEndpointHealth(ctx context.Context, arg RecordWebhookEndpointHealthParams) (WebhookEndpoint, error)
+	ReleaseDNSApplyLease(ctx context.Context, arg ReleaseDNSApplyLeaseParams) error
 	ReleaseIdempotencyKey(ctx context.Context, arg ReleaseIdempotencyKeyParams) (int64, error)
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
 	RemoveSuppression(ctx context.Context, arg RemoveSuppressionParams) (int64, error)

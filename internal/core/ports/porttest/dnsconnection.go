@@ -2,6 +2,8 @@ package porttest
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,6 +219,59 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		require.ErrorIs(t, err, model.ErrNotFound)
 		require.ErrorIs(t, s.DNSConnections.DeleteDNSConnection(ctx, org.ID, d.ID), model.ErrNotFound)
 		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, newDNSConnection(t, d, 3)), "reconnect after delete")
+	})
+
+	t.Run("ApplyLease", func(t *testing.T) {
+		t.Parallel()
+		s := newStores(t)
+		org := newOrg(t, s)
+		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
+		other := storedDNSDomain(t.Context(), t, s, org.ID, 2)
+		ctx, c := t.Context(), s.DNSConnections
+		ttl := time.Minute
+
+		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3), ttl), "no connection is needed")
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3).Add(ttl-time.Second), ttl), model.ErrConflict)
+		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, other.ID, "b", at(3), ttl), "leases are per domain")
+		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3).Add(30*time.Second), ttl), "the holder extends its lease")
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3).Add(ttl), ttl), model.ErrConflict, "extended")
+
+		require.NoError(t, c.ReleaseDNSApplyLease(ctx, org.ID, d.ID, "b"), "not the holder: no-op")
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3).Add(ttl), ttl), model.ErrConflict)
+		require.NoError(t, c.ReleaseDNSApplyLease(ctx, org.ID, d.ID, "a"))
+		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3), ttl), "released")
+		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "c", at(3).Add(ttl), ttl), "an expired lease is taken over")
+		require.NoError(t, c.ReleaseDNSApplyLease(ctx, org.ID, d.ID, "b"), "the old holder's release does not free c's lease")
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3).Add(ttl), ttl), model.ErrConflict)
+
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, newDomain(t, org.ID, 9).ID, "a", at(3), ttl), model.ErrNotFound)
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "", at(3), ttl), model.ErrInvalid)
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, strings.Repeat("h", 65), at(3), ttl), model.ErrInvalid)
+		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3), 0), model.ErrInvalid)
+	})
+
+	t.Run("ApplyLeaseConcurrentAcquiresOneWins", func(t *testing.T) {
+		t.Parallel()
+		s := newStores(t)
+		org := newOrg(t, s)
+		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
+		errs := race(raceCount, func(i int) error {
+			return s.DNSConnections.AcquireDNSApplyLease(t.Context(), org.ID, d.ID, fmt.Sprintf("holder-%d", i), at(2), time.Minute)
+		})
+		exactlyOneWins(t, errs, model.ErrConflict)
+	})
+
+	t.Run("ApplyLeaseTenantIsolation", func(t *testing.T) {
+		t.Parallel()
+		s := newStores(t)
+		a := newOrg(t, s)
+		b := newOrg(t, s)
+		d := storedDNSDomain(t.Context(), t, s, a.ID, 1)
+		ctx := t.Context()
+		require.NoError(t, s.DNSConnections.AcquireDNSApplyLease(ctx, a.ID, d.ID, "a", at(2), time.Minute))
+		require.ErrorIs(t, s.DNSConnections.AcquireDNSApplyLease(ctx, b.ID, d.ID, "b", at(2), time.Minute), model.ErrNotFound)
+		require.NoError(t, s.DNSConnections.ReleaseDNSApplyLease(ctx, b.ID, d.ID, "a"), "org B cannot release org A's lease")
+		require.ErrorIs(t, s.DNSConnections.AcquireDNSApplyLease(ctx, a.ID, d.ID, "x", at(2), time.Minute), model.ErrConflict)
 	})
 
 	t.Run("TenantIsolation", func(t *testing.T) {

@@ -31,3 +31,15 @@ RETURNING id, org_id, domain_id, provider, zone_name, credentials_enc, status, l
 
 -- name: DeleteDNSConnection :execrows
 DELETE FROM dns_provider_connections WHERE org_id = @org_id AND domain_id = @domain_id;
+
+-- name: AcquireDNSApplyLease :execrows
+-- Takes the lease when it is free, expired or already the holder's. Zero
+-- rows: another holder's lease is live.
+INSERT INTO dns_apply_leases (org_id, domain_id, holder, expires_at)
+VALUES (@org_id, @domain_id, @holder, @expires_at)
+ON CONFLICT (org_id, domain_id) DO UPDATE
+SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+WHERE dns_apply_leases.expires_at <= @now::timestamptz OR dns_apply_leases.holder = EXCLUDED.holder;
+
+-- name: ReleaseDNSApplyLease :exec
+DELETE FROM dns_apply_leases WHERE org_id = @org_id AND domain_id = @domain_id AND holder = @holder;

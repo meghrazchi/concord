@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 )
@@ -118,5 +119,47 @@ func (s *view) DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domai
 		return err
 	}
 	delete(s.dnsConns, domainID)
+	return nil
+}
+
+// dnsLease is a domain's apply lease.
+type dnsLease struct {
+	org     model.OrgID
+	holder  string
+	expires time.Time
+}
+
+// AcquireDNSApplyLease implements ports.DNSConnectionStore.
+func (s *view) AcquireDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string,
+	now time.Time, ttl time.Duration,
+) error {
+	if err := s.begin(ctx, orgID); err != nil {
+		return err
+	}
+	if err := model.CheckDNSApplyLease(holder, ttl); err != nil {
+		return fmt.Errorf("memory: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d, ok := s.domains[domainID]; !ok || d.OrgID != orgID {
+		return notFound("domain")
+	}
+	if l, ok := s.dnsLeases[domainID]; ok && l.holder != holder && l.expires.After(now) {
+		return conflict("dns apply lease of the domain")
+	}
+	s.dnsLeases[domainID] = dnsLease{org: orgID, holder: holder, expires: now.Add(ttl)}
+	return nil
+}
+
+// ReleaseDNSApplyLease implements ports.DNSConnectionStore.
+func (s *view) ReleaseDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string) error {
+	if err := s.begin(ctx, orgID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l, ok := s.dnsLeases[domainID]; ok && l.org == orgID && l.holder == holder {
+		delete(s.dnsLeases, domainID)
+	}
 	return nil
 }

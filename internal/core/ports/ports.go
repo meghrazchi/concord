@@ -441,6 +441,18 @@ type DNSConnectionStore interface {
 	// DeleteDNSConnection deletes the connection of a domain (and with it
 	// the sealed credentials). Errors: ErrNotFound.
 	DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) error
+	// AcquireDNSApplyLease gives holder the apply lease of a domain until
+	// now+ttl, so that one apply at a time writes to the domain's zone
+	// across replicas. The lease is per domain (it outlives a replaced
+	// connection). A free or expired lease is taken; holder's own lease is
+	// extended. Errors: ErrConflict while another holder's lease is live;
+	// ErrNotFound for a domain not in orgID; ErrInvalid for a holder that
+	// is empty or longer than 64 bytes, or ttl <= 0.
+	AcquireDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string, now time.Time, ttl time.Duration) error
+	// ReleaseDNSApplyLease ends holder's lease of a domain. Releasing a
+	// lease holder does not hold (expired and taken over, or never taken)
+	// changes nothing and is not an error.
+	ReleaseDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string) error
 }
 
 // Stores groups every store port. A driver usually implements all of them

@@ -24,6 +24,8 @@ func dnsConnectionCalls(ctx context.Context, st ports.Stores, f *fixture, errs m
 	_, errs["update dns connection"] = c.UpdateDNSConnectionState(ctx, f.org, f.dnc.ID, model.DNSConnectionState{
 		Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, AppliedAt: f.now, At: f.now,
 	})
+	errs["acquire dns apply lease"] = c.AcquireDNSApplyLease(ctx, f.org, f.dom.ID, "holder", f.now, time.Minute)
+	errs["release dns apply lease"] = c.ReleaseDNSApplyLease(ctx, f.org, f.dom.ID, "holder")
 	errs["delete dns connection"] = c.DeleteDNSConnection(ctx, f.org, f.dom.ID)
 }
 
@@ -50,6 +52,11 @@ func TestDNSConnectionValidationNeedsNoDatabase(t *testing.T) {
 	_, err = st.UpdateDNSConnectionState(ctx, f.org, "dnc_bad", model.DNSConnectionState{Status: model.DNSConnectionActive, At: f.now})
 	require.ErrorIs(t, err, model.ErrNotFound)
 	require.ErrorIs(t, st.DeleteDNSConnection(ctx, f.org, "dom_bad"), model.ErrNotFound)
+	require.ErrorIs(t, st.AcquireDNSApplyLease(ctx, f.org, f.dom.ID, "", f.now, time.Minute), model.ErrInvalid)
+	require.ErrorIs(t, st.AcquireDNSApplyLease(ctx, f.org, f.dom.ID, "h", f.now, 0), model.ErrInvalid)
+	require.ErrorIs(t, st.AcquireDNSApplyLease(ctx, f.org, "dom_bad", "h", f.now, time.Minute), model.ErrNotFound)
+	require.NoError(t, st.ReleaseDNSApplyLease(ctx, f.org, "dom_bad", "h"), "a malformed id holds no lease")
+	require.Error(t, st.ReleaseDNSApplyLease(ctx, "org_bad", f.dom.ID, "h"))
 	_, err = st.ListDNSConnections(ctx, "org_bad", model.PageRequest{})
 	require.Error(t, err)
 	_, err = st.ListDNSConnections(ctx, f.org, model.PageRequest{Cursor: "!!"})

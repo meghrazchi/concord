@@ -50,6 +50,13 @@ type DkimKey struct {
 	CreatedAt        time.Time
 }
 
+type DnsApplyLease struct {
+	OrgID     uuid.UUID
+	DomainID  uuid.UUID
+	Holder    string
+	ExpiresAt time.Time
+}
+
 type DnsCheck struct {
 	OrgID      uuid.UUID
 	DomainID   uuid.UUID

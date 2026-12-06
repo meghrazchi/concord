@@ -1,7 +1,8 @@
 -- Customer DNS provider connections (ADR-016 and its 2026-12-06 addendum,
 -- PLAN.md §3 block 11, docs/DNS.md §2 "Write modes",
 -- ports.DNSConnectionStore). Expand-only: one new tenant table with its
--- index, row-level security and grants. Nothing existing changes.
+-- index, row-level security and grants, and the per-domain apply lease
+-- table. Nothing existing changes.
 --
 -- One connection per domain. credentials_enc holds the provider credentials
 -- envelope-encrypted by the core's KeyManager (associated data binds it to
@@ -54,9 +55,33 @@ CREATE POLICY tenant_isolation ON dns_provider_connections
 -- Privileges: DML only for concord_app, like the 00001 tenant tables.
 GRANT SELECT, INSERT, UPDATE, DELETE ON dns_provider_connections TO concord_app;
 
+-- Apply leases serialize DNS plan applies per domain across replicas: an
+-- apply writes to the provider zone only while it holds the domain's
+-- unexpired lease. Keyed by the domain, not the connection, so a
+-- replacement connection cannot apply next to an apply still running with
+-- the connection it replaced. An expired lease (a crashed replica) is taken
+-- over.
+CREATE TABLE IF NOT EXISTS dns_apply_leases (
+    org_id     uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    domain_id  uuid NOT NULL,
+    holder     text NOT NULL CHECK (pg_catalog.octet_length(holder) BETWEEN 1 AND 64),
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (org_id, domain_id),
+    FOREIGN KEY (org_id, domain_id) REFERENCES domains (org_id, id) ON DELETE CASCADE
+);
+-- squawk-ignore prefer-robust-stmts
+ALTER TABLE dns_apply_leases ENABLE ROW LEVEL SECURITY;
+-- squawk-ignore prefer-robust-stmts
+ALTER TABLE dns_apply_leases FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON dns_apply_leases
+    USING (org_id = current_app_org_id()) WITH CHECK (org_id = current_app_org_id());
+GRANT SELECT, INSERT, UPDATE, DELETE ON dns_apply_leases TO concord_app;
+
 -- +goose Down
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
+-- squawk-ignore ban-drop-table
+DROP TABLE IF EXISTS dns_apply_leases;
 -- squawk-ignore ban-drop-table
 DROP TABLE IF EXISTS dns_provider_connections;

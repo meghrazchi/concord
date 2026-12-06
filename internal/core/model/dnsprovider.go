@@ -125,6 +125,20 @@ type DNSConnectionState struct {
 	At time.Time
 }
 
+// MaxDNSApplyLeaseHolderLen bounds the holder of an apply lease.
+const MaxDNSApplyLeaseHolderLen = 64
+
+// CheckDNSApplyLease validates the arguments of an apply lease.
+func CheckDNSApplyLease(holder string, ttl time.Duration) error {
+	if holder == "" || len(holder) > MaxDNSApplyLeaseHolderLen {
+		return Invalid("holder", "must be 1-64 bytes")
+	}
+	if ttl <= 0 {
+		return Invalid("ttl", "must be positive")
+	}
+	return nil
+}
+
 // CheckDNSConnectionState validates a status update.
 func CheckDNSConnectionState(s DNSConnectionState) error {
 	switch {

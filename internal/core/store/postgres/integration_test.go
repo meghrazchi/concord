@@ -68,7 +68,7 @@ func TestContract(t *testing.T) {
 var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
-	"webhook_endpoints", "webhook_deliveries", "dns_provider_connections",
+	"webhook_endpoints", "webhook_deliveries", "dns_provider_connections", "dns_apply_leases",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {

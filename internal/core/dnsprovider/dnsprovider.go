@@ -405,6 +405,13 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 	if err != nil {
 		return model.DNSApplyResult{}, err
 	}
+	if !in.DryRun {
+		release, err := s.lease(ctx, p.OrgID, id)
+		if err != nil {
+			return model.DNSApplyResult{}, err
+		}
+		defer release()
+	}
 	callCtx, cancel := context.WithTimeout(ctx, s.d.Timeout)
 	defer cancel()
 	zone, err := client.GetRecords(callCtx, conn.Zone)
@@ -436,6 +443,36 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 			"org_id", string(p.OrgID), "domain_id", string(id), "unavailable", errors.Is(err, model.ErrUnavailable))
 	}
 	return res, nil
+}
+
+// leaseTTL is how long an apply holds its domain's lease: the write phase
+// runs on one Timeout, an undo on another, and the rest is margin.
+func (s *Service) leaseTTL() time.Duration { return 3 * s.d.Timeout }
+
+// lease takes the apply lease of a domain, so that applies of the same
+// domain never interleave their reads and writes, also across replicas. It
+// returns the function that releases it.
+func (s *Service) lease(ctx context.Context, orgID model.OrgID, id model.DomainID) (func(), error) {
+	u, err := s.d.IDs.NewUUID()
+	if err != nil {
+		return nil, fmt.Errorf("dnsprovider: new lease holder: %w", err)
+	}
+	holder := u.String()
+	err = s.d.Connections.AcquireDNSApplyLease(ctx, orgID, id, holder, s.d.Clock.Now(), s.leaseTTL())
+	if errors.Is(err, model.ErrConflict) {
+		rej := model.Reject(reason.Unavailable, "Another apply of this domain's DNS plan is running. Retry when it has finished.")
+		rej.Metadata = map[string]string{"retry_after": "5"}
+		return nil, rej //nolint:wrapcheck // a rejection is returned as is
+	}
+	if err != nil {
+		return nil, fmt.Errorf("dnsprovider: lease: %w", err)
+	}
+	return func() {
+		if err := s.d.Connections.ReleaseDNSApplyLease(context.WithoutCancel(ctx), orgID, id, holder); err != nil {
+			// The lease expires by itself.
+			s.d.Logger.WarnContext(ctx, "dns apply: releasing the lease failed", "org_id", string(orgID), "domain_id", string(id))
+		}
+	}, nil
 }
 
 // open decrypts a connection's credentials and opens its client.

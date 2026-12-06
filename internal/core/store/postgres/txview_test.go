@@ -140,7 +140,7 @@ func TestTransactionViewWithoutRows(t *testing.T) {
 		"create cred", "list creds", "create domain", "list domains", "put dkim", "add sup", "find sups",
 		"list sups", "create msg", "list audit", "enqueue", "claim", "create org", "claim domains",
 		"list endpoints", "subscribed", "claim deliveries", // create endpoint: its count finds no row
-		"create dns connection", "list dns connections",
+		"create dns connection", "list dns connections", "release dns apply lease",
 	}
 	for _, name := range ok {
 		require.NoError(t, errs[name], name)
@@ -148,6 +148,8 @@ func TestTransactionViewWithoutRows(t *testing.T) {
 	}
 	require.ErrorIs(t, errs["reserve"], model.ErrUnavailable, "a key that keeps disappearing")
 	delete(errs, "reserve")
+	require.ErrorIs(t, errs["acquire dns apply lease"], model.ErrConflict, "no row: another holder's live lease")
+	delete(errs, "acquire dns apply lease")
 	for name, err := range errs {
 		require.ErrorIs(t, err, model.ErrNotFound, name)
 	}
