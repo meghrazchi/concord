@@ -77,7 +77,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `templates.validate` | `template:write` | write | `mjml`/`html`, `subject`, `sample_variables` | rendered HTML, lint warnings, spam score |
 | `domains.get_dns_plan` | `dns:read` | read | `domain` | required records |
 | `domains.verify_dns` | `dns:read` | read | `domain` | per-record status + exact fix |
-| `domains.apply_dns` | `dns:write` | write | `domain`, `dry_run` (default `true`), `confirm?` | per-record change (create, update, unchanged, conflict, skip), previous zone values as **untrusted_content**, checks after a real apply. Writing (`dry_run: false`) needs the user's confirmation |
+| `domains.apply_dns` | `dns:write` | write | `domain`, `dry_run` (default `true`), `confirm?` | per-record change (create, update, unchanged, conflict, skip); record values and previous zone values as **untrusted_content** (the merged SPF and an existing DMARC record are zone content), checks after a real apply. Writing (`dry_run: false`) needs the user's confirmation |
 | `deliverability.health` | `analytics:read` | read | `domain?` | trust tier, rates, breakers, blocklists |
 | `suppressions.check` | `suppression:read` | read | `email` | suppressed?, reason, since |
 | `campaigns.create_draft` | `campaign:draft` | write | `name`, `template_slug`, `audience_id` | `campaign_id` (requires human approval in console to send) |
