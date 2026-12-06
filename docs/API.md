@@ -91,6 +91,19 @@ curl -s https://api.concord.example/v1/send/transactional \
 
 Details and the full record list are in [DNS.md](./DNS.md).
 
+### DNS provider connections
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/dns-providers` | `dns:read` | Enabled providers and the credential fields each needs |
+| `POST /v1/domains/{id}/dns-connection` | `dns:write` | `{"provider":"cloudflare","zone":"acme.com","credentials":{"api_token":"…"}}`; `Idempotency-Key` required; `201`. The token is checked with one read call, then stored encrypted. `zone` is optional (defaults to the registrable domain). `409` when the domain already has a connection |
+| `GET /v1/domains/{id}/dns-connection` | `dns:read` | The connection: provider, zone, `status` (`active`, `failing`), `last_error`, `last_applied_at`. Never the credentials |
+| `GET /v1/dns-connections` | `dns:read` | All connections, paginated |
+| `DELETE /v1/domains/{id}/dns-connection` | `dns:write` | `204`; deletes the stored credentials, leaves published records in place |
+| `POST /v1/domains/{id}/dns-connection/apply` | `dns:write` | Optional body `{"dry_run":true}`. Returns one change per record (`create`, `update`, `unchanged`, `conflict` with a `detail` to fix by hand, `skip` for MX, MTA-STS and TLS-RPT) and, after a real apply, the verification checks |
+
+Credentials are write-only: no response, log or error ever contains them. Provider failures are problems with an extra `dns_provider_error` field (`auth_failed`, `zone_not_found`, `change_rejected` → 400; `rate_limited` → 429; `timeout`, `provider_unavailable` → 503); the provider's own error text is never returned. Apply rules (SPF merge, owned records, conflicts) are in [DNS.md §2](./DNS.md#provider-api-libdns).
+
 ## 5. Webhooks
 
 Register an endpoint with `POST /v1/webhooks` (scope `webhook:write`, `Idempotency-Key` required):

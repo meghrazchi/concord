@@ -45,3 +45,18 @@ Hand-edited DNS causes outages and deliverability failures. Outbound delivery al
 **How replicas share the work.** No leader election: each replica claims due domains through a `SECURITY DEFINER` function owned by `concord_platform` (`FOR UPDATE SKIP LOCKED`, like the outbox claim), and the claim's lease fences the commit. `concord_app` keeps its tenant-only row-level security. Details are in [DNS.md §2](../DNS.md#drift-reconciler).
 
 **Consequences.** DNS lookups now run in the core's pods, which already use the validating resolver. Provider writes, when they arrive, still go through `concord-dns` and come back to the core as verification results.
+
+## Addendum (2026-12-06): provider writes run in the Mail Core
+
+**Decision.** Customer DNS provider connections and their writes (libdns: Cloudflare and Hetzner first) run in the Mail Core (`internal/core/dnsprovider` over the `ports.DNSProviders` port, drivers in `internal/core/dnszone`), not in `concord-dns`. This supersedes the line of the 2026-12-05 addendum that kept provider writes in `concord-dns`. Domain Connect and DKIM rotation are not built yet; where they run will be decided when they are.
+
+**Why.**
+
+- **Credentials stay in one place.** Provider tokens are tenant secrets. Sealing and opening them in the core (the only holder of the key manager and of tenant state, ADR-013) means no service RPC ever returns a decrypted token, and no new cross-tenant service principal is needed. A `concord-dns` executor would need exactly such an RPC.
+- **Synchronous answers.** Connecting checks the token with one read call and an apply returns its per-record result (created, updated, unchanged, conflict, skipped) in the same request, including dry runs. Through `concord-dns` this would be a second hop, or an asynchronous job the API and the MCP tool would have to poll.
+- **The diff needs core state.** The plan, the owned record values (ownership token, DKIM keys), the SPF lookup count and the verification that follows an apply all live in the core already (`domain.Service.Diff`, `Verify`).
+- **Precedent and bounded egress.** The core already makes outbound calls (webhook delivery, the drift loop's DNS lookups). Provider calls go only to the fixed HTTPS endpoints compiled into the drivers; no tenant input chooses a host, so there is no SSRF surface. Every call has a deadline (`CONCORD_DNS_PROVIDER_TIMEOUT`, at most 25 s for the read and writes of one request together).
+
+**Safety rules.** An apply never deletes a record the plan does not own (stale `concord-verify=` tokens, DKIM key records at Concord's selectors, a return-path CNAME pointing elsewhere, and the single SPF record it replaces with its merge). SPF is merged and refused (`conflict`) when there are several SPF records, the record is invalid or `+all`, or the merge would exceed 10 lookups. An existing valid DMARC record is kept. MX, MTA-STS and TLS-RPT records are never written. Writes are per record (exact-match delete, then append) rather than whole-set replacement, because libdns providers disagree on set semantics; when an append fails the deleted records are put back.
+
+**Consequences.** The core needs HTTPS egress to the enabled providers' APIs (network policy). The port keeps the executor replaceable: a future `concord-dns` driver can implement `ports.DNSProviders` without changing the use case. Route 53, Google Cloud DNS, Azure and DigitalOcean are left out for now (Route 53's SDK falls back to ambient AWS credentials, which must never be used for a tenant).
