@@ -562,6 +562,14 @@ var providerMessages = map[model.DNSProviderErrorCode]struct {
 		reason.InvalidArgument,
 		"The DNS provider refused the change. Check the zone for records that conflict with the DNS plan, or publish the plan by hand.",
 	},
+	model.DNSErrIncomplete: {
+		reason.Unavailable,
+		"The DNS provider did not make the whole change, or the zone changed during the apply. The affected records were put back as they were. Apply again.",
+	},
+	model.DNSErrPartial: {
+		reason.InvalidArgument,
+		"The DNS provider made only part of a change and it could not be undone. Check the records named in this error in your zone, then apply again.",
+	},
 	model.DNSErrRateLimited: {reason.RateLimited, "The DNS provider is throttling requests. Retry later."},
 	model.DNSErrTimeout:     {reason.Unavailable, "The DNS provider did not answer in time. Retry later."},
 	model.DNSErrUnavailable: {reason.Unavailable, "The DNS provider is unavailable. Retry later."},

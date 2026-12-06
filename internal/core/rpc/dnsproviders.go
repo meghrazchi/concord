@@ -179,6 +179,8 @@ var providerErrors = map[model.DNSProviderErrorCode]corev1.DNSProviderError{
 	model.DNSErrTimeout:      corev1.DNSProviderError_DNS_PROVIDER_ERROR_TIMEOUT,
 	model.DNSErrUnavailable:  corev1.DNSProviderError_DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE,
 	model.DNSErrRejected:     corev1.DNSProviderError_DNS_PROVIDER_ERROR_CHANGE_REJECTED,
+	model.DNSErrIncomplete:   corev1.DNSProviderError_DNS_PROVIDER_ERROR_CHANGE_INCOMPLETE,
+	model.DNSErrPartial:      corev1.DNSProviderError_DNS_PROVIDER_ERROR_PARTIALLY_APPLIED,
 }
 
 var applyActions = map[model.DNSApplyAction]corev1.DNSApplyAction{

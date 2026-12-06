@@ -133,7 +133,7 @@ Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/d
   | MX, MTA-STS, TLS-RPT | `skip`: they change how the customer receives mail and are never written automatically. |
 
   Conflicts are reported with a plain-language `detail` and never forced. Writes are per record (exact-match delete first, then append); if the append fails, the deleted records are put back.
-- **Failures** carry a stable code, never provider text: `auth_failed`, `zone_not_found`, `change_rejected` (400), `rate_limited` (429), `timeout`, `provider_unavailable` (503), as the problem's `dns_provider_error`. The connection records the last code (`status: failing`) until a later call succeeds.
+- **Failures** carry a stable code, never provider text: `auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` (400), `rate_limited` (429), `timeout`, `provider_unavailable`, `change_incomplete` (503), as the problem's `dns_provider_error`. The connection records the last code (`status: failing`) until a later call succeeds.
 - **Egress.** The core calls the providers' HTTPS APIs at the fixed endpoints of the drivers; the read and writes of one request share `CONCORD_DNS_PROVIDER_TIMEOUT` (default 20 s, at most 25 s).
 
 Not built yet: Domain Connect, CNAME-delegated DKIM, provider auto-repair from the drift loop, and Route 53, Google Cloud DNS, Azure and DigitalOcean.

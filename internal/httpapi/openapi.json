@@ -97,7 +97,7 @@
     "/v1/domains/{id}/dns-connection": {
       "post": {
         "operationId": "connectDNSProvider", "summary": "Connect the domain's DNS provider (dns:write)",
-        "description": "Concord checks the credentials with one read call to the provider, then stores them envelope-encrypted. Credentials are write-only: they are never returned. A domain has at most one connection (409 when it exists; delete it first). Provider failures carry `dns_provider_error` (auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable, change_rejected).",
+        "description": "Concord checks the credentials with one read call to the provider, then stores them envelope-encrypted. Credentials are write-only: they are never returned. A domain has at most one connection (409 when it exists; delete it first). Provider failures carry `dns_provider_error` (auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable, change_rejected, change_incomplete, partially_applied).",
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectDNSProviderRequest" } } } },
         "responses": {
@@ -327,7 +327,7 @@
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
           "reason": { "type": "string", "enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
-          "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected"], "description": "Set on DNS provider failures." }
+          "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." }
         }
       },
       "Stream": { "type": "string", "enum": ["transactional", "marketing"] },
@@ -460,7 +460,7 @@
           "provider": { "type": "string" },
           "zone": { "type": "string" },
           "status": { "type": "string", "enum": ["active", "failing"] },
-          "last_error": { "type": ["string", "null"], "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", null] },
+          "last_error": { "type": ["string", "null"], "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied", null] },
           "last_applied_at": { "type": ["string", "null"], "format": "date-time" },
           "created_at": { "type": ["string", "null"], "format": "date-time" },
           "updated_at": { "type": ["string", "null"], "format": "date-time" }

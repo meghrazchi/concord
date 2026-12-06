@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS dns_provider_connections (
     status             text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'failing')),
     last_error_code    text CHECK (last_error_code IN (
                            'auth_failed', 'zone_not_found', 'rate_limited', 'timeout',
-                           'provider_unavailable', 'change_rejected')),
+                           'provider_unavailable', 'change_rejected', 'change_incomplete',
+                           'partially_applied')),
     last_applied_at    timestamptz,
     created_at         timestamptz NOT NULL,
     updated_at         timestamptz NOT NULL,

@@ -42,12 +42,20 @@ const (
 	// DNSErrRejected: the provider refused a change (4xx other than the
 	// above, for example a record the zone cannot hold).
 	DNSErrRejected DNSProviderErrorCode = "change_rejected"
+	// DNSErrIncomplete: the provider did not make the whole change (a call
+	// stopped partway, or reported success but the zone read back does not
+	// show the change). The affected records were put back as they were.
+	DNSErrIncomplete DNSProviderErrorCode = "change_incomplete"
+	// DNSErrPartial: a change stopped partway and could not be undone; the
+	// zone holds part of it. A person must check the named records.
+	DNSErrPartial DNSProviderErrorCode = "partially_applied"
 )
 
 // Valid reports whether c is a known code.
 func (c DNSProviderErrorCode) Valid() bool {
 	switch c {
-	case DNSErrAuth, DNSErrZoneNotFound, DNSErrRateLimited, DNSErrTimeout, DNSErrUnavailable, DNSErrRejected:
+	case DNSErrAuth, DNSErrZoneNotFound, DNSErrRateLimited, DNSErrTimeout, DNSErrUnavailable, DNSErrRejected,
+		DNSErrIncomplete, DNSErrPartial:
 		return true
 	default:
 		return false
@@ -56,7 +64,7 @@ func (c DNSProviderErrorCode) Valid() bool {
 
 // Temporary reports whether the same call may succeed later unchanged.
 func (c DNSProviderErrorCode) Temporary() bool {
-	return c == DNSErrRateLimited || c == DNSErrTimeout || c == DNSErrUnavailable
+	return c == DNSErrRateLimited || c == DNSErrTimeout || c == DNSErrUnavailable || c == DNSErrIncomplete
 }
 
 // DNSProviderError is a classified provider failure. It carries no
@@ -185,6 +193,24 @@ type ZoneRecord struct {
 	Priority uint16
 	// TTL is the record TTL in seconds.
 	TTL uint32
+}
+
+// Same reports whether r and o are the same record: name and type, the
+// value (CNAME and MX targets and names compared without case and trailing
+// dot) and, for MX, the priority. TTLs are ignored.
+func (r ZoneRecord) Same(o ZoneRecord) bool {
+	host := func(v string) string { return strings.ToLower(strings.TrimSuffix(v, ".")) }
+	if host(r.Name) != host(o.Name) || r.Type != o.Type {
+		return false
+	}
+	switch r.Type {
+	case DNSTypeCNAME:
+		return host(r.Value) == host(o.Value)
+	case DNSTypeMX:
+		return host(r.Value) == host(o.Value) && r.Priority == o.Priority
+	default:
+		return r.Value == o.Value
+	}
 }
 
 // DNSApplyAction is what applying the plan does (or would do) to one record.

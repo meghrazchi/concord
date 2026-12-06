@@ -78,7 +78,7 @@
             },
             "last_error": {
               "type": "string",
-              "description": "auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable or change_rejected; absent while active."
+              "description": "auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable, change_rejected, change_incomplete or partially_applied; absent while active."
             }
           }
         },

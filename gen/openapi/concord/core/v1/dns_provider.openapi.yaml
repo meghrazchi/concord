@@ -497,6 +497,8 @@ components:
         - DNS_PROVIDER_ERROR_TIMEOUT
         - DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE
         - DNS_PROVIDER_ERROR_CHANGE_REJECTED
+        - DNS_PROVIDER_ERROR_CHANGE_INCOMPLETE
+        - DNS_PROVIDER_ERROR_PARTIALLY_APPLIED
       description: DNSProviderError classifies a provider failure.
     concord.core.v1.DNSRecord:
       type: object

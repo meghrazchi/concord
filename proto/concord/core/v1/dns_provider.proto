@@ -67,6 +67,13 @@ enum DNSProviderError {
   DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE = 5;
   // The provider refused a change.
   DNS_PROVIDER_ERROR_CHANGE_REJECTED = 6;
+  // The provider did not make the whole change (a call stopped partway, or
+  // the zone read back does not show it); the affected records were put
+  // back as they were. Retry.
+  DNS_PROVIDER_ERROR_CHANGE_INCOMPLETE = 7;
+  // A change stopped partway and could not be undone: the zone holds part
+  // of it. Check the records named in the error, then apply again.
+  DNS_PROVIDER_ERROR_PARTIALLY_APPLIED = 8;
 }
 
 // DNSApplyAction is what applying the plan does to one record.

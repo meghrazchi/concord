@@ -441,7 +441,10 @@ func TestProviderFailureMapping(t *testing.T) {
 	f := newFixture(t)
 	for _, code := range []model.DNSProviderErrorCode{
 		model.DNSErrAuth, model.DNSErrZoneNotFound, model.DNSErrRejected, model.DNSErrRateLimited, model.DNSErrTimeout, model.DNSErrUnavailable,
+		model.DNSErrIncomplete, model.DNSErrPartial,
 	} {
+		require.True(t, code.Valid(), code)
+		require.Contains(t, providerMessages, code, "every code has a caller message")
 		err := f.svc.providerFailure(t.Context(), f.orgA, f.domA.ID, "test", fmt.Errorf("wrapped: %w", &model.DNSProviderError{Code: code}))
 		rej := rejection(t, err)
 		assert.Equal(t, string(code), rej.Metadata[MetadataErrorCode])

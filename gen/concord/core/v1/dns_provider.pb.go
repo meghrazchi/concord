@@ -93,6 +93,13 @@ const (
 	DNSProviderError_DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE DNSProviderError = 5
 	// The provider refused a change.
 	DNSProviderError_DNS_PROVIDER_ERROR_CHANGE_REJECTED DNSProviderError = 6
+	// The provider did not make the whole change (a call stopped partway, or
+	// the zone read back does not show it); the affected records were put
+	// back as they were. Retry.
+	DNSProviderError_DNS_PROVIDER_ERROR_CHANGE_INCOMPLETE DNSProviderError = 7
+	// A change stopped partway and could not be undone: the zone holds part
+	// of it. Check the records named in the error, then apply again.
+	DNSProviderError_DNS_PROVIDER_ERROR_PARTIALLY_APPLIED DNSProviderError = 8
 )
 
 // Enum value maps for DNSProviderError.
@@ -105,6 +112,8 @@ var (
 		4: "DNS_PROVIDER_ERROR_TIMEOUT",
 		5: "DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE",
 		6: "DNS_PROVIDER_ERROR_CHANGE_REJECTED",
+		7: "DNS_PROVIDER_ERROR_CHANGE_INCOMPLETE",
+		8: "DNS_PROVIDER_ERROR_PARTIALLY_APPLIED",
 	}
 	DNSProviderError_value = map[string]int32{
 		"DNS_PROVIDER_ERROR_UNSPECIFIED":          0,
@@ -114,6 +123,8 @@ var (
 		"DNS_PROVIDER_ERROR_TIMEOUT":              4,
 		"DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE": 5,
 		"DNS_PROVIDER_ERROR_CHANGE_REJECTED":      6,
+		"DNS_PROVIDER_ERROR_CHANGE_INCOMPLETE":    7,
+		"DNS_PROVIDER_ERROR_PARTIALLY_APPLIED":    8,
 	}
 )
 
@@ -1262,7 +1273,7 @@ const file_concord_core_v1_dns_provider_proto_rawDesc = "" +
 	"\x13DNSConnectionStatus\x12%\n" +
 	"!DNS_CONNECTION_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cDNS_CONNECTION_STATUS_ACTIVE\x10\x01\x12!\n" +
-	"\x1dDNS_CONNECTION_STATUS_FAILING\x10\x02*\x9b\x02\n" +
+	"\x1dDNS_CONNECTION_STATUS_FAILING\x10\x02*\xef\x02\n" +
 	"\x10DNSProviderError\x12\"\n" +
 	"\x1eDNS_PROVIDER_ERROR_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDNS_PROVIDER_ERROR_AUTH_FAILED\x10\x01\x12%\n" +
@@ -1270,7 +1281,9 @@ const file_concord_core_v1_dns_provider_proto_rawDesc = "" +
 	"\x1fDNS_PROVIDER_ERROR_RATE_LIMITED\x10\x03\x12\x1e\n" +
 	"\x1aDNS_PROVIDER_ERROR_TIMEOUT\x10\x04\x12+\n" +
 	"'DNS_PROVIDER_ERROR_PROVIDER_UNAVAILABLE\x10\x05\x12&\n" +
-	"\"DNS_PROVIDER_ERROR_CHANGE_REJECTED\x10\x06*\xc6\x01\n" +
+	"\"DNS_PROVIDER_ERROR_CHANGE_REJECTED\x10\x06\x12(\n" +
+	"$DNS_PROVIDER_ERROR_CHANGE_INCOMPLETE\x10\a\x12(\n" +
+	"$DNS_PROVIDER_ERROR_PARTIALLY_APPLIED\x10\b*\xc6\x01\n" +
 	"\x0eDNSApplyAction\x12 \n" +
 	"\x1cDNS_APPLY_ACTION_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17DNS_APPLY_ACTION_CREATE\x10\x01\x12\x1b\n" +

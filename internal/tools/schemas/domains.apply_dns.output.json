@@ -19,7 +19,7 @@
         "provider": {"type": "string", "description": "Provider name, for example cloudflare."},
         "zone": {"type": "string", "description": "Provider zone holding the domain."},
         "status": {"type": "string", "description": "active or failing."},
-        "last_error": {"type": "string", "description": "auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable or change_rejected; absent while active."}
+        "last_error": {"type": "string", "description": "auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable, change_rejected, change_incomplete or partially_applied; absent while active."}
       }
     },
     "dry_run": {"type": "boolean", "description": "True when nothing was written."},
