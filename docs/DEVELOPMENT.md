@@ -258,7 +258,8 @@ The pre-commit hook runs formatters and fast linters on changed files; the pre-p
 1. `go run ./cmd/concordctl migrate create <name>` creates a goose file in `internal/core/store/postgres/migrations`.
 2. Follow expand/contract: this release adds; a later release removes. Set `lock_timeout`, create indexes `CONCURRENTLY`, and never rewrite a large table in one statement. A concurrent index build runs without `lock_timeout` and first drops an invalid leftover of itself; `migrate up` fails while any index is invalid.
 3. New tenant tables need `org_id`, an index on it, and the RLS policy in the same migration.
-4. Add queries in `internal/core/store/postgres/queries/*.sql`, then `make generate`.
+4. Number it above the highest migration on `develop` when the branch merges, not when it starts. goose refuses to apply a migration numbered below the database's current version, so a branch that lands after another branch's higher-numbered migrations would block the rollout. `scripts/check-migration-order.sh` (preflight and CI) fails such a branch and duplicate versions; renumber the files and rebase.
+5. Add queries in `internal/core/store/postgres/queries/*.sql`, then `make generate`.
 
 ### Add a pre-send policy gate
 

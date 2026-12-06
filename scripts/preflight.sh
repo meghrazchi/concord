@@ -84,6 +84,8 @@ if touches '^internal/core/store/postgres/migrations/|^\.github/workflows/ci\.ym
     "$tool" squawk internal/core/store/postgres/migrations/*.sql
   }
   step "squawk (migrations)" migrations_linted
+  # goose refuses migrations numbered below the database's version.
+  step "migration order" "$root/scripts/check-migration-order.sh" "$base"
 fi
 if touches '^internal/core/store/postgres/(migrations|queries|storedb)/|^sqlc\.yaml$'; then
   step "sqlc code is current" sh -c 'go tool sqlc vet && go tool sqlc generate && git diff --exit-code -- internal/core/store/postgres/storedb/'
