@@ -154,15 +154,17 @@ func (a *API) verifyDomain(w http.ResponseWriter, r *http.Request) {
 		Checks []dnsCheckJSON `json:"checks"`
 	}{
 		Domain: toDomain(res.GetDomain()),
-		Checks: mapSlice(res.GetChecks(), func(c *corev1.DNSRecordCheck) dnsCheckJSON {
-			obs := c.GetObservedValues()
-			if obs == nil {
-				obs = []string{}
-			}
-			return dnsCheckJSON{
-				Record: toRecord(c.GetRecord()), Status: enumName(c.GetStatus().String(), "DNS_CHECK_STATUS_"),
-				Observed: obs, Fix: c.GetFix(), CheckedAt: rfc3339(c.GetCheckTime()),
-			}
-		}),
+		Checks: mapSlice(res.GetChecks(), toCheck),
 	})
+}
+
+func toCheck(c *corev1.DNSRecordCheck) dnsCheckJSON {
+	obs := c.GetObservedValues()
+	if obs == nil {
+		obs = []string{}
+	}
+	return dnsCheckJSON{
+		Record: toRecord(c.GetRecord()), Status: enumName(c.GetStatus().String(), "DNS_CHECK_STATUS_"),
+		Observed: obs, Fix: c.GetFix(), CheckedAt: rfc3339(c.GetCheckTime()),
+	}
 }

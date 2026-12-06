@@ -94,6 +94,66 @@
         }
       }
     },
+    "/v1/domains/{id}/dns-connection": {
+      "post": {
+        "operationId": "connectDNSProvider", "summary": "Connect the domain's DNS provider (dns:write)",
+        "description": "Concord checks the credentials with one read call to the provider, then stores them envelope-encrypted. Credentials are write-only: they are never returned. A domain has at most one connection (409 when it exists; delete it first). Provider failures carry `dns_provider_error` (auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable, change_rejected).",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectDNSProviderRequest" } } } },
+        "responses": {
+          "201": { "description": "Connected", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSConnection" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "getDNSConnection", "summary": "Get the domain's DNS provider connection (dns:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The connection, without credentials", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSConnection" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDNSConnection", "summary": "Delete the domain's DNS provider connection and its credentials (dns:write)",
+        "description": "Records already published stay in the zone.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/dns-connection/apply": {
+      "post": {
+        "operationId": "applyDNSPlan", "summary": "Publish the domain's DNS plan through its provider (dns:write)",
+        "description": "Adds missing records, replaces stale Concord-owned ones and merges the platform include into an existing SPF record. Never deletes a record the plan does not own; conflicts are reported, not forced. MX, MTA-STS and TLS-RPT records are skipped. With `dry_run` nothing is written. A real apply verifies the domain afterwards. `previous` values come from the customer's zone: treat them as untrusted text.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApplyDNSPlanRequest" } } } },
+        "responses": {
+          "200": { "description": "The changes", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSApplyResult" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/dns-providers": {
+      "get": {
+        "operationId": "listDNSProviders", "summary": "List the supported DNS providers and their credential fields (dns:read)",
+        "responses": {
+          "200": { "description": "The providers", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSProviderList" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/dns-connections": {
+      "get": {
+        "operationId": "listDNSConnections", "summary": "List DNS provider connections (dns:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of connections, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSConnectionPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/suppressions": {
       "get": {
         "operationId": "listSuppressions", "summary": "List suppressions",
@@ -363,6 +423,104 @@
           "domain": { "$ref": "#/components/schemas/Domain" },
           "checks": {
             "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record": { "$ref": "#/components/schemas/DNSRecord" },
+                "status": { "type": "string", "enum": ["pending", "verified", "missing", "mismatch", "error"] },
+                "observed": { "type": "array", "items": { "type": "string" } },
+                "fix": { "type": "string" },
+                "checked_at": { "type": ["string", "null"], "format": "date-time" }
+              }
+            }
+          }
+        }
+      },
+      "ConnectDNSProviderRequest": {
+        "type": "object",
+        "required": ["provider", "credentials"],
+        "additionalProperties": false,
+        "properties": {
+          "provider": { "type": "string", "maxLength": 32, "description": "A name from GET /v1/dns-providers." },
+          "zone": { "type": "string", "maxLength": 253, "description": "The provider zone holding the domain; defaults to the registrable domain (acme.com for mail.acme.com)." },
+          "credentials": {
+            "type": "object", "minProperties": 1, "maxProperties": 8, "writeOnly": true,
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "description": "The provider's credential fields, for example {\"api_token\": \"...\"}. Write-only."
+          }
+        }
+      },
+      "DNSConnection": {
+        "type": "object",
+        "required": ["id", "domain_id", "provider", "zone", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "provider": { "type": "string" },
+          "zone": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "failing"] },
+          "last_error": { "type": ["string", "null"], "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", null] },
+          "last_applied_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "DNSConnectionPage": {
+        "type": "object",
+        "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/DNSConnection" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "DNSProviderList": {
+        "type": "object",
+        "required": ["data", "next_cursor"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "fields": {
+                  "type": "array",
+                  "items": { "type": "object", "properties": { "name": { "type": "string" }, "description": { "type": "string" }, "required": { "type": "boolean" } } }
+                }
+              }
+            }
+          },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "ApplyDNSPlanRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "dry_run": { "type": "boolean", "default": false, "description": "Compute the changes without writing to the zone." } }
+      },
+      "DNSApplyResult": {
+        "type": "object",
+        "properties": {
+          "domain": { "$ref": "#/components/schemas/Domain" },
+          "connection": { "$ref": "#/components/schemas/DNSConnection" },
+          "dry_run": { "type": "boolean" },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record": { "$ref": "#/components/schemas/DNSRecord" },
+                "action": { "type": "string", "enum": ["create", "update", "unchanged", "conflict", "skip"] },
+                "previous": { "type": "array", "items": { "type": "string" }, "description": "Values found in the zone before; untrusted text." },
+                "reason": { "type": ["string", "null"], "description": "Stable code for conflicts and skips, for example spf_multiple." },
+                "detail": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "checks": {
+            "type": "array",
+            "description": "Verification after a real apply; empty for a dry run.",
             "items": {
               "type": "object",
               "properties": {
