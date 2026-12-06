@@ -16,6 +16,11 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - Usage aggregator in the Mail Core (`CONCORD_USAGE_AGGREGATOR`, `_INTERVAL`, `_BATCH`). Every replica may run it. Each pass claims unmetered `messages` and `message_events` rows (`SKIP LOCKED`), stamps `metered_at` and adds them to `usage_daily` in one statement, so each row is counted exactly once. Rows written before the migration are metered on the first passes. Sandbox messages (`concord_test_` keys) and their events are not counted. Metrics: `concord_usage_metered_total{kind}`, `concord_usage_meter_failures_total` and `concord_usage_meter_duration_seconds` (no organization label).
 - `UsageService.GetUsage`, `GET /v1/usage?from=&to=&stream=` and the read-only MCP tool `usage.get`, with the new `usage:read` scope. Ranges are bounded to 366 days and default to the last 30 days.
 - `usage.Service.Totals`: an organization's day and month-to-date totals, for the quota gate and billing. Policy behaviour is unchanged.
+- DNS provider automation (ADR-016 addendum 2026-12-06, docs/DNS.md §2): customers connect the DNS provider that hosts a domain's zone (Cloudflare or Hetzner, through libdns) and Concord publishes the domain's DNS plan there. `DNSProviderService` in the Mail Core; REST `GET /v1/dns-providers`, `GET /v1/dns-connections`, `POST`/`GET`/`DELETE /v1/domains/{id}/dns-connection` and `POST /v1/domains/{id}/dns-connection/apply` (with a dry run); and the `domains.apply_dns` MCP tool (`dns:write`, dry run by default, confirmation before writing).
+- Credentials are checked with one read call, sealed by the key manager and never returned or logged; provider failures surface only as a stable code (`dns_provider_error` in REST problems).
+- Apply is idempotent and never deletes a record Concord does not own. SPF is merged into the existing record (refused as a conflict when there are several SPF records, `+all`, an invalid record, or more than 10 lookups); an existing DMARC record is kept; MX, MTA-STS and TLS-RPT are never written.
+- Migration `00009_dns_provider_connections` adds `dns_provider_connections` under tenant row-level security.
+- `CONCORD_DNS_PROVIDERS` (default `cloudflare,hetzner`) and `CONCORD_DNS_PROVIDER_TIMEOUT` (default `20s`).
 
 ### Security
 

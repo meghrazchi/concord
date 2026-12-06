@@ -56,7 +56,7 @@ D("concord.example", REG, DnsProvider(CF), DefaultTTL(300),
 
 ---
 
-## 2. Customer domain lifecycle (Mail Core reconciler, `concord-dns` provider writes)
+## 2. Customer domain lifecycle (Mail Core reconciler and provider writes)
 
 ```mermaid
 stateDiagram-v2
@@ -76,7 +76,7 @@ stateDiagram-v2
 
 ### Drift reconciler
 
-The verification and drift loop of `concord-dns` runs **inside the Mail Core** (`internal/core/domain.Reconciler`, started with the outbox relay; [ADR-016 addendum](./adr/ADR-016-dns-automation-libdns-dnscontrol-dnssec.md#addendum-2026-12-05-the-drift-loop-runs-in-the-mail-core)). The Mail Core owns domain state (ADR-013), so the loop needs no cross-tenant RPC or service principal. `concord-dns` stays the home of provider writes (libdns, Domain Connect).
+The verification and drift loop of `concord-dns` runs **inside the Mail Core** (`internal/core/domain.Reconciler`, started with the outbox relay; [ADR-016 addendum](./adr/ADR-016-dns-automation-libdns-dnscontrol-dnssec.md#addendum-2026-12-05-the-drift-loop-runs-in-the-mail-core)). The Mail Core owns domain state (ADR-013), so the loop needs no cross-tenant RPC or service principal. Provider writes run in the core too ([Provider API](#provider-api-libdns), [ADR-016 addendum 2026-12-06](./adr/ADR-016-dns-automation-libdns-dnscontrol-dnssec.md#addendum-2026-12-06-provider-writes-run-in-the-mail-core)).
 
 - **Claim, not leader election.** Every replica runs the loop. Each pass claims due domains through `concord_claim_domain_checks` (`FOR UPDATE SKIP LOCKED`), a `SECURITY DEFINER` function owned by `concord_platform` that can only move `next_check_at` forward. The claim is a lease (2 min) written to `next_check_at`. The check result is committed only while that lease still holds (the lease is the fencing token), so a replica that stalls past its lease commits nothing.
 - **Schedule.** A domain is due when `next_check_at` is empty or past. After a check:
@@ -113,9 +113,30 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 
 ### Write modes
 
-1. **Provider API (libdns):** the customer pastes a zone-scoped token (Cloudflare "Zone.DNS Edit" on one zone, Route 53 IAM policy restricted to one hosted zone…). `concord-dns` computes a **diff** and only creates or updates Concord-owned records. SPF is **merged**, never overwritten, and the merged record is validated to ≤ 10 DNS lookups before writing.
-2. **Domain Connect:** for supporting registrars, a signed template is applied after the customer gives consent.
+1. **Provider API (libdns):** the customer connects the provider that hosts the zone with a zone-scoped token, and Concord publishes the plan there. See [Provider API](#provider-api-libdns) below.
+2. **Domain Connect** (not built yet): for supporting registrars, a signed template is applied after the customer gives consent.
 3. **Manual:** the console, API, and the `domains.get_dns_plan` MCP tool return the exact records. `domains.verify_dns` explains each mismatch in plain language.
+
+### Provider API (libdns)
+
+Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/dnszone`): `DNSProviderService` over ConnectRPC, the REST endpoints in [API.md](./API.md#dns-provider-connections) and the `domains.apply_dns` MCP tool.
+
+- **Providers.** `cloudflare` (an API token with Zone → DNS → Edit on the one zone) and `hetzner` (a Hetzner Cloud API token of the project that holds the zone, read and write). `CONCORD_DNS_PROVIDERS` selects them; `memory` is an in-process provider for development and tests. `GET /v1/dns-providers` lists the enabled providers and the credential fields each needs.
+- **Connect.** `POST /v1/domains/{id}/dns-connection` with `{"provider", "zone"?, "credentials"}`. The zone defaults to the registrable domain (`acme.com` for `mail.acme.com`) and must be the domain or a parent. Concord reads the zone once to prove the token works, then seals the credentials with the key manager (bound to the organization, connection and provider) and stores them in `dns_provider_connections` (one connection per domain, row-level security like every tenant table). Credentials are **write-only**: never returned, logged, or put in errors. Needs `CONCORD_KEYS_DRIVER`.
+- **Apply.** `POST /v1/domains/{id}/dns-connection/apply` (`{"dry_run": true}` to preview) reads the zone, computes one change per plan record and, unless it is a dry run, deletes the stale records Concord owns and appends the missing ones, then verifies the domain. Running it again changes nothing.
+
+  | Record | What apply does |
+  | :--- | :--- |
+  | Ownership, DKIM, return path | Create when missing; replace only Concord's own stale value (a `concord-verify=` token, a DKIM key record at Concord's selector, a return-path CNAME). Other records at those names are kept. A TXT name that holds a CNAME, or a return-path name that holds other records, is a `conflict`. |
+  | SPF | Merge `include:<platform>` into the existing record before its `all`/`redirect` (other terms untouched), or create one. `conflict` when there are several SPF records, the record is invalid or `+all`, or the merged record would need more than 10 lookups (or the lookups cannot be counted now). |
+  | DMARC | Create when missing; an existing valid record is kept (it may be stricter than Concord's `p=none`); several or invalid records are a `conflict`. |
+  | MX, MTA-STS, TLS-RPT | `skip`: they change how the customer receives mail and are never written automatically. |
+
+  Conflicts are reported with a plain-language `detail` and never forced. Writes are per record, one record set (name and type) at a time: exact-match delete first, then append, and the zone is read back after each step because providers write one record per API call and some report deletes they did not make. A set that did not change as asked is undone (records it added are removed, records it deleted are put back) and the apply fails with `change_incomplete`; if the undo fails too, it fails with `partially_applied` and names the record set to check. An SPF record is never added at a name that already holds one. Applies of one domain are serialized across replicas by a per-domain lease (`dns_apply_leases`); a second apply while one runs is refused with 503 and `retry_after` (dry runs write nothing and take no lease).
+- **Failures** carry a stable code, never provider text: `auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` (400), `rate_limited` (429), `timeout`, `provider_unavailable`, `change_incomplete` (503), as the problem's `dns_provider_error`. The connection records the last code (`status: failing`) until a later call succeeds.
+- **Egress.** The core calls the providers' HTTPS APIs at the fixed endpoints of the drivers; the read and writes of one request share `CONCORD_DNS_PROVIDER_TIMEOUT` (default 20 s, at most 25 s).
+
+Not built yet: Domain Connect, CNAME-delegated DKIM, provider auto-repair from the drift loop, and Route 53, Google Cloud DNS, Azure and DigitalOcean.
 
 ### Verification rules
 

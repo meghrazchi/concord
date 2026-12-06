@@ -140,18 +140,19 @@ type Store struct {
 }
 
 var (
-	_ ports.OrganizationStore = (*view)(nil)
-	_ ports.CredentialStore   = (*view)(nil)
-	_ ports.DomainStore       = (*view)(nil)
-	_ ports.SuppressionStore  = (*view)(nil)
-	_ ports.MessageStore      = (*view)(nil)
-	_ ports.IdempotencyStore  = (*view)(nil)
-	_ ports.AuditStore        = (*view)(nil)
-	_ ports.OutboxStore       = (*view)(nil)
-	_ ports.WebhookStore      = (*view)(nil)
-	_ ports.UsageStore        = (*view)(nil)
-	_ ports.Transactor        = (*Store)(nil)
-	_ ports.Pinger            = (*Store)(nil)
+	_ ports.OrganizationStore  = (*view)(nil)
+	_ ports.CredentialStore    = (*view)(nil)
+	_ ports.DomainStore        = (*view)(nil)
+	_ ports.SuppressionStore   = (*view)(nil)
+	_ ports.MessageStore       = (*view)(nil)
+	_ ports.IdempotencyStore   = (*view)(nil)
+	_ ports.AuditStore         = (*view)(nil)
+	_ ports.OutboxStore        = (*view)(nil)
+	_ ports.WebhookStore       = (*view)(nil)
+	_ ports.UsageStore         = (*view)(nil)
+	_ ports.DNSConnectionStore = (*view)(nil)
+	_ ports.Transactor         = (*Store)(nil)
+	_ ports.Pinger             = (*Store)(nil)
 )
 
 // New returns a Store over pool. The caller owns the pool and closes it.

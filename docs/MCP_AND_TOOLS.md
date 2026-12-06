@@ -77,6 +77,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `templates.validate` | `template:write` | write | `mjml`/`html`, `subject`, `sample_variables` | rendered HTML, lint warnings, spam score |
 | `domains.get_dns_plan` | `dns:read` | read | `domain` | required records |
 | `domains.verify_dns` | `dns:read` | read | `domain` | per-record status + exact fix |
+| `domains.apply_dns` | `dns:write` | write | `domain`, `dry_run` (default `true`), `confirm?` | per-record change (create, update, unchanged, conflict, skip); record values and previous zone values as **untrusted_content** (the merged SPF and an existing DMARC record are zone content), checks after a real apply. Writing (`dry_run: false`) needs the user's confirmation |
 | `deliverability.health` | `analytics:read` | read | `domain?` | trust tier, rates, breakers, blocklists |
 | `suppressions.check` | `suppression:read` | read | `email` | suppressed?, reason, since |
 | `usage.get` | `usage:read` | read | `from?`, `to?` (`YYYY-MM-DD`, ≤ 366 days), `stream?` | metered counters per UTC day and stream, totals |
@@ -92,7 +93,7 @@ Schemas are generated from `proto/concord/core/v1` and checked as golden files i
 4. **Prompt-injection hygiene:** email content is returned as plain text inside an `untrusted_content` field, with a note telling the model not to follow instructions in it. Length is capped and HTML stripped. Send tools only accept explicit recipients from arguments, never "reply to whoever is in this email" style indirection.
 5. **Same policy as every other path:** all sends pass the Mail Core gates in [DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking).
 6. **Audit:** every tool call is written to `audit_logs` (`actor_type = mcp_token`, tool, argument hash, result code) and is visible in the console.
-7. **Elicitation:** for MCP clients that support it, `send.transactional` to more than 10 recipients asks the user for confirmation before executing.
+7. **Elicitation:** for MCP clients that support it, `send.transactional` to more than 10 recipients and `domains.apply_dns` with `dry_run: false` ask the user for confirmation before executing (other clients must pass `"confirm": true` after asking).
 
 ## 5. Errors
 

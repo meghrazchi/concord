@@ -188,6 +188,8 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_ORG_HOURLY_LIMIT`, `CONCORD_MCP_HOURLY_BUDGET`, `CONCORD_PROBATION_DAILY_CAP` | policy defaults | Recipient limits per organization per hour, per MCP key per hour, and per day for organizations on probation (0 keeps the default) |
 | `CONCORD_DNS_SPF_INCLUDE`, `CONCORD_DNS_RETURN_PATH_HOST`, `CONCORD_DNS_DMARC_RUA` | platform defaults | Shape the DNS plan given to customer domains |
 | `CONCORD_WEBHOOK_ALLOW_INSECURE` | `false` | Accept `http://` webhook endpoints and loopback, private, CGNAT and unique-local addresses, so a receiver on `localhost` works in development. Link-local (cloud metadata) and other reserved ranges stay blocked. Rejected when `CONCORD_ENV=prod`. Webhooks are enabled only when `CONCORD_KEYS_DRIVER` is set (signing secrets are sealed) |
+| `CONCORD_DNS_PROVIDERS` | `cloudflare,hetzner` | DNS providers customers may connect for automatic DNS ([DNS.md §2](./DNS.md#provider-api-libdns)), comma-separated: `cloudflare`, `hetzner`, or `memory` (in-process, development only, rejected when `CONCORD_ENV=prod`, cannot be combined). Empty disables provider connections. Needs `CONCORD_KEYS_DRIVER` (credentials are sealed); the core then needs HTTPS egress to the providers' APIs |
+| `CONCORD_DNS_PROVIDER_TIMEOUT` | `20s` | Bounds the provider calls of one connect or apply request together (1s to 25s, so an apply fits concord-api's 30 s write timeout) |
 | `CONCORD_DNS_RECONCILE` | `true` | Runs the DNS drift reconciler in this replica ([DNS.md §2](./DNS.md#drift-reconciler)). The local stack sets `false` because the seed domain does not resolve |
 | `CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL`, `CONCORD_DNS_RECONCILE_RETRY_MIN`, `CONCORD_DNS_RECONCILE_RETRY_MAX`, `CONCORD_DNS_RECONCILE_PENDING_EXPIRY` | `6h`, `1m`, `1h`, `168h` | Drift-check period of healthy domains; the doubling retry wait of pending and degraded domains; how long a pending domain is polled. 0 keeps the default; `RETRY_MIN` ≤ `RETRY_MAX` ≤ `ACTIVE_INTERVAL` |
 | `CONCORD_DNS_RECONCILE_POLL_INTERVAL`, `CONCORD_DNS_RECONCILE_CONCURRENCY` | `30s`, `4` | Idle wait between claims and domains checked at once per replica (1 to 64) |
@@ -275,7 +277,12 @@ Follow the [`deliverability` skill](../.claude/skills/deliverability/SKILL.md): 
 
 ### Add a DNS provider
 
-Implement the libdns interface wrapper in `internal/dnsctl/providers`, add it to the contract test suite (it runs against PowerDNS locally and a real test zone nightly), and document the token scope the customer must grant.
+Customer DNS providers are libdns drivers behind `ports.DNSProviders` (ADR-016 addendum 2026-12-06):
+
+1. Add a `Factory` in `internal/core/dnszone/libdnszone` (see `cloudflare.go`, `hetzner.go`): the credential fields (`ports.DNSCredentialField`, with the exact token permissions in the description), `New` building the libdns provider from validated credentials (inject the given `*http.Client` when the library allows it, and never fall back to environment variables or ambient cloud credentials), `Classify` mapping the library's errors to `model.DNSProviderErrorCode` without keeping their text, and a TXT codec when the provider quotes or splits values.
+2. Run it through `porttest.RunDNSZoneClientSuite` against an `httptest` fake of the provider's API (see `fakes_test.go`), and add classification and never-echo tests (credentials and provider text must not appear in errors).
+3. Add the name to `dnsProviderNames` and `buildDNSProviders` in `internal/core/app/dnsproviders.go`, and document it in [DNS.md §2](./DNS.md#provider-api-libdns) and the `CONCORD_DNS_PROVIDERS` row above.
+4. Allow the provider's API host in the core's egress policy.
 
 ## 7. Debugging
 

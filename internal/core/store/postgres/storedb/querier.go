@@ -13,6 +13,9 @@ import (
 type Querier interface {
 	AcceptInvitation(ctx context.Context, arg AcceptInvitationParams) (AcceptInvitationRow, error)
 	AckOutbox(ctx context.Context, arg AckOutboxParams) (int64, error)
+	// Takes the lease when it is free, expired or already the holder's. Zero
+	// rows: another holder's lease is live.
+	AcquireDNSApplyLease(ctx context.Context, arg AcquireDNSApplyLeaseParams) (int64, error)
 	AddGlobalSuppression(ctx context.Context, arg AddGlobalSuppressionParams) (int64, error)
 	AddMembership(ctx context.Context, arg AddMembershipParams) error
 	// Blocking order (ports.SuppressionStore.FindSuppression): the tenant's entry
@@ -45,6 +48,7 @@ type Querier interface {
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
 	CreateCredential(ctx context.Context, arg CreateCredentialParams) error
+	CreateDNSConnection(ctx context.Context, arg CreateDNSConnectionParams) error
 	CreateDomain(ctx context.Context, arg CreateDomainParams) error
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) error
 	CreateMessage(ctx context.Context, arg CreateMessageParams) error
@@ -59,6 +63,7 @@ type Querier interface {
 	CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEndpointParams) error
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams) error
+	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
@@ -72,6 +77,7 @@ type Querier interface {
 	GetCredential(ctx context.Context, arg GetCredentialParams) (Credential, error)
 	// Cross-tenant through the SECURITY DEFINER function (authentication).
 	GetCredentialByKeyID(ctx context.Context, keyID string) (Credential, error)
+	GetDNSConnection(ctx context.Context, arg GetDNSConnectionParams) (DnsProviderConnection, error)
 	GetDomain(ctx context.Context, arg GetDomainParams) (Domain, error)
 	GetDomainByName(ctx context.Context, arg GetDomainByNameParams) (Domain, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
@@ -92,6 +98,7 @@ type Querier interface {
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
 	ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([]ListDNSChecksRow, error)
+	ListDNSConnections(ctx context.Context, arg ListDNSConnectionsParams) ([]DnsProviderConnection, error)
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
 	ListIdentityEvents(ctx context.Context, arg ListIdentityEventsParams) ([]IdentityEvent, error)
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
@@ -131,6 +138,7 @@ type Querier interface {
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.
 	RecordWebhookEndpointHealth(ctx context.Context, arg RecordWebhookEndpointHealthParams) (WebhookEndpoint, error)
+	ReleaseDNSApplyLease(ctx context.Context, arg ReleaseDNSApplyLeaseParams) error
 	ReleaseIdempotencyKey(ctx context.Context, arg ReleaseIdempotencyKeyParams) (int64, error)
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
 	RemoveMember(ctx context.Context, arg RemoveMemberParams) error
@@ -151,6 +159,7 @@ type Querier interface {
 	SetTenant(ctx context.Context, arg SetTenantParams) error
 	TouchCredential(ctx context.Context, arg TouchCredentialParams) (int64, error)
 	TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error)
+	UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (Domain, error)
 	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
 	UserExists(ctx context.Context, id uuid.UUID) (bool, error)

@@ -38,17 +38,21 @@ func NormalizeDomain(name string) (string, error) {
 	if err != nil {
 		return "", Invalid("domain", "not a valid internationalized domain name")
 	}
-	ascii = strings.ToLower(ascii)
+	// IDNA mapping can remove characters (a soft hyphen after the trailing
+	// dot), so the trailing dot is trimmed again on the result: the output
+	// must normalize to itself.
+	ascii = strings.TrimSuffix(strings.ToLower(ascii), ".")
 	if !strings.Contains(ascii, ".") {
 		return "", Invalid("domain", "must have at least two labels")
 	}
-	// Mapping can empty a label (a soft hyphen is removed), leaving "a." or
-	// "a..b", and can yield an A-label that does not pass validation as
-	// itself (it decodes to a label the rules refuse): refuse both, so a
-	// normalized name always normalizes to itself.
+	// Mapping can also empty an inner label (a soft hyphen is removed),
+	// leaving "a..b": refuse it.
 	if slices.Contains(strings.Split(ascii, "."), "") {
 		return "", Invalid("domain", "must not have an empty label")
 	}
+	// ToASCII does not validate every label it encodes (combining marks can
+	// yield an A-label that fails the label rules when decoded), so the
+	// result must convert to itself: the output always normalizes to itself.
 	if again, err := idnaProfile.ToASCII(ascii); err != nil || !strings.EqualFold(again, ascii) {
 		return "", Invalid("domain", "not a valid internationalized domain name")
 	}

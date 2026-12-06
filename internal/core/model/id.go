@@ -132,6 +132,7 @@ const (
 	PrefixUser        = "usr"
 	PrefixSession     = "ses"
 	PrefixInvitation  = "inv"
+	PrefixDNSConn     = "dnc"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -338,4 +339,20 @@ func ParseInvitationID(s string) (InvitationID, error) {
 // UUID returns the underlying UUID.
 func (id InvitationID) UUID() (UUID, error) {
 	return parseID(PrefixInvitation, "invitation_id", string(id))
+}
+
+// DNSConnectionID identifies a DNS provider connection ("dnc_...").
+type DNSConnectionID string
+
+// NewDNSConnectionID formats u as a DNSConnectionID.
+func NewDNSConnectionID(u UUID) DNSConnectionID { return DNSConnectionID(formatID(PrefixDNSConn, u)) }
+
+// ParseDNSConnectionID validates s and returns it as a DNSConnectionID.
+func ParseDNSConnectionID(s string) (DNSConnectionID, error) {
+	return parseTyped[DNSConnectionID](PrefixDNSConn, "connection_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id DNSConnectionID) UUID() (UUID, error) {
+	return parseID(PrefixDNSConn, "connection_id", string(id))
 }

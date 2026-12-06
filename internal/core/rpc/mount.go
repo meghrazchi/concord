@@ -30,6 +30,13 @@ const DefaultReadMaxBytes = 40 << 20
 // per request.
 const IdentityReadMaxBytes = 1 << 20
 
+// DNSProviderWriteTimeout is the write deadline of a DNSProviderService
+// request. It replaces the server-wide WriteTimeout for that route only:
+// an apply makes several calls to a third-party DNS API (each bounded by
+// CONCORD_DNS_PROVIDER_TIMEOUT, at most 25 s), may restore deleted records,
+// and then verifies the domain.
+const DNSProviderWriteTimeout = 2*time.Minute + 30*time.Second
+
 // DeliveryEventsReadMaxBytes bounds one DeliveryEventService request (500
 // results with diagnostics).
 const DeliveryEventsReadMaxBytes = 4 << 20
@@ -53,6 +60,9 @@ type Services struct {
 	Webhooks corev1connect.WebhookServiceHandler
 	// Usage serves UsageService.
 	Usage corev1connect.UsageServiceHandler
+	// DNSProviders serves DNSProviderService (with its own write deadline,
+	// DNSProviderWriteTimeout).
+	DNSProviders corev1connect.DNSProviderServiceHandler
 
 	// ServiceAuthenticator authenticates platform services; required when
 	// a service-only handler (Delivery, DeliveryEvents) is set.
@@ -127,6 +137,10 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	}
 	if s.Usage != nil {
 		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
+	}
+	if s.DNSProviders != nil {
+		path, h := corev1connect.NewDNSProviderServiceHandler(s.DNSProviders, all...)
+		mux.Handle(path, withWriteDeadline(h, DNSProviderWriteTimeout))
 	}
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))

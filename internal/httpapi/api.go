@@ -98,15 +98,16 @@ type route struct {
 // API is the REST adapter handler.
 type API struct {
 	http.Handler
-	mux         *http.ServeMux
-	routes      []route
-	messages    corev1connect.MessageServiceClient
-	domains     corev1connect.DomainServiceClient
-	suppress    corev1connect.SuppressionServiceClient
-	credentials corev1connect.CredentialServiceClient
-	webhooks    corev1connect.WebhookServiceClient
-	usage       corev1connect.UsageServiceClient
-	timeout     time.Duration
+	mux          *http.ServeMux
+	routes       []route
+	messages     corev1connect.MessageServiceClient
+	domains      corev1connect.DomainServiceClient
+	suppress     corev1connect.SuppressionServiceClient
+	credentials  corev1connect.CredentialServiceClient
+	webhooks     corev1connect.WebhookServiceClient
+	usage        corev1connect.UsageServiceClient
+	dnsProviders corev1connect.DNSProviderServiceClient
+	timeout      time.Duration
 }
 
 // New builds the REST API. It never opens a connection: the core is dialed on
@@ -128,14 +129,15 @@ func New(opts Options) (*API, error) {
 	}
 	base := u.String()
 	a := &API{
-		mux:         http.NewServeMux(),
-		messages:    corev1connect.NewMessageServiceClient(hc, base),
-		domains:     corev1connect.NewDomainServiceClient(hc, base),
-		suppress:    corev1connect.NewSuppressionServiceClient(hc, base),
-		credentials: corev1connect.NewCredentialServiceClient(hc, base),
-		webhooks:    corev1connect.NewWebhookServiceClient(hc, base),
-		usage:       corev1connect.NewUsageServiceClient(hc, base),
-		timeout:     opts.CoreTimeout,
+		mux:          http.NewServeMux(),
+		messages:     corev1connect.NewMessageServiceClient(hc, base),
+		domains:      corev1connect.NewDomainServiceClient(hc, base),
+		suppress:     corev1connect.NewSuppressionServiceClient(hc, base),
+		credentials:  corev1connect.NewCredentialServiceClient(hc, base),
+		webhooks:     corev1connect.NewWebhookServiceClient(hc, base),
+		usage:        corev1connect.NewUsageServiceClient(hc, base),
+		dnsProviders: corev1connect.NewDNSProviderServiceClient(hc, base),
+		timeout:      opts.CoreTimeout,
 	}
 	a.routes = a.buildRoutes()
 	if opts.ConsoleToken != "" {
@@ -182,6 +184,12 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/domains/{id}", a.getDomain},
 		{"GET", "/v1/domains/{id}/dns-plan", a.getDNSPlan},
 		{"POST", "/v1/domains/{id}/verify", a.verifyDomain},
+		{"POST", "/v1/domains/{id}/dns-connection", a.connectDNSProvider},
+		{"GET", "/v1/domains/{id}/dns-connection", a.getDNSConnection},
+		{"DELETE", "/v1/domains/{id}/dns-connection", a.deleteDNSConnection},
+		{"POST", "/v1/domains/{id}/dns-connection/apply", a.applyDNSPlan},
+		{"GET", "/v1/dns-providers", a.listDNSProviders},
+		{"GET", "/v1/dns-connections", a.listDNSConnections},
 		{"GET", "/v1/suppressions", a.listSuppressions},
 		{"POST", "/v1/suppressions", a.addSuppression},
 		{"GET", "/v1/suppressions/check", a.checkSuppression},

@@ -62,6 +62,11 @@ type state struct {
 	unmeteredMsgs   []model.MessageID
 	unmeteredEvents []model.Event
 	usage           map[usageKey]model.UsageCounters
+
+	// dnsConns is keyed by domain: one connection per domain.
+	dnsConns map[model.DomainID]model.DNSConnection
+	// dnsLeases are the apply leases, keyed by domain.
+	dnsLeases map[model.DomainID]dnsLease
 }
 
 type supKey struct {
@@ -98,6 +103,8 @@ func newState() *state {
 		whEndpoints:  map[model.WebhookEndpointID]model.WebhookEndpoint{},
 		whDeliveries: map[model.WebhookDeliveryID]model.WebhookDelivery{},
 		usage:        map[usageKey]model.UsageCounters{},
+		dnsConns:     map[model.DomainID]model.DNSConnection{},
+		dnsLeases:    map[model.DomainID]dnsLease{},
 	}
 }
 
@@ -139,18 +146,19 @@ type Store struct {
 }
 
 var (
-	_ ports.OrganizationStore = (*Store)(nil)
-	_ ports.CredentialStore   = (*Store)(nil)
-	_ ports.DomainStore       = (*Store)(nil)
-	_ ports.SuppressionStore  = (*Store)(nil)
-	_ ports.MessageStore      = (*Store)(nil)
-	_ ports.IdempotencyStore  = (*Store)(nil)
-	_ ports.AuditStore        = (*Store)(nil)
-	_ ports.OutboxStore       = (*Store)(nil)
-	_ ports.WebhookStore      = (*Store)(nil)
-	_ ports.UsageStore        = (*Store)(nil)
-	_ ports.Transactor        = (*Store)(nil)
-	_ ports.Pinger            = (*Store)(nil)
+	_ ports.OrganizationStore  = (*Store)(nil)
+	_ ports.CredentialStore    = (*Store)(nil)
+	_ ports.DomainStore        = (*Store)(nil)
+	_ ports.SuppressionStore   = (*Store)(nil)
+	_ ports.MessageStore       = (*Store)(nil)
+	_ ports.IdempotencyStore   = (*Store)(nil)
+	_ ports.AuditStore         = (*Store)(nil)
+	_ ports.OutboxStore        = (*Store)(nil)
+	_ ports.WebhookStore       = (*Store)(nil)
+	_ ports.UsageStore         = (*Store)(nil)
+	_ ports.DNSConnectionStore = (*Store)(nil)
+	_ ports.Transactor         = (*Store)(nil)
+	_ ports.Pinger             = (*Store)(nil)
 )
 
 // New returns an empty store.
@@ -166,7 +174,7 @@ func (s *Store) Stores() ports.Stores { return s.stores() }
 func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
-		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s,
+		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s,
 	}
 }
 

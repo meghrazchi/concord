@@ -115,10 +115,10 @@ func TestRegistryQueries(t *testing.T) {
 		assert.True(t, tt.Risk.Valid())
 	}
 	assert.Equal(t, []string{
-		"domains.get_dns_plan", "domains.verify_dns", "messages.get_status", "send.transactional", "suppressions.check",
-		"usage.get",
+		"domains.apply_dns", "domains.get_dns_plan", "domains.verify_dns", "messages.get_status", "send.transactional",
+		"suppressions.check", "usage.get",
 	}, names)
-	assert.Equal(t, []string{"dns:read", "send:read", "send:tx", "suppression:read", "usage:read"}, reg.Scopes())
+	assert.Equal(t, []string{"dns:read", "dns:write", "send:read", "send:tx", "suppression:read", "usage:read"}, reg.Scopes())
 
 	tt, ok := reg.Lookup("send_transactional")
 	require.True(t, ok)

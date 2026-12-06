@@ -449,19 +449,60 @@ type UsageStore interface {
 	ListUsage(ctx context.Context, orgID model.OrgID, filter model.UsageFilter) ([]model.UsageDay, error)
 }
 
+// DNSConnectionStore persists DNS provider connections (ADR-016,
+// PLAN.md §3 dns_provider_connections): one per domain, its credentials
+// sealed by the caller. The contract suite is
+// porttest.RunDNSConnectionStoreSuite.
+type DNSConnectionStore interface {
+	// CreateDNSConnection stores a new connection (model.CheckDNSConnection
+	// rules). Errors: ErrConflict when the domain already has a connection or
+	// the ID exists; ErrNotFound when the domain does not exist in orgID;
+	// ErrInvalid for a malformed connection.
+	CreateDNSConnection(ctx context.Context, orgID model.OrgID, c model.DNSConnection) error
+	// GetDNSConnection returns the connection of a domain. Errors:
+	// ErrNotFound.
+	GetDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DNSConnection, error)
+	// ListDNSConnections lists the organization's connections, newest first.
+	ListDNSConnections(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.DNSConnection], error)
+	// UpdateDNSConnectionState records the outcome of a provider call on
+	// connection id and returns the updated connection. It is keyed by the
+	// connection, not the domain, so the outcome of a call made with a
+	// connection that was since deleted and replaced is never written onto
+	// the replacement. A zero AppliedAt keeps LastAppliedAt. Errors:
+	// ErrNotFound (also for a deleted connection); ErrInvalid for an
+	// invalid state.
+	UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, s model.DNSConnectionState) (model.DNSConnection, error)
+	// DeleteDNSConnection deletes the connection of a domain (and with it
+	// the sealed credentials). Errors: ErrNotFound.
+	DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) error
+	// AcquireDNSApplyLease gives holder the apply lease of a domain until
+	// now+ttl, so that one apply at a time writes to the domain's zone
+	// across replicas. The lease is per domain (it outlives a replaced
+	// connection). A free or expired lease is taken; holder's own lease is
+	// extended. Errors: ErrConflict while another holder's lease is live;
+	// ErrNotFound for a domain not in orgID; ErrInvalid for a holder that
+	// is empty or longer than 64 bytes, or ttl <= 0.
+	AcquireDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string, now time.Time, ttl time.Duration) error
+	// ReleaseDNSApplyLease ends holder's lease of a domain. Releasing a
+	// lease holder does not hold (expired and taken over, or never taken)
+	// changes nothing and is not an error.
+	ReleaseDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string) error
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
-	Organizations OrganizationStore
-	Credentials   CredentialStore
-	Domains       DomainStore
-	Suppressions  SuppressionStore
-	Messages      MessageStore
-	Idempotency   IdempotencyStore
-	Audit         AuditStore
-	Outbox        OutboxStore
-	Webhooks      WebhookStore
-	Usage         UsageStore
+	Organizations  OrganizationStore
+	Credentials    CredentialStore
+	Domains        DomainStore
+	Suppressions   SuppressionStore
+	Messages       MessageStore
+	Idempotency    IdempotencyStore
+	Audit          AuditStore
+	Outbox         OutboxStore
+	Webhooks       WebhookStore
+	Usage          UsageStore
+	DNSConnections DNSConnectionStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -547,6 +588,61 @@ type KeyManager interface {
 	// another key, or associatedData does not match; ErrUnavailable when the
 	// KMS cannot be reached.
 	Decrypt(ctx context.Context, ciphertext, associatedData []byte) ([]byte, error)
+}
+
+// DNSCredentialField describes one credential field of a DNS provider.
+type DNSCredentialField struct {
+	// Name is the JSON field name ("api_token").
+	Name string
+	// Description says what to paste and which permissions it needs.
+	Description string
+	// Required reports whether the field must be set.
+	Required bool
+}
+
+// DNSProviderInfo describes a supported DNS provider.
+type DNSProviderInfo struct {
+	// Name is the provider name used in connections ("cloudflare").
+	Name string
+	// Title is the human-readable name ("Cloudflare").
+	Title string
+	// Fields are the credential fields, in display order.
+	Fields []DNSCredentialField
+}
+
+// DNSZoneClient reads and writes one provider account's zones with the
+// credentials it was opened with. Writes are per record (exact-match
+// delete, append), never whole-set replacement: libdns providers disagree on
+// set semantics, and a set write could remove a customer's own records. Implementations never include provider
+// response text or credentials in their errors: failures are
+// *model.DNSProviderError (or the context's error). The contract suite is
+// porttest.RunDNSZoneClientSuite.
+type DNSZoneClient interface {
+	// GetRecords returns every record of zone (any type), names as FQDNs.
+	GetRecords(ctx context.Context, zone string) ([]model.ZoneRecord, error)
+	// DeleteRecords deletes each record that exactly matches (name, type,
+	// value and, for MX, priority) one in zone; records that do not exist
+	// are ignored and nothing else is touched. A nil error means the
+	// records are gone: drivers whose provider can report a delete it did
+	// not make check by reading the zone again. Errors: ErrInvalid for a
+	// record outside zone or an unsupported type; a *model.DNSProviderError
+	// with DNSErrIncomplete when a record is still there afterwards.
+	DeleteRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
+	// AppendRecords adds records to zone next to the existing ones of the
+	// same name and type. Errors: ErrInvalid for a record outside zone or
+	// an unsupported type (only TXT, CNAME and MX are written).
+	AppendRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
+}
+
+// DNSProviders is the registry of DNS provider drivers (libdns behind the
+// port). The composition root decides which providers are enabled.
+type DNSProviders interface {
+	// Providers lists the enabled providers, sorted by name.
+	Providers() []DNSProviderInfo
+	// Open validates credentials for provider and returns a client. It makes
+	// no network call. Errors: ErrInvalid for an unknown provider or
+	// malformed credentials (the message never echoes a value).
+	Open(provider string, credentials map[string]string) (DNSZoneClient, error)
 }
 
 // Resolver performs DNS lookups for verification and recipient checks

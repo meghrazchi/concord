@@ -15,6 +15,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/dkim"
+	"github.com/meghrazchi/concord/internal/core/dnsprovider"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/identity"
 	"github.com/meghrazchi/concord/internal/core/idgen"
@@ -143,6 +144,10 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 			return nil, err
 		}
 	}
+	dnsProviders, err := buildDNSProviderService(cfg, d, doms, ids, clk, rec, log)
+	if err != nil {
+		return nil, err
+	}
 	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log)
 	if err != nil {
 		return nil, err
@@ -166,7 +171,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Messages:      rpc.NewMessageHandler(msgs, log),
 		Usage:         rpc.NewUsageHandler(core.Usage, log),
 	}
-	addWebhookRPC(&services, hooks, log)
+	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if core.identity, err = addIdentityService(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
@@ -178,13 +183,6 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
-}
-
-// addWebhookRPC serves WebhookService when webhooks are enabled.
-func addWebhookRPC(services *rpc.Services, hooks *webhook.Service, log *slog.Logger) {
-	if hooks != nil {
-		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
-	}
 }
 
 // addLoops wires the DNS reconciler (when CONCORD_DNS_RECONCILE is set),
@@ -210,6 +208,17 @@ func (c *Core) addLoops(cfg Config, d Drivers, clk clock.Clock, log *slog.Logger
 		return fmt.Errorf("app: usage aggregator: %w", err)
 	}
 	return nil
+}
+
+// addOptionalHandlers adds the handlers of the services that are enabled
+// (non-nil).
+func addOptionalHandlers(services *rpc.Services, hooks *webhook.Service, dnsProviders *dnsprovider.Service, log *slog.Logger) {
+	if hooks != nil {
+		services.Webhooks = rpc.NewWebhookHandler(hooks, log)
+	}
+	if dnsProviders != nil {
+		services.DNSProviders = rpc.NewDNSProviderHandler(dnsProviders, log)
+	}
 }
 
 // mountServices adds the service-only RPCs to services and mounts them all.
