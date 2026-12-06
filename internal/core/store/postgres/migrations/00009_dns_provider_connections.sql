@@ -31,7 +31,12 @@ CREATE TABLE IF NOT EXISTS dns_provider_connections (
     last_applied_at    timestamptz,
     created_at         timestamptz NOT NULL,
     updated_at         timestamptz NOT NULL,
-    CONSTRAINT dns_provider_connections_domain_key UNIQUE (domain_id),
+    -- One connection per domain. Keyed with org_id (a domain belongs to one
+    -- organization, so this is the same rule) because a unique check runs
+    -- before the foreign key: on domain_id alone, another tenant's insert
+    -- for this domain would fail with a conflict and reveal that the domain
+    -- exists and is connected, instead of failing the tenant-pinning key.
+    CONSTRAINT dns_provider_connections_domain_key UNIQUE (org_id, domain_id),
     CONSTRAINT dns_provider_connections_error_matches_status
         CHECK ((status = 'active') = (last_error_code IS NULL)),
     -- Pins the connection to its domain's tenant (foreign-key checks bypass
