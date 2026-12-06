@@ -183,6 +183,61 @@ func usageMeterCases(t *testing.T, newStores Factory) {
 		assertUsage(t, f.wantUsage(), rows)
 	})
 
+	t.Run("SandboxTrafficIsNotMetered", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		s := newStores(t)
+		f := newUsageFixture(t, s)
+		cred := newCredential(t, f.org.ID, 0)
+		cred.Kind = model.CredentialTest
+		require.NoError(t, s.Credentials.CreateCredential(ctx, f.org.ID, cred))
+		sb := newMessage(t, f.org.ID)
+		sb.CredentialID = cred.ID
+		require.NoError(t, s.Messages.CreateMessage(ctx, f.org.ID, sb))
+		require.NoError(t, s.Messages.AppendEvents(ctx, f.org.ID, []model.Event{
+			newEvent(t, sb, model.EventQueued, "bounce@sandbox.concord.dev", 1),
+			newEvent(t, sb, model.EventBounced, "bounce@sandbox.concord.dev", 2),
+			newEvent(t, sb, model.EventComplained, "complaint@sandbox.concord.dev", 3),
+		}))
+		got := meterAll(ctx, t, s.Usage, 1000)
+		assert.Equal(t, model.MeterResult{Messages: 3, Events: fixtureEvents + 3}, got,
+			"sandbox rows are metered (stamped) like every other row")
+		assert.Equal(t, model.MeterResult{}, meterAll(ctx, t, s.Usage, 1000), "a second pass meters nothing")
+		rows, err := s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+		require.NoError(t, err)
+		assertUsage(t, f.wantUsage(), rows)
+	})
+
+	t.Run("ConcurrentMeteringAcrossTenants", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		s := newStores(t)
+		fixtures := make([]usageFixture, 4)
+		for i := range fixtures {
+			fixtures[i] = newUsageFixture(t, s)
+		}
+		// Small batches from many callers overlap on usage keys of several
+		// tenants in different orders: no pass may fail (deadlock) and none
+		// may count a row twice.
+		results := race(raceCount, func(int) error {
+			for range 20 {
+				r, err := s.Usage.MeterUsage(ctx, at(100), 3)
+				if err != nil || r == (model.MeterResult{}) {
+					return wrap("meter", err)
+				}
+			}
+			return nil
+		})
+		require.NoError(t, errors.Join(results...))
+		meterAll(ctx, t, s.Usage, 1000)
+		for i := range fixtures {
+			f := &fixtures[i]
+			rows, err := s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+			require.NoError(t, err)
+			assertUsage(t, f.wantUsage(), rows)
+		}
+	})
+
 	t.Run("MeterArguments", func(t *testing.T) {
 		t.Parallel()
 		s := newStores(t)

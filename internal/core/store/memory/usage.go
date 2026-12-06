@@ -19,7 +19,8 @@ type usageKey struct {
 }
 
 // MeterUsage implements ports.UsageStore. The store's lock makes every pass
-// atomic, so concurrent passes never count a row twice.
+// atomic, so concurrent passes never count a row twice. Sandbox messages
+// (test-kind credential) and their events are metered but not counted.
 func (s *view) MeterUsage(ctx context.Context, now time.Time, limit int) (model.MeterResult, error) {
 	if err := s.live(ctx); err != nil {
 		return model.MeterResult{}, err
@@ -37,12 +38,15 @@ func (s *view) MeterUsage(ctx context.Context, now time.Time, limit int) (model.
 	msgs := s.pickMessages(limit)
 	for _, id := range msgs {
 		m := s.messages[id]
+		res.Messages++
+		if s.sandbox(&m) {
+			continue
+		}
 		k := usageKey{org: m.OrgID, day: model.UTCDay(m.CreatedAt), stream: m.Stream}
 		c := s.usage[k]
 		c.Messages++
 		c.SizeBytes += m.SizeBytes
 		s.usage[k] = c
-		res.Messages++
 	}
 	events := s.pickEvents(limit)
 	for i := range events {
@@ -51,13 +55,23 @@ func (s *view) MeterUsage(ctx context.Context, now time.Time, limit int) (model.
 		if !ok {
 			continue
 		}
+		res.Events++
+		if s.sandbox(&m) {
+			continue
+		}
 		k := usageKey{org: e.OrgID, day: model.UTCDay(e.OccurredAt), stream: m.Stream}
 		c := s.usage[k]
 		c.CountEvent(e.Type)
 		s.usage[k] = c
-		res.Events++
 	}
 	return res, nil
+}
+
+// sandbox reports whether m was submitted with a test-kind credential: its
+// traffic is not usage (API.md §7). It must be called with s.mu held.
+func (s *view) sandbox(m *model.Message) bool {
+	c, ok := s.creds[m.CredentialID]
+	return ok && c.OrgID == m.OrgID && c.Kind == model.CredentialTest
 }
 
 // pickMessages removes and returns up to limit unmetered messages visible

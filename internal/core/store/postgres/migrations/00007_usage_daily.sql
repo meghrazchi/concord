@@ -14,6 +14,12 @@
 -- own usage. Rows that exist before this migration have metered_at NULL and
 -- are counted by the first metering passes (the record starts complete).
 --
+-- Sandbox traffic is not usage (API.md §7: sandbox data is isolated from
+-- live data): messages submitted with a test-kind credential (concord_test_)
+-- and their events are stamped metered_at like every other row but add
+-- nothing to usage_daily. Credentials are revoked, never deleted, and their
+-- kind never changes, so the decision is the same on every pass.
+--
 -- audit_logs stays append-only: this migration re-asserts that concord_app
 -- and concord_platform hold no UPDATE, DELETE or TRUNCATE on it (00001
 -- granted SELECT and INSERT only; the REVOKE is a no-op there and a guard
@@ -70,7 +76,7 @@ CREATE POLICY platform_meter_insert ON usage_daily FOR INSERT TO concord_platfor
 CREATE POLICY platform_meter_update ON usage_daily FOR UPDATE TO concord_platform
     USING (true) WITH CHECK (true);
 
-GRANT SELECT (id, org_id, stream, size_bytes, created_at, metered_at) ON messages TO concord_platform;
+GRANT SELECT (id, org_id, credential_id, stream, size_bytes, created_at, metered_at) ON messages TO concord_platform;
 GRANT UPDATE (metered_at) ON messages TO concord_platform;
 GRANT SELECT (id, org_id, message_id, event_type, occurred_at, metered_at) ON message_events TO concord_platform;
 GRANT UPDATE (metered_at) ON message_events TO concord_platform;
@@ -82,7 +88,8 @@ GRANT SELECT ON usage_daily TO concord_app;
 -- unmetered events, oldest first, skipping rows another metering pass
 -- holds (FOR NO KEY UPDATE does not block the foreign-key checks of event
 -- inserts), marks them metered and adds them to usage_daily. Marking and
--- counting commit together, so every row is counted exactly once. Messages
+-- counting commit together, so every row is counted exactly once. Sandbox
+-- rows (test-kind credential) are stamped but not counted. Messages
 -- count on the UTC day of created_at, events on the UTC day of
 -- occurred_at, both under the message's stream. It returns the numbers of
 -- messages and events metered, as a two-element array.
@@ -105,7 +112,7 @@ AS $fn$
         SET metered_at = p_now
         FROM msg
         WHERE m.id = msg.id
-        RETURNING m.org_id, m.stream, m.created_at, m.size_bytes
+        RETURNING m.org_id, m.stream, m.created_at, m.size_bytes, m.credential_id
     ), ev AS (
         SELECT e.id
         FROM public.message_events AS e
@@ -126,6 +133,9 @@ AS $fn$
                mm.size_bytes, 0::bigint AS sent, 0::bigint AS delivered, 0::bigint AS deferred,
                0::bigint AS bounced, 0::bigint AS complained
         FROM msg_marked AS mm
+        WHERE NOT EXISTS (
+            SELECT 1 FROM public.credentials AS c
+            WHERE c.org_id = mm.org_id AND c.id = mm.credential_id AND c.kind = 'test')
         UNION ALL
         SELECT em.org_id, (em.occurred_at AT TIME ZONE 'UTC')::date, m.stream,
                0, (em.event_type = 'queued')::int, (em.event_type = 'rejected')::int,
@@ -134,6 +144,9 @@ AS $fn$
                (em.event_type = 'bounced')::int, (em.event_type = 'complained')::int
         FROM ev_marked AS em
         JOIN public.messages AS m ON m.org_id = em.org_id AND m.id = em.message_id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM public.credentials AS c
+            WHERE c.org_id = m.org_id AND c.id = m.credential_id AND c.kind = 'test')
     ), totals AS (
         SELECT org_id, day, stream,
                sum(messages)::bigint AS messages, sum(accepted)::bigint AS accepted,
@@ -150,6 +163,9 @@ AS $fn$
         SELECT org_id, day, stream, messages, accepted, rejected, suppressed, size_bytes,
                sent, delivered, deferred, bounced, complained, p_now
         FROM totals
+        -- Every pass locks usage_daily rows in key order, so concurrent
+        -- passes that touch overlapping keys wait instead of deadlocking.
+        ORDER BY org_id, day, stream
         ON CONFLICT (org_id, day, stream) DO UPDATE SET
             messages = u.messages + EXCLUDED.messages,
             accepted = u.accepted + EXCLUDED.accepted,
@@ -189,7 +205,7 @@ DROP TABLE IF EXISTS usage_daily;
 REVOKE UPDATE (metered_at) ON message_events FROM concord_platform;
 REVOKE SELECT (id, org_id, message_id, event_type, occurred_at, metered_at) ON message_events FROM concord_platform;
 REVOKE UPDATE (metered_at) ON messages FROM concord_platform;
-REVOKE SELECT (id, org_id, stream, size_bytes, created_at, metered_at) ON messages FROM concord_platform;
+REVOKE SELECT (id, org_id, credential_id, stream, size_bytes, created_at, metered_at) ON messages FROM concord_platform;
 DROP POLICY IF EXISTS platform_meter_update ON message_events;
 DROP POLICY IF EXISTS platform_meter_read ON message_events;
 DROP POLICY IF EXISTS platform_meter_update ON messages;

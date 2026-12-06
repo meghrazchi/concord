@@ -166,6 +166,7 @@ Message events are delivered as soon as the core records them. The tracking, inb
 
 - `from` and `to` are inclusive UTC days (`YYYY-MM-DD`). Without `to` the range ends today; without `from` it spans 30 days. A range may cover at most 366 days, so the response is not paginated. `stream` is optional (`transactional` or `marketing`).
 - `accepted`, `rejected` and `suppressed` count recipients at intake; `accepted` is the unit of the daily send quota. `sent`, `delivered`, `deferred`, `bounced` and `complained` count delivery events, so a recipient deferred twice adds 2 to `deferred`. Intake counts fall on the day the message was accepted, delivery events on the day they happened.
+- Sandbox traffic (`concord_test_` keys, [§7](#7-sandbox)) is not usage: it never appears here and never counts toward quotas or invoices.
 - Days without traffic are omitted. The figures are the durable usage record ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)); they trail live traffic by about one minute.
 
 The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).

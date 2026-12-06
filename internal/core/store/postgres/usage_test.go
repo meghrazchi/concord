@@ -1,6 +1,9 @@
 package postgres
 
 import (
+	"io/fs"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,4 +77,24 @@ func TestUsageConversions(t *testing.T) {
 			Bounced: 9, Complained: 10,
 		},
 	}, d)
+}
+
+// TestMeterUsageLocksUsageRowsInKeyOrder guards against deadlocks between
+// concurrent metering passes without a database: the latest definition of
+// concord_meter_usage must feed its usage_daily upsert in key order, so
+// every pass locks overlapping rows in the same order.
+func TestMeterUsageLocksUsageRowsInKeyOrder(t *testing.T) {
+	t.Parallel()
+	entries, err := fs.ReadDir(Migrations(), ".")
+	require.NoError(t, err)
+	var def string
+	for _, e := range entries {
+		up := upSection(t, e.Name())
+		if i := strings.Index(up, "FUNCTION concord_meter_usage("); i >= 0 && strings.Contains(up[i:], "$fn$") {
+			def = up[i:]
+		}
+	}
+	require.NotEmpty(t, def, "a migration defines concord_meter_usage")
+	ordered := regexp.MustCompile(`(?is)INSERT\s+INTO\s+public\.usage_daily\b[^;]*?\bFROM\s+totals\s+ORDER\s+BY\s+org_id\s*,\s*day\s*,\s*stream\s+ON\s+CONFLICT`)
+	assert.Regexp(t, ordered, def, "the usage_daily upsert must lock rows in (org_id, day, stream) order")
 }
