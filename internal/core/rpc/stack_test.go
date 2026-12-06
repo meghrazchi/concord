@@ -16,6 +16,8 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
+	"github.com/meghrazchi/concord/internal/core/dnsprovider"
+	dnszonememory "github.com/meghrazchi/concord/internal/core/dnszone/memory"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
@@ -65,6 +67,9 @@ type identStack struct {
 	audit        corev1connect.AuditServiceClient
 	messages     corev1connect.MessageServiceClient
 	webhooks     corev1connect.WebhookServiceClient
+	dnsProviders corev1connect.DNSProviderServiceClient
+	zones        *dnszonememory.Provider
+	logs         *bytes.Buffer
 }
 
 func newIdentStack(t *testing.T) *identStack {
@@ -102,6 +107,15 @@ func newIdentStack(t *testing.T) *identStack {
 	})
 	require.NoError(t, err)
 
+	zones := dnszonememory.New()
+	dnsLogs := &bytes.Buffer{}
+	dnsLog := slog.New(slog.NewJSONHandler(dnsLogs, nil))
+	dnsSvc, err := dnsprovider.New(dnsprovider.Deps{
+		Connections: s.DNSConnections, Domains: doms, Providers: zones, Tx: m, Idempotency: s.Idempotency,
+		Keys: km, IDs: ids, Clock: clk, Audit: rec, Logger: dnsLog,
+	})
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: creds,
@@ -111,6 +125,7 @@ func newIdentStack(t *testing.T) *identStack {
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      identFakeMessages{},
 		Webhooks:      rpc.NewWebhookHandler(hooks, log),
+		DNSProviders:  rpc.NewDNSProviderHandler(dnsSvc, dnsLog),
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -123,6 +138,9 @@ func newIdentStack(t *testing.T) *identStack {
 		audit:        corev1connect.NewAuditServiceClient(srv.Client(), srv.URL),
 		messages:     corev1connect.NewMessageServiceClient(srv.Client(), srv.URL),
 		webhooks:     corev1connect.NewWebhookServiceClient(srv.Client(), srv.URL),
+		dnsProviders: corev1connect.NewDNSProviderServiceClient(srv.Client(), srv.URL),
+		zones:        zones,
+		logs:         dnsLogs,
 	}
 	deps := tenancy.Deps{
 		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains, Tx: m, IDs: ids,
