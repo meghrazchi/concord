@@ -186,7 +186,8 @@ func clearSession(w http.ResponseWriter) {
 }
 
 // clientInfo describes the browser for the core's limits and audit trail.
-// The address is the TCP peer: X-Forwarded-For is not trusted here.
+// The address is the one clientAddress resolved: the TCP peer, or the
+// client behind a trusted proxy (Options.TrustedProxies).
 func clientInfo(r *http.Request) *corev1.ClientInfo {
 	ua := r.UserAgent()
 	if len(ua) > maxConsoleUserAgent {

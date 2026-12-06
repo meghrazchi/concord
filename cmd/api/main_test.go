@@ -83,3 +83,27 @@ func TestConsoleConfig(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/console/v1/session", http.NoBody))
 	assert.Equal(t, http.StatusUnauthorized, w.Code, "the console answers and requires a session")
 }
+
+func TestTrustedProxiesConfig(t *testing.T) {
+	t.Parallel()
+	env := func(kv ...string) map[string]string {
+		m := map[string]string{"CONCORD_CORE_URL": "http://core:8080", "CONCORD_SERVICE_NAME": "x"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	for name, e := range map[string]map[string]string{
+		"prod without proxies": env("CONCORD_ENV", "prod"),
+		"malformed":            env("CONCORD_TRUSTED_PROXIES", "10.0.0.0/8, not-an-address"),
+	} {
+		var cfg apiConfig
+		err := config.Load(&cfg, config.WithEnvironment(e))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "CONCORD_TRUSTED_PROXIES", name)
+	}
+	var cfg apiConfig
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(env("CONCORD_ENV", "prod", "CONCORD_TRUSTED_PROXIES", "10.0.0.0/8,192.0.2.10"))))
+	_, err := setup(cfg)(context.Background(), service.Deps{Logger: logging.Discard()})
+	require.NoError(t, err)
+}

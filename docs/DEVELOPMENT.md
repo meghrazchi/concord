@@ -214,6 +214,8 @@ Secret-bearing variables (`CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD
 
 `concord-api` serves the console endpoints (`/console/v1`, [API.md §8](./API.md#8-console-endpoints)) when `CONCORD_CONSOLE_TOKEN` (the core's value) and `CONCORD_CONSOLE_ORIGIN` are set. `CONCORD_CONSOLE_ORIGIN` is the only origin allowed to make unsafe console requests, for example `https://console.concord.example` (https required when `CONCORD_ENV=prod`; the local stack uses `http://localhost:8080`).
 
+`CONCORD_TRUSTED_PROXIES` (`concord-api`, empty by default) lists the addresses or CIDR prefixes of the proxies in front of the API, comma-separated, for example `10.0.0.0/8`. When the TCP peer is one of them, the client address used for per-address rate limits and the identity trail is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy; entries the client wrote further left are ignored. Empty ignores `X-Forwarded-For` entirely (the peer is the client), which is right for the local stack. It is required when `CONCORD_ENV=prod`: behind the ingress every request has the same peer, so every client would share one limit.
+
 `make dev KUMO=1` adds `deploy/compose/compose.kumomta.yaml`: KumoMTA (routed to Mailpit, so nothing leaves the machine), the core switched to the `kumomta` transport, and the worker's log hook.
 
 ## 4. Repository map

@@ -27,6 +27,11 @@ env:
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
+  # Addresses or CIDR prefixes of the ingress in front of the API, whose
+  # X-Forwarded-For is believed (docs/DEVELOPMENT.md). Required with
+  # CONCORD_ENV=prod: set it per environment in the gitops overlay; the API
+  # refuses to start without it rather than rate-limit all clients as one.
+  # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
 
 # Secret references: name of the env var -> {secretName, key}. Secrets are
 # materialised by External Secrets from OpenBao, never committed.

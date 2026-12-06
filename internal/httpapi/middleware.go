@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -184,14 +183,6 @@ func rateLimit(cfg RateLimit, now func() time.Time, next http.Handler) http.Hand
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func remoteHost(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // credentialKey returns the bucket key for a well-formed bearer token. The

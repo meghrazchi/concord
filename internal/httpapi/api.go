@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"time"
@@ -62,6 +63,12 @@ type Options struct {
 	// requests (CONCORD_CONSOLE_ORIGIN), for example
 	// https://console.example.com. Required with ConsoleToken.
 	ConsoleOrigin string
+	// TrustedProxies are the proxies in front of the API
+	// (CONCORD_TRUSTED_PROXIES): when the TCP peer is one of them, the
+	// client is the right-most X-Forwarded-For entry that is not. Empty
+	// trusts no header: the peer is the client (every per-address limit
+	// then applies to the proxy as a whole).
+	TrustedProxies []netip.Prefix
 }
 
 func (o Options) withDefaults() Options {
@@ -149,6 +156,7 @@ func New(opts Options) (*API, error) {
 	h = rateLimit(opts.RateLimit, opts.Now, h)
 	h = recoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
+	h = clientAddress(opts.TrustedProxies, h)
 	h = requestID(h)
 	a.Handler = h
 	return a, nil

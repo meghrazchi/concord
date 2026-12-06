@@ -248,17 +248,21 @@ func (f *fakeIdentity) AcceptInvitation(_ context.Context, r *connect.Request[co
 	return connect.NewResponse(&corev1.AcceptInvitationResponse{Membership: &corev1.Membership{OrgId: "org_3", Role: "developer"}}), nil
 }
 
-func newConsoleAPI(t *testing.T) (*httpapi.API, *fakeIdentity) {
+func newConsoleAPI(t *testing.T, mutate ...func(*httpapi.Options)) (*httpapi.API, *fakeIdentity) {
 	t.Helper()
 	f := &fakeIdentity{live: map[string]bool{}}
 	mux := http.NewServeMux()
 	mux.Handle(corev1connect.NewIdentityServiceHandler(f))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	api, err := httpapi.New(httpapi.Options{
+	opts := httpapi.Options{
 		CoreURL: srv.URL, RateLimit: httpapi.RateLimit{Rate: 1000, Burst: 1000},
 		ConsoleToken: consoleToken, ConsoleOrigin: consoleOrigin,
-	})
+	}
+	for _, m := range mutate {
+		m(&opts)
+	}
+	api, err := httpapi.New(opts)
 	require.NoError(t, err)
 	return api, f
 }
