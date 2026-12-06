@@ -91,7 +91,7 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 
 	res, err := cs.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, res.Tools, 5)
+	require.Len(t, res.Tools, 6)
 	assert.Equal(t, "domains.get_dns_plan", res.Tools[0].Name)
 
 	call, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "suppressions.check", Arguments: map[string]any{"email": "gone@example.net"}})

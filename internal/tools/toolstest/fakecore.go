@@ -25,7 +25,7 @@ import (
 )
 
 // AllToolScopes are the scopes of every v0.1 tool plus audit:write.
-var AllToolScopes = []string{"send:tx", "send:read", "dns:read", "suppression:read", "audit:write"}
+var AllToolScopes = []string{"send:tx", "send:read", "dns:read", "suppression:read", "usage:read", "audit:write"}
 
 // NewKey returns a new random full key of kind.
 func NewKey(tb testing.TB, kind authn.Kind) string {
@@ -46,6 +46,7 @@ type Core struct {
 	corev1connect.UnimplementedDomainServiceHandler
 	corev1connect.UnimplementedSuppressionServiceHandler
 	corev1connect.UnimplementedAuditServiceHandler
+	corev1connect.UnimplementedUsageServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -68,6 +69,9 @@ type Core struct {
 	Checks  map[string][]*corev1.DNSRecordCheck
 	// Suppressions maps addresses to entries.
 	Suppressions map[string]*corev1.Suppression
+	// Usage backs GetUsage: its days are returned whatever the range, and
+	// its totals are their sum.
+	Usage []*corev1.UsageDay
 
 	authCalls   int
 	audits      []*corev1.RecordEventRequest
@@ -123,6 +127,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewDomainServiceHandler(c))
 	mux.Handle(corev1connect.NewSuppressionServiceHandler(c))
 	mux.Handle(corev1connect.NewAuditServiceHandler(c))
+	mux.Handle(corev1connect.NewUsageServiceHandler(c))
 	return mux
 }
 
@@ -388,10 +393,45 @@ func (c *Core) CheckSuppression(_ context.Context, req *connect.Request[corev1.C
 	return connect.NewResponse(&corev1.CheckSuppressionResponse{Suppressed: true, Suppression: proto.CloneOf(s)}), nil
 }
 
+// GetUsage returns c.Usage for any range; an end date before the start
+// date is INVALID_ARGUMENT like the real core.
+func (c *Core) GetUsage(_ context.Context, req *connect.Request[corev1.GetUsageRequest]) (*connect.Response[corev1.GetUsageResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "usage:read"); err != nil {
+		return nil, err
+	}
+	m := req.Msg
+	if m.GetStartDate() != "" && m.GetEndDate() != "" && m.GetEndDate() < m.GetStartDate() {
+		return nil, reason.Errorf(reason.InvalidArgument, "end_date must not be before start_date")
+	}
+	start, end := m.GetStartDate(), m.GetEndDate()
+	if start == "" {
+		start = "2026-11-07"
+	}
+	if end == "" {
+		end = "2026-12-06"
+	}
+	t := &corev1.UsageCounters{}
+	out := &corev1.GetUsageResponse{StartDate: start, EndDate: end, Totals: t}
+	for _, d := range c.Usage {
+		if m.GetStream() != corev1.Stream_STREAM_UNSPECIFIED && d.GetStream() != m.GetStream() {
+			continue
+		}
+		out.Days = append(out.Days, proto.CloneOf(d))
+		n := d.GetCounters()
+		t.Messages += n.GetMessages()
+		t.Accepted += n.GetAccepted()
+		t.Delivered += n.GetDelivered()
+		t.Bounced += n.GetBounced()
+	}
+	return connect.NewResponse(out), nil
+}
+
 // Seed fills the fake with one message (msg_1 with two events, one carrying
 // an HTML diagnostic), two domains (dom_a "example.com" active, dom_b
-// "example.org" pending) with a plan and checks, and one suppression for
-// "gone@example.net".
+// "example.org" pending) with a plan and checks, one suppression for
+// "gone@example.net", and two days of usage.
 func (c *Core) Seed() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -433,6 +473,10 @@ func (c *Core) Seed() {
 	c.Suppressions["gone@example.net"] = &corev1.Suppression{
 		Id: "sup_1", Email: "gone@example.net", Reason: corev1.SuppressionReason_SUPPRESSION_REASON_HARD_BOUNCE,
 		Detail: "550 mailbox <i>unavailable</i>", CreateTime: ts,
+	}
+	c.Usage = []*corev1.UsageDay{
+		{Date: "2026-11-30", Stream: corev1.Stream_STREAM_TRANSACTIONAL, Counters: &corev1.UsageCounters{Messages: 3, Accepted: 4, Delivered: 4}},
+		{Date: "2026-12-01", Stream: corev1.Stream_STREAM_MARKETING, Counters: &corev1.UsageCounters{Messages: 1, Accepted: 2, Bounced: 1}},
 	}
 }
 

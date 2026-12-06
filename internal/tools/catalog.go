@@ -45,6 +45,7 @@ func Catalog(core Core) []Tool {
 		domainsGetDNSPlan(core.Domains),
 		domainsVerifyDNS(core.Domains),
 		suppressionsCheck(core.Suppressions),
+		usageGet(core.Usage),
 	}
 }
 

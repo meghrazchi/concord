@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["from", "to", "stream", "days", "totals"],
+  "$defs": {
+    "counters": {
+      "type": "object",
+      "description": "Metered totals. Recipient counters count recipients; delivery counters count delivery events.",
+      "properties": {
+        "messages": {"type": "integer", "description": "Messages accepted at intake."},
+        "accepted": {"type": "integer", "description": "Recipients accepted at intake (the daily send quota unit)."},
+        "rejected": {"type": "integer", "description": "Recipients refused by a policy gate at intake."},
+        "suppressed": {"type": "integer", "description": "Recipients skipped because they are suppressed."},
+        "size_bytes": {"type": "integer", "description": "Total size of the accepted messages in bytes."},
+        "sent": {"type": "integer", "description": "Hand-offs to the next hop."},
+        "delivered": {"type": "integer", "description": "Acceptances by the receiving server."},
+        "deferred": {"type": "integer", "description": "Temporary delivery failures."},
+        "bounced": {"type": "integer", "description": "Permanent delivery failures."},
+        "complained": {"type": "integer", "description": "Feedback-loop complaints."}
+      }
+    }
+  },
+  "properties": {
+    "from": {"type": "string", "description": "Resolved first day (YYYY-MM-DD)."},
+    "to": {"type": "string", "description": "Resolved last day (YYYY-MM-DD)."},
+    "stream": {"type": "string", "description": "Stream filter: all, transactional or marketing."},
+    "days": {
+      "type": "array",
+      "description": "Days and streams with traffic, oldest first; days without traffic are omitted.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "date": {"type": "string", "description": "UTC day (YYYY-MM-DD)."},
+          "stream": {"type": "string", "description": "transactional or marketing."},
+          "counters": {"$ref": "#/$defs/counters"}
+        }
+      }
+    },
+    "totals": {"$ref": "#/$defs/counters"}
+  }
+}

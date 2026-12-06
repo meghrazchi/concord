@@ -109,15 +109,16 @@ func TestRegistryQueries(t *testing.T) {
 	reg, err := tools.NewDefaultRegistry(tools.Core{})
 	require.NoError(t, err)
 
-	names := make([]string, 0, 5)
+	names := make([]string, 0, 6)
 	for _, tt := range reg.Tools() {
 		names = append(names, tt.Name)
 		assert.True(t, tt.Risk.Valid())
 	}
 	assert.Equal(t, []string{
 		"domains.get_dns_plan", "domains.verify_dns", "messages.get_status", "send.transactional", "suppressions.check",
+		"usage.get",
 	}, names)
-	assert.Equal(t, []string{"dns:read", "send:read", "send:tx", "suppression:read"}, reg.Scopes())
+	assert.Equal(t, []string{"dns:read", "send:read", "send:tx", "suppression:read", "usage:read"}, reg.Scopes())
 
 	tt, ok := reg.Lookup("send_transactional")
 	require.True(t, ok)
