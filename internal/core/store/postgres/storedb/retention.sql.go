@@ -15,6 +15,7 @@ import (
 const listPurgeableBodies = `-- name: ListPurgeableBodies :many
 SELECT p.org_id::uuid AS org_id, p.message_id::uuid AS message_id, p.stream::text AS stream, p.blob_key::text AS blob_key
 FROM concord_list_purgeable_bodies($1::timestamptz, $2::bigint) AS p
+LIMIT $2::bigint
 `
 
 type ListPurgeableBodiesParams struct {
