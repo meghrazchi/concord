@@ -151,6 +151,7 @@ var (
 	_ ports.WebhookStore       = (*view)(nil)
 	_ ports.UsageStore         = (*view)(nil)
 	_ ports.DNSConnectionStore = (*view)(nil)
+	_ ports.RetentionStore     = (*view)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
 )

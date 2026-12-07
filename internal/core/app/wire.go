@@ -25,6 +25,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/ratelimit"
+	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
@@ -67,6 +68,9 @@ type Core struct {
 	// Aggregator rolls the message ledger up into the usage record; nil
 	// when CONCORD_USAGE_AGGREGATOR is false.
 	Aggregator *metering.Aggregator
+	// Purger deletes message bodies whose retention has passed; nil when
+	// CONCORD_BODY_PURGE is false.
+	Purger *retention.Purger
 	// queue provisions the queue's streams (nats dispatch); nil otherwise.
 	queue interface {
 		Run(ctx context.Context) error
@@ -81,7 +85,7 @@ type Core struct {
 
 // Wire builds the use cases over d and mounts the RPC services. It never
 // starts goroutines; Core.Start runs the relay, the webhook dispatcher, the
-// reconciler and the usage aggregator.
+// reconciler, the usage aggregator and the body purge job.
 //
 // When webhooks are enabled, the stores and transactor are wrapped by the
 // webhook fan-out first, so every message event any use case records
@@ -186,8 +190,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 }
 
 // addLoops wires the DNS reconciler (when CONCORD_DNS_RECONCILE is set),
-// the usage read side and the usage aggregator (when
-// CONCORD_USAGE_AGGREGATOR is set). c.Domains must be wired.
+// the usage read side, the usage aggregator (when
+// CONCORD_USAGE_AGGREGATOR is set) and the body purge job (when
+// CONCORD_BODY_PURGE is set). c.Domains must be wired.
 func (c *Core) addLoops(cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
 	var err error
 	if cfg.DNSReconcile {
@@ -198,14 +203,29 @@ func (c *Core) addLoops(cfg Config, d Drivers, clk clock.Clock, log *slog.Logger
 	if c.Usage, err = metering.New(metering.Deps{Usage: d.Stores.Usage, Clock: clk}); err != nil {
 		return fmt.Errorf("app: usage: %w", err)
 	}
-	if !cfg.UsageAggregator {
+	if cfg.UsageAggregator {
+		c.Aggregator, err = metering.NewAggregator(metering.AggregatorDeps{
+			Usage: d.Stores.Usage, Clock: clk, Logger: log, Meter: d.Meter,
+		}, cfg.aggregatorConfig())
+		if err != nil {
+			return fmt.Errorf("app: usage aggregator: %w", err)
+		}
+	}
+	return c.addPurger(cfg, d, clk, log)
+}
+
+// addPurger wires the message body purge job (when CONCORD_BODY_PURGE is
+// set).
+func (c *Core) addPurger(cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
+	if !cfg.BodyPurge {
 		return nil
 	}
-	c.Aggregator, err = metering.NewAggregator(metering.AggregatorDeps{
-		Usage: d.Stores.Usage, Clock: clk, Logger: log, Meter: d.Meter,
-	}, cfg.aggregatorConfig())
+	var err error
+	c.Purger, err = retention.New(retention.Deps{
+		Retention: d.Stores.Retention, Blobs: d.Blobs, Clock: clk, Logger: log, Meter: d.Meter,
+	}, cfg.purgeConfig())
 	if err != nil {
-		return fmt.Errorf("app: usage aggregator: %w", err)
+		return fmt.Errorf("app: body purge: %w", err)
 	}
 	return nil
 }
@@ -478,6 +498,9 @@ func (c *Core) loops() []loop {
 	}
 	if c.Aggregator != nil {
 		ls = append(ls, loop{"usage aggregator", c.Aggregator.Run})
+	}
+	if c.Purger != nil {
+		ls = append(ls, loop{"body purge", c.Purger.Run})
 	}
 	return ls
 }

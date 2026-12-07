@@ -42,6 +42,8 @@ Enforced by partition drops (`pg_partman`), object lifecycle rules, and the purg
 | Abuse case evidence | 24 months after resolution | Legal-hold flag stops deletion |
 | Deleted organization data | 30 days after deletion request | |
 
+**Message bodies** are purged by the body purge job in the Mail Core (`internal/core/retention`, [OPERATIONS.md §6](./OPERATIONS.md#message-body-purge)). A body is due when its retention has passed (transactional: the organization's `tx_body_purge_days`, 0 to 90 days, default 30; marketing: 90 days) and no recipient is still queued or deferred, so a message waiting for a retry keeps its content. The 90-day maximum is a hard ceiling: after 90 days a body is purged whatever its recipients' states, and a recipient still waiting then bounces with "message content expired before delivery" instead of being retried. Days are periods of 24 hours from intake. The job deletes the body from the blob store first and then marks the message (`blob_key` cleared, `body_purged_at` set), so a crash between the two steps leaves a message that the next pass finishes, and no body is ever left without a message pointing at it. Metadata (the `messages`, `message_recipients` and `message_events` rows, including the subject hash and size) remains for its own retention. `tx_body_purge_days` is stored per organization in `organizations` and changed in the database until the settings API exposes it.
+
 ## 4. Anti-spam law and acceptable use
 
 | Obligation | Source | Enforcement in the product |

@@ -3,6 +3,7 @@ package delivery_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -149,4 +150,54 @@ func TestDeliverRecordsAfterCallerGaveUp(t *testing.T) {
 	_, err = f.dispatcher(t).Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 2})
 	require.NoError(t, err)
 	assert.Len(t, f.transport.calls, 1)
+}
+
+// TestDeliverBouncesWhenContentExpired checks that a message whose content
+// was purged by the retention job (or is gone from the blob store) is
+// bounced at once with a clear detail instead of being retried.
+func TestDeliverBouncesWhenContentExpired(t *testing.T) {
+	t.Parallel()
+	for name, expire := range map[string]func(t *testing.T, f *fixture){
+		"purged": func(t *testing.T, f *fixture) {
+			t.Helper()
+			key := "mime/" + string(msgID) + ".eml"
+			require.NoError(t, f.blobs.Delete(t.Context(), orgID, key))
+			require.NoError(t, f.store.MarkBodyPurged(t.Context(), orgID, msgID, key, t0))
+		},
+		"deleted before marking": func(t *testing.T, f *fixture) {
+			t.Helper()
+			require.NoError(t, f.blobs.Delete(t.Context(), orgID, "mime/"+string(msgID)+".eml"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, true)
+			f.message(t, liveCred, "ana@example.org", "bob@example.org")
+			expire(t, f)
+			d := f.dispatcher(t)
+			require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrContentExpired)
+
+			r, err := d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 1})
+			require.NoError(t, err)
+			assert.Equal(t, delivery.Result{Bounced: 2, GaveUp: true}, r, "not retried")
+			assert.Equal(t, map[string]model.RecipientStatus{
+				"ana@example.org": model.RecipientBounced, "bob@example.org": model.RecipientBounced,
+			}, f.statuses(t))
+			events := f.events(t)
+			require.Len(t, events, 2)
+			for _, e := range events {
+				assert.Equal(t, model.EventBounced, e.Type)
+				assert.Equal(t, delivery.ContentExpiredDetail, e.Detail)
+			}
+			assert.Empty(t, f.transport.calls, "nothing was sent")
+		})
+	}
+}
+
+func TestGiveUpDetail(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, delivery.ContentExpiredDetail, delivery.GiveUpDetail(fmt.Errorf("x: %w", delivery.ErrContentExpired), 3))
+	assert.Equal(t, "delivery retries exhausted after 3 attempts", delivery.GiveUpDetail(delivery.ErrDeferred, 3))
+	assert.Equal(t, "delivery retries exhausted after 1 attempts", delivery.GiveUpDetail(nil, 1))
+	require.ErrorIs(t, delivery.ErrContentExpired, model.ErrNotFound, "content expiry is permanent")
 }

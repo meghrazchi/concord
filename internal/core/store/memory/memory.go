@@ -67,6 +67,11 @@ type state struct {
 	dnsConns map[model.DomainID]model.DNSConnection
 	// dnsLeases are the apply leases, keyed by domain.
 	dnsLeases map[model.DomainID]dnsLease
+
+	// txBodyPurgeDays is the transactional body retention of the
+	// organizations that set one (organizations.tx_body_purge_days); the
+	// others use model.DefaultTxBodyPurgeDays.
+	txBodyPurgeDays map[model.OrgID]int
 }
 
 type supKey struct {
@@ -105,6 +110,8 @@ func newState() *state {
 		usage:        map[usageKey]model.UsageCounters{},
 		dnsConns:     map[model.DomainID]model.DNSConnection{},
 		dnsLeases:    map[model.DomainID]dnsLease{},
+
+		txBodyPurgeDays: map[model.OrgID]int{},
 	}
 }
 
@@ -157,6 +164,7 @@ var (
 	_ ports.WebhookStore       = (*Store)(nil)
 	_ ports.UsageStore         = (*Store)(nil)
 	_ ports.DNSConnectionStore = (*Store)(nil)
+	_ ports.RetentionStore     = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
 )
@@ -175,6 +183,7 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s,
+		Retention: s,
 	}
 }
 

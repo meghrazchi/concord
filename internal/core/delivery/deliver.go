@@ -52,7 +52,8 @@ func (r *Result) add(events []model.Event) {
 // the nats dispatch driver). Like Dispatch it is idempotent per recipient.
 // Unlike Dispatch it decides the retry itself: deferred recipients set
 // Retry, and a message that can never be delivered (message, credential,
-// domain or content gone or invalid) or a final attempt that did not
+// domain or content gone or invalid; content purged by the retention job
+// bounces with ContentExpiredDetail) or a final attempt that did not
 // finish bounces the pending recipients and sets GaveUp. Errors are
 // returned only when the queue should retry (model.ErrUnavailable and
 // other infrastructure failures) and the attempt is not final.
@@ -72,7 +73,7 @@ func (d *Dispatcher) Deliver(ctx context.Context, orgID model.OrgID, id model.Me
 		d.d.Logger.WarnContext(ctx, "delivery abandoned", "org_id", string(orgID), "message_id", string(id),
 			"attempt", a.Number, "error", err)
 	}
-	n, gerr := d.giveUp(ctx, orgID, id, a.Number)
+	n, gerr := d.giveUp(ctx, orgID, id, GiveUpDetail(err, a.Number))
 	if gerr != nil {
 		return Result{}, gerr
 	}
@@ -89,8 +90,9 @@ func permanent(err error) bool {
 	return errors.Is(err, model.ErrNotFound) || errors.Is(err, model.ErrInvalid)
 }
 
-// giveUp bounces every recipient still pending and returns how many.
-func (d *Dispatcher) giveUp(ctx context.Context, orgID model.OrgID, id model.MessageID, attempts int) (int, error) {
+// giveUp bounces every recipient still pending with detail and returns how
+// many.
+func (d *Dispatcher) giveUp(ctx context.Context, orgID model.OrgID, id model.MessageID, detail string) (int, error) {
 	m, err := d.d.Messages.GetMessage(ctx, orgID, id)
 	if errors.Is(err, model.ErrNotFound) {
 		return 0, nil
@@ -98,7 +100,7 @@ func (d *Dispatcher) giveUp(ctx context.Context, orgID model.OrgID, id model.Mes
 	if err != nil {
 		return 0, fmt.Errorf("delivery: give up: load message: %w", err)
 	}
-	events, err := ExhaustedEvents(&m, d.d.IDs, d.d.Clock.Now(), attempts)
+	events, err := AbandonedEvents(&m, d.d.IDs, d.d.Clock.Now(), detail)
 	if err != nil {
 		return 0, fmt.Errorf("delivery: give up: %w", err)
 	}

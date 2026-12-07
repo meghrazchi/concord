@@ -137,10 +137,14 @@ type Message struct {
 	// SizeBytes is the size of the assembled message.
 	SizeBytes int64
 	// BlobKey locates the assembled MIME in the ports.BlobStore (empty when
-	// the content was not retained).
+	// the content was not retained or has been purged).
 	BlobKey string
 	// CreatedAt is the intake time.
 	CreatedAt time.Time
+	// BodyPurgedAt is when the retention purge removed the content (zero
+	// while it is kept). Only ports.RetentionStore.MarkBodyPurged sets it;
+	// CreateMessage ignores it.
+	BodyPurgedAt time.Time
 }
 
 // EventType is the kind of a delivery event.

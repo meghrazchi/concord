@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 )
@@ -39,6 +40,7 @@ func (s *view) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Mes
 	if _, dup := s.messages[m.ID]; dup {
 		return conflict("message id")
 	}
+	m.BodyPurgedAt = time.Time{} // set only by MarkBodyPurged
 	s.messages[m.ID] = cloneMessage(m)
 	s.unmeteredMsgs = append(s.unmeteredMsgs, m.ID)
 	return nil

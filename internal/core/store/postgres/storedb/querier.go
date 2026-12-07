@@ -83,7 +83,7 @@ type Querier interface {
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
-	GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error)
+	GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
 	GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
@@ -104,6 +104,8 @@ type Querier interface {
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
+	// Cross-tenant through the SECURITY DEFINER function (the body purge job).
+	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
 	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
@@ -127,6 +129,9 @@ type Querier interface {
 	// Locks every owner of the organization, so two concurrent demotions of the
 	// last two owners serialize and the second sees the first.
 	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
+	// Applies only while the message still points at the purged body, so a
+	// repeated or late call changes nothing.
+	MarkBodyPurged(ctx context.Context, arg MarkBodyPurgedParams) (int64, error)
 	MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedParams) (int64, error)
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
 	// Cross-tenant through the SECURITY DEFINER function (the usage aggregator).

@@ -44,9 +44,18 @@ FROM organizations
 WHERE id = $1
 `
 
-func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error) {
+type GetOrganizationRow struct {
+	ID             uuid.UUID
+	Slug           string
+	Name           string
+	TrustTier      string
+	DailySendQuota int64
+	CreatedAt      time.Time
+}
+
+func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error) {
 	row := q.db.QueryRow(ctx, getOrganization, id)
-	var i Organization
+	var i GetOrganizationRow
 	err := row.Scan(
 		&i.ID,
 		&i.Slug,
