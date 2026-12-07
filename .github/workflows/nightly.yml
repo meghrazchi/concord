@@ -3,6 +3,15 @@ name: nightly
 on:
   schedule:
     - cron: '7 1 * * *'
+  # A short run of the same jobs on the pull requests that change them, so a
+  # broken nightly is found before it merges (scripts/check-scheduled-workflows.sh).
+  pull_request:
+    paths:
+      - .github/workflows/nightly.yml
+      - .gremlins.yaml
+      - Makefile
+      - scripts/fuzz.sh
+      - test/load/**
   workflow_dispatch:
 
 permissions: {}
@@ -24,7 +33,12 @@ jobs:
           path: ~/.cache/go-build/fuzz
           key: fuzz-${{ github.run_id }}
           restore-keys: fuzz-
-      - run: make fuzz FUZZTIME=10m
+      # One budget for all targets, split evenly, so a new target never pushes
+      # the job past timeout-minutes (36 targets x 10m once ran for 6 hours).
+      - run: make fuzz
+        env:
+          FUZZ_BUDGET: ${{ github.event_name == 'pull_request' && '3m' || '75m' }}
+          FUZZ_MIN_SECONDS: ${{ github.event_name == 'pull_request' && '5' || '10' }}
       - name: Upload crashers
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -63,7 +77,7 @@ jobs:
 
   report:
     needs: [fuzz, mutation, load]
-    if: failure()
+    if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -73,6 +87,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          gh label create ci --repo "$GITHUB_REPOSITORY" --force --color ededed --description "Continuous integration"
+          gh label create nightly --repo "$GITHUB_REPOSITORY" --force --color ededed --description "Nightly checks"
           gh issue create --repo "$GITHUB_REPOSITORY" \
             --title "Nightly failure $(date -u +%F)" \
             --label "ci,nightly" --body "Nightly run failed: $RUN_URL"

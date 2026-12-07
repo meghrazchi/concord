@@ -1,0 +1,12 @@
+# Mutation testing settings, read by `make mutation` through --config.
+# Settings go here, not on the command line: gremlins v0.6.0 ignores
+# --threshold-efficacy as a flag, so the gate never failed.
+# scripts/test-mutation-gate.sh proves this file makes a weak suite fail.
+unleash:
+  threshold:
+    efficacy: 80
+  # The default timeout is a multiple of the coverage run (well under a
+  # second here), shorter than compiling one mutant, so every mutant
+  # "timed out" and nothing was measured.
+  timeout-coefficient: 10
+  workers: 2

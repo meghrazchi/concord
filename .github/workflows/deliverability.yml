@@ -4,6 +4,8 @@ name: deliverability
 on:
   schedule:
     - cron: '*/30 * * * *'
+  pull_request:
+    paths: [.github/workflows/deliverability.yml]
   workflow_dispatch:
 
 permissions: {}
@@ -55,7 +57,7 @@ jobs:
 
   notify:
     needs: [checks, seed-inbox]
-    if: failure()
+    if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions: {}
     steps:

@@ -45,7 +45,7 @@ jobs:
             web: ['web/**']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**']
             # Inputs of the non-Go checks in lint (workflows, scripts, Markdown).
-            tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml']
+            tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml']
 
   gitflow:
     # Only release/X.Y.Z and hotfix/X.Y.Z branches may target main (docs/GIT_FLOW.md).
@@ -87,6 +87,8 @@ jobs:
         with: { version: '${{ env.GOLANGCI_LINT_VERSION }}' }
       - name: actionlint
         uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+      - name: scheduled workflows run on pull requests
+        run: scripts/check-scheduled-workflows.sh
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
       - name: script tests

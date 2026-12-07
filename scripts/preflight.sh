@@ -97,8 +97,9 @@ if touches '^proto/|^buf\.'; then
 fi
 if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
+  step "scheduled workflows run on pull requests" "$root/scripts/check-scheduled-workflows.sh"
 fi
-if touches '^scripts/|^\.github/'; then
+if touches '^scripts/|^\.github/|^Makefile$|^\.gremlins\.yaml$'; then
   # Every script that a workflow runs only after a merge has a scripts/test-*.sh.
   script_tests() { for t in "$root"/scripts/test-*.sh; do "$t" || return 1; done; }
   step "script tests" script_tests
