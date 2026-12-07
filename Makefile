@@ -83,19 +83,20 @@ test:
 test-integration:
 	go test -tags=integration -race -count=1 -p 4 -covermode=atomic -coverpkg=./... -coverprofile=integration.cov ./...
 
-## fuzz: run every Fuzz* target for FUZZTIME
+## fuzz: run every Fuzz* target for FUZZTIME, or split FUZZ_BUDGET across them
 fuzz:
-	FUZZTIME=$(FUZZTIME) ./scripts/fuzz.sh
+	FUZZTIME=$(FUZZTIME) FUZZ_BUDGET=$(FUZZ_BUDGET) ./scripts/fuzz.sh
 
 ## cover: merge coverage profiles and enforce thresholds
 cover:
 	go tool gocovmerge $(wildcard *.cov) > coverage.out
 	go tool go-test-coverage --config=.testcoverage.yml
 
-## mutation: mutation testing on policy-critical packages (skips packages not written yet)
+## mutation: mutation testing on policy-critical packages, gated by .gremlins.yaml (MUTATION_FLAGS=--dry-run to only check it runs)
+# gremlins takes a package directory and adds /... itself: never pass a pattern.
 mutation:
 	@for p in $(MUTATION_PKGS); do \
-	  if [ -d "$$p" ]; then $(GREMLINS) unleash --threshold-efficacy 80 ./$$p/...; \
+	  if [ -d "$$p" ]; then $(GREMLINS) unleash --config .gremlins.yaml $(MUTATION_FLAGS) ./$$p || exit 1; \
 	  else echo ">> mutation: $$p does not exist yet, skipping"; fi; \
 	done
 
