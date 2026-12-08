@@ -53,9 +53,19 @@ type Config struct {
 	MaxConnections int `env:"SMTP_MAX_CONNECTIONS" envDefault:"1000"`
 	// MaxConnsPerIP caps open SMTP connections per client IP
 	// (CONCORD_SMTP_MAX_CONNECTIONS_PER_IP). The pod must see real client
-	// addresses (externalTrafficPolicy: Local): behind source NAT every
-	// client shares this cap and the AUTH lockout.
+	// addresses: through the PROXY protocol (ProxyTrustedCIDRs) or a load
+	// balancer that keeps source addresses (externalTrafficPolicy: Local).
+	// Behind source NAT every client shares this cap and the AUTH lockout.
 	MaxConnsPerIP int `env:"SMTP_MAX_CONNECTIONS_PER_IP" envDefault:"20"`
+	// ProxyTrustedCIDRs lists the load balancer addresses (CIDRs or IPs,
+	// comma-separated) that must open every connection with a PROXY protocol
+	// v1 or v2 header (CONCORD_SMTP_PROXY_TRUSTED_CIDRS). Empty, the default,
+	// disables the PROXY protocol. Connections from other peers are never
+	// parsed as PROXY.
+	ProxyTrustedCIDRs []string `env:"SMTP_PROXY_TRUSTED_CIDRS"`
+	// ProxyHeaderTimeout bounds the wait for the PROXY header of a trusted
+	// peer (CONCORD_SMTP_PROXY_HEADER_TIMEOUT).
+	ProxyHeaderTimeout time.Duration `env:"SMTP_PROXY_HEADER_TIMEOUT" envDefault:"5s"`
 	// MaxConnsPerKey caps authenticated connections per credential
 	// (CONCORD_SMTP_MAX_CONNECTIONS_PER_KEY).
 	MaxConnsPerKey int `env:"SMTP_MAX_CONNECTIONS_PER_KEY" envDefault:"20"`
@@ -71,7 +81,18 @@ type Config struct {
 // Validate checks the SMTP variables (config.Load validates the embedded
 // Base separately).
 func (c *Config) Validate() error {
-	return errors.Join(c.validateEndpoints(), c.validateTLS(), c.validateLimits())
+	return errors.Join(c.validateEndpoints(), c.validateTLS(), c.validateLimits(), c.validateProxy())
+}
+
+func (c *Config) validateProxy() error {
+	var errs []error
+	if _, err := ParseTrustedCIDRs(c.ProxyTrustedCIDRs); err != nil {
+		errs = append(errs, config.Invalid("SMTP_PROXY_TRUSTED_CIDRS", err.Error()))
+	}
+	if c.ProxyHeaderTimeout <= 0 || c.ProxyHeaderTimeout > time.Minute {
+		errs = append(errs, config.Invalid("SMTP_PROXY_HEADER_TIMEOUT", "must be greater than 0s and at most 1m"))
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Config) validateEndpoints() error {
@@ -197,6 +218,10 @@ func Setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, fmt.Errorf("smtpd: otel interceptor: %w", err)
 		}
+		proxies, err := ParseTrustedCIDRs(cfg.ProxyTrustedCIDRs)
+		if err != nil {
+			return nil, config.Invalid("SMTP_PROXY_TRUSTED_CIDRS", err.Error())
+		}
 		httpClient := NewCoreHTTPClient(cfg.CoreURL)
 		srv, err := New(Options{
 			Hostname:        cfg.Hostname,
@@ -216,6 +241,9 @@ func Setup(cfg Config) service.Setup {
 			AuthDeadline:    cfg.AuthDeadline,
 			IdleTimeout:     cfg.IdleTimeout,
 			DataTimeout:     cfg.DataTimeout,
+
+			ProxyTrustedCIDRs:  proxies,
+			ProxyHeaderTimeout: cfg.ProxyHeaderTimeout,
 		})
 		if err != nil {
 			return nil, err

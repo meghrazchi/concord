@@ -595,7 +595,7 @@ func TestConnCountsAndActivity(t *testing.T) {
 func TestListenErrors(t *testing.T) {
 	t.Parallel()
 	tr := newConnTracker(testLimits(1, 1), func(int64) {}, func() {})
-	_, err := tr.listen(t.Context(), "not-an-address", nil)
+	_, err := tr.listen(t.Context(), "not-an-address", nil, proxySettings{})
 	require.Error(t, err)
 }
 
@@ -697,6 +697,7 @@ func validConfig() Config {
 		TLSReloadInterval: 30 * time.Second, MaxMessageBytes: 26214400, MaxConnections: 1000,
 		IdleTimeout: time.Minute, DataTimeout: 5 * time.Minute,
 		MaxConnsPerIP: 20, MaxConnsPerKey: 20, AuthDeadline: time.Minute,
+		ProxyHeaderTimeout: 5 * time.Second,
 	}
 }
 
@@ -720,6 +721,11 @@ func TestConfigValidate(t *testing.T) {
 		{"per ip", func(c *Config) { c.MaxConnsPerIP = 0 }, "CONCORD_SMTP_MAX_CONNECTIONS_PER_IP"},
 		{"per key", func(c *Config) { c.MaxConnsPerKey = 200_000 }, "CONCORD_SMTP_MAX_CONNECTIONS_PER_KEY"},
 		{"auth deadline", func(c *Config) { c.AuthDeadline = 0 }, "CONCORD_SMTP_AUTH_DEADLINE"},
+		{"proxy cidrs", func(c *Config) { c.ProxyTrustedCIDRs = []string{"10.0.0.0/16", "2001:db8::1"} }, ""},
+		{"proxy trusts all", func(c *Config) { c.ProxyTrustedCIDRs = []string{"0.0.0.0/0"} }, "CONCORD_SMTP_PROXY_TRUSTED_CIDRS"},
+		{"proxy not a cidr", func(c *Config) { c.ProxyTrustedCIDRs = []string{"lb"} }, "CONCORD_SMTP_PROXY_TRUSTED_CIDRS"},
+		{"proxy timeout", func(c *Config) { c.ProxyHeaderTimeout = 0 }, "CONCORD_SMTP_PROXY_HEADER_TIMEOUT"},
+		{"proxy timeout long", func(c *Config) { c.ProxyHeaderTimeout = 2 * time.Minute }, "CONCORD_SMTP_PROXY_HEADER_TIMEOUT"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -750,6 +756,23 @@ func TestConfigLoadDefaults(t *testing.T) {
 	assert.Equal(t, 20, c.MaxConnsPerIP)
 	assert.Equal(t, 20, c.MaxConnsPerKey)
 	assert.Equal(t, time.Minute, c.AuthDeadline)
+	assert.Empty(t, c.ProxyTrustedCIDRs, "the PROXY protocol is off by default")
+	assert.Equal(t, 5*time.Second, c.ProxyHeaderTimeout)
+
+	require.NoError(t, config.Load(&c, config.WithEnvironment(map[string]string{
+		"CONCORD_SERVICE_NAME": ServiceName, "CONCORD_CORE_URL": "http://core:8080",
+		"CONCORD_SMTP_PROXY_TRUSTED_CIDRS": "10.0.0.0/16, 10.1.0.7",
+	})))
+	assert.Equal(t, []string{"10.0.0.0/16", " 10.1.0.7"}, c.ProxyTrustedCIDRs)
+	require.NoError(t, config.Load(&c, config.WithEnvironment(map[string]string{
+		"CONCORD_SERVICE_NAME": ServiceName, "CONCORD_CORE_URL": "http://core:8080",
+		"CONCORD_SMTP_PROXY_TRUSTED_CIDRS": "",
+	})), "set but empty leaves it off")
+	err := config.Load(&c, config.WithEnvironment(map[string]string{
+		"CONCORD_SERVICE_NAME": ServiceName, "CONCORD_CORE_URL": "http://core:8080",
+		"CONCORD_SMTP_PROXY_TRUSTED_CIDRS": "::/0",
+	}))
+	require.ErrorContains(t, err, "CONCORD_SMTP_PROXY_TRUSTED_CIDRS")
 }
 
 func TestConfigTLS(t *testing.T) {
@@ -812,6 +835,7 @@ func TestSetup(t *testing.T) {
 	c := validConfig()
 	c.CoreURL = startCore(t, core)
 	c.SubmissionAddr, c.SMTPSAddr = "127.0.0.1:0", "127.0.0.1:0"
+	c.ProxyTrustedCIDRs = []string{"10.0.0.0/16"}
 	d, hooks := testDeps(t)
 	handler, err := Setup(c)(t.Context(), d)
 	require.NoError(t, err)
@@ -833,6 +857,7 @@ func TestSetupErrors(t *testing.T) {
 			c.TLSCertFile, c.TLSKeyFile = writeCert(t, t.TempDir(), "x.test")
 		}},
 		{"listen", func(c *Config, _ *service.Deps) { c.SMTPSAddr = "bad" }},
+		{"proxy cidrs", func(c *Config, _ *service.Deps) { c.ProxyTrustedCIDRs = []string{"nope"} }},
 		{"readiness", func(_ *Config, d *service.Deps) {
 			require.NoError(t, d.Health.Register("smtp", func(context.Context) error { return nil }))
 		}},

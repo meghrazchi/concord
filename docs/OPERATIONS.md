@@ -148,6 +148,14 @@ Signals:
 - Audit: each recorded unsubscribe writes `suppression.unsubscribe` (actor `concord-edge`) in the organization's audit log.
 - MTA-STS lookups run `concord_domain_by_name` (migration `00016`), a `SECURITY DEFINER` function owned by `concord_platform` that returns at most one domain by its exact name and is callable only by `concord_app`. A lookup inside a tenant transaction sees only that tenant's domains.
 
+### SMTP submission behind the load balancer
+
+`concord-smtp` takes client addresses from the PROXY protocol header of the Hetzner Load Balancer, and only from `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` ([SMTP.md §8](./SMTP.md#8-client-addresses-behind-the-load-balancer-proxy-protocol)). Per-IP caps, the AUTH lockout and abuse signals depend on it.
+
+- **Turning it on or off** is one pull request that changes both the balancer's `proxyprotocol` setting in `deploy/infra` and the variable in `deploy/gitops`. Apply the balancer change and the rollout close together: in between, connections either lack a header (closed, `result="missing"`) or start with a `PROXY` line the server does not expect (`500`). To roll back, revert the pull request.
+- **Signals:** `concord_smtp_proxy_headers_total{result}`. Alert when `missing`, `invalid` or `timeout` grows while `proxied` does not: the balancer stopped sending headers or the trusted range is wrong. `overload` means more than `CONCORD_SMTP_MAX_CONNECTIONS` headers were pending at once. A sudden rise of `concord_smtp_connections_rejected_total` together with a single hot client address in abuse reports suggests the trusted range is too wide or empty (every client looks like the balancer).
+- **Changing the balancer's network** (new private subnet or address) needs the new range in the variable before traffic moves; keep both ranges until the move is done.
+
 ### Sending reputation and IP warmup
 
 Circuit breakers, the volume anomaly hold and IP warmup ([DELIVERABILITY.md §4.2 and §4.7](./DELIVERABILITY.md#47-circuit-breakers-and-the-volume-anomaly-detector)) run in every Mail Core replica; their state is in Valkey (`rep:` keys, through the rate limiter's connection) and the platform table `egress_ips`. Each replica's reputation loop syncs the declared inventory, moves breakers whose cool-down ended to half-open and takes the daily warmup decisions every 30 s; the store serializes concurrent changes.

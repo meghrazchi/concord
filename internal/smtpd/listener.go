@@ -260,12 +260,17 @@ func trackedOf(c net.Conn) *trackedConn {
 }
 
 // listen binds addr with the limit and tracking wrappers, adding implicit TLS
-// when cfg is not nil.
-func (t *connTracker) listen(ctx context.Context, addr string, cfg *tls.Config) (net.Listener, error) {
+// when cfg is not nil. With trusted proxies configured, the PROXY header is
+// read first (below the limits, so they count the client address, and below
+// TLS, which starts after the header).
+func (t *connTracker) listen(ctx context.Context, addr string, cfg *tls.Config, proxy proxySettings) (net.Listener, error) {
 	var lc net.ListenConfig
 	l, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // wrapped by the caller with the listener name
+	}
+	if len(proxy.trust) > 0 {
+		l = newProxyListener(l, proxy)
 	}
 	var out net.Listener = newLimitListener(l, t, cfg != nil)
 	if cfg != nil {
