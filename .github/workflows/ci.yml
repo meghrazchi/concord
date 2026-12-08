@@ -103,6 +103,8 @@ jobs:
         run: scripts/check-timing-budgets.sh
       - name: tests never drop a signal (non-blocking sends)
         run: scripts/check-test-handshakes.sh
+      - name: every referenced path exists (workflows, Makefile, coverage, compose)
+        run: scripts/check-referenced-paths.sh
       - name: changelog entries are fragments
         env:
           BASE_REF: ${{ github.base_ref }}

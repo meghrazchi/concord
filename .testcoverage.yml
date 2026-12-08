@@ -17,7 +17,11 @@ override:
   # Console identity: passwords, sessions, tokens, TOTP (docs/THREAT_MODEL.md T5).
   - path: internal/core/identity
     threshold: 95
-  - path: internal/platform/crypto
+  # Envelope encryption: the local KEK driver and the per-object data keys
+  # of message bodies (ADR-011).
+  - path: internal/core/keys/local
+    threshold: 95
+  - path: internal/core/blob/envelope
     threshold: 95
   - path: internal/smtpd
     threshold: 95

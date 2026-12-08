@@ -1,0 +1,7 @@
+# Paths scripts/check-referenced-paths.sh accepts although they do not exist
+# in the repository. One line per entry: <path> <reason>. An entry nothing
+# names any more, or that now exists, fails the check.
+deploy/dns/creds.json written by the dns workflow from its secrets just before DNSControl runs; never committed
+deploy/dns/platform.live.json written by the dns workflow (the live zone it compares against)
+web/** path filter of the web job, reserved for the console and webmail (PLAN.md Phase 6)
+web/pnpm-lock.yaml lockfile of the web job, reserved for the console and webmail (PLAN.md Phase 6)
