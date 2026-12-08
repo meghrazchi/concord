@@ -1,0 +1,37 @@
+# Dependency updates for every manifest in the repository. Every directory
+# with a go.mod, package.json, Chart.yaml with dependencies, or OpenTofu lock
+# file must be listed here; scripts/check-dependency-updates.sh enforces it.
+# Pull requests target develop (git flow); security updates are opened
+# whenever an advisory is published, version updates weekly in groups.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories: ["/", "/deploy/observability/tools"]
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: "build(deps)" }
+    labels: [dependencies]
+    groups:
+      go-minor-patch:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: "ci(deps)" }
+    labels: [dependencies]
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: opentofu
+    directories: ["/deploy/infra/bootstrap", "/deploy/infra/envs/prod", "/deploy/infra/envs/staging"]
+    target-branch: develop
+    schedule: { interval: weekly, day: monday }
+    commit-message: { prefix: "build(deps)" }
+    labels: [dependencies]
+    groups:
+      providers:
+        update-types: [minor, patch]

@@ -110,6 +110,12 @@ fi
 if touches '_test\.go$|^scripts/check-timing-budgets\.sh$'; then
   step "wall-clock assertions survive slow runs" "$root/scripts/check-timing-budgets.sh"
 fi
+if touches '(^|/)go\.(mod|sum)$'; then
+  step "known vulnerabilities (govulncheck, every module)" "$root/scripts/check-vulns.sh"
+fi
+if touches '(^|/)go\.mod$|(^|/)package\.json$|\.terraform\.lock\.hcl$|^\.github/'; then
+  step "every dependency manifest gets updates" "$root/scripts/check-dependency-updates.sh"
+fi
 if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
   step "scheduled workflows run on pull requests" "$root/scripts/check-scheduled-workflows.sh"

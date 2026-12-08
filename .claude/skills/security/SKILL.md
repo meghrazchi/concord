@@ -46,7 +46,7 @@ Threat model in one sentence: **an attacker wants to send spam or phishing from 
 
 ## 6. Supply chain & CI
 
-- New dependencies: check license (no AGPL in Go code), maintenance, and `govulncheck`. Prefer the stdlib.
+- New dependencies: check license (no AGPL in Go code), maintenance, and `scripts/check-vulns.sh` (govulncheck on every Go module). Prefer the stdlib. A new manifest (a nested `go.mod`, a `package.json`, an OpenTofu root) is added to `.github/dependabot.yml`.
 - Workflows use `permissions: {}` with per-job grants, SHA-pinned actions, no `pull_request_target` with PR checkout, and no `${{ }}` interpolation of untrusted input inside `run:` (pass it via `env:`). Run `zizmor`.
 - Images use ko + a distroless base, run as non-root with a read-only root FS, and are signed with cosign. Manifests reference digests.
 
@@ -58,4 +58,4 @@ Threat model in one sentence: **an attacker wants to send spam or phishing from 
 
 ## 8. Before you finish
 
-Run `golangci-lint run` (gosec enabled), `govulncheck ./...`, and the cross-tenant integration suite. Add a regression test for every security fix.
+Run `golangci-lint run` (gosec enabled), `scripts/check-vulns.sh`, and the cross-tenant integration suite. Add a regression test for every security fix.
