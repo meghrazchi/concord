@@ -21,6 +21,10 @@ MARKDOWNLINT  ?= npx --yes markdownlint-cli2@0.24.2
 SQUAWK        ?= scripts/hooks/tool.sh squawk
 KO            ?= ko
 GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+# Sloth's dependencies conflict with promtool's, so it runs from its own module.
+# promtool and the Grafana Foundation SDK are pinned in deploy/observability/tools/go.mod.
+SLOTH         ?= go run github.com/slok/sloth/cmd/sloth@v0.16.0
+export SLOTH
 
 SQL_QUERIES   := $(wildcard internal/core/store/postgres/queries/*.sql)
 MIGRATIONS    := $(wildcard internal/core/store/postgres/migrations/*.sql)
@@ -57,6 +61,15 @@ else
 	@echo ">> sqlc: no queries in internal/core/store/postgres/queries yet, skipping"
 endif
 	go generate ./...
+	$(MAKE) observability
+
+## observability: Sloth SLO rules and Grafana dashboards from deploy/observability (committed, drift-checked)
+observability:
+	./scripts/check-observability.sh --generate
+
+## observability-check: validate rules, runbooks, metric names, dashboards; promtool check + test
+observability-check:
+	./scripts/check-observability.sh
 
 ## lint: all linters (Go, proto, SQL, workflows, docs)
 lint:
@@ -69,6 +82,7 @@ else
 endif
 	$(ACTIONLINT)
 	$(MARKDOWNLINT) "**/*.md"
+	./scripts/check-observability.sh
 
 ## fmt: format code
 fmt:
@@ -176,6 +190,6 @@ dns-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup hooks preflight e2e-local generate lint fmt test test-integration fuzz cover mutation images-local dev \
+.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration fuzz cover mutation images-local dev \
 	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

@@ -133,6 +133,11 @@ fi
 if touches '^deploy/dns/|^deploy/infra/envs/|^deploy/kumomta/egress-inventory\.json$|^scripts/check-(dns|egress-dns)\.sh$|^scripts/hooks/tool\.sh$'; then
   step "dns (dnscontrol check; egress PTR, A and SPF)" "$root/scripts/check-dns.sh"
 fi
+# Alert rules, SLOs, dashboards, runbooks and the collector config, and the
+# Go code whose metric names the rules read (a renamed metric breaks a rule).
+if touches '^deploy/observability/|^docs/runbooks/|^scripts/check-observability\.sh$|^scripts/hooks/tool\.sh$|^Makefile$|(^|/)(internal|cmd|pkg)/.*\.go$'; then
+  step "observability (rules, runbooks, metric names, promtool, collector)" "$root/scripts/check-observability.sh"
+fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi
