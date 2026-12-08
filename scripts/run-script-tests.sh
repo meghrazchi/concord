@@ -6,7 +6,8 @@
 # variables, and those override the current directory: a test run from a
 # hook would then commit, branch or reconfigure the real repository. So the
 # runner clears every repository-local git variable first, and it compares a
-# snapshot of the real repository (refs, config, the HEAD of every worktree)
+# snapshot of the real repository (config, this checkout's HEAD and branch,
+# branch and tag names)
 # before and after: any test that changes it fails the run.
 # Usage: scripts/run-script-tests.sh [test files...]
 set -euo pipefail
@@ -15,10 +16,15 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 unset $(git rev-parse --local-env-vars)
 common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
 
+# What a test that escaped into the repository changes: the shared config
+# (core.bare), this checkout's HEAD and branch, and the set of branch and tag
+# names (a new branch). Other worktrees' branches may move meanwhile (work
+# runs in parallel), so only their names are compared, not their commits.
 snapshot() {
-  git -C "$root" for-each-ref --format='%(refname) %(objectname)'
   cat "$common/config"
-  cat "$common/HEAD" "$common"/worktrees/*/HEAD 2>/dev/null || true
+  git -C "$root" symbolic-ref -q HEAD || true
+  git -C "$root" rev-parse HEAD
+  git -C "$root" for-each-ref --format='%(refname)' refs/heads refs/tags
 }
 
 if (($# == 0)); then set -- "$root"/scripts/test-*.sh; fi
