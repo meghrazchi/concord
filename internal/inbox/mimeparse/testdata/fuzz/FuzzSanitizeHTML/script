@@ -1,0 +1,2 @@
+go test fuzz v1
+string("<p onclick=x>Hi<script>evil()</script><a href=\"javascript:alert(1)\">x</a></p>")

@@ -1,0 +1,4 @@
+go test fuzz v1
+string("Ana@Example.COM")
+string("z@x.test,A@x.test,a@x.test")
+string("")

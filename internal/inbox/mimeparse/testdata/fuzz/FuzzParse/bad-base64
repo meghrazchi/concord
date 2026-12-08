@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"../../etc/passwd\"\r\n\r\n%%%not base64%%%\r\n")

@@ -1,0 +1,215 @@
+// Package inbox is concord-inbox: it keeps Stalwart's principals in step
+// with the inbox state the Mail Core holds (internal/inbox/reconcile) and
+// serves Stalwart's MTA hook (internal/inbox/hook): recipient checks,
+// virus scanning, inbound routes and report forwarding (docs/INBOX.md,
+// ADR-013).
+package inbox
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"time"
+
+	"github.com/meghrazchi/concord/internal/inbox/attach"
+	"github.com/meghrazchi/concord/internal/inbox/hook"
+	"github.com/meghrazchi/concord/internal/platform/config"
+)
+
+// ServiceName is the default CONCORD_SERVICE_NAME of the binary.
+const ServiceName = "concord-inbox"
+
+// minTokenBytes matches the core's minimum service token length.
+const minTokenBytes = 32
+
+// Config is concord-inbox's configuration. Variables carry the CONCORD_
+// prefix. Tokens and secrets are never logged.
+type Config struct {
+	config.Base
+
+	// CoreURL is the Mail Core base URL (CONCORD_CORE_URL).
+	CoreURL string `env:"CORE_URL"`
+	// InboxToken authenticates InboxSyncService calls
+	// (CONCORD_INBOX_TOKEN, the value the core is configured with).
+	InboxToken string `env:"INBOX_TOKEN"`
+	// ReportsToken authenticates FeedbackIngestService calls
+	// (CONCORD_REPORTS_TOKEN). Required when report domains are set.
+	ReportsToken string `env:"REPORTS_TOKEN"`
+
+	// Shard is the shard this instance reconciles (CONCORD_INBOX_SHARD).
+	Shard string `env:"INBOX_SHARD" envDefault:"default"`
+	// ReconcileInterval is the time between passes, jittered ±10%
+	// (CONCORD_INBOX_RECONCILE_INTERVAL).
+	ReconcileInterval time.Duration `env:"INBOX_RECONCILE_INTERVAL" envDefault:"15s"`
+	// ReconcileConcurrency bounds the domains read at once
+	// (CONCORD_INBOX_RECONCILE_CONCURRENCY).
+	ReconcileConcurrency int `env:"INBOX_RECONCILE_CONCURRENCY" envDefault:"8"`
+	// ReconcileMaxDeletes bounds the deletions of one pass
+	// (CONCORD_INBOX_RECONCILE_MAX_DELETES).
+	ReconcileMaxDeletes int `env:"INBOX_RECONCILE_MAX_DELETES" envDefault:"100"`
+
+	// StalwartURL is Stalwart's management API (CONCORD_STALWART_URL).
+	StalwartURL string `env:"STALWART_URL"`
+	// StalwartUser is the admin user; empty sends StalwartSecret as a
+	// Bearer API key (CONCORD_STALWART_USER).
+	StalwartUser string `env:"STALWART_USER"`
+	// StalwartSecret is the admin password or API key
+	// (CONCORD_STALWART_SECRET).
+	StalwartSecret string `env:"STALWART_SECRET"`
+
+	// HookSecret authenticates Stalwart's MTA hook calls
+	// (CONCORD_INBOX_HOOK_SECRET).
+	HookSecret string `env:"INBOX_HOOK_SECRET"`
+	// HookSecretPrevious is also accepted during a rotation
+	// (CONCORD_INBOX_HOOK_SECRET_PREVIOUS).
+	HookSecretPrevious string `env:"INBOX_HOOK_SECRET_PREVIOUS"`
+	// ReportDomains are the domains of the dmarc+ and tlsrpt+ report
+	// addresses (CONCORD_INBOX_REPORT_DOMAINS, comma-separated).
+	ReportDomains []string `env:"INBOX_REPORT_DOMAINS" envSeparator:","`
+	// MaxMessageBytes is the largest message accepted
+	// (CONCORD_INBOX_MAX_MESSAGE_BYTES).
+	MaxMessageBytes int64 `env:"INBOX_MAX_MESSAGE_BYTES" envDefault:"26214400"`
+	// VirusAction is reject or quarantine (CONCORD_INBOX_VIRUS_ACTION).
+	VirusAction string `env:"INBOX_VIRUS_ACTION" envDefault:"reject"`
+	// ClamdAddr is clamd's TCP address (CONCORD_CLAMD_ADDR).
+	ClamdAddr string `env:"CLAMD_ADDR"`
+	// ClamdTimeout bounds one scan (CONCORD_CLAMD_TIMEOUT).
+	ClamdTimeout time.Duration `env:"CLAMD_TIMEOUT" envDefault:"30s"`
+
+	// RouteTimeout bounds one route webhook post
+	// (CONCORD_INBOX_ROUTE_TIMEOUT).
+	RouteTimeout time.Duration `env:"INBOX_ROUTE_TIMEOUT" envDefault:"10s"`
+	// RouteAllowPrivate lets route webhooks reach private addresses and
+	// plain http, for local development only; refused in prod
+	// (CONCORD_INBOX_ROUTE_ALLOW_PRIVATE).
+	RouteAllowPrivate bool `env:"INBOX_ROUTE_ALLOW_PRIVATE" envDefault:"false"`
+
+	// Attachments selects the attachment store: none or s3
+	// (CONCORD_INBOX_ATTACHMENTS). With none, route events carry
+	// attachment metadata without download URLs.
+	Attachments string `env:"INBOX_ATTACHMENTS" envDefault:"none"`
+	// S3Endpoint, S3Region, S3Bucket and S3PathStyle configure the s3
+	// store (CONCORD_INBOX_S3_*). Credentials come from the standard AWS
+	// chain (AWS_ACCESS_KEY_ID, workload identity, ...).
+	S3Endpoint string `env:"INBOX_S3_ENDPOINT"`
+	// S3Region is the signing region.
+	S3Region string `env:"INBOX_S3_REGION" envDefault:"us-east-1"`
+	// S3Bucket holds the attachments.
+	S3Bucket string `env:"INBOX_S3_BUCKET"`
+	// S3PathStyle selects path-style addressing (SeaweedFS, MinIO).
+	S3PathStyle bool `env:"INBOX_S3_PATH_STYLE" envDefault:"false"`
+}
+
+// validShard mirrors the core's shard rule (model.ValidShard).
+func validShard(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for i := range len(s) {
+		if c := s[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func httpURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
+}
+
+// Validate checks the inbox variables (config.Load validates the embedded
+// Base separately). Messages never echo tokens, secrets or URLs.
+func (c *Config) Validate() error {
+	var errs []error
+	if !httpURL(c.CoreURL) {
+		errs = append(errs, config.Invalid("CORE_URL", "must be an http(s) URL, for example http://core:8080"))
+	}
+	if len(c.InboxToken) < minTokenBytes {
+		errs = append(errs, config.Invalid("INBOX_TOKEN", "must be at least 32 bytes"))
+	}
+	if len(c.ReportDomains) > 0 && len(c.ReportsToken) < minTokenBytes {
+		errs = append(errs, config.Invalid("REPORTS_TOKEN", "must be at least 32 bytes when CONCORD_INBOX_REPORT_DOMAINS is set"))
+	}
+	if !validShard(c.Shard) {
+		errs = append(errs, config.Invalid("INBOX_SHARD", "must be 1-32 characters [a-z0-9-]"))
+	}
+	if !httpURL(c.StalwartURL) {
+		errs = append(errs, config.Invalid("STALWART_URL", "must be an http(s) URL without credentials, for example http://stalwart:8080"))
+	}
+	if c.StalwartSecret == "" {
+		errs = append(errs, config.Invalid("STALWART_SECRET", "must be set"))
+	}
+	errs = append(errs, c.validateHook()...)
+	errs = append(errs, c.validateAttachments()...)
+	errs = append(errs, c.validateRanges()...)
+	return errors.Join(errs...)
+}
+
+func (c *Config) validateHook() []error {
+	var errs []error
+	if len(c.HookSecret) < hook.MinSecretBytes {
+		errs = append(errs, config.Invalid("INBOX_HOOK_SECRET", "must be at least 32 bytes"))
+	}
+	if c.HookSecretPrevious != "" && len(c.HookSecretPrevious) < hook.MinSecretBytes {
+		errs = append(errs, config.Invalid("INBOX_HOOK_SECRET_PREVIOUS", "must be empty or at least 32 bytes"))
+	}
+	if _, _, err := net.SplitHostPort(c.ClamdAddr); err != nil {
+		errs = append(errs, config.Invalid("CLAMD_ADDR", "must be host:port, for example clamav:3310"))
+	}
+	if c.VirusAction != hook.VirusReject && c.VirusAction != hook.VirusQuarantine {
+		errs = append(errs, config.Invalid("INBOX_VIRUS_ACTION", "must be reject or quarantine"))
+	}
+	if c.RouteAllowPrivate && c.Env == config.EnvProd {
+		errs = append(errs, config.Invalid("INBOX_ROUTE_ALLOW_PRIVATE", "must be false in prod"))
+	}
+	return errs
+}
+
+func (c *Config) validateAttachments() []error {
+	switch c.Attachments {
+	case attach.DriverNone:
+		return nil
+	case attach.DriverS3:
+		var errs []error
+		if c.S3Bucket == "" {
+			errs = append(errs, config.Invalid("INBOX_S3_BUCKET", "must be set when CONCORD_INBOX_ATTACHMENTS is s3"))
+		}
+		if c.S3Endpoint != "" && !httpURL(c.S3Endpoint) {
+			errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT", "must be an http(s) URL"))
+		}
+		return errs
+	default:
+		return []error{config.Invalid("INBOX_ATTACHMENTS", "must be none or s3")}
+	}
+}
+
+func (c *Config) validateRanges() []error {
+	var errs []error
+	for _, n := range []struct {
+		key      string
+		v, lo, h int64
+	}{
+		{"INBOX_RECONCILE_CONCURRENCY", int64(c.ReconcileConcurrency), 1, 256},
+		{"INBOX_RECONCILE_MAX_DELETES", int64(c.ReconcileMaxDeletes), 1, 100000},
+		{"INBOX_MAX_MESSAGE_BYTES", c.MaxMessageBytes, 1 << 20, 150 << 20},
+	} {
+		if n.v < n.lo || n.v > n.h {
+			errs = append(errs, config.Invalid(n.key, fmt.Sprintf("must be between %d and %d", n.lo, n.h)))
+		}
+	}
+	for _, d := range []struct {
+		key       string
+		v, lo, hi time.Duration
+	}{
+		{"INBOX_RECONCILE_INTERVAL", c.ReconcileInterval, time.Second, time.Hour},
+		{"CLAMD_TIMEOUT", c.ClamdTimeout, time.Second, 5 * time.Minute},
+		{"INBOX_ROUTE_TIMEOUT", c.RouteTimeout, time.Second, time.Minute},
+	} {
+		if d.v < d.lo || d.v > d.hi {
+			errs = append(errs, config.Invalid(d.key, fmt.Sprintf("must be between %s and %s", d.lo, d.hi)))
+		}
+	}
+	return errs
+}
