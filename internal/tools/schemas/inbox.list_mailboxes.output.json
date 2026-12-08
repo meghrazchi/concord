@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "domain_id",
+    "mailboxes"
+  ],
+  "properties": {
+    "domain_id": {
+      "type": "string",
+      "description": "Domain ID (dom_...)."
+    },
+    "mailboxes": {
+      "type": "array",
+      "description": "Mailboxes, newest first.",
+      "items": {
+        "type": "object",
+        "description": "A mailbox.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Mailbox ID (mbx_...)."
+          },
+          "address": {
+            "type": "string",
+            "description": "Full address."
+          },
+          "local_part": {
+            "type": "string",
+            "description": "Part before @."
+          },
+          "quota_bytes": {
+            "type": "integer",
+            "description": "Storage quota in bytes."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Whether it receives mail and accepts logins."
+          },
+          "status": {
+            "type": "string",
+            "description": "provisioning (the mail server does not have it yet), active, or failed."
+          },
+          "status_reason": {
+            "type": "string",
+            "description": "rejected, conflict or unavailable; only when failed."
+          },
+          "owner_user_id": {
+            "type": "string",
+            "description": "Owning console user (usr_...), when set."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Creation time (RFC 3339)."
+          }
+        }
+      }
+    },
+    "next_cursor": {
+      "type": "string",
+      "description": "Cursor of the next page; absent on the last page."
+    }
+  }
+}

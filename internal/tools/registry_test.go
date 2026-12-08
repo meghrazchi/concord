@@ -117,10 +117,12 @@ func TestRegistryQueries(t *testing.T) {
 	assert.Equal(t, []string{
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
 		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns",
+		"inbox.create_alias", "inbox.create_mailbox", "inbox.list_aliases", "inbox.list_inbound_routes", "inbox.list_mailboxes",
 		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "usage.get",
 	}, names)
 	assert.Equal(t, []string{
-		"analytics:read", "dns:read", "dns:write", "send:read", "send:tx", "suppression:read", "usage:read",
+		"analytics:read", "dns:read", "dns:write", "inbox:read", "inbox:write", "send:read", "send:tx", "suppression:read",
+		"usage:read",
 	}, reg.Scopes())
 
 	tt, ok := reg.Lookup("send_transactional")

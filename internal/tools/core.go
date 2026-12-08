@@ -33,6 +33,8 @@ type Core struct {
 	Reputation corev1connect.ReputationServiceClient
 	// Feedback reports the DMARC and TLS report summaries.
 	Feedback corev1connect.FeedbackServiceClient
+	// Inbox manages mailboxes, aliases and inbound routes.
+	Inbox corev1connect.InboxServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -53,6 +55,7 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Usage:        corev1connect.NewUsageServiceClient(httpClient, baseURL, opts...),
 		Reputation:   corev1connect.NewReputationServiceClient(httpClient, baseURL, opts...),
 		Feedback:     corev1connect.NewFeedbackServiceClient(httpClient, baseURL, opts...),
+		Inbox:        corev1connect.NewInboxServiceClient(httpClient, baseURL, opts...),
 	}
 }
 

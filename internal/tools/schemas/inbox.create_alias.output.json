@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "alias"
+  ],
+  "properties": {
+    "alias": {
+      "type": "object",
+      "description": "An alias.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Alias ID (als_...)."
+        },
+        "address": {
+          "type": "string",
+          "description": "Full address (*@domain for the catch-all)."
+        },
+        "local_part": {
+          "type": "string",
+          "description": "Part before @; * is the catch-all."
+        },
+        "catch_all": {
+          "type": "boolean",
+          "description": "Whether this is the domain's catch-all."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Mailbox addresses it delivers to."
+        },
+        "created_at": {
+          "type": "string",
+          "description": "Creation time (RFC 3339)."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "domain",
+    "local_part"
+  ],
+  "properties": {
+    "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "description": "Domain name (for example acme.com) or domain ID (dom_...). A name is looked up among your domains (needs dns:read); an ID works with inbox scopes alone."
+    },
+    "local_part": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._+-]{1,64}$",
+      "description": "Part before @: letters, digits, '.', '_', '+' or '-' (stored lower-case), not starting or ending with '.'."
+    },
+    "quota_bytes": {
+      "type": "integer",
+      "minimum": 1048576,
+      "maximum": 1099511627776,
+      "description": "Storage quota in bytes, 1 MiB to 1 TiB; omit for 10 GiB."
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[!-~]+$",
+      "description": "Idempotency key (printable ASCII). Reuse it when retrying the same request; omitted, a new one is generated."
+    }
+  }
+}

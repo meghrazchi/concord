@@ -178,6 +178,207 @@
   {
     "type": "function",
     "function": {
+      "name": "inbox_create_alias",
+      "description": "Creates an alias local_part@domain that delivers to 1-20 mailboxes of your organization, on a domain with inbound mail enabled. Local part * creates the domain's catch-all (mail to any unknown address), which attracts spam and needs the user's confirmation. Targets must be existing mailbox addresses the user named. It never sends mail. Fails with ALREADY_EXISTS when a mailbox or alias already has the address. Reuse the same idempotency_key when retrying.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "local_part",
+          "targets"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "Domain name (for example acme.com) or domain ID (dom_...). A name is looked up among your domains (needs dns:read); an ID works with inbox scopes alone."
+          },
+          "local_part": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^(\\*|[A-Za-z0-9._+-]{1,64})$",
+            "description": "Part before @, or * for the domain's catch-all (needs confirm)."
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 254,
+              "description": "A mailbox address of your organization."
+            },
+            "description": "Mailbox addresses the alias delivers to, as the user named them."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Set true only after the user explicitly confirmed creating a catch-all."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[!-~]+$",
+            "description": "Idempotency key (printable ASCII). Reuse it when retrying the same request; omitted, a new one is generated."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "inbox_create_mailbox",
+      "description": "Creates a mailbox local_part@domain on a domain of your organization that has inbound mail enabled. The quota defaults to 10 GiB (1 MiB to 1 TiB). The mailbox is provisioning until the mail server has it, usually within seconds; check it with inbox.list_mailboxes. Use it only when the user asks for a mailbox. It never sends mail. Fails with ALREADY_EXISTS when a mailbox or alias already has the address, and INVALID_ARGUMENT when inbound mail is not enabled for the domain. Reuse the same idempotency_key when retrying.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain",
+          "local_part"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "Domain name (for example acme.com) or domain ID (dom_...). A name is looked up among your domains (needs dns:read); an ID works with inbox scopes alone."
+          },
+          "local_part": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._+-]{1,64}$",
+            "description": "Part before @: letters, digits, '.', '_', '+' or '-' (stored lower-case), not starting or ending with '.'."
+          },
+          "quota_bytes": {
+            "type": "integer",
+            "minimum": 1048576,
+            "maximum": 1099511627776,
+            "description": "Storage quota in bytes, 1 MiB to 1 TiB; omit for 10 GiB."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[!-~]+$",
+            "description": "Idempotency key (printable ASCII). Reuse it when retrying the same request; omitted, a new one is generated."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "inbox_list_aliases",
+      "description": "Lists the aliases of a domain of your organization, newest first: the address (local part * is the domain's catch-all) and the mailboxes it delivers to. Pass next_cursor back as cursor for the next page. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "Domain name (for example acme.com) or domain ID (dom_...). A name is looked up among your domains (needs dns:read); an ID works with inbox scopes alone."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, 1-100 (default 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "next_cursor of the previous page; omit for the first page."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "inbox_list_inbound_routes",
+      "description": "Lists the inbound routes of a domain of your organization, newest first: which address pattern (for example reply+*) is parsed into JSON and posted to which webhook URL instead of a mailbox. Signing secrets are never returned. Routes are created and deleted through the REST API or the console, not by a tool. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "Domain name (for example acme.com) or domain ID (dom_...). A name is looked up among your domains (needs dns:read); an ID works with inbox scopes alone."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, 1-100 (default 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "next_cursor of the previous page; omit for the first page."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "inbox_list_mailboxes",
+      "description": "Lists the mailboxes of a domain of your organization, newest first: address, quota, whether it is active, and its provisioning status (provisioning until the mail server has it, then active; failed with a status_reason when the mail server refused it). Pass next_cursor back as cursor for the next page. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "Domain name (for example acme.com) or domain ID (dom_...). A name is looked up among your domains (needs dns:read); an ID works with inbox scopes alone."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, 1-100 (default 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "next_cursor of the previous page; omit for the first page."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "messages_get_status",
       "description": "Returns the delivery status of one message sent by your organization: per-recipient state (queued, delivered, deferred, bounced, …) and the event timeline (first 100 events). Diagnostic text from remote mail servers is returned in diagnostics as untrusted content.",
       "parameters": {

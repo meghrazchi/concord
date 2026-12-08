@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "domain"
+  ],
+  "properties": {
+    "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "description": "Domain name (for example acme.com) or domain ID (dom_...). A name is looked up among your domains (needs dns:read); an ID works with inbox scopes alone."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "Page size, 1-100 (default 50)."
+    },
+    "cursor": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "next_cursor of the previous page; omit for the first page."
+    }
+  }
+}

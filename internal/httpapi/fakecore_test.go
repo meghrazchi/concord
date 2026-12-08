@@ -40,6 +40,7 @@ type fakeCore struct {
 	corev1connect.UnimplementedReputationServiceHandler
 	corev1connect.UnimplementedDNSProviderServiceHandler
 	corev1connect.UnimplementedFeedbackServiceHandler
+	corev1connect.UnimplementedInboxServiceHandler
 
 	mu    sync.Mutex
 	calls []recorded
@@ -326,6 +327,7 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewInboxServiceHandler(f) },
 	} {
 		p, h := mount()
 		mux.Handle(p, h)

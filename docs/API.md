@@ -18,7 +18,7 @@ Authorization: Bearer concord_live_8f92a1…
 | `concord_mcp_` | MCP and tool calling only | Yes, within its budget |
 | `concord_oat_` | OAuth 2.1 access token of an MCP client, for `/mcp` only ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)); 1 h, bound to the MCP resource | Yes, within its grant's budget |
 
-- A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, …), an optional domain binding, and an optional `allowed_from` address.
+- A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, …), an optional domain binding, and an optional `allowed_from` address.
 - The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect in under a second.
 - The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
 - `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
@@ -129,6 +129,47 @@ DKIM keys rotate automatically every 90 days ([DNS.md §2](./DNS.md#dkim-rotatio
 | `POST /v1/domains/{id}/dns-connection/apply` | `dns:write` | Optional body `{"dry_run":true}`. Returns one change per record (`create`, `update`, `unchanged`, `conflict` with a `detail` to fix by hand, `skip` for MX, MTA-STS and TLS-RPT) and, after a real apply, the verification checks |
 
 Credentials are write-only: no response, log or error ever contains them. Provider failures are problems with an extra `dns_provider_error` field (`auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` → 400; `rate_limited` → 429; `timeout`, `provider_unavailable`, `change_incomplete` → 503); the provider's own error text is never returned. Apply rules (SPF merge, owned records, conflicts) are in [DNS.md §2](./DNS.md#provider-api-libdns).
+
+### Inbound mail, mailboxes and aliases
+
+A verified domain can receive mail. Mailboxes, aliases and routes live under their domain; reading needs `inbox:read`, changing needs `inbox:write`. Inbound mail must be enabled on the domain before mailboxes, aliases or routes are created on it (`400 INVALID_ARGUMENT` otherwise), and an address is unique across the domain's mailboxes, aliases and catch-all. Creating anything needs an `Idempotency-Key`; on a `PATCH` it is optional. How mail is delivered, stored and searched is in [INBOX.md](./INBOX.md).
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/domains/{id}/inbound` | `inbox:read` | `{"domain_id","enabled","shard","updated_at"}` |
+| `PATCH /v1/domains/{id}/inbound` | `inbox:write` | `{"enabled":true}` turns inbound mail on; `422 DOMAIN_NOT_VERIFIED` unless the domain is verified (`active` or `degraded_dns`). Publish the MX records from the DNS plan before you enable it |
+| `POST /v1/domains/{id}/mailboxes` | `inbox:write` | `{"local_part":"ana","quota_bytes":5368709120,"owner_user_id":"usr_…"}`; `quota_bytes` is 1 MiB to 1 TiB (`0` or absent means 10 GiB), `owner_user_id` is optional. `201`. The mailbox starts with `status` `provisioning` and becomes `active` once the mail server has it, or `failed` with a `status_reason` (retried automatically). `409 ALREADY_EXISTS` when a mailbox or alias already has the address |
+| `GET /v1/domains/{id}/mailboxes` | `inbox:read` | List mailboxes, newest first (`limit`, `cursor`) |
+| `GET /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:read` | One mailbox |
+| `PATCH /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | Any of `quota_bytes`, `active`, `owner_user_id` (`""` clears the owner); only the fields you send change |
+| `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | `204`; deletes the mailbox and its stored mail ([INBOX.md §9](./INBOX.md#9-retention-and-deletion)) |
+| `POST /v1/domains/{id}/aliases` | `inbox:write` | `{"local_part":"sales","targets":["ana@acme.com"]}`; 1 to 20 targets, each a mailbox of your organization. `local_part` `"*"` is the domain's catch-all. `201` |
+| `GET /v1/domains/{id}/aliases` | `inbox:read` | List aliases, newest first (`limit`, `cursor`) |
+| `DELETE /v1/domains/{id}/aliases/{alias_id}` | `inbox:write` | `204` |
+
+### Inbound routes
+
+An inbound route posts mail for matching addresses to your HTTPS endpoint instead of storing it in a mailbox ([INBOX.md §5](./INBOX.md#5-inbound-routes-mail-to-webhook)). The pattern matches the local part and may contain one `*`:
+
+```bash
+curl -X POST https://api.concord.example/v1/domains/dom_01JE…/inbound-routes \
+  -H "Authorization: Bearer $CONCORD_API_KEY" \
+  -H "Idempotency-Key: route-replies-v1" \
+  -H "Content-Type: application/json" \
+  -d '{"match_pattern":"reply+*","webhook_url":"https://app.acme.com/hooks/mail","strip_replies":true}'
+# 201 {"route":{"id":"rte_01JE…","domain_id":"dom_01JE…","match_pattern":"reply+*",
+#      "webhook_url":"https://app.acme.com/hooks/mail","strip_replies":true,"created_at":"…"},
+#      "signing_secret":"whsec_…"}
+```
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/domains/{id}/inbound-routes` | `inbox:write` | `match_pattern` (at most 64 characters), `webhook_url` (https, public addresses only), optional `strip_replies`. `201` with the route and its `signing_secret`, shown only now (and in an idempotent replay of the same request) |
+| `GET /v1/domains/{id}/inbound-routes` | `inbox:read` | List routes, newest first (`limit`, `cursor`). Never the secret |
+| `GET /v1/domains/{id}/inbound-routes/{route_id}` | `inbox:read` | One route. Never the secret |
+| `DELETE /v1/domains/{id}/inbound-routes/{route_id}` | `inbox:write` | `204`; matching mail is no longer posted |
+
+Deliveries are signed with the route's secret exactly like other webhooks (`X-Concord-Signature`, [§5](#5-webhooks)); verify them with `VerifyWebhook`. To change a route's URL or pattern, create the new route, move your receiver to its secret, then delete the old one.
 
 ## 5. Webhooks
 
@@ -335,7 +376,7 @@ With `CONCORD_OAUTH_ENABLED`, the console origin also serves the OAuth 2.1 autho
 | :--- | :--- |
 | `owner` | Everything, including managing owners. An organization always keeps at least one owner |
 | `admin` | Everything except managing owners |
-| `developer` | Transactional sending, templates, DNS, credentials, webhooks, suppressions, analytics, read usage and members |
+| `developer` | Transactional sending, templates, DNS, credentials, webhooks, suppressions, analytics, inbound mail (mailboxes, aliases, routes), read usage and members |
 | `marketer` | Marketing sending, templates, campaign drafts, suppressions, analytics, read DNS, usage and members |
 | `mailbox_user` | Mailbox search, read and drafts |
 

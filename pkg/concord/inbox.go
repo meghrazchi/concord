@@ -1,0 +1,337 @@
+package concord
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"log/slog"
+	"net/http"
+	"time"
+)
+
+// InboundSettings controls whether a domain receives mail.
+type InboundSettings struct {
+	DomainID string `json:"domain_id"`
+	Enabled  bool   `json:"enabled"`
+	// Shard is the receiving shard, set once inbound is enabled.
+	Shard     *string    `json:"shard,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+// Mailbox is a hosted mailbox on a domain.
+type Mailbox struct {
+	ID          string  `json:"id"`
+	DomainID    string  `json:"domain_id"`
+	LocalPart   string  `json:"local_part"`
+	Address     string  `json:"address"`
+	QuotaBytes  int64   `json:"quota_bytes"`
+	OwnerUserID *string `json:"owner_user_id,omitempty"`
+	Active      bool    `json:"active"`
+	// Status is the provisioning state: provisioning, active or failed.
+	Status       string     `json:"status"`
+	StatusReason *string    `json:"status_reason,omitempty"`
+	CreatedAt    *time.Time `json:"created_at,omitempty"`
+	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
+}
+
+// Alias forwards an address on a domain to one or more targets. A local part
+// of "*" is the domain's catch-all.
+type Alias struct {
+	ID        string     `json:"id"`
+	DomainID  string     `json:"domain_id"`
+	LocalPart string     `json:"local_part"`
+	Address   string     `json:"address"`
+	Targets   []string   `json:"targets"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+}
+
+// InboundRoute posts matching inbound mail to a webhook URL. Its signing
+// secret is never part of it.
+type InboundRoute struct {
+	ID       string `json:"id"`
+	DomainID string `json:"domain_id"`
+	// MatchPattern matches the recipient local part, for example "reply+*".
+	MatchPattern string     `json:"match_pattern"`
+	WebhookURL   string     `json:"webhook_url"`
+	StripReplies bool       `json:"strip_replies"`
+	CreatedAt    *time.Time `json:"created_at,omitempty"`
+}
+
+// CreatedInboundRoute is returned once when a route is created.
+type CreatedInboundRoute struct {
+	Route InboundRoute `json:"route"`
+	// SigningSecret verifies route deliveries (VerifyWebhook). It is shown
+	// only now; store it securely.
+	SigningSecret string `json:"signing_secret"`
+}
+
+// String redacts the signing secret.
+func (c CreatedInboundRoute) String() string {
+	return "CreatedInboundRoute{id: " + c.Route.ID + ", signing_secret: [REDACTED]}"
+}
+
+// GoString redacts the signing secret in %#v output.
+func (c CreatedInboundRoute) GoString() string { return c.String() }
+
+// LogValue redacts the signing secret when the value is logged with log/slog.
+func (c CreatedInboundRoute) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("id", c.Route.ID), slog.String("signing_secret", "[REDACTED]"))
+}
+
+// CreateMailboxRequest is the body of POST /v1/domains/{id}/mailboxes.
+type CreateMailboxRequest struct {
+	// LocalPart is the part before the @, for example "ana".
+	LocalPart string `json:"local_part"`
+	// QuotaBytes is the storage quota; 1 MiB to 1 TiB; zero means the default (10 GiB).
+	QuotaBytes int64 `json:"quota_bytes,omitempty"`
+	// OwnerUserID optionally assigns the mailbox to a user.
+	OwnerUserID string `json:"owner_user_id,omitempty"`
+}
+
+// UpdateMailboxRequest is the body of PATCH /v1/domains/{id}/mailboxes/{mailbox_id}.
+// Only the fields that are set change; at least one must be set.
+type UpdateMailboxRequest struct {
+	QuotaBytes *int64 `json:"quota_bytes,omitempty"`
+	Active     *bool  `json:"active,omitempty"`
+	// OwnerUserID set to "" clears the owner.
+	OwnerUserID *string `json:"owner_user_id,omitempty"`
+}
+
+// CreateAliasRequest is the body of POST /v1/domains/{id}/aliases.
+type CreateAliasRequest struct {
+	// LocalPart is the aliased local part, or "*" for the catch-all.
+	LocalPart string `json:"local_part"`
+	// Targets are the addresses mail is forwarded to (1 to 20).
+	Targets []string `json:"targets"`
+}
+
+// CreateInboundRouteRequest is the body of POST /v1/domains/{id}/inbound-routes.
+type CreateInboundRouteRequest struct {
+	// MatchPattern matches the recipient local part; "*" is a wildcard.
+	MatchPattern string `json:"match_pattern"`
+	// WebhookURL is the https receiver on a public address.
+	WebhookURL string `json:"webhook_url"`
+	// StripReplies removes quoted reply text from the delivered body.
+	StripReplies bool `json:"strip_replies,omitempty"`
+}
+
+func domainPath(domainID, rest string) (string, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return "", err
+	}
+	return "/v1/domains/" + esc(domainID) + rest, nil
+}
+
+func domainSubPath(domainID, kind, name, subID string) (string, error) {
+	base, err := domainPath(domainID, "/"+kind)
+	if err != nil {
+		return "", err
+	}
+	if err := requireID(name, subID); err != nil {
+		return "", err
+	}
+	return base + "/" + esc(subID), nil
+}
+
+// GetInboundSettings returns a domain's inbound settings
+// (GET /v1/domains/{id}/inbound). Requires the inbox:read scope.
+func (c *Client) GetInboundSettings(ctx context.Context, domainID string) (*InboundSettings, error) {
+	path, err := domainPath(domainID, "/inbound")
+	if err != nil {
+		return nil, err
+	}
+	var out InboundSettings
+	if err := c.do(ctx, http.MethodGet, path, nil, nil, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// UpdateInboundSettings turns inbound mail on or off for a verified domain
+// (PATCH /v1/domains/{id}/inbound). Requires the inbox:write scope.
+func (c *Client) UpdateInboundSettings(ctx context.Context, domainID string, enabled bool, opts ...CallOption) (*InboundSettings, error) {
+	path, err := domainPath(domainID, "/inbound")
+	if err != nil {
+		return nil, err
+	}
+	body := struct {
+		Enabled bool `json:"enabled"`
+	}{enabled}
+	var out InboundSettings
+	if err := c.do(ctx, http.MethodPatch, path, nil, &body, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CreateMailbox provisions a mailbox (POST /v1/domains/{id}/mailboxes).
+// Provisioning is asynchronous: the mailbox starts as provisioning. Requires the
+// inbox:write scope.
+func (c *Client) CreateMailbox(ctx context.Context, domainID string, req *CreateMailboxRequest, opts ...CallOption) (*Mailbox, error) {
+	if req == nil || req.LocalPart == "" {
+		return nil, errors.New("concord: mailbox local_part is required")
+	}
+	path, err := domainPath(domainID, "/mailboxes")
+	if err != nil {
+		return nil, err
+	}
+	var out Mailbox
+	if err := c.do(ctx, http.MethodPost, path, nil, req, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetMailbox returns one mailbox. Requires the inbox:read scope.
+func (c *Client) GetMailbox(ctx context.Context, domainID, mailboxID string) (*Mailbox, error) {
+	path, err := domainSubPath(domainID, "mailboxes", "mailbox id", mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	var out Mailbox
+	if err := c.do(ctx, http.MethodGet, path, nil, nil, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListMailboxes returns one page of a domain's mailboxes. Requires the
+// inbox:read scope.
+func (c *Client) ListMailboxes(ctx context.Context, domainID string, o *ListOptions) (*Page[Mailbox], error) {
+	path, err := domainPath(domainID, "/mailboxes")
+	if err != nil {
+		return nil, err
+	}
+	return getPage[Mailbox](ctx, c, path, o.values())
+}
+
+// Mailboxes iterates over all of a domain's mailboxes.
+func (c *Client) Mailboxes(ctx context.Context, domainID string, o *ListOptions) iter.Seq2[Mailbox, error] {
+	return paginate(o, func(lo *ListOptions) (*Page[Mailbox], error) { return c.ListMailboxes(ctx, domainID, lo) })
+}
+
+// UpdateMailbox changes a mailbox's quota, active flag or owner
+// (PATCH /v1/domains/{id}/mailboxes/{mailbox_id}). Requires the inbox:write
+// scope.
+func (c *Client) UpdateMailbox(ctx context.Context, domainID, mailboxID string, req *UpdateMailboxRequest, opts ...CallOption) (*Mailbox, error) {
+	if req == nil || (req.QuotaBytes == nil && req.Active == nil && req.OwnerUserID == nil) {
+		return nil, errors.New("concord: set at least one mailbox field to update")
+	}
+	path, err := domainSubPath(domainID, "mailboxes", "mailbox id", mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	var out Mailbox
+	if err := c.do(ctx, http.MethodPatch, path, nil, req, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteMailbox deletes a mailbox and its stored mail. Requires the
+// inbox:write scope.
+func (c *Client) DeleteMailbox(ctx context.Context, domainID, mailboxID string) error {
+	path, err := domainSubPath(domainID, "mailboxes", "mailbox id", mailboxID)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil, nil, nil)
+}
+
+// CreateAlias creates a forwarding alias, or the catch-all when LocalPart is
+// "*" (POST /v1/domains/{id}/aliases). Requires the inbox:write scope.
+func (c *Client) CreateAlias(ctx context.Context, domainID string, req *CreateAliasRequest, opts ...CallOption) (*Alias, error) {
+	if req == nil || req.LocalPart == "" || len(req.Targets) == 0 {
+		return nil, errors.New("concord: alias local_part and targets are required")
+	}
+	path, err := domainPath(domainID, "/aliases")
+	if err != nil {
+		return nil, err
+	}
+	var out Alias
+	if err := c.do(ctx, http.MethodPost, path, nil, req, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAliases returns one page of a domain's aliases. Requires the
+// inbox:read scope.
+func (c *Client) ListAliases(ctx context.Context, domainID string, o *ListOptions) (*Page[Alias], error) {
+	path, err := domainPath(domainID, "/aliases")
+	if err != nil {
+		return nil, err
+	}
+	return getPage[Alias](ctx, c, path, o.values())
+}
+
+// Aliases iterates over all of a domain's aliases.
+func (c *Client) Aliases(ctx context.Context, domainID string, o *ListOptions) iter.Seq2[Alias, error] {
+	return paginate(o, func(lo *ListOptions) (*Page[Alias], error) { return c.ListAliases(ctx, domainID, lo) })
+}
+
+// DeleteAlias deletes an alias. Requires the inbox:write scope.
+func (c *Client) DeleteAlias(ctx context.Context, domainID, aliasID string) error {
+	path, err := domainSubPath(domainID, "aliases", "alias id", aliasID)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil, nil, nil)
+}
+
+// CreateInboundRoute registers a route that posts matching inbound mail to
+// a webhook (POST /v1/domains/{id}/inbound-routes). The returned signing
+// secret is shown only once. Requires the inbox:write scope.
+func (c *Client) CreateInboundRoute(ctx context.Context, domainID string, req *CreateInboundRouteRequest, opts ...CallOption) (*CreatedInboundRoute, error) {
+	if req == nil || req.MatchPattern == "" || req.WebhookURL == "" {
+		return nil, errors.New("concord: route match_pattern and webhook_url are required")
+	}
+	path, err := domainPath(domainID, "/inbound-routes")
+	if err != nil {
+		return nil, err
+	}
+	var out CreatedInboundRoute
+	if err := c.do(ctx, http.MethodPost, path, nil, req, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetInboundRoute returns one route, without its secret. Requires the
+// inbox:read scope.
+func (c *Client) GetInboundRoute(ctx context.Context, domainID, routeID string) (*InboundRoute, error) {
+	path, err := domainSubPath(domainID, "inbound-routes", "route id", routeID)
+	if err != nil {
+		return nil, err
+	}
+	var out InboundRoute
+	if err := c.do(ctx, http.MethodGet, path, nil, nil, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListInboundRoutes returns one page of a domain's routes. Requires the
+// inbox:read scope.
+func (c *Client) ListInboundRoutes(ctx context.Context, domainID string, o *ListOptions) (*Page[InboundRoute], error) {
+	path, err := domainPath(domainID, "/inbound-routes")
+	if err != nil {
+		return nil, err
+	}
+	return getPage[InboundRoute](ctx, c, path, o.values())
+}
+
+// InboundRoutes iterates over all of a domain's routes.
+func (c *Client) InboundRoutes(ctx context.Context, domainID string, o *ListOptions) iter.Seq2[InboundRoute, error] {
+	return paginate(o, func(lo *ListOptions) (*Page[InboundRoute], error) { return c.ListInboundRoutes(ctx, domainID, lo) })
+}
+
+// DeleteInboundRoute deletes a route; matching mail is no longer posted.
+// Requires the inbox:write scope.
+func (c *Client) DeleteInboundRoute(ctx context.Context, domainID, routeID string) error {
+	path, err := domainSubPath(domainID, "inbound-routes", "route id", routeID)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil, nil, nil)
+}
