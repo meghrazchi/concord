@@ -14,9 +14,11 @@
 #     fails), and every pod template rendered for an environment goes
 #     through the admission policies in deploy/policies with the kyverno CLI.
 #  4. Settings that must agree across charts are compared per environment
-#     (CONCORD_ENV, OAuth resource and issuer, unsubscribe base URL), the
-#     egress inventory must equal deploy/infra/envs/<env>/egress-inventory.json
-#     when that exists, and every values file an Application requires must
+#     (CONCORD_ENV, OAuth resource and issuer, unsubscribe base URL, PROXY
+#     protocol peers), and with deploy/infra of the environment: the egress
+#     inventory deploy/infra allocates, the nodes subnet, the load
+#     balancers' private addresses (where deploy/infra pins them) and the
+#     NodePorts they target. Every values file an Application requires must
 #     exist.
 #
 # One script for preflight, `make helm-check` and CI. Tools: helm, plus
@@ -33,6 +35,9 @@ trap 'rm -rf "$work"' EXIT; [[ -n "${HELM_LINT_KEEP:-}" ]] && trap - EXIT && ech
 mkdir -p "$work/schemas"
 status=0
 fail() { echo "helm-lint: $*" >&2; status=1; }
+same() { # same <what> <a> <b>, inside the environment loop
+  [[ "$2" == "$3" ]] || fail "$env: $1 disagree: '$2' vs '$3'"
+}
 
 yq() { "$tool" yq "$@"; }
 conform() { # conform <label> <file>
@@ -67,6 +72,72 @@ for c in deploy/charts/*/; do
   done
 done
 
+# ip2int <a.b.c.d>
+ip2int() { local a b c d; IFS=. read -r a b c d <<<"$1"; echo $(( (a << 24) + (b << 16) + (c << 8) + d )); }
+# in_cidr <ip> <cidr>
+in_cidr() {
+  local ip net bits mask
+  ip="$(ip2int "$1")"; net="$(ip2int "${2%/*}")"; bits="${2#*/}"
+  mask=$(( bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF ))
+  (( (ip & mask) == (net & mask) ))
+}
+# The nodes subnet and load balancers of deploy/infra, as far as it pins
+# them: apps.yaml network must agree, and the NodePorts the balancers
+# target must be the ones Traefik and concord-smtp listen on.
+check_network() { # check_network <env> <apps.yaml> <infra env dir>
+  local env="$1" apps="$2" infra="$3" lbmod=deploy/infra/modules/load-balancers/main.tf
+  local subnet ing sub infra_subnet pinned listen node want got
+  subnet="$(yq '.network.nodesSubnet // ""' "$apps")"
+  ing="$(yq '.network.loadBalancers.ingress // ""' "$apps")"
+  sub="$(yq '.network.loadBalancers.submission // ""' "$apps")"
+  infra_subnet="$(grep -Eo 'nodes_subnet *= *"[0-9./]+"' "$infra/main.tf" | grep -Eo '[0-9./]+/[0-9]+' || true)"
+  [[ -n "$infra_subnet" ]] || infra_subnet="$(awk '/variable "nodes_subnet"/ {f=1} f && /default/ {gsub(/[" ]/, "", $3); print $3; exit}' deploy/infra/modules/network/main.tf)"
+  [[ "$subnet" == "$infra_subnet" ]] || fail "$env: network.nodesSubnet '$subnet' is not deploy/infra's nodes subnet '$infra_subnet'"
+  for lb in ingress submission; do
+    want="$(yq ".network.loadBalancers.$lb // \"\"" "$apps")"
+    [[ -n "$want" ]] || { fail "$env: network.loadBalancers.$lb is empty"; continue; }
+    in_cidr "$want" "$subnet" || fail "$env: network.loadBalancers.$lb $want is outside $subnet"
+    # Pinned in deploy/infra (hcloud_load_balancer_network ip)? Then equal.
+    pinned="$(grep -Eo "private_ips *= *\{[^}]*\}" "$infra/main.tf" | grep -Eo "$lb *= *\"[0-9.]+\"" | grep -Eo '[0-9.]+' | tail -1 || true)"
+    if [[ -n "$pinned" ]]; then
+      [[ "$pinned" == "$want" ]] || fail "$env: network.loadBalancers.$lb $want differs from deploy/infra's $pinned"
+    else
+      echo "helm-lint: $env: deploy/infra does not pin the $lb load balancer's private address; it must be $want" >&2
+    fi
+  done
+  [[ "$ing" != "$sub" ]] || fail "$env: the ingress and submission load balancers share $ing"
+  # NodePorts: listen port => NodePort per balancer in modules/load-balancers.
+  while read -r lb listen node; do
+    case "$lb:$listen" in
+      ingress:443) got="$(yq '.ports.websecure.nodePort // ""' deploy/gitops/platform/traefik.values.yaml)" ;;
+      ingress:80) got="$(yq '.ports.web.nodePort // ""' deploy/gitops/platform/traefik.values.yaml)" ;;
+      submission:*) got="$(yq ".ports[] | select(.port == $listen) | .nodePort // \"\"" deploy/charts/concord-smtp/values.yaml)" ;;
+      *) fail "$env: no chart listens for load balancer $lb port $listen"; continue ;;
+    esac
+    [[ "$got" == "$node" ]] || fail "$env: load balancer $lb:$listen targets NodePort $node, the chart has '$got'"
+  done < <(awk '/variable "ports"/ {f=1} f && /^ *(ingress|submission) *=/ {
+      lb=$1; line=$0; while (match(line, /"[0-9]+" *= *[0-9]+/)) { kv=substr(line, RSTART, RLENGTH); gsub(/[" ]/, "", kv); split(kv, p, "="); print lb, p[1], p[2]; line=substr(line, RSTART+RLENGTH) } }
+      f && /^}/ {exit}' "$lbmod")
+}
+
+# --- platform pins ------------------------------------------------------------
+# Every upstream chart is pinned to one exact version (Dependabot does not
+# update versions held in Application values, so a range would float).
+while IFS=$'\t' read -r name version; do
+  [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "deploy/gitops/apps/values.yaml: platform.$name.version '$version' is not one exact version"
+done < <(yq -N '.platform | to_entries | .[] | [.key, (.value.version // "")] | @tsv' deploy/gitops/apps/values.yaml)
+
+# --- observability wiring shared by every environment ------------------------
+# The blackbox exporter runs the module set probes.yaml declares.
+a="$(yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "blackbox-exporter-modules") | .data["blackbox.yml"] | from_yaml' deploy/observability/probes/probes.yaml)"
+b="$(yq -o=json -I=0 '.config' deploy/gitops/platform/prometheus-blackbox-exporter.values.yaml)"
+[[ "$a" == "$b" ]] || fail "deploy/gitops/platform/prometheus-blackbox-exporter.values.yaml config differs from the modules in deploy/observability/probes/probes.yaml"
+# The agent's committed config with the TLS overlay the cluster adds.
+c=deploy/observability/collector
+K8S_NODE_NAME=validate "$tool" otelcol validate --config="$c/agent.yaml" --config="$c/pii.yaml" \
+  --config=deploy/gitops/observability/agent-tls.yaml >"$work/otelcol.out" 2>&1 ||
+  { fail "otelcol validate failed for the agent with deploy/gitops/observability/agent-tls.yaml"; cat "$work/otelcol.out" >&2; }
+
 # --- 2-4. every environment as Argo CD renders it ---------------------------
 policies=(deploy/policies/*.yaml)
 for envdir in deploy/gitops/envs/*/; do
@@ -87,13 +158,39 @@ for envdir in deploy/gitops/envs/*/; do
     [[ -e "$ref" ]] || fail "$env: platform values file $ref does not exist"
   done < <(yq -N 'select(.kind == "Application") | .spec.sources[]?.helm.valueFiles[]? | sub("^\$values/"; "")' "$apps")
 
-  # The egress inventory the core syncs must be the one deploy/infra
-  # allocates addresses and PTRs for.
-  infra_inv="deploy/infra/envs/$env/egress-inventory.json"
-  if [[ -e "$infra_inv" ]]; then
-    a="$(yq -o=json -I=0 '.egressInventory // {}' "$envdir/egress-inventory.values.yaml" 2>/dev/null || echo missing)"
-    b="$(yq -p=json -o=json -I=0 '.' "$infra_inv")"
-    [[ "$a" == "$b" ]] || fail "$env: $envdir/egress-inventory.values.yaml differs from $infra_inv"
+  # Kustomize Applications (deploy/gitops/observability per environment),
+  # built the way Argo CD builds them.
+  while IFS= read -r kpath; do
+    [[ -n "$kpath" ]] || continue
+    kout="$work/$env-$(basename "$kpath").yaml"
+    if "$tool" kustomize build --load-restrictor LoadRestrictionsNone "$kpath" >"$kout"; then
+      conform "$env/$kpath" "$kout"
+      # The synthetic probes target this environment's hosts.
+      for probe in api:"https://$(yq '.hosts.api' "$envdir/apps.yaml")/v1/openapi.json" \
+                   mcp:"https://$(yq '.hosts.mcp' "$envdir/apps.yaml")/.well-known/oauth-protected-resource" \
+                   smtp:"$(yq '.hosts.smtp' "$envdir/apps.yaml"):587"; do
+        same "Probe concord-${probe%%:*} target and apps.yaml hosts" \
+          "$(yq -N "select(.kind == \"Probe\" and .metadata.name == \"concord-${probe%%:*}\") | .spec.targets.staticConfig.static[0]" "$kout")" "${probe#*:}"
+      done
+    else
+      fail "kustomize build failed: $env/$kpath"
+    fi
+  done < <(yq -N 'select(.kind == "Application" and .spec.source.kustomize != null) | .spec.source.path' "$apps")
+
+  # deploy/infra of this environment, when it has one (dev does not).
+  infra="deploy/infra/envs/$env"
+  if [[ -d "$infra" ]]; then
+    # The egress inventory the core syncs must be the one deploy/infra
+    # allocates addresses and PTRs for (egress_inventory_file).
+    inv_rel="$(yq -p=json -oy '.egress_inventory_file // ""' "$infra/egress.auto.tfvars.json")"
+    if [[ -z "$inv_rel" || ! -e "$infra/$inv_rel" ]]; then
+      fail "$env: $infra/egress.auto.tfvars.json names no existing egress inventory"
+    else
+      a="$(yq -o=json -I=0 '.egressInventory // {}' "$envdir/egress-inventory.values.yaml" 2>/dev/null || echo missing)"
+      b="$(yq -p=json -o=json -I=0 '.' "$infra/$inv_rel")"
+      [[ "$a" == "$b" ]] || fail "$env: $envdir/egress-inventory.values.yaml differs from $infra/$inv_rel"
+    fi
+    check_network "$env" "$envdir/apps.yaml" "$infra"
   fi
 
   pods="$work/$env-pods.yaml"; : >"$pods"
@@ -139,9 +236,6 @@ for envdir in deploy/gitops/envs/*/; do
     yq -N "select((.kind == \"Deployment\" or .kind == \"Rollout\") and .metadata.name == \"$1\")
       | .spec.template.spec.containers[0].env[]? | select(.name == \"$2\") | .value" "$rendered"/*.yaml | head -n1
   }
-  same() { # same <what> <a> <b>
-    [[ "$2" == "$3" ]] || fail "$env: $1 disagree: '$2' vs '$3'"
-  }
   for w in concord-core concord-api concord-mcp concord-smtp concord-worker; do
     [[ -e "$rendered/$w.yaml" ]] || continue
     same "CONCORD_ENV of $w and the environment name" "$(envval "$w" CONCORD_ENV)" "$env"
@@ -152,6 +246,15 @@ for envdir in deploy/gitops/envs/*/; do
   fi
   issuer="$(envval concord-mcp CONCORD_MCP_AUTHORIZATION_SERVER)"
   [[ -z "$issuer" ]] || same "MCP authorization server and console origin" "$issuer" "$(envval concord-api CONCORD_CONSOLE_ORIGIN)"
+  # concord-smtp trusts the PROXY header from exactly the submission
+  # balancer, behind a NodePort Service that keeps its address.
+  sub="$(yq '.network.loadBalancers.submission // ""' "$envdir/apps.yaml")"
+  if [[ -e "$rendered/concord-smtp.yaml" ]]; then
+    same "concord-smtp PROXY peers and the submission load balancer" \
+      "$(envval concord-smtp CONCORD_SMTP_PROXY_TRUSTED_CIDRS)" "${sub:+$sub/32}"
+    same "concord-smtp Service externalTrafficPolicy" \
+      "$(yq -N 'select(.kind == "Service" and .metadata.name == "concord-smtp") | .spec.externalTrafficPolicy' "$rendered/concord-smtp.yaml")" Local
+  fi
   unsub="$(envval concord-api-edge CONCORD_UNSUBSCRIBE_BASE_URL)"
   [[ -z "$unsub" ]] || same "core and edge unsubscribe base URL" "$(envval concord-core CONCORD_UNSUBSCRIBE_BASE_URL)" "$unsub"
 done

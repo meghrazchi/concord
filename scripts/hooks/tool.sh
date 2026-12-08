@@ -3,7 +3,7 @@
 # installed, otherwise the pinned version CI uses: built with Go when the tool
 # is written in Go, so a broken or missing Docker never disables a check;
 # Docker or npx otherwise.
-# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck|squawk|tofu|tflint|dnscontrol|trivy|otelcol|kubeconform|yq> [args...]
+# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck|squawk|tofu|tflint|dnscontrol|trivy|otelcol|kubeconform|yq|kustomize> [args...]
 #
 # The release versions below are the ones CI installs (.github/workflows/infra.yml
 # and dns.yml read them from here through `tool.sh --version <tool>`), so a
@@ -20,6 +20,8 @@ TRIVY_VERSION=0.77.0
 OTELCOL_VERSION=0.166.0
 KUBECONFORM_VERSION=0.8.0
 YQ_VERSION=4.54.3
+# The kustomize Argo CD builds deploy/gitops/observability with is v5.
+KUSTOMIZE_VERSION=5.8.1
 
 if [[ "$tool" == --version ]]; then
   case "$1" in
@@ -30,6 +32,7 @@ if [[ "$tool" == --version ]]; then
     otelcol) echo "$OTELCOL_VERSION" ;;
     kubeconform) echo "$KUBECONFORM_VERSION" ;;
     yq) echo "$YQ_VERSION" ;;
+    kustomize) echo "$KUSTOMIZE_VERSION" ;;
     *) echo "no pinned version for $1" >&2; exit 2 ;;
   esac
   exit 0
@@ -172,12 +175,13 @@ case "$tool" in
       *) exec docker run --rm -v "$root:/repo" -w /repo "otel/opentelemetry-collector-contrib:$v" "$@" ;;
     esac
     exec "$(fetch otelcol-contrib "$v" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$v/otelcol-contrib_${v}_$a.tar.gz" "$sum" otelcol-contrib)" "$@" ;;
-  kubeconform|yq)
+  kubeconform|yq|kustomize)
     # Go tools at the version CI pins, built once per user. A binary on
     # PATH is used only when it is that exact version.
     case "$tool" in
       kubeconform) v="v$KUBECONFORM_VERSION"; mod=github.com/yannh/kubeconform/cmd/kubeconform; vflag=-v ;;
       yq) v="v$YQ_VERSION"; mod=github.com/mikefarah/yq/v4; vflag=--version ;;
+      kustomize) v="v$KUSTOMIZE_VERSION"; mod=sigs.k8s.io/kustomize/kustomize/v5; vflag=version ;;
     esac
     bin="$(command -v "$tool" || true)"
     if [[ -n "$bin" ]] && "$bin" "$vflag" 2>/dev/null | grep -q "${v#v}"; then exec "$bin" "$@"; fi

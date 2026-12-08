@@ -147,7 +147,7 @@ fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi
-if touches '^deploy/(charts|gitops|policies)/|^scripts/helm-lint\.sh$' && command -v helm >/dev/null; then
+if touches '^deploy/(charts|gitops|policies|observability|infra)/|^deploy/kumomta/egress-inventory\.json$|^scripts/(helm-lint\.sh|hooks/tool\.sh)$' && command -v helm >/dev/null; then
   # Every chart and every environment as Argo CD renders it: kubeconform,
   # kyverno admission policies and cross-chart settings.
   step "helm lint + render + validate" "$root/scripts/helm-lint.sh"
