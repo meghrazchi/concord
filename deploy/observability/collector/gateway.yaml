@@ -1,0 +1,60 @@
+# OpenTelemetry Collector gateway (Deployment, ADR-024): tail sampling
+# (every error and slow trace, a small share of healthy ones), redaction
+# again (pii.yaml; defense in depth), then Tempo for traces and Loki for logs.
+# Run: otelcol-contrib --config=gateway.yaml --config=pii.yaml
+extensions:
+  health_check:
+    endpoint: ${env:MY_POD_IP:-0.0.0.0}:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: ${env:MY_POD_IP:-0.0.0.0}:4317
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 200000
+    expected_new_traces_per_sec: 2000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: slow
+        type: latency
+        latency: {threshold_ms: 1000}
+      - name: healthy-sample
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: ${env:HEALTHY_SAMPLE_PERCENT:-5}
+  batch:
+    send_batch_size: 8192
+    timeout: 5s
+
+exporters:
+  otlp_grpc/tempo:
+    endpoint: ${env:TEMPO_ENDPOINT:-tempo-distributor.monitoring:4317}
+    tls:
+      insecure: true
+  otlp_http/loki:
+    endpoint: ${env:LOKI_OTLP_ENDPOINT:-http://loki-gateway.monitoring/otlp}
+
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      level: normal
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/drop-pii, redaction/values, tail_sampling, batch]
+      exporters: [otlp_grpc/tempo]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/drop-pii, redaction/values, transform/redact-body, batch]
+      exporters: [otlp_http/loki]

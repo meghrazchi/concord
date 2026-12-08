@@ -1,0 +1,34 @@
+# Test overlay for scripts/check-observability.sh: runs the agent's log
+# pipeline (file_log operators and pii.yaml processors) on pod.log and writes
+# the result to a file, with nothing bound to a public port and no
+# Kubernetes API. Load after agent.yaml and pii.yaml.
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:0
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:0
+      http:
+        endpoint: 127.0.0.1:0
+  file_log/concord:
+    include:
+      - ${env:FIXTURE}
+    start_at: beginning
+exporters:
+  file/test:
+    path: ${env:OUT}
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [nop]
+    logs:
+      receivers: [file_log/concord]
+      processors: [attributes/drop-pii, redaction/values, transform/redact-body]
+      exporters: [file/test]

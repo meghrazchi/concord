@@ -1,0 +1,58 @@
+# Send API service levels (docs/SLA.md §1, SECURITY_AND_OBSERVABILITY.md Part IV).
+# The API and the core export no request metrics yet, so both SLIs come from
+# the synthetic probes in ../probes (blackbox exporter, job concord-synthetic).
+# Generated rules: ../rules/slo/concord-api.yaml (make observability).
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: concord-api
+  namespace: monitoring
+spec:
+  service: concord-api
+  labels:
+    team: platform
+  slos:
+    - name: send-api-availability
+      objective: 99.95
+      description: Synthetic requests to the public API that succeed.
+      sli:
+        raw:
+          errorRatioQuery: |
+            1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[{{.window}}]))
+      alerting:
+        name: ConcordAPIAvailabilityBurn
+        labels:
+          category: availability
+        annotations:
+          summary: The public API is failing synthetic requests faster than its error budget allows.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
+    - name: send-api-latency
+      objective: 99
+      description: Synthetic requests to the public API that complete within 500 ms.
+      sli:
+        raw:
+          errorRatioQuery: |
+            avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[{{.window}}:1m]))
+      alerting:
+        name: ConcordAPILatencyBurn
+        labels:
+          category: latency
+        annotations:
+          summary: Public API synthetic requests are slower than 500 ms too often.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3

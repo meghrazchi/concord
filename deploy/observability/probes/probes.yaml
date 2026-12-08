@@ -1,0 +1,90 @@
+# Synthetic probes (ADR-024 §5) run by the blackbox exporter. The labels set
+# here (job concord-synthetic, probe=<name>) are the contract the SLOs, alerts
+# and dashboards select on; scripts/check-observability.sh fails when a rule
+# or dashboard selects a probe that is not defined here.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: concord-api
+  namespace: monitoring
+spec:
+  jobName: concord-synthetic
+  interval: 60s
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static:
+        # Unauthenticated and served by concord-api itself.
+        - https://api.concord.example/v1/openapi.json
+      labels:
+        probe: api
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: concord-mcp
+  namespace: monitoring
+spec:
+  jobName: concord-synthetic
+  interval: 60s
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - https://mcp.concord.example/.well-known/oauth-protected-resource
+      labels:
+        probe: mcp
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: concord-smtp
+  namespace: monitoring
+spec:
+  jobName: concord-synthetic
+  interval: 60s
+  module: smtp_starttls
+  prober:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - smtp.concord.example:587
+      labels:
+        probe: smtp
+---
+# Blackbox exporter modules used above (mount as the exporter's config file).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blackbox-exporter-modules
+  namespace: monitoring
+data:
+  blackbox.yml: |
+    modules:
+      http_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          preferred_ip_protocol: ip4
+          fail_if_not_ssl: true
+      smtp_starttls:
+        prober: tcp
+        timeout: 15s
+        tcp:
+          preferred_ip_protocol: ip4
+          query_response:
+            - expect: "^220 "
+            - send: "EHLO probe.concord.example\r"
+            - expect: "^250-STARTTLS"
+            - expect: "^250 "
+            - send: "STARTTLS\r"
+            - expect: "^220 "
+            - starttls: true
+            - send: "EHLO probe.concord.example\r"
+            - expect: "^250 "
+            - send: "QUIT\r"

@@ -1,0 +1,59 @@
+# Cause-based alerts for the SMTP submission service (docs/SMTP.md).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-smtp
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-smtp
+      rules:
+        - alert: ConcordSMTPAuthFailureSpike
+          expr: sum(rate(concord_smtp_auth_total{result=~"failure|locked"}[10m])) > 1
+          for: 10m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: More than one failed SMTP AUTH per second for 10 minutes (credential stuffing?).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        - alert: ConcordSMTPConnectionsRejected
+          expr: sum(rate(concord_smtp_connections_rejected_total[5m])) > 1
+          for: 10m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: SMTP connections are being refused at the connection caps.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        # PROXY protocol (docs/SMTP.md §8). The counter exists only with
+        # CONCORD_SMTP_PROXY_TRUSTED_CIDRS set; every result but proxied and
+        # local closes the connection without a reply.
+        - alert: ConcordSMTPProxyHeadersRejected
+          expr: |
+            sum(rate(concord_smtp_proxy_headers_total{result=~"missing|invalid|timeout"}[5m]))
+              /
+            sum(rate(concord_smtp_proxy_headers_total[5m]))
+              > 0.5
+          for: 5m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Most connections from the SMTP load balancer are closed for a missing or bad PROXY header; submission is cut off.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        - alert: ConcordSMTPProxyHeaderFailures
+          expr: |
+            sum by (result) (rate(concord_smtp_proxy_headers_total{result=~"missing|invalid|timeout|overload"}[10m]))
+              / ignoring (result) group_left
+            sum(rate(concord_smtp_proxy_headers_total[10m]))
+              > 0.05
+          for: 15m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: More than 5% of load balancer connections are closed at the PROXY header stage.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md

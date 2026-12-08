@@ -1,0 +1,69 @@
+# promtool unit tests for ../rules/alerts/concord-smtp.yaml.
+rule_files:
+  - ../rules/alerts/concord-smtp.yaml
+evaluation_interval: 1m
+tests:
+  - name: a balancer that stops sending PROXY headers pages; the warning fires too
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_proxy_headers_total{service="concord-smtp",result="proxied"}'
+        values: '0+60x10 600x20'
+      - series: 'concord_smtp_proxy_headers_total{service="concord-smtp",result="local"}'
+        values: '0+2x30'
+      - series: 'concord_smtp_proxy_headers_total{service="concord-smtp",result="missing"}'
+        values: '0x10 0+60x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordSMTPProxyHeadersRejected
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordSMTPProxyHeadersRejected
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: Most connections from the SMTP load balancer are closed for a missing or bad PROXY header; submission is cut off.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+      - eval_time: 30m
+        alertname: ConcordSMTPProxyHeaderFailures
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, result: missing}
+            exp_annotations:
+              summary: More than 5% of load balancer connections are closed at the PROXY header stage.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+
+  - name: a few header timeouts warn per result without paging; a rare one does neither
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_proxy_headers_total{service="concord-smtp",result="proxied"}'
+        values: '0+90x40'
+      - series: 'concord_smtp_proxy_headers_total{service="concord-smtp",result="timeout"}'
+        values: '0+10x40'
+      - series: 'concord_smtp_proxy_headers_total{service="concord-smtp",result="invalid"}'
+        values: '0x20 1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordSMTPProxyHeaderFailures
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ConcordSMTPProxyHeadersRejected
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ConcordSMTPProxyHeaderFailures
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, result: timeout}
+            exp_annotations:
+              summary: More than 5% of load balancer connections are closed at the PROXY header stage.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+
+  - name: an idle listener with the PROXY protocol off fires nothing
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_auth_total{service="concord-smtp",result="success"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordSMTPProxyHeadersRejected
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ConcordSMTPProxyHeaderFailures
+        exp_alerts: []

@@ -45,8 +45,9 @@ jobs:
             migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**']
-            # Inputs of the non-Go checks in lint (workflows, scripts, Markdown).
-            tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml']
+            # Inputs of the non-Go checks in lint (workflows, scripts, Markdown,
+            # observability rules, dashboards and collector config).
+            tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml', 'deploy/observability/**']
 
   gitflow:
     # Only release/X.Y.Z and hotfix/X.Y.Z branches may target main (docs/GIT_FLOW.md).
@@ -102,6 +103,10 @@ jobs:
         run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
       - name: script tests
         run: scripts/run-script-tests.sh
+      # Alert and SLO rules, runbook links, metric names against the code,
+      # promtool check + test, dashboards and the collector's PII redaction.
+      - name: observability as code
+        run: scripts/check-observability.sh
       - name: zizmor (workflow security)
         run: pipx run zizmor --min-severity medium .github/workflows
       - name: markdownlint

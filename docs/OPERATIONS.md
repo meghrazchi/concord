@@ -12,9 +12,50 @@ This guide covers what happens after deployment: who is paged, what they do, how
 | **P2** | An SLO is burning fast, or redundancy is lost (one replica or zone down) | Page during business hours, ticket otherwise; ack in 30 min | Pager (business hours) |
 | **P3** | Slow burn, capacity warning, certificate within 14 days of expiry | Ticket, handled in the next working day | Issue tracker |
 
-- Alerts come only from SLO burn rates (Sloth), the deliverability checks, and a short list of cause-based alerts in [SECURITY_AND_OBSERVABILITY.md Part II §4](../SECURITY_AND_OBSERVABILITY.md#4-golden-signals-prometheus-metrics--alerting-matrix). An alert without a `runbook_url` fails CI.
+- Alerts come only from SLO burn rates (Sloth), the deliverability checks, and a short list of cause-based alerts in [SECURITY_AND_OBSERVABILITY.md Part II §4](../SECURITY_AND_OBSERVABILITY.md#4-golden-signals-prometheus-metrics--alerting-matrix). An alert without a `runbook_url` fails CI ([Alerts, SLOs and dashboards](#alerts-slos-and-dashboards-as-code)).
 - The rota, escalation policy, and alert routing are managed by OpenTofu (`deploy/infra/oncall/`) once the paging vendor is chosen (bootstrap step 9); the module is created with that vendor's provider and does not exist yet. Until then the rota lives in the vendor's console and its export is attached to the bootstrap record. The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
 - A dead-man's-switch alert fires continuously to an external heartbeat service. If the monitoring stack itself dies, the heartbeat service pages.
+
+### Alerts, SLOs and dashboards (as code)
+
+Everything lives in `deploy/observability` ([ADR-024](./adr/ADR-024-observability-stack-lgtm-and-slos-as-code.md)) and is never edited in a UI:
+
+| Path | What | Edited by |
+| :--- | :--- | :--- |
+| `slos/*.yaml` | Sloth SLO specs, one file per service | hand |
+| `rules/slo/*.yaml` | `PrometheusRule`s generated from the specs (recording rules and multi-window, multi-burn-rate alerts) | `make observability` |
+| `rules/alerts/*.yaml` | Cause-based `PrometheusRule`s | hand |
+| `tests/*.yaml` | `promtool test rules` unit tests of the key alerts and of one generated SLO | hand |
+| `dashboards/*.json` | Grafana dashboards: golden signals per service, deliverability, SLOs | `make observability` (Go code in `tools/dashboards`, Grafana Foundation SDK) |
+| `probes/probes.yaml` | Blackbox `Probe`s (`job="concord-synthetic"`, `probe=api\|mcp\|smtp`) and the exporter's modules | hand |
+| `scrape/podmonitor.yaml` | Scrape of every service's admin port; `job` is the chart name (`concord-core`, …) | hand |
+| `collector/` | OpenTelemetry Collector agent and gateway configs, with the PII redaction in `pii.yaml` | hand |
+| `external-metrics.txt` | Metric prefixes of third-party exporters the rules may use | hand |
+
+Every alert carries `severity` (`critical` pages, `warning` opens a ticket, `none` only for the dead man's switch), `priority` (P1 to P3 as in the table above), `summary` and a `runbook_url` to one file in `docs/runbooks/`. `scripts/check-observability.sh` runs in `make lint`, preflight and CI, and fails when:
+
+- an alert lacks one of those, or its runbook does not exist or lacks the standard sections;
+- a rule or a dashboard reads a metric that no instrument in `internal/`, `cmd/` or `pkg/` exports (with the OpenTelemetry exporter's `_total`, unit and histogram suffixes), that no rule records, and that no allow-listed exporter provides, or selects a histogram bucket (`le`) the code does not export (the histograms use the OpenTelemetry default boundaries 0, 5, 10, … seconds);
+- a `probe_*` selector names a job or probe that no `Probe` defines;
+- `promtool check rules` or `promtool test rules` fails (promtool is pinned in `deploy/observability/tools/go.mod`, Sloth in the Makefile);
+- the generated SLO rules or dashboards differ from what `make observability` writes;
+- the collector configs do not validate, a trace or log pipeline lacks the redaction processors, or the agent's log pipeline lets an address, key or token from `collector/testdata/pod.log` through (pinned `otelcol-contrib` via `scripts/hooks/tool.sh`).
+
+Renaming a metric in Go therefore fails preflight until the rules and dashboards follow.
+
+| Service | SLO (30 d) | SLI | Burn alert (page → priority) |
+| :--- | :--- | :--- | :--- |
+| `concord-api` | Send API availability 99.95% | Synthetic probe success (the API exports no request metrics yet) | `ConcordAPIAvailabilityBurn` → P1 |
+| `concord-api` | Send API latency 99% | Probes faster than 500 ms | `ConcordAPILatencyBurn` → P1 |
+| `concord-smtp` | Submission availability 99.95% | Messages not answered 4xx (`code_class`; includes tenant `452` limits until smtpd labels the cause) | `ConcordSMTPSubmissionBurn` → P1 |
+| `concord-mcp` | Tool availability 99.9% | Tool calls not failing with `INTERNAL` or `UNAVAILABLE` | `ConcordMCPToolAvailabilityBurn` → P2 |
+| `concord-worker` | Delivery availability 99.9% | Queue entries not ending `error`, `exhausted` or `rejected` | `ConcordDeliveryAvailabilityBurn` → P1 |
+| `concord-worker` | Transactional handoff 99% | Entries handed to the MTA within 5 s (the 1 s target needs second-scale buckets) | `ConcordTransactionalHandoffLatencyBurn` → P1 |
+| `concord-core` | Outbox relay 99.99% | Entries published before their attempts ran out | `ConcordOutboxRelayBurn` → P1 |
+| `concord-core` | Webhook dispatch 99.9% | Attempts not failing inside Concord | `ConcordWebhookDispatchBurn` → P2 |
+| `concord-core` | DNS verification 99% | Checks not left unresolved by lookup errors | `ConcordDNSVerificationBurn` → P2 |
+
+Every SLO also has a ticket alert (slow burn, P3). Rows of the alerting matrix whose metric the code does not export yet have no rule: `concord_tx_e2e_duration_seconds`, `concord_isp_deferral_ratio`, `concord_domain_*_ratio_24h` (the breakers act on them in code), `concord_clamav_signature_age_seconds`, `concord_tls_rpt_failure_total`, `concord_cert_expiry_seconds` (cert-manager's and the probes' expiry metrics are used instead) and `concord_backup_last_verified_seconds`.
 
 ## 2. Incident process
 
@@ -31,12 +72,24 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | Runbook | Trigger |
 | :--- | :--- |
 | `bootstrap.md` | Day-0 manual steps and their owners ([PLAN.md §9](../PLAN.md#9-day-0-steps-that-cannot-be-automated)) |
-| `ip-blocklisted.md` | `concord_ip_dnsbl_listed == 1`, `concord_dnsbl_quarantines_total`: confirm the quarantine, find the tenant, delist, `concord-core egress release` |
+| `ip-blocklisted.md` | `ConcordEgressIPBlocklisted` (`concord_ip_dnsbl_listed == 1`), `ConcordDNSBLWatchdogBlind`: confirm the quarantine, find the tenant, delist, `concord-core egress release` |
 | `dmarc-failure-spike.md` | `concord_feedback_dmarc_platform_failures_total` grows, `dmarc_failures` breaker warnings: find the broken DKIM or return-path record or the platform fault |
 | `tenant-abuse.md` | Breaker trip, anomaly hold, external complaint: suspend, preserve evidence, notify |
 | `breaker-tripped.md` | `SENDING_PAUSED` for a tenant, `concord_reputation_breaker_transitions_total{to="open"}`: diagnose, `concord-core reputation reset` after remediation |
 | `ip-warmup.md` | New egress IP, stalled warmup (`concord_warmup_decisions_total`), sends waiting on warmup caps |
-| `core-degraded.md` | Mail Core error rate or latency SLO burn |
+| `core-degraded.md` | Mail Core error rate or latency SLO burn, `ConcordAPIAvailabilityBurn`, `ConcordAPILatencyBurn`, `ConcordProbeAPIFailing` |
+| `delivery-queue.md` | `ConcordWorkerCoreErrors`, `ConcordOutboxRelayGivingUp`, `ConcordDeliveryDeadLettered`, delivery and outbox SLO burns: restore the core, replay dead letters |
+| `webhook-dispatch.md` | `ConcordWebhookDispatchErrors`, `ConcordWebhookDispatchBurn`: endpoint lookups or signing secrets failing inside Concord |
+| `smtp-submission.md` | `ConcordSMTPSubmissionBurn`, `ConcordProbeSMTPFailing`, `ConcordSMTPProxyHeadersRejected`, `ConcordSMTPProxyHeaderFailures`, AUTH failure spikes, connection caps |
+| `mcp-degraded.md` | `ConcordMCPToolAvailabilityBurn`, `ConcordProbeMCPFailing` |
+| `dkim-rotation.md` | `ConcordDKIMRotationFailing`, `ConcordDKIMRotationPublishFailing` |
+| `background-jobs.md` | `ConcordReputationErrors`, `ConcordBodyPurgeFailing`, `ConcordUsageMeteringFailing` |
+| `feedback-reports.md` | `ConcordFeedbackReportsDropped`: report addresses whose token does not match |
+| `unsubscribe-failing.md` | `ConcordUnsubscribeFailing`: one-click unsubscribe not recorded |
+| `service-down.md` | `ConcordServiceDown`, `ConcordServiceTargetsMissing`, `ConcordInstanceDown`, `ConcordDeploymentReplicasUnavailable`, `ConcordPodRestarting` |
+| `monitoring-down.md` | The heartbeat service pages because `Watchdog` stopped arriving |
+| `blob-store.md` | `ConcordBlobStoreUnavailable`, `ConcordBlobObjectCorrupt`, `ConcordBlobStoreErrors`: the message content bucket |
+| `content-scorer.md` | `ConcordContentScorerUnavailable`: Rspamd unreachable or its circuit breaker open, probation mail refused |
 | `postgres-failover.md` | CloudNativePG failover, replication lag, disk pressure, restore |
 | `nats-quorum.md` | JetStream quorum loss, outbox fallback active, stream repair |
 | `valkey-failover.md` | Failover, memory pressure, rate limiter in local-fallback mode |

@@ -1,0 +1,56 @@
+# promtool unit tests for a Sloth-generated SLO (../rules/slo/concord-smtp.yaml):
+# the generated multi-window burn alerts fire on a fast burn and stay quiet
+# on a healthy service.
+rule_files:
+  - ../rules/slo/concord-smtp.yaml
+evaluation_interval: 1m
+tests:
+  - name: a healthy service burns no budget
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_messages_total{code_class="2xx"}'
+        values: '0+1000x90'
+      - series: 'concord_smtp_messages_total{code_class="4xx"}'
+        values: '0+0x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordSMTPSubmissionBurn
+        exp_alerts: []
+
+  - name: 10% temporary failures page and open a ticket
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_messages_total{code_class="2xx"}'
+        values: '0+900x90'
+      - series: 'concord_smtp_messages_total{code_class="4xx"}'
+        values: '0+100x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordSMTPSubmissionBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              priority: P1
+              category: availability
+              sloth_severity: page
+              sloth_id: concord-smtp-submission-availability
+              sloth_service: concord-smtp
+              sloth_slo: submission-availability
+              team: platform
+            exp_annotations:
+              summary: SMTP submission is answering 4xx faster than its error budget allows.
+              title: (page) concord-smtp submission-availability SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+          - exp_labels:
+              severity: warning
+              priority: P3
+              category: availability
+              sloth_severity: ticket
+              sloth_id: concord-smtp-submission-availability
+              sloth_service: concord-smtp
+              sloth_slo: submission-availability
+              team: platform
+            exp_annotations:
+              summary: SMTP submission is answering 4xx faster than its error budget allows.
+              title: (ticket) concord-smtp submission-availability SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md

@@ -1,0 +1,80 @@
+# Mail Core background paths with a service level: the outbox relay (an
+# accepted message reaches the queue), webhook dispatch (docs/SLA.md: best
+# effort, internal SLO 99.9%) and DNS verification of customer domains.
+# Generated rules: ../rules/slo/concord-core.yaml (make observability).
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: concord-core
+  namespace: monitoring
+spec:
+  service: concord-core
+  labels:
+    team: platform
+  slos:
+    - name: outbox-relay
+      objective: 99.99
+      description: Outbox entries published to the queue before their attempts ran out (permanent give-ups, such as a deleted message, are excluded).
+      sli:
+        events:
+          errorQuery: sum(rate(concord_outbox_dispatches_total{outcome="gave_up_exhausted"}[{{.window}}]))
+          totalQuery: sum(rate(concord_outbox_dispatches_total[{{.window}}]))
+      alerting:
+        name: ConcordOutboxRelayBurn
+        labels:
+          category: availability
+        annotations:
+          summary: The outbox relay is giving up on accepted messages.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
+    - name: webhook-dispatch
+      objective: 99.9
+      description: Webhook attempts that do not fail inside Concord (customer endpoint failures excluded).
+      sli:
+        events:
+          errorQuery: sum(rate(concord_webhook_deliveries_total{outcome="error"}[{{.window}}]))
+          totalQuery: sum(rate(concord_webhook_deliveries_total[{{.window}}]))
+      alerting:
+        name: ConcordWebhookDispatchBurn
+        labels:
+          category: availability
+        annotations:
+          summary: Webhook dispatch is failing inside Concord faster than the error budget allows.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webhook-dispatch.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P2
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
+    - name: dns-verification
+      objective: 99
+      description: Domain verifications that resolve (not left unresolved by lookup errors).
+      sli:
+        events:
+          errorQuery: sum(rate(concord_domain_dns_checks_total{outcome="unresolved"}[{{.window}}]))
+          totalQuery: sum(rate(concord_domain_dns_checks_total[{{.window}}]))
+      alerting:
+        name: ConcordDNSVerificationBurn
+        labels:
+          category: availability
+        annotations:
+          summary: Domain DNS verifications end unresolved too often (resolver or upstream DNS trouble).
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P2
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3

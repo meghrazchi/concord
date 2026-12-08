@@ -1,0 +1,37 @@
+# MCP and tool-calling service level (docs/SLA.md §1).
+# concord_tools_calls_total{reason} counts every tool call over MCP and REST;
+# only server-side reasons (INTERNAL, UNAVAILABLE) spend the budget, user
+# errors (invalid arguments, scopes, policy refusals) do not.
+# Generated rules: ../rules/slo/concord-mcp.yaml (make observability).
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: concord-mcp
+  namespace: monitoring
+spec:
+  service: concord-mcp
+  labels:
+    team: platform
+  slos:
+    - name: tool-availability
+      objective: 99.9
+      description: Tool calls that do not fail for a server-side reason.
+      sli:
+        events:
+          errorQuery: sum(rate(concord_tools_calls_total{reason=~"INTERNAL|UNAVAILABLE"}[{{.window}}]))
+          totalQuery: sum(rate(concord_tools_calls_total[{{.window}}]))
+      alerting:
+        name: ConcordMCPToolAvailabilityBurn
+        labels:
+          category: availability
+        annotations:
+          summary: Tool calls are failing server-side faster than the error budget allows.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/mcp-degraded.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P2
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3

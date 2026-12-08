@@ -39,8 +39,9 @@ Goal: any message can be followed from intake to the remote MTA's `250 OK` in on
 
 - SLOs go in `deploy/observability/slos/<service>.yaml` (Sloth): availability and latency per user-facing path. Multi-window burn-rate alerts are generated from them.
 - Alert rules are `PrometheusRule` YAML with `runbook_url`, `severity`, and `summary`, unit-tested with `promtool test rules`.
-- Dashboards are Go code (Grafana Foundation SDK) in `deploy/observability/dashboards`. Each service has a RED overview, dependencies, and saturation panels.
+- Dashboards are Go code (Grafana Foundation SDK) in `deploy/observability/tools/dashboards`, generated as JSON into `deploy/observability/dashboards`. Each service has a RED overview, dependencies, and saturation panels.
 - New user-facing feature means an SLO, a burn alert, a dashboard row, and a runbook stub in `docs/runbooks/`.
+- Every alert has `severity`, `priority` (P1–P3), `summary` and a `runbook_url` to one existing runbook. Rules and dashboards may only read metrics the code exports (or a recorded rule, or a prefix in `deploy/observability/external-metrics.txt`). Histograms use the OpenTelemetry default boundaries (0, 5, 10, … in the instrument's unit) unless the instrument sets `metric.WithExplicitBucketBoundaries`; a latency SLO needs buckets at its threshold. `make observability` regenerates; `scripts/check-observability.sh` (lint, preflight, CI) enforces all of it ([OPERATIONS.md](../../../docs/OPERATIONS.md#alerts-slos-and-dashboards-as-code)).
 
 ## 6. Verification
 

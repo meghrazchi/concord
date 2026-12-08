@@ -1,0 +1,21 @@
+# Scrape of every Concord service's admin port (/metrics on "admin", never
+# exposed publicly). jobLabel makes job = app.kubernetes.io/name
+# (concord-core, concord-api, concord-smtp, concord-worker, concord-mcp),
+# which the alerts and dashboards select on.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: concord-services
+  namespace: monitoring
+spec:
+  jobLabel: app.kubernetes.io/name
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: concord
+  podMetricsEndpoints:
+    - port: admin
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
