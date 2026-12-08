@@ -45,36 +45,52 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | `concord` | core, api, mcp, smtp, inbox, dns, scheduler, worker | `app` |
 | `concord-mail` | KumoMTA StatefulSet, Stalwart StatefulSet (hostNetwork) | `mail` (tainted `concord.io/mail=true:NoSchedule`) |
 | `concord-data` | CloudNativePG, NATS, Valkey, SeaweedFS, Meilisearch, ClamAV | `data` |
-| `platform` | Argo CD, cert-manager, ESO, OpenBao, Kyverno, Istio ambient, Unbound | `app` |
+| `platform` | Argo CD, Argo Rollouts, cert-manager, trust-manager, ESO, OpenBao, Kyverno, KEDA, Traefik, Istio ambient, Unbound | `app` |
 | `observability` | OTel Collector, VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Alertmanager | `app` |
 
-### Per-service Helm chart defaults (enforced by Kyverno)
+### Repository layout
+
+| Path | What it is |
+| :--- | :--- |
+| `deploy/charts/concord-lib` | Library chart every service chart renders from: workload (Argo Rollout or Deployment), Service, ServiceAccount, PDB, HPA or KEDA ScaledObject, NetworkPolicy, Istio AuthorizationPolicy, ExternalSecrets, Ingress with cert-manager Certificates and Traefik limits. Its `validate` template refuses unsafe values at render time (below). |
+| `deploy/charts/concord-{core,api,mcp,smtp,worker}` | One chart per binary. `values.yaml` sets or documents every environment variable the binary reads; `scripts/check-env-wiring.sh` fails CI when one is missing. `concord-api` also renders the edge role (`concord-api-edge`) |
+| `deploy/charts/concord-platform` | Cluster-wide pieces of the `concord` environment: the OpenBao `ClusterSecretStore`, ACME and internal-CA `ClusterIssuer`s, trust-manager `Bundle`, the `concord` and `concord-data` namespaces, default-deny NetworkPolicy and the canary `ClusterAnalysisTemplate`s |
+| `deploy/gitops/apps` | App of apps (`concord-apps` chart). One `Application` per platform component (upstream chart pinned by version, values from `deploy/gitops/platform/`) and per Concord chart. Hosts, OAuth and `CONCORD_ENV` are set here once per environment and handed to every chart that needs them |
+| `deploy/gitops/envs/<env>/` | `apps.yaml` (environment, hosts, OAuth flags, enabled components), one values file per chart with the image **digest** (rewritten by `scripts/gitops-bump.sh`), the egress inventory, and optional `platform/<component>.values.yaml` overrides |
+| `deploy/gitops/bootstrap/<env>.yaml` | The one `Application` applied by hand when a cluster is created (`concord-root`); everything else follows from Git |
+| `deploy/policies` | Kyverno admission policies, also synced by Argo CD |
+
+Sync waves order the platform: namespaces, CRDs and controllers first, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, then `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp` and `concord-worker` (wave 1) and `concord-mcp` (wave 2).
+
+### Per-service chart defaults
+
+Kyverno enforces the security context, digests and resource limits at admission. The library chart produces them for every service:
 
 ```yaml
-replicaCount: 3                         # core, api, smtp; 2 for others
-securityContext:
-  runAsNonRoot: true
+replicas: 3 core, api, smtp; 2 mcp, edge, worker; 1 in dev   # prod refuses fewer than minProdReplicas
+securityContext:            # pod: runAsNonRoot, uid/gid 65532, seccomp RuntimeDefault
   readOnlyRootFilesystem: true
   allowPrivilegeEscalation: false
   capabilities: { drop: ["ALL"] }
-  seccompProfile: { type: RuntimeDefault }
-resources:
-  requests: { cpu: 100m, memory: 64Mi }
-  limits:   { memory: 256Mi }            # no CPU limit (avoid throttling); GOMEMLIMIT = 90% of limit
-env:
-  - name: GOMEMLIMIT
-    valueFrom: { resourceFieldRef: { resource: limits.memory, divisor: "1" } }
+automountServiceAccountToken: false
+image: repo@sha256:…        # digest wins over tag
+resources:                  # requests set, memory limit set, no CPU limit
+env: GOMEMLIMIT = 90% of the memory limit
 probes:
-  startup:   /livez   (failureThreshold 30, period 1s)
+  startup:   /livez  (admin port)
   liveness:  /livez
-  readiness: /readyz  (checks core reachability / DB / NATS as relevant)
-terminationGracePeriodSeconds: 45       # drain HTTP, SMTP sessions, NATS consumers
-topologySpreadConstraints: zone + hostname, maxSkew 1
-podDisruptionBudget: { minAvailable: 2 }
+  readiness: /readyz
+preStop: sleep 5 s
+terminationGracePeriodSeconds: 45 (worker 90)   # must exceed preStop + drain delay + shutdown timeout
+topologySpreadConstraints: zone (DoNotSchedule) + hostname, maxSkew 1; preferred pod anti-affinity
+podDisruptionBudget: minAvailable 2 (core, api, smtp) or maxUnavailable 1
 autoscaling:
-  hpa: { cpu: 70% }
-  keda: { natsJetStream lag: 1000 }     # workers, inbox
+  hpa:  { cpu: 70% }                                          # core 3–9, api 3–12, smtp 3–12, mcp 2–8
+  keda: { jetstream_consumer_num_pending CONCORD_TX|CONCORD_MKT: 1000, cpu: 70% }  # worker 2–20
+networkPolicy: default deny; ingress only from the listed callers, egress only to DNS and the listed services
 ```
+
+`helm template` fails when values break a rule: a variable that looks like a secret (`*_TOKEN`, `*_SECRET(S)`, `*_PASSWORD`, `*_KEY`, `*_KEKS`, `*_DATABASE_URL`, `CONCORD_VALKEY_URL`) set as plain `env`; a `secretEnv` or `secretFiles` entry naming a Secret or key no ExternalSecret defines; HPA and KEDA both on; too few replicas for production; a PDB that blocks every eviction; or a grace period shorter than the shutdown it must cover.
 
 ### Graceful shutdown contract (every Go service)
 
@@ -85,7 +101,7 @@ autoscaling:
 
 ## 5. Database migrations
 
-- `concord-core migrate up` runs as an Argo CD **PreSync** Job with the `concord_migrator` role (credentials from OpenBao via ESO).
+- `concord-core migrate up` runs as an Argo CD **PreSync** Job (`concord-core-migrate-<image digest prefix>`, so each release runs once) before the core rolls. It connects as the `concord_migrator` role: `CONCORD_DATABASE_URL` comes from the `concord-core-migrator` ExternalSecret (OpenBao `concord/core/migrator`), the Job's only Secret. A PreSync NetworkPolicy lets the Job reach only DNS, PostgreSQL and the OTLP collector. A failed Job fails the sync, and nothing rolls.
 - The Job needs only these variables; the command reads no other core setting (no KEKs, service tokens, S3, Valkey or driver variables), so the Job's pod holds no secret besides the migrator's credentials:
 
   | Variable | Required | Meaning |
@@ -102,18 +118,19 @@ autoscaling:
 
 ## 6. Progressive delivery
 
-Argo Rollouts canary for `concord-core`, `concord-api`, `concord-smtp`, `concord-mcp`:
+Argo Rollouts canary for `concord-core`, `concord-api`, `concord-smtp`, `concord-mcp` (`concord-lib.canarySteps`, `maxSurge 1`, `maxUnavailable 0`):
 
 ```yaml
 steps:
   - setWeight: 5
-  - analysis: { templates: [{ templateName: slo-error-rate }, { templateName: slo-latency-p99 }] }
+  - analysis: { templates: [{ templateName: slo-error-rate, clusterScope: true }, { templateName: slo-latency-p99, clusterScope: true }] }
   - setWeight: 25
   - pause: { duration: 10m }
-  - analysis: { templates: [{ templateName: slo-error-rate }] }
+  - analysis: { templates: [{ templateName: slo-error-rate, clusterScope: true }] }
   - setWeight: 100
 ```
 
+The `ClusterAnalysisTemplate`s (`deploy/charts/concord-platform`) query VictoriaMetrics for the canary pods only (pod name prefix and `rollouts-pod-template-hash`): error rate at most `rollout.analysis.maxErrorRate` (1%; smtp 2% of 4xx replies) and p99 latency at most `rollout.analysis.maxP99Seconds` (core 0.25 s, api 0.5 s, mcp 2 s, smtp DATA 5 s). Each chart names its own request metric and error matcher. **An empty result fails the analysis**, so a canary without metrics never promotes. The HTTP and RPC servers do not yet export request metrics, so analysis is turned off in dev (`rollout.analysis.enabled: false`) and the canary pauses (2 min at 5%) instead; staging and prod need that instrumentation before the first release.
 A failed analysis aborts and rolls back automatically, and the release PR is annotated.
 KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a time by a `concordctl ops roll` Job that **drains** the node first (KumoMTA: suspend the ready queue and let the spool flush; Stalwart: remove from MX rotation via weight).
 
@@ -160,8 +177,29 @@ KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a ti
 ## 8. Secrets
 
 - Nothing secret lives in Git except SOPS + age encrypted bootstrap values (`.sops.yaml`; `scripts/check-sops-encrypted.sh` refuses plaintext in pre-commit and preflight, and gitleaks has rules for DNSControl credentials, Talos bootstrap tokens and base64 PEM keys).
-- OpenBao issues dynamic PostgreSQL credentials (24 h TTL), and Transit/KMS wraps KEKs. ESO syncs them to Kubernetes Secrets mounted as files (not env vars) where possible.
+- Every Kubernetes Secret a Concord pod reads is an `ExternalSecret` (`external-secrets.io/v1`) against the `openbao` `ClusterSecretStore` (KV v2 mount `kv`, Kubernetes auth role `external-secrets`). Paths are `concord/<service>/<name>`; tokens shared between the core and its callers live once under `concord/shared/service-tokens`. Charts refuse secret-looking variables in plain `env`.
+- Service tokens, keyrings and connection URLs reach the pods as environment variables (`secretKeyRef`); NATS credentials and TLS keys as files (mode 0440). Rotating a value in OpenBao updates the Secret within the refresh interval; bump `secretsRevision` in the chart's environment values to roll the pods (docs/OPERATIONS.md).
+- Internal TLS (PostgreSQL, Valkey, NATS) is issued by the `concord-internal` CA ClusterIssuer; trust-manager publishes the CA as the `concord-internal-ca` ConfigMap, mounted into every pod and added to `SSL_CERT_DIR`.
+- OpenBao can issue dynamic PostgreSQL credentials (24 h TTL), but the services read their URL once at start. Until they reload it, the URLs are static KV values rotated as above; Transit/KMS wraps KEKs.
 - CI uses **GitHub OIDC** for GHCR, cosign, cloud, and OpenTofu state, so there are no long-lived cloud keys in GitHub. Hetzner and the DNS provider have no workload identity, so `infra.yml` and `dns.yml` exchange the OIDC token for a 15-minute OpenBao token (`deploy/infra/modules/ci-trust`) that reads their API tokens; those are rotated in OpenBao.
+
+### Ingress
+
+Traefik (Hetzner Load Balancer, PROXY protocol) terminates HTTPS. Each chart's Ingress gets a cert-manager `Certificate` per host (ACME HTTP-01, `letsencrypt`) and a Traefik `Middleware` with a per-client rate limit and a request-body limit:
+
+| Host | Paths | Service | Limit |
+| :--- | :--- | :--- | :--- |
+| `api.<domain>` | `/` | concord-api | 50 req/s, burst 100, 2 MiB body |
+| `console.<domain>` | `/console/v1`, `/oauth`, `/.well-known/oauth-authorization-server` | concord-api | as above |
+| `mcp.<domain>` | `/mcp`, `/.well-known/oauth-protected-resource`, `/v1/tools` | concord-mcp | streaming, no buffering |
+| `unsub.<domain>`, `edge.hosts.mtaSTS` | `/` | concord-api-edge | 20 req/s, burst 40, 64 KiB body |
+
+The submission listener (`concord-smtp`) is a `LoadBalancer` Service with `externalTrafficPolicy: Local`; its certificate uses ACME DNS-01 (`letsencrypt-dns01`).
+
+### Checks before merge
+
+- `scripts/helm-lint.sh` (`make helm-check`, preflight and CI): lints and renders every chart with its defaults and `ci/` values, then renders every environment exactly as Argo CD does (the app of apps, then each Concord chart with its `valueFiles` and `valuesObject`). Every manifest passes `kubeconform -strict` against Kubernetes 1.34 and a CRD catalog pinned by commit; every pod template passes the Kyverno policies in `deploy/policies`; OAuth, unsubscribe URL and `CONCORD_ENV` must agree across charts.
+- `scripts/check-env-wiring.sh` (`make env-wiring`, preflight and CI): every environment variable a binary reads (`env:"…"` tags and `os.Getenv` in the packages it links) is set or documented in its chart's values, and every `CONCORD_*` key a chart sets is read. Binaries without a chart yet are listed in `scripts/env-wiring-allowlist.txt` with a reason.
 
 ## 9. Sizing tiers
 
