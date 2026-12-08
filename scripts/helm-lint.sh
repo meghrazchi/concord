@@ -165,6 +165,14 @@ for envdir in deploy/gitops/envs/*/; do
     kout="$work/$env-$(basename "$kpath").yaml"
     if "$tool" kustomize build --load-restrictor LoadRestrictionsNone "$kpath" >"$kout"; then
       conform "$env/$kpath" "$kout"
+      # Every rule, probe and scrape object of deploy/observability is
+      # deployed, once and under its own name: a new file left out of the
+      # kustomization, or two objects with one name, would silently drop
+      # monitoring.
+      q='select(.kind == "PrometheusRule" or .kind == "Probe" or .kind == "PodMonitor") | .kind + "/" + .metadata.name'
+      same "deploy/observability objects and the rendered $kpath" \
+        "$(find deploy/observability/rules deploy/observability/probes deploy/observability/scrape -name '*.yaml' -exec "$tool" yq -N "$q" {} + | sort -u | tr '\n' ' ')" \
+        "$(yq -N "$q" "$kout" | sort | tr '\n' ' ')"
       # The synthetic probes target this environment's hosts.
       for probe in api:"https://$(yq '.hosts.api' "$envdir/apps.yaml")/v1/openapi.json" \
                    mcp:"https://$(yq '.hosts.mcp' "$envdir/apps.yaml")/.well-known/oauth-protected-resource" \
