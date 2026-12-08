@@ -282,6 +282,7 @@ Maintenance that can affect customers is announced on the status page 72 h ahead
 ## 5. Access, break-glass & staff actions
 
 - **Normal operation needs no cluster access.** Changes go through Git; diagnosis goes through Grafana.
+- **Grafana** signs in through SSO and admits only three groups: `concord-observers` (read), `concord-oncall` (also silence and explore), and `concord-admins` (administer). Any other account is refused, even when the identity provider authenticates it.
 - **Read-only cluster access** is granted per engineer by OIDC group, for 8 h at a time, and is logged.
 - **Break-glass:** a sealed cluster-admin credential lives in OpenBao. Reading it requires two approvers, pages the whole team, expires after 1 h, and triggers a mandatory review. Talos has no SSH; node access is the Talos API with the same controls.
 - **Customer data:** staff see tenant data only through the staff console with a `staff_access_grants` row (reason, ticket, ≤ 4 h, read-only by default). The tenant sees these entries in its own audit log ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).

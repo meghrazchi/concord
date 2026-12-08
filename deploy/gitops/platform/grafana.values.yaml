@@ -48,9 +48,13 @@ grafana.ini:
     auto_login: true
     use_pkce: true
     scopes: openid profile email groups
-    # Members of concord-oncall may silence and explore; everyone else
-    # signed in through SSO reads.
-    role_attribute_path: contains(groups[*], 'concord-admins') && 'Admin' || contains(groups[*], 'concord-oncall') && 'Editor' || 'Viewer'
+    # Access needs one of three groups: concord-admins administer,
+    # concord-oncall may silence and explore, concord-observers read.
+    # Anyone else the identity provider signs in is refused: the path
+    # yields no role, and role_attribute_strict turns that into a denial
+    # (a fallback role would let every account read logs and traces).
+    allowed_groups: concord-admins concord-oncall concord-observers
+    role_attribute_path: contains(groups[*], 'concord-admins') && 'Admin' || contains(groups[*], 'concord-oncall') && 'Editor' || contains(groups[*], 'concord-observers') && 'Viewer' || ''
     role_attribute_strict: true
   users:
     allow_sign_up: false
