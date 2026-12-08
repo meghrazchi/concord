@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -216,7 +217,7 @@ func TestCommands(t *testing.T) {
 
 	code, _, errOut = runCmd(t, nil, "migrate")
 	assert.Equal(t, 2, code)
-	assert.Contains(t, errOut, "CONCORD_DATABASE_URL is required")
+	assert.Contains(t, errOut, "CONCORD_DATABASE_URL: is required")
 
 	code, _, errOut = runCmd(t, map[string]string{"CONCORD_DATABASE_URL": unreachable}, "migrate", "up")
 	assert.Equal(t, service.ExitRuntime, code)
@@ -229,9 +230,9 @@ func TestCommands(t *testing.T) {
 	code, _, _ = runCmd(t, nil, "bootstrap", "-nope")
 	assert.Equal(t, 2, code)
 
-	code, _, errOut = runCmd(t, map[string]string{"CONCORD_BLOB_DRIVER": "s3"}, "bootstrap", "-slug", "acme")
+	code, _, errOut = runCmd(t, map[string]string{"CONCORD_KEYS_DRIVER": "openbao"}, "bootstrap", "-slug", "acme")
 	assert.Equal(t, service.ExitRuntime, code)
-	assert.Contains(t, errOut, "CONCORD_BLOB_DRIVER")
+	assert.Contains(t, errOut, "CONCORD_KEYS_DRIVER")
 
 	code, out, errOut = runCmd(t, map[string]string{"CONCORD_KEYS_DRIVER": "memory"}, "bootstrap", "-slug", "acme", "-name", "Acme")
 	require.Equal(t, 0, code, errOut)
@@ -311,4 +312,101 @@ func TestWireRunsTheDNSReconciler(t *testing.T) {
 	require.NoError(t, err)
 	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+// TestWireRunsTheUsageAggregator checks that the aggregator is wired when
+// enabled, that Start and stop run it, and that UsageService is served.
+func TestWireRunsTheUsageAggregator(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.UsageAggregator = true
+	cfg.UsageAggregatorInterval = 5 * time.Second
+	core, _ := wired(t, cfg)
+	require.NotNil(t, core.Usage)
+	require.NotNil(t, core.Aggregator)
+	assert.Equal(t, 5*time.Second, core.Aggregator.Config().Interval)
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	require.NoError(t, stop(t.Context()))
+
+	off, _ := wired(t, memoryConfig())
+	assert.Nil(t, off.Aggregator, "disabled by CONCORD_USAGE_AGGREGATOR=false")
+	assert.NotNil(t, off.Usage, "the read side is always served")
+
+	bad := memoryConfig()
+	bad.UsageAggregator = true
+	bad.UsageAggregatorBatch = -5
+	d, err := app.Build(t.Context(), bad, nil)
+	require.NoError(t, err)
+	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
+	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+// TestWireRunsTheBodyPurge checks that the body purge job is wired when
+// enabled and that Start and stop run it.
+func TestWireRunsTheBodyPurge(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.BodyPurge = true
+	cfg.BodyPurgeInterval = 5 * time.Second
+	core, _ := wired(t, cfg)
+	require.NotNil(t, core.Purger)
+	assert.Equal(t, 5*time.Second, core.Purger.Config().Interval)
+	assert.Equal(t, 500, core.Purger.Config().BatchSize)
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	require.NoError(t, stop(t.Context()))
+
+	off, _ := wired(t, memoryConfig())
+	assert.Nil(t, off.Purger, "disabled by CONCORD_BODY_PURGE=false")
+
+	bad := memoryConfig()
+	bad.BodyPurge = true
+	bad.BodyPurgeBatch = -5
+	d, err := app.Build(t.Context(), bad, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close(context.Background())) })
+	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
+	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+func TestWireReputation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	inv := dir + "/inventory.json"
+	require.NoError(t, os.WriteFile(inv, []byte(`{"schedule": {"daily_caps": [5, 10]},
+		"ips": [{"ip": "192.0.2.10", "pool": "probation", "hostname": "pr1.mta.example.net"}]}`), 0o600))
+	cfg := memoryConfig()
+	cfg.EgressInventoryFile = inv
+	cfg.ReputationHalfOpenHourlyLimit = 7
+	core, _ := wired(t, cfg)
+	require.NotNil(t, core.Reputation)
+	require.NotNil(t, core.Warmup)
+	assert.Equal(t, 7, core.Reputation.Config().HalfOpenHourlyLimit)
+	assert.Equal(t, []int{5, 10}, core.Warmup.Schedule().DailyCaps)
+	_, _, err := core.Warmup.DailyCap(t.Context(), model.PoolProbation)
+	require.ErrorIs(t, err, model.ErrUnavailable, "fail closed until the declared inventory is synced")
+
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	require.Eventually(t, func() bool {
+		c, limited, err := core.Warmup.DailyCap(t.Context(), model.PoolProbation)
+		return err == nil && limited && c == 5
+	}, 5*time.Second, 10*time.Millisecond, "the reputation loop syncs the inventory")
+	require.NoError(t, stop(t.Context()))
+
+	for name, content := range map[string]string{"missing": "", "invalid": `{"ips": [{"ip": "x"}]}`} {
+		bad := memoryConfig()
+		bad.EgressInventoryFile = dir + "/" + name + ".json"
+		if content != "" {
+			require.NoError(t, os.WriteFile(bad.EgressInventoryFile, []byte(content), 0o600))
+		}
+		d, err := app.Build(t.Context(), bad, nil)
+		require.NoError(t, err)
+		_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
+		require.ErrorContains(t, err, "CONCORD_EGRESS_INVENTORY_FILE", name)
+		require.NoError(t, d.Close(t.Context()))
+	}
+
+	none, _ := wired(t, memoryConfig())
+	_, limited, err := none.Warmup.DailyCap(t.Context(), model.PoolTx)
+	require.NoError(t, err)
+	assert.False(t, limited, "no inventory: no warmup caps")
 }

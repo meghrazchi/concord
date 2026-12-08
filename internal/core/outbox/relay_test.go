@@ -16,6 +16,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/outbox"
@@ -253,6 +254,23 @@ func TestPermanentErrorsGiveUpAtOnce(t *testing.T) {
 			assert.Equal(t, model.RecipientBounced, m.Recipients[0].Status)
 		})
 	}
+}
+
+func TestExpiredContentBouncesWithItsDetail(t *testing.T) {
+	t.Parallel()
+	clk := clock.NewManual(t0)
+	f := newFixture(t, clk)
+	f.disp.fail = fmt.Errorf("delivery: opening content: %w", delivery.ErrContentExpired)
+	id := f.enqueue(t, 1)
+	_, err := f.relay(t, outbox.Config{}).RunOnce(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.disp.count(), "not retried")
+	assert.Empty(t, f.claimable(t, clk.Now().Add(time.Hour)), "acknowledged after one attempt")
+	events, err := f.store.ListMessageEvents(t.Context(), orgID, id, model.PageRequest{})
+	require.NoError(t, err)
+	require.Len(t, events.Items, 1)
+	assert.Equal(t, model.EventBounced, events.Items[0].Type)
+	assert.Equal(t, delivery.ContentExpiredDetail, events.Items[0].Detail)
 }
 
 func TestExhaustedAttemptsBounce(t *testing.T) {

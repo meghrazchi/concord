@@ -1,0 +1,5 @@
+apiVersion: v2
+name: concord-lib
+description: "Shared templates of the Concord service charts: workload (Deployment or Argo Rollouts canary), probes, graceful termination, high availability, autoscaling, NetworkPolicy, External Secrets and ingress"
+type: library
+version: 0.1.0

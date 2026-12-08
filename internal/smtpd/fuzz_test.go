@@ -1,8 +1,14 @@
 package smtpd
 
 import (
+	"bufio"
 	"bytes"
+	"errors"
+	"io"
+	"net"
 	"testing"
+
+	"github.com/pires/go-proxyproto"
 )
 
 // hasBareLineEnding is the reference definition: a CR not followed by LF, or
@@ -76,6 +82,64 @@ func FuzzParseControls(f *testing.F) {
 		}
 		if !complete && !bytes.HasPrefix(head, []byte("\r\n")) && !bytes.Contains(head, []byte("\r\n\r\n")) {
 			t.Fatalf("accepted an unterminated header section %q", head)
+		}
+	})
+}
+
+// FuzzProxyHeader checks the PROXY header path against its contract: it
+// never panics, only a v1 or v2 signature is ever accepted, an accepted
+// header yields the socket address or a usable TCP client address, and the
+// bytes after the header reach the SMTP server unchanged.
+func FuzzProxyHeader(f *testing.F) {
+	for _, s := range []string{
+		"PROXY TCP4 192.0.2.10 198.51.100.1 40000 587\r\nEHLO x\r\n",
+		"PROXY TCP6 2001:db8::10 2001:db8::1 40000 587\r\n",
+		"PROXY UNKNOWN\r\n",
+		"PROXY TCP4 0.0.0.0 198.51.100.1 1 2\r\n",
+		"PROXY TCP4 192.0.2.10\r\n",
+		"EHLO client.test\r\n",
+		"\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x0c\xc0\x00\x02\x0a\xc6\x33\x64\x01\x9c\x40\x02\x4b\x16\x03\x01",
+		"\r\n\r\n\x00\r\nQUIT\n\x20\x00\x00\x00",
+		"\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x10\xc0\x00\x02\x0a\xc6\x33\x64\x01\x9c\x40\x02\x4b\x04\x00\x01\x00",
+		"\r\n\r\n\x00\r\nQUIT\n\x21\x11\xff\xff",
+	} {
+		f.Add([]byte(s))
+	}
+	v1sig, v2sig := []byte("PROXY "), []byte("\r\n\r\n\x00\r\nQUIT\n")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		br := bufio.NewReaderSize(bytes.NewReader(data), proxyReadBuffer)
+		addr, result, err := parseProxyHeader(br, socketAddr)
+		if err != nil {
+			if !errors.Is(err, errProxyHeader) || addr != nil {
+				t.Fatalf("parse(%q) = %v, %v: a rejection must wrap errProxyHeader and carry no address", data, addr, err)
+			}
+			return
+		}
+		if !bytes.HasPrefix(data, v1sig) && !bytes.HasPrefix(data, v2sig) {
+			t.Fatalf("accepted %q without a PROXY signature", data)
+		}
+		switch result {
+		case proxyResultLocal:
+			if addr != socketAddr {
+				t.Fatalf("LOCAL replaced the socket address with %v", addr)
+			}
+		case proxyResultProxied:
+			ta, ok := addr.(*net.TCPAddr)
+			if !ok {
+				t.Fatalf("client address %v is not TCP", addr)
+			}
+			if ip := ta.AddrPort().Addr(); !ip.IsValid() || ip.IsUnspecified() || ip.Is4In6() || ip.Zone() != "" {
+				t.Fatalf("unusable client address %v from %q", addr, data)
+			}
+		default:
+			t.Fatalf("accepted %q with result %q", data, result)
+		}
+		rest, rerr := io.ReadAll(br)
+		if rerr != nil || !bytes.HasSuffix(data, rest) {
+			t.Fatalf("the bytes after the header changed: %q is not a suffix of %q", rest, data)
+		}
+		if consumed := len(data) - len(rest); consumed > 16+int(proxyproto.MaxV2HeaderSize) {
+			t.Fatalf("consumed %d bytes, more than the header bound", consumed)
 		}
 	})
 }

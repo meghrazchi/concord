@@ -113,6 +113,21 @@ func TestConfigValidation(t *testing.T) {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres"}, "CONCORD_RATELIMIT_DRIVER",
 		},
 		"unknown blob driver": {map[string]string{"CONCORD_BLOB_DRIVER": "gcs"}, "CONCORD_BLOB_DRIVER"},
+		"s3 without keys":     {map[string]string{"CONCORD_BLOB_DRIVER": "s3", "CONCORD_S3_BUCKET": "blobs"}, "CONCORD_KEYS_DRIVER: is required when CONCORD_BLOB_DRIVER=s3"},
+		"s3 without bucket":   {map[string]string{"CONCORD_BLOB_DRIVER": "s3", "CONCORD_KEYS_DRIVER": "memory"}, "CONCORD_S3_BUCKET"},
+		"s3 bad bucket": {
+			map[string]string{"CONCORD_BLOB_DRIVER": "s3", "CONCORD_KEYS_DRIVER": "memory", "CONCORD_S3_BUCKET": "Bad_Bucket"}, "CONCORD_S3_BUCKET",
+		},
+		"s3 bad sse": {
+			map[string]string{"CONCORD_BLOB_DRIVER": "s3", "CONCORD_KEYS_DRIVER": "memory", "CONCORD_S3_BUCKET": "blobs", "CONCORD_S3_SSE": "x"}, "CONCORD_S3_SSE",
+		},
+		"s3 zero timeout": {
+			map[string]string{"CONCORD_BLOB_DRIVER": "s3", "CONCORD_KEYS_DRIVER": "memory", "CONCORD_S3_BUCKET": "blobs", "CONCORD_S3_TIMEOUT": "0s"}, "CONCORD_S3_TIMEOUT",
+		},
+		"s3 http endpoint in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_BLOB_DRIVER": "s3", "CONCORD_S3_BUCKET": "blobs", "CONCORD_S3_ENDPOINT": "http://seaweedfs:8333"},
+			"CONCORD_S3_ENDPOINT: must use https",
+		},
 		"blob memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey"},
 			"CONCORD_BLOB_DRIVER",
@@ -123,6 +138,37 @@ func TestConfigValidation(t *testing.T) {
 		},
 		"reconcile retry above max": {
 			map[string]string{"CONCORD_DNS_RECONCILE_RETRY_MIN": "2h", "CONCORD_DNS_RECONCILE_RETRY_MAX": "1h"}, "retry_min",
+		},
+		"negative usage interval":     {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "-1m"}, "CONCORD_USAGE_AGGREGATOR_*"},
+		"usage batch too large":       {map[string]string{"CONCORD_USAGE_AGGREGATOR_BATCH": "10001"}, "batch_size"},
+		"usage interval too short":    {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "10ms"}, "interval"},
+		"negative purge interval":     {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "-1m"}, "CONCORD_BODY_PURGE_*"},
+		"purge batch too large":       {map[string]string{"CONCORD_BODY_PURGE_BATCH": "10001"}, "batch_size"},
+		"purge interval too short":    {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "10ms"}, "interval"},
+		"negative rotation interval":  {map[string]string{"CONCORD_DKIM_ROTATION_INTERVAL": "-1h"}, "CONCORD_DKIM_ROTATION_*"},
+		"rotation interval too short": {map[string]string{"CONCORD_DKIM_ROTATION_INTERVAL": "1s"}, "CONCORD_DKIM_ROTATION_*"},
+		"rotation too early":          {map[string]string{"CONCORD_DKIM_ROTATION_AFTER": "24h"}, "CONCORD_DKIM_ROTATION_*"},
+		"retire window too short":     {map[string]string{"CONCORD_DKIM_ROTATION_RETIRE_AFTER": "1h"}, "CONCORD_DKIM_ROTATION_*"},
+		"rotation within the retire window": {
+			map[string]string{"CONCORD_DKIM_ROTATION_AFTER": "240h", "CONCORD_DKIM_ROTATION_RETIRE_AFTER": "240h"}, "CONCORD_DKIM_ROTATION_*",
+		},
+		"negative reputation threshold": {map[string]string{"CONCORD_REPUTATION_BOUNCE_TRIP": "-0.1"}, "CONCORD_REPUTATION_*"},
+		"reputation warn above trip": {
+			map[string]string{"CONCORD_REPUTATION_BOUNCE_WARN": "0.05", "CONCORD_REPUTATION_BOUNCE_TRIP": "0.04"}, "bounce warn",
+		},
+		"inventory required with kumomta in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_TRANSPORT_DRIVER": "kumomta"}, "CONCORD_EGRESS_INVENTORY_FILE",
+		},
+		"negative content score":    {map[string]string{"CONCORD_CONTENT_WARN_SCORE": "-1"}, "CONCORD_CONTENT_*"},
+		"content warn above reject": {map[string]string{"CONCORD_CONTENT_WARN_SCORE": "6"}, "content_warn_score"},
+		"rspamd without url":        {map[string]string{"CONCORD_CONTENT_SCORER_DRIVER": "rspamd"}, "CONCORD_RSPAMD_URL"},
+		"rspamd timeout too long": {
+			map[string]string{"CONCORD_CONTENT_SCORER_DRIVER": "rspamd", "CONCORD_RSPAMD_URL": "http://rspamd:11333", "CONCORD_RSPAMD_TIMEOUT": "1m"},
+			"CONCORD_RSPAMD_TIMEOUT",
+		},
+		"unknown content scorer": {map[string]string{"CONCORD_CONTENT_SCORER_DRIVER": "spamassassin"}, "CONCORD_CONTENT_SCORER_DRIVER"},
+		"content scorer memory in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_CONTENT_SCORER_DRIVER": "memory"}, "CONCORD_CONTENT_SCORER_DRIVER",
 		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
@@ -139,6 +185,8 @@ func TestConfigValidation(t *testing.T) {
 	}
 	_, err := load(t, map[string]string{
 		"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3",
+		"CONCORD_KEYS_DRIVER": "local", "CONCORD_KEYS_LOCAL_KEKS": "v1:x", "CONCORD_S3_BUCKET": "concord-blobs",
+		"CONCORD_S3_ENDPOINT":  "https://s3.internal:8333",
 		"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord",
 		"CONCORD_VALKEY_URL":   "valkeys://concord:pw@valkey.internal:6380",
 	})
@@ -148,6 +196,22 @@ func TestConfigValidation(t *testing.T) {
 	})
 	require.NoError(t, err, "the reconciler variables are ignored when it is disabled")
 	assert.False(t, cfg.DNSReconcile)
+	assert.True(t, cfg.UsageAggregator, "the usage aggregator runs by default")
+	cfg, err = load(t, map[string]string{
+		"CONCORD_USAGE_AGGREGATOR": "false", "CONCORD_USAGE_AGGREGATOR_BATCH": "-1",
+	})
+	require.NoError(t, err, "the aggregator variables are ignored when it is disabled")
+	assert.False(t, cfg.UsageAggregator)
+	assert.True(t, cfg.BodyPurge, "the body purge job runs by default")
+	cfg, err = load(t, map[string]string{
+		"CONCORD_BODY_PURGE": "false", "CONCORD_BODY_PURGE_BATCH": "-1",
+	})
+	require.NoError(t, err, "the purge variables are ignored when it is disabled")
+	assert.False(t, cfg.BodyPurge)
+	assert.True(t, cfg.DKIMRotation, "the DKIM rotator runs by default")
+	cfg, err = load(t, map[string]string{"CONCORD_DKIM_ROTATION": "false", "CONCORD_DKIM_ROTATION_AFTER": "1h"})
+	require.NoError(t, err, "the rotation variables are ignored when it is disabled")
+	assert.False(t, cfg.DKIMRotation)
 }
 
 func TestConfigValkey(t *testing.T) {
@@ -213,6 +277,53 @@ func TestBuildValkeyConnectsLazily(t *testing.T) {
 	require.NoError(t, d.Close(t.Context()))
 }
 
+func TestBuildS3(t *testing.T) {
+	t.Parallel()
+	d, err := app.Build(t.Context(), app.Config{
+		StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "s3",
+		S3Env: app.S3Env{S3Endpoint: "http://127.0.0.1:1", S3Bucket: "blobs", S3PathStyle: true, S3Timeout: time.Second, S3MaxAttempts: 1},
+	}, nil)
+	require.NoError(t, err, "Build does not connect")
+	require.NotNil(t, d.Blobs)
+	require.NotNil(t, d.BlobPinger)
+	require.Error(t, d.BlobPinger.Ping(t.Context()))
+	require.NoError(t, d.Close(t.Context()))
+}
+
+// An object-store outage shows on /readyz but does not make the core
+// unready.
+func TestMainRunsCoreWithS3BlobReadiness(t *testing.T) {
+	t.Parallel()
+	env := baseEnv()
+	env["CONCORD_KEYS_DRIVER"] = "memory"
+	env["CONCORD_BLOB_DRIVER"] = "s3"
+	env["CONCORD_S3_ENDPOINT"] = "http://127.0.0.1:1"
+	env["CONCORD_S3_BUCKET"] = "blobs"
+	env["CONCORD_S3_PATH_STYLE"] = "true"
+	env["CONCORD_S3_TIMEOUT"] = "1s"
+	env["CONCORD_S3_MAX_ATTEMPTS"] = "1"
+	ctx, cancel := context.WithCancel(t.Context())
+	admin := make(chan net.Addr, 1)
+	code := make(chan int, 1)
+	go func() {
+		code <- app.Main(ctx, app.Options{Program: service.Program{
+			Environ: env, Stdout: io.Discard,
+			OnListening: func(_, a net.Addr) { admin <- a },
+		}})
+	}()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+(<-admin).String()+"/readyz", http.NoBody)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Contains(t, string(body), `"blobs":"degraded"`)
+	cancel()
+	assert.Equal(t, service.ExitOK, <-code)
+}
+
 func TestMainRunsCoreWithValkeyReadiness(t *testing.T) {
 	t.Parallel()
 	m := miniredis.RunT(t)
@@ -269,6 +380,8 @@ func TestBuildMemory(t *testing.T) {
 	require.NotNil(t, d.Tx)
 	require.NoError(t, d.StorePinger.Ping(t.Context()))
 	require.NotNil(t, d.RateLimiter)
+	require.NotNil(t, d.Reputation)
+	require.NotNil(t, d.Egress)
 	assert.Nil(t, d.Dispatcher)
 	assert.Nil(t, d.Keys)
 	require.NoError(t, d.Close(t.Context()))
@@ -304,7 +417,8 @@ func TestBuildErrors(t *testing.T) {
 		"valkey bad url":      {app.Config{StoreDriver: "memory", RateLimitDriver: "valkey", ValkeyURL: "nope://"}, false, "CONCORD_VALKEY_*"},
 		"unknown ratelimit":   {app.Config{StoreDriver: "memory", RateLimitDriver: "x"}, false, "CONCORD_RATELIMIT_DRIVER"},
 		"no ratelimit":        {app.Config{StoreDriver: "memory"}, false, "CONCORD_RATELIMIT_DRIVER"},
-		"s3 not yet":          {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "s3"}, true, "CONCORD_BLOB_DRIVER=s3"},
+		"s3 without keys":     {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "s3"}, false, "CONCORD_KEYS_DRIVER is required"},
+		"s3 bad config":       {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "s3"}, false, "CONCORD_S3_*"},
 		"unknown blob":        {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "x"}, false, "CONCORD_BLOB_DRIVER"},
 		"no blob":             {app.Config{StoreDriver: "memory", RateLimitDriver: "memory"}, false, "CONCORD_BLOB_DRIVER"},
 	}
@@ -403,7 +517,7 @@ func TestMainConfigAndBuildErrors(t *testing.T) {
 	env = baseEnv()
 	env["CONCORD_STORE_DRIVER"] = "postgres"
 	env["CONCORD_DATABASE_URL"] = unreachable
-	env["CONCORD_BLOB_DRIVER"] = "s3"
+	env["CONCORD_KEYS_DRIVER"] = "openbao"
 	code = app.Main(t.Context(), app.Options{Program: service.Program{Environ: env, Stdout: io.Discard}})
 	assert.Equal(t, service.ExitRuntime, code)
 }

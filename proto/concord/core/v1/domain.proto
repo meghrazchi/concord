@@ -22,6 +22,28 @@ service DomainService {
   // returns per-record results with fix instructions. The domain becomes
   // ACTIVE when every required record verifies.
   rpc VerifyDomain(VerifyDomainRequest) returns (VerifyDomainResponse) {}
+  // RotateDKIM starts a DKIM key rotation now (for example after a
+  // suspected key compromise): a new key set is added in status PENDING with
+  // a new selector, and the DNS plan lists its records. The domain keeps
+  // signing with its current keys until the new records have verified twice,
+  // twice the record TTL apart; then the new keys sign and the old ones are
+  // RETIRED (still published for seven days, then removed). Errors:
+  // ALREADY_EXISTS while a rotation is pending; FAILED_PRECONDITION
+  // (DOMAIN_NOT_VERIFIED) for a pending or suspended domain; UNAVAILABLE when
+  // rotation is not running.
+  rpc RotateDKIM(RotateDKIMRequest) returns (RotateDKIMResponse) {}
+}
+
+// DKIMKeyStatus is the rotation state of a DKIM key.
+enum DKIMKeyStatus {
+  // Not set.
+  DKIM_KEY_STATUS_UNSPECIFIED = 0;
+  // Published in the DNS plan, not signing yet.
+  DKIM_KEY_STATUS_PENDING = 1;
+  // Signing outbound mail.
+  DKIM_KEY_STATUS_ACTIVE = 2;
+  // No longer signing; still published for mail in flight.
+  DKIM_KEY_STATUS_RETIRED = 3;
 }
 
 // DomainStatus is the lifecycle state of a domain.
@@ -207,4 +229,39 @@ message VerifyDomainResponse {
   Domain domain = 1;
   // One result per record of the plan.
   repeated DNSRecordCheck checks = 2;
+}
+
+// DKIMKey describes one DKIM key of a domain (never the private key).
+message DKIMKey {
+  // DNS selector; the record is <selector>._domainkey.<domain>.
+  string selector = 1;
+  // Signing algorithm: "rsa-sha256" or "ed25519-sha256".
+  string algorithm = 2;
+  // Rotation state.
+  DKIMKeyStatus status = 3;
+  // When the key was generated.
+  google.protobuf.Timestamp create_time = 4;
+  // When the key started signing; unset while pending.
+  google.protobuf.Timestamp activate_time = 5;
+  // When the key stopped signing; unset unless retired.
+  google.protobuf.Timestamp retire_time = 6;
+}
+
+// RotateDKIMRequest identifies the domain whose DKIM keys to rotate.
+message RotateDKIMRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Idempotency key for safe retries.
+  string idempotency_key = 2;
+}
+
+// RotateDKIMResponse returns the domain's keys and DNS plan after the
+// rotation started.
+message RotateDKIMResponse {
+  // The domain.
+  Domain domain = 1;
+  // The domain's DKIM keys that are still published, oldest first.
+  repeated DKIMKey keys = 2;
+  // The DNS plan, now with the pending key records.
+  repeated DNSRecord records = 3;
 }

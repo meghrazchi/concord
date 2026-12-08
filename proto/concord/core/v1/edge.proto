@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+// EdgeService backs the public, unauthenticated endpoints of the edge role of
+// concord-api (concord-api --role=edge, docs/API.md "Public edge
+// endpoints"): RFC 8058 one-click unsubscribe and MTA-STS policy hosting
+// (RFC 8461). It is a platform RPC: only the edge service principal
+// (authenticated with the service token CONCORD_EDGE_TOKEN) may call it;
+// tenant credentials, the worker token and the console token are refused.
+//
+// The edge never selects a tenant. An unsubscribe names its organization,
+// message, recipient and stream only through the signed, encrypted token the
+// core put into the List-Unsubscribe header; an MTA-STS request names only a
+// host, and the core answers for verified domains alone.
+service EdgeService {
+  // CheckUnsubscribeToken verifies a token without changing anything (the
+  // confirmation page of GET /u/{token}, which link scanners prefetch).
+  // Errors: NOT_FOUND for any token that is not valid (malformed, forged,
+  // or signed by a secret no longer in the keyring), with the same answer
+  // for every such token; UNAUTHENTICATED without the edge token.
+  rpc CheckUnsubscribeToken(CheckUnsubscribeTokenRequest) returns (CheckUnsubscribeTokenResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // Unsubscribe records the one-click unsubscription a token names: the
+  // recipient is suppressed for the token's stream with reason
+  // UNSUBSCRIBED, and the first time also an "unsubscribed" message event
+  // (webhook email.unsubscribed) and an audit event are recorded, in one
+  // tenant transaction. It is idempotent: repeating it changes nothing.
+  // Errors: NOT_FOUND for an invalid token or a message or recipient that no
+  // longer exists (the same answer as for a forged token); UNAUTHENTICATED
+  // without the edge token; UNAVAILABLE when the store is down (retry).
+  rpc Unsubscribe(UnsubscribeRequest) returns (UnsubscribeResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // GetMTASTSPolicy returns the MTA-STS policy served at
+  // https://mta-sts.<domain>/.well-known/mta-sts.txt for a verified domain
+  // (docs/DNS.md "MTA-STS"). Errors: NOT_FOUND for a malformed name, an
+  // unknown domain, or one that is not verified or is suspended;
+  // UNAUTHENTICATED without the edge token.
+  rpc GetMTASTSPolicy(GetMTASTSPolicyRequest) returns (GetMTASTSPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// CheckUnsubscribeTokenRequest carries the token of an unsubscribe URL.
+message CheckUnsubscribeTokenRequest {
+  // The token: the last path segment of the List-Unsubscribe URL, at most
+  // 256 bytes.
+  string token = 1;
+}
+
+// CheckUnsubscribeTokenResponse is returned for a valid token. It carries no
+// tenant data.
+message CheckUnsubscribeTokenResponse {}
+
+// UnsubscribeRequest carries the token of a one-click unsubscribe POST.
+message UnsubscribeRequest {
+  // The token: the last path segment of the List-Unsubscribe URL, at most
+  // 256 bytes.
+  string token = 1;
+  // Request ID of the edge request, recorded in the audit event (optional,
+  // 1-128 printable ASCII characters).
+  string request_id = 2;
+}
+
+// UnsubscribeResponse reports the outcome. It carries no tenant data.
+message UnsubscribeResponse {
+  // True when the recipient was already suppressed for the stream (a
+  // repeated request, or an earlier suppression); nothing was recorded.
+  bool already_unsubscribed = 1;
+}
+
+// GetMTASTSPolicyRequest names the policy domain.
+message GetMTASTSPolicyRequest {
+  // The customer domain (the policy host without its "mta-sts." label),
+  // lower-case A-label form.
+  string domain = 1;
+}
+
+// GetMTASTSPolicyResponse is the policy and its identifier.
+message GetMTASTSPolicyResponse {
+  // The policy file (RFC 8461 §3.2), CRLF line endings, served as
+  // text/plain.
+  string policy = 1;
+  // The policy id published in the _mta-sts TXT record ("v=STSv1; id=..."):
+  // it changes whenever the policy text changes.
+  string id = 2;
+  // The policy's max_age in seconds (also in the policy text), so the edge
+  // can bound its HTTP cache lifetime.
+  uint32 max_age_seconds = 3;
+}

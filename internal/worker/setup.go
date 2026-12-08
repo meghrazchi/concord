@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"connectrpc.com/otelconnect"
 
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/platform/authn"
@@ -68,13 +67,9 @@ func NewCoreClient(cfg *Config, opts ...connect.ClientOption) DeliveryClient {
 // serves nothing (health is on the admin port).
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, d service.Deps) (http.Handler, error) {
-		otel, err := otelconnect.NewInterceptor(
-			otelconnect.WithTracerProvider(d.Telemetry.TracerProvider()),
-			otelconnect.WithMeterProvider(d.Telemetry.MeterProvider()),
-			otelconnect.WithPropagator(d.Telemetry.Propagator()),
-		)
+		otel, err := d.Telemetry.ConnectClientInterceptor()
 		if err != nil {
-			return nil, fmt.Errorf("worker: otel interceptor: %w", err)
+			return nil, fmt.Errorf("worker: %w", err)
 		}
 		nc, err := mailq.Connect(cfg.conn(), d.Logger)
 		if err != nil {

@@ -45,36 +45,54 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | `concord` | core, api, mcp, smtp, inbox, dns, scheduler, worker | `app` |
 | `concord-mail` | KumoMTA StatefulSet, Stalwart StatefulSet (hostNetwork) | `mail` (tainted `concord.io/mail=true:NoSchedule`) |
 | `concord-data` | CloudNativePG, NATS, Valkey, SeaweedFS, Meilisearch, ClamAV | `data` |
-| `platform` | Argo CD, cert-manager, ESO, OpenBao, Kyverno, Istio ambient, Unbound | `app` |
-| `observability` | OTel Collector, VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Alertmanager | `app` |
+| `platform` | Argo CD, Argo Rollouts, cert-manager, trust-manager, ESO, OpenBao, Kyverno, KEDA, Traefik, Istio ambient, Unbound | `app` |
+| `monitoring` | OTel Collector agent (DaemonSet) and gateway, blackbox exporter, the rules, probes and PodMonitor of `deploy/observability`; VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Alertmanager (not in `deploy/gitops` yet) | `app` |
+| `kube-system` | Cilium, Hetzner cloud controller manager | every node |
 
-### Per-service Helm chart defaults (enforced by Kyverno)
+### Repository layout
+
+| Path | What it is |
+| :--- | :--- |
+| `deploy/charts/concord-lib` | Library chart every service chart renders from: workload (Argo Rollout or Deployment), Service, ServiceAccount, PDB, HPA or KEDA ScaledObject, NetworkPolicy, Istio AuthorizationPolicy, ExternalSecrets, Ingress with cert-manager Certificates and Traefik limits. Its `validate` template refuses unsafe values at render time (below). |
+| `deploy/charts/concord-{core,api,mcp,smtp,worker}` | One chart per binary. `values.yaml` sets or documents every environment variable the binary reads; `scripts/check-env-wiring.sh` fails CI when one is missing. `concord-api` also renders the edge role (`concord-api-edge`) |
+| `deploy/charts/concord-platform` | Cluster-wide pieces of the `concord` environment: the OpenBao `ClusterSecretStore`, ACME and internal-CA `ClusterIssuer`s, trust-manager `Bundle`, the `concord` and `concord-data` namespaces, default-deny NetworkPolicy and the canary `ClusterAnalysisTemplate`s |
+| `deploy/gitops/apps` | App of apps (`concord-apps` chart). One `Application` per platform component (upstream chart pinned by version, values from `deploy/gitops/platform/`) and per Concord chart. Hosts, OAuth and `CONCORD_ENV` are set here once per environment and handed to every chart that needs them |
+| `deploy/gitops/envs/<env>/` | `apps.yaml` (environment, hosts, OAuth flags, enabled components), one values file per chart with the image **digest** (rewritten by `scripts/gitops-bump.sh`), the egress inventory, and optional `platform/<component>.values.yaml` overrides |
+| `deploy/gitops/observability` | Kustomize base deploying `deploy/observability` into `monitoring` (rules, probes, PodMonitor, the collector configs as ConfigMaps), with the agent's TLS overlay and certificate, the gateway's headless Service, RBAC and NetworkPolicies. `envs/<env>/observability` patches the probe targets per environment. Argo CD builds it with `--load-restrictor LoadRestrictionsNone` |
+| `deploy/gitops/bootstrap/<env>.yaml` | The one `Application` applied by hand when a cluster is created (`concord-root`); everything else follows from Git. Before it: `helm install` Cilium and the Hetzner cloud controller with `deploy/gitops/platform/{cilium,hcloud-ccm}.values.yaml` (no node is Ready without them) and create `kube-system/hcloud` (key `token`); Argo CD adopts both releases and ESO then keeps the token in sync from OpenBao |
+| `deploy/policies` | Kyverno admission policies, also synced by Argo CD |
+
+Sync waves order the platform: Cilium and the cloud controller, then namespaces, CRDs and controllers, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, then `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp` and `concord-worker` (wave 1) and `concord-mcp` (wave 2).
+
+### Per-service chart defaults
+
+Kyverno enforces the security context, digests and resource limits at admission. The library chart produces them for every service:
 
 ```yaml
-replicaCount: 3                         # core, api, smtp; 2 for others
-securityContext:
-  runAsNonRoot: true
+replicas: 3 core, api, smtp; 2 mcp, edge, worker; 1 in dev   # prod refuses fewer than minProdReplicas
+securityContext:            # pod: runAsNonRoot, uid/gid 65532, seccomp RuntimeDefault
   readOnlyRootFilesystem: true
   allowPrivilegeEscalation: false
   capabilities: { drop: ["ALL"] }
-  seccompProfile: { type: RuntimeDefault }
-resources:
-  requests: { cpu: 100m, memory: 64Mi }
-  limits:   { memory: 256Mi }            # no CPU limit (avoid throttling); GOMEMLIMIT = 90% of limit
-env:
-  - name: GOMEMLIMIT
-    valueFrom: { resourceFieldRef: { resource: limits.memory, divisor: "1" } }
+automountServiceAccountToken: false
+image: repo@sha256:…        # digest wins over tag
+resources:                  # requests set, memory limit set, no CPU limit
+env: GOMEMLIMIT = 90% of the memory limit
 probes:
-  startup:   /livez   (failureThreshold 30, period 1s)
+  startup:   /livez  (admin port)
   liveness:  /livez
-  readiness: /readyz  (checks core reachability / DB / NATS as relevant)
-terminationGracePeriodSeconds: 45       # drain HTTP, SMTP sessions, NATS consumers
-topologySpreadConstraints: zone + hostname, maxSkew 1
-podDisruptionBudget: { minAvailable: 2 }
+  readiness: /readyz
+preStop: sleep 5 s
+terminationGracePeriodSeconds: 45 (worker 90)   # must exceed preStop + drain delay + shutdown timeout
+topologySpreadConstraints: zone (DoNotSchedule) + hostname, maxSkew 1; preferred pod anti-affinity
+podDisruptionBudget: minAvailable 2 (core, api, smtp) or maxUnavailable 1
 autoscaling:
-  hpa: { cpu: 70% }
-  keda: { natsJetStream lag: 1000 }     # workers, inbox
+  hpa:  { cpu: 70% }                                          # core 3–9, api 3–12, smtp 3–12, mcp 2–8
+  keda: { jetstream_consumer_num_pending CONCORD_TX|CONCORD_MKT: 1000, cpu: 70% }  # worker 2–20
+networkPolicy: default deny; ingress only from the listed callers, egress only to DNS and the listed services
 ```
+
+`helm template` fails when values break a rule: a variable that looks like a secret (`*_TOKEN`, `*_SECRET(S)`, `*_PASSWORD`, `*_KEY`, `*_KEKS`, `*_DATABASE_URL`, `CONCORD_VALKEY_URL`) set as plain `env`; a `secretEnv` or `secretFiles` entry naming a Secret or key no ExternalSecret defines; HPA and KEDA both on; too few replicas for production; a PDB that blocks every eviction; or a grace period shorter than the shutdown it must cover.
 
 ### Graceful shutdown contract (every Go service)
 
@@ -85,24 +103,45 @@ autoscaling:
 
 ## 5. Database migrations
 
-- `concordctl migrate up` runs as an Argo CD **PreSync** Job with the `concord_migrator` role (credentials from OpenBao via ESO).
+- `concord-core migrate up` runs as an Argo CD **PreSync** Job (`concord-core-migrate-<image digest prefix>`, so each release runs once) before the core rolls. It connects as the `concord_migrator` role: `CONCORD_DATABASE_URL` comes from the `concord-core-migrator` ExternalSecret (OpenBao `concord/core/migrator`), the Job's only Secret. A PreSync NetworkPolicy lets the Job reach only DNS, PostgreSQL and the OTLP collector. A failed Job fails the sync, and nothing rolls.
+- The Job needs only these variables; the command reads no other core setting (no KEKs, service tokens, S3, Valkey or driver variables), so the Job's pod holds no secret besides the migrator's credentials:
+
+  | Variable | Required | Meaning |
+  | :--- | :--- | :--- |
+  | `CONCORD_DATABASE_URL` | yes | Connection string of `concord_migrator`. The password belongs in a mounted `PGPASSFILE` (or the URL); never logged |
+  | `CONCORD_ENV` | no (`dev`) | `prod` in production |
+  | `CONCORD_MIGRATE_TIMEOUT` | no (`30m`) | Budget of the whole run, including the wait for the advisory lock another run holds (at most 24h) |
+  | `CONCORD_LOG_LEVEL`, `CONCORD_SERVICE_NAME` | no | Logging, as for every service |
+  | `PGPASSFILE`, `PGSSLROOTCERT`, … | no | Standard libpq variables read by the driver |
+
+  A missing or invalid variable fails at once with exit status 2 and a message naming it (`CONCORD_DATABASE_URL: is required: …`); a database error exits with status 1.
 - Migrations must be **expand/contract**: release N adds, release N+1 removes. squawk blocks unsafe DDL in CI.
 - CloudNativePG continuous WAL archive goes to off-site object storage. Point-in-time restore into a scratch cluster is tested automatically **weekly** (`dr-drill` CronJob), asserting a restore time under 30 min. Backups and restore tests for every other stateful system are in [OPERATIONS.md §3](./OPERATIONS.md#3-backup-restore--disaster-recovery).
 
 ## 6. Progressive delivery
 
-Argo Rollouts canary for `concord-core`, `concord-api`, `concord-smtp`, `concord-mcp`:
+Argo Rollouts canary for `concord-core`, `concord-api`, `concord-smtp`, `concord-mcp` (`concord-lib.canarySteps`, `maxSurge 1`, `maxUnavailable 0`):
 
 ```yaml
 steps:
   - setWeight: 5
-  - analysis: { templates: [{ templateName: slo-error-rate }, { templateName: slo-latency-p99 }] }
+  - analysis: { templates: [{ templateName: slo-error-rate, clusterScope: true }, { templateName: slo-latency-p99, clusterScope: true }] }
   - setWeight: 25
   - pause: { duration: 10m }
-  - analysis: { templates: [{ templateName: slo-error-rate }] }
+  - analysis: { templates: [{ templateName: slo-error-rate, clusterScope: true }] }
   - setWeight: 100
 ```
 
+The `ClusterAnalysisTemplate`s (`deploy/charts/concord-platform`) query VictoriaMetrics for the canary pods only (pod name prefix and `rollouts-pod-template-hash`): error rate at most `rollout.analysis.maxErrorRate` and p99 latency at most `rollout.analysis.maxP99` (in the metric's unit). Each chart names its metrics and filters:
+
+| Chart | Requests and latency | Errors | p99 limit |
+| :--- | :--- | :--- | :--- |
+| concord-core | `rpc_server_duration_milliseconds` (otelconnect), without `DeliveryService`, `DeliveryEventService` and the streaming `SubmitMessage` in the latency | `rpc_connect_rpc_error_code` unknown, internal, unavailable, data_loss | 250 ms |
+| concord-api | `http_server_request_duration_seconds` | `http_response_status_code` 5xx | 0.5 s |
+| concord-mcp | `http_server_request_duration_seconds`, latency of POSTs only (a GET on `/mcp` is a stream) | 5xx | 2.5 s |
+| concord-smtp | `concord_smtp_messages_total`, `concord_smtp_data_duration_seconds` | `code_class="4xx"` (2%) | 5 s |
+
+**No data never passes.** A query without series, or a window without requests (NaN), meets neither the success nor the failure condition: the measurement is Inconclusive, and more than `analysis.inconclusiveLimit` (1) of them pause the Rollout for a person to promote or abort. The HTTP and RPC server metrics arrive with the server telemetry change; until then staging and prod canaries pause at their first analysis, and dev runs without analysis (a 2 min pause at 5%).
 A failed analysis aborts and rolls back automatically, and the release PR is annotated.
 KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a time by a `concordctl ops roll` Job that **drains** the node first (KumoMTA: suspend the ready queue and let the spool flush; Stalwart: remove from MX rotation via weight).
 
@@ -121,17 +160,59 @@ KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a ti
 | Quorums | One member per location for the control plane, NATS, OpenBao, and Valkey sentinels |
 | PostgreSQL | Primary and synchronous standby in the two German locations; asynchronous replica in Helsinki |
 | Node storage | Local server disk via a local-volume provisioner for databases, queues, and spools; `hcloud-csi` Volumes for SeaweedFS and observability stores |
-| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587; MX, IMAP, and POP3 directly on mail-node addresses |
+| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587, created by OpenTofu (`deploy/infra/modules/load-balancers`, targets: nodes labelled `ingress=true` on NodePorts 30443, 30465 and 30587 over the private Network) so their addresses survive a cluster rebuild; MX, IMAP, and POP3 directly on mail-node addresses. The HTTPS ingress reads the PROXY header and passes the client address to `concord-api` in `X-Forwarded-For`; `concord-api` believes it only from the addresses in `CONCORD_TRUSTED_PROXIES` (required in production). `concord-smtp` reads the PROXY header itself, only from the addresses in `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` ([SMTP.md §8](./SMTP.md#8-client-addresses-behind-the-load-balancer-proxy-protocol)); set it to the balancer's private address (not the node range) together with enabling the PROXY protocol on the 465 and 587 services |
 | CNI | Cilium, tunnel mode over the private Network, WireGuard on |
 | Talos image | Hetzner's public Talos ISO or an Image Factory snapshot, pinned by schematic ID in `deploy/infra` |
 | Egress | IPv4 only in v1; Floating IPs survive node replacement |
 | Second provider | Off-site backups, secondary MX, standby OpenBao, warm egress addresses. Nothing else |
 
+### Infrastructure as code (`deploy/infra`)
+
+| Path | Contents |
+| :--- | :--- |
+| `modules/network` | The private Network and the nodes' subnet in `eu-central` |
+| `modules/firewall` | Hetzner Cloud Firewalls by label: every node allows inbound only ICMP and, from `admin_cidrs`, the Talos (50000) and Kubernetes (6443) APIs; outbound only DNS, NTP, HTTP(S) and ICMP. The `mail` firewall adds inbound 25/465/587/993/995 and is the only place outbound 25 is allowed |
+| `modules/cluster` | Talos servers (three control planes, one per location, enforced by variable validation; workers; mail nodes tainted `concord.io/mail=true:NoSchedule`), spread placement groups, a private load balancer for the Kubernetes API, configuration applied over the Talos API and etcd bootstrap |
+| `modules/mail` | One Floating IPv4 per egress hostname of the inventory, assigned to a mail node and configured on its interface by a Talos patch; `hcloud_rdns` PTR = hostname = EHLO; PTR `<node>.<zone>` for each mail node |
+| `modules/load-balancers` | HTTPS and submission load balancers (PTR `smtp.<zone>` for submission) |
+| `modules/object-storage` | A versioned bucket with lifecycle rules (old versions expire, incomplete uploads after 7 days, optional object lock) |
+| `modules/ci-trust` | OpenBao JWT auth for GitHub Actions: one role per GitHub environment, bound to this repository and that environment, 15-minute tokens that read only `kv/ci/<environment>` |
+| `envs/staging`, `envs/prod` | The environments (S3 backend in the state bucket with native locking). `egress.auto.tfvars.json` names the inventory and the reserved hostnames |
+| `bootstrap` | The state bucket and the CI trust, applied once from a laptop ([bootstrap runbook](./runbooks/bootstrap.md)) |
+
+- **Talos secrets.** The `talosctl gen secrets` bundle is `envs/<env>/talos-secrets.sops.yaml`, encrypted with SOPS to the age keys in `.sops.yaml`. OpenTofu reads it only as an ephemeral resource; the machine configurations and the client certificate are ephemeral too and reach the nodes through write-only attributes, so neither the state nor the Hetzner API (no `user_data`) holds a secret. New servers boot the pinned Talos snapshot (label `talos-schematic`) into maintenance mode and receive their configuration from the apply, which therefore runs on a runner inside `admin_cidrs` (`vars.INFRA_RUNNER`).
+- **Egress addresses.** Hetzner chooses Floating IP addresses, so a new one is allocated first through `egress_reserved` and enters the inventory only with its allocated address; an inventory address that differs from the allocation fails the plan.
+- **Checks.** `make infra-check` (preflight, and the `check` job of `infra.yml`): `tofu fmt`, `tofu validate` of every root without a backend and with read-only lock files, `tofu test` of the modules with mocked providers, tflint and a trivy misconfiguration scan, all at the versions pinned in `scripts/hooks/tool.sh`.
+- **Not in code yet:** the seal OpenBao server, the Talos image upload, `deploy/infra/github` and `deploy/infra/oncall` (see [OPERATIONS.md](./OPERATIONS.md)).
+
 ## 8. Secrets
 
-- Nothing secret lives in Git except SOPS + age encrypted bootstrap values.
-- OpenBao issues dynamic PostgreSQL credentials (24 h TTL), and Transit/KMS wraps KEKs. ESO syncs them to Kubernetes Secrets mounted as files (not env vars) where possible.
-- CI uses **GitHub OIDC** for GHCR, cosign, cloud, and OpenTofu state, so there are no long-lived cloud keys.
+- Nothing secret lives in Git except SOPS + age encrypted bootstrap values (`.sops.yaml`; `scripts/check-sops-encrypted.sh` refuses plaintext in pre-commit and preflight, and gitleaks has rules for DNSControl credentials, Talos bootstrap tokens and base64 PEM keys).
+- Every Kubernetes Secret a Concord pod reads is an `ExternalSecret` (`external-secrets.io/v1`) against the `openbao` `ClusterSecretStore` (KV v2 mount `kv`, Kubernetes auth role `external-secrets`). Paths are `concord/<service>/<name>`; tokens shared between the core and its callers live once under `concord/shared/service-tokens`. Charts refuse secret-looking variables in plain `env`.
+- Service tokens, keyrings and connection URLs reach the pods as environment variables (`secretKeyRef`); NATS credentials and TLS keys as files (mode 0440). Rotating a value in OpenBao updates the Secret within the refresh interval; bump `secretsRevision` in the chart's environment values to roll the pods (docs/OPERATIONS.md).
+- Internal TLS (PostgreSQL, Valkey, NATS) is issued by the `concord-internal` CA ClusterIssuer; trust-manager publishes the CA as the `concord-internal-ca` ConfigMap, mounted into every pod and added to `SSL_CERT_DIR`.
+- OpenBao can issue dynamic PostgreSQL credentials (24 h TTL), but the services read their URL once at start. Until they reload it, the URLs are static KV values rotated as above; Transit/KMS wraps KEKs.
+- CI uses **GitHub OIDC** for GHCR, cosign, cloud, and OpenTofu state, so there are no long-lived cloud keys in GitHub. Hetzner and the DNS provider have no workload identity, so `infra.yml` and `dns.yml` exchange the OIDC token for a 15-minute OpenBao token (`deploy/infra/modules/ci-trust`) that reads their API tokens; those are rotated in OpenBao.
+
+### Ingress
+
+Traefik terminates HTTPS behind the ingress load balancer of `deploy/infra` (NodePorts 30080 and 30443, `externalTrafficPolicy: Local`, PROXY protocol trusted from exactly the balancer's private address, `apps.yaml` `network.loadBalancers.ingress`). Each chart's Ingress gets a cert-manager `Certificate` per host (ACME HTTP-01, `letsencrypt`) and a Traefik `Middleware` with a per-client rate limit and a request-body limit:
+
+| Host | Paths | Service | Limit |
+| :--- | :--- | :--- | :--- |
+| `api.<domain>` | `/` | concord-api | 50 req/s, burst 100, 2 MiB body |
+| `console.<domain>` | `/console/v1`, `/oauth`, `/.well-known/oauth-authorization-server` | concord-api | as above |
+| `mcp.<domain>` | `/mcp`, `/.well-known/oauth-protected-resource`, `/v1/tools` | concord-mcp | streaming, no buffering |
+| `unsub.<domain>`, `edge.hosts.mtaSTS` | `/` | concord-api-edge | 20 req/s, burst 40, 64 KiB body |
+
+The submission listener (`concord-smtp`) is a `NodePort` Service (30465, 30587) with `externalTrafficPolicy: Local` behind the submission load balancer; `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` and its NetworkPolicy's only ingress peer are the balancer's private address as a `/32` (`network.loadBalancers.submission`), never the node range. Its certificate uses ACME DNS-01 (`letsencrypt-dns01`).
+
+`deploy/gitops/envs/<env>/apps.yaml` `network` is the single source of address-based rules: the nodes subnet (KumoMTA's hostNetwork pods: the core's egress to port 8000 and the worker's ingress from the log hook), the pod CIDR (`CONCORD_TRUSTED_PROXIES` of concord-api and the edge: Traefik's pods) and the two balancers' private addresses. `scripts/helm-lint.sh` compares them with `deploy/infra` (nodes subnet, NodePorts; the balancers' addresses once `deploy/infra` pins them with `hcloud_load_balancer_network.ip`, which it does not yet).
+
+### Checks before merge
+
+- `scripts/helm-lint.sh` (`make helm-check`, preflight and CI): lints and renders every chart with its defaults and `ci/` values, then renders every environment exactly as Argo CD does (the app of apps, then each Concord chart with its `valueFiles` and `valuesObject`). Every manifest passes `kubeconform -strict` against Kubernetes 1.34 and a CRD catalog pinned by commit; every pod template passes the Kyverno policies in `deploy/policies`; OAuth, unsubscribe URL, `CONCORD_ENV` and the PROXY peers must agree across charts; the egress inventory equals the one `deploy/infra` allocates; the observability kustomization builds and validates, its probes target the environment's hosts, the blackbox modules match `probes.yaml`, and the agent's config validates with its TLS overlay (`otelcol validate`); every platform chart is pinned to one exact version.
+- `scripts/check-env-wiring.sh` (`make env-wiring`, preflight and CI): every environment variable a binary reads (`env:"…"` tags and `os.Getenv` in the packages it links) is set or documented in its chart's values, and every `CONCORD_*` key a chart sets is read. Binaries without a chart yet are listed in `scripts/env-wiring-allowlist.txt` with a reason.
 
 ## 9. Sizing tiers
 

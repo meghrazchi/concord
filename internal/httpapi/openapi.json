@@ -25,6 +25,17 @@
         }
       }
     },
+    "/v1/messages/lint": {
+      "post": {
+        "operationId": "lintMessage", "summary": "Lint a draft against the content rules without sending it",
+        "description": "Scores the draft with the content rules the policy applies to your organization (trust-tier thresholds) and returns each broken rule with its fix. Nothing is sent, stored or counted. Requires the stream's send scope (send:tx or send:mkt).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LintRequest" } } } },
+        "responses": {
+          "200": { "description": "Content verdict", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LintResult" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/messages/{id}": {
       "get": {
         "operationId": "getMessage", "summary": "Get a message",
@@ -84,12 +95,105 @@
         }
       }
     },
+    "/v1/domains/{id}/dmarc": {
+      "get": {
+        "operationId": "getDMARCSummary", "summary": "DMARC aggregate report summary of a domain (analytics:read)",
+        "description": "The DMARC aggregate reports (RFC 7489) mailbox providers sent to the domain's report address (dmarc+<token>@, from the DNS plan), summed per UTC day (the day a report's period begins) and source IP: messages, aligned DKIM and SPF passes, DMARC passes and failures, and the dispositions receivers applied. platform_ip marks Concord's egress IPs; other sources are the domain's other senders or spoofers. At most 100 sources per day. reporters are names the reporters gave themselves (untrusted text). Reports are kept 13 months.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/SummaryDays" }],
+        "responses": {
+          "200": { "description": "The summary", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DMARCSummary" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/tls-reports": {
+      "get": {
+        "operationId": "getTLSReportSummary", "summary": "SMTP TLS report summary of a domain (analytics:read)",
+        "description": "The SMTP TLS reports (RFC 8460) sent to the domain's TLS-RPT address (tlsrpt+<token>@), summed per UTC day, policy type (sts, tlsa, no-policy-found) and result type (success, an RFC 8460 failure type such as certificate-expired, or other). reporters are untrusted text. Reports are kept 13 months.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/SummaryDays" }],
+        "responses": {
+          "200": { "description": "The summary", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TLSReportSummary" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/domains/{id}/verify": {
       "post": {
         "operationId": "verifyDomain", "summary": "Check a domain's DNS now",
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
         "responses": {
           "200": { "description": "Per-record results", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VerifyResponse" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/dkim/rotate": {
+      "post": {
+        "operationId": "rotateDKIM", "summary": "Rotate the domain's DKIM keys now (dns:write)",
+        "description": "Starts a DKIM key rotation, for example after a suspected key compromise: a new RSA and Ed25519 key set is added in status `pending` with a new selector, and the DNS plan lists its records (not `required`). With a DNS provider connection Concord publishes them; otherwise publish them yourself. The domain keeps signing with its current keys until the new records have verified twice, twice the record TTL apart; then the new keys sign and the old ones are `retired` (published for 7 more days, then removed from the plan). Concord also rotates every 90 days on its own. 409 (`ALREADY_EXISTS`) while a rotation is pending; 422 (`DOMAIN_NOT_VERIFIED`) for a pending or suspended domain.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": {
+          "202": { "description": "Rotation started", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DKIMRotation" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/dns-connection": {
+      "post": {
+        "operationId": "connectDNSProvider", "summary": "Connect the domain's DNS provider (dns:write)",
+        "description": "Concord checks the credentials with one read call to the provider, then stores them envelope-encrypted. Credentials are write-only: they are never returned. A domain has at most one connection (409 when it exists; delete it first). Provider failures carry `dns_provider_error` (auth_failed, zone_not_found, rate_limited, timeout, provider_unavailable, change_rejected, change_incomplete, partially_applied).",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectDNSProviderRequest" } } } },
+        "responses": {
+          "201": { "description": "Connected", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSConnection" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "getDNSConnection", "summary": "Get the domain's DNS provider connection (dns:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The connection, without credentials", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSConnection" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDNSConnection", "summary": "Delete the domain's DNS provider connection and its credentials (dns:write)",
+        "description": "Records already published stay in the zone.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/dns-connection/apply": {
+      "post": {
+        "operationId": "applyDNSPlan", "summary": "Publish the domain's DNS plan through its provider (dns:write)",
+        "description": "Adds missing records, replaces stale Concord-owned ones and merges the platform include into an existing SPF record. Never deletes a record the plan does not own; conflicts are reported, not forced. MX, MTA-STS and TLS-RPT records are skipped. With `dry_run` nothing is written. A real apply verifies the domain afterwards. `previous` values come from the customer's zone: treat them as untrusted text.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApplyDNSPlanRequest" } } } },
+        "responses": {
+          "200": { "description": "The changes", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSApplyResult" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/dns-providers": {
+      "get": {
+        "operationId": "listDNSProviders", "summary": "List the supported DNS providers and their credential fields (dns:read)",
+        "responses": {
+          "200": { "description": "The providers", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSProviderList" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/dns-connections": {
+      "get": {
+        "operationId": "listDNSConnections", "summary": "List DNS provider connections (dns:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of connections, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DNSConnectionPage" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
       }
@@ -218,6 +322,31 @@
         }
       }
     },
+    "/v1/usage": {
+      "get": {
+        "operationId": "getUsage", "summary": "Metered usage per UTC day and stream (usage:read)",
+        "description": "The organization's usage record, rolled up from the message ledger by the Mail Core and about one aggregation interval behind it. Days without traffic are omitted. The range is at most 366 days, so the response is not paginated.",
+        "parameters": [
+          { "name": "from", "in": "query", "description": "First UTC day, inclusive. Default: 29 days before to.", "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "description": "Last UTC day, inclusive. Default: today (UTC).", "schema": { "type": "string", "format": "date" } },
+          { "$ref": "#/components/parameters/StreamQuery" }
+        ],
+        "responses": {
+          "200": { "description": "The usage of the range", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Usage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/reputation": {
+      "get": {
+        "operationId": "getReputation", "summary": "Sending reputation: circuit breakers and volume hold (analytics:read)",
+        "description": "The circuit breakers of the organization's streams and of each sending domain's streams (at most 100 domains), with their rolling outcomes, the volume anomaly hold and the thresholds applied. While a breaker is open, sends it covers are refused with SENDING_PAUSED (the problem names breaker_scope and breaker_cause); while it is half-open they pass at half_open_hourly_limit recipients per hour.",
+        "responses": {
+          "200": { "description": "The organization's reputation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Reputation" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/tools": {
       "get": {
         "operationId": "listTools", "summary": "Tool definitions for LLM tool calling",
@@ -235,17 +364,44 @@
           "default": { "$ref": "#/components/responses/Problem" }
         }
       }
-    }
+    },
+    "/console/v1/signup": {"post": {"operationId": "consoleSignUp", "summary": "Create an account (same answer whether or not the address is taken)", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}, "password": {"type": "string"}}}}}}, "responses": {"202": {"description": "Check your inbox"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/verify-email": {"post": {"operationId": "consoleVerifyEmail", "summary": "Confirm the address with the e-mailed token", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"token": {"type": "string"}}}}}}, "responses": {"204": {"description": "Confirmed"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/verify-email/resend": {"post": {"operationId": "consoleResendVerification", "summary": "E-mail a new verification link", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}}}}}}, "responses": {"202": {"description": "Check your inbox"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/login": {"post": {"operationId": "consoleLogin", "summary": "Password step; sets the session cookie or returns mfa_token", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}, "password": {"type": "string"}}}}}}, "responses": {"200": {"description": "Signed in, or second step required", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/login/mfa": {"post": {"operationId": "consoleLoginMFA", "summary": "Second step with a TOTP or recovery code; sets the session cookie", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"mfa_token": {"type": "string"}, "code": {"type": "string"}, "recovery_code": {"type": "string"}}}}}}, "responses": {"200": {"description": "Signed in", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/logout": {"post": {"operationId": "consoleLogout", "summary": "End this session", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "responses": {"204": {"description": "Signed out"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/password-reset": {"post": {"operationId": "consoleRequestPasswordReset", "summary": "E-mail a reset link (same answer for unknown addresses)", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}}}}}}, "responses": {"202": {"description": "Check your inbox"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/password-reset/complete": {"post": {"operationId": "consoleCompletePasswordReset", "summary": "Set a new password with the reset token; ends every session", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"token": {"type": "string"}, "new_password": {"type": "string"}}}}}}, "responses": {"204": {"description": "Password set"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/session": {"get": {"operationId": "consoleGetSession", "summary": "The signed-in user, session, memberships and CSRF token", "tags": ["console"], "security": [{"consoleSession": []}], "responses": {"200": {"description": "The session", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/sessions": {"get": {"operationId": "consoleListSessions", "summary": "List this user's live sessions", "tags": ["console"], "security": [{"consoleSession": []}], "responses": {"200": {"description": "Sessions", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/sessions/{id}": {"delete": {"operationId": "consoleRevokeSession", "summary": "End one of this user's sessions", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/Id"}, {"$ref": "#/components/parameters/CSRFToken"}], "responses": {"204": {"description": "Ended"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/password": {"post": {"operationId": "consoleChangePassword", "summary": "Change the password; ends every session and sets a new cookie", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"current_password": {"type": "string"}, "new_password": {"type": "string"}}}}}}, "responses": {"200": {"description": "Changed", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/totp/enroll": {"post": {"operationId": "consoleEnrollTOTP", "summary": "Start TOTP enrollment (password required)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"password": {"type": "string"}}}}}}, "responses": {"200": {"description": "Secret and otpauth URI", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/totp/confirm": {"post": {"operationId": "consoleConfirmTOTP", "summary": "Turn TOTP on; returns recovery codes once and rotates the session", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"code": {"type": "string"}}}}}}, "responses": {"200": {"description": "Enabled", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/totp/disable": {"post": {"operationId": "consoleDisableTOTP", "summary": "Turn TOTP off (password and a code required); rotates the session", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"password": {"type": "string"}, "code": {"type": "string"}, "recovery_code": {"type": "string"}}}}}}, "responses": {"200": {"description": "Disabled", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/orgs": {"post": {"operationId": "consoleCreateOrganization", "summary": "Create an organization owned by this user", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"slug": {"type": "string"}, "name": {"type": "string"}}}}}}, "responses": {"201": {"description": "Created", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/memberships": {"get": {"operationId": "consoleListMemberships", "summary": "This user's organizations and roles", "tags": ["console"], "security": [{"consoleSession": []}], "responses": {"200": {"description": "Memberships", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/orgs/{org}/members": {"get": {"operationId": "consoleListMembers", "summary": "List members (member:read)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/Limit"}, {"$ref": "#/components/parameters/Cursor"}], "responses": {"200": {"description": "Members", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/orgs/{org}/members/{user}": {"patch": {"operationId": "consoleUpdateMemberRole", "summary": "Change a member's role (member:write)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "user", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"role": {"type": "string"}}}}}}, "responses": {"200": {"description": "Updated", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}, "delete": {"operationId": "consoleRemoveMember", "summary": "Remove a member (member:write, or oneself)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "user", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/CSRFToken"}], "responses": {"204": {"description": "Removed"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/orgs/{org}/invitations": {"post": {"operationId": "consoleCreateInvitation", "summary": "Invite an address (member:write); the token is only e-mailed", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}, "role": {"type": "string"}}}}}}, "responses": {"201": {"description": "Invited", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}, "get": {"operationId": "consoleListInvitations", "summary": "Pending invitations (member:read)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Invitations", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/orgs/{org}/invitations/{id}": {"delete": {"operationId": "consoleRevokeInvitation", "summary": "Withdraw an invitation (member:write)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/Id"}, {"$ref": "#/components/parameters/CSRFToken"}], "responses": {"204": {"description": "Revoked"}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/invitations/accept": {"post": {"operationId": "consoleAcceptInvitation", "summary": "Join with an invitation token addressed to this user", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"token": {"type": "string"}}}}}}, "responses": {"200": {"description": "Joined", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}}
   },
   "components": {
-    "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer", "description": "A Concord key: concord_<kind>_<keyid>_<secret>." } },
+    "securitySchemes": {
+      "bearer": { "type": "http", "scheme": "bearer", "description": "A Concord key: concord_<kind>_<keyid>_<secret>." },
+      "consoleSession": { "type": "apiKey", "in": "cookie", "name": "__Host-concord_session", "description": "Console session cookie (HttpOnly, Secure, SameSite=Lax). Unsafe requests also need an Origin of the console and the X-CSRF-Token header." }
+    },
     "parameters": {
       "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 255 } },
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "CSRFToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "schema": { "type": "string" }, "description": "The csrf_token of GET /console/v1/session or of the sign-in response." },
       "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
       "Cursor": { "name": "cursor", "in": "query", "schema": { "type": "string" } },
-      "StreamQuery": { "name": "stream", "in": "query", "schema": { "$ref": "#/components/schemas/Stream" } }
+      "StreamQuery": { "name": "stream", "in": "query", "schema": { "$ref": "#/components/schemas/Stream" } },
+      "SummaryDays": { "name": "days", "in": "query", "description": "Days up to and including today (UTC); default 30.", "schema": { "type": "integer", "minimum": 1, "maximum": 400, "default": 30 } }
     },
     "headers": {
       "RequestId": { "description": "Request correlation ID", "schema": { "type": "string" } }
@@ -266,7 +422,11 @@
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
           "reason": { "type": "string", "enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
-          "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" }
+          "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
+          "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
+          "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
+          "breaker_cause": { "type": "string", "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike"], "description": "Set on SENDING_PAUSED: why the breaker opened." },
+          "content_rules": { "type": "array", "items": { "type": "string" }, "description": "Set on CONTENT_REJECTED: the codes of the content rules the message breaks (docs/DELIVERABILITY.md §3)." }
         }
       },
       "Stream": { "type": "string", "enum": ["transactional", "marketing"] },
@@ -289,6 +449,46 @@
           "message_id": { "type": "string" }, "status": { "type": "string", "enum": ["queued"] },
           "accepted": { "type": "array", "items": { "type": "string" } },
           "rejected": { "type": "array", "items": { "type": "object", "required": ["email", "reason"], "properties": { "email": { "type": "string" }, "reason": { "type": "string" } } } }
+        }
+      },
+      "LintRequest": {
+        "type": "object", "additionalProperties": false, "required": ["from"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "array", "items": { "type": "string" }, "maxItems": 50, "description": "Optional; a placeholder recipient is used when to and cc are empty." },
+          "cc": { "type": "array", "items": { "type": "string" }, "maxItems": 50 },
+          "subject": { "type": "string", "maxLength": 998 },
+          "text": { "type": "string" },
+          "html": { "type": "string" },
+          "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+          "stream": { "$ref": "#/components/schemas/Stream" }
+        }
+      },
+      "ContentVerdict": { "type": "string", "enum": ["pass", "warn", "reject", "unavailable"] },
+      "LintFinding": {
+        "type": "object", "required": ["rule", "weight", "count", "summary", "fix"],
+        "properties": {
+          "rule": { "type": "string", "description": "Stable rule code, for example URL_SHORTENER." },
+          "weight": { "type": "number" }, "count": { "type": "integer" },
+          "summary": { "type": "string" }, "fix": { "type": "string" }
+        }
+      },
+      "LintResult": {
+        "type": "object", "required": ["score", "verdict", "warn_score", "reject_score", "findings"],
+        "properties": {
+          "score": { "type": "number" }, "verdict": { "$ref": "#/components/schemas/ContentVerdict" },
+          "warn_score": { "type": "number" },
+          "reject_score": { "type": "number", "description": "Depends on the organization's trust tier." },
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/LintFinding" } },
+          "spam": {
+            "type": "object", "description": "External spam score (Rspamd); present only when it runs for the organization.",
+            "required": ["verdict", "score", "warn_score", "reject_score", "symbols"],
+            "properties": {
+              "verdict": { "$ref": "#/components/schemas/ContentVerdict" }, "score": { "type": "number" },
+              "warn_score": { "type": "number" }, "reject_score": { "type": "number" },
+              "symbols": { "type": "array", "items": { "type": "string" } }
+            }
+          }
         }
       },
       "Recipient": {
@@ -353,6 +553,25 @@
           "priority": { "type": "integer" }, "ttl": { "type": "integer" }, "required": { "type": "boolean" }
         }
       },
+      "DKIMKey": {
+        "type": "object",
+        "properties": {
+          "selector": { "type": "string" },
+          "algorithm": { "type": "string", "enum": ["rsa-sha256", "ed25519-sha256"] },
+          "status": { "type": "string", "enum": ["pending", "active", "retired"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "activated_at": { "type": ["string", "null"], "format": "date-time" },
+          "retired_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "DKIMRotation": {
+        "type": "object",
+        "properties": {
+          "domain": { "$ref": "#/components/schemas/Domain" },
+          "dkim_keys": { "type": "array", "items": { "$ref": "#/components/schemas/DKIMKey" } },
+          "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } }
+        }
+      },
       "DNSPlan": {
         "type": "object", "required": ["records"],
         "properties": { "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } } }
@@ -363,6 +582,104 @@
           "domain": { "$ref": "#/components/schemas/Domain" },
           "checks": {
             "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record": { "$ref": "#/components/schemas/DNSRecord" },
+                "status": { "type": "string", "enum": ["pending", "verified", "missing", "mismatch", "error"] },
+                "observed": { "type": "array", "items": { "type": "string" } },
+                "fix": { "type": "string" },
+                "checked_at": { "type": ["string", "null"], "format": "date-time" }
+              }
+            }
+          }
+        }
+      },
+      "ConnectDNSProviderRequest": {
+        "type": "object",
+        "required": ["provider", "credentials"],
+        "additionalProperties": false,
+        "properties": {
+          "provider": { "type": "string", "maxLength": 32, "description": "A name from GET /v1/dns-providers." },
+          "zone": { "type": "string", "maxLength": 253, "description": "The provider zone holding the domain; defaults to the registrable domain (acme.com for mail.acme.com)." },
+          "credentials": {
+            "type": "object", "minProperties": 1, "maxProperties": 8, "writeOnly": true,
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "description": "The provider's credential fields, for example {\"api_token\": \"...\"}. Write-only."
+          }
+        }
+      },
+      "DNSConnection": {
+        "type": "object",
+        "required": ["id", "domain_id", "provider", "zone", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "provider": { "type": "string" },
+          "zone": { "type": "string" },
+          "status": { "type": "string", "enum": ["active", "failing"] },
+          "last_error": { "type": ["string", "null"], "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied", null] },
+          "last_applied_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "DNSConnectionPage": {
+        "type": "object",
+        "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/DNSConnection" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "DNSProviderList": {
+        "type": "object",
+        "required": ["data", "next_cursor"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "fields": {
+                  "type": "array",
+                  "items": { "type": "object", "properties": { "name": { "type": "string" }, "description": { "type": "string" }, "required": { "type": "boolean" } } }
+                }
+              }
+            }
+          },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "ApplyDNSPlanRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "dry_run": { "type": "boolean", "default": false, "description": "Compute the changes without writing to the zone." } }
+      },
+      "DNSApplyResult": {
+        "type": "object",
+        "properties": {
+          "domain": { "$ref": "#/components/schemas/Domain" },
+          "connection": { "$ref": "#/components/schemas/DNSConnection" },
+          "dry_run": { "type": "boolean" },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record": { "$ref": "#/components/schemas/DNSRecord" },
+                "action": { "type": "string", "enum": ["create", "update", "unchanged", "conflict", "skip"] },
+                "previous": { "type": "array", "items": { "type": "string" }, "description": "Values found in the zone before; untrusted text." },
+                "reason": { "type": ["string", "null"], "description": "Stable code for conflicts and skips, for example spf_multiple." },
+                "detail": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "checks": {
+            "type": "array",
+            "description": "Verification after a real apply; empty for a dry run.",
             "items": {
               "type": "object",
               "properties": {
@@ -477,6 +794,172 @@
       "WebhookDeliveryPage": {
         "type": "object", "required": ["data", "next_cursor"],
         "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookDelivery" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "UsageCounters": {
+        "type": "object",
+        "required": ["messages", "accepted", "rejected", "suppressed", "size_bytes", "sent", "delivered", "deferred", "bounced", "complained"],
+        "properties": {
+          "messages": { "type": "integer", "format": "int64", "description": "Messages accepted at intake" },
+          "accepted": { "type": "integer", "format": "int64", "description": "Recipients accepted at intake (the daily quota unit)" },
+          "rejected": { "type": "integer", "format": "int64", "description": "Recipients refused by a policy gate at intake" },
+          "suppressed": { "type": "integer", "format": "int64", "description": "Recipients skipped at intake because they are suppressed" },
+          "size_bytes": { "type": "integer", "format": "int64", "description": "Total size of the accepted messages" },
+          "sent": { "type": "integer", "format": "int64", "description": "Hand-offs to the next hop" },
+          "delivered": { "type": "integer", "format": "int64", "description": "Acceptances by the receiving server" },
+          "deferred": { "type": "integer", "format": "int64", "description": "Temporary delivery failures" },
+          "bounced": { "type": "integer", "format": "int64", "description": "Permanent delivery failures" },
+          "complained": { "type": "integer", "format": "int64", "description": "Feedback-loop complaints" }
+        }
+      },
+      "UsageDay": {
+        "allOf": [
+          { "$ref": "#/components/schemas/UsageCounters" },
+          {
+            "type": "object", "required": ["date", "stream"],
+            "properties": { "date": { "type": "string", "format": "date" }, "stream": { "$ref": "#/components/schemas/Stream" } }
+          }
+        ]
+      },
+      "Usage": {
+        "type": "object", "required": ["from", "to", "stream", "data", "totals"],
+        "properties": {
+          "from": { "type": "string", "format": "date" },
+          "to": { "type": "string", "format": "date" },
+          "stream": { "type": "string", "enum": ["all", "transactional", "marketing"] },
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/UsageDay" }, "maxItems": 732 },
+          "totals": { "$ref": "#/components/schemas/UsageCounters" }
+        }
+      },
+      "Outcomes": {
+        "type": "object", "required": ["delivered", "bounced", "hard_bounced", "complained", "deferred"],
+        "properties": {
+          "delivered": { "type": "integer", "format": "int64", "description": "Acceptances by the receiving server" },
+          "bounced": { "type": "integer", "format": "int64", "description": "Permanent failures and expirations (hard_bounced included)" },
+          "hard_bounced": { "type": "integer", "format": "int64", "description": "Hard bounces (address unknown or disabled)" },
+          "complained": { "type": "integer", "format": "int64", "description": "Feedback-loop complaints" },
+          "deferred": { "type": "integer", "format": "int64", "description": "Temporary failures" }
+        }
+      },
+      "Breaker": {
+        "type": "object",
+        "required": ["scope", "stream", "domain_id", "domain_name", "state", "cause", "since", "cooldown_until", "review_required", "trips", "short_window", "long_window"],
+        "properties": {
+          "scope": { "type": "string", "enum": ["organization", "domain", "volume"] },
+          "stream": { "type": "string", "enum": ["all", "transactional", "marketing"] },
+          "domain_id": { "type": ["string", "null"] },
+          "domain_name": { "type": ["string", "null"] },
+          "state": { "type": "string", "enum": ["closed", "warning", "open", "half_open"] },
+          "cause": { "type": ["string", "null"], "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike", "operator", "dmarc_failures", null] },
+          "since": { "type": ["string", "null"], "format": "date-time", "description": "When the breaker entered its state" },
+          "cooldown_until": { "type": ["string", "null"], "format": "date-time", "description": "When an open breaker moves to half-open (null while review is required)" },
+          "review_required": { "type": "boolean", "description": "Open until a review (third trip within 7 days, or a volume hold)" },
+          "trips": { "type": "integer", "description": "Trips within the last 7 days" },
+          "short_window": { "$ref": "#/components/schemas/Outcomes" },
+          "long_window": { "$ref": "#/components/schemas/Outcomes" }
+        }
+      },
+      "DMARCCounts": {
+        "type": "object",
+        "required": ["messages", "dkim_pass", "spf_pass", "dmarc_pass", "dmarc_fail", "disposition_none", "disposition_quarantine", "disposition_reject"],
+        "properties": {
+          "messages": { "type": "integer", "format": "int64", "minimum": 0 },
+          "dkim_pass": { "type": "integer", "format": "int64", "minimum": 0, "description": "Messages whose DKIM passed and aligned." },
+          "spf_pass": { "type": "integer", "format": "int64", "minimum": 0, "description": "Messages whose SPF passed and aligned." },
+          "dmarc_pass": { "type": "integer", "format": "int64", "minimum": 0, "description": "Messages with aligned DKIM or SPF." },
+          "dmarc_fail": { "type": "integer", "format": "int64", "minimum": 0 },
+          "disposition_none": { "type": "integer", "format": "int64", "minimum": 0 },
+          "disposition_quarantine": { "type": "integer", "format": "int64", "minimum": 0 },
+          "disposition_reject": { "type": "integer", "format": "int64", "minimum": 0 }
+        }
+      },
+      "DMARCSource": {
+        "allOf": [
+          { "$ref": "#/components/schemas/DMARCCounts" },
+          {
+            "type": "object", "required": ["source_ip", "platform_ip"],
+            "properties": {
+              "source_ip": { "type": "string", "description": "The connecting IP address." },
+              "platform_ip": { "type": "boolean", "description": "Whether the IP is one of Concord's egress IPs." }
+            }
+          }
+        ]
+      },
+      "DMARCSummary": {
+        "type": "object", "required": ["domain_id", "domain_name", "days", "reports", "reporters", "total", "data"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "domain_name": { "type": "string" },
+          "days": { "type": "integer", "minimum": 1, "maximum": 400 },
+          "reports": { "type": "integer", "format": "int64", "minimum": 0 },
+          "reporters": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 20, "description": "Reporting organizations as they name themselves (untrusted)." },
+          "total": { "$ref": "#/components/schemas/DMARCCounts" },
+          "data": {
+            "type": "array", "maxItems": 400,
+            "items": {
+              "type": "object", "required": ["date", "total", "sources"],
+              "properties": {
+                "date": { "type": "string", "format": "date" },
+                "total": { "$ref": "#/components/schemas/DMARCCounts" },
+                "sources": { "type": "array", "items": { "$ref": "#/components/schemas/DMARCSource" }, "maxItems": 100 }
+              }
+            }
+          }
+        }
+      },
+      "TLSReportSummary": {
+        "type": "object", "required": ["domain_id", "domain_name", "days", "reports", "reporters", "successful_sessions", "failed_sessions", "data"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "domain_name": { "type": "string" },
+          "days": { "type": "integer", "minimum": 1, "maximum": 400 },
+          "reports": { "type": "integer", "format": "int64", "minimum": 0 },
+          "reporters": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 20, "description": "Reporting organizations as they name themselves (untrusted)." },
+          "successful_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+          "failed_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+          "data": {
+            "type": "array", "maxItems": 400,
+            "items": {
+              "type": "object", "required": ["date", "successful_sessions", "failed_sessions", "results"],
+              "properties": {
+                "date": { "type": "string", "format": "date" },
+                "successful_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+                "failed_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+                "results": {
+                  "type": "array",
+                  "items": {
+                    "type": "object", "required": ["policy_type", "result_type", "sessions"],
+                    "properties": {
+                      "policy_type": { "type": "string", "enum": ["sts", "tlsa", "no-policy-found"] },
+                      "result_type": { "type": "string", "description": "success, an RFC 8460 result type, or other." },
+                      "sessions": { "type": "integer", "format": "int64", "minimum": 0 }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Reputation": {
+        "type": "object", "required": ["breakers", "volume", "hour_volume", "volume_limit", "thresholds", "computed_at"],
+        "properties": {
+          "breakers": { "type": "array", "items": { "$ref": "#/components/schemas/Breaker" }, "maxItems": 202 },
+          "volume": { "$ref": "#/components/schemas/Breaker" },
+          "hour_volume": { "type": "integer", "format": "int64", "description": "Recipients admitted in the current hour" },
+          "volume_limit": { "type": "integer", "format": "int64", "description": "Hourly volume above which the organization is held for review; 0 while a release suspends the detector" },
+          "thresholds": {
+            "type": "object",
+            "required": ["short_window_seconds", "long_window_seconds", "bounce_warn_rate", "bounce_trip_rate", "complaint_warn_rate", "complaint_trip_rate", "min_attempts", "min_delivered", "half_open_hourly_limit"],
+            "properties": {
+              "short_window_seconds": { "type": "integer" }, "long_window_seconds": { "type": "integer" },
+              "bounce_warn_rate": { "type": "number" }, "bounce_trip_rate": { "type": "number" },
+              "complaint_warn_rate": { "type": "number" }, "complaint_trip_rate": { "type": "number" },
+              "min_attempts": { "type": "integer", "format": "int64" }, "min_delivered": { "type": "integer", "format": "int64" },
+              "half_open_hourly_limit": { "type": "integer" }
+            }
+          },
+          "computed_at": { "type": "string", "format": "date-time" }
+        }
       },
       "ToolResult": {
         "type": "object", "required": ["content", "is_error"],

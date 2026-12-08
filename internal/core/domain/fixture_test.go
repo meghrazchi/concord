@@ -46,7 +46,7 @@ func testKeys() ([]KeyPair, error) {
 }
 
 type fixture struct {
-	t        *testing.T
+	t        testing.TB
 	mem      *memory.Store
 	stores   ports.Stores
 	clock    *clock.Manual
@@ -62,8 +62,9 @@ type fixture struct {
 
 type opt func(*Deps)
 
-func newFixture(t *testing.T, opts ...opt) *fixture {
-	t.Helper()
+func newFixture(tb testing.TB, opts ...opt) *fixture {
+	tb.Helper()
+	t := tb
 	m := memory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)

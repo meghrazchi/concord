@@ -1,0 +1,7 @@
+# Cluster-wide Concord resources in dev (deploy/charts/concord-platform).
+issuers:
+  email: postmaster@concord.example
+  # Let's Encrypt staging: dev certificates are not publicly trusted.
+  server: https://acme-staging-v02.api.letsencrypt.org/directory
+  dns01:
+    dnsZones: [dev.concord.example]

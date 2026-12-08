@@ -106,18 +106,9 @@ func (a *API) sendTransactional(w http.ResponseWriter, r *http.Request) {
 		invalid(w, r, field, msg)
 		return
 	}
-	names := make([]string, 0, len(in.Headers))
-	for n := range in.Headers {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	hdrs := make([]*corev1.Header, 0, len(names))
-	for _, n := range names {
-		hdrs = append(hdrs, &corev1.Header{Name: n, Value: in.Headers[n]})
-	}
 	res, ok := call(a, w, r, &corev1.SendMessageRequest{
 		From: in.From, To: in.To, Cc: in.CC, Bcc: in.BCC, Subject: in.Subject,
-		Text: in.Text, Html: in.HTML, Headers: hdrs, Tags: in.Tags,
+		Text: in.Text, Html: in.HTML, Headers: sortedHeaders(in.Headers), Tags: in.Tags,
 		IdempotencyKey: key, Stream: corev1.Stream_STREAM_TRANSACTIONAL,
 	}, a.messages.SendMessage)
 	if !ok {
@@ -242,4 +233,111 @@ func validEmailParam(s string) bool {
 		}
 	}
 	return !strings.HasPrefix(s, "@") && !strings.HasSuffix(s, "@")
+}
+
+type lintRequest struct {
+	From    string            `json:"from"`
+	To      []string          `json:"to"`
+	CC      []string          `json:"cc"`
+	Subject string            `json:"subject"`
+	Text    string            `json:"text"`
+	HTML    string            `json:"html"`
+	Headers map[string]string `json:"headers"`
+	Stream  string            `json:"stream"`
+}
+
+type lintFindingJSON struct {
+	Rule    string  `json:"rule"`
+	Weight  float64 `json:"weight"`
+	Count   uint32  `json:"count"`
+	Summary string  `json:"summary"`
+	Fix     string  `json:"fix"`
+}
+
+type spamJSON struct {
+	Verdict     string   `json:"verdict"`
+	Score       float64  `json:"score"`
+	WarnScore   float64  `json:"warn_score"`
+	RejectScore float64  `json:"reject_score"`
+	Symbols     []string `json:"symbols"`
+}
+
+type lintResultJSON struct {
+	Score       float64           `json:"score"`
+	Verdict     string            `json:"verdict"`
+	WarnScore   float64           `json:"warn_score"`
+	RejectScore float64           `json:"reject_score"`
+	Findings    []lintFindingJSON `json:"findings"`
+	Spam        *spamJSON         `json:"spam,omitempty"`
+}
+
+var lintStreams = map[string]corev1.Stream{
+	"":              corev1.Stream_STREAM_TRANSACTIONAL,
+	"transactional": corev1.Stream_STREAM_TRANSACTIONAL,
+	"marketing":     corev1.Stream_STREAM_MARKETING,
+}
+
+// lintMessage serves POST /v1/messages/lint: the content verdict of a
+// draft, without sending it.
+func (a *API) lintMessage(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	var in lintRequest
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	stream, ok := lintStreams[in.Stream]
+	if !ok {
+		invalid(w, r, "stream", "stream must be transactional or marketing.")
+		return
+	}
+	// Recipients are optional on a draft; the core then uses a placeholder.
+	check := sendRequest{From: in.From, To: in.To, CC: in.CC, Subject: in.Subject, Headers: in.Headers}
+	if len(check.To)+len(check.CC) == 0 {
+		check.To = []string{"recipient@example.com"}
+	}
+	if field, msg := validateSend(&check); field != "" {
+		invalid(w, r, field, msg)
+		return
+	}
+	res, ok := call(a, w, r, &corev1.LintMessageRequest{
+		From: in.From, To: in.To, Cc: in.CC, Subject: in.Subject, Text: in.Text, Html: in.HTML,
+		Headers: sortedHeaders(in.Headers), Stream: stream,
+	}, a.messages.LintMessage)
+	if !ok {
+		return
+	}
+	out := lintResultJSON{
+		Score: res.GetScore(), Verdict: enumName(res.GetVerdict().String(), "CONTENT_VERDICT_"),
+		WarnScore: res.GetWarnScore(), RejectScore: res.GetRejectScore(),
+		Findings: mapSlice(res.GetFindings(), func(f *corev1.ContentFinding) lintFindingJSON {
+			return lintFindingJSON{Rule: f.GetRule(), Weight: f.GetWeight(), Count: f.GetCount(), Summary: f.GetSummary(), Fix: f.GetFix()}
+		}),
+	}
+	if s := res.GetSpam(); s != nil {
+		syms := s.GetSymbols()
+		if syms == nil {
+			syms = []string{}
+		}
+		out.Spam = &spamJSON{
+			Verdict: enumName(s.GetVerdict().String(), "CONTENT_VERDICT_"), Score: s.GetScore(),
+			WarnScore: s.GetWarnScore(), RejectScore: s.GetRejectScore(), Symbols: syms,
+		}
+	}
+	writeJSON(w, r, http.StatusOK, out)
+}
+
+// sortedHeaders converts a header map in name order.
+func sortedHeaders(in map[string]string) []*corev1.Header {
+	names := make([]string, 0, len(in))
+	for n := range in {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	out := make([]*corev1.Header, 0, len(names))
+	for _, n := range names {
+		out = append(out, &corev1.Header{Name: n, Value: in[n]})
+	}
+	return out
 }

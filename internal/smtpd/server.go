@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -71,13 +72,20 @@ type Options struct {
 	// connection over the cap is answered 421 and closed.
 	MaxConnections int
 	// MaxConnsPerIP caps open connections from one client IP (421 above it).
-	// The server sees the TCP peer: deploy it behind a load balancer that
-	// preserves client source addresses (externalTrafficPolicy: Local), or
-	// every client shares this limit and the AUTH lockout.
+	// The client IP is the TCP peer, or the source of the PROXY header of a
+	// peer in ProxyTrustedCIDRs. Behind a load balancer that neither keeps
+	// source addresses nor sends PROXY, every client shares this limit and
+	// the AUTH lockout.
 	MaxConnsPerIP int
 	// MaxConnsPerKey caps authenticated connections per credential (454 on
 	// AUTH above it).
 	MaxConnsPerKey int
+	// ProxyTrustedCIDRs are the load balancer addresses that must open every
+	// connection with a PROXY protocol v1 or v2 header (see proxy.go); empty
+	// disables the PROXY protocol. Peers outside them are never parsed.
+	ProxyTrustedCIDRs []netip.Prefix
+	// ProxyHeaderTimeout bounds the wait for the PROXY header.
+	ProxyHeaderTimeout time.Duration
 	// MaxPreAuthCommands caps the commands read before AUTH succeeds; the
 	// connection is then closed with 421.
 	MaxPreAuthCommands int
@@ -113,6 +121,7 @@ type Server struct {
 	tracer   trace.Tracer
 	metrics  *metrics
 	tracker  *connTracker
+	proxy    proxySettings
 	keyConns *connCounts
 	data     *activity
 	bufs     sync.Pool
@@ -158,6 +167,11 @@ func New(opts Options) (*Server, error) {
 		authDeadline:       opts.AuthDeadline,
 		maxPreAuthCommands: int64(opts.MaxPreAuthCommands),
 	}, s.metrics.session, s.metrics.rejected)
+	// Up to MaxConnections headers may be pending at once.
+	s.proxy = proxySettings{
+		trust: proxyTrust(opts.ProxyTrustedCIDRs), timeout: opts.ProxyHeaderTimeout,
+		maxPending: opts.MaxConnections, result: s.proxyResult,
+	}
 	return s, nil
 }
 
@@ -174,6 +188,9 @@ func (o *Options) normalize() error {
 	}
 	if o.Credentials == nil || o.Messages == nil {
 		errs = append(errs, errors.New("core clients are required"))
+	}
+	if !validProxyPrefixes(o.ProxyTrustedCIDRs) {
+		errs = append(errs, errors.New("proxy trusted CIDRs must be valid, masked, unmapped and narrower than /0"))
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%w: %w", ErrConfig, errors.Join(errs...))
@@ -204,7 +221,19 @@ func (o *Options) normalize() error {
 	setDefault(&o.WriteTimeout, DefaultWriteTimeout)
 	setDefault(&o.AuthTimeout, DefaultAuthTimeout)
 	setDefault(&o.SubmitTimeout, DefaultSubmitTimeout)
+	setDefault(&o.ProxyHeaderTimeout, DefaultProxyHeaderTimeout)
 	return nil
+}
+
+// validProxyPrefixes reports whether every prefix is one ParseTrustedCIDRs
+// could have returned.
+func validProxyPrefixes(prefixes []netip.Prefix) bool {
+	for _, p := range prefixes {
+		if !p.IsValid() || p.Bits() == 0 || p != p.Masked() || p.Addr().Is4In6() {
+			return false
+		}
+	}
+	return true
 }
 
 func setDefault[T int | int64 | time.Duration](v *T, def T) {
@@ -248,7 +277,7 @@ func (s *Server) Start(ctx context.Context) error {
 		if b.addr == "" {
 			continue
 		}
-		l, err := s.tracker.listen(ctx, b.addr, b.tls)
+		l, err := s.tracker.listen(ctx, b.addr, b.tls, s.proxy)
 		if err != nil {
 			for _, open := range listeners {
 				err = errors.Join(err, open.Close())
@@ -271,6 +300,17 @@ func (s *Server) Start(ctx context.Context) error {
 		s.log.InfoContext(ctx, "smtp listening", "addr", l.Addr().String())
 	}
 	return nil
+}
+
+// proxyResult records the outcome of one PROXY header.
+func (s *Server) proxyResult(result string) {
+	s.metrics.proxyHeader(result)
+	switch result {
+	case proxyResultProxied, proxyResultLocal:
+	default:
+		// No address: the peer is the load balancer.
+		s.log.Debug("smtp proxy header rejected", "result", result)
+	}
 }
 
 // Addr returns the bound address of a listener (ListenerSubmission or

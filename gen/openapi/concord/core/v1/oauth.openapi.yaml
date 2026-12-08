@@ -1,0 +1,898 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.OAuthService/Authorize:
+    post:
+      tags:
+        - concord.core.v1.OAuthService
+      summary: Authorize
+      description: Authorize records the user's consent and returns an authorization
+        code.
+      operationId: concord.core.v1.OAuthService.Authorize
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.AuthorizeRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.AuthorizeResponse'
+  /concord.core.v1.OAuthService/ExchangeToken:
+    post:
+      tags:
+        - concord.core.v1.OAuthService
+      summary: ExchangeToken
+      description: |-
+        ExchangeToken is the token endpoint: the authorization_code and
+         refresh_token grants.
+      operationId: concord.core.v1.OAuthService.ExchangeToken
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ExchangeTokenRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ExchangeTokenResponse'
+  /concord.core.v1.OAuthService/ListGrants:
+    post:
+      tags:
+        - concord.core.v1.OAuthService
+      summary: ListGrants
+      description: ListGrants lists the signed-in user's live consents.
+      operationId: concord.core.v1.OAuthService.ListGrants
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListGrantsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListGrantsResponse'
+  /concord.core.v1.OAuthService/RegisterClient:
+    post:
+      tags:
+        - concord.core.v1.OAuthService
+      summary: RegisterClient
+      description: RegisterClient registers a public client (RFC 7591).
+      operationId: concord.core.v1.OAuthService.RegisterClient
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RegisterClientRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RegisterClientResponse'
+  /concord.core.v1.OAuthService/RevokeGrant:
+    post:
+      tags:
+        - concord.core.v1.OAuthService
+      summary: RevokeGrant
+      description: |-
+        RevokeGrant revokes one of the signed-in user's consents and every
+         token issued under it.
+      operationId: concord.core.v1.OAuthService.RevokeGrant
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RevokeGrantRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RevokeGrantResponse'
+  /concord.core.v1.OAuthService/RevokeToken:
+    post:
+      tags:
+        - concord.core.v1.OAuthService
+      summary: RevokeToken
+      description: |-
+        RevokeToken revokes an access or refresh token (RFC 7009). Unknown
+         tokens succeed.
+      operationId: concord.core.v1.OAuthService.RevokeToken
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RevokeTokenRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RevokeTokenResponse'
+  /concord.core.v1.OAuthService/StartAuthorization:
+    post:
+      tags:
+        - concord.core.v1.OAuthService
+      summary: StartAuthorization
+      description: |-
+        StartAuthorization validates an authorization request for the signed-in
+         user and returns what the consent screen shows.
+      operationId: concord.core.v1.OAuthService.StartAuthorization
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.StartAuthorizationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.StartAuthorizationResponse'
+components:
+  schemas:
+    concord.core.v1.AuthorizationRequest:
+      type: object
+      properties:
+        clientId:
+          type: string
+          title: client_id
+          description: client_id.
+        redirectUri:
+          type: string
+          title: redirect_uri
+          description: redirect_uri.
+        responseType:
+          type: string
+          title: response_type
+          description: response_type ("code").
+        codeChallenge:
+          type: string
+          title: code_challenge
+          description: code_challenge (S256).
+        codeChallengeMethod:
+          type: string
+          title: code_challenge_method
+          description: code_challenge_method ("S256").
+        scope:
+          type: string
+          title: scope
+          description: scope (space-separated; empty asks for every grantable scope).
+        resource:
+          type: string
+          title: resource
+          description: resource (required).
+      title: AuthorizationRequest
+      additionalProperties: false
+      description: |-
+        AuthorizationRequest are the parameters of an authorization request
+         (RFC 6749 §4.1.1, RFC 7636, RFC 8707). state stays in the adapter.
+    concord.core.v1.AuthorizeRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Console session token.
+        request:
+          title: request
+          description: The request, repeated by the consent form.
+          $ref: '#/components/schemas/concord.core.v1.AuthorizationRequest'
+        orgId:
+          type: string
+          title: org_id
+          description: Chosen organization.
+        scopes:
+          type: array
+          items:
+            type: string
+          title: scopes
+          description: Granted scopes (a subset of the request and the role).
+      title: AuthorizeRequest
+      additionalProperties: false
+      description: AuthorizeRequest is the user's consent decision.
+    concord.core.v1.AuthorizeResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          title: code
+          description: Authorization code ("concord_oac_..."), single use, at most
+            60 s.
+        redirectUri:
+          type: string
+          title: redirect_uri
+          description: Redirect URI to send it to.
+      title: AuthorizeResponse
+      additionalProperties: false
+      description: AuthorizeResponse holds the authorization code.
+    concord.core.v1.ClientInfo:
+      type: object
+      properties:
+        ip:
+          type: string
+          title: ip
+          description: Client IP address.
+        userAgent:
+          type: string
+          title: user_agent
+          description: User-Agent header (truncated by the core).
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID (X-Request-Id).
+      title: ClientInfo
+      additionalProperties: false
+      description: |-
+        ClientInfo describes the end user's client as the adapter sees it, for
+         rate limits and the audit trail.
+    concord.core.v1.ConsentOrganization:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        name:
+          type: string
+          title: name
+          description: Display name.
+        role:
+          type: string
+          title: role
+          description: The user's role.
+        grantableScopes:
+          type: array
+          items:
+            type: string
+          title: grantable_scopes
+          description: Requested scopes the role allows.
+      title: ConsentOrganization
+      additionalProperties: false
+      description: ConsentOrganization is an organization the user may grant access
+        to.
+    concord.core.v1.ExchangeTokenRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        grantType:
+          type: string
+          title: grant_type
+          description: 'grant_type: authorization_code or refresh_token.'
+        clientId:
+          type: string
+          title: client_id
+          description: client_id.
+        code:
+          type: string
+          title: code
+          description: code (authorization_code).
+        redirectUri:
+          type: string
+          title: redirect_uri
+          description: redirect_uri (authorization_code).
+        codeVerifier:
+          type: string
+          title: code_verifier
+          description: code_verifier (authorization_code).
+        refreshToken:
+          type: string
+          title: refresh_token
+          description: refresh_token (refresh_token).
+        scope:
+          type: string
+          title: scope
+          description: scope, to narrow a refreshed access token.
+        resource:
+          type: string
+          title: resource
+          description: resource; when present it must be the grant's.
+      title: ExchangeTokenRequest
+      additionalProperties: false
+      description: ExchangeTokenRequest is a token request.
+    concord.core.v1.ExchangeTokenResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          title: access_token
+          description: Access token ("concord_oat_...").
+        refreshToken:
+          type: string
+          title: refresh_token
+          description: Refresh token ("concord_ort_..."); the presented one is spent.
+        expiresInSeconds:
+          type:
+            - integer
+            - string
+          title: expires_in_seconds
+          format: int64
+          description: Access token lifetime in seconds.
+        scopes:
+          type: array
+          items:
+            type: string
+          title: scopes
+          description: Access token scopes.
+        resource:
+          type: string
+          title: resource
+          description: Access token audience.
+      title: ExchangeTokenResponse
+      additionalProperties: false
+      description: ExchangeTokenResponse is a token response.
+    concord.core.v1.ListGrantsRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Console session token.
+      title: ListGrantsRequest
+      additionalProperties: false
+      description: ListGrantsRequest lists the caller's consents.
+    concord.core.v1.ListGrantsResponse:
+      type: object
+      properties:
+        grants:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.OAuthGrant'
+          title: grants
+          description: Live grants, newest first.
+      title: ListGrantsResponse
+      additionalProperties: false
+      description: ListGrantsResponse holds the consents.
+    concord.core.v1.OAuthClient:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Client ID ("ocl_..."), the public client_id.
+        name:
+          type: string
+          title: name
+          description: 'Client name as registered (untrusted: shown as plain text).'
+        redirectUris:
+          type: array
+          items:
+            type: string
+          title: redirect_uris
+          description: Exact redirect URIs.
+        createTime:
+          title: create_time
+          description: Registration time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: OAuthClient
+      additionalProperties: false
+      description: OAuthClient is a registered public client.
+    concord.core.v1.OAuthGrant:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Grant ID ("ogr_...").
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        userId:
+          type: string
+          title: user_id
+          description: Consenting user ID.
+        clientId:
+          type: string
+          title: client_id
+          description: Client ID.
+        clientName:
+          type: string
+          title: client_name
+          description: Client name (untrusted).
+        scopes:
+          type: array
+          items:
+            type: string
+          title: scopes
+          description: Granted scopes.
+        resource:
+          type: string
+          title: resource
+          description: Protected resource the tokens are bound to.
+        createTime:
+          title: create_time
+          description: Consent time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expireTime:
+          title: expire_time
+          description: Expiry of the grant and every token of it.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastUseTime:
+          title: last_use_time
+          description: Last token issue; unset until the first.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: OAuthGrant
+      additionalProperties: false
+      description: |-
+        OAuthGrant is one consent: a user's authorization of a client in one
+         organization, and the token family it issues.
+    concord.core.v1.RegisterClientRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        clientName:
+          type: string
+          title: client_name
+          description: client_name.
+        redirectUris:
+          type: array
+          items:
+            type: string
+          title: redirect_uris
+          description: redirect_uris.
+        grantTypes:
+          type: array
+          items:
+            type: string
+          title: grant_types
+          description: grant_types.
+        responseTypes:
+          type: array
+          items:
+            type: string
+          title: response_types
+          description: response_types.
+        tokenEndpointAuthMethod:
+          type: string
+          title: token_endpoint_auth_method
+          description: token_endpoint_auth_method ("none" or empty).
+      title: RegisterClientRequest
+      additionalProperties: false
+      description: RegisterClientRequest is RFC 7591 client metadata.
+    concord.core.v1.RegisterClientResponse:
+      type: object
+      properties:
+        client:
+          title: client
+          description: The client.
+          $ref: '#/components/schemas/concord.core.v1.OAuthClient'
+      title: RegisterClientResponse
+      additionalProperties: false
+      description: RegisterClientResponse holds the registered client.
+    concord.core.v1.RevokeGrantRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Console session token.
+        grantId:
+          type: string
+          title: grant_id
+          description: Grant ID ("ogr_...").
+      title: RevokeGrantRequest
+      additionalProperties: false
+      description: RevokeGrantRequest revokes one of the caller's consents.
+    concord.core.v1.RevokeGrantResponse:
+      type: object
+      title: RevokeGrantResponse
+      additionalProperties: false
+      description: RevokeGrantResponse is empty.
+    concord.core.v1.RevokeTokenRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        clientId:
+          type: string
+          title: client_id
+          description: client_id.
+        token:
+          type: string
+          title: token
+          description: The access or refresh token.
+      title: RevokeTokenRequest
+      additionalProperties: false
+      description: RevokeTokenRequest is an RFC 7009 revocation request.
+    concord.core.v1.RevokeTokenResponse:
+      type: object
+      title: RevokeTokenResponse
+      additionalProperties: false
+      description: RevokeTokenResponse is empty.
+    concord.core.v1.StartAuthorizationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Console session token.
+        request:
+          title: request
+          description: The request.
+          $ref: '#/components/schemas/concord.core.v1.AuthorizationRequest'
+      title: StartAuthorizationRequest
+      additionalProperties: false
+      description: |-
+        StartAuthorizationRequest is an authorization request of a signed-in
+         user.
+    concord.core.v1.StartAuthorizationResponse:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Requesting client.
+          $ref: '#/components/schemas/concord.core.v1.OAuthClient'
+        redirectUri:
+          type: string
+          title: redirect_uri
+          description: Verified redirect URI.
+        resource:
+          type: string
+          title: resource
+          description: Canonical resource.
+        scopes:
+          type: array
+          items:
+            type: string
+          title: scopes
+          description: Requested scopes.
+        userEmail:
+          type: string
+          title: user_email
+          description: Signed-in user's address.
+        organizations:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.ConsentOrganization'
+          title: organizations
+          description: Organizations with at least one grantable scope.
+      title: StartAuthorizationResponse
+      additionalProperties: false
+      description: StartAuthorizationResponse is what the consent screen shows.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.OAuthService
+    description: |-
+      OAuthService is the OAuth 2.1 authorization server of the MCP server
+       (docs/MCP_AND_TOOLS.md §6, ADR-014). Only the console adapter calls it,
+       authenticated by its service token, and serves the OAuth endpoints
+       (/oauth/register, /oauth/authorize, /oauth/token, /oauth/revoke) from
+       the answers. The consenting user is identified by the opaque console
+       session token carried in each request; OAuth clients are identified by
+       their public client_id.
+
+       Refusals carry the RFC 6749 error code in the "oauth_error" error detail
+       metadata, and whether it may be sent to the client's redirect URI in
+       "redirect". Codes and tokens are only ever returned once and only their
+       SHA-256 is stored.

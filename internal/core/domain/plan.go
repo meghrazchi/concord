@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 )
@@ -28,6 +29,33 @@ type Config struct {
 	TLSRPTRUA string
 	// TTL is the suggested TTL of every record in seconds.
 	TTL uint32
+	// ReportAddresses, when set, gives every domain its own report
+	// addresses: the mailbox of DMARCRUA and TLSRPTRUA gains a per-domain
+	// token (dmarc+<token>@host), which maps the reports to the domain
+	// (feedback.Tokens, CONCORD_REPORT_TOKEN_SECRETS). Nil keeps the shared
+	// addresses.
+	ReportAddresses ReportAddresser
+	// MTASTSEnforceAfter is how long after verification the MTA-STS
+	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); zero
+	// means DefaultMTASTSEnforceAfter.
+	MTASTSEnforceAfter time.Duration
+}
+
+// ReportAddresser derives a domain's report address from a mailbox
+// (implemented by *feedback.Tokens).
+type ReportAddresser interface {
+	// Address returns mailbox with the domain's token added to its local
+	// part.
+	Address(mailbox string, id model.DomainID) string
+}
+
+// reportURI returns the rua URI of uri ("mailto:<mailbox>") for d.
+func (c Config) reportURI(uri string, d model.Domain) string {
+	mailbox, ok := strings.CutPrefix(uri, "mailto:")
+	if c.ReportAddresses == nil || !ok {
+		return uri
+	}
+	return "mailto:" + c.ReportAddresses.Address(mailbox, d.ID)
 }
 
 // DefaultConfig returns the documented defaults.
@@ -85,11 +113,16 @@ const (
 	verifyPrefix    = "concord-verify="
 )
 
-// Plan returns the records a customer publishes for d, in a stable order:
-// ownership, SPF, DKIM (one per key), return-path, DMARC, then the optional
-// inbound records (MX, MTA-STS, TLS-RPT). Retired DKIM keys stay published
-// but are not required.
-func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
+// Plan returns the records a customer publishes for d at now, in a stable
+// order: ownership, SPF, DKIM (one per key that is not erased, in key
+// order), return-path, DMARC, then the optional inbound records (MX,
+// MTA-STS, TLS-RPT). Only active DKIM keys are required: a pending key is
+// published before it signs (rotation switches to it once its records
+// verify) and a retired key stays published for in-flight mail until the
+// rotator erases it; neither decides the domain's status. The _mta-sts TXT
+// id is the id of the policy the edge serves at now (MTASTSPolicy), so it
+// changes when the policy does (the switch from testing to enforce).
+func (c Config) Plan(d model.Domain, keys []model.DKIMKey, now time.Time) []model.DNSRecord {
 	rec := func(purpose model.DNSRecordPurpose, typ model.DNSRecordType, name, value string, required bool) model.DNSRecord {
 		return model.DNSRecord{Purpose: purpose, Type: typ, Name: name, Value: value, TTL: c.TTL, Required: required}
 	}
@@ -99,13 +132,13 @@ func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
 		rec(model.DNSSPF, model.DNSTypeTXT, d.Name, "v=spf1 include:"+c.SPFInclude+" ~all", true),
 	)
 	for i := range keys {
-		k := &keys[i]
-		out = append(out, rec(model.DNSDKIM, model.DNSTypeTXT, k.Selector+"."+dkimLabel+"."+d.Name,
-			dkimValue(k.Algorithm, k.PublicKey), k.Status != model.DKIMKeyRetired))
+		if k := &keys[i]; !k.Erased() {
+			out = append(out, c.dkimRecord(d, k))
+		}
 	}
 	out = append(out,
 		rec(model.DNSReturnPath, model.DNSTypeCNAME, returnPathLabel+"."+d.Name, c.ReturnPathHost, true),
-		rec(model.DNSDMARC, model.DNSTypeTXT, dmarcLabel+"."+d.Name, "v=DMARC1; p=none; rua="+c.DMARCRUA, true),
+		rec(model.DNSDMARC, model.DNSTypeTXT, dmarcLabel+"."+d.Name, "v=DMARC1; p=none; rua="+c.reportURI(c.DMARCRUA, d), true),
 	)
 	for i, host := range c.MXHosts {
 		mx := rec(model.DNSMX, model.DNSTypeMX, d.Name, strings.ToLower(strings.TrimSuffix(host, ".")), false)
@@ -113,11 +146,33 @@ func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
 		out = append(out, mx)
 	}
 	out = append(out,
-		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+d.Name, "v=STSv1; id="+d.CreatedAt.UTC().Format("20060102T150405"), false),
+		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+d.Name, mtastsTXT(c.MTASTSPolicy(d, now).ID), false),
 		rec(model.DNSMTASTS, model.DNSTypeCNAME, mtaSTSLabel+"."+d.Name, c.MTASTSHost, false),
-		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.TLSRPTRUA, false),
+		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.reportURI(c.TLSRPTRUA, d), false),
 	)
 	return out
+}
+
+// Withdrawn returns the DKIM records of d's erased keys: they left the plan,
+// and an apply through a provider connection removes them from the zone
+// (Service.Diff).
+func (c Config) Withdrawn(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
+	var out []model.DNSRecord
+	for i := range keys {
+		if k := &keys[i]; k.Erased() {
+			out = append(out, c.dkimRecord(d, k))
+		}
+	}
+	return out
+}
+
+// dkimRecord is the TXT record of key k; it is required only while k
+// signs.
+func (c Config) dkimRecord(d model.Domain, k *model.DKIMKey) model.DNSRecord {
+	return model.DNSRecord{
+		Purpose: model.DNSDKIM, Type: model.DNSTypeTXT, Name: k.Selector + "." + dkimLabel + "." + d.Name,
+		Value: dkimValue(k.Algorithm, k.PublicKey), TTL: c.TTL, Required: k.Status == model.DKIMKeyActive,
+	}
 }
 
 func dkimKeyType(alg model.DKIMAlgorithm) string {

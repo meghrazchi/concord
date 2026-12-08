@@ -187,7 +187,8 @@ func (q *Queries) GetDomainByName(ctx context.Context, arg GetDomainByNameParams
 }
 
 const listDKIMKeys = `-- name: ListDKIMKeys :many
-SELECT org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at
+SELECT org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at,
+       activated_at, pending_verified_at, retired_at, erased_at
 FROM dkim_keys
 WHERE org_id = $1 AND domain_id = $2
 ORDER BY created_at, selector COLLATE "C", algorithm COLLATE "C"
@@ -217,7 +218,57 @@ func (q *Queries) ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]D
 			&i.PrivateKeySealed,
 			&i.Status,
 			&i.CreatedAt,
+			&i.ActivatedAt,
+			&i.PendingVerifiedAt,
+			&i.RetiredAt,
+			&i.ErasedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDKIMRotationDue = `-- name: ListDKIMRotationDue :many
+SELECT id, org_id
+FROM concord_dkim_rotation_due(
+    $1::timestamptz, $2::timestamptz, $3::uuid, $4::bigint)
+ORDER BY id
+LIMIT $4::bigint
+`
+
+type ListDKIMRotationDueParams struct {
+	ActiveBefore  time.Time
+	RetiredBefore time.Time
+	AfterID       uuid.UUID
+	RowLimit      int64
+}
+
+type ListDKIMRotationDueRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// Cross-tenant through the SECURITY DEFINER function (the DKIM rotator).
+func (q *Queries) ListDKIMRotationDue(ctx context.Context, arg ListDKIMRotationDueParams) ([]ListDKIMRotationDueRow, error) {
+	rows, err := q.db.Query(ctx, listDKIMRotationDue,
+		arg.ActiveBefore,
+		arg.RetiredBefore,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDKIMRotationDueRow{}
+	for rows.Next() {
+		var i ListDKIMRotationDueRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -375,25 +426,63 @@ func (q *Queries) LockDomain(ctx context.Context, arg LockDomainParams) (Domain,
 	return i, err
 }
 
+const lookupDomainByName = `-- name: LookupDomainByName :one
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM concord_domain_by_name($1::text)
+`
+
+// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
+func (q *Queries) LookupDomainByName(ctx context.Context, name string) (Domain, error) {
+	row := q.db.QueryRow(ctx, lookupDomainByName, name)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+	)
+	return i, err
+}
+
 const putDKIMKey = `-- name: PutDKIMKey :exec
-INSERT INTO dkim_keys (org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO dkim_keys (
+    org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at,
+    activated_at, pending_verified_at, retired_at, erased_at)
+VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8,
+    $9, $10, $11, $12)
 ON CONFLICT (org_id, domain_id, selector, algorithm) DO UPDATE
 SET public_key = EXCLUDED.public_key,
     private_key_sealed = EXCLUDED.private_key_sealed,
     status = EXCLUDED.status,
-    created_at = EXCLUDED.created_at
+    created_at = EXCLUDED.created_at,
+    activated_at = EXCLUDED.activated_at,
+    pending_verified_at = EXCLUDED.pending_verified_at,
+    retired_at = EXCLUDED.retired_at,
+    erased_at = EXCLUDED.erased_at
 `
 
 type PutDKIMKeyParams struct {
-	OrgID            uuid.UUID
-	DomainID         uuid.UUID
-	Selector         string
-	Algorithm        string
-	PublicKey        []byte
-	PrivateKeySealed []byte
-	Status           string
-	CreatedAt        time.Time
+	OrgID             uuid.UUID
+	DomainID          uuid.UUID
+	Selector          string
+	Algorithm         string
+	PublicKey         []byte
+	PrivateKeySealed  []byte
+	Status            string
+	CreatedAt         time.Time
+	ActivatedAt       *time.Time
+	PendingVerifiedAt *time.Time
+	RetiredAt         *time.Time
+	ErasedAt          *time.Time
 }
 
 func (q *Queries) PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error {
@@ -406,6 +495,10 @@ func (q *Queries) PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error {
 		arg.PrivateKeySealed,
 		arg.Status,
 		arg.CreatedAt,
+		arg.ActivatedAt,
+		arg.PendingVerifiedAt,
+		arg.RetiredAt,
+		arg.ErasedAt,
 	)
 	return err
 }

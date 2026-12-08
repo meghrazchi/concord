@@ -56,6 +56,28 @@ type state struct {
 
 	whEndpoints  map[model.WebhookEndpointID]model.WebhookEndpoint
 	whDeliveries map[model.WebhookDeliveryID]model.WebhookDelivery
+
+	// unmeteredMsgs and unmeteredEvents are the ledger rows MeterUsage has
+	// not counted yet, in insertion order.
+	unmeteredMsgs   []model.MessageID
+	unmeteredEvents []model.Event
+	usage           map[usageKey]model.UsageCounters
+
+	// dnsConns is keyed by domain: one connection per domain.
+	dnsConns map[model.DomainID]model.DNSConnection
+	// dnsLeases are the apply leases, keyed by domain.
+	dnsLeases map[model.DomainID]dnsLease
+
+	// txBodyPurgeDays is the transactional body retention of the
+	// organizations that set one (organizations.tx_body_purge_days); the
+	// others use model.DefaultTxBodyPurgeDays.
+	txBodyPurgeDays map[model.OrgID]int
+
+	// feedback holds the ingested reports (never changed once stored, so
+	// a shallow clone is a copy); feedbackKeys their idempotency
+	// keys. Rows are never changed in place, so a shallow clone is a copy.
+	feedback     map[model.UUID]*feedbackEntry
+	feedbackKeys map[feedbackKey]model.UUID
 }
 
 type supKey struct {
@@ -91,6 +113,13 @@ func newState() *state {
 		outbox:       map[model.MessageID]model.OutboxEntry{},
 		whEndpoints:  map[model.WebhookEndpointID]model.WebhookEndpoint{},
 		whDeliveries: map[model.WebhookDeliveryID]model.WebhookDelivery{},
+		usage:        map[usageKey]model.UsageCounters{},
+		dnsConns:     map[model.DomainID]model.DNSConnection{},
+		dnsLeases:    map[model.DomainID]dnsLease{},
+
+		txBodyPurgeDays: map[model.OrgID]int{},
+		feedback:        map[model.UUID]*feedbackEntry{},
+		feedbackKeys:    map[feedbackKey]model.UUID{},
 	}
 }
 
@@ -129,20 +158,29 @@ type view struct {
 type Store struct {
 	view
 	rw sync.RWMutex
+
+	// egress is the platform egress inventory (not tenant data, never
+	// part of a transaction).
+	egress egressTable
 }
 
 var (
-	_ ports.OrganizationStore = (*Store)(nil)
-	_ ports.CredentialStore   = (*Store)(nil)
-	_ ports.DomainStore       = (*Store)(nil)
-	_ ports.SuppressionStore  = (*Store)(nil)
-	_ ports.MessageStore      = (*Store)(nil)
-	_ ports.IdempotencyStore  = (*Store)(nil)
-	_ ports.AuditStore        = (*Store)(nil)
-	_ ports.OutboxStore       = (*Store)(nil)
-	_ ports.WebhookStore      = (*Store)(nil)
-	_ ports.Transactor        = (*Store)(nil)
-	_ ports.Pinger            = (*Store)(nil)
+	_ ports.OrganizationStore  = (*Store)(nil)
+	_ ports.CredentialStore    = (*Store)(nil)
+	_ ports.DomainStore        = (*Store)(nil)
+	_ ports.SuppressionStore   = (*Store)(nil)
+	_ ports.MessageStore       = (*Store)(nil)
+	_ ports.IdempotencyStore   = (*Store)(nil)
+	_ ports.AuditStore         = (*Store)(nil)
+	_ ports.OutboxStore        = (*Store)(nil)
+	_ ports.WebhookStore       = (*Store)(nil)
+	_ ports.UsageStore         = (*Store)(nil)
+	_ ports.DNSConnectionStore = (*Store)(nil)
+	_ ports.RetentionStore     = (*Store)(nil)
+	_ ports.FeedbackStore      = (*Store)(nil)
+	_ ports.EgressStore        = (*Store)(nil)
+	_ ports.Transactor         = (*Store)(nil)
+	_ ports.Pinger             = (*Store)(nil)
 )
 
 // New returns an empty store.
@@ -158,7 +196,8 @@ func (s *Store) Stores() ports.Stores { return s.stores() }
 func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
-		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s,
+		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s,
+		Retention: s, Feedback: s,
 	}
 }
 

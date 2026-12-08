@@ -1,0 +1,67 @@
+# Send API service levels (docs/SLA.md §1, SECURITY_AND_OBSERVABILITY.md Part IV),
+# measured on every real request: the API's server metrics (otelhttp,
+# http_server_request_duration_seconds) by route template, POST /v1/send/*
+# only. The synthetic probes in ../probes stay the black-box signal (no
+# traffic, DNS, TLS, ingress): ConcordProbeAPIFailing and ConcordProbeAPISlow
+# in ../rules/alerts/concord-availability.yaml.
+# Generated rules: ../rules/slo/concord-api.yaml (make observability).
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: concord-api-slo
+  namespace: monitoring
+spec:
+  service: concord-api
+  labels:
+    team: platform
+  slos:
+    - name: send-api-availability
+      objective: 99.95
+      description: POST /v1/send/* requests not answered 5xx.
+      sli:
+        events:
+          errorQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[{{.window}}]))
+          totalQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[{{.window}}]))
+      alerting:
+        name: ConcordAPIAvailabilityBurn
+        labels:
+          category: availability
+        annotations:
+          summary: The send API is answering 5xx faster than its error budget allows.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
+    - name: send-api-latency
+      objective: 99
+      description: POST /v1/send/* requests answered within 500 ms.
+      sli:
+        events:
+          errorQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[{{.window}}]))
+            -
+            sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[{{.window}}]))
+          totalQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[{{.window}}]))
+      alerting:
+        name: ConcordAPILatencyBurn
+        labels:
+          category: latency
+        annotations:
+          summary: Send API requests take longer than 500 ms too often.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3

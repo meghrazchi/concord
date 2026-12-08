@@ -1,6 +1,6 @@
 ---
 name: git-flow
-description: Git flow and release rules for Concord — branch names, Conventional Commits, merging with --no-ff, VERSION and CHANGELOG.md updates, release and hotfix branches, CI-created vX.Y.Z tags, and back-merges. Use whenever creating a branch, committing, merging, opening a pull request, or preparing a release or hotfix.
+description: Git flow and release rules for Concord — branch names, Conventional Commits, merging with --no-ff, VERSION and changelog fragments (changelog.d/), release and hotfix branches, CI-created vX.Y.Z tags, and back-merges. Use whenever creating a branch, committing, merging, opening a pull request, or preparing a release or hotfix.
 ---
 
 # Concord git flow
@@ -27,10 +27,14 @@ Guide: [docs/GIT_FLOW.md](../../../docs/GIT_FLOW.md). Decision: [ADR-030](../../
 - Merge release and hotfix branches into `main` with a merge commit only.
 - Delete merged branches and their worktrees only with `scripts/cleanup-merged.sh <branch>...` (`-t origin/main` for release and hotfix branches), never with a chained `git branch -D` or `git push --delete`: the script refuses any branch the remote target does not contain.
 
+## Changelog
+
+Never edit `CHANGELOG.md` on a feature, bugfix or ci branch. Add `changelog.d/<topic>.<added|changed|deprecated|removed|fixed|security>.md` with Markdown bullets for user-visible changes (`changelog.d/README.md`); `scripts/check-changelog.sh` enforces it. Parallel branches then never conflict on the changelog.
+
 ## Releases
 
 1. `git switch -c release/X.Y.Z develop`.
-2. Write `X.Y.Z` to `VERSION`; in `CHANGELOG.md` rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, add a new empty `[Unreleased]`.
+2. Write `X.Y.Z` to `VERSION`; run `scripts/changelog-release.sh X.Y.Z`, which writes `[X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md` from the `changelog.d/` fragments and deletes them.
 3. `chore(release): X.Y.Z` commit, push, open the PR into `main`. `scripts/check-release-branch.sh release/X.Y.Z` must pass locally.
 4. After the merge, CI tags `vX.Y.Z` and opens the back-merge PR into `develop`. Do not create tags by hand.
 

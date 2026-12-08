@@ -1,0 +1,65 @@
+# Delivery queue service levels: accepted message -> handed to the MTA.
+# concord_worker_deliveries_total{stream,outcome} counts every queue entry the
+# worker processed. "retry" (deferred recipients) is normal mail flow; "error"
+# (core unavailable), "exhausted" and "rejected" (dead-lettered) are not.
+# The handoff SLI (queue entry to MTA within 5 s) watches the worker's own
+# stage; the 1 s end-to-end target of SECURITY_AND_OBSERVABILITY.md Part IV
+# is the transactional-e2e-latency SLO in concord-core.yaml.
+# Generated rules: ../rules/slo/concord-worker.yaml (make observability).
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: concord-worker-slo
+  namespace: monitoring
+spec:
+  service: concord-worker
+  labels:
+    team: platform
+  slos:
+    - name: delivery-availability
+      objective: 99.9
+      description: Queue entries the core processed without an error or a dead letter.
+      sli:
+        events:
+          errorQuery: sum(rate(concord_worker_deliveries_total{outcome=~"error|exhausted|rejected"}[{{.window}}]))
+          totalQuery: sum(rate(concord_worker_deliveries_total[{{.window}}]))
+      alerting:
+        name: ConcordDeliveryAvailabilityBurn
+        labels:
+          category: availability
+        annotations:
+          summary: Queue entries are failing or dead-lettering faster than the error budget allows.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
+    - name: transactional-handoff-latency
+      objective: 99
+      description: Transactional queue entries handed to the MTA within 5 s.
+      sli:
+        events:
+          errorQuery: |
+            sum(rate(concord_worker_delivery_duration_seconds_count{stream="transactional"}[{{.window}}]))
+            -
+            sum(rate(concord_worker_delivery_duration_seconds_bucket{stream="transactional",le="5"}[{{.window}}]))
+          totalQuery: sum(rate(concord_worker_delivery_duration_seconds_count{stream="transactional"}[{{.window}}]))
+      alerting:
+        name: ConcordTransactionalHandoffLatencyBurn
+        labels:
+          category: latency
+        annotations:
+          summary: Transactional mail takes longer than 5 s from the queue to the MTA too often.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"time"
 
 	"connectrpc.com/connect"
@@ -14,6 +15,7 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
@@ -247,4 +249,48 @@ func (h *messageHandler) ListMessageEvents(ctx context.Context, req *connect.Req
 	return connect.NewResponse(&corev1.ListMessageEventsResponse{
 		Events: events, Page: &corev1.PageResponse{NextPageToken: page.NextCursor},
 	}), nil
+}
+
+var verdictToProto = map[policy.Verdict]corev1.ContentVerdict{
+	policy.VerdictPass:        corev1.ContentVerdict_CONTENT_VERDICT_PASS,
+	policy.VerdictWarn:        corev1.ContentVerdict_CONTENT_VERDICT_WARN,
+	policy.VerdictReject:      corev1.ContentVerdict_CONTENT_VERDICT_REJECT,
+	policy.VerdictUnavailable: corev1.ContentVerdict_CONTENT_VERDICT_UNAVAILABLE,
+}
+
+// LintMessage implements corev1connect.MessageServiceHandler.
+func (h *messageHandler) LintMessage(ctx context.Context, req *connect.Request[corev1.LintMessageRequest]) (*connect.Response[corev1.LintMessageResponse], error) {
+	m := req.Msg
+	stream, err := streamFromProto(m.GetStream())
+	if err != nil {
+		return nil, h.fail(ctx, "LintMessage", err)
+	}
+	headers := make([]message.Header, len(m.GetHeaders()))
+	for i, hd := range m.GetHeaders() {
+		headers[i] = message.Header{Name: hd.GetName(), Value: hd.GetValue()}
+	}
+	rep, err := h.svc.LintMessage(ctx, &message.LintRequest{
+		From: m.GetFrom(), To: m.GetTo(), Cc: m.GetCc(), Subject: m.GetSubject(), Text: m.GetText(),
+		HTML: m.GetHtml(), Headers: headers, Stream: stream,
+	})
+	if err != nil {
+		return nil, h.fail(ctx, "LintMessage", err)
+	}
+	out := &corev1.LintMessageResponse{
+		Score: rep.Score, Verdict: verdictToProto[rep.Verdict], WarnScore: rep.WarnScore, RejectScore: rep.RejectScore,
+		Findings: make([]*corev1.ContentFinding, len(rep.Findings)),
+	}
+	for i, f := range rep.Findings {
+		out.Findings[i] = &corev1.ContentFinding{
+			Rule: string(f.Code), Weight: f.Weight, Summary: f.Summary, Fix: f.Fix,
+			Count: uint32(min(max(f.Count, 0), math.MaxUint32)),
+		}
+	}
+	if s := rep.Spam; s != nil {
+		out.Spam = &corev1.SpamScore{
+			Verdict: verdictToProto[s.Verdict], Score: s.Score, WarnScore: s.WarnScore, RejectScore: s.RejectScore,
+			Symbols: s.Symbols,
+		}
+	}
+	return connect.NewResponse(out), nil
 }

@@ -1,0 +1,106 @@
+# promtool unit tests for ../rules/alerts/concord-availability.yaml.
+rule_files:
+  - ../rules/alerts/concord-availability.yaml
+evaluation_interval: 1m
+tests:
+  - name: the dead man's switch always fires
+    interval: 1m
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: {severity: none}
+            exp_annotations:
+              summary: Dead man's switch; it always fires while alerting works.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/monitoring-down.md
+
+  - name: one instance down warns, every instance down pages
+    interval: 1m
+    input_series:
+      - series: 'up{job="concord-core",instance="core-a"}'
+        values: '1 1 0 0 0 0 0 0 0 0 0'
+      - series: 'up{job="concord-core",instance="core-b"}'
+        values: '1 1 1 1 1 1 0 0 0 0 0'
+      - series: 'up{job="concord-api",instance="api-a"}'
+        values: '1x10'
+      - series: 'up{job="concord-smtp",instance="smtp-a"}'
+        values: '1x10'
+      - series: 'up{job="concord-worker",instance="worker-a"}'
+        values: '1x10'
+      - series: 'up{job="concord-mcp",instance="mcp-a"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: ConcordInstanceDown
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, job: concord-core, instance: core-a}
+            exp_annotations:
+              summary: "concord-core instance core-a is down; redundancy is reduced."
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+      - eval_time: 7m
+        alertname: ConcordServiceDown
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: ConcordServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1, job: concord-core}
+            exp_annotations:
+              summary: Every concord-core instance is down or unscrapeable.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+      - eval_time: 9m
+        alertname: ConcordServiceTargetsMissing
+        exp_alerts: []
+
+  - name: a service without any scrape target pages
+    interval: 1m
+    input_series:
+      - series: 'up{job="concord-core",instance="core-a"}'
+        values: '1x15'
+      - series: 'up{job="concord-api",instance="api-a"}'
+        values: '1x15'
+      - series: 'up{job="concord-smtp",instance="smtp-a"}'
+        values: '1x15'
+      - series: 'up{job="concord-mcp",instance="mcp-a"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ConcordServiceTargetsMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1, job: concord-worker}
+            exp_annotations:
+              summary: Prometheus has no scrape target for concord-worker.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+
+  - name: a failing API probe pages after five minutes
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="concord-synthetic",probe="api",instance="https://api.concord.example/v1/openapi.json"}'
+        values: '1 1 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordProbeAPIFailing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ConcordProbeAPIFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: The public API fails its synthetic probe.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+
+  - name: a slow API probe warns after 15 minutes; a fast one does not
+    interval: 1m
+    input_series:
+      - series: 'probe_duration_seconds{job="concord-synthetic",probe="api",instance="https://api.concord.example/v1/openapi.json"}'
+        values: '0.2x10 0.9x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordProbeAPISlow
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: ConcordProbeAPISlow
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: The public API's synthetic probe has taken over 500 ms on average for 15 minutes.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md

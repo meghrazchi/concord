@@ -1,0 +1,9 @@
+# Same release as the kyverno CLI pinned in scripts/hooks/tool.sh and CI.
+admissionController:
+  replicas: 3
+backgroundController:
+  replicas: 2
+cleanupController:
+  replicas: 2
+reportsController:
+  replicas: 2

@@ -21,6 +21,16 @@ type Authenticator interface {
 	Authenticate(ctx context.Context, secret string) (model.Principal, error)
 }
 
+// AccessTokenAuthenticator resolves OAuth access tokens (implemented by
+// *oauth.Service).
+type AccessTokenAuthenticator interface {
+	// AuthenticateAccessToken returns the principal of an access token
+	// presented to the protected resource audience. Errors:
+	// model.ErrUnauthenticated for a bad, expired, revoked or other-audience
+	// token; ErrUnavailable when the store cannot be reached.
+	AuthenticateAccessToken(ctx context.Context, token, audience string) (model.Principal, error)
+}
+
 type principalKey struct{}
 
 // WithPrincipal returns a context carrying p.

@@ -2,5 +2,9 @@ apiVersion: v2
 name: concord-mcp
 description: "Concord MCP server adapter"
 type: application
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.1.0"
+dependencies:
+  - name: concord-lib
+    version: 0.1.0
+    repository: file://../concord-lib

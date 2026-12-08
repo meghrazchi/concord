@@ -1,4 +1,6 @@
-# Defaults are production-shaped. Environment overlays live in deploy/gitops/envs/*.
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-core.values.yaml; the app-of-apps
+# (deploy/gitops/apps) adds the settings several charts must agree on.
 # Production images are referenced by digest (Kyverno enforces it).
 replicaCount: 3
 
@@ -11,6 +13,13 @@ image:
 
 imagePullSecrets: []
 
+# Trust the internal CA (concord-platform) for TLS to the data stores.
+trustInternalCA: true
+
+# Bump after rotating a secret in OpenBao: secrets reach the pods as
+# environment variables, so the pods must restart to read the new value.
+secretsRevision: ""
+
 # Public listeners exposed by the Service. containerPort must match the
 # CONCORD_* listener variables in env.
 ports:
@@ -21,68 +30,433 @@ ports:
 # Admin listener (/livez /readyz /metrics). Never exposed by the Service.
 adminPort: 9090
 
-# Plain environment variables. Do not put secrets here.
+# Plain environment variables. Secrets are refused here (the chart fails):
+# they go in secretEnv. Every variable cmd/core reads is set or documented
+# below (scripts/check-env-wiring.sh enforces it).
 env:
   CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  # Graceful shutdown: /readyz fails, the drain delay passes, then work
+  # drains within the timeout; terminationGracePeriodSeconds must exceed
+  # preStopSleepSeconds + both (the chart checks it).
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+  CONCORD_SHUTDOWN_TIMEOUT: 30s
+  # CONCORD_SERVICE_NAME defaults to concord-core.
 
+  # Drivers (docs/OPERATIONS.md). memory is refused when CONCORD_ENV=prod.
+  CONCORD_STORE_DRIVER: postgres
+  CONCORD_RATELIMIT_DRIVER: valkey
+  CONCORD_DISPATCH_DRIVER: nats
+  CONCORD_KEYS_DRIVER: local
+  CONCORD_BLOB_DRIVER: s3
+  CONCORD_RESOLVER_DRIVER: system
+  # CONCORD_RESOLVER_SERVER: only with CONCORD_RESOLVER_DRIVER=static (development).
+  CONCORD_SCAN_DRIVER: clamd
+  CONCORD_CLAMD_ADDR: clamav.concord-data.svc:3310
+  CONCORD_TRANSPORT_DRIVER: kumomta
 
-# Secret references: name of the env var -> {secretName, key}. Secrets are
-# materialised by External Secrets from OpenBao, never committed.
-secretEnv: {}
-#  CONCORD_DATABASE_URL:
-#    secretName: concord-core-db
-#    key: url
-#  # Required with CONCORD_DISPATCH_DRIVER=nats, and with the kumomta
-#  # transport in prod: the token concord-worker presents to DeliveryService
-#  # and DeliveryEventService (the same secret as the worker chart's).
-#  CONCORD_WORKER_TOKEN:
-#    secretName: concord-worker-token
-#    key: token
-#  CONCORD_NATS_URL:
-#    secretName: concord-nats
-#    key: url
-#  CONCORD_VALKEY_URL:
-#    secretName: concord-valkey
-#    key: url
-#  # Required with CONCORD_TRANSPORT_DRIVER=kumomta (signed VERP return paths).
-#  CONCORD_VERP_SECRETS:
-#    secretName: concord-verp
-#    key: secrets
-#  CONCORD_KUMOMTA_TOKEN:
-#    secretName: concord-kumomta
-#    key: token
+  # Message content in SeaweedFS over S3 (docs/OPERATIONS.md "Object
+  # storage"), encrypted by the core before upload (CONCORD_KEYS_DRIVER).
+  # HTTPS with the concord-internal CA; https is required in prod. The keys
+  # are the standard AWS variables (secretEnv).
+  CONCORD_S3_ENDPOINT: https://seaweedfs-filer.concord-data.svc:8443
+  CONCORD_S3_REGION: us-east-1
+  CONCORD_S3_BUCKET: concord-blobs
+  CONCORD_S3_PATH_STYLE: "true"
+  # CONCORD_S3_SSE: AES256 or aws:kms on AWS S3 (with CONCORD_S3_SSE_KMS_KEY_ID)
+  # CONCORD_S3_SSE_KMS_KEY_ID: ""
+  # CONCORD_S3_TIMEOUT: 30s
+  # CONCORD_S3_MAX_ATTEMPTS: "3"
+
+  # Content lint and the optional spam scorer (docs/DELIVERABILITY.md,
+  # policy v2). 0 or unset takes the defaults shown.
+  # CONCORD_CONTENT_WARN_SCORE: "3"
+  # CONCORD_CONTENT_REJECT_SCORE: "5"
+  # CONCORD_CONTENT_REJECT_SCORE_ESTABLISHED: "10"
+  # Rspamd scoring is off until an Rspamd normal worker is deployed:
+  # CONCORD_CONTENT_SCORER_DRIVER: rspamd (memory is refused in prod)
+  # CONCORD_RSPAMD_URL: http://rspamd.concord-data.svc:11333
+  # CONCORD_RSPAMD_TIMEOUT: 2s
+  # CONCORD_SPAM_WARN_SCORE: "3"
+  # CONCORD_SPAM_REJECT_SCORE: "5"
+  # CONCORD_SPAM_SCORE_ALL_TIERS: "false"
+
+  # PostgreSQL pools (CONCORD_DATABASE_URL and CONCORD_IDENTITY_DATABASE_URL
+  # are secrets). Unset values take the defaults shown.
+  # CONCORD_DATABASE_MAX_CONNS: "20"
+  # CONCORD_DATABASE_MIN_CONNS: "0"
+  # CONCORD_DATABASE_MAX_CONN_LIFETIME: 30m
+  # CONCORD_DATABASE_MAX_CONN_IDLE_TIME: 5m
+  # CONCORD_DATABASE_STATEMENT_TIMEOUT: 5s
+  # CONCORD_DATABASE_CONNECT_TIMEOUT: 5s
+
+  # Valkey (CONCORD_VALKEY_URL is a secret: valkeys:// with a password).
+  # CONCORD_VALKEY_POOL_SIZE: "4"
+  # CONCORD_VALKEY_TIMEOUT: 100ms
+  # CONCORD_VALKEY_DIAL_TIMEOUT: 2s
+
+  # NATS JetStream (docs/OPERATIONS.md "Delivery queue"). The credentials
+  # file is mounted from the concord-core-nats Secret (secretFiles).
+  CONCORD_NATS_URL: tls://nats.concord-data.svc:4222
+  CONCORD_NATS_CREDS_FILE: /nats/concord-core.creds
+  CONCORD_NATS_REPLICAS: "3"
+  CONCORD_NATS_STORAGE: file
+  # CONCORD_NATS_DUPLICATE_WINDOW: 30m
+  # CONCORD_NATS_TX_MAX_AGE: 72h
+  # CONCORD_NATS_MKT_MAX_AGE: 168h
+  # CONCORD_NATS_MAX_BYTES: "0"
+  # CONCORD_NATS_PUBLISH_TIMEOUT: 5s
+
+  # KumoMTA injection API on the mail nodes (CONCORD_KUMOMTA_TOKEN, or
+  # CONCORD_KUMOMTA_USERNAME with the secret CONCORD_KUMOMTA_PASSWORD).
+  CONCORD_KUMOMTA_URL: https://kumomta.concord-mail.svc:8000
+  # CONCORD_KUMOMTA_USERNAME: set instead of the token for basic auth.
+  # CONCORD_KUMOMTA_TIMEOUT: 30s
+  # Plain SMTP relay (CONCORD_TRANSPORT_DRIVER=smtp; development and tests):
+  # CONCORD_RELAY_ADDR, CONCORD_RELAY_TLS (starttls), CONCORD_RELAY_HELLO_NAME,
+  # and the secrets CONCORD_RELAY_USERNAME / CONCORD_RELAY_PASSWORD.
+
+  # Console identity plane (needs CONCORD_CONSOLE_TOKEN and
+  # CONCORD_IDENTITY_DATABASE_URL, both secrets). The app-of-apps sets
+  # CONCORD_CONSOLE_URL from the console host.
+  # CONCORD_CONSOLE_URL: https://console.example.com
+  # CONCORD_IDENTITY_MAIL_ORG_ID: the platform organization sending identity mail
+  # CONCORD_IDENTITY_MAIL_FROM: no-reply@example.com
+
+  # OAuth 2.1 for the MCP server (docs/MCP_AND_TOOLS.md §6). The app-of-apps
+  # sets CONCORD_OAUTH_RESOURCES to https://<mcp host>/mcp when oauth.enabled.
+  # CONCORD_OAUTH_RESOURCES: https://mcp.example.com/mcp
+  # CONCORD_OAUTH_ACCESS_TTL: 1h
+  # CONCORD_OAUTH_REFRESH_TTL: 720h
+  # CONCORD_OAUTH_GRANT_TTL: 2160h
+
+  # Edge (one-click unsubscribe, MTA-STS). The app-of-apps sets
+  # CONCORD_UNSUBSCRIBE_BASE_URL from the unsubscribe host; the keyring
+  # CONCORD_UNSUBSCRIBE_SECRETS and CONCORD_EDGE_TOKEN are secrets.
+  # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
+  # CONCORD_MTA_STS_ENFORCE_AFTER: 336h
+
+  # DNS plans and automation (docs/DNS.md).
+  # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
+  # CONCORD_DNS_SPF_INCLUDE: _spf.example.com
+  # CONCORD_DNS_RETURN_PATH_HOST: bounces.example.com
+  # CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.example.com
+  # CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.example.com
+  CONCORD_DNS_PROVIDERS: cloudflare,hetzner
+  # CONCORD_DNS_PROVIDER_TIMEOUT: 20s
+  # CONCORD_DNS_RECONCILE: "true"
+  # CONCORD_DNS_RECONCILE_POLL_INTERVAL: 30s
+  # CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL: 6h
+  # CONCORD_DNS_RECONCILE_RETRY_MIN: 1m
+  # CONCORD_DNS_RECONCILE_RETRY_MAX: 1h
+  # CONCORD_DNS_RECONCILE_PENDING_EXPIRY: 168h
+  # CONCORD_DNS_RECONCILE_CONCURRENCY: "4"
+
+  # Policy limits; 0 or unset takes the policy defaults.
+  # CONCORD_MAX_MESSAGE_BYTES: "26214400"
+  # CONCORD_ORG_HOURLY_LIMIT: "0"
+  # CONCORD_MCP_HOURLY_BUDGET: "0"
+  # CONCORD_PROBATION_DAILY_CAP: "0"
+
+  # Sending reputation (docs/DELIVERABILITY.md §4.7). Unset values take the
+  # ADR-008 defaults shown here; relax them only with an ADR.
+  # CONCORD_REPUTATION_BOUNCE_WARN: "0.02"
+  # CONCORD_REPUTATION_BOUNCE_TRIP: "0.04"
+  # CONCORD_REPUTATION_COMPLAINT_WARN: "0.0005"
+  # CONCORD_REPUTATION_COMPLAINT_TRIP: "0.0008"
+  # CONCORD_REPUTATION_MIN_ATTEMPTS: "100"
+  # CONCORD_REPUTATION_MIN_DELIVERED: "1000"
+  # CONCORD_REPUTATION_COOLDOWN: "1h"
+  # CONCORD_REPUTATION_HALF_OPEN_HOURLY_LIMIT: "100"
+  # CONCORD_REPUTATION_ANOMALY_MULTIPLIER: "5"
+  # CONCORD_REPUTATION_ANOMALY_FLOOR: "1000"
+  # CONCORD_EGRESS_INVENTORY_FILE is set by the chart from egressInventory.
+
+  # DMARC/TLS-RPT ingestion and the DNSBL watchdog (docs/DELIVERABILITY.md
+  # §4.8, §4.9). CONCORD_REPORT_TOKEN_SECRETS, CONCORD_REPORTS_TOKEN and
+  # CONCORD_SPAMHAUS_DQS_KEY are secrets. DNSBL queries go through the
+  # cluster resolver (DNS egress only).
+  # CONCORD_DNSBL_ZONES: zen.dqs.spamhaus.net,b.barracudacentral.org
+  # CONCORD_DNSBL_INTERVAL: 15m
+  # CONCORD_FEEDBACK_DAILY_QUOTA: "0"
+  # CONCORD_FEEDBACK_PURGE: "true"
+
+  # Background jobs (every replica runs them; leases keep them apart).
+  # CONCORD_USAGE_AGGREGATOR: "true"
+  # CONCORD_USAGE_AGGREGATOR_INTERVAL: 1m
+  # CONCORD_USAGE_AGGREGATOR_BATCH: "1000"
+  # CONCORD_BODY_PURGE: "true"
+  # CONCORD_BODY_PURGE_INTERVAL: 10m
+  # CONCORD_BODY_PURGE_BATCH: "500"
+  # CONCORD_DKIM_ROTATION: "true"
+  # CONCORD_DKIM_ROTATION_INTERVAL: 1h
+  # CONCORD_DKIM_ROTATION_AFTER: 2160h
+  # CONCORD_DKIM_ROTATION_RETIRE_AFTER: 168h
+
+  # Development only (refused when CONCORD_ENV=prod): CONCORD_DEV_SEED_KEY,
+  # CONCORD_DEV_SEED_DOMAIN, CONCORD_WEBHOOK_ALLOW_INSECURE.
+
+# Secret references: name of the env var -> {secretName, key}. Each Secret
+# is materialised by an ExternalSecret (externalSecrets below) from OpenBao;
+# nothing secret is ever committed. The chart fails when a reference has no
+# ExternalSecret or names a key it does not sync.
+secretEnv:
+  CONCORD_DATABASE_URL:
+    secretName: concord-core-db
+    key: url
+  # The identity pool's role (platform tables; console identity plane).
+  CONCORD_IDENTITY_DATABASE_URL:
+    secretName: concord-core-db
+    key: identity_url
+  CONCORD_VALKEY_URL:
+    secretName: concord-core-valkey
+    key: url
+  # Key-encryption keys of CONCORD_KEYS_DRIVER=local (newest first).
+  CONCORD_KEYS_LOCAL_KEKS:
+    secretName: concord-core-keys
+    key: keks
+  # The one token concord-worker presents to DeliveryService and
+  # DeliveryEventService (the same OpenBao value as the worker chart's).
+  CONCORD_WORKER_TOKEN:
+    secretName: concord-core-service-tokens
+    key: worker
+  # IdentityService token of the console (the same value as concord-api's).
+  CONCORD_CONSOLE_TOKEN:
+    secretName: concord-core-service-tokens
+    key: console
+  # EdgeService token (the same value as the edge role's).
+  CONCORD_EDGE_TOKEN:
+    secretName: concord-core-service-tokens
+    key: edge
+  # FeedbackIngestService token (concordctl deliverability import-report).
+  CONCORD_REPORTS_TOKEN:
+    secretName: concord-core-service-tokens
+    key: reports
+  # Signed VERP return paths (newest first; docs/OPERATIONS.md).
+  CONCORD_VERP_SECRETS:
+    secretName: concord-core-keyrings
+    key: verp
+  # One-click unsubscribe keyring (newest first).
+  CONCORD_UNSUBSCRIBE_SECRETS:
+    secretName: concord-core-keyrings
+    key: unsubscribe
+  # Report address keyring (DMARC/TLS-RPT ingestion).
+  CONCORD_REPORT_TOKEN_SECRETS:
+    secretName: concord-core-keyrings
+    key: reports
+  # KumoMTA injection token (the same value as KumoMTA's KUMO_INJECT_TOKEN).
+  CONCORD_KUMOMTA_TOKEN:
+    secretName: concord-core-kumomta
+    key: token
+  # Spamhaus DQS key of the DNSBL watchdog (zen.dqs.spamhaus.net).
+  CONCORD_SPAMHAUS_DQS_KEY:
+    secretName: concord-core-dnsbl
+    key: spamhaus_dqs_key
+  # SeaweedFS S3 identity of the core (bucket concord-blobs only).
+  AWS_ACCESS_KEY_ID:
+    secretName: concord-core-s3
+    key: access_key_id
+  AWS_SECRET_ACCESS_KEY:
+    secretName: concord-core-s3
+    key: secret_access_key
+  # Also secrets, when used: CONCORD_KUMOMTA_PASSWORD, CONCORD_RELAY_USERNAME,
+  # CONCORD_RELAY_PASSWORD, CONCORD_DEV_SEED_KEY (never in prod).
+
+# Secrets mounted as read-only files (mode 0440).
+secretFiles:
+  - name: nats-creds
+    secretName: concord-core-nats
+    mountPath: /nats
+
+# External Secrets Operator: one ExternalSecret per Secret, from the
+# OpenBao ClusterSecretStore of the concord-platform chart (KV v2;
+# remoteKey is the path below the store's mount, keys maps each Secret key
+# to the property of that path).
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  # Secrets another controller creates (cert-manager, an operator).
+  existing: []
+  secrets:
+    concord-core-db:
+      remoteKey: concord/core/database
+      keys: {url: url, identity_url: identity_url}
+    concord-core-valkey:
+      remoteKey: concord/core/valkey
+      keys: {url: url}
+    concord-core-keys:
+      remoteKey: concord/core/keys
+      keys: {keks: keks}
+    concord-core-service-tokens:
+      remoteKey: concord/shared/service-tokens
+      keys: {worker: worker, console: console, edge: edge, reports: reports}
+    concord-core-keyrings:
+      remoteKey: concord/core/keyrings
+      keys: {verp: verp, unsubscribe: unsubscribe, reports: reports}
+    concord-core-kumomta:
+      remoteKey: concord/shared/kumomta
+      keys: {token: inject_token}
+    concord-core-dnsbl:
+      remoteKey: concord/core/dnsbl
+      keys: {spamhaus_dqs_key: spamhaus_dqs_key}
+    concord-core-s3:
+      remoteKey: concord/core/s3
+      keys: {access_key_id: access_key_id, secret_access_key: secret_access_key}
+    concord-core-nats:
+      remoteKey: concord/core/nats
+      keys: {concord-core.creds: creds}
+
+# Egress IP inventory and warmup schedule (docs/DELIVERABILITY.md §4;
+# example: deploy/kumomta/egress-inventory.json). Set per environment in
+# deploy/gitops/envs/<env>/egress-inventory.values.yaml. When set, the chart
+# mounts it and sets CONCORD_EGRESS_INVENTORY_FILE; it is required with the
+# kumomta transport in prod. Changing it rolls the pods, which sync it.
+egressInventory: {}
 
 resources:
   requests:
-    cpu: 100m
-    memory: 128Mi
+    cpu: 250m
+    memory: 256Mi
   limits:
     memory: 512Mi
 
+# preStop keeps the pod serving while its endpoint is removed everywhere.
+preStopSleepSeconds: 5
 terminationGracePeriodSeconds: 45
+
+# Production refuses fewer replicas than this (the chart fails).
+minProdReplicas: 3
 
 podDisruptionBudget:
   minAvailable: 2
 
+# The core is the shared dependency of every channel: at least three
+# replicas spread over the three zones, more on CPU.
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 9
+  targetCPUUtilizationPercentage: 70
+
+topologySpread:
+  zone: ScheduleAnyway
+  hostname: ScheduleAnyway
+
+# Argo Rollouts canary 5% → 25% → 100% (docs/DEPLOYMENT.md §6), gated by
+# the slo-error-rate and slo-latency-p99 ClusterAnalysisTemplates of the
+# concord-platform chart, measured on the canary pods only.
+rollout:
+  enabled: true
+  pause: 10m
+  analysis:
+    enabled: true
+    # OpenTelemetry RPC server histogram (otelconnect; milliseconds).
+    # Server-side Connect errors only: a client's bad request is not the
+    # canary's fault.
+    requestsMetric: rpc_server_duration_milliseconds_count
+    requestFilter: ""
+    errorMatcher: 'rpc_connect_rpc_error_code=~"unknown|internal|unavailable|data_loss"'
+    latencyMetric: rpc_server_duration_milliseconds_bucket
+    # Not the long-running RPCs: the client-streaming upload
+    # (MessageService/SubmitMessage) and delivery to and results from
+    # KumoMTA (DeliveryService, DeliveryEventService), whose time is the
+    # remote MTA's.
+    latencyFilter: 'rpc_service!~"concord\\.core\\.v1\\.(DeliveryService|DeliveryEventService)",rpc_method!="SubmitMessage"'
+    maxErrorRate: 0.01
+    maxP99: 250
+
+# Schema migrations: an Argo CD PreSync hook Job running
+# `concord-core migrate up` as concord_migrator before the rest of the sync
+# (docs/DEPLOYMENT.md §5). The schema only moves forward (expand/contract).
+# The Job gets only CONCORD_ENV, CONCORD_LOG_LEVEL and CONCORD_OTLP_* from
+# env above, CONCORD_MIGRATE_TIMEOUT from timeout below and
+# CONCORD_DATABASE_URL from its own ExternalSecret: no other secret.
+migrations:
+  enabled: true
+  backoffLimit: 2
+  # CONCORD_MIGRATE_TIMEOUT: the whole run, including the wait for the
+  # migration lock; shorter than activeDeadlineSeconds (the chart checks).
+  timeout: 14m
+  activeDeadlineSeconds: 900
+  # The concord_migrator connection string (OpenBao), synced by a PreSync
+  # ExternalSecret before the Job.
+  secret:
+    name: concord-core-migrator
+    remoteKey: concord/core/migrator
+    property: url
+  # Where PostgreSQL (or its pooler) runs.
+  databasePeer: {namespace: concord-data, labels: {cnpg.io/cluster: concord}, ports: [5432]}
+  # Also reachable: the OTLP agent.
+  extraEgressTo:
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
 serviceAccount:
-  create: true
   annotations: {}
 
 podAnnotations: {}
+podLabels: {}
 nodeSelector: {}
 tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
 
 networkPolicy:
   enabled: true
-  # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
-  allowedIngressNamespaces: []
-  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
-  allowedIngressCIDRs: []
-  # Allow ingress from the namespace's own pods (service-to-service calls).
-  allowSameNamespace: true
-  # Namespace that scrapes the admin port.
   monitoringNamespace: monitoring
-  # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
-  egress: []
+  # Only the adapters reach the core's RPC port.
+  ingressFrom:
+    - app: concord-api
+    - app: concord-api-edge
+    - app: concord-mcp
+    - app: concord-smtp
+    - app: concord-worker
+  # DNS (kube-system) is always allowed. The core reaches its data stores,
+  # OpenBao, KumoMTA, the OTLP collector, and HTTPS on the internet for DNS
+  # provider APIs and customer webhooks (never cluster or metadata ranges).
+  # KumoMTA runs with hostNetwork on the mail nodes, so it is matched by the
+  # mail nodes' CIDR (Cilium needs policy-cidr-match-mode=nodes; per
+  # environment, from deploy/infra).
+  egressTo:
+    - {namespace: concord-data, labels: {cnpg.io/cluster: concord}, ports: [5432]}
+    - {namespace: concord-data, app: valkey, ports: [6379]}
+    - {namespace: concord-data, app: nats, ports: [4222]}
+    - {namespace: concord-data, app: clamav, ports: [3310]}
+    - {namespace: concord-data, labels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: filer}, ports: [8443]}
+    - {namespace: platform, app: openbao, ports: [8200]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
+    - cidr: 0.0.0.0/0
+      except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [443]
+  # Appended per environment (the mail nodes' KumoMTA API port 8000).
+  extraEgressTo: []
+
+# Istio ambient L4 authorization (ztunnel): only the adapters' workload
+# identities reach the RPC port, on top of the NetworkPolicy and the core's
+# own token checks per service.
+authorizationPolicy:
+  enabled: true
+  trustDomain: cluster.local
+  allowedServiceAccounts:
+    - name: concord-api
+    - name: concord-api-edge
+    - name: concord-mcp
+    - name: concord-smtp
+    - name: concord-worker

@@ -1,0 +1,529 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.ReputationService/GetReputation:
+    post:
+      tags:
+        - concord.core.v1.ReputationService
+      summary: GetReputation
+      description: GetReputation returns the organization's reputation now.
+      operationId: concord.core.v1.ReputationService.GetReputation
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetReputationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetReputationResponse'
+components:
+  schemas:
+    concord.core.v1.Breaker:
+      type: object
+      properties:
+        scope:
+          title: scope
+          description: What the breaker covers.
+          $ref: '#/components/schemas/concord.core.v1.BreakerScope'
+        stream:
+          title: stream
+          description: The stream; unspecified for the volume breaker.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+        domainId:
+          type: string
+          title: domain_id
+          description: The sending domain of a domain breaker.
+        domainName:
+          type: string
+          title: domain_name
+          description: The sending domain's name.
+        state:
+          title: state
+          description: The current state.
+          $ref: '#/components/schemas/concord.core.v1.BreakerState'
+        cause:
+          title: cause
+          description: Why it left the closed state.
+          $ref: '#/components/schemas/concord.core.v1.BreakerCause'
+        sinceTime:
+          title: since_time
+          description: When it entered the state; unset when it never left the closed
+            state.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        cooldownEndTime:
+          title: cooldown_end_time
+          description: When an open breaker moves to half-open, unless review_required.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        reviewRequired:
+          type: boolean
+          title: review_required
+          description: |-
+            Set when the breaker stays open until a review (the third trip within
+             7 days, or a volume hold).
+        trips:
+          type: integer
+          title: trips
+          format: int32
+          description: Trips within the last 7 days.
+        shortWindow:
+          title: short_window
+          description: Outcomes of the short window (5 minutes by default).
+          $ref: '#/components/schemas/concord.core.v1.OutcomeCounts'
+        longWindow:
+          title: long_window
+          description: Outcomes of the long window (24 hours by default).
+          $ref: '#/components/schemas/concord.core.v1.OutcomeCounts'
+      title: Breaker
+      additionalProperties: false
+      description: Breaker is one circuit breaker and its rolling outcomes.
+    concord.core.v1.BreakerCause:
+      type: string
+      title: BreakerCause
+      enum:
+        - BREAKER_CAUSE_UNSPECIFIED
+        - BREAKER_CAUSE_HARD_BOUNCE_RATE
+        - BREAKER_CAUSE_COMPLAINT_RATE
+        - BREAKER_CAUSE_VOLUME_SPIKE
+        - BREAKER_CAUSE_OPERATOR
+        - BREAKER_CAUSE_DMARC_FAILURES
+      description: BreakerCause is why a breaker left the closed state.
+    concord.core.v1.BreakerScope:
+      type: string
+      title: BreakerScope
+      enum:
+        - BREAKER_SCOPE_UNSPECIFIED
+        - BREAKER_SCOPE_ORGANIZATION
+        - BREAKER_SCOPE_DOMAIN
+        - BREAKER_SCOPE_VOLUME
+      description: BreakerScope is what a circuit breaker covers.
+    concord.core.v1.BreakerState:
+      type: string
+      title: BreakerState
+      enum:
+        - BREAKER_STATE_UNSPECIFIED
+        - BREAKER_STATE_CLOSED
+        - BREAKER_STATE_WARNING
+        - BREAKER_STATE_OPEN
+        - BREAKER_STATE_HALF_OPEN
+      description: BreakerState is the state of a circuit breaker.
+    concord.core.v1.GetReputationRequest:
+      type: object
+      title: GetReputationRequest
+      additionalProperties: false
+      description: 'GetReputationRequest has no fields: the organization is the caller''s.'
+    concord.core.v1.GetReputationResponse:
+      type: object
+      properties:
+        breakers:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Breaker'
+          title: breakers
+          description: |-
+            The organization's streams, then each sending domain's streams (at
+             most the first 100 domains).
+        volume:
+          title: volume
+          description: The volume anomaly hold.
+          $ref: '#/components/schemas/concord.core.v1.Breaker'
+        hourVolume:
+          type:
+            - integer
+            - string
+          title: hour_volume
+          format: int64
+          description: Recipients admitted in the current hour.
+        volumeLimit:
+          type:
+            - integer
+            - string
+          title: volume_limit
+          format: int64
+          description: |-
+            The hourly volume above which the organization is held for review; 0
+             while an operator's release suspends the detector.
+        thresholds:
+          title: thresholds
+          description: The thresholds applied.
+          $ref: '#/components/schemas/concord.core.v1.ReputationThresholds'
+        computeTime:
+          title: compute_time
+          description: When the report was computed.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: GetReputationResponse
+      additionalProperties: false
+      description: GetReputationResponse is the organization's reputation.
+    concord.core.v1.OutcomeCounts:
+      type: object
+      properties:
+        delivered:
+          type:
+            - integer
+            - string
+          title: delivered
+          format: int64
+          description: Acceptances by the receiving server.
+        bounced:
+          type:
+            - integer
+            - string
+          title: bounced
+          format: int64
+          description: Permanent failures and expirations (hard_bounced included).
+        hardBounced:
+          type:
+            - integer
+            - string
+          title: hard_bounced
+          format: int64
+          description: Hard bounces (the address does not exist or is disabled).
+        complained:
+          type:
+            - integer
+            - string
+          title: complained
+          format: int64
+          description: Feedback-loop complaints.
+        deferred:
+          type:
+            - integer
+            - string
+          title: deferred
+          format: int64
+          description: Temporary failures.
+      title: OutcomeCounts
+      additionalProperties: false
+      description: OutcomeCounts are delivery outcomes in a window.
+    concord.core.v1.ReputationThresholds:
+      type: object
+      properties:
+        shortWindow:
+          title: short_window
+          description: Length of the short window.
+          $ref: '#/components/schemas/google.protobuf.Duration'
+        longWindow:
+          title: long_window
+          description: Length of the long window.
+          $ref: '#/components/schemas/google.protobuf.Duration'
+        bounceWarnRate:
+          type: number
+          title: bounce_warn_rate
+          format: double
+          description: Hard-bounce rate (hard bounces over final outcomes) that warns.
+        bounceTripRate:
+          type: number
+          title: bounce_trip_rate
+          format: double
+          description: Hard-bounce rate above which the breaker opens.
+        complaintWarnRate:
+          type: number
+          title: complaint_warn_rate
+          format: double
+          description: Complaint rate (complaints over deliveries) that warns.
+        complaintTripRate:
+          type: number
+          title: complaint_trip_rate
+          format: double
+          description: Complaint rate above which the breaker opens.
+        minAttempts:
+          type:
+            - integer
+            - string
+          title: min_attempts
+          format: int64
+          description: Final outcomes a window needs before its bounce rate counts.
+        minDelivered:
+          type:
+            - integer
+            - string
+          title: min_delivered
+          format: int64
+          description: Deliveries a window needs before its complaint rate counts.
+        halfOpenHourlyLimit:
+          type: integer
+          title: half_open_hourly_limit
+          format: int32
+          description: Recipients per hour a half-open breaker lets through.
+      title: ReputationThresholds
+      additionalProperties: false
+      description: ReputationThresholds are the limits the breakers apply.
+    concord.core.v1.Stream:
+      type: string
+      title: Stream
+      enum:
+        - STREAM_UNSPECIFIED
+        - STREAM_TRANSACTIONAL
+        - STREAM_MARKETING
+      description: |-
+        Stream separates transactional from marketing traffic. Streams use separate
+         IP pools, quotas and compliance rules.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Duration:
+      type: string
+      format: duration
+      description: |-
+        A Duration represents a signed, fixed-length span of time represented
+         as a count of seconds and fractions of seconds at nanosecond
+         resolution. It is independent of any calendar and concepts like "day"
+         or "month". It is related to Timestamp in that the difference between
+         two Timestamp values is a Duration and it can be added or subtracted
+         from a Timestamp. Range is approximately +-10,000 years.
+
+         # Examples
+
+         Example 1: Compute Duration from two Timestamps in pseudo code.
+
+             Timestamp start = ...;
+             Timestamp end = ...;
+             Duration duration = ...;
+
+             duration.seconds = end.seconds - start.seconds;
+             duration.nanos = end.nanos - start.nanos;
+
+             if (duration.seconds < 0 && duration.nanos > 0) {
+               duration.seconds += 1;
+               duration.nanos -= 1000000000;
+             } else if (duration.seconds > 0 && duration.nanos < 0) {
+               duration.seconds -= 1;
+               duration.nanos += 1000000000;
+             }
+
+         Example 2: Compute Timestamp from Timestamp + Duration in pseudo code.
+
+             Timestamp start = ...;
+             Duration duration = ...;
+             Timestamp end = ...;
+
+             end.seconds = start.seconds + duration.seconds;
+             end.nanos = start.nanos + duration.nanos;
+
+             if (end.nanos < 0) {
+               end.seconds -= 1;
+               end.nanos += 1000000000;
+             } else if (end.nanos >= 1000000000) {
+               end.seconds += 1;
+               end.nanos -= 1000000000;
+             }
+
+         Example 3: Compute Duration from datetime.timedelta in Python.
+
+             td = datetime.timedelta(days=3, minutes=10)
+             duration = Duration()
+             duration.FromTimedelta(td)
+
+         # JSON Mapping
+
+         In JSON format, the Duration type is encoded as a string rather than an
+         object, where the string ends in the suffix "s" (indicating seconds) and
+         is preceded by the number of seconds, with nanoseconds expressed as
+         fractional seconds. For example, 3 seconds with 0 nanoseconds should be
+         encoded in JSON format as "3s", while 3 seconds and 1 nanosecond should
+         be expressed in JSON format as "3.000000001s", and 3 seconds and 1
+         microsecond should be expressed in JSON format as "3.000001s".
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.ReputationService
+    description: |-
+      ReputationService reads the organization's sending reputation
+       (docs/DELIVERABILITY.md §4–§5): the circuit breakers of its streams and
+       sending domains, their rolling delivery outcomes, and the volume anomaly
+       hold. While a breaker is open, sends it covers are refused with
+       SENDING_PAUSED; while it is half-open they pass at a reduced hourly
+       rate. Scope: analytics:read.

@@ -13,4 +13,4 @@
 - [ ] Security: input validated, authz scope checked, secrets not logged
 - [ ] Deliverability impact considered (new send path → passes `internal/core/policy`)
 - [ ] Docs/ADR updated if architecture or tooling changed
-- [ ] `CHANGELOG.md` updated under `[Unreleased]` for user-visible changes
+- [ ] A `changelog.d/` fragment added for user-visible changes (never edit `CHANGELOG.md` directly)

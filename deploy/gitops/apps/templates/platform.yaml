@@ -1,0 +1,71 @@
+{{- $root := . }}
+{{- range $name, $p := .Values.platform }}
+{{- if get $root.Values.enabled $name }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: {{ $root.Values.argocdNamespace }}
+  labels:
+    {{- include "concord-apps.labels" $root | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $p.wave | toString | quote }}
+spec:
+  project: platform
+  sources:
+    - repoURL: {{ $p.repoURL | quote }}
+      chart: {{ $p.chart }}
+      targetRevision: {{ $p.version | quote }}
+      helm:
+        releaseName: {{ $name }}
+        valueFiles:
+          - $values/deploy/gitops/platform/{{ $name }}.values.yaml
+          - $values/deploy/gitops/envs/{{ $root.Values.environment }}/platform/{{ $name }}.values.yaml
+        # The per-environment file is optional; the base file is checked
+        # by scripts/helm-lint.sh.
+        ignoreMissingValueFiles: true
+        {{- with (include "concord-apps.platformValues" (dict "name" $name "root" $root) | fromYaml) }}
+        valuesObject:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+    - repoURL: {{ $root.Values.repoURL | quote }}
+      targetRevision: {{ $root.Values.targetRevision | quote }}
+      ref: values
+  destination:
+    server: {{ $root.Values.destinationServer | quote }}
+    namespace: {{ $p.namespace }}
+  {{- include "concord-apps.syncPolicy" $root | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- range $name, $m := .Values.manifests }}
+{{- if get $root.Values.enabled $name }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: {{ $root.Values.argocdNamespace }}
+  labels:
+    {{- include "concord-apps.labels" $root | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $m.wave | toString | quote }}
+spec:
+  project: platform
+  source:
+    repoURL: {{ $root.Values.repoURL | quote }}
+    targetRevision: {{ $root.Values.targetRevision | quote }}
+    path: {{ $m.path | replace "<env>" $root.Values.environment }}
+    {{- if $m.kustomize }}
+    # Built with --load-restrictor LoadRestrictionsNone (argo-cd values).
+    kustomize: {}
+    {{- else }}
+    directory:
+      exclude: {{ $m.exclude | quote }}
+    {{- end }}
+  destination:
+    server: {{ $root.Values.destinationServer | quote }}
+    namespace: {{ $m.namespace }}
+  {{- include "concord-apps.syncPolicy" $root | nindent 2 }}
+{{- end }}
+{{- end }}

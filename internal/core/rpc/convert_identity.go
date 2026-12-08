@@ -74,6 +74,8 @@ func identPrincipal(p model.Principal) *corev1.Principal {
 		Scopes:       identScopes(p.Scopes),
 		DomainId:     string(p.DomainID),
 		AllowedFrom:  p.AllowedFrom,
+		GrantId:      string(p.GrantID),
+		UserId:       string(p.UserID),
 	}
 }
 

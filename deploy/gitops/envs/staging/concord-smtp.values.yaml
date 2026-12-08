@@ -1,0 +1,13 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 4
+podDisruptionBudget:
+  minAvailable: null
+  maxUnavailable: 1

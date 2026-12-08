@@ -178,6 +178,29 @@ func TestHappyPaths(t *testing.T) {
 			spec: reqSpec{method: "POST", path: "/v1/domains/dom_1/verify"},
 		},
 		{
+			name: "rotate dkim", status: 202, method: "RotateDKIM",
+			spec: reqSpec{method: "POST", path: "/v1/domains/dom_1/dkim/rotate", headers: idem},
+			check: func(t *testing.T, m map[string]any, f *fakeCore) {
+				t.Helper()
+				req := f.last().msg.(*corev1.RotateDKIMRequest)
+				assert.Equal(t, "dom_1", req.GetDomainId())
+				assert.Equal(t, "k-1", req.GetIdempotencyKey())
+				assert.Equal(t, "dom_1", m["domain"].(map[string]any)["id"])
+				keys := m["dkim_keys"].([]any)
+				require.Len(t, keys, 2)
+				active, pending := keys[0].(map[string]any), keys[1].(map[string]any)
+				assert.Equal(t, "active", active["status"])
+				assert.Equal(t, "c202601", active["selector"])
+				assert.Equal(t, "rsa-sha256", active["algorithm"])
+				assert.Equal(t, "2026-01-02T03:04:05Z", active["activated_at"])
+				assert.Equal(t, "pending", pending["status"])
+				assert.Nil(t, pending["activated_at"])
+				assert.Nil(t, pending["retired_at"])
+				assert.Len(t, m["records"], 1)
+				assert.NotContains(t, m, "private_key", "no key material")
+			},
+		},
+		{
 			name: "list suppressions filters stream", status: 200, method: "ListSuppressions",
 			spec: reqSpec{method: "GET", path: "/v1/suppressions?stream=marketing&reason=hard_bounce"},
 			check: func(t *testing.T, m map[string]any, f *fakeCore) {
@@ -521,6 +544,8 @@ func TestValidationErrors(t *testing.T) {
 		{"webhooks bad cursor", reqSpec{method: "GET", path: "/v1/webhooks?cursor=" + strings.Repeat("a", 1025)}, "cursor"},
 		{"webhook bad idempotency on delete", reqSpec{method: "DELETE", path: "/v1/webhooks/whk_1", headers: map[string]string{"Idempotency-Key": "a b"}}, "Idempotency-Key"},
 		{"bad idempotency on delete", reqSpec{method: "DELETE", path: "/v1/credentials/c", headers: map[string]string{"Idempotency-Key": "a b"}}, "Idempotency-Key"},
+		{"rotate dkim without idempotency key", reqSpec{method: "POST", path: "/v1/domains/dom_1/dkim/rotate"}, "Idempotency-Key"},
+		{"rotate dkim bad id", reqSpec{method: "POST", path: "/v1/domains/" + strings.Repeat("a", 129) + "/dkim/rotate", headers: idem}, "id"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -775,7 +800,9 @@ func TestAccessLogHasNoSensitiveData(t *testing.T) {
 
 func TestOpenAPIRoutesMatch(t *testing.T) {
 	t.Parallel()
-	api, _ := newAPI(t, nil)
+	api, _ := newAPI(t, func(o *httpapi.Options) {
+		o.ConsoleToken, o.ConsoleOrigin = strings.Repeat("c", 32), "https://console.example.test"
+	})
 	var doc struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}

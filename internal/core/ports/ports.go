@@ -111,6 +111,12 @@ type DomainStore interface {
 	// GetDomainByName returns orgID's domain with the normalized name.
 	// Errors: ErrNotFound (also when another organization owns the name).
 	GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error)
+	// LookupDomainByName returns the domain with the normalized name,
+	// whichever organization owns it. It serves the MTA-STS policy host of
+	// the edge, a platform lookup in which the tenant is unknown until the
+	// domain is found; inside InTenantTx it only sees that organization's
+	// domains. Errors: ErrNotFound.
+	LookupDomainByName(ctx context.Context, name string) (model.Domain, error)
 	// ListDomains returns orgID's domains, newest first.
 	ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error)
 	// UpdateDomainStatus sets the status and returns the domain. The first
@@ -124,10 +130,14 @@ type DomainStore interface {
 	// put (empty before the first check). Errors: ErrNotFound.
 	ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error)
 	// PutDKIMKey stores k for its domain, replacing the key with the same
-	// (selector, algorithm). Errors: ErrNotFound when the domain does not
-	// exist in orgID; ErrInvalid when k.OrgID != orgID, Selector, PublicKey
-	// or PrivateKeySealed is empty, Algorithm or Status is unknown, or
-	// CreatedAt is zero.
+	// (selector, algorithm), rotation times included. A domain has at most
+	// one pending key per algorithm. Errors: ErrNotFound when the domain
+	// does not exist in orgID; ErrConflict when k is pending and the domain
+	// already has another pending key of k.Algorithm; ErrInvalid when
+	// model.CheckDKIMKey rejects k (k.OrgID != orgID, Selector or PublicKey
+	// empty, Algorithm or Status unknown, CreatedAt zero, PrivateKeySealed
+	// empty on a key that is not erased, or an erased key that is not
+	// retired or still has a private key).
 	PutDKIMKey(ctx context.Context, orgID model.OrgID, k model.DKIMKey) error
 	// ListDKIMKeys returns the domain's keys ordered by CreatedAt, then
 	// selector, then algorithm (empty when none). Errors: ErrNotFound.
@@ -143,6 +153,15 @@ type DomainStore interface {
 	// organization's domains). Errors: ErrInvalid for limit <= 0, lease <=
 	// 0 or a zero now.
 	ClaimDomainChecks(ctx context.Context, now time.Time, lease time.Duration, pendingSince time.Time, limit int) ([]model.Domain, error)
+	// ListDKIMRotationDue returns up to q.Limit domains, ordered by ID and
+	// after q.After, that have DKIM rotation work (model.DKIMRotationQuery):
+	// a pending key, a retired key not erased yet whose RetiredAt is at or
+	// before q.RetiredBefore, or status active with no pending key and a
+	// newest active key whose ActiveSince is at or before q.ActiveBefore.
+	// It only reads. It serves the DKIM rotator, a platform worker, and
+	// spans every organization (inside InTenantTx it only sees that
+	// organization's domains). Errors: ErrInvalid when q.Validate fails.
+	ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuery) ([]model.DKIMRotationRef, error)
 	// ScheduleDomainCheck records the outcome of a scheduled check: it sets
 	// LastCheckedAt, NextCheckAt and CheckFailures, but only while the
 	// domain's NextCheckAt still equals s.Claim. Errors: ErrNotFound;
@@ -161,6 +180,16 @@ type DomainStore interface {
 type DomainEvents interface {
 	// DomainStatusChanged reports one transition.
 	DomainStatusChanged(ctx context.Context, tx Stores, change model.DomainStatusChange) error
+}
+
+// ReputationEvents receives circuit-breaker transitions
+// (docs/DELIVERABILITY.md §5). It is called inside the tenant transaction
+// that audits the transition, with that transaction's stores, so a webhook
+// is enqueued exactly when the audit entry commits. Implementations must
+// not call InTenantTx.
+type ReputationEvents interface {
+	// BreakerChanged reports one transition.
+	BreakerChanged(ctx context.Context, tx Stores, change model.BreakerChange) error
 }
 
 // MaxSuppressionLookup bounds the addresses of one FindSuppressions call.
@@ -415,18 +444,182 @@ type WebhookStore interface {
 	CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, id model.WebhookDeliveryID, res model.WebhookResult) (model.WebhookDelivery, error)
 }
 
+// MaxMeterBatch bounds the messages and the events one MeterUsage call
+// rolls up (each).
+const MaxMeterBatch = 10000
+
+// UsageStore is the durable usage record (PLAN.md §3 block 17 usage_daily,
+// ADR-027): per organization, UTC day and stream. It is written only by
+// MeterUsage, which rolls the message ledger up into it; tenants can only
+// read it.
+//
+// Mapping to the PLAN.md usage_daily table: the counters are those of
+// model.UsageCounters (PLAN.md's accepted, delivered, bounced and
+// complained, plus messages, rejected, suppressed, size_bytes, sent and
+// deferred); storage_bytes is added with the mailbox storage snapshot.
+// messages and message_events gain a metered_at column that marks the rows
+// already counted.
+type UsageStore interface {
+	// MeterUsage counts up to limit messages and up to limit events that
+	// were not metered yet into the usage record and marks them metered, in
+	// one atomic step: a message adds to Messages and SizeBytes on the UTC
+	// day of its CreatedAt, an event adds to its counter
+	// (model.UsageCounters.CountEvent) on the UTC day of its OccurredAt,
+	// both under the message's stream. Every message and event is counted
+	// exactly once, however often MeterUsage runs and however many callers
+	// run it at once (concurrent calls skip each other's rows). Oldest rows
+	// are metered first. It serves the usage aggregator, a platform worker,
+	// and spans every organization (inside InTenantTx it only meters that
+	// organization's rows). Errors: ErrInvalid for limit <= 0 or a zero now.
+	MeterUsage(ctx context.Context, now time.Time, limit int) (model.MeterResult, error)
+	// ListUsage returns orgID's rows within filter, ordered by day, then
+	// stream. Days and streams without traffic have no row. Errors:
+	// ErrInvalid when filter is invalid (model.UsageFilter.Validate).
+	ListUsage(ctx context.Context, orgID model.OrgID, filter model.UsageFilter) ([]model.UsageDay, error)
+}
+
+// MaxPurgeBatch bounds the candidates one ListPurgeableBodies call
+// returns.
+const MaxPurgeBatch = 10000
+
+// RetentionStore finds and records the purge of message bodies whose
+// retention has passed (docs/COMPLIANCE.md §3). The body itself lives in the
+// BlobStore; the purge job deletes it there first and then records the
+// purge here, so a crash between the two steps leaves a candidate that the
+// next pass finishes and a body is never orphaned.
+//
+// Mapping to the PLAN.md tables: organizations gains tx_body_purge_days
+// (0 to model.MaxBodyRetentionDays, default model.DefaultTxBodyPurgeDays)
+// and messages gains body_purged_at; a purged message has no blob_key. The
+// per-organization retention is not part of model.Organization yet: it is
+// set in the database until a settings API exposes it (the memory driver
+// has SetTxBodyPurgeDays for tests).
+type RetentionStore interface {
+	// ListPurgeableBodies returns up to limit messages that still have a
+	// body (BlobKey set) and whose body is due at now (model.BodyPurgeDue
+	// with the organization's transactional retention): the retention
+	// passed and no recipient is queued or deferred, or
+	// model.MaxBodyRetentionDays passed whatever the recipients' states.
+	// Oldest first (by CreatedAt, then ID). It locks and changes nothing, so
+	// concurrent callers may list the same candidates; the purge is
+	// idempotent. It serves the purge job, a platform worker, and spans
+	// every organization (inside InTenantTx it only lists that
+	// organization's messages). At most MaxPurgeBatch are returned.
+	// Errors: ErrInvalid for limit <= 0 or a zero now.
+	ListPurgeableBodies(ctx context.Context, now time.Time, limit int) ([]model.PurgeCandidate, error)
+	// MarkBodyPurged records that the body blobKey of a message of orgID
+	// was deleted: BlobKey becomes empty and BodyPurgedAt now. It applies
+	// only while the message still points at blobKey, so it is idempotent:
+	// a message already purged (or pointing elsewhere) is left unchanged
+	// and nil is returned. Errors: ErrNotFound when the message does not
+	// exist in orgID; ErrInvalid for an empty blobKey or a zero now.
+	MarkBodyPurged(ctx context.Context, orgID model.OrgID, id model.MessageID, blobKey string, now time.Time) error
+}
+
+// MaxFeedbackPurgeBatch bounds the reports one PurgeFeedbackReports call
+// deletes.
+const MaxFeedbackPurgeBatch = 10000
+
+// FeedbackStore keeps the DMARC aggregate and SMTP TLS reports ingested
+// for an organization's sending domains (docs/DELIVERABILITY.md §7,
+// tenant data under row-level security): one header per report and its
+// aggregated rows (DMARC: per source IP; TLS: per policy and result type),
+// dated by the UTC day the report's period begins. The contract suite is
+// porttest.RunFeedbackStoreSuite.
+type FeedbackStore interface {
+	// PutDMARCReport stores a DMARC report header (Kind ReportDMARC) and
+	// its rows atomically. Errors: ErrConflict when the domain already has
+	// a report of the kind with the same Reporter and ReportID (the
+	// idempotency key) or the ID exists; ErrNotFound when the domain does
+	// not exist in orgID; ErrInvalid for a malformed header, more than
+	// model.MaxReportRows rows, a row with an invalid IP, a negative count
+	// or pass counts above Messages.
+	PutDMARCReport(ctx context.Context, orgID model.OrgID, r model.FeedbackReport, rows []model.DMARCRow) error
+	// PutTLSReport stores a TLS report header (Kind ReportTLSRPT) and its
+	// rows atomically. Errors as PutDMARCReport (a row needs a policy and
+	// a result type).
+	PutTLSReport(ctx context.Context, orgID model.OrgID, r model.FeedbackReport, rows []model.TLSRow) error
+	// CountFeedbackReports returns how many reports of the domain were
+	// received at or after since (the per-domain daily quota).
+	CountFeedbackReports(ctx context.Context, orgID model.OrgID, domainID model.DomainID, since time.Time) (int, error)
+	// FeedbackStats returns the number of reports of kind whose day is in
+	// q's range, and up to maxReporters distinct reporters (sorted).
+	FeedbackStats(ctx context.Context, orgID model.OrgID, kind model.ReportKind, q model.FeedbackQuery, maxReporters int) (int64, []string, error)
+	// DMARCDays returns the per-day totals of the domain's DMARC rows in q's
+	// range (SourceIP unset), oldest first, at most q.Limit.
+	DMARCDays(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery) ([]model.DMARCRow, error)
+	// DMARCSources returns, per day of q's range, the sums per source IP:
+	// at most perDay IPs per day (most messages first, then IP), days
+	// oldest first, at most q.Limit rows in all.
+	DMARCSources(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery, perDay int) ([]model.DMARCRow, error)
+	// TLSResults returns the sums per day, policy type and result type of
+	// the domain's TLS rows in q's range, ordered by day, policy type and
+	// result type, at most q.Limit.
+	TLSResults(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery) ([]model.TLSRow, error)
+	// PurgeFeedbackReports deletes up to limit reports (with their rows)
+	// whose day is before before, across every organization (inside
+	// InTenantTx only that organization's), and returns how many it
+	// deleted. Errors: ErrInvalid for limit <= 0 or above
+	// MaxFeedbackPurgeBatch, or a zero before.
+	PurgeFeedbackReports(ctx context.Context, before time.Time, limit int) (int, error)
+}
+
+// DNSConnectionStore persists DNS provider connections (ADR-016,
+// PLAN.md §3 dns_provider_connections): one per domain, its credentials
+// sealed by the caller. The contract suite is
+// porttest.RunDNSConnectionStoreSuite.
+type DNSConnectionStore interface {
+	// CreateDNSConnection stores a new connection (model.CheckDNSConnection
+	// rules). Errors: ErrConflict when the domain already has a connection or
+	// the ID exists; ErrNotFound when the domain does not exist in orgID;
+	// ErrInvalid for a malformed connection.
+	CreateDNSConnection(ctx context.Context, orgID model.OrgID, c model.DNSConnection) error
+	// GetDNSConnection returns the connection of a domain. Errors:
+	// ErrNotFound.
+	GetDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DNSConnection, error)
+	// ListDNSConnections lists the organization's connections, newest first.
+	ListDNSConnections(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.DNSConnection], error)
+	// UpdateDNSConnectionState records the outcome of a provider call on
+	// connection id and returns the updated connection. It is keyed by the
+	// connection, not the domain, so the outcome of a call made with a
+	// connection that was since deleted and replaced is never written onto
+	// the replacement. A zero AppliedAt keeps LastAppliedAt. Errors:
+	// ErrNotFound (also for a deleted connection); ErrInvalid for an
+	// invalid state.
+	UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, s model.DNSConnectionState) (model.DNSConnection, error)
+	// DeleteDNSConnection deletes the connection of a domain (and with it
+	// the sealed credentials). Errors: ErrNotFound.
+	DeleteDNSConnection(ctx context.Context, orgID model.OrgID, domainID model.DomainID) error
+	// AcquireDNSApplyLease gives holder the apply lease of a domain until
+	// now+ttl, so that one apply at a time writes to the domain's zone
+	// across replicas. The lease is per domain (it outlives a replaced
+	// connection). A free or expired lease is taken; holder's own lease is
+	// extended. Errors: ErrConflict while another holder's lease is live;
+	// ErrNotFound for a domain not in orgID; ErrInvalid for a holder that
+	// is empty or longer than 64 bytes, or ttl <= 0.
+	AcquireDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string, now time.Time, ttl time.Duration) error
+	// ReleaseDNSApplyLease ends holder's lease of a domain. Releasing a
+	// lease holder does not hold (expired and taken over, or never taken)
+	// changes nothing and is not an error.
+	ReleaseDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string) error
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
-	Organizations OrganizationStore
-	Credentials   CredentialStore
-	Domains       DomainStore
-	Suppressions  SuppressionStore
-	Messages      MessageStore
-	Idempotency   IdempotencyStore
-	Audit         AuditStore
-	Outbox        OutboxStore
-	Webhooks      WebhookStore
+	Organizations  OrganizationStore
+	Credentials    CredentialStore
+	Domains        DomainStore
+	Suppressions   SuppressionStore
+	Messages       MessageStore
+	Idempotency    IdempotencyStore
+	Audit          AuditStore
+	Outbox         OutboxStore
+	Webhooks       WebhookStore
+	Usage          UsageStore
+	DNSConnections DNSConnectionStore
+	Retention      RetentionStore
+	Feedback       FeedbackStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -442,7 +635,10 @@ type Transactor interface {
 	// organization, and a platform-wide write (AddGlobalSuppression,
 	// RemoveGlobalSuppression), fails with ErrNotFound and changes nothing;
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
-	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries) only see
+	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries,
+	// UsageStore.MeterUsage, RetentionStore.ListPurgeableBodies,
+	// DomainStore.ClaimDomainChecks and DomainStore.ListDKIMRotationDue)
+	// only see
 	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores
 	// it is given, must not keep them after it returns, and must not call
@@ -456,8 +652,9 @@ const MaxBlobKeyLength = 256
 
 // BlobStore keeps raw message content (assembled MIME) out of the ledger:
 // MessageStore records only metadata and model.Message.BlobKey points here.
-// Production uses S3-compatible object storage with server-side encryption;
-// the memory driver serves tests and local development. Blobs are immutable
+// Production uses S3-compatible object storage (content encrypted
+// client-side per blob) or PostgreSQL; the memory driver serves tests and
+// local development. Blobs are immutable
 // once written. The contract suite is porttest.RunBlobStoreSuite.
 //
 // Keys are chosen by the caller (the message ID for raw MIME), contain only
@@ -502,15 +699,77 @@ type Dispatcher interface {
 // example org_id || resource_id. Encrypting the same plaintext twice yields
 // different ciphertexts (fresh data key and nonce). The contract suite is
 // porttest.RunKeyManagerSuite.
+// MaxKeyPlaintextBytes bounds what a KeyManager seals. Envelope encryption
+// protects small secrets (API key secrets, DKIM private keys, TOTP and
+// webhook secrets, DNS provider credentials), never message content, so a
+// larger plaintext is a caller bug or a hostile input.
+const MaxKeyPlaintextBytes = 64 << 10
+
 type KeyManager interface {
-	// Encrypt seals plaintext (which may be empty) bound to associatedData.
-	// Errors: ErrUnavailable when the KMS cannot be reached.
+	// Encrypt seals plaintext (which may be empty, at most
+	// MaxKeyPlaintextBytes) bound to associatedData. Errors: ErrInvalid for
+	// a larger plaintext; ErrUnavailable when the KMS cannot be reached.
 	Encrypt(ctx context.Context, plaintext, associatedData []byte) ([]byte, error)
 	// Decrypt opens ciphertext and returns the original plaintext. Errors:
 	// ErrInvalid when the ciphertext is corrupt, truncated, sealed by
 	// another key, or associatedData does not match; ErrUnavailable when the
 	// KMS cannot be reached.
 	Decrypt(ctx context.Context, ciphertext, associatedData []byte) ([]byte, error)
+}
+
+// DNSCredentialField describes one credential field of a DNS provider.
+type DNSCredentialField struct {
+	// Name is the JSON field name ("api_token").
+	Name string
+	// Description says what to paste and which permissions it needs.
+	Description string
+	// Required reports whether the field must be set.
+	Required bool
+}
+
+// DNSProviderInfo describes a supported DNS provider.
+type DNSProviderInfo struct {
+	// Name is the provider name used in connections ("cloudflare").
+	Name string
+	// Title is the human-readable name ("Cloudflare").
+	Title string
+	// Fields are the credential fields, in display order.
+	Fields []DNSCredentialField
+}
+
+// DNSZoneClient reads and writes one provider account's zones with the
+// credentials it was opened with. Writes are per record (exact-match
+// delete, append), never whole-set replacement: libdns providers disagree on
+// set semantics, and a set write could remove a customer's own records. Implementations never include provider
+// response text or credentials in their errors: failures are
+// *model.DNSProviderError (or the context's error). The contract suite is
+// porttest.RunDNSZoneClientSuite.
+type DNSZoneClient interface {
+	// GetRecords returns every record of zone (any type), names as FQDNs.
+	GetRecords(ctx context.Context, zone string) ([]model.ZoneRecord, error)
+	// DeleteRecords deletes each record that exactly matches (name, type,
+	// value and, for MX, priority) one in zone; records that do not exist
+	// are ignored and nothing else is touched. A nil error means the
+	// records are gone: drivers whose provider can report a delete it did
+	// not make check by reading the zone again. Errors: ErrInvalid for a
+	// record outside zone or an unsupported type; a *model.DNSProviderError
+	// with DNSErrIncomplete when a record is still there afterwards.
+	DeleteRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
+	// AppendRecords adds records to zone next to the existing ones of the
+	// same name and type. Errors: ErrInvalid for a record outside zone or
+	// an unsupported type (only TXT, CNAME and MX are written).
+	AppendRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
+}
+
+// DNSProviders is the registry of DNS provider drivers (libdns behind the
+// port). The composition root decides which providers are enabled.
+type DNSProviders interface {
+	// Providers lists the enabled providers, sorted by name.
+	Providers() []DNSProviderInfo
+	// Open validates credentials for provider and returns a client. It makes
+	// no network call. Errors: ErrInvalid for an unknown provider or
+	// malformed credentials (the message never echoes a value).
+	Open(provider string, credentials map[string]string) (DNSZoneClient, error)
 }
 
 // Resolver performs DNS lookups for verification and recipient checks
@@ -605,6 +864,112 @@ type RateLimiter interface {
 	Allow(ctx context.Context, key string, limit RateLimit, n int) (RateDecision, error)
 }
 
+// ReputationStore keeps the shared sending-reputation state
+// (docs/DELIVERABILITY.md §4–§5): rolling delivery outcomes per subject,
+// circuit breakers, and hourly send volume per organization. It is shared
+// by every replica (Valkey in production), so a breaker tripped from one
+// replica's delivery results pauses sends on all of them. Callers pass
+// every time; drivers read no clock. The contract suite is
+// porttest.RunReputationStoreSuite.
+//
+// Errors: ErrInvalid for an invalid subject, negative counts or a
+// non-positive window or limit; ErrUnavailable when the backend is down
+// (the policy gates then fail closed).
+type ReputationStore interface {
+	// AddOutcomes adds c to s's minute and hour buckets of at. Buckets
+	// expire on their own: minute buckets after ReputationMinuteRetention,
+	// hour buckets after ReputationHourRetention.
+	AddOutcomes(ctx context.Context, s model.ReputationSubject, at time.Time, c model.OutcomeCounts) error
+	// Counts sums s's outcomes over the window ending at now: the minute
+	// buckets of the last window when window <= time.Hour, otherwise the
+	// hour buckets that overlap it (whole hours).
+	Counts(ctx context.Context, s model.ReputationSubject, now time.Time, window time.Duration) (model.OutcomeCounts, error)
+	// GetBreaker returns s's breaker; model.ClosedBreaker(s) (Version 0)
+	// when none is stored.
+	GetBreaker(ctx context.Context, s model.ReputationSubject) (model.Breaker, error)
+	// SwapBreaker stores next when the stored version equals next.Version
+	// (0: none stored) and returns it with the new version. swapped is
+	// false, and nothing changes, when another writer got there first.
+	// An open breaker that does not require review is listed by
+	// DueBreakers from its CooldownUntil; every other state is not.
+	SwapBreaker(ctx context.Context, next model.Breaker) (stored model.Breaker, swapped bool, err error)
+	// ListBreakers returns the stored breakers of org's subjects
+	// (organization, domain and volume scopes), at most
+	// model.MaxBreakersPerOrg, in key order.
+	ListBreakers(ctx context.Context, org model.OrgID) ([]model.Breaker, error)
+	// DueBreakers returns up to limit subjects whose open breaker's
+	// cool-down ended at or before now, earliest first.
+	DueBreakers(ctx context.Context, now time.Time, limit int) ([]model.ReputationSubject, error)
+	// AdmitVolume adds n recipients to org's hour of at unless limit > 0
+	// and the hour's total would exceed it (then nothing is added and
+	// allowed is false). total is the hour's total after the call.
+	// Hours expire after ReputationVolumeRetention.
+	AdmitVolume(ctx context.Context, org model.OrgID, at time.Time, n, limit int64) (allowed bool, total int64, err error)
+	// HourlyVolumes returns org's volume for each hour from the hour of
+	// from (inclusive) to the hour of to (exclusive), oldest first; at most
+	// ReputationMaxHours hours.
+	HourlyVolumes(ctx context.Context, org model.OrgID, from, to time.Time) ([]int64, error)
+}
+
+// Reputation retention and bounds.
+const (
+	// ReputationMinuteRetention is how long a minute bucket lives.
+	ReputationMinuteRetention = 2 * time.Hour
+	// ReputationHourRetention is how long an hour bucket lives (the 24 h
+	// window plus the previous UTC day for the warmup decision).
+	ReputationHourRetention = 50 * time.Hour
+	// ReputationVolumeRetention is how long an hourly volume lives (the
+	// 7-day baseline plus a day).
+	ReputationVolumeRetention = 8 * 24 * time.Hour
+	// ReputationMaxHours bounds HourlyVolumes and an hour-bucket Counts.
+	ReputationMaxHours = 8 * 24
+)
+
+// EgressStore is the egress IP inventory (PLAN.md §3 block 16): platform
+// data without a tenant. The PostgreSQL driver reaches it only through
+// SECURITY DEFINER functions; concord_app holds no grant on the tables.
+// The contract suite is porttest.RunEgressStoreSuite.
+type EgressStore interface {
+	// ListEgressIPs returns the inventory ordered by pool, then IP; at
+	// most model.MaxEgressIPs.
+	ListEgressIPs(ctx context.Context) ([]model.EgressIP, error)
+	// PutEgressIP inserts ip, or updates the IP with the same address
+	// (keeping its stored ID). Times are stored at microsecond precision
+	// and StageDay as a date. Errors: ErrInvalid (model.EgressIP.Validate,
+	// or no ID); ErrConflict when another IP has the hostname.
+	PutEgressIP(ctx context.Context, ip model.EgressIP) error
+	// DecideWarmup records the warmup decision of day for the IP id: the
+	// stage moves from fromStage to toStage and the status becomes status,
+	// only while the stored stage is fromStage and StageDay is before day,
+	// so concurrent deciders decide each day once. The decision and the
+	// day's outcomes are kept in the warmup history. decided is false when
+	// the IP was already decided for day or changed meanwhile. Errors:
+	// ErrInvalid for a negative stage, an invalid status or a zero day.
+	DecideWarmup(ctx context.Context, d model.WarmupDecision) (decided bool, err error)
+}
+
+// BlocklistResult is the answer of one DNS blocklist for one IP.
+type BlocklistResult struct {
+	// IP is the checked address.
+	IP netip.Addr
+	// List is the list's label (never a secret such as a query key).
+	List string
+	// Listed reports a listing.
+	Listed bool
+	// Failed reports that the list could not answer (timeout, refused
+	// query, unexpected answer): neither listed nor clean.
+	Failed bool
+	// Detail explains a listing or failure (no secrets).
+	Detail string
+}
+
+// BlocklistChecker checks IPs against the configured DNS blocklists
+// (internal/platform/dnsbl in production).
+type BlocklistChecker interface {
+	// CheckBlocklists checks every IP against every list.
+	CheckBlocklists(ctx context.Context, ips []netip.Addr) []BlocklistResult
+}
+
 // ScanResult is the verdict of a content scan.
 type ScanResult struct {
 	// Clean reports whether no threat was found.
@@ -621,6 +986,29 @@ type Scanner interface {
 	// ErrUnavailable when the scanner cannot be reached; ErrInvalid when the
 	// content exceeds the scanner's limits.
 	Scan(ctx context.Context, r io.Reader) (ScanResult, error)
+}
+
+// ContentScore is the verdict of an external content scorer.
+type ContentScore struct {
+	// Score is the spam score (Rspamd scale: 0 is clean, higher is
+	// spammier; it may be negative for trusted content).
+	Score float64
+	// Symbols names the scorer rules that matched (for example
+	// "MISSING_MID"), at most model.MaxContentSymbols, sorted. Never
+	// message content.
+	Symbols []string
+}
+
+// ContentScorer scores a message for spam with an external engine (Rspamd
+// in production; ADR-023 policy v2). It is optional: the core runs without
+// one, and the built-in content lint applies either way. The contract
+// suite is porttest.RunContentScorerSuite.
+type ContentScorer interface {
+	// Score scores content, a complete RFC 5322 message. Errors:
+	// ErrUnavailable when the scorer cannot be reached, answers badly or
+	// its circuit is open; ErrInvalid when content exceeds the scorer's
+	// size limit.
+	Score(ctx context.Context, content []byte) (ContentScore, error)
 }
 
 // IDGenerator creates unique, time-ordered identifiers.

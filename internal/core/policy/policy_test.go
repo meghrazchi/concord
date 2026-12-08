@@ -136,6 +136,8 @@ type env struct {
 	sups    *fakeSuppressions
 	limiter ports.RateLimiter
 	scanner *fakeScanner
+	rep     *fakeReputation
+	warmup  *fakeWarmup
 	clock   *clock.Manual
 	cfg     policy.Config
 }
@@ -151,17 +153,24 @@ func newEnv() *env {
 		sups:    &fakeSuppressions{list: map[string]bool{}},
 		limiter: ratememory.New(clk),
 		scanner: &fakeScanner{res: ports.ScanResult{Clean: true}},
+		rep:     &fakeReputation{breakers: map[string]model.Breaker{}},
+		warmup:  &fakeWarmup{},
 		clock:   clk,
 	}
 }
 
 func (e *env) engine(t *testing.T) *policy.Engine {
 	t.Helper()
-	en, err := policy.New(policy.Deps{
-		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
-	}, e.cfg, e.clock)
+	en, err := policy.New(e.deps(), e.cfg, e.clock)
 	require.NoError(t, err)
 	return en
+}
+
+func (e *env) deps() policy.Deps {
+	return policy.Deps{
+		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
+		Reputation: e.rep, Warmup: e.warmup,
+	}
 }
 
 func principal() model.Principal {
@@ -196,7 +205,8 @@ func TestGateOrder(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{
 		"binding", "domain", "alignment", "scope", "compliance", "suppression",
-		"trust_tier", "scan", "mcp_budget", "probation", "hourly_rate", "daily_quota",
+		"trust_tier", "breaker", "content_lint", "scan", "spam_score", "mcp_budget", "breaker_probe", "probation", "hourly_rate", "daily_quota",
+		"anomaly", "warmup",
 	}, newEnv().engine(t).Gates())
 }
 
@@ -408,6 +418,30 @@ func TestMCPBudget(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestMCPBudgetPerOAuthGrant: an OAuth access token is budgeted per grant,
+// so refresh rotation does not reset the budget, and each grant (another
+// user's or another client's) has its own.
+func TestMCPBudgetPerOAuthGrant(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.cfg.MCPHourlyBudget = 3
+	en := e.engine(t)
+	in := input()
+	in.Principal.Kind = model.CredentialMCP
+	in.Principal.CredentialID = ""
+	in.Principal.GrantID = "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+	in.Principal.UserID = "usr_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+	_, err := en.Evaluate(t.Context(), in)
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), in)
+	requireReason(t, err, reason.QuotaExceeded)
+
+	other := in
+	other.Principal.GrantID = "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2B"
+	_, err = en.Evaluate(t.Context(), other)
+	require.NoError(t, err, "another grant has its own budget")
+}
+
 func TestMCPBudgetDefault(t *testing.T) {
 	t.Parallel()
 	e := newEnv()
@@ -563,9 +597,9 @@ func TestGateMetrics(t *testing.T) {
 	e := newEnv()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
 	e.sups.list["bob@example.net"] = true
-	en, err := policy.New(policy.Deps{
-		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner, Meter: meter,
-	}, e.cfg, e.clock)
+	deps := e.deps()
+	deps.Meter = meter
+	en, err := policy.New(deps, e.cfg, e.clock)
 	require.NoError(t, err)
 	_, err = en.Evaluate(t.Context(), input())
 	require.NoError(t, err)
@@ -578,6 +612,9 @@ func TestGateMetrics(t *testing.T) {
 	got := map[string]string{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
+			if !strings.HasPrefix(m.Name, "concord_policy_") {
+				continue // content metrics: TestContentMetrics
+			}
 			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
 				gate, _ := dp.Attributes.Value("gate")
 				r, _ := dp.Attributes.Value("reason")
@@ -642,10 +679,9 @@ func TestDegradedDomain(t *testing.T) {
 			d.Status = model.DomainDegradedDNS
 			e.domains.byID[domID] = d
 			e.domains.checks = map[model.DomainID][]model.DNSCheck{domID: tc.checks}
-			en, err := policy.New(policy.Deps{
-				Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
-				Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"),
-			}, e.cfg, e.clock)
+			deps := e.deps()
+			deps.Meter = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+			en, err := policy.New(deps, e.cfg, e.clock)
 			require.NoError(t, err)
 			dec, err := en.Evaluate(t.Context(), input())
 			if tc.block != "" {
@@ -702,4 +738,78 @@ func TestWarnOnce(t *testing.T) {
 	e.Warn(policy.WarnDomainDNSDegraded)
 	e.Warn(policy.WarnDomainDNSDegraded)
 	assert.Equal(t, []policy.Warning{policy.WarnDomainDNSDegraded}, e.Warnings)
+}
+
+// TestComplianceGatePlatformUnsubscribe: with the platform's headers on,
+// marketing mail without any List-Unsubscribe passes (the delivery path
+// adds one-click headers); a half-set or broken header is still refused,
+// and without the platform's headers the gate refuses as before.
+func TestComplianceGatePlatformUnsubscribe(t *testing.T) {
+	t.Parallel()
+	g := policy.ComplianceGate{PlatformUnsubscribe: true}
+	off := policy.ComplianceGate{}
+	for _, tc := range []struct {
+		name       string
+		stream     model.Stream
+		list, post string
+		on, offOK  bool
+	}{
+		{"transactional without headers", model.StreamTransactional, "", "", true, true},
+		{"marketing without headers", model.StreamMarketing, "", "", true, false},
+		{"marketing with own one-click", model.StreamMarketing, "<https://u.acme.com/x>", policy.OneClickValue, true, true},
+		{"marketing with list only", model.StreamMarketing, "<https://u.acme.com/x>", "", false, false},
+		{"marketing with post only", model.StreamMarketing, "", policy.OneClickValue, false, false},
+		{"marketing with wrong post", model.StreamMarketing, "<https://u.acme.com/x>", "yes", false, false},
+		{"marketing with blank list", model.StreamMarketing, "   ", "", true, false},
+	} {
+		e := &policy.Evaluation{Input: policy.Input{Stream: tc.stream, ListUnsubscribe: tc.list, ListUnsubscribePost: tc.post}}
+		err := g.Check(t.Context(), e)
+		if tc.on {
+			require.NoError(t, err, tc.name)
+		} else {
+			requireReason(t, err, reason.ComplianceMissing)
+		}
+		err = off.Check(t.Context(), e)
+		if tc.offOK {
+			require.NoError(t, err, tc.name)
+		} else {
+			requireReason(t, err, reason.ComplianceMissing)
+		}
+		assert.Empty(t, e.Warnings, tc.name)
+	}
+}
+
+// TestEngineWiresPlatformUnsubscribe: marketing mail without its own
+// unsubscribe headers passes the compliance gate when the platform adds
+// them, and still passes every later gate, so the reputation gates hold
+// it like any other message.
+func TestEngineWiresPlatformUnsubscribe(t *testing.T) {
+	t.Parallel()
+	newEngine := func(e *env) *policy.Engine {
+		en, err := policy.New(e.deps(), policy.Config{PlatformUnsubscribe: true}, clock.NewManual(t0))
+		require.NoError(t, err)
+		return en
+	}
+	marketing := func() policy.Input {
+		in := input()
+		in.Stream = model.StreamMarketing
+		return in
+	}
+
+	e := newEnv()
+	d, err := newEngine(e).Evaluate(t.Context(), marketing())
+	require.NoError(t, err)
+	assert.Equal(t, 2, d.AcceptedCount())
+	assert.Equal(t, 1, e.rep.admitCall, "the anomaly gate counted the message")
+	assert.NotEmpty(t, e.warmup.pools, "the warmup gate saw the message")
+
+	e = newEnv()
+	e.rep.breakers[model.OrgSubject(orgID, model.StreamMarketing).Key()] = openBreaker(model.OrgSubject(orgID, model.StreamMarketing), model.CauseComplaintRate, t0.Add(time.Hour), false)
+	_, err = newEngine(e).Evaluate(t.Context(), marketing())
+	requireReason(t, err, reason.SendingPaused)
+
+	e = newEnv()
+	e.warmup.limited = true
+	_, err = newEngine(e).Evaluate(t.Context(), marketing())
+	requireReason(t, err, reason.RateLimited)
 }

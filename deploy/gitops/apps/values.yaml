@@ -1,0 +1,270 @@
+# The app-of-apps of one environment. The root Application of the
+# environment (deploy/gitops/bootstrap/<env>.yaml) renders this chart with
+# deploy/gitops/envs/<env>/apps.yaml. It is the single source of the
+# settings several charts must agree on: the environment name, the public
+# hosts and OAuth (docs/OPERATIONS.md "MCP OAuth authorization server").
+
+# dev, staging or prod (required).
+environment: ""
+
+# Where Argo CD reads this repository.
+repoURL: https://github.com/meghrazchi/concord.git
+targetRevision: main
+# Namespace of Argo CD and of every Application and AppProject.
+argocdNamespace: platform
+destinationServer: https://kubernetes.default.svc
+
+# Public hosts (empty: not served in this environment).
+hosts:
+  # REST API.
+  api: ""
+  # Console origin: /console/v1 and the OAuth authorization server.
+  console: ""
+  # MCP server (Streamable HTTP, RFC 9728 metadata, tool-calling REST).
+  mcp: ""
+  # One-click unsubscribe links (the edge role of concord-api).
+  unsubscribe: ""
+  # SMTP submission (465/587) name and certificate.
+  smtp: ""
+
+# The private Network of deploy/infra (scripts/helm-lint.sh compares it).
+# The charts derive from it every address-based rule: the PROXY protocol
+# peers of concord-smtp and Traefik (exactly the load balancers' /32), the
+# proxies concord-api believes (the pod network, where Traefik runs) and
+# the mail nodes' hostNetwork KumoMTA (the nodes subnet, one port only).
+network:
+  # Subnet of the servers and load balancers (modules/network nodes_subnet).
+  nodesSubnet: ""
+  # Pod network of the cluster (Cilium IPAM; Traefik's pod addresses).
+  podCIDR: ""
+  # Private address of each Hetzner load balancer on the Network
+  # (modules/load-balancers). Empty: no PROXY protocol is trusted.
+  loadBalancers:
+    ingress: ""
+    submission: ""
+
+# OAuth 2.1 for MCP clients. Turning it on sets, from the hosts above, the
+# three settings that must agree: the core's CONCORD_OAUTH_RESOURCES
+# (https://<mcp>/mcp), concord-api's CONCORD_OAUTH_ENABLED, and
+# concord-mcp's CONCORD_MCP_AUTHORIZATION_SERVER (https://<console>).
+# Sync waves apply them core first, then concord-api, then concord-mcp.
+# To turn it off, first set advertise: false (concord-mcp stops sending
+# clients to the issuer), sync, then set enabled: false.
+oauth:
+  enabled: false
+  advertise: true
+
+# Platform components: upstream charts pinned to an exact version, with
+# their values in deploy/gitops/platform/<name>.values.yaml and optional
+# per-environment overrides in deploy/gitops/envs/<env>/platform/<name>.values.yaml.
+# A lower wave syncs (and must be healthy) first.
+platform:
+  # The CNI and the Hetzner cloud controller come first: without them no
+  # node is Ready. The bootstrap installs both by hand with these values
+  # before Argo CD (docs/DEPLOYMENT.md); Argo CD adopts them.
+  cilium:
+    wave: -50
+    namespace: kube-system
+    repoURL: https://helm.cilium.io
+    chart: cilium
+    version: 1.20.5
+  hcloud-ccm:
+    wave: -50
+    namespace: kube-system
+    repoURL: https://charts.hetzner.cloud
+    chart: hcloud-cloud-controller-manager
+    version: 1.39.3
+  # CRDs of deploy/observability (PodMonitor, Probe, PrometheusRule).
+  prometheus-operator-crds:
+    wave: -45
+    namespace: monitoring
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: prometheus-operator-crds
+    version: 33.0.2
+  argo-cd:
+    wave: -40
+    namespace: platform
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-cd
+    version: 10.20.4
+  cert-manager:
+    wave: -40
+    namespace: platform
+    repoURL: https://charts.jetstack.io
+    chart: cert-manager
+    version: v1.21.3
+  trust-manager:
+    wave: -38
+    namespace: platform
+    repoURL: https://charts.jetstack.io
+    chart: trust-manager
+    version: v0.26.0
+  external-secrets:
+    wave: -40
+    namespace: platform
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    version: 2.15.0
+  kyverno:
+    wave: -40
+    namespace: platform
+    repoURL: https://kyverno.github.io/kyverno
+    chart: kyverno
+    version: 3.10.0
+  istio-base:
+    wave: -40
+    namespace: istio-system
+    repoURL: https://blob.istio.io/istio-release/charts
+    chart: base
+    version: 1.30.9
+  istiod:
+    wave: -35
+    namespace: istio-system
+    repoURL: https://blob.istio.io/istio-release/charts
+    chart: istiod
+    version: 1.30.9
+  istio-cni:
+    wave: -35
+    namespace: istio-system
+    repoURL: https://blob.istio.io/istio-release/charts
+    chart: cni
+    version: 1.30.9
+  ztunnel:
+    wave: -35
+    namespace: istio-system
+    repoURL: https://blob.istio.io/istio-release/charts
+    chart: ztunnel
+    version: 1.30.9
+  openbao:
+    wave: -35
+    namespace: platform
+    repoURL: https://openbao.github.io/openbao-helm
+    chart: openbao
+    version: 0.30.8
+  argo-rollouts:
+    wave: -35
+    namespace: platform
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    version: 2.43.12
+  keda:
+    wave: -35
+    namespace: platform
+    repoURL: https://kedacore.github.io/charts
+    chart: keda
+    version: 2.21.1
+  traefik:
+    wave: -35
+    namespace: traefik
+    repoURL: https://traefik.github.io/charts
+    chart: traefik
+    version: 43.1.0
+  cloudnative-pg:
+    wave: -35
+    namespace: concord-data
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: cloudnative-pg
+    version: 0.29.2
+  concord-db:
+    wave: -30
+    namespace: concord-data
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: cluster
+    version: 0.9.0
+  nats:
+    wave: -30
+    namespace: concord-data
+    repoURL: https://nats-io.github.io/k8s/helm/charts
+    chart: nats
+    version: 2.15.3
+  valkey:
+    wave: -30
+    namespace: concord-data
+    repoURL: https://valkey.io/valkey-helm
+    chart: valkey
+    version: 1.1.0
+  seaweedfs:
+    wave: -30
+    namespace: concord-data
+    repoURL: https://seaweedfs.github.io/seaweedfs/helm
+    chart: seaweedfs
+    version: 4.57.0
+  meilisearch:
+    wave: -30
+    namespace: concord-data
+    repoURL: https://meilisearch.github.io/meilisearch-kubernetes
+    chart: meilisearch
+    version: 0.42.0
+  # OpenTelemetry Collector agent and gateway running the committed
+  # configs of deploy/observability/collector (concord-observability holds
+  # their ConfigMaps), and the prober of the synthetic Probes.
+  otel-agent:
+    wave: -20
+    namespace: monitoring
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    version: 0.184.3
+  otel-gateway:
+    wave: -20
+    namespace: monitoring
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    version: 0.184.3
+  prometheus-blackbox-exporter:
+    wave: -20
+    namespace: monitoring
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: prometheus-blackbox-exporter
+    version: 12.1.0
+
+# Directories of this repository applied as plain manifests.
+manifests:
+  # Kyverno admission policies (their tests are excluded).
+  concord-policies:
+    wave: -30
+    namespace: platform
+    path: deploy/policies
+    exclude: "tests/*"
+  # deploy/observability (rules, probes, scrape, collector configs) with the
+  # environment's probe targets, built by kustomize.
+  concord-observability:
+    wave: -25
+    namespace: monitoring
+    path: deploy/gitops/envs/<env>/observability
+    kustomize: true
+
+# Charts of this repository. concord-platform holds the cluster-wide
+# resources the data stores and services need (namespaces, the
+# ClusterSecretStore, issuers and the internal CA, the data stores' TLS
+# certificates and credentials, analysis templates, default deny), so it
+# syncs after the operators and before the data stores; the services
+# follow in order.
+concord:
+  concord-platform:
+    wave: -32
+    namespace: platform
+    project: platform
+  concord-core:
+    wave: 0
+  concord-api:
+    wave: 1
+  concord-smtp:
+    wave: 1
+  concord-worker:
+    wave: 1
+  concord-mcp:
+    wave: 2
+
+# Per environment: which entries above are on (name: true), so a new
+# component is never deployed to an environment by accident.
+enabled: {}
+
+# Value files of each Concord chart, below deploy/gitops/envs/<env>/.
+# The core also reads the environment's egress inventory.
+valueFiles:
+  concord-platform: [concord-platform.values.yaml]
+  concord-core: [concord-core.values.yaml, egress-inventory.values.yaml]
+  concord-api: [concord-api.values.yaml]
+  concord-smtp: [concord-smtp.values.yaml]
+  concord-worker: [concord-worker.values.yaml]
+  concord-mcp: [concord-mcp.values.yaml]

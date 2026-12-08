@@ -1,0 +1,24 @@
+# gitleaks configuration: the default rules plus the secret files of
+# deploy/dns and deploy/infra (scripts/check-sops-encrypted.sh is the same
+# rule for the working tree).
+title = "concord"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "dnscontrol-creds-file"
+description = "DNSControl creds.json (DNS provider credentials); CI writes it at run time from OpenBao"
+path = '''(^|/)creds\.json$'''
+
+[[rules]]
+id = "talos-bootstrap-token"
+description = "Talos or Kubernetes bootstrap token outside SOPS"
+regex = '''(?i)(bootstraptoken|bootstrap_token)["']?\s*[:=]\s*["']?[a-z0-9]{6}\.[a-z0-9]{16}'''
+keywords = ["bootstraptoken", "bootstrap_token"]
+
+[[rules]]
+id = "base64-pem-private-key"
+description = "Base64-encoded PEM private key (Talos secrets bundle, talosconfig) outside SOPS"
+regex = '''(?i)\bkey["']?\s*[:=]\s*["']?LS0tLS1CRUdJTi[A-Za-z0-9+/=]{20,}'''
+keywords = ["ls0tls1crudjti"]

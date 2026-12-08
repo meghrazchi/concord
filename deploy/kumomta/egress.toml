@@ -1,7 +1,10 @@
 # Egress sources and pools for KumoMTA (docs/DELIVERABILITY.md §4.1,
-# ADR-008). Production values are generated from deploy/infra (one source per
-# egress IP, PTR <-> A <-> EHLO matching); this file is the development
-# default: one source without a bound address in every pool.
+# ADR-008). Production values are generated from the egress inventory
+# (deploy/kumomta/egress-inventory.json shape, mounted into concord-core from
+# the Helm values) with `concord-core egress render -file egress`: one source
+# per egress IP, PTR <-> A <-> EHLO matching, pool weights following each IP's
+# warmup stage. This file is the development default: one source without a
+# bound address in every pool.
 #
 # Pools named by concord-core: probation, tx, mkt; "dedicated" becomes
 # ded_<org id>, which deploy/infra adds per enterprise tenant.

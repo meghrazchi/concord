@@ -1,0 +1,35 @@
+# SeaweedFS: message content of the Mail Core (CONCORD_BLOB_DRIVER=s3,
+# docs/OPERATIONS.md "Object storage"). Objects are encrypted by the core
+# before upload. Replication across the three zones.
+global:
+  seaweedfs:
+    # mTLS between master, volume and filer (the chart's own cert-manager
+    # CA) and HTTPS on the S3 port: CONCORD_ENV=prod refuses http.
+    enableSecurity: true
+    enableReplication: true
+    replicationPlacement: "010"
+master:
+  replicas: 3
+volume:
+  replicas: 3
+filer:
+  replicas: 2
+  s3:
+    enabled: true
+    # HTTPS with a certificate of the concord-internal CA
+    # (concord-platform internalCA.serverCertificates seaweedfs-s3-tls),
+    # which every Concord pod trusts.
+    httpsPort: 8443
+    # One identity per client, limited to its bucket; the JSON comes from
+    # OpenBao (concord-platform dataSecrets seaweedfs-s3-config).
+    enableAuth: true
+    existingConfigSecret: seaweedfs-s3-config
+    # The bucket is code, never created by hand. The TTL is the lifecycle
+    # backstop above the 90-day retention ceiling (the body purge job deletes
+    # bodies first).
+    createBuckets:
+      - name: concord-blobs
+        anonymousRead: false
+        ttl: 100d
+s3:
+  tlsSecret: seaweedfs-s3-tls

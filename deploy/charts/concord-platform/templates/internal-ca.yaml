@@ -1,0 +1,110 @@
+{{- $ca := .Values.internalCA }}
+# Root of the internal CA: a self-signed issuer signs one CA certificate,
+# which then backs the concord-internal ClusterIssuer.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $ca.name }}-selfsigned
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $ca.name }}-ca
+  namespace: {{ $ca.namespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  isCA: true
+  commonName: Concord internal CA
+  secretName: {{ $ca.name }}-ca
+  duration: {{ $ca.duration }}
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ $ca.name }}-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $ca.name }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  ca:
+    secretName: {{ $ca.name }}-ca
+---
+# The CA certificate (never the key) in every namespace that trusts it.
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: {{ $ca.name }}-ca
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  sources:
+    - secret:
+        name: {{ $ca.name }}-ca
+        key: ca.crt
+  target:
+    configMap:
+      key: ca.crt
+    namespaceSelector:
+      matchLabels:
+        concord.io/trust-internal-ca: "true"
+{{- range $ca.serverCertificates }}
+---
+# Server certificate of a data store (renewed by cert-manager; the stores
+# reload it).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Values.dataNamespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  secretName: {{ .name }}
+  dnsNames:
+    {{- toYaml .dnsNames | nindent 4 }}
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ $ca.name }}
+{{- end }}
+{{- range $name, $s := .Values.dataSecrets }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.dataNamespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $.Values.secretStore.name }}
+  target:
+    name: {{ $name }}
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    {{- range $key, $property := $s.keys }}
+    - secretKey: {{ $key }}
+      remoteRef:
+        key: {{ $s.remoteKey | quote }}
+        property: {{ $property | quote }}
+    {{- end }}
+{{- end }}

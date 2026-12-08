@@ -1,0 +1,4 @@
+# The monitoring.coreos.com CRDs (PodMonitor, Probe, PrometheusRule,
+# ServiceMonitor) that deploy/observability is written in; the metrics
+# stack's operator reads them.
+{}

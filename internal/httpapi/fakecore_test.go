@@ -36,6 +36,10 @@ type fakeCore struct {
 	corev1connect.UnimplementedSuppressionServiceHandler
 	corev1connect.UnimplementedCredentialServiceHandler
 	corev1connect.UnimplementedWebhookServiceHandler
+	corev1connect.UnimplementedUsageServiceHandler
+	corev1connect.UnimplementedReputationServiceHandler
+	corev1connect.UnimplementedDNSProviderServiceHandler
+	corev1connect.UnimplementedFeedbackServiceHandler
 
 	mu    sync.Mutex
 	calls []recorded
@@ -179,6 +183,23 @@ func (f *fakeCore) VerifyDomain(_ context.Context, r *connect.Request[corev1.Ver
 	}}), nil
 }
 
+func (f *fakeCore) RotateDKIM(_ context.Context, r *connect.Request[corev1.RotateDKIMRequest]) (*connect.Response[corev1.RotateDKIMResponse], error) {
+	if err := f.record("RotateDKIM", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.RotateDKIMResponse{
+		Domain: testDomain(),
+		Keys: []*corev1.DKIMKey{
+			{
+				Selector: "c202601", Algorithm: "rsa-sha256", Status: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_ACTIVE,
+				CreateTime: timestamppb.New(fixedTime), ActivateTime: timestamppb.New(fixedTime),
+			},
+			{Selector: "c20260102", Algorithm: "rsa-sha256", Status: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_PENDING, CreateTime: timestamppb.New(fixedTime)},
+		},
+		Records: []*corev1.DNSRecord{testRecord()},
+	}), nil
+}
+
 func (f *fakeCore) CheckSuppression(_ context.Context, r *connect.Request[corev1.CheckSuppressionRequest]) (*connect.Response[corev1.CheckSuppressionResponse], error) {
 	if err := f.record("CheckSuppression", r.Header(), r.Msg); err != nil {
 		return nil, err
@@ -301,6 +322,10 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewSuppressionServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(f) },
 	} {
 		p, h := mount()
 		mux.Handle(p, h)
@@ -323,4 +348,16 @@ func newAPI(t *testing.T, mutate func(*httpapi.Options)) (*httpapi.API, *fakeCor
 		t.Fatal(err)
 	}
 	return api, f
+}
+
+func (f *fakeCore) GetUsage(_ context.Context, r *connect.Request[corev1.GetUsageRequest]) (*connect.Response[corev1.GetUsageResponse], error) {
+	if err := f.record("GetUsage", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	day := &corev1.UsageCounters{Messages: 2, Accepted: 5, SizeBytes: 300, Delivered: 4, Bounced: 1}
+	return connect.NewResponse(&corev1.GetUsageResponse{
+		StartDate: "2026-11-07", EndDate: "2026-12-06",
+		Days:   []*corev1.UsageDay{{Date: "2026-12-01", Stream: corev1.Stream_STREAM_TRANSACTIONAL, Counters: day}},
+		Totals: day,
+	}), nil
 }

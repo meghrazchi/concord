@@ -21,10 +21,14 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/transport"
+	"github.com/meghrazchi/concord/internal/core/unsubscribe"
 )
 
 // Name is the driver name.
@@ -36,6 +40,28 @@ const SandboxDomain = "sandbox.concord.dev"
 // ErrDeferred reports that at least one recipient was deferred; the outbox
 // entry is kept and retried. It matches model.ErrUnavailable.
 var ErrDeferred = fmt.Errorf("delivery: recipients deferred: %w", model.ErrUnavailable)
+
+// ErrContentExpired reports that the message's content was purged by the
+// body retention job (docs/COMPLIANCE.md §3) before every recipient was
+// delivered, or is gone from the blob store. It matches model.ErrNotFound:
+// a retry can never succeed, so the pending recipients are bounced with
+// ContentExpiredDetail.
+var ErrContentExpired = fmt.Errorf("delivery: message content expired before delivery: %w", model.ErrNotFound)
+
+// ContentExpiredDetail is the detail of the bounce recorded for a
+// recipient whose message content expired before delivery.
+const ContentExpiredDetail = "message content expired before delivery"
+
+// ErrNoUnsubscribe reports a marketing message without List-Unsubscribe
+// headers while the platform's one-click headers are not configured
+// (CONCORD_UNSUBSCRIBE_*): it never leaves the core (policy gate 10). It
+// matches model.ErrInvalid, so the pending recipients are bounced with
+// NoUnsubscribeDetail instead of retried.
+var ErrNoUnsubscribe = fmt.Errorf("delivery: marketing message without one-click unsubscribe headers: %w", model.ErrInvalid)
+
+// NoUnsubscribeDetail is the detail of the bounce recorded for a recipient
+// of a message refused with ErrNoUnsubscribe.
+const NoUnsubscribeDetail = "marketing message without one-click unsubscribe headers"
 
 // Signer signs a message for its domain (dkim.Signer).
 type Signer interface {
@@ -99,11 +125,19 @@ type Deps struct {
 	// AllowUnsigned sends live messages without DKIM when the domain has
 	// no active key (development only; production fails closed).
 	AllowUnsigned bool
+	// Unsubscribe adds the platform's RFC 8058 one-click headers to
+	// marketing mail that carries no List-Unsubscribe of its own; such a
+	// message is then signed and sent once per recipient, each with its own
+	// token. Nil refuses such messages with ErrNoUnsubscribe.
+	Unsubscribe *unsubscribe.Headers
+	// Meter records concord_tx_e2e_duration_seconds; nil records nothing.
+	Meter metric.Meter
 }
 
 // Dispatcher is the inline ports.Dispatcher.
 type Dispatcher struct {
-	d Deps
+	d   Deps
+	e2e metric.Float64Histogram
 }
 
 var _ ports.Dispatcher = (*Dispatcher)(nil)
@@ -117,7 +151,18 @@ func New(d Deps) (*Dispatcher, error) {
 	if d.MaxMessageBytes <= 0 {
 		d.MaxMessageBytes = 26214400
 	}
-	return &Dispatcher{d: d}, nil
+	meter := d.Meter
+	if meter == nil {
+		meter = noop.NewMeterProvider().Meter("delivery")
+	}
+	e2e, err := meter.Float64Histogram("concord_tx_e2e_duration_seconds", metric.WithUnit("s"),
+		metric.WithDescription("Transactional messages from intake to the handoff to the next MTA (KumoMTA "+
+			"injection, or the receiving server's acceptance with the smtp transport); retries after a "+
+			"remote deferral and sandbox messages are not measured."))
+	if err != nil {
+		return nil, fmt.Errorf("delivery: metrics: %w", err)
+	}
+	return &Dispatcher{d: d, e2e: e2e}, nil
 }
 
 // pending returns the recipients still waiting for delivery.
@@ -130,7 +175,7 @@ func pending(m *model.Message) []string {
 // positions in m.Recipients.
 func pendingAt(m *model.Message) (emails []string, positions []int) {
 	for i, r := range m.Recipients {
-		if r.Status == model.RecipientQueued || r.Status == model.RecipientDeferred {
+		if r.Status.Pending() {
 			emails = append(emails, r.Email)
 			positions = append(positions, i)
 		}
@@ -166,24 +211,25 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 	if len(to) == 0 {
 		return nil, nil
 	}
-	cred, err := d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID)
-	if err != nil {
-		return nil, fmt.Errorf("delivery: loading credential: %w", err)
+	// A message submitted without a credential (an OAuth access token, or
+	// the platform's identity mail) is live: only sandbox keys make
+	// sandbox messages.
+	cred := model.Credential{Kind: model.CredentialLive}
+	if m.CredentialID != "" {
+		if cred, err = d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID); err != nil {
+			return nil, fmt.Errorf("delivery: loading credential: %w", err)
+		}
 	}
-	content, err := d.load(ctx, orgID, m.BlobKey)
+	content, err := d.load(ctx, &m)
 	if err != nil {
 		return nil, err
 	}
-	signed, domain, err := d.sign(ctx, &m, content, cred.Kind == model.CredentialTest)
+	domain, err := d.d.Domains.GetDomain(ctx, m.OrgID, m.DomainID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("delivery: loading domain: %w", err)
 	}
-	var events []model.Event
-	if cred.Kind == model.CredentialTest {
-		events, err = d.sandbox(ctx, &m, to)
-	} else {
-		events, err = d.live(ctx, &m, domain, signed)
-	}
+	sandbox := cred.Kind == model.CredentialTest
+	events, err := d.send(ctx, &m, domain, content, to, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +238,59 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 	if err := d.d.Messages.AppendEvents(rctx, orgID, events); err != nil {
 		return nil, fmt.Errorf("delivery: appending events: %w", err)
 	}
+	if !sandbox {
+		d.observeHandoff(ctx, &m, events)
+	}
 	return events, nil
+}
+
+// observeHandoff records the end-to-end time of a transactional message
+// whose attempt handed at least one recipient to the next MTA (the SLI of
+// the transactional end-to-end SLO, SECURITY_AND_OBSERVABILITY.md Part IV).
+// A message any recipient of which a receiving server deferred before is
+// not measured: its time is the remote retry schedule, not Concord's.
+func (d *Dispatcher) observeHandoff(ctx context.Context, m *model.Message, events []model.Event) {
+	if m.Stream != model.StreamTransactional || m.CreatedAt.IsZero() {
+		return
+	}
+	for _, r := range m.Recipients {
+		if r.Status == model.RecipientDeferred {
+			return
+		}
+	}
+	for i := range events {
+		if events[i].Type == model.EventSent || events[i].Type == model.EventDelivered {
+			d.e2e.Record(ctx, max(d.d.Clock.Now().Sub(m.CreatedAt), 0).Seconds())
+			return
+		}
+	}
+}
+
+// send signs and hands over m to the pending recipients to and returns one
+// event per outcome. Marketing mail without its own List-Unsubscribe is
+// sent per recipient, each copy with its own one-click headers; sandbox
+// mail is only signed and simulated.
+func (d *Dispatcher) send(ctx context.Context, m *model.Message, domain model.Domain, content []byte,
+	to []string, sandbox bool,
+) ([]model.Event, error) {
+	switch {
+	case !sandbox && m.Stream == model.StreamMarketing && !unsubscribe.HasListUnsubscribe(content):
+		if d.d.Unsubscribe == nil {
+			return nil, ErrNoUnsubscribe
+		}
+		return d.liveEach(ctx, m, domain, content)
+	case sandbox:
+		if _, err := d.sign(ctx, m, domain, content, true); err != nil {
+			return nil, err
+		}
+		return d.sandbox(ctx, m, to)
+	default:
+		signed, err := d.sign(ctx, m, domain, content, false)
+		if err != nil {
+			return nil, err
+		}
+		return d.live(ctx, m, domain.Name, signed)
+	}
 }
 
 // recordReserve is the most of a caller's deadline kept back from the
@@ -241,11 +339,19 @@ func hasLaterEvent(events []model.Event, e *model.Event) bool {
 	return false
 }
 
-func (d *Dispatcher) load(ctx context.Context, orgID model.OrgID, key string) ([]byte, error) {
-	if key == "" {
+// load reads m's content. Content that was purged, or that the blob store
+// no longer has, is ErrContentExpired.
+func (d *Dispatcher) load(ctx context.Context, m *model.Message) ([]byte, error) {
+	if m.BlobKey == "" {
+		if !m.BodyPurgedAt.IsZero() {
+			return nil, ErrContentExpired
+		}
 		return nil, fmt.Errorf("delivery: message has no content: %w", model.ErrNotFound)
 	}
-	rc, err := d.d.Blobs.Get(ctx, orgID, key)
+	rc, err := d.d.Blobs.Get(ctx, m.OrgID, m.BlobKey)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, ErrContentExpired
+	}
 	if err != nil {
 		return nil, fmt.Errorf("delivery: opening content: %w", err)
 	}
@@ -264,23 +370,18 @@ func (d *Dispatcher) load(ctx context.Context, orgID model.OrgID, key string) ([
 	return b, nil
 }
 
-// sign returns the signed message and the name of its verified sending
-// domain.
-func (d *Dispatcher) sign(ctx context.Context, m *model.Message, content []byte, sandbox bool) ([]byte, string, error) {
-	domain, err := d.d.Domains.GetDomain(ctx, m.OrgID, m.DomainID)
-	if err != nil {
-		return nil, "", fmt.Errorf("delivery: loading domain: %w", err)
-	}
+// sign returns content signed for the message's verified sending domain.
+func (d *Dispatcher) sign(ctx context.Context, m *model.Message, domain model.Domain, content []byte, sandbox bool) ([]byte, error) {
 	signed, err := d.d.Signer.Sign(ctx, m.OrgID, domain, content)
 	switch {
 	case err == nil:
-		return signed, domain.Name, nil
+		return signed, nil
 	case errors.Is(err, dkim.ErrNoActiveKey) && (sandbox || d.d.AllowUnsigned):
 		d.d.Logger.WarnContext(ctx, "sending without dkim signature",
 			"message_id", string(m.ID), "domain_id", string(m.DomainID))
-		return content, domain.Name, nil
+		return content, nil
 	default:
-		return nil, "", fmt.Errorf("delivery: dkim: %w", err)
+		return nil, fmt.Errorf("delivery: dkim: %w", err)
 	}
 }
 
@@ -301,7 +402,8 @@ var outcomeEvent = map[transport.Outcome]model.EventType{
 	transport.OutcomeBounced:  model.EventBounced,
 }
 
-func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, msg []byte) ([]model.Event, error) {
+// envelope returns the envelope of m's pending recipients.
+func (d *Dispatcher) envelope(ctx context.Context, m *model.Message, domain string) (transport.Envelope, error) {
 	to, positions := pendingAt(m)
 	env := transport.Envelope{
 		From: m.From, To: to, OrgID: m.OrgID, MessageID: m.ID, Stream: m.Stream, Positions: positions, Domain: domain,
@@ -309,9 +411,17 @@ func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, 
 	if d.d.Organizations != nil {
 		org, err := d.d.Organizations.GetOrganization(ctx, m.OrgID)
 		if err != nil {
-			return nil, fmt.Errorf("delivery: loading organization: %w", err)
+			return transport.Envelope{}, fmt.Errorf("delivery: loading organization: %w", err)
 		}
 		env.Tier = org.TrustTier
+	}
+	return env, nil
+}
+
+func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, msg []byte) ([]model.Event, error) {
+	env, err := d.envelope(ctx, m, domain)
+	if err != nil {
+		return nil, err
 	}
 	sctx, cancel := sendContext(ctx)
 	results, err := d.d.Transport.Send(sctx, env, msg)
@@ -319,7 +429,62 @@ func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, 
 	if err != nil {
 		return nil, fmt.Errorf("delivery: transport: %w", err)
 	}
-	ctx, cancel = recordContext(ctx)
+	return d.record(ctx, m, results)
+}
+
+// transportDeferredDetail is the detail of the deferral recorded for the
+// recipients a per-recipient send did not reach because the transport
+// failed after earlier recipients of the same attempt were sent.
+const transportDeferredDetail = "transport unavailable; retrying"
+
+// liveEach sends a marketing message without its own List-Unsubscribe once
+// per pending recipient, each copy with the platform's one-click headers
+// naming that recipient (RFC 8058) and signed with DKIM over them. A
+// transport or signing failure before the first send fails the attempt
+// like live; after it, the recipients already sent are recorded and the
+// rest are deferred, so a retry never sends a copy twice.
+func (d *Dispatcher) liveEach(ctx context.Context, m *model.Message, domain model.Domain, content []byte) ([]model.Event, error) {
+	env, err := d.envelope(ctx, m, domain.Name)
+	if err != nil {
+		return nil, err
+	}
+	sctx, cancel := sendContext(ctx)
+	defer cancel()
+	results := make([]transport.Result, 0, len(env.To))
+	for i := range env.To {
+		msg, err := d.d.Unsubscribe.Prepend(content, unsubscribe.Token{
+			OrgID: m.OrgID, MessageID: m.ID, Recipient: env.Positions[i], Stream: m.Stream,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("delivery: unsubscribe headers: %w", err)
+		}
+		signed, err := d.sign(ctx, m, domain, msg, false)
+		if err == nil {
+			one := env
+			one.To, one.Positions = env.To[i:i+1], env.Positions[i:i+1]
+			var rs []transport.Result
+			if rs, err = d.d.Transport.Send(sctx, one, signed); err == nil {
+				results = append(results, rs...)
+				continue
+			}
+			err = fmt.Errorf("delivery: transport: %w", err)
+		}
+		if i == 0 {
+			return nil, err
+		}
+		d.d.Logger.WarnContext(ctx, "per-recipient delivery interrupted; deferring the rest",
+			"message_id", string(m.ID), "sent", i, "error", err)
+		for _, rest := range env.To[i:] {
+			results = append(results, transport.Result{Recipient: rest, Outcome: transport.OutcomeDeferred, Detail: transportDeferredDetail})
+		}
+		break
+	}
+	return d.record(ctx, m, results)
+}
+
+// record turns transport results into events and suppresses hard bounces.
+func (d *Dispatcher) record(ctx context.Context, m *model.Message, results []transport.Result) ([]model.Event, error) {
+	ctx, cancel := recordContext(ctx)
 	defer cancel()
 	now := d.d.Clock.Now()
 	events := make([]model.Event, 0, len(results))
@@ -398,14 +563,34 @@ func retryDetail(attempts int) string {
 	return "delivery retries exhausted after " + strconv.Itoa(attempts) + " attempts"
 }
 
+// GiveUpDetail is the detail of the bounces recorded when delivery of a
+// message is abandoned after attempts because of err (the last attempt's
+// error).
+func GiveUpDetail(err error, attempts int) string {
+	if errors.Is(err, ErrContentExpired) {
+		return ContentExpiredDetail
+	}
+	if errors.Is(err, ErrNoUnsubscribe) {
+		return NoUnsubscribeDetail
+	}
+	return retryDetail(attempts)
+}
+
 // ExhaustedEvents returns bounced events for every recipient of m that is
-// still queued or deferred; the outbox relay records them when it gives up.
+// still queued or deferred, with the detail of exhausted retries.
 func ExhaustedEvents(m *model.Message, ids ports.IDGenerator, now time.Time, attempts int) ([]model.Event, error) {
+	return AbandonedEvents(m, ids, now, retryDetail(attempts))
+}
+
+// AbandonedEvents returns bounced events with detail for every recipient of
+// m that is still queued or deferred; the outbox relay and Deliver record
+// them when they give up (detail from GiveUpDetail).
+func AbandonedEvents(m *model.Message, ids ports.IDGenerator, now time.Time, detail string) ([]model.Event, error) {
 	d := &Dispatcher{d: Deps{IDs: ids}}
 	to := pending(m)
 	events := make([]model.Event, 0, len(to))
 	for _, rcpt := range to {
-		e, err := d.event(m, model.EventBounced, rcpt, 0, retryDetail(attempts), now)
+		e, err := d.event(m, model.EventBounced, rcpt, 0, detail, now)
 		if err != nil {
 			return nil, err
 		}

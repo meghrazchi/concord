@@ -1,63 +1,137 @@
-# Platform DNS as code (DNSControl). Customer domains are handled at runtime by concord-dns.
+# Platform DNS as code (DNSControl, ADR-016, docs/DNS.md). Customer domains
+# are handled at run time by the Mail Core.
+#
+# - check (every pull request and push that touches the zone's inputs): the
+#   same offline script as preflight, no credentials.
+# - preview: the plan against the live zone, as a PR comment and before every
+#   push. push: applies it after the dns-prod approval.
+# Both live jobs run only when the repository variable DNS_ENABLED is 'true'
+# and get their DNS provider token from OpenBao through GitHub OIDC (role =
+# the job's environment); no DNS credential is stored in GitHub. They fail,
+# never skip, when a credential is missing. The real platform values (zone,
+# load balancer and mail node addresses, DKIM keys) come from the repository
+# variable DNS_PLATFORM_JSON; push refuses the committed placeholders.
 name: dns
 
 on:
   pull_request:
-    paths: ['deploy/dns/**']
+    paths:
+      - deploy/dns/**
+      - deploy/infra/envs/**
+      - deploy/kumomta/egress-inventory.json
+      - scripts/check-dns.sh
+      - scripts/check-egress-dns.sh
+      - scripts/dns-live-setup.sh
+      - scripts/hooks/tool.sh
+      - .github/workflows/dns.yml
   push:
     branches: [main]
-    paths: ['deploy/dns/**']
+    paths:
+      - deploy/dns/**
+      - deploy/infra/envs/**
+      - deploy/kumomta/egress-inventory.json
+      - scripts/check-dns.sh
+      - scripts/check-egress-dns.sh
+      - scripts/dns-live-setup.sh
+      - scripts/hooks/tool.sh
+      - .github/workflows/dns.yml
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: dns
+  group: dns-${{ github.event.pull_request.number || 'main' }}
   cancel-in-progress: false
 
 jobs:
-  preview:
-    if: github.event_name == 'pull_request'
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: dnscontrol check and egress PTR/A/SPF cross-check
+        run: scripts/check-dns.sh
+
+  preview:
+    needs: check
+    # Pull requests from forks get no OIDC token; they stop at check.
+    if: >-
+      vars.DNS_ENABLED == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: dns-plan
+    permissions:
+      contents: read
+      id-token: write
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: dnscontrol check
-        working-directory: deploy/dns
-        run: docker run --rm -v "$PWD:/dns" -w /dns ghcr.io/stackexchange/dnscontrol:latest check
-      - name: dnscontrol preview
-        id: preview
-        working-directory: deploy/dns
+      - name: Read the DNS read token from OpenBao (GitHub OIDC)
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: ${{ vars.OPENBAO_ADDR }}
+          method: jwt
+          path: github-actions
+          role: dns-plan
+          jwtGithubAudience: openbao
+          secrets: |
+            kv/data/ci/dns-plan cloudflare_api_token | CLOUDFLARE_API_TOKEN
+      - name: Platform values and credentials file
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_READ_TOKEN }}
+          DNS_PLATFORM_JSON: ${{ vars.DNS_PLATFORM_JSON }}
+        run: scripts/dns-live-setup.sh
+      - name: dnscontrol preview
         run: |
-          docker run --rm -e CLOUDFLARE_API_TOKEN -v "$PWD:/dns" -w /dns \
-            ghcr.io/stackexchange/dnscontrol:latest preview | tee preview.txt
-      - name: Comment plan on PR
+          scripts/hooks/tool.sh dnscontrol preview --config deploy/dns/dnsconfig.js \
+            --creds deploy/dns/creds.json -v platform="$PWD/deploy/dns/platform.live.json" --no-colors | tee preview.txt
+      - name: Comment the preview on the pull request
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          { echo '### DNSControl preview'; echo '```'; cat deploy/dns/preview.txt; echo '```'; } > body.md
+          { echo '### DNSControl preview'; echo '```'; tail -c 60000 preview.txt; echo '```'; } > body.md
           gh pr comment "$PR" --body-file body.md --edit-last || gh pr comment "$PR" --body-file body.md
 
   push:
-    if: github.event_name == 'push'
+    needs: preview
+    if: vars.DNS_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Required reviewers are configured on this environment.
     environment: dns-prod
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: dnscontrol push
-        working-directory: deploy/dns
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Read the DNS write token from OpenBao (GitHub OIDC)
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: ${{ vars.OPENBAO_ADDR }}
+          method: jwt
+          path: github-actions
+          role: dns-prod
+          jwtGithubAudience: openbao
+          secrets: |
+            kv/data/ci/dns-prod cloudflare_api_token | CLOUDFLARE_API_TOKEN
+      - name: Platform values and credentials file
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_WRITE_TOKEN }}
+          DNS_PLATFORM_JSON: ${{ vars.DNS_PLATFORM_JSON }}
+        run: scripts/dns-live-setup.sh
+      - name: Refuse placeholders, then re-run the cross-check on the real values
+        run: DNS_PLATFORM_FILE=deploy/dns/platform.live.json scripts/check-dns.sh --no-placeholders
+      - name: dnscontrol push
         run: |
-          docker run --rm -e CLOUDFLARE_API_TOKEN -v "$PWD:/dns" -w /dns \
-            ghcr.io/stackexchange/dnscontrol:latest push
+          scripts/hooks/tool.sh dnscontrol push --config deploy/dns/dnsconfig.js \
+            --creds deploy/dns/creds.json -v platform="$PWD/deploy/dns/platform.live.json" --no-colors
       - name: Post-push verification (authoritative)
-        run: make dns-audit
+        run: go run ./cmd/concordctl deliverability audit-dns --zone "$(jq -r .zone deploy/dns/platform.live.json)"

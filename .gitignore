@@ -31,3 +31,25 @@ web/dist/
 # Python bytecode (examples)
 __pycache__/
 *.pyc
+
+# DNSControl credentials (CI writes them at run time) and output
+deploy/dns/creds.json
+deploy/dns/*.ir.json
+deploy/dns/*.live.json
+
+# OpenTofu working files; state lives only in the state bucket. Root
+# modules (envs/*, bootstrap) commit their .terraform.lock.hcl; the lock
+# files tofu test writes into modules/ are not used by any apply.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+deploy/infra/modules/**/.terraform.lock.hcl
+# Decrypted SOPS output
+*.dec.yaml
+
+# Helm dependencies, rebuilt from file://../concord-lib by helm dependency build
+/deploy/charts/*/charts/
+/deploy/charts/*/Chart.lock

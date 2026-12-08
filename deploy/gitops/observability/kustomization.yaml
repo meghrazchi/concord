@@ -1,0 +1,43 @@
+# The observability-as-code of deploy/observability (ADR-024), deployed into
+# the monitoring namespace: the PodMonitor of every Concord service, the
+# synthetic Probes, the alert and SLO PrometheusRules, and the configuration
+# of the OpenTelemetry Collector agent and gateway (the committed configs,
+# mounted unchanged; the platform apps otel-agent and otel-gateway run
+# them). Plus what the cluster adds around them: TLS of the agent's OTLP
+# receiver, the gateway's headless Service, RBAC and NetworkPolicies.
+# Each environment renders it through deploy/gitops/envs/<env>/observability
+# (probe targets per environment). Argo CD builds it with
+# --load-restrictor LoadRestrictionsNone (argo-cd.values.yaml), since the
+# files live in deploy/observability.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - ../../observability/scrape/podmonitor.yaml
+  - ../../observability/probes/probes.yaml
+  - ../../observability/rules/alerts/concord-availability.yaml
+  - ../../observability/rules/alerts/concord-content.yaml
+  - ../../observability/rules/alerts/concord-deliverability.yaml
+  - ../../observability/rules/alerts/concord-delivery.yaml
+  - ../../observability/rules/alerts/concord-jobs.yaml
+  - ../../observability/rules/alerts/concord-search.yaml
+  - ../../observability/rules/alerts/concord-smtp.yaml
+  - ../../observability/rules/alerts/dependencies.yaml
+  - slo
+  - collector.yaml
+  - networkpolicies.yaml
+configMapGenerator:
+  # Keys as the collectors read them: relay.yaml (the chart's --config) and
+  # the overlays given with extra --config flags (otel-*.values.yaml).
+  - name: otel-agent-config
+    files:
+      - relay=../../observability/collector/agent.yaml
+      - pii.yaml=../../observability/collector/pii.yaml
+      - tls.yaml=agent-tls.yaml
+  - name: otel-gateway-config
+    files:
+      - relay=../../observability/collector/gateway.yaml
+      - pii.yaml=../../observability/collector/pii.yaml
+generatorOptions:
+  # The collector charts mount these by name.
+  disableNameSuffixHash: true

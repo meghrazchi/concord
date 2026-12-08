@@ -16,15 +16,20 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
+	"github.com/meghrazchi/concord/internal/core/dnsprovider"
+	dnszonememory "github.com/meghrazchi/concord/internal/core/dnszone/memory"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/model"
+	repmemory "github.com/meghrazchi/concord/internal/core/repstore/memory"
+	"github.com/meghrazchi/concord/internal/core/reputation"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -65,6 +70,12 @@ type identStack struct {
 	audit        corev1connect.AuditServiceClient
 	messages     corev1connect.MessageServiceClient
 	webhooks     corev1connect.WebhookServiceClient
+	usage        corev1connect.UsageServiceClient
+	reputation   corev1connect.ReputationServiceClient
+	rep          *reputation.Service
+	dnsProviders corev1connect.DNSProviderServiceClient
+	zones        *dnszonememory.Provider
+	logs         *bytes.Buffer
 }
 
 func newIdentStack(t *testing.T) *identStack {
@@ -102,6 +113,23 @@ func newIdentStack(t *testing.T) *identStack {
 	})
 	require.NoError(t, err)
 
+	use, err := usage.New(usage.Deps{Usage: s.Usage, Clock: clk})
+	require.NoError(t, err)
+	rep, err := reputation.New(reputation.Deps{
+		Store: repmemory.New(), Tx: m, Domains: s.Domains, IDs: ids, Clock: clk, Logger: log,
+	}, reputation.Config{})
+	require.NoError(t, err)
+	zones := dnszonememory.New()
+	dnsLogs := &bytes.Buffer{}
+	dnsLog := slog.New(slog.NewJSONHandler(dnsLogs, nil))
+	dnsSvc, err := dnsprovider.New(dnsprovider.Deps{
+		Connections: s.DNSConnections, Domains: doms, Providers: zones, Tx: m, Idempotency: s.Idempotency,
+		Keys: km, IDs: ids, Clock: clk, Audit: rec, Logger: dnsLog,
+	})
+	require.NoError(t, err)
+	_, err = doms.NewRotator(domain.RotationConfig{}, dnsSvc) // RotateDKIM needs a rotator
+	require.NoError(t, err)
+
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: creds,
@@ -111,6 +139,9 @@ func newIdentStack(t *testing.T) *identStack {
 		Audit:         rpc.NewAuditHandler(auditSvc, log),
 		Messages:      identFakeMessages{},
 		Webhooks:      rpc.NewWebhookHandler(hooks, log),
+		Usage:         rpc.NewUsageHandler(use, log),
+		Reputation:    rpc.NewReputationHandler(rep, log),
+		DNSProviders:  rpc.NewDNSProviderHandler(dnsSvc, dnsLog),
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -123,6 +154,12 @@ func newIdentStack(t *testing.T) *identStack {
 		audit:        corev1connect.NewAuditServiceClient(srv.Client(), srv.URL),
 		messages:     corev1connect.NewMessageServiceClient(srv.Client(), srv.URL),
 		webhooks:     corev1connect.NewWebhookServiceClient(srv.Client(), srv.URL),
+		usage:        corev1connect.NewUsageServiceClient(srv.Client(), srv.URL),
+		reputation:   corev1connect.NewReputationServiceClient(srv.Client(), srv.URL),
+		rep:          rep,
+		dnsProviders: corev1connect.NewDNSProviderServiceClient(srv.Client(), srv.URL),
+		zones:        zones,
+		logs:         dnsLogs,
 	}
 	deps := tenancy.Deps{
 		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains, Tx: m, IDs: ids,

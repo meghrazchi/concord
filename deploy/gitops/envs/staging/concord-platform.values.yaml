@@ -1,0 +1,5 @@
+# Cluster-wide Concord resources in staging (deploy/charts/concord-platform).
+issuers:
+  email: postmaster@concord.example
+  dns01:
+    dnsZones: [staging.concord.example]

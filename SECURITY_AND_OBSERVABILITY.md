@@ -12,7 +12,7 @@ This document defines the mandatory **email protocol security**, **content & app
 
 | Standard | RFC | Concord Implementation Best Practice |
 | :--- | :--- | :--- |
-| **SPF (Hosted Macro / Flattened)** | RFC 7208 | Enforce `v=spf1 include:_spf.concord.example -all` (graduating from `~all` after verification). Concord's DNS verifier recursively counts lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) and blocks activation if total lookups exceed `10`. |
+| **SPF (Hosted Macro / Flattened)** | RFC 7208 | Enforce `v=spf1 include:spf.concord.example -all` (graduating from `~all` after verification). Concord's DNS verifier recursively counts lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) and blocks activation if total lookups exceed `10`. |
 | **Dual DKIM Signing + Oversigning** | RFC 6376 / RFC 8463 | Sign outbound messages with **both** a `2048-bit RSA` signature (universal compatibility) and an `Ed25519` signature (compact elliptic-curve security) using `relaxed/relaxed` canonicalization. **Oversign critical headers** (`From:From:To:To:Subject:Subject:Date:Date:Message-ID`) by listing them twice in `h=` so attackers cannot append a second `From:` header in replay attacks. Rotate keys every `90–180 days` via Cloudflare CNAME delegation. |
 | **DMARC + Automated `RUA`/`RUF` Ingestion** | RFC 7489 | Enforce strict identifier alignment (`adkim=s; aspf=s` optional, relaxed default). Concord hosts `rua=mailto:dmarc+<domain_token>@dmarc.concord.example`, automatically parses daily gzipped XML reports from Gmail/Yahoo/Microsoft, flags shadow/spoofing IPs in the B2B Console, and guides domains safely from `p=none` → `p=quarantine` → `p=reject`. |
 | **ARC (Authenticated Received Chain)** | RFC 8617 | Enabled on Stalwart for all alias forwards (`info@tenant.com` → external Gmail) and shared-list redistributions, sealing original `Authentication-Results` so forwarded messages do not fail recipient DMARC checks. |
@@ -119,11 +119,11 @@ Operators can paste any `message_id` into Grafana and inspect the exact millisec
 | `concord_ip_dnsbl_listed{ip, rbl}` | **`== 0`** (checked every 5m across Spamhaus ZEN, Barracuda, SpamCop) | **P1 Page Immediately** + auto-drain affected IP from KumoMTA pool |
 | `concord_tx_e2e_duration_seconds` (`p99`) | **`< 1.0s`** (`> 2.5s` for 3m) | **P1 Page** — scale `concord-worker-tx` / inspect KumoMTA `tx_pool` |
 | `concord_core_outbox_fallback_total` | **`== 0` rate** (`> 0` means NATS quorum degraded) | **P2 High** — inspect NATS JetStream RAFT cluster health |
-| `concord_isp_deferral_ratio{isp, pool}` | **`< 5%`** (`> 15%` `421`s for 10m) | **P2 High** — KumoMTA `shaping.toml` auto-throttles; ops reviews Postmaster |
-| `concord_domain_hard_bounce_ratio_24h` | **`<= 4.0%`** (min 100 sends) | **Automated Tenant Action** — trips domain marketing circuit breaker + tenant webhook |
-| `concord_domain_complaint_ratio_24h` | **`<= 0.08%`** (FBL + Postmaster) | **Automated Tenant Action** — pauses marketing stream + notifies org admins |
+| `concord_isp_deferral_ratio{isp, pool}` (recorded from `concord_isp_delivery_results_total{isp,pool,outcome}`: the `deferred` share) | **`< 5%`** (`> 15%` `421`s for 10m) | **P2 High** — KumoMTA `shaping.toml` auto-throttles; ops reviews Postmaster |
+| `concord_domain_hard_bounce_ratio_24h` (histogram by `stream`; the breaker judges each domain in code, no domain label) | **`<= 4.0%`** (min 100 sends) | **Automated Tenant Action** — trips domain marketing circuit breaker + tenant webhook |
+| `concord_domain_complaint_ratio_24h` (histogram by `stream`, as above) | **`<= 0.08%`** (FBL + Postmaster) | **Automated Tenant Action** — pauses marketing stream + notifies org admins |
 | `concord_clamav_signature_age_seconds` | **`< 7200s` (`2h`)** (`> 14400s` / `4h`) | **P2 High** — `freshclam` update stalled |
-| `concord_tls_rpt_failure_total{domain}` | **`== 0`** | **P3 Warning** — surfaces certificate/MTA-STS issue in tenant DNS console |
+| `concord_tls_rpt_failure_total{policy_type, result_type}` (the console shows the domain) | **`== 0`** | **P3 Warning** — surfaces certificate/MTA-STS issue in tenant DNS console |
 | `concord_cert_expiry_seconds` | **`> 14 days`** | **P2 High** — ACME Let's Encrypt renewal check |
 
 ---

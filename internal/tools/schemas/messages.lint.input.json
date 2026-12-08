@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["from", "subject"],
+  "properties": {
+    "from": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 320,
+      "description": "Sender, \"addr@domain\" or \"Name <addr@domain>\"."
+    },
+    "to": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {"type": "string", "minLength": 3, "maxLength": 320, "description": "Recipient e-mail address."},
+      "description": "Optional To recipients; a placeholder is used when empty. Nothing is sent."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 998,
+      "pattern": "^[^\\r\\n]*$",
+      "description": "Subject line without line breaks."
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 200000,
+      "description": "Plain-text body. At least one of text or html is required."
+    },
+    "html": {
+      "type": "string",
+      "maxLength": 200000,
+      "description": "HTML body. A text part is generated when text is empty, as on send."
+    },
+    "headers": {
+      "type": "object",
+      "maxProperties": 20,
+      "additionalProperties": {"type": "string", "maxLength": 998, "pattern": "^[^\\r\\n]*$", "description": "Header value without line breaks."},
+      "description": "Extra headers from the send allow-list (for example Reply-To, List-Unsubscribe, X-*), name to value."
+    }
+  }
+}

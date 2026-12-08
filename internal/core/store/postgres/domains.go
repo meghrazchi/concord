@@ -127,6 +127,24 @@ func (v *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name stri
 	return toDomain(&row), nil
 }
 
+// LookupDomainByName implements ports.DomainStore through the SECURITY
+// DEFINER concord_domain_by_name (the MTA-STS host of the edge).
+func (v *view) LookupDomainByName(ctx context.Context, name string) (model.Domain, error) {
+	if name == "" {
+		return model.Domain{}, notFound("domain")
+	}
+	var row storedb.Domain
+	err := v.platformCall(ctx, "lookup domain by name", false, func(q *storedb.Queries) error {
+		var err error
+		row, err = q.LookupDomainByName(ctx, name)
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
 // ListDomains implements ports.DomainStore.
 func (v *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error) {
 	org, err := orgParam(orgID)
@@ -301,30 +319,32 @@ func (v *view) ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.Do
 	return out, nil
 }
 
-// PutDKIMKey implements ports.DomainStore.
+// PutDKIMKey implements ports.DomainStore. The partial unique index
+// dkim_keys_one_pending_idx turns a second pending key of an algorithm into
+// a unique violation (ErrConflict).
 func (v *view) PutDKIMKey(ctx context.Context, orgID model.OrgID, k model.DKIMKey) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if orgID == "" || k.OrgID != orgID || k.Selector == "" || len(k.PublicKey) == 0 || len(k.PrivateKeySealed) == 0 {
-		return model.Invalid("dkim_key", "selector and keys are required and org_id must match the tenant")
-	}
-	if !k.Algorithm.Valid() || !k.Status.Valid() {
-		return model.Invalid("dkim_key", "unknown algorithm or status")
-	}
-	if err := requireTime("created_at", k.CreatedAt); err != nil {
+	if err := model.CheckDKIMKey(orgID, &k); err != nil {
 		return err
 	}
 	org, dom, err := domainKey(orgID, k.DomainID)
 	if err != nil {
 		return err
 	}
+	var sealed []byte // NULL once erased
+	if len(k.PrivateKeySealed) > 0 {
+		sealed = k.PrivateKeySealed
+	}
 	return v.tenantCall(ctx, "put dkim key", orgID, true, func(q *storedb.Queries) error {
 		// The composite foreign key (org_id, domain_id) rejects a domain of
 		// another tenant as not found.
 		return q.PutDKIMKey(ctx, storedb.PutDKIMKeyParams{
 			OrgID: org, DomainID: dom, Selector: k.Selector, Algorithm: string(k.Algorithm),
-			PublicKey: k.PublicKey, PrivateKeySealed: k.PrivateKeySealed, Status: string(k.Status), CreatedAt: k.CreatedAt,
+			PublicKey: k.PublicKey, PrivateKeySealed: sealed, Status: string(k.Status), CreatedAt: k.CreatedAt,
+			ActivatedAt: nullTime(k.ActivatedAt), PendingVerifiedAt: nullTime(k.PendingVerifiedAt),
+			RetiredAt: nullTime(k.RetiredAt), ErasedAt: nullTime(k.ErasedAt),
 		})
 	})
 }
@@ -349,12 +369,49 @@ func (v *view) ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.Dom
 	out := make([]model.DKIMKey, len(rows))
 	for i := range rows {
 		r := &rows[i]
+		var sealed []byte
+		if len(r.PrivateKeySealed) > 0 {
+			sealed = r.PrivateKeySealed
+		}
 		out[i] = model.DKIMKey{
 			OrgID: toOrgID(r.OrgID), DomainID: model.NewDomainID(model.UUID(r.DomainID)),
 			Selector: r.Selector, Algorithm: model.DKIMAlgorithm(r.Algorithm),
-			PublicKey: r.PublicKey, PrivateKeySealed: r.PrivateKeySealed,
+			PublicKey: r.PublicKey, PrivateKeySealed: sealed,
 			Status: model.DKIMKeyStatus(r.Status), CreatedAt: utc(r.CreatedAt),
+			ActivatedAt: optionalTime(r.ActivatedAt), PendingVerifiedAt: optionalTime(r.PendingVerifiedAt),
+			RetiredAt: optionalTime(r.RetiredAt), ErasedAt: optionalTime(r.ErasedAt),
 		}
+	}
+	return out, nil
+}
+
+// ListDKIMRotationDue implements ports.DomainStore through the SECURITY
+// DEFINER concord_dkim_rotation_due (read-only, keyset-paged by domain ID).
+func (v *view) ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuery) ([]model.DKIMRotationRef, error) {
+	if err := q.Validate(); err != nil {
+		return nil, err
+	}
+	after := uuid.Nil
+	if q.After != "" {
+		var err error
+		if after, err = fromModel(q.After.UUID()); err != nil {
+			return nil, model.Invalid("after", "must be a domain ID")
+		}
+	}
+	var rows []storedb.ListDKIMRotationDueRow
+	err := v.platformCall(ctx, "list dkim rotation due", false, func(qs *storedb.Queries) error {
+		var err error
+		rows, err = qs.ListDKIMRotationDue(ctx, storedb.ListDKIMRotationDueParams{
+			ActiveBefore: q.ActiveBefore, RetiredBefore: q.RetiredBefore, AfterID: after, RowLimit: int64(q.Limit),
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.DKIMRotationRef, len(rows))
+	for i := range rows {
+		out[i] = model.DKIMRotationRef{OrgID: toOrgID(rows[i].OrgID), DomainID: model.NewDomainID(model.UUID(rows[i].ID))}
 	}
 	return out, nil
 }

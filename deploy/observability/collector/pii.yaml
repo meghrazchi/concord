@@ -1,0 +1,61 @@
+# PII and secret redaction shared by the agent and the gateway
+# (.claude/skills/observability §4, SECURITY_AND_OBSERVABILITY.md Part II §3).
+# The services already redact before they log; this is the second line, so a
+# missed field never reaches Loki or Tempo. Loaded with
+# --config=agent.yaml --config=pii.yaml (or gateway.yaml); the pipelines in
+# those files reference these processors.
+processors:
+  # Attributes that must never leave a pod, whatever their value.
+  attributes/drop-pii:
+    actions:
+      - {key: http.request.header.authorization, action: delete}
+      - {key: http.request.header.cookie, action: delete}
+      - {key: http.request.header.x-api-key, action: delete}
+      - {key: http.request.header.proxy-authorization, action: delete}
+      - {key: http.response.header.set-cookie, action: delete}
+      - {key: url.query, action: delete}
+      - {key: url.full, action: delete}
+      - {key: email.subject, action: delete}
+      - {key: email.body, action: delete}
+      - {key: subject, action: delete}
+      - {key: body, action: delete}
+      - {key: template_vars, action: delete}
+      - {key: password, action: delete}
+      - {key: secret, action: delete}
+      - {key: token, action: delete}
+      - {key: dkim_private_key, action: delete}
+      # End-user addresses (webmail, console): hashed, never stored plain.
+      - {key: client.address, action: hash}
+      - {key: http.client_ip, action: hash}
+      - {key: user_agent.original, action: delete}
+  # Values that look like a secret or an address are masked in every
+  # attribute that is not explicitly allowed to carry one.
+  redaction/values:
+    allow_all_keys: true
+    ignored_keys:
+      # Egress IPs and DNSBL zones are platform data (ip-blocklisted.md).
+      - ip
+      - rbl
+      - recipient_domain
+    blocked_values:
+      # Email addresses: the services log sha256prefix@domain; a full
+      # address means a missed redaction.
+      - '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+      # Concord credentials (concord_<kind>_<keyid>_<secret>).
+      - 'concord_(live|test|mcp|oat|ort|oac)_[A-Za-z0-9]{8,}_[A-Za-z0-9]+'
+      # Bearer tokens and JWTs.
+      - '(?i)bearer\s+[A-Za-z0-9._~+/=-]+'
+      - 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+'
+      # PEM private keys and DKIM public-key records.
+      - '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+      - 'p=[A-Za-z0-9+/]{100,}={0,2}'
+    summary: silent
+  # Log bodies are the static message after parsing; mask the same patterns
+  # there in case a raw line is kept.
+  transform/redact-body:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - replace_pattern(body, "[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})", "****@$$1")
+          - replace_pattern(body, "concord_(live|test|mcp|oat|ort|oac)_[A-Za-z0-9_]+", "concord_****")

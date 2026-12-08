@@ -1,0 +1,19 @@
+# Metric name prefixes that come from exporters outside the Go code, so
+# scripts/check-observability.sh does not look for them in internal/, cmd/ or
+# pkg/. Add a prefix only for an exporter that is actually deployed; every
+# concord_ metric must come from the code.
+up                       # Prometheus scrape health
+scrape_                  # Prometheus scrape metadata
+probe_                   # blackbox exporter (../probes)
+kube_                    # kube-state-metrics
+container_               # cAdvisor (kubelet)
+node_                    # node exporter
+certmanager_             # cert-manager
+cnpg_                    # CloudNativePG (PostgreSQL)
+redis_                   # redis_exporter (Valkey)
+nats_                    # NATS server exporter (JetStream)
+gnatsd_                  # NATS server exporter (server metrics)
+kumomta_                 # KumoMTA built-in metrics
+go_                      # Go runtime collector registered by internal/platform/telemetry
+process_                 # process collector registered by internal/platform/telemetry
+target_info              # OpenTelemetry Prometheus exporter resource info

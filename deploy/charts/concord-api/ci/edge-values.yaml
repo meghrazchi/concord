@@ -1,0 +1,34 @@
+# Renders the edge role and the public routes with every optional part on.
+# helm-check and preflight lint, template and validate each chart once per
+# file in ci/, so the templates behind a disabled toggle are still executed.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+env:
+  CONCORD_ENV: prod
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_CORE_URL: http://concord-core:80
+  CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
+  CONCORD_CONSOLE_ORIGIN: https://console.concord.example
+  CONCORD_OAUTH_ENABLED: "true"
+ingress:
+  enabled: true
+  apiHost: api.concord.example
+  consoleHost: console.concord.example
+edge:
+  enabled: true
+  env:
+    CONCORD_ENV: prod
+    CONCORD_SERVICE_NAME: concord-edge
+    CONCORD_HTTP_ADDR: ":8080"
+    CONCORD_ADMIN_ADDR: ":9090"
+    CONCORD_CORE_URL: http://concord-core:80
+    CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.concord.example
+    CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
+  hosts:
+    unsubscribe: unsub.concord.example
+    mtaSTS:
+      - mta-sts.acme.example
+      - mta-sts.concord.example
+  ingress:
+    enabled: true

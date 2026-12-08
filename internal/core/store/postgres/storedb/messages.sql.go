@@ -75,7 +75,7 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) er
 
 const getMessage = `-- name: GetMessage :one
 SELECT id, org_id, domain_id, credential_id, stream, source, idempotency_key, from_address,
-       subject_sha256, tags, size_bytes, blob_key, created_at
+       subject_sha256, tags, size_bytes, blob_key, created_at, body_purged_at
 FROM messages
 WHERE org_id = $1 AND id = $2
 `
@@ -85,9 +85,26 @@ type GetMessageParams struct {
 	ID    uuid.UUID
 }
 
-func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (Message, error) {
+type GetMessageRow struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	DomainID       *uuid.UUID
+	CredentialID   *uuid.UUID
+	Stream         string
+	Source         *string
+	IdempotencyKey *string
+	FromAddress    string
+	SubjectSha256  []byte
+	Tags           []string
+	SizeBytes      int64
+	BlobKey        *string
+	CreatedAt      time.Time
+	BodyPurgedAt   *time.Time
+}
+
+func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error) {
 	row := q.db.QueryRow(ctx, getMessage, arg.OrgID, arg.ID)
-	var i Message
+	var i GetMessageRow
 	err := row.Scan(
 		&i.ID,
 		&i.OrgID,
@@ -102,6 +119,7 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (Message
 		&i.SizeBytes,
 		&i.BlobKey,
 		&i.CreatedAt,
+		&i.BodyPurgedAt,
 	)
 	return i, err
 }
@@ -124,7 +142,18 @@ type ListMessageEventsParams struct {
 	RowLimit        int32
 }
 
-func (q *Queries) ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]MessageEvent, error) {
+type ListMessageEventsRow struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	MessageID  uuid.UUID
+	EventType  string
+	Recipient  string
+	SmtpCode   *int64
+	Detail     string
+	OccurredAt time.Time
+}
+
+func (q *Queries) ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error) {
 	rows, err := q.db.Query(ctx, listMessageEvents,
 		arg.OrgID,
 		arg.MessageID,
@@ -136,9 +165,9 @@ func (q *Queries) ListMessageEvents(ctx context.Context, arg ListMessageEventsPa
 		return nil, err
 	}
 	defer rows.Close()
-	items := []MessageEvent{}
+	items := []ListMessageEventsRow{}
 	for rows.Next() {
-		var i MessageEvent
+		var i ListMessageEventsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.OrgID,

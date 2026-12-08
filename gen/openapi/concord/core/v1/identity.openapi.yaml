@@ -1,0 +1,1937 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.IdentityService/AcceptInvitation:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: AcceptInvitation
+      description: |-
+        AcceptInvitation joins the organization of an invitation addressed to
+         the caller.
+      operationId: concord.core.v1.IdentityService.AcceptInvitation
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.AcceptInvitationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.AcceptInvitationResponse'
+  /concord.core.v1.IdentityService/ChangePassword:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ChangePassword
+      description: |-
+        ChangePassword sets a new password; every session ends and a new one is
+         returned.
+      operationId: concord.core.v1.IdentityService.ChangePassword
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ChangePasswordRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ChangePasswordResponse'
+  /concord.core.v1.IdentityService/CompletePasswordReset:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: CompletePasswordReset
+      description: CompletePasswordReset sets a new password with a reset token.
+      operationId: concord.core.v1.IdentityService.CompletePasswordReset
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CompletePasswordResetRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CompletePasswordResetResponse'
+  /concord.core.v1.IdentityService/ConfirmTOTP:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ConfirmTOTP
+      description: ConfirmTOTP turns TOTP on and returns the recovery codes.
+      operationId: concord.core.v1.IdentityService.ConfirmTOTP
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ConfirmTOTPRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ConfirmTOTPResponse'
+  /concord.core.v1.IdentityService/CreateInvitation:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: CreateInvitation
+      description: |-
+        CreateInvitation invites an address (member:write); the token is only
+         e-mailed.
+      operationId: concord.core.v1.IdentityService.CreateInvitation
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateInvitationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateInvitationResponse'
+  /concord.core.v1.IdentityService/CreateOrganization:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: CreateOrganization
+      description: CreateOrganization creates an organization owned by the caller.
+      operationId: concord.core.v1.IdentityService.CreateOrganization
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateOrganizationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateOrganizationResponse'
+  /concord.core.v1.IdentityService/DisableTOTP:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: DisableTOTP
+      description: DisableTOTP turns TOTP off.
+      operationId: concord.core.v1.IdentityService.DisableTOTP
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DisableTOTPRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DisableTOTPResponse'
+  /concord.core.v1.IdentityService/EnrollTOTP:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: EnrollTOTP
+      description: EnrollTOTP starts TOTP enrollment.
+      operationId: concord.core.v1.IdentityService.EnrollTOTP
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.EnrollTOTPRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.EnrollTOTPResponse'
+  /concord.core.v1.IdentityService/GetSession:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: GetSession
+      description: |-
+        GetSession resolves a session token to its user and extends its idle
+         expiry.
+      operationId: concord.core.v1.IdentityService.GetSession
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetSessionRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetSessionResponse'
+  /concord.core.v1.IdentityService/ListInvitations:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ListInvitations
+      description: ListInvitations lists pending invitations (member:read).
+      operationId: concord.core.v1.IdentityService.ListInvitations
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListInvitationsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListInvitationsResponse'
+  /concord.core.v1.IdentityService/ListMembers:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ListMembers
+      description: ListMembers lists an organization's members (member:read).
+      operationId: concord.core.v1.IdentityService.ListMembers
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListMembersRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListMembersResponse'
+  /concord.core.v1.IdentityService/ListMemberships:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ListMemberships
+      description: ListMemberships lists the caller's organizations and roles.
+      operationId: concord.core.v1.IdentityService.ListMemberships
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListMembershipsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListMembershipsResponse'
+  /concord.core.v1.IdentityService/ListSessions:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ListSessions
+      description: ListSessions lists the caller's live sessions.
+      operationId: concord.core.v1.IdentityService.ListSessions
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListSessionsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListSessionsResponse'
+  /concord.core.v1.IdentityService/Login:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: Login
+      description: |-
+        Login is the password step. It returns a session, or a short-lived token
+         for LoginMFA when the user has a second factor.
+      operationId: concord.core.v1.IdentityService.Login
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.LoginRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.LoginResponse'
+  /concord.core.v1.IdentityService/LoginMFA:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: LoginMFA
+      description: LoginMFA is the second step, with a TOTP or a recovery code.
+      operationId: concord.core.v1.IdentityService.LoginMFA
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.LoginMFARequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.LoginMFAResponse'
+  /concord.core.v1.IdentityService/Logout:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: Logout
+      description: Logout ends the session.
+      operationId: concord.core.v1.IdentityService.Logout
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.LogoutRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.LogoutResponse'
+  /concord.core.v1.IdentityService/RemoveMember:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: RemoveMember
+      description: RemoveMember removes a member (member:write, or oneself).
+      operationId: concord.core.v1.IdentityService.RemoveMember
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RemoveMemberRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RemoveMemberResponse'
+  /concord.core.v1.IdentityService/RequestPasswordReset:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: RequestPasswordReset
+      description: |-
+        RequestPasswordReset e-mails a reset link when the address has an
+         account.
+      operationId: concord.core.v1.IdentityService.RequestPasswordReset
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RequestPasswordResetRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RequestPasswordResetResponse'
+  /concord.core.v1.IdentityService/ResendVerification:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ResendVerification
+      description: |-
+        ResendVerification e-mails a new verification link to an unverified
+         account.
+      operationId: concord.core.v1.IdentityService.ResendVerification
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ResendVerificationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ResendVerificationResponse'
+  /concord.core.v1.IdentityService/RevokeInvitation:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: RevokeInvitation
+      description: RevokeInvitation withdraws a pending invitation (member:write).
+      operationId: concord.core.v1.IdentityService.RevokeInvitation
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RevokeInvitationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RevokeInvitationResponse'
+  /concord.core.v1.IdentityService/RevokeSession:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: RevokeSession
+      description: RevokeSession ends one of the caller's sessions.
+      operationId: concord.core.v1.IdentityService.RevokeSession
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RevokeSessionRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RevokeSessionResponse'
+  /concord.core.v1.IdentityService/SignUp:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: SignUp
+      description: SignUp creates an account and e-mails a verification link.
+      operationId: concord.core.v1.IdentityService.SignUp
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SignUpRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SignUpResponse'
+  /concord.core.v1.IdentityService/UpdateMemberRole:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: UpdateMemberRole
+      description: UpdateMemberRole changes a member's role (member:write).
+      operationId: concord.core.v1.IdentityService.UpdateMemberRole
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UpdateMemberRoleRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UpdateMemberRoleResponse'
+  /concord.core.v1.IdentityService/VerifyEmail:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: VerifyEmail
+      description: VerifyEmail consumes a verification token.
+      operationId: concord.core.v1.IdentityService.VerifyEmail
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.VerifyEmailRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.VerifyEmailResponse'
+components:
+  schemas:
+    concord.core.v1.AcceptInvitationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        token:
+          type: string
+          title: token
+          description: Invitation token ("cinv_...") from the e-mail.
+      title: AcceptInvitationRequest
+      additionalProperties: false
+      description: AcceptInvitationRequest joins an organization.
+    concord.core.v1.AcceptInvitationResponse:
+      type: object
+      properties:
+        membership:
+          title: membership
+          description: The membership.
+          $ref: '#/components/schemas/concord.core.v1.Membership'
+      title: AcceptInvitationResponse
+      additionalProperties: false
+      description: AcceptInvitationResponse holds the new membership.
+    concord.core.v1.ChangePasswordRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        currentPassword:
+          type: string
+          title: current_password
+          description: Current password.
+        newPassword:
+          type: string
+          title: new_password
+          description: New password.
+      title: ChangePasswordRequest
+      additionalProperties: false
+      description: ChangePasswordRequest sets a new password.
+    concord.core.v1.ChangePasswordResponse:
+      type: object
+      properties:
+        session:
+          title: session
+          description: The new session.
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+      title: ChangePasswordResponse
+      additionalProperties: false
+      description: ChangePasswordResponse holds the replacement session.
+    concord.core.v1.ClientInfo:
+      type: object
+      properties:
+        ip:
+          type: string
+          title: ip
+          description: Client IP address.
+        userAgent:
+          type: string
+          title: user_agent
+          description: User-Agent header (truncated by the core).
+        requestId:
+          type: string
+          title: request_id
+          description: Adapter request ID (X-Request-Id).
+      title: ClientInfo
+      additionalProperties: false
+      description: |-
+        ClientInfo describes the end user's client as the adapter sees it, for
+         rate limits and the audit trail.
+    concord.core.v1.CompletePasswordResetRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        token:
+          type: string
+          title: token
+          description: Reset token ("crst_...").
+        newPassword:
+          type: string
+          title: new_password
+          description: New password.
+      title: CompletePasswordResetRequest
+      additionalProperties: false
+      description: CompletePasswordResetRequest sets a new password with a reset token.
+    concord.core.v1.CompletePasswordResetResponse:
+      type: object
+      title: CompletePasswordResetResponse
+      additionalProperties: false
+      description: CompletePasswordResetResponse is empty; the user signs in again.
+    concord.core.v1.ConfirmTOTPRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        code:
+          type: string
+          title: code
+          description: Current six-digit code.
+      title: ConfirmTOTPRequest
+      additionalProperties: false
+      description: ConfirmTOTPRequest turns TOTP on.
+    concord.core.v1.ConfirmTOTPResponse:
+      type: object
+      properties:
+        recoveryCodes:
+          type: array
+          items:
+            type: string
+          title: recovery_codes
+          description: Recovery codes, shown once.
+        session:
+          title: session
+          description: The new session.
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+      title: ConfirmTOTPResponse
+      additionalProperties: false
+      description: ConfirmTOTPResponse holds the recovery codes and the replacement
+        session.
+    concord.core.v1.CreateInvitationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        email:
+          type: string
+          title: email
+          description: Invited address.
+        role:
+          type: string
+          title: role
+          description: Offered role.
+      title: CreateInvitationRequest
+      additionalProperties: false
+      description: CreateInvitationRequest invites an address.
+    concord.core.v1.CreateInvitationResponse:
+      type: object
+      properties:
+        invitation:
+          title: invitation
+          description: The invitation.
+          $ref: '#/components/schemas/concord.core.v1.Invitation'
+      title: CreateInvitationResponse
+      additionalProperties: false
+      description: CreateInvitationResponse holds the invitation (not its token).
+    concord.core.v1.CreateOrganizationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        slug:
+          type: string
+          title: slug
+          description: Slug, 3-40 characters [a-z0-9-].
+        name:
+          type: string
+          title: name
+          description: Display name, 1-100 characters.
+      title: CreateOrganizationRequest
+      additionalProperties: false
+      description: CreateOrganizationRequest creates an organization.
+    concord.core.v1.CreateOrganizationResponse:
+      type: object
+      properties:
+        membership:
+          title: membership
+          description: The owner membership.
+          $ref: '#/components/schemas/concord.core.v1.Membership'
+        slug:
+          type: string
+          title: slug
+          description: Organization slug.
+        name:
+          type: string
+          title: name
+          description: Organization name.
+      title: CreateOrganizationResponse
+      additionalProperties: false
+      description: CreateOrganizationResponse holds the caller's owner membership.
+    concord.core.v1.DisableTOTPRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        password:
+          type: string
+          title: password
+          description: Current password.
+        code:
+          type: string
+          title: code
+          description: Current TOTP code; empty when using a recovery code.
+        recoveryCode:
+          type: string
+          title: recovery_code
+          description: Recovery code, used when code is empty.
+      title: DisableTOTPRequest
+      additionalProperties: false
+      description: DisableTOTPRequest turns TOTP off.
+    concord.core.v1.DisableTOTPResponse:
+      type: object
+      properties:
+        session:
+          title: session
+          description: The new session.
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+      title: DisableTOTPResponse
+      additionalProperties: false
+      description: DisableTOTPResponse holds the replacement session.
+    concord.core.v1.EnrollTOTPRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        password:
+          type: string
+          title: password
+          description: Current password.
+      title: EnrollTOTPRequest
+      additionalProperties: false
+      description: EnrollTOTPRequest starts TOTP enrollment.
+    concord.core.v1.EnrollTOTPResponse:
+      type: object
+      properties:
+        secret:
+          type: string
+          title: secret
+          description: Base32 secret for manual entry.
+        uri:
+          type: string
+          title: uri
+          description: otpauth:// URI for a QR code.
+      title: EnrollTOTPResponse
+      additionalProperties: false
+      description: EnrollTOTPResponse holds the secret, shown once.
+    concord.core.v1.GetSessionRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+      title: GetSessionRequest
+      additionalProperties: false
+      description: GetSessionRequest carries a session token.
+    concord.core.v1.GetSessionResponse:
+      type: object
+      properties:
+        user:
+          title: user
+          description: The user.
+          $ref: '#/components/schemas/concord.core.v1.User'
+        session:
+          title: session
+          description: The session.
+          $ref: '#/components/schemas/concord.core.v1.Session'
+        memberships:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Membership'
+          title: memberships
+          description: The user's organizations and roles.
+      title: GetSessionResponse
+      additionalProperties: false
+      description: GetSessionResponse describes the session and its user.
+    concord.core.v1.Invitation:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Invitation ID ("inv_...").
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        email:
+          type: string
+          title: email
+          description: Invited address.
+        role:
+          type: string
+          title: role
+          description: Offered role.
+        invitedBy:
+          type: string
+          title: invited_by
+          description: Inviting user ID.
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expireTime:
+          title: expire_time
+          description: Expiry.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Invitation
+      additionalProperties: false
+      description: Invitation is a pending offer of a role (never its token).
+    concord.core.v1.IssuedSession:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+          description: Opaque session token ("cses_..."), for the adapter's cookie.
+        session:
+          title: session
+          description: The session.
+          $ref: '#/components/schemas/concord.core.v1.Session'
+      title: IssuedSession
+      additionalProperties: false
+      description: IssuedSession is a new session and its token, returned once.
+    concord.core.v1.ListInvitationsRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+      title: ListInvitationsRequest
+      additionalProperties: false
+      description: ListInvitationsRequest lists pending invitations.
+    concord.core.v1.ListInvitationsResponse:
+      type: object
+      properties:
+        invitations:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Invitation'
+          title: invitations
+          description: Pending invitations.
+      title: ListInvitationsResponse
+      additionalProperties: false
+      description: ListInvitationsResponse holds the invitations.
+    concord.core.v1.ListMembersRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        page:
+          title: page
+          description: Page.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListMembersRequest
+      additionalProperties: false
+      description: ListMembersRequest lists an organization's members.
+    concord.core.v1.ListMembersResponse:
+      type: object
+      properties:
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Membership'
+          title: members
+          description: The members.
+        page:
+          title: page
+          description: Next page.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListMembersResponse
+      additionalProperties: false
+      description: ListMembersResponse holds one page of members.
+    concord.core.v1.ListMembershipsRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+      title: ListMembershipsRequest
+      additionalProperties: false
+      description: ListMembershipsRequest lists the caller's organizations.
+    concord.core.v1.ListMembershipsResponse:
+      type: object
+      properties:
+        memberships:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Membership'
+          title: memberships
+          description: The memberships.
+      title: ListMembershipsResponse
+      additionalProperties: false
+      description: ListMembershipsResponse holds the memberships.
+    concord.core.v1.ListSessionsRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+      title: ListSessionsRequest
+      additionalProperties: false
+      description: ListSessionsRequest lists the caller's sessions.
+    concord.core.v1.ListSessionsResponse:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Session'
+          title: sessions
+          description: Live sessions, newest first.
+        currentSessionId:
+          type: string
+          title: current_session_id
+          description: The caller's own session ID.
+      title: ListSessionsResponse
+      additionalProperties: false
+      description: ListSessionsResponse holds the sessions.
+    concord.core.v1.LoginMFARequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        mfaToken:
+          type: string
+          title: mfa_token
+          description: Token from LoginResponse.mfa_token.
+        code:
+          type: string
+          title: code
+          description: Current six-digit TOTP code; empty when using a recovery code.
+        recoveryCode:
+          type: string
+          title: recovery_code
+          description: Recovery code, used when code is empty.
+      title: LoginMFARequest
+      additionalProperties: false
+      description: LoginMFARequest is the second step.
+    concord.core.v1.LoginMFAResponse:
+      type: object
+      properties:
+        session:
+          title: session
+          description: The new session.
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+      title: LoginMFAResponse
+      additionalProperties: false
+      description: LoginMFAResponse holds the session.
+    concord.core.v1.LoginRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        email:
+          type: string
+          title: email
+          description: Sign-in address.
+        password:
+          type: string
+          title: password
+          description: Password.
+      title: LoginRequest
+      additionalProperties: false
+      description: LoginRequest is the password step.
+    concord.core.v1.LoginResponse:
+      type: object
+      properties:
+        session:
+          title: session
+          description: Set when login is complete.
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+        mfaToken:
+          type: string
+          title: mfa_token
+          description: Set when the second step is required ("cmfa_...").
+      title: LoginResponse
+      additionalProperties: false
+      description: LoginResponse holds a session, or the token for the second step.
+    concord.core.v1.LogoutRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+      title: LogoutRequest
+      additionalProperties: false
+      description: LogoutRequest ends a session.
+    concord.core.v1.LogoutResponse:
+      type: object
+      title: LogoutResponse
+      additionalProperties: false
+      description: LogoutResponse is empty.
+    concord.core.v1.Membership:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID ("org_...").
+        userId:
+          type: string
+          title: user_id
+          description: User ID ("usr_...").
+        email:
+          type: string
+          title: email
+          description: Member's address.
+        role:
+          type: string
+          title: role
+          description: 'Role: owner, admin, developer, marketer or mailbox_user.'
+        createTime:
+          title: create_time
+          description: Join time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Membership
+      additionalProperties: false
+      description: Membership is one user's role in one organization.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.RemoveMemberRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        userId:
+          type: string
+          title: user_id
+          description: Member's user ID.
+      title: RemoveMemberRequest
+      additionalProperties: false
+      description: RemoveMemberRequest removes a member.
+    concord.core.v1.RemoveMemberResponse:
+      type: object
+      title: RemoveMemberResponse
+      additionalProperties: false
+      description: RemoveMemberResponse is empty.
+    concord.core.v1.RequestPasswordResetRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        email:
+          type: string
+          title: email
+          description: Sign-in address.
+      title: RequestPasswordResetRequest
+      additionalProperties: false
+      description: RequestPasswordResetRequest asks for a reset link.
+    concord.core.v1.RequestPasswordResetResponse:
+      type: object
+      title: RequestPasswordResetResponse
+      additionalProperties: false
+      description: RequestPasswordResetResponse is empty.
+    concord.core.v1.ResendVerificationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        email:
+          type: string
+          title: email
+          description: Sign-in address.
+      title: ResendVerificationRequest
+      additionalProperties: false
+      description: ResendVerificationRequest asks for a new verification link.
+    concord.core.v1.ResendVerificationResponse:
+      type: object
+      title: ResendVerificationResponse
+      additionalProperties: false
+      description: ResendVerificationResponse is empty.
+    concord.core.v1.RevokeInvitationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        invitationId:
+          type: string
+          title: invitation_id
+          description: Invitation ID.
+      title: RevokeInvitationRequest
+      additionalProperties: false
+      description: RevokeInvitationRequest withdraws an invitation.
+    concord.core.v1.RevokeInvitationResponse:
+      type: object
+      title: RevokeInvitationResponse
+      additionalProperties: false
+      description: RevokeInvitationResponse is empty.
+    concord.core.v1.RevokeSessionRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        sessionId:
+          type: string
+          title: session_id
+          description: Session ID to end ("ses_...").
+      title: RevokeSessionRequest
+      additionalProperties: false
+      description: RevokeSessionRequest ends one session.
+    concord.core.v1.RevokeSessionResponse:
+      type: object
+      title: RevokeSessionResponse
+      additionalProperties: false
+      description: RevokeSessionResponse is empty.
+    concord.core.v1.Session:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Session ID ("ses_...").
+        ip:
+          type: string
+          title: ip
+          description: Client IP at creation.
+        userAgent:
+          type: string
+          title: user_agent
+          description: User-Agent at creation.
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastSeenTime:
+          title: last_seen_time
+          description: Last use.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        idleExpireTime:
+          title: idle_expire_time
+          description: Idle expiry.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        expireTime:
+          title: expire_time
+          description: Absolute expiry.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        mfa:
+          type: boolean
+          title: mfa
+          description: Whether a second factor was presented.
+      title: Session
+      additionalProperties: false
+      description: Session is a console session (never its token).
+    concord.core.v1.SignUpRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        email:
+          type: string
+          title: email
+          description: Sign-in address.
+        password:
+          type: string
+          title: password
+          description: Password, 12 to 128 characters.
+      title: SignUpRequest
+      additionalProperties: false
+      description: SignUpRequest creates an account.
+    concord.core.v1.SignUpResponse:
+      type: object
+      title: SignUpResponse
+      additionalProperties: false
+      description: 'SignUpResponse is empty: the same whether or not the address was
+        taken.'
+    concord.core.v1.UpdateMemberRoleRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        orgId:
+          type: string
+          title: org_id
+          description: Organization ID.
+        userId:
+          type: string
+          title: user_id
+          description: Member's user ID.
+        role:
+          type: string
+          title: role
+          description: New role.
+      title: UpdateMemberRoleRequest
+      additionalProperties: false
+      description: UpdateMemberRoleRequest changes a role.
+    concord.core.v1.UpdateMemberRoleResponse:
+      type: object
+      properties:
+        membership:
+          title: membership
+          description: The membership.
+          $ref: '#/components/schemas/concord.core.v1.Membership'
+      title: UpdateMemberRoleResponse
+      additionalProperties: false
+      description: UpdateMemberRoleResponse holds the membership.
+    concord.core.v1.User:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: User ID ("usr_...").
+        email:
+          type: string
+          title: email
+          description: Sign-in address.
+        emailVerified:
+          type: boolean
+          title: email_verified
+          description: Whether the address is confirmed.
+        totpEnabled:
+          type: boolean
+          title: totp_enabled
+          description: Whether TOTP is on.
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: User
+      additionalProperties: false
+      description: User is a console user.
+    concord.core.v1.VerifyEmailRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        token:
+          type: string
+          title: token
+          description: Verification token ("cver_...").
+      title: VerifyEmailRequest
+      additionalProperties: false
+      description: VerifyEmailRequest carries a verification token.
+    concord.core.v1.VerifyEmailResponse:
+      type: object
+      title: VerifyEmailResponse
+      additionalProperties: false
+      description: VerifyEmailResponse is empty.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.IdentityService
+    description: |-
+      IdentityService is the console identity plane (PLAN.md §3 blocks 2 and
+       15): sign-up and e-mail verification, two-step login, sessions, password
+       reset, TOTP and organization memberships. Only the console adapter calls
+       it, authenticated by its service token; the end user is identified by the
+       opaque session token carried in each request.
+
+       Answers never reveal whether an address has an account: sign-up, resend
+       and reset requests succeed alike, and every login failure is the same
+       UNAUTHENTICATED. Tokens are only ever returned once.

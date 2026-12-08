@@ -1,0 +1,75 @@
+# Cause-based alerts for the path from intake to the MTA: outbox relay,
+# delivery queue and webhook dispatch (docs/OPERATIONS.md §2 Delivery queue).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-delivery
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-delivery
+      rules:
+        - alert: ConcordTransactionalE2ESlow
+          # SECURITY_AND_OBSERVABILITY.md Part II §4: p99 above 2.5 s for 3
+          # minutes; the transactional-e2e-latency SLO (1 s) burns too.
+          expr: histogram_quantile(0.99, sum by (le) (rate(concord_tx_e2e_duration_seconds_bucket[5m]))) > 2.5
+          for: 3m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Transactional mail p99 from acceptance to the remote MTA is above 2.5 s.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md
+        - alert: ConcordOutboxRelayGivingUp
+          expr: sum(increase(concord_outbox_dispatches_total{outcome="gave_up_exhausted"}[15m])) > 0
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: The outbox relay ran out of attempts and bounced accepted messages without queueing them.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+        - alert: ConcordOutboxPublishFailing
+          # The outbox keeps accepted mail while NATS refuses publishes
+          # (the matrix's "outbox fallback"); the queue is not moving.
+          expr: |
+            sum(rate(concord_outbox_dispatches_total{outcome="retry"}[5m]))
+              / sum(rate(concord_outbox_dispatches_total[5m])) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Most outbox publishes to NATS JetStream are being retried.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/nats-quorum.md
+        - alert: ConcordDeliveryDeadLettered
+          # An exhausted entry never got its bounce, so no webhook went to the
+          # customer: replay it once the cause is fixed.
+          expr: sum by (stream, outcome) (increase(concord_worker_deliveries_total{outcome=~"exhausted|rejected"}[15m])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: "{{ $labels.stream }} queue entries were dead-lettered ({{ $labels.outcome }})."
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+        - alert: ConcordWorkerCoreErrors
+          expr: |
+            sum by (stream) (rate(concord_worker_deliveries_total{outcome="error"}[5m]))
+              / sum by (stream) (rate(concord_worker_deliveries_total[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: More than 5% of {{ $labels.stream }} deliveries fail because the core is unavailable.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+        - alert: ConcordWebhookDispatchErrors
+          expr: sum(increase(concord_webhook_deliveries_total{outcome="error"}[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Webhook deliveries keep failing inside Concord (endpoint lookup or signing secret).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webhook-dispatch.md

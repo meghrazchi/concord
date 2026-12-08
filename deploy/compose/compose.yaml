@@ -16,6 +16,9 @@ x-service: &service
 # DEV ONLY service token concord-worker presents to the core's service-only
 # RPCs (DeliveryService, and DeliveryEventService with compose.kumomta.yaml).
 x-worker-token: &worker-token "concord-dev-worker-token-not-for-prod"   # gitleaks:allow
+# DEV ONLY service token concord-api's console adapter presents to the core's
+# IdentityService (CONCORD_CONSOLE_TOKEN); it must differ from the worker's.
+x-console-token: &console-token "concord-dev-console-token-not-for-prod"   # gitleaks:allow
 
 x-env-common: &env-common
   CONCORD_ENV: dev
@@ -92,6 +95,57 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # S3-compatible object storage (ADR-005): one `weed server -s3` process.
+  # Not used by default (the core keeps blobs in Postgres); run
+  # `CONCORD_DEV_BLOB_DRIVER=s3 make dev` to store message content here.
+  # Without an S3 identity file SeaweedFS accepts any credentials: dev only.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.57
+    command: ["server", "-s3", "-s3.port=8333", "-dir=/data", "-volume.max=0", "-master.volumeSizeLimitMB=64"]
+    volumes:
+      - seaweeddata:/data
+    ports:
+      - "127.0.0.1:8333:8333"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  # One-shot: creates the dev bucket (idempotent), then exits.
+  seaweedfs-bucket:
+    image: chrislusf/seaweedfs:4.57
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        echo 's3.bucket.list' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 | grep -q 'concord-blobs' ||
+        echo 's3.bucket.create -name concord-blobs' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888
+    restart: "no"
+    depends_on:
+      seaweedfs: {condition: service_healthy}
+
+  # Mail search (ADR-006, docs/INBOX.md §7). Same version as the
+  # integration tests (internal/search/meili). The master key is a public
+  # dev value; services get index-scoped keys created with it, never the
+  # master key itself.
+  meilisearch:
+    image: getmeili/meilisearch:v1.59.0
+    environment:
+      MEILI_ENV: development
+      MEILI_MASTER_KEY: concord-dev-meili-master-key-not-for-prod   # gitleaks:allow
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meilidata:/meili_data
+    ports:
+      - "127.0.0.1:${CONCORD_MEILI_PORT:-7700}:7700"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7700/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   # One-shot: applies migrations as concord_migrator, then exits.
   migrate:
     <<: *service
@@ -113,7 +167,15 @@ services:
       CONCORD_SERVICE_NAME: concord-core
       CONCORD_STORE_DRIVER: postgres
       CONCORD_DATABASE_URL: postgres://concord_app:concord_app_dev@postgres:5432/concord?sslmode=disable
-      CONCORD_BLOB_DRIVER: postgres
+      # postgres by default; s3 stores content in SeaweedFS, encrypted with
+      # the dev keyring below (CONCORD_DEV_BLOB_DRIVER=s3 make dev).
+      CONCORD_BLOB_DRIVER: ${CONCORD_DEV_BLOB_DRIVER:-postgres}
+      CONCORD_S3_ENDPOINT: http://seaweedfs:8333
+      CONCORD_S3_BUCKET: concord-blobs
+      CONCORD_S3_PATH_STYLE: "true"
+      # DEV ONLY placeholder credentials (SeaweedFS runs without identities).
+      AWS_ACCESS_KEY_ID: concord-dev
+      AWS_SECRET_ACCESS_KEY: concord-dev-not-a-secret   # gitleaks:allow
       CONCORD_RATELIMIT_DRIVER: valkey
       CONCORD_VALKEY_URL: valkey://:valkey_dev_only@valkey:6379/0   # gitleaks:allow
       CONCORD_KEYS_DRIVER: local
@@ -135,6 +197,17 @@ services:
       # example.test never resolves, so the DNS drift loop would degrade the
       # seed domain and block sending; verify domains on demand instead.
       CONCORD_DNS_RECONCILE: "false"
+      # Console identity plane: users and sessions live in platform tables
+      # only concord_identity reaches. Identity mail (verification, reset,
+      # invitations) is sent as the dev seed organization (its ID is derived
+      # from the seed key) from the seed domain, so it lands in Mailpit.
+      CONCORD_CONSOLE_TOKEN: *console-token
+      CONCORD_IDENTITY_DATABASE_URL: postgres://concord_identity:concord_identity_dev@postgres:5432/concord?sslmode=disable
+      CONCORD_IDENTITY_MAIL_ORG_ID: org_5BWR8G4K1CHW192MEX8TT8KTB6
+      CONCORD_IDENTITY_MAIL_FROM: no-reply@example.test
+      CONCORD_CONSOLE_URL: http://localhost:8080
+      # OAuth 2.1 for the local MCP server (docs/MCP_AND_TOOLS.md §6).
+      CONCORD_OAUTH_RESOURCES: http://localhost:8081/mcp
     ports:
       - "127.0.0.1:8082:8080"
       - "127.0.0.1:9090:9090"
@@ -143,6 +216,7 @@ services:
       valkey: {condition: service_healthy}
       mailpit: {condition: service_healthy}
       nats: {condition: service_healthy}
+      seaweedfs-bucket: {condition: service_completed_successfully}
       migrate: {condition: service_completed_successfully}
 
   concord-worker:
@@ -170,6 +244,10 @@ services:
       <<: *env-common
       CONCORD_SERVICE_NAME: concord-api
       CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_CONSOLE_TOKEN: *console-token
+      CONCORD_CONSOLE_ORIGIN: http://localhost:8080
+      # OAuth 2.1 authorization server of the MCP server (issuer: the console origin).
+      CONCORD_OAUTH_ENABLED: "true"
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:9091:9090"
@@ -185,6 +263,7 @@ services:
       CONCORD_CORE_URL: http://concord-core:8080
       CONCORD_MCP_PUBLIC_URL: http://localhost:8081
       CONCORD_MCP_ALLOWED_ORIGINS: http://localhost:8081,http://localhost:5173
+      CONCORD_MCP_AUTHORIZATION_SERVER: http://localhost:8080
     ports:
       - "127.0.0.1:8081:8080"
       - "127.0.0.1:9092:9090"
@@ -219,3 +298,5 @@ volumes:
   pgdata:
   valkeydata:
   natsdata:
+  seaweeddata:
+  meilidata:

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["domain", "dkim_keys", "records"],
+  "properties": {
+    "domain": {
+      "type": "object",
+      "description": "The domain.",
+      "properties": {
+        "id": {"type": "string", "description": "Domain ID."},
+        "name": {"type": "string", "description": "Domain name (A-label)."},
+        "status": {"type": "string", "description": "pending, active, degraded_dns, paused or suspended."}
+      }
+    },
+    "dkim_keys": {
+      "type": "array",
+      "description": "The domain's published DKIM keys, oldest first (never key material).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "selector": {"type": "string", "description": "DNS selector (<selector>._domainkey.<domain>)."},
+          "algorithm": {"type": "string", "description": "rsa-sha256 or ed25519-sha256."},
+          "status": {"type": "string", "description": "pending (published, not signing yet), active (signing) or retired (no longer signing, still published)."},
+          "created_at": {"type": "string", "description": "When the key was generated (RFC 3339)."},
+          "activated_at": {"type": "string", "description": "When the key started signing (RFC 3339); absent while pending."},
+          "retired_at": {"type": "string", "description": "When the key stopped signing (RFC 3339); absent unless retired."}
+        }
+      }
+    },
+    "records": {
+      "type": "array",
+      "description": "The DNS plan, including the pending DKIM records to publish.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "purpose": {"type": "string", "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts or tls_rpt."},
+          "type": {"type": "string", "description": "TXT, CNAME or MX."},
+          "name": {"type": "string", "description": "Fully qualified record name."},
+          "value": {"type": "string", "description": "Expected value."},
+          "priority": {"type": "integer", "description": "MX preference, 0 otherwise."},
+          "ttl": {"type": "integer", "description": "Suggested TTL in seconds."},
+          "required": {"type": "boolean", "description": "Whether the domain needs it to stay active; pending and retired DKIM records are not required."}
+        }
+      }
+    }
+  }
+}

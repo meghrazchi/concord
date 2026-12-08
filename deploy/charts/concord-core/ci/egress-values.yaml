@@ -1,0 +1,8 @@
+# Renders the egress inventory ConfigMap and its mount, which the default
+# (empty) inventory skips.
+egressInventory:
+  ips:
+    - ip: 192.0.2.10
+      pool: tx
+      hostname: tx1.mail.example.com
+      status: active

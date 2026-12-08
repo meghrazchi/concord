@@ -1,0 +1,96 @@
+{{- $root := . }}
+{{- $v := .Values }}
+{{- $h := $v.hosts }}
+{{- $env := $v.environment }}
+{{- /* Settings shared by several charts, computed once here and passed as
+     valuesObject (which wins over the value files), so the charts cannot
+     disagree (docs/OPERATIONS.md "MCP OAuth authorization server",
+     "Edge: one-click unsubscribe and MTA-STS"). */}}
+{{- $console := ternary (printf "https://%s" $h.console) "" (ne $h.console "") }}
+{{- $mcp := ternary (printf "https://%s" $h.mcp) "" (ne $h.mcp "") }}
+{{- $unsub := ternary (printf "https://%s" $h.unsubscribe) "" (ne $h.unsubscribe "") }}
+{{- $shared := dict }}
+{{- $net := $v.network | default dict }}
+{{- $lbs := $net.loadBalancers | default dict }}
+{{- /* The mail nodes run KumoMTA with hostNetwork inside the nodes subnet. */}}
+{{- $mailPeer := ternary (list (dict "cidr" $net.nodesSubnet "ports" (list 8000))) list (ne ($net.nodesSubnet | default "") "") }}
+
+{{- $coreEnv := dict "CONCORD_ENV" $env }}
+{{- with $console }}{{ $_ := set $coreEnv "CONCORD_CONSOLE_URL" . }}{{ end }}
+{{- with $unsub }}{{ $_ := set $coreEnv "CONCORD_UNSUBSCRIBE_BASE_URL" . }}{{ end }}
+{{- if $v.oauth.enabled }}{{ $_ := set $coreEnv "CONCORD_OAUTH_RESOURCES" (printf "%s/mcp" $mcp) }}{{ end }}
+{{- $_ := set $shared "concord-core" (dict "env" $coreEnv "networkPolicy" (dict "extraEgressTo" $mailPeer)) }}
+
+{{- $apiEnv := dict "CONCORD_ENV" $env "CONCORD_OAUTH_ENABLED" (ternary "true" "false" $v.oauth.enabled) }}
+{{- with $console }}{{ $_ := set $apiEnv "CONCORD_CONSOLE_ORIGIN" . }}{{ end }}
+{{- $edgeEnv := dict "CONCORD_ENV" $env }}
+{{- with $unsub }}{{ $_ := set $edgeEnv "CONCORD_UNSUBSCRIBE_BASE_URL" . }}{{ end }}
+{{- /* Traefik runs in the pod network; its X-Forwarded-For carries the
+     client address it read from the ingress balancer's PROXY header. */}}
+{{- with $net.podCIDR }}
+{{- $_ := set $apiEnv "CONCORD_TRUSTED_PROXIES" . }}
+{{- $_ := set $edgeEnv "CONCORD_TRUSTED_PROXIES" . }}
+{{- end }}
+{{- $_ := set $shared "concord-api" (dict
+      "env" $apiEnv
+      "ingress" (dict "enabled" (or (ne $h.api "") (ne $h.console "")) "apiHost" $h.api "consoleHost" $h.console)
+      "edge" (dict "enabled" (ne $h.unsubscribe "") "env" $edgeEnv "hosts" (dict "unsubscribe" $h.unsubscribe) "ingress" (dict "enabled" (ne $h.unsubscribe ""))))
+}}
+
+{{- $mcpEnv := dict "CONCORD_ENV" $env }}
+{{- with $mcp }}{{ $_ := set $mcpEnv "CONCORD_MCP_PUBLIC_URL" . }}{{ end }}
+{{- if and $v.oauth.enabled $v.oauth.advertise }}{{ $_ := set $mcpEnv "CONCORD_MCP_AUTHORIZATION_SERVER" $console }}{{ end }}
+{{- $_ := set $shared "concord-mcp" (dict "env" $mcpEnv "ingress" (dict "enabled" (ne $h.mcp "") "host" $h.mcp)) }}
+
+{{- $smtpEnv := dict "CONCORD_ENV" $env }}
+{{- with $h.smtp }}{{ $_ := set $smtpEnv "CONCORD_SMTP_HOSTNAME" . }}{{ end }}
+{{- $smtp := dict "env" $smtpEnv }}
+{{- /* Clients reach concord-smtp only through the submission balancer, whose
+     PROXY header is trusted from exactly its /32 (docs/SMTP.md §8). */}}
+{{- with $lbs.submission }}
+{{- $_ := set $smtpEnv "CONCORD_SMTP_PROXY_TRUSTED_CIDRS" (printf "%s/32" .) }}
+{{- $_ := set $smtp "networkPolicy" (dict "ingressFrom" (list (dict "cidr" (printf "%s/32" .)))) }}
+{{- end }}
+{{- with $h.smtp }}{{ $_ := set $smtp "tls" (dict "certificate" (dict "enabled" true "dnsNames" (list .))) }}{{ end }}
+{{- $_ := set $shared "concord-smtp" $smtp }}
+{{- /* KumoMTA's log hook posts from the mail nodes. */}}
+{{- $workerNP := dict }}
+{{- with $net.nodesSubnet }}{{ $_ := set $workerNP "extraIngressFrom" (list (dict "cidr" .)) }}{{ end }}
+{{- $_ := set $shared "concord-worker" (dict "env" (dict "CONCORD_ENV" $env) "networkPolicy" $workerNP) }}
+{{- $_ := set $shared "concord-platform" (dict) }}
+
+{{- range $name, $c := $v.concord }}
+{{- if get $v.enabled $name }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: {{ $v.argocdNamespace }}
+  labels:
+    {{- include "concord-apps.labels" $root | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $c.wave | toString | quote }}
+spec:
+  project: {{ $c.project | default "concord" }}
+  source:
+    repoURL: {{ $v.repoURL | quote }}
+    targetRevision: {{ $v.targetRevision | quote }}
+    path: deploy/charts/{{ $name }}
+    helm:
+      releaseName: {{ $name }}
+      # Relative to the chart directory, inside this repository.
+      valueFiles:
+        {{- range (get $v.valueFiles $name) }}
+        - ../../gitops/envs/{{ $env }}/{{ . }}
+        {{- end }}
+      {{- with (get $shared $name) }}
+      valuesObject:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  destination:
+    server: {{ $v.destinationServer | quote }}
+    namespace: {{ $c.namespace | default "concord" }}
+  {{- include "concord-apps.syncPolicy" $root | nindent 2 }}
+{{- end }}
+{{- end }}

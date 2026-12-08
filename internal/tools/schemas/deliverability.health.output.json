@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["status", "breakers", "hour_volume", "volume_limit", "thresholds"],
+  "$defs": {
+    "outcomes": {
+      "type": "object",
+      "description": "Delivery outcomes in a window.",
+      "properties": {
+        "delivered": {"type": "integer", "description": "Acceptances by the receiving server."},
+        "bounced": {"type": "integer", "description": "Permanent failures and expirations (hard bounces included)."},
+        "hard_bounced": {"type": "integer", "description": "Hard bounces: the address does not exist or is disabled."},
+        "complained": {"type": "integer", "description": "Feedback-loop complaints."},
+        "deferred": {"type": "integer", "description": "Temporary failures."}
+      }
+    }
+  },
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["healthy", "warning", "recovering", "paused", "held"],
+      "description": "Worst state of any breaker: warning (a rate passed its warning threshold), recovering (half-open, reduced rate), paused (open until its cool-down ends) or held (open until a review)."
+    },
+    "breakers": {
+      "type": "array",
+      "description": "The volume hold, then each stream of the organization, then each stream of each sending domain.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope": {"type": "string", "description": "volume, organization or domain."},
+          "stream": {"type": "string", "description": "transactional, marketing or all."},
+          "domain": {"type": "string", "description": "Sending domain of a domain breaker."},
+          "state": {"type": "string", "description": "closed, warning, open or half_open."},
+          "cause": {"type": "string", "description": "hard_bounce_rate, complaint_rate, volume_spike, operator or dmarc_failures (a warning only)."},
+          "cooldown_until": {"type": "string", "description": "When an open breaker resumes at a reduced rate (RFC 3339)."},
+          "review_required": {"type": "boolean", "description": "Open until Concord support reviews it."},
+          "trips": {"type": "integer", "description": "Trips within the last 7 days."},
+          "last_5_minutes": {"$ref": "#/$defs/outcomes"},
+          "last_24_hours": {"$ref": "#/$defs/outcomes"}
+        }
+      }
+    },
+    "hour_volume": {"type": "integer", "description": "Recipients admitted in the current hour."},
+    "volume_limit": {"type": "integer", "description": "Hourly volume above which sending is held for review (0: no limit right now)."},
+    "thresholds": {
+      "type": "object",
+      "description": "The limits applied.",
+      "properties": {
+        "bounce_trip_rate": {"type": "number", "description": "Hard-bounce rate above which a breaker opens."},
+        "complaint_trip_rate": {"type": "number", "description": "Complaint rate above which a breaker opens."},
+        "half_open_hourly_limit": {"type": "integer", "description": "Recipients per hour while recovering."}
+      }
+    }
+  }
+}

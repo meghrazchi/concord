@@ -47,6 +47,9 @@ const (
 	// DomainServiceVerifyDomainProcedure is the fully-qualified name of the DomainService's
 	// VerifyDomain RPC.
 	DomainServiceVerifyDomainProcedure = "/concord.core.v1.DomainService/VerifyDomain"
+	// DomainServiceRotateDKIMProcedure is the fully-qualified name of the DomainService's RotateDKIM
+	// RPC.
+	DomainServiceRotateDKIMProcedure = "/concord.core.v1.DomainService/RotateDKIM"
 )
 
 // DomainServiceClient is a client for the concord.core.v1.DomainService service.
@@ -65,6 +68,16 @@ type DomainServiceClient interface {
 	// returns per-record results with fix instructions. The domain becomes
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
+	// RotateDKIM starts a DKIM key rotation now (for example after a
+	// suspected key compromise): a new key set is added in status PENDING with
+	// a new selector, and the DNS plan lists its records. The domain keeps
+	// signing with its current keys until the new records have verified twice,
+	// twice the record TTL apart; then the new keys sign and the old ones are
+	// RETIRED (still published for seven days, then removed). Errors:
+	// ALREADY_EXISTS while a rotation is pending; FAILED_PRECONDITION
+	// (DOMAIN_NOT_VERIFIED) for a pending or suspended domain; UNAVAILABLE when
+	// rotation is not running.
+	RotateDKIM(context.Context, *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error)
 }
 
 // NewDomainServiceClient constructs a client for the concord.core.v1.DomainService service. By
@@ -108,6 +121,12 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(domainServiceMethods.ByName("VerifyDomain")),
 			connect.WithClientOptions(opts...),
 		),
+		rotateDKIM: connect.NewClient[v1.RotateDKIMRequest, v1.RotateDKIMResponse](
+			httpClient,
+			baseURL+DomainServiceRotateDKIMProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("RotateDKIM")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -118,6 +137,7 @@ type domainServiceClient struct {
 	listDomains  *connect.Client[v1.ListDomainsRequest, v1.ListDomainsResponse]
 	getDNSPlan   *connect.Client[v1.GetDNSPlanRequest, v1.GetDNSPlanResponse]
 	verifyDomain *connect.Client[v1.VerifyDomainRequest, v1.VerifyDomainResponse]
+	rotateDKIM   *connect.Client[v1.RotateDKIMRequest, v1.RotateDKIMResponse]
 }
 
 // CreateDomain calls concord.core.v1.DomainService.CreateDomain.
@@ -145,6 +165,11 @@ func (c *domainServiceClient) VerifyDomain(ctx context.Context, req *connect.Req
 	return c.verifyDomain.CallUnary(ctx, req)
 }
 
+// RotateDKIM calls concord.core.v1.DomainService.RotateDKIM.
+func (c *domainServiceClient) RotateDKIM(ctx context.Context, req *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error) {
+	return c.rotateDKIM.CallUnary(ctx, req)
+}
+
 // DomainServiceHandler is an implementation of the concord.core.v1.DomainService service.
 type DomainServiceHandler interface {
 	// CreateDomain registers a domain for the caller's organization in status
@@ -161,6 +186,16 @@ type DomainServiceHandler interface {
 	// returns per-record results with fix instructions. The domain becomes
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
+	// RotateDKIM starts a DKIM key rotation now (for example after a
+	// suspected key compromise): a new key set is added in status PENDING with
+	// a new selector, and the DNS plan lists its records. The domain keeps
+	// signing with its current keys until the new records have verified twice,
+	// twice the record TTL apart; then the new keys sign and the old ones are
+	// RETIRED (still published for seven days, then removed). Errors:
+	// ALREADY_EXISTS while a rotation is pending; FAILED_PRECONDITION
+	// (DOMAIN_NOT_VERIFIED) for a pending or suspended domain; UNAVAILABLE when
+	// rotation is not running.
+	RotateDKIM(context.Context, *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error)
 }
 
 // NewDomainServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -200,6 +235,12 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(domainServiceMethods.ByName("VerifyDomain")),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServiceRotateDKIMHandler := connect.NewUnaryHandler(
+		DomainServiceRotateDKIMProcedure,
+		svc.RotateDKIM,
+		connect.WithSchema(domainServiceMethods.ByName("RotateDKIM")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.DomainService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case DomainServiceCreateDomainProcedure:
@@ -212,6 +253,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceGetDNSPlanHandler.ServeHTTP(w, r)
 		case DomainServiceVerifyDomainProcedure:
 			domainServiceVerifyDomainHandler.ServeHTTP(w, r)
+		case DomainServiceRotateDKIMProcedure:
+			domainServiceRotateDKIMHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -239,4 +282,8 @@ func (UnimplementedDomainServiceHandler) GetDNSPlan(context.Context, *connect.Re
 
 func (UnimplementedDomainServiceHandler) VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.DomainService.VerifyDomain is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) RotateDKIM(context.Context, *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.DomainService.RotateDKIM is not implemented"))
 }

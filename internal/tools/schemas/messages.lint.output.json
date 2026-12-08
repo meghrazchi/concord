@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["score", "verdict", "warn_score", "reject_score", "findings"],
+  "properties": {
+    "score": {"type": "number", "description": "Sum of the weights of the broken rules."},
+    "verdict": {"type": "string", "description": "pass (sent), warn (sent with a warning) or reject (refused with CONTENT_REJECTED)."},
+    "warn_score": {"type": "number", "description": "Score from which mail is sent with a warning."},
+    "reject_score": {"type": "number", "description": "Score from which your organization's mail is refused."},
+    "findings": {
+      "type": "array",
+      "description": "Broken rules, highest weight first.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule": {"type": "string", "description": "Stable rule code, for example URL_SHORTENER."},
+          "weight": {"type": "number", "description": "Weight added to the score."},
+          "count": {"type": "integer", "description": "How often the rule matched."},
+          "summary": {"type": "string", "description": "What the rule found."},
+          "fix": {"type": "string", "description": "How to fix the draft."}
+        }
+      }
+    },
+    "spam": {
+      "type": "object",
+      "description": "External spam score (Rspamd); present only when it runs for your organization.",
+      "properties": {
+        "verdict": {"type": "string", "description": "pass, warn, reject or unavailable."},
+        "score": {"type": "number", "description": "Spam score."},
+        "warn_score": {"type": "number", "description": "Score from which mail is sent with a warning."},
+        "reject_score": {"type": "number", "description": "Score from which probation mail is refused."},
+        "symbols": {"type": "array", "items": {"type": "string"}, "description": "Scorer rules that matched."}
+      }
+    }
+  }
+}

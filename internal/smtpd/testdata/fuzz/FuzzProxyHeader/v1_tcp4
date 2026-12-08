@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("PROXY TCP4 192.0.2.10 198.51.100.1 40000 587\r\nEHLO x\r\n")

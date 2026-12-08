@@ -1,0 +1,28 @@
+# The namespace of the Concord services: enrolled in the Istio ambient mesh
+# (mTLS and L4 authorization by ztunnel) and held to the "restricted" Pod
+# Security Standard, on top of the Kyverno policies.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+    istio.io/dataplane-mode: ambient
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    concord.io/trust-internal-ca: "true"
+  annotations:
+    # Never delete the namespace (and everything in it) with the app.
+    argocd.argoproj.io/sync-options: Delete=false
+---
+# The data stores' namespace (operators and their clusters).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.dataNamespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+    pod-security.kubernetes.io/enforce: baseline
+    concord.io/trust-internal-ca: "true"
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false

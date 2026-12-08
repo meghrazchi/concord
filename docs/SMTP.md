@@ -72,6 +72,8 @@ Your client must queue and retry on `4xx`. Most libraries and MTAs do.
 | Idle timeout | 60 s (5 min during `DATA`) |
 | Failed AUTH before lockout | 5 per key and source IP in 15 min |
 
+"Source IP" is the client's address, also behind the load balancer (§8).
+
 ## 6. Mailbox users (IMAP clients and webmail)
 
 A mailbox user's mail client submits to the same host and ports with the mailbox address and an app password. Webmail sends through Stalwart, which relays to `concord-smtp:2525`. Both paths run the same policy; the `From:` address must be the mailbox or an alias the user may send as.
@@ -90,3 +92,25 @@ smtp_sasl_security_options = noanonymous
 ```
 
 Only mail from your verified domains is accepted; forwarding third-party mail through submission is refused.
+
+## 8. Client addresses behind the load balancer (PROXY protocol)
+
+Operator setting; clients need not do anything.
+
+The per-IP connection cap, the AUTH lockout, the logs and abuse signals all key on the client's IP address. In production, ports 465 and 587 sit behind a Hetzner Load Balancer whose TCP connections come from the balancer's own address, so the balancer sends a PROXY protocol header (v1 or v2) carrying the client's address, and `concord-smtp` reads it.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` | empty (off) | Comma-separated CIDRs or IPs of the load balancer, as the pod sees them: in production the balancer's private address on the Network (a `/32`), with the Service on `externalTrafficPolicy: Local` so no node address replaces it. Never a range that also holds nodes: `hostNetwork` pods (KumoMTA, Stalwart) connect from node addresses and could then claim any client address. A connection from these addresses **must** open with a valid PROXY header, otherwise it is closed without a reply. `0.0.0.0/0` and `::/0` are refused |
+| `CONCORD_SMTP_PROXY_HEADER_TIMEOUT` | `5s` | Time a trusted peer has to send the complete header (at most 1m) |
+| `CONCORD_SMTP_MAX_CONNECTIONS_PER_IP` | `20` | Open connections per client address, counted after the header is read |
+
+Rules:
+
+- **Only trusted peers are parsed.** From any other address the bytes go to the SMTP server unchanged: a `PROXY …` line from a client is an unknown command (`500`) and its own TCP address is used. A client therefore cannot choose the address it is limited or locked out by ([THREAT_MODEL.md](./THREAT_MODEL.md) T39).
+- **Strict header.** v1 must be a single CRLF-terminated line of at most 107 bytes, arriving in one segment; v2 may carry at most 4 KiB after its fixed part. TLVs are skipped, never interpreted. A malformed header, a source of `0.0.0.0`/`::`, or a family other than TCP over IPv4/IPv6 closes the connection.
+- **`LOCAL` and v1 `UNKNOWN`** (health checks, connections the balancer makes itself) keep the socket address; such sessions count against the balancer's own address.
+- **Bounded work.** Headers are read off the accept loop, at most `CONCORD_SMTP_MAX_CONNECTIONS` at once; over that a trusted connection is closed at once.
+- Rejections are counted in `concord_smtp_proxy_headers_total{result}` (`proxied`, `local`, `missing`, `invalid`, `timeout`, `overload`) and logged at debug level without any address.
+
+Enable the PROXY protocol on the balancer's 465 and 587 services and set the variable in the same change: with the variable set and the balancer not sending headers, every connection is closed (`missing` rises); with the balancer sending headers and the variable empty, every session starts with an unknown `PROXY` command and fails. Without the PROXY protocol, the pod must see client addresses directly (`externalTrafficPolicy: Local`, no source NAT), or every client shares one address, one cap and one lockout.

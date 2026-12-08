@@ -7,14 +7,16 @@
 | File | Triggers | Jobs | Required for merge |
 | :--- | :--- | :--- | :--- |
 | [`ci.yml`](../.github/workflows/ci.yml) | PR, merge queue, push `main` and `develop` | `gitflow` (PRs into `main`), `changes`, `lint`, `proto`, `migrations`, `test`, `integration`, `fuzz-smoke`, `build`, `helm`, `web` | ✔ (all but `web` when unchanged) |
-| [`security.yml`](../.github/workflows/security.yml) | PR, push, nightly | `codeql`, `govulncheck`, `gitleaks`, `trivy`, `dependency-review`, `scorecard` (weekly) | ✔ codeql, govulncheck, gitleaks |
+| [`security.yml`](../.github/workflows/security.yml) | PR, push, nightly | `codeql`, `govulncheck` (every Go module, `scripts/check-vulns.sh`), `gitleaks`, `trivy`, `dependency-review`, `scorecard` (weekly) | ✔ codeql, govulncheck, gitleaks |
 | [`e2e.yml`](../.github/workflows/e2e.yml) | merge queue, nightly, manual | `e2e` (compose stack + Go e2e suite), `load-smoke` (k6) | ✔ in merge queue |
 | [`nightly.yml`](../.github/workflows/nightly.yml) | cron | long fuzzing, mutation testing, full k6 | — (opens issue on failure) |
 | [`release.yml`](../.github/workflows/release.yml) | push `main` (a merged `release/*` or `hotfix/*`) | `tag` (annotated `vX.Y.Z` + GitHub release from `VERSION` and `CHANGELOG.md`), `back-merge` (PR into `develop`), `images` (ko + cosign + SBOM + provenance), `cli` (GoReleaser), then calls `deploy.yml` | — |
 | [`deploy.yml`](../.github/workflows/deploy.yml) | called by `release.yml`, manual (`workflow_dispatch`) | `staging` (digest bump PR + gates), `production` (approval) | — |
-| [`dns.yml`](../.github/workflows/dns.yml) | PR / push touching `deploy/dns/**` | `preview`, `push` | ✔ preview |
-| [`infra.yml`](../.github/workflows/infra.yml) | PR / push touching `deploy/infra/**` | `plan`, `apply` | ✔ plan |
+| [`dns.yml`](../.github/workflows/dns.yml) | PR / push touching `deploy/dns/**`, `deploy/infra/envs/**` or the egress inventory | `check` (offline); `preview`, `push` when `vars.DNS_ENABLED` | ✔ check |
+| [`infra.yml`](../.github/workflows/infra.yml) | PR / push touching `deploy/infra/**` or the egress inventory | `check` (offline); `plan`, `apply-staging`, `apply-prod` when `vars.INFRA_ENABLED` | ✔ check |
 | [`deliverability.yml`](../.github/workflows/deliverability.yml) | every 30 min, manual | `dnsbl`, `auth-records`, `seed-inbox` | — (pages on failure) |
+
+Dependabot (`.github/dependabot.yml`) opens update pull requests against `develop` weekly for Go modules, GitHub Actions and OpenTofu providers, grouped by minor and patch, and security updates when an advisory is published. `scripts/check-dependency-updates.sh` fails when a manifest is not listed.
 
 ## Repository settings (managed as code)
 

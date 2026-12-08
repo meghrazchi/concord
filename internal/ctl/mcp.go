@@ -43,8 +43,12 @@ type IO struct {
 	Stderr io.Writer
 	// LookupEnv reads an environment variable.
 	LookupEnv func(string) (string, bool)
-	// HTTPClient, when set, replaces the bridge's HTTP client (tests).
+	// HTTPClient, when set, replaces the HTTP client of the bridge and of
+	// import-report (tests).
 	HTTPClient *http.Client
+	// Deliverability, when set, replaces the network of the deliverability
+	// checks (tests).
+	Deliverability *DeliverabilityDeps
 }
 
 const mcpUsage = `Usage: concordctl mcp

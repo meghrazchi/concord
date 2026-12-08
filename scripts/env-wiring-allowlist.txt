@@ -1,0 +1,8 @@
+# Configuration variables scripts/check-env-wiring.sh does not require in a
+# chart. One line per entry: <binary under cmd/> <VARIABLE or *> <reason>.
+# "*" exempts a binary without a chart. Every line needs a reason, and a
+# line whose variable the binary no longer reads fails the check.
+concordctl * operator CLI, run from a workstation or a CI job with its own environment; never deployed
+dns * placeholder binary (base configuration only); its chart arrives with the DNS service
+inbox * placeholder binary (base configuration only); its chart arrives with the inbound mail service
+scheduler * placeholder binary (base configuration only); its chart arrives with the scheduler

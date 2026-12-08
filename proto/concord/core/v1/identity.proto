@@ -1,0 +1,533 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// IdentityService is the console identity plane (PLAN.md §3 blocks 2 and
+// 15): sign-up and e-mail verification, two-step login, sessions, password
+// reset, TOTP and organization memberships. Only the console adapter calls
+// it, authenticated by its service token; the end user is identified by the
+// opaque session token carried in each request.
+//
+// Answers never reveal whether an address has an account: sign-up, resend
+// and reset requests succeed alike, and every login failure is the same
+// UNAUTHENTICATED. Tokens are only ever returned once.
+service IdentityService {
+  // SignUp creates an account and e-mails a verification link.
+  rpc SignUp(SignUpRequest) returns (SignUpResponse) {}
+  // ResendVerification e-mails a new verification link to an unverified
+  // account.
+  rpc ResendVerification(ResendVerificationRequest) returns (ResendVerificationResponse) {}
+  // VerifyEmail consumes a verification token.
+  rpc VerifyEmail(VerifyEmailRequest) returns (VerifyEmailResponse) {}
+  // Login is the password step. It returns a session, or a short-lived token
+  // for LoginMFA when the user has a second factor.
+  rpc Login(LoginRequest) returns (LoginResponse) {}
+  // LoginMFA is the second step, with a TOTP or a recovery code.
+  rpc LoginMFA(LoginMFARequest) returns (LoginMFAResponse) {}
+  // GetSession resolves a session token to its user and extends its idle
+  // expiry.
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse) {}
+  // Logout ends the session.
+  rpc Logout(LogoutRequest) returns (LogoutResponse) {}
+  // ListSessions lists the caller's live sessions.
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse) {}
+  // RevokeSession ends one of the caller's sessions.
+  rpc RevokeSession(RevokeSessionRequest) returns (RevokeSessionResponse) {}
+  // ChangePassword sets a new password; every session ends and a new one is
+  // returned.
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse) {}
+  // RequestPasswordReset e-mails a reset link when the address has an
+  // account.
+  rpc RequestPasswordReset(RequestPasswordResetRequest) returns (RequestPasswordResetResponse) {}
+  // CompletePasswordReset sets a new password with a reset token.
+  rpc CompletePasswordReset(CompletePasswordResetRequest) returns (CompletePasswordResetResponse) {}
+  // EnrollTOTP starts TOTP enrollment.
+  rpc EnrollTOTP(EnrollTOTPRequest) returns (EnrollTOTPResponse) {}
+  // ConfirmTOTP turns TOTP on and returns the recovery codes.
+  rpc ConfirmTOTP(ConfirmTOTPRequest) returns (ConfirmTOTPResponse) {}
+  // DisableTOTP turns TOTP off.
+  rpc DisableTOTP(DisableTOTPRequest) returns (DisableTOTPResponse) {}
+  // CreateOrganization creates an organization owned by the caller.
+  rpc CreateOrganization(CreateOrganizationRequest) returns (CreateOrganizationResponse) {}
+  // ListMemberships lists the caller's organizations and roles.
+  rpc ListMemberships(ListMembershipsRequest) returns (ListMembershipsResponse) {}
+  // ListMembers lists an organization's members (member:read).
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse) {}
+  // UpdateMemberRole changes a member's role (member:write).
+  rpc UpdateMemberRole(UpdateMemberRoleRequest) returns (UpdateMemberRoleResponse) {}
+  // RemoveMember removes a member (member:write, or oneself).
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse) {}
+  // CreateInvitation invites an address (member:write); the token is only
+  // e-mailed.
+  rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse) {}
+  // ListInvitations lists pending invitations (member:read).
+  rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse) {}
+  // RevokeInvitation withdraws a pending invitation (member:write).
+  rpc RevokeInvitation(RevokeInvitationRequest) returns (RevokeInvitationResponse) {}
+  // AcceptInvitation joins the organization of an invitation addressed to
+  // the caller.
+  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse) {}
+}
+
+// ClientInfo describes the end user's client as the adapter sees it, for
+// rate limits and the audit trail.
+message ClientInfo {
+  // Client IP address.
+  string ip = 1;
+  // User-Agent header (truncated by the core).
+  string user_agent = 2;
+  // Adapter request ID (X-Request-Id).
+  string request_id = 3;
+}
+
+// User is a console user.
+message User {
+  // User ID ("usr_...").
+  string id = 1;
+  // Sign-in address.
+  string email = 2;
+  // Whether the address is confirmed.
+  bool email_verified = 3;
+  // Whether TOTP is on.
+  bool totp_enabled = 4;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 5;
+}
+
+// Session is a console session (never its token).
+message Session {
+  // Session ID ("ses_...").
+  string id = 1;
+  // Client IP at creation.
+  string ip = 2;
+  // User-Agent at creation.
+  string user_agent = 3;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 4;
+  // Last use.
+  google.protobuf.Timestamp last_seen_time = 5;
+  // Idle expiry.
+  google.protobuf.Timestamp idle_expire_time = 6;
+  // Absolute expiry.
+  google.protobuf.Timestamp expire_time = 7;
+  // Whether a second factor was presented.
+  bool mfa = 8;
+}
+
+// IssuedSession is a new session and its token, returned once.
+message IssuedSession {
+  // Opaque session token ("cses_..."), for the adapter's cookie.
+  string token = 1;
+  // The session.
+  Session session = 2;
+}
+
+// Membership is one user's role in one organization.
+message Membership {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // User ID ("usr_...").
+  string user_id = 2;
+  // Member's address.
+  string email = 3;
+  // Role: owner, admin, developer, marketer or mailbox_user.
+  string role = 4;
+  // Join time.
+  google.protobuf.Timestamp create_time = 5;
+}
+
+// Invitation is a pending offer of a role (never its token).
+message Invitation {
+  // Invitation ID ("inv_...").
+  string id = 1;
+  // Organization ID.
+  string org_id = 2;
+  // Invited address.
+  string email = 3;
+  // Offered role.
+  string role = 4;
+  // Inviting user ID.
+  string invited_by = 5;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 6;
+  // Expiry.
+  google.protobuf.Timestamp expire_time = 7;
+}
+
+// SignUpRequest creates an account.
+message SignUpRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Sign-in address.
+  string email = 2;
+  // Password, 12 to 128 characters.
+  string password = 3;
+}
+
+// SignUpResponse is empty: the same whether or not the address was taken.
+message SignUpResponse {}
+
+// ResendVerificationRequest asks for a new verification link.
+message ResendVerificationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Sign-in address.
+  string email = 2;
+}
+
+// ResendVerificationResponse is empty.
+message ResendVerificationResponse {}
+
+// VerifyEmailRequest carries a verification token.
+message VerifyEmailRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Verification token ("cver_...").
+  string token = 2;
+}
+
+// VerifyEmailResponse is empty.
+message VerifyEmailResponse {}
+
+// LoginRequest is the password step.
+message LoginRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Sign-in address.
+  string email = 2;
+  // Password.
+  string password = 3;
+}
+
+// LoginResponse holds a session, or the token for the second step.
+message LoginResponse {
+  // Set when login is complete.
+  IssuedSession session = 1;
+  // Set when the second step is required ("cmfa_...").
+  string mfa_token = 2;
+}
+
+// LoginMFARequest is the second step.
+message LoginMFARequest {
+  // Client.
+  ClientInfo client = 1;
+  // Token from LoginResponse.mfa_token.
+  string mfa_token = 2;
+  // Current six-digit TOTP code; empty when using a recovery code.
+  string code = 3;
+  // Recovery code, used when code is empty.
+  string recovery_code = 4;
+}
+
+// LoginMFAResponse holds the session.
+message LoginMFAResponse {
+  // The new session.
+  IssuedSession session = 1;
+}
+
+// GetSessionRequest carries a session token.
+message GetSessionRequest {
+  // Session token.
+  string session_token = 1;
+}
+
+// GetSessionResponse describes the session and its user.
+message GetSessionResponse {
+  // The user.
+  User user = 1;
+  // The session.
+  Session session = 2;
+  // The user's organizations and roles.
+  repeated Membership memberships = 3;
+}
+
+// LogoutRequest ends a session.
+message LogoutRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+}
+
+// LogoutResponse is empty.
+message LogoutResponse {}
+
+// ListSessionsRequest lists the caller's sessions.
+message ListSessionsRequest {
+  // Session token.
+  string session_token = 1;
+}
+
+// ListSessionsResponse holds the sessions.
+message ListSessionsResponse {
+  // Live sessions, newest first.
+  repeated Session sessions = 1;
+  // The caller's own session ID.
+  string current_session_id = 2;
+}
+
+// RevokeSessionRequest ends one session.
+message RevokeSessionRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Session ID to end ("ses_...").
+  string session_id = 3;
+}
+
+// RevokeSessionResponse is empty.
+message RevokeSessionResponse {}
+
+// ChangePasswordRequest sets a new password.
+message ChangePasswordRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Current password.
+  string current_password = 3;
+  // New password.
+  string new_password = 4;
+}
+
+// ChangePasswordResponse holds the replacement session.
+message ChangePasswordResponse {
+  // The new session.
+  IssuedSession session = 1;
+}
+
+// RequestPasswordResetRequest asks for a reset link.
+message RequestPasswordResetRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Sign-in address.
+  string email = 2;
+}
+
+// RequestPasswordResetResponse is empty.
+message RequestPasswordResetResponse {}
+
+// CompletePasswordResetRequest sets a new password with a reset token.
+message CompletePasswordResetRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Reset token ("crst_...").
+  string token = 2;
+  // New password.
+  string new_password = 3;
+}
+
+// CompletePasswordResetResponse is empty; the user signs in again.
+message CompletePasswordResetResponse {}
+
+// EnrollTOTPRequest starts TOTP enrollment.
+message EnrollTOTPRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Current password.
+  string password = 3;
+}
+
+// EnrollTOTPResponse holds the secret, shown once.
+message EnrollTOTPResponse {
+  // Base32 secret for manual entry.
+  string secret = 1;
+  // otpauth:// URI for a QR code.
+  string uri = 2;
+}
+
+// ConfirmTOTPRequest turns TOTP on.
+message ConfirmTOTPRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Current six-digit code.
+  string code = 3;
+}
+
+// ConfirmTOTPResponse holds the recovery codes and the replacement session.
+message ConfirmTOTPResponse {
+  // Recovery codes, shown once.
+  repeated string recovery_codes = 1;
+  // The new session.
+  IssuedSession session = 2;
+}
+
+// DisableTOTPRequest turns TOTP off.
+message DisableTOTPRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Current password.
+  string password = 3;
+  // Current TOTP code; empty when using a recovery code.
+  string code = 4;
+  // Recovery code, used when code is empty.
+  string recovery_code = 5;
+}
+
+// DisableTOTPResponse holds the replacement session.
+message DisableTOTPResponse {
+  // The new session.
+  IssuedSession session = 1;
+}
+
+// CreateOrganizationRequest creates an organization.
+message CreateOrganizationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Slug, 3-40 characters [a-z0-9-].
+  string slug = 3;
+  // Display name, 1-100 characters.
+  string name = 4;
+}
+
+// CreateOrganizationResponse holds the caller's owner membership.
+message CreateOrganizationResponse {
+  // The owner membership.
+  Membership membership = 1;
+  // Organization slug.
+  string slug = 2;
+  // Organization name.
+  string name = 3;
+}
+
+// ListMembershipsRequest lists the caller's organizations.
+message ListMembershipsRequest {
+  // Session token.
+  string session_token = 1;
+}
+
+// ListMembershipsResponse holds the memberships.
+message ListMembershipsResponse {
+  // The memberships.
+  repeated Membership memberships = 1;
+}
+
+// ListMembersRequest lists an organization's members.
+message ListMembersRequest {
+  // Session token.
+  string session_token = 1;
+  // Organization ID.
+  string org_id = 2;
+  // Page.
+  PageRequest page = 3;
+}
+
+// ListMembersResponse holds one page of members.
+message ListMembersResponse {
+  // The members.
+  repeated Membership members = 1;
+  // Next page.
+  PageResponse page = 2;
+}
+
+// UpdateMemberRoleRequest changes a role.
+message UpdateMemberRoleRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+  // Member's user ID.
+  string user_id = 4;
+  // New role.
+  string role = 5;
+}
+
+// UpdateMemberRoleResponse holds the membership.
+message UpdateMemberRoleResponse {
+  // The membership.
+  Membership membership = 1;
+}
+
+// RemoveMemberRequest removes a member.
+message RemoveMemberRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+  // Member's user ID.
+  string user_id = 4;
+}
+
+// RemoveMemberResponse is empty.
+message RemoveMemberResponse {}
+
+// CreateInvitationRequest invites an address.
+message CreateInvitationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+  // Invited address.
+  string email = 4;
+  // Offered role.
+  string role = 5;
+}
+
+// CreateInvitationResponse holds the invitation (not its token).
+message CreateInvitationResponse {
+  // The invitation.
+  Invitation invitation = 1;
+}
+
+// ListInvitationsRequest lists pending invitations.
+message ListInvitationsRequest {
+  // Session token.
+  string session_token = 1;
+  // Organization ID.
+  string org_id = 2;
+}
+
+// ListInvitationsResponse holds the invitations.
+message ListInvitationsResponse {
+  // Pending invitations.
+  repeated Invitation invitations = 1;
+}
+
+// RevokeInvitationRequest withdraws an invitation.
+message RevokeInvitationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+  // Invitation ID.
+  string invitation_id = 4;
+}
+
+// RevokeInvitationResponse is empty.
+message RevokeInvitationResponse {}
+
+// AcceptInvitationRequest joins an organization.
+message AcceptInvitationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Invitation token ("cinv_...") from the e-mail.
+  string token = 3;
+}
+
+// AcceptInvitationResponse holds the new membership.
+message AcceptInvitationResponse {
+  // The membership.
+  Membership membership = 1;
+}

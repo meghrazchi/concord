@@ -24,6 +24,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/policy"
+	"github.com/meghrazchi/concord/internal/core/policy/policytest"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	"github.com/meghrazchi/concord/internal/core/rpc"
@@ -103,6 +104,7 @@ func newClient(t *testing.T, blobs ports.BlobStore) (corev1connect.MessageServic
 	}))
 	en, err := policy.New(policy.Deps{
 		Organizations: store, Domains: store, Suppressions: store, Limiter: ratememory.New(clk), Scanner: noop.New(),
+		Reputation: policytest.Reputation{}, Warmup: policytest.Warmup{},
 	}, policy.Config{}, clk)
 	require.NoError(t, err)
 	if blobs == nil {
@@ -111,7 +113,7 @@ func newClient(t *testing.T, blobs ports.BlobStore) (corev1connect.MessageServic
 	svc, err := message.NewService(message.Deps{
 		Authorize: rpc.RequirePrincipal, Messages: store, Idempotency: store, Transactor: store, Blobs: blobs,
 		Policy: en, IDs: idgen.New(clk), Clock: clk, MaxMessageBytes: 4 << 20,
-		Logger: slog.New(slog.DiscardHandler),
+		Logger: slog.New(slog.DiscardHandler), Lint: en,
 	})
 	require.NoError(t, err)
 	logs := &syncBuffer{}

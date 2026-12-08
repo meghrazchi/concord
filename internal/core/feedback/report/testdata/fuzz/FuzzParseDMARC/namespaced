@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<feedback xmlns=\"urn:ietf:params:xml:ns:dmarc-2.0\"><report_metadata><org_name>x</org_name><report_id>1</report_id><date_range><begin>1796515200</begin><end>1796601599</end></date_range></report_metadata><policy_published><domain>acme.example</domain><p>none</p></policy_published><record><row><source_ip>2001:db8::1</source_ip><count>2</count><policy_evaluated><disposition>none</disposition><dkim>fail</dkim><spf>pass</spf></policy_evaluated></row><identifiers><header_from>a.acme.example</header_from></identifiers></record></feedback>")

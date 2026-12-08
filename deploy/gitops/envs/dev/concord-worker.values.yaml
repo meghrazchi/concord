@@ -1,0 +1,17 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+# No KumoMTA in dev (sink only): no hook secret, no hook ingress.
+secretEnv:
+  CONCORD_KUMO_HOOK_SECRET: null
+externalSecrets:
+  secrets:
+    concord-worker-kumo-hook: null
+
+keda:
+  minReplicas: 1
+  maxReplicas: 2

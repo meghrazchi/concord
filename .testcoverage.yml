@@ -14,12 +14,36 @@ override:
     threshold: 95
   - path: internal/core/credential
     threshold: 95
+  # Console identity: passwords, sessions, tokens, TOTP (docs/THREAT_MODEL.md T5).
+  - path: internal/core/identity
+    threshold: 95
   - path: internal/platform/crypto
     threshold: 95
   - path: internal/smtpd
     threshold: 95
   # SSRF guard of customer webhooks (docs/THREAT_MODEL.md T12).
   - path: internal/platform/netguard
+    threshold: 95
+  # Customer DNS provider credentials and zone writes (ADR-016, docs/DNS.md).
+  - path: internal/core/dnsprovider
+    threshold: 95
+  - path: internal/core/dnszone/libdnszone
+    threshold: 95
+  # One-click unsubscribe tokens: forgery and enumeration (docs/THREAT_MODEL.md).
+  - path: internal/core/unsubscribe
+    threshold: 95
+  # Report address tokens and the DMARC / TLS-RPT parsers: tenant mapping
+  # of untrusted reports (docs/THREAT_MODEL.md, docs/DELIVERABILITY.md).
+  - path: internal/core/feedback
+    threshold: 95
+  # Mail search: the query parser and the Meilisearch driver that holds
+  # tenant isolation (docs/THREAT_MODEL.md T43).
+  - path: internal/search/query
+    threshold: 95
+  - path: internal/search/meili
+    threshold: 95
+  # Client-side envelope encryption of stored message content (ADR-011).
+  - path: internal/core/blob/envelope
     threshold: 95
 
 exclude:

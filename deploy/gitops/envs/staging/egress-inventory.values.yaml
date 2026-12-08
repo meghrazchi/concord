@@ -1,0 +1,11 @@
+# Egress IP inventory of staging (docs/DELIVERABILITY.md §4). One address
+# that sends to seed mailboxes only. Must equal
+# deploy/infra/envs/staging/egress-inventory.json, which declares the
+# Floating IP and its PTR; scripts/helm-lint.sh fails when they differ.
+# Changing this file rolls the core, which syncs it.
+egressInventory:
+  ips:
+    - ip: 198.51.100.20
+      pool: tx
+      hostname: tx1.mail.staging.concord.example
+      status: warming

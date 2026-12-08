@@ -10,13 +10,16 @@
 //	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats
 //	CONCORD_TRANSPORT_DRIVER  smtp (default) | kumomta (the core's next hop with inline or nats dispatch)
 //	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
-//	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
+//	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
 //	CONCORD_SCAN_DRIVER       noop (default) | clamd
+//	CONCORD_CONTENT_SCORER_DRIVER  unset (built-in content lint only) | rspamd | memory
+//	CONCORD_DNS_PROVIDERS     cloudflare,hetzner (default) | memory | empty (disabled)
 //
 // The postgres drivers share one connection pool configured by
 // CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
-// separately by "concord-core migrate" as concord_migrator. The valkey rate
+// separately by "concord-core migrate" as concord_migrator, which loads only
+// MigrateConfig (migrate.go), not this configuration. The valkey rate
 // limiter is configured by CONCORD_VALKEY_*; in prod it must use TLS
 // (valkeys://) and a password.
 //
@@ -39,27 +42,34 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric"
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	blobpg "github.com/meghrazchi/concord/internal/core/blob/postgres"
+	blobs3 "github.com/meghrazchi/concord/internal/core/blob/s3"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
+	repmemory "github.com/meghrazchi/concord/internal/core/repstore/memory"
+	repvalkey "github.com/meghrazchi/concord/internal/core/repstore/valkey"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
+	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/clamd"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
+	metering "github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
@@ -79,7 +89,7 @@ var (
 	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
 	resolverDrivers  = []string{resolverSystem, resolverStatic}
 	scanDrivers      = []string{scanNoop, scanClamd}
-	blobDrivers      = []string{blobmemory.Name, blobpg.Name, "s3"}
+	blobDrivers      = []string{blobmemory.Name, blobpg.Name, blobs3.Name}
 	transportDrivers = []string{transportSMTP, kumomta.Name}
 )
 
@@ -110,6 +120,8 @@ type Config struct {
 	// BlobDriver selects the BlobStore for raw message content
 	// (CONCORD_BLOB_DRIVER).
 	BlobDriver string `env:"BLOB_DRIVER" envDefault:"memory"`
+	// S3Env holds the variables of CONCORD_BLOB_DRIVER=s3.
+	S3Env
 	// ResolverDriver selects the DNS Resolver (CONCORD_RESOLVER_DRIVER).
 	ResolverDriver string `env:"RESOLVER_DRIVER" envDefault:"system"`
 	// ResolverServer is an optional host:port of the recursive resolver
@@ -194,6 +206,69 @@ type Config struct {
 	// in production (delivery results are ingested through it). Empty
 	// disables both RPCs. Never logged.
 	WorkerToken string `env:"WORKER_TOKEN"`
+	// ConsoleToken is the service token concord-api's console adapter
+	// presents to IdentityService (CONCORD_CONSOLE_TOKEN, at least 32 bytes,
+	// different from the worker token). Empty disables the console identity
+	// plane. Never logged.
+	ConsoleToken string `env:"CONSOLE_TOKEN"`
+	// IdentityDatabaseURL is the connection string of the identity store
+	// (CONCORD_IDENTITY_DATABASE_URL), connecting as concord_identity, the
+	// only role that reaches the platform tables (users, sessions, tokens).
+	// Required with CONCORD_STORE_DRIVER=postgres when the console is on.
+	// Never logged.
+	IdentityDatabaseURL string `env:"IDENTITY_DATABASE_URL"`
+	// IdentityMailOrgID is the platform organization that sends identity
+	// e-mail (verification, reset, invitations) through the normal message
+	// path (CONCORD_IDENTITY_MAIL_ORG_ID). Required when CONCORD_ENV=prod
+	// and the console is on; unset in development drops those mails.
+	IdentityMailOrgID string `env:"IDENTITY_MAIL_ORG_ID"`
+	// IdentityMailFrom is the sender of identity e-mail, on a verified
+	// domain of the platform organization (CONCORD_IDENTITY_MAIL_FROM).
+	IdentityMailFrom string `env:"IDENTITY_MAIL_FROM"`
+	// ConsoleURL is the console's base URL used in e-mailed links
+	// (CONCORD_CONSOLE_URL); https required when CONCORD_ENV=prod.
+	ConsoleURL string `env:"CONSOLE_URL"`
+
+	// OAuthResources are the protected resources the OAuth authorization
+	// server issues access tokens for (CONCORD_OAUTH_RESOURCES,
+	// comma-separated, for example https://mcp.concord.example/mcp; https
+	// required when CONCORD_ENV=prod). Empty disables OAuth; set, it
+	// requires the console (CONCORD_CONSOLE_TOKEN).
+	OAuthResources string `env:"OAUTH_RESOURCES"`
+	// OAuthAccessTTL is the access token lifetime (CONCORD_OAUTH_ACCESS_TTL);
+	// 0 uses the default (1h).
+	OAuthAccessTTL time.Duration `env:"OAUTH_ACCESS_TTL"`
+	// OAuthRefreshTTL is how long a refresh token stays usable
+	// (CONCORD_OAUTH_REFRESH_TTL); 0 uses the default (720h).
+	OAuthRefreshTTL time.Duration `env:"OAUTH_REFRESH_TTL"`
+	// OAuthGrantTTL bounds a consent and every token of it
+	// (CONCORD_OAUTH_GRANT_TTL); 0 uses the default (2160h).
+	OAuthGrantTTL time.Duration `env:"OAUTH_GRANT_TTL"`
+
+	// EdgeToken is the service token the edge role of concord-api presents
+	// to EdgeService (CONCORD_EDGE_TOKEN, at least 32 bytes, different from
+	// the worker and console tokens). Empty disables EdgeService. Never
+	// logged.
+	EdgeToken string `env:"EDGE_TOKEN"`
+	// UnsubscribeSecrets is the keyring of the one-click unsubscribe tokens
+	// (CONCORD_UNSUBSCRIBE_SECRETS, comma-separated, each at least 32
+	// bytes, the sealing secret first). With CONCORD_UNSUBSCRIBE_BASE_URL
+	// it makes the core add RFC 8058 List-Unsubscribe headers to marketing
+	// mail without its own. Never logged.
+	UnsubscribeSecrets string `env:"UNSUBSCRIBE_SECRETS"`
+	// UnsubscribeBaseURL is the public base URL of the edge's unsubscribe
+	// host (CONCORD_UNSUBSCRIBE_BASE_URL, for example
+	// https://unsub.concord.example; https required when CONCORD_ENV=prod).
+	UnsubscribeBaseURL string `env:"UNSUBSCRIBE_BASE_URL"`
+	// MTASTSEnforceAfter is how long after verification a domain's MTA-STS
+	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); 0 uses
+	// the default (336h).
+	MTASTSEnforceAfter time.Duration `env:"MTA_STS_ENFORCE_AFTER"`
+	// DNSMXHosts are the platform's inbound MX hosts in preference order
+	// (CONCORD_DNS_MX_HOSTS, comma-separated): the MX records of the DNS
+	// plan and the mx patterns of the MTA-STS policies; empty uses the
+	// defaults.
+	DNSMXHosts string `env:"DNS_MX_HOSTS"`
 
 	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
@@ -206,6 +281,12 @@ type Config struct {
 	// ProbationDailyCap is the daily recipient cap of organizations on
 	// probation (CONCORD_PROBATION_DAILY_CAP); 0 uses the policy default.
 	ProbationDailyCap int `env:"PROBATION_DAILY_CAP"`
+	// ReputationEnv holds the circuit-breaker, anomaly and warmup settings.
+	ReputationEnv
+	// FeedbackEnv holds the report ingestion and DNS blocklist settings.
+	FeedbackEnv
+	// ContentEnv holds the content lint and spam score settings.
+	ContentEnv
 
 	// DNSSPFInclude, DNSReturnPathHost and DNSDMARCRUA shape the DNS plan
 	// of customer domains (CONCORD_DNS_*); empty values use the defaults.
@@ -214,6 +295,16 @@ type Config struct {
 	DNSReturnPathHost string `env:"DNS_RETURN_PATH_HOST"`
 	// DNSDMARCRUA is the DMARC aggregate report address.
 	DNSDMARCRUA string `env:"DNS_DMARC_RUA"`
+
+	// DNSProviders lists the DNS provider drivers customers may connect
+	// (CONCORD_DNS_PROVIDERS, comma-separated: cloudflare, hetzner, or
+	// memory for development); empty disables DNS provider automation. It
+	// also needs CONCORD_KEYS_DRIVER (credentials are sealed). The core then
+	// calls the providers' APIs over HTTPS (egress).
+	DNSProviders string `env:"DNS_PROVIDERS" envDefault:"cloudflare,hetzner"`
+	// DNSProviderTimeout bounds one request's DNS provider calls
+	// (CONCORD_DNS_PROVIDER_TIMEOUT, 1s-25s, default 20s).
+	DNSProviderTimeout time.Duration `env:"DNS_PROVIDER_TIMEOUT" envDefault:"20s"`
 
 	// WebhookAllowInsecure accepts http:// webhook endpoints and loopback,
 	// private, CGNAT and unique-local addresses
@@ -245,6 +336,51 @@ type Config struct {
 	// DNSReconcileConcurrency bounds the domains one replica checks at once
 	// (CONCORD_DNS_RECONCILE_CONCURRENCY); 0 uses the default (4).
 	DNSReconcileConcurrency int `env:"DNS_RECONCILE_CONCURRENCY"`
+	// UsageAggregator runs the usage aggregator in this process
+	// (CONCORD_USAGE_AGGREGATOR, default true): it rolls the message ledger
+	// up into usage_daily. Every replica may run it; metering skips rows
+	// another replica holds and counts each row once.
+	UsageAggregator bool `env:"USAGE_AGGREGATOR" envDefault:"true"`
+	// UsageAggregatorInterval is the aggregator's idle wait between passes,
+	// and so the usual lag of usage_daily (CONCORD_USAGE_AGGREGATOR_INTERVAL);
+	// 0 uses the default (1m), otherwise at least 1s.
+	UsageAggregatorInterval time.Duration `env:"USAGE_AGGREGATOR_INTERVAL"`
+	// UsageAggregatorBatch bounds the messages and the events of one pass
+	// (CONCORD_USAGE_AGGREGATOR_BATCH); 0 uses the default (1000), at most
+	// 10000.
+	UsageAggregatorBatch int `env:"USAGE_AGGREGATOR_BATCH"`
+	// BodyPurge runs the message body purge job in this process
+	// (CONCORD_BODY_PURGE, default true): it deletes the bodies whose
+	// retention has passed (docs/COMPLIANCE.md §3). Every replica may run
+	// it; a body purged twice costs one redundant delete.
+	BodyPurge bool `env:"BODY_PURGE" envDefault:"true"`
+	// BodyPurgeInterval is the purge job's idle wait between passes, and so
+	// the usual delay of a purge past the end of a retention
+	// (CONCORD_BODY_PURGE_INTERVAL); 0 uses the default (10m), otherwise at
+	// least 1s.
+	BodyPurgeInterval time.Duration `env:"BODY_PURGE_INTERVAL"`
+	// BodyPurgeBatch bounds the bodies of one pass
+	// (CONCORD_BODY_PURGE_BATCH); 0 uses the default (500), at most 10000.
+	BodyPurgeBatch int `env:"BODY_PURGE_BATCH"`
+	// DKIMRotation runs the DKIM rotator in this process
+	// (CONCORD_DKIM_ROTATION, default true): it rotates every active
+	// domain's DKIM keys after CONCORD_DKIM_ROTATION_AFTER and completes
+	// manual rotations (RotateDKIM, refused while it is off). Every replica
+	// may run it; each step locks the domain. It needs CONCORD_KEYS_DRIVER
+	// (without a key manager there are no DKIM keys and it is not started).
+	DKIMRotation bool `env:"DKIM_ROTATION" envDefault:"true"`
+	// DKIMRotationInterval is the wait between rotation passes
+	// (CONCORD_DKIM_ROTATION_INTERVAL); 0 uses the default (1h), 1m-24h.
+	DKIMRotationInterval time.Duration `env:"DKIM_ROTATION_INTERVAL"`
+	// DKIMRotationAfter is the age of an active key set that starts its
+	// rotation (CONCORD_DKIM_ROTATION_AFTER); 0 uses the default (2160h =
+	// 90 days), at least 168h and more than the retire window.
+	DKIMRotationAfter time.Duration `env:"DKIM_ROTATION_AFTER"`
+	// DKIMRotationRetireAfter is how long a retired key set stays published
+	// before it leaves the DNS plan and its private keys are erased
+	// (CONCORD_DKIM_ROTATION_RETIRE_AFTER); 0 uses the default (168h), at
+	// least 24h.
+	DKIMRotationRetireAfter time.Duration `env:"DKIM_ROTATION_RETIRE_AFTER"`
 
 	// DevSeedKey is a preset live key seeded at startup with an
 	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
@@ -291,6 +427,70 @@ type Config struct {
 	DatabaseConnectTimeout time.Duration `env:"DATABASE_CONNECT_TIMEOUT" envDefault:"5s"`
 }
 
+// S3Env configures CONCORD_BLOB_DRIVER=s3 (CONCORD_S3_*). Credentials
+// come from the standard AWS variables (AWS_ACCESS_KEY_ID,
+// AWS_SECRET_ACCESS_KEY, AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN for
+// IRSA), never from CONCORD_ variables, and are never logged.
+type S3Env struct {
+	// S3Endpoint is the S3 API base URL (CONCORD_S3_ENDPOINT); empty uses
+	// AWS S3. https is required when CONCORD_ENV=prod.
+	S3Endpoint string `env:"S3_ENDPOINT"`
+	// S3Region signs the requests (CONCORD_S3_REGION).
+	S3Region string `env:"S3_REGION" envDefault:"us-east-1"`
+	// S3Bucket holds the message content (CONCORD_S3_BUCKET).
+	S3Bucket string `env:"S3_BUCKET"`
+	// S3PathStyle uses path-style addressing (CONCORD_S3_PATH_STYLE;
+	// SeaweedFS and MinIO need it).
+	S3PathStyle bool `env:"S3_PATH_STYLE"`
+	// S3SSE requests server-side encryption on top of the client-side
+	// envelope (CONCORD_S3_SSE: empty, AES256 or aws:kms).
+	S3SSE string `env:"S3_SSE"`
+	// S3SSEKMSKeyID is the KMS key of aws:kms (CONCORD_S3_SSE_KMS_KEY_ID).
+	S3SSEKMSKeyID string `env:"S3_SSE_KMS_KEY_ID"`
+	// S3Timeout bounds one blob call with its retries (CONCORD_S3_TIMEOUT).
+	S3Timeout time.Duration `env:"S3_TIMEOUT" envDefault:"30s"`
+	// S3MaxAttempts bounds the attempts of one request
+	// (CONCORD_S3_MAX_ATTEMPTS, 1 to 10).
+	S3MaxAttempts int `env:"S3_MAX_ATTEMPTS" envDefault:"3"`
+}
+
+// s3Config is the configuration of the s3 blob driver.
+func (c *Config) s3Config() blobs3.Config {
+	return blobs3.Config{
+		Endpoint: c.S3Endpoint, Region: c.S3Region, Bucket: c.S3Bucket, PathStyle: c.S3PathStyle,
+		SSE: c.S3SSE, SSEKMSKeyID: c.S3SSEKMSKeyID, Timeout: c.S3Timeout, MaxAttempts: c.S3MaxAttempts,
+	}
+}
+
+// validateS3 checks the CONCORD_S3_* variables when the s3 blob driver is
+// selected. Messages never include the endpoint.
+func (c *Config) validateS3() []error {
+	if c.BlobDriver != blobs3.Name {
+		return nil
+	}
+	var errs []error
+	if c.KeysDriver == "" {
+		errs = append(errs, config.Invalid("KEYS_DRIVER", "is required when CONCORD_BLOB_DRIVER=s3 (content is encrypted before upload)"))
+	}
+	if strings.TrimSpace(c.S3Bucket) == "" {
+		errs = append(errs, config.Invalid("S3_BUCKET", "is required when CONCORD_BLOB_DRIVER=s3"))
+	}
+	if c.S3Timeout <= 0 {
+		errs = append(errs, config.Invalid("S3_TIMEOUT", "must be positive"))
+	}
+	if c.Env == config.EnvProd && c.S3Endpoint != "" && !strings.HasPrefix(strings.ToLower(c.S3Endpoint), "https://") {
+		errs = append(errs, config.Invalid("S3_ENDPOINT", "must use https when CONCORD_ENV=prod"))
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	var ve *model.ValidationError
+	if err := c.s3Config().Validate(); errors.As(err, &ve) {
+		errs = append(errs, config.Invalid(strings.ToUpper(ve.Field), ve.Reason))
+	}
+	return errs
+}
+
 // reconcileConfig is the DNS reconciler configuration (zero fields take the
 // defaults).
 func (c *Config) reconcileConfig() domain.ReconcileConfig {
@@ -299,6 +499,68 @@ func (c *Config) reconcileConfig() domain.ReconcileConfig {
 		RetryMin: c.DNSReconcileRetryMin, RetryMax: c.DNSReconcileRetryMax,
 		PendingExpiry: c.DNSReconcilePendingExpiry, Concurrency: c.DNSReconcileConcurrency,
 	}
+}
+
+// aggregatorConfig is the usage aggregator configuration (zero fields take
+// the defaults).
+func (c *Config) aggregatorConfig() metering.AggregatorConfig {
+	return metering.AggregatorConfig{Interval: c.UsageAggregatorInterval, BatchSize: c.UsageAggregatorBatch}
+}
+
+// rotationConfig is the DKIM rotator configuration (zero fields take the
+// defaults).
+func (c *Config) rotationConfig() domain.RotationConfig {
+	return domain.RotationConfig{
+		Interval: c.DKIMRotationInterval, After: c.DKIMRotationAfter, RetireAfter: c.DKIMRotationRetireAfter,
+	}
+}
+
+// validateRotation checks the CONCORD_DKIM_ROTATION_* variables.
+func (c *Config) validateRotation() []error {
+	if !c.DKIMRotation {
+		return nil
+	}
+	if c.DKIMRotationInterval < 0 || c.DKIMRotationAfter < 0 || c.DKIMRotationRetireAfter < 0 {
+		return []error{config.Invalid("DKIM_ROTATION_*", "must not be negative (0 uses the default)")}
+	}
+	if err := c.rotationConfig().WithDefaults().Validate(); err != nil {
+		return []error{config.Invalid("DKIM_ROTATION_*", err.Error())}
+	}
+	return nil
+}
+
+// validateUsage checks the CONCORD_USAGE_AGGREGATOR_* variables.
+func (c *Config) validateUsage() []error {
+	if !c.UsageAggregator {
+		return nil
+	}
+	if c.UsageAggregatorInterval < 0 || c.UsageAggregatorBatch < 0 {
+		return []error{config.Invalid("USAGE_AGGREGATOR_*", "must not be negative (0 uses the default)")}
+	}
+	if err := c.aggregatorConfig().WithDefaults().Validate(); err != nil {
+		return []error{config.Invalid("USAGE_AGGREGATOR_*", err.Error())}
+	}
+	return nil
+}
+
+// purgeConfig is the body purge job configuration (zero fields take the
+// defaults).
+func (c *Config) purgeConfig() retention.Config {
+	return retention.Config{Interval: c.BodyPurgeInterval, BatchSize: c.BodyPurgeBatch}
+}
+
+// validateBodyPurge checks the CONCORD_BODY_PURGE_* variables.
+func (c *Config) validateBodyPurge() []error {
+	if !c.BodyPurge {
+		return nil
+	}
+	if c.BodyPurgeInterval < 0 || c.BodyPurgeBatch < 0 {
+		return []error{config.Invalid("BODY_PURGE_*", "must not be negative (0 uses the default)")}
+	}
+	if err := c.purgeConfig().WithDefaults().Validate(); err != nil {
+		return []error{config.Invalid("BODY_PURGE_*", err.Error())}
+	}
+	return nil
 }
 
 // validateReconcile checks the CONCORD_DNS_RECONCILE_* variables.
@@ -375,14 +637,8 @@ func (c *Config) validateValkey() []error {
 	} else if sec, err := ratevalkey.ParseURL(c.ValkeyURL); err != nil {
 		errs = append(errs, config.Invalid("VALKEY_URL", "must be a valkey://, valkeys://, redis:// or rediss:// URL"))
 	} else if c.Env == config.EnvProd {
-		if !sec.TLS {
-			errs = append(errs, config.Invalid("VALKEY_URL", "must use TLS (valkeys:// or rediss://) when CONCORD_ENV=prod"))
-		}
-		if !sec.Auth {
-			errs = append(errs, config.Invalid("VALKEY_URL", "must carry a password when CONCORD_ENV=prod"))
-		}
-		if sec.SkipVerify {
-			errs = append(errs, config.Invalid("VALKEY_URL", "skip_verify is not allowed when CONCORD_ENV=prod"))
+		for _, why := range sec.ProdIssues() {
+			errs = append(errs, config.Invalid("VALKEY_URL", why))
 		}
 	}
 	if c.ValkeyPoolSize < 1 || c.ValkeyPoolSize > ratevalkey.MaxPoolSize {
@@ -467,8 +723,19 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.validateDatabase()...)
 	errs = append(errs, c.validateValkey()...)
+	errs = append(errs, c.validateS3()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
+	errs = append(errs, c.validateConsole()...)
+	errs = append(errs, c.validateUsage()...)
+	errs = append(errs, c.validateBodyPurge()...)
+	errs = append(errs, c.validateRotation()...)
+	errs = append(errs, c.validateDNSProviders()...)
+	errs = append(errs, c.validateEdge()...)
+	errs = append(errs, c.validateReputation()...)
+	errs = append(errs, c.validateContent()...)
+	errs = append(errs, c.validateOAuth()...)
+	errs = append(errs, c.validateFeedback()...)
 	return errors.Join(errs...)
 }
 
@@ -665,6 +932,13 @@ type Drivers struct {
 	StorePinger ports.Pinger
 	// RateLimiter enforces quotas and rate limits.
 	RateLimiter ports.RateLimiter
+	// Reputation holds the circuit breakers, outcome windows and hourly
+	// volumes; it follows CONCORD_RATELIMIT_DRIVER (memory, or Valkey on
+	// the limiter's client).
+	Reputation ports.ReputationStore
+	// Egress is the egress IP inventory and warmup history (platform
+	// tables of the store driver).
+	Egress ports.EgressStore
 	// RateLimiterPinger checks the rate limiter's backend; nil when it has
 	// none (memory). It is an advisory /readyz check: a rate-limiter outage
 	// refuses sends (the policy gates fail closed) but must not pull the
@@ -676,12 +950,29 @@ type Drivers struct {
 	Keys ports.KeyManager
 	// Blobs stores raw message content.
 	Blobs ports.BlobStore
+	// BlobPinger checks an object-storage blob backend; nil when the blobs
+	// share the store's backend (postgres) or have none (memory).
+	BlobPinger ports.Pinger
 	// Resolver answers DNS queries for domain verification.
 	Resolver ports.Resolver
+	// DNSProviders opens customer DNS provider clients; nil when
+	// CONCORD_DNS_PROVIDERS is empty.
+	DNSProviders ports.DNSProviders
 	// Scanner checks message content for malware.
 	Scanner ports.Scanner
+	// ContentScorer is the optional external spam scorer; nil when
+	// CONCORD_CONTENT_SCORER_DRIVER is empty.
+	ContentScorer ports.ContentScorer
 	// Meter records the use cases' metrics; nil records nothing.
 	Meter metric.Meter
+	// RPCInterceptors run before authentication on every ConnectRPC
+	// service (the OpenTelemetry server interceptor); nil adds none.
+	RPCInterceptors []connect.Interceptor
+	// Identity is the console identity store; nil when the console is off.
+	Identity ports.IdentityStore
+	// OAuth is the OAuth authorization server store (on the identity
+	// pool); nil when OAuth is off.
+	OAuth ports.OAuthStore
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -690,7 +981,13 @@ type Drivers struct {
 // receives driver connection events). The postgres drivers share
 // one pool, opened lazily (an unreachable server fails /readyz, not Build)
 // and closed by Drivers.Close.
-func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err error) {
+func Build(ctx context.Context, cfg Config, logger *slog.Logger) (Drivers, error) {
+	return build(ctx, cfg, logger, nil)
+}
+
+// build is Build with the meter of the drivers that record their own
+// metrics (nil records nothing).
+func build(ctx context.Context, cfg Config, logger *slog.Logger, meter metric.Meter) (d Drivers, err error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
@@ -710,11 +1007,14 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 			return nil
 		}
 	}
-	stores, tx, pinger, err := buildStores(ctx, cfg, pool)
+	stores, tx, pinger, egress, err := buildStores(ctx, cfg, pool)
 	if err != nil {
 		return Drivers{}, err
 	}
-	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
+	d.Stores, d.Tx, d.StorePinger, d.Egress = stores, tx, pinger, egress
+	if err := d.addIdentity(ctx, cfg); err != nil {
+		return Drivers{}, err
+	}
 	// The valkey limiter holds no connection until its first call, so a
 	// later failure here leaks nothing.
 	if err := buildRateLimiter(cfg, &d); err != nil {
@@ -723,13 +1023,19 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 	if d.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
 		return Drivers{}, err
 	}
-	if d.Blobs, err = buildBlobs(cfg.BlobDriver, pool); err != nil {
+	if err := d.addBlobs(ctx, cfg, pool, meter); err != nil {
 		return Drivers{}, err
 	}
 	if d.Resolver, err = buildResolver(cfg); err != nil {
 		return Drivers{}, err
 	}
 	if d.Scanner, err = buildScanner(cfg); err != nil {
+		return Drivers{}, err
+	}
+	if d.ContentScorer, err = buildContentScorer(cfg); err != nil {
+		return Drivers{}, err
+	}
+	if d.DNSProviders, err = buildDNSProviders(cfg); err != nil {
 		return Drivers{}, err
 	}
 	// Last, so no later failure leaks the NATS connection.
@@ -770,20 +1076,26 @@ func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
 	return nil
 }
 
-// buildRateLimiter sets d.RateLimiter and, for valkey, its pinger and
-// close. The valkey client connects lazily: an unreachable server shows as
-// a degraded /readyz check and refused sends, not a failed Build.
+// buildRateLimiter sets d.RateLimiter, the reputation store of the same
+// backend and, for valkey, its pinger and close. The valkey client
+// connects lazily: an unreachable server shows as a degraded /readyz check
+// and refused sends, not a failed Build.
 func buildRateLimiter(cfg Config, d *Drivers) error {
 	switch name := cfg.RateLimitDriver; name {
 	case ratememory.Name:
-		d.RateLimiter = ratememory.New(clock.Real{})
+		d.RateLimiter, d.Reputation = ratememory.New(clock.Real{}), repmemory.New()
 		return nil
 	case ratevalkey.Name:
 		l, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
 		if err != nil {
 			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
 		}
-		d.RateLimiter, d.RateLimiterPinger = l, l
+		rep, err := repvalkey.New(l, repvalkey.DefaultPrefix)
+		if err != nil {
+			l.Close()
+			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
+		}
+		d.RateLimiter, d.RateLimiterPinger, d.Reputation = l, l, rep
 		closeNext := d.Close
 		d.Close = func(ctx context.Context) error {
 			l.Close()
@@ -839,31 +1151,45 @@ func buildScanner(cfg Config) (ports.Scanner, error) {
 	return nil, fmt.Errorf("CONCORD_SCAN_DRIVER=%q: unknown driver", cfg.ScanDriver)
 }
 
-func buildBlobs(name string, pool *pgxpool.Pool) (ports.BlobStore, error) {
-	switch name {
+// addBlobs sets d.Blobs (and, for s3, d.BlobPinger). It needs d.Keys: the
+// s3 driver encrypts content before upload.
+func (d *Drivers) addBlobs(ctx context.Context, cfg Config, pool *pgxpool.Pool, meter metric.Meter) error {
+	switch name := cfg.BlobDriver; name {
 	case blobmemory.Name:
-		return blobmemory.New(), nil
+		d.Blobs = blobmemory.New()
+		return nil
 	case blobpg.Name:
-		return blobpg.New(pool, clock.Real{}, 0), nil
+		d.Blobs = blobpg.New(pool, clock.Real{}, 0)
+		return nil
+	case blobs3.Name:
+		if d.Keys == nil {
+			return errors.New("CONCORD_BLOB_DRIVER=s3: CONCORD_KEYS_DRIVER is required (content is encrypted before upload)")
+		}
+		s, err := blobs3.New(ctx, cfg.s3Config(), d.Keys, meter)
+		if err != nil {
+			return fmt.Errorf("CONCORD_S3_*: %w", err)
+		}
+		d.Blobs, d.BlobPinger = s, s
+		return nil
+	case "":
+		return errors.New("CONCORD_BLOB_DRIVER: a driver is required")
+	default:
+		return fmt.Errorf("CONCORD_BLOB_DRIVER=%q: unknown driver", name)
 	}
-	if err := checkPlanned("CONCORD_BLOB_DRIVER", name, blobDrivers); err != nil {
-		return nil, err
-	}
-	return nil, errors.New("CONCORD_BLOB_DRIVER: a driver is required")
 }
 
-func buildStores(_ context.Context, cfg Config, pool *pgxpool.Pool) (ports.Stores, ports.Transactor, ports.Pinger, error) {
+func buildStores(_ context.Context, cfg Config, pool *pgxpool.Pool) (ports.Stores, ports.Transactor, ports.Pinger, ports.EgressStore, error) {
 	switch name := cfg.StoreDriver; name {
 	case memory.Name:
 		s := memory.New()
 		stores := s.Stores()
-		return stores, s, s, nil
+		return stores, s, s, s, nil
 	case storepg.Name:
 		s := storepg.New(pool, storepg.Options{StatementTimeout: cfg.DatabaseStatementTimeout})
 		stores := s.Stores()
-		return stores, s, s, nil
+		return stores, s, s, s, nil
 	default:
-		return ports.Stores{}, nil, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%q: unknown driver", name)
+		return ports.Stores{}, nil, nil, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%q: unknown driver", name)
 	}
 }
 
@@ -880,20 +1206,22 @@ func checkPlanned(variable, name string, planned []string) error {
 
 // Setup returns the service.Setup hook of concord-core: it builds the
 // drivers, wires the use cases, applies the dev seed, starts the outbox
-// relay and the DNS reconciler, and returns the ConnectRPC handler. Shutdown
+// relay, the DNS reconciler and the usage aggregator, and returns the ConnectRPC handler. Shutdown
 // stops them before the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
-		d, err := Build(ctx, cfg, deps.Logger)
+		meter, interceptors, err := instrumentation(deps)
+		if err != nil {
+			return nil, err
+		}
+		d, err := build(ctx, cfg, deps.Logger, meter)
 		if err != nil {
 			return nil, err
 		}
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
 		}
-		if deps.Telemetry != nil {
-			d.Meter = deps.Telemetry.Meter(ServiceName)
-		}
+		d.Meter, d.RPCInterceptors = meter, interceptors
 		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
 			return fail(fmt.Errorf("app: %w", err))
 		}
@@ -902,6 +1230,14 @@ func Setup(cfg Config) service.Setup {
 			// on their own. Gating readiness on it would remove every core
 			// pod from the Service during a Valkey outage (ARCHITECTURE §6).
 			if err := deps.Health.RegisterAdvisory("ratelimit", d.RateLimiterPinger.Ping); err != nil {
+				return fail(fmt.Errorf("app: %w", err))
+			}
+		}
+		if d.BlobPinger != nil {
+			// Advisory, like the rate limiter: only sends and deliveries need
+			// the object store, and they fail with retryable errors on their
+			// own; everything else the core serves keeps working.
+			if err := deps.Health.RegisterAdvisory("blobs", d.BlobPinger.Ping); err != nil {
 				return fail(fmt.Errorf("app: %w", err))
 			}
 		}
@@ -919,9 +1255,24 @@ func Setup(cfg Config) service.Setup {
 		deps.Logger.InfoContext(ctx, "drivers ready",
 			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
 			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver,
-			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver, "transport_driver", cfg.TransportDriver)
+			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver, "transport_driver", cfg.TransportDriver,
+			"content_scorer_driver", cfg.ContentScorerDriver)
 		return core.Handler, nil
 	}
+}
+
+// instrumentation returns the use cases' meter and the OpenTelemetry server
+// interceptor (spans and rpc.server.* metrics of every RPC); neither
+// without telemetry.
+func instrumentation(deps service.Deps) (metric.Meter, []connect.Interceptor, error) {
+	if deps.Telemetry == nil {
+		return nil, nil, nil
+	}
+	otel, err := deps.Telemetry.ConnectServerInterceptor()
+	if err != nil {
+		return nil, nil, fmt.Errorf("app: %w", err)
+	}
+	return deps.Telemetry.Meter(ServiceName), []connect.Interceptor{otel}, nil
 }
 
 // Options customizes Main (tests).
@@ -938,10 +1289,16 @@ type Options struct {
 func Main(ctx context.Context, opts Options) int {
 	p := opts.Program
 	p.Name = ServiceName
+	// Only the mesh reaches the core (ADR-022): continue the adapters'
+	// traces.
+	p.TrustTraceContext = true
 	var cfg Config
 	loadOpts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": ServiceName})}
 	if p.Environ != nil {
 		loadOpts = append(loadOpts, config.WithEnvironment(p.Environ))
+	}
+	if len(opts.Args) > 0 && opts.Args[0] == "migrate" {
+		return mainMigrate(ctx, p, loadOpts, opts.Args[1:])
 	}
 	if err := config.Load(&cfg, loadOpts...); err != nil {
 		return service.ReportConfigError(p, err)

@@ -1,0 +1,11 @@
+{{- /* The Mail Core: workload (Rollout), Service, ServiceAccount, PDB, HPA,
+     NetworkPolicy and ExternalSecrets, from the concord-lib templates. */}}
+{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{- if .Values.egressInventory }}
+{{- $_ := set $ctx "extraEnv" (include "concord-core.egressEnv" .) }}
+{{- $_ := set $ctx "extraVolumes" (include "concord-core.egressVolume" .) }}
+{{- $_ := set $ctx "extraVolumeMounts" (include "concord-core.egressMount" .) }}
+{{- /* Roll the pods when the inventory changes; they sync it at start. */}}
+{{- $_ := set $ctx "podAnnotations" (toJson (dict "checksum/egress-inventory" (toJson .Values.egressInventory | sha256sum))) }}
+{{- end }}
+{{ include "concord-lib.component" $ctx }}

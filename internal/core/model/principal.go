@@ -34,13 +34,21 @@ const (
 	// ScopeWebhookWrite allows creating and deleting webhook endpoints and
 	// replaying deliveries.
 	ScopeWebhookWrite Scope = "webhook:write"
+	// ScopeMemberRead allows listing the organization's members and
+	// invitations.
+	ScopeMemberRead Scope = "member:read"
+	// ScopeMemberWrite allows inviting members, changing their roles and
+	// removing them (owners stay protected: see Role.CanManage).
+	ScopeMemberWrite Scope = "member:write"
+	// ScopeUsageRead allows reading the organization's metered usage.
+	ScopeUsageRead Scope = "usage:read"
 )
 
 var allScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
 	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
-	ScopeWebhookRead, ScopeWebhookWrite,
+	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeUsageRead,
 }
 
 // AllScopes returns every known scope (a copy).
@@ -87,6 +95,22 @@ type Principal struct {
 	DomainID DomainID
 	// AllowedFrom, when set, is the only sender address allowed.
 	AllowedFrom string
+	// GrantID is set instead of CredentialID when an OAuth access token
+	// authenticated the call: the grant (token family) it was issued under.
+	GrantID OAuthGrantID
+	// UserID is the user who consented to the OAuth grant (OAuth only).
+	UserID UserID
+}
+
+// ActorID identifies what authenticated the call, for the audit log, the
+// per-token send budget and idempotency fingerprints: the credential ID of
+// a key, or the grant ID of an OAuth access token (stable across refresh
+// rotation, so rotating tokens never resets a budget).
+func (p Principal) ActorID() string {
+	if p.GrantID != "" {
+		return string(p.GrantID)
+	}
+	return string(p.CredentialID)
 }
 
 // HasScope reports whether the principal was granted s.

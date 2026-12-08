@@ -134,7 +134,7 @@ func (v *view) GetMessage(ctx context.Context, orgID model.OrgID, id model.Messa
 		return model.Message{}, err
 	}
 	var (
-		row   storedb.Message
+		row   storedb.GetMessageRow
 		rcpts []storedb.ListRecipientsRow
 	)
 	err = v.tenantCall(ctx, "get message", orgID, false, func(q *storedb.Queries) error {
@@ -153,6 +153,7 @@ func (v *view) GetMessage(ctx context.Context, orgID model.OrgID, id model.Messa
 		Stream: model.Stream(row.Stream), Source: model.MessageSource(derefString(row.Source)),
 		IdempotencyKey: derefString(row.IdempotencyKey), From: row.FromAddress, SubjectSHA256: row.SubjectSha256,
 		SizeBytes: row.SizeBytes, BlobKey: derefString(row.BlobKey), CreatedAt: utc(row.CreatedAt),
+		BodyPurgedAt: optionalTime(row.BodyPurgedAt),
 	}
 	if len(row.Tags) > 0 {
 		m.Tags = row.Tags
@@ -254,7 +255,7 @@ func keptStatuses(status model.RecipientStatus) []string {
 	return kept
 }
 
-func toEvent(r *storedb.MessageEvent) model.Event {
+func toEvent(r *storedb.ListMessageEventsRow) model.Event {
 	return model.Event{
 		ID: model.NewEventID(model.UUID(r.ID)), OrgID: toOrgID(r.OrgID), MessageID: model.NewMessageID(model.UUID(r.MessageID)),
 		Type: model.EventType(r.EventType), Recipient: r.Recipient, SMTPCode: derefCode(r.SmtpCode),
@@ -272,7 +273,7 @@ func (v *view) ListMessageEvents(ctx context.Context, orgID model.OrgID, id mode
 	if err != nil {
 		return model.Page[model.Event]{}, err
 	}
-	var rows []storedb.MessageEvent
+	var rows []storedb.ListMessageEventsRow
 	err = v.tenantCall(ctx, "list message events", orgID, false, func(q *storedb.Queries) error {
 		ok, err := q.MessageExists(ctx, storedb.MessageExistsParams{OrgID: org, ID: msg})
 		if err != nil {
@@ -290,6 +291,6 @@ func (v *view) ListMessageEvents(ctx context.Context, orgID model.OrgID, id mode
 		return model.Page[model.Event]{}, err
 	}
 	return finishPage(rows, page,
-		func(r storedb.MessageEvent) cursor { return cursor{r.OccurredAt, r.ID} },
-		func(r storedb.MessageEvent) model.Event { return toEvent(&r) }), nil
+		func(r storedb.ListMessageEventsRow) cursor { return cursor{r.OccurredAt, r.ID} },
+		func(r storedb.ListMessageEventsRow) model.Event { return toEvent(&r) }), nil
 }

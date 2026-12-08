@@ -1,0 +1,38 @@
+# SMTP submission service level (docs/SLA.md §1).
+# concord_smtp_messages_total{code_class} counts the final reply of every
+# DATA/BDAT transaction. code_class="4xx" also holds the 452 4.7.1 replies
+# for tenant limits (rate, quota, paused), so this SLI is conservative until
+# smtpd labels the cause.
+# Generated rules: ../rules/slo/concord-smtp.yaml (make observability).
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: concord-smtp-slo
+  namespace: monitoring
+spec:
+  service: concord-smtp
+  labels:
+    team: platform
+  slos:
+    - name: submission-availability
+      objective: 99.95
+      description: Submitted messages that do not end in a temporary (4xx) reply.
+      sli:
+        events:
+          errorQuery: sum(rate(concord_smtp_messages_total{code_class="4xx"}[{{.window}}]))
+          totalQuery: sum(rate(concord_smtp_messages_total[{{.window}}]))
+      alerting:
+        name: ConcordSMTPSubmissionBurn
+        labels:
+          category: availability
+        annotations:
+          summary: SMTP submission is answering 4xx faster than its error budget allows.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3

@@ -13,7 +13,7 @@ VALUES (@org_id, @message_id, @position, @email, @recipient_type, @status, sqlc.
 
 -- name: GetMessage :one
 SELECT id, org_id, domain_id, credential_id, stream, source, idempotency_key, from_address,
-       subject_sha256, tags, size_bytes, blob_key, created_at
+       subject_sha256, tags, size_bytes, blob_key, created_at, body_purged_at
 FROM messages
 WHERE org_id = @org_id AND id = @id;
 

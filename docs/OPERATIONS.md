@@ -12,9 +12,53 @@ This guide covers what happens after deployment: who is paged, what they do, how
 | **P2** | An SLO is burning fast, or redundancy is lost (one replica or zone down) | Page during business hours, ticket otherwise; ack in 30 min | Pager (business hours) |
 | **P3** | Slow burn, capacity warning, certificate within 14 days of expiry | Ticket, handled in the next working day | Issue tracker |
 
-- Alerts come only from SLO burn rates (Sloth), the deliverability checks, and a short list of cause-based alerts in [SECURITY_AND_OBSERVABILITY.md Part II §4](../SECURITY_AND_OBSERVABILITY.md#4-golden-signals-prometheus-metrics--alerting-matrix). An alert without a `runbook_url` fails CI.
-- The rota, escalation policy, and alert routing are managed by OpenTofu (`deploy/infra/oncall/`). The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
+- Alerts come only from SLO burn rates (Sloth), the deliverability checks, and a short list of cause-based alerts in [SECURITY_AND_OBSERVABILITY.md Part II §4](../SECURITY_AND_OBSERVABILITY.md#4-golden-signals-prometheus-metrics--alerting-matrix). An alert without a `runbook_url` fails CI ([Alerts, SLOs and dashboards](#alerts-slos-and-dashboards-as-code)).
+- The rota, escalation policy, and alert routing are managed by OpenTofu (`deploy/infra/oncall/`) once the paging vendor is chosen (bootstrap step 9); the module is created with that vendor's provider and does not exist yet. Until then the rota lives in the vendor's console and its export is attached to the bootstrap record. The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
 - A dead-man's-switch alert fires continuously to an external heartbeat service. If the monitoring stack itself dies, the heartbeat service pages.
+
+### Alerts, SLOs and dashboards (as code)
+
+Everything lives in `deploy/observability` ([ADR-024](./adr/ADR-024-observability-stack-lgtm-and-slos-as-code.md)) and is never edited in a UI:
+
+| Path | What | Edited by |
+| :--- | :--- | :--- |
+| `slos/*.yaml` | Sloth SLO specs, one file per service | hand |
+| `rules/slo/*.yaml` | `PrometheusRule`s generated from the specs (recording rules and multi-window, multi-burn-rate alerts) | `make observability` |
+| `rules/alerts/*.yaml` | Cause-based `PrometheusRule`s | hand |
+| `tests/*.yaml` | `promtool test rules` unit tests of the key alerts and of one generated SLO | hand |
+| `dashboards/*.json` | Grafana dashboards: golden signals per service, deliverability, SLOs | `make observability` (Go code in `tools/dashboards`, Grafana Foundation SDK) |
+| `probes/probes.yaml` | Blackbox `Probe`s (`job="concord-synthetic"`, `probe=api\|mcp\|smtp`) and the exporter's modules | hand |
+| `scrape/podmonitor.yaml` | Scrape of every service's admin port; `job` is the chart name (`concord-core`, …) | hand |
+| `collector/` | OpenTelemetry Collector agent and gateway configs, with the PII redaction in `pii.yaml` | hand |
+| `external-metrics.txt` | Metric prefixes of third-party exporters the rules may use (the `otelhttp` and `otelconnect` series are known to the checker) | hand |
+
+Every alert carries `severity` (`critical` pages, `warning` opens a ticket, `none` only for the dead man's switch), `priority` (P1 to P3 as in the table above), `summary` and a `runbook_url` to one file in `docs/runbooks/`. `scripts/check-observability.sh` runs in `make lint`, preflight and CI, and fails when:
+
+- an alert lacks one of those, or its runbook does not exist or lacks the standard sections;
+- a rule or a dashboard reads a metric that no instrument in `internal/`, `cmd/` or `pkg/` exports (with the OpenTelemetry exporter's `_total`, unit and histogram suffixes), that no rule records, and that no allow-listed exporter provides, or selects a histogram bucket (`le`) the code does not export (the histograms use the OpenTelemetry default boundaries 0, 5, 10, … seconds);
+- a `probe_*` selector names a job or probe that no `Probe` defines;
+- `promtool check rules` or `promtool test rules` fails (promtool is pinned in `deploy/observability/tools/go.mod`, Sloth in the Makefile);
+- the generated SLO rules or dashboards differ from what `make observability` writes;
+- the collector configs do not validate, a trace or log pipeline lacks the redaction processors, or the agent's log pipeline lets an address, key or token from `collector/testdata/pod.log` through (pinned `otelcol-contrib` via `scripts/hooks/tool.sh`).
+
+Renaming a metric in Go therefore fails preflight until the rules and dashboards follow.
+
+| Service | SLO (30 d) | SLI | Burn alert (page → priority) |
+| :--- | :--- | :--- | :--- |
+| `concord-api` | Send API availability 99.95% | `POST /v1/send/*` requests not answered 5xx (`http_server_request_duration_seconds`; the probes stay as `ConcordProbeAPIFailing` and `ConcordProbeAPISlow`) | `ConcordAPIAvailabilityBurn` → P1 |
+| `concord-api` | Send API latency 99% | `POST /v1/send/*` requests answered within 500 ms | `ConcordAPILatencyBurn` → P1 |
+| `concord-smtp` | Submission availability 99.95% | Messages not answered 4xx (`code_class`; includes tenant `452` limits until smtpd labels the cause) | `ConcordSMTPSubmissionBurn` → P1 |
+| `concord-mcp` | Tool availability 99.9% | Tool calls not failing with `INTERNAL` or `UNAVAILABLE` | `ConcordMCPToolAvailabilityBurn` → P2 |
+| `concord-worker` | Delivery availability 99.9% | Queue entries not ending `error`, `exhausted` or `rejected` | `ConcordDeliveryAvailabilityBurn` → P1 |
+| `concord-worker` | Transactional handoff 99% | Entries handed to the MTA within 5 s (the worker's stage; the 1 s end-to-end target is the core's) | `ConcordTransactionalHandoffLatencyBurn` → P1 |
+| `concord-core` | RPC availability 99.95% | RPCs not failing with `internal`, `unknown`, `unavailable` or `data_loss` (`rpc_server_duration_milliseconds`) | `ConcordCoreRPCAvailabilityBurn` → P1 |
+| `concord-core` | SendMessage latency 99% | `SendMessage` answered within 35 ms | `ConcordSendMessageLatencyBurn` → P2 |
+| `concord-core` | Transactional end to end 99% | Accepted to the remote MTA within 1 s (`concord_tx_e2e_duration_seconds`) | `ConcordTransactionalE2ELatencyBurn` → P1 |
+| `concord-core` | Outbox relay 99.99% | Entries published before their attempts ran out | `ConcordOutboxRelayBurn` → P1 |
+| `concord-core` | Webhook dispatch 99.9% | Attempts not failing inside Concord | `ConcordWebhookDispatchBurn` → P2 |
+| `concord-core` | DNS verification 99% | Checks not left unresolved by lookup errors | `ConcordDNSVerificationBurn` → P2 |
+
+Every SLO also has a ticket alert (slow burn, P3). The alerting matrix's `concord_tx_e2e_duration_seconds`, `concord_isp_deferral_ratio` (recorded from `concord_isp_delivery_results_total`) and `concord_tls_rpt_failure_total` rows are `ConcordTransactionalE2ESlow`, `ConcordISPDeferralsHigh` and `ConcordTLSRPTFailures`. `concord_domain_*_ratio_24h` have no alert: the breakers act on them in code. Rows whose metric the code does not export yet have no rule: `concord_clamav_signature_age_seconds`, `concord_cert_expiry_seconds` (cert-manager's and the probes' expiry metrics are used instead) and `concord_backup_last_verified_seconds`.
 
 ## 2. Incident process
 
@@ -31,16 +75,31 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | Runbook | Trigger |
 | :--- | :--- |
 | `bootstrap.md` | Day-0 manual steps and their owners ([PLAN.md §9](../PLAN.md#9-day-0-steps-that-cannot-be-automated)) |
-| `ip-blocklisted.md` | `concord_ip_dnsbl_listed > 0`: drain, find the tenant, delist |
+| `ip-blocklisted.md` | `ConcordEgressIPBlocklisted` (`concord_ip_dnsbl_listed == 1`), `ConcordDNSBLWatchdogBlind`: confirm the quarantine, find the tenant, delist, `concord-core egress release` |
+| `dmarc-failure-spike.md` | `concord_feedback_dmarc_platform_failures_total` grows, `dmarc_failures` breaker warnings: find the broken DKIM or return-path record or the platform fault |
 | `tenant-abuse.md` | Breaker trip, anomaly hold, external complaint: suspend, preserve evidence, notify |
-| `core-degraded.md` | Mail Core error rate or latency SLO burn |
+| `breaker-tripped.md` | `SENDING_PAUSED` for a tenant, `concord_reputation_breaker_transitions_total{to="open"}`: diagnose, `concord-core reputation reset` after remediation |
+| `ip-warmup.md` | New egress IP, stalled warmup (`concord_warmup_decisions_total`), sends waiting on warmup caps |
+| `core-degraded.md` | Mail Core error rate or latency SLO burn, `ConcordAPIAvailabilityBurn`, `ConcordAPILatencyBurn`, `ConcordCoreRPCAvailabilityBurn`, `ConcordSendMessageLatencyBurn`, `ConcordProbeAPIFailing`, `ConcordProbeAPISlow` |
+| `delivery-queue.md` | `ConcordWorkerCoreErrors`, `ConcordOutboxRelayGivingUp`, `ConcordDeliveryDeadLettered`, delivery and outbox SLO burns: restore the core, replay dead letters |
+| `webhook-dispatch.md` | `ConcordWebhookDispatchErrors`, `ConcordWebhookDispatchBurn`: endpoint lookups or signing secrets failing inside Concord |
+| `smtp-submission.md` | `ConcordSMTPSubmissionBurn`, `ConcordProbeSMTPFailing`, `ConcordSMTPProxyHeadersRejected`, `ConcordSMTPProxyHeaderFailures`, AUTH failure spikes, connection caps |
+| `mcp-degraded.md` | `ConcordMCPToolAvailabilityBurn`, `ConcordProbeMCPFailing` |
+| `dkim-rotation.md` | `ConcordDKIMRotationFailing`, `ConcordDKIMRotationPublishFailing` |
+| `background-jobs.md` | `ConcordReputationErrors`, `ConcordBodyPurgeFailing`, `ConcordUsageMeteringFailing` |
+| `feedback-reports.md` | `ConcordFeedbackReportsDropped`: report addresses whose token does not match |
+| `unsubscribe-failing.md` | `ConcordUnsubscribeFailing`: one-click unsubscribe not recorded |
+| `service-down.md` | `ConcordServiceDown`, `ConcordServiceTargetsMissing`, `ConcordInstanceDown`, `ConcordDeploymentReplicasUnavailable`, `ConcordPodRestarting` |
+| `monitoring-down.md` | The heartbeat service pages because `Watchdog` stopped arriving |
+| `blob-store.md` | `ConcordBlobStoreUnavailable`, `ConcordBlobObjectCorrupt`, `ConcordBlobStoreErrors`: the message content bucket |
+| `content-scorer.md` | `ConcordContentScorerUnavailable`: Rspamd unreachable or its circuit breaker open, probation mail refused |
 | `postgres-failover.md` | CloudNativePG failover, replication lag, disk pressure, restore |
 | `nats-quorum.md` | JetStream quorum loss, outbox fallback active, stream repair |
 | `valkey-failover.md` | Failover, memory pressure, rate limiter in local-fallback mode |
-| `kumomta-queue.md` | Queue growth, ISP deferrals, spool disk, node drain |
+| `kumomta-queue.md` | Queue growth, ISP deferrals (`ConcordISPDeferralsHigh`), transactional end to end (`ConcordTransactionalE2ESlow`, `ConcordTransactionalE2ELatencyBurn`), spool disk, node drain |
 | `stalwart-mx.md` | Inbound rejections, IMAP outage, mailbox shard recovery |
 | `clamav-down.md` | Scanner pool unhealthy (fail-closed deferrals), stale signatures |
-| `dns-drift.md` | Platform record drift, customer domains degrading in bulk, DNSSEC/DANE rollover failure |
+| `dns-drift.md` | Platform record drift, customer domains degrading in bulk, DNSSEC/DANE rollover failure, `ConcordTLSRPTFailures` |
 | `cert-expiry.md` | cert-manager renewal failure, TLSA mismatch |
 | `key-compromise.md` | DKIM key, KEK, API-key, or CI credential compromise: rotate and re-sign |
 | `region-loss.md` | Rebuild in the secondary region |
@@ -66,7 +125,7 @@ One Hetzner network zone (`eu-central`) across its three locations, with an encr
 | System | What is protected | Method | RPO | RTO | Restore test |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | PostgreSQL (tenant DB, Stalwart DB) | Everything | CloudNativePG: synchronous standby in another zone + continuous WAL archive and daily base backup to off-site object storage | 0 in-region; ≤ 5 min off-site | < 10 s failover; < 30 min PITR | Weekly automated PITR into a scratch cluster, with row-count and checksum assertions |
-| SeaweedFS (raw mail, attachments) | All blobs | Replication `010` across zones + continuous async replication to the off-site bucket (versioned, object-lock 30 days) | ≤ 15 min off-site | < 1 h to serve from off-site | Monthly: restore a random sample of 1,000 objects and verify SHA-256 |
+| SeaweedFS (raw mail, attachments; `CONCORD_BLOB_DRIVER=s3`) | All blobs (client-side encrypted; useless without the KEKs, which are backed up with OpenBao) | Replication `010` across zones + continuous async replication to the off-site bucket (versioned, object-lock 30 days) | ≤ 15 min off-site | < 1 h to serve from off-site | Monthly: restore a random sample of 1,000 objects and verify SHA-256 |
 | NATS JetStream | In-flight messages | R=3 file storage across zones; not backed up off-site (messages are transient; the outbox and the ledger allow replay) | 0 in-region | < 1 min leader election | Nightly chaos test |
 | Valkey | Rate-limit and idempotency state | Replica + AOF `everysec`; not backed up off-site (rebuildable; see idempotency rule in [PLAN.md §3](../PLAN.md#schema-rules-that-apply-to-every-table)) | ≤ 1 s | < 3 s failover | Nightly chaos test |
 | Meilisearch | Search index | Not backed up; rebuilt from Stalwart by `concordctl search reindex` | n/a | Search degraded until reindex (≈ 1 h per 10M messages); mail unaffected | Monthly reindex in staging |
@@ -82,6 +141,20 @@ Rules:
 - Backups are encrypted with a key that the production cluster can write with but not read with (separate restore role).
 - GDPR erasure reaches backups by expiry: backups older than 35 days are deleted, so erased data is gone from every copy within 35 days ([COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights)).
 - **Region loss** (all of `eu-central`, or the Hetzner account): MX records carry a secondary MX at the second provider that accepts and queues mail (store-and-forward only) so inbound mail is deferred, not bounced, while the primary region is rebuilt. Sending resumes once the rebuild completes; SMTP and API clients receive retryable errors in the meantime.
+
+### Object storage (message content)
+
+With `CONCORD_BLOB_DRIVER=s3` the Mail Core keeps raw message content in an S3-compatible bucket (SeaweedFS in-cluster, or AWS S3, R2, MinIO; [ADR-005](./adr/ADR-005-attachment-storage-seaweedfs-and-clamav.md)). Each object is `<org_id>/<sha256(key)[0:2]>/<sha256(key)>` and is encrypted before upload with a per-object data key wrapped by `CONCORD_KEYS_DRIVER` and bound to the organization and key (ADR-011). The bucket therefore holds no readable content and no addresses or subjects.
+
+In `deploy/gitops` every environment runs this way: the core talks to the SeaweedFS filers' S3 port over HTTPS (`https://seaweedfs-filer.concord-data.svc:8443`, certificate `seaweedfs-s3-tls` from the concord-internal CA), bucket `concord-blobs` (created by the SeaweedFS chart with a 100-day TTL as the lifecycle backstop), identity `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` from OpenBao `concord/core/s3`. SeaweedFS reads its identities JSON from OpenBao `concord/data/seaweedfs` (`s3_config`); the core's identity there must be limited to `concord-blobs`.
+
+- **Bucket setup** (as code, never by hand): a dedicated, private bucket with versioning **off** in the primary (the core never overwrites; versions would keep purged bodies), no public access, TLS only (`aws:SecureTransport` deny on AWS). SeaweedFS: create it with `s3.bucket.create -name <bucket>` from the deployment job and give the core an identity limited to that bucket (`Read`, `Write`, `List`). The local stack does this in the `seaweedfs-bucket` job.
+- **Permissions:** the core needs `GetObject`, `PutObject`, `DeleteObject` and `ListBucket` on the bucket only. `ListBucket` matters: without it S3 answers `403` instead of `404` for a missing object, which the core reports as a configuration error rather than "not found".
+- **Lifecycle backstop:** the body purge job ([§6](#message-body-purge)) deletes bodies when their retention ends. As a backstop, add one lifecycle rule that expires every object 100 days after creation (above the 90-day ceiling of [COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule), so it never races the job) and aborts incomplete multipart uploads after 1 day. On SeaweedFS use `s3.configure`/filer TTL (`fs.configure -locationPrefix=/buckets/<bucket>/ -ttl=100d`). An object the backstop removes before the job reaches it is reported as already deleted, which the job accepts.
+- **Credentials:** static keys come from a Secret (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, External Secrets); on AWS prefer IRSA (`eks.amazonaws.com/role-arn` on the core's ServiceAccount, no keys at all). Rotate static keys by creating a second key for the identity, updating the Secret, rolling the core, then deleting the old key; both work in between, so no request fails.
+- **Key rotation:** rotating the KEK (`CONCORD_KEYS_LOCAL_KEKS` with the new key first, or OpenBao Transit) needs no object rewrite: new objects use the new KEK, old objects keep opening as long as the old KEK stays in the keyring. Keep old KEKs at least as long as the longest body retention (90 days) plus the backup retention. Losing a KEK makes every object wrapped by it unreadable (`concord_blob_operation_errors_total{kind="corrupt"}`).
+- **Backups:** replicate the bucket to the off-site bucket of [§3](#3-backup-restore--disaster-recovery) (versioned, object-lock 30 days; the off-site copy may version, since it expires by lock and lifecycle). Restore is a copy back into the primary bucket; objects open only with the matching KEKs, so restore OpenBao first.
+- **Signals:** `concord_blob_operation_duration_seconds{driver="s3",op,result}` and `concord_blob_operation_errors_total{driver="s3",op,kind}` (`unavailable`: the store is down or throttling, sends are refused as retryable; `corrupt`: an object failed authentication, investigate tampering or a lost KEK; `error`: configuration, for example a 403). `/readyz` reports `"blobs":"degraded"` when the bucket cannot be reached; it is advisory, so the core stays in service for everything that does not need content.
 
 ### KumoMTA delivery pipeline
 
@@ -103,6 +176,66 @@ Signals:
 
 Limits today: delivery results are only as durable as KumoMTA's hook queue (3 days). A recipient's status never moves back to an earlier stage (queued or deferred, then sent, then delivered, bounced or complained), so a KumoMTA deferral stays in the timeline but leaves the recipient `sent`, and an outbox retry for another recipient does not inject it again.
 
+### Edge: one-click unsubscribe and MTA-STS
+
+The edge role of concord-api (`edge.enabled` in its chart, the `concord-api-edge` Deployment; [API.md §10](./API.md#10-public-edge-endpoints)) is the only public, unauthenticated surface. It holds no database credentials and reaches only the Mail Core's `EdgeService` and Valkey (its NetworkPolicy allows ingress from Traefik only and egress to the core pods, Valkey and DNS only; the core's Istio AuthorizationPolicy admits its ServiceAccount).
+
+| Secret | Held by | Rotation |
+| :--- | :--- | :--- |
+| Edge Valkey URL (`CONCORD_VALKEY_URL`, Secret `concord-edge-valkey`) | the edge | Change the Valkey password with a second ACL user or `requirepass` switch, update it in OpenBao, bump the edge's `secretsRevision` to roll it. While a replica cannot authenticate it limits per replica (counted in `concord_edge_ratelimit_fallback_total`) and keeps serving |
+| Edge token (`CONCORD_EDGE_TOKEN`) | concord-core, the edge | OpenBao `concord/shared/service-tokens` key `edge`, synced into the core's and the edge's Secrets by ESO. Change it there, then bump `secretsRevision` in both charts' environment values in one pull request. In between the edge answers `503` (never `404`), and mailbox providers retry a one-click POST later |
+| Unsubscribe keyring (`CONCORD_UNSUBSCRIBE_SECRETS`) | concord-core | Prepend the new secret and roll the core; new mail is sealed with it and every listed secret still opens old links. Keep an old secret for as long as its mail may be read: at least the marketing body retention (90 days), better a year. Removing it turns its links into `404`; a recipient can still use their mail client's unsubscribe only if the client fetches it again |
+
+The two unsubscribe variables and `CONCORD_UNSUBSCRIBE_BASE_URL` on the edge must name the same host. Both come from `hosts.unsubscribe` in `deploy/gitops/envs/<env>/apps.yaml`, and `scripts/helm-lint.sh` fails when the rendered values differ. Changing the base URL affects only new mail: keep the old host routed to the edge until its mail is no longer read.
+
+#### Edge certificates
+
+cert-manager issues one Certificate per edge host (`edge.ingress.certificate.enabled`; HTTP-01 through the edge Ingress, `renewBefore` 30 days, a fresh ECDSA key each time), so a customer domain whose DNS is wrong fails alone. This is ops work, never code in Go:
+
+1. The unsubscribe host is `hosts.unsubscribe` in `deploy/gitops/envs/<env>/apps.yaml`, issued once per environment.
+2. For a customer domain that publishes MTA-STS through Concord, first check that `mta-sts.<domain>` is a CNAME to the platform's MTA-STS host (`concordctl deliverability audit-dns --zone <domain>`, or the domain's DNS plan), then add `mta-sts.<domain>` to `edge.hosts.mtaSTS` in `deploy/gitops/envs/<env>/concord-api.values.yaml` through a pull request. Argo CD renders the Certificate and the Ingress rule; issuance follows within minutes.
+3. Remove the host the same way when the domain is deleted or its CNAME goes away, so renewals do not fail. A failed issuance or renewal alerts through `cert-expiry.md`.
+
+Until a host's certificate is issued, senders cannot fetch that domain's policy. RFC 8461 treats that as no policy (mail is still delivered), so a missing certificate never blocks a customer's inbound mail.
+
+Signals:
+
+- `concord_unsubscribe_requests_total{operation,outcome}` (`check` or `unsubscribe`; `valid`, `recorded`, `already`, `unknown`, `error`): a burst of `unknown` is someone guessing tokens (they are rate limited per address and cannot be forged); `error` above zero means the core's store failed and the edge answered `503`.
+- The edge's access log has the route pattern, status and request ID of each request, never the token or the address.
+- `concord_edge_ratelimit_fallback_total{reason}` above zero means Valkey failed and replicas are limiting on their own (a client may then get up to one limit per replica). `/readyz` shows `"ratelimit":"degraded"` (advisory). Restore Valkey; nothing else is needed.
+- Audit: each recorded unsubscribe writes `suppression.unsubscribe` (actor `concord-edge`) in the organization's audit log.
+- MTA-STS lookups run `concord_domain_by_name` (migration `00016`), a `SECURITY DEFINER` function owned by `concord_platform` that returns at most one domain by its exact name and is callable only by `concord_app`. A lookup inside a tenant transaction sees only that tenant's domains.
+
+### SMTP submission behind the load balancer
+
+`concord-smtp` takes client addresses from the PROXY protocol header of the Hetzner Load Balancer, and only from `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` ([SMTP.md §8](./SMTP.md#8-client-addresses-behind-the-load-balancer-proxy-protocol)). Per-IP caps, the AUTH lockout and abuse signals depend on it.
+
+- **Turning it on or off** is one pull request that changes both the balancer's `proxyprotocol` setting in `deploy/infra` and the variable in `deploy/gitops`. Apply the balancer change and the rollout close together: in between, connections either lack a header (closed, `result="missing"`) or start with a `PROXY` line the server does not expect (`500`). To roll back, revert the pull request.
+- **Signals:** `concord_smtp_proxy_headers_total{result}`. Alert when `missing`, `invalid` or `timeout` grows while `proxied` does not: the balancer stopped sending headers or the trusted range is wrong. `overload` means more than `CONCORD_SMTP_MAX_CONNECTIONS` headers were pending at once. A sudden rise of `concord_smtp_connections_rejected_total` together with a single hot client address in abuse reports suggests the trusted range is too wide or empty (every client looks like the balancer).
+- **Changing the balancer's network** (new private subnet or address) needs the new range in the variable before traffic moves; keep both ranges until the move is done.
+
+### Sending reputation and IP warmup
+
+Circuit breakers, the volume anomaly hold and IP warmup ([DELIVERABILITY.md §4.2 and §4.7](./DELIVERABILITY.md#47-circuit-breakers-and-the-volume-anomaly-detector)) run in every Mail Core replica; their state is in Valkey (`rep:` keys, through the rate limiter's connection) and the platform table `egress_ips`. Each replica's reputation loop syncs the declared inventory, moves breakers whose cool-down ended to half-open and takes the daily warmup decisions every 30 s; the store serializes concurrent changes.
+
+- **Configuration as code:** the inventory is the Helm value `egressInventory` (mounted as `CONCORD_EGRESS_INVENTORY_FILE`), thresholds are `CONCORD_REPUTATION_*`. The KumoMTA egress and per-source warmup rates are rendered from the synced inventory with `concord-core egress render` and shipped with the rest of `deploy/kumomta/`, never edited on the host.
+- **Failure behaviour:** when Valkey cannot be read the breaker, anomaly and warmup gates refuse with `UNAVAILABLE` (retryable) instead of sending blind. Results that could not be counted are logged and counted in `concord_reputation_errors_total{operation}`; the delivery result itself is still recorded.
+- **Signals:** `concord_reputation_breaker_transitions_total{scope,stream,from,to,cause}`, `concord_reputation_outcomes_total{outcome}`, `concord_reputation_errors_total{operation}` and `concord_warmup_decisions_total{pool,verdict}`; none has an organization label (dedicated pools are labelled `dedicated`). Alert on a rise of `to="open"` across many organizations at once (a platform cause) and on any growth of `concord_reputation_errors_total`.
+- **DNS blocklist watchdog** (`CONCORD_DNSBL_ZONES`, [DELIVERABILITY.md §4.9](./DELIVERABILITY.md#49-dns-blocklist-watchdog)): every replica checks every egress IP every 15 min through the node's resolver and quarantines listed sending IPs. Spamhaus needs `CONCORD_SPAMHAUS_DQS_KEY`. Alert on `concord_ip_dnsbl_listed == 1` (page) and on `concord_dnsbl_checks_total{status="error"}` growing for an hour (the watchdog is blind). `concord-core egress blocklist` runs a pass now; `concord-core egress release -ip <ip>` returns a delisted IP to warming ([ip-blocklisted.md](./runbooks/ip-blocklisted.md)).
+- **Feedback reports** ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)): `FeedbackIngestService` is open only with `CONCORD_REPORT_TOKEN_SECRETS` and `CONCORD_REPORTS_TOKEN` set. Ingestion is off the send path: an outage of it delays reports, never mail. Signals: `concord_feedback_reports_total{kind,outcome}` (a rise of `dropped` means reports reach addresses whose token does not match: a rotated secret removed too early, or someone probing) and `concord_feedback_dmarc_platform_failures_total` ([dmarc-failure-spike.md](./runbooks/dmarc-failure-spike.md)). Until the Stalwart hook exists, saved reports are imported with `concordctl deliverability import-report --recipient <address> <file>` (`CONCORD_CORE_URL`, `CONCORD_REPORTS_TOKEN`).
+- **Operator actions:** `concord-core reputation reset` closes a breaker or releases a volume hold after review ([breaker-tripped.md](./runbooks/breaker-tripped.md)); `concord-core egress list|sync|render` inspects and syncs the inventory ([ip-warmup.md](./runbooks/ip-warmup.md)). Both run as one-shot commands of the `concord-core` image with the core's environment and are audited (resets) or idempotent (sync).
+
+### MCP OAuth authorization server
+
+MCP clients obtain access tokens from the OAuth 2.1 authorization server ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)). The state lives in the Mail Core (migrations `00018`, `00019`, on the identity pool); concord-api and concord-mcp are stateless.
+
+Enabling it takes three settings that must agree. All three are derived from `oauth.enabled` and `oauth.advertise` in `deploy/gitops/envs/<env>/apps.yaml` and the hosts there, and `scripts/helm-lint.sh` fails when the rendered values disagree: the core's `CONCORD_OAUTH_RESOURCES` lists the MCP resource (`https://mcp.<domain>/mcp`, exactly `CONCORD_MCP_PUBLIC_URL` + `/mcp`), concord-api sets `CONCORD_OAUTH_ENABLED=true`, and concord-mcp sets `CONCORD_MCP_AUTHORIZATION_SERVER` to the console origin. The ingress must route `/.well-known/oauth-authorization-server` and `/oauth/` on the console host to concord-api, and `/.well-known/oauth-protected-resource/mcp` on the MCP host to concord-mcp. Setting `oauth.enabled: true` rolls them in the right order (sync waves: core, then api, then mcp). Disabling is the reverse order: first a pull request with `oauth.advertise: false` (concord-mcp stops sending clients to the issuer), then one with `oauth.enabled: false`. Live grants stay stored and work again when it is re-enabled.
+
+- **Revoking access:** users revoke a grant in the console (`DELETE /console/v1/oauth/grants/{id}`); clients revoke with RFC 7009. The handling core replica forgets the token at once; other core replicas and concord-mcp cache a valid token for at most 30 s each, so allow up to a minute before a revoked token stops working everywhere. For a suspected mass compromise, shorten `CONCORD_OAUTH_ACCESS_TTL` and roll the core; there is no bulk revoke yet.
+- **Purge:** every core replica runs the hourly purge (`oauth purge` loop). It deletes clients that obtained no token within 24 h, clients unused for 90 days with their grants, and codes, tokens and grants a day after they expired or were revoked (the day keeps reuse detection working). Passes repeat at once while a batch of 1000 is full.
+- **Signals:** `concord_oauth_events_total{event}` (`client_registered`, `consent_granted`, `token_issued`, `token_refreshed`, `access_token_revoked`, `grant_revoked_by_client`, `consent_revoked`, `code_reuse`, `refresh_reuse`, `exchange_failed`). `refresh_reuse` and `code_reuse` mean a token was replayed: the grant is already revoked, and the warning log line and the `oauth.refresh_reuse` / `oauth.code_reuse` audit entries name the grant and client (never a token). A burst of `client_registered` without `consent_granted` is registration spam; it is limited per address and purged after 24 h. Rate-limited requests answer `429` (`temporarily_unavailable`) with `Retry-After`.
+- **Outage behaviour:** with the OAuth store down, token requests answer `503` and concord-mcp answers `503` to access tokens (never accepts them unchecked), so clients retry instead of starting a new authorization; keys are unaffected.
+
 ## 4. Upgrades & maintenance (all through pull requests)
 
 | Component | Cadence | Method |
@@ -114,8 +247,12 @@ Limits today: delivery results are only as durable as KumoMTA's hook queue (3 da
 | PostgreSQL major | Yearly | Logical replication to a new cluster, verified cutover, old cluster kept 7 days |
 | KumoMTA, Stalwart | Pinned by digest; reviewed monthly | Renovate PR → staging soak with the full e2e and seed tests → one node at a time, drained first |
 | ClamAV signatures | Hourly | `freshclam` sidecar from a private mirror |
-| Certificates, DKIM keys, KEKs | Automatic | cert-manager (30 d before expiry), DKIM every 90 d, KEK yearly with background re-wrap |
+| Certificates, DKIM keys, KEKs | Automatic | cert-manager (30 d before expiry), DKIM every 90 d (the Mail Core's DKIM rotator, [DNS.md §2](./DNS.md#dkim-rotation-automatic-zero-downtime); a suspected leak: [key-compromise.md](./runbooks/key-compromise.md)), KEK yearly with background re-wrap |
 | Dependencies with CVEs | Critical: 48 h; high: 7 d | Trivy Operator opens the issue; Renovate opens the PR |
+
+### Rotating secrets
+
+Every secret a Concord pod reads is an ExternalSecret against OpenBao ([DEPLOYMENT.md §8](./DEPLOYMENT.md#8-secrets)). ESO refreshes the Kubernetes Secret within an hour of a change in OpenBao, but the services read their environment once at start. To roll the pods onto a new value, change it in OpenBao, then set `secretsRevision` (any new string, for example the date) in `deploy/gitops/envs/<env>/concord-<service>.values.yaml` through a pull request; the canary rolls the pods like a release. A token shared between the core and a caller (`concord/shared/service-tokens`) needs both charts bumped in the same pull request. Keyrings (`*_SECRETS`, `*_KEKS`) are rotated by prepending the new entry, never by replacing it.
 
 Maintenance that can affect customers is announced on the status page 72 h ahead. Zero-downtime is the default; a maintenance window is the exception and needs an incident commander.
 
@@ -134,6 +271,40 @@ Maintenance that can affect customers is announced on the status page 72 h ahead
 - **Autoscaling limits** (HPA/KEDA max replicas, node pool max) are set to 3× the current peak and reviewed after every 2× growth in volume.
 - **Load model:** `test/load` holds the k6 scenarios used to derive the sizing tiers in [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-reference-infrastructure-sizing-tiers). They are re-run nightly so the published numbers stay true.
 - **Cost:** OpenCost exports cost per namespace; the `unit-economics` dashboard shows cost per million messages and per mailbox-month, fed by `usage_daily`.
+
+### Usage metering
+
+`usage_daily` (migration `00007`) is the durable usage record of [ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md): one row per organization, UTC day and stream. The usage aggregator (`internal/core/usage.Aggregator`, `CONCORD_USAGE_AGGREGATOR`) runs in every Mail Core replica. Each pass calls `concord_meter_usage`, a `SECURITY DEFINER` function owned by `concord_platform`. In one statement it claims up to a batch of messages and events whose `metered_at` is still empty, oldest first and skipping rows another replica holds (`FOR NO KEY UPDATE SKIP LOCKED`). It then stamps `metered_at` and adds them to `usage_daily`. Stamping and counting commit together, so re-runs, crashes and concurrent replicas never count a row twice or skip one. Late events (for example a bounce days after the send) are counted on the day they happened, whenever they arrive. Sandbox messages (`concord_test_` keys) and their events are stamped but not counted.
+
+- **Lag:** `CONCORD_USAGE_AGGREGATOR_INTERVAL` (1 min) while idle. A backlog is worked off in back-to-back passes of `CONCORD_USAGE_AGGREGATOR_BATCH` messages and events.
+- **First deployment:** rows written before `00007` have no `metered_at`, so the first passes meter the whole existing ledger. On a large ledger this takes `rows / batch` passes. `00008` builds the two partial indexes (`WHERE metered_at IS NULL`) concurrently; they shrink as the backlog drains.
+- **Signals:** `concord_usage_metered_total{kind="message|event"}` (rate of rows metered), `concord_usage_meter_failures_total` and `concord_usage_meter_duration_seconds`. None of them has an organization label. A failure count that keeps growing while `concord_usage_metered_total` stays flat means the record is falling behind: check the database and the core's logs (`usage metering failed`). Usage then lags but is never lost; the pending rows are counted once metering resumes.
+- **Write cost and bloat:** stamping `metered_at` is not a HOT update (the column is in the partial indexes' predicate), so each metered row leaves a dead heap tuple and new entries in every index of `messages` or `message_events`. Expect roughly twice the dead tuples and index growth on both tables, and a burst during the first deployment's catch-up. Watch `n_dead_tup` and `last_autovacuum` in `pg_stat_user_tables` for both tables, and their index sizes (`pg_relation_size` of each index). If autovacuum falls behind, lower `autovacuum_vacuum_scale_factor` on those two tables in a migration (never by hand), or reduce `CONCORD_USAGE_AGGREGATOR_BATCH` during a large catch-up. The ADR-027 addendum plans the move to an unmetered queue table before the ledger is partitioned.
+- **Access:** tenants (`concord_app`) can only read their own rows (row-level security). Only the metering function writes them, and `concord_platform` can read just the ledger columns it meters (no addresses or content) and set `metered_at`.
+- **Reconciliation:** the nightly job of ADR-027 compares `usage_daily` with counts from the ledger. To recount one organization and day after a bug fix, write a migration or a reviewed one-off job that deletes the affected `usage_daily` rows and clears `metered_at` on the matching ledger rows in one transaction. Never edit counters by hand.
+- **Quota and billing reads:** `usage.Service.Totals` returns an organization's totals for a day and its month to date (all streams). The quota gate will use it to re-seed its Valkey counters, and the billing adapter will read usage through `UsageService`. Real-time enforcement stays in Valkey; policy behaviour is unchanged.
+
+### Message body purge
+
+The body purge job (`internal/core/retention.Purger`, `CONCORD_BODY_PURGE`) enforces the body retention of [COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule) in every Mail Core replica. Each pass calls `concord_list_purgeable_bodies` (migration `00010`), a read-only `SECURITY DEFINER` function owned by `concord_platform`: per organization and stream it lists the messages that still have a body and are older than their retention (`tx_body_purge_days`, default 30 days, for transactional mail; 90 days for marketing), skipping those with a queued or deferred recipient until the 90-day ceiling, oldest first. For each, the job deletes the body from the blob store and then, in a tenant transaction as `concord_app`, clears `blob_key` and sets `body_purged_at`. One body that fails is logged and counted and the rest of the batch continues; the next pass retries it.
+
+- **Delay:** `CONCORD_BODY_PURGE_INTERVAL` (10 min) while idle. A backlog is worked off in back-to-back passes of `CONCORD_BODY_PURGE_BATCH` (500) bodies.
+- **First deployment:** `00011` builds the partial index `messages_body_retained_idx` (`WHERE blob_key IS NOT NULL`) concurrently; it covers every message with a body at first and shrinks to about 90 days of traffic as the backlog drains. The first passes purge every body that is already past its retention.
+- **Replicas and crashes:** replicas may list the same bodies; both steps are idempotent (a missing body counts as deleted, and the mark applies only while the message still points at that body). Delete-then-mark means a crash between the steps is finished by the next pass and never orphans a body.
+- **Delivery after a purge:** a message whose body is gone bounces its pending recipients at once with the detail "message content expired before delivery" (outbox relay and `DeliveryService`); it is not retried.
+- **Signals:** `concord_body_purge_total{stream}`, `concord_body_purge_failures_total` and `concord_body_purge_duration_seconds`, none with an organization label. Failures that keep growing while `concord_body_purge_total` stays flat mean bodies are kept past their retention: check the blob store and the database, and the core's logs (`body purge failed`, `body purge of one message failed`, which carry only organization and message IDs).
+- **Access:** `concord_platform` gains read access to `messages.blob_key`, `organizations.(id, tx_body_purge_days)` and `message_recipients.(org_id, message_id, status)` only: no addresses, subjects or content, and no writes.
+- **Changing an organization's retention:** `organizations.tx_body_purge_days` (0 to 90, enforced by a CHECK) is changed through a reviewed migration or one-off job until the settings API exposes it, never by hand.
+
+### Feedback report purge
+
+The feedback purge job (`internal/core/feedback.Purger`, `CONCORD_FEEDBACK_PURGE`, default on) enforces the 13-month retention of DMARC and TLS-RPT reports ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)) in every Mail Core replica, hourly. Each pass calls `concord_purge_feedback_reports(before, limit)` (migration `00021`), a `SECURITY DEFINER` function owned by `concord_platform` that deletes at most 1,000 reports per call (10,000 at most) whose period began before the cutoff, oldest first; their rows go with them (`ON DELETE CASCADE`). Passes repeat until a batch comes back short.
+
+- **Access:** `concord_platform` may read `feedback_reports.(org_id, id, day)` and delete reports through its own RLS policies, nothing else: no counts, source IPs or reporter names.
+- **Replicas:** concurrent passes may pick the same reports; a report deleted by one is simply not deleted again.
+- **Signals:** the log lines `feedback reports purged` (count) and `feedback report purge failed`.
+
+**Partitioning.** PLAN.md §3 range-partitions `messages`, `message_recipients`, `email_events`, `audit_logs` and `webhook_deliveries` by month with `pg_partman`. The current tables were created unpartitioned. Turning an existing table into a partitioned one is not an expand-only change: it needs a new partitioned table, dual writes or a batched copy, and a cut-over in a later release. That work is planned per table together with the retention jobs of [COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule). Partition maintenance will be a Mail Core job that creates partitions three months ahead and detaches expired ones with plain DDL, so it does not depend on the `pg_partman` extension being installed. `usage_daily` is not partitioned: it holds one row per organization, day and stream (about 730 rows per organization per year), and it is kept for the life of the organization.
 
 ## 7. Status page & customer communication
 

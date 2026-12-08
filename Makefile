@@ -21,6 +21,10 @@ MARKDOWNLINT  ?= npx --yes markdownlint-cli2@0.24.2
 SQUAWK        ?= scripts/hooks/tool.sh squawk
 KO            ?= ko
 GREMLINS      ?= go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+# Sloth's dependencies conflict with promtool's, so it runs from its own module.
+# promtool and the Grafana Foundation SDK are pinned in deploy/observability/tools/go.mod.
+SLOTH         ?= go run github.com/slok/sloth/cmd/sloth@v0.16.0
+export SLOTH
 
 SQL_QUERIES   := $(wildcard internal/core/store/postgres/queries/*.sql)
 MIGRATIONS    := $(wildcard internal/core/store/postgres/migrations/*.sql)
@@ -37,8 +41,7 @@ setup: hooks
 
 ## hooks: install the git hooks (pre-commit, commit-msg, pre-push)
 hooks:
-	git config --unset core.hooksPath || true
-	go tool lefthook install
+	scripts/install-hooks.sh
 
 ## preflight: run locally every CI check that matches the changed files (E2E=1 adds the local e2e)
 preflight:
@@ -57,6 +60,15 @@ else
 	@echo ">> sqlc: no queries in internal/core/store/postgres/queries yet, skipping"
 endif
 	go generate ./...
+	$(MAKE) observability
+
+## observability: Sloth SLO rules and Grafana dashboards from deploy/observability (committed, drift-checked)
+observability:
+	./scripts/check-observability.sh --generate
+
+## observability-check: validate rules, runbooks, metric names, dashboards; promtool check + test
+observability-check:
+	./scripts/check-observability.sh
 
 ## lint: all linters (Go, proto, SQL, workflows, docs)
 lint:
@@ -69,6 +81,7 @@ else
 endif
 	$(ACTIONLINT)
 	$(MARKDOWNLINT) "**/*.md"
+	./scripts/check-observability.sh
 
 ## fmt: format code
 fmt:
@@ -83,19 +96,20 @@ test:
 test-integration:
 	go test -tags=integration -race -count=1 -p 4 -covermode=atomic -coverpkg=./... -coverprofile=integration.cov ./...
 
-## fuzz: run every Fuzz* target for FUZZTIME
+## fuzz: run every Fuzz* target for FUZZTIME, or split FUZZ_BUDGET across them
 fuzz:
-	FUZZTIME=$(FUZZTIME) ./scripts/fuzz.sh
+	FUZZTIME=$(FUZZTIME) FUZZ_BUDGET=$(FUZZ_BUDGET) ./scripts/fuzz.sh
 
 ## cover: merge coverage profiles and enforce thresholds
 cover:
 	go tool gocovmerge $(wildcard *.cov) > coverage.out
 	go tool go-test-coverage --config=.testcoverage.yml
 
-## mutation: mutation testing on policy-critical packages (skips packages not written yet)
+## mutation: mutation testing on policy-critical packages, gated by .gremlins.yaml (MUTATION_FLAGS=--dry-run to only check it runs)
+# gremlins takes a package directory and adds /... itself: never pass a pattern.
 mutation:
 	@for p in $(MUTATION_PKGS); do \
-	  if [ -d "$$p" ]; then $(GREMLINS) unleash --threshold-efficacy 80 ./$$p/...; \
+	  if [ -d "$$p" ]; then $(GREMLINS) unleash --config .gremlins.yaml $(MUTATION_FLAGS) ./$$p || exit 1; \
 	  else echo ">> mutation: $$p does not exist yet, skipping"; fi; \
 	done
 
@@ -130,10 +144,13 @@ e2e:
 load:
 	k6 run test/load/full.js
 
-## helm-check: lint, render and schema-validate charts
+## helm-check: lint, render and validate every chart and environment (kubeconform, kyverno)
 helm-check:
-	for c in deploy/charts/*/; do helm lint --strict $$c; done
-	for c in deploy/charts/*/; do helm template $$c | kubeconform -strict -summary -ignore-missing-schemas; done
+	./scripts/helm-lint.sh
+
+## env-wiring: every environment variable a binary reads is wired in its chart
+env-wiring:
+	./scripts/check-env-wiring.sh
 
 ## policy-test: Kyverno policy unit tests
 policy-test:
@@ -162,10 +179,18 @@ deliverability-gate:
 launch-check:
 	./scripts/launch-check.sh $(ENV)
 
+## infra-check: offline checks of deploy/infra (tofu fmt, validate, test; tflint; trivy)
+infra-check:
+	./scripts/check-infra.sh
+
+## dns-check: dnscontrol check and the egress PTR/A/SPF cross-check
+dns-check:
+	./scripts/check-dns.sh
+
 ## dns-audit: authoritative audit of platform zones
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup hooks preflight e2e-local generate lint fmt test test-integration fuzz cover mutation images-local dev \
-	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
-	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check dns-audit
+.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration fuzz cover mutation images-local dev \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check env-wiring policy-test verify-images \
+	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

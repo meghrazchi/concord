@@ -245,6 +245,67 @@ func (EventType) EnumDescriptor() ([]byte, []int) {
 	return file_concord_core_v1_message_proto_rawDescGZIP(), []int{2}
 }
 
+// ContentVerdict is what the policy does with content.
+type ContentVerdict int32
+
+const (
+	// Not set.
+	ContentVerdict_CONTENT_VERDICT_UNSPECIFIED ContentVerdict = 0
+	// Sent without a content warning.
+	ContentVerdict_CONTENT_VERDICT_PASS ContentVerdict = 1
+	// Sent with a content warning: fix the findings to protect deliverability.
+	ContentVerdict_CONTENT_VERDICT_WARN ContentVerdict = 2
+	// Refused (CONTENT_REJECTED, or SPAM_SCORE_TOO_HIGH for the spam score).
+	ContentVerdict_CONTENT_VERDICT_REJECT ContentVerdict = 3
+	// The external spam scorer could not score the draft.
+	ContentVerdict_CONTENT_VERDICT_UNAVAILABLE ContentVerdict = 4
+)
+
+// Enum value maps for ContentVerdict.
+var (
+	ContentVerdict_name = map[int32]string{
+		0: "CONTENT_VERDICT_UNSPECIFIED",
+		1: "CONTENT_VERDICT_PASS",
+		2: "CONTENT_VERDICT_WARN",
+		3: "CONTENT_VERDICT_REJECT",
+		4: "CONTENT_VERDICT_UNAVAILABLE",
+	}
+	ContentVerdict_value = map[string]int32{
+		"CONTENT_VERDICT_UNSPECIFIED": 0,
+		"CONTENT_VERDICT_PASS":        1,
+		"CONTENT_VERDICT_WARN":        2,
+		"CONTENT_VERDICT_REJECT":      3,
+		"CONTENT_VERDICT_UNAVAILABLE": 4,
+	}
+)
+
+func (x ContentVerdict) Enum() *ContentVerdict {
+	p := new(ContentVerdict)
+	*p = x
+	return p
+}
+
+func (x ContentVerdict) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ContentVerdict) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_message_proto_enumTypes[3].Descriptor()
+}
+
+func (ContentVerdict) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_message_proto_enumTypes[3]
+}
+
+func (x ContentVerdict) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ContentVerdict.Descriptor instead.
+func (ContentVerdict) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_message_proto_rawDescGZIP(), []int{3}
+}
+
 // Header is one caller-supplied message header. Only allow-listed names are
 // accepted (for example Reply-To, List-Unsubscribe, X-* custom headers);
 // structural and trace headers (From, To, Date, Message-ID, DKIM-Signature,
@@ -1267,6 +1328,376 @@ func (x *ListMessageEventsResponse) GetPage() *PageResponse {
 	return nil
 }
 
+// LintMessageRequest is a draft, with the fields of SendMessageRequest that
+// shape its content. Recipients are optional (a placeholder is used); the
+// same validation as SendMessage applies otherwise.
+type LintMessageRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sender address ("Name <addr>" or "addr"); its domain need not be
+	// verified for linting.
+	From string `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
+	// To recipients (optional).
+	To []string `protobuf:"bytes,2,rep,name=to,proto3" json:"to,omitempty"`
+	// Cc recipients (optional).
+	Cc []string `protobuf:"bytes,3,rep,name=cc,proto3" json:"cc,omitempty"`
+	// Subject line (no CR/LF), at most 998 octets.
+	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
+	// Plain-text body.
+	Text string `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
+	// HTML body. A text part is generated when text is empty, as on send.
+	Html string `protobuf:"bytes,6,opt,name=html,proto3" json:"html,omitempty"`
+	// Extra headers from the SendMessage allow-list.
+	Headers []*Header `protobuf:"bytes,7,rep,name=headers,proto3" json:"headers,omitempty"`
+	// Stream; UNSPECIFIED means transactional.
+	Stream        Stream `protobuf:"varint,8,opt,name=stream,proto3,enum=concord.core.v1.Stream" json:"stream,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LintMessageRequest) Reset() {
+	*x = LintMessageRequest{}
+	mi := &file_concord_core_v1_message_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LintMessageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LintMessageRequest) ProtoMessage() {}
+
+func (x *LintMessageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_message_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LintMessageRequest.ProtoReflect.Descriptor instead.
+func (*LintMessageRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_message_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *LintMessageRequest) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *LintMessageRequest) GetTo() []string {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *LintMessageRequest) GetCc() []string {
+	if x != nil {
+		return x.Cc
+	}
+	return nil
+}
+
+func (x *LintMessageRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *LintMessageRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *LintMessageRequest) GetHtml() string {
+	if x != nil {
+		return x.Html
+	}
+	return ""
+}
+
+func (x *LintMessageRequest) GetHeaders() []*Header {
+	if x != nil {
+		return x.Headers
+	}
+	return nil
+}
+
+func (x *LintMessageRequest) GetStream() Stream {
+	if x != nil {
+		return x.Stream
+	}
+	return Stream_STREAM_UNSPECIFIED
+}
+
+// ContentFinding is one content rule the draft breaks.
+type ContentFinding struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stable rule code, for example "URL_SHORTENER".
+	Rule string `protobuf:"bytes,1,opt,name=rule,proto3" json:"rule,omitempty"`
+	// Weight added to the score (once per rule).
+	Weight float64 `protobuf:"fixed64,2,opt,name=weight,proto3" json:"weight,omitempty"`
+	// How often the rule matched.
+	Count uint32 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	// What the rule found, in plain language. Never message content.
+	Summary string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// How to fix it.
+	Fix           string `protobuf:"bytes,5,opt,name=fix,proto3" json:"fix,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ContentFinding) Reset() {
+	*x = ContentFinding{}
+	mi := &file_concord_core_v1_message_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ContentFinding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ContentFinding) ProtoMessage() {}
+
+func (x *ContentFinding) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_message_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ContentFinding.ProtoReflect.Descriptor instead.
+func (*ContentFinding) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_message_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ContentFinding) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
+func (x *ContentFinding) GetWeight() float64 {
+	if x != nil {
+		return x.Weight
+	}
+	return 0
+}
+
+func (x *ContentFinding) GetCount() uint32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+func (x *ContentFinding) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+func (x *ContentFinding) GetFix() string {
+	if x != nil {
+		return x.Fix
+	}
+	return ""
+}
+
+// SpamScore is the external spam scorer's (Rspamd) verdict. It is present
+// only when the scorer runs for the caller's organization (probation by
+// default).
+type SpamScore struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Verdict; UNAVAILABLE when the scorer could not score the draft.
+	Verdict ContentVerdict `protobuf:"varint,1,opt,name=verdict,proto3,enum=concord.core.v1.ContentVerdict" json:"verdict,omitempty"`
+	// Spam score.
+	Score float64 `protobuf:"fixed64,2,opt,name=score,proto3" json:"score,omitempty"`
+	// Score from which mail is sent with a warning.
+	WarnScore float64 `protobuf:"fixed64,3,opt,name=warn_score,json=warnScore,proto3" json:"warn_score,omitempty"`
+	// Score from which probation mail is refused.
+	RejectScore float64 `protobuf:"fixed64,4,opt,name=reject_score,json=rejectScore,proto3" json:"reject_score,omitempty"`
+	// Names of the scorer rules that matched, sorted, at most 20.
+	Symbols       []string `protobuf:"bytes,5,rep,name=symbols,proto3" json:"symbols,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpamScore) Reset() {
+	*x = SpamScore{}
+	mi := &file_concord_core_v1_message_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpamScore) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpamScore) ProtoMessage() {}
+
+func (x *SpamScore) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_message_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpamScore.ProtoReflect.Descriptor instead.
+func (*SpamScore) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_message_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SpamScore) GetVerdict() ContentVerdict {
+	if x != nil {
+		return x.Verdict
+	}
+	return ContentVerdict_CONTENT_VERDICT_UNSPECIFIED
+}
+
+func (x *SpamScore) GetScore() float64 {
+	if x != nil {
+		return x.Score
+	}
+	return 0
+}
+
+func (x *SpamScore) GetWarnScore() float64 {
+	if x != nil {
+		return x.WarnScore
+	}
+	return 0
+}
+
+func (x *SpamScore) GetRejectScore() float64 {
+	if x != nil {
+		return x.RejectScore
+	}
+	return 0
+}
+
+func (x *SpamScore) GetSymbols() []string {
+	if x != nil {
+		return x.Symbols
+	}
+	return nil
+}
+
+// LintMessageResponse is the content verdict of a draft.
+type LintMessageResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sum of the weights of the broken rules.
+	Score float64 `protobuf:"fixed64,1,opt,name=score,proto3" json:"score,omitempty"`
+	// What the content_lint gate would do with the draft.
+	Verdict ContentVerdict `protobuf:"varint,2,opt,name=verdict,proto3,enum=concord.core.v1.ContentVerdict" json:"verdict,omitempty"`
+	// Score from which mail is sent with a warning.
+	WarnScore float64 `protobuf:"fixed64,3,opt,name=warn_score,json=warnScore,proto3" json:"warn_score,omitempty"`
+	// Score from which the caller's mail is refused (it depends on the
+	// organization's trust tier).
+	RejectScore float64 `protobuf:"fixed64,4,opt,name=reject_score,json=rejectScore,proto3" json:"reject_score,omitempty"`
+	// Broken rules, highest weight first.
+	Findings []*ContentFinding `protobuf:"bytes,5,rep,name=findings,proto3" json:"findings,omitempty"`
+	// External spam score; unset when the scorer does not run.
+	Spam          *SpamScore `protobuf:"bytes,6,opt,name=spam,proto3" json:"spam,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LintMessageResponse) Reset() {
+	*x = LintMessageResponse{}
+	mi := &file_concord_core_v1_message_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LintMessageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LintMessageResponse) ProtoMessage() {}
+
+func (x *LintMessageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_message_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LintMessageResponse.ProtoReflect.Descriptor instead.
+func (*LintMessageResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_message_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *LintMessageResponse) GetScore() float64 {
+	if x != nil {
+		return x.Score
+	}
+	return 0
+}
+
+func (x *LintMessageResponse) GetVerdict() ContentVerdict {
+	if x != nil {
+		return x.Verdict
+	}
+	return ContentVerdict_CONTENT_VERDICT_UNSPECIFIED
+}
+
+func (x *LintMessageResponse) GetWarnScore() float64 {
+	if x != nil {
+		return x.WarnScore
+	}
+	return 0
+}
+
+func (x *LintMessageResponse) GetRejectScore() float64 {
+	if x != nil {
+		return x.RejectScore
+	}
+	return 0
+}
+
+func (x *LintMessageResponse) GetFindings() []*ContentFinding {
+	if x != nil {
+		return x.Findings
+	}
+	return nil
+}
+
+func (x *LintMessageResponse) GetSpam() *SpamScore {
+	if x != nil {
+		return x.Spam
+	}
+	return nil
+}
+
 var File_concord_core_v1_message_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_message_proto_rawDesc = "" +
@@ -1352,7 +1783,37 @@ const file_concord_core_v1_message_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\v2\x1c.concord.core.v1.PageRequestR\x04page\"\x85\x01\n" +
 	"\x19ListMessageEventsResponse\x125\n" +
 	"\x06events\x18\x01 \x03(\v2\x1d.concord.core.v1.MessageEventR\x06events\x121\n" +
-	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page*u\n" +
+	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page\"\xee\x01\n" +
+	"\x12LintMessageRequest\x12\x12\n" +
+	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
+	"\x02to\x18\x02 \x03(\tR\x02to\x12\x0e\n" +
+	"\x02cc\x18\x03 \x03(\tR\x02cc\x12\x18\n" +
+	"\asubject\x18\x04 \x01(\tR\asubject\x12\x12\n" +
+	"\x04text\x18\x05 \x01(\tR\x04text\x12\x12\n" +
+	"\x04html\x18\x06 \x01(\tR\x04html\x121\n" +
+	"\aheaders\x18\a \x03(\v2\x17.concord.core.v1.HeaderR\aheaders\x12/\n" +
+	"\x06stream\x18\b \x01(\x0e2\x17.concord.core.v1.StreamR\x06stream\"~\n" +
+	"\x0eContentFinding\x12\x12\n" +
+	"\x04rule\x18\x01 \x01(\tR\x04rule\x12\x16\n" +
+	"\x06weight\x18\x02 \x01(\x01R\x06weight\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\rR\x05count\x12\x18\n" +
+	"\asummary\x18\x04 \x01(\tR\asummary\x12\x10\n" +
+	"\x03fix\x18\x05 \x01(\tR\x03fix\"\xb8\x01\n" +
+	"\tSpamScore\x129\n" +
+	"\averdict\x18\x01 \x01(\x0e2\x1f.concord.core.v1.ContentVerdictR\averdict\x12\x14\n" +
+	"\x05score\x18\x02 \x01(\x01R\x05score\x12\x1d\n" +
+	"\n" +
+	"warn_score\x18\x03 \x01(\x01R\twarnScore\x12!\n" +
+	"\freject_score\x18\x04 \x01(\x01R\vrejectScore\x12\x18\n" +
+	"\asymbols\x18\x05 \x03(\tR\asymbols\"\x95\x02\n" +
+	"\x13LintMessageResponse\x12\x14\n" +
+	"\x05score\x18\x01 \x01(\x01R\x05score\x129\n" +
+	"\averdict\x18\x02 \x01(\x0e2\x1f.concord.core.v1.ContentVerdictR\averdict\x12\x1d\n" +
+	"\n" +
+	"warn_score\x18\x03 \x01(\x01R\twarnScore\x12!\n" +
+	"\freject_score\x18\x04 \x01(\x01R\vrejectScore\x12;\n" +
+	"\bfindings\x18\x05 \x03(\v2\x1f.concord.core.v1.ContentFindingR\bfindings\x12.\n" +
+	"\x04spam\x18\x06 \x01(\v2\x1a.concord.core.v1.SpamScoreR\x04spam*u\n" +
 	"\rRecipientType\x12\x1e\n" +
 	"\x1aRECIPIENT_TYPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11RECIPIENT_TYPE_TO\x10\x01\x12\x15\n" +
@@ -1381,13 +1842,20 @@ const file_concord_core_v1_message_proto_rawDesc = "" +
 	"\x12EVENT_TYPE_CLICKED\x10\t\x12\x17\n" +
 	"\x13EVENT_TYPE_REJECTED\x10\n" +
 	"\x12\x19\n" +
-	"\x15EVENT_TYPE_SUPPRESSED\x10\v2\x97\x03\n" +
+	"\x15EVENT_TYPE_SUPPRESSED\x10\v*\xa2\x01\n" +
+	"\x0eContentVerdict\x12\x1f\n" +
+	"\x1bCONTENT_VERDICT_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14CONTENT_VERDICT_PASS\x10\x01\x12\x18\n" +
+	"\x14CONTENT_VERDICT_WARN\x10\x02\x12\x1a\n" +
+	"\x16CONTENT_VERDICT_REJECT\x10\x03\x12\x1f\n" +
+	"\x1bCONTENT_VERDICT_UNAVAILABLE\x10\x042\xf3\x03\n" +
 	"\x0eMessageService\x12Z\n" +
 	"\vSendMessage\x12#.concord.core.v1.SendMessageRequest\x1a$.concord.core.v1.SendMessageResponse\"\x00\x12b\n" +
 	"\rSubmitMessage\x12%.concord.core.v1.SubmitMessageRequest\x1a&.concord.core.v1.SubmitMessageResponse\"\x00(\x01\x12W\n" +
 	"\n" +
 	"GetMessage\x12\".concord.core.v1.GetMessageRequest\x1a#.concord.core.v1.GetMessageResponse\"\x00\x12l\n" +
-	"\x11ListMessageEvents\x12).concord.core.v1.ListMessageEventsRequest\x1a*.concord.core.v1.ListMessageEventsResponse\"\x00B\xbb\x01\n" +
+	"\x11ListMessageEvents\x12).concord.core.v1.ListMessageEventsRequest\x1a*.concord.core.v1.ListMessageEventsResponse\"\x00\x12Z\n" +
+	"\vLintMessage\x12#.concord.core.v1.LintMessageRequest\x1a$.concord.core.v1.LintMessageResponse\"\x00B\xbb\x01\n" +
 	"\x13com.concord.core.v1B\fMessageProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
 var (
@@ -1402,64 +1870,77 @@ func file_concord_core_v1_message_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_message_proto_rawDescData
 }
 
-var file_concord_core_v1_message_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_concord_core_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_concord_core_v1_message_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_concord_core_v1_message_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_concord_core_v1_message_proto_goTypes = []any{
 	(RecipientType)(0),                // 0: concord.core.v1.RecipientType
 	(RecipientStatus)(0),              // 1: concord.core.v1.RecipientStatus
 	(EventType)(0),                    // 2: concord.core.v1.EventType
-	(*Header)(nil),                    // 3: concord.core.v1.Header
-	(*RecipientResult)(nil),           // 4: concord.core.v1.RecipientResult
-	(*SendMessageRequest)(nil),        // 5: concord.core.v1.SendMessageRequest
-	(*SendMessageResponse)(nil),       // 6: concord.core.v1.SendMessageResponse
-	(*SubmitEnvelope)(nil),            // 7: concord.core.v1.SubmitEnvelope
-	(*SubmitMessageRequest)(nil),      // 8: concord.core.v1.SubmitMessageRequest
-	(*SubmitMessageResponse)(nil),     // 9: concord.core.v1.SubmitMessageResponse
-	(*Recipient)(nil),                 // 10: concord.core.v1.Recipient
-	(*Message)(nil),                   // 11: concord.core.v1.Message
-	(*MessageEvent)(nil),              // 12: concord.core.v1.MessageEvent
-	(*GetMessageRequest)(nil),         // 13: concord.core.v1.GetMessageRequest
-	(*GetMessageResponse)(nil),        // 14: concord.core.v1.GetMessageResponse
-	(*ListMessageEventsRequest)(nil),  // 15: concord.core.v1.ListMessageEventsRequest
-	(*ListMessageEventsResponse)(nil), // 16: concord.core.v1.ListMessageEventsResponse
-	(Stream)(0),                       // 17: concord.core.v1.Stream
-	(*timestamppb.Timestamp)(nil),     // 18: google.protobuf.Timestamp
-	(*PageRequest)(nil),               // 19: concord.core.v1.PageRequest
-	(*PageResponse)(nil),              // 20: concord.core.v1.PageResponse
+	(ContentVerdict)(0),               // 3: concord.core.v1.ContentVerdict
+	(*Header)(nil),                    // 4: concord.core.v1.Header
+	(*RecipientResult)(nil),           // 5: concord.core.v1.RecipientResult
+	(*SendMessageRequest)(nil),        // 6: concord.core.v1.SendMessageRequest
+	(*SendMessageResponse)(nil),       // 7: concord.core.v1.SendMessageResponse
+	(*SubmitEnvelope)(nil),            // 8: concord.core.v1.SubmitEnvelope
+	(*SubmitMessageRequest)(nil),      // 9: concord.core.v1.SubmitMessageRequest
+	(*SubmitMessageResponse)(nil),     // 10: concord.core.v1.SubmitMessageResponse
+	(*Recipient)(nil),                 // 11: concord.core.v1.Recipient
+	(*Message)(nil),                   // 12: concord.core.v1.Message
+	(*MessageEvent)(nil),              // 13: concord.core.v1.MessageEvent
+	(*GetMessageRequest)(nil),         // 14: concord.core.v1.GetMessageRequest
+	(*GetMessageResponse)(nil),        // 15: concord.core.v1.GetMessageResponse
+	(*ListMessageEventsRequest)(nil),  // 16: concord.core.v1.ListMessageEventsRequest
+	(*ListMessageEventsResponse)(nil), // 17: concord.core.v1.ListMessageEventsResponse
+	(*LintMessageRequest)(nil),        // 18: concord.core.v1.LintMessageRequest
+	(*ContentFinding)(nil),            // 19: concord.core.v1.ContentFinding
+	(*SpamScore)(nil),                 // 20: concord.core.v1.SpamScore
+	(*LintMessageResponse)(nil),       // 21: concord.core.v1.LintMessageResponse
+	(Stream)(0),                       // 22: concord.core.v1.Stream
+	(*timestamppb.Timestamp)(nil),     // 23: google.protobuf.Timestamp
+	(*PageRequest)(nil),               // 24: concord.core.v1.PageRequest
+	(*PageResponse)(nil),              // 25: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_message_proto_depIdxs = []int32{
 	1,  // 0: concord.core.v1.RecipientResult.status:type_name -> concord.core.v1.RecipientStatus
-	3,  // 1: concord.core.v1.SendMessageRequest.headers:type_name -> concord.core.v1.Header
-	17, // 2: concord.core.v1.SendMessageRequest.stream:type_name -> concord.core.v1.Stream
-	4,  // 3: concord.core.v1.SendMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
-	17, // 4: concord.core.v1.SubmitEnvelope.stream:type_name -> concord.core.v1.Stream
-	7,  // 5: concord.core.v1.SubmitMessageRequest.envelope:type_name -> concord.core.v1.SubmitEnvelope
-	4,  // 6: concord.core.v1.SubmitMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
+	4,  // 1: concord.core.v1.SendMessageRequest.headers:type_name -> concord.core.v1.Header
+	22, // 2: concord.core.v1.SendMessageRequest.stream:type_name -> concord.core.v1.Stream
+	5,  // 3: concord.core.v1.SendMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
+	22, // 4: concord.core.v1.SubmitEnvelope.stream:type_name -> concord.core.v1.Stream
+	8,  // 5: concord.core.v1.SubmitMessageRequest.envelope:type_name -> concord.core.v1.SubmitEnvelope
+	5,  // 6: concord.core.v1.SubmitMessageResponse.recipients:type_name -> concord.core.v1.RecipientResult
 	0,  // 7: concord.core.v1.Recipient.type:type_name -> concord.core.v1.RecipientType
 	1,  // 8: concord.core.v1.Recipient.status:type_name -> concord.core.v1.RecipientStatus
-	18, // 9: concord.core.v1.Recipient.last_event_time:type_name -> google.protobuf.Timestamp
-	17, // 10: concord.core.v1.Message.stream:type_name -> concord.core.v1.Stream
-	10, // 11: concord.core.v1.Message.recipients:type_name -> concord.core.v1.Recipient
-	18, // 12: concord.core.v1.Message.create_time:type_name -> google.protobuf.Timestamp
+	23, // 9: concord.core.v1.Recipient.last_event_time:type_name -> google.protobuf.Timestamp
+	22, // 10: concord.core.v1.Message.stream:type_name -> concord.core.v1.Stream
+	11, // 11: concord.core.v1.Message.recipients:type_name -> concord.core.v1.Recipient
+	23, // 12: concord.core.v1.Message.create_time:type_name -> google.protobuf.Timestamp
 	2,  // 13: concord.core.v1.MessageEvent.type:type_name -> concord.core.v1.EventType
-	18, // 14: concord.core.v1.MessageEvent.occur_time:type_name -> google.protobuf.Timestamp
-	11, // 15: concord.core.v1.GetMessageResponse.message:type_name -> concord.core.v1.Message
-	19, // 16: concord.core.v1.ListMessageEventsRequest.page:type_name -> concord.core.v1.PageRequest
-	12, // 17: concord.core.v1.ListMessageEventsResponse.events:type_name -> concord.core.v1.MessageEvent
-	20, // 18: concord.core.v1.ListMessageEventsResponse.page:type_name -> concord.core.v1.PageResponse
-	5,  // 19: concord.core.v1.MessageService.SendMessage:input_type -> concord.core.v1.SendMessageRequest
-	8,  // 20: concord.core.v1.MessageService.SubmitMessage:input_type -> concord.core.v1.SubmitMessageRequest
-	13, // 21: concord.core.v1.MessageService.GetMessage:input_type -> concord.core.v1.GetMessageRequest
-	15, // 22: concord.core.v1.MessageService.ListMessageEvents:input_type -> concord.core.v1.ListMessageEventsRequest
-	6,  // 23: concord.core.v1.MessageService.SendMessage:output_type -> concord.core.v1.SendMessageResponse
-	9,  // 24: concord.core.v1.MessageService.SubmitMessage:output_type -> concord.core.v1.SubmitMessageResponse
-	14, // 25: concord.core.v1.MessageService.GetMessage:output_type -> concord.core.v1.GetMessageResponse
-	16, // 26: concord.core.v1.MessageService.ListMessageEvents:output_type -> concord.core.v1.ListMessageEventsResponse
-	23, // [23:27] is the sub-list for method output_type
-	19, // [19:23] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	23, // 14: concord.core.v1.MessageEvent.occur_time:type_name -> google.protobuf.Timestamp
+	12, // 15: concord.core.v1.GetMessageResponse.message:type_name -> concord.core.v1.Message
+	24, // 16: concord.core.v1.ListMessageEventsRequest.page:type_name -> concord.core.v1.PageRequest
+	13, // 17: concord.core.v1.ListMessageEventsResponse.events:type_name -> concord.core.v1.MessageEvent
+	25, // 18: concord.core.v1.ListMessageEventsResponse.page:type_name -> concord.core.v1.PageResponse
+	4,  // 19: concord.core.v1.LintMessageRequest.headers:type_name -> concord.core.v1.Header
+	22, // 20: concord.core.v1.LintMessageRequest.stream:type_name -> concord.core.v1.Stream
+	3,  // 21: concord.core.v1.SpamScore.verdict:type_name -> concord.core.v1.ContentVerdict
+	3,  // 22: concord.core.v1.LintMessageResponse.verdict:type_name -> concord.core.v1.ContentVerdict
+	19, // 23: concord.core.v1.LintMessageResponse.findings:type_name -> concord.core.v1.ContentFinding
+	20, // 24: concord.core.v1.LintMessageResponse.spam:type_name -> concord.core.v1.SpamScore
+	6,  // 25: concord.core.v1.MessageService.SendMessage:input_type -> concord.core.v1.SendMessageRequest
+	9,  // 26: concord.core.v1.MessageService.SubmitMessage:input_type -> concord.core.v1.SubmitMessageRequest
+	14, // 27: concord.core.v1.MessageService.GetMessage:input_type -> concord.core.v1.GetMessageRequest
+	16, // 28: concord.core.v1.MessageService.ListMessageEvents:input_type -> concord.core.v1.ListMessageEventsRequest
+	18, // 29: concord.core.v1.MessageService.LintMessage:input_type -> concord.core.v1.LintMessageRequest
+	7,  // 30: concord.core.v1.MessageService.SendMessage:output_type -> concord.core.v1.SendMessageResponse
+	10, // 31: concord.core.v1.MessageService.SubmitMessage:output_type -> concord.core.v1.SubmitMessageResponse
+	15, // 32: concord.core.v1.MessageService.GetMessage:output_type -> concord.core.v1.GetMessageResponse
+	17, // 33: concord.core.v1.MessageService.ListMessageEvents:output_type -> concord.core.v1.ListMessageEventsResponse
+	21, // 34: concord.core.v1.MessageService.LintMessage:output_type -> concord.core.v1.LintMessageResponse
+	30, // [30:35] is the sub-list for method output_type
+	25, // [25:30] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_message_proto_init() }
@@ -1477,8 +1958,8 @@ func file_concord_core_v1_message_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_message_proto_rawDesc), len(file_concord_core_v1_message_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   14,
+			NumEnums:      4,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

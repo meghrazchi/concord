@@ -1,0 +1,12 @@
+{{- /* concord-api: the REST API and console adapter (API and console
+     hosts), from the concord-lib templates. */}}
+{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{- $rules := list }}
+{{- with .Values.ingress.apiHost }}
+{{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
+{{- end }}
+{{- with .Values.ingress.consoleHost }}
+{{- $rules = append $rules (dict "host" . "paths" $.Values.ingress.consolePaths) }}
+{{- end }}
+{{- $_ := set $ctx "rules" (toJson $rules) }}
+{{ include "concord-lib.component" $ctx }}

@@ -1,0 +1,122 @@
+# promtool unit tests for ../rules/alerts/concord-delivery.yaml.
+rule_files:
+  - ../rules/alerts/concord-delivery.yaml
+evaluation_interval: 1m
+tests:
+  - name: outbox give-ups page; permanent give-ups (deleted messages) do not
+    interval: 1m
+    input_series:
+      - series: 'concord_outbox_dispatches_total{outcome="gave_up_permanent"}'
+        values: '0+1x20'
+      - series: 'concord_outbox_dispatches_total{outcome="gave_up_exhausted"}'
+        values: '0x10 3 3 3'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ConcordOutboxRelayGivingUp
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ConcordOutboxRelayGivingUp
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: The outbox relay ran out of attempts and bounced accepted messages without queueing them.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+
+  - name: most publishes retried means NATS refuses them
+    interval: 1m
+    input_series:
+      - series: 'concord_outbox_dispatches_total{outcome="sent"}'
+        values: '0+10x10 100+1x20'
+      - series: 'concord_outbox_dispatches_total{outcome="retry"}'
+        values: '0x10 0+10x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordOutboxPublishFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordOutboxPublishFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Most outbox publishes to NATS JetStream are being retried.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/nats-quorum.md
+
+  - name: dead letters warn per stream and reason; retries do not
+    interval: 1m
+    input_series:
+      - series: 'concord_worker_deliveries_total{stream="transactional",outcome="retry"}'
+        values: '0+20x20'
+      - series: 'concord_worker_deliveries_total{stream="transactional",outcome="exhausted"}'
+        values: '0x5 2 2 2'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ConcordDeliveryDeadLettered
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ConcordDeliveryDeadLettered
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, stream: transactional, outcome: exhausted}
+            exp_annotations:
+              summary: "transactional queue entries were dead-lettered (exhausted)."
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+
+  - name: core errors above 5% for 10 minutes page
+    interval: 1m
+    input_series:
+      - series: 'concord_worker_deliveries_total{stream="marketing",outcome="done"}'
+        values: '0+90x30'
+      - series: 'concord_worker_deliveries_total{stream="marketing",outcome="error"}'
+        values: '0+1x5 6+10x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordWorkerCoreErrors
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordWorkerCoreErrors
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1, stream: marketing}
+            exp_annotations:
+              summary: More than 5% of marketing deliveries fail because the core is unavailable.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delivery-queue.md
+
+  - name: customer endpoint failures are not webhook dispatch errors
+    interval: 1m
+    input_series:
+      - series: 'concord_webhook_deliveries_total{outcome="retry"}'
+        values: '0+50x40'
+      - series: 'concord_webhook_deliveries_total{outcome="error"}'
+        values: '0x5 0+1x35'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ConcordWebhookDispatchErrors
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: ConcordWebhookDispatchErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Webhook deliveries keep failing inside Concord (endpoint lookup or signing secret).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webhook-dispatch.md
+
+  - name: transactional p99 above 2.5 s for 3 minutes pages; under it does not
+    interval: 1m
+    input_series:
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="1"}'
+        values: '0+90x20'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="2.5"}'
+        values: '0+90x20'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="5"}'
+        values: '0+90x5 450+100x15'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="+Inf"}'
+        values: '0+90x5 450+100x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordTransactionalE2ESlow
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: ConcordTransactionalE2ESlow
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: Transactional mail p99 from acceptance to the remote MTA is above 2.5 s.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md

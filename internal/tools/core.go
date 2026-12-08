@@ -21,10 +21,18 @@ type Core struct {
 	Messages corev1connect.MessageServiceClient
 	// Domains manages domains and DNS.
 	Domains corev1connect.DomainServiceClient
+	// DNSProviders publishes DNS plans through connected providers.
+	DNSProviders corev1connect.DNSProviderServiceClient
 	// Suppressions checks suppression lists.
 	Suppressions corev1connect.SuppressionServiceClient
 	// Audit records tool calls.
 	Audit corev1connect.AuditServiceClient
+	// Usage reports metered usage.
+	Usage corev1connect.UsageServiceClient
+	// Reputation reports the sending reputation.
+	Reputation corev1connect.ReputationServiceClient
+	// Feedback reports the DMARC and TLS report summaries.
+	Feedback corev1connect.FeedbackServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -39,19 +47,32 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Credentials:  corev1connect.NewCredentialServiceClient(httpClient, baseURL, opts...),
 		Messages:     corev1connect.NewMessageServiceClient(httpClient, baseURL, opts...),
 		Domains:      corev1connect.NewDomainServiceClient(httpClient, baseURL, opts...),
+		DNSProviders: corev1connect.NewDNSProviderServiceClient(httpClient, baseURL, opts...),
 		Suppressions: corev1connect.NewSuppressionServiceClient(httpClient, baseURL, opts...),
 		Audit:        corev1connect.NewAuditServiceClient(httpClient, baseURL, opts...),
+		Usage:        corev1connect.NewUsageServiceClient(httpClient, baseURL, opts...),
+		Reputation:   corev1connect.NewReputationServiceClient(httpClient, baseURL, opts...),
+		Feedback:     corev1connect.NewFeedbackServiceClient(httpClient, baseURL, opts...),
 	}
 }
 
-// coreRequest wraps msg with the caller's bearer and request ID.
+// coreRequest wraps msg with the caller's bearer, request ID and audience.
 func coreRequest[T any](call Call, msg *T) *connect.Request[T] {
 	req := connect.NewRequest(msg)
-	authn.SetBearerToken(req.Header(), call.Bearer)
-	if call.RequestID != "" {
-		req.Header().Set(RequestIDHeader, call.RequestID)
-	}
+	setCallHeaders(req.Header(), call)
 	return req
+}
+
+// setCallHeaders sets the headers every Mail Core request of a call
+// carries.
+func setCallHeaders(h http.Header, call Call) {
+	authn.SetBearerToken(h, call.Bearer)
+	if call.RequestID != "" {
+		h.Set(RequestIDHeader, call.RequestID)
+	}
+	if call.Audience != "" {
+		h.Set(authn.ResourceHeader, call.Audience)
+	}
 }
 
 // decodeInput strictly decodes validated input into dst.

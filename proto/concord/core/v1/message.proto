@@ -26,6 +26,12 @@ service MessageService {
   // ListMessageEvents returns the delivery timeline of a message, oldest
   // first. Errors: NOT_FOUND.
   rpc ListMessageEvents(ListMessageEventsRequest) returns (ListMessageEventsResponse) {}
+  // LintMessage scores a draft with the content rules the policy applies to
+  // the caller's organization (docs/DELIVERABILITY.md §3) and returns the
+  // score, the verdict and every broken rule with its fix. Nothing is sent,
+  // stored or counted against any quota. Requires the stream's send scope
+  // (send:tx or send:mkt).
+  rpc LintMessage(LintMessageRequest) returns (LintMessageResponse) {}
 }
 
 // RecipientType is the header a recipient was addressed in.
@@ -262,4 +268,88 @@ message ListMessageEventsResponse {
   repeated MessageEvent events = 1;
   // Pagination.
   PageResponse page = 2;
+}
+
+// ContentVerdict is what the policy does with content.
+enum ContentVerdict {
+  // Not set.
+  CONTENT_VERDICT_UNSPECIFIED = 0;
+  // Sent without a content warning.
+  CONTENT_VERDICT_PASS = 1;
+  // Sent with a content warning: fix the findings to protect deliverability.
+  CONTENT_VERDICT_WARN = 2;
+  // Refused (CONTENT_REJECTED, or SPAM_SCORE_TOO_HIGH for the spam score).
+  CONTENT_VERDICT_REJECT = 3;
+  // The external spam scorer could not score the draft.
+  CONTENT_VERDICT_UNAVAILABLE = 4;
+}
+
+// LintMessageRequest is a draft, with the fields of SendMessageRequest that
+// shape its content. Recipients are optional (a placeholder is used); the
+// same validation as SendMessage applies otherwise.
+message LintMessageRequest {
+  // Sender address ("Name <addr>" or "addr"); its domain need not be
+  // verified for linting.
+  string from = 1;
+  // To recipients (optional).
+  repeated string to = 2;
+  // Cc recipients (optional).
+  repeated string cc = 3;
+  // Subject line (no CR/LF), at most 998 octets.
+  string subject = 4;
+  // Plain-text body.
+  string text = 5;
+  // HTML body. A text part is generated when text is empty, as on send.
+  string html = 6;
+  // Extra headers from the SendMessage allow-list.
+  repeated Header headers = 7;
+  // Stream; UNSPECIFIED means transactional.
+  Stream stream = 8;
+}
+
+// ContentFinding is one content rule the draft breaks.
+message ContentFinding {
+  // Stable rule code, for example "URL_SHORTENER".
+  string rule = 1;
+  // Weight added to the score (once per rule).
+  double weight = 2;
+  // How often the rule matched.
+  uint32 count = 3;
+  // What the rule found, in plain language. Never message content.
+  string summary = 4;
+  // How to fix it.
+  string fix = 5;
+}
+
+// SpamScore is the external spam scorer's (Rspamd) verdict. It is present
+// only when the scorer runs for the caller's organization (probation by
+// default).
+message SpamScore {
+  // Verdict; UNAVAILABLE when the scorer could not score the draft.
+  ContentVerdict verdict = 1;
+  // Spam score.
+  double score = 2;
+  // Score from which mail is sent with a warning.
+  double warn_score = 3;
+  // Score from which probation mail is refused.
+  double reject_score = 4;
+  // Names of the scorer rules that matched, sorted, at most 20.
+  repeated string symbols = 5;
+}
+
+// LintMessageResponse is the content verdict of a draft.
+message LintMessageResponse {
+  // Sum of the weights of the broken rules.
+  double score = 1;
+  // What the content_lint gate would do with the draft.
+  ContentVerdict verdict = 2;
+  // Score from which mail is sent with a warning.
+  double warn_score = 3;
+  // Score from which the caller's mail is refused (it depends on the
+  // organization's trust tier).
+  double reject_score = 4;
+  // Broken rules, highest weight first.
+  repeated ContentFinding findings = 5;
+  // External spam score; unset when the scorer does not run.
+  SpamScore spam = 6;
 }

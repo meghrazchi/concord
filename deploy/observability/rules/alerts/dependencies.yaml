@@ -1,0 +1,77 @@
+# Alerts on third-party exporters (cert-manager, CloudNativePG, redis_exporter
+# for Valkey). Their metric names are allow-listed by prefix in
+# ../../external-metrics.txt, not checked against the Go code.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-dependencies
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-dependencies
+      rules:
+        - alert: ConcordCertificateExpiringSoon
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 14 * 86400
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} expires within 14 days.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/cert-expiry.md
+        - alert: ConcordCertificateExpiryImminent
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 7 * 86400
+          for: 1h
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} expires within 7 days and was not renewed.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/cert-expiry.md
+        - alert: ConcordCertificateNotReady
+          expr: certmanager_certificate_ready_status{condition="False"} == 1
+          for: 1h
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Certificate {{ $labels.namespace }}/{{ $labels.name }} is not ready (issuance or renewal failing).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/cert-expiry.md
+        - alert: ConcordPostgresDown
+          expr: cnpg_collector_up == 0
+          for: 2m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: PostgreSQL instance {{ $labels.pod }} is not answering its exporter.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/postgres-failover.md
+        - alert: ConcordPostgresReplicationLag
+          expr: cnpg_pg_replication_lag > 30
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: PostgreSQL replica {{ $labels.pod }} is {{ $value | humanizeDuration }} behind.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/postgres-failover.md
+        - alert: ConcordValkeyDown
+          expr: redis_up == 0
+          for: 2m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: Valkey instance {{ $labels.instance }} is down; rate limits run in local fallback.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/valkey-failover.md
+        - alert: ConcordValkeyMemoryHigh
+          expr: redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.9
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Valkey instance {{ $labels.instance }} uses more than 90% of its memory limit.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/valkey-failover.md

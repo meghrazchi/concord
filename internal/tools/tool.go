@@ -36,7 +36,7 @@ func (r Risk) Valid() bool { return r == RiskRead || r == RiskWrite || r == Risk
 // (docs/MCP_AND_TOOLS.md §3).
 var Planned = []string{
 	"emails.search", "emails.get_thread", "emails.create_draft", "templates.validate",
-	"deliverability.health", "campaigns.create_draft",
+	"campaigns.create_draft",
 }
 
 // Call carries the authenticated caller of one tool call into the handler.
@@ -48,6 +48,12 @@ type Call struct {
 	Principal Principal
 	// RequestID correlates the call across services (X-Request-Id).
 	RequestID string
+	// Audience is the protected resource the transport serves (the MCP
+	// server's canonical URI), sent to the Mail Core in
+	// authn.ResourceHeader so an OAuth access token is accepted only for
+	// the resource it was issued for. Empty for transports that are not
+	// OAuth protected resources.
+	Audience string
 }
 
 // Handler runs one tool call. input has already been validated against the

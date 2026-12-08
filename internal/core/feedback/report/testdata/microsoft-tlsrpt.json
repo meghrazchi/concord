@@ -1,0 +1,48 @@
+{
+  "organization-name": "Microsoft Corporation",
+  "date-range": {
+    "start-datetime": "2026-12-06T00:00:00Z",
+    "end-datetime": "2026-12-06T23:59:59Z"
+  },
+  "contact-info": "tlsrpt-noreply@microsoft.com",
+  "report-id": "133781234567890123+acme.example",
+  "policies": [
+    {
+      "policy": {
+        "policy-type": "sts",
+        "policy-string": ["version: STSv1", "mode: enforce", "mx: mx1.concord.example", "max_age: 604800"],
+        "policy-domain": "acme.example",
+        "mx-host": ["mx1.concord.example"]
+      },
+      "summary": {
+        "total-successful-session-count": 210,
+        "total-failure-session-count": 4
+      },
+      "failure-details": [
+        {
+          "result-type": "certificate-host-mismatch",
+          "sending-mta-ip": "2001:db8::7",
+          "receiving-mx-hostname": "mx1.concord.example",
+          "receiving-ip": "198.51.100.25",
+          "failed-session-count": 3
+        },
+        {
+          "result-type": "some-new-result",
+          "sending-mta-ip": "2001:db8::7",
+          "receiving-mx-hostname": "mx1.concord.example",
+          "failed-session-count": 1
+        }
+      ]
+    },
+    {
+      "policy": {
+        "policy-type": "no-policy-found",
+        "policy-domain": "other.example"
+      },
+      "summary": {
+        "total-successful-session-count": 99,
+        "total-failure-session-count": 0
+      }
+    }
+  ]
+}

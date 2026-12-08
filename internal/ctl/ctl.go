@@ -1,8 +1,10 @@
 // Package ctl implements the concordctl command line. Commands use the
 // standard flag package; each subcommand has its own FlagSet.
 //
-// Subcommands: version, mcp (stdio bridge to the remote MCP server). Planned
-// (later work): migrate, tenant, warmup, send, deliverability.
+// Subcommands: version, mcp (stdio bridge to the remote MCP server) and
+// deliverability (platform deliverability checks: DNSBL, FCrDNS, DNS
+// audit, certificate expiry, seed-inbox test, report import). Planned (later
+// work): migrate, tenant, warmup, send.
 package ctl
 
 import (
@@ -27,9 +29,10 @@ const (
 const usage = `Usage: concordctl <command> [flags]
 
 Commands:
-  version   Print the build version
-  mcp       Serve MCP over stdio, bridged to CONCORD_MCP_URL
-  help      Show this help
+  version         Print the build version
+  mcp             Serve MCP over stdio, bridged to CONCORD_MCP_URL
+  deliverability  Platform deliverability checks and report import
+  help            Show this help
 `
 
 // Run executes the command line args (without the program name) and returns
@@ -50,6 +53,8 @@ func RunIO(ctx context.Context, args []string, sio IO) int {
 		return runVersion(ctx, args[1:], stdout, stderr)
 	case "mcp":
 		return runMCP(ctx, args[1:], sio)
+	case "deliverability":
+		return runDeliverability(ctx, args[1:], sio)
 	case "help", "-h", "-help", "--help":
 		return printUsage(stdout, ExitOK)
 	default:

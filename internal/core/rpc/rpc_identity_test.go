@@ -274,6 +274,10 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 			_, err := s.domains.VerifyDomain(ctx, identAuthed(k, &corev1.VerifyDomainRequest{DomainId: a.domainID}))
 			return err
 		}},
+		{"RotateDKIM", "dns:write", func(ctx context.Context, k string) error {
+			_, err := s.domains.RotateDKIM(ctx, identAuthed(k, &corev1.RotateDKIMRequest{DomainId: a.domainID}))
+			return err
+		}},
 		{"CheckSuppression", "suppression:read", func(ctx context.Context, k string) error {
 			_, err := s.suppressions.CheckSuppression(ctx, identAuthed(k, &corev1.CheckSuppressionRequest{Email: a.email}))
 			return err
@@ -292,6 +296,14 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 		}},
 		{"RecordEvent", "", func(ctx context.Context, k string) error {
 			_, err := s.audit.RecordEvent(ctx, identAuthed(k, &corev1.RecordEventRequest{Action: "test.call"}))
+			return err
+		}},
+		{"GetUsage", "usage:read", func(ctx context.Context, k string) error {
+			_, err := s.usage.GetUsage(ctx, identAuthed(k, &corev1.GetUsageRequest{}))
+			return err
+		}},
+		{"GetReputation", "analytics:read", func(ctx context.Context, k string) error {
+			_, err := s.reputation.GetReputation(ctx, identAuthed(k, &corev1.GetReputationRequest{}))
 			return err
 		}},
 		{"SubmitMessage", "", func(ctx context.Context, k string) error {
@@ -365,7 +377,7 @@ func TestIdentCrossTenant(t *testing.T) {
 	a := s.seedA()
 	notFound := map[string]bool{
 		"CreateCredential": true, "RevokeCredential": true, "GetDomain": true, "GetDNSPlan": true,
-		"VerifyDomain": true, "RemoveSuppression": true,
+		"VerifyDomain": true, "RotateDKIM": true, "RemoveSuppression": true,
 	}
 	for _, c := range s.calls(a) {
 		if !notFound[c.name] {
@@ -494,4 +506,52 @@ func TestIdentReadLimit(t *testing.T) {
 	}))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err), "%v", err)
+}
+
+func TestIdentRotateDKIM(t *testing.T) {
+	t.Parallel()
+	s := newIdentStack(t)
+	a := s.seedA()
+	ctx := t.Context()
+	rotate := func(key string) (*connect.Response[corev1.RotateDKIMResponse], error) {
+		return s.domains.RotateDKIM(ctx, identAuthed(s.adminA, &corev1.RotateDKIMRequest{DomainId: a.domainID, IdempotencyKey: key}))
+	}
+	_, err := rotate("r0")
+	identRequireReason(t, err, reason.DomainNotVerified)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "a pending domain is not rotated")
+
+	id, err := model.ParseDomainID(a.domainID)
+	require.NoError(t, err)
+	_, err = s.store.Stores().Domains.UpdateDomainStatus(ctx, s.orgA, id, model.DomainActive, identEpoch)
+	require.NoError(t, err)
+	res, err := rotate("r1")
+	require.NoError(t, err)
+	statuses := map[corev1.DKIMKeyStatus]int{}
+	for _, k := range res.Msg.GetKeys() {
+		statuses[k.GetStatus()]++
+		assert.NotEmpty(t, k.GetSelector())
+		assert.NotNil(t, k.GetCreateTime())
+		if k.GetStatus() == corev1.DKIMKeyStatus_DKIM_KEY_STATUS_PENDING {
+			assert.Nil(t, k.GetActivateTime(), "a pending key does not sign yet")
+		} else {
+			assert.NotNil(t, k.GetActivateTime())
+		}
+	}
+	assert.Equal(t, map[corev1.DKIMKeyStatus]int{
+		corev1.DKIMKeyStatus_DKIM_KEY_STATUS_ACTIVE: 2, corev1.DKIMKeyStatus_DKIM_KEY_STATUS_PENDING: 2,
+	}, statuses)
+	var dkim int
+	for _, r := range res.Msg.GetRecords() {
+		if r.GetPurpose() == corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM {
+			dkim++
+		}
+	}
+	assert.Equal(t, 4, dkim, "the plan publishes the active and the pending set")
+
+	replay, err := rotate("r1")
+	require.NoError(t, err)
+	assert.Len(t, replay.Msg.GetKeys(), 4, "a replay answers like the first call")
+	_, err = rotate("r2")
+	identRequireReason(t, err, reason.AlreadyExists)
+	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err), "one rotation at a time")
 }

@@ -13,10 +13,14 @@ import (
 
 // authInterceptor authenticates every incoming RPC: the bearer key from the
 // Authorization header is resolved by the Authenticator into a principal
-// that is stored in the context (WithPrincipal). Requests without a valid
-// key never reach a handler.
+// that is stored in the context (WithPrincipal). An OAuth access token is
+// resolved by the AccessTokenAuthenticator instead, for the protected
+// resource named in authn.ResourceHeader; without one (OAuth disabled)
+// access tokens are refused. Requests without a valid key never reach a
+// handler.
 type authInterceptor struct {
-	auth Authenticator
+	auth   Authenticator
+	access AccessTokenAuthenticator
 }
 
 var _ connect.Interceptor = authInterceptor{}
@@ -32,7 +36,15 @@ func (a authInterceptor) authenticate(ctx context.Context, h http.Header) (conte
 	if err != nil {
 		return nil, ToConnect(model.ErrUnauthenticated)
 	}
-	p, err := a.auth.Authenticate(ctx, token)
+	var p model.Principal
+	switch {
+	case !authn.IsOAuthToken(token):
+		p, err = a.auth.Authenticate(ctx, token)
+	case authn.IsOAuthAccessToken(token) && a.access != nil:
+		p, err = a.access.AuthenticateAccessToken(ctx, token, h.Get(authn.ResourceHeader))
+	default: // refresh tokens and codes are never bearers; OAuth may be off
+		err = model.ErrUnauthenticated
+	}
 	if err != nil {
 		if errors.Is(err, model.ErrUnauthenticated) {
 			return nil, ToConnect(model.ErrUnauthenticated)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/textproto"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,12 +58,31 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 			code, _ = r.cmd(t, tt.abort)
 			require.Equal(t, tt.code, code)
 			if tt.abort == "RSET" {
-				// No new transaction starts on this connection: it is closed.
+				// No new transaction completes on this connection: it is
+				// closed. A zero-length chunk is not synchronized with the
+				// connection goroutine, so MAIL may still be answered 250
+				// before the late transfer marks the connection abandoned;
+				// the connection must then end at a following command.
 				code, _ = r.cmd(t, "MAIL FROM:<billing@acme.test>")
+				require.Contains(t, []int{250, 421}, code)
+				for deadline := time.Now().Add(waitTimeout); code == 250 && time.Now().Before(deadline); {
+					time.Sleep(time.Millisecond)
+					code, _ = r.cmd(t, "NOOP")
+				}
 				require.Equal(t, 421, code)
 			}
-			_, err := r.tp.ReadLine()
-			require.ErrorIs(t, err, io.EOF)
+			// The connection then ends. After a 421 the server may add its
+			// own "421 ... Idle timeout" line: abandoning expires the read
+			// deadline, and a command read just before that still gets its
+			// 421 reply first. Nothing else may follow.
+			for {
+				line, err := r.tp.ReadLine()
+				if err != nil {
+					require.ErrorIs(t, err, io.EOF)
+					break
+				}
+				require.True(t, tt.abort == "RSET" && strings.HasPrefix(line, "421 "), "unexpected line after %s: %q", tt.abort, line)
+			}
 			// Shutdown waits for every Data goroutine.
 			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
 			defer cancel()
@@ -141,8 +161,12 @@ func TestPerIPConnectionCap(t *testing.T) {
 
 func TestAuthDeadline(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(o *Options) { o.AuthDeadline = 200 * time.Millisecond })
-	r := h.raw(t)
+	// The deadline runs from accept. The client sends nothing after the
+	// banner, so nothing it does under load (a slow TLS handshake or EHLO
+	// under -race -count=10) can race the deadline and see a reset instead
+	// of the 421.
+	h := newHarness(t, func(o *Options) { o.AuthDeadline = time.Second })
+	r := h.dial(t)
 	// The idle timeout is long, but AUTH did not happen in time.
 	code, msg := r.read(t)
 	assert.Equal(t, 421, code, msg)

@@ -44,6 +44,21 @@ func (c *Client) Send(ctx context.Context, req *SendRequest, opts ...CallOption)
 	return &out, nil
 }
 
+// Lint scores a draft with the content rules applied to the caller's
+// organization without sending it (POST /v1/messages/lint). Fix the
+// findings before Send: a draft whose verdict is "reject" would be refused
+// with CONTENT_REJECTED.
+func (c *Client) Lint(ctx context.Context, req *LintRequest) (*LintResult, error) {
+	if req == nil {
+		return nil, errors.New("concord: nil lint request")
+	}
+	var out LintResult
+	if err := c.do(ctx, http.MethodPost, "/v1/messages/lint", nil, req, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // GetMessage fetches a message and its recipients (GET /v1/messages/{id}).
 func (c *Client) GetMessage(ctx context.Context, id string) (*Message, error) {
 	if err := requireID("message id", id); err != nil {
@@ -125,6 +140,22 @@ func (c *Client) VerifyDomain(ctx context.Context, domainID string, opts ...Call
 	}
 	var out VerifyResult
 	if err := c.do(ctx, http.MethodPost, "/v1/domains/"+esc(domainID)+"/verify", nil, nil, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// RotateDKIM starts a DKIM key rotation for an active domain
+// (POST /v1/domains/{id}/dkim/rotate). It adds a pending key set and returns
+// the DNS plan with the new selectors; Concord switches signing to them once
+// their records are published, and retires the old set 7 days later. A
+// second rotation while one is pending fails with reason ALREADY_EXISTS.
+func (c *Client) RotateDKIM(ctx context.Context, domainID string, opts ...CallOption) (*DKIMRotation, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	var out DKIMRotation
+	if err := c.do(ctx, http.MethodPost, "/v1/domains/"+esc(domainID)+"/dkim/rotate", nil, nil, &out, opts); err != nil {
 		return nil, err
 	}
 	return &out, nil

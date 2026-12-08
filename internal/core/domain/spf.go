@@ -47,6 +47,10 @@ var spfMechanisms = map[string]bool{
 
 // isSPF reports whether a TXT value is an SPF record ("v=spf1" followed by
 // a space or the end).
+// IsSPF reports whether a TXT value is an SPF record (RFC 7208 §4.5: it
+// starts with "v=spf1" followed by a space or nothing).
+func IsSPF(txt string) bool { return isSPF(txt) }
+
 func isSPF(txt string) bool {
 	t := strings.TrimSpace(txt)
 	return len(t) >= 6 && strings.EqualFold(t[:6], "v=spf1") && (len(t) == 6 || t[6] == ' ')

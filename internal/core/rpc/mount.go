@@ -24,11 +24,18 @@ const DeliveryWriteTimeout = mailq.MaxDeliverCallTimeout + 30*time.Second
 const DefaultReadMaxBytes = 40 << 20
 
 // IdentityReadMaxBytes bounds one request message of the credential, domain,
-// suppression, audit and webhook services, whose messages are small.
+// suppression, audit, webhook and usage services, whose messages are small.
 // Connect reads a unary body before the authentication interceptor runs, so
 // this is also the most an unauthenticated caller can make the core buffer
 // per request.
 const IdentityReadMaxBytes = 1 << 20
+
+// DNSProviderWriteTimeout is the write deadline of a DNSProviderService
+// request. It replaces the server-wide WriteTimeout for that route only:
+// an apply makes several calls to a third-party DNS API (each bounded by
+// CONCORD_DNS_PROVIDER_TIMEOUT, at most 25 s), may restore deleted records,
+// and then verifies the domain.
+const DNSProviderWriteTimeout = 2*time.Minute + 30*time.Second
 
 // DeliveryEventsReadMaxBytes bounds one DeliveryEventService request (500
 // results with diagnostics).
@@ -39,6 +46,9 @@ const DeliveryEventsReadMaxBytes = 4 << 20
 type Services struct {
 	// Authenticator resolves bearer keys; required.
 	Authenticator Authenticator
+	// AccessTokens resolves OAuth access tokens on the tenant services;
+	// nil refuses them (OAuth disabled).
+	AccessTokens AccessTokenAuthenticator
 	// Credentials serves CredentialService.
 	Credentials corev1connect.CredentialServiceHandler
 	// Domains serves DomainService.
@@ -51,6 +61,13 @@ type Services struct {
 	Messages corev1connect.MessageServiceHandler
 	// Webhooks serves WebhookService.
 	Webhooks corev1connect.WebhookServiceHandler
+	// Usage serves UsageService.
+	Usage corev1connect.UsageServiceHandler
+	// Reputation serves ReputationService.
+	Reputation corev1connect.ReputationServiceHandler
+	// DNSProviders serves DNSProviderService (with its own write deadline,
+	// DNSProviderWriteTimeout).
+	DNSProviders corev1connect.DNSProviderServiceHandler
 
 	// ServiceAuthenticator authenticates platform services; required when
 	// a service-only handler (Delivery, DeliveryEvents) is set.
@@ -61,6 +78,56 @@ type Services struct {
 	// DeliveryEvents serves DeliveryEventService behind the service
 	// interceptor (tenant credentials are refused).
 	DeliveryEvents corev1connect.DeliveryEventServiceHandler
+
+	// ConsoleAuthenticator authenticates the console adapter
+	// (CONCORD_CONSOLE_TOKEN); required when Identity is set. It is separate
+	// from ServiceAuthenticator so the worker token cannot reach the
+	// identity plane and the console token cannot reach delivery.
+	ConsoleAuthenticator ServiceAuthenticator
+	// Identity serves the console-only IdentityService.
+	Identity corev1connect.IdentityServiceHandler
+	// OAuth serves the console-only OAuthService (behind
+	// ConsoleAuthenticator, like Identity).
+	OAuth corev1connect.OAuthServiceHandler
+
+	// EdgeAuthenticator authenticates the edge role of concord-api
+	// (CONCORD_EDGE_TOKEN); required when Edge is set. Like the console's,
+	// it is separate so no other service token reaches EdgeService and the
+	// edge token reaches nothing else.
+	EdgeAuthenticator ServiceAuthenticator
+	// Edge serves the edge-only EdgeService (one-click unsubscribe and
+	// MTA-STS policies).
+	Edge corev1connect.EdgeServiceHandler
+
+	// Feedback serves the tenant FeedbackService (DMARC and TLS report
+	// summaries).
+	Feedback corev1connect.FeedbackServiceHandler
+	// ReportsAuthenticator authenticates the report mailbox and operators
+	// importing reports (CONCORD_REPORTS_TOKEN); required when
+	// FeedbackIngest is set. Separate, like the edge's.
+	ReportsAuthenticator ServiceAuthenticator
+	// FeedbackIngest serves the reports-only FeedbackIngestService.
+	FeedbackIngest corev1connect.FeedbackIngestServiceHandler
+}
+
+// validate checks that every mounted handler has its authenticator.
+func (s *Services) validate() error {
+	if s.Authenticator == nil {
+		return errors.New("rpc: a mux and an Authenticator are required")
+	}
+	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
+		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
+	}
+	if (s.Identity != nil || s.OAuth != nil) && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: IdentityService and OAuthService require a ConsoleAuthenticator")
+	}
+	if s.Edge != nil && s.EdgeAuthenticator == nil {
+		return errors.New("rpc: EdgeService requires an EdgeAuthenticator")
+	}
+	if s.FeedbackIngest != nil && s.ReportsAuthenticator == nil {
+		return errors.New("rpc: FeedbackIngestService requires a ReportsAuthenticator")
+	}
+	return nil
 }
 
 // Mount registers every non-nil handler of s on mux behind the
@@ -73,19 +140,80 @@ type Services struct {
 // interceptor over s.ServiceAuthenticator instead of the tenant one, and
 // DeliveryService gets its own write deadline (DeliveryWriteTimeout).
 func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
-	if mux == nil || s.Authenticator == nil {
-		return errors.New("rpc: a mux and an Authenticator are required")
+	if mux == nil {
+		return errors.New("rpc: a mux is required")
 	}
-	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
-		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
+	if err := s.validate(); err != nil {
+		return err
 	}
 	withLimit := func(limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(NewAuthInterceptor(s.Authenticator)))
+		return append(out, connect.WithInterceptors(authInterceptor{auth: s.Authenticator, access: s.AccessTokens}))
 	}
 	all := withLimit(IdentityReadMaxBytes)
+	mountTenantReads(mux, s, all)
+	if s.DNSProviders != nil {
+		path, h := corev1connect.NewDNSProviderServiceHandler(s.DNSProviders, all...)
+		mux.Handle(path, withWriteDeadline(h, DNSProviderWriteTimeout))
+	}
+	if s.Messages != nil {
+		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
+	}
+	mountServiceOnly(mux, &s, opts)
+	return nil
+}
+
+// mountServiceOnly registers the handlers that answer service principals
+// only, each behind the service interceptor over its own authenticator.
+func mountServiceOnly(mux *http.ServeMux, s *Services, opts []connect.HandlerOption) {
+	withServiceAuth := func(auth ServiceAuthenticator, limit int) []connect.HandlerOption {
+		out := make([]connect.HandlerOption, 0, len(opts)+2)
+		out = append(out, connect.WithReadMaxBytes(limit))
+		out = append(out, opts...)
+		return append(out, connect.WithInterceptors(serviceInterceptor{auth: auth}))
+	}
+	withService := func(limit int) []connect.HandlerOption { return withServiceAuth(s.ServiceAuthenticator, limit) }
+	if s.Identity != nil {
+		mux.Handle(corev1connect.NewIdentityServiceHandler(s.Identity, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if s.OAuth != nil {
+		mux.Handle(corev1connect.NewOAuthServiceHandler(s.OAuth, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if s.Edge != nil {
+		mux.Handle(corev1connect.NewEdgeServiceHandler(s.Edge, withServiceAuth(s.EdgeAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if s.FeedbackIngest != nil {
+		mux.Handle(corev1connect.NewFeedbackIngestServiceHandler(s.FeedbackIngest,
+			withServiceAuth(s.ReportsAuthenticator, FeedbackIngestReadMaxBytes)...))
+	}
+	if s.Delivery != nil {
+		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
+		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
+	}
+	if s.DeliveryEvents != nil {
+		mux.Handle(corev1connect.NewDeliveryEventServiceHandler(s.DeliveryEvents, withService(DeliveryEventsReadMaxBytes)...))
+	}
+}
+
+// withWriteDeadline sets the write deadline of every request of h to d from
+// its start, overriding the server's WriteTimeout. A writer that cannot set
+// deadlines keeps the server's.
+func withWriteDeadline(h http.Handler, d time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil {
+			// Unsupported writer: the server's WriteTimeout applies.
+			h.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// mountTenantReads registers the tenant services that share the default
+// request limit and options all.
+func mountTenantReads(mux *http.ServeMux, s Services, all []connect.HandlerOption) {
 	if s.Credentials != nil {
 		mux.Handle(corev1connect.NewCredentialServiceHandler(s.Credentials, all...))
 	}
@@ -101,35 +229,13 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	if s.Webhooks != nil {
 		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
 	}
-	if s.Messages != nil {
-		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
+	if s.Usage != nil {
+		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
 	}
-	withService := func(limit int) []connect.HandlerOption {
-		out := make([]connect.HandlerOption, 0, len(opts)+2)
-		out = append(out, connect.WithReadMaxBytes(limit))
-		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(serviceInterceptor{auth: s.ServiceAuthenticator}))
+	if s.Reputation != nil {
+		mux.Handle(corev1connect.NewReputationServiceHandler(s.Reputation, all...))
 	}
-	if s.Delivery != nil {
-		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
-		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
+	if s.Feedback != nil {
+		mux.Handle(corev1connect.NewFeedbackServiceHandler(s.Feedback, all...))
 	}
-	if s.DeliveryEvents != nil {
-		mux.Handle(corev1connect.NewDeliveryEventServiceHandler(s.DeliveryEvents, withService(DeliveryEventsReadMaxBytes)...))
-	}
-	return nil
-}
-
-// withWriteDeadline sets the write deadline of every request of h to d from
-// its start, overriding the server's WriteTimeout. A writer that cannot set
-// deadlines keeps the server's.
-func withWriteDeadline(h http.Handler, d time.Duration) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil {
-			// Unsupported writer: the server's WriteTimeout applies.
-			h.ServeHTTP(w, r)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
 }

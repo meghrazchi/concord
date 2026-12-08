@@ -171,23 +171,38 @@ func (ScopeGate) Check(_ context.Context, e *Evaluation) error {
 // OneClickValue is the required List-Unsubscribe-Post value (RFC 8058).
 const OneClickValue = "List-Unsubscribe=One-Click"
 
-// ComplianceGate requires one-click unsubscribe headers on marketing mail.
-type ComplianceGate struct{}
+// ComplianceGate guarantees one-click unsubscribe on marketing mail
+// (gate 10). A message that carries its own List-Unsubscribe must carry
+// "List-Unsubscribe-Post: List-Unsubscribe=One-Click" with it. A message
+// that carries neither header is accepted only when PlatformUnsubscribe is
+// set: the delivery path then adds the platform's headers (internal/core/
+// unsubscribe), and refuses to send the message if it cannot. Without it,
+// such a message is refused as before.
+type ComplianceGate struct {
+	// PlatformUnsubscribe reports that the core adds its own one-click
+	// headers to marketing mail without them (CONCORD_UNSUBSCRIBE_SECRETS
+	// and CONCORD_UNSUBSCRIBE_BASE_URL are set).
+	PlatformUnsubscribe bool
+}
 
 // Name implements Gate.
 func (ComplianceGate) Name() string { return "compliance" }
 
 // Check implements Gate.
-func (ComplianceGate) Check(_ context.Context, e *Evaluation) error {
+func (g ComplianceGate) Check(_ context.Context, e *Evaluation) error {
 	if e.Input.Stream != model.StreamMarketing {
 		return nil
 	}
-	if strings.TrimSpace(e.Input.ListUnsubscribe) == "" ||
-		strings.TrimSpace(e.Input.ListUnsubscribePost) != OneClickValue {
-		return reject(reason.ComplianceMissing,
-			"marketing mail requires List-Unsubscribe and \"List-Unsubscribe-Post: "+OneClickValue+"\" headers")
+	list := strings.TrimSpace(e.Input.ListUnsubscribe)
+	post := strings.TrimSpace(e.Input.ListUnsubscribePost)
+	switch {
+	case list != "" && post == OneClickValue:
+		return nil
+	case list == "" && post == "" && g.PlatformUnsubscribe:
+		return nil
 	}
-	return nil
+	return reject(reason.ComplianceMissing,
+		"marketing mail requires List-Unsubscribe and \"List-Unsubscribe-Post: "+OneClickValue+"\" headers")
 }
 
 // SuppressionGate refuses suppressed recipients one by one.
@@ -288,7 +303,7 @@ func (g MCPBudgetGate) Check(ctx context.Context, e *Evaluation) error {
 	if p.Kind != model.CredentialMCP {
 		return nil
 	}
-	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+string(p.CredentialID)+":mcp:hour",
+	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+p.ActorID()+":mcp:hour",
 		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(e.Accepted()), reason.QuotaExceeded, "MCP send budget")
 }
 

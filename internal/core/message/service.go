@@ -39,8 +39,8 @@ type Evaluator interface {
 // model.ErrPermissionDenied.
 type AuthorizeFunc func(ctx context.Context, scopes ...model.Scope) (model.Principal, error)
 
-// Deps are the service's dependencies. Notify is optional; everything else is
-// required.
+// Deps are the service's dependencies. Notify and Lint are optional;
+// everything else is required.
 type Deps struct {
 	// Authorize reads the authenticated principal from the context; wire
 	// rpc.RequirePrincipal (injected to avoid an import cycle with the RPC
@@ -68,6 +68,8 @@ type Deps struct {
 	// Notify, when set, is called after a message is committed to wake the
 	// outbox relay.
 	Notify func()
+	// Lint, when set, serves LintMessage (wire the policy engine).
+	Lint ContentLinter
 }
 
 // Service implements the MessageService use cases.
@@ -79,7 +81,7 @@ type Service struct {
 func NewService(d Deps) (*Service, error) {
 	if d.Authorize == nil || d.Messages == nil || d.Idempotency == nil || d.Transactor == nil || d.Blobs == nil ||
 		d.Policy == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
-		return nil, errors.New("message: every dependency except Notify is required")
+		return nil, errors.New("message: every dependency except Notify and Lint is required")
 	}
 	if d.MaxMessageBytes <= 0 {
 		d.MaxMessageBytes = DefaultMaxMessage
@@ -322,8 +324,10 @@ func (s *Service) process(ctx context.Context, in *intake, rec model.Idempotency
 		return Result{}, err
 	}
 	if len(decision.Warnings) > 0 {
+		// Content rule codes, never content (docs/DELIVERABILITY.md §3).
 		s.d.Logger.InfoContext(ctx, "message accepted with policy warnings", "org_id", string(in.principal.OrgID),
-			"message_id", string(id), "domain_id", string(decision.Domain.ID), "warnings", decision.Warnings)
+			"message_id", string(id), "domain_id", string(decision.Domain.ID), "warnings", decision.Warnings,
+			"content_rules", decision.ContentRules)
 	}
 	if s.d.Notify != nil {
 		s.d.Notify()

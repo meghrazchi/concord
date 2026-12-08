@@ -85,6 +85,24 @@ func (s *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name stri
 	return s.domain(orgID, id)
 }
 
+// LookupDomainByName implements ports.DomainStore.
+func (s *view) LookupDomainByName(ctx context.Context, name string) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.domainNames[fold(name)]
+	if !ok {
+		return model.Domain{}, notFound("domain")
+	}
+	d := s.domains[id]
+	if s.scope(d.OrgID) != nil {
+		return model.Domain{}, notFound("domain")
+	}
+	return d, nil
+}
+
 // ListDomains implements ports.DomainStore.
 func (s *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error) {
 	if err := s.live(ctx); err != nil {
@@ -179,14 +197,11 @@ func cloneDKIMKeys(in []model.DKIMKey) []model.DKIMKey {
 	return out
 }
 
-func validDKIMKey(orgID model.OrgID, k model.DKIMKey) error {
-	if !sameTenant(orgID, k.OrgID) || k.Selector == "" || len(k.PublicKey) == 0 || len(k.PrivateKeySealed) == 0 {
-		return model.Invalid("dkim_key", "selector and keys are required and org_id must match the tenant")
+func validDKIMKey(orgID model.OrgID, k *model.DKIMKey) error {
+	if !sameTenant(orgID, k.OrgID) {
+		return model.Invalid("dkim_key", "org_id must match the tenant")
 	}
-	if !k.Algorithm.Valid() || !k.Status.Valid() {
-		return model.Invalid("dkim_key", "unknown algorithm or status")
-	}
-	return requireTime("created_at", k.CreatedAt)
+	return model.CheckDKIMKey(orgID, k) //nolint:wrapcheck // a validation error is returned as is
 }
 
 // PutDKIMKey implements ports.DomainStore.
@@ -197,13 +212,18 @@ func (s *view) PutDKIMKey(ctx context.Context, orgID model.OrgID, k model.DKIMKe
 	if err := s.scope(orgID); err != nil {
 		return err
 	}
-	if err := validDKIMKey(orgID, k); err != nil {
+	if err := validDKIMKey(orgID, &k); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.domain(orgID, k.DomainID); err != nil {
 		return err
+	}
+	if k.Status == model.DKIMKeyPending && slices.ContainsFunc(s.dkimKeys[k.DomainID], func(o model.DKIMKey) bool {
+		return o.Status == model.DKIMKeyPending && o.Algorithm == k.Algorithm && o.Selector != k.Selector
+	}) {
+		return conflict("pending dkim key")
 	}
 	k = cloneDKIMKeys([]model.DKIMKey{k})[0]
 	keys := slices.DeleteFunc(slices.Clone(s.dkimKeys[k.DomainID]), func(o model.DKIMKey) bool {
@@ -324,4 +344,53 @@ func validSchedule(sched model.DomainCheckSchedule) error {
 		return model.Invalid("failures", "must not be negative")
 	}
 	return nil
+}
+
+// ListDKIMRotationDue implements ports.DomainStore.
+func (s *view) ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuery) ([]model.DKIMRotationRef, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if err := q.Validate(); err != nil {
+		return nil, err //nolint:wrapcheck // a validation error is returned as is
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	due := make([]model.DKIMRotationRef, 0)
+	for id := range s.domains {
+		org, status := s.domains[id].OrgID, s.domains[id].Status
+		if s.scope(org) != nil || (q.After != "" && id <= q.After) {
+			continue
+		}
+		if rotationDue(status, s.dkimKeys[id], q) {
+			due = append(due, model.DKIMRotationRef{OrgID: org, DomainID: id})
+		}
+	}
+	slices.SortFunc(due, func(a, b model.DKIMRotationRef) int { return cmp.Compare(a.DomainID, b.DomainID) })
+	return slices.Clone(due[:min(q.Limit, len(due))]), nil
+}
+
+// rotationDue reports whether domain d with keys has DKIM rotation work.
+func rotationDue(status model.DomainStatus, keys []model.DKIMKey, q model.DKIMRotationQuery) bool {
+	var newestActive time.Time
+	pending := false
+	for i := range keys {
+		k := &keys[i]
+		switch k.Status {
+		case model.DKIMKeyPending:
+			pending = true
+		case model.DKIMKeyRetired:
+			if !k.Erased() && !k.RetiredAt.IsZero() && !k.RetiredAt.After(q.RetiredBefore) {
+				return true
+			}
+		case model.DKIMKeyActive:
+			if t := k.ActiveSince(); t.After(newestActive) {
+				newestActive = t
+			}
+		}
+	}
+	if pending {
+		return true
+	}
+	return status == model.DomainActive && !newestActive.IsZero() && !newestActive.After(q.ActiveBefore)
 }

@@ -164,7 +164,13 @@ func RunTransactorSuite(t *testing.T, newDriver TxFactory) {
 		require.NoError(t, s.Outbox.Enqueue(ctx, f.other.ID, newOutboxEntry(otherMsg, 0)))
 		require.NoError(t, s.Outbox.Enqueue(ctx, f.org.ID, newOutboxEntry(f.msg, 0)))
 		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 0)))
-		require.NoError(t, s.Domains.CreateDomain(ctx, f.other.ID, newDomain(t, f.other.ID, 0)))
+		otherDomain := newDomain(t, f.other.ID, 0)
+		require.NoError(t, s.Domains.CreateDomain(ctx, f.other.ID, otherDomain))
+		for _, d := range []*model.Domain{&f.domain, new(storedDomain(ctx, t, s, f.other.ID, 0, model.DomainPaused))} {
+			k := newDKIMKey(*d, "rot", model.DKIMRSASHA256, 0)
+			k.Status = model.DKIMKeyPending
+			require.NoError(t, s.Domains.PutDKIMKey(ctx, d.OrgID, k))
+		}
 
 		err := tr.InTenantTx(ctx, f.org.ID, func(ctx context.Context, tx ports.Stores) error {
 			_, err := tx.Organizations.GetOrganization(ctx, f.other.ID)
@@ -200,6 +206,17 @@ func RunTransactorSuite(t *testing.T, newDriver TxFactory) {
 			require.NoError(t, err)
 			require.Len(t, domains, 1, "the domain claim sees only the tenant")
 			assert.Equal(t, f.domain.ID, domains[0].ID)
+
+			due, err := tx.Domains.ListDKIMRotationDue(ctx, model.DKIMRotationQuery{ActiveBefore: at(10), RetiredBefore: at(10), Limit: 10})
+			require.NoError(t, err)
+			require.Len(t, due, 1, "the rotation scan sees only the tenant")
+			assert.Equal(t, f.domain.ID, due[0].DomainID)
+
+			_, err = tx.Domains.LookupDomainByName(ctx, otherDomain.Name)
+			require.ErrorIs(t, err, model.ErrNotFound, "the name lookup sees only the tenant")
+			own, err := tx.Domains.LookupDomainByName(ctx, f.domain.Name)
+			require.NoError(t, err)
+			assert.Equal(t, f.domain.ID, own.ID)
 			return nil
 		})
 		require.NoError(t, err)

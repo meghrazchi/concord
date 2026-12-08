@@ -14,9 +14,10 @@ Treat a suspected compromise as real. Rotate first, investigate second. This is 
 
 ### DKIM private key (one domain)
 
-1. Start an emergency rotation: `concordctl ops dkim rotate <domain> --emergency`. This publishes the new selector, switches signing as soon as the record is visible at the authoritative servers, and **empties the old selector's public key** immediately instead of after the normal overlap.
-2. Mail signed with the old key and still in transit will fail DKIM. That is the accepted cost.
-3. Find how the key leaked. Keys exist only envelope-encrypted in PostgreSQL and in worker memory.
+1. Start a rotation now: `POST /v1/domains/{id}/dkim/rotate` with the tenant's `dns:write` key and an `Idempotency-Key` (or the tenant uses the MCP tool `domains.rotate_dkim`). It adds a pending key set and, with a DNS provider connection, publishes it. Without one, give the tenant the new TXT records from the answer or `GET /v1/domains/{id}/dns-plan`.
+2. Signing switches to the new set once the rotator has seen its records twice, 2× TTL apart (watch `concord_dkim_rotations_total{step="switched"}` and the `domain.dkim_rotation.switch` audit entry). Until then the old key keeps signing.
+3. The old set then stays published for `CONCORD_DKIM_ROTATION_RETIRE_AFTER` (7 days) before its private key is erased and its records are withdrawn ([DNS.md §2](../DNS.md#dkim-rotation-automatic-zero-downtime)). An emergency mode that withdraws the compromised public key at once is not built yet: to stop receivers from accepting it sooner, remove its `<selector>._domainkey` TXT record from the zone by hand after the switch; mail signed with it and still in transit will then fail DKIM, which is the accepted cost.
+4. Find how the key leaked. Keys exist only envelope-encrypted in PostgreSQL and in worker memory.
 
 ### Key-encryption key (KEK)
 

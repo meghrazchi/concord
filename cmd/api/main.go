@@ -1,5 +1,10 @@
 // Command api is concord-api: it serves the public REST API, console BFF and edge endpoints (docs/API.md). It is an adapter over the Mail Core.
 //
+// "concord-api --role=edge" runs the edge role instead: the public,
+// unauthenticated endpoints (RFC 8058 one-click unsubscribe, MTA-STS
+// policies) on their own deployment, isolated from the authenticated API
+// (see edge.go).
+//
 // main wires the shared bootstrap (internal/platform/service): base
 // configuration, logging, telemetry, /livez /readyz /metrics on the admin
 // address, and the graceful shutdown contract. The REST handler lives in
@@ -8,6 +13,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +37,23 @@ type apiConfig struct {
 	config.Base
 	// CoreURL is the Mail Core base URL, for example http://core:8080.
 	CoreURL string `env:"CORE_URL,required"`
+	// ConsoleToken is the service token the console adapter presents to the
+	// core's IdentityService (CONCORD_CONSOLE_TOKEN, at least 32 bytes).
+	// Empty disables the /console/v1 endpoints. Never logged.
+	ConsoleToken string `env:"CONSOLE_TOKEN"`
+	// ConsoleOrigin is the only origin allowed to make unsafe console
+	// requests (CONCORD_CONSOLE_ORIGIN); https required in production.
+	ConsoleOrigin string `env:"CONSOLE_ORIGIN"`
+	// OAuthEnabled serves the OAuth 2.1 authorization server of the MCP
+	// server on the console origin (CONCORD_OAUTH_ENABLED; requires the
+	// console, and the core's CONCORD_OAUTH_RESOURCES).
+	OAuthEnabled bool `env:"OAUTH_ENABLED"`
+	// TrustedProxies lists the addresses or CIDR prefixes of the proxies in
+	// front of the API (CONCORD_TRUSTED_PROXIES, comma-separated): only
+	// their X-Forwarded-For is believed. Required when CONCORD_ENV=prod,
+	// where the API always sits behind the ingress and the peer address
+	// would otherwise be the same for every client.
+	TrustedProxies string `env:"TRUSTED_PROXIES"`
 }
 
 // Validate checks the API-specific variables; Base is validated separately.
@@ -36,14 +61,79 @@ func (c *apiConfig) Validate() error {
 	if u, err := url.Parse(c.CoreURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return config.Invalid("CORE_URL", "must be an absolute http(s) URL")
 	}
+	if err := c.validateProxies(); err != nil {
+		return err
+	}
+	if c.ConsoleToken == "" {
+		if c.OAuthEnabled {
+			return config.Invalid("OAUTH_ENABLED", "requires CONCORD_CONSOLE_TOKEN (consent runs in a console session)")
+		}
+		return nil
+	}
+	return c.validateConsole()
+}
+
+// validateConsole checks the console variables once CONCORD_CONSOLE_TOKEN
+// is set.
+func (c *apiConfig) validateConsole() error {
+	if len(c.ConsoleToken) < 32 {
+		return config.Invalid("CONSOLE_TOKEN", "must be at least 32 bytes")
+	}
+	u, err := url.Parse(c.ConsoleOrigin)
+	if err != nil || u.Host == "" || u.Path != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return config.Invalid("CONSOLE_ORIGIN", "must be an origin such as https://console.example.com when CONCORD_CONSOLE_TOKEN is set")
+	}
+	if c.Env == config.EnvProd && u.Scheme != "https" {
+		return config.Invalid("CONSOLE_ORIGIN", "must use https when CONCORD_ENV=prod (the session cookie is Secure)")
+	}
 	return nil
 }
 
-func main() { os.Exit(run(context.Background(), nil)) }
+// validateProxies checks CONCORD_TRUSTED_PROXIES: well formed, and set in
+// production.
+func (c *apiConfig) validateProxies() error {
+	proxies, err := httpapi.ParseTrustedProxies(c.TrustedProxies)
+	switch {
+	case err != nil:
+		return config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes")
+	case c.Env == config.EnvProd && len(proxies) == 0:
+		return config.Invalid("TRUSTED_PROXIES", "is required when CONCORD_ENV=prod (the ingress's addresses), or every client shares one rate limit")
+	}
+	return nil
+}
 
-// run loads the configuration (environ replaces the process environment when
-// non-nil) and runs the service.
-func run(ctx context.Context, environ map[string]string) int {
+func main() { os.Exit(run(context.Background(), os.Args[1:], nil)) }
+
+// Roles of the binary (--role).
+const (
+	roleAPI  = "api"
+	roleEdge = "edge"
+)
+
+// errUsage reports invalid command-line arguments.
+var errUsage = errors.New("usage: concord-api [--role=api|edge]")
+
+// parseRole reads --role from args (default api).
+func parseRole(args []string) (string, error) {
+	fs := flag.NewFlagSet(serviceName, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	role := fs.String("role", roleAPI, "api (REST API and console) or edge (public unsubscribe and MTA-STS endpoints)")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*role != roleAPI && *role != roleEdge) {
+		return "", errUsage
+	}
+	return *role, nil
+}
+
+// run parses the role, loads its configuration (environ replaces the
+// process environment when non-nil) and runs the service.
+func run(ctx context.Context, args []string, environ map[string]string) int {
+	role, err := parseRole(args)
+	if err != nil {
+		return service.ReportConfigError(service.Program{Name: serviceName}, err)
+	}
+	if role == roleEdge {
+		return runEdge(ctx, environ)
+	}
 	prog := service.Program{Name: serviceName}
 	var cfg apiConfig
 	opts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": serviceName})}
@@ -63,6 +153,10 @@ const coreTimeout = 30 * time.Second
 // endpoints (internal/tools/toolsrest) mounted at /v1/tools.
 func setup(cfg apiConfig) service.Setup {
 	return func(_ context.Context, d service.Deps) (http.Handler, error) {
+		proxies, err := httpapi.ParseTrustedProxies(cfg.TrustedProxies)
+		if err != nil {
+			return nil, config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes")
+		}
 		core := tools.NewCore(&http.Client{Timeout: coreTimeout}, cfg.CoreURL)
 		reg, err := tools.NewDefaultRegistry(core)
 		if err != nil {
@@ -78,7 +172,9 @@ func setup(cfg apiConfig) service.Setup {
 		}, d.Logger)
 		api, err := httpapi.New(httpapi.Options{
 			CoreURL: cfg.CoreURL, Logger: d.Logger,
-			Extra: map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
+			Extra:        map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
+			ConsoleToken: cfg.ConsoleToken, ConsoleOrigin: cfg.ConsoleOrigin, OAuth: cfg.OAuthEnabled,
+			TrustedProxies: proxies,
 		})
 		if err != nil {
 			return nil, err
