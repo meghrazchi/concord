@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/inbox/attach"
@@ -22,6 +24,19 @@ const ServiceName = "concord-inbox"
 
 // minTokenBytes matches the core's minimum service token length.
 const minTokenBytes = 32
+
+// Roles of one concord-inbox process (CONCORD_INBOX_ROLE). Production runs
+// the hook on several replicas and the reconciler as exactly one, because
+// two reconcilers race to create the same principal (docs/INBOX.md).
+const (
+	// RoleAll serves the MTA hook and runs the reconciler (one process,
+	// the local stack).
+	RoleAll = "all"
+	// RoleHook serves only the MTA hook.
+	RoleHook = "hook"
+	// RoleReconcile runs only the reconciler.
+	RoleReconcile = "reconcile"
+)
 
 // Config is concord-inbox's configuration. Variables carry the CONCORD_
 // prefix. Tokens and secrets are never logged.
@@ -36,6 +51,11 @@ type Config struct {
 	// ReportsToken authenticates FeedbackIngestService calls
 	// (CONCORD_REPORTS_TOKEN). Required when report domains are set.
 	ReportsToken string `env:"REPORTS_TOKEN"`
+
+	// Role selects what this process runs: all, hook or reconcile
+	// (CONCORD_INBOX_ROLE). Only the settings of the selected parts are
+	// required.
+	Role string `env:"INBOX_ROLE" envDefault:"all"`
 
 	// Shard is the shard this instance reconciles (CONCORD_INBOX_SHARD).
 	Shard string `env:"INBOX_SHARD" envDefault:"default"`
@@ -101,6 +121,12 @@ type Config struct {
 	S3PathStyle bool `env:"INBOX_S3_PATH_STYLE" envDefault:"false"`
 }
 
+// Hooks reports whether the role serves the MTA hook.
+func (c *Config) Hooks() bool { return c.Role == RoleAll || c.Role == RoleHook }
+
+// Reconciles reports whether the role runs the reconciler.
+func (c *Config) Reconciles() bool { return c.Role == RoleAll || c.Role == RoleReconcile }
+
 // validShard mirrors the core's shard rule (model.ValidShard).
 func validShard(s string) bool {
 	if s == "" || len(s) > 32 {
@@ -123,32 +149,45 @@ func httpURL(raw string) bool {
 // Base separately). Messages never echo tokens, secrets or URLs.
 func (c *Config) Validate() error {
 	var errs []error
+	if !c.Hooks() && !c.Reconciles() {
+		errs = append(errs, config.Invalid("INBOX_ROLE", "must be all, hook or reconcile"))
+	}
 	if !httpURL(c.CoreURL) {
 		errs = append(errs, config.Invalid("CORE_URL", "must be an http(s) URL, for example http://core:8080"))
 	}
 	if len(c.InboxToken) < minTokenBytes {
 		errs = append(errs, config.Invalid("INBOX_TOKEN", "must be at least 32 bytes"))
 	}
-	if len(c.ReportDomains) > 0 && len(c.ReportsToken) < minTokenBytes {
-		errs = append(errs, config.Invalid("REPORTS_TOKEN", "must be at least 32 bytes when CONCORD_INBOX_REPORT_DOMAINS is set"))
-	}
 	if !validShard(c.Shard) {
 		errs = append(errs, config.Invalid("INBOX_SHARD", "must be 1-32 characters [a-z0-9-]"))
 	}
+	if c.Reconciles() {
+		errs = append(errs, c.validateStalwart()...)
+	}
+	if c.Hooks() {
+		errs = append(errs, c.validateHook()...)
+		errs = append(errs, c.validateAttachments()...)
+	}
+	errs = append(errs, c.validateRanges()...)
+	return errors.Join(errs...)
+}
+
+func (c *Config) validateStalwart() []error {
+	var errs []error
 	if !httpURL(c.StalwartURL) {
 		errs = append(errs, config.Invalid("STALWART_URL", "must be an http(s) URL without credentials, for example http://stalwart:8080"))
 	}
 	if c.StalwartSecret == "" {
 		errs = append(errs, config.Invalid("STALWART_SECRET", "must be set"))
 	}
-	errs = append(errs, c.validateHook()...)
-	errs = append(errs, c.validateAttachments()...)
-	errs = append(errs, c.validateRanges()...)
-	return errors.Join(errs...)
+	return errs
 }
 
 func (c *Config) validateHook() []error {
 	var errs []error
+	if len(c.ReportDomains) > 0 && len(c.ReportsToken) < minTokenBytes {
+		errs = append(errs, config.Invalid("REPORTS_TOKEN", "must be at least 32 bytes when CONCORD_INBOX_REPORT_DOMAINS is set"))
+	}
 	if len(c.HookSecret) < hook.MinSecretBytes {
 		errs = append(errs, config.Invalid("INBOX_HOOK_SECRET", "must be at least 32 bytes"))
 	}
@@ -178,11 +217,36 @@ func (c *Config) validateAttachments() []error {
 		}
 		if c.S3Endpoint != "" && !httpURL(c.S3Endpoint) {
 			errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT", "must be an http(s) URL"))
+		} else if c.Env == config.EnvProd && internalEndpoint(c.S3Endpoint) {
+			// The download URLs are signed for this endpoint and handed to
+			// customers' webhook receivers, which cannot reach the cluster.
+			errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT",
+				"must be reachable from the internet in prod: route events carry download URLs signed for it"))
 		}
 		return errs
 	default:
 		return []error{config.Invalid("INBOX_ATTACHMENTS", "must be none or s3")}
 	}
+}
+
+// internalEndpoint reports whether raw names a host only the cluster or
+// its private network can reach: a Kubernetes service name, a name without
+// a dot, localhost, or a loopback, private or link-local address.
+func internalEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || raw == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+	}
+	for _, suffix := range []string{".svc", ".cluster.local", ".internal", ".local", ".localhost"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return host == "localhost" || !strings.Contains(host, ".")
 }
 
 func (c *Config) validateRanges() []error {

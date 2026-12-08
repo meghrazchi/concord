@@ -20,7 +20,7 @@ func buildConfig() Config {
 		CoreURL: "http://core:8080", InboxToken: strings.Repeat("t", 32), Shard: "default",
 		StalwartURL: "http://stalwart:8080", StalwartUser: "admin", StalwartSecret: "s",
 		HookSecret: secret, MaxMessageBytes: 1 << 20, VirusAction: "reject", ClamdAddr: "clamav:3310",
-		Attachments: "none",
+		Attachments: "none", Role: RoleAll,
 	}
 }
 
@@ -40,6 +40,26 @@ func TestBuildWiresTheParts(t *testing.T) {
 	assert.NotNil(t, parts.Hook)
 	assert.NotNil(t, parts.Reconciler)
 	assert.Equal(t, "clamav:3310", parts.Scanner.Addr)
+}
+
+func TestBuildOnlyTheRoleParts(t *testing.T) {
+	t.Parallel()
+	d := testDeps(t)
+	cfg := buildConfig()
+	cfg.Role = RoleHook
+	parts, err := Build(t.Context(), &cfg, NewClients(&cfg), nil, d)
+	require.NoError(t, err)
+	assert.NotNil(t, parts.Hook)
+	assert.Nil(t, parts.Reconciler)
+
+	cfg = buildConfig()
+	cfg.Role = RoleReconcile
+	cfg.VirusAction = "" // hook settings are not read
+	parts, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), d)
+	require.NoError(t, err)
+	assert.Nil(t, parts.Hook)
+	assert.Nil(t, parts.Scanner)
+	assert.NotNil(t, parts.Reconciler)
 }
 
 func TestBuildRefusesBadParts(t *testing.T) {
