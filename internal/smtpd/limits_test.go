@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/textproto"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,8 +71,18 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 				}
 				require.Equal(t, 421, code)
 			}
-			_, err := r.tp.ReadLine()
-			require.ErrorIs(t, err, io.EOF)
+			// The connection then ends. After a 421 the server may add its
+			// own "421 ... Idle timeout" line: abandoning expires the read
+			// deadline, and a command read just before that still gets its
+			// 421 reply first. Nothing else may follow.
+			for {
+				line, err := r.tp.ReadLine()
+				if err != nil {
+					require.ErrorIs(t, err, io.EOF)
+					break
+				}
+				require.True(t, tt.abort == "RSET" && strings.HasPrefix(line, "421 "), "unexpected line after %s: %q", tt.abort, line)
+			}
 			// Shutdown waits for every Data goroutine.
 			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
 			defer cancel()
