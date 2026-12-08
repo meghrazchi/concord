@@ -129,6 +129,9 @@ fi
 if touches '_test\.go$|^scripts/check-timing-budgets\.sh$'; then
   step "wall-clock assertions survive slow runs" "$root/scripts/check-timing-budgets.sh"
 fi
+if touches '_test\.go$|^scripts/check-test-handshakes\.sh$'; then
+  step "tests never drop a signal (non-blocking sends)" "$root/scripts/check-test-handshakes.sh"
+fi
 if touches '(^|/)go\.(mod|sum)$'; then
   step "known vulnerabilities (govulncheck, every module)" "$root/scripts/check-vulns.sh"
 fi
