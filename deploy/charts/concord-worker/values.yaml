@@ -1,5 +1,6 @@
-# Defaults are production-shaped. Environment overlays live in deploy/gitops/envs/*.
-# Production images are referenced by digest (Kyverno enforces it).
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-worker.values.yaml. Images are
+# referenced by digest.
 replicaCount: 2
 
 image:
@@ -11,10 +12,14 @@ image:
 
 imagePullSecrets: []
 
-# Public listeners exposed by the Service. containerPort must match the
-# CONCORD_* listener variables in env. With CONCORD_KUMO_HOOK_SECRET set it
-# serves KumoMTA's log hook (POST /kumomta/events); otherwise 404 everywhere.
-# Allow KumoMTA's namespace in networkPolicy.allowedIngressNamespaces.
+# Trust the internal CA (concord-platform) for TLS to the data stores.
+trustInternalCA: true
+
+# Bump after rotating a secret in OpenBao: secrets reach the pods as
+# environment variables, so the pods must restart to read the new value.
+secretsRevision: ""
+
+# The KumoMTA log hook (POST /kumomta/events) is the only public port.
 ports:
   - name: http
     port: 80
@@ -23,36 +28,78 @@ ports:
 # Admin listener (/livez /readyz /metrics). Never exposed by the Service.
 adminPort: 9090
 
-# Plain environment variables. Do not put secrets here.
+# Plain environment variables; secrets are refused here. Every variable
+# cmd/worker reads is set or documented below (scripts/check-env-wiring.sh).
 env:
   CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
-  CONCORD_NATS_URL: tls://nats:4222
+  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  # CONCORD_SERVICE_NAME defaults to concord-worker.
+  CONCORD_NATS_URL: tls://nats.concord-data.svc:4222
   CONCORD_NATS_CREDS_FILE: /nats/concord-worker.creds
   # "tx", "mkt" or both; run separate releases to scale the lanes apart.
   CONCORD_WORKER_LANES: tx,mkt
   # Long enough to drain in-flight deliveries (CONCORD_WORKER_CALL_TIMEOUT).
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
   CONCORD_SHUTDOWN_TIMEOUT: 75s
+  # Delivery queue tuning (docs/OPERATIONS.md "Delivery queue"); unset
+  # values take the defaults shown.
+  # CONCORD_WORKER_TX_CONCURRENCY: "32"
+  # CONCORD_WORKER_MKT_CONCURRENCY: "16"
+  # CONCORD_WORKER_ORG_INFLIGHT: "4"
+  # CONCORD_WORKER_ORG_MAX_ACK_PENDING: "1000"
+  # CONCORD_WORKER_MAX_DELIVER: "8"
+  # CONCORD_WORKER_FINAL_RETRIES: "24"
+  # CONCORD_WORKER_CALL_TIMEOUT: 60s
+  # CONCORD_WORKER_BACKOFF_MIN: 30s
+  # CONCORD_WORKER_BACKOFF_MAX: 1h
+  # CONCORD_WORKER_TX_DISCOVER_INTERVAL: 1s
+  # CONCORD_WORKER_MKT_DISCOVER_INTERVAL: 1s
+  # CONCORD_WORKER_CONSUMER_INACTIVE_THRESHOLD: 1h
 
-# Secret references: name of the env var -> {secretName, key}. Secrets are
-# materialised by External Secrets from OpenBao, never committed.
 secretEnv:
   # The one service token the core's service-only RPCs accept
-  # (DeliveryService and DeliveryEventService; same value as the core's).
+  # (DeliveryService and DeliveryEventService; the same OpenBao value as
+  # the core's).
   CONCORD_WORKER_TOKEN:
     secretName: concord-worker-token
     key: token
-  # Enables the KumoMTA log hook (same value as KumoMTA's KUMO_HOOK_SECRET).
-  # CONCORD_KUMO_HOOK_SECRET:
-  #   secretName: concord-kumo-hook
-  #   key: secret
+  # Enables the KumoMTA log hook (the same value as KumoMTA's
+  # KUMO_HOOK_SECRET). During a rotation the previous value goes in
+  # CONCORD_KUMO_HOOK_SECRET_PREVIOUS (docs/OPERATIONS.md).
+  CONCORD_KUMO_HOOK_SECRET:
+    secretName: concord-worker-kumo-hook
+    key: secret
 
-# NATS credentials Secret (key concord-worker.creds), mounted read-only at
-# /nats; matches CONCORD_NATS_CREDS_FILE.
-natsCreds:
-  secretName: concord-worker-nats
+# NATS credentials (key concord-worker.creds), mounted read-only at /nats;
+# matches CONCORD_NATS_CREDS_FILE.
+secretFiles:
+  - name: nats-creds
+    secretName: concord-worker-nats
+    mountPath: /nats
+
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  existing: []
+  secrets:
+    concord-worker-token:
+      remoteKey: concord/shared/service-tokens
+      keys: {token: worker}
+    concord-worker-kumo-hook:
+      remoteKey: concord/shared/kumomta
+      keys: {secret: hook_secret}
+    concord-worker-nats:
+      remoteKey: concord/worker/nats
+      keys: {concord-worker.creds: creds}
 
 resources:
   requests:
@@ -61,29 +108,54 @@ resources:
   limits:
     memory: 512Mi
 
-# Drain delay + CONCORD_SHUTDOWN_TIMEOUT + margin.
+preStopSleepSeconds: 5
+# preStop + drain delay + CONCORD_SHUTDOWN_TIMEOUT + margin.
 terminationGracePeriodSeconds: 90
 
 podDisruptionBudget:
-  minAvailable: 1
+  maxUnavailable: 1
+
+autoscaling:
+  enabled: false
+
+# Queue-driven: scale on the JetStream backlog of the delivery streams
+# (pending messages of every per-organization consumer, from the NATS
+# exporter in VictoriaMetrics), one replica per `threshold` messages, and
+# on CPU.
+keda:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 70
+  prometheus:
+    serverAddress: http://vmselect-vmcluster.observability.svc:8481/select/0/prometheus
+    query: sum(jetstream_consumer_num_pending{stream_name=~"CONCORD_TX|CONCORD_MKT"})
+    threshold: 1000
+
+rollout:
+  enabled: false
 
 serviceAccount:
-  create: true
   annotations: {}
 
 podAnnotations: {}
+podLabels: {}
 nodeSelector: {}
 tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
 
 networkPolicy:
   enabled: true
-  # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
-  allowedIngressNamespaces: []
-  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
-  allowedIngressCIDRs: []
-  # Allow ingress from the namespace's own pods (service-to-service calls).
-  allowSameNamespace: true
-  # Namespace that scrapes the admin port.
-  monitoringNamespace: monitoring
-  # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
-  egress: []
+  monitoringNamespace: observability
+  # KumoMTA's log hook. KumoMTA runs with hostNetwork on the mail nodes, so
+  # it is matched by their CIDR, appended per environment (Cilium needs
+  # policy-cidr-match-mode=nodes).
+  ingressFrom: []
+  extraIngressFrom: []
+  egressTo:
+    - {app: concord-core, ports: [8080]}
+    - {namespace: concord-data, app: nats, ports: [4222]}
+    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}

@@ -1,0 +1,14 @@
+{{- if .Values.edge.enabled }}
+{{- /* The edge role (concord-api --role=edge): the same image, its own
+     workload, ServiceAccount, autoscaler, PDB, NetworkPolicy and routes. */}}
+{{- $ctx := dict "root" . "w" .Values.edge "name" (printf "%s-edge" .Chart.Name) "component" "edge" }}
+{{- $rules := list }}
+{{- with .Values.edge.hosts.unsubscribe }}
+{{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
+{{- end }}
+{{- range .Values.edge.hosts.mtaSTS }}
+{{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
+{{- end }}
+{{- $_ := set $ctx "rules" (toJson $rules) }}
+{{ include "concord-lib.component" $ctx }}
+{{- end }}

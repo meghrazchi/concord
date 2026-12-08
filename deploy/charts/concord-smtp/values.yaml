@@ -1,5 +1,6 @@
-# Defaults are production-shaped. Environment overlays live in deploy/gitops/envs/*.
-# Production images are referenced by digest (Kyverno enforces it).
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-smtp.values.yaml; the app-of-apps sets
+# the SMTP host. Images are referenced by digest.
 replicaCount: 3
 
 image:
@@ -11,8 +12,15 @@ image:
 
 imagePullSecrets: []
 
+# Trust the internal CA (concord-platform) for TLS to the data stores.
+trustInternalCA: true
+
+# Bump after rotating a secret in OpenBao: secrets reach the pods as
+# environment variables, so the pods must restart to read the new value.
+secretsRevision: ""
+
 # Public listeners exposed by the Service. containerPort must match the
-# CONCORD_* listener variables in env.
+# CONCORD_SMTP_*_ADDR variables in env.
 ports:
   - name: submission
     port: 587
@@ -24,28 +32,66 @@ ports:
 # Admin listener (/livez /readyz /metrics). Never exposed by the Service.
 adminPort: 9090
 
-# Plain environment variables. Do not put secrets here.
+# Plain environment variables; secrets are refused here. Every variable
+# cmd/smtp reads is set or documented below (scripts/check-env-wiring.sh).
 env:
   CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
+  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  # Sessions get CONCORD_SHUTDOWN_TIMEOUT to finish after 421 4.3.2.
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+  CONCORD_SHUTDOWN_TIMEOUT: 30s
+  # CONCORD_SERVICE_NAME defaults to concord-smtp.
+  # The EHLO and banner name; the app-of-apps sets it from hosts.smtp.
+  # CONCORD_SMTP_HOSTNAME: smtp.example.com
   CONCORD_SMTP_SUBMISSION_ADDR: ":5870"
   CONCORD_SMTP_SMTPS_ADDR: ":4650"
   CONCORD_SMTP_TLS_CERT_FILE: /certs/tls.crt
   CONCORD_SMTP_TLS_KEY_FILE: /certs/tls.key
+  # CONCORD_SMTP_TLS_RELOAD_INTERVAL: 30s
+  # Limits (docs/SMTP.md); unset values take the defaults shown.
+  # CONCORD_MAX_MESSAGE_BYTES: "26214400"
+  # CONCORD_SMTP_MAX_CONNECTIONS: "1000"
+  # CONCORD_SMTP_MAX_CONNECTIONS_PER_IP: "20"
+  # CONCORD_SMTP_MAX_CONNECTIONS_PER_KEY: "20"
+  # CONCORD_SMTP_AUTH_DEADLINE: 60s
+  # CONCORD_SMTP_IDLE_TIMEOUT: 60s
+  # CONCORD_SMTP_DATA_TIMEOUT: 5m
 
-# TLS certificate Secret (keys tls.crt and tls.key, e.g. from cert-manager),
-# mounted read-only at /certs. Required for STARTTLS and implicit TLS.
+# TLS certificate Secret (keys tls.crt and tls.key), mounted read-only at
+# /certs. With certificate.enabled the chart requests it from cert-manager
+# (DNS-01); the app-of-apps turns it on with dnsNames from hosts.smtp.
 tls:
   secretName: concord-smtp-tls
+  certificate:
+    enabled: false
+    dnsNames: []
+    issuerRef:
+      kind: ClusterIssuer
+      name: letsencrypt-dns01
 
-# Secret references: name of the env var -> {secretName, key}. Secrets are
-# materialised by External Secrets from OpenBao, never committed.
+# concord-smtp holds no secrets of its own: clients authenticate with their
+# SMTP keys, which the core checks.
 secretEnv: {}
-#  CONCORD_DATABASE_URL:
-#    secretName: concord-core-db
-#    key: url
+secretFiles:
+  - name: tls
+    secretName: concord-smtp-tls
+    mountPath: /certs
+
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  # The certificate Secret is written by cert-manager.
+  existing: [concord-smtp-tls]
+  secrets: {}
 
 resources:
   requests:
@@ -54,29 +100,55 @@ resources:
   limits:
     memory: 512Mi
 
+preStopSleepSeconds: 5
 terminationGracePeriodSeconds: 45
 
 podDisruptionBudget:
   minAvailable: 2
 
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 12
+  targetCPUUtilizationPercentage: 70
+
+rollout:
+  enabled: true
+  pause: 10m
+  analysis:
+    enabled: true
+    # SMTP has no HTTP traffic: errors are temporary failures caused by
+    # Concord (4xx replies to DATA), latency is DATA to final reply.
+    requestsMetric: concord_smtp_messages_total
+    errorMatcher: 'code_class="4xx"'
+    latencyMetric: concord_smtp_data_duration_seconds_bucket
+    maxErrorRate: 0.02
+    maxP99Seconds: 5
+
 serviceAccount:
-  create: true
   annotations: {}
 
 podAnnotations: {}
+podLabels: {}
 nodeSelector: {}
 tolerations: []
+affinity: {}
+
+# Submission is reached through a TCP load balancer. smtpd's per-IP limits
+# and AUTH lockout need the client's address: keep externalTrafficPolicy
+# Local and a load balancer that preserves source addresses (smtpd does
+# not speak the PROXY protocol; docs/DEPLOYMENT.md §7).
+service:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  annotations: {}
 
 networkPolicy:
   enabled: true
-  # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
-  allowedIngressNamespaces: []
-  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
-  # Submission is internet-facing: set this (e.g. ["0.0.0.0/0"]) per environment.
-  allowedIngressCIDRs: []
-  # Allow ingress from the namespace's own pods (service-to-service calls).
-  allowSameNamespace: true
-  # Namespace that scrapes the admin port.
-  monitoringNamespace: monitoring
-  # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
-  egress: []
+  monitoringNamespace: observability
+  # SMTP clients on the internet, through the load balancer.
+  ingressFrom:
+    - cidr: 0.0.0.0/0
+  egressTo:
+    - {app: concord-core, ports: [8080]}
+    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}

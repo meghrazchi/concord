@@ -1,0 +1,14 @@
+# Renders the public route and the OAuth settings (helm-check runs every
+# file in ci/).
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+env:
+  CONCORD_ENV: prod
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_CORE_URL: http://concord-core:80
+  CONCORD_MCP_PUBLIC_URL: https://mcp.concord.example
+  CONCORD_MCP_AUTHORIZATION_SERVER: https://console.concord.example
+ingress:
+  enabled: true
+  host: mcp.concord.example

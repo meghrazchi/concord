@@ -1,0 +1,165 @@
+{{- if .Values.migrations.enabled }}
+{{- /* Schema migrations before every sync (docs/DEPLOYMENT.md §5): an Argo CD
+     PreSync hook, so the new release never starts on an old schema. It
+     runs the core image's one-shot `migrate up` as concord_migrator.
+
+     `concord-core migrate` loads and validates the whole core
+     configuration before it runs, so the Job carries the core's plain
+     environment and secrets, with CONCORD_DATABASE_URL replaced by the
+     migrator's. Its NetworkPolicy lets it reach only PostgreSQL. */}}
+{{- $ctx := dict "root" . "w" .Values "name" (printf "%s-migrate" .Chart.Name) "component" "migrate" }}
+{{- $m := .Values.migrations }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $ctx.name }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+  annotations:
+    # Created before the Job (lower hook weight) and kept between syncs.
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "concord-lib.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace | default "kube-system" | quote }}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        {{- include "concord-lib.peer" $m.databasePeer | nindent 8 }}
+      ports:
+        {{- range $m.databasePeer.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # One name per image, so a new release always runs its own migrations.
+  name: {{ printf "%s-%s" $ctx.name (include "concord-lib.image" $ctx | sha256sum | trunc 8) }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ $m.backoffLimit }}
+  activeDeadlineSeconds: {{ $m.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "concord-lib.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Chart.Name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "concord-lib.image" $ctx | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "up"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: CONCORD_SERVICE_NAME
+              value: concord-migrate
+            {{- if .Values.trustInternalCA }}
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs:/etc/concord/ca
+            {{- end }}
+            {{- range $k, $v := .Values.env }}
+            {{- if ne $k "CONCORD_SERVICE_NAME" }}
+            - name: {{ $k }}
+              value: {{ $v | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- range $k, $ref := .Values.secretEnv }}
+            {{- if ne $k "CONCORD_DATABASE_URL" }}
+            - name: {{ $k }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $ref.secretName }}
+                  key: {{ $ref.key }}
+            {{- end }}
+            {{- end }}
+            - name: CONCORD_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: concord-core-migrator
+                  key: url
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.trustInternalCA }}
+            - name: internal-ca
+              mountPath: /etc/concord/ca
+              readOnly: true
+            {{- end }}
+            {{- range .Values.secretFiles }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- if .Values.trustInternalCA }}
+        - name: internal-ca
+          configMap:
+            name: concord-internal-ca
+            defaultMode: 0444
+        {{- end }}
+        {{- range .Values.secretFiles }}
+        - name: {{ .name }}
+          secret:
+            secretName: {{ .secretName | quote }}
+            defaultMode: 0440
+        {{- end }}
+{{- end }}

@@ -1,5 +1,6 @@
-# Defaults are production-shaped. Environment overlays live in deploy/gitops/envs/*.
-# Production images are referenced by digest (Kyverno enforces it).
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-mcp.values.yaml; the app-of-apps
+# (deploy/gitops/apps) sets the public URL, the host and OAuth.
 replicaCount: 2
 
 image:
@@ -11,8 +12,13 @@ image:
 
 imagePullSecrets: []
 
-# Public listeners exposed by the Service. containerPort must match the
-# CONCORD_* listener variables in env.
+# Trust the internal CA (concord-platform) for TLS to the data stores.
+trustInternalCA: true
+
+# Bump after rotating a secret in OpenBao: secrets reach the pods as
+# environment variables, so the pods must restart to read the new value.
+secretsRevision: ""
+
 ports:
   - name: http
     port: 80
@@ -21,22 +27,42 @@ ports:
 # Admin listener (/livez /readyz /metrics). Never exposed by the Service.
 adminPort: 9090
 
-# Plain environment variables. Do not put secrets here.
+# Plain environment variables; secrets are refused here. Every variable
+# cmd/mcp reads is set or documented below (scripts/check-env-wiring.sh).
 env:
   CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
+  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+  CONCORD_SHUTDOWN_TIMEOUT: 30s
+  # CONCORD_SERVICE_NAME defaults to concord-mcp.
+  # Required: the public base URL of the MCP host, without a path (https in
+  # prod). The app-of-apps sets it from hosts.mcp.
+  # CONCORD_MCP_PUBLIC_URL: https://mcp.example.com
+  # Browser origins allowed on /mcp (comma-separated); empty allows none.
+  # CONCORD_MCP_ALLOWED_ORIGINS: https://console.example.com
   # The OAuth 2.1 authorization server (the console origin of concord-api);
-  # set it with the core's CONCORD_OAUTH_RESOURCES to accept OAuth tokens.
+  # the app-of-apps sets it with the core's CONCORD_OAUTH_RESOURCES.
   # CONCORD_MCP_AUTHORIZATION_SERVER: https://console.example.com
 
-# Secret references: name of the env var -> {secretName, key}. Secrets are
-# materialised by External Secrets from OpenBao, never committed.
+# concord-mcp holds no secrets: callers present their own keys or tokens,
+# which the core checks.
 secretEnv: {}
-#  CONCORD_DATABASE_URL:
-#    secretName: concord-core-db
-#    key: url
+secretFiles: []
+
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  existing: []
+  secrets: {}
 
 resources:
   requests:
@@ -45,28 +71,73 @@ resources:
   limits:
     memory: 512Mi
 
+preStopSleepSeconds: 5
 terminationGracePeriodSeconds: 45
 
 podDisruptionBudget:
   maxUnavailable: 1
 
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 70
+
+rollout:
+  enabled: true
+  pause: 10m
+  analysis:
+    enabled: true
+    requestsMetric: http_server_request_duration_seconds_count
+    errorMatcher: 'http_response_status_code=~"5.."'
+    latencyMetric: http_server_request_duration_seconds_bucket
+    maxErrorRate: 0.01
+    # Tool calls run send and search through the core; streams excluded.
+    maxP99Seconds: 2
+
 serviceAccount:
-  create: true
   annotations: {}
 
 podAnnotations: {}
+podLabels: {}
 nodeSelector: {}
 tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+
+# The MCP host routes only what concord-mcp serves: the Streamable HTTP
+# endpoint, its RFC 9728 metadata (/.well-known/oauth-protected-resource
+# and /.well-known/oauth-protected-resource/mcp) and the tool-calling REST
+# API. The host is set by the app-of-apps.
+ingress:
+  enabled: false
+  className: traefik
+  annotations: {}
+  host: ""
+  paths:
+    - /mcp
+    - /.well-known/oauth-protected-resource
+    - /v1/tools
+  certificate:
+    enabled: true
+    issuerRef:
+      kind: ClusterIssuer
+      name: letsencrypt
+  # No request buffering: /mcp answers with SSE streams. Bodies are capped
+  # by the server (2 MiB on /v1/tools).
+  limits:
+    enabled: true
+    average: 20
+    burst: 50
+    period: 1s
 
 networkPolicy:
   enabled: true
-  # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
-  allowedIngressNamespaces: []
-  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
-  allowedIngressCIDRs: []
-  # Allow ingress from the namespace's own pods (service-to-service calls).
-  allowSameNamespace: true
-  # Namespace that scrapes the admin port.
-  monitoringNamespace: monitoring
-  # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
-  egress: []
+  monitoringNamespace: observability
+  ingressFrom:
+    - {namespace: traefik, app: traefik}
+  egressTo:
+    - {app: concord-core, ports: [8080]}
+    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}
