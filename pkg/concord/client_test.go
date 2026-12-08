@@ -178,6 +178,12 @@ func TestMethods(t *testing.T) {
 			writeJSON(w, 200, map[string]any{"domain": "acme.com", "checks": []DNSCheck{{Record: "spf", Status: "pass"}}})
 		case r.URL.Path == "/v1/domains/dom_1":
 			writeJSON(w, 200, Domain{ID: "dom_1", Name: "acme.com", VerifiedAt: &now})
+		case r.URL.Path == "/v1/domains/dom_1/dkim/rotate" && r.Method == http.MethodPost:
+			writeJSON(w, 202, DKIMRotation{
+				Domain:   Domain{ID: "dom_1", Name: "acme.com"},
+				DKIMKeys: []DKIMKey{{Selector: "c20261208", Algorithm: "rsa-sha256", Status: "pending", CreatedAt: &now}},
+				Records:  []DNSRecord{{Purpose: "dkim", Type: "TXT", Name: "c20261208._domainkey.acme.com"}},
+			})
 		case r.URL.Path == "/v1/suppressions/check":
 			writeJSON(w, 200, SuppressionCheck{Suppressed: true, Reason: "BOUNCE", Since: &now})
 		case r.URL.Path == "/v1/suppressions" && r.Method == http.MethodPost:
@@ -211,6 +217,12 @@ func TestMethods(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "acme.com", vr.Domain.Name)
 	assert.Equal(t, "pass", vr.Checks[0].Status)
+
+	rot, err := c.RotateDKIM(ctx, "dom_1", IdempotencyKey("rotate-1"))
+	require.NoError(t, err)
+	assert.Equal(t, "pending", rot.DKIMKeys[0].Status)
+	assert.Nil(t, rot.DKIMKeys[0].ActivatedAt)
+	assert.Equal(t, "c20261208._domainkey.acme.com", rot.Records[0].Name)
 
 	d, err := c.GetDomain(ctx, "dom_1")
 	require.NoError(t, err)
@@ -288,7 +300,8 @@ func TestValidationOfEmptyArguments(t *testing.T) {
 	_, e10 := c.CreateCredential(ctx, nil)
 	_, e11 := c.RevokeCredential(ctx, "")
 	_, e12 := c.InvokeTool(ctx, "", nil)
-	errs := []error{e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12}
+	_, e13 := c.RotateDKIM(ctx, "")
+	errs := []error{e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13}
 	for i, e := range errs {
 		require.Error(t, e, "case %d", i)
 	}
@@ -689,6 +702,27 @@ func Example() {
 	}
 	fmt.Println(c)
 	// Output: concord.Client{baseURL: https://api.concord.example, apiKey: [REDACTED]}
+}
+
+func ExampleClient_RotateDKIM() {
+	c, err := New("concord_test_abcdef123456_0123456789012345678901234567890123456789012345678901")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	rot, err := c.RotateDKIM(context.Background(), "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", IdempotencyKey("rotate-2026-12"))
+	if err != nil {
+		var apiErr *Error
+		if errors.As(err, &apiErr) && apiErr.Reason == "ALREADY_EXISTS" {
+			fmt.Println("a rotation is already pending")
+		}
+		return
+	}
+	for _, r := range rot.Records {
+		if r.Purpose == "dkim" {
+			fmt.Println(r.Name, r.Value)
+		}
+	}
 }
 
 func FuzzParseRetryAfter(f *testing.F) {

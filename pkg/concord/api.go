@@ -130,6 +130,22 @@ func (c *Client) VerifyDomain(ctx context.Context, domainID string, opts ...Call
 	return &out, nil
 }
 
+// RotateDKIM starts a DKIM key rotation for an active domain
+// (POST /v1/domains/{id}/dkim/rotate). It adds a pending key set and returns
+// the DNS plan with the new selectors; Concord switches signing to them once
+// their records are published, and retires the old set 7 days later. A
+// second rotation while one is pending fails with reason ALREADY_EXISTS.
+func (c *Client) RotateDKIM(ctx context.Context, domainID string, opts ...CallOption) (*DKIMRotation, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	var out DKIMRotation
+	if err := c.do(ctx, http.MethodPost, "/v1/domains/"+esc(domainID)+"/dkim/rotate", nil, nil, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (o *SuppressionListOptions) values() url.Values {
 	if o == nil {
 		return url.Values{}

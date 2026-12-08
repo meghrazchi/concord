@@ -61,8 +61,11 @@ const MetadataErrorCode = "dns_provider_error"
 type Domains interface {
 	// Plan returns a domain and its DNS plan (no scope check).
 	Plan(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, []model.DNSRecord, error)
-	// Diff compares a plan with a zone.
-	Diff(ctx context.Context, plan []model.DNSRecord, zone []model.ZoneRecord) domain.ZoneDiff
+	// ApplyPlan returns a domain, its DNS plan and the records of erased
+	// DKIM keys an apply removes (no scope check).
+	ApplyPlan(ctx context.Context, orgID model.OrgID, id model.DomainID) (d model.Domain, plan, withdraw []model.DNSRecord, err error)
+	// Diff compares a plan and the withdrawn records with a zone.
+	Diff(ctx context.Context, plan, withdraw []model.DNSRecord, zone []model.ZoneRecord) domain.ZoneDiff
 	// Verify checks the published records now (dns:write).
 	Verify(ctx context.Context, p model.Principal, rawID, idempotencyKey string) (model.Domain, []model.DNSCheck, error)
 }
@@ -393,11 +396,58 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 	if err := validateKey(in.IdempotencyKey); err != nil {
 		return model.DNSApplyResult{}, err
 	}
-	conn, err := s.d.Connections.GetDNSConnection(ctx, p.OrgID, id)
+	res, err := s.apply(ctx, p.OrgID, id, in.DryRun, func(ctx context.Context, tx ports.Stores) error {
+		_, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionApply})
+		return err //nolint:wrapcheck // audit errors are already wrapped
+	})
+	if errors.Is(err, errApplyBusy) {
+		rej := model.Reject(reason.Unavailable, "Another apply of this domain's DNS plan is running. Retry when it has finished.")
+		rej.Metadata = map[string]string{"retry_after": "5"}
+		return model.DNSApplyResult{}, rej //nolint:wrapcheck // a rejection is returned as is
+	}
+	if err != nil || in.DryRun {
+		return res, err
+	}
+	if dom, checks, err := s.d.Domains.Verify(ctx, p, string(id), ""); err == nil {
+		res.Domain, res.Checks = dom, checks
+	} else {
+		// The records are written; verification runs again in the drift
+		// loop. Only the class of the error is logged.
+		s.d.Logger.WarnContext(ctx, "dns apply: verification after apply failed",
+			"org_id", string(p.OrgID), "domain_id", string(id), "unavailable", errors.Is(err, model.ErrUnavailable))
+	}
+	return res, nil
+}
+
+// PublishDNS applies a domain's DNS plan through its provider connection
+// as the platform (the DKIM rotator publishes a new key set and removes
+// erased keys this way): it writes like Apply, audits the apply with the
+// system as the actor, and does not verify the domain afterwards (the
+// caller checks what it needs). Errors: ErrNotFound when the domain has no
+// provider connection; ErrConflict while another apply of the domain runs;
+// otherwise the provider failures of Apply (secret-free).
+func (s *Service) PublishDNS(ctx context.Context, orgID model.OrgID, id model.DomainID) error {
+	_, err := s.apply(ctx, orgID, id, false, func(ctx context.Context, tx ports.Stores) error {
+		_, err := s.d.Audit.RecordSystem(ctx, tx.Audit, orgID, audit.Entry{Action: ActionApply})
+		return err //nolint:wrapcheck // audit errors are already wrapped
+	})
+	return err
+}
+
+// errApplyBusy reports that another apply of the domain holds its lease.
+var errApplyBusy = fmt.Errorf("dnsprovider: another apply of the domain is running: %w", model.ErrConflict)
+
+// apply is Apply without the principal: it plans, diffs and, unless
+// dryRun, writes the changes and records the outcome on the connection,
+// auditing a write through audited in the same transaction.
+func (s *Service) apply(ctx context.Context, orgID model.OrgID, id model.DomainID, dryRun bool,
+	audited func(context.Context, ports.Stores) error,
+) (model.DNSApplyResult, error) {
+	conn, err := s.d.Connections.GetDNSConnection(ctx, orgID, id)
 	if err != nil {
 		return model.DNSApplyResult{}, fmt.Errorf("dnsprovider: get: %w", err)
 	}
-	d, plan, err := s.d.Domains.Plan(ctx, p.OrgID, id)
+	d, plan, withdraw, err := s.d.Domains.ApplyPlan(ctx, orgID, id)
 	if err != nil {
 		return model.DNSApplyResult{}, err //nolint:wrapcheck // domain errors are already wrapped
 	}
@@ -405,8 +455,8 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 	if err != nil {
 		return model.DNSApplyResult{}, err
 	}
-	if !in.DryRun {
-		release, err := s.lease(ctx, p.OrgID, id)
+	if !dryRun {
+		release, err := s.lease(ctx, orgID, id)
 		if err != nil {
 			return model.DNSApplyResult{}, err
 		}
@@ -418,9 +468,9 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 	if err != nil {
 		return model.DNSApplyResult{}, s.recordFailure(ctx, conn, "read", err)
 	}
-	diff := s.d.Domains.Diff(ctx, plan, zone)
-	res := model.DNSApplyResult{Domain: d, Connection: conn, DryRun: in.DryRun, Changes: diff.Changes}
-	if in.DryRun {
+	diff := s.d.Domains.Diff(ctx, plan, withdraw, zone)
+	res := model.DNSApplyResult{Domain: d, Connection: conn, DryRun: dryRun, Changes: diff.Changes}
+	if dryRun {
 		if conn.Status != model.DNSConnectionActive {
 			res.Connection, err = s.setState(ctx, conn, model.DNSConnectionState{Status: model.DNSConnectionActive, At: s.d.Clock.Now()}, nil)
 		}
@@ -430,17 +480,9 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 		return model.DNSApplyResult{}, s.recordFailure(ctx, conn, "write", err)
 	}
 	now := s.d.Clock.Now()
-	res.Connection, err = s.setState(ctx, conn, model.DNSConnectionState{Status: model.DNSConnectionActive, AppliedAt: now, At: now}, &p)
+	res.Connection, err = s.setState(ctx, conn, model.DNSConnectionState{Status: model.DNSConnectionActive, AppliedAt: now, At: now}, audited)
 	if err != nil {
 		return model.DNSApplyResult{}, err
-	}
-	if dom, checks, err := s.d.Domains.Verify(ctx, p, string(id), ""); err == nil {
-		res.Domain, res.Checks = dom, checks
-	} else {
-		// The records are written; verification runs again in the drift
-		// loop. Only the class of the error is logged.
-		s.d.Logger.WarnContext(ctx, "dns apply: verification after apply failed",
-			"org_id", string(p.OrgID), "domain_id", string(id), "unavailable", errors.Is(err, model.ErrUnavailable))
 	}
 	return res, nil
 }
@@ -460,9 +502,7 @@ func (s *Service) lease(ctx context.Context, orgID model.OrgID, id model.DomainI
 	holder := u.String()
 	err = s.d.Connections.AcquireDNSApplyLease(ctx, orgID, id, holder, s.d.Clock.Now(), s.leaseTTL())
 	if errors.Is(err, model.ErrConflict) {
-		rej := model.Reject(reason.Unavailable, "Another apply of this domain's DNS plan is running. Retry when it has finished.")
-		rej.Metadata = map[string]string{"retry_after": "5"}
-		return nil, rej //nolint:wrapcheck // a rejection is returned as is
+		return nil, errApplyBusy
 	}
 	if err != nil {
 		return nil, fmt.Errorf("dnsprovider: lease: %w", err)
@@ -660,18 +700,21 @@ func (s *Service) undo(ctx context.Context, client ports.DNSZoneClient, zone str
 	return &model.DNSProviderError{Code: model.DNSErrIncomplete}
 }
 
-// setState records a connection state, with an audit event when p is set.
-func (s *Service) setState(ctx context.Context, conn model.DNSConnection, st model.DNSConnectionState, p *model.Principal) (model.DNSConnection, error) {
+// setState records a connection state, with the audit event audited
+// writes when it is set.
+func (s *Service) setState(ctx context.Context, conn model.DNSConnection, st model.DNSConnectionState,
+	audited func(context.Context, ports.Stores) error,
+) (model.DNSConnection, error) {
 	var out model.DNSConnection
 	err := s.d.Tx.InTenantTx(ctx, conn.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		var err error
 		if out, err = tx.DNSConnections.UpdateDNSConnectionState(ctx, conn.OrgID, conn.ID, st); err != nil {
 			return fmt.Errorf("dnsprovider: update state: %w", err)
 		}
-		if p != nil {
-			_, err = s.d.Audit.Record(ctx, tx.Audit, *p, audit.Entry{Action: ActionApply})
+		if audited != nil {
+			return audited(ctx, tx)
 		}
-		return err //nolint:wrapcheck // audit errors are already wrapped
+		return nil
 	})
 	if err != nil {
 		return model.DNSConnection{}, err //nolint:wrapcheck // errors are wrapped inside the transaction

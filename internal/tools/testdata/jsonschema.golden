@@ -268,6 +268,133 @@
     }
   },
   {
+    "name": "domains.rotate_dkim",
+    "api_name": "domains_rotate_dkim",
+    "title": "Rotate a domain's DKIM signing keys",
+    "description": "Starts a DKIM key rotation of a verified sending domain now, for example when a key may have leaked. Concord already rotates every 90 days on its own, so use this only when the user asks for it. It adds new RSA and Ed25519 keys under a new selector in status pending and returns the domain's keys and DNS plan with the new records. With a connected DNS provider Concord publishes them; otherwise tell the user to publish the pending DKIM records from the plan. The old keys keep signing until the new records verify (twice, hours apart), then retire. It never sends mail and needs the user's confirmation. Fails with ALREADY_EXISTS while a rotation is in progress and DOMAIN_NOT_VERIFIED for a domain that is not verified.",
+    "scope": "dns:write",
+    "risk": "write",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "description": "Domain name (for example acme.com) or domain ID (dom_...)."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "Set true only after the user explicitly confirmed rotating the domain's DKIM keys."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "domain",
+        "dkim_keys",
+        "records"
+      ],
+      "properties": {
+        "domain": {
+          "type": "object",
+          "description": "The domain.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Domain ID."
+            },
+            "name": {
+              "type": "string",
+              "description": "Domain name (A-label)."
+            },
+            "status": {
+              "type": "string",
+              "description": "pending, active, degraded_dns, paused or suspended."
+            }
+          }
+        },
+        "dkim_keys": {
+          "type": "array",
+          "description": "The domain's published DKIM keys, oldest first (never key material).",
+          "items": {
+            "type": "object",
+            "properties": {
+              "selector": {
+                "type": "string",
+                "description": "DNS selector (\u003cselector\u003e._domainkey.\u003cdomain\u003e)."
+              },
+              "algorithm": {
+                "type": "string",
+                "description": "rsa-sha256 or ed25519-sha256."
+              },
+              "status": {
+                "type": "string",
+                "description": "pending (published, not signing yet), active (signing) or retired (no longer signing, still published)."
+              },
+              "created_at": {
+                "type": "string",
+                "description": "When the key was generated (RFC 3339)."
+              },
+              "activated_at": {
+                "type": "string",
+                "description": "When the key started signing (RFC 3339); absent while pending."
+              },
+              "retired_at": {
+                "type": "string",
+                "description": "When the key stopped signing (RFC 3339); absent unless retired."
+              }
+            }
+          }
+        },
+        "records": {
+          "type": "array",
+          "description": "The DNS plan, including the pending DKIM records to publish.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "purpose": {
+                "type": "string",
+                "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts or tls_rpt."
+              },
+              "type": {
+                "type": "string",
+                "description": "TXT, CNAME or MX."
+              },
+              "name": {
+                "type": "string",
+                "description": "Fully qualified record name."
+              },
+              "value": {
+                "type": "string",
+                "description": "Expected value."
+              },
+              "priority": {
+                "type": "integer",
+                "description": "MX preference, 0 otherwise."
+              },
+              "ttl": {
+                "type": "integer",
+                "description": "Suggested TTL in seconds."
+              },
+              "required": {
+                "type": "boolean",
+                "description": "Whether the domain needs it to stay active; pending and retired DKIM records are not required."
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "domains.verify_dns",
     "api_name": "domains_verify_dns",
     "title": "Verify a domain's DNS records",

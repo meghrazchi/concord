@@ -70,9 +70,9 @@ stateDiagram-v2
     active --> degraded_dns: drift detected (6h loop)
     degraded_dns --> active: auto-repair (provider mode) or customer fix
     degraded_dns --> paused: unresolved > 72h
-    active --> rotating_dkim: 90-day timer
-    rotating_dkim --> active
 ```
+
+DKIM rotation is not a domain status: it runs beside the lifecycle on the domain's key sets ([DKIM rotation](#dkim-rotation-automatic-zero-downtime)), and the domain stays `active` throughout.
 
 ### Drift reconciler
 
@@ -91,7 +91,7 @@ The verification and drift loop of `concord-dns` runs **inside the Mail Core** (
 - **Sending from a degraded domain** ([DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking), gate 2) is refused while its last check found a DKIM or return-path record missing or wrong, and allowed with a `domain_dns_degraded` warning when only another record (SPF include, DMARC, ownership) fails or a lookup failed temporarily (`error`), so a resolver outage on our side never turns into a permanent `550`.
 - **Metrics** (no domain names or IDs as labels): `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`, and `concord_policy_warnings_total{warning}`.
 
-Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, authoritative-only queries (the loop uses the configured resolver), provider auto-repair, and DKIM rotation.
+Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, authoritative-only queries (the loop uses the configured resolver), and provider auto-repair.
 
 ### Records generated per customer domain
 
@@ -149,11 +149,27 @@ Not built yet: Domain Connect, CNAME-delegated DKIM, provider auto-repair from t
 
 ### DKIM rotation (automatic, zero downtime)
 
-1. Generate a new RSA-2048 + Ed25519 keypair (selector `cN+1`) and encrypt it with a DEK wrapped by the KMS KEK.
-2. Publish the public key under `cN+1.<domain>._dk.concord.example` (Concord's zone, so the customer does nothing, thanks to the CNAME delegation pattern: customer CNAMEs point at stable `c1`/`c1e` names whose *targets* are rotated by Concord).
-3. Wait 2× TTL, then verify via authoritative queries and a signed test message.
-4. Switch KumoMTA signing (config reload via core → worker event).
-5. Keep the old key published for 7 days (in-flight and deferred messages), then remove it.
+Built in the Mail Core (`internal/core/domain.Rotator`, started with the other loops of `concord-core`). Each domain signs with one **key set** at a time: an RSA-2048 key at selector `<base>` and an Ed25519 key at `<base>e`. A key set moves through four states:
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: rotation starts (90 days or RotateDKIM)
+    pending --> active: published, seen twice 2×TTL apart
+    active --> retired: the next set becomes active
+    retired --> erased: 7 days later
+```
+
+1. **Start.** When an `active` domain's newest active set has signed for `CONCORD_DKIM_ROTATION_AFTER` (90 days), or when a customer calls `RotateDKIM` (REST `POST /v1/domains/{id}/dkim/rotate`, MCP `domains.rotate_dkim`, confirmation required), the rotator generates a new RSA-2048 + Ed25519 pair and seals both private keys with the key manager (bound to the organization, domain, selector and algorithm). The new selector is `c<yyyymmdd>` (UTC date of the start), with `-2`, `-3`, … when a selector of that day already exists. A domain has at most one pending set: a database unique index enforces it, and a second `RotateDKIM` fails with `409 ALREADY_EXISTS`. Manual rotation is accepted for `active`, `degraded_dns` and `paused` domains and refused (`422 DOMAIN_NOT_VERIFIED`) for `pending` and `suspended` ones; the automatic schedule only starts rotations for `active` domains.
+2. **Publish.** The DNS plan lists the pending keys next to the active ones (not `required`, so they never degrade the domain). With a DNS provider connection the rotator applies the plan through the same path as `POST …/dns-connection/apply` (per-domain lease, exact-match writes, audited with the system as the actor). Without one the customer publishes the new TXT records; `GET /v1/domains/{id}/dns-plan`, the `RotateDKIM` answer and `domains.get_dns_plan` show them.
+3. **Switch.** Each pass looks the pending records up through the configured resolver. The first lookup that finds every pending record records `pending_verified_at`; a lookup at least 2× the plan TTL later that still finds them switches signing, in one transaction: the old set becomes `retired` (`retired_at`), the new set `active` (`activated_at`). A lookup that no longer finds them clears `pending_verified_at` and starts the wait again. The signer only ever uses active keys, so no message is signed with a key receivers cannot find. A pending set that is never published stays pending; the old set keeps signing.
+4. **Retire and erase.** Retired keys stay in the plan for `CONCORD_DKIM_ROTATION_RETIRE_AFTER` (7 days) so that deferred and in-flight messages still verify. Then the rotator erases them: the sealed private keys are cleared (`erased_at` set, the column set to NULL) and the records leave the plan. The next apply through a provider connection deletes exactly the erased keys' TXT records (same name, same `k=` and `p=`); other records at those names, and names the plan still publishes, are never touched. Without a connection the customer may remove them.
+
+Every step is audited in the domain's transaction (`domain.dkim_rotation.start`, `domain.dkim_rotation.switch`, `domain.dkim_rotation.retire`; actor `system` for the rotator, the caller for `RotateDKIM`). Every replica runs the rotator: a pass scans the due domains across organizations through `concord_dkim_rotation_due` (a read-only `SECURITY DEFINER` function owned by `concord_platform`, which may read key metadata but never a key), and each step locks the domain row and re-reads the keys in a tenant transaction, so replicas never start two rotations or switch twice. `CONCORD_DKIM_ROTATION=false` stops the loop in that process, and `RotateDKIM` then answers `503`.
+
+- **Metrics** (no domain names or IDs as labels): `concord_dkim_rotations_total{step}` (`started`, `switched`, `retired`), `concord_dkim_rotation_failures_total{step}` (`list`, `load`, `started`, `publish`, `check`, `switched`, `retired`), and `concord_dkim_rotation_duration_seconds`, the duration of one pass.
+- **Key compromise.** `RotateDKIM` starts an immediate rotation; see [OPERATIONS.md](./OPERATIONS.md) for the runbook.
+
+Not built yet: CNAME-delegated DKIM (`<selector>._domainkey.<domain>` CNAMEs to Concord's zone, so a rotation needs no customer change), a signed test message before the switch, a webhook event for rotation steps, and an emergency mode that withdraws a compromised key before its 7 days.
 
 ---
 

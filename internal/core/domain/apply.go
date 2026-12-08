@@ -121,6 +121,18 @@ func (s *Service) Plan(ctx context.Context, orgID model.OrgID, id model.DomainID
 	return s.planOf(ctx, orgID, id)
 }
 
+// ApplyPlan returns a domain, its DNS plan and the records of its erased
+// DKIM keys (Config.Withdrawn), which an apply removes from the zone. It
+// is a platform operation for use cases that check the principal
+// themselves (no scope check).
+func (s *Service) ApplyPlan(ctx context.Context, orgID model.OrgID, id model.DomainID) (d model.Domain, plan, withdraw []model.DNSRecord, err error) {
+	d, keys, err := s.loadKeys(ctx, orgID, id)
+	if err != nil {
+		return model.Domain{}, nil, nil, err
+	}
+	return d, s.cfg.Plan(d, keys), s.cfg.Withdrawn(d, keys), nil
+}
+
 // ZoneDiff is what applying a DNS plan to a zone does: one change per plan
 // record, and the exact records to delete (first) and append.
 type ZoneDiff struct {
@@ -151,22 +163,52 @@ func applied(p model.DNSRecordPurpose) bool {
 //     _concord.<domain>;
 //   - DKIM key records (TXT values with a p= tag) at Concord's own selector
 //     names, when none of them holds the current key;
+//   - the records of withdrawn DKIM keys (Config.Withdrawn: erased keys at
+//     Concord's own retired selectors), only where the TXT value holds
+//     exactly that key, and never at a name the plan publishes;
 //   - a CNAME at the return-path host that points elsewhere;
 //   - the single SPF record it replaces with its merge.
 //
 // Every other record at those names, and every other name, is left alone.
 // Records that would need anything else are conflicts.
-func (s *Service) Diff(ctx context.Context, plan []model.DNSRecord, zone []model.ZoneRecord) ZoneDiff {
+//
+// Changes has one entry per plan record; the deletions of withdrawn records
+// are only in Delete.
+func (s *Service) Diff(ctx context.Context, plan, withdraw []model.DNSRecord, zone []model.ZoneRecord) ZoneDiff {
 	byName := map[string][]model.ZoneRecord{}
 	for _, r := range zone {
 		n := strings.ToLower(strings.TrimSuffix(r.Name, "."))
 		byName[n] = append(byName[n], r)
 	}
 	var d ZoneDiff
+	planned := map[string]bool{}
 	for i := range plan {
+		planned[strings.ToLower(plan[i].Name)] = true
 		d.add(s.diffRecord(ctx, plan[i], byName[strings.ToLower(plan[i].Name)]))
 	}
+	for i := range withdraw {
+		d.Delete = append(d.Delete, withdrawn(withdraw[i], byName, planned)...)
+	}
 	return d
+}
+
+// withdrawn returns the zone records that publish exactly the withdrawn
+// DKIM key rec: TXT records at its name whose k= and p= match it. Names the
+// plan publishes are never touched, and nothing but a DKIM record is
+// withdrawn.
+func withdrawn(rec model.DNSRecord, byName map[string][]model.ZoneRecord, planned map[string]bool) []model.ZoneRecord {
+	name := strings.ToLower(rec.Name)
+	if rec.Purpose != model.DNSDKIM || rec.Type != model.DNSTypeTXT || planned[name] {
+		return nil
+	}
+	match := dkimMatches(rec.Value)
+	var out []model.ZoneRecord
+	for _, r := range byName[name] {
+		if r.Type == model.DNSTypeTXT && match(r.Value) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (d *ZoneDiff) add(c model.DNSApplyChange, del, app []model.ZoneRecord) {

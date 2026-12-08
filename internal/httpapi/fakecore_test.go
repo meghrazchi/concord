@@ -181,6 +181,23 @@ func (f *fakeCore) VerifyDomain(_ context.Context, r *connect.Request[corev1.Ver
 	}}), nil
 }
 
+func (f *fakeCore) RotateDKIM(_ context.Context, r *connect.Request[corev1.RotateDKIMRequest]) (*connect.Response[corev1.RotateDKIMResponse], error) {
+	if err := f.record("RotateDKIM", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.RotateDKIMResponse{
+		Domain: testDomain(),
+		Keys: []*corev1.DKIMKey{
+			{
+				Selector: "c202601", Algorithm: "rsa-sha256", Status: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_ACTIVE,
+				CreateTime: timestamppb.New(fixedTime), ActivateTime: timestamppb.New(fixedTime),
+			},
+			{Selector: "c20260102", Algorithm: "rsa-sha256", Status: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_PENDING, CreateTime: timestamppb.New(fixedTime)},
+		},
+		Records: []*corev1.DNSRecord{testRecord()},
+	}), nil
+}
+
 func (f *fakeCore) CheckSuppression(_ context.Context, r *connect.Request[corev1.CheckSuppressionRequest]) (*connect.Response[corev1.CheckSuppressionResponse], error) {
 	if err := f.record("CheckSuppression", r.Header(), r.Msg); err != nil {
 		return nil, err

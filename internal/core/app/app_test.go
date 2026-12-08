@@ -124,12 +124,19 @@ func TestConfigValidation(t *testing.T) {
 		"reconcile retry above max": {
 			map[string]string{"CONCORD_DNS_RECONCILE_RETRY_MIN": "2h", "CONCORD_DNS_RECONCILE_RETRY_MAX": "1h"}, "retry_min",
 		},
-		"negative usage interval":  {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "-1m"}, "CONCORD_USAGE_AGGREGATOR_*"},
-		"usage batch too large":    {map[string]string{"CONCORD_USAGE_AGGREGATOR_BATCH": "10001"}, "batch_size"},
-		"usage interval too short": {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "10ms"}, "interval"},
-		"negative purge interval":  {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "-1m"}, "CONCORD_BODY_PURGE_*"},
-		"purge batch too large":    {map[string]string{"CONCORD_BODY_PURGE_BATCH": "10001"}, "batch_size"},
-		"purge interval too short": {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "10ms"}, "interval"},
+		"negative usage interval":     {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "-1m"}, "CONCORD_USAGE_AGGREGATOR_*"},
+		"usage batch too large":       {map[string]string{"CONCORD_USAGE_AGGREGATOR_BATCH": "10001"}, "batch_size"},
+		"usage interval too short":    {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "10ms"}, "interval"},
+		"negative purge interval":     {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "-1m"}, "CONCORD_BODY_PURGE_*"},
+		"purge batch too large":       {map[string]string{"CONCORD_BODY_PURGE_BATCH": "10001"}, "batch_size"},
+		"purge interval too short":    {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "10ms"}, "interval"},
+		"negative rotation interval":  {map[string]string{"CONCORD_DKIM_ROTATION_INTERVAL": "-1h"}, "CONCORD_DKIM_ROTATION_*"},
+		"rotation interval too short": {map[string]string{"CONCORD_DKIM_ROTATION_INTERVAL": "1s"}, "CONCORD_DKIM_ROTATION_*"},
+		"rotation too early":          {map[string]string{"CONCORD_DKIM_ROTATION_AFTER": "24h"}, "CONCORD_DKIM_ROTATION_*"},
+		"retire window too short":     {map[string]string{"CONCORD_DKIM_ROTATION_RETIRE_AFTER": "1h"}, "CONCORD_DKIM_ROTATION_*"},
+		"rotation within the retire window": {
+			map[string]string{"CONCORD_DKIM_ROTATION_AFTER": "240h", "CONCORD_DKIM_ROTATION_RETIRE_AFTER": "240h"}, "CONCORD_DKIM_ROTATION_*",
+		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -166,6 +173,10 @@ func TestConfigValidation(t *testing.T) {
 	})
 	require.NoError(t, err, "the purge variables are ignored when it is disabled")
 	assert.False(t, cfg.BodyPurge)
+	assert.True(t, cfg.DKIMRotation, "the DKIM rotator runs by default")
+	cfg, err = load(t, map[string]string{"CONCORD_DKIM_ROTATION": "false", "CONCORD_DKIM_ROTATION_AFTER": "1h"})
+	require.NoError(t, err, "the rotation variables are ignored when it is disabled")
+	assert.False(t, cfg.DKIMRotation)
 }
 
 func TestConfigValkey(t *testing.T) {

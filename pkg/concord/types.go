@@ -130,6 +130,26 @@ type VerifyResult struct {
 	Checks []DNSCheck `json:"checks"`
 }
 
+// DKIMKey describes one DKIM key of a domain (never the key itself).
+// Status is "pending" (published, not signing yet), "active" (signing) or
+// "retired" (still published until it is erased).
+type DKIMKey struct {
+	Selector    string     `json:"selector"`
+	Algorithm   string     `json:"algorithm"`
+	Status      string     `json:"status"`
+	CreatedAt   *time.Time `json:"created_at"`
+	ActivatedAt *time.Time `json:"activated_at"`
+	RetiredAt   *time.Time `json:"retired_at"`
+}
+
+// DKIMRotation is the answer to RotateDKIM: the domain, its DKIM keys
+// including the new pending set, and the DNS plan to publish.
+type DKIMRotation struct {
+	Domain   Domain      `json:"domain"`
+	DKIMKeys []DKIMKey   `json:"dkim_keys"`
+	Records  []DNSRecord `json:"records"`
+}
+
 // Suppression is a recipient blocked from receiving mail.
 type Suppression struct {
 	ID        string    `json:"id"`

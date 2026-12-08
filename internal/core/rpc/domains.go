@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
@@ -25,6 +26,8 @@ type DomainUseCases interface {
 	GetDNSPlan(ctx context.Context, p model.Principal, id string) (model.Domain, []model.DNSRecord, error)
 	// Verify checks a domain's records.
 	Verify(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DNSCheck, error)
+	// RotateDKIM starts a DKIM key rotation.
+	RotateDKIM(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DKIMKey, []model.DNSRecord, error)
 }
 
 // DomainHandler implements corev1connect.DomainServiceHandler.
@@ -112,4 +115,45 @@ func (h *DomainHandler) VerifyDomain(ctx context.Context, req *connect.Request[c
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	return connect.NewResponse(&corev1.VerifyDomainResponse{Domain: identDomain(&d), Checks: identChecks(checks)}), nil
+}
+
+// RotateDKIM starts a DKIM key rotation now.
+func (h *DomainHandler) RotateDKIM(ctx context.Context, req *connect.Request[corev1.RotateDKIMRequest]) (*connect.Response[corev1.RotateDKIMResponse], error) {
+	const proc = corev1connect.DomainServiceRotateDKIMProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	d, keys, plan, err := h.uc.RotateDKIM(ctx, p, req.Msg.GetDomainId(), req.Msg.GetIdempotencyKey())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	out := make([]*corev1.DKIMKey, len(keys))
+	for i := range keys {
+		out[i] = dkimKey(&keys[i])
+	}
+	return connect.NewResponse(&corev1.RotateDKIMResponse{Domain: identDomain(&d), Keys: out, Records: identRecords(plan)}), nil
+}
+
+var dkimKeyStatuses = map[model.DKIMKeyStatus]corev1.DKIMKeyStatus{
+	model.DKIMKeyPending: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_PENDING,
+	model.DKIMKeyActive:  corev1.DKIMKeyStatus_DKIM_KEY_STATUS_ACTIVE,
+	model.DKIMKeyRetired: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_RETIRED,
+}
+
+// dkimKey converts a key's public metadata (never key material).
+func dkimKey(k *model.DKIMKey) *corev1.DKIMKey {
+	return &corev1.DKIMKey{
+		Selector: k.Selector, Algorithm: string(k.Algorithm), Status: dkimKeyStatuses[k.Status],
+		CreateTime: identTimestamp(k.CreatedAt), ActivateTime: activateTime(k), RetireTime: identTimestamp(k.RetiredAt),
+	}
+}
+
+// activateTime is when a key that signs or signed started signing (keys
+// created before rotation existed sign since they were created).
+func activateTime(k *model.DKIMKey) *timestamppb.Timestamp {
+	if k.Status == model.DKIMKeyPending {
+		return nil
+	}
+	return identTimestamp(k.ActiveSince())
 }

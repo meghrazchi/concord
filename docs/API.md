@@ -91,6 +91,12 @@ curl -s https://api.concord.example/v1/send/transactional \
 
 Details and the full record list are in [DNS.md](./DNS.md).
 
+DKIM keys rotate automatically every 90 days ([DNS.md §2](./DNS.md#dkim-rotation-automatic-zero-downtime)). To rotate now, for example after a suspected key leak:
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/domains/{id}/dkim/rotate` | `dns:write` | No body; `Idempotency-Key` required; `202` with `{"domain", "dkim_keys", "records"}`: the keys (selector, algorithm, `status` `pending`/`active`/`retired`, times; never key material) and the DNS plan with the new pending records. Signing switches once those records are published. `409 ALREADY_EXISTS` while a rotation is pending, `422 DOMAIN_NOT_VERIFIED` for a `pending` or `suspended` domain, `503` when the rotator is disabled |
+
 ### DNS provider connections
 
 | Endpoint | Scope | Notes |

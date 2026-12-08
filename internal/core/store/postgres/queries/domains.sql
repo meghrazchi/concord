@@ -62,20 +62,37 @@ ORDER BY position
 LIMIT 1000;
 
 -- name: PutDKIMKey :exec
-INSERT INTO dkim_keys (org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at)
-VALUES (@org_id, @domain_id, @selector, @algorithm, @public_key, @private_key_sealed, @status, @created_at)
+INSERT INTO dkim_keys (
+    org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at,
+    activated_at, pending_verified_at, retired_at, erased_at)
+VALUES (
+    @org_id, @domain_id, @selector, @algorithm, @public_key, sqlc.narg('private_key_sealed'), @status, @created_at,
+    sqlc.narg('activated_at'), sqlc.narg('pending_verified_at'), sqlc.narg('retired_at'), sqlc.narg('erased_at'))
 ON CONFLICT (org_id, domain_id, selector, algorithm) DO UPDATE
 SET public_key = EXCLUDED.public_key,
     private_key_sealed = EXCLUDED.private_key_sealed,
     status = EXCLUDED.status,
-    created_at = EXCLUDED.created_at;
+    created_at = EXCLUDED.created_at,
+    activated_at = EXCLUDED.activated_at,
+    pending_verified_at = EXCLUDED.pending_verified_at,
+    retired_at = EXCLUDED.retired_at,
+    erased_at = EXCLUDED.erased_at;
 
 -- name: ListDKIMKeys :many
-SELECT org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at
+SELECT org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at,
+       activated_at, pending_verified_at, retired_at, erased_at
 FROM dkim_keys
 WHERE org_id = @org_id AND domain_id = @domain_id
 ORDER BY created_at, selector COLLATE "C", algorithm COLLATE "C"
 LIMIT 1000;
+
+-- name: ListDKIMRotationDue :many
+-- Cross-tenant through the SECURITY DEFINER function (the DKIM rotator).
+SELECT id, org_id
+FROM concord_dkim_rotation_due(
+    @active_before::timestamptz, @retired_before::timestamptz, @after_id::uuid, @row_limit::bigint)
+ORDER BY id
+LIMIT @row_limit::bigint;
 
 -- name: ClaimDomainChecks :many
 -- Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).

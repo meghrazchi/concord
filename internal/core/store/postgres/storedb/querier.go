@@ -97,6 +97,8 @@ type Querier interface {
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
+	// Cross-tenant through the SECURITY DEFINER function (the DKIM rotator).
+	ListDKIMRotationDue(ctx context.Context, arg ListDKIMRotationDueParams) ([]ListDKIMRotationDueRow, error)
 	ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([]ListDNSChecksRow, error)
 	ListDNSConnections(ctx context.Context, arg ListDNSConnectionsParams) ([]DnsProviderConnection, error)
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)

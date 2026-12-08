@@ -168,3 +168,47 @@ func toCheck(c *corev1.DNSRecordCheck) dnsCheckJSON {
 		Observed: obs, Fix: c.GetFix(), CheckedAt: rfc3339(c.GetCheckTime()),
 	}
 }
+
+type dkimKeyJSON struct {
+	Selector    string  `json:"selector"`
+	Algorithm   string  `json:"algorithm"`
+	Status      string  `json:"status"`
+	CreatedAt   *string `json:"created_at"`
+	ActivatedAt *string `json:"activated_at"`
+	RetiredAt   *string `json:"retired_at"`
+}
+
+func toDKIMKey(k *corev1.DKIMKey) dkimKeyJSON {
+	return dkimKeyJSON{
+		Selector: k.GetSelector(), Algorithm: k.GetAlgorithm(), Status: enumName(k.GetStatus().String(), "DKIM_KEY_STATUS_"),
+		CreatedAt: rfc3339(k.GetCreateTime()), ActivatedAt: rfc3339(k.GetActivateTime()), RetiredAt: rfc3339(k.GetRetireTime()),
+	}
+}
+
+// rotateDKIM starts a DKIM key rotation; 202 because it completes later,
+// once the pending records are published.
+func (a *API) rotateDKIM(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	key, ok := idempotencyKey(w, r, true)
+	if !ok {
+		return
+	}
+	res, ok := call(a, w, r, &corev1.RotateDKIMRequest{DomainId: id, IdempotencyKey: key}, a.domains.RotateDKIM)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusAccepted, struct {
+		Domain   domainJSON      `json:"domain"`
+		DKIMKeys []dkimKeyJSON   `json:"dkim_keys"`
+		Records  []dnsRecordJSON `json:"records"`
+	}{
+		Domain: toDomain(res.GetDomain()), DKIMKeys: mapSlice(res.GetKeys(), toDKIMKey),
+		Records: mapSlice(res.GetRecords(), toRecord),
+	})
+}

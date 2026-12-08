@@ -153,6 +153,35 @@ func TestDualSignature(t *testing.T) {
 	assert.Less(t, bytes.Index(signed, []byte("a=ed25519-sha256")), bytes.Index(signed, []byte("a=rsa-sha256")))
 }
 
+// TestOnlyActiveKeysSign covers a rotation in flight: a pending set that
+// is published but not switched to and a retiring set that is still
+// published never sign, even when they are newer than the active set.
+func TestOnlyActiveKeysSign(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	f.add(t, "c202609e", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), now)
+	f.add(t, "c202609", model.DKIMRSASHA256, model.DKIMKeyActive, rsaKey(), now)
+	for i, status := range []model.DKIMKeyStatus{model.DKIMKeyRetired, model.DKIMKeyPending} {
+		sel := []string{"c202612", "c202703"}[i]
+		at := now.Add(time.Duration(i+1) * time.Hour)
+		f.add(t, sel+"e", model.DKIMEd25519SHA256, status, edKey(t), at)
+		f.add(t, sel, model.DKIMRSASHA256, status, rsaKey(), at)
+	}
+
+	signed, err := dkim.NewSigner(f.keys, f.km).Sign(t.Context(), orgID, domain, []byte(message))
+	require.NoError(t, err)
+	vs := f.verify(t, signed)
+	require.Len(t, vs, 2)
+	for _, v := range vs {
+		require.NoError(t, v.Err)
+	}
+	assert.Contains(t, string(signed), "s=c202609e;")
+	assert.Contains(t, string(signed), "s=c202609;", "both signatures use the active set")
+	assert.NotContains(t, string(signed), "s=c202612")
+	assert.NotContains(t, string(signed), "s=c202703")
+}
+
 func TestTamperingBreaksSignatures(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

@@ -40,6 +40,10 @@ type metrics struct {
 	transitions metric.Int64Counter
 	duration    metric.Float64Histogram
 	reconcile   metric.Int64Counter
+	// DKIM rotation (rotation.go).
+	rotations        metric.Int64Counter
+	rotationFailures metric.Int64Counter
+	rotationDuration metric.Float64Histogram
 }
 
 func newMetrics(meter metric.Meter) (*metrics, error) {
@@ -47,7 +51,7 @@ func newMetrics(meter metric.Meter) (*metrics, error) {
 		meter = noop.NewMeterProvider().Meter("domain")
 	}
 	var m metrics
-	var errs [5]error
+	var errs [8]error
 	m.checks, errs[0] = meter.Int64Counter("concord_domain_dns_checks_total",
 		metric.WithDescription("Domain DNS verifications, by trigger (manual, scheduled) and outcome (verified, failing, unresolved)."))
 	m.failures, errs[1] = meter.Int64Counter("concord_domain_dns_record_failures_total",
@@ -58,6 +62,12 @@ func newMetrics(meter metric.Meter) (*metrics, error) {
 		metric.WithDescription("Duration of the DNS lookups of one domain verification, by trigger."), metric.WithUnit("s"))
 	m.reconcile, errs[4] = meter.Int64Counter("concord_domain_reconcile_errors_total",
 		metric.WithDescription("DNS reconciler errors, by stage (claim, check, commit, claim_lost)."))
+	m.rotations, errs[5] = meter.Int64Counter("concord_dkim_rotations_total",
+		metric.WithDescription("DKIM rotation steps completed, by step (started, switched, retired)."))
+	m.rotationFailures, errs[6] = meter.Int64Counter("concord_dkim_rotation_failures_total",
+		metric.WithDescription("DKIM rotation steps that failed, by step (list, load, started, publish, check, switched, retired)."))
+	m.rotationDuration, errs[7] = meter.Float64Histogram("concord_dkim_rotation_duration_seconds",
+		metric.WithDescription("Duration of one DKIM rotation pass."), metric.WithUnit("s"))
 	for _, err := range errs {
 		if err != nil {
 			return nil, fmt.Errorf("domain: metrics: %w", err)

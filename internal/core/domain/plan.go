@@ -86,9 +86,12 @@ const (
 )
 
 // Plan returns the records a customer publishes for d, in a stable order:
-// ownership, SPF, DKIM (one per key), return-path, DMARC, then the optional
-// inbound records (MX, MTA-STS, TLS-RPT). Retired DKIM keys stay published
-// but are not required.
+// ownership, SPF, DKIM (one per key that is not erased, in key order),
+// return-path, DMARC, then the optional inbound records (MX, MTA-STS,
+// TLS-RPT). Only active DKIM keys are required: a pending key is published
+// before it signs (rotation switches to it once its records verify) and a
+// retired key stays published for in-flight mail until the rotator erases
+// it; neither decides the domain's status.
 func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
 	rec := func(purpose model.DNSRecordPurpose, typ model.DNSRecordType, name, value string, required bool) model.DNSRecord {
 		return model.DNSRecord{Purpose: purpose, Type: typ, Name: name, Value: value, TTL: c.TTL, Required: required}
@@ -99,9 +102,9 @@ func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
 		rec(model.DNSSPF, model.DNSTypeTXT, d.Name, "v=spf1 include:"+c.SPFInclude+" ~all", true),
 	)
 	for i := range keys {
-		k := &keys[i]
-		out = append(out, rec(model.DNSDKIM, model.DNSTypeTXT, k.Selector+"."+dkimLabel+"."+d.Name,
-			dkimValue(k.Algorithm, k.PublicKey), k.Status != model.DKIMKeyRetired))
+		if k := &keys[i]; !k.Erased() {
+			out = append(out, c.dkimRecord(d, k))
+		}
 	}
 	out = append(out,
 		rec(model.DNSReturnPath, model.DNSTypeCNAME, returnPathLabel+"."+d.Name, c.ReturnPathHost, true),
@@ -118,6 +121,28 @@ func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
 		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.TLSRPTRUA, false),
 	)
 	return out
+}
+
+// Withdrawn returns the DKIM records of d's erased keys: they left the plan,
+// and an apply through a provider connection removes them from the zone
+// (Service.Diff).
+func (c Config) Withdrawn(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
+	var out []model.DNSRecord
+	for i := range keys {
+		if k := &keys[i]; k.Erased() {
+			out = append(out, c.dkimRecord(d, k))
+		}
+	}
+	return out
+}
+
+// dkimRecord is the TXT record of key k; it is required only while k
+// signs.
+func (c Config) dkimRecord(d model.Domain, k *model.DKIMKey) model.DNSRecord {
+	return model.DNSRecord{
+		Purpose: model.DNSDKIM, Type: model.DNSTypeTXT, Name: k.Selector + "." + dkimLabel + "." + d.Name,
+		Value: dkimValue(k.Algorithm, k.PublicKey), TTL: c.TTL, Required: k.Status == model.DKIMKeyActive,
+	}
 }
 
 func dkimKeyType(alg model.DKIMAlgorithm) string {

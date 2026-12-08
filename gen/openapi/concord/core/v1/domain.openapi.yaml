@@ -149,6 +149,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListDomainsResponse'
+  /concord.core.v1.DomainService/RotateDKIM:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: RotateDKIM
+      description: |-
+        RotateDKIM starts a DKIM key rotation now (for example after a
+         suspected key compromise): a new key set is added in status PENDING with
+         a new selector, and the DNS plan lists its records. The domain keeps
+         signing with its current keys until the new records have verified twice,
+         twice the record TTL apart; then the new keys sign and the old ones are
+         RETIRED (still published for seven days, then removed). Errors:
+         ALREADY_EXISTS while a rotation is pending; FAILED_PRECONDITION
+         (DOMAIN_NOT_VERIFIED) for a pending or suspended domain; UNAVAILABLE when
+         rotation is not running.
+      operationId: concord.core.v1.DomainService.RotateDKIM
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RotateDKIMRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RotateDKIMResponse'
   /concord.core.v1.DomainService/VerifyDomain:
     post:
       tags:
@@ -221,6 +266,45 @@ components:
       title: CreateDomainResponse
       additionalProperties: false
       description: CreateDomainResponse returns the new domain.
+    concord.core.v1.DKIMKey:
+      type: object
+      properties:
+        selector:
+          type: string
+          title: selector
+          description: DNS selector; the record is <selector>._domainkey.<domain>.
+        algorithm:
+          type: string
+          title: algorithm
+          description: 'Signing algorithm: "rsa-sha256" or "ed25519-sha256".'
+        status:
+          title: status
+          description: Rotation state.
+          $ref: '#/components/schemas/concord.core.v1.DKIMKeyStatus'
+        createTime:
+          title: create_time
+          description: When the key was generated.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        activateTime:
+          title: activate_time
+          description: When the key started signing; unset while pending.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        retireTime:
+          title: retire_time
+          description: When the key stopped signing; unset unless retired.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: DKIMKey
+      additionalProperties: false
+      description: DKIMKey describes one DKIM key of a domain (never the private key).
+    concord.core.v1.DKIMKeyStatus:
+      type: string
+      title: DKIMKeyStatus
+      enum:
+        - DKIM_KEY_STATUS_UNSPECIFIED
+        - DKIM_KEY_STATUS_PENDING
+        - DKIM_KEY_STATUS_ACTIVE
+        - DKIM_KEY_STATUS_RETIRED
+      description: DKIMKeyStatus is the rotation state of a DKIM key.
     concord.core.v1.DNSCheckStatus:
       type: string
       title: DNSCheckStatus
@@ -456,6 +540,44 @@ components:
       title: PageResponse
       additionalProperties: false
       description: PageResponse describes where the next page starts.
+    concord.core.v1.RotateDKIMRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key for safe retries.
+      title: RotateDKIMRequest
+      additionalProperties: false
+      description: RotateDKIMRequest identifies the domain whose DKIM keys to rotate.
+    concord.core.v1.RotateDKIMResponse:
+      type: object
+      properties:
+        domain:
+          title: domain
+          description: The domain.
+          $ref: '#/components/schemas/concord.core.v1.Domain'
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.DKIMKey'
+          title: keys
+          description: The domain's DKIM keys that are still published, oldest first.
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.DNSRecord'
+          title: records
+          description: The DNS plan, now with the pending key records.
+      title: RotateDKIMResponse
+      additionalProperties: false
+      description: |-
+        RotateDKIMResponse returns the domain's keys and DNS plan after the
+         rotation started.
     concord.core.v1.VerifyDomainRequest:
       type: object
       properties:

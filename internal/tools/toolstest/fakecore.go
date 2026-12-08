@@ -81,6 +81,7 @@ type Core struct {
 	audits      []*corev1.RecordEventRequest
 	sends       []*corev1.SendMessageRequest
 	applies     []*corev1.ApplyDNSPlanRequest
+	rotations   []*corev1.RotateDKIMRequest
 	bearers     []string
 	listDomains int
 }
@@ -381,6 +382,57 @@ func (c *Core) VerifyDomain(_ context.Context, req *connect.Request[corev1.Verif
 		return nil, err
 	}
 	return connect.NewResponse(&corev1.VerifyDomainResponse{Domain: proto.CloneOf(d), Checks: c.Checks[d.GetId()]}), nil
+}
+
+// Rotations returns copies of the recorded RotateDKIM requests.
+func (c *Core) Rotations() []*corev1.RotateDKIMRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*corev1.RotateDKIMRequest, len(c.rotations))
+	for i, r := range c.rotations {
+		out[i] = proto.CloneOf(r)
+	}
+	return out
+}
+
+// RotateDKIM implements DomainService: it requires dns:write and an
+// idempotency key, refuses a domain that is not active (DOMAIN_NOT_VERIFIED)
+// and a second rotation (ALREADY_EXISTS), and returns an active and a
+// pending key with the domain's plan.
+func (c *Core) RotateDKIM(_ context.Context, req *connect.Request[corev1.RotateDKIMRequest]) (*connect.Response[corev1.RotateDKIMResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "dns:write"); err != nil {
+		return nil, err
+	}
+	if req.Msg.GetIdempotencyKey() == "" {
+		return nil, reason.Errorf(reason.InvalidArgument, "idempotency_key is required")
+	}
+	d, err := c.domain(req.Msg.GetDomainId())
+	if err != nil {
+		return nil, err
+	}
+	if d.GetStatus() != corev1.DomainStatus_DOMAIN_STATUS_ACTIVE {
+		return nil, reason.Errorf(reason.DomainNotVerified, "the domain is not verified")
+	}
+	for _, r := range c.rotations {
+		if r.GetDomainId() == d.GetId() {
+			return nil, reason.Errorf(reason.AlreadyExists, "a DKIM rotation is already in progress")
+		}
+	}
+	c.rotations = append(c.rotations, proto.CloneOf(req.Msg))
+	ts := timestamppb.New(mustTime())
+	return connect.NewResponse(&corev1.RotateDKIMResponse{
+		Domain: proto.CloneOf(d),
+		Keys: []*corev1.DKIMKey{
+			{Selector: "c202612", Algorithm: "rsa-sha256", Status: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_ACTIVE, CreateTime: ts, ActivateTime: ts},
+			{Selector: "c20261208", Algorithm: "rsa-sha256", Status: corev1.DKIMKeyStatus_DKIM_KEY_STATUS_PENDING, CreateTime: ts},
+		},
+		Records: []*corev1.DNSRecord{{
+			Purpose: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM, Type: corev1.DNSRecordType_DNS_RECORD_TYPE_TXT,
+			Name: "c20261208._domainkey." + d.GetName(), Value: "v=DKIM1; k=rsa; p=AAAA", Ttl: 3600,
+		}},
+	}), nil
 }
 
 // ApplyDNSPlans returns copies of the recorded ApplyDNSPlan requests.

@@ -124,10 +124,14 @@ type DomainStore interface {
 	// put (empty before the first check). Errors: ErrNotFound.
 	ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error)
 	// PutDKIMKey stores k for its domain, replacing the key with the same
-	// (selector, algorithm). Errors: ErrNotFound when the domain does not
-	// exist in orgID; ErrInvalid when k.OrgID != orgID, Selector, PublicKey
-	// or PrivateKeySealed is empty, Algorithm or Status is unknown, or
-	// CreatedAt is zero.
+	// (selector, algorithm), rotation times included. A domain has at most
+	// one pending key per algorithm. Errors: ErrNotFound when the domain
+	// does not exist in orgID; ErrConflict when k is pending and the domain
+	// already has another pending key of k.Algorithm; ErrInvalid when
+	// model.CheckDKIMKey rejects k (k.OrgID != orgID, Selector or PublicKey
+	// empty, Algorithm or Status unknown, CreatedAt zero, PrivateKeySealed
+	// empty on a key that is not erased, or an erased key that is not
+	// retired or still has a private key).
 	PutDKIMKey(ctx context.Context, orgID model.OrgID, k model.DKIMKey) error
 	// ListDKIMKeys returns the domain's keys ordered by CreatedAt, then
 	// selector, then algorithm (empty when none). Errors: ErrNotFound.
@@ -143,6 +147,15 @@ type DomainStore interface {
 	// organization's domains). Errors: ErrInvalid for limit <= 0, lease <=
 	// 0 or a zero now.
 	ClaimDomainChecks(ctx context.Context, now time.Time, lease time.Duration, pendingSince time.Time, limit int) ([]model.Domain, error)
+	// ListDKIMRotationDue returns up to q.Limit domains, ordered by ID and
+	// after q.After, that have DKIM rotation work (model.DKIMRotationQuery):
+	// a pending key, a retired key not erased yet whose RetiredAt is at or
+	// before q.RetiredBefore, or status active with no pending key and a
+	// newest active key whose ActiveSince is at or before q.ActiveBefore.
+	// It only reads. It serves the DKIM rotator, a platform worker, and
+	// spans every organization (inside InTenantTx it only sees that
+	// organization's domains). Errors: ErrInvalid when q.Validate fails.
+	ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuery) ([]model.DKIMRotationRef, error)
 	// ScheduleDomainCheck records the outcome of a scheduled check: it sets
 	// LastCheckedAt, NextCheckAt and CheckFailures, but only while the
 	// domain's NextCheckAt still equals s.Claim. Errors: ErrNotFound;
@@ -558,7 +571,9 @@ type Transactor interface {
 	// RemoveGlobalSuppression), fails with ErrNotFound and changes nothing;
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
 	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries,
-	// UsageStore.MeterUsage, RetentionStore.ListPurgeableBodies) only see
+	// UsageStore.MeterUsage, RetentionStore.ListPurgeableBodies,
+	// DomainStore.ClaimDomainChecks and DomainStore.ListDKIMRotationDue)
+	// only see
 	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores
 	// it is given, must not keep them after it returns, and must not call
