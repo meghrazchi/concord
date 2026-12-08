@@ -1,0 +1,20 @@
+# SOPS encryption rules (docs/DEPLOYMENT.md section 8). The only secrets kept
+# in Git are SOPS files encrypted to age keys; scripts/check-sops-encrypted.sh
+# (pre-commit and preflight) refuses any of them in plaintext.
+#
+# Recipients per environment: the two operators' keys from the key ceremony
+# (docs/runbooks/bootstrap.md step 6) and the CI key of that environment
+# (its private half is in OpenBao, kv/ci/infra-<env>, never in GitHub).
+# The values below are placeholders that sops refuses, so nothing can be
+# encrypted before the ceremony replaces them with real age public keys.
+creation_rules:
+  - path_regex: ^deploy/infra/envs/prod/[^/]+\.sops\.ya?ml$
+    age: >-
+      age1replace0with0operator0one0prod,
+      age1replace0with0operator0two0prod,
+      age1replace0with0ci0prod
+  - path_regex: ^deploy/infra/envs/staging/[^/]+\.sops\.ya?ml$
+    age: >-
+      age1replace0with0operator0one0staging,
+      age1replace0with0operator0two0staging,
+      age1replace0with0ci0staging
