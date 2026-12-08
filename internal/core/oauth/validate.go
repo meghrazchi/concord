@@ -167,7 +167,13 @@ func CanonicalResource(raw string) (string, bool) {
 	if scheme != "https" && scheme != "http" {
 		return "", false
 	}
-	return scheme + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.EscapedPath(), "/"), true
+	// Escaping can lengthen the path, so the bound is checked again on the
+	// result: a canonical form is always a valid input (idempotence).
+	canonical := scheme + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.EscapedPath(), "/")
+	if len(canonical) > MaxURILen {
+		return "", false
+	}
+	return canonical, true
 }
 
 // ValidChallenge reports whether s is a PKCE S256 code challenge: 43
