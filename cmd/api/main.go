@@ -1,5 +1,10 @@
 // Command api is concord-api: it serves the public REST API, console BFF and edge endpoints (docs/API.md). It is an adapter over the Mail Core.
 //
+// "concord-api --role=edge" runs the edge role instead: the public,
+// unauthenticated endpoints (RFC 8058 one-click unsubscribe, MTA-STS
+// policies) on their own deployment, isolated from the authenticated API
+// (see edge.go).
+//
 // main wires the shared bootstrap (internal/platform/service): base
 // configuration, logging, telemetry, /livez /readyz /metrics on the admin
 // address, and the graceful shutdown contract. The REST handler lives in
@@ -8,6 +13,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -81,11 +89,38 @@ func (c *apiConfig) validateProxies() error {
 	return nil
 }
 
-func main() { os.Exit(run(context.Background(), nil)) }
+func main() { os.Exit(run(context.Background(), os.Args[1:], nil)) }
 
-// run loads the configuration (environ replaces the process environment when
-// non-nil) and runs the service.
-func run(ctx context.Context, environ map[string]string) int {
+// Roles of the binary (--role).
+const (
+	roleAPI  = "api"
+	roleEdge = "edge"
+)
+
+// errUsage reports invalid command-line arguments.
+var errUsage = errors.New("usage: concord-api [--role=api|edge]")
+
+// parseRole reads --role from args (default api).
+func parseRole(args []string) (string, error) {
+	fs := flag.NewFlagSet(serviceName, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	role := fs.String("role", roleAPI, "api (REST API and console) or edge (public unsubscribe and MTA-STS endpoints)")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*role != roleAPI && *role != roleEdge) {
+		return "", errUsage
+	}
+	return *role, nil
+}
+
+// run parses the role, loads its configuration (environ replaces the
+// process environment when non-nil) and runs the service.
+func run(ctx context.Context, args []string, environ map[string]string) int {
+	role, err := parseRole(args)
+	if err != nil {
+		return service.ReportConfigError(service.Program{Name: serviceName}, err)
+	}
+	if role == roleEdge {
+		return runEdge(ctx, environ)
+	}
 	prog := service.Program{Name: serviceName}
 	var cfg apiConfig
 	opts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": serviceName})}
