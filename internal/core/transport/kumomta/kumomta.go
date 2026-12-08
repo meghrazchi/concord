@@ -53,10 +53,10 @@ const InjectPath = "/api/inject/v1"
 // Pools (docs/DELIVERABILITY.md §4.1). KumoMTA maps "dedicated" to the
 // tenant's own pool from X-Concord-Tenant.
 const (
-	PoolProbation = "probation"
-	PoolTx        = "tx"
-	PoolMkt       = "mkt"
-	PoolDedicated = "dedicated"
+	PoolProbation = model.PoolProbation
+	PoolTx        = model.PoolTx
+	PoolMkt       = model.PoolMkt
+	PoolDedicated = model.PoolDedicated
 )
 
 // Defaults.
@@ -156,22 +156,9 @@ func (cfg Config) withDefaults() Config {
 	return cfg
 }
 
-// PoolFor selects the egress pool of a message. Only verified and
-// enterprise organizations reach the shared or dedicated pools; every other
-// tier (probation, suspended, empty or unknown) falls back to probation,
-// never to a better reputation.
-func PoolFor(tier model.TrustTier, stream model.Stream) string {
-	switch {
-	case tier == model.TrustEnterpriseDedicated:
-		return PoolDedicated
-	case tier != model.TrustVerified:
-		return PoolProbation
-	case stream == model.StreamMarketing:
-		return PoolMkt
-	default:
-		return PoolTx
-	}
-}
+// PoolFor selects the egress pool of a message (model.PoolFor, the one
+// rule the policy's warmup gate shares).
+func PoolFor(tier model.TrustTier, stream model.Stream) string { return model.PoolFor(tier, stream) }
 
 // injectRequest is the body of POST /api/inject/v1.
 type injectRequest struct {

@@ -28,6 +28,11 @@ func TestContract(t *testing.T) {
 	porttest.RunAll(t, factory)
 }
 
+func TestEgressContract(t *testing.T) {
+	t.Parallel()
+	porttest.RunEgressStoreSuite(t, func(*testing.T) ports.EgressStore { return memory.New() })
+}
+
 func TestPing(t *testing.T) {
 	t.Parallel()
 	s := memory.New()

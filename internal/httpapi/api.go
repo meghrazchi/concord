@@ -106,6 +106,7 @@ type API struct {
 	credentials  corev1connect.CredentialServiceClient
 	webhooks     corev1connect.WebhookServiceClient
 	usage        corev1connect.UsageServiceClient
+	reputation   corev1connect.ReputationServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
 	timeout      time.Duration
 }
@@ -136,6 +137,7 @@ func New(opts Options) (*API, error) {
 		credentials:  corev1connect.NewCredentialServiceClient(hc, base),
 		webhooks:     corev1connect.NewWebhookServiceClient(hc, base),
 		usage:        corev1connect.NewUsageServiceClient(hc, base),
+		reputation:   corev1connect.NewReputationServiceClient(hc, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(hc, base),
 		timeout:      opts.CoreTimeout,
 	}
@@ -204,6 +206,7 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/webhooks/{id}/deliveries", a.listWebhookDeliveries},
 		{"POST", "/v1/webhooks/deliveries/{id}/replay", a.replayWebhookDelivery},
 		{"GET", "/v1/usage", a.getUsage},
+		{"GET", "/v1/reputation", a.getReputation},
 	}
 }
 

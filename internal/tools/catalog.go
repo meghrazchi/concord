@@ -48,6 +48,7 @@ func Catalog(core Core) []Tool {
 		domainsRotateDKIM(core.Domains),
 		suppressionsCheck(core.Suppressions),
 		usageGet(core.Usage),
+		deliverabilityHealth(core.Reputation),
 	}
 }
 

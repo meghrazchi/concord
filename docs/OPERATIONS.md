@@ -33,6 +33,8 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `bootstrap.md` | Day-0 manual steps and their owners ([PLAN.md §9](../PLAN.md#9-day-0-steps-that-cannot-be-automated)) |
 | `ip-blocklisted.md` | `concord_ip_dnsbl_listed > 0`: drain, find the tenant, delist |
 | `tenant-abuse.md` | Breaker trip, anomaly hold, external complaint: suspend, preserve evidence, notify |
+| `breaker-tripped.md` | `SENDING_PAUSED` for a tenant, `concord_reputation_breaker_transitions_total{to="open"}`: diagnose, `concord-core reputation reset` after remediation |
+| `ip-warmup.md` | New egress IP, stalled warmup (`concord_warmup_decisions_total`), sends waiting on warmup caps |
 | `core-degraded.md` | Mail Core error rate or latency SLO burn |
 | `postgres-failover.md` | CloudNativePG failover, replication lag, disk pressure, restore |
 | `nats-quorum.md` | JetStream quorum loss, outbox fallback active, stream repair |
@@ -130,6 +132,15 @@ Signals:
 - The edge's access log has the route pattern, status and request ID of each request, never the token or the address.
 - Audit: each recorded unsubscribe writes `suppression.unsubscribe` (actor `concord-edge`) in the organization's audit log.
 - MTA-STS lookups run `concord_domain_by_name` (migration `00016`), a `SECURITY DEFINER` function owned by `concord_platform` that returns at most one domain by its exact name and is callable only by `concord_app`. A lookup inside a tenant transaction sees only that tenant's domains.
+
+### Sending reputation and IP warmup
+
+Circuit breakers, the volume anomaly hold and IP warmup ([DELIVERABILITY.md §4.2 and §4.7](./DELIVERABILITY.md#47-circuit-breakers-and-the-volume-anomaly-detector)) run in every Mail Core replica; their state is in Valkey (`rep:` keys, through the rate limiter's connection) and the platform table `egress_ips`. Each replica's reputation loop syncs the declared inventory, moves breakers whose cool-down ended to half-open and takes the daily warmup decisions every 30 s; the store serializes concurrent changes.
+
+- **Configuration as code:** the inventory is the Helm value `egressInventory` (mounted as `CONCORD_EGRESS_INVENTORY_FILE`), thresholds are `CONCORD_REPUTATION_*`. The KumoMTA egress and per-source warmup rates are rendered from the synced inventory with `concord-core egress render` and shipped with the rest of `deploy/kumomta/`, never edited on the host.
+- **Failure behaviour:** when Valkey cannot be read the breaker, anomaly and warmup gates refuse with `UNAVAILABLE` (retryable) instead of sending blind. Results that could not be counted are logged and counted in `concord_reputation_errors_total{operation}`; the delivery result itself is still recorded.
+- **Signals:** `concord_reputation_breaker_transitions_total{scope,stream,from,to,cause}`, `concord_reputation_outcomes_total{outcome}`, `concord_reputation_errors_total{operation}` and `concord_warmup_decisions_total{pool,verdict}`; none has an organization label (dedicated pools are labelled `dedicated`). Alert on a rise of `to="open"` across many organizations at once (a platform cause) and on any growth of `concord_reputation_errors_total`.
+- **Operator actions:** `concord-core reputation reset` closes a breaker or releases a volume hold after review ([breaker-tripped.md](./runbooks/breaker-tripped.md)); `concord-core egress list|sync|render` inspects and syncs the inventory ([ip-warmup.md](./runbooks/ip-warmup.md)). Both run as one-shot commands of the `concord-core` image with the core's environment and are audited (resets) or idempotent (sync).
 
 ## 4. Upgrades & maintenance (all through pull requests)
 

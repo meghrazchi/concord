@@ -21,7 +21,7 @@ Gmail, Yahoo, and Outlook.com bulk-sender rules (≥ 5,000 messages/day to their
 | DMARC record published | Domain cannot become `active` without one; automated graduation path to `p=reject` | `concord-dns` |
 | Valid forward/reverse DNS | PTR ↔ A ↔ EHLO for every egress IP, audited every 30 min | OpenTofu + `deliverability.yml` |
 | TLS for transmission | Opportunistic TLS 1.3 outbound; MTA-STS + DANE honored | KumoMTA + Unbound |
-| One-click unsubscribe (bulk/marketing) | `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` mandatory on marketing stream, added and DKIM-signed by the core per recipient when the caller has none; processed synchronously by the edge (§4.6) | Policy gate + `internal/core/unsubscribe` + edge role |
+| One-click unsubscribe (bulk/marketing) | `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` mandatory on marketing stream, added and DKIM-signed by the core per recipient when the caller has none; processed synchronously by the edge (§4.7) | Policy gate + `internal/core/unsubscribe` + edge role |
 | Spam rate < 0.3% (target < 0.1%) | Circuit breaker at 0.08% complaints per domain (5 min rolling + 24 h) | Valkey breakers |
 | RFC 5322-compliant messages | Core MIME builder; caller headers sanitized | `internal/core/message` |
 | No impersonation of Gmail `From:` | `From:` must be a verified domain owned by the tenant | Policy gate |
@@ -39,8 +39,8 @@ Evaluated by `internal/core/policy` on **every** message from every path (REST, 
 | 3 | `From:` domain == DKIM `d=` (alignment) and owned by org | `DOMAIN_NOT_ALIGNED` | `550 5.7.1` |
 | 4 | Recipient syntax, IDN normalization, MX exists (cached) | `INVALID_RECIPIENT` | `550 5.1.3` |
 | 5 | Suppression (global hard bounce, complaint, unsubscribe, tenant list) | `SUPPRESSED` | `550 5.7.1` (per-RCPT) |
-| 6 | Quota and rate limits (credential, org, domain, warmup cap) | `QUOTA_EXCEEDED` / `RATE_LIMITED` | `451 4.7.1` |
-| 7 | Circuit breaker closed for domain/stream | `SENDING_PAUSED` | `451 4.7.1` |
+| 6 | Quota and rate limits (credential, org, domain, warmup cap per pool and ISP family, §4.2) | `QUOTA_EXCEEDED` / `RATE_LIMITED` | `451 4.7.1` |
+| 7 | Circuit breakers closed for the organization's stream, the domain's stream and the volume hold; half-open subjects limited to a reduced hourly rate (§4.7) | `SENDING_PAUSED` | `451 4.7.1` |
 | 8 | Attachments clean (ClamAV + magic bytes + bomb checks) | `MALWARE_DETECTED` | `554 5.7.1` |
 | 9 | Content lint (see §3) | `CONTENT_REJECTED` | `550 5.7.1` |
 | 10 | Marketing only: unsubscribe headers, physical address, consent provenance | `COMPLIANCE_MISSING` | `550 5.7.1` |
@@ -69,7 +69,23 @@ Evaluated by `internal/core/policy` on **every** message from every path (REST, 
 
 ### 4.2 Automated warmup (no operator spreadsheets)
 
-`concord-scheduler` computes daily per-IP caps per ISP family. It starts at ~50/day per major ISP and multiplies by 1.5–2× each day **only if** the previous day had bounce < 2%, complaints < 0.05%, and deferral < 5%. Otherwise it holds or backs off. Caps are pushed to KumoMTA shaping via the ops worker.
+**Inventory.** The egress IPs are declared in one file kept in Git: the Helm value `egressInventory` of `concord-core` (shape: [`deploy/kumomta/egress-inventory.json`](../deploy/kumomta/egress-inventory.json)), mounted as `CONCORD_EGRESS_INVENTORY_FILE`. Each IP has an address, a pool (`probation`, `tx`, `mkt`, `ded_<org id>`), a hostname (PTR = A = EHLO, also the KumoMTA source name) and a status: `warming` (the default), `active` (already warm), `paused`, `draining`, `quarantined` or `retired`. The file may override the schedule (`daily_caps`, up to 120 non-decreasing stages). The Mail Core syncs it into the platform table `egress_ips` (migration `00017`, reachable only through `SECURITY DEFINER` functions owned by `concord_platform`): new IPs start warming today, IPs missing from the file are retired, and a resumed IP continues at the stage it reached. The sync runs in the reputation loop and retries until it succeeds; until then the warmup gate fails closed (`UNAVAILABLE`), so mail never reaches an IP the store does not know as cold. Production with the KumoMTA transport refuses to start without the file. Nobody edits the table by hand: change the file, and the rollout (a checksum annotation) syncs it.
+
+**Schedule.** The default is 25 stages: 50, 100, 200, 300, 500, 750, 1,000, 1,500, 2,000, 3,000, 4,000, 5,000, 7,500, 10,000, 15,000, 20,000, 25,000, 30,000, 40,000, 50,000, 60,000, 70,000, 80,000, 90,000 and 100,000 messages per day, per IP and ISP family (`gmail`, `microsoft`, `yahoo`, `icloud`, `other`; business domains hosted by a provider count as `other` unless listed). A clean run takes 25 days; holds stretch it to the usual 30 or more.
+
+**Daily decision.** Once a UTC day, the Mail Core judges every warming IP on its pool's outcomes of the previous day (KumoMTA delivery results, the same counters as the breakers):
+
+| Previous day | Verdict |
+| :--- | :--- |
+| Hard-bounce rate above 4% or complaint rate above 0.08% (the breaker trip thresholds) | `back_off`: one stage down |
+| Hard bounces at or above 2%, complaints at or above 0.05%, deferrals at or above 5%, or fewer than 100 final outcomes | `hold` |
+| Otherwise | `advance`: one stage up; after the last stage the IP becomes `active` |
+
+Every replica may decide; the store records each IP's day once. Decisions are counted in `concord_warmup_decisions_total{pool,verdict}` (dedicated pools are labelled `dedicated`, never with an organization).
+
+**Enforcement in the core.** The warmup gate (policy gate 16, after every quota) counts each accepted recipient against `warmup:<pool>:<family>:<UTC day>` in the shared rate limiter. A pool with at least one `active` IP is not capped by the core (warm capacity; KumoMTA's per-source shaping holds the warming IPs' share). A pool whose IPs are all warming may carry the sum of their caps per family and day. A pool with no IP that may send (all paused, draining, quarantined or retired) has a cap of 0. Beyond the cap the message is refused with `RATE_LIMITED` and `retry_after` set to the time until the next UTC midnight (an hour when the cap is 0): the sender retries and mail waits instead of reaching a cold IP. A pool without any inventory is not capped.
+
+**KumoMTA.** `concord-core egress render -file egress` prints the KumoMTA sources (one per sendable IP, with `source_address` and `ehlo_domain`) and pools, with weights that follow each IP's stage (a warm IP 100, a warming IP proportionally to its cap, at least 1). `concord-core egress render -file shaping` prints a per-source `max_message_rate = "<cap>/d"` for each warming IP at `gmail.com`, `outlook.com`, `yahoo.com`, `icloud.com` and `default`, to be merged with `deploy/kumomta/shaping.toml`. The `default` entry applies per destination site, so the `other` family is a per-site limit in KumoMTA and a per-pool limit in the core; the core's count is the binding one. Re-render after each daily decision (the operator job that ships the files to KumoMTA does this). `concord-core egress list` shows the inventory with each IP's stage and cap, `egress sync` syncs the file at once.
 
 ### 4.3 Per-ISP traffic shaping
 
@@ -108,7 +124,9 @@ Bounce classes (`internal/core/bounce`), from the enhanced status code first and
 
 Recording is idempotent by KumoMTA's record (spool ID, type, attempt, time): event and suppression IDs derive from it, and events already in the timeline are skipped, so KumoMTA may redeliver. A redelivered hard bounce writes its platform-wide suppression again, because that write happens after the tenant transaction and may have failed. A recipient's status never moves back to an earlier stage (queued or deferred, sent, settled), so a result recorded before the dispatcher's own `sent` event is kept. Every recorded event enqueues customer webhooks in the same transaction (`email.delivered`, `email.bounced`, `email.complained`, …).
 
-Not yet covered: DMARC aggregate and TLS-RPT ingestion, out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`; its recipient comes only from `Original-Rcpt-To`, and the VERP token decides when an FBL redacts it), and IP warmup.
+Every recorded result also feeds the reputation counters (§4.7): per organization stream, per sending-domain stream and per pool, counted once per KumoMTA record. A failure to count is logged and counted (`concord_reputation_errors_total{operation="observe"}`) and never fails the recording.
+
+Not yet covered: DMARC aggregate and TLS-RPT ingestion, and out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`; its recipient comes only from `Original-Rcpt-To`, and the VERP token decides when an FBL redacts it).
 
 ### 4.6 One-click unsubscribe (RFC 8058)
 
@@ -120,6 +138,38 @@ With `CONCORD_UNSUBSCRIBE_SECRETS` and `CONCORD_UNSUBSCRIBE_BASE_URL` set, the c
 - **Processing.** The edge role of concord-api answers `POST /u/{token}` with body `List-Unsubscribe=One-Click` by calling `EdgeService.Unsubscribe`. The core opens the token, finds the recipient in the message and, in one tenant transaction, adds a suppression with reason `unsubscribed` for the token's stream, records an `unsubscribed` event (which enqueues the `email.unsubscribed` webhook) and an audit entry (`suppression.unsubscribe`, actor `concord-edge`). A repeat finds the suppression and changes nothing. `GET /u/{token}` only shows a confirmation page with a button that posts the same form: link scanners and previews that follow the URL never unsubscribe anyone.
 - **Scope.** The suppression covers the token's stream for the whole organization, so later marketing sends to the address are refused by gate 5 (`SUPPRESSED`) within the same second. Transactional mail is not affected.
 
+### 4.7 Circuit breakers and the volume anomaly detector
+
+**Subjects.** A breaker covers an organization's stream (`organization` scope, `transactional` or `marketing`) or one sending domain's stream (`domain` scope). The anomaly detector has one `volume` breaker per organization. State is shared across replicas in Valkey (`CONCORD_RATELIMIT_DRIVER=valkey`, keys under `rep:`); transitions are compare-and-swap, so concurrent replicas never double-trip. Each replica caches a breaker it read for 5 s.
+
+**Signals.** Delivery results are counted in two windows: the last 5 minutes (a sudden burst) and the last 24 hours. A rate is judged only on a large enough sample, so a tiny sender never trips on one bad address:
+
+| Signal | Warn | Trip | Minimum sample |
+| :--- | :--- | :--- | :--- |
+| Hard-bounce rate (hard bounces ÷ final outcomes) | ≥ 2% | > 4% | 100 final outcomes and 3 hard bounces in the window |
+| Complaint rate (complaints ÷ deliveries) | ≥ 0.05% | > 0.08% | 1,000 deliveries and 3 complaints in the window |
+
+The trip thresholds are ADR-008's; the warn thresholds are the warmup's clean-day limits. They can be tightened with `CONCORD_REPUTATION_*` ([DEVELOPMENT.md](./DEVELOPMENT.md)); relaxing them needs an ADR.
+
+**States.**
+
+| State | Sending | Leaves when |
+| :--- | :--- | :--- |
+| `closed` | normal | a rate reaches warn (→ `warning`) or trip (→ `open`) |
+| `warning` | normal; audited so admins can act early | rates fall back (→ `closed`) or trip (→ `open`) |
+| `open` | refused with `SENDING_PAUSED`, `retry_after` = the cool-down left | the cool-down ends (→ `half_open`, automatically) |
+| `half_open` | at most 100 recipients an hour per subject (`CONCORD_REPUTATION_HALF_OPEN_HOURLY_LIMIT`), beyond it `SENDING_PAUSED` | 200 clean final outcomes, or 24 h without a new trip (→ `closed`); a rate past the trip threshold on at least 20 outcomes (→ `open`, next cool-down) |
+
+The cool-down is 1 h after the first trip and doubles with each trip within 7 days, up to 24 h. The **third trip within 7 days requires review**: the breaker stays open with `review_required` until an operator resets it ([runbook](./runbooks/breaker-tripped.md)). The sweep that moves due breakers to half-open runs every 30 s in every replica.
+
+**Volume anomaly.** Every message's recipients are counted into the organization's current hour (policy gate 15). If the hour would pass `max(1,000, 5 × the 95th percentile of the organization's hourly volume over the last 7 days)` (hours without traffic count as zero, so a new organization starts at the floor), the message is refused and the organization is **held for review**: the `volume` breaker opens with cause `volume_spike` and `review_required`, and every later message is refused with `SENDING_PAUSED` (`retry_after` 1 h) until an operator releases it. A release suspends the detector for 24 h (`-exempt`), so the baseline can catch up with a legitimate new volume.
+
+**Every transition** is audited in the organization's audit log as a system action (`circuit_breaker.<scope>.<tripped|half_open|closed|warning|reset>`, result `SENDING_PAUSED` while open), logged with organization, scope, stream, cause and states (never addresses), counted in `concord_reputation_breaker_transitions_total{scope,stream,from,to,cause}` (no organization or domain label), and, when the breaker opens or leaves `open`, delivered as the `sending.paused` or `sending.resumed` webhook ([API.md §5](./API.md#5-webhooks)). The send path fails closed: when the breaker store cannot be read, messages are refused with `UNAVAILABLE` (retryable).
+
+**Visibility.** Tenants see their breakers, the windows' counts, this hour's volume against the anomaly limit and the thresholds through `GET /v1/reputation` ([API.md §6a](./API.md#6a-sending-reputation)), `ReputationService.GetReputation` and the MCP tool `deliverability.health`.
+
+**Operator reset.** `concord-core reputation reset -org <id> -scope organization|domain|volume [-stream …] [-domain <id>] [-exempt 24h]` closes a breaker (cause `operator`, audited, `sending.resumed`). It runs with the core's environment, as a platform operator, never from a tenant credential.
+
 ---
 
 ## 5. Abuse prevention (platform never sends spam)
@@ -129,10 +179,10 @@ With `CONCORD_UNSUBSCRIBE_SECRETS` and `CONCORD_UNSUBSCRIBE_BASE_URL` set, the c
 | Probation trust tier | Low quota, probation pool, Rspamd blocking, no marketing stream until verification |
 | Signup verification | Business-domain email, domain age via RDAP (> 30 days preferred), payment method, disposable-domain blocklist |
 | List import hygiene | Consent source and timestamp required; syntax, MX, role-account, and known-trap checks; mandatory double opt-in for imported lists with unknown provenance |
-| Anomaly detector | Volume > 5× the 7-day baseline, sudden new recipient domains, or content-hash bursts across tenants → batch held for review and the tenant notified |
+| Anomaly detector | Hourly volume > 5× the 7-day hourly p95 (and above 1,000) → the organization is held for review and notified (`sending.paused`, §4.7). Sudden new recipient domains and content-hash bursts across tenants are not implemented yet |
 | Agent safeguards | MCP/tool sends capped per token and hour; no bulk-send tool; recipients must be explicit tool arguments ([ADR-014](./adr/ADR-014-mcp-and-llm-tool-calling-gateway.md)) |
 | Credential compromise | AUTH lockouts, credential anomaly (new ASN or geo), instant revocation via NATS cache invalidation (< 2 ms cluster-wide) |
-| Circuit breakers | Bounce > 4% or complaints > 0.08% → the domain's stream pauses automatically, admins and webhooks are notified, and resuming requires remediation |
+| Circuit breakers | Bounce > 4% or complaints > 0.08% → the organization's or domain's stream pauses automatically, the transition is audited and sent as a webhook, and sending resumes at a reduced rate after a cool-down; the third trip in 7 days needs review (§4.7) |
 
 ---
 

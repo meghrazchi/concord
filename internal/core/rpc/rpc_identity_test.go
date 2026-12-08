@@ -302,6 +302,10 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 			_, err := s.usage.GetUsage(ctx, identAuthed(k, &corev1.GetUsageRequest{}))
 			return err
 		}},
+		{"GetReputation", "analytics:read", func(ctx context.Context, k string) error {
+			_, err := s.reputation.GetReputation(ctx, identAuthed(k, &corev1.GetReputationRequest{}))
+			return err
+		}},
 		{"SubmitMessage", "", func(ctx context.Context, k string) error {
 			stream := s.messages.SubmitMessage(ctx)
 			if k != "" {

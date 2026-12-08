@@ -58,6 +58,8 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
+`SENDING_PAUSED` problems also carry `retry_after` (seconds), `breaker_scope` (`organization`, `domain` or `volume`) and `breaker_cause` (`hard_bounce_rate`, `complaint_rate`, `volume_spike` or `operator`). A paused stream resumes by itself at a reduced rate after its cool-down; a hold for review (`volume`, or a third trip in 7 days) needs support ([§6a](#6a-sending-reputation)). A send over an IP warmup cap is `RATE_LIMITED` with `Retry-After` up to the next UTC midnight.
+
 The same reason codes appear as SMTP replies and MCP tool errors ([DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking)).
 
 ## 3. Sending
@@ -159,7 +161,7 @@ Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, using the whole `whse
 | `email.opened`, `email.clicked` | Tracking events, with `bot_or_mpp: true` when a scanner or privacy proxy caused them |
 | `email.inbound_parsed` | An inbound route matched ([INBOX.md](./INBOX.md)) |
 | `domain.verified`, `domain.dns_degraded` | A domain became active (first verification or recovery from drift); a required DNS record stopped matching. `data` has `domain_id`, `domain`, `status` and `previous_status` |
-| `sending.paused`, `sending.resumed` | A circuit breaker tripped or was cleared |
+| `sending.paused`, `sending.resumed` | A circuit breaker opened (sending refused), or left the open state (half-open at a reduced rate, or reset by an operator). `data` has `scope`, `state`, `previous_state`, `cause`, `review_required`, `stream` (not for a volume hold), `domain_id` (domain scope) and, for a pause that ends by itself, `cooldown_until` |
 
 Message events are delivered as soon as the core records them. The tracking, inbound, domain and sending events can be subscribed to now, and are delivered once their producers exist.
 
@@ -189,6 +191,39 @@ Message events are delivered as soon as the core records them. The tracking, inb
 - Days without traffic are omitted. The figures are the durable usage record ([ADR-027](./adr/ADR-027-usage-metering-and-billing-boundary.md)); they trail live traffic by about one minute.
 
 The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
+
+## 6a. Sending reputation
+
+`GET /v1/reputation` (scope `analytics:read`) returns the organization's circuit breakers and volume hold ([DELIVERABILITY.md §4.7](./DELIVERABILITY.md#47-circuit-breakers-and-the-volume-anomaly-detector)):
+
+```json
+{
+  "breakers": [
+    { "scope": "domain", "stream": "marketing", "domain_id": "dom_01JE…", "domain_name": "acme.com",
+      "state": "open", "cause": "hard_bounce_rate", "since": "2026-12-08T09:12:00Z",
+      "cooldown_until": "2026-12-08T10:12:00Z", "review_required": false, "trips": 1,
+      "short_window": { "delivered": 180, "bounced": 14, "hard_bounced": 12, "complained": 0, "deferred": 3 },
+      "long_window": { "delivered": 5120, "bounced": 260, "hard_bounced": 231, "complained": 2, "deferred": 41 } }
+  ],
+  "volume": { "scope": "volume", "stream": "all", "domain_id": null, "domain_name": null, "state": "closed", "cause": null,
+              "since": null, "cooldown_until": null, "review_required": false, "trips": 0,
+              "short_window": { "delivered": 0, "bounced": 0, "hard_bounced": 0, "complained": 0, "deferred": 0 },
+              "long_window": { "delivered": 0, "bounced": 0, "hard_bounced": 0, "complained": 0, "deferred": 0 } },
+  "hour_volume": 412, "volume_limit": 1000,
+  "thresholds": { "short_window_seconds": 300, "long_window_seconds": 86400,
+                  "bounce_warn_rate": 0.02, "bounce_trip_rate": 0.04,
+                  "complaint_warn_rate": 0.0005, "complaint_trip_rate": 0.0008,
+                  "min_attempts": 100, "min_delivered": 1000, "half_open_hourly_limit": 100 },
+  "computed_at": "2026-12-08T09:30:00Z"
+}
+```
+
+- `breakers` lists both streams of the organization and of every domain; a subject that never received a result is `closed` with zero counts. `state` is `closed`, `warning`, `open` or `half_open`.
+- `short_window` and `long_window` are the last 5 minutes and 24 hours of delivery results. A rate is only judged on `min_attempts` final outcomes (bounces) or `min_delivered` deliveries (complaints).
+- `hour_volume` is the recipients accepted this hour and `volume_limit` the anomaly limit; reaching it holds the organization for review.
+- `review_required: true` means sending stays paused until support reviews it; otherwise an open breaker becomes `half_open` at `cooldown_until` and sends at most `half_open_hourly_limit` recipients an hour until it closes.
+
+The same report is `ReputationService.GetReputation` and the MCP tool `deliverability.health` ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
 
 ## 7. Sandbox
 

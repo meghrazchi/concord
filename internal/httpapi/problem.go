@@ -31,6 +31,16 @@ type problem struct {
 	// DNSProviderError classifies a DNS provider failure (auth_failed,
 	// zone_not_found, ...); never provider text.
 	DNSProviderError string `json:"dns_provider_error,omitempty"`
+	// BreakerScope and BreakerCause name the circuit breaker behind a
+	// SENDING_PAUSED refusal (organization, domain or volume; hard_bounce_rate,
+	// complaint_rate or volume_spike).
+	BreakerScope string `json:"breaker_scope,omitempty"`
+	BreakerCause string `json:"breaker_cause,omitempty"`
+}
+
+// problemCodes are the code-shaped extension members of a problem.
+type problemCodes struct {
+	dnsErr, breakerScope, breakerCause string
 }
 
 // Default Retry-After values (seconds) when the core gives no hint.
@@ -54,11 +64,11 @@ func reasonType(r reason.Reason) string {
 // writeProblem renders a problem document. status 0 uses the reason table.
 // retryAfter (seconds) is only sent for 429 and 503; 0 selects a default.
 func writeProblem(w http.ResponseWriter, r *http.Request, status int, rs reason.Reason, detail, field string, retryAfter int) {
-	writeProblemDoc(w, r, status, rs, detail, field, retryAfter, "")
+	writeProblemDoc(w, r, status, rs, detail, field, retryAfter, problemCodes{})
 }
 
-// writeProblemDoc is writeProblem with the DNS provider error code.
-func writeProblemDoc(w http.ResponseWriter, r *http.Request, status int, rs reason.Reason, detail, field string, retryAfter int, dnsErr string) {
+// writeProblemDoc is writeProblem with the extension codes.
+func writeProblemDoc(w http.ResponseWriter, r *http.Request, status int, rs reason.Reason, detail, field string, retryAfter int, codes problemCodes) {
 	info := reason.MustInfo(rs)
 	if status == 0 {
 		status = info.HTTPStatus
@@ -69,7 +79,7 @@ func writeProblemDoc(w http.ResponseWriter, r *http.Request, status int, rs reas
 	p := problem{
 		Type: reasonType(info.Reason), Title: reasonTitle(info.Reason), Status: status,
 		Reason: string(info.Reason), Detail: detail, Field: field, RequestID: requestIDFrom(r.Context()),
-		DNSProviderError: dnsErr,
+		DNSProviderError: codes.dnsErr, BreakerScope: codes.breakerScope, BreakerCause: codes.breakerCause,
 	}
 	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
 		if retryAfter <= 0 {
@@ -109,14 +119,22 @@ func writeCoreError(w http.ResponseWriter, r *http.Request, err error) {
 			retry = n
 		}
 	}
-	dnsErr := md["dns_provider_error"]
-	if !dnsErrorRE.MatchString(dnsErr) {
-		dnsErr = ""
-	}
-	writeProblemDoc(w, r, 0, rs, detail, md["field"], retry, dnsErr)
+	writeProblemDoc(w, r, 0, rs, detail, md["field"], retry, problemCodes{
+		dnsErr: codeOnly(md["dns_provider_error"]), breakerScope: codeOnly(md["breaker_scope"]),
+		breakerCause: codeOnly(md["breaker_cause"]),
+	})
 }
 
-// dnsErrorRE bounds the DNS provider error code copied into a problem.
+// codeOnly keeps a code-shaped metadata value and drops anything else.
+func codeOnly(v string) string {
+	if !dnsErrorRE.MatchString(v) {
+		return ""
+	}
+	return v
+}
+
+// dnsErrorRE bounds the codes (DNS provider error, breaker scope and
+// cause) copied into a problem.
 var dnsErrorRE = regexp.MustCompile(`^[a-z_]{1,32}$`)
 
 // invalid writes a 400 INVALID_ARGUMENT problem naming field.

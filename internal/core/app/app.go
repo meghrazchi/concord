@@ -53,6 +53,8 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
+	repmemory "github.com/meghrazchi/concord/internal/core/repstore/memory"
+	repvalkey "github.com/meghrazchi/concord/internal/core/repstore/valkey"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
 	"github.com/meghrazchi/concord/internal/core/retention"
@@ -256,6 +258,8 @@ type Config struct {
 	// ProbationDailyCap is the daily recipient cap of organizations on
 	// probation (CONCORD_PROBATION_DAILY_CAP); 0 uses the policy default.
 	ProbationDailyCap int `env:"PROBATION_DAILY_CAP"`
+	// ReputationEnv holds the circuit-breaker, anomaly and warmup settings.
+	ReputationEnv
 
 	// DNSSPFInclude, DNSReturnPathHost and DNSDMARCRUA shape the DNS plan
 	// of customer domains (CONCORD_DNS_*); empty values use the defaults.
@@ -642,6 +646,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)
 	errs = append(errs, c.validateEdge()...)
+	errs = append(errs, c.validateReputation()...)
 	return errors.Join(errs...)
 }
 
@@ -838,6 +843,13 @@ type Drivers struct {
 	StorePinger ports.Pinger
 	// RateLimiter enforces quotas and rate limits.
 	RateLimiter ports.RateLimiter
+	// Reputation holds the circuit breakers, outcome windows and hourly
+	// volumes; it follows CONCORD_RATELIMIT_DRIVER (memory, or Valkey on
+	// the limiter's client).
+	Reputation ports.ReputationStore
+	// Egress is the egress IP inventory and warmup history (platform
+	// tables of the store driver).
+	Egress ports.EgressStore
 	// RateLimiterPinger checks the rate limiter's backend; nil when it has
 	// none (memory). It is an advisory /readyz check: a rate-limiter outage
 	// refuses sends (the policy gates fail closed) but must not pull the
@@ -888,11 +900,11 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 			return nil
 		}
 	}
-	stores, tx, pinger, err := buildStores(ctx, cfg, pool)
+	stores, tx, pinger, egress, err := buildStores(ctx, cfg, pool)
 	if err != nil {
 		return Drivers{}, err
 	}
-	d.Stores, d.Tx, d.StorePinger = stores, tx, pinger
+	d.Stores, d.Tx, d.StorePinger, d.Egress = stores, tx, pinger, egress
 	if err := d.addIdentity(ctx, cfg); err != nil {
 		return Drivers{}, err
 	}
@@ -954,20 +966,26 @@ func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
 	return nil
 }
 
-// buildRateLimiter sets d.RateLimiter and, for valkey, its pinger and
-// close. The valkey client connects lazily: an unreachable server shows as
-// a degraded /readyz check and refused sends, not a failed Build.
+// buildRateLimiter sets d.RateLimiter, the reputation store of the same
+// backend and, for valkey, its pinger and close. The valkey client
+// connects lazily: an unreachable server shows as a degraded /readyz check
+// and refused sends, not a failed Build.
 func buildRateLimiter(cfg Config, d *Drivers) error {
 	switch name := cfg.RateLimitDriver; name {
 	case ratememory.Name:
-		d.RateLimiter = ratememory.New(clock.Real{})
+		d.RateLimiter, d.Reputation = ratememory.New(clock.Real{}), repmemory.New()
 		return nil
 	case ratevalkey.Name:
 		l, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
 		if err != nil {
 			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
 		}
-		d.RateLimiter, d.RateLimiterPinger = l, l
+		rep, err := repvalkey.New(l, repvalkey.DefaultPrefix)
+		if err != nil {
+			l.Close()
+			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
+		}
+		d.RateLimiter, d.RateLimiterPinger, d.Reputation = l, l, rep
 		closeNext := d.Close
 		d.Close = func(ctx context.Context) error {
 			l.Close()
@@ -1036,18 +1054,18 @@ func buildBlobs(name string, pool *pgxpool.Pool) (ports.BlobStore, error) {
 	return nil, errors.New("CONCORD_BLOB_DRIVER: a driver is required")
 }
 
-func buildStores(_ context.Context, cfg Config, pool *pgxpool.Pool) (ports.Stores, ports.Transactor, ports.Pinger, error) {
+func buildStores(_ context.Context, cfg Config, pool *pgxpool.Pool) (ports.Stores, ports.Transactor, ports.Pinger, ports.EgressStore, error) {
 	switch name := cfg.StoreDriver; name {
 	case memory.Name:
 		s := memory.New()
 		stores := s.Stores()
-		return stores, s, s, nil
+		return stores, s, s, s, nil
 	case storepg.Name:
 		s := storepg.New(pool, storepg.Options{StatementTimeout: cfg.DatabaseStatementTimeout})
 		stores := s.Stores()
-		return stores, s, s, nil
+		return stores, s, s, s, nil
 	default:
-		return ports.Stores{}, nil, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%q: unknown driver", name)
+		return ports.Stores{}, nil, nil, nil, fmt.Errorf("CONCORD_STORE_DRIVER=%q: unknown driver", name)
 	}
 }
 

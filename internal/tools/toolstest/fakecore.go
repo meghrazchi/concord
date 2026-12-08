@@ -25,7 +25,9 @@ import (
 )
 
 // AllToolScopes are the scopes of every v0.1 tool plus audit:write.
-var AllToolScopes = []string{"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "audit:write"}
+var AllToolScopes = []string{
+	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
+}
 
 // NewKey returns a new random full key of kind.
 func NewKey(tb testing.TB, kind authn.Kind) string {
@@ -47,6 +49,7 @@ type Core struct {
 	corev1connect.UnimplementedSuppressionServiceHandler
 	corev1connect.UnimplementedAuditServiceHandler
 	corev1connect.UnimplementedUsageServiceHandler
+	corev1connect.UnimplementedReputationServiceHandler
 	corev1connect.UnimplementedDNSProviderServiceHandler
 
 	mu sync.Mutex
@@ -73,6 +76,8 @@ type Core struct {
 	// Usage backs GetUsage: its days are returned whatever the range, and
 	// its totals are their sum.
 	Usage []*corev1.UsageDay
+	// Reputation backs GetReputation (nil: every breaker closed).
+	Reputation *corev1.GetReputationResponse
 	// Applies backs ApplyDNSPlan by domain ID (domains without an entry
 	// have no provider connection).
 	Applies map[string]*corev1.ApplyDNSPlanResponse
@@ -135,6 +140,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewSuppressionServiceHandler(c))
 	mux.Handle(corev1connect.NewAuditServiceHandler(c))
 	mux.Handle(corev1connect.NewUsageServiceHandler(c))
+	mux.Handle(corev1connect.NewReputationServiceHandler(c))
 	mux.Handle(corev1connect.NewDNSProviderServiceHandler(c))
 	return mux
 }
@@ -519,6 +525,29 @@ func (c *Core) GetUsage(_ context.Context, req *connect.Request[corev1.GetUsageR
 		t.Bounced += n.GetBounced()
 	}
 	return connect.NewResponse(out), nil
+}
+
+// GetReputation returns c.Reputation, or a report with every breaker
+// closed.
+func (c *Core) GetReputation(_ context.Context, req *connect.Request[corev1.GetReputationRequest]) (*connect.Response[corev1.GetReputationResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "analytics:read"); err != nil {
+		return nil, err
+	}
+	if c.Reputation != nil {
+		return connect.NewResponse(proto.CloneOf(c.Reputation)), nil
+	}
+	closed := corev1.BreakerState_BREAKER_STATE_CLOSED
+	return connect.NewResponse(&corev1.GetReputationResponse{
+		Breakers: []*corev1.Breaker{
+			{Scope: corev1.BreakerScope_BREAKER_SCOPE_ORGANIZATION, Stream: corev1.Stream_STREAM_TRANSACTIONAL, State: closed},
+			{Scope: corev1.BreakerScope_BREAKER_SCOPE_ORGANIZATION, Stream: corev1.Stream_STREAM_MARKETING, State: closed},
+		},
+		Volume:      &corev1.Breaker{Scope: corev1.BreakerScope_BREAKER_SCOPE_VOLUME, State: closed},
+		VolumeLimit: 1000,
+		Thresholds:  &corev1.ReputationThresholds{BounceTripRate: 0.04, ComplaintTripRate: 0.0008, HalfOpenHourlyLimit: 100},
+	}), nil
 }
 
 // Seed fills the fake with one message (msg_1 with two events, one carrying

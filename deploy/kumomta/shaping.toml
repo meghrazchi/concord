@@ -2,8 +2,11 @@
 #
 # Keys are destination domains; KumoMTA rolls them up to the MX site, so
 # "gmail.com" also covers googlemail.com and Google Workspace domains that
-# share Google's MX. Values are conservative starting points for warmed IPs;
-# warmup caps per IP come from concord-scheduler (not here).
+# share Google's MX. Values are conservative starting points for warmed IPs.
+# Warmup caps are enforced by concord-core's policy (a send over the day's
+# cap is deferred with RATE_LIMITED); the per-IP source rates for warming IPs
+# are generated from the egress inventory with
+# `concord-core egress render -file shaping` and merged with this file.
 #
 # The [[<domain>.automation]] rules react to throttling replies. They take
 # effect when the Traffic Shaping Automation daemon runs

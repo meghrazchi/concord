@@ -17,6 +17,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/policy"
+	"github.com/meghrazchi/concord/internal/core/policy/policytest"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
 	"github.com/meghrazchi/concord/internal/core/rpc"
@@ -101,6 +102,7 @@ func newFixture(t *testing.T, opts ...option) *fixture {
 		en, err := policy.New(policy.Deps{
 			Organizations: f.store, Domains: f.store, Suppressions: f.store,
 			Limiter: ratememory.New(f.clock), Scanner: f.scanner,
+			Reputation: policytest.Reputation{}, Warmup: policytest.Warmup{},
 		}, f.policy, f.clock)
 		require.NoError(t, err)
 		f.eval = en

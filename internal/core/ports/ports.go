@@ -182,6 +182,16 @@ type DomainEvents interface {
 	DomainStatusChanged(ctx context.Context, tx Stores, change model.DomainStatusChange) error
 }
 
+// ReputationEvents receives circuit-breaker transitions
+// (docs/DELIVERABILITY.md §5). It is called inside the tenant transaction
+// that audits the transition, with that transaction's stores, so a webhook
+// is enqueued exactly when the audit entry commits. Implementations must
+// not call InTenantTx.
+type ReputationEvents interface {
+	// BreakerChanged reports one transition.
+	BreakerChanged(ctx context.Context, tx Stores, change model.BreakerChange) error
+}
+
 // MaxSuppressionLookup bounds the addresses of one FindSuppressions call.
 const MaxSuppressionLookup = 1000
 
@@ -802,6 +812,90 @@ type RateLimiter interface {
 	// never be granted), limit.Limit <= 0 or limit.Window <= 0;
 	// ErrUnavailable when the backend is down (policy then fails closed).
 	Allow(ctx context.Context, key string, limit RateLimit, n int) (RateDecision, error)
+}
+
+// ReputationStore keeps the shared sending-reputation state
+// (docs/DELIVERABILITY.md §4–§5): rolling delivery outcomes per subject,
+// circuit breakers, and hourly send volume per organization. It is shared
+// by every replica (Valkey in production), so a breaker tripped from one
+// replica's delivery results pauses sends on all of them. Callers pass
+// every time; drivers read no clock. The contract suite is
+// porttest.RunReputationStoreSuite.
+//
+// Errors: ErrInvalid for an invalid subject, negative counts or a
+// non-positive window or limit; ErrUnavailable when the backend is down
+// (the policy gates then fail closed).
+type ReputationStore interface {
+	// AddOutcomes adds c to s's minute and hour buckets of at. Buckets
+	// expire on their own: minute buckets after ReputationMinuteRetention,
+	// hour buckets after ReputationHourRetention.
+	AddOutcomes(ctx context.Context, s model.ReputationSubject, at time.Time, c model.OutcomeCounts) error
+	// Counts sums s's outcomes over the window ending at now: the minute
+	// buckets of the last window when window <= time.Hour, otherwise the
+	// hour buckets that overlap it (whole hours).
+	Counts(ctx context.Context, s model.ReputationSubject, now time.Time, window time.Duration) (model.OutcomeCounts, error)
+	// GetBreaker returns s's breaker; model.ClosedBreaker(s) (Version 0)
+	// when none is stored.
+	GetBreaker(ctx context.Context, s model.ReputationSubject) (model.Breaker, error)
+	// SwapBreaker stores next when the stored version equals next.Version
+	// (0: none stored) and returns it with the new version. swapped is
+	// false, and nothing changes, when another writer got there first.
+	// An open breaker that does not require review is listed by
+	// DueBreakers from its CooldownUntil; every other state is not.
+	SwapBreaker(ctx context.Context, next model.Breaker) (stored model.Breaker, swapped bool, err error)
+	// ListBreakers returns the stored breakers of org's subjects
+	// (organization, domain and volume scopes), at most
+	// model.MaxBreakersPerOrg, in key order.
+	ListBreakers(ctx context.Context, org model.OrgID) ([]model.Breaker, error)
+	// DueBreakers returns up to limit subjects whose open breaker's
+	// cool-down ended at or before now, earliest first.
+	DueBreakers(ctx context.Context, now time.Time, limit int) ([]model.ReputationSubject, error)
+	// AdmitVolume adds n recipients to org's hour of at unless limit > 0
+	// and the hour's total would exceed it (then nothing is added and
+	// allowed is false). total is the hour's total after the call.
+	// Hours expire after ReputationVolumeRetention.
+	AdmitVolume(ctx context.Context, org model.OrgID, at time.Time, n, limit int64) (allowed bool, total int64, err error)
+	// HourlyVolumes returns org's volume for each hour from the hour of
+	// from (inclusive) to the hour of to (exclusive), oldest first; at most
+	// ReputationMaxHours hours.
+	HourlyVolumes(ctx context.Context, org model.OrgID, from, to time.Time) ([]int64, error)
+}
+
+// Reputation retention and bounds.
+const (
+	// ReputationMinuteRetention is how long a minute bucket lives.
+	ReputationMinuteRetention = 2 * time.Hour
+	// ReputationHourRetention is how long an hour bucket lives (the 24 h
+	// window plus the previous UTC day for the warmup decision).
+	ReputationHourRetention = 50 * time.Hour
+	// ReputationVolumeRetention is how long an hourly volume lives (the
+	// 7-day baseline plus a day).
+	ReputationVolumeRetention = 8 * 24 * time.Hour
+	// ReputationMaxHours bounds HourlyVolumes and an hour-bucket Counts.
+	ReputationMaxHours = 8 * 24
+)
+
+// EgressStore is the egress IP inventory (PLAN.md §3 block 16): platform
+// data without a tenant. The PostgreSQL driver reaches it only through
+// SECURITY DEFINER functions; concord_app holds no grant on the tables.
+// The contract suite is porttest.RunEgressStoreSuite.
+type EgressStore interface {
+	// ListEgressIPs returns the inventory ordered by pool, then IP; at
+	// most model.MaxEgressIPs.
+	ListEgressIPs(ctx context.Context) ([]model.EgressIP, error)
+	// PutEgressIP inserts ip, or updates the IP with the same address
+	// (keeping its stored ID). Times are stored at microsecond precision
+	// and StageDay as a date. Errors: ErrInvalid (model.EgressIP.Validate,
+	// or no ID); ErrConflict when another IP has the hostname.
+	PutEgressIP(ctx context.Context, ip model.EgressIP) error
+	// DecideWarmup records the warmup decision of day for the IP id: the
+	// stage moves from fromStage to toStage and the status becomes status,
+	// only while the stored stage is fromStage and StageDay is before day,
+	// so concurrent deciders decide each day once. The decision and the
+	// day's outcomes are kept in the warmup history. decided is false when
+	// the IP was already decided for day or changed meanwhile. Errors:
+	// ErrInvalid for a negative stage, an invalid status or a zero day.
+	DecideWarmup(ctx context.Context, d model.WarmupDecision) (decided bool, err error)
 }
 
 // ScanResult is the verdict of a content scan.

@@ -108,6 +108,20 @@ type Domain struct {
 	CheckFailures int64
 }
 
+type EgressIp struct {
+	ID              uuid.UUID
+	Ip              netip.Addr
+	Pool            string
+	Hostname        string
+	Status          string
+	WarmupStartedAt *time.Time
+	WarmupStage     int64
+	StageDay        pgtype.Date
+	ListedOn        []string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
 type IdempotencyKey struct {
 	OrgID       uuid.UUID
 	Operation   string
@@ -129,6 +143,21 @@ type IdentityEvent struct {
 	IpAddress  *netip.Addr
 	RequestID  string
 	OccurredAt time.Time
+}
+
+type IpWarmupDaily struct {
+	IpID        uuid.UUID
+	Day         pgtype.Date
+	FromStage   int64
+	ToStage     int64
+	Verdict     string
+	DailyCap    int64
+	Delivered   int64
+	Bounced     int64
+	HardBounced int64
+	Complained  int64
+	Deferred    int64
+	DecidedAt   time.Time
 }
 
 type Message struct {

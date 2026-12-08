@@ -12,6 +12,11 @@
 // addresses (RFC 3463 X.1.x hard bounces) are then suppressed platform-wide,
 // outside the tenant transaction, as the platform store requires.
 //
+// After the commit, the new outcomes are counted into the reputation
+// windows (Observer): the circuit breakers and the warmup decisions read
+// them. That step runs off the send path and never fails the batch; a
+// failure only undercounts and is logged and counted by the observer.
+//
 // Recording is idempotent: event and suppression IDs are derived from the
 // result's source key, events already in the timeline are skipped, and an
 // existing suppression is left alone, so the MTA may redeliver a batch.
@@ -33,6 +38,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/bounce"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/reputation"
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/verp"
 )
@@ -91,7 +97,15 @@ type Summary struct {
 	Ignored int
 }
 
-// Deps are the service's dependencies; all but Meter are required.
+// Observer counts delivery outcomes into the reputation windows
+// (reputation.Service).
+type Observer interface {
+	// Observe counts the outcomes and re-evaluates the breakers.
+	Observe(ctx context.Context, obs []reputation.Observation) error
+}
+
+// Deps are the service's dependencies; all but Meter and Observer are
+// required.
 type Deps struct {
 	// Tx runs the per-organization transaction.
 	Tx ports.Transactor
@@ -106,6 +120,9 @@ type Deps struct {
 	Logger *slog.Logger
 	// Meter records results and bounce classes; nil records nothing.
 	Meter metric.Meter
+	// Observer receives the new outcomes after each commit; nil counts
+	// nothing.
+	Observer Observer
 }
 
 // Service records delivery results.
@@ -178,16 +195,20 @@ func (s *Service) Record(ctx context.Context, results []Result) (Summary, error)
 		byOrg[tok.OrgID] = append(byOrg[tok.OrgID], attributed{r: r, tok: tok})
 	}
 	var globals []model.Suppression
+	var observed []reputation.Observation
 	for _, org := range orgs {
 		out, err := s.recordOrg(ctx, org, byOrg[org])
 		if err != nil {
+			s.observe(ctx, observed)
 			return Summary{}, err
 		}
 		sum.Recorded += out.recorded
 		sum.Rejected += out.rejected
 		sum.Ignored += out.ignored
 		globals = append(globals, out.globals...)
+		observed = append(observed, out.observations()...)
 	}
+	s.observe(ctx, observed)
 	for i := range globals {
 		err := s.d.Suppressions.AddGlobalSuppression(ctx, globals[i])
 		if err != nil && !errors.Is(err, model.ErrConflict) {
@@ -241,6 +262,65 @@ type orgOutcome struct {
 	recorded, rejected, ignored int
 	globals                     []model.Suppression
 	tallies                     []tally
+	// org, pool and outcomes describe the new results for the
+	// reputation windows (by sending domain and stream).
+	org      model.OrgID
+	pool     map[model.Stream]string
+	outcomes map[obsKey]model.OutcomeCounts
+	order    []obsKey
+}
+
+type obsKey struct {
+	domain model.DomainID
+	stream model.Stream
+}
+
+// outcome counts one new result for the reputation windows.
+func (o *orgOutcome) outcome(m *model.Message, k Kind, class *bounce.Classification) {
+	var c model.OutcomeCounts
+	switch k {
+	case KindDelivered:
+		c.Delivered = 1
+	case KindTransientFailure:
+		c.Deferred = 1
+	case KindFeedback:
+		c.Complained = 1
+	case KindBounce, KindExpiration:
+		c.Bounced = 1
+		if k == KindBounce && class != nil && class.Class == bounce.ClassHard {
+			c.HardBounced = 1
+		}
+	}
+	key := obsKey{domain: m.DomainID, stream: m.Stream}
+	if o.outcomes == nil {
+		o.outcomes = map[obsKey]model.OutcomeCounts{}
+	}
+	if _, ok := o.outcomes[key]; !ok {
+		o.order = append(o.order, key)
+	}
+	o.outcomes[key] = o.outcomes[key].Add(c)
+}
+
+// observations returns the organization's new outcomes.
+func (o *orgOutcome) observations() []reputation.Observation {
+	out := make([]reputation.Observation, 0, len(o.order))
+	for _, k := range o.order {
+		out = append(out, reputation.Observation{
+			OrgID: o.org, DomainID: k.domain, Stream: k.stream, Pool: o.pool[k.stream], Counts: o.outcomes[k],
+		})
+	}
+	return out
+}
+
+// observe hands the committed outcomes to the observer; a failure is
+// logged (the observer counts it) and never fails the batch.
+func (s *Service) observe(ctx context.Context, obs []reputation.Observation) {
+	if s.d.Observer == nil || len(obs) == 0 {
+		return
+	}
+	if err := s.d.Observer.Observe(ctx, obs); err != nil {
+		s.d.Logger.WarnContext(ctx, "counting delivery outcomes for reputation failed", "error", err)
+	}
 }
 
 // tally is one metric observation, emitted after the transaction commits.
@@ -254,14 +334,18 @@ type tally struct {
 func (s *Service) recordOrg(ctx context.Context, org model.OrgID, items []attributed) (orgOutcome, error) {
 	var out orgOutcome
 	err := s.d.Tx.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
-		out = orgOutcome{}
+		out = orgOutcome{org: org}
 		w := &writer{s: s, org: org, tx: tx, msgs: map[model.MessageID]*message{}, out: &out}
 		for _, it := range items {
 			if err := w.add(ctx, it); err != nil {
 				return err
 			}
 		}
-		return w.flush(ctx)
+		if err := w.flush(ctx); err != nil {
+			return err
+		}
+		w.pools(ctx)
+		return nil
 	})
 	if err != nil {
 		return orgOutcome{}, fmt.Errorf("deliveryresult: recording: %w", err)
@@ -374,6 +458,7 @@ func (w *writer) add(ctx context.Context, it attributed) error {
 	}
 	msg.known[evID] = true
 	w.events = append(w.events, ev)
+	w.out.outcome(&msg.m, r.Kind, class)
 	t := tally{kind: r.Kind, outcome: "recorded"}
 	if class != nil {
 		t.class = class.Class
@@ -464,6 +549,24 @@ func (w *writer) globalOnly(r *Result, rcpt string, class *bounce.Classification
 		Email: rcpt, Reason: model.SuppressHardBounce, Stream: model.StreamAll,
 		Detail: detail("hard bounce", class.Enhanced), CreatedAt: at,
 	})
+}
+
+// pools resolves the egress pool of each stream from the organization's
+// trust tier (the pool its mail is routed to now) for the pool counters
+// that judge the warmup. Without the organization the pool counters are
+// skipped.
+func (w *writer) pools(ctx context.Context) {
+	if w.s.d.Observer == nil || len(w.out.order) == 0 {
+		return
+	}
+	o, err := w.tx.Organizations.GetOrganization(ctx, w.org)
+	if err != nil {
+		return
+	}
+	w.out.pool = map[model.Stream]string{}
+	for _, k := range w.out.order {
+		w.out.pool[k.stream] = model.InventoryPool(w.org, o.TrustTier, k.stream)
+	}
 }
 
 // flush appends the events, then adds the tenant suppressions; an existing

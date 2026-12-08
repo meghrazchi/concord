@@ -304,6 +304,16 @@
         }
       }
     },
+    "/v1/reputation": {
+      "get": {
+        "operationId": "getReputation", "summary": "Sending reputation: circuit breakers and volume hold (analytics:read)",
+        "description": "The circuit breakers of the organization's streams and of each sending domain's streams (at most 100 domains), with their rolling outcomes, the volume anomaly hold and the thresholds applied. While a breaker is open, sends it covers are refused with SENDING_PAUSED (the problem names breaker_scope and breaker_cause); while it is half-open they pass at half_open_hourly_limit recipients per hour.",
+        "responses": {
+          "200": { "description": "The organization's reputation", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Reputation" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/tools": {
       "get": {
         "operationId": "listTools", "summary": "Tool definitions for LLM tool calling",
@@ -379,7 +389,9 @@
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
           "reason": { "type": "string", "enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
-          "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." }
+          "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
+          "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
+          "breaker_cause": { "type": "string", "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike"], "description": "Set on SENDING_PAUSED: why the breaker opened." }
         }
       },
       "Stream": { "type": "string", "enum": ["transactional", "marketing"] },
@@ -741,6 +753,55 @@
           "stream": { "type": "string", "enum": ["all", "transactional", "marketing"] },
           "data": { "type": "array", "items": { "$ref": "#/components/schemas/UsageDay" }, "maxItems": 732 },
           "totals": { "$ref": "#/components/schemas/UsageCounters" }
+        }
+      },
+      "Outcomes": {
+        "type": "object", "required": ["delivered", "bounced", "hard_bounced", "complained", "deferred"],
+        "properties": {
+          "delivered": { "type": "integer", "format": "int64", "description": "Acceptances by the receiving server" },
+          "bounced": { "type": "integer", "format": "int64", "description": "Permanent failures and expirations (hard_bounced included)" },
+          "hard_bounced": { "type": "integer", "format": "int64", "description": "Hard bounces (address unknown or disabled)" },
+          "complained": { "type": "integer", "format": "int64", "description": "Feedback-loop complaints" },
+          "deferred": { "type": "integer", "format": "int64", "description": "Temporary failures" }
+        }
+      },
+      "Breaker": {
+        "type": "object",
+        "required": ["scope", "stream", "domain_id", "domain_name", "state", "cause", "since", "cooldown_until", "review_required", "trips", "short_window", "long_window"],
+        "properties": {
+          "scope": { "type": "string", "enum": ["organization", "domain", "volume"] },
+          "stream": { "type": "string", "enum": ["all", "transactional", "marketing"] },
+          "domain_id": { "type": ["string", "null"] },
+          "domain_name": { "type": ["string", "null"] },
+          "state": { "type": "string", "enum": ["closed", "warning", "open", "half_open"] },
+          "cause": { "type": ["string", "null"], "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike", "operator", null] },
+          "since": { "type": ["string", "null"], "format": "date-time", "description": "When the breaker entered its state" },
+          "cooldown_until": { "type": ["string", "null"], "format": "date-time", "description": "When an open breaker moves to half-open (null while review is required)" },
+          "review_required": { "type": "boolean", "description": "Open until a review (third trip within 7 days, or a volume hold)" },
+          "trips": { "type": "integer", "description": "Trips within the last 7 days" },
+          "short_window": { "$ref": "#/components/schemas/Outcomes" },
+          "long_window": { "$ref": "#/components/schemas/Outcomes" }
+        }
+      },
+      "Reputation": {
+        "type": "object", "required": ["breakers", "volume", "hour_volume", "volume_limit", "thresholds", "computed_at"],
+        "properties": {
+          "breakers": { "type": "array", "items": { "$ref": "#/components/schemas/Breaker" }, "maxItems": 202 },
+          "volume": { "$ref": "#/components/schemas/Breaker" },
+          "hour_volume": { "type": "integer", "format": "int64", "description": "Recipients admitted in the current hour" },
+          "volume_limit": { "type": "integer", "format": "int64", "description": "Hourly volume above which the organization is held for review; 0 while a release suspends the detector" },
+          "thresholds": {
+            "type": "object",
+            "required": ["short_window_seconds", "long_window_seconds", "bounce_warn_rate", "bounce_trip_rate", "complaint_warn_rate", "complaint_trip_rate", "min_attempts", "min_delivered", "half_open_hourly_limit"],
+            "properties": {
+              "short_window_seconds": { "type": "integer" }, "long_window_seconds": { "type": "integer" },
+              "bounce_warn_rate": { "type": "number" }, "bounce_trip_rate": { "type": "number" },
+              "complaint_warn_rate": { "type": "number" }, "complaint_trip_rate": { "type": "number" },
+              "min_attempts": { "type": "integer", "format": "int64" }, "min_delivered": { "type": "integer", "format": "int64" },
+              "half_open_hourly_limit": { "type": "integer" }
+            }
+          },
+          "computed_at": { "type": "string", "format": "date-time" }
         }
       },
       "ToolResult": {

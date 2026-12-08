@@ -29,6 +29,17 @@ const usage = `usage:
   concord-core bootstrap -slug S [-name N] [-domain D]
                                     create an organization and print its
                                     first live key once
+  concord-core reputation reset -org ORG [-scope organization|domain|volume]
+                                    [-stream transactional|marketing] [-domain DOM]
+                                    [-exempt 24h]
+                                    close a circuit breaker or release a volume
+                                    hold after a review (audited)
+  concord-core egress list          print the egress inventory and warmup state
+  concord-core egress sync          sync CONCORD_EGRESS_INVENTORY_FILE now
+  concord-core egress render -file egress|shaping
+                                    print KumoMTA's egress sources and pools, or
+                                    the per-source warmup limits, from the
+                                    inventory
 `
 
 // runCommand runs a one-shot subcommand and returns the exit code.
@@ -46,6 +57,10 @@ func runCommand(ctx context.Context, p service.Program, cfg Config, args []strin
 		err = runMigrate(ctx, cfg, args[1:], stdout)
 	case "bootstrap":
 		err = runBootstrap(ctx, cfg, args[1:], stdout, stderr)
+	case "reputation":
+		err = runReputation(ctx, cfg, args[1:], stdout, stderr)
+	case "egress":
+		err = runEgress(ctx, cfg, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		if _, err := io.WriteString(stdout, usage); err != nil {
 			return service.ExitRuntime
@@ -83,7 +98,7 @@ func runMigrate(ctx context.Context, cfg Config, args []string, logs io.Writer) 
 	return nil
 }
 
-func runBootstrap(ctx context.Context, cfg Config, args []string, stdout, stderr io.Writer) (err error) {
+func runBootstrap(ctx context.Context, cfg Config, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	slug := fs.String("slug", "", "organization slug (required)")
@@ -95,25 +110,17 @@ func runBootstrap(ctx context.Context, cfg Config, args []string, stdout, stderr
 	if *slug == "" || fs.NArg() > 0 {
 		return fmt.Errorf("%w: -slug is required and no positional arguments are accepted", errUsage)
 	}
-	log := logging.New(stderr, logging.Options{Level: cfg.LogLevel, Service: cfg.ServiceName})
-	d, err := Build(ctx, cfg, log)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, d.Close(context.WithoutCancel(ctx))) }()
-	core, err := Wire(cfg, d, log)
-	if err != nil {
-		return err
-	}
-	res, err := core.Bootstrap(ctx, tenancy.BootstrapInput{Slug: *slug, Name: *name, ActiveDomain: *dom})
-	if err != nil {
-		return err
-	}
-	if res.Existing {
-		_, _ = fmt.Fprintf(stdout, "organization %s already exists; no new key was issued\n", res.Organization.ID)
+	return withCore(ctx, cfg, stderr, func(core *Core) error {
+		res, err := core.Bootstrap(ctx, tenancy.BootstrapInput{Slug: *slug, Name: *name, ActiveDomain: *dom})
+		if err != nil {
+			return err
+		}
+		if res.Existing {
+			_, _ = fmt.Fprintf(stdout, "organization %s already exists; no new key was issued\n", res.Organization.ID)
+			return nil
+		}
+		_, _ = fmt.Fprintf(stdout, "organization: %s\ncredential:   %s\nkey (shown once, store it securely):\n%s\n",
+			res.Organization.ID, res.Credential.ID, res.Secret)
 		return nil
-	}
-	_, _ = fmt.Fprintf(stdout, "organization: %s\ncredential:   %s\nkey (shown once, store it securely):\n%s\n",
-		res.Organization.ID, res.Credential.ID, res.Secret)
-	return nil
+	})
 }

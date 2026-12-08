@@ -31,6 +31,31 @@ env:
   # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
   # MX hosts in MTA-STS policies and DNS plans.
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
+  # Sending reputation (docs/DELIVERABILITY.md §4.7). Unset values take the
+  # ADR-008 defaults shown here; relax them only with an ADR.
+  # CONCORD_REPUTATION_BOUNCE_WARN: "0.02"
+  # CONCORD_REPUTATION_BOUNCE_TRIP: "0.04"
+  # CONCORD_REPUTATION_COMPLAINT_WARN: "0.0005"
+  # CONCORD_REPUTATION_COMPLAINT_TRIP: "0.0008"
+  # CONCORD_REPUTATION_MIN_ATTEMPTS: "100"
+  # CONCORD_REPUTATION_MIN_DELIVERED: "1000"
+  # CONCORD_REPUTATION_COOLDOWN: "1h"
+  # CONCORD_REPUTATION_HALF_OPEN_HOURLY_LIMIT: "100"
+  # CONCORD_REPUTATION_ANOMALY_MULTIPLIER: "5"
+  # CONCORD_REPUTATION_ANOMALY_FLOOR: "1000"
+
+# Egress IP inventory and warmup schedule (docs/DELIVERABILITY.md §4;
+# example: deploy/kumomta/egress-inventory.json). When set, the chart mounts
+# it and sets CONCORD_EGRESS_INVENTORY_FILE; it is required with the kumomta
+# transport in prod. Changing it rolls the pods, which sync it into the store.
+egressInventory: {}
+#  schedule:
+#    daily_caps: [50, 100, 200, 300, 500]
+#  ips:
+#    - ip: 203.0.113.10
+#      pool: tx
+#      hostname: tx1.mail.example.net
+#      status: warming
 
 
 # Secret references: name of the env var -> {secretName, key}. Secrets are

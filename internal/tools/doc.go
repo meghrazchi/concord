@@ -16,10 +16,11 @@
 // policy and the per-token send budget: the checks here are defense in depth
 // and UX (hiding tools the caller cannot use).
 //
-// Tools available in v0.1 (backed by existing RPCs): send.transactional,
-// messages.get_status, domains.get_dns_plan, domains.verify_dns and
-// suppressions.check. The rest of the documented catalog (emails.search,
+// Tools available (backed by existing RPCs): send.transactional,
+// messages.get_status, domains.get_dns_plan, domains.verify_dns,
+// domains.apply_dns, domains.rotate_dkim, suppressions.check, usage.get and
+// deliverability.health. The rest of the documented catalog (emails.search,
 // emails.get_thread, emails.create_draft, templates.validate,
-// deliverability.health, campaigns.create_draft) is planned and not
-// registered until the Mail Core exposes the RPCs behind them (Planned).
+// campaigns.create_draft) is planned and not registered until the Mail
+// Core exposes the RPCs behind them (Planned).
 package tools

@@ -18,6 +18,8 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [bootstrap.md](./bootstrap.md) | — | Day-0 manual steps and their owners |
 | [ip-blocklisted.md](./ip-blocklisted.md) | P1 | An egress IP or platform domain is on a DNSBL |
 | [tenant-abuse.md](./tenant-abuse.md) | P1/P2 | Breaker trip, anomaly hold, external abuse report |
+| [breaker-tripped.md](./breaker-tripped.md) | P2 | A reputation circuit breaker opened or an organization is held for review: diagnose, reset after remediation |
+| [ip-warmup.md](./ip-warmup.md) | P3/P2 | Adding an egress IP, a stalled warmup, sends waiting on warmup caps |
 | [core-degraded.md](./core-degraded.md) | P1 | Mail Core availability or latency SLO burn |
 | [postgres-failover.md](./postgres-failover.md) | P1/P2 | Failover, replication lag, disk pressure, restore |
 | [nats-quorum.md](./nats-quorum.md) | P2 | JetStream quorum loss, outbox fallback active |
