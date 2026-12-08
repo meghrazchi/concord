@@ -1,0 +1,4 @@
+2026-12-08T10:00:00.000000001Z stdout F {"ts":"2026-12-08T10:00:00.000000001Z","level":"INFO","msg":"tool call","service":"concord-mcp","org_id":"org_123","duration_ms":12}
+2026-12-08T10:00:01.000000001Z stdout F {"ts":"2026-12-08T10:00:01.000000001Z","level":"WARN","msg":"send refused","recipient":"jane.doe@example.com","key_hint":"concord_live_abcdefghijkl_fakefakefakefake","subject":"Quarterly numbers","authorization":"Bearer fake-token-for-tests"}
+2026-12-08T10:00:02.000000001Z stdout F {"ts":"2026-12-08T10:00:02.000000001Z","level":"ERROR","msg":"egress ip listed on a dns blocklist","ip":"192.0.2.10","rbl":"zen.spamhaus.org","recipient_domain":"example.com"}
+2026-12-08T10:00:03.000000001Z stdout F not json: delivery to bob@example.org failed with concord_test_abcdefghijkl_zzz

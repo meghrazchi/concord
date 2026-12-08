@@ -3,7 +3,7 @@
 # installed, otherwise the pinned version CI uses: built with Go when the tool
 # is written in Go, so a broken or missing Docker never disables a check;
 # Docker or npx otherwise.
-# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck|squawk|tofu|tflint|dnscontrol|trivy> [args...]
+# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck|squawk|tofu|tflint|dnscontrol|trivy|otelcol> [args...]
 #
 # The release versions below are the ones CI installs (.github/workflows/infra.yml
 # and dns.yml read them from here through `tool.sh --version <tool>`), so a
@@ -17,6 +17,7 @@ TOFU_VERSION=1.13.11
 TFLINT_VERSION=0.66.0
 DNSCONTROL_VERSION=5.11.0
 TRIVY_VERSION=0.77.0
+OTELCOL_VERSION=0.166.0
 
 if [[ "$tool" == --version ]]; then
   case "$1" in
@@ -24,6 +25,7 @@ if [[ "$tool" == --version ]]; then
     tflint) echo "$TFLINT_VERSION" ;;
     dnscontrol) echo "$DNSCONTROL_VERSION" ;;
     trivy) echo "$TRIVY_VERSION" ;;
+    otelcol) echo "$OTELCOL_VERSION" ;;
     *) echo "no pinned version for $1" >&2; exit 2 ;;
   esac
   exit 0
@@ -153,6 +155,19 @@ case "$tool" in
       *) echo "trivy: unsupported platform $platform" >&2; exit 1 ;;
     esac
     exec "$(fetch trivy "$v" "https://github.com/aquasecurity/trivy/releases/download/v$v/trivy_${v}_$a.tar.gz" "$sum" trivy)" "$@" ;;
+  otelcol)
+    # OpenTelemetry Collector (contrib distribution), to validate and run
+    # deploy/observability/collector. Deploy the collector image at this version.
+    if command -v otelcol-contrib >/dev/null; then exec otelcol-contrib "$@"; fi
+    v="$OTELCOL_VERSION"
+    case "$platform" in
+      Darwin.arm64)  a=darwin_arm64 sum=b7d9e47c0a09572eebc314ddebcea8773608bd3910d06164c57eb46bbc09adad ;;
+      Darwin.x86_64) a=darwin_amd64 sum=7cfc362e71824d6103b8a2486b04223e50268083f6519568eb399bfc2c4358cd ;;
+      Linux.x86_64)  a=linux_amd64  sum=928cb39c115d428c53211818b7e33cd8b26810b8896dc74e0bd13b8d1457c391 ;;
+      Linux.aarch64) a=linux_arm64  sum=595e0f99e24d6e161f6fb4a0deea28ac18c4b93c5a4ee482fd3c0f85cbf15582 ;;
+      *) exec docker run --rm -v "$root:/repo" -w /repo "otel/opentelemetry-collector-contrib:$v" "$@" ;;
+    esac
+    exec "$(fetch otelcol-contrib "$v" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$v/otelcol-contrib_${v}_$a.tar.gz" "$sum" otelcol-contrib)" "$@" ;;
   *)
     echo "unknown tool: $tool" >&2; exit 2 ;;
 esac
