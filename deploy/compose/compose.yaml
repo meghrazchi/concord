@@ -95,6 +95,36 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # S3-compatible object storage (ADR-005): one `weed server -s3` process.
+  # Not used by default (the core keeps blobs in Postgres); run
+  # `CONCORD_DEV_BLOB_DRIVER=s3 make dev` to store message content here.
+  # Without an S3 identity file SeaweedFS accepts any credentials: dev only.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.57
+    command: ["server", "-s3", "-s3.port=8333", "-dir=/data", "-volume.max=0", "-master.volumeSizeLimitMB=64"]
+    volumes:
+      - seaweeddata:/data
+    ports:
+      - "127.0.0.1:8333:8333"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  # One-shot: creates the dev bucket (idempotent), then exits.
+  seaweedfs-bucket:
+    image: chrislusf/seaweedfs:4.57
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        echo 's3.bucket.list' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 | grep -q 'concord-blobs' ||
+        echo 's3.bucket.create -name concord-blobs' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888
+    restart: "no"
+    depends_on:
+      seaweedfs: {condition: service_healthy}
+
   # One-shot: applies migrations as concord_migrator, then exits.
   migrate:
     <<: *service
@@ -116,7 +146,15 @@ services:
       CONCORD_SERVICE_NAME: concord-core
       CONCORD_STORE_DRIVER: postgres
       CONCORD_DATABASE_URL: postgres://concord_app:concord_app_dev@postgres:5432/concord?sslmode=disable
-      CONCORD_BLOB_DRIVER: postgres
+      # postgres by default; s3 stores content in SeaweedFS, encrypted with
+      # the dev keyring below (CONCORD_DEV_BLOB_DRIVER=s3 make dev).
+      CONCORD_BLOB_DRIVER: ${CONCORD_DEV_BLOB_DRIVER:-postgres}
+      CONCORD_S3_ENDPOINT: http://seaweedfs:8333
+      CONCORD_S3_BUCKET: concord-blobs
+      CONCORD_S3_PATH_STYLE: "true"
+      # DEV ONLY placeholder credentials (SeaweedFS runs without identities).
+      AWS_ACCESS_KEY_ID: concord-dev
+      AWS_SECRET_ACCESS_KEY: concord-dev-not-a-secret   # gitleaks:allow
       CONCORD_RATELIMIT_DRIVER: valkey
       CONCORD_VALKEY_URL: valkey://:valkey_dev_only@valkey:6379/0   # gitleaks:allow
       CONCORD_KEYS_DRIVER: local
@@ -157,6 +195,7 @@ services:
       valkey: {condition: service_healthy}
       mailpit: {condition: service_healthy}
       nats: {condition: service_healthy}
+      seaweedfs-bucket: {condition: service_completed_successfully}
       migrate: {condition: service_completed_successfully}
 
   concord-worker:
@@ -238,3 +277,4 @@ volumes:
   pgdata:
   valkeydata:
   natsdata:
+  seaweeddata:

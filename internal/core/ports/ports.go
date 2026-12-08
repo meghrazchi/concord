@@ -652,8 +652,9 @@ const MaxBlobKeyLength = 256
 
 // BlobStore keeps raw message content (assembled MIME) out of the ledger:
 // MessageStore records only metadata and model.Message.BlobKey points here.
-// Production uses S3-compatible object storage with server-side encryption;
-// the memory driver serves tests and local development. Blobs are immutable
+// Production uses S3-compatible object storage (content encrypted
+// client-side per blob) or PostgreSQL; the memory driver serves tests and
+// local development. Blobs are immutable
 // once written. The contract suite is porttest.RunBlobStoreSuite.
 //
 // Keys are chosen by the caller (the message ID for raw MIME), contain only

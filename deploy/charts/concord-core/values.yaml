@@ -29,6 +29,15 @@ env:
   # Public base URL of the edge's unsubscribe host, written into
   # List-Unsubscribe (with CONCORD_UNSUBSCRIBE_SECRETS); per environment.
   # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
+  # Raw message content in S3-compatible object storage (docs/OPERATIONS.md
+  # "Object storage"): SeaweedFS, AWS S3, R2 or MinIO. Content is encrypted
+  # client-side with CONCORD_KEYS_DRIVER, so a keys driver is required.
+  # CONCORD_BLOB_DRIVER: s3
+  # CONCORD_S3_ENDPOINT: https://seaweedfs-s3.storage.svc:8333   # empty for AWS S3
+  # CONCORD_S3_REGION: us-east-1
+  # CONCORD_S3_BUCKET: concord-blobs
+  # CONCORD_S3_PATH_STYLE: "true"   # SeaweedFS and MinIO
+  # CONCORD_S3_SSE: ""               # AES256 or aws:kms on AWS
   # MX hosts in MTA-STS policies and DNS plans.
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
   # Sending reputation (docs/DELIVERABILITY.md §4.7). Unset values take the
@@ -79,6 +88,15 @@ secretEnv: {}
 #  CONCORD_VALKEY_URL:
 #    secretName: concord-valkey
 #    key: url
+#  # Object storage credentials of CONCORD_BLOB_DRIVER=s3 (standard AWS
+#  # variables; omit both with IRSA, which uses the ServiceAccount's role
+#  # through serviceAccount.annotations eks.amazonaws.com/role-arn).
+#  AWS_ACCESS_KEY_ID:
+#    secretName: concord-s3
+#    key: access_key_id
+#  AWS_SECRET_ACCESS_KEY:
+#    secretName: concord-s3
+#    key: secret_access_key
 #  # Required with CONCORD_TRANSPORT_DRIVER=kumomta (signed VERP return paths).
 #  CONCORD_VERP_SECRETS:
 #    secretName: concord-verp
@@ -130,5 +148,6 @@ networkPolicy:
   # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
   # Customer webhooks and DNS provider automation (CONCORD_DNS_PROVIDERS:
   # api.cloudflare.com, api.hetzner.cloud) need HTTPS (443) egress to public
-  # addresses, never to cluster or metadata ranges.
+  # addresses, never to cluster or metadata ranges. CONCORD_BLOB_DRIVER=s3
+  # needs egress to the object store (SeaweedFS's S3 port, or 443).
   egress: []

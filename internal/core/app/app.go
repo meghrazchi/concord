@@ -10,7 +10,7 @@
 //	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats
 //	CONCORD_TRANSPORT_DRIVER  smtp (default) | kumomta (the core's next hop with inline or nats dispatch)
 //	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
-//	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
+//	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
 //	CONCORD_SCAN_DRIVER       noop (default) | clamd
 //	CONCORD_DNS_PROVIDERS     cloudflare,hetzner (default) | memory | empty (disabled)
@@ -45,10 +45,12 @@ import (
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
 	blobpg "github.com/meghrazchi/concord/internal/core/blob/postgres"
+	blobs3 "github.com/meghrazchi/concord/internal/core/blob/s3"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
@@ -84,7 +86,7 @@ var (
 	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
 	resolverDrivers  = []string{resolverSystem, resolverStatic}
 	scanDrivers      = []string{scanNoop, scanClamd}
-	blobDrivers      = []string{blobmemory.Name, blobpg.Name, "s3"}
+	blobDrivers      = []string{blobmemory.Name, blobpg.Name, blobs3.Name}
 	transportDrivers = []string{transportSMTP, kumomta.Name}
 )
 
@@ -115,6 +117,8 @@ type Config struct {
 	// BlobDriver selects the BlobStore for raw message content
 	// (CONCORD_BLOB_DRIVER).
 	BlobDriver string `env:"BLOB_DRIVER" envDefault:"memory"`
+	// S3Env holds the variables of CONCORD_BLOB_DRIVER=s3.
+	S3Env
 	// ResolverDriver selects the DNS Resolver (CONCORD_RESOLVER_DRIVER).
 	ResolverDriver string `env:"RESOLVER_DRIVER" envDefault:"system"`
 	// ResolverServer is an optional host:port of the recursive resolver
@@ -418,6 +422,70 @@ type Config struct {
 	DatabaseConnectTimeout time.Duration `env:"DATABASE_CONNECT_TIMEOUT" envDefault:"5s"`
 }
 
+// S3Env configures CONCORD_BLOB_DRIVER=s3 (CONCORD_S3_*). Credentials
+// come from the standard AWS variables (AWS_ACCESS_KEY_ID,
+// AWS_SECRET_ACCESS_KEY, AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN for
+// IRSA), never from CONCORD_ variables, and are never logged.
+type S3Env struct {
+	// S3Endpoint is the S3 API base URL (CONCORD_S3_ENDPOINT); empty uses
+	// AWS S3. https is required when CONCORD_ENV=prod.
+	S3Endpoint string `env:"S3_ENDPOINT"`
+	// S3Region signs the requests (CONCORD_S3_REGION).
+	S3Region string `env:"S3_REGION" envDefault:"us-east-1"`
+	// S3Bucket holds the message content (CONCORD_S3_BUCKET).
+	S3Bucket string `env:"S3_BUCKET"`
+	// S3PathStyle uses path-style addressing (CONCORD_S3_PATH_STYLE;
+	// SeaweedFS and MinIO need it).
+	S3PathStyle bool `env:"S3_PATH_STYLE"`
+	// S3SSE requests server-side encryption on top of the client-side
+	// envelope (CONCORD_S3_SSE: empty, AES256 or aws:kms).
+	S3SSE string `env:"S3_SSE"`
+	// S3SSEKMSKeyID is the KMS key of aws:kms (CONCORD_S3_SSE_KMS_KEY_ID).
+	S3SSEKMSKeyID string `env:"S3_SSE_KMS_KEY_ID"`
+	// S3Timeout bounds one blob call with its retries (CONCORD_S3_TIMEOUT).
+	S3Timeout time.Duration `env:"S3_TIMEOUT" envDefault:"30s"`
+	// S3MaxAttempts bounds the attempts of one request
+	// (CONCORD_S3_MAX_ATTEMPTS, 1 to 10).
+	S3MaxAttempts int `env:"S3_MAX_ATTEMPTS" envDefault:"3"`
+}
+
+// s3Config is the configuration of the s3 blob driver.
+func (c *Config) s3Config() blobs3.Config {
+	return blobs3.Config{
+		Endpoint: c.S3Endpoint, Region: c.S3Region, Bucket: c.S3Bucket, PathStyle: c.S3PathStyle,
+		SSE: c.S3SSE, SSEKMSKeyID: c.S3SSEKMSKeyID, Timeout: c.S3Timeout, MaxAttempts: c.S3MaxAttempts,
+	}
+}
+
+// validateS3 checks the CONCORD_S3_* variables when the s3 blob driver is
+// selected. Messages never include the endpoint.
+func (c *Config) validateS3() []error {
+	if c.BlobDriver != blobs3.Name {
+		return nil
+	}
+	var errs []error
+	if c.KeysDriver == "" {
+		errs = append(errs, config.Invalid("KEYS_DRIVER", "is required when CONCORD_BLOB_DRIVER=s3 (content is encrypted before upload)"))
+	}
+	if strings.TrimSpace(c.S3Bucket) == "" {
+		errs = append(errs, config.Invalid("S3_BUCKET", "is required when CONCORD_BLOB_DRIVER=s3"))
+	}
+	if c.S3Timeout <= 0 {
+		errs = append(errs, config.Invalid("S3_TIMEOUT", "must be positive"))
+	}
+	if c.Env == config.EnvProd && c.S3Endpoint != "" && !strings.HasPrefix(strings.ToLower(c.S3Endpoint), "https://") {
+		errs = append(errs, config.Invalid("S3_ENDPOINT", "must use https when CONCORD_ENV=prod"))
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	var ve *model.ValidationError
+	if err := c.s3Config().Validate(); errors.As(err, &ve) {
+		errs = append(errs, config.Invalid(strings.ToUpper(ve.Field), ve.Reason))
+	}
+	return errs
+}
+
 // reconcileConfig is the DNS reconciler configuration (zero fields take the
 // defaults).
 func (c *Config) reconcileConfig() domain.ReconcileConfig {
@@ -650,6 +718,7 @@ func (c *Config) Validate() error {
 	}
 	errs = append(errs, c.validateDatabase()...)
 	errs = append(errs, c.validateValkey()...)
+	errs = append(errs, c.validateS3()...)
 	errs = append(errs, c.validateServices()...)
 	errs = append(errs, c.validateReconcile()...)
 	errs = append(errs, c.validateConsole()...)
@@ -875,6 +944,9 @@ type Drivers struct {
 	Keys ports.KeyManager
 	// Blobs stores raw message content.
 	Blobs ports.BlobStore
+	// BlobPinger checks an object-storage blob backend; nil when the blobs
+	// share the store's backend (postgres) or have none (memory).
+	BlobPinger ports.Pinger
 	// Resolver answers DNS queries for domain verification.
 	Resolver ports.Resolver
 	// DNSProviders opens customer DNS provider clients; nil when
@@ -897,7 +969,13 @@ type Drivers struct {
 // receives driver connection events). The postgres drivers share
 // one pool, opened lazily (an unreachable server fails /readyz, not Build)
 // and closed by Drivers.Close.
-func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err error) {
+func Build(ctx context.Context, cfg Config, logger *slog.Logger) (Drivers, error) {
+	return build(ctx, cfg, logger, nil)
+}
+
+// build is Build with the meter of the drivers that record their own
+// metrics (nil records nothing).
+func build(ctx context.Context, cfg Config, logger *slog.Logger, meter metric.Meter) (d Drivers, err error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
@@ -933,7 +1011,7 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 	if d.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
 		return Drivers{}, err
 	}
-	if d.Blobs, err = buildBlobs(cfg.BlobDriver, pool); err != nil {
+	if err := d.addBlobs(ctx, cfg, pool, meter); err != nil {
 		return Drivers{}, err
 	}
 	if d.Resolver, err = buildResolver(cfg); err != nil {
@@ -1058,17 +1136,31 @@ func buildScanner(cfg Config) (ports.Scanner, error) {
 	return nil, fmt.Errorf("CONCORD_SCAN_DRIVER=%q: unknown driver", cfg.ScanDriver)
 }
 
-func buildBlobs(name string, pool *pgxpool.Pool) (ports.BlobStore, error) {
-	switch name {
+// addBlobs sets d.Blobs (and, for s3, d.BlobPinger). It needs d.Keys: the
+// s3 driver encrypts content before upload.
+func (d *Drivers) addBlobs(ctx context.Context, cfg Config, pool *pgxpool.Pool, meter metric.Meter) error {
+	switch name := cfg.BlobDriver; name {
 	case blobmemory.Name:
-		return blobmemory.New(), nil
+		d.Blobs = blobmemory.New()
+		return nil
 	case blobpg.Name:
-		return blobpg.New(pool, clock.Real{}, 0), nil
+		d.Blobs = blobpg.New(pool, clock.Real{}, 0)
+		return nil
+	case blobs3.Name:
+		if d.Keys == nil {
+			return errors.New("CONCORD_BLOB_DRIVER=s3: CONCORD_KEYS_DRIVER is required (content is encrypted before upload)")
+		}
+		s, err := blobs3.New(ctx, cfg.s3Config(), d.Keys, meter)
+		if err != nil {
+			return fmt.Errorf("CONCORD_S3_*: %w", err)
+		}
+		d.Blobs, d.BlobPinger = s, s
+		return nil
+	case "":
+		return errors.New("CONCORD_BLOB_DRIVER: a driver is required")
+	default:
+		return fmt.Errorf("CONCORD_BLOB_DRIVER=%q: unknown driver", name)
 	}
-	if err := checkPlanned("CONCORD_BLOB_DRIVER", name, blobDrivers); err != nil {
-		return nil, err
-	}
-	return nil, errors.New("CONCORD_BLOB_DRIVER: a driver is required")
 }
 
 func buildStores(_ context.Context, cfg Config, pool *pgxpool.Pool) (ports.Stores, ports.Transactor, ports.Pinger, ports.EgressStore, error) {
@@ -1103,16 +1195,18 @@ func checkPlanned(variable, name string, planned []string) error {
 // stops them before the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
-		d, err := Build(ctx, cfg, deps.Logger)
+		var meter metric.Meter
+		if deps.Telemetry != nil {
+			meter = deps.Telemetry.Meter(ServiceName)
+		}
+		d, err := build(ctx, cfg, deps.Logger, meter)
 		if err != nil {
 			return nil, err
 		}
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
 		}
-		if deps.Telemetry != nil {
-			d.Meter = deps.Telemetry.Meter(ServiceName)
-		}
+		d.Meter = meter
 		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
 			return fail(fmt.Errorf("app: %w", err))
 		}
@@ -1121,6 +1215,14 @@ func Setup(cfg Config) service.Setup {
 			// on their own. Gating readiness on it would remove every core
 			// pod from the Service during a Valkey outage (ARCHITECTURE §6).
 			if err := deps.Health.RegisterAdvisory("ratelimit", d.RateLimiterPinger.Ping); err != nil {
+				return fail(fmt.Errorf("app: %w", err))
+			}
+		}
+		if d.BlobPinger != nil {
+			// Advisory, like the rate limiter: only sends and deliveries need
+			// the object store, and they fail with retryable errors on their
+			// own; everything else the core serves keeps working.
+			if err := deps.Health.RegisterAdvisory("blobs", d.BlobPinger.Ping); err != nil {
 				return fail(fmt.Errorf("app: %w", err))
 			}
 		}
