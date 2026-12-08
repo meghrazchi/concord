@@ -1,0 +1,421 @@
+# VictoriaMetrics (ADR-024): the operator, a replicated VMCluster, vmagent,
+# vmalert and Alertmanager, plus kube-state-metrics. Every object is named
+# after fullnameOverride "vmcluster", so the operator creates the Services
+# the consumers address:
+#   vmselect-vmcluster:8481       Prometheus API (/select/0/prometheus) of the
+#                                 canary ClusterAnalysisTemplates
+#                                 (concord-platform analysis.prometheusAddress),
+#                                 KEDA (concord-worker keda.prometheus) and
+#                                 Grafana (grafana.values.yaml)
+#   vminsert-vmcluster:8480       remote write of vmagent and vmalert
+#   vmalertmanager-vmcluster:9093 Alertmanager (one notifier per replica)
+# scripts/helm-lint.sh fails when a consumer names a Service that no chart
+# or operator object of the environment renders.
+#
+# vmagent scrapes what deploy/observability declares in Prometheus CRDs
+# (PodMonitor, Probe); the operator converts them, and the PrometheusRules,
+# into its own objects, which vmalert evaluates. Nothing here is fetched at
+# deploy time (no sync job, default rules or dashboards): the only alerts are
+# the ones in deploy/observability (docs/OPERATIONS.md §1).
+fullnameOverride: vmcluster
+# Argo CD sets the release name to the Application name; the scrape objects
+# of the subcharts select on it.
+argocdReleaseOverride: victoria-metrics
+
+victoria-metrics-operator:
+  enabled: true
+  fullnameOverride: vm-operator
+  replicaCount: 2
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  operator:
+    # PodMonitor, Probe, ServiceMonitor and PrometheusRule become VMPodScrape,
+    # VMProbe, VMServiceScrape and VMRule.
+    disable_prometheus_converter: false
+    enable_converter_ownership: true
+  env:
+    # Every pod the operator creates runs non-root with a read-only root
+    # filesystem, no privilege escalation, no capabilities and RuntimeDefault
+    # seccomp, unless its CR overrides it.
+    - name: VM_ENABLESTRICTSECURITY
+      value: "true"
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  crds:
+    plain: true
+    # The cleanup hook deletes the CRDs (and with them every VM object) when
+    # the chart is removed; Argo CD prunes nothing of the kind.
+    cleanup:
+      enabled: false
+
+# Fetches dashboards and rules from the internet at deploy time: off. The
+# dashboards and rules are this repository's.
+syncJob:
+  enabled: false
+defaultDashboards:
+  enabled: false
+defaultRules:
+  create: false
+
+vmsingle:
+  enabled: false
+
+vmcluster:
+  enabled: true
+  spec:
+    # Metrics are kept 13 months (docs/COMPLIANCE.md §3, docs/OPERATIONS.md
+    # §3); a number without a unit is months.
+    retentionPeriod: "13"
+    # Every sample on two vmstorage nodes in different zones: one node or
+    # zone can be lost without a gap.
+    replicationFactor: 2
+    useStrictSecurity: true
+    vmstorage:
+      replicaCount: 3
+      storageDataPath: /vm-data
+      storage:
+        volumeClaimTemplate:
+          spec:
+            resources:
+              requests:
+                storage: 100Gi
+      extraArgs:
+        # vmagent runs two replicas that scrape the same targets.
+        dedup.minScrapeInterval: 30s
+      resources:
+        requests:
+          cpu: 500m
+          memory: 2Gi
+        limits:
+          memory: 4Gi
+      podDisruptionBudget:
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: vmstorage, app.kubernetes.io/instance: vmcluster}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: vmstorage, app.kubernetes.io/instance: vmcluster}
+    vmselect:
+      enabled: true
+      port: "8481"
+      replicaCount: 2
+      cacheMountPath: /select-cache
+      storage:
+        volumeClaimTemplate:
+          spec:
+            resources:
+              requests:
+                storage: 2Gi
+      extraArgs:
+        # Must equal vmstorage's: the replicated, double-scraped samples are
+        # merged at query time.
+        dedup.minScrapeInterval: 30s
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          memory: 2Gi
+      podDisruptionBudget:
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: vmselect, app.kubernetes.io/instance: vmcluster}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: vmselect, app.kubernetes.io/instance: vmcluster}
+    vminsert:
+      enabled: true
+      port: "8480"
+      replicaCount: 2
+      resources:
+        requests:
+          cpu: 250m
+          memory: 256Mi
+        limits:
+          memory: 1Gi
+      podDisruptionBudget:
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: vminsert, app.kubernetes.io/instance: vmcluster}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: vminsert, app.kubernetes.io/instance: vmcluster}
+
+vmagent:
+  enabled: true
+  spec:
+    # Two replicas scrape every target; vmstorage and vmselect deduplicate.
+    replicaCount: 2
+    scrapeInterval: 30s
+    selectAllByDefault: true
+    useStrictSecurity: true
+    extraArgs:
+      promscrape.streamParse: "true"
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
+    podDisruptionBudget:
+      maxUnavailable: 1
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels: {app.kubernetes.io/name: vmagent, app.kubernetes.io/instance: vmcluster}
+
+vmalert:
+  enabled: true
+  spec:
+    # Both replicas evaluate every rule and notify every Alertmanager, which
+    # deduplicate; one replica is enough to alert.
+    replicaCount: 2
+    evaluationInterval: 30s
+    selectAllByDefault: true
+    useStrictSecurity: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 512Mi
+    podDisruptionBudget:
+      maxUnavailable: 1
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels: {app.kubernetes.io/name: vmalert, app.kubernetes.io/instance: vmcluster}
+
+# Alertmanager: three replicas in one gossip cluster (the operator lists the
+# peers), so a notification goes out once while any replica lives. Routing
+# follows docs/OPERATIONS.md §1. Receivers' URLs are files of the
+# alertmanager-receivers Secret (an ExternalSecret of OpenBao
+# concord/monitoring/alertmanager, deploy/gitops/observability), mounted at
+# /etc/vm/secrets/alertmanager-receivers: none is in Git.
+alertmanager:
+  enabled: true
+  monzoTemplate:
+    enabled: false
+  spec:
+    replicaCount: 3
+    useStrictSecurity: true
+    secrets: [alertmanager-receivers]
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+    podDisruptionBudget:
+      maxUnavailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels: {app.kubernetes.io/name: vmalertmanager, app.kubernetes.io/instance: vmcluster}
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels: {app.kubernetes.io/name: vmalertmanager, app.kubernetes.io/instance: vmcluster}
+  useManagedConfig: false
+  config:
+    # Business hours for P2 pages, in UTC (08:00 to 18:00 Central European
+    # Time in winter).
+    time_intervals:
+      - name: business-hours
+        time_intervals:
+          - weekdays: ["monday:friday"]
+            times:
+              - start_time: "07:00"
+                end_time: "17:00"
+    route:
+      # Anything no route below takes (an alert without priority) opens a
+      # ticket; scripts/check-observability.sh makes every Concord alert carry
+      # one.
+      receiver: ticket
+      group_by: [alertname, priority, job, sloth_service, sloth_slo]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      routes:
+        # Dead man's switch: always firing; the heartbeat service pages when
+        # it stops arriving (docs/runbooks/monitoring-down.md).
+        - receiver: heartbeat
+          matchers: ['alertname="Watchdog"']
+          group_by: [alertname]
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 1m
+        # P1: page the primary around the clock and post to the incident
+        # channel. The pager escalates to the secondary.
+        - receiver: page-p1
+          matchers: ['priority="P1"']
+          group_wait: 10s
+          repeat_interval: 1h
+        # P2: page during business hours, a ticket otherwise.
+        - receiver: ticket
+          matchers: ['priority="P2"']
+          mute_time_intervals: [business-hours]
+          continue: true
+        - receiver: page-p2
+          matchers: ['priority="P2"']
+          active_time_intervals: [business-hours]
+          repeat_interval: 4h
+        # P3: a ticket for the next working day.
+        - receiver: ticket
+          matchers: ['priority="P3"']
+          repeat_interval: 24h
+        # Without a priority, severity decides: critical pages.
+        - receiver: page-p1
+          matchers: ['severity="critical"']
+    inhibit_rules:
+      # A service that is down explains its own instances, restarts and the
+      # rest of its alerts that carry its job label.
+      - source_matchers: ['alertname="ConcordServiceDown"']
+        target_matchers: ['alertname!="ConcordServiceDown"', 'alertname!="Watchdog"']
+        equal: [job]
+      # ... and its SLO burns (Sloth labels them sloth_service) and synthetic
+      # probes, which name the service differently.
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-api"']
+        target_matchers: ['sloth_service="concord-api"']
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-api"']
+        target_matchers: ['alertname=~"ConcordProbeAPI.*"']
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-smtp"']
+        target_matchers: ['sloth_service="concord-smtp"']
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-smtp"']
+        target_matchers: ['alertname="ConcordProbeSMTPFailing"']
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-mcp"']
+        target_matchers: ['sloth_service="concord-mcp"']
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-mcp"']
+        target_matchers: ['alertname="ConcordProbeMCPFailing"']
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-core"']
+        target_matchers: ['sloth_service="concord-core"']
+      - source_matchers: ['alertname="ConcordServiceDown"', 'job="concord-worker"']
+        target_matchers: ['sloth_service="concord-worker"']
+      # PostgreSQL down explains its replication lag.
+      - source_matchers: ['alertname="ConcordPostgresDown"']
+        target_matchers: ['alertname="ConcordPostgresReplicationLag"']
+      # A page silences the ticket of the same alert (Sloth's page and ticket
+      # windows share the alert name).
+      - source_matchers: ['severity="critical"']
+        target_matchers: ['severity="warning"']
+        equal: [alertname, job, sloth_id]
+    receivers:
+      - name: heartbeat
+        webhook_configs:
+          - url_file: /etc/vm/secrets/alertmanager-receivers/heartbeat_url
+            send_resolved: false
+      - name: page-p1
+        webhook_configs:
+          - url_file: /etc/vm/secrets/alertmanager-receivers/pager_url
+            send_resolved: true
+          - url_file: /etc/vm/secrets/alertmanager-receivers/incident_chat_url
+            send_resolved: true
+      - name: page-p2
+        webhook_configs:
+          - url_file: /etc/vm/secrets/alertmanager-receivers/pager_url
+            send_resolved: true
+      - name: ticket
+        webhook_configs:
+          - url_file: /etc/vm/secrets/alertmanager-receivers/ticket_url
+            send_resolved: true
+
+# Grafana is its own Application (grafana.values.yaml).
+grafana:
+  enabled: false
+defaultDatasources:
+  grafanaOperator:
+    enabled: false
+
+kube-state-metrics:
+  enabled: true
+  fullnameOverride: kube-state-metrics
+  replicas: 2
+  podDisruptionBudget:
+    maxUnavailable: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  securityContext:
+    enabled: true
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+
+# The node exporter needs the host's network, PID namespace and root
+# filesystem; no rule or dashboard reads node_ metrics, so it is not run.
+prometheus-node-exporter:
+  enabled: false
+
+# Scrapes of the cluster itself. Talos binds the control-plane components to
+# localhost and Cilium replaces kube-proxy: only the API server, the kubelets
+# (cAdvisor) and kube-state-metrics are scraped.
+kubelet:
+  enabled: true
+kubeApiServer:
+  enabled: true
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeDns:
+  enabled: false
+coreDns:
+  enabled: false
