@@ -42,17 +42,73 @@ Evaluated by `internal/core/policy` on **every** message from every path (REST, 
 | 6 | Quota and rate limits (credential, org, domain, warmup cap per pool and ISP family, §4.2) | `QUOTA_EXCEEDED` / `RATE_LIMITED` | `451 4.7.1` |
 | 7 | Circuit breakers closed for the organization's stream, the domain's stream and the volume hold; half-open subjects limited to a reduced hourly rate (§4.7) | `SENDING_PAUSED` | `451 4.7.1` |
 | 8 | Attachments clean (ClamAV + magic bytes + bomb checks) | `MALWARE_DETECTED` | `554 5.7.1` |
-| 9 | Content lint (see §3) | `CONTENT_REJECTED` | `550 5.7.1` |
+| 9 | Content lint score below the tier's reject score (§3) | `CONTENT_REJECTED` | `550 5.7.1` |
 | 10 | Marketing only: unsubscribe headers, physical address, consent provenance | `COMPLIANCE_MISSING` | `550 5.7.1` |
-| 11 | Probation tenants: Rspamd score < 5, URL reputation (Spamhaus DBL, Safe Browsing) | `SPAM_SCORE_TOO_HIGH` | `550 5.7.1` |
+| 11 | Probation tenants, when `CONCORD_CONTENT_SCORER_DRIVER=rspamd`: Rspamd score < 5 (§3.3; fails closed with `UNAVAILABLE`). URL reputation (Spamhaus DBL, Safe Browsing) is not built yet | `SPAM_SCORE_TOO_HIGH` | `550 5.7.1` |
 
-## 3. Content rules (template lint, also run in CI on stored templates)
+## 3. Content rules (policy v2)
 
-- A `text/plain` alternative is required. HTML must be under 102 KB (Gmail clips larger messages).
-- No URL shorteners, no IP-literal URLs, no link text that shows a different domain than its `href`, no `javascript:`, forms, or embedded scripts.
-- The image-to-text ratio is bounded, and every `<img>` needs `alt`.
-- Tracking domains must be the customer's own CNAME (`links.<domain>`), never a shared domain.
-- Rspamd score is computed in sandbox mode for every new template version and shown in the console and the `templates.validate` MCP tool.
+Every outbound message passes a built-in, deterministic content lint (`internal/core/policy/contentlint`, pure Go, no network). Each rule has a stable code, a weight and a fix; the **score** is the sum of the weights of the rules that fire (a rule counts once however often it fires). Codes are part of the public API: `CONTENT_REJECTED` problems list them in `content_rules` and never echo the content.
+
+| Rule | Weight | Finds | Fix |
+| :--- | ---: | :--- | :--- |
+| `DANGEROUS_ATTACHMENT` | 10 | An attachment is an executable, script or macro-enabled Office file. | Remove the attachment and link to the file on your own site instead; send documents as PDF or macro-free Office files. |
+| `DANGEROUS_URL_SCHEME` | 5 | A link or image uses a javascript:, vbscript: or data: URL. | Use only https:// (or mailto:) links; mail clients block script URLs and filters treat them as phishing. |
+| `HTML_SCRIPT` | 5 | The HTML contains a script element or an event-handler attribute (onclick, onload, ...). | Remove scripts and on* attributes: no mail client runs them and filters treat them as an attack. |
+| `LINK_DOMAIN_MISMATCH` | 4 | A link's visible text shows a different domain than the address it opens. | Make the link text match the link target, or use descriptive text instead of a web address. |
+| `FROM_NAME_SPOOF` | 4 | The From display name contains an e-mail address on another domain than the sender. | Use a plain name (for example "Acme Billing") as the display name, never an address. |
+| `MIXED_SCRIPT_DOMAIN` | 4 | A link domain mixes writing systems (for example Latin and Cyrillic look-alike letters). | Link only to your own domains, written in a single script. |
+| `URL_SHORTENER` | 3 | A link goes through a public URL shortener. | Link directly to the destination, or use a tracking domain of your own (links.&lt;your domain&gt;). |
+| `IP_LITERAL_URL` | 3 | A link points to a raw IP address instead of a domain. | Link to a domain name you own. |
+| `HTML_FORM` | 3 | The HTML contains a form or form controls. | Remove the form and link to a page on your site where the recipient can fill it in. |
+| `HTML_EMBED` | 3 | The HTML embeds an iframe, frame, object, embed or applet. | Remove embedded content; link to it instead. |
+| `HIDDEN_LINK` | 3 | A link sits inside content hidden with CSS (display:none, visibility:hidden, zero size or opacity). | Remove hidden links; every link must be visible to the reader. |
+| `IMAGE_ONLY` | 3 | The HTML is (almost) only images, with very little text. | Add the message as real text next to the images; filters cannot read text inside images. |
+| `CONTENT_TOO_COMPLEX` | 3 | Part of the message exceeds the lint's limits (parts, nesting, size or links) and could not be checked. | Simplify the message: fewer MIME parts, less nesting, less HTML and fewer links. |
+| `HTML_NO_TEXT_PART` | 2 | The HTML message has no text/plain alternative. | Add a text/plain part (multipart/alternative); the REST API and MCP tools generate one when text is empty. |
+| `ZERO_WIDTH_TEXT` | 2 | The subject or text contains invisible zero-width characters. | Remove zero-width characters; filters treat them as obfuscation. |
+| `TRACKING_PIXEL_ONLY` | 2 | The HTML body contains nothing but a tracking pixel. | Add real content to the message. |
+| `MIME_MALFORMED` | 2 | The MIME structure of the message cannot be parsed. | Build the message with a standard MIME library (multipart boundaries, Content-Type and Content-Transfer-Encoding). |
+| `SUBJECT_ALL_CAPS` | 1.5 | The subject is written mostly in capital letters. | Write the subject in sentence case. |
+| `HTML_TOO_LARGE` | 1 | An HTML part is larger than 102 KB; Gmail clips it and hides the rest. | Shrink the HTML below 102 KB: inline less CSS, remove comments and unused markup. |
+| `SUBJECT_EXCLAMATION` | 1 | The subject repeats exclamation marks. | Use at most one exclamation mark in the subject. |
+| `LOW_TEXT_IMAGE_RATIO` | 1 | The HTML has little text for the number of images it shows. | Add more text, or use fewer images. |
+| `MISSING_DATE` | 1 | The message has no Date header. | Add a Date header (RFC 5322); the REST API adds one automatically. |
+| `DATE_INVALID` | 1 | The Date header cannot be parsed or is more than a day away from now. | Set the Date header to the current time in RFC 5322 format. |
+| `MISSING_MESSAGE_ID` | 1 | The message has no Message-ID header. | Add a Message-ID header on your sending domain; the REST API adds one automatically. |
+| `MESSAGE_ID_MISMATCH` | 0.5 | The Message-ID is malformed or not on the sending domain. | Generate Message-IDs as <unique@your sending domain>. |
+| `IMAGE_NO_ALT` | 0.5 | An image has no alt text. | Give every image an alt attribute describing it. |
+
+### 3.1 Thresholds by trust tier
+
+| Score | `probation` | `verified`, `enterprise_dedicated` |
+| :--- | :--- | :--- |
+| below `CONCORD_CONTENT_WARN_SCORE` (3) | sent | sent |
+| warn score up to below the reject score | sent from the probation pool with the `content_lint` warning | sent with the `content_lint` warning, rules logged |
+| from `CONCORD_CONTENT_REJECT_SCORE` (5) | refused, `CONTENT_REJECTED` | sent with the `content_lint` warning |
+| from `CONCORD_CONTENT_REJECT_SCORE_ESTABLISHED` (10) | refused | refused, `CONTENT_REJECTED` |
+
+Probation mail always leaves from the probation pool (§4.1), so a warned probation message never reaches the shared `tx` or `mkt` pools; refusing every warn-band message would block ordinary first sends, so ADR-023's stricter treatment of probation is the lower reject score. A weight of 10 (`DANGEROUS_ATTACHMENT`) refuses on every tier, 5 refuses on probation only, 3 warns.
+
+**Sandbox.** Messages sent with a `concord_test_` key pass the same gates with the same thresholds, so a sandbox send predicts the live result. The lint runs before the malware scan and the limiters, so a refused message never uses quota.
+
+### 3.2 Bounds
+
+The lint parses at most 100 MIME parts, 8 levels of nesting, 2 MiB of HTML and 1 MiB of text per part, 200,000 HTML tokens, 256 levels of elements and 2,000 links; beyond a bound it stops and reports `CONTENT_TOO_COMPLEX` instead of failing open. A malformed message is a finding (`MIME_MALFORMED`), never an error. A 50 KB message takes about 1 ms (`BenchmarkLint`; budget p99 < 5 ms), the parser is fuzzed (`FuzzLint`, `FuzzHTML`).
+
+### 3.3 External spam score (optional)
+
+With `CONCORD_CONTENT_SCORER_DRIVER=rspamd` the core also asks Rspamd (`/checkv2`, `CONCORD_RSPAMD_URL`) for a score after the malware scan (gate `spam_score`). Off by default. Probation mail at or above `CONCORD_SPAM_REJECT_SCORE` (5) is refused with `SPAM_SCORE_TOO_HIGH`, from `CONCORD_SPAM_WARN_SCORE` (3) it is warned (`spam_score`). For probation the gate fails closed: when Rspamd is unreachable or its circuit breaker is open, the message is refused with `UNAVAILABLE` (retry). With `CONCORD_SPAM_SCORE_ALL_TIERS=true` established tenants are scored too, but only warned, and while Rspamd is unavailable they are sent on the built-in lint alone with the `spam_score_unavailable` warning. Calls are bounded by `CONCORD_RSPAMD_TIMEOUT` (2 s) and the message size; after 5 consecutive failures the driver fails fast for 30 s.
+
+### 3.4 Checking a draft
+
+`POST /v1/messages/lint`, `MessageService.LintMessage`, the MCP tool `messages.lint` and `Client.Lint` return the score, the verdict the send would get and every finding with its fix, without sending ([API.md §3](./API.md#3-sending)).
+
+### 3.5 Metrics
+
+`concord_content_lint_findings_total{rule}`, `concord_content_lint_verdicts_total{verdict,tier}`, `concord_content_spam_verdicts_total{verdict,tier}` and `concord_content_lint_duration_seconds`, with no organization label. Only sends are counted, not lint requests.
+
+Tracking domains must be the customer's own CNAME (`links.<domain>`), never a shared domain.
 
 ---
 
