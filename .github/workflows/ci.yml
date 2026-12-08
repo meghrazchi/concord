@@ -204,7 +204,12 @@ jobs:
         with: { go-version-file: go.mod }
       - name: Integration tests (testcontainers)
         env:
-          TESTCONTAINERS_RYUK_DISABLED: 'false'
+          # No reaper on CI runners: the runner is discarded after the job,
+          # so nothing outlives it, and with -p 4 several packages start a
+          # reaper at once and race ("wait for reaper: unexpected container
+          # status removing" failed a run that tested nothing). Developer
+          # machines keep the reaper (the default), where cleanup matters.
+          TESTCONTAINERS_RYUK_DISABLED: 'true'
         run: |
           go test -tags=integration -race -count=1 -p 4 \
             -covermode=atomic -coverpkg=./... -coverprofile=integration.cov ./...
