@@ -1,1 +1,0 @@
-- Search is confined to the caller's organization and readable mailboxes by a Meilisearch tenant token that a query cannot widen, and user input reaches filters only as escaped typed values (docs/THREAT_MODEL.md T43).
