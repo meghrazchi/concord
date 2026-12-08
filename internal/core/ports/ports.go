@@ -604,6 +604,78 @@ type DNSConnectionStore interface {
 	ReleaseDNSApplyLease(ctx context.Context, orgID model.OrgID, domainID model.DomainID, holder string) error
 }
 
+// InboxStore persists the inbox desired state (docs/INBOX.md, PLAN.md
+// Phase 4): per-domain inbound settings, mailboxes, aliases and inbound
+// routes. Every address of a domain (a mailbox's or an alias's local part,
+// or the catch-all "*") belongs to at most one mailbox or alias: a create
+// that would reuse one is ErrConflict. Every method is tenant-scoped except
+// ListInboundDomains, a platform read for the reconciler. The contract
+// suite is porttest.RunInboxStoreSuite.
+type InboxStore interface {
+	// GetInboundSettings returns a domain's settings. Errors: ErrNotFound
+	// when the domain has none (it never enabled inbound mail) or is not
+	// orgID's.
+	GetInboundSettings(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.InboundSettings, error)
+	// PutInboundSettings creates or replaces a domain's settings
+	// (model.CheckInboundSettings). Errors: ErrNotFound when the domain is
+	// not orgID's; ErrInvalid.
+	PutInboundSettings(ctx context.Context, orgID model.OrgID, s model.InboundSettings) error
+	// ListInboundDomains lists the domains with inbound mail enabled on
+	// shard, across organizations (one organization inside InTenantTx),
+	// ordered by domain ID, starting after the domain ID after (empty for
+	// the first page), at most limit (1..1000) of them. A platform read.
+	ListInboundDomains(ctx context.Context, shard string, after model.DomainID, limit int) ([]model.InboundDomain, error)
+
+	// CreateMailbox stores a new mailbox (model.CheckMailbox). Errors:
+	// ErrConflict when the ID or the address is taken; ErrNotFound when the
+	// domain is not orgID's; ErrInvalid.
+	CreateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) error
+	// GetMailbox returns a mailbox of a domain. Errors: ErrNotFound.
+	GetMailbox(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.MailboxID) (model.Mailbox, error)
+	// GetMailboxByLocalPart returns the mailbox with a canonical local part.
+	// Errors: ErrNotFound.
+	GetMailboxByLocalPart(ctx context.Context, orgID model.OrgID, domainID model.DomainID, localPart string) (model.Mailbox, error)
+	// ListMailboxes lists a domain's mailboxes, newest first.
+	ListMailboxes(ctx context.Context, orgID model.OrgID, domainID model.DomainID, page model.PageRequest) (model.Page[model.Mailbox], error)
+	// UpdateMailbox replaces the quota, owner and active flag of a mailbox,
+	// sets its status to provisioning (no reason) and UpdatedAt to
+	// m.UpdatedAt, and returns it. Other fields of m are ignored. Errors:
+	// ErrNotFound; ErrInvalid.
+	UpdateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) (model.Mailbox, error)
+	// SetMailboxStatus records a reconcile outcome when the mailbox's
+	// UpdatedAt equals r.ObservedUpdatedAt and reports whether it did. It
+	// never moves UpdatedAt. Errors: ErrNotFound; ErrInvalid.
+	SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model.MailboxID, r model.MailboxStatusReport) (bool, error)
+	// DeleteMailbox deletes a mailbox and frees its address. Errors:
+	// ErrNotFound.
+	DeleteMailbox(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.MailboxID) error
+
+	// CreateAlias stores a new alias (model.CheckAlias). Errors as
+	// CreateMailbox.
+	CreateAlias(ctx context.Context, orgID model.OrgID, a model.Alias) error
+	// GetAliasByLocalPart returns the alias with a canonical local part (or
+	// "*"). Errors: ErrNotFound.
+	GetAliasByLocalPart(ctx context.Context, orgID model.OrgID, domainID model.DomainID, localPart string) (model.Alias, error)
+	// ListAliases lists a domain's aliases, newest first.
+	ListAliases(ctx context.Context, orgID model.OrgID, domainID model.DomainID, page model.PageRequest) (model.Page[model.Alias], error)
+	// DeleteAlias deletes an alias and frees its address. Errors:
+	// ErrNotFound.
+	DeleteAlias(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.AliasID) error
+
+	// CreateInboundRoute stores a new route (model.CheckInboundRoute).
+	// Errors: ErrConflict when the ID or the domain's pattern exists;
+	// ErrNotFound when the domain is not orgID's; ErrInvalid.
+	CreateInboundRoute(ctx context.Context, orgID model.OrgID, r model.InboundRoute) error
+	// GetInboundRoute returns a route of a domain. Errors: ErrNotFound.
+	GetInboundRoute(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.InboundRouteID) (model.InboundRoute, error)
+	// ListInboundRoutes lists a domain's routes, newest first.
+	ListInboundRoutes(ctx context.Context, orgID model.OrgID, domainID model.DomainID, page model.PageRequest) (model.Page[model.InboundRoute], error)
+	// CountInboundRoutes returns the number of a domain's routes.
+	CountInboundRoutes(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (int, error)
+	// DeleteInboundRoute deletes a route. Errors: ErrNotFound.
+	DeleteInboundRoute(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.InboundRouteID) error
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
@@ -620,6 +692,7 @@ type Stores struct {
 	DNSConnections DNSConnectionStore
 	Retention      RetentionStore
 	Feedback       FeedbackStore
+	Inbox          InboxStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's

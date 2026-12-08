@@ -74,6 +74,7 @@ var tenantTables = []string{
 	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations", "usage_daily",
 	"dns_provider_connections", "dns_apply_leases",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
+	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -199,6 +200,7 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		CredentialsSealed: []byte{1}, Status: model.DNSConnectionActive, CreatedAt: org.CreatedAt,
 	}))
 	require.NoError(t, st.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
+	seedInbox(t, st, org.ID, dom, org.CreatedAt)
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -548,4 +550,109 @@ func TestDomainClaimRoleIsNarrow(t *testing.T) {
 	if claimed[0].OrgID != orgA {
 		require.ErrorIs(t, err, model.ErrNotFound)
 	}
+}
+
+// seedInbox writes one row of every inbox table (00022) for dom.
+func seedInbox(t *testing.T, st ports.Stores, org model.OrgID, dom model.Domain, now time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	require.NoError(t, st.Inbox.PutInboundSettings(ctx, org, model.InboundSettings{
+		OrgID: org, DomainID: dom.ID, Enabled: true, Shard: model.DefaultShard, UpdatedAt: now,
+	}))
+	require.NoError(t, st.Inbox.CreateMailbox(ctx, org, model.Mailbox{
+		ID: model.NewMailboxID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "ana", QuotaBytes: model.DefaultMailboxQuota,
+		Active: true, Status: model.MailboxProvisioning, CreatedAt: now, UpdatedAt: now,
+	}))
+	require.NoError(t, st.Inbox.CreateAlias(ctx, org, model.Alias{
+		ID: model.NewAliasID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "sales",
+		Targets: []string{"ana@" + dom.Name}, CreatedAt: now,
+	}))
+	require.NoError(t, st.Inbox.CreateInboundRoute(ctx, org, model.InboundRoute{
+		ID: model.NewInboundRouteID(uuid7(t)), OrgID: org, DomainID: dom.ID, Pattern: "reply+*",
+		WebhookURL: "https://hooks.example/inbound", SecretSealed: []byte{1}, CreatedAt: now,
+	}))
+}
+
+// TestInboxTablesAreTenantScoped checks that org B can neither read nor
+// change org A's inbox rows through raw SQL, cannot claim an address on
+// org A's domain, and that the cross-tenant domain list (00022) is the
+// only platform path: concord_platform reads nothing of the inbox but the
+// enablement columns, and inside a tenant transaction the function sees
+// that tenant only.
+func TestInboxTablesAreTenantScoped(t *testing.T) {
+	t.Parallel()
+	s, db := newStore(t)
+	orgA, _, _ := seedTenant(t, s)
+	orgB, _, _ := seedTenant(t, s)
+	ctx := t.Context()
+	app := pgtest.Pool(t, server.AppDSN(db))
+	a, err := orgUUID(orgA)
+	require.NoError(t, err)
+	var domA [16]byte
+	super := pgtest.Pool(t, server.SuperDSN(db))
+	require.NoError(t, super.QueryRow(ctx, "SELECT domain_id FROM inbound_settings WHERE org_id = $1", a).Scan(&domA))
+
+	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		for _, table := range []string{"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes"} {
+			var n int
+			require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", a).Scan(&n))
+			assert.Zero(t, n, "%s: org B reads none of org A's rows", table)
+		}
+		tag, err := tx.Exec(ctx, "UPDATE mailboxes SET quota_bytes = 1048576 WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot change org A's mailbox")
+		tag, err = tx.Exec(ctx, "UPDATE inbound_settings SET enabled = false WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot disable org A's domain")
+		tag, err = tx.Exec(ctx, "DELETE FROM inbound_routes WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot delete org A's routes")
+		tag, err = tx.Exec(ctx, "DELETE FROM inbox_addresses WHERE org_id = $1", a)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "org B cannot free org A's addresses")
+		rows, err := tx.Query(ctx, "SELECT org_id FROM concord_inbound_domains('default', '00000000-0000-0000-0000-000000000000', 1000)")
+		require.NoError(t, err)
+		orgs, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
+		require.NoError(t, err)
+		require.Len(t, orgs, 1, "the domain list inside a tenant transaction sees that tenant only")
+		assert.NotEqual(t, [16]byte(a), orgs[0])
+		return nil
+	}))
+
+	// org B claiming an address on org A's domain fails the tenant-pinning
+	// foreign key (or the WITH CHECK of its own org_id).
+	err = inTenant(t, app, orgB, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "INSERT INTO inbox_addresses (org_id, domain_id, local_part, owner_kind, owner_id) VALUES ($1, $2, 'eve', 'alias', gen_random_uuid())", a, domA)
+		return err
+	})
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "42501", pgErr.Code, "WITH CHECK rejects a row of another tenant")
+
+	// Without a tenant the reconciler's list spans organizations.
+	all, err := s.Stores().Inbox.ListInboundDomains(ctx, model.DefaultShard, "", 1000)
+	require.NoError(t, err)
+	assert.Len(t, all, 2)
+
+	var grants int
+	require.NoError(t, super.QueryRow(ctx, `SELECT count(*) FROM information_schema.role_table_grants
+		WHERE table_name IN ('mailboxes', 'aliases', 'inbound_routes', 'inbox_addresses') AND grantee = 'concord_platform'`).Scan(&grants))
+	assert.Zero(t, grants, "no platform role reaches mailboxes, aliases, routes or their secrets")
+	var cols []string
+	rows, err := super.Query(ctx, `SELECT column_name FROM information_schema.column_privileges
+		WHERE table_name = 'inbound_settings' AND grantee = 'concord_platform' AND privilege_type = 'SELECT' ORDER BY column_name`)
+	require.NoError(t, err)
+	cols, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"domain_id", "enabled", "org_id", "shard"}, cols)
+	var updates int
+	require.NoError(t, super.QueryRow(ctx, `SELECT count(*) FROM information_schema.role_table_grants
+		WHERE table_name IN ('aliases', 'inbound_routes', 'inbox_addresses') AND grantee = 'concord_app' AND privilege_type = 'UPDATE'`).Scan(&updates))
+	assert.Zero(t, updates, "aliases, routes and address claims never change once stored")
+	var owner string
+	var definer bool
+	require.NoError(t, super.QueryRow(ctx,
+		`SELECT pg_get_userbyid(proowner), prosecdef FROM pg_proc WHERE proname = 'concord_inbound_domains'`).Scan(&owner, &definer))
+	assert.Equal(t, "concord_platform", owner)
+	assert.True(t, definer, "SECURITY DEFINER")
 }
