@@ -2,7 +2,8 @@
 # Tests scripts/fuzz.sh's FUZZ_BUDGET in a throwaway module: the total budget
 # is split across every target found, a share below FUZZ_MIN_SECONDS is raised
 # to it, a share above FUZZ_MAX_SECONDS is lowered to it, and an unreadable
-# budget is refused before any fuzzing starts.
+# budget is refused before any fuzzing starts, and engine timeouts are
+# retried with fewer workers at most three times.
 set -euo pipefail
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fuzz.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -28,4 +29,26 @@ if FUZZ_BUDGET=soon "$script" > out.txt 2>&1; then
 fi
 expect "cannot read duration 'soon'" out.txt
 if grep -q 'attempt 1' out.txt; then echo "fuzz-budget: fuzzed despite a bad budget" >&2; exit 1; fi
+# Engine timeouts without a finding are retried, with fewer workers, up to
+# three attempts; a finding (a saved input) is never retried.
+fake="$tmp/fakego"
+cat > "$fake" <<'SH'
+#!/usr/bin/env bash
+n="$(cat "$FAKE_COUNT" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$FAKE_COUNT"
+echo "args: $*"
+if ((n <= FAKE_TIMEOUTS)); then echo "--- FAIL: FuzzThree"; echo "    context deadline exceeded"; exit 1; fi
+echo PASS
+SH
+chmod +x "$fake"
+export FAKE_COUNT="$tmp/count"
+rm -f "$FAKE_COUNT"; FAKE_TIMEOUTS=2 FUZZ_GO="$fake" FUZZ_PKGS=./b "$script" > out.txt 2>&1 \
+  || { echo "fuzz-budget: two engine timeouts then a pass failed the run" >&2; cat out.txt >&2; exit 1; }
+expect "FuzzThree (attempt 3)" out.txt
+expect "retrying with fewer workers" out.txt
+grep -q 'args: .*-parallel=2' out.txt || { echo "fuzz-budget: a retry did not lower the workers" >&2; exit 1; }
+rm -f "$FAKE_COUNT"
+if FAKE_TIMEOUTS=3 FUZZ_GO="$fake" FUZZ_PKGS=./b "$script" > out.txt 2>&1; then
+  echo "fuzz-budget: three engine timeouts passed" >&2; exit 1
+fi
+expect "fuzz failed" out.txt
 echo "fuzz-budget: ok"

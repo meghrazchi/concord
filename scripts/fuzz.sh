@@ -10,6 +10,8 @@
 # so adding a target never pushes the run past its job's timeout. FUZZ_MAX_SECONDS
 # (optional) caps each target's share, so a run with few targets stays short.
 set -euo pipefail
+# FUZZ_GO runs the fuzzing (tests substitute a fake); listing uses go.
+go="${FUZZ_GO:-go}"
 failed=()
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
@@ -51,10 +53,14 @@ corpus_count() { { find "$1/testdata/fuzz/$2" -type f 2>/dev/null || true; } | w
 for t in "${targets[@]+"${targets[@]}"}"; do
   pkg="${t% *}"; f="${t#* }"
   dir="$(go list -f '{{.Dir}}' "$pkg")"
-  for attempt in 1 2; do
+  for attempt in 1 2 3; do
     echo ">> $pkg $f (attempt $attempt)"
     before="$(corpus_count "$dir" "$f")"
-    if go test -run='^$' -fuzz="^$f\$" -fuzztime="$fuzztime" "$pkg" 2>&1 | tee "$log"; then
+    # A retry after an engine timeout runs fewer workers: the timeout comes
+    # from workers that cannot stop in time on a loaded machine.
+    parallel=()
+    ((attempt == 1)) || parallel=(-parallel=2)
+    if "$go" test -run='^$' -fuzz="^$f\$" -fuzztime="$fuzztime" "${parallel[@]+"${parallel[@]}"}" "$pkg" 2>&1 | tee "$log"; then
       break
     fi
     if [[ "$(corpus_count "$dir" "$f")" != "$before" ]]; then
@@ -63,10 +69,10 @@ for t in "${targets[@]+"${targets[@]}"}"; do
     fi
     # Retry only the engine's own timeout; any other failure is a finding
     # (for example a failing f.Add seed, which saves no file).
-    if [[ $attempt -eq 2 ]] || ! grep -q 'context deadline exceeded' "$log"; then
+    if [[ $attempt -eq 3 ]] || ! grep -q 'context deadline exceeded' "$log"; then
       failed+=("$pkg $f"); break
     fi
-    echo ">> $f hit a fuzzing engine timeout without a finding; retrying once"
+    echo ">> $f hit a fuzzing engine timeout without a finding; retrying with fewer workers"
   done
 done
 
