@@ -83,14 +83,24 @@ spec:
     podTemplateHashValue: Latest
 - name: requests-metric
   value: {{ $a.requestsMetric | quote }}
+- name: request-filter
+  value: {{ include "concord-lib.matchers" $a.requestFilter | quote }}
 - name: error-matcher
   value: {{ $a.errorMatcher | quote }}
 - name: latency-metric
   value: {{ $a.latencyMetric | quote }}
+- name: latency-filter
+  value: {{ include "concord-lib.matchers" $a.latencyFilter | quote }}
 - name: max-error-rate
   value: {{ $a.maxErrorRate | toString | quote }}
-- name: max-p99-seconds
-  value: {{ $a.maxP99Seconds | toString | quote }}
+- name: max-p99
+  value: {{ $a.maxP99 | toString | quote }}
+{{- end -}}
+
+{{- /* Extra PromQL label matchers, appended to a selector: empty, or
+     ",a=\"b\",c!~\"d\"". */}}
+{{- define "concord-lib.matchers" -}}
+{{- with . }},{{ . }}{{ end -}}
 {{- end -}}
 
 {{- define "concord-lib.podTemplate" -}}

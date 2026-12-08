@@ -39,7 +39,9 @@ env:
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
-  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
   CONCORD_OTLP_PROTOCOL: grpc
   CONCORD_OTLP_INSECURE: "false"
   CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
@@ -102,11 +104,14 @@ rollout:
   pause: 10m
   analysis:
     enabled: true
+    # OpenTelemetry HTTP server histogram (seconds; http_route).
     requestsMetric: http_server_request_duration_seconds_count
+    requestFilter: ""
     errorMatcher: 'http_response_status_code=~"5.."'
     latencyMetric: http_server_request_duration_seconds_bucket
+    latencyFilter: ""
     maxErrorRate: 0.01
-    maxP99Seconds: 0.5
+    maxP99: 0.5
 
 serviceAccount:
   annotations: {}
@@ -151,13 +156,13 @@ ingress:
 
 networkPolicy:
   enabled: true
-  monitoringNamespace: observability
+  monitoringNamespace: monitoring
   # The ingress controller.
   ingressFrom:
     - {namespace: traefik, app: traefik}
   egressTo:
     - {app: concord-core, ports: [8080]}
-    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
 
 # Edge role (concord-api --role=edge, docs/API.md "Public edge endpoints"):
 # the public, unauthenticated one-click unsubscribe (RFC 8058) and MTA-STS
@@ -181,7 +186,8 @@ edge:
     CONCORD_HTTP_ADDR: ":8080"
     CONCORD_ADMIN_ADDR: ":9090"
     CONCORD_CORE_URL: http://concord-core:80
-    # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+    # The node-local OpenTelemetry Collector agent (TLS).
+    CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
     CONCORD_OTLP_PROTOCOL: grpc
     CONCORD_OTLP_INSECURE: "false"
     CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
@@ -191,11 +197,22 @@ edge:
     # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
     # The ingress's addresses (required with CONCORD_ENV=prod).
     # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
+    # The shared per-address rate limit in Valkey (CONCORD_VALKEY_URL is a
+    # secret; required with CONCORD_ENV=prod). Unset values take the
+    # defaults shown.
+    # CONCORD_VALKEY_POOL_SIZE: "4"
+    # CONCORD_VALKEY_TIMEOUT: 100ms
+    # CONCORD_VALKEY_DIAL_TIMEOUT: 2s
   # CONCORD_EDGE_TOKEN is the same OpenBao value as the core's.
+  # CONCORD_VALKEY_URL is valkeys://concord-edge:<password>@valkey... (its own
+  # Valkey ACL user, keys under rl:edge:).
   secretEnv:
     CONCORD_EDGE_TOKEN:
       secretName: concord-edge
       key: token
+    CONCORD_VALKEY_URL:
+      secretName: concord-edge-valkey
+      key: url
   secretFiles: []
   externalSecrets:
     enabled: true
@@ -208,6 +225,9 @@ edge:
       concord-edge:
         remoteKey: concord/shared/service-tokens
         keys: {token: edge}
+      concord-edge-valkey:
+        remoteKey: concord/edge/rate-limit
+        keys: {url: url}
   resources:
     requests:
       cpu: 50m
@@ -255,11 +275,12 @@ edge:
       maxRequestBodyBytes: 65536
   networkPolicy:
     enabled: true
-    monitoringNamespace: observability
+    monitoringNamespace: monitoring
     ingressFrom:
       - {namespace: traefik, app: traefik}
-    # The Mail Core's EdgeService and DNS only: never the database, the
-    # queue or the internet.
+    # The Mail Core's EdgeService, Valkey (the shared rate limit) and DNS
+    # only: never the database, the queue or the internet.
     egressTo:
       - {app: concord-core, ports: [8080]}
-      - {namespace: observability, app: opentelemetry-collector, ports: [4317]}
+      - {namespace: concord-data, app: valkey, ports: [6379]}
+      - {namespace: monitoring, app: otel-agent, ports: [4317]}

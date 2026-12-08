@@ -38,8 +38,9 @@ env:
   CONCORD_LOG_LEVEL: info
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
-  # OTLP traces and metrics (the OpenTelemetry Collector; per environment).
-  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
   CONCORD_OTLP_PROTOCOL: grpc
   CONCORD_OTLP_INSECURE: "false"
   # Graceful shutdown: /readyz fails, the drain delay passes, then work
@@ -54,12 +55,38 @@ env:
   CONCORD_RATELIMIT_DRIVER: valkey
   CONCORD_DISPATCH_DRIVER: nats
   CONCORD_KEYS_DRIVER: local
-  CONCORD_BLOB_DRIVER: postgres
+  CONCORD_BLOB_DRIVER: s3
   CONCORD_RESOLVER_DRIVER: system
   # CONCORD_RESOLVER_SERVER: only with CONCORD_RESOLVER_DRIVER=static (development).
   CONCORD_SCAN_DRIVER: clamd
   CONCORD_CLAMD_ADDR: clamav.concord-data.svc:3310
   CONCORD_TRANSPORT_DRIVER: kumomta
+
+  # Message content in SeaweedFS over S3 (docs/OPERATIONS.md "Object
+  # storage"), encrypted by the core before upload (CONCORD_KEYS_DRIVER).
+  # HTTPS with the concord-internal CA; https is required in prod. The keys
+  # are the standard AWS variables (secretEnv).
+  CONCORD_S3_ENDPOINT: https://seaweedfs-filer.concord-data.svc:8443
+  CONCORD_S3_REGION: us-east-1
+  CONCORD_S3_BUCKET: concord-blobs
+  CONCORD_S3_PATH_STYLE: "true"
+  # CONCORD_S3_SSE: AES256 or aws:kms on AWS S3 (with CONCORD_S3_SSE_KMS_KEY_ID)
+  # CONCORD_S3_SSE_KMS_KEY_ID: ""
+  # CONCORD_S3_TIMEOUT: 30s
+  # CONCORD_S3_MAX_ATTEMPTS: "3"
+
+  # Content lint and the optional spam scorer (docs/DELIVERABILITY.md,
+  # policy v2). 0 or unset takes the defaults shown.
+  # CONCORD_CONTENT_WARN_SCORE: "3"
+  # CONCORD_CONTENT_REJECT_SCORE: "5"
+  # CONCORD_CONTENT_REJECT_SCORE_ESTABLISHED: "10"
+  # Rspamd scoring is off until an Rspamd normal worker is deployed:
+  # CONCORD_CONTENT_SCORER_DRIVER: rspamd (memory is refused in prod)
+  # CONCORD_RSPAMD_URL: http://rspamd.concord-data.svc:11333
+  # CONCORD_RSPAMD_TIMEOUT: 2s
+  # CONCORD_SPAM_WARN_SCORE: "3"
+  # CONCORD_SPAM_REJECT_SCORE: "5"
+  # CONCORD_SPAM_SCORE_ALL_TIERS: "false"
 
   # PostgreSQL pools (CONCORD_DATABASE_URL and CONCORD_IDENTITY_DATABASE_URL
   # are secrets). Unset values take the defaults shown.
@@ -232,6 +259,13 @@ secretEnv:
   CONCORD_SPAMHAUS_DQS_KEY:
     secretName: concord-core-dnsbl
     key: spamhaus_dqs_key
+  # SeaweedFS S3 identity of the core (bucket concord-blobs only).
+  AWS_ACCESS_KEY_ID:
+    secretName: concord-core-s3
+    key: access_key_id
+  AWS_SECRET_ACCESS_KEY:
+    secretName: concord-core-s3
+    key: secret_access_key
   # Also secrets, when used: CONCORD_KUMOMTA_PASSWORD, CONCORD_RELAY_USERNAME,
   # CONCORD_RELAY_PASSWORD, CONCORD_DEV_SEED_KEY (never in prod).
 
@@ -275,13 +309,12 @@ externalSecrets:
     concord-core-dnsbl:
       remoteKey: concord/core/dnsbl
       keys: {spamhaus_dqs_key: spamhaus_dqs_key}
+    concord-core-s3:
+      remoteKey: concord/core/s3
+      keys: {access_key_id: access_key_id, secret_access_key: secret_access_key}
     concord-core-nats:
       remoteKey: concord/core/nats
       keys: {concord-core.creds: creds}
-    # The concord_migrator role, used only by the migration Job.
-    concord-core-migrator:
-      remoteKey: concord/core/migrator
-      keys: {url: url}
 
 # Egress IP inventory and warmup schedule (docs/DELIVERABILITY.md §4;
 # example: deploy/kumomta/egress-inventory.json). Set per environment in
@@ -327,22 +360,45 @@ rollout:
   pause: 10m
   analysis:
     enabled: true
-    # OpenTelemetry HTTP server metrics.
-    requestsMetric: http_server_request_duration_seconds_count
-    errorMatcher: 'http_response_status_code=~"5.."'
-    latencyMetric: http_server_request_duration_seconds_bucket
+    # OpenTelemetry RPC server histogram (otelconnect; milliseconds).
+    # Server-side Connect errors only: a client's bad request is not the
+    # canary's fault.
+    requestsMetric: rpc_server_duration_milliseconds_count
+    requestFilter: ""
+    errorMatcher: 'rpc_connect_rpc_error_code=~"unknown|internal|unavailable|data_loss"'
+    latencyMetric: rpc_server_duration_milliseconds_bucket
+    # Not the long-running RPCs: the client-streaming upload
+    # (MessageService/SubmitMessage) and delivery to and results from
+    # KumoMTA (DeliveryService, DeliveryEventService), whose time is the
+    # remote MTA's.
+    latencyFilter: 'rpc_service!~"concord.core.v1.(DeliveryService|DeliveryEventService)",rpc_method!="SubmitMessage"'
     maxErrorRate: 0.01
-    maxP99Seconds: 0.25
+    maxP99: 250
 
 # Schema migrations: an Argo CD PreSync hook Job running
 # `concord-core migrate up` as concord_migrator before the rest of the sync
 # (docs/DEPLOYMENT.md §5). The schema only moves forward (expand/contract).
+# The Job gets only CONCORD_ENV, CONCORD_LOG_LEVEL and CONCORD_OTLP_* from
+# env above, CONCORD_MIGRATE_TIMEOUT from timeout below and
+# CONCORD_DATABASE_URL from its own ExternalSecret: no other secret.
 migrations:
   enabled: true
   backoffLimit: 2
+  # CONCORD_MIGRATE_TIMEOUT: the whole run, including the wait for the
+  # migration lock; shorter than activeDeadlineSeconds (the chart checks).
+  timeout: 14m
   activeDeadlineSeconds: 900
-  # Where PostgreSQL (or its pooler) runs; the Job may reach nothing else.
+  # The concord_migrator connection string (OpenBao), synced by a PreSync
+  # ExternalSecret before the Job.
+  secret:
+    name: concord-core-migrator
+    remoteKey: concord/core/migrator
+    property: url
+  # Where PostgreSQL (or its pooler) runs.
   databasePeer: {namespace: concord-data, labels: {cnpg.io/cluster: concord}, ports: [5432]}
+  # Also reachable: the OTLP agent.
+  extraEgressTo:
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
   resources:
     requests:
       cpu: 100m
@@ -364,7 +420,7 @@ service:
 
 networkPolicy:
   enabled: true
-  monitoringNamespace: observability
+  monitoringNamespace: monitoring
   # Only the adapters reach the core's RPC port.
   ingressFrom:
     - app: concord-api
@@ -383,8 +439,9 @@ networkPolicy:
     - {namespace: concord-data, app: valkey, ports: [6379]}
     - {namespace: concord-data, app: nats, ports: [4222]}
     - {namespace: concord-data, app: clamav, ports: [3310]}
+    - {namespace: concord-data, labels: {app.kubernetes.io/name: seaweedfs, app.kubernetes.io/component: filer}, ports: [8443]}
     - {namespace: platform, app: openbao, ports: [8200]}
-    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
     - cidr: 0.0.0.0/0
       except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
       ports: [443]

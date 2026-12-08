@@ -36,7 +36,9 @@ env:
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
-  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
   CONCORD_OTLP_PROTOCOL: grpc
   CONCORD_OTLP_INSECURE: "false"
   # CONCORD_SERVICE_NAME defaults to concord-worker.
@@ -128,7 +130,7 @@ keda:
   maxReplicas: 20
   targetCPUUtilizationPercentage: 70
   prometheus:
-    serverAddress: http://vmselect-vmcluster.observability.svc:8481/select/0/prometheus
+    serverAddress: http://vmselect-vmcluster.monitoring.svc:8481/select/0/prometheus
     query: sum(jetstream_consumer_num_pending{stream_name=~"CONCORD_TX|CONCORD_MKT"})
     threshold: 1000
 
@@ -149,7 +151,7 @@ service:
 
 networkPolicy:
   enabled: true
-  monitoringNamespace: observability
+  monitoringNamespace: monitoring
   # KumoMTA's log hook. KumoMTA runs with hostNetwork on the mail nodes, so
   # it is matched by their CIDR, appended per environment (Cilium needs
   # policy-cidr-match-mode=nodes).
@@ -158,4 +160,4 @@ networkPolicy:
   egressTo:
     - {app: concord-core, ports: [8080]}
     - {namespace: concord-data, app: nats, ports: [4222]}
-    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}

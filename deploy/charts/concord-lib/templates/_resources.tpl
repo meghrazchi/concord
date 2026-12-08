@@ -25,6 +25,9 @@ spec:
       port: {{ .port }}
       targetPort: {{ .name }}
       protocol: TCP
+      {{- if and .nodePort (has ($svc.type | default "ClusterIP") (list "LoadBalancer" "NodePort")) }}
+      nodePort: {{ .nodePort }}
+      {{- end }}
     {{- end }}
 {{- end -}}
 
@@ -212,7 +215,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ $np.monitoringNamespace | default "observability" | quote }}
+              kubernetes.io/metadata.name: {{ $np.monitoringNamespace | default "monitoring" | quote }}
       ports:
         - port: {{ $root.Values.adminPort }}
           protocol: TCP

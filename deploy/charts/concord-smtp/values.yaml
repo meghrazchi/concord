@@ -21,13 +21,17 @@ secretsRevision: ""
 
 # Public listeners exposed by the Service. containerPort must match the
 # CONCORD_SMTP_*_ADDR variables in env.
+# nodePort is the fixed port the Hetzner submission load balancer of
+# deploy/infra (modules/load-balancers, ports.submission) targets.
 ports:
   - name: submission
     port: 587
     containerPort: 5870
+    nodePort: 30587
   - name: smtps
     port: 465
     containerPort: 4650
+    nodePort: 30465
 
 # Admin listener (/livez /readyz /metrics). Never exposed by the Service.
 adminPort: 9090
@@ -40,7 +44,9 @@ env:
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
-  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
   CONCORD_OTLP_PROTOCOL: grpc
   CONCORD_OTLP_INSECURE: "false"
   # Sessions get CONCORD_SHUTDOWN_TIMEOUT to finish after 421 4.3.2.
@@ -62,6 +68,13 @@ env:
   # CONCORD_SMTP_AUTH_DEADLINE: 60s
   # CONCORD_SMTP_IDLE_TIMEOUT: 60s
   # CONCORD_SMTP_DATA_TIMEOUT: 5m
+  # PROXY protocol from the submission load balancer (docs/SMTP.md §8): its
+  # private address as a /32, never a range holding nodes (hostNetwork pods
+  # connect from node addresses). The app-of-apps sets it from
+  # network.loadBalancers.submission, which scripts/helm-lint.sh compares
+  # with deploy/infra. Empty turns PROXY parsing off.
+  # CONCORD_SMTP_PROXY_TRUSTED_CIDRS: 10.0.1.253/32
+  # CONCORD_SMTP_PROXY_HEADER_TIMEOUT: 5s
 
 # TLS certificate Secret (keys tls.crt and tls.key), mounted read-only at
 # /certs. With certificate.enabled the chart requests it from cert-manager
@@ -120,10 +133,13 @@ rollout:
     # SMTP has no HTTP traffic: errors are temporary failures caused by
     # Concord (4xx replies to DATA), latency is DATA to final reply.
     requestsMetric: concord_smtp_messages_total
+    requestFilter: ""
     errorMatcher: 'code_class="4xx"'
     latencyMetric: concord_smtp_data_duration_seconds_bucket
+    latencyFilter: ""
     maxErrorRate: 0.02
-    maxP99Seconds: 5
+    # Seconds.
+    maxP99: 5
 
 serviceAccount:
   annotations: {}
@@ -134,21 +150,23 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
-# Submission is reached through a TCP load balancer. smtpd's per-IP limits
-# and AUTH lockout need the client's address: keep externalTrafficPolicy
-# Local and a load balancer that preserves source addresses (smtpd does
-# not speak the PROXY protocol; docs/DEPLOYMENT.md §7).
+# Submission is reached through the Hetzner load balancer of deploy/infra,
+# which targets the ingress nodes' NodePorts over the private Network and
+# sends a PROXY header with the client's address. externalTrafficPolicy
+# Local keeps the balancer's own address as the TCP peer (no SNAT by a
+# node), so CONCORD_SMTP_PROXY_TRUSTED_CIDRS can be exactly its /32; the
+# balancer's health check skips nodes without a concord-smtp pod.
 service:
-  type: LoadBalancer
+  type: NodePort
   externalTrafficPolicy: Local
   annotations: {}
 
 networkPolicy:
   enabled: true
-  monitoringNamespace: observability
-  # SMTP clients on the internet, through the load balancer.
-  ingressFrom:
-    - cidr: 0.0.0.0/0
+  monitoringNamespace: monitoring
+  # SMTP clients reach the pods only through the submission load balancer
+  # (its private address; the app-of-apps adds it per environment).
+  ingressFrom: []
   egressTo:
     - {app: concord-core, ports: [8080]}
-    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}

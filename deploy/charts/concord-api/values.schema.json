@@ -51,6 +51,11 @@
             "type": "integer",
             "minimum": 1024,
             "maximum": 65535
+          },
+          "nodePort": {
+            "type": "integer",
+            "minimum": 30000,
+            "maximum": 32767
           }
         }
       }
@@ -339,9 +344,15 @@
               "minimum": 0,
               "maximum": 1
             },
-            "maxP99Seconds": {
+            "maxP99": {
               "type": "number",
               "exclusiveMinimum": 0
+            },
+            "requestFilter": {
+              "type": "string"
+            },
+            "latencyFilter": {
+              "type": "string"
             }
           }
         }
@@ -826,6 +837,11 @@
                 "type": "integer",
                 "minimum": 1024,
                 "maximum": 65535
+              },
+              "nodePort": {
+                "type": "integer",
+                "minimum": 30000,
+                "maximum": 32767
               }
             }
           }
@@ -1114,9 +1130,15 @@
                   "minimum": 0,
                   "maximum": 1
                 },
-                "maxP99Seconds": {
+                "maxP99": {
                   "type": "number",
                   "exclusiveMinimum": 0
+                },
+                "requestFilter": {
+                  "type": "string"
+                },
+                "latencyFilter": {
+                  "type": "string"
                 }
               }
             }

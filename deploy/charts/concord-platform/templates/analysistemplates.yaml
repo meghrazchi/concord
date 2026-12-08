@@ -2,11 +2,20 @@
      measured on the canary pods only (pod name prefix + the Rollout's
      latest pod-template hash), from VictoriaMetrics.
 
-     A query that returns nothing fails the step: a service that exports no
-     request metric cannot pass its canary (a gate that cannot fail is no
-     gate). A window without requests (NaN) passes: there was nothing to
-     judge. Both templates declare every argument, since the Rollout passes
-     one argument list to each analysis step. */}}
+     No data never passes. A query that returns nothing (the service exports
+     no such metric) or NaN (no requests in the window) meets neither the
+     success nor the failure condition, so the measurement is Inconclusive
+     and the Rollout pauses for a person to promote or abort it. Only a
+     value inside the limit passes; a value over it fails and rolls back.
+
+     Each chart passes its own metric names and filters (concord-lib
+     analysisArgs): HTTP services the OpenTelemetry HTTP server histogram
+     http_server_request_duration_seconds (http_route,
+     http_response_status_code), the core the RPC server histogram
+     rpc_server_duration_milliseconds (rpc_service, rpc_method; its limit is
+     in milliseconds) without its long-running streaming and delivery RPCs,
+     concord-smtp its own SMTP metrics. Both templates declare every
+     argument, since the Rollout passes one argument list to each step. */}}
 {{- $a := .Values.analysis }}
 {{- $selector := `namespace="{{args.namespace}}",pod=~"{{args.pod-prefix}}-{{args.canary-hash}}-.*"` }}
 {{- define "concord-platform.analysisArgs" }}
@@ -16,13 +25,19 @@
     - name: canary-hash
     - name: requests-metric
       value: http_server_request_duration_seconds_count
+    # Extra label matchers for the request series (",a=\"b\"" or empty).
+    - name: request-filter
+      value: ""
     - name: error-matcher
       value: 'http_response_status_code=~"5.."'
     - name: latency-metric
       value: http_server_request_duration_seconds_bucket
+    - name: latency-filter
+      value: ""
     - name: max-error-rate
       value: "0.01"
-    - name: max-p99-seconds
+    # In the unit of latency-metric.
+    - name: max-p99
       value: "0.5"
 {{- end }}
 apiVersion: argoproj.io/v1alpha1
@@ -38,17 +53,19 @@ spec:
       interval: {{ $a.interval }}
       count: {{ $a.count }}
       failureLimit: {{ $a.failureLimit }}
-      successCondition: "len(result) > 0 && (isNaN(result[0]) || result[0] <= {{`{{args.max-error-rate}}`}})"
+      inconclusiveLimit: {{ $a.inconclusiveLimit }}
+      successCondition: "len(result) > 0 && !isNaN(result[0]) && result[0] <= {{`{{args.max-error-rate}}`}}"
+      failureCondition: "len(result) > 0 && !isNaN(result[0]) && result[0] > {{`{{args.max-error-rate}}`}}"
       provider:
         prometheus:
           address: {{ $a.prometheusAddress | quote }}
           query: |
             (
-              sum(rate({{`{{args.requests-metric}}`}}{ {{- $selector }},{{`{{args.error-matcher}}`}}}[{{ $a.window }}]))
+              sum(rate({{`{{args.requests-metric}}`}}{ {{- $selector }}{{`{{args.request-filter}}`}},{{`{{args.error-matcher}}`}}}[{{ $a.window }}]))
               or on() vector(0)
             )
             /
-            sum(rate({{`{{args.requests-metric}}`}}{ {{- $selector }}}[{{ $a.window }}]))
+            sum(rate({{`{{args.requests-metric}}`}}{ {{- $selector }}{{`{{args.request-filter}}`}}}[{{ $a.window }}]))
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: ClusterAnalysisTemplate
@@ -63,11 +80,13 @@ spec:
       interval: {{ $a.interval }}
       count: {{ $a.count }}
       failureLimit: {{ $a.failureLimit }}
-      successCondition: "len(result) > 0 && (isNaN(result[0]) || result[0] <= {{`{{args.max-p99-seconds}}`}})"
+      inconclusiveLimit: {{ $a.inconclusiveLimit }}
+      successCondition: "len(result) > 0 && !isNaN(result[0]) && result[0] <= {{`{{args.max-p99}}`}}"
+      failureCondition: "len(result) > 0 && !isNaN(result[0]) && result[0] > {{`{{args.max-p99}}`}}"
       provider:
         prometheus:
           address: {{ $a.prometheusAddress | quote }}
           query: |
             histogram_quantile(0.99,
-              sum by (le) (rate({{`{{args.latency-metric}}`}}{ {{- $selector }}}[{{ $a.window }}]))
+              sum by (le) (rate({{`{{args.latency-metric}}`}}{ {{- $selector }}{{`{{args.latency-filter}}`}}}[{{ $a.window }}]))
             )

@@ -35,7 +35,9 @@ env:
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
-  # CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
   CONCORD_OTLP_PROTOCOL: grpc
   CONCORD_OTLP_INSECURE: "false"
   CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
@@ -88,12 +90,16 @@ rollout:
   pause: 10m
   analysis:
     enabled: true
+    # OpenTelemetry HTTP server histogram (seconds; http_route).
     requestsMetric: http_server_request_duration_seconds_count
+    requestFilter: ""
     errorMatcher: 'http_response_status_code=~"5.."'
     latencyMetric: http_server_request_duration_seconds_bucket
+    # POSTs only: a GET on /mcp is a long-lived SSE stream.
+    latencyFilter: 'http_request_method="POST"'
     maxErrorRate: 0.01
-    # Tool calls run send and search through the core; streams excluded.
-    maxP99Seconds: 2
+    # Tool calls run send and search through the core.
+    maxP99: 2
 
 serviceAccount:
   annotations: {}
@@ -135,9 +141,9 @@ ingress:
 
 networkPolicy:
   enabled: true
-  monitoringNamespace: observability
+  monitoringNamespace: monitoring
   ingressFrom:
     - {namespace: traefik, app: traefik}
   egressTo:
     - {app: concord-core, ports: [8080]}
-    - {namespace: observability, app: opentelemetry-collector, ports: [4317]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
