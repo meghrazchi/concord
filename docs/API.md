@@ -227,6 +227,41 @@ The MCP tool `usage.get` returns the same report ([MCP_AND_TOOLS.md §3](./MCP_A
 
 The same report is `ReputationService.GetReputation` and the MCP tool `deliverability.health` ([MCP_AND_TOOLS.md §3](./MCP_AND_TOOLS.md#3-tool-catalog)).
 
+`cause` is `hard_bounce_rate`, `complaint_rate`, `volume_spike`, `operator` or `dmarc_failures`. A `dmarc_failures` breaker is always `warning`: DMARC reports showed Concord's own IPs failing DMARC for the domain, and sending continues until `cooldown_until` ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)).
+
+## 6b. DMARC and TLS reports
+
+What mailbox providers report about a domain, summed per UTC day, from the DMARC aggregate and SMTP TLS reports they send to the domain's own report addresses ([DNS.md, Report addresses](./DNS.md#report-addresses)). Reports arrive about a day after the mail; a domain without reports returns empty summaries.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/domains/{id}/dmarc` | `analytics:read` | `?days=1..400` (default 30, counted back from today in UTC); `404` for a domain of another organization |
+| `GET /v1/domains/{id}/tls-reports` | `analytics:read` | same parameters |
+
+```json
+{
+  "domain_id": "dom_01JE…", "domain_name": "acme.com", "days": 30, "reports": 42,
+  "reporters": ["google.com", "Yahoo", "Enterprise Outlook"],
+  "total": { "messages": 15200, "dkim_pass": 15010, "spf_pass": 14900, "dmarc_pass": 15050, "dmarc_fail": 150,
+             "disposition_none": 15200, "disposition_quarantine": 0, "disposition_reject": 0 },
+  "data": [
+    { "date": "2026-12-06",
+      "total": { "messages": 520, "dkim_pass": 515, "spf_pass": 510, "dmarc_pass": 515, "dmarc_fail": 5,
+                 "disposition_none": 520, "disposition_quarantine": 0, "disposition_reject": 0 },
+      "sources": [ { "source_ip": "203.0.113.40", "platform_ip": true, "messages": 510, "dkim_pass": 510, "spf_pass": 510,
+                     "dmarc_pass": 510, "dmarc_fail": 0, "disposition_none": 510, "disposition_quarantine": 0, "disposition_reject": 0 } ] }
+  ]
+}
+```
+
+- `dkim_pass` and `spf_pass` count **aligned** passes as the receiver evaluated them; `dmarc_pass` is either of them. `disposition_*` is what the receiver did (`none` is the result of `p=none`, or of a pass).
+- `sources` are the top 100 source IPs of the day by messages. `platform_ip: true` marks Concord's egress IPs; failures from other IPs are the domain's other senders or spoofers.
+- `reporters` are up to 20 reporting organizations' names, as the reports state them.
+
+`/tls-reports` returns `successful_sessions` and `failed_sessions` in total, and per day the counts by `policy_type` (`sts`, `tlsa`, `no-policy-found`) and `result_type` (`success`, an RFC 8460 failure such as `certificate-expired` or `sts-policy-fetch-error`, or `other`).
+
+The same summaries are `FeedbackService.GetDMARCSummary` / `GetTLSReportSummary` and the MCP tools `deliverability.dmarc_summary` and `deliverability.tls_summary`.
+
 ## 7. Sandbox
 
 Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. Magic recipients produce deterministic outcomes:

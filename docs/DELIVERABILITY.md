@@ -69,7 +69,7 @@ Evaluated by `internal/core/policy` on **every** message from every path (REST, 
 
 ### 4.2 Automated warmup (no operator spreadsheets)
 
-**Inventory.** The egress IPs are declared in one file kept in Git: the Helm value `egressInventory` of `concord-core` (shape: [`deploy/kumomta/egress-inventory.json`](../deploy/kumomta/egress-inventory.json)), mounted as `CONCORD_EGRESS_INVENTORY_FILE`. Each IP has an address, a pool (`probation`, `tx`, `mkt`, `ded_<org id>`), a hostname (PTR = A = EHLO, also the KumoMTA source name) and a status: `warming` (the default), `active` (already warm), `paused`, `draining`, `quarantined` or `retired`. The file may override the schedule (`daily_caps`, up to 120 non-decreasing stages). The Mail Core syncs it into the platform table `egress_ips` (migration `00017`, reachable only through `SECURITY DEFINER` functions owned by `concord_platform`): new IPs start warming today, IPs missing from the file are retired, and a resumed IP continues at the stage it reached. The sync runs in the reputation loop and retries until it succeeds; until then the warmup gate fails closed (`UNAVAILABLE`), so mail never reaches an IP the store does not know as cold. Production with the KumoMTA transport refuses to start without the file. Nobody edits the table by hand: change the file, and the rollout (a checksum annotation) syncs it.
+**Inventory.** The egress IPs are declared in one file kept in Git: the Helm value `egressInventory` of `concord-core` (shape: [`deploy/kumomta/egress-inventory.json`](../deploy/kumomta/egress-inventory.json)), mounted as `CONCORD_EGRESS_INVENTORY_FILE`. Each IP has an address, a pool (`probation`, `tx`, `mkt`, `ded_<org id>`), a hostname (PTR = A = EHLO, also the KumoMTA source name) and a status: `warming` (the default), `active` (already warm), `paused`, `draining`, `quarantined` or `retired`. The file may override the schedule (`daily_caps`, up to 120 non-decreasing stages). The Mail Core syncs it into the platform table `egress_ips` (migration `00017`, reachable only through `SECURITY DEFINER` functions owned by `concord_platform`): new IPs start warming today, IPs missing from the file are retired, a resumed IP continues at the stage it reached, and an IP the blocklist watchdog quarantined stays quarantined (§4.9). The sync runs in the reputation loop and retries until it succeeds; until then the warmup gate fails closed (`UNAVAILABLE`), so mail never reaches an IP the store does not know as cold. Production with the KumoMTA transport refuses to start without the file. Nobody edits the table by hand: change the file, and the rollout (a checksum annotation) syncs it.
 
 **Schedule.** The default is 25 stages: 50, 100, 200, 300, 500, 750, 1,000, 1,500, 2,000, 3,000, 4,000, 5,000, 7,500, 10,000, 15,000, 20,000, 25,000, 30,000, 40,000, 50,000, 60,000, 70,000, 80,000, 90,000 and 100,000 messages per day, per IP and ISP family (`gmail`, `microsoft`, `yahoo`, `icloud`, `other`; business domains hosted by a provider count as `other` unless listed). A clean run takes 25 days; holds stretch it to the usual 30 or more.
 
@@ -95,8 +95,8 @@ KumoMTA `shaping.toml` sets connection, message-rate, and concurrency limits per
 
 - **Bounces:** VERP return-path → RFC 3463 classification → hard bounces suppressed instantly (globally for invalid mailboxes). See §4.5.
 - **Complaints:** Yahoo CFL, Microsoft JMRP, and ARF reports → suppression for the tenant plus a breaker counter. Gmail Postmaster Tools API supplies spam-rate signals.
-- **DMARC `rua` / TLS-RPT** reports → per-domain dashboards and shadow-sender detection.
-- **DNSBL watchdog** (Spamhaus ZEN/DBL, Barracuda, SpamCop, …) every 5 min. Whole-network listings such as UCEPROTECT Level 3 are recorded only ([ADR-029](./adr/ADR-029-hetzner-cloud-hosting.md)). A listed IP is drained from its pool automatically, an alert pages, and the delisting runbook is linked.
+- **DMARC `rua` / TLS-RPT** reports → per-domain daily summaries, shadow-sender detection, and a warning on the domain's breakers when Concord's own IPs fail DMARC (§4.8).
+- **DNSBL watchdog** (Spamhaus ZEN via DQS, Barracuda, SpamCop by default) every 15 min in the Mail Core, plus every 30 min from CI (§7). Whole-network listings such as UCEPROTECT Level 3 are not queried ([ADR-029](./adr/ADR-029-hetzner-cloud-hosting.md)). A listed sending IP is quarantined out of its pool automatically, an alert pages, and the delisting runbook is linked (§4.9).
 
 ### 4.5 Delivery through KumoMTA and asynchronous results
 
@@ -126,7 +126,7 @@ Recording is idempotent by KumoMTA's record (spool ID, type, attempt, time): eve
 
 Every recorded result also feeds the reputation counters (§4.7): per organization stream, per sending-domain stream and per pool, counted once per KumoMTA record. A failure to count is logged and counted (`concord_reputation_errors_total{operation="observe"}`) and never fails the recording.
 
-Not yet covered: DMARC aggregate and TLS-RPT ingestion, and out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`; its recipient comes only from `Original-Rcpt-To`, and the VERP token decides when an FBL redacts it).
+Not yet covered: out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`; its recipient comes only from `Original-Rcpt-To`, and the VERP token decides when an FBL redacts it).
 
 ### 4.6 One-click unsubscribe (RFC 8058)
 
@@ -168,7 +168,37 @@ The cool-down is 1 h after the first trip and doubles with each trip within 7 da
 
 **Visibility.** Tenants see their breakers, the windows' counts, this hour's volume against the anomaly limit and the thresholds through `GET /v1/reputation` ([API.md §6a](./API.md#6a-sending-reputation)), `ReputationService.GetReputation` and the MCP tool `deliverability.health`.
 
+**External warning: DMARC failures.** A DMARC aggregate report showing Concord's own egress IPs failing DMARC for a domain (§4.8) moves both of the domain's stream breakers from `closed` to `warning` with cause `dmarc_failures` for 72 h. It never pauses sending and never changes a breaker that is already warning for another cause, open or half-open; a later report extends it. Clean delivery results do not clear it before it expires. Like every transition it is audited and counted.
+
 **Operator reset.** `concord-core reputation reset -org <id> -scope organization|domain|volume [-stream …] [-domain <id>] [-exempt 24h]` closes a breaker (cause `operator`, audited, `sending.resumed`). It runs with the core's environment, as a platform operator, never from a tenant credential.
+
+### 4.8 DMARC and TLS-RPT reports
+
+Mailbox providers send DMARC aggregate reports (RFC 7489, XML) to the `rua` of each customer domain's DMARC record and SMTP TLS reports (RFC 8460, JSON) to the `rua` of its TLS-RPT record. Both addresses are the domain's own: `dmarc+<token>@<report host>` and `tlsrpt+<token>@<report host>` ([DNS.md, Report addresses](./DNS.md#report-addresses)).
+
+**Ingestion.** `FeedbackIngestService.IngestReport(recipient, data)` takes one report as it arrived (plain, gzip or zip with one file) with the address it was sent to. It is a platform service RPC: only the reports service token (`CONCORD_REPORTS_TOKEN`) opens it; tenant keys and every other service token are refused. The Stalwart inbound path will call it for every message to the report mailbox (not built yet); until then `concordctl deliverability import-report --recipient <address> <file>` sends a saved report (environment `CONCORD_CORE_URL`, `CONCORD_REPORTS_TOKEN`; exit 0 stored or duplicate, 1 dropped or failed, 2 usage). Ingestion is never on the send path: when it is down, reports wait in the mailbox and sending is unaffected.
+
+**Tenant mapping.** The recipient token decides the tenant, never the report alone. The core looks up the domains the report names (`policy_published/domain` for DMARC, every `policy-domain` for TLS-RPT, at most 8), recomputes each one's token and keeps the report under the first whose token is the one in the address. A report naming a domain the address does not belong to, an unknown domain or a forged token is **dropped** (counted, not an error), so a tenant cannot write into another tenant's reports by naming its domain.
+
+**Parsing** (`internal/core/feedback/report`, fuzzed) is strict and bounded: at most 10 MiB received and 32 MiB decoded (no nested archives, no trailing data after the gzip stream), no DTD or entities, element depth 16, 50,000 records, a report period of at most 31 days that does not end in the future, counts that cannot overflow when summed. Anything else is rejected as `INVALID_ARGUMENT` and is not retried.
+
+**What is stored** (`feedback_reports`, `dmarc_report_rows`, `tls_report_rows`, all under RLS): the reporter's organization name, its report ID, the period and, summed per UTC day of the period's start, per DMARC source IP the message counts with aligned DKIM and SPF passes, DMARC passes and dispositions, or per TLS policy type and result type the session counts. Message content, recipient addresses and the TLS failure details' IPs and MX names are never stored. A report is stored once per domain, reporter and report ID (a duplicate is acknowledged and changes nothing), and at most 200 reports per domain in 24 hours (`CONCORD_FEEDBACK_DAILY_QUOTA`); the rest are dropped. Reports are kept 13 months (395 days) and purged hourly by every replica (`CONCORD_FEEDBACK_PURGE`), oldest first.
+
+**Signal.** For a stored DMARC report, the messages from the platform's egress IPs (the egress inventory) are summed: when at least 50 of them were reported and 5% or more failed DMARC, the domain's breakers warn (§4.7) and `concord_feedback_dmarc_platform_failures_total` grows. Failures from other IPs are the customer's other senders or spoofers; they show in the summary and never warn. A failed warning is logged; the report is stored either way. Runbook: [dmarc-failure-spike.md](./runbooks/dmarc-failure-spike.md).
+
+**Reading.** `GET /v1/domains/{id}/dmarc` and `GET /v1/domains/{id}/tls-reports` (`analytics:read`, `?days=1..400`, default 30; [API.md](./API.md#6b-dmarc-and-tls-reports)), `FeedbackService` over ConnectRPC, and the MCP tools `deliverability.dmarc_summary` and `deliverability.tls_summary`, which return reporter names as untrusted content.
+
+**Metrics** (no organization or domain label): `concord_feedback_reports_total{kind,outcome}` (`stored`, `duplicate`, `dropped`, `invalid`) and `concord_feedback_dmarc_platform_failures_total`.
+
+### 4.9 DNS blocklist watchdog
+
+With `CONCORD_DNSBL_ZONES` set (for example `spamhaus,barracuda,spamcop`; Spamhaus needs `CONCORD_SPAMHAUS_DQS_KEY`, because its public mirror refuses queries from cloud resolvers), every Mail Core replica checks every egress IP of the inventory that is not retired against each list every 15 minutes (`CONCORD_DNSBL_INTERVAL`). Answers are classified per list: an `127.0.0.x` answer is a listing, no answer is clean, and a lookup error or a Spamhaus error code (`127.255.255.x`: refused, rate-limited, bad key) is a **failed lookup**, never a listing and never a clean result.
+
+- A **listed** IP that can send (`warming` or `active`) is set to `quarantined`: it leaves its pool's warmup capacity at once and KumoMTA stops using it with the next rendered inventory. Restarts do not undo it: a declared `warming` or `active` status does not lift a quarantine; only `concord-core egress release -ip <ip>` does (after a fresh check finds it on no list, back to `warming` from the stage it had reached, judged from today), or declaring it `paused`, `draining` or `retired`.
+- A **failed lookup** changes nothing; it is counted and retried on the next pass.
+- `concord-core egress blocklist` runs one pass now and exits 1 when anything is listed or a lookup failed.
+
+Metrics (no organization label): `concord_ip_dnsbl_listed{ip,rbl}` (1 listed, 0 clean), `concord_dnsbl_checks_total{rbl,status}` and `concord_dnsbl_quarantines_total{pool}`. Runbook: [ip-blocklisted.md](./runbooks/ip-blocklisted.md).
 
 ---
 
@@ -201,12 +231,18 @@ The cool-down is 1 h after the first trip and doubles with each trip within 7 da
 
 | Check | Frequency | Failure action |
 | :--- | :--- | :--- |
-| DNSBL status of every egress IP and the platform domains | 5 min (runtime) / 30 min (CI) | Drain IP, page |
-| Platform SPF/DKIM/DMARC/MTA-STS/TLS-RPT/TLSA audit | 30 min | Alert + block deploy |
-| FCrDNS PTR ↔ A ↔ EHLO | 30 min | Alert |
-| **Seed-inbox placement test**: send through each pool to seed mailboxes (Gmail, Outlook, Yahoo, iCloud, GMX), read via IMAP, assert folder = Inbox and `Authentication-Results` shows spf/dkim/dmarc=pass | Hourly + every deploy | Blocks production promotion |
+| DNSBL status of every egress IP (`concordctl deliverability dnsbl`; in the core, §4.9) | 15 min (runtime) / 30 min (CI) | Quarantine the IP (runtime), page |
+| Platform SPF, DMARC, DKIM, DMARC report authorization and mailbox, MTA-STS, TLS-RPT (`audit-dns`) | 30 min | Page |
+| FCrDNS PTR ↔ A/AAAA of every egress IP; the PTR name is the EHLO name (`fcrdns`) | 30 min | Page |
+| MTA-STS certificate valid for ≥ 14 days (`tls-expiry`) | 30 min | Page |
+| **Seed-inbox placement test** (`seed-test`): send through each pool to seed mailboxes, read via IMAP, assert folder = Inbox and `Authentication-Results` shows spf/dkim/dmarc=pass | 30 min, once enabled | Page; will block production promotion |
+| Incoming DMARC and TLS-RPT reports (§4.8) | as they arrive | Breaker warning; [runbook](./runbooks/dmarc-failure-spike.md) |
 | Template lint + Rspamd score for all active templates | Nightly | Notify tenant |
 | Google Postmaster spam rate / domain reputation | Daily | Breaker + alert if spam rate > 0.1% |
+
+The CI checks run from `.github/workflows/deliverability.yml` only while the repository variable `DELIVERABILITY_ENABLED` is `true` (they need the live platform zone and the `SPAMHAUS_DQS_KEY` secret); a failure on the schedule pages on-call. Each `concordctl deliverability` check exits 0 when everything passed, 1 when it found a problem or could not check (checks fail closed) and 2 on a usage error. Pull requests that change the workflow or the commands run their tests instead.
+
+**The seed-inbox test is a stub.** It needs provisioned seed mailboxes and their IMAP credentials, which do not exist yet, so `concordctl deliverability seed-test` always exits 1: a pipeline that depends on it can never pass by accident. Its job has its own switch, `vars.SEED_INBOX_ENABLED`, so enabling the other checks does not page every 30 minutes for the stub. TLSA and BIMI are not audited yet.
 
 ---
 

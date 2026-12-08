@@ -35,12 +35,14 @@ Enforced by partition drops (`pg_partman`), object lifecycle rules, and the purg
 | `webhook_deliveries` payloads | 30 days | |
 | `audit_logs` | 24 months | Append-only; survives organization deletion |
 | `usage_daily` | Life of the organization | Counters only (no addresses or content); deleted with the organization; billing keeps its own records |
-| DMARC and TLS-RPT reports | 13 months | |
+| DMARC and TLS-RPT reports | 13 months (395 days from the report period's first day) | Counts per day and source IP or TLS result only: no message content and no recipient addresses. Source IPs are those of sending mail servers. Purged by the feedback purge job, deleted with the organization (cascade) |
 | Application logs (PII-redacted) | 30 days | |
 | Metrics / traces | 13 months / 14 days | |
 | Suppression list | Indefinite (hashed after erasure) | Legal basis: compliance with anti-spam law |
 | Abuse case evidence | 24 months after resolution | Legal-hold flag stops deletion |
 | Deleted organization data | 30 days after deletion request | |
+
+**DMARC and TLS-RPT reports** are purged by the feedback purge job in the Mail Core (`internal/core/feedback.Purger`, `CONCORD_FEEDBACK_PURGE`, [OPERATIONS.md §6](./OPERATIONS.md#feedback-report-purge)): every hour it deletes, oldest first and in batches, every report whose period began more than 395 days ago, with its rows. A report arriving later than that is stored and removed by the next pass. The stored rows are described in [DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports); reporter organization names and report IDs are the providers', not personal data.
 
 **Message bodies** are purged by the body purge job in the Mail Core (`internal/core/retention`, [OPERATIONS.md §6](./OPERATIONS.md#message-body-purge)). A body is due when its retention has passed (transactional: the organization's `tx_body_purge_days`, 0 to 90 days, default 30; marketing: 90 days) and no recipient is still queued or deferred, so a message waiting for a retry keeps its content. The 90-day maximum is a hard ceiling: after 90 days a body is purged whatever its recipients' states, and a recipient still waiting then bounces with "message content expired before delivery" instead of being retried. Days are periods of 24 hours from intake. The job deletes the body from the blob store first and then marks the message (`blob_key` cleared, `body_purged_at` set), so a crash between the two steps leaves a message that the next pass finishes, and no body is ever left without a message pointing at it. Metadata (the `messages`, `message_recipients` and `message_events` rows, including the subject hash and size) remains for its own retention. `tx_body_purge_days` is stored per organization in `organizations` and changed in the database until the settings API exposes it.
 

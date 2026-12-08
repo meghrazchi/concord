@@ -29,6 +29,8 @@ concord.example.
 ├── _mta-sts                 TXT      "v=STSv1; id=<policy-hash>"
 ├── mta-sts                  A        → policy host (serves /.well-known/mta-sts.txt, mode: enforce)
 ├── _smtp._tls               TXT      "v=TLSRPTv1; rua=mailto:tlsrpt@concord.example"
+├── dmarc                    MX       → report mailbox (customer DMARC rua host, see Report addresses)
+├── *._report._dmarc.dmarc   TXT      "v=DMARC1"  (RFC 7489 §7.1: accepts reports for every customer domain)
 ├── _25._tcp.mx1 / mx2       TLSA     3 1 1 <spki-sha256>  (DANE; zone DNSSEC-signed)
 ├── default._bimi            TXT      "v=BIMI1; l=https://…/logo.svg; a=…"
 └── bounces                  MX       → VERP return-path processing
@@ -50,6 +52,8 @@ D("concord.example", REG, DnsProvider(CF), DefaultTTL(300),
   TXT("_dmarc", "v=DMARC1; p=reject; rua=mailto:dmarc@concord.example; adkim=s; aspf=s"),
   TXT("_mta-sts", "v=STSv1; id=20261204T000000"),
   TXT("_smtp._tls", "v=TLSRPTv1; rua=mailto:tlsrpt@concord.example"),
+  MX("dmarc", 10, "mx1"), MX("dmarc", 20, "mx2"),
+  TXT("*._report._dmarc.dmarc", "v=DMARC1"),
   A("api", "192.0.2.1", CF_PROXY_ON)
 );
 ```
@@ -105,11 +109,21 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | DMARC | `_dmarc.acme.com` | TXT | `v=DMARC1; p=none; rua=mailto:dmarc+<token>@dmarc.concord.example` → graduate to `quarantine`/`reject` | ✔ |
 | MX (inbox only) | `acme.com` | MX | `10 mx1.concord.example`, `20 mx2.concord.example`, `50 mx-dr.concord.example` | inbox |
 | MTA-STS | `_mta-sts.acme.com` + `mta-sts.acme.com` | TXT + CNAME | `v=STSv1; id=<policy id>` / `mta-sts.concord.example` (the edge, see [MTA-STS](#mta-sts-as-built)) | inbox (recommended) |
-| TLS-RPT | `_smtp._tls.acme.com` | TXT | `v=TLSRPTv1; rua=mailto:tlsrpt+<token>@concord.example` | recommended |
+| TLS-RPT | `_smtp._tls.acme.com` | TXT | `v=TLSRPTv1; rua=mailto:tlsrpt+<token>@dmarc.concord.example` | recommended |
 | Tracking | `links.acme.com` | CNAME | `track.concord.example` (auto ACME TLS) | optional |
 | Client autoconfig | `autoconfig.acme.com`, `autodiscover.acme.com` | CNAME | `autoconfig.concord.example` (Thunderbird and Outlook set themselves up) | inbox (recommended) |
 | Client discovery | `_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 465 smtp.concord.example`, `0 1 443 api.concord.example` (RFC 6186 / 8314 / 8620) | inbox (recommended) |
 | BIMI | `default._bimi.acme.com` | TXT | `v=BIMI1; l=…; a=…` (requires DMARC enforcement) | optional |
+
+### Report addresses
+
+Every customer domain gets its own DMARC and TLS-RPT report addresses, so a report can be filed under the right tenant without trusting what the report says about itself ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)).
+
+- **Address.** `dmarc+<token>@<report host>` and `tlsrpt+<token>@<report host>`, built from the mailboxes in `CONCORD_DNS_DMARC_RUA` and `CONCORD_DNS_TLSRPT_RUA` (production: `mailto:dmarc@dmarc.concord.example` and `mailto:tlsrpt@dmarc.concord.example`). Without `CONCORD_REPORT_TOKEN_SECRETS` the plan names the shared addresses and nothing is ingested.
+- **Token.** 24 lower-case base32 characters: HMAC-SHA256 of the domain ID under the first secret of `CONCORD_REPORT_TOKEN_SECRETS`, label `concord/report-address/v1`, truncated to 120 bits (`internal/core/feedback/token.go`). Nothing is stored. On ingestion the core looks up each domain the report names, recomputes that domain's token and takes the report only when it matches the address it arrived at; anything else is dropped. The token is public (it is in DNS): it proves the mapping, not the content.
+- **Rotation.** Put the new secret first and keep the old one after it (all secrets verify). The drift loop then reports every customer DMARC and TLS-RPT record as changed; once customers publish the new addresses (provider mode does it automatically), remove the old secret.
+- **Platform zone.** The report host needs MX records to the report mailbox, and the wildcard authorization `*._report._dmarc.<report host>` TXT `v=DMARC1`, because the rua domain differs from every customer domain (RFC 7489 §7.1). Without it receivers drop the reports. `concordctl deliverability audit-dns --zone concord.example` checks both (`--report-domain` when the host is not `dmarc.<zone>`).
+- **Delivery to the core.** The report mailbox passes each report with its recipient address to `FeedbackIngestService.IngestReport` (service token `CONCORD_REPORTS_TOKEN`). The Stalwart inbound hook that will do this is not built yet; until then an operator imports report files with `concordctl deliverability import-report --recipient <address> <file>`.
 
 ### Write modes
 
@@ -207,7 +221,7 @@ Not built yet: CNAME-delegated DKIM (`<selector>._domainkey.<domain>` CNAMEs to 
 | :--- | :--- |
 | `dns.yml` | `dnscontrol check` + `preview` on PRs (posted as a comment); `push` on merge to `main` (environment: `dns-prod`, approval required) |
 | `infra.yml` | PTR records and egress IP allocation via OpenTofu |
-| `deliverability.yml` | Every 30 min: audit platform auth records, FCrDNS, TLSA ↔ certificate match, MTA-STS policy and certificate expiry |
+| `deliverability.yml` | Every 30 min (when `vars.DELIVERABILITY_ENABLED` is `true`): DNSBL status of every egress IP, platform auth records (SPF, DMARC, DKIM, report authorization and mailbox, MTA-STS, TLS-RPT), FCrDNS, and the MTA-STS certificate's expiry. TLSA and BIMI are not checked yet |
 | Mail Core runtime | 6 h drift loop for customer domains (`internal/core/domain.Reconciler`, through the configured validating recursive resolver). Metrics: `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`. Planned: `email.domain.dns_degraded` webhooks and the `concord_domain_dns_status{status}` gauge |
 
 Provider integrations are tested with a shared **libdns contract test suite** run against a local PowerDNS container in CI, plus a nightly job against real sandbox zones for Cloudflare and Route 53.
