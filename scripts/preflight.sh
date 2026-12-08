@@ -166,11 +166,16 @@ fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi
-if touches '^deploy/(charts|gitops|policies|observability|infra)/|^deploy/kumomta/egress-inventory\.json$|^scripts/(helm-lint\.sh|check-(endpoints|alertmanager|chart-pins)\.sh|endpoint-allowlist\.txt|hooks/tool\.sh)$' && command -v helm >/dev/null; then
+if touches '^deploy/(charts|gitops|policies|observability|infra)/|^deploy/kumomta/egress-inventory\.json$|^scripts/(helm-lint\.sh|check-(endpoints|alertmanager|chart-pins|sso-access)\.sh|endpoint-allowlist\.txt|hooks/tool\.sh)$'; then
   # Every chart and every environment as Argo CD renders it: kubeconform,
   # kyverno admission policies, cross-chart settings, in-cluster addresses
   # and Alertmanager routing.
-  step "helm lint + render + validate" "$root/scripts/helm-lint.sh"
+  # No helm is a failure, not a skip: a missing tool must not pass the gate.
+  helm_lint() {
+    command -v helm >/dev/null || { echo "helm is not installed; install it (CI uses azure/setup-helm) and rerun" >&2; return 1; }
+    "$root/scripts/helm-lint.sh"
+  }
+  step "helm lint + render + validate" helm_lint
 fi
 if touches '\.go$|^go\.mod$|^deploy/charts/|^deploy/gitops/|^scripts/(check-env-wiring\.sh|env-wiring-allowlist\.txt)$'; then
   # Every environment variable a binary reads is wired in its chart.
