@@ -83,6 +83,30 @@ if [[ "${OBS_SKIP_DRIFT:-}" != 1 ]]; then
   step "generated SLO rules and dashboards are current" drift
 fi
 
+# Kubernetes applies each PrometheusRule by namespace and name: two files
+# with the same name replace each other in the cluster, and only one set of
+# alerts runs (the SMTP alerts and SMTP SLO rules once shared a name).
+unique_rule_names() {
+  local dups
+  dups="$(find "$obs/rules" -name '*.yaml' -exec awk '
+    /^---/ { kind = ""; meta = 0; next }
+    /^kind: PrometheusRule/ { kind = 1 }
+    /^metadata:/ { meta = 1; next }
+    /^[^ ]/ { meta = 0 }
+    meta && /^  namespace:/ { ns = $2 }
+    meta && /^  name:/ { name = $2 }
+    kind && name != "" { print (ns == "" ? "default" : ns) "/" name "\t" FILENAME; kind = ""; name = "" }
+  ' {} + | sort)"
+  local names
+  names="$(cut -f1 <<<"$dups" | uniq -d)"
+  [[ -z "$names" ]] && return 0
+  while IFS= read -r n; do
+    echo "PrometheusRule $n is defined more than once: $(grep -F "$n"$'\t' <<<"$dups" | cut -f2 | tr '\n' ' ')" >&2
+  done <<<"$names"
+  return 1
+}
+step "PrometheusRule names are unique" unique_rule_names
+
 plain="$work/plain"
 step "rulecheck (runbooks, labels, metric names)" go -C "$tools" run ./cmd/rulecheck \
   -rules "$obs/rules" -runbooks "$root/docs/runbooks" -code "$code" \
