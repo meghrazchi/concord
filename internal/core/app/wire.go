@@ -164,7 +164,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	msgs, err := message.NewService(message.Deps{
 		Authorize: rpc.RequirePrincipal, Messages: s.Messages, Idempotency: s.Idempotency,
 		Transactor: d.Tx, Blobs: d.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
-		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify,
+		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify, Lint: engine,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: messages: %w", err)

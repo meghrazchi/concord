@@ -117,7 +117,7 @@ func TestRegistryQueries(t *testing.T) {
 	assert.Equal(t, []string{
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
 		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns",
-		"messages.get_status", "send.transactional", "suppressions.check", "usage.get",
+		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "usage.get",
 	}, names)
 	assert.Equal(t, []string{
 		"analytics:read", "dns:read", "dns:write", "send:read", "send:tx", "suppression:read", "usage:read",

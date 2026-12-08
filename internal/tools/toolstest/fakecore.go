@@ -316,6 +316,29 @@ func (c *Core) SendMessage(_ context.Context, req *connect.Request[corev1.SendMe
 	return connect.NewResponse(resp), nil
 }
 
+// LintMessage implements MessageService: a draft whose HTML contains
+// "bit.ly" gets the URL_SHORTENER finding (warn), others pass; a draft
+// whose subject is "spam" also gets an unavailable spam score.
+func (c *Core) LintMessage(_ context.Context, req *connect.Request[corev1.LintMessageRequest]) (*connect.Response[corev1.LintMessageResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "send:tx"); err != nil {
+		return nil, err
+	}
+	resp := &corev1.LintMessageResponse{Verdict: corev1.ContentVerdict_CONTENT_VERDICT_PASS, WarnScore: 3, RejectScore: 10}
+	if strings.Contains(req.Msg.GetHtml(), "bit.ly") {
+		resp.Score, resp.Verdict = 3, corev1.ContentVerdict_CONTENT_VERDICT_WARN
+		resp.Findings = []*corev1.ContentFinding{{
+			Rule: "URL_SHORTENER", Weight: 3, Count: 1, Summary: "A link goes through a public URL shortener.",
+			Fix: "Link directly to the destination.",
+		}}
+	}
+	if req.Msg.GetSubject() == "spam" {
+		resp.Spam = &corev1.SpamScore{Verdict: corev1.ContentVerdict_CONTENT_VERDICT_UNAVAILABLE, WarnScore: 3, RejectScore: 5}
+	}
+	return connect.NewResponse(resp), nil
+}
+
 // GetMessage implements MessageService.
 func (c *Core) GetMessage(_ context.Context, req *connect.Request[corev1.GetMessageRequest]) (*connect.Response[corev1.GetMessageResponse], error) {
 	c.mu.Lock()

@@ -26,6 +26,9 @@ type Error struct {
 	RequestID string
 	// RetryAfter is the server-requested wait for 429 and 503, zero otherwise.
 	RetryAfter time.Duration
+	// ContentRules are the content rule codes behind CONTENT_REJECTED; run
+	// Client.Lint on the message for the fix of each.
+	ContentRules []string
 }
 
 // Error implements error. It never contains credentials or request bodies.

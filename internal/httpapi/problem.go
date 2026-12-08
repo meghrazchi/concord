@@ -36,11 +36,15 @@ type problem struct {
 	// complaint_rate or volume_spike).
 	BreakerScope string `json:"breaker_scope,omitempty"`
 	BreakerCause string `json:"breaker_cause,omitempty"`
+	// ContentRules are the content rule codes behind a CONTENT_REJECTED
+	// refusal.
+	ContentRules []string `json:"content_rules,omitempty"`
 }
 
 // problemCodes are the code-shaped extension members of a problem.
 type problemCodes struct {
 	dnsErr, breakerScope, breakerCause string
+	contentRules                       []string
 }
 
 // Default Retry-After values (seconds) when the core gives no hint.
@@ -80,6 +84,7 @@ func writeProblemDoc(w http.ResponseWriter, r *http.Request, status int, rs reas
 		Type: reasonType(info.Reason), Title: reasonTitle(info.Reason), Status: status,
 		Reason: string(info.Reason), Detail: detail, Field: field, RequestID: requestIDFrom(r.Context()),
 		DNSProviderError: codes.dnsErr, BreakerScope: codes.breakerScope, BreakerCause: codes.breakerCause,
+		ContentRules: codes.contentRules,
 	}
 	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
 		if retryAfter <= 0 {
@@ -121,8 +126,32 @@ func writeCoreError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	writeProblemDoc(w, r, 0, rs, detail, md["field"], retry, problemCodes{
 		dnsErr: codeOnly(md["dns_provider_error"]), breakerScope: codeOnly(md["breaker_scope"]),
-		breakerCause: codeOnly(md["breaker_cause"]),
+		breakerCause: codeOnly(md["breaker_cause"]), contentRules: ruleCodes(md["content_rules"]),
 	})
+}
+
+// ruleCodeRE bounds one content rule code copied into a problem.
+var ruleCodeRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,47}$`)
+
+// maxRuleCodes bounds the content rule codes copied into a problem.
+const maxRuleCodes = 32
+
+// ruleCodes splits the comma-separated content_rules metadata, keeping
+// code-shaped values only.
+func ruleCodes(v string) []string {
+	if v == "" {
+		return nil
+	}
+	var out []string
+	for code := range strings.SplitSeq(v, ",") {
+		if len(out) == maxRuleCodes {
+			break
+		}
+		if ruleCodeRE.MatchString(code) {
+			out = append(out, code)
+		}
+	}
+	return out
 }
 
 // codeOnly keeps a code-shaped metadata value and drops anything else.
