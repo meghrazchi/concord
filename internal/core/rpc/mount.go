@@ -81,6 +81,15 @@ type Services struct {
 	ConsoleAuthenticator ServiceAuthenticator
 	// Identity serves the console-only IdentityService.
 	Identity corev1connect.IdentityServiceHandler
+
+	// EdgeAuthenticator authenticates the edge role of concord-api
+	// (CONCORD_EDGE_TOKEN); required when Edge is set. Like the console's,
+	// it is separate so no other service token reaches EdgeService and the
+	// edge token reaches nothing else.
+	EdgeAuthenticator ServiceAuthenticator
+	// Edge serves the edge-only EdgeService (one-click unsubscribe and
+	// MTA-STS policies).
+	Edge corev1connect.EdgeServiceHandler
 }
 
 // validate checks that every mounted handler has its authenticator.
@@ -93,6 +102,9 @@ func (s *Services) validate() error {
 	}
 	if s.Identity != nil && s.ConsoleAuthenticator == nil {
 		return errors.New("rpc: IdentityService requires a ConsoleAuthenticator")
+	}
+	if s.Edge != nil && s.EdgeAuthenticator == nil {
+		return errors.New("rpc: EdgeService requires an EdgeAuthenticator")
 	}
 	return nil
 }
@@ -154,6 +166,9 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	withService := func(limit int) []connect.HandlerOption { return withServiceAuth(s.ServiceAuthenticator, limit) }
 	if s.Identity != nil {
 		mux.Handle(corev1connect.NewIdentityServiceHandler(s.Identity, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if s.Edge != nil {
+		mux.Handle(corev1connect.NewEdgeServiceHandler(s.Edge, withServiceAuth(s.EdgeAuthenticator, IdentityReadMaxBytes)...))
 	}
 	if s.Delivery != nil {
 		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)

@@ -426,6 +426,32 @@ func (q *Queries) LockDomain(ctx context.Context, arg LockDomainParams) (Domain,
 	return i, err
 }
 
+const lookupDomainByName = `-- name: LookupDomainByName :one
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM concord_domain_by_name($1::text)
+`
+
+// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
+func (q *Queries) LookupDomainByName(ctx context.Context, name string) (Domain, error) {
+	row := q.db.QueryRow(ctx, lookupDomainByName, name)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+	)
+	return i, err
+}
+
 const putDKIMKey = `-- name: PutDKIMKey :exec
 INSERT INTO dkim_keys (
     org_id, domain_id, selector, algorithm, public_key, private_key_sealed, status, created_at,

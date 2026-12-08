@@ -88,7 +88,7 @@ func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck
 	case rec.Purpose == model.DNSDMARC:
 		chk = c.checkDMARC(ctx, rec)
 	case rec.Purpose == model.DNSMTASTS:
-		chk = c.checkTXT(ctx, rec, prefixMatches("v=STSv1"))
+		chk = c.checkTXT(ctx, rec, mtastsMatches(rec.Value))
 	case rec.Purpose == model.DNSTLSRPT:
 		chk = c.checkTXT(ctx, rec, prefixMatches("v=TLSRPTv1"))
 	default:

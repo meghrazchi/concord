@@ -36,7 +36,7 @@ func TestPlanGolden(t *testing.T) {
 		TTL      uint32 `json:"ttl"`
 		Required bool   `json:"required"`
 	}
-	plan := Config{}.withDefaults().Plan(d, keys)
+	plan := Config{}.withDefaults().Plan(d, keys, epoch)
 	records := make([]goldenRecord, 0, len(plan))
 	for _, r := range plan {
 		records = append(records, goldenRecord{string(r.Purpose), string(r.Type), r.Name, r.Value, r.Priority, r.TTL, r.Required})
@@ -75,7 +75,7 @@ func TestPlanRotationSets(t *testing.T) {
 	}
 	c := Config{}.withDefaults()
 	required := map[string]bool{}
-	for _, r := range c.Plan(d, keys) {
+	for _, r := range c.Plan(d, keys, epoch) {
 		if r.Purpose == model.DNSDKIM {
 			required[r.Name] = r.Required
 		}

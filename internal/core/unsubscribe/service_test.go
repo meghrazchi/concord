@@ -1,0 +1,372 @@
+package unsubscribe_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/idgen"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/store/memory"
+	"github.com/meghrazchi/concord/internal/core/unsubscribe"
+	"github.com/meghrazchi/concord/internal/core/webhook"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+)
+
+const (
+	orgA  model.OrgID        = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+	orgB  model.OrgID        = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2B"
+	domA  model.DomainID     = "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+	msgA  model.MessageID    = "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+	ghost model.MessageID    = "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2G"
+	cred  model.CredentialID = "key_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+)
+
+var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+type fixture struct {
+	store  *memory.Store
+	codec  *unsubscribe.Codec
+	svc    *unsubscribe.Service
+	logs   *bytes.Buffer
+	reader *sdkmetric.ManualReader
+}
+
+// newFixture seeds a memory store; wrap, when set, builds the transactor
+// the service uses over it.
+func newFixture(t *testing.T, wrap func(*memory.Store) ports.Transactor) *fixture {
+	t.Helper()
+	ctx := t.Context()
+	f := &fixture{store: memory.New(), codec: codec(t, secretA), logs: &bytes.Buffer{}, reader: sdkmetric.NewManualReader()}
+	require.NoError(t, f.store.CreateOrganization(ctx, model.Organization{ID: orgA, Slug: "a", CreatedAt: t0}))
+	require.NoError(t, f.store.CreateOrganization(ctx, model.Organization{ID: orgB, Slug: "b", CreatedAt: t0}))
+	require.NoError(t, f.store.CreateDomain(ctx, orgA, model.Domain{ID: domA, OrgID: orgA, Name: "acme.test", Status: model.DomainActive, CreatedAt: t0}))
+	m := model.Message{ID: msgA, OrgID: orgA, DomainID: domA, CredentialID: cred, Stream: model.StreamMarketing, Source: model.SourceREST, From: "news@acme.test", CreatedAt: t0}
+	for _, r := range []string{"ana@example.org", "bo@example.org"} {
+		m.Recipients = append(m.Recipients, model.Recipient{Email: r, Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: t0})
+	}
+	require.NoError(t, f.store.CreateMessage(ctx, orgA, m))
+	var tx ports.Transactor = f.store
+	if wrap != nil {
+		tx = wrap(f.store)
+	}
+	clk := clock.NewManual(t0)
+	ids := idgen.New(clk)
+	svc, err := unsubscribe.NewService(unsubscribe.Deps{
+		Tx: tx, Codec: f.codec, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
+		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)), Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(f.reader)).Meter("t"),
+	})
+	require.NoError(t, err)
+	f.svc = svc
+	return f
+}
+
+func (f *fixture) token(t *testing.T, org model.OrgID, msg model.MessageID, idx int, s model.Stream) string {
+	t.Helper()
+	tok, err := f.codec.Encode(unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: idx, Stream: s})
+	require.NoError(t, err)
+	return tok
+}
+
+func (f *fixture) events(t *testing.T) []model.Event {
+	t.Helper()
+	p, err := f.store.ListMessageEvents(t.Context(), orgA, msgA, model.PageRequest{Size: 100})
+	require.NoError(t, err)
+	return p.Items
+}
+
+func (f *fixture) counts(t *testing.T) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, f.reader.Collect(t.Context(), &rm))
+	out := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if !ok {
+				continue
+			}
+			for _, dp := range sum.DataPoints {
+				op, _ := dp.Attributes.Value("operation")
+				oc, _ := dp.Attributes.Value("outcome")
+				out[op.AsString()+"/"+oc.AsString()] += dp.Value
+			}
+		}
+	}
+	return out
+}
+
+func TestUnsubscribeRecordsOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	ctx := t.Context()
+	tok := f.token(t, orgA, msgA, 1, model.StreamMarketing)
+
+	require.NoError(t, f.svc.Check(ctx, tok))
+	_, err := f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamMarketing)
+	require.ErrorIs(t, err, model.ErrNotFound, "a check never unsubscribes")
+
+	already, err := f.svc.Unsubscribe(ctx, tok, "req_1")
+	require.NoError(t, err)
+	assert.False(t, already)
+	sup, err := f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamMarketing)
+	require.NoError(t, err)
+	assert.Equal(t, model.SuppressUnsubscribed, sup.Reason)
+	assert.Equal(t, model.StreamMarketing, sup.Stream)
+	_, err = f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamTransactional)
+	require.ErrorIs(t, err, model.ErrNotFound, "only the token's stream is suppressed")
+	_, err = f.store.FindSuppression(ctx, orgA, "ana@example.org", model.StreamMarketing)
+	require.ErrorIs(t, err, model.ErrNotFound, "only the token's recipient is suppressed")
+
+	evs := f.events(t)
+	require.Len(t, evs, 1)
+	assert.Equal(t, model.EventUnsubscribed, evs[0].Type)
+	assert.Equal(t, "bo@example.org", evs[0].Recipient)
+	auditPage, err := f.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
+	require.NoError(t, err)
+	require.Len(t, auditPage.Items, 1)
+	assert.Equal(t, unsubscribe.ActionUnsubscribe, auditPage.Items[0].Action)
+	assert.Equal(t, model.ActorSystem, auditPage.Items[0].ActorType)
+	assert.Equal(t, "req_1", auditPage.Items[0].RequestID)
+
+	// Idempotent: a repeat changes nothing.
+	already, err = f.svc.Unsubscribe(ctx, tok, "")
+	require.NoError(t, err)
+	assert.True(t, already)
+	assert.Len(t, f.events(t), 1)
+	auditPage, err = f.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
+	require.NoError(t, err)
+	assert.Len(t, auditPage.Items, 1)
+
+	assert.NotContains(t, f.logs.String(), "bo@example.org", "no address in logs")
+	assert.NotContains(t, f.logs.String(), tok, "no token in logs")
+	assert.Equal(t, map[string]int64{"check/valid": 1, "unsubscribe/recorded": 1, "unsubscribe/already": 1}, f.counts(t))
+}
+
+// TestTokenStreamSelectsTheSuppression: the stream comes from the token,
+// so a transactional token suppresses transactional mail only.
+func TestTokenStreamSelectsTheSuppression(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	ctx := t.Context()
+	_, err := f.svc.Unsubscribe(ctx, f.token(t, orgA, msgA, 1, model.StreamTransactional), "")
+	require.NoError(t, err)
+	sup, err := f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamTransactional)
+	require.NoError(t, err)
+	assert.Equal(t, model.StreamTransactional, sup.Stream)
+	_, err = f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamMarketing)
+	require.ErrorIs(t, err, model.ErrNotFound)
+}
+
+func TestExistingSuppressionIsAlready(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	ctx := t.Context()
+	require.NoError(t, f.store.AddSuppression(ctx, orgA, model.Suppression{
+		ID: "sup_01JE5Z3W3Q8V7K2N4M6P8R0T2A", OrgID: orgA, Email: "ana@example.org",
+		Reason: model.SuppressManual, Stream: model.StreamAll, CreatedAt: t0,
+	}))
+	already, err := f.svc.Unsubscribe(ctx, f.token(t, orgA, msgA, 0, model.StreamMarketing), "")
+	require.NoError(t, err)
+	assert.True(t, already)
+	assert.Empty(t, f.events(t))
+}
+
+func TestUnknownTokensAreOneAnswer(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	ctx := t.Context()
+	other := codec(t, secretB)
+	forged, err := other.Encode(unsubscribe.Token{OrgID: orgA, MessageID: msgA, Recipient: 0, Stream: model.StreamMarketing})
+	require.NoError(t, err)
+	for name, tok := range map[string]string{
+		"empty":           "",
+		"garbage":         "not-a-token",
+		"too long":        strings.Repeat("A", unsubscribe.MaxTokenBytes+1),
+		"other keyring":   forged,
+		"unknown message": f.token(t, orgA, ghost, 0, model.StreamMarketing),
+		"unknown rcpt":    f.token(t, orgA, msgA, 7, model.StreamMarketing),
+		"other tenant":    f.token(t, orgB, msgA, 0, model.StreamMarketing),
+	} {
+		_, err := f.svc.Unsubscribe(ctx, tok, "")
+		require.ErrorIs(t, err, model.ErrNotFound, name)
+		require.NotErrorIs(t, err, model.ErrInvalid, name)
+		assert.Equal(t, "unsubscribe: unknown token: not found", err.Error(), "%s: one message for every unknown token", name)
+	}
+	require.ErrorIs(t, f.svc.Check(ctx, forged), model.ErrNotFound)
+	require.NoError(t, f.svc.Check(ctx, f.token(t, orgA, ghost, 0, model.StreamMarketing)),
+		"a check is cryptographic only: it reads nothing")
+	assert.Empty(t, f.events(t))
+	_, err = f.store.FindSuppression(ctx, orgA, "ana@example.org", model.StreamMarketing)
+	require.ErrorIs(t, err, model.ErrNotFound)
+
+	_, err = f.svc.Unsubscribe(ctx, f.token(t, orgA, msgA, 0, model.StreamMarketing), "bad id with spaces")
+	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+// failingTx fails every transaction.
+type failingTx struct{}
+
+func (failingTx) InTenantTx(context.Context, model.OrgID, func(context.Context, ports.Stores) error) error {
+	return model.ErrUnavailable
+}
+
+func TestStoreFailureIsRetryable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(*memory.Store) ports.Transactor { return failingTx{} })
+	_, err := f.svc.Unsubscribe(t.Context(), f.token(t, orgA, msgA, 0, model.StreamMarketing), "")
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	require.NotErrorIs(t, err, model.ErrNotFound)
+	assert.Equal(t, int64(1), f.counts(t)["unsubscribe/error"])
+}
+
+// failingStores wraps the memory stores with failing writes.
+type failingStores struct {
+	inner                 ports.Transactor
+	findErr, addErr       error
+	appendErr, auditErr   error
+	conflictOnSuppression bool
+}
+
+type supWrap struct {
+	ports.SuppressionStore
+	s *failingStores
+}
+
+func (w supWrap) FindSuppression(ctx context.Context, org model.OrgID, email string, st model.Stream) (model.Suppression, error) {
+	if w.s.findErr != nil {
+		return model.Suppression{}, w.s.findErr
+	}
+	return w.SuppressionStore.FindSuppression(ctx, org, email, st)
+}
+
+func (w supWrap) AddSuppression(ctx context.Context, org model.OrgID, s model.Suppression) error {
+	if w.s.conflictOnSuppression {
+		return model.ErrConflict
+	}
+	if w.s.addErr != nil {
+		return w.s.addErr
+	}
+	return w.SuppressionStore.AddSuppression(ctx, org, s)
+}
+
+type msgWrap struct {
+	ports.MessageStore
+	s *failingStores
+}
+
+func (w msgWrap) AppendEvents(ctx context.Context, org model.OrgID, evs []model.Event) error {
+	if w.s.appendErr != nil {
+		return w.s.appendErr
+	}
+	return w.MessageStore.AppendEvents(ctx, org, evs)
+}
+
+type auditWrap struct {
+	ports.AuditStore
+	s *failingStores
+}
+
+func (w auditWrap) AppendAudit(ctx context.Context, org model.OrgID, e model.AuditEvent) error {
+	if w.s.auditErr != nil {
+		return w.s.auditErr
+	}
+	return w.AuditStore.AppendAudit(ctx, org, e)
+}
+
+func (s *failingStores) InTenantTx(ctx context.Context, org model.OrgID, fn func(context.Context, ports.Stores) error) error {
+	return s.inner.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
+		tx.Suppressions = supWrap{tx.Suppressions, s}
+		tx.Messages = msgWrap{tx.Messages, s}
+		tx.Audit = auditWrap{tx.Audit, s}
+		return fn(ctx, tx)
+	})
+}
+
+func TestWriteFailuresRollBack(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	for name, set := range map[string]func(*failingStores){
+		"find":   func(s *failingStores) { s.findErr = boom },
+		"add":    func(s *failingStores) { s.addErr = boom },
+		"append": func(s *failingStores) { s.appendErr = boom },
+		"audit":  func(s *failingStores) { s.auditErr = boom },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fs := &failingStores{}
+			set(fs)
+			f := newFixture(t, func(s *memory.Store) ports.Transactor { fs.inner = s; return fs })
+			_, err := f.svc.Unsubscribe(t.Context(), f.token(t, orgA, msgA, 0, model.StreamMarketing), "")
+			require.ErrorIs(t, err, boom)
+			_, err = f.store.FindSuppression(t.Context(), orgA, "ana@example.org", model.StreamMarketing)
+			require.ErrorIs(t, err, model.ErrNotFound, "nothing is committed")
+			assert.Empty(t, f.events(t))
+		})
+	}
+	t.Run("concurrent winner", func(t *testing.T) {
+		t.Parallel()
+		fs := &failingStores{conflictOnSuppression: true}
+		f := newFixture(t, func(s *memory.Store) ports.Transactor { fs.inner = s; return fs })
+		already, err := f.svc.Unsubscribe(t.Context(), f.token(t, orgA, msgA, 0, model.StreamMarketing), "")
+		require.NoError(t, err)
+		assert.True(t, already)
+		assert.Empty(t, f.events(t))
+	})
+}
+
+func TestConcurrentRequestsRecordOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	tok := f.token(t, orgA, msgA, 0, model.StreamMarketing)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, err := f.svc.Unsubscribe(t.Context(), tok, "")
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	assert.Len(t, f.events(t), 1)
+}
+
+// TestUnsubscribeEnqueuesWebhook: through the webhook fan-out, the
+// unsubscribed event enqueues email.unsubscribed for a subscribed endpoint.
+func TestUnsubscribeEnqueuesWebhook(t *testing.T) {
+	t.Parallel()
+	clk := clock.NewManual(t0)
+	f := newFixture(t, func(s *memory.Store) ports.Transactor {
+		_, tx := webhook.NewFanout(idgen.New(clk), clk).Wrap(s.Stores(), s)
+		return tx
+	})
+	ctx := t.Context()
+	require.NoError(t, f.store.CreateWebhookEndpoint(ctx, orgA, model.WebhookEndpoint{
+		ID: "whk_01JE5Z3W3Q8V7K2N4M6P8R0T2A", OrgID: orgA, URL: "https://hooks.example.org/x",
+		Events: []model.WebhookEventType{model.WebhookEmailUnsubscribed}, SecretSealed: []byte("sealed"),
+		Active: true, CreatedAt: t0,
+	}))
+	_, err := f.svc.Unsubscribe(ctx, f.token(t, orgA, msgA, 0, model.StreamMarketing), "")
+	require.NoError(t, err)
+	page, err := f.store.ListWebhookDeliveries(ctx, orgA, "whk_01JE5Z3W3Q8V7K2N4M6P8R0T2A", model.PageRequest{Size: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, model.WebhookEmailUnsubscribed, page.Items[0].EventType)
+}
+
+func TestNewServiceRequiresDeps(t *testing.T) {
+	t.Parallel()
+	_, err := unsubscribe.NewService(unsubscribe.Deps{})
+	require.Error(t, err)
+}

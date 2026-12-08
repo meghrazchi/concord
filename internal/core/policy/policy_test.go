@@ -703,3 +703,54 @@ func TestWarnOnce(t *testing.T) {
 	e.Warn(policy.WarnDomainDNSDegraded)
 	assert.Equal(t, []policy.Warning{policy.WarnDomainDNSDegraded}, e.Warnings)
 }
+
+// TestComplianceGatePlatformUnsubscribe: with the platform's headers on,
+// marketing mail without any List-Unsubscribe passes (the delivery path
+// adds one-click headers); a half-set or broken header is still refused,
+// and without the platform's headers the gate refuses as before.
+func TestComplianceGatePlatformUnsubscribe(t *testing.T) {
+	t.Parallel()
+	g := policy.ComplianceGate{PlatformUnsubscribe: true}
+	off := policy.ComplianceGate{}
+	for _, tc := range []struct {
+		name       string
+		stream     model.Stream
+		list, post string
+		on, offOK  bool
+	}{
+		{"transactional without headers", model.StreamTransactional, "", "", true, true},
+		{"marketing without headers", model.StreamMarketing, "", "", true, false},
+		{"marketing with own one-click", model.StreamMarketing, "<https://u.acme.com/x>", policy.OneClickValue, true, true},
+		{"marketing with list only", model.StreamMarketing, "<https://u.acme.com/x>", "", false, false},
+		{"marketing with post only", model.StreamMarketing, "", policy.OneClickValue, false, false},
+		{"marketing with wrong post", model.StreamMarketing, "<https://u.acme.com/x>", "yes", false, false},
+		{"marketing with blank list", model.StreamMarketing, "   ", "", true, false},
+	} {
+		e := &policy.Evaluation{Input: policy.Input{Stream: tc.stream, ListUnsubscribe: tc.list, ListUnsubscribePost: tc.post}}
+		err := g.Check(t.Context(), e)
+		if tc.on {
+			require.NoError(t, err, tc.name)
+		} else {
+			requireReason(t, err, reason.ComplianceMissing)
+		}
+		err = off.Check(t.Context(), e)
+		if tc.offOK {
+			require.NoError(t, err, tc.name)
+		} else {
+			requireReason(t, err, reason.ComplianceMissing)
+		}
+		assert.Empty(t, e.Warnings, tc.name)
+	}
+}
+
+func TestEngineWiresPlatformUnsubscribe(t *testing.T) {
+	t.Parallel()
+	e, in := newEnv(), input()
+	in.Stream = model.StreamMarketing
+	en, err := policy.New(policy.Deps{
+		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
+	}, policy.Config{PlatformUnsubscribe: true}, clock.NewManual(t0))
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), in)
+	require.NoError(t, err)
+}

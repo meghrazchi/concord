@@ -131,6 +131,8 @@ type Querier interface {
 	// Locks every owner of the organization, so two concurrent demotions of the
 	// last two owners serialize and the second sees the first.
 	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
+	// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
+	LookupDomainByName(ctx context.Context, name string) (Domain, error)
 	// Applies only while the message still points at the purged body, so a
 	// repeated or late call changes nothing.
 	MarkBodyPurged(ctx context.Context, arg MarkBodyPurgedParams) (int64, error)

@@ -85,6 +85,24 @@ func (s *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name stri
 	return s.domain(orgID, id)
 }
 
+// LookupDomainByName implements ports.DomainStore.
+func (s *view) LookupDomainByName(ctx context.Context, name string) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.domainNames[fold(name)]
+	if !ok {
+		return model.Domain{}, notFound("domain")
+	}
+	d := s.domains[id]
+	if s.scope(d.OrgID) != nil {
+		return model.Domain{}, notFound("domain")
+	}
+	return d, nil
+}
+
 // ListDomains implements ports.DomainStore.
 func (s *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error) {
 	if err := s.live(ctx); err != nil {

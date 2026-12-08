@@ -127,6 +127,24 @@ func (v *view) GetDomainByName(ctx context.Context, orgID model.OrgID, name stri
 	return toDomain(&row), nil
 }
 
+// LookupDomainByName implements ports.DomainStore through the SECURITY
+// DEFINER concord_domain_by_name (the MTA-STS host of the edge).
+func (v *view) LookupDomainByName(ctx context.Context, name string) (model.Domain, error) {
+	if name == "" {
+		return model.Domain{}, notFound("domain")
+	}
+	var row storedb.Domain
+	err := v.platformCall(ctx, "lookup domain by name", false, func(q *storedb.Queries) error {
+		var err error
+		row, err = q.LookupDomainByName(ctx, name)
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
 // ListDomains implements ports.DomainStore.
 func (v *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error) {
 	org, err := orgParam(orgID)

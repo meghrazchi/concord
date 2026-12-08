@@ -32,6 +32,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
+	"github.com/meghrazchi/concord/internal/core/unsubscribe"
 	metering "github.com/meghrazchi/concord/internal/core/usage"
 	"github.com/meghrazchi/concord/internal/core/verp"
 	"github.com/meghrazchi/concord/internal/core/webhook"
@@ -114,7 +115,10 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	doms, err := domain.New(domain.Deps{
 		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
-		Config: domain.Config{SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA},
+		Config: domain.Config{
+			SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA,
+			MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
+		},
 		// domain.verified and domain.dns_degraded webhooks when enabled.
 		Events: domainEvents, Meter: d.Meter,
 	})
@@ -127,19 +131,11 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: suppressions: %w", err)
 	}
-	limiter, err := ratelimit.Instrument(d.RateLimiter, cfg.RateLimitDriver, d.Meter)
+	pol, err := buildPolicy(cfg, d, clk)
 	if err != nil {
-		return nil, fmt.Errorf("app: rate limiter: %w", err)
+		return nil, err
 	}
-	engine, err := policy.New(policy.Deps{
-		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
-		Limiter: limiter, Scanner: d.Scanner, Meter: d.Meter,
-	}, policy.Config{
-		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
-	}, clk)
-	if err != nil {
-		return nil, fmt.Errorf("app: policy: %w", err)
-	}
+	engine, limiter, unsubHeaders, unsubCodec := pol.engine, pol.limiter, pol.unsubHeaders, pol.unsubCodec
 
 	core := &Core{Credentials: creds, Domains: doms}
 	if err := core.addLoops(cfg, d, clk, log); err != nil {
@@ -155,7 +151,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log)
+	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log, unsubHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +178,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if core.identity, err = addIdentityService(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
+	if err := addEdgeService(cfg, &services, d, doms, unsubCodec, ids, clk, rec, log); err != nil {
+		return nil, err
+	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, d, clk, log); err != nil {
 		return nil, err
 	}
@@ -190,6 +189,42 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// policyParts is the policy engine and what it is built from.
+type policyParts struct {
+	engine  *policy.Engine
+	limiter *ratelimit.Instrumented
+	// unsubHeaders and unsubCodec are nil unless the one-click unsubscribe
+	// variables are set.
+	unsubHeaders *unsubscribe.Headers
+	unsubCodec   *unsubscribe.Codec
+}
+
+// buildPolicy builds the instrumented rate limiter, the one-click
+// unsubscribe headers and the policy engine, which lets marketing mail
+// without List-Unsubscribe pass only when the platform adds the headers.
+func buildPolicy(cfg Config, d Drivers, clk clock.Clock) (policyParts, error) {
+	var p policyParts
+	var err error
+	if p.unsubHeaders, p.unsubCodec, err = cfg.unsubscribeHeaders(); err != nil {
+		return p, err
+	}
+	if p.limiter, err = ratelimit.Instrument(d.RateLimiter, cfg.RateLimitDriver, d.Meter); err != nil {
+		return p, fmt.Errorf("app: rate limiter: %w", err)
+	}
+	s := d.Stores
+	p.engine, err = policy.New(policy.Deps{
+		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
+		Limiter: p.limiter, Scanner: d.Scanner, Meter: d.Meter,
+	}, policy.Config{
+		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
+		PlatformUnsubscribe: p.unsubHeaders != nil,
+	}, clk)
+	if err != nil {
+		return p, fmt.Errorf("app: policy: %w", err)
+	}
+	return p, nil
 }
 
 // addLoops wires the DNS reconciler (when CONCORD_DNS_RECONCILE is set),
@@ -295,12 +330,14 @@ func mountServices(cfg Config, services rpc.Services, deliverer *delivery.Dispat
 // inline: the relay delivers each entry itself. nats: the relay publishes
 // each entry to JetStream (falling back to retries while NATS cannot
 // acknowledge) and concord-worker delivers it through DeliveryService.
-func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (func(), *delivery.Dispatcher, error) {
+func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
+	unsub *unsubscribe.Headers,
+) (func(), *delivery.Dispatcher, error) {
 	var wakers []func()
 	var deliverer *delivery.Dispatcher
 	if cfg.DispatchDriver == dispatchInline || cfg.DispatchDriver == dispatchnats.Name {
 		var err error
-		if deliverer, err = buildDelivery(cfg, d, ids, clk, log); err != nil {
+		if deliverer, err = buildDelivery(cfg, d, ids, clk, log, unsub); err != nil {
 			return nil, nil, err
 		}
 		var target ports.Dispatcher = deliverer
@@ -411,7 +448,9 @@ func buildWebhooks(cfg Config, d Drivers, hosts ports.HostResolver, ids ports.ID
 // buildDelivery wires the core delivery path shared by inline and nats
 // dispatch: it DKIM-signs each message and hands it to the transport
 // (SMTP to CONCORD_RELAY_ADDR, or KumoMTA's injection API).
-func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger) (*delivery.Dispatcher, error) {
+func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
+	unsub *unsubscribe.Headers,
+) (*delivery.Dispatcher, error) {
 	if d.Keys == nil {
 		return nil, fmt.Errorf("CONCORD_DISPATCH_DRIVER=%s: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)", cfg.DispatchDriver)
 	}
@@ -425,7 +464,7 @@ func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock
 		Organizations: s.Organizations,
 		Blobs:         d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
-		AllowUnsigned: cfg.Env != config.EnvProd,
+		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: delivery: %w", err)

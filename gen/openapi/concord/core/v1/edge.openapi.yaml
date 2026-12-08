@@ -1,0 +1,314 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.EdgeService/CheckUnsubscribeToken:
+    post:
+      tags:
+        - concord.core.v1.EdgeService
+      summary: CheckUnsubscribeToken
+      description: |-
+        CheckUnsubscribeToken verifies a token without changing anything (the
+         confirmation page of GET /u/{token}, which link scanners prefetch).
+         Errors: NOT_FOUND for any token that is not valid (malformed, forged,
+         or signed by a secret no longer in the keyring), with the same answer
+         for every such token; UNAUTHENTICATED without the edge token.
+      operationId: concord.core.v1.EdgeService.CheckUnsubscribeToken
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CheckUnsubscribeTokenRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CheckUnsubscribeTokenResponse'
+  /concord.core.v1.EdgeService/GetMTASTSPolicy:
+    post:
+      tags:
+        - concord.core.v1.EdgeService
+      summary: GetMTASTSPolicy
+      description: |-
+        GetMTASTSPolicy returns the MTA-STS policy served at
+         https://mta-sts.<domain>/.well-known/mta-sts.txt for a verified domain
+         (docs/DNS.md "MTA-STS"). Errors: NOT_FOUND for a malformed name, an
+         unknown domain, or one that is not verified or is suspended;
+         UNAUTHENTICATED without the edge token.
+      operationId: concord.core.v1.EdgeService.GetMTASTSPolicy
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetMTASTSPolicyRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetMTASTSPolicyResponse'
+  /concord.core.v1.EdgeService/Unsubscribe:
+    post:
+      tags:
+        - concord.core.v1.EdgeService
+      summary: Unsubscribe
+      description: |-
+        Unsubscribe records the one-click unsubscription a token names: the
+         recipient is suppressed for the token's stream with reason
+         UNSUBSCRIBED, and the first time also an "unsubscribed" message event
+         (webhook email.unsubscribed) and an audit event are recorded, in one
+         tenant transaction. It is idempotent: repeating it changes nothing.
+         Errors: NOT_FOUND for an invalid token or a message or recipient that no
+         longer exists (the same answer as for a forged token); UNAUTHENTICATED
+         without the edge token; UNAVAILABLE when the store is down (retry).
+      operationId: concord.core.v1.EdgeService.Unsubscribe
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UnsubscribeRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UnsubscribeResponse'
+components:
+  schemas:
+    concord.core.v1.CheckUnsubscribeTokenRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+          description: |-
+            The token: the last path segment of the List-Unsubscribe URL, at most
+             256 bytes.
+      title: CheckUnsubscribeTokenRequest
+      additionalProperties: false
+      description: CheckUnsubscribeTokenRequest carries the token of an unsubscribe
+        URL.
+    concord.core.v1.CheckUnsubscribeTokenResponse:
+      type: object
+      title: CheckUnsubscribeTokenResponse
+      additionalProperties: false
+      description: |-
+        CheckUnsubscribeTokenResponse is returned for a valid token. It carries no
+         tenant data.
+    concord.core.v1.GetMTASTSPolicyRequest:
+      type: object
+      properties:
+        domain:
+          type: string
+          title: domain
+          description: |-
+            The customer domain (the policy host without its "mta-sts." label),
+             lower-case A-label form.
+      title: GetMTASTSPolicyRequest
+      additionalProperties: false
+      description: GetMTASTSPolicyRequest names the policy domain.
+    concord.core.v1.GetMTASTSPolicyResponse:
+      type: object
+      properties:
+        policy:
+          type: string
+          title: policy
+          description: |-
+            The policy file (RFC 8461 §3.2), CRLF line endings, served as
+             text/plain.
+        id:
+          type: string
+          title: id
+          description: |-
+            The policy id published in the _mta-sts TXT record ("v=STSv1; id=..."):
+             it changes whenever the policy text changes.
+        maxAgeSeconds:
+          type: integer
+          title: max_age_seconds
+          description: |-
+            The policy's max_age in seconds (also in the policy text), so the edge
+             can bound its HTTP cache lifetime.
+      title: GetMTASTSPolicyResponse
+      additionalProperties: false
+      description: GetMTASTSPolicyResponse is the policy and its identifier.
+    concord.core.v1.UnsubscribeRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          title: token
+          description: |-
+            The token: the last path segment of the List-Unsubscribe URL, at most
+             256 bytes.
+        requestId:
+          type: string
+          title: request_id
+          description: |-
+            Request ID of the edge request, recorded in the audit event (optional,
+             1-128 printable ASCII characters).
+      title: UnsubscribeRequest
+      additionalProperties: false
+      description: UnsubscribeRequest carries the token of a one-click unsubscribe
+        POST.
+    concord.core.v1.UnsubscribeResponse:
+      type: object
+      properties:
+        alreadyUnsubscribed:
+          type: boolean
+          title: already_unsubscribed
+          description: |-
+            True when the recipient was already suppressed for the stream (a
+             repeated request, or an earlier suppression); nothing was recorded.
+      title: UnsubscribeResponse
+      additionalProperties: false
+      description: UnsubscribeResponse reports the outcome. It carries no tenant data.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+security: []
+tags:
+  - name: concord.core.v1.EdgeService
+    description: |-
+      EdgeService backs the public, unauthenticated endpoints of the edge role of
+       concord-api (concord-api --role=edge, docs/API.md "Public edge
+       endpoints"): RFC 8058 one-click unsubscribe and MTA-STS policy hosting
+       (RFC 8461). It is a platform RPC: only the edge service principal
+       (authenticated with the service token CONCORD_EDGE_TOKEN) may call it;
+       tenant credentials, the worker token and the console token are refused.
+
+       The edge never selects a tenant. An unsubscribe names its organization,
+       message, recipient and stream only through the signed, encrypted token the
+       core put into the List-Unsubscribe header; an MTA-STS request names only a
+       host, and the core answers for verified domains alone.

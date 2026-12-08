@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 )
@@ -28,6 +29,10 @@ type Config struct {
 	TLSRPTRUA string
 	// TTL is the suggested TTL of every record in seconds.
 	TTL uint32
+	// MTASTSEnforceAfter is how long after verification the MTA-STS
+	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); zero
+	// means DefaultMTASTSEnforceAfter.
+	MTASTSEnforceAfter time.Duration
 }
 
 // DefaultConfig returns the documented defaults.
@@ -85,14 +90,16 @@ const (
 	verifyPrefix    = "concord-verify="
 )
 
-// Plan returns the records a customer publishes for d, in a stable order:
-// ownership, SPF, DKIM (one per key that is not erased, in key order),
-// return-path, DMARC, then the optional inbound records (MX, MTA-STS,
-// TLS-RPT). Only active DKIM keys are required: a pending key is published
-// before it signs (rotation switches to it once its records verify) and a
-// retired key stays published for in-flight mail until the rotator erases
-// it; neither decides the domain's status.
-func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
+// Plan returns the records a customer publishes for d at now, in a stable
+// order: ownership, SPF, DKIM (one per key that is not erased, in key
+// order), return-path, DMARC, then the optional inbound records (MX,
+// MTA-STS, TLS-RPT). Only active DKIM keys are required: a pending key is
+// published before it signs (rotation switches to it once its records
+// verify) and a retired key stays published for in-flight mail until the
+// rotator erases it; neither decides the domain's status. The _mta-sts TXT
+// id is the id of the policy the edge serves at now (MTASTSPolicy), so it
+// changes when the policy does (the switch from testing to enforce).
+func (c Config) Plan(d model.Domain, keys []model.DKIMKey, now time.Time) []model.DNSRecord {
 	rec := func(purpose model.DNSRecordPurpose, typ model.DNSRecordType, name, value string, required bool) model.DNSRecord {
 		return model.DNSRecord{Purpose: purpose, Type: typ, Name: name, Value: value, TTL: c.TTL, Required: required}
 	}
@@ -116,7 +123,7 @@ func (c Config) Plan(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
 		out = append(out, mx)
 	}
 	out = append(out,
-		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+d.Name, "v=STSv1; id="+d.CreatedAt.UTC().Format("20060102T150405"), false),
+		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+d.Name, mtastsTXT(c.MTASTSPolicy(d, now).ID), false),
 		rec(model.DNSMTASTS, model.DNSTypeCNAME, mtaSTSLabel+"."+d.Name, c.MTASTSHost, false),
 		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.TLSRPTRUA, false),
 	)

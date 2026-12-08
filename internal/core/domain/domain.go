@@ -175,7 +175,7 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 			if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionCreate}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
-			created, plan = d, s.cfg.Plan(d, keys)
+			created, plan = d, s.cfg.Plan(d, keys, s.clock.Now())
 			return string(d.ID), nil, nil
 		})
 	if err != nil {
@@ -369,7 +369,7 @@ func (s *Service) planOf(ctx context.Context, orgID model.OrgID, id model.Domain
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
-	return d, s.cfg.Plan(d, keys), nil
+	return d, s.cfg.Plan(d, keys, s.clock.Now()), nil
 }
 
 // loadKeys reads a domain and its DKIM keys.

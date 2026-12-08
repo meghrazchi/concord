@@ -23,6 +23,12 @@ SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verifi
 FROM domains
 WHERE org_id = @org_id AND name = @name::citext;
 
+-- name: LookupDomainByName :one
+-- Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
+SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+       next_check_at, last_checked_at, check_failures
+FROM concord_domain_by_name(@name::text);
+
 -- name: DomainExists :one
 SELECT EXISTS (SELECT 1 FROM domains WHERE org_id = @org_id AND id = @id);
 
