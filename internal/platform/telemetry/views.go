@@ -20,6 +20,11 @@ import (
 // sub-millisecond check, semantic-convention advice) passes its own
 // metric.WithExplicitBucketBoundaries, which win; a histogram of any other
 // unit must pass its own (TestInstrumentsFollowTheMetricRules enforces it).
+//
+// The rule checker (deploy/observability/tools/rulecheck, LoadCentralBuckets)
+// reads durationSeconds and sizeBytes from this file and derives "ms" the
+// same way BucketsForUnit does, so alerts may select only buckets that exist:
+// change it with BucketsForUnit.
 
 // durationSeconds are the boundaries of duration histograms in seconds.
 // They include every latency threshold an SLO or alert selects (35 ms send

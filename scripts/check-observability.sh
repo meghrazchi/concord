@@ -19,6 +19,8 @@
 # Environment (script tests point these at a copy):
 #   OBS_ROOT       tree that holds deploy/observability and docs/runbooks (default: this repository)
 #   OBS_CODE_DIRS  comma-separated Go source directories (default: $OBS_ROOT/{internal,cmd,pkg})
+#   OBS_BUCKETS_FILE Go file declaring the central histogram buckets
+#                  (default: $OBS_ROOT/internal/platform/telemetry/views.go)
 #   OBS_SKIP_UNIT  set to 1 to skip step 1
 #   OBS_SKIP_DRIFT set to 1 to skip step 2
 #   OBS_SKIP_COLLECTOR set to 1 to skip step 5
@@ -31,6 +33,7 @@ root="$(cd "$root" && pwd)"
 obs="$root/deploy/observability"
 tools="$repo/deploy/observability/tools"
 code="${OBS_CODE_DIRS:-$root/internal,$root/cmd,$root/pkg}"
+buckets="${OBS_BUCKETS_FILE:-$root/internal/platform/telemetry/views.go}"
 read -r -a sloth <<<"${SLOTH:-go run github.com/slok/sloth/cmd/sloth@v0.16.0}"
 
 generate=false
@@ -83,7 +86,7 @@ fi
 plain="$work/plain"
 step "rulecheck (runbooks, labels, metric names)" go -C "$tools" run ./cmd/rulecheck \
   -rules "$obs/rules" -runbooks "$root/docs/runbooks" -code "$code" \
-  -external "$obs/external-metrics.txt" -dashboards "$obs/dashboards" \
+  -external "$obs/external-metrics.txt" -buckets "$buckets" -dashboards "$obs/dashboards" \
   -probes "$obs/probes/probes.yaml" -out "$plain/rules"
 
 promtool() { go -C "$tools" tool promtool "$@"; }

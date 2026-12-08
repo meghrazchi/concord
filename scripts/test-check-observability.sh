@@ -11,6 +11,7 @@ script="$repo/scripts/check-observability.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 export OBS_ROOT="$tmp/root" OBS_SKIP_UNIT=1
 export OBS_CODE_DIRS="$repo/internal,$repo/cmd,$repo/pkg"
+export OBS_BUCKETS_FILE="$repo/internal/platform/telemetry/views.go"
 alerts="$OBS_ROOT/deploy/observability/rules/alerts"
 
 fresh() {
@@ -61,13 +62,13 @@ expect fail "a metric the code does not export" "concord_outbox_dispatchez_total
 fresh
 cat >>"$alerts/concord-smtp.yaml" <<'Y'
         - alert: ConcordSMTPSlow
-          expr: sum(rate(concord_smtp_data_duration_seconds_bucket{le="1"}[5m])) < 1
+          expr: sum(rate(concord_smtp_data_duration_seconds_bucket{le="0.3"}[5m])) < 1
           labels: {severity: warning, priority: P3}
           annotations:
             summary: s
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
 Y
-expect fail "a histogram bucket the code does not export" 'concord_smtp_data_duration_seconds_bucket{le="1"}'
+expect fail "a histogram bucket the code does not export" 'concord_smtp_data_duration_seconds_bucket{le="0.3"}'
 
 fresh
 edit "$alerts/concord-delivery.yaml" 's/> 0.05/> 0.5/'
