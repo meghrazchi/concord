@@ -112,7 +112,7 @@ func (r *Recorder) Record(ctx context.Context, store ports.AuditStore, p model.P
 	if p.OrgID == "" {
 		return model.AuditEvent{}, model.ErrUnauthenticated
 	}
-	return r.append(ctx, store, p.OrgID, ActorType(p), string(p.CredentialID), e)
+	return r.append(ctx, store, p.OrgID, ActorType(p), p.ActorID(), e)
 }
 
 // RecordSystem appends e for orgID with the platform as the actor (bootstrap,
@@ -212,7 +212,7 @@ func (s *Service) RecordEvent(ctx context.Context, p model.Principal, in RecordI
 	if err := in.Validate(); err != nil {
 		return "", err
 	}
-	hash := RequestHash(string(p.CredentialID), in.Action, in.ToolName, in.ArgsSHA256, in.ResultReason, in.Duration.String(), in.RequestID)
+	hash := RequestHash(p.ActorID(), in.Action, in.ToolName, in.ArgsSHA256, in.ResultReason, in.Duration.String(), in.RequestID)
 	out, err := s.once.Run(ctx, p.OrgID, Operation, in.IdempotencyKey, hash,
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			ev, err := s.recorder.Record(ctx, tx.Audit, p, in.Entry)

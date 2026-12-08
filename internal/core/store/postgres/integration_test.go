@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,12 +74,17 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases",
 }
 
+// identityTenantTables have an org_id under the tenant_isolation policy but
+// are not granted to concord_app at all: only concord_identity reaches them,
+// through their identity_plane policy (OAuth grants, codes and tokens).
+var identityTenantTables = []string{"oauth_grants", "oauth_codes", "oauth_tokens"}
+
 // platformTables are the tables without org_id that concord_app is not
 // granted at all (no row-level security): the identity tables, reached
 // only by concord_identity, and the egress inventory, reached only
 // through concord_platform's SECURITY DEFINER functions.
 var platformTables = []string{
-	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users",
+	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users", "oauth_clients",
 	"egress_ips", "ip_warmup_daily",
 }
 
@@ -103,13 +109,14 @@ func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
 		return tb, r.Scan(&tb.name, &tb.rls, &tb.force, &tb.owner)
 	})
 	require.NoError(t, err)
-	require.Len(t, tables, len(tenantTables)+2, "tenant tables plus organizations and suppression_list")
+	require.Len(t, tables, len(tenantTables)+len(identityTenantTables)+2,
+		"tenant tables plus organizations and suppression_list")
 	for _, tb := range tables {
 		assert.True(t, tb.rls, "%s: ROW LEVEL SECURITY enabled", tb.name)
 		assert.True(t, tb.force, "%s: ROW LEVEL SECURITY forced", tb.name)
 		assert.Equal(t, "concord_migrator", tb.owner, "%s: owned by the migrator, not the app", tb.name)
 	}
-	for _, name := range tenantTables {
+	for _, name := range append(slices.Clone(tenantTables), identityTenantTables...) {
 		var n int
 		require.NoError(t, super.QueryRow(t.Context(),
 			`SELECT count(*) FROM pg_policies WHERE tablename = $1 AND policyname = 'tenant_isolation'`, name).Scan(&n))
@@ -334,7 +341,7 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	require.NoError(t, Migrate(ctx, dsn, discard()))
 	require.NoError(t, super.QueryRow(ctx,
 		`SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relforcerowsecurity`).Scan(&n))
-	assert.Equal(t, len(tenantTables)+2, n)
+	assert.Equal(t, len(tenantTables)+len(identityTenantTables)+2, n)
 }
 
 // TestMigrateRefusesInvalidIndex covers a failed CREATE INDEX CONCURRENTLY:

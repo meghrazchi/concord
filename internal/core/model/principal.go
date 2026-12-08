@@ -95,6 +95,22 @@ type Principal struct {
 	DomainID DomainID
 	// AllowedFrom, when set, is the only sender address allowed.
 	AllowedFrom string
+	// GrantID is set instead of CredentialID when an OAuth access token
+	// authenticated the call: the grant (token family) it was issued under.
+	GrantID OAuthGrantID
+	// UserID is the user who consented to the OAuth grant (OAuth only).
+	UserID UserID
+}
+
+// ActorID identifies what authenticated the call, for the audit log, the
+// per-token send budget and idempotency fingerprints: the credential ID of
+// a key, or the grant ID of an OAuth access token (stable across refresh
+// rotation, so rotating tokens never resets a budget).
+func (p Principal) ActorID() string {
+	if p.GrantID != "" {
+		return string(p.GrantID)
+	}
+	return string(p.CredentialID)
 }
 
 // HasScope reports whether the principal was granted s.

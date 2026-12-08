@@ -213,7 +213,7 @@ func (s *Service) Connect(ctx context.Context, p model.Principal, in ConnectInpu
 	}
 	var created model.DNSConnection
 	out, err := s.once.Run(ctx, p.OrgID, OperationConnect, in.IdempotencyKey,
-		audit.RequestHash(string(p.CredentialID), string(id), provider, zone, credentialsDigest(in.Credentials)),
+		audit.RequestHash(p.ActorID(), string(id), provider, zone, credentialsDigest(in.Credentials)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			var err error
 			if created, err = s.create(ctx, tx, p, d.ID, provider, zone, in.Credentials); err != nil {

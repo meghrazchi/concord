@@ -209,6 +209,52 @@ type MessageRecipient struct {
 	LastEventAt   *time.Time
 }
 
+type OauthClient struct {
+	ID           uuid.UUID
+	ClientName   string
+	RedirectUris []string
+	CreatedAt    time.Time
+	LastUsedAt   *time.Time
+}
+
+type OauthCode struct {
+	CodeHash      []byte
+	GrantID       uuid.UUID
+	OrgID         uuid.UUID
+	ClientID      uuid.UUID
+	RedirectUri   string
+	CodeChallenge string
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	UsedAt        *time.Time
+}
+
+type OauthGrant struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	UserID       uuid.UUID
+	ClientID     uuid.UUID
+	Scopes       []string
+	Resource     string
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	LastUsedAt   *time.Time
+	RevokedAt    *time.Time
+	RevokeReason *string
+}
+
+type OauthToken struct {
+	TokenHash []byte
+	Kind      string
+	GrantID   uuid.UUID
+	OrgID     uuid.UUID
+	Scopes    []string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	RevokedAt *time.Time
+}
+
 type OrgInvitation struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID

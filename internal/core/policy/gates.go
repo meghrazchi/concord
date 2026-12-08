@@ -303,7 +303,7 @@ func (g MCPBudgetGate) Check(ctx context.Context, e *Evaluation) error {
 	if p.Kind != model.CredentialMCP {
 		return nil
 	}
-	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+string(p.CredentialID)+":mcp:hour",
+	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+p.ActorID()+":mcp:hour",
 		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(e.Accepted()), reason.QuotaExceeded, "MCP send budget")
 }
 

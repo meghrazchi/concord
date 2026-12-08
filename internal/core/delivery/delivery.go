@@ -194,9 +194,14 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 	if len(to) == 0 {
 		return nil, nil
 	}
-	cred, err := d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID)
-	if err != nil {
-		return nil, fmt.Errorf("delivery: loading credential: %w", err)
+	// A message submitted without a credential (an OAuth access token, or
+	// the platform's identity mail) is live: only sandbox keys make
+	// sandbox messages.
+	cred := model.Credential{Kind: model.CredentialLive}
+	if m.CredentialID != "" {
+		if cred, err = d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID); err != nil {
+			return nil, fmt.Errorf("delivery: loading credential: %w", err)
+		}
 	}
 	content, err := d.load(ctx, &m)
 	if err != nil {
