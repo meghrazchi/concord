@@ -1,6 +1,6 @@
 # Runbooks
 
-One runbook per alert or operational event. Every alert rule carries a `runbook_url` that points here; CI fails a rule without one ([OPERATIONS.md](../OPERATIONS.md)).
+One runbook per alert or operational event. Every alert rule carries a `runbook_url` that points here; `scripts/check-observability.sh` fails a rule without one, a link to a missing runbook, and a runbook without the six sections below ([OPERATIONS.md](../OPERATIONS.md#alerts-slos-and-dashboards-as-code)).
 
 > **Status:** these runbooks are written against the design. The `concordctl` commands and dashboard names are the specification for the tooling built in each phase. Each runbook must be exercised in a game day before launch ([PLAN.md §8](../../PLAN.md#8-production-readiness-checklist-launch-gate)), and corrected then.
 
@@ -22,6 +22,16 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [breaker-tripped.md](./breaker-tripped.md) | P2 | A reputation circuit breaker opened or an organization is held for review: diagnose, reset after remediation |
 | [ip-warmup.md](./ip-warmup.md) | P3/P2 | Adding an egress IP, a stalled warmup, sends waiting on warmup caps |
 | [core-degraded.md](./core-degraded.md) | P1 | Mail Core availability or latency SLO burn |
+| [delivery-queue.md](./delivery-queue.md) | P1/P2 | Core errors from the worker, outbox give-ups, dead letters, slow handoff |
+| [webhook-dispatch.md](./webhook-dispatch.md) | P2/P3 | Webhook deliveries failing inside Concord |
+| [smtp-submission.md](./smtp-submission.md) | P1/P3 | SMTP submission 4xx, failing probe, AUTH spikes, connection caps |
+| [mcp-degraded.md](./mcp-degraded.md) | P2 | Tool calls failing server-side, failing MCP probe |
+| [dkim-rotation.md](./dkim-rotation.md) | P2/P3 | DKIM key rotation failing |
+| [background-jobs.md](./background-jobs.md) | P2/P3 | Reputation, body purge or usage metering jobs failing |
+| [feedback-reports.md](./feedback-reports.md) | P3 | DMARC and TLS-RPT reports dropped |
+| [unsubscribe-failing.md](./unsubscribe-failing.md) | P2 | One-click unsubscribe failing |
+| [service-down.md](./service-down.md) | P1/P2 | A service down, unscraped, short of replicas or crash-looping |
+| [monitoring-down.md](./monitoring-down.md) | P1 | Dead man's switch: alerting itself is down |
 | [postgres-failover.md](./postgres-failover.md) | P1/P2 | Failover, replication lag, disk pressure, restore |
 | [nats-quorum.md](./nats-quorum.md) | P2 | JetStream quorum loss, outbox fallback active |
 | [valkey-failover.md](./valkey-failover.md) | P2 | Failover, memory pressure, limiter in fallback mode |
