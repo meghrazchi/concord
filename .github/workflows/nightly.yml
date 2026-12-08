@@ -11,6 +11,8 @@ on:
       - .gremlins.yaml
       - Makefile
       - scripts/fuzz.sh
+      - scripts/check-upstream-charts.sh
+      - deploy/gitops/apps/values.yaml
       - test/load/**
   workflow_dispatch:
 
@@ -76,6 +78,21 @@ jobs:
           COUNT: ${{ github.event_name == 'pull_request' && '1' || '5' }}
         run: go test -short -race -shuffle=on -count="$COUNT" ./...
 
+  # Every pinned upstream chart can still be downloaded. Projects move their
+  # chart repositories (Istio left storage.googleapis.com); this finds it
+  # here instead of in an unrelated pull request that renders the charts.
+  upstream-charts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: Every pinned upstream chart downloads
+        run: scripts/check-upstream-charts.sh
+
   load:
     if: vars.E2E_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -95,7 +112,7 @@ jobs:
         with: { path: test/load/full.js }
 
   report:
-    needs: [fuzz, mutation, stress, load]
+    needs: [fuzz, mutation, stress, upstream-charts, load]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
