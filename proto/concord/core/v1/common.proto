@@ -77,4 +77,9 @@ message Principal {
   // When set, the only envelope and header sender address the credential may
   // use.
   string allowed_from = 6;
+  // Set instead of credential_id when an OAuth access token authenticated
+  // the call: the grant ("ogr_...") the token was issued under.
+  string grant_id = 7;
+  // The user who consented to the OAuth grant ("usr_..."; OAuth only).
+  string user_id = 8;
 }

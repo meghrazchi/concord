@@ -1,0 +1,252 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/identity.proto";
+import "google/protobuf/timestamp.proto";
+
+// OAuthService is the OAuth 2.1 authorization server of the MCP server
+// (docs/MCP_AND_TOOLS.md §6, ADR-014). Only the console adapter calls it,
+// authenticated by its service token, and serves the OAuth endpoints
+// (/oauth/register, /oauth/authorize, /oauth/token, /oauth/revoke) from
+// the answers. The consenting user is identified by the opaque console
+// session token carried in each request; OAuth clients are identified by
+// their public client_id.
+//
+// Refusals carry the RFC 6749 error code in the "oauth_error" error detail
+// metadata, and whether it may be sent to the client's redirect URI in
+// "redirect". Codes and tokens are only ever returned once and only their
+// SHA-256 is stored.
+service OAuthService {
+  // RegisterClient registers a public client (RFC 7591).
+  rpc RegisterClient(RegisterClientRequest) returns (RegisterClientResponse) {}
+  // StartAuthorization validates an authorization request for the signed-in
+  // user and returns what the consent screen shows.
+  rpc StartAuthorization(StartAuthorizationRequest) returns (StartAuthorizationResponse) {}
+  // Authorize records the user's consent and returns an authorization code.
+  rpc Authorize(AuthorizeRequest) returns (AuthorizeResponse) {}
+  // ExchangeToken is the token endpoint: the authorization_code and
+  // refresh_token grants.
+  rpc ExchangeToken(ExchangeTokenRequest) returns (ExchangeTokenResponse) {}
+  // RevokeToken revokes an access or refresh token (RFC 7009). Unknown
+  // tokens succeed.
+  rpc RevokeToken(RevokeTokenRequest) returns (RevokeTokenResponse) {}
+  // ListGrants lists the signed-in user's live consents.
+  rpc ListGrants(ListGrantsRequest) returns (ListGrantsResponse) {}
+  // RevokeGrant revokes one of the signed-in user's consents and every
+  // token issued under it.
+  rpc RevokeGrant(RevokeGrantRequest) returns (RevokeGrantResponse) {}
+}
+
+// OAuthClient is a registered public client.
+message OAuthClient {
+  // Client ID ("ocl_..."), the public client_id.
+  string id = 1;
+  // Client name as registered (untrusted: shown as plain text).
+  string name = 2;
+  // Exact redirect URIs.
+  repeated string redirect_uris = 3;
+  // Registration time.
+  google.protobuf.Timestamp create_time = 4;
+}
+
+// OAuthGrant is one consent: a user's authorization of a client in one
+// organization, and the token family it issues.
+message OAuthGrant {
+  // Grant ID ("ogr_...").
+  string id = 1;
+  // Organization ID.
+  string org_id = 2;
+  // Consenting user ID.
+  string user_id = 3;
+  // Client ID.
+  string client_id = 4;
+  // Client name (untrusted).
+  string client_name = 5;
+  // Granted scopes.
+  repeated string scopes = 6;
+  // Protected resource the tokens are bound to.
+  string resource = 7;
+  // Consent time.
+  google.protobuf.Timestamp create_time = 8;
+  // Expiry of the grant and every token of it.
+  google.protobuf.Timestamp expire_time = 9;
+  // Last token issue; unset until the first.
+  google.protobuf.Timestamp last_use_time = 10;
+}
+
+// AuthorizationRequest are the parameters of an authorization request
+// (RFC 6749 §4.1.1, RFC 7636, RFC 8707). state stays in the adapter.
+message AuthorizationRequest {
+  // client_id.
+  string client_id = 1;
+  // redirect_uri.
+  string redirect_uri = 2;
+  // response_type ("code").
+  string response_type = 3;
+  // code_challenge (S256).
+  string code_challenge = 4;
+  // code_challenge_method ("S256").
+  string code_challenge_method = 5;
+  // scope (space-separated; empty asks for every grantable scope).
+  string scope = 6;
+  // resource (required).
+  string resource = 7;
+}
+
+// RegisterClientRequest is RFC 7591 client metadata.
+message RegisterClientRequest {
+  // Client.
+  ClientInfo client = 1;
+  // client_name.
+  string client_name = 2;
+  // redirect_uris.
+  repeated string redirect_uris = 3;
+  // grant_types.
+  repeated string grant_types = 4;
+  // response_types.
+  repeated string response_types = 5;
+  // token_endpoint_auth_method ("none" or empty).
+  string token_endpoint_auth_method = 6;
+}
+
+// RegisterClientResponse holds the registered client.
+message RegisterClientResponse {
+  // The client.
+  OAuthClient client = 1;
+}
+
+// StartAuthorizationRequest is an authorization request of a signed-in
+// user.
+message StartAuthorizationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Console session token.
+  string session_token = 2;
+  // The request.
+  AuthorizationRequest request = 3;
+}
+
+// ConsentOrganization is an organization the user may grant access to.
+message ConsentOrganization {
+  // Organization ID.
+  string org_id = 1;
+  // Display name.
+  string name = 2;
+  // The user's role.
+  string role = 3;
+  // Requested scopes the role allows.
+  repeated string grantable_scopes = 4;
+}
+
+// StartAuthorizationResponse is what the consent screen shows.
+message StartAuthorizationResponse {
+  // Requesting client.
+  OAuthClient client = 1;
+  // Verified redirect URI.
+  string redirect_uri = 2;
+  // Canonical resource.
+  string resource = 3;
+  // Requested scopes.
+  repeated string scopes = 4;
+  // Signed-in user's address.
+  string user_email = 5;
+  // Organizations with at least one grantable scope.
+  repeated ConsentOrganization organizations = 6;
+}
+
+// AuthorizeRequest is the user's consent decision.
+message AuthorizeRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Console session token.
+  string session_token = 2;
+  // The request, repeated by the consent form.
+  AuthorizationRequest request = 3;
+  // Chosen organization.
+  string org_id = 4;
+  // Granted scopes (a subset of the request and the role).
+  repeated string scopes = 5;
+}
+
+// AuthorizeResponse holds the authorization code.
+message AuthorizeResponse {
+  // Authorization code ("concord_oac_..."), single use, at most 60 s.
+  string code = 1;
+  // Redirect URI to send it to.
+  string redirect_uri = 2;
+}
+
+// ExchangeTokenRequest is a token request.
+message ExchangeTokenRequest {
+  // Client.
+  ClientInfo client = 1;
+  // grant_type: authorization_code or refresh_token.
+  string grant_type = 2;
+  // client_id.
+  string client_id = 3;
+  // code (authorization_code).
+  string code = 4;
+  // redirect_uri (authorization_code).
+  string redirect_uri = 5;
+  // code_verifier (authorization_code).
+  string code_verifier = 6;
+  // refresh_token (refresh_token).
+  string refresh_token = 7;
+  // scope, to narrow a refreshed access token.
+  string scope = 8;
+  // resource; when present it must be the grant's.
+  string resource = 9;
+}
+
+// ExchangeTokenResponse is a token response.
+message ExchangeTokenResponse {
+  // Access token ("concord_oat_...").
+  string access_token = 1;
+  // Refresh token ("concord_ort_..."); the presented one is spent.
+  string refresh_token = 2;
+  // Access token lifetime in seconds.
+  int64 expires_in_seconds = 3;
+  // Access token scopes.
+  repeated string scopes = 4;
+  // Access token audience.
+  string resource = 5;
+}
+
+// RevokeTokenRequest is an RFC 7009 revocation request.
+message RevokeTokenRequest {
+  // Client.
+  ClientInfo client = 1;
+  // client_id.
+  string client_id = 2;
+  // The access or refresh token.
+  string token = 3;
+}
+
+// RevokeTokenResponse is empty.
+message RevokeTokenResponse {}
+
+// ListGrantsRequest lists the caller's consents.
+message ListGrantsRequest {
+  // Console session token.
+  string session_token = 1;
+}
+
+// ListGrantsResponse holds the consents.
+message ListGrantsResponse {
+  // Live grants, newest first.
+  repeated OAuthGrant grants = 1;
+}
+
+// RevokeGrantRequest revokes one of the caller's consents.
+message RevokeGrantRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Console session token.
+  string session_token = 2;
+  // Grant ID ("ogr_...").
+  string grant_id = 3;
+}
+
+// RevokeGrantResponse is empty.
+message RevokeGrantResponse {}

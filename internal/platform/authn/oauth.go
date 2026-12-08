@@ -95,6 +95,12 @@ func ParseOAuthToken(kind OAuthKind, s string) ([]byte, error) {
 // bearer to the right check without parsing it twice.
 func IsOAuthAccessToken(s string) bool { return strings.HasPrefix(s, string(OAuthAccess)) }
 
+// IsOAuthToken reports whether s carries the prefix of any OAuth token kind
+// (access, refresh or code).
+func IsOAuthToken(s string) bool {
+	return IsOAuthAccessToken(s) || strings.HasPrefix(s, string(OAuthRefresh)) || strings.HasPrefix(s, string(OAuthCode))
+}
+
 // ValidBearer reports whether s is a well-formed credential key or OAuth
 // access token, so garbage never reaches the Mail Core.
 func ValidBearer(s string) bool {

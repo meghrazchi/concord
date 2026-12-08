@@ -125,3 +125,14 @@ func FuzzParseOAuthToken(f *testing.F) {
 		}
 	})
 }
+
+func TestIsOAuthToken(t *testing.T) {
+	t.Parallel()
+	for _, k := range []OAuthKind{OAuthAccess, OAuthRefresh, OAuthCode} {
+		tok, _, err := NewOAuthToken(k, nil)
+		require.NoError(t, err)
+		assert.True(t, IsOAuthToken(tok), k)
+	}
+	assert.False(t, IsOAuthToken("concord_live_abc"))
+	assert.False(t, IsOAuthToken(""))
+}
