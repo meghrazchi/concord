@@ -20,7 +20,8 @@ import (
 
 // Inventory is the declared egress inventory: the file the platform keeps
 // in Git (deploy/kumomta/egress-inventory.json, rendered into the core's
-// Helm values) and the core syncs into the egress_ips table at startup.
+// Helm values) that the core syncs into the egress_ips table (the
+// reputation loop retries the sync until it succeeds).
 type Inventory struct {
 	// Schedule overrides the warmup schedule; nil uses
 	// model.DefaultWarmupSchedule.

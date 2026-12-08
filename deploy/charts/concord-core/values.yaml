@@ -31,7 +31,7 @@ env:
   # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
   # MX hosts in MTA-STS policies and DNS plans.
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
-  # Sending reputation (docs/DELIVERABILITY.md §4.6). Unset values take the
+  # Sending reputation (docs/DELIVERABILITY.md §4.7). Unset values take the
   # ADR-008 defaults shown here; relax them only with an ADR.
   # CONCORD_REPUTATION_BOUNCE_WARN: "0.02"
   # CONCORD_REPUTATION_BOUNCE_TRIP: "0.04"

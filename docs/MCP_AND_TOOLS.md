@@ -79,7 +79,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `domains.verify_dns` | `dns:read` | read | `domain` | per-record status + exact fix |
 | `domains.apply_dns` | `dns:write` | write | `domain`, `dry_run` (default `true`), `confirm?` | per-record change (create, update, unchanged, conflict, skip); record values and previous zone values as **untrusted_content** (the merged SPF and an existing DMARC record are zone content), checks after a real apply. Writing (`dry_run: false`) needs the user's confirmation |
 | `domains.rotate_dkim` | `dns:write` | write | `domain`, `confirm?` | the domain's DKIM keys (selector, algorithm, status; never key material) and the DNS plan with the new pending records. Always needs the user's confirmation; `ALREADY_EXISTS` while a rotation is pending |
-| `deliverability.health` | `analytics:read` | read | `domain?` | trust tier, rates, breakers, blocklists |
+| `deliverability.health` | `analytics:read` | read | none | overall `status` (`healthy`, `warning`, `recovering`, `paused`, `held`), every circuit breaker with its state, cause, cool-down, review flag and the last 5 minutes' and 24 hours' delivery counts, this hour's volume against the anomaly limit, and the trip thresholds ([DELIVERABILITY.md §4.7](./DELIVERABILITY.md#47-circuit-breakers-and-the-volume-anomaly-detector)) |
 | `suppressions.check` | `suppression:read` | read | `email` | suppressed?, reason, since |
 | `usage.get` | `usage:read` | read | `from?`, `to?` (`YYYY-MM-DD`, ≤ 366 days), `stream?` | metered counters per UTC day and stream, totals |
 | `campaigns.create_draft` | `campaign:draft` | write | `name`, `template_slug`, `audience_id` | `campaign_id` (requires human approval in console to send) |
