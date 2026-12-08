@@ -142,6 +142,7 @@ type Message struct {
 	BlobKey        *string
 	CreatedAt      time.Time
 	MeteredAt      *time.Time
+	BodyPurgedAt   *time.Time
 }
 
 type MessageBlob struct {
@@ -196,12 +197,13 @@ type OrgMember struct {
 }
 
 type Organization struct {
-	ID             uuid.UUID
-	Slug           string
-	Name           string
-	TrustTier      string
-	DailySendQuota int64
-	CreatedAt      time.Time
+	ID              uuid.UUID
+	Slug            string
+	Name            string
+	TrustTier       string
+	DailySendQuota  int64
+	CreatedAt       time.Time
+	TxBodyPurgeDays int16
 }
 
 type OutboxMessage struct {

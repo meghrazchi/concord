@@ -252,7 +252,7 @@ func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
 		} else {
 			r.record(ctx, outcomeExhausted)
 		}
-		if gerr := r.giveUp(ctx, e); gerr != nil {
+		if gerr := r.giveUp(ctx, e, delivery.GiveUpDetail(err, e.Attempts)); gerr != nil {
 			log.ErrorContext(ctx, "outbox give-up failed", "error", gerr)
 		}
 		return
@@ -283,8 +283,9 @@ func permanent(err error) bool {
 	return errors.Is(err, model.ErrNotFound) || errors.Is(err, model.ErrInvalid)
 }
 
-// giveUp bounces every recipient still pending and acknowledges the entry.
-func (r *Relay) giveUp(ctx context.Context, e model.OutboxEntry) error {
+// giveUp bounces every recipient still pending with detail and
+// acknowledges the entry.
+func (r *Relay) giveUp(ctx context.Context, e model.OutboxEntry, detail string) error {
 	err := r.d.Transactor.InTenantTx(ctx, e.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		m, err := tx.Messages.GetMessage(ctx, e.OrgID, e.MessageID)
 		switch {
@@ -292,7 +293,7 @@ func (r *Relay) giveUp(ctx context.Context, e model.OutboxEntry) error {
 		case err != nil:
 			return fmt.Errorf("load message: %w", err)
 		default:
-			events, err := delivery.ExhaustedEvents(&m, r.d.IDs, r.d.Clock.Now(), e.Attempts)
+			events, err := delivery.AbandonedEvents(&m, r.d.IDs, r.d.Clock.Now(), detail)
 			if err != nil {
 				return fmt.Errorf("build events: %w", err)
 			}

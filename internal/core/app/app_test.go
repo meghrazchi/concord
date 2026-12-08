@@ -127,6 +127,9 @@ func TestConfigValidation(t *testing.T) {
 		"negative usage interval":  {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "-1m"}, "CONCORD_USAGE_AGGREGATOR_*"},
 		"usage batch too large":    {map[string]string{"CONCORD_USAGE_AGGREGATOR_BATCH": "10001"}, "batch_size"},
 		"usage interval too short": {map[string]string{"CONCORD_USAGE_AGGREGATOR_INTERVAL": "10ms"}, "interval"},
+		"negative purge interval":  {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "-1m"}, "CONCORD_BODY_PURGE_*"},
+		"purge batch too large":    {map[string]string{"CONCORD_BODY_PURGE_BATCH": "10001"}, "batch_size"},
+		"purge interval too short": {map[string]string{"CONCORD_BODY_PURGE_INTERVAL": "10ms"}, "interval"},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -157,6 +160,12 @@ func TestConfigValidation(t *testing.T) {
 	})
 	require.NoError(t, err, "the aggregator variables are ignored when it is disabled")
 	assert.False(t, cfg.UsageAggregator)
+	assert.True(t, cfg.BodyPurge, "the body purge job runs by default")
+	cfg, err = load(t, map[string]string{
+		"CONCORD_BODY_PURGE": "false", "CONCORD_BODY_PURGE_BATCH": "-1",
+	})
+	require.NoError(t, err, "the purge variables are ignored when it is disabled")
+	assert.False(t, cfg.BodyPurge)
 }
 
 func TestConfigValkey(t *testing.T) {

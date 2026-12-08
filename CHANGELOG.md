@@ -21,6 +21,12 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - Apply is idempotent and never deletes a record Concord does not own. SPF is merged into the existing record (refused as a conflict when there are several SPF records, `+all`, an invalid record, or more than 10 lookups); an existing DMARC record is kept; MX, MTA-STS and TLS-RPT are never written.
 - Migration `00009_dns_provider_connections` adds `dns_provider_connections` under tenant row-level security.
 - `CONCORD_DNS_PROVIDERS` (default `cloudflare,hetzner`) and `CONCORD_DNS_PROVIDER_TIMEOUT` (default `20s`).
+- Message body retention (docs/COMPLIANCE.md §3). Migration `00010_body_purge` adds `organizations.tx_body_purge_days` (0 to 90, default 30), `messages.body_purged_at`, and `concord_list_purgeable_bodies`, a read-only cross-tenant function owned by `concord_platform`; `00011` adds the concurrent partial index it scans. `ports.RetentionStore` (memory and postgres drivers, with a contract suite) lists the due bodies and records a purge; `model.Message.BodyPurgedAt` reports it.
+- Body purge job in the Mail Core (`CONCORD_BODY_PURGE`, `_INTERVAL`, `_BATCH`). Every replica may run it. Transactional bodies are purged after the organization's retention and marketing bodies after 90 days, once no recipient is queued or deferred, and every body after 90 days at most. Each body is deleted from the blob store before the message is marked, so a crash never orphans a body. Metrics: `concord_body_purge_total{stream}`, `concord_body_purge_failures_total` and `concord_body_purge_duration_seconds` (no organization label).
+
+### Changed
+
+- Delivery of a message whose body is gone (purged by the retention job, or missing from the blob store) bounces its pending recipients at once with the detail "message content expired before delivery", in the outbox relay and in `DeliveryService`, instead of "delivery retries exhausted".
 
 ### Security
 

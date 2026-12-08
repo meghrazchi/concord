@@ -55,6 +55,7 @@ import (
 	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
+	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/scan/clamd"
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
@@ -292,6 +293,19 @@ type Config struct {
 	// (CONCORD_USAGE_AGGREGATOR_BATCH); 0 uses the default (1000), at most
 	// 10000.
 	UsageAggregatorBatch int `env:"USAGE_AGGREGATOR_BATCH"`
+	// BodyPurge runs the message body purge job in this process
+	// (CONCORD_BODY_PURGE, default true): it deletes the bodies whose
+	// retention has passed (docs/COMPLIANCE.md §3). Every replica may run
+	// it; a body purged twice costs one redundant delete.
+	BodyPurge bool `env:"BODY_PURGE" envDefault:"true"`
+	// BodyPurgeInterval is the purge job's idle wait between passes, and so
+	// the usual delay of a purge past the end of a retention
+	// (CONCORD_BODY_PURGE_INTERVAL); 0 uses the default (10m), otherwise at
+	// least 1s.
+	BodyPurgeInterval time.Duration `env:"BODY_PURGE_INTERVAL"`
+	// BodyPurgeBatch bounds the bodies of one pass
+	// (CONCORD_BODY_PURGE_BATCH); 0 uses the default (500), at most 10000.
+	BodyPurgeBatch int `env:"BODY_PURGE_BATCH"`
 
 	// DevSeedKey is a preset live key seeded at startup with an
 	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
@@ -364,6 +378,26 @@ func (c *Config) validateUsage() []error {
 	}
 	if err := c.aggregatorConfig().WithDefaults().Validate(); err != nil {
 		return []error{config.Invalid("USAGE_AGGREGATOR_*", err.Error())}
+	}
+	return nil
+}
+
+// purgeConfig is the body purge job configuration (zero fields take the
+// defaults).
+func (c *Config) purgeConfig() retention.Config {
+	return retention.Config{Interval: c.BodyPurgeInterval, BatchSize: c.BodyPurgeBatch}
+}
+
+// validateBodyPurge checks the CONCORD_BODY_PURGE_* variables.
+func (c *Config) validateBodyPurge() []error {
+	if !c.BodyPurge {
+		return nil
+	}
+	if c.BodyPurgeInterval < 0 || c.BodyPurgeBatch < 0 {
+		return []error{config.Invalid("BODY_PURGE_*", "must not be negative (0 uses the default)")}
+	}
+	if err := c.purgeConfig().WithDefaults().Validate(); err != nil {
+		return []error{config.Invalid("BODY_PURGE_*", err.Error())}
 	}
 	return nil
 }
@@ -538,6 +572,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateReconcile()...)
 	errs = append(errs, c.validateConsole()...)
 	errs = append(errs, c.validateUsage()...)
+	errs = append(errs, c.validateBodyPurge()...)
 	errs = append(errs, c.validateDNSProviders()...)
 	return errors.Join(errs...)
 }

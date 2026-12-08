@@ -67,6 +67,8 @@ func (st *state) clone() *state {
 		unmeteredMsgs:   slices.Clone(st.unmeteredMsgs),
 		unmeteredEvents: slices.Clone(st.unmeteredEvents),
 		usage:           maps.Clone(st.usage),
+
+		txBodyPurgeDays: maps.Clone(st.txBodyPurgeDays),
 	}
 	for k := range st.dnsConns {
 		c.dnsConns[k] = cloneDNSConnection(st.dnsConns[k])

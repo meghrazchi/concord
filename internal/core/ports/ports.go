@@ -449,6 +449,44 @@ type UsageStore interface {
 	ListUsage(ctx context.Context, orgID model.OrgID, filter model.UsageFilter) ([]model.UsageDay, error)
 }
 
+// MaxPurgeBatch bounds the candidates one ListPurgeableBodies call
+// returns.
+const MaxPurgeBatch = 10000
+
+// RetentionStore finds and records the purge of message bodies whose
+// retention has passed (docs/COMPLIANCE.md §3). The body itself lives in the
+// BlobStore; the purge job deletes it there first and then records the
+// purge here, so a crash between the two steps leaves a candidate that the
+// next pass finishes and a body is never orphaned.
+//
+// Mapping to the PLAN.md tables: organizations gains tx_body_purge_days
+// (0 to model.MaxBodyRetentionDays, default model.DefaultTxBodyPurgeDays)
+// and messages gains body_purged_at; a purged message has no blob_key. The
+// per-organization retention is not part of model.Organization yet: it is
+// set in the database until a settings API exposes it (the memory driver
+// has SetTxBodyPurgeDays for tests).
+type RetentionStore interface {
+	// ListPurgeableBodies returns up to limit messages that still have a
+	// body (BlobKey set) and whose body is due at now (model.BodyPurgeDue
+	// with the organization's transactional retention): the retention
+	// passed and no recipient is queued or deferred, or
+	// model.MaxBodyRetentionDays passed whatever the recipients' states.
+	// Oldest first (by CreatedAt, then ID). It locks and changes nothing, so
+	// concurrent callers may list the same candidates; the purge is
+	// idempotent. It serves the purge job, a platform worker, and spans
+	// every organization (inside InTenantTx it only lists that
+	// organization's messages). At most MaxPurgeBatch are returned.
+	// Errors: ErrInvalid for limit <= 0 or a zero now.
+	ListPurgeableBodies(ctx context.Context, now time.Time, limit int) ([]model.PurgeCandidate, error)
+	// MarkBodyPurged records that the body blobKey of a message of orgID
+	// was deleted: BlobKey becomes empty and BodyPurgedAt now. It applies
+	// only while the message still points at blobKey, so it is idempotent:
+	// a message already purged (or pointing elsewhere) is left unchanged
+	// and nil is returned. Errors: ErrNotFound when the message does not
+	// exist in orgID; ErrInvalid for an empty blobKey or a zero now.
+	MarkBodyPurged(ctx context.Context, orgID model.OrgID, id model.MessageID, blobKey string, now time.Time) error
+}
+
 // DNSConnectionStore persists DNS provider connections (ADR-016,
 // PLAN.md §3 dns_provider_connections): one per domain, its credentials
 // sealed by the caller. The contract suite is
@@ -503,6 +541,7 @@ type Stores struct {
 	Webhooks       WebhookStore
 	Usage          UsageStore
 	DNSConnections DNSConnectionStore
+	Retention      RetentionStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -519,7 +558,7 @@ type Transactor interface {
 	// RemoveGlobalSuppression), fails with ErrNotFound and changes nothing;
 	// the platform lookups (GetOrganization, GetCredentialByKeyID,
 	// OutboxStore.Claim, WebhookStore.ClaimWebhookDeliveries,
-	// UsageStore.MeterUsage) only see
+	// UsageStore.MeterUsage, RetentionStore.ListPurgeableBodies) only see
 	// orgID's rows, while FindSuppression(s)
 	// still honors platform-wide entries. fn must use only the stores
 	// it is given, must not keep them after it returns, and must not call

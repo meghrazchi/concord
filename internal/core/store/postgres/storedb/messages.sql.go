@@ -75,7 +75,7 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) er
 
 const getMessage = `-- name: GetMessage :one
 SELECT id, org_id, domain_id, credential_id, stream, source, idempotency_key, from_address,
-       subject_sha256, tags, size_bytes, blob_key, created_at
+       subject_sha256, tags, size_bytes, blob_key, created_at, body_purged_at
 FROM messages
 WHERE org_id = $1 AND id = $2
 `
@@ -99,6 +99,7 @@ type GetMessageRow struct {
 	SizeBytes      int64
 	BlobKey        *string
 	CreatedAt      time.Time
+	BodyPurgedAt   *time.Time
 }
 
 func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error) {
@@ -118,6 +119,7 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMess
 		&i.SizeBytes,
 		&i.BlobKey,
 		&i.CreatedAt,
+		&i.BodyPurgedAt,
 	)
 	return i, err
 }

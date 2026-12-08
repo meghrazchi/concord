@@ -153,6 +153,7 @@ func (v *view) GetMessage(ctx context.Context, orgID model.OrgID, id model.Messa
 		Stream: model.Stream(row.Stream), Source: model.MessageSource(derefString(row.Source)),
 		IdempotencyKey: derefString(row.IdempotencyKey), From: row.FromAddress, SubjectSHA256: row.SubjectSha256,
 		SizeBytes: row.SizeBytes, BlobKey: derefString(row.BlobKey), CreatedAt: utc(row.CreatedAt),
+		BodyPurgedAt: optionalTime(row.BodyPurgedAt),
 	}
 	if len(row.Tags) > 0 {
 		m.Tags = row.Tags

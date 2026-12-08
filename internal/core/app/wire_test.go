@@ -339,3 +339,30 @@ func TestWireRunsTheUsageAggregator(t *testing.T) {
 	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
+
+// TestWireRunsTheBodyPurge checks that the body purge job is wired when
+// enabled and that Start and stop run it.
+func TestWireRunsTheBodyPurge(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.BodyPurge = true
+	cfg.BodyPurgeInterval = 5 * time.Second
+	core, _ := wired(t, cfg)
+	require.NotNil(t, core.Purger)
+	assert.Equal(t, 5*time.Second, core.Purger.Config().Interval)
+	assert.Equal(t, 500, core.Purger.Config().BatchSize)
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	require.NoError(t, stop(t.Context()))
+
+	off, _ := wired(t, memoryConfig())
+	assert.Nil(t, off.Purger, "disabled by CONCORD_BODY_PURGE=false")
+
+	bad := memoryConfig()
+	bad.BodyPurge = true
+	bad.BodyPurgeBatch = -5
+	d, err := app.Build(t.Context(), bad, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close(context.Background())) })
+	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
+	require.ErrorIs(t, err, model.ErrInvalid)
+}

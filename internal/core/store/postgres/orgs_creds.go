@@ -51,7 +51,7 @@ func (v *view) GetOrganization(ctx context.Context, id model.OrgID) (model.Organ
 	if err != nil {
 		return model.Organization{}, notFound("organization")
 	}
-	var row storedb.Organization
+	var row storedb.GetOrganizationRow
 	err = v.tenantCall(ctx, "get organization", id, false, func(q *storedb.Queries) error {
 		row, err = q.GetOrganization(ctx, u)
 		return err

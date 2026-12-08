@@ -37,6 +37,17 @@ const SandboxDomain = "sandbox.concord.dev"
 // entry is kept and retried. It matches model.ErrUnavailable.
 var ErrDeferred = fmt.Errorf("delivery: recipients deferred: %w", model.ErrUnavailable)
 
+// ErrContentExpired reports that the message's content was purged by the
+// body retention job (docs/COMPLIANCE.md §3) before every recipient was
+// delivered, or is gone from the blob store. It matches model.ErrNotFound:
+// a retry can never succeed, so the pending recipients are bounced with
+// ContentExpiredDetail.
+var ErrContentExpired = fmt.Errorf("delivery: message content expired before delivery: %w", model.ErrNotFound)
+
+// ContentExpiredDetail is the detail of the bounce recorded for a
+// recipient whose message content expired before delivery.
+const ContentExpiredDetail = "message content expired before delivery"
+
 // Signer signs a message for its domain (dkim.Signer).
 type Signer interface {
 	// Sign returns the signed message.
@@ -130,7 +141,7 @@ func pending(m *model.Message) []string {
 // positions in m.Recipients.
 func pendingAt(m *model.Message) (emails []string, positions []int) {
 	for i, r := range m.Recipients {
-		if r.Status == model.RecipientQueued || r.Status == model.RecipientDeferred {
+		if r.Status.Pending() {
 			emails = append(emails, r.Email)
 			positions = append(positions, i)
 		}
@@ -170,7 +181,7 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 	if err != nil {
 		return nil, fmt.Errorf("delivery: loading credential: %w", err)
 	}
-	content, err := d.load(ctx, orgID, m.BlobKey)
+	content, err := d.load(ctx, &m)
 	if err != nil {
 		return nil, err
 	}
@@ -241,11 +252,19 @@ func hasLaterEvent(events []model.Event, e *model.Event) bool {
 	return false
 }
 
-func (d *Dispatcher) load(ctx context.Context, orgID model.OrgID, key string) ([]byte, error) {
-	if key == "" {
+// load reads m's content. Content that was purged, or that the blob store
+// no longer has, is ErrContentExpired.
+func (d *Dispatcher) load(ctx context.Context, m *model.Message) ([]byte, error) {
+	if m.BlobKey == "" {
+		if !m.BodyPurgedAt.IsZero() {
+			return nil, ErrContentExpired
+		}
 		return nil, fmt.Errorf("delivery: message has no content: %w", model.ErrNotFound)
 	}
-	rc, err := d.d.Blobs.Get(ctx, orgID, key)
+	rc, err := d.d.Blobs.Get(ctx, m.OrgID, m.BlobKey)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, ErrContentExpired
+	}
 	if err != nil {
 		return nil, fmt.Errorf("delivery: opening content: %w", err)
 	}
@@ -398,14 +417,31 @@ func retryDetail(attempts int) string {
 	return "delivery retries exhausted after " + strconv.Itoa(attempts) + " attempts"
 }
 
+// GiveUpDetail is the detail of the bounces recorded when delivery of a
+// message is abandoned after attempts because of err (the last attempt's
+// error).
+func GiveUpDetail(err error, attempts int) string {
+	if errors.Is(err, ErrContentExpired) {
+		return ContentExpiredDetail
+	}
+	return retryDetail(attempts)
+}
+
 // ExhaustedEvents returns bounced events for every recipient of m that is
-// still queued or deferred; the outbox relay records them when it gives up.
+// still queued or deferred, with the detail of exhausted retries.
 func ExhaustedEvents(m *model.Message, ids ports.IDGenerator, now time.Time, attempts int) ([]model.Event, error) {
+	return AbandonedEvents(m, ids, now, retryDetail(attempts))
+}
+
+// AbandonedEvents returns bounced events with detail for every recipient of
+// m that is still queued or deferred; the outbox relay and Deliver record
+// them when they give up (detail from GiveUpDetail).
+func AbandonedEvents(m *model.Message, ids ports.IDGenerator, now time.Time, detail string) ([]model.Event, error) {
 	d := &Dispatcher{d: Deps{IDs: ids}}
 	to := pending(m)
 	events := make([]model.Event, 0, len(to))
 	for _, rcpt := range to {
-		e, err := d.event(m, model.EventBounced, rcpt, 0, retryDetail(attempts), now)
+		e, err := d.event(m, model.EventBounced, rcpt, 0, detail, now)
 		if err != nil {
 			return nil, err
 		}
