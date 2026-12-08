@@ -59,6 +59,7 @@ commit_messages() {
 }
 step "commit messages" commit_messages
 step "secrets (gitleaks)" "$tool" gitleaks git --log-opts="$base..HEAD" --redact --no-banner --exit-code 1
+step "SOPS files encrypted, no creds.json" "$root/scripts/check-sops-encrypted.sh"
 
 if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "go mod tidy" go mod tidy -diff
@@ -116,6 +117,14 @@ fi
 if touches '\.sh$'; then
   shellcheck_all() { git ls-files -z '*.sh' | xargs -0 "$tool" shellcheck --severity=warning; }
   step "shellcheck" shellcheck_all
+fi
+# deploy/infra and deploy/dns: one script each, shared with infra.yml and
+# dns.yml. The egress cross-check reads both trees and the inventories.
+if touches '^deploy/infra/|^deploy/kumomta/egress-inventory\.json$|^scripts/check-infra\.sh$|^scripts/hooks/tool\.sh$'; then
+  step "infra (tofu fmt, validate, test; tflint; trivy)" "$root/scripts/check-infra.sh"
+fi
+if touches '^deploy/dns/|^deploy/infra/envs/|^deploy/kumomta/egress-inventory\.json$|^scripts/check-(dns|egress-dns)\.sh$|^scripts/hooks/tool\.sh$'; then
+  step "dns (dnscontrol check; egress PTR, A and SPF)" "$root/scripts/check-dns.sh"
 fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
