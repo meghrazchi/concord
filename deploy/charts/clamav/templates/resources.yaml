@@ -1,0 +1,76 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "clamav.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "clamav.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: clamd
+      port: {{ .Values.port }}
+      targetPort: clamd
+      protocol: TCP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "clamav.labels" . | nindent 4 }}
+spec:
+  {{- toYaml .Values.podDisruptionBudget | nindent 2 }}
+  selector:
+    matchLabels:
+      {{- include "clamav.selectorLabels" . | nindent 6 }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# Only the scanner's clients reach clamd; freshclam reaches DNS and HTTPS
+# on the internet (the signature mirror), nothing in the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "clamav.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "clamav.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range .Values.networkPolicy.clients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .app | quote }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.port }}
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range .Values.networkPolicy.internetExcept }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - {port: 443, protocol: TCP}
+{{- end }}

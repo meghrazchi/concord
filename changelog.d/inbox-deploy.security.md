@@ -1,0 +1,1 @@
+- In prod, `concord-inbox` refuses an attachment storage endpoint inside the cluster or a private network, because the download URLs it signs are handed to receivers on the internet.

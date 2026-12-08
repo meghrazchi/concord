@@ -118,7 +118,7 @@ func attachments(ctx context.Context, cfg *Config) (attach.Store, error) {
 }
 
 // Parts are the components Setup wires; Build returns them so tests can
-// inspect the wiring without listeners.
+// inspect the wiring without listeners. Parts the role does not run are nil.
 type Parts struct {
 	// Hook serves Stalwart's MTA hook.
 	Hook *hook.Handler
@@ -128,42 +128,50 @@ type Parts struct {
 	Scanner *clamav.Client
 }
 
-// Build constructs the components from cfg, the core clients and a mail
-// store. It opens no connection.
+// Build constructs the components of cfg's role from cfg, the core
+// clients and a mail store (unused, and may be nil, for the hook role).
+// It opens no connection.
 func Build(ctx context.Context, cfg *Config, c Clients, store mailstore.Store, d service.Deps) (Parts, error) {
 	meter := d.Telemetry.Meter(instrumentation)
-	att, err := attachments(ctx, cfg)
-	if err != nil {
-		return Parts{}, err
+	var parts Parts
+	if cfg.Hooks() {
+		att, err := attachments(ctx, cfg)
+		if err != nil {
+			return Parts{}, err
+		}
+		parts.Scanner = &clamav.Client{Addr: cfg.ClamdAddr, Timeout: cfg.ClamdTimeout, MaxBytes: cfg.MaxMessageBytes}
+		poster := route.New(route.Config{
+			Policy: netguard.Policy{AllowPrivate: cfg.RouteAllowPrivate}, AllowHTTP: cfg.RouteAllowPrivate, Timeout: cfg.RouteTimeout,
+		})
+		parts.Hook, err = hook.New(hook.Options{
+			Resolver: c.Sync, Ingester: c.Ingest, Scanner: parts.Scanner, Poster: poster, Attachments: att,
+			Secret: cfg.HookSecret, PreviousSecret: cfg.HookSecretPrevious,
+			ReportAddresses: reports.NewAddresses(cfg.ReportDomains), MaxMessageBytes: cfg.MaxMessageBytes,
+			VirusAction: cfg.VirusAction, Logger: d.Logger, Meter: meter,
+		})
+		if err != nil {
+			return Parts{}, fmt.Errorf("inbox: %w", err)
+		}
 	}
-	scanner := &clamav.Client{Addr: cfg.ClamdAddr, Timeout: cfg.ClamdTimeout, MaxBytes: cfg.MaxMessageBytes}
-	poster := route.New(route.Config{
-		Policy: netguard.Policy{AllowPrivate: cfg.RouteAllowPrivate}, AllowHTTP: cfg.RouteAllowPrivate, Timeout: cfg.RouteTimeout,
-	})
-	h, err := hook.New(hook.Options{
-		Resolver: c.Sync, Ingester: c.Ingest, Scanner: scanner, Poster: poster, Attachments: att,
-		Secret: cfg.HookSecret, PreviousSecret: cfg.HookSecretPrevious,
-		ReportAddresses: reports.NewAddresses(cfg.ReportDomains), MaxMessageBytes: cfg.MaxMessageBytes,
-		VirusAction: cfg.VirusAction, Logger: d.Logger, Meter: meter,
-	})
-	if err != nil {
-		return Parts{}, fmt.Errorf("inbox: %w", err)
+	if cfg.Reconciles() {
+		r, err := reconcile.New(reconcile.Options{
+			Sync: c.Sync, Store: store, Shard: cfg.Shard, Interval: cfg.ReconcileInterval,
+			Concurrency: cfg.ReconcileConcurrency, MaxDeletes: cfg.ReconcileMaxDeletes, Logger: d.Logger, Meter: meter,
+		})
+		if err != nil {
+			return Parts{}, fmt.Errorf("inbox: %w", err)
+		}
+		parts.Reconciler = r
 	}
-	r, err := reconcile.New(reconcile.Options{
-		Sync: c.Sync, Store: store, Shard: cfg.Shard, Interval: cfg.ReconcileInterval,
-		Concurrency: cfg.ReconcileConcurrency, MaxDeletes: cfg.ReconcileMaxDeletes, Logger: d.Logger, Meter: meter,
-	})
-	if err != nil {
-		return Parts{}, fmt.Errorf("inbox: %w", err)
-	}
-	return Parts{Hook: h, Reconciler: r, Scanner: scanner}, nil
+	return parts, nil
 }
 
-// Setup returns the service.Setup hook of concord-inbox: it builds the
-// core clients, the Stalwart driver, the hook and the reconciler,
-// registers readiness ("core"; "clamd" advisory), starts the reconcile
-// loop (stopped on shutdown) and serves the MTA hook on the public
-// listener at hook.Path.
+// Setup returns the service.Setup hook of concord-inbox for cfg's role:
+// it builds the core clients and the parts the role runs, and registers
+// readiness ("core"; "clamd" advisory for the hook). The reconciler role
+// starts the reconcile loop (stopped on shutdown); the hook role serves
+// the MTA hook on the public listener at hook.Path, which otherwise
+// answers 404 to everything.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, d service.Deps) (http.Handler, error) {
 		otel, err := d.Telemetry.ConnectClientInterceptor()
@@ -171,9 +179,12 @@ func Setup(cfg Config) service.Setup {
 			return nil, fmt.Errorf("inbox: %w", err)
 		}
 		clients := NewClients(&cfg, connect.WithInterceptors(otel))
-		store, err := stalwart.New(stalwart.Config{URL: cfg.StalwartURL, User: cfg.StalwartUser, Secret: cfg.StalwartSecret})
-		if err != nil {
-			return nil, fmt.Errorf("CONCORD_STALWART_URL: %w", err)
+		var store mailstore.Store
+		if cfg.Reconciles() {
+			store, err = stalwart.New(stalwart.Config{URL: cfg.StalwartURL, User: cfg.StalwartUser, Secret: cfg.StalwartSecret})
+			if err != nil {
+				return nil, fmt.Errorf("CONCORD_STALWART_URL: %w", err)
+			}
 		}
 		parts, err := Build(ctx, &cfg, clients, store, d)
 		if err != nil {
@@ -182,13 +193,17 @@ func Setup(cfg Config) service.Setup {
 		if err := d.Health.Register("core", coreReady(clients.Sync, cfg.Shard)); err != nil {
 			return nil, fmt.Errorf("inbox: register readiness: %w", err)
 		}
-		if err := d.Health.RegisterAdvisory("clamd", parts.Scanner.Ping); err != nil {
-			return nil, fmt.Errorf("inbox: register readiness: %w", err)
-		}
-		d.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Reconciler.Run))
 		mux := http.NewServeMux()
-		mux.Handle("POST "+hook.Path, parts.Hook)
-		d.Logger.InfoContext(ctx, "inbox ready", "shard", cfg.Shard)
+		if parts.Hook != nil {
+			if err := d.Health.RegisterAdvisory("clamd", parts.Scanner.Ping); err != nil {
+				return nil, fmt.Errorf("inbox: register readiness: %w", err)
+			}
+			mux.Handle("POST "+hook.Path, parts.Hook)
+		}
+		if parts.Reconciler != nil {
+			d.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Reconciler.Run))
+		}
+		d.Logger.InfoContext(ctx, "inbox ready", "role", cfg.Role, "shard", cfg.Shard)
 		return mux, nil
 	}
 }

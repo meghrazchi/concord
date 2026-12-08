@@ -206,6 +206,8 @@ The edge role of concord-api (`edge.enabled` in its chart, the `concord-api-edge
 | Secret | Held by | Rotation |
 | :--- | :--- | :--- |
 | Edge Valkey URL (`CONCORD_VALKEY_URL`, Secret `concord-edge-valkey`) | the edge | Change the Valkey password with a second ACL user or `requirepass` switch, update it in OpenBao, bump the edge's `secretsRevision` to roll it. While a replica cannot authenticate it limits per replica (counted in `concord_edge_ratelimit_fallback_total`) and keeps serving |
+| Inbox hook secret (`CONCORD_INBOX_HOOK_SECRET`) | Stalwart, concord-inbox | OpenBao `concord/shared/stalwart` key `hook_secret`. Put the new value in OpenBao and the old one in `CONCORD_INBOX_HOOK_SECRET_PREVIOUS` on the hook, bump `secretsRevision`, then roll Stalwart onto the new value, then remove the previous one. A mismatch tempfails inbound mail (`451`) and senders retry, so none is lost |
+| Stalwart administrator (`CONCORD_STALWART_SECRET`) | Stalwart, concord-inbox-reconciler | OpenBao `concord/shared/stalwart` key `admin_secret`. Change it, then bump `secretsRevision` in `concord-inbox.values.yaml` (it rolls both workloads) together with Stalwart's. Until both run on the new value the reconciler reports `auth` errors and changes wait; mail flow is unaffected |
 | Edge token (`CONCORD_EDGE_TOKEN`) | concord-core, the edge | OpenBao `concord/shared/service-tokens` key `edge`, synced into the core's and the edge's Secrets by ESO. Change it there, then bump `secretsRevision` in both charts' environment values in one pull request. In between the edge answers `503` (never `404`), and mailbox providers retry a one-click POST later |
 | Unsubscribe keyring (`CONCORD_UNSUBSCRIBE_SECRETS`) | concord-core | Prepend the new secret and roll the core; new mail is sealed with it and every listed secret still opens old links. Keep an old secret for as long as its mail may be read: at least the marketing body retention (90 days), better a year. Removing it turns its links into `404`; a recipient can still use their mail client's unsubscribe only if the client fetches it again |
 
@@ -269,7 +271,7 @@ Enabling it takes three settings that must agree. All three are derived from `oa
 | PostgreSQL minor | Monthly | CloudNativePG rolling update (replica first, then switchover) |
 | PostgreSQL major | Yearly | Logical replication to a new cluster, verified cutover, old cluster kept 7 days |
 | KumoMTA, Stalwart | Pinned by digest; reviewed monthly | Renovate PR → staging soak with the full e2e and seed tests → one node at a time, drained first |
-| ClamAV signatures | Hourly | `freshclam` sidecar from a private mirror |
+| ClamAV signatures | Hourly | The `freshclam` sidecar of each scanner pod (`deploy/charts/clamav`) from `database.clamav.net`; a new pod downloads the set in its init container. Move to a private mirror (`freshclam.mirror`) if the pool grows enough to be rate-limited |
 | Certificates, DKIM keys, KEKs | Automatic | cert-manager (30 d before expiry), DKIM every 90 d (the Mail Core's DKIM rotator, [DNS.md §2](./DNS.md#dkim-rotation-automatic-zero-downtime); a suspected leak: [key-compromise.md](./runbooks/key-compromise.md)), KEK yearly with background re-wrap |
 | Dependencies with CVEs | Critical: 48 h; high: 7 d | Trivy Operator opens the issue; Renovate opens the PR |
 

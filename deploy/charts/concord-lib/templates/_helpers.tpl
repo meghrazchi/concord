@@ -134,9 +134,21 @@ valueFrom:
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* A singleton is exactly one pod: nothing may scale it or run a
+     second copy beside it during a rollout. */ -}}
+{{- if $w.singleton -}}
+{{- if ne (int $w.replicaCount) 1 -}}
+{{- fail (printf "%s: a singleton runs exactly one replica (replicaCount %d)" $name (int $w.replicaCount)) -}}
+{{- end -}}
+{{- if or (and $w.autoscaling $w.autoscaling.enabled) (and $w.keda $w.keda.enabled) (and $w.rollout $w.rollout.enabled) -}}
+{{- fail (printf "%s: a singleton cannot autoscale or roll out as a canary (both run a second pod)" $name) -}}
+{{- end -}}
+{{- end -}}
 {{- /* Production runs at least two replicas of everything (three of the
-     core), so one lost node or zone never takes a service down. */ -}}
-{{- if eq (toString ($w.env.CONCORD_ENV | default "")) "prod" -}}
+     core), so one lost node or zone never takes a service down. A
+     singleton is the one exception: its work tolerates a restart, and its
+     own alert covers a longer stop. */ -}}
+{{- if and (eq (toString ($w.env.CONCORD_ENV | default "")) "prod") (not $w.singleton) -}}
 {{- $floor := $w.minProdReplicas | default 2 | int -}}
 {{- if lt (include "concord-lib.minReplicas" . | int) $floor -}}
 {{- fail (printf "%s: production needs at least %d replicas (replicaCount, or the autoscaler's minimum)" $name $floor) -}}

@@ -20,12 +20,13 @@ The system fails closed: nothing unscanned is stored or sent. Messages without a
 ## Diagnosis
 
 - Pod restarts and memory; a signature reload doubles memory briefly.
-- `freshclam`: is the private mirror reachable, and is the mirror itself updating from upstream? Upstream rate-limits direct downloads, which is why the mirror exists.
+- `kubectl -n concord-data get pods -l app.kubernetes.io/name=clamav` and `kubectl -n concord-data logs deploy/clamav -c freshclam` (or `-c freshclam-init` for a pod stuck initializing): can it reach `database.clamav.net` on 443 (the NetworkPolicy allows HTTPS to public addresses only), and is it being rate-limited (`429`, "cool-down")? A pool large enough to be rate-limited needs a private mirror (`freshclam.mirror` in `deploy/charts/clamav`).
+- `kubectl -n concord-data exec deploy/clamav -c clamd -- clamdscan --config-file=/etc/clamav-concord/client.conf --ping 1` answers `PONG` when the engine is up.
 - Scan latency by file type: an archive-heavy burst from one tenant can saturate the pool. The bomb limits (depth 3, 10,000 members, 100:1 ratio) should reject these early.
 
 ## Fix
 
-- Fix the mirror sync job; force an update with `freshclam` on one pod and confirm the others follow.
+- Restore egress or the mirror, then restart the pods one at a time (`kubectl -n concord-data rollout restart deploy/clamav`); each downloads the current set before it turns ready.
 - Scale the pool; add a per-tenant concurrency limit if one tenant saturates it.
 
 ## Verification

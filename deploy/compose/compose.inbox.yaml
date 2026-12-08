@@ -13,8 +13,9 @@
 # volume: after adding this overlay to an existing stack, run
 # `docker compose ... down -v` once (or create them by hand).
 #
-# Helm and gitops wiring of concord-inbox is a later change; this overlay is
-# the only deployment so far.
+# Here one concord-inbox process runs both roles (CONCORD_INBOX_ROLE=all);
+# the cluster runs the hook and the reconciler apart
+# (deploy/charts/concord-inbox).
 x-dev-secrets:
   # Service token concord-inbox presents to InboxSyncService; the core gets
   # the same value below (anchors do not cross compose files).
@@ -72,7 +73,7 @@ services:
       seaweedfs: {condition: service_healthy}
 
   clamav:
-    image: clamav/clamav:1.4.3
+    image: clamav/clamav:1.4.7
     environment:
       # clamd's stream limit must cover CONCORD_INBOX_MAX_MESSAGE_BYTES.
       CLAMD_CONF_StreamMaxLength: 30M

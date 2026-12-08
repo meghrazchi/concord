@@ -56,6 +56,7 @@ func TestConfigValidation(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
+		"role":            {map[string]string{"CONCORD_INBOX_ROLE": "both"}, "CONCORD_INBOX_ROLE"},
 		"core url":        {map[string]string{"CONCORD_CORE_URL": "core:8080"}, "CONCORD_CORE_URL"},
 		"inbox token":     {map[string]string{"CONCORD_INBOX_TOKEN": "short"}, "CONCORD_INBOX_TOKEN"},
 		"reports token":   {map[string]string{"CONCORD_INBOX_REPORT_DOMAINS": "concord.example"}, "CONCORD_REPORTS_TOKEN"},
@@ -70,6 +71,7 @@ func TestConfigValidation(t *testing.T) {
 		"attachments":     {map[string]string{"CONCORD_INBOX_ATTACHMENTS": "disk"}, "CONCORD_INBOX_ATTACHMENTS"},
 		"s3 bucket":       {map[string]string{"CONCORD_INBOX_ATTACHMENTS": "s3"}, "CONCORD_INBOX_S3_BUCKET"},
 		"s3 endpoint":     {map[string]string{"CONCORD_INBOX_ATTACHMENTS": "s3", "CONCORD_INBOX_S3_BUCKET": "b", "CONCORD_INBOX_S3_ENDPOINT": "x"}, "CONCORD_INBOX_S3_ENDPOINT"},
+		"s3 in cluster":   {map[string]string{"CONCORD_ENV": "prod", "CONCORD_INBOX_ATTACHMENTS": "s3", "CONCORD_INBOX_S3_BUCKET": "b", "CONCORD_INBOX_S3_ENDPOINT": "https://seaweedfs-filer.concord-data.svc:8443"}, "reachable from the internet"},
 		"concurrency":     {map[string]string{"CONCORD_INBOX_RECONCILE_CONCURRENCY": "0"}, "CONCORD_INBOX_RECONCILE_CONCURRENCY"},
 		"max deletes":     {map[string]string{"CONCORD_INBOX_RECONCILE_MAX_DELETES": "0"}, "CONCORD_INBOX_RECONCILE_MAX_DELETES"},
 		"max message":     {map[string]string{"CONCORD_INBOX_MAX_MESSAGE_BYTES": "10"}, "CONCORD_INBOX_MAX_MESSAGE_BYTES"},
@@ -100,6 +102,55 @@ func TestConfigErrorsNeverEchoSecrets(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), leaky)
 	assert.NotContains(t, err.Error(), stalwartPass)
+}
+
+// TestConfigRoleRequiresOnlyItsSettings: each split role loads without the
+// other role's settings, and still checks its own.
+func TestConfigRoleRequiresOnlyItsSettings(t *testing.T) {
+	t.Parallel()
+	without := func(role string, drop ...string) map[string]string {
+		e := minimalEnv(map[string]string{"CONCORD_INBOX_ROLE": role})
+		for _, k := range drop {
+			delete(e, k)
+		}
+		return e
+	}
+	cfg, err := load(without(inbox.RoleHook, "CONCORD_STALWART_URL", "CONCORD_STALWART_SECRET"))
+	require.NoError(t, err)
+	assert.True(t, cfg.Hooks())
+	assert.False(t, cfg.Reconciles())
+
+	reconcileOnly := without(inbox.RoleReconcile, "CONCORD_INBOX_HOOK_SECRET", "CONCORD_CLAMD_ADDR")
+	reconcileOnly["CONCORD_INBOX_REPORT_DOMAINS"] = "concord.example"
+	reconcileOnly["CONCORD_INBOX_ATTACHMENTS"] = "s3"
+	cfg, err = load(reconcileOnly)
+	require.NoError(t, err)
+	assert.False(t, cfg.Hooks())
+	assert.True(t, cfg.Reconciles())
+
+	_, err = load(without(inbox.RoleHook, "CONCORD_INBOX_HOOK_SECRET"))
+	require.ErrorContains(t, err, "CONCORD_INBOX_HOOK_SECRET")
+	_, err = load(without(inbox.RoleReconcile, "CONCORD_STALWART_SECRET"))
+	require.ErrorContains(t, err, "CONCORD_STALWART_SECRET")
+}
+
+func TestInternalEndpoint(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]bool{
+		"https://seaweedfs-filer.concord-data.svc:8443": true,
+		"http://seaweedfs:8333":                         true,
+		"https://s3.cluster.local":                      true,
+		"http://localhost:9000":                         true,
+		"http://127.0.0.1:9000":                         true,
+		"http://10.0.1.5":                               true,
+		"http://[fd00::1]":                              true,
+		"http://169.254.169.254":                        true,
+		"https://files.concord.example":                 false,
+		"https://s3.eu-central-1.amazonaws.com":         false,
+		"":                                              false,
+	} {
+		assert.Equal(t, want, inbox.InternalEndpoint(raw), raw)
+	}
 }
 
 func TestConfigS3Attachments(t *testing.T) {

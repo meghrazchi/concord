@@ -4,5 +4,4 @@
 # line whose variable the binary no longer reads fails the check.
 concordctl * operator CLI, run from a workstation or a CI job with its own environment; never deployed
 dns * placeholder binary (base configuration only); its chart arrives with the DNS service
-inbox * no deploy/charts/concord-inbox chart yet (runs in the compose overlay only); its variables are wired when the chart is added
 scheduler * placeholder binary (base configuration only); its chart arrives with the scheduler

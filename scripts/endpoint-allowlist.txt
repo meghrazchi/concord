@@ -4,5 +4,3 @@
 # <reason>. An entry the environment no longer needs (nothing names it, or
 # the Service is rendered now) fails the check, so the list only shrinks.
 dev mailpit.concord-data dev's mail sink (CONCORD_RELAY_ADDR); the Mailpit chart is not in deploy/gitops yet, so dev deliveries are deferred until it is
-staging clamav.concord-data the attachment scanner (CONCORD_CLAMD_ADDR, ADR-005) is not in deploy/gitops yet; until it is, scanning fails closed and messages with attachments are refused as retryable (docs/DELIVERABILITY.md)
-prod clamav.concord-data the attachment scanner (CONCORD_CLAMD_ADDR, ADR-005) is not in deploy/gitops yet; until it is, scanning fails closed and messages with attachments are refused as retryable (docs/DELIVERABILITY.md)

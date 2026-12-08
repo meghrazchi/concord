@@ -18,14 +18,23 @@ pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1" >&2; failed=$((failed + 1)); }
 skip() { echo "SKIP  $1 (not configured)"; skipped=$((skipped + 1)); }
 
-# Every Deployment has >= 2 replicas, a PodDisruptionBudget and resource requests.
+# Every workload runs >= 2 pods (its replicas, or the minimum of the HPA or
+# KEDA ScaledObject that scales it) unless it is a declared singleton
+# (concord.io/singleton, concord-lib), and every chart has a
+# PodDisruptionBudget and resource requests.
 if compgen -G "deploy/charts/*/Chart.yaml" >/dev/null; then
   if command -v helm >/dev/null 2>&1; then
     for c in deploy/charts/*/; do
       name="$(basename "$c")"
+      [[ "$(grep -E '^type:' "$c/Chart.yaml" | awk '{print $2}')" == library ]] && continue
+      # Rebuild local dependencies, so a stale archive of the library chart
+      # is never what gets checked (as scripts/helm-lint.sh does).
+      if grep -q '^dependencies:' "$c/Chart.yaml"; then
+        helm dependency build "$c" >/dev/null 2>&1 || { fail "$name dependencies build"; continue; }
+      fi
       rendered="$(helm template "$name" "$c" 2>/dev/null)" || { fail "$name renders"; continue; }
-      reps="$(awk '/^kind: Deployment/{d=1} d&&/^  replicas:/{print $2; exit}' <<<"$rendered")"
-      if [[ "${reps:-0}" -ge 2 ]]; then pass "$name replicas >= 2"; else fail "$name replicas >= 2 (got ${reps:-none})"; fi
+      if short="$(scripts/check-workload-replicas.sh <<<"$rendered" 2>&1)"; then short=""; fi
+      if [[ -z "$short" ]]; then pass "$name workloads run >= 2 pods"; else fail "$name workloads run >= 2 pods: ${short% }"; fi
       if grep -q '^kind: PodDisruptionBudget' <<<"$rendered"; then pass "$name has PodDisruptionBudget"; else fail "$name has PodDisruptionBudget"; fi
       if grep -q 'requests:' <<<"$rendered"; then pass "$name has resource requests"; else fail "$name has resource requests"; fi
     done

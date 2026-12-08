@@ -66,18 +66,27 @@ func TestRunConfigError(t *testing.T) {
 }
 
 // serve runs concord-inbox through the shared bootstrap against a fake
-// core and returns its public and admin addresses.
-func serve(t *testing.T) (public, admin net.Addr) {
+// core and returns its public and admin addresses. extra overrides the
+// environment; an empty value removes the variable.
+func serve(t *testing.T, extra map[string]string) (public, admin net.Addr) {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle(corev1connect.NewInboxSyncServiceHandler(emptyCore{}))
 	coreURL := h2cServer(t, mux)
 	stalwartURL := h2cServer(t, http.NotFoundHandler())
-	var cfg inbox.Config
-	require.NoError(t, config.Load(&cfg, config.WithEnvironment(env(map[string]string{
+	e := env(map[string]string{
 		"CONCORD_CORE_URL": coreURL, "CONCORD_STALWART_URL": stalwartURL,
 		"CONCORD_HTTP_ADDR": "localhost:0", "CONCORD_ADMIN_ADDR": "127.0.0.1:0", "CONCORD_SHUTDOWN_DRAIN_DELAY": "0s",
-	}))))
+	})
+	for k, v := range extra {
+		if v == "" {
+			delete(e, k)
+		} else {
+			e[k] = v
+		}
+	}
+	var cfg inbox.Config
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(e)))
 	ctx, cancel := context.WithCancel(t.Context())
 	addrs := make(chan [2]net.Addr, 1)
 	done := make(chan error, 1)
@@ -118,11 +127,29 @@ func do(t *testing.T, method, url, auth string) int {
 
 func TestServeHookAndReadiness(t *testing.T) {
 	t.Parallel()
-	public, admin := serve(t)
+	public, admin := serve(t, nil)
 	hookURL := fmt.Sprintf("http://%s%s", public, hook.Path)
 	assert.Equal(t, http.StatusUnauthorized, do(t, http.MethodPost, hookURL, strings.Repeat("y", 40)))
 	assert.Equal(t, http.StatusUnauthorized, do(t, http.MethodPost, hookURL, ""))
 	assert.Equal(t, http.StatusNotFound, do(t, http.MethodPost, fmt.Sprintf("http://%s/other", public), long))
 	// The core answers, so /readyz is ok even with clamd down (advisory).
+	assert.Equal(t, http.StatusOK, do(t, http.MethodGet, fmt.Sprintf("http://%s/readyz", admin), ""))
+}
+
+// TestServeByRole runs each split role with only its own settings: the
+// hook role serves the hook without Stalwart credentials, and the
+// reconcile role serves no hook and needs no hook secret or clamd.
+func TestServeByRole(t *testing.T) {
+	t.Parallel()
+	public, admin := serve(t, map[string]string{
+		"CONCORD_INBOX_ROLE": inbox.RoleHook, "CONCORD_STALWART_URL": "", "CONCORD_STALWART_SECRET": "",
+	})
+	assert.Equal(t, http.StatusUnauthorized, do(t, http.MethodPost, fmt.Sprintf("http://%s%s", public, hook.Path), ""))
+	assert.Equal(t, http.StatusOK, do(t, http.MethodGet, fmt.Sprintf("http://%s/readyz", admin), ""))
+
+	public, admin = serve(t, map[string]string{
+		"CONCORD_INBOX_ROLE": inbox.RoleReconcile, "CONCORD_INBOX_HOOK_SECRET": "", "CONCORD_CLAMD_ADDR": "",
+	})
+	assert.Equal(t, http.StatusNotFound, do(t, http.MethodPost, fmt.Sprintf("http://%s%s", public, hook.Path), long))
 	assert.Equal(t, http.StatusOK, do(t, http.MethodGet, fmt.Sprintf("http://%s/readyz", admin), ""))
 }

@@ -1,0 +1,2 @@
+- Helm chart for `concord-inbox`: the MTA hook (autoscaled, two or more pods) and the mailbox reconciler (a singleton) run as separate workloads, selected with `CONCORD_INBOX_ROLE` (`all`, `hook` or `reconcile`). It is in the app-of-apps but not enabled until Stalwart is deployed.
+- ClamAV runs in every environment (`deploy/charts/clamav`, ClamAV 1.4.7): two scanner pods with signature updates, non-root with a read-only root filesystem. Staging and prod no longer defer every message with attachments for want of a scanner.

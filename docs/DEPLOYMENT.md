@@ -54,7 +54,8 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | Path | What it is |
 | :--- | :--- |
 | `deploy/charts/concord-lib` | Library chart every service chart renders from: workload (Argo Rollout or Deployment), Service, ServiceAccount, PDB, HPA or KEDA ScaledObject, NetworkPolicy, Istio AuthorizationPolicy, ExternalSecrets, Ingress with cert-manager Certificates and Traefik limits. Its `validate` template refuses unsafe values at render time (below). |
-| `deploy/charts/concord-{core,api,mcp,smtp,worker}` | One chart per binary. `values.yaml` sets or documents every environment variable the binary reads; `scripts/check-env-wiring.sh` fails CI when one is missing. `concord-api` also renders the edge role (`concord-api-edge`) |
+| `deploy/charts/concord-{core,api,mcp,smtp,worker,inbox}` | One chart per binary. `values.yaml` sets or documents every environment variable the binary reads; `scripts/check-env-wiring.sh` fails CI when one is missing. `concord-api` also renders the edge role (`concord-api-edge`); `concord-inbox` renders the MTA hook and the reconciler (`concord-inbox-reconciler`, a singleton: one pod, replaced with `Recreate`, because two reconcilers race) |
+| `deploy/charts/clamav` | The scanner pool in `concord-data`: `clamd` with a `freshclam` sidecar, run directly as the image's `clamav` user with a read-only root filesystem (the image's root `/init` is bypassed), two pods across zones, reachable on 3310 from the core and the inbox hook only |
 | `deploy/charts/concord-platform` | Cluster-wide pieces of the `concord` environment: the OpenBao `ClusterSecretStore`, ACME and internal-CA `ClusterIssuer`s, trust-manager `Bundle`, the `concord` and `concord-data` namespaces, default-deny NetworkPolicy and the canary `ClusterAnalysisTemplate`s |
 | `deploy/gitops/apps` | App of apps (`concord-apps` chart). One `Application` per platform component (upstream chart pinned by version, values from `deploy/gitops/platform/`) and per Concord chart. Hosts, OAuth and `CONCORD_ENV` are set here once per environment and handed to every chart that needs them |
 | `deploy/gitops/envs/<env>/` | `apps.yaml` (environment, hosts, OAuth flags, enabled components), one values file per chart with the image **digest** (rewritten by `scripts/gitops-bump.sh`), the egress inventory, and optional `platform/<component>.values.yaml` overrides |
@@ -62,7 +63,7 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | `deploy/gitops/bootstrap/<env>.yaml` | The one `Application` applied by hand when a cluster is created (`concord-root`); everything else follows from Git. Before it: `helm install` Cilium and the Hetzner cloud controller with `deploy/gitops/platform/{cilium,hcloud-ccm}.values.yaml` (no node is Ready without them) and create `kube-system/hcloud` (key `token`); Argo CD adopts both releases and ESO then keeps the token in sync from OpenBao |
 | `deploy/policies` | Kyverno admission policies, also synced by Argo CD |
 
-Sync waves order the platform: Cilium and the cloud controller, then namespaces, CRDs and controllers, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, `concord-observability` (wave -25), the observability backends (-22) and Grafana and the collectors (-20), then `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp` and `concord-worker` (wave 1) and `concord-mcp` (wave 2).
+Sync waves order the platform: Cilium and the cloud controller, then namespaces, CRDs and controllers, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, `concord-observability` (wave -25), the observability backends (-22) and Grafana and the collectors (-20), then ClamAV (wave -28), `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp`, `concord-worker` and `concord-inbox` (wave 1) and `concord-mcp` (wave 2).
 
 ### Observability backends
 
@@ -108,7 +109,7 @@ Tempo is held on the 2.x chart line: Tempo 3 replaces the ingesters with a Kafka
 Kyverno enforces the security context, digests and resource limits at admission. The library chart produces them for every service:
 
 ```yaml
-replicas: 3 core, api, smtp; 2 mcp, edge, worker; 1 in dev   # prod refuses fewer than minProdReplicas
+replicas: 3 core, api, smtp; 2 mcp, edge, worker, inbox hook; 1 in dev   # prod refuses fewer than minProdReplicas, except a declared singleton (the inbox reconciler)
 securityContext:            # pod: runAsNonRoot, uid/gid 65532, seccomp RuntimeDefault
   readOnlyRootFilesystem: true
   allowPrivilegeEscalation: false

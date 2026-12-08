@@ -58,6 +58,18 @@
 {{- with $net.nodesSubnet }}{{ $_ := set $workerNP "extraIngressFrom" (list (dict "cidr" .)) }}{{ end }}
 {{- $_ := set $shared "concord-worker" (dict "env" (dict "CONCORD_ENV" $env) "networkPolicy" $workerNP) }}
 {{- $_ := set $shared "concord-platform" (dict) }}
+{{- /* Stalwart runs with hostNetwork on the mail nodes: it calls the hook
+     from the nodes subnet, and the reconciler reaches its management port
+     there (docs/INBOX.md). */}}
+{{- $hookNP := dict }}
+{{- $reconcilerNP := dict }}
+{{- with $net.nodesSubnet }}
+{{- $_ := set $hookNP "extraIngressFrom" (list (dict "cidr" .)) }}
+{{- $_ := set $reconcilerNP "extraEgressTo" (list (dict "cidr" . "ports" (list 8443))) }}
+{{- end }}
+{{- $_ := set $shared "concord-inbox" (dict
+      "env" (dict "CONCORD_ENV" $env) "networkPolicy" $hookNP
+      "reconciler" (dict "env" (dict "CONCORD_ENV" $env) "networkPolicy" $reconcilerNP)) }}
 
 {{- range $name, $c := $v.concord }}
 {{- if get $v.enabled $name }}

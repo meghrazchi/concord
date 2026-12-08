@@ -2,7 +2,7 @@
 # Verify cosign signatures, SBOM and SLSA provenance of the release images.
 # Usage: scripts/verify-images.sh <version>        e.g. v0.1.0
 # Env:   REGISTRY        image repository prefix (default ghcr.io/<owner>/<repo> from git remote)
-#        SERVICES        space separated list (default: api core mcp smtp)
+#        SERVICES        space separated list (default: scripts/deployed-services.sh)
 #        COSIGN_IDENTITY_REGEXP  signer identity (default: release workflow of this repo)
 #        COSIGN_OIDC_ISSUER      default https://token.actions.githubusercontent.com
 set -euo pipefail
@@ -22,7 +22,8 @@ fi
 repo="$(tr '[:upper:]' '[:lower:]' <<<"$repo")"
 
 registry="${REGISTRY:-ghcr.io/$repo}"
-services="${SERVICES:-api core mcp smtp}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+services="${SERVICES:-$("$root/scripts/deployed-services.sh" "$root" | tr '\n' ' ')}"
 identity="${COSIGN_IDENTITY_REGEXP:-^https://github.com/${repo}/\.github/workflows/release\.yml@.*$}"
 issuer="${COSIGN_OIDC_ISSUER:-https://token.actions.githubusercontent.com}"
 
