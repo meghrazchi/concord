@@ -110,6 +110,7 @@ fi
 if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
   step "scheduled workflows run on pull requests" "$root/scripts/check-scheduled-workflows.sh"
+  step "every workflow job has a timeout" "$root/scripts/check-workflow-timeouts.sh"
 fi
 if touches '^scripts/|^\.github/|^Makefile$|^\.gremlins\.yaml$'; then
   # Every script that a workflow runs only after a merge has a scripts/test-*.sh.

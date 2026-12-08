@@ -65,6 +65,7 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ### Changed
 
+- CI: every workflow job has a `timeout-minutes` (checked by `scripts/check-workflow-timeouts.sh`). The pull request fuzz job fuzzes only the changed packages within one 8-minute budget (at most 60 s per target); pushes fuzz every target within the same budget.
 - The egress inventory hostnames are in the platform zone (`<name>.mail.concord.example`), where `deploy/dns` publishes their A records; staging has its own inventory (`deploy/infra/envs/staging/egress-inventory.json`).
 
 - A quarantined egress IP stays quarantined when the declared inventory marks it `warming` or `active`; only `concord-core egress release` (after a clean check) or a declaration taking it further out lifts it.
