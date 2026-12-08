@@ -95,6 +95,9 @@ if touches '^proto/|^buf\.'; then
   step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'
   step "generated code is current" sh -c 'go tool buf generate && git diff --exit-code -- gen/'
 fi
+if touches '^internal/httpapi/openapi\.json$'; then
+  step "REST contract not broken (oasdiff)" "$root/scripts/check-openapi-breaking.sh" origin/main
+fi
 if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
   step "scheduled workflows run on pull requests" "$root/scripts/check-scheduled-workflows.sh"
