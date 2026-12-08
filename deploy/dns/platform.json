@@ -1,0 +1,67 @@
+{
+  "_comment": [
+    "Values of the platform zone that come from outside this directory (docs/DNS.md section 1).",
+    "Addresses are the outputs of deploy/infra (tofu output dns_addresses) per environment;",
+    "the committed ones are documentation placeholders (RFC 5737 and RFC 3849) until bootstrap.",
+    "Egress (sending) addresses are not here: they come from each environment's egress inventory.",
+    "Replace this file at run time with: dnscontrol <cmd> -v platform=/path/to/file.json"
+  ],
+  "zone": "concord.example",
+  "ttl": 300,
+  "report_host": "dmarc",
+  "dmarc": "v=DMARC1; p=reject; adkim=s; aspf=s; fo=1",
+  "mta_sts_mode": "testing",
+  "mta_sts_id": "5174a57546b960c5e18f",
+  "dkim": [],
+  "caa": {
+    "issue": [
+      "letsencrypt.org"
+    ],
+    "iodef": "mailto:security@concord.example"
+  },
+  "environments": {
+    "prod": {
+      "label": "",
+      "inventory": "../kumomta/egress-inventory.json",
+      "ingress": {
+        "ipv4": "203.0.113.80",
+        "ipv6": "2001:db8:0:80::1"
+      },
+      "submission": {
+        "ipv4": "203.0.113.81",
+        "ipv6": "2001:db8:0:81::1"
+      },
+      "mail_nodes": {
+        "mx1": {
+          "ipv4": "203.0.113.10",
+          "ipv6": "2001:db8:0:10::1",
+          "mx_priority": 10
+        },
+        "mx2": {
+          "ipv4": "203.0.113.11",
+          "ipv6": "2001:db8:0:11::1",
+          "mx_priority": 20
+        }
+      }
+    },
+    "staging": {
+      "label": "staging",
+      "inventory": "../infra/envs/staging/egress-inventory.json",
+      "ingress": {
+        "ipv4": "198.51.100.80",
+        "ipv6": "2001:db8:1:80::1"
+      },
+      "submission": {
+        "ipv4": "198.51.100.81",
+        "ipv6": "2001:db8:1:81::1"
+      },
+      "mail_nodes": {
+        "mx1": {
+          "ipv4": "198.51.100.10",
+          "ipv6": "2001:db8:1:10::1",
+          "mx_priority": 10
+        }
+      }
+    }
+  }
+}

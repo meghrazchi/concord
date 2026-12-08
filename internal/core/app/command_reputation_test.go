@@ -103,14 +103,28 @@ func TestEgressCommands(t *testing.T) {
 	assert.Contains(t, errOut, "CONCORD_EGRESS_INVENTORY_FILE")
 }
 
-// TestExampleInventory keeps deploy/kumomta/egress-inventory.json (the
-// example the Helm values and docs point to) valid and syncable.
+// TestExampleInventory keeps the inventories in Git valid and syncable:
+// deploy/kumomta/egress-inventory.json (prod; the shape the Helm values and
+// docs point to) and the staging one. deploy/infra allocates their Floating
+// IPs and PTRs and deploy/dns publishes their A and SPF records, so a file
+// the core cannot read must fail here too.
 func TestExampleInventory(t *testing.T) {
 	t.Parallel()
-	env := map[string]string{"CONCORD_EGRESS_INVENTORY_FILE": filepath.Join("..", "..", "..", "deploy", "kumomta", "egress-inventory.json")}
-	code, out, errOut := runCmd(t, env, "egress", "sync")
-	require.Equal(t, 0, code, errOut)
-	for _, host := range []string{"probation1", "tx1", "tx2", "mkt1"} {
-		assert.Contains(t, out, host+".mail.example.net")
+	for _, tc := range []struct {
+		path  []string
+		hosts []string
+	}{
+		{[]string{"kumomta", "egress-inventory.json"}, []string{"probation1.mail", "tx1.mail", "tx2.mail", "mkt1.mail"}},
+		{[]string{"infra", "envs", "staging", "egress-inventory.json"}, []string{"tx1.mail.staging"}},
+	} {
+		t.Run(filepath.Join(tc.path...), func(t *testing.T) {
+			t.Parallel()
+			file := filepath.Join(append([]string{"..", "..", "..", "deploy"}, tc.path...)...)
+			code, out, errOut := runCmd(t, map[string]string{"CONCORD_EGRESS_INVENTORY_FILE": file}, "egress", "sync")
+			require.Equal(t, 0, code, errOut)
+			for _, host := range tc.hosts {
+				assert.Contains(t, out, host+".concord.example")
+			}
+		})
 	}
 }
