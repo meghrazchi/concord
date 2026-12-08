@@ -49,14 +49,16 @@ trap 'rm -rf "$work"' EXIT
 
 # gen <slo-out> <dashboards-out>
 gen() {
-  mkdir -p "$1" "$2"
-  "${sloth[@]}" generate --no-log -i "$obs/slos" -o "$1"
-  go -C "$tools" run ./cmd/dashboards -out "$2"
+  # Chained with &&: called from step (inside `if !`), set -e is off, so a
+  # failing command would otherwise be ignored.
+  mkdir -p "$1" "$2" \
+    && "${sloth[@]}" generate --no-log -i "$obs/slos" -o "$1" \
+    && go -C "$tools" run ./cmd/dashboards -out "$2"
 }
 
 if $generate; then
   rm -f "$obs"/rules/slo/*.yaml
-  gen "$obs/rules/slo" "$obs/dashboards"
+  gen "$obs/rules/slo" "$obs/dashboards" || { echo "!! generation failed; restore the deleted files with: git checkout -- deploy/observability/rules/slo" >&2; exit 1; }
   exit 0
 fi
 
@@ -73,7 +75,12 @@ fi
 
 if [[ "${OBS_SKIP_DRIFT:-}" != 1 ]]; then
   drift() {
-    gen "$work/slo" "$work/dashboards" >/dev/null
+    # A generator that cannot run (no network to fetch it, a build error)
+    # is reported as that, not as stale files.
+    if ! gen "$work/slo" "$work/dashboards" >/dev/null; then
+      echo "could not run the SLO or dashboard generator (error above); this is a tool failure, not drift" >&2
+      return 1
+    fi
     local ok=0
     diff -ru "$work/slo" "$obs/rules/slo" || ok=1
     diff -ru "$work/dashboards" "$obs/dashboards" || ok=1

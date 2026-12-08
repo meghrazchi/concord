@@ -1,0 +1,1 @@
+- The observability check reports a generator that cannot run (for example, no network to download sloth) as a tool failure, not as stale generated files.
