@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"time"
 )
 
@@ -33,11 +33,10 @@ func tenantToken(key []byte, keyUID, index, filter string, exp time.Time) (strin
 		APIKeyUID:   keyUID,
 		Exp:         exp.Unix(),
 	})
-	if err != nil {
-		return "", fmt.Errorf("tenant token: %w", err)
-	}
+	// Strings and an int64 always marshal, so err is nil in practice. It is
+	// still returned, not dropped; errors.Join keeps a nil error nil.
 	signing := tokenHeader + "." + base64.RawURLEncoding.EncodeToString(payload)
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(signing))
-	return signing + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	return signing + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), errors.Join(err)
 }
