@@ -50,4 +50,5 @@ The guides are [docs/API.md](../../../docs/API.md) and [PLAN.md §5](../../../PL
 - [ ] Scope checked, input bounded, errors mapped to a reason code.
 - [ ] Idempotency, pagination, and rate-limit headers follow the table.
 - [ ] OpenAPI and `docs/API.md` updated; `CHANGELOG.md` entry under `[Unreleased]`.
+- [ ] `internal/httpapi/openapi.json` passes `scripts/check-openapi-breaking.sh` (oasdiff against the last release on main; preflight and CI run it).
 - [ ] SDK and examples updated if the public surface changed.

@@ -95,14 +95,18 @@ if touches '^proto/|^buf\.'; then
   step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'
   step "generated code is current" sh -c 'go tool buf generate && git diff --exit-code -- gen/'
 fi
+if touches '^internal/httpapi/openapi\.json$'; then
+  step "REST contract not broken (oasdiff)" "$root/scripts/check-openapi-breaking.sh" origin/main
+fi
 if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
   step "scheduled workflows run on pull requests" "$root/scripts/check-scheduled-workflows.sh"
 fi
 if touches '^scripts/|^\.github/|^Makefile$|^\.gremlins\.yaml$'; then
   # Every script that a workflow runs only after a merge has a scripts/test-*.sh.
-  script_tests() { for t in "$root"/scripts/test-*.sh; do "$t" || return 1; done; }
-  step "script tests" script_tests
+  # One runner for preflight and CI: it isolates the tests from the git
+  # variables this hook inherits and fails if any test changes the repository.
+  step "script tests" "$root/scripts/run-script-tests.sh"
 fi
 if touches '\.sh$'; then
   shellcheck_all() { git ls-files -z '*.sh' | xargs -0 "$tool" shellcheck --severity=warning; }

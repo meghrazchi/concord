@@ -40,7 +40,7 @@ jobs:
         with:
           filters: |
             go: ['**/*.go', 'go.mod', 'go.sum', '.golangci.yml', '.testcoverage.yml', 'sqlc.yaml']
-            proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml']
+            proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml', 'internal/httpapi/openapi.json', 'scripts/check-openapi-breaking.sh']
             migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**']
@@ -92,7 +92,7 @@ jobs:
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
       - name: script tests
-        run: for t in scripts/test-*.sh; do "$t"; done
+        run: scripts/run-script-tests.sh
       - name: zizmor (workflow security)
         run: pipx run zizmor --min-severity medium .github/workflows
       - name: markdownlint
@@ -128,6 +128,14 @@ jobs:
           breaking: ${{ github.event_name == 'pull_request' && steps.baseline.outputs.has_proto == 'true' }}
           breaking_against: '${{ github.event.repository.clone_url }}#branch=main'
           push: false
+      # The REST twin of buf breaking: the hand-written OpenAPI contract
+      # against the last release on main.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: github.event_name == 'pull_request'
+        with: { go-version-file: go.mod }
+      - name: REST contract not broken (oasdiff)
+        if: github.event_name == 'pull_request'
+        run: scripts/check-openapi-breaking.sh origin/main
 
   migrations:
     needs: changes
