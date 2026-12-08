@@ -104,6 +104,9 @@ fi
 if touches '^internal/httpapi/openapi\.json$'; then
   step "REST contract not broken (oasdiff)" "$root/scripts/check-openapi-breaking.sh" origin/main
 fi
+if touches '^CHANGELOG\.md$|^changelog\.d/'; then
+  step "changelog entries are fragments" "$root/scripts/check-changelog.sh" "$root" "$base"
+fi
 if touches '\.go$|^scripts/check-normalizer-fuzz\.sh$'; then
   step "normalisers are fuzzed" "$root/scripts/check-normalizer-fuzz.sh"
 fi
