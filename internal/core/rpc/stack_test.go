@@ -119,6 +119,8 @@ func newIdentStack(t *testing.T) *identStack {
 		Keys: km, IDs: ids, Clock: clk, Audit: rec, Logger: dnsLog,
 	})
 	require.NoError(t, err)
+	_, err = doms.NewRotator(domain.RotationConfig{}, dnsSvc) // RotateDKIM needs a rotator
+	require.NoError(t, err)
 
 	mux := http.NewServeMux()
 	require.NoError(t, rpc.Mount(mux, rpc.Services{

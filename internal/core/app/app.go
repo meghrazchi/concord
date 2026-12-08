@@ -306,6 +306,25 @@ type Config struct {
 	// BodyPurgeBatch bounds the bodies of one pass
 	// (CONCORD_BODY_PURGE_BATCH); 0 uses the default (500), at most 10000.
 	BodyPurgeBatch int `env:"BODY_PURGE_BATCH"`
+	// DKIMRotation runs the DKIM rotator in this process
+	// (CONCORD_DKIM_ROTATION, default true): it rotates every active
+	// domain's DKIM keys after CONCORD_DKIM_ROTATION_AFTER and completes
+	// manual rotations (RotateDKIM, refused while it is off). Every replica
+	// may run it; each step locks the domain. It needs CONCORD_KEYS_DRIVER
+	// (without a key manager there are no DKIM keys and it is not started).
+	DKIMRotation bool `env:"DKIM_ROTATION" envDefault:"true"`
+	// DKIMRotationInterval is the wait between rotation passes
+	// (CONCORD_DKIM_ROTATION_INTERVAL); 0 uses the default (1h), 1m-24h.
+	DKIMRotationInterval time.Duration `env:"DKIM_ROTATION_INTERVAL"`
+	// DKIMRotationAfter is the age of an active key set that starts its
+	// rotation (CONCORD_DKIM_ROTATION_AFTER); 0 uses the default (2160h =
+	// 90 days), at least 168h and more than the retire window.
+	DKIMRotationAfter time.Duration `env:"DKIM_ROTATION_AFTER"`
+	// DKIMRotationRetireAfter is how long a retired key set stays published
+	// before it leaves the DNS plan and its private keys are erased
+	// (CONCORD_DKIM_ROTATION_RETIRE_AFTER); 0 uses the default (168h), at
+	// least 24h.
+	DKIMRotationRetireAfter time.Duration `env:"DKIM_ROTATION_RETIRE_AFTER"`
 
 	// DevSeedKey is a preset live key seeded at startup with an
 	// organization "dev" (CONCORD_DEV_SEED_KEY). Development only: refused
@@ -366,6 +385,28 @@ func (c *Config) reconcileConfig() domain.ReconcileConfig {
 // the defaults).
 func (c *Config) aggregatorConfig() metering.AggregatorConfig {
 	return metering.AggregatorConfig{Interval: c.UsageAggregatorInterval, BatchSize: c.UsageAggregatorBatch}
+}
+
+// rotationConfig is the DKIM rotator configuration (zero fields take the
+// defaults).
+func (c *Config) rotationConfig() domain.RotationConfig {
+	return domain.RotationConfig{
+		Interval: c.DKIMRotationInterval, After: c.DKIMRotationAfter, RetireAfter: c.DKIMRotationRetireAfter,
+	}
+}
+
+// validateRotation checks the CONCORD_DKIM_ROTATION_* variables.
+func (c *Config) validateRotation() []error {
+	if !c.DKIMRotation {
+		return nil
+	}
+	if c.DKIMRotationInterval < 0 || c.DKIMRotationAfter < 0 || c.DKIMRotationRetireAfter < 0 {
+		return []error{config.Invalid("DKIM_ROTATION_*", "must not be negative (0 uses the default)")}
+	}
+	if err := c.rotationConfig().WithDefaults().Validate(); err != nil {
+		return []error{config.Invalid("DKIM_ROTATION_*", err.Error())}
+	}
+	return nil
 }
 
 // validateUsage checks the CONCORD_USAGE_AGGREGATOR_* variables.
@@ -573,6 +614,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateConsole()...)
 	errs = append(errs, c.validateUsage()...)
 	errs = append(errs, c.validateBodyPurge()...)
+	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)
 	return errors.Join(errs...)
 }

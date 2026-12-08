@@ -114,7 +114,7 @@ Limits today: delivery results are only as durable as KumoMTA's hook queue (3 da
 | PostgreSQL major | Yearly | Logical replication to a new cluster, verified cutover, old cluster kept 7 days |
 | KumoMTA, Stalwart | Pinned by digest; reviewed monthly | Renovate PR → staging soak with the full e2e and seed tests → one node at a time, drained first |
 | ClamAV signatures | Hourly | `freshclam` sidecar from a private mirror |
-| Certificates, DKIM keys, KEKs | Automatic | cert-manager (30 d before expiry), DKIM every 90 d, KEK yearly with background re-wrap |
+| Certificates, DKIM keys, KEKs | Automatic | cert-manager (30 d before expiry), DKIM every 90 d (the Mail Core's DKIM rotator, [DNS.md §2](./DNS.md#dkim-rotation-automatic-zero-downtime); a suspected leak: [key-compromise.md](./runbooks/key-compromise.md)), KEK yearly with background re-wrap |
 | Dependencies with CVEs | Critical: 48 h; high: 7 d | Trivy Operator opens the issue; Renovate opens the PR |
 
 Maintenance that can affect customers is announced on the status page 72 h ahead. Zero-downtime is the default; a maintenance window is the exception and needs an incident commander.

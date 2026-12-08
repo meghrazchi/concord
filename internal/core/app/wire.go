@@ -71,6 +71,9 @@ type Core struct {
 	// Purger deletes message bodies whose retention has passed; nil when
 	// CONCORD_BODY_PURGE is false.
 	Purger *retention.Purger
+	// Rotator rotates DKIM keys; nil when CONCORD_DKIM_ROTATION is false or
+	// no key manager is configured.
+	Rotator *domain.Rotator
 	// queue provisions the queue's streams (nats dispatch); nil otherwise.
 	queue interface {
 		Run(ctx context.Context) error
@@ -148,7 +151,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 			return nil, err
 		}
 	}
-	dnsProviders, err := buildDNSProviderService(cfg, d, doms, ids, clk, rec, log)
+	dnsProviders, err := core.addDNSAutomation(cfg, d, ids, clk, rec, log)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +229,37 @@ func (c *Core) addPurger(cfg Config, d Drivers, clk clock.Clock, log *slog.Logge
 	}, cfg.purgeConfig())
 	if err != nil {
 		return fmt.Errorf("app: body purge: %w", err)
+	}
+	return nil
+}
+
+// addDNSAutomation wires the DNS provider service (nil when disabled) and
+// the DKIM rotator, which publishes through it. c.Domains must be wired.
+func (c *Core) addDNSAutomation(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger) (*dnsprovider.Service, error) {
+	dnsProviders, err := buildDNSProviderService(cfg, d, c.Domains, ids, clk, rec, log)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.addRotator(cfg, d, dnsProviders); err != nil {
+		return nil, err
+	}
+	return dnsProviders, nil
+}
+
+// addRotator wires the DKIM rotator when CONCORD_DKIM_ROTATION is set and a
+// key manager is configured (without one no domain has keys). It publishes
+// through the DNS provider service when that is enabled (nil otherwise).
+func (c *Core) addRotator(cfg Config, d Drivers, dnsProviders *dnsprovider.Service) error {
+	if !cfg.DKIMRotation || d.Keys == nil {
+		return nil
+	}
+	var pub domain.DNSPublisher
+	if dnsProviders != nil { // never a typed nil in the interface
+		pub = dnsProviders
+	}
+	var err error
+	if c.Rotator, err = c.Domains.NewRotator(cfg.rotationConfig(), pub); err != nil {
+		return fmt.Errorf("app: dkim rotator: %w", err)
 	}
 	return nil
 }
@@ -501,6 +535,9 @@ func (c *Core) loops() []loop {
 	}
 	if c.Purger != nil {
 		ls = append(ls, loop{"body purge", c.Purger.Run})
+	}
+	if c.Rotator != nil {
+		ls = append(ls, loop{"dkim rotator", c.Rotator.Run})
 	}
 	return ls
 }

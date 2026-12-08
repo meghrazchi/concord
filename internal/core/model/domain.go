@@ -49,7 +49,10 @@ type Domain struct {
 	Status DomainStatus
 	// VerifyToken is the ownership-verification token published in DNS.
 	VerifyToken string
-	// DKIMSelector is the active DKIM selector.
+	// DKIMSelector is the base selector of the domain's first DKIM key set
+	// (the one generated with the domain). Rotation adds key sets with new
+	// selectors (DKIMKey.Selector); the keys, not this field, say which set
+	// signs.
 	DKIMSelector string
 	// CreatedAt is the creation time.
 	CreatedAt time.Time

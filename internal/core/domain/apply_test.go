@@ -164,7 +164,7 @@ func TestDiffEmptyZoneCreatesRequiredRecordsOnly(t *testing.T) {
 	f := newFixture(t)
 	f.resolver.SetTXT(inc, "v=spf1 -all")
 	_, plan := f.create(f.adminA, "acme.com")
-	d := f.svc.Diff(t.Context(), plan, nil)
+	d := f.svc.Diff(t.Context(), plan, nil, nil)
 	require.Len(t, d.Changes, len(plan))
 	assert.Empty(t, d.Delete)
 	for i, c := range d.Changes {
@@ -207,7 +207,7 @@ func TestDiffAgainstExistingZone(t *testing.T) {
 		zrec("BOUNCE.acme.com.", model.DNSTypeCNAME, "old-esp.example"),
 		zrec("_dmarc.acme.com", model.DNSTypeTXT, "v=DMARC1; p=reject; rua=mailto:x@acme.com"),
 	}
-	d := f.svc.Diff(t.Context(), plan, zone)
+	d := f.svc.Diff(t.Context(), plan, nil, zone)
 
 	spf := changeFor(t, d, model.DNSSPF, model.DNSTypeTXT)
 	assert.Equal(t, model.DNSApplyUpdate, spf.Action)
@@ -258,7 +258,7 @@ func TestDiffConflicts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := f.svc.Diff(t.Context(), plan, tc.zone)
+			d := f.svc.Diff(t.Context(), plan, nil, tc.zone)
 			var found bool
 			for _, c := range d.Changes {
 				if c.Record.Purpose == tc.purpose {
@@ -280,9 +280,9 @@ func TestDiffIsIdempotent(t *testing.T) {
 	f.resolver.SetTXT(inc, "v=spf1 -all")
 	_, plan := f.create(f.adminA, "acme.com")
 	zone := []model.ZoneRecord{zrec("acme.com", model.DNSTypeTXT, "v=spf1 mx -all"), zrec("bounce.acme.com", model.DNSTypeCNAME, "x.example")}
-	d := f.svc.Diff(t.Context(), plan, zone)
+	d := f.svc.Diff(t.Context(), plan, nil, zone)
 	zone = applyDiff(zone, d)
-	again := f.svc.Diff(t.Context(), plan, zone)
+	again := f.svc.Diff(t.Context(), plan, nil, zone)
 	assert.Empty(t, again.Delete)
 	assert.Empty(t, again.Append)
 	for _, c := range again.Changes {
@@ -319,6 +319,13 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 			selectors[r.Name] = true
 		}
 	}
+	// An erased key at its own name: its exact record may be withdrawn.
+	gone := model.DNSRecord{
+		Purpose: model.DNSDKIM, Type: model.DNSTypeTXT, Name: "c202501._domainkey.acme.com",
+		Value: "v=DKIM1; k=rsa; p=AAAA",
+	}
+	withdraw := []model.DNSRecord{gone}
+	f.Add("c202501._domainkey.acme.com|TXT|v=DKIM1; k=rsa; p=AAAA\nc202501._domainkey.acme.com|TXT|v=DKIM1; p=BBBB")
 	f.Fuzz(func(t *testing.T, raw string) {
 		var zone []model.ZoneRecord
 		for line := range strings.SplitSeq(raw, "\n") {
@@ -328,7 +335,7 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 			}
 			zone = append(zone, zrec(parts[0], model.DNSRecordType(strings.ToUpper(parts[1])), parts[2]))
 		}
-		d := fx.svc.Diff(t.Context(), plan, zone)
+		d := fx.svc.Diff(t.Context(), plan, withdraw, zone)
 		if len(d.Changes) != len(plan) {
 			t.Fatalf("one change per plan record")
 		}
@@ -344,6 +351,10 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 					t.Fatalf("deleted a non-key TXT at a selector: %+v", del)
 				}
 			case name == "bounce.acme.com" && del.Type == model.DNSTypeCNAME:
+			case name == gone.Name && del.Type == model.DNSTypeTXT:
+				if !dkimMatches(gone.Value)(del.Value) {
+					t.Fatalf("withdrew a record that is not the erased key: %+v", del)
+				}
 			default:
 				t.Fatalf("deleted a record Concord does not own: %+v", del)
 			}
@@ -357,4 +368,47 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestDiffWithdrawsOnlyErasedKeyRecords(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.resolver.SetTXT(inc, "v=spf1 -all")
+	_, plan := f.create(f.adminA, "acme.com")
+	var live model.DNSRecord
+	for _, r := range plan {
+		if r.Purpose == model.DNSDKIM {
+			live = r
+			break
+		}
+	}
+	const name = "c202501._domainkey.acme.com"
+	gone := model.DNSRecord{Purpose: model.DNSDKIM, Type: model.DNSTypeTXT, Name: name, Value: "v=DKIM1; k=rsa; p=AAAA"}
+	exact := zrec(name+".", model.DNSTypeTXT, "v=DKIM1; p=AA AA")
+	zone := []model.ZoneRecord{
+		exact,
+		zrec(name, model.DNSTypeTXT, "v=DKIM1; k=rsa; p=BBBB"),
+		zrec(name, model.DNSTypeTXT, "v=DKIM1; k=ed25519; p=AAAA"),
+		zrec(name, model.DNSTypeTXT, "someone-else=keep"),
+		zrec(name, model.DNSTypeCNAME, "keys.example"),
+		zrec(live.Name, model.DNSTypeTXT, live.Value),
+	}
+	cases := []struct {
+		name     string
+		withdraw []model.DNSRecord
+		want     []model.ZoneRecord
+	}{
+		{"exact key only", []model.DNSRecord{gone}, []model.ZoneRecord{exact}},
+		{"nothing withdrawn", nil, nil},
+		{"planned name is never withdrawn", []model.DNSRecord{{Purpose: model.DNSDKIM, Type: model.DNSTypeTXT, Name: live.Name, Value: live.Value}}, nil},
+		{"only DKIM records", []model.DNSRecord{{Purpose: model.DNSSPF, Type: model.DNSTypeTXT, Name: name, Value: gone.Value}}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := f.svc.Diff(t.Context(), plan, tc.withdraw, zone)
+			assert.Len(t, d.Changes, len(plan), "withdrawn records add no change rows")
+			assert.ElementsMatch(t, tc.want, d.Delete)
+		})
+	}
 }

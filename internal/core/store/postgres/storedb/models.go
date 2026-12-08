@@ -42,14 +42,18 @@ type Credential struct {
 }
 
 type DkimKey struct {
-	OrgID            uuid.UUID
-	DomainID         uuid.UUID
-	Selector         string
-	Algorithm        string
-	PublicKey        []byte
-	PrivateKeySealed []byte
-	Status           string
-	CreatedAt        time.Time
+	OrgID             uuid.UUID
+	DomainID          uuid.UUID
+	Selector          string
+	Algorithm         string
+	PublicKey         []byte
+	PrivateKeySealed  []byte
+	Status            string
+	CreatedAt         time.Time
+	ActivatedAt       *time.Time
+	PendingVerifiedAt *time.Time
+	RetiredAt         *time.Time
+	ErasedAt          *time.Time
 }
 
 type DnsApplyLease struct {

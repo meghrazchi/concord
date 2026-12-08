@@ -60,7 +60,7 @@ func (c *hookedClient) AppendRecords(ctx context.Context, zone string, recs []mo
 	return c.next.AppendRecords(ctx, zone, recs)
 }
 
-// hookedDomains fails Plan or Verify on demand.
+// hookedDomains fails Plan, ApplyPlan or Verify on demand.
 type hookedDomains struct {
 	Domains
 	planErr, verifyErr error
@@ -71,6 +71,13 @@ func (h *hookedDomains) Plan(ctx context.Context, orgID model.OrgID, id model.Do
 		return model.Domain{}, nil, h.planErr
 	}
 	return h.Domains.Plan(ctx, orgID, id)
+}
+
+func (h *hookedDomains) ApplyPlan(ctx context.Context, orgID model.OrgID, id model.DomainID) (d model.Domain, plan, withdraw []model.DNSRecord, err error) {
+	if h.planErr != nil {
+		return model.Domain{}, nil, nil, h.planErr
+	}
+	return h.Domains.ApplyPlan(ctx, orgID, id)
 }
 
 func (h *hookedDomains) Verify(ctx context.Context, p model.Principal, rawID, key string) (model.Domain, []model.DNSCheck, error) {

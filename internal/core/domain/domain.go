@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
@@ -102,6 +103,9 @@ type Service struct {
 	platform []string
 	events   ports.DomainEvents
 	metrics  *metrics
+	// rotating is set once a DKIM rotator exists (NewRotator): manual
+	// rotations need one to ever switch.
+	rotating atomic.Bool
 }
 
 // New returns the domain service.
@@ -263,6 +267,16 @@ func (s *Service) provision(ctx context.Context, tx ports.Stores, orgID model.Or
 }
 
 func (s *Service) sealKeys(ctx context.Context, d model.Domain) ([]model.DKIMKey, error) {
+	keys, err := s.sealKeySet(ctx, d, d.DKIMSelector, d.CreatedAt, model.DKIMKeyActive)
+	for i := range keys {
+		keys[i].ActivatedAt = d.CreatedAt
+	}
+	return keys, err
+}
+
+// sealKeySet generates a key set (one key per algorithm) with the base
+// selector, created at createdAt in status, and seals its private keys.
+func (s *Service) sealKeySet(ctx context.Context, d model.Domain, base string, createdAt time.Time, status model.DKIMKeyStatus) ([]model.DKIMKey, error) {
 	pairs, err := s.keyGen()
 	if err != nil {
 		return nil, fmt.Errorf("domain: dkim keys: %w", err)
@@ -274,14 +288,14 @@ func (s *Service) sealKeys(ctx context.Context, d model.Domain) ([]model.DKIMKey
 	}()
 	out := make([]model.DKIMKey, 0, len(pairs))
 	for _, kp := range pairs {
-		selector := selectorFor(d.DKIMSelector, kp.Algorithm)
+		selector := selectorFor(base, kp.Algorithm)
 		sealed, err := s.keys.Encrypt(ctx, kp.PrivateKey, model.DKIMKeyAAD(d.OrgID, d.ID, selector, kp.Algorithm))
 		if err != nil {
 			return nil, fmt.Errorf("domain: seal dkim key: %w", err)
 		}
 		out = append(out, model.DKIMKey{
 			OrgID: d.OrgID, DomainID: d.ID, Selector: selector, Algorithm: kp.Algorithm,
-			PublicKey: kp.PublicKey, PrivateKeySealed: sealed, Status: model.DKIMKeyActive, CreatedAt: d.CreatedAt,
+			PublicKey: kp.PublicKey, PrivateKeySealed: sealed, Status: status, CreatedAt: createdAt,
 		})
 	}
 	return out, nil
@@ -351,6 +365,15 @@ func (s *Service) GetDNSPlan(ctx context.Context, p model.Principal, rawID strin
 }
 
 func (s *Service) planOf(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, []model.DNSRecord, error) {
+	d, keys, err := s.loadKeys(ctx, orgID, id)
+	if err != nil {
+		return model.Domain{}, nil, err
+	}
+	return d, s.cfg.Plan(d, keys), nil
+}
+
+// loadKeys reads a domain and its DKIM keys.
+func (s *Service) loadKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, []model.DKIMKey, error) {
 	d, err := s.domains.GetDomain(ctx, orgID, id)
 	if err != nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: get: %w", err)
@@ -359,7 +382,7 @@ func (s *Service) planOf(ctx context.Context, orgID model.OrgID, id model.Domain
 	if err != nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: dkim keys: %w", err)
 	}
-	return d, s.cfg.Plan(d, keys), nil
+	return d, keys, nil
 }
 
 // Verify checks every record of the domain's plan now, stores the results

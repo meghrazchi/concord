@@ -115,7 +115,7 @@ func TestRegistryQueries(t *testing.T) {
 		assert.True(t, tt.Risk.Valid())
 	}
 	assert.Equal(t, []string{
-		"domains.apply_dns", "domains.get_dns_plan", "domains.verify_dns", "messages.get_status", "send.transactional",
+		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns", "messages.get_status", "send.transactional",
 		"suppressions.check", "usage.get",
 	}, names)
 	assert.Equal(t, []string{"dns:read", "dns:write", "send:read", "send:tx", "suppression:read", "usage:read"}, reg.Scopes())

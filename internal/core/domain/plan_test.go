@@ -62,3 +62,31 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, DefaultConfig().ReturnPathHost, c.ReturnPathHost)
 	assert.Equal(t, DefaultConfig().DMARCRUA, c.DMARCRUA)
 }
+
+func TestPlanRotationSets(t *testing.T) {
+	t.Parallel()
+	d := model.Domain{ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com", VerifyToken: "abcdefghijklmnopqrstuvwxyz234567"}
+	erasedAt := epoch
+	keys := []model.DKIMKey{
+		{Selector: "c202612", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{1}, Status: model.DKIMKeyActive},
+		{Selector: "c202703", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{2}, Status: model.DKIMKeyPending},
+		{Selector: "c202609", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{3}, Status: model.DKIMKeyRetired},
+		{Selector: "c202606", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{4}, Status: model.DKIMKeyRetired, ErasedAt: erasedAt},
+	}
+	c := Config{}.withDefaults()
+	required := map[string]bool{}
+	for _, r := range c.Plan(d, keys) {
+		if r.Purpose == model.DNSDKIM {
+			required[r.Name] = r.Required
+		}
+	}
+	assert.Equal(t, map[string]bool{
+		"c202612._domainkey.acme.com": true,
+		"c202703._domainkey.acme.com": false,
+		"c202609._domainkey.acme.com": false,
+	}, required, "pending and retiring keys are published but not required; erased keys are gone")
+	withdrawn := c.Withdrawn(d, keys)
+	require.Len(t, withdrawn, 1)
+	assert.Equal(t, "c202606._domainkey.acme.com", withdrawn[0].Name)
+	assert.Equal(t, dkimValue(model.DKIMRSASHA256, []byte{4}), withdrawn[0].Value)
+}
