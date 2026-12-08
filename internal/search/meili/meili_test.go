@@ -1,6 +1,7 @@
 package meili
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -299,9 +301,32 @@ func TestTaskWaitTimesOut(t *testing.T) {
 	srv := f.server(t)
 	ix, err := New(Config{URL: srv.URL, IndexKey: "k", TaskTimeout: 50 * time.Millisecond})
 	require.NoError(t, err)
+	// Only the outcome: how many polls fit in the deadline depends on load.
 	err = ix.Upsert(t.Context(), []search.Document{doc()})
 	require.ErrorIs(t, err, search.ErrUnavailable)
-	assert.Greater(t, len(f.recorded()), 2, "the task is polled until the deadline")
+}
+
+func TestTaskWaitPollsUntilCanceled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var polls atomic.Int32
+	f := &fake{handle: func(w http.ResponseWriter, r *http.Request, _ string) {
+		if strings.HasPrefix(r.URL.Path, "/tasks/") {
+			if polls.Add(1) == 3 {
+				cancel()
+			}
+			reply(w, 200, `{"status":"processing"}`)
+			return
+		}
+		reply(w, 202, `{"taskUid":1}`)
+	}}
+	srv := f.server(t)
+	ix, err := New(Config{URL: srv.URL, IndexKey: "k"})
+	require.NoError(t, err)
+	err = ix.Upsert(ctx, []search.Document{doc()})
+	require.ErrorIs(t, err, search.ErrUnavailable)
+	assert.GreaterOrEqual(t, polls.Load(), int32(3), "a processing task is polled again")
 }
 
 func TestSearchRequests(t *testing.T) {
