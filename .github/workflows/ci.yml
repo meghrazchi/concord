@@ -96,6 +96,8 @@ jobs:
         run: scripts/check-workflow-timeouts.sh
       - name: normalisers are fuzzed
         run: scripts/check-normalizer-fuzz.sh
+      - name: wall-clock assertions survive slow runs
+        run: scripts/check-timing-budgets.sh
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
       - name: script tests

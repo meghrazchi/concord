@@ -107,6 +107,9 @@ fi
 if touches '\.go$|^scripts/check-normalizer-fuzz\.sh$'; then
   step "normalisers are fuzzed" "$root/scripts/check-normalizer-fuzz.sh"
 fi
+if touches '_test\.go$|^scripts/check-timing-budgets\.sh$'; then
+  step "wall-clock assertions survive slow runs" "$root/scripts/check-timing-budgets.sh"
+fi
 if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
   step "scheduled workflows run on pull requests" "$root/scripts/check-scheduled-workflows.sh"
