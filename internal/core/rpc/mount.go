@@ -108,6 +108,16 @@ type Services struct {
 	ReportsAuthenticator ServiceAuthenticator
 	// FeedbackIngest serves the reports-only FeedbackIngestService.
 	FeedbackIngest corev1connect.FeedbackIngestServiceHandler
+
+	// Inbox serves the tenant InboxService.
+	Inbox corev1connect.InboxServiceHandler
+	// InboxAuthenticator authenticates concord-inbox (CONCORD_INBOX_TOKEN);
+	// required when InboxSync is set. Separate, like the edge's, so no other
+	// service token reaches InboxSyncService and the inbox token reaches
+	// nothing else.
+	InboxAuthenticator ServiceAuthenticator
+	// InboxSync serves the inbox-only InboxSyncService.
+	InboxSync corev1connect.InboxSyncServiceHandler
 }
 
 // validate checks that every mounted handler has its authenticator.
@@ -126,6 +136,9 @@ func (s *Services) validate() error {
 	}
 	if s.FeedbackIngest != nil && s.ReportsAuthenticator == nil {
 		return errors.New("rpc: FeedbackIngestService requires a ReportsAuthenticator")
+	}
+	if s.InboxSync != nil && s.InboxAuthenticator == nil {
+		return errors.New("rpc: InboxSyncService requires an InboxAuthenticator")
 	}
 	return nil
 }
@@ -188,6 +201,9 @@ func mountServiceOnly(mux *http.ServeMux, s *Services, opts []connect.HandlerOpt
 		mux.Handle(corev1connect.NewFeedbackIngestServiceHandler(s.FeedbackIngest,
 			withServiceAuth(s.ReportsAuthenticator, FeedbackIngestReadMaxBytes)...))
 	}
+	if s.InboxSync != nil {
+		mux.Handle(corev1connect.NewInboxSyncServiceHandler(s.InboxSync, withServiceAuth(s.InboxAuthenticator, IdentityReadMaxBytes)...))
+	}
 	if s.Delivery != nil {
 		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
 		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
@@ -237,5 +253,8 @@ func mountTenantReads(mux *http.ServeMux, s Services, all []connect.HandlerOptio
 	}
 	if s.Feedback != nil {
 		mux.Handle(corev1connect.NewFeedbackServiceHandler(s.Feedback, all...))
+	}
+	if s.Inbox != nil {
+		mux.Handle(corev1connect.NewInboxServiceHandler(s.Inbox, all...))
 	}
 }

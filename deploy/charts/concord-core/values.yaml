@@ -239,6 +239,10 @@ secretEnv:
   CONCORD_REPORTS_TOKEN:
     secretName: concord-core-service-tokens
     key: reports
+  # InboxSyncService token of concord-inbox (docs/INBOX.md).
+  CONCORD_INBOX_TOKEN:
+    secretName: concord-core-service-tokens
+    key: inbox
   # Signed VERP return paths (newest first; docs/OPERATIONS.md).
   CONCORD_VERP_SECRETS:
     secretName: concord-core-keyrings
