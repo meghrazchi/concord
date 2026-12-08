@@ -277,7 +277,9 @@ for envdir in deploy/gitops/envs/*/; do
     yq "$sel | .spec.sources[0].helm.valuesObject // {}" "$apps" >"$work/vo.yaml"
     ref=("$chart" --repo "$repo")
     [[ "$repo" == oci://* ]] && ref=("${repo%/}/$chart")
-    if ! helm template "$name" "${ref[@]}" --version "$version" --namespace "$ns" --kube-version "$k8s_version" \
+    # Fetched from the upstream repository: a dropped connection is retried
+    # (scripts/retry-network.sh), a missing chart or a render error is not.
+    if ! "$root/scripts/retry-network.sh" helm template "$name" "${ref[@]}" --version "$version" --namespace "$ns" --kube-version "$k8s_version" \
         ${args[@]+"${args[@]}"} -f "$work/vo.yaml" >"$endpoints/$ns@$name.yaml" 2>"$work/up.err"; then
       fail "helm template failed: $env/$name ($chart $version from $repo)"; cat "$work/up.err" >&2
     fi
