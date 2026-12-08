@@ -1,0 +1,6 @@
+apiVersion: v2
+name: concord-platform
+description: "Cluster-wide Concord resources: the OpenBao ClusterSecretStore, cert-manager ClusterIssuers, the canary ClusterAnalysisTemplates and the concord namespace's default-deny NetworkPolicy"
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

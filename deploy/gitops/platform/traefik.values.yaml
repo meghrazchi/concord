@@ -1,0 +1,36 @@
+# The HTTPS ingress behind the Hetzner load balancer (TCP + PROXY protocol,
+# docs/DEPLOYMENT.md §7). The client address comes from the PROXY header;
+# Traefik passes it on in X-Forwarded-For, which concord-api believes only
+# from CONCORD_TRUSTED_PROXIES (the Traefik pods).
+deployment:
+  replicas: 3
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+providers:
+  kubernetesCRD:
+    enabled: true
+  kubernetesIngress:
+    enabled: true
+ports:
+  web:
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+    proxyProtocol:
+      # The Hetzner private network the load balancer connects from.
+      trustedIPs: [10.0.0.0/8]
+  websecure:
+    proxyProtocol:
+      trustedIPs: [10.0.0.0/8]
+service:
+  annotations:
+    load-balancer.hetzner.cloud/uses-proxyprotocol: "true"
+    load-balancer.hetzner.cloud/use-private-ip: "true"

@@ -1,0 +1,73 @@
+{{- /* Canary gates of the Argo Rollouts canaries (docs/DEPLOYMENT.md §6),
+     measured on the canary pods only (pod name prefix + the Rollout's
+     latest pod-template hash), from VictoriaMetrics.
+
+     A query that returns nothing fails the step: a service that exports no
+     request metric cannot pass its canary (a gate that cannot fail is no
+     gate). A window without requests (NaN) passes: there was nothing to
+     judge. Both templates declare every argument, since the Rollout passes
+     one argument list to each analysis step. */}}
+{{- $a := .Values.analysis }}
+{{- $selector := `namespace="{{args.namespace}}",pod=~"{{args.pod-prefix}}-{{args.canary-hash}}-.*"` }}
+{{- define "concord-platform.analysisArgs" }}
+  args:
+    - name: namespace
+    - name: pod-prefix
+    - name: canary-hash
+    - name: requests-metric
+      value: http_server_request_duration_seconds_count
+    - name: error-matcher
+      value: 'http_response_status_code=~"5.."'
+    - name: latency-metric
+      value: http_server_request_duration_seconds_bucket
+    - name: max-error-rate
+      value: "0.01"
+    - name: max-p99-seconds
+      value: "0.5"
+{{- end }}
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterAnalysisTemplate
+metadata:
+  name: slo-error-rate
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  {{- include "concord-platform.analysisArgs" . }}
+  metrics:
+    - name: error-rate
+      interval: {{ $a.interval }}
+      count: {{ $a.count }}
+      failureLimit: {{ $a.failureLimit }}
+      successCondition: "len(result) > 0 && (isNaN(result[0]) || result[0] <= {{`{{args.max-error-rate}}`}})"
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress | quote }}
+          query: |
+            (
+              sum(rate({{`{{args.requests-metric}}`}}{ {{- $selector }},{{`{{args.error-matcher}}`}}}[{{ $a.window }}]))
+              or on() vector(0)
+            )
+            /
+            sum(rate({{`{{args.requests-metric}}`}}{ {{- $selector }}}[{{ $a.window }}]))
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ClusterAnalysisTemplate
+metadata:
+  name: slo-latency-p99
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  {{- include "concord-platform.analysisArgs" . }}
+  metrics:
+    - name: latency-p99
+      interval: {{ $a.interval }}
+      count: {{ $a.count }}
+      failureLimit: {{ $a.failureLimit }}
+      successCondition: "len(result) > 0 && (isNaN(result[0]) || result[0] <= {{`{{args.max-p99-seconds}}`}})"
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress | quote }}
+          query: |
+            histogram_quantile(0.99,
+              sum by (le) (rate({{`{{args.latency-metric}}`}}{ {{- $selector }}}[{{ $a.window }}]))
+            )

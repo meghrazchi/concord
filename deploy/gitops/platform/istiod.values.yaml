@@ -1,0 +1,2 @@
+# Ambient mode: ztunnel carries mTLS and L4 authorization.
+profile: ambient

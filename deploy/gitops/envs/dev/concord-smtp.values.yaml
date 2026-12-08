@@ -1,0 +1,30 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+env:
+  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  CONCORD_OTLP_INSECURE: "true"
+
+# The Hetzner load balancer of 465/587 (created by hcloud-cloud-controller-manager).
+service:
+  annotations:
+    load-balancer.hetzner.cloud/name: concord-smtp-dev
+    load-balancer.hetzner.cloud/location: fsn1
+    load-balancer.hetzner.cloud/use-private-ip: "true"
+    load-balancer.hetzner.cloud/uses-proxyprotocol: "false"
+
+replicaCount: 1
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 2
+podDisruptionBudget:
+  minAvailable: null
+  maxUnavailable: 1
+rollout:
+  pause: 1m
+  analysis:
+    enabled: false

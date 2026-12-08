@@ -1,0 +1,6 @@
+apiVersion: v2
+name: concord-apps
+description: "Argo CD app-of-apps of one Concord environment: the platform components (pinned upstream charts), the concord-platform chart and the Concord services"
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

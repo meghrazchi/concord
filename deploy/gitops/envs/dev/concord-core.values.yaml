@@ -1,0 +1,47 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+env:
+  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  # In-cluster plaintext to the collector (refused in prod, where the
+  # collector serves TLS).
+  CONCORD_OTLP_INSECURE: "true"
+  CONCORD_DNS_MX_HOSTS: mx1.dev.concord.example,mx2.dev.concord.example
+  CONCORD_DNS_RETURN_PATH_HOST: bounces.dev.concord.example
+  CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.dev.concord.example
+  CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.dev.concord.example
+  CONCORD_IDENTITY_MAIL_FROM: no-reply@dev.concord.example
+  # Sink only: dev never delivers to the internet (docs/DEPLOYMENT.md §2).
+  CONCORD_TRANSPORT_DRIVER: smtp
+  CONCORD_RELAY_ADDR: mailpit.concord-data.svc:1025
+  CONCORD_RELAY_TLS: none
+  CONCORD_DNS_RECONCILE: "false"
+  CONCORD_DNSBL_ZONES: ""
+  CONCORD_NATS_REPLICAS: "1"
+  CONCORD_SCAN_DRIVER: noop
+  CONCORD_CLAMD_ADDR: ""
+
+# The relay needs no KumoMTA token; nothing on the dev cluster checks DNSBLs.
+secretEnv:
+  CONCORD_KUMOMTA_TOKEN: null
+  CONCORD_SPAMHAUS_DQS_KEY: null
+externalSecrets:
+  secrets:
+    concord-core-kumomta: null
+    concord-core-dnsbl: null
+
+replicaCount: 1
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 2
+podDisruptionBudget:
+  minAvailable: null
+  maxUnavailable: 1
+rollout:
+  pause: 1m
+  analysis:
+    enabled: false

@@ -1,0 +1,39 @@
+{{- if .Values.networkPolicy.defaultDeny }}
+# Default deny for the concord namespace: a pod that no workload policy
+# selects can neither receive nor send anything. Each chart then allows
+# exactly its own flows.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# cert-manager's HTTP-01 solver pods (one per pending order) answer the
+# ACME challenge through the ingress controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: acme-http01-solver
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressNamespace | quote }}
+      ports:
+        - port: 8089
+          protocol: TCP
+  egress: []
+{{- end }}

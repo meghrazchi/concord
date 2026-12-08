@@ -1,0 +1,6 @@
+# Egress IP inventory and warmup schedule of dev (docs/DELIVERABILITY.md
+# §4, docs/OPERATIONS.md "Sending reputation"). Every address is a Floating
+# IPv4 with its PTR set by deploy/infra (hcloud_rdns); the hostname is the
+# PTR and EHLO name. Changing this file rolls the core, which syncs it.
+# dev delivers to a sink only: no egress IPs.
+egressInventory: {}

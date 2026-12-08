@@ -1,0 +1,5 @@
+# trust-manager reads Bundle sources from cert-manager's namespace.
+replicaCount: 2
+app:
+  trust:
+    namespace: platform

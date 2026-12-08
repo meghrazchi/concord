@@ -1,0 +1,16 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+env:
+  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  CONCORD_OTLP_INSECURE: "false"
+
+networkPolicy:
+  # KumoMTA's log hook from the mail nodes (hostNetwork; their private
+  # subnet, from deploy/infra).
+  extraIngressFrom:
+    - cidr: 10.30.2.0/24

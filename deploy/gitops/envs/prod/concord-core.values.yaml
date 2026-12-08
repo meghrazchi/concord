@@ -1,0 +1,22 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+env:
+  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  CONCORD_OTLP_INSECURE: "false"
+  CONCORD_DNS_MX_HOSTS: mx1.concord.example,mx2.concord.example
+  CONCORD_DNS_RETURN_PATH_HOST: bounces.concord.example
+  CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.concord.example
+  CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.concord.example
+  CONCORD_IDENTITY_MAIL_FROM: no-reply@concord.example
+  CONCORD_DNSBL_ZONES: zen.dqs.spamhaus.net,b.barracudacentral.org
+
+networkPolicy:
+  # KumoMTA's injection API on the mail nodes (hostNetwork; their private
+  # subnet, from deploy/infra).
+  extraEgressTo:
+    - {cidr: 10.30.2.0/24, ports: [8000]}

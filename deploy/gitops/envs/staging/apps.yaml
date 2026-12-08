@@ -1,0 +1,42 @@
+# The staging environment's app-of-apps (deploy/gitops/apps), rendered by
+# its root Application (deploy/gitops/bootstrap/staging.yaml).
+environment: staging
+
+hosts:
+  api: api.staging.concord.example
+  console: console.staging.concord.example
+  mcp: mcp.staging.concord.example
+  unsubscribe: unsub.staging.concord.example
+  smtp: smtp.staging.concord.example
+
+oauth:
+  enabled: true
+  advertise: true
+
+enabled:
+  argo-cd: true
+  cert-manager: true
+  trust-manager: true
+  external-secrets: true
+  kyverno: true
+  istio-base: true
+  istiod: true
+  istio-cni: true
+  ztunnel: true
+  openbao: true
+  argo-rollouts: true
+  keda: true
+  traefik: true
+  cloudnative-pg: true
+  concord-db: true
+  nats: true
+  valkey: true
+  seaweedfs: true
+  meilisearch: true
+  concord-policies: true
+  concord-platform: true
+  concord-core: true
+  concord-api: true
+  concord-smtp: true
+  concord-worker: true
+  concord-mcp: true

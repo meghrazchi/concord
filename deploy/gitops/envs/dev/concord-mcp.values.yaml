@@ -1,0 +1,20 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+env:
+  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
+  CONCORD_OTLP_INSECURE: "true"
+  CONCORD_MCP_ALLOWED_ORIGINS: https://console.dev.concord.example
+
+replicaCount: 1
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 2
+rollout:
+  pause: 1m
+  analysis:
+    enabled: false

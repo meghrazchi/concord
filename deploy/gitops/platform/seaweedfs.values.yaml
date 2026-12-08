@@ -1,0 +1,8 @@
+master:
+  replicas: 3
+volume:
+  replicas: 3
+filer:
+  replicas: 2
+  s3:
+    enabled: true

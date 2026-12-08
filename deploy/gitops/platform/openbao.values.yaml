@@ -1,0 +1,12 @@
+# OpenBao: Raft storage, three voters (one per location), auto-unseal
+# through the seal OpenBao's Transit engine (docs/OPERATIONS.md §3).
+injector:
+  enabled: false
+server:
+  ha:
+    enabled: true
+    replicas: 3
+    raft:
+      enabled: true
+ui:
+  enabled: false

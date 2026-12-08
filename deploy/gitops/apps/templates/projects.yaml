@@ -1,0 +1,58 @@
+{{- include "concord-apps.validate" . }}
+# Platform components and the cluster-wide Concord resources: may create
+# cluster-scoped objects.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: {{ .Values.argocdNamespace }}
+  labels:
+    {{- include "concord-apps.labels" . | nindent 4 }}
+spec:
+  description: Platform components (pinned upstream charts) and cluster-wide Concord resources
+  sourceRepos:
+    - {{ .Values.repoURL | quote }}
+    {{- range $name, $p := .Values.platform }}
+    - {{ $p.repoURL | quote }}
+    {{- end }}
+  destinations:
+    - server: {{ .Values.destinationServer | quote }}
+      namespace: "*"
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+---
+# The Concord services: only the concord namespace, only the kinds their
+# charts render. Secrets never come from Git (External Secrets writes
+# them), and no RBAC objects are allowed.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: concord
+  namespace: {{ .Values.argocdNamespace }}
+  labels:
+    {{- include "concord-apps.labels" . | nindent 4 }}
+spec:
+  description: Concord services
+  sourceRepos:
+    - {{ .Values.repoURL | quote }}
+  destinations:
+    - server: {{ .Values.destinationServer | quote }}
+      namespace: concord
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: Service}
+    - {group: "", kind: ServiceAccount}
+    - {group: apps, kind: Deployment}
+    - {group: argoproj.io, kind: Rollout}
+    - {group: batch, kind: Job}
+    - {group: policy, kind: PodDisruptionBudget}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: keda.sh, kind: ScaledObject}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+    - {group: networking.k8s.io, kind: Ingress}
+    - {group: external-secrets.io, kind: ExternalSecret}
+    - {group: cert-manager.io, kind: Certificate}
+    - {group: traefik.io, kind: Middleware}
+    - {group: security.istio.io, kind: AuthorizationPolicy}
