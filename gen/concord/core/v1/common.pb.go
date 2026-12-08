@@ -274,7 +274,12 @@ type Principal struct {
 	DomainId string `protobuf:"bytes,5,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
 	// When set, the only envelope and header sender address the credential may
 	// use.
-	AllowedFrom   string `protobuf:"bytes,6,opt,name=allowed_from,json=allowedFrom,proto3" json:"allowed_from,omitempty"`
+	AllowedFrom string `protobuf:"bytes,6,opt,name=allowed_from,json=allowedFrom,proto3" json:"allowed_from,omitempty"`
+	// Set instead of credential_id when an OAuth access token authenticated
+	// the call: the grant ("ogr_...") the token was issued under.
+	GrantId string `protobuf:"bytes,7,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
+	// The user who consented to the OAuth grant ("usr_..."; OAuth only).
+	UserId        string `protobuf:"bytes,8,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -351,6 +356,20 @@ func (x *Principal) GetAllowedFrom() string {
 	return ""
 }
 
+func (x *Principal) GetGrantId() string {
+	if x != nil {
+		return x.GrantId
+	}
+	return ""
+}
+
+func (x *Principal) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
 var File_concord_core_v1_common_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_common_proto_rawDesc = "" +
@@ -361,14 +380,16 @@ const file_concord_core_v1_common_proto_rawDesc = "" +
 	"\n" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\"6\n" +
 	"\fPageResponse\x12&\n" +
-	"\x0fnext_page_token\x18\x01 \x01(\tR\rnextPageToken\"\xd4\x01\n" +
+	"\x0fnext_page_token\x18\x01 \x01(\tR\rnextPageToken\"\x88\x02\n" +
 	"\tPrincipal\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12#\n" +
 	"\rcredential_id\x18\x02 \x01(\tR\fcredentialId\x123\n" +
 	"\x04kind\x18\x03 \x01(\x0e2\x1f.concord.core.v1.CredentialKindR\x04kind\x12\x16\n" +
 	"\x06scopes\x18\x04 \x03(\tR\x06scopes\x12\x1b\n" +
 	"\tdomain_id\x18\x05 \x01(\tR\bdomainId\x12!\n" +
-	"\fallowed_from\x18\x06 \x01(\tR\vallowedFrom*\x98\x01\n" +
+	"\fallowed_from\x18\x06 \x01(\tR\vallowedFrom\x12\x19\n" +
+	"\bgrant_id\x18\a \x01(\tR\agrantId\x12\x17\n" +
+	"\auser_id\x18\b \x01(\tR\x06userId*\x98\x01\n" +
 	"\x0eCredentialKind\x12\x1f\n" +
 	"\x1bCREDENTIAL_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14CREDENTIAL_KIND_LIVE\x10\x01\x12\x18\n" +

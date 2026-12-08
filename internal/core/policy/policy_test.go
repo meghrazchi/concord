@@ -418,6 +418,30 @@ func TestMCPBudget(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestMCPBudgetPerOAuthGrant: an OAuth access token is budgeted per grant,
+// so refresh rotation does not reset the budget, and each grant (another
+// user's or another client's) has its own.
+func TestMCPBudgetPerOAuthGrant(t *testing.T) {
+	t.Parallel()
+	e := newEnv()
+	e.cfg.MCPHourlyBudget = 3
+	en := e.engine(t)
+	in := input()
+	in.Principal.Kind = model.CredentialMCP
+	in.Principal.CredentialID = ""
+	in.Principal.GrantID = "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+	in.Principal.UserID = "usr_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
+	_, err := en.Evaluate(t.Context(), in)
+	require.NoError(t, err)
+	_, err = en.Evaluate(t.Context(), in)
+	requireReason(t, err, reason.QuotaExceeded)
+
+	other := in
+	other.Principal.GrantID = "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2B"
+	_, err = en.Evaluate(t.Context(), other)
+	require.NoError(t, err, "another grant has its own budget")
+}
+
 func TestMCPBudgetDefault(t *testing.T) {
 	t.Parallel()
 	e := newEnv()

@@ -21,6 +21,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/oauth"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -91,6 +92,9 @@ type Core struct {
 	// off. Stop waits for its background steps (mail of sign-up, resend
 	// and reset).
 	identity *identity.Service
+	// OAuth is the OAuth authorization server; nil when OAuth is off.
+	// Start runs its purge job.
+	OAuth *oauth.Service
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
@@ -183,7 +187,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
-	if core.identity, err = addIdentityService(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
+	if err := core.addConsoleServices(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if err := addEdgeService(cfg, &services, d, doms, unsubCodec, ids, clk, rec, log); err != nil {
@@ -197,6 +201,19 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// addConsoleServices serves the console-only IdentityService and, when
+// OAuth is enabled, OAuthService (whose consent runs in console sessions).
+func (c *Core) addConsoleServices(cfg Config, d Drivers, services *rpc.Services, msgs sender, limiter ports.RateLimiter,
+	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+) error {
+	var err error
+	if c.identity, err = addIdentityService(cfg, d, services, msgs, limiter, ids, clk, rec, log); err != nil {
+		return err
+	}
+	c.OAuth, err = addOAuthService(cfg, d, services, c.identity, limiter, ids, clk, rec, log)
+	return err
 }
 
 // policyParts is the policy engine and what it is built from.
@@ -605,6 +622,9 @@ func (c *Core) loops() []loop {
 	}
 	if c.Reputation != nil {
 		ls = append(ls, loop{"reputation", c.runReputation})
+	}
+	if c.OAuth != nil {
+		ls = append(ls, loop{"oauth purge", c.OAuth.Run})
 	}
 	return ls
 }

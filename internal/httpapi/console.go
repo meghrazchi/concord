@@ -54,6 +54,8 @@ const maxConsoleUserAgent = 256
 type console struct {
 	api    *API
 	client corev1connect.IdentityServiceClient
+	// oauth is the OAuthService client; nil when OAuth is off.
+	oauth  corev1connect.OAuthServiceClient
 	token  string
 	origin string
 	now    func() time.Time

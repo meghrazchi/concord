@@ -27,6 +27,9 @@ env:
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
+  # The OAuth 2.1 authorization server (the console origin of concord-api);
+  # set it with the core's CONCORD_OAUTH_RESOURCES to accept OAuth tokens.
+  # CONCORD_MCP_AUTHORIZATION_SERVER: https://console.example.com
 
 # Secret references: name of the env var -> {secretName, key}. Secrets are
 # materialised by External Secrets from OpenBao, never committed.

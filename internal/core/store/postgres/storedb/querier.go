@@ -42,6 +42,7 @@ type Querier interface {
 	// was claimed again (attempts moved on) or completed matches no row.
 	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
 	ConsumeCredentialTokens(ctx context.Context, arg ConsumeCredentialTokensParams) error
+	ConsumeOAuthCode(ctx context.Context, arg ConsumeOAuthCodeParams) (OauthCode, error)
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -52,6 +53,15 @@ type Querier interface {
 	CreateDomain(ctx context.Context, arg CreateDomainParams) error
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) error
 	CreateMessage(ctx context.Context, arg CreateMessageParams) error
+	// OAuth 2.1 authorization server (ports.OAuthStore), reached by the identity
+	// pool as concord_identity. oauth_clients is a platform table; grants,
+	// codes and tokens are tenant tables whose identity_plane policy admits
+	// concord_identity. Single use (codes) and rotation (refresh tokens) are
+	// conditional UPDATEs, so concurrent callers serialize on the row lock and
+	// exactly one of them changes it.
+	CreateOAuthClient(ctx context.Context, arg CreateOAuthClientParams) error
+	CreateOAuthCode(ctx context.Context, arg CreateOAuthCodeParams) error
+	CreateOAuthGrant(ctx context.Context, arg CreateOAuthGrantParams) error
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateToken(ctx context.Context, arg CreateTokenParams) error
@@ -84,6 +94,11 @@ type Querier interface {
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
+	GetOAuthAccessToken(ctx context.Context, arg GetOAuthAccessTokenParams) (GetOAuthAccessTokenRow, error)
+	GetOAuthClient(ctx context.Context, id uuid.UUID) (OauthClient, error)
+	GetOAuthCodeUse(ctx context.Context, codeHash []byte) (GetOAuthCodeUseRow, error)
+	GetOAuthGrant(ctx context.Context, id uuid.UUID) (GetOAuthGrantRow, error)
+	GetOAuthTokenOwner(ctx context.Context, tokenHash []byte) (GetOAuthTokenOwnerRow, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
@@ -92,6 +107,7 @@ type Querier interface {
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
 	InsertDNSCheck(ctx context.Context, arg []InsertDNSCheckParams) *InsertDNSCheckBatchResults
+	InsertOAuthToken(ctx context.Context, arg InsertOAuthTokenParams) error
 	InsertRecipient(ctx context.Context, arg []InsertRecipientParams) *InsertRecipientBatchResults
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
 	InsertWebhookDelivery(ctx context.Context, arg []InsertWebhookDeliveryParams) *InsertWebhookDeliveryBatchResults
@@ -111,6 +127,7 @@ type Querier interface {
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
+	ListOAuthGrants(ctx context.Context, arg ListOAuthGrantsParams) ([]ListOAuthGrantsRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the body purge job).
 	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
@@ -127,6 +144,7 @@ type Querier interface {
 	// FOR NO KEY UPDATE conflicts with every UPDATE of the row (status, schedule)
 	// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
 	LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error)
+	LockLiveOAuthGrant(ctx context.Context, arg LockLiveOAuthGrantParams) (LockLiveOAuthGrantRow, error)
 	LockMemberRole(ctx context.Context, arg LockMemberRoleParams) (string, error)
 	// Serializes endpoint creates of one organization until the transaction
 	// ends, so the count before an insert cannot go stale (the limit of
@@ -145,7 +163,12 @@ type Querier interface {
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
 	// Cross-tenant through the SECURITY DEFINER function (the usage aggregator).
 	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
+	OAuthClientExists(ctx context.Context, id uuid.UUID) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
+	PurgeOAuthClients(ctx context.Context, arg PurgeOAuthClientsParams) (int64, error)
+	PurgeOAuthCodes(ctx context.Context, arg PurgeOAuthCodesParams) (int64, error)
+	PurgeOAuthGrants(ctx context.Context, arg PurgeOAuthGrantsParams) (int64, error)
+	PurgeOAuthTokens(ctx context.Context, arg PurgeOAuthTokensParams) (int64, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
 	PutEgressIP(ctx context.Context, arg PutEgressIPParams) error
@@ -163,8 +186,12 @@ type Querier interface {
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
+	RevokeOAuthAccessToken(ctx context.Context, arg RevokeOAuthAccessTokenParams) error
+	RevokeOAuthGrant(ctx context.Context, arg RevokeOAuthGrantParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) (int64, error)
+	RevokeUserOAuthGrant(ctx context.Context, arg RevokeUserOAuthGrantParams) (int64, error)
 	RevokeUserSessions(ctx context.Context, arg RevokeUserSessionsParams) (int64, error)
+	RotateOAuthRefreshToken(ctx context.Context, arg RotateOAuthRefreshTokenParams) (uuid.UUID, error)
 	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	SetPassword(ctx context.Context, arg SetPasswordParams) (int64, error)
@@ -173,6 +200,8 @@ type Querier interface {
 	// empty org_id leaves current_app_org_id() NULL: no tenant row is visible.
 	SetTenant(ctx context.Context, arg SetTenantParams) error
 	TouchCredential(ctx context.Context, arg TouchCredentialParams) (int64, error)
+	TouchOAuthClient(ctx context.Context, arg TouchOAuthClientParams) error
+	TouchOAuthGrant(ctx context.Context, arg TouchOAuthGrantParams) error
 	TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error)
 	UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (Domain, error)

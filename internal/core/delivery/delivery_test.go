@@ -209,6 +209,17 @@ func TestLiveDelivery(t *testing.T) {
 	assert.Equal(t, "5.1.1 no such user", detail)
 }
 
+// TestDeliveryWithoutCredential: a message submitted with an OAuth access
+// token has no credential and is delivered live.
+func TestDeliveryWithoutCredential(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, true)
+	f.message(t, "", "ana@example.org")
+	require.NoError(t, f.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional))
+	require.Len(t, f.transport.calls, 1, "live, not sandboxed")
+	assert.Equal(t, map[string]model.RecipientStatus{"ana@example.org": model.RecipientSent}, f.statuses(t))
+}
+
 func TestNothingPending(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, true)

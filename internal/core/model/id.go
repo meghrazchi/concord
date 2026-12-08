@@ -133,6 +133,8 @@ const (
 	PrefixSession     = "ses"
 	PrefixInvitation  = "inv"
 	PrefixDNSConn     = "dnc"
+	PrefixOAuthClient = "ocl"
+	PrefixOAuthGrant  = "ogr"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -355,4 +357,38 @@ func ParseDNSConnectionID(s string) (DNSConnectionID, error) {
 // UUID returns the underlying UUID.
 func (id DNSConnectionID) UUID() (UUID, error) {
 	return parseID(PrefixDNSConn, "connection_id", string(id))
+}
+
+// OAuthClientID identifies a dynamically registered OAuth client ("ocl_...").
+// It is the public client_id of RFC 7591; clients are platform rows.
+type OAuthClientID string
+
+// NewOAuthClientID formats u as an OAuthClientID.
+func NewOAuthClientID(u UUID) OAuthClientID { return OAuthClientID(formatID(PrefixOAuthClient, u)) }
+
+// ParseOAuthClientID validates s and returns it as an OAuthClientID.
+func ParseOAuthClientID(s string) (OAuthClientID, error) {
+	return parseTyped[OAuthClientID](PrefixOAuthClient, "client_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id OAuthClientID) UUID() (UUID, error) {
+	return parseID(PrefixOAuthClient, "client_id", string(id))
+}
+
+// OAuthGrantID identifies an OAuth grant ("ogr_..."): one consent of a user
+// for a client in one organization, and the token family it issues.
+type OAuthGrantID string
+
+// NewOAuthGrantID formats u as an OAuthGrantID.
+func NewOAuthGrantID(u UUID) OAuthGrantID { return OAuthGrantID(formatID(PrefixOAuthGrant, u)) }
+
+// ParseOAuthGrantID validates s and returns it as an OAuthGrantID.
+func ParseOAuthGrantID(s string) (OAuthGrantID, error) {
+	return parseTyped[OAuthGrantID](PrefixOAuthGrant, "grant_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id OAuthGrantID) UUID() (UUID, error) {
+	return parseID(PrefixOAuthGrant, "grant_id", string(id))
 }

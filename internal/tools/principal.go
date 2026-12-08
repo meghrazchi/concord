@@ -35,6 +35,20 @@ type Principal struct {
 	DomainID string
 	// AllowedFrom, when set, is the only sender address allowed.
 	AllowedFrom string
+	// GrantID is set instead of CredentialID when an OAuth access token
+	// authenticated ("ogr_...").
+	GrantID string
+	// UserID is the user who consented to the OAuth grant ("usr_...").
+	UserID string
+}
+
+// ActorID identifies what authenticated: the credential ID of a key or
+// the grant ID of an OAuth access token (stable across token refresh).
+func (p Principal) ActorID() string {
+	if p.GrantID != "" {
+		return p.GrantID
+	}
+	return p.CredentialID
 }
 
 // HasScope reports whether the principal was granted scope.
@@ -49,6 +63,8 @@ func principalFromProto(p *corev1.Principal) Principal {
 		Scopes:       slices.Clone(p.GetScopes()),
 		DomainID:     p.GetDomainId(),
 		AllowedFrom:  p.GetAllowedFrom(),
+		GrantID:      p.GetGrantId(),
+		UserID:       p.GetUserId(),
 	}
 }
 
@@ -101,9 +117,14 @@ type cacheEntry struct {
 // caches successful results for AuthCacheTTL, keyed by the SHA-256 of the key
 // (the key itself is never stored). Failures are not cached. It is safe for
 // concurrent use.
+//
+// An Authenticator with an audience (NewResourceAuthenticator) also
+// accepts OAuth access tokens issued for that protected resource; one
+// without refuses them locally.
 type Authenticator struct {
-	client CredentialAuthenticator
-	clock  clock.Clock
+	client   CredentialAuthenticator
+	clock    clock.Clock
+	audience string
 
 	mu      sync.Mutex
 	entries map[[sha256.Size]byte]cacheEntry
@@ -117,11 +138,36 @@ func NewAuthenticator(client CredentialAuthenticator, clk clock.Clock) *Authenti
 	return &Authenticator{client: client, clock: clk, entries: map[[sha256.Size]byte]cacheEntry{}}
 }
 
+// NewResourceAuthenticator returns an Authenticator for the protected
+// resource audience (its canonical URI, for example
+// "https://mcp.concord.example/mcp"): it accepts credential keys and OAuth
+// access tokens issued for audience.
+func NewResourceAuthenticator(client CredentialAuthenticator, clk clock.Clock, audience string) *Authenticator {
+	a := NewAuthenticator(client, clk)
+	a.audience = audience
+	return a
+}
+
+// Audience returns the protected resource OAuth tokens must be issued for
+// (empty: OAuth tokens are refused). Tool calls carry it to the Mail Core
+// in Call.Audience.
+func (a *Authenticator) Audience() string { return a.audience }
+
+// wellFormed reports whether bearer is a key, or an access token when the
+// Authenticator has an audience.
+func (a *Authenticator) wellFormed(bearer string) bool {
+	if authn.IsOAuthAccessToken(bearer) {
+		return a.audience != "" && authn.ValidBearer(bearer)
+	}
+	_, err := authn.Parse(bearer)
+	return err == nil
+}
+
 // Authenticate returns the principal for bearer. The key format is checked
 // locally first so garbage never reaches the core. Errors wrap
 // ErrUnauthenticated or ErrAuthUnavailable.
 func (a *Authenticator) Authenticate(ctx context.Context, bearer string) (Principal, error) {
-	if _, err := authn.Parse(bearer); err != nil {
+	if !a.wellFormed(bearer) {
 		return Principal{}, ErrUnauthenticated
 	}
 	key := sha256.Sum256([]byte(bearer))
@@ -137,6 +183,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, bearer string) (Princi
 	defer cancel()
 	req := connect.NewRequest(&corev1.AuthenticateRequest{})
 	authn.SetBearerToken(req.Header(), bearer)
+	if a.audience != "" {
+		req.Header().Set(authn.ResourceHeader, a.audience)
+	}
 	resp, err := a.client.Authenticate(ctx, req)
 	if err != nil {
 		if r, _, ok := reason.FromError(err); ok && (r == reason.Unauthenticated || r == reason.UnauthorizedScope) {
@@ -145,7 +194,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, bearer string) (Princi
 		return Principal{}, fmt.Errorf("%w: %w", ErrAuthUnavailable, err)
 	}
 	p := principalFromProto(resp.Msg.GetPrincipal())
-	if p.OrgID == "" || p.CredentialID == "" {
+	if p.OrgID == "" || p.ActorID() == "" {
 		return Principal{}, fmt.Errorf("%w: core returned an empty principal", ErrAuthUnavailable)
 	}
 

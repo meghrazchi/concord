@@ -147,7 +147,7 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 	if err := s.d.Policy.CheckHost(ctx, s.d.Resolver, host); err != nil {
 		return Created{}, err
 	}
-	fields := []string{string(p.CredentialID), rawURL}
+	fields := []string{p.ActorID(), rawURL}
 	for _, e := range events {
 		fields = append(fields, string(e))
 	}
@@ -281,7 +281,7 @@ func (s *Service) Replay(ctx context.Context, p model.Principal, rawDeliveryID, 
 		return model.WebhookDelivery{}, fmt.Errorf("webhook: %w", err)
 	}
 	var replayed model.WebhookDelivery
-	out, err := s.once.Run(ctx, p.OrgID, OperationReplay, idempotencyKey, audit.RequestHash(string(p.CredentialID), string(id)),
+	out, err := s.once.Run(ctx, p.OrgID, OperationReplay, idempotencyKey, audit.RequestHash(p.ActorID(), string(id)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			var err error
 			if replayed, err = s.replay(ctx, tx, p, id); err != nil {

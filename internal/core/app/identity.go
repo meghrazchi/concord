@@ -91,13 +91,22 @@ func (d *Drivers) addIdentity(ctx context.Context, cfg Config) error {
 	}
 	if cfg.StoreDriver != storepg.Name {
 		d.Identity = memory.NewIdentity(d.Stores.Organizations)
+		if cfg.oauthEnabled() {
+			d.OAuth = memory.NewOAuth(d.Identity)
+		}
 		return nil
 	}
 	pool, err := storepg.OpenPool(ctx, cfg.identityPoolConfig())
 	if err != nil {
 		return fmt.Errorf("CONCORD_IDENTITY_DATABASE_URL: %w", err)
 	}
-	d.Identity = storepg.NewIdentityStore(pool, storepg.Options{StatementTimeout: cfg.DatabaseStatementTimeout})
+	opts := storepg.Options{StatementTimeout: cfg.DatabaseStatementTimeout}
+	d.Identity = storepg.NewIdentityStore(pool, opts)
+	if cfg.oauthEnabled() {
+		// Codes and tokens are looked up by hash before their organization
+		// is known, so the OAuth store shares the identity role and pool.
+		d.OAuth = storepg.NewOAuthStore(pool, opts)
+	}
 	prev := d.Close
 	d.Close = func(ctx context.Context) error {
 		pool.Close()

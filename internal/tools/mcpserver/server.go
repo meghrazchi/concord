@@ -10,10 +10,12 @@
 //	GET /.well-known/oauth-protected-resource     RFC 9728 metadata
 //	GET /.well-known/oauth-protected-resource/mcp RFC 9728 metadata (path form)
 //
-// Security (mcp-tools skill): bearer keys of the allowed kinds only (401 with
-// WWW-Authenticate resource_metadata otherwise), Origin validated against an
-// allow-list (DNS-rebinding defense), bounded request bodies, sessions bound
-// to the credential that created them, idle sessions closed.
+// Security (mcp-tools skill): bearer keys of the allowed kinds, or OAuth
+// access tokens issued for this resource when an authorization server is
+// configured (401 with WWW-Authenticate resource_metadata otherwise), Origin
+// validated against an allow-list (DNS-rebinding defense), bounded request
+// bodies, sessions bound to the credential or OAuth grant that created
+// them, idle sessions closed.
 package mcpserver
 
 import (
@@ -69,6 +71,20 @@ type Config struct {
 	// ElicitTimeout bounds a recipient-confirmation prompt (default
 	// DefaultElicitTimeout); no answer in time counts as declined.
 	ElicitTimeout time.Duration
+	// AuthorizationServers are the OAuth 2.1 authorization servers
+	// (issuer URLs) advertised in the RFC 9728 metadata
+	// (CONCORD_MCP_AUTHORIZATION_SERVER). Empty: keys only, no OAuth.
+	AuthorizationServers []string
+}
+
+// ResourceURL returns the protected resource (the audience OAuth access
+// tokens must be issued for) of a public URL: PublicURL + "/mcp".
+func ResourceURL(publicURL string) (string, error) {
+	base, err := parsePublicURL(publicURL)
+	if err != nil {
+		return "", err
+	}
+	return base + MCPPath, nil
 }
 
 // PrincipalResolver authenticates bearer keys (tools.Authenticator).
@@ -129,6 +145,7 @@ func New(cfg Config, inv *tools.Invoker, resolver PrincipalResolver, log *slog.L
 		Resource:               s.resourceURL,
 		ScopesSupported:        inv.Registry().Scopes(),
 		BearerMethodsSupported: []string{"header"},
+		AuthorizationServers:   append([]string(nil), cfg.AuthorizationServers...),
 		ResourceName:           "Concord",
 		ResourceDocumentation:  "https://docs.concord.example/mcp",
 	})
@@ -137,14 +154,16 @@ func New(cfg Config, inv *tools.Invoker, resolver PrincipalResolver, log *slog.L
 		SessionTimeout:      cfg.SessionTimeout,
 		MaxRequestBodyBytes: cfg.MaxBodyBytes,
 	})
-	// RequireBearerToken binds each session to the credential that created
-	// it (TokenInfo.UserID); authentication itself happened in s.authenticate.
+	// RequireBearerToken binds each session to the credential or OAuth
+	// grant that created it (TokenInfo.UserID; a refreshed access token of
+	// the same grant keeps the session); authentication itself happened in
+	// s.authenticate.
 	bind := auth.RequireBearerToken(func(ctx context.Context, _ string, _ *http.Request) (*auth.TokenInfo, error) {
 		p, ok := principalFrom(ctx)
 		if !ok {
 			return nil, auth.ErrInvalidToken
 		}
-		return &auth.TokenInfo{UserID: p.CredentialID, Scopes: p.Scopes}, nil
+		return &auth.TokenInfo{UserID: p.ActorID(), Scopes: p.Scopes}, nil
 	}, &auth.RequireBearerTokenOptions{ResourceMetadataURL: s.metadataURL, AllowMissingExpiration: true})
 	s.mcp = s.checkOrigin(s.authenticate(bind(streamable)))
 	return s, nil
@@ -230,7 +249,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		p, err := s.auth.Authenticate(r.Context(), bearer)
 		switch {
 		case errors.Is(err, tools.ErrUnauthenticated):
-			s.unauthorized(w, true, "Unauthorized: invalid or revoked key")
+			s.unauthorized(w, true, "Unauthorized: invalid, expired or revoked token")
 			return
 		case err != nil:
 			s.log.WarnContext(r.Context(), "authentication unavailable", "error", err)
@@ -324,5 +343,11 @@ func (s *Server) caller(ctx context.Context, h http.Header) (tools.Call, *tools.
 	case err != nil:
 		return tools.Call{}, tools.NewToolError(tools.ReasonUnavailable, "")
 	}
-	return tools.Call{Bearer: bearer, Principal: p, RequestID: tools.RequestID(h)}, nil
+	call := tools.Call{Bearer: bearer, Principal: p, RequestID: tools.RequestID(h)}
+	if len(s.cfg.AuthorizationServers) > 0 {
+		// The Mail Core accepts an OAuth access token only for the
+		// resource it was issued for.
+		call.Audience = s.resourceURL
+	}
+	return call, nil
 }

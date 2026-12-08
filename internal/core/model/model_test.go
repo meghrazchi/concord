@@ -190,3 +190,12 @@ func TestRecipientStatusReplaces(t *testing.T) {
 	assert.True(t, RecipientQueued.Replaces(RecipientDeferred), "same stage: the later event wins")
 	assert.False(t, RecipientDeferred.Replaces(RecipientComplained))
 }
+
+func TestPrincipalActorID(t *testing.T) {
+	t.Parallel()
+	key := Principal{CredentialID: "key_01JE5Z3W3Q8V7K2N4M6P8R0T2A"}
+	assert.Equal(t, "key_01JE5Z3W3Q8V7K2N4M6P8R0T2A", key.ActorID())
+	oauth := Principal{Kind: CredentialMCP, GrantID: "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2A", UserID: "usr_01JE5Z3W3Q8V7K2N4M6P8R0T2A"}
+	assert.Equal(t, "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2A", oauth.ActorID())
+	assert.Empty(t, Principal{}.ActorID())
+}

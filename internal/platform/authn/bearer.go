@@ -16,6 +16,13 @@ var ErrMalformedAuthorization = errors.New("authn: malformed authorization heade
 // AuthorizationHeader is the header adapters forward to the Mail Core.
 const AuthorizationHeader = "Authorization"
 
+// ResourceHeader carries, from an adapter that serves an OAuth protected
+// resource (concord-mcp), the canonical URI of that resource. The Mail Core
+// accepts an OAuth access token only when it was issued for this resource
+// (RFC 8707 audience binding); adapters that are not protected resources
+// never set it, so OAuth tokens presented to them are refused.
+const ResourceHeader = "X-Concord-Resource"
+
 // BearerToken extracts the token from a single "Authorization: Bearer <token>"
 // header. The scheme is case-insensitive (RFC 9110 §11.1); exactly one space
 // separates scheme and token; the token must be non-empty and contain no

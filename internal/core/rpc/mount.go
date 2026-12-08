@@ -46,6 +46,9 @@ const DeliveryEventsReadMaxBytes = 4 << 20
 type Services struct {
 	// Authenticator resolves bearer keys; required.
 	Authenticator Authenticator
+	// AccessTokens resolves OAuth access tokens on the tenant services;
+	// nil refuses them (OAuth disabled).
+	AccessTokens AccessTokenAuthenticator
 	// Credentials serves CredentialService.
 	Credentials corev1connect.CredentialServiceHandler
 	// Domains serves DomainService.
@@ -83,6 +86,9 @@ type Services struct {
 	ConsoleAuthenticator ServiceAuthenticator
 	// Identity serves the console-only IdentityService.
 	Identity corev1connect.IdentityServiceHandler
+	// OAuth serves the console-only OAuthService (behind
+	// ConsoleAuthenticator, like Identity).
+	OAuth corev1connect.OAuthServiceHandler
 
 	// EdgeAuthenticator authenticates the edge role of concord-api
 	// (CONCORD_EDGE_TOKEN); required when Edge is set. Like the console's,
@@ -102,8 +108,8 @@ func (s *Services) validate() error {
 	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
 		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
 	}
-	if s.Identity != nil && s.ConsoleAuthenticator == nil {
-		return errors.New("rpc: IdentityService requires a ConsoleAuthenticator")
+	if (s.Identity != nil || s.OAuth != nil) && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: IdentityService and OAuthService require a ConsoleAuthenticator")
 	}
 	if s.Edge != nil && s.EdgeAuthenticator == nil {
 		return errors.New("rpc: EdgeService requires an EdgeAuthenticator")
@@ -131,7 +137,7 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(NewAuthInterceptor(s.Authenticator)))
+		return append(out, connect.WithInterceptors(authInterceptor{auth: s.Authenticator, access: s.AccessTokens}))
 	}
 	all := withLimit(IdentityReadMaxBytes)
 	mountTenantReads(mux, s, all)
@@ -142,6 +148,13 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	if s.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
+	mountServiceOnly(mux, &s, opts)
+	return nil
+}
+
+// mountServiceOnly registers the handlers that answer service principals
+// only, each behind the service interceptor over its own authenticator.
+func mountServiceOnly(mux *http.ServeMux, s *Services, opts []connect.HandlerOption) {
 	withServiceAuth := func(auth ServiceAuthenticator, limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
@@ -151,6 +164,9 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	withService := func(limit int) []connect.HandlerOption { return withServiceAuth(s.ServiceAuthenticator, limit) }
 	if s.Identity != nil {
 		mux.Handle(corev1connect.NewIdentityServiceHandler(s.Identity, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if s.OAuth != nil {
+		mux.Handle(corev1connect.NewOAuthServiceHandler(s.OAuth, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
 	}
 	if s.Edge != nil {
 		mux.Handle(corev1connect.NewEdgeServiceHandler(s.Edge, withServiceAuth(s.EdgeAuthenticator, IdentityReadMaxBytes)...))
@@ -162,7 +178,6 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	if s.DeliveryEvents != nil {
 		mux.Handle(corev1connect.NewDeliveryEventServiceHandler(s.DeliveryEvents, withService(DeliveryEventsReadMaxBytes)...))
 	}
-	return nil
 }
 
 // withWriteDeadline sets the write deadline of every request of h to d from

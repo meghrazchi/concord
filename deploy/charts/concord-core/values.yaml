@@ -43,6 +43,9 @@ env:
   # CONCORD_REPUTATION_HALF_OPEN_HOURLY_LIMIT: "100"
   # CONCORD_REPUTATION_ANOMALY_MULTIPLIER: "5"
   # CONCORD_REPUTATION_ANOMALY_FLOOR: "1000"
+  # OAuth 2.1 for the MCP server (requires the console token): the MCP
+  # resource tokens are issued for (docs/MCP_AND_TOOLS.md §6).
+  # CONCORD_OAUTH_RESOURCES: https://mcp.example.com/mcp
 
 # Egress IP inventory and warmup schedule (docs/DELIVERABILITY.md §4;
 # example: deploy/kumomta/egress-inventory.json). When set, the chart mounts

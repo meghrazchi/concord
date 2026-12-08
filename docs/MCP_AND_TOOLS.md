@@ -25,7 +25,15 @@ flowchart LR
 
 ```bash
 claude mcp add --transport http concord https://mcp.concord.example/mcp
-# OAuth opens in the browser; choose the org and scopes to grant.
+# Then run /mcp in Claude Code: OAuth opens the console in the browser;
+# sign in, choose the organization and the permissions to grant.
+```
+
+Without OAuth (or for CI), pass a key instead:
+
+```bash
+claude mcp add --transport http concord https://mcp.concord.example/mcp \
+  --header "Authorization: Bearer concord_mcp_…"
 ```
 
 ### Any client (JSON config)
@@ -37,6 +45,8 @@ claude mcp add --transport http concord https://mcp.concord.example/mcp
   }
 }
 ```
+
+A client that implements the MCP authorization spec (2025-06-18) needs nothing else: it discovers the authorization server from the `401`, registers itself and opens the consent page ([§6](#6-oauth-21-authorization-as-built)). Clients without OAuth support send `"headers": {"Authorization": "Bearer concord_mcp_…"}`.
 
 ### stdio (CI / local)
 
@@ -89,11 +99,11 @@ Schemas are generated from `proto/concord/core/v1` and checked as golden files i
 ## 4. Safety model
 
 1. **Scopes and bindings:** a token carries `org_id`, scopes, and optional mailbox/domain bindings. Tools outside its scopes are hidden from `tools/list`.
-2. **Send budget:** each token has an hourly cap on `send.transactional` recipients (default 100, configurable up to the org's quota). Exhaustion returns `RATE_LIMITED` with `retry_after`.
+2. **Send budget:** each token (a `concord_mcp_` key, or one OAuth grant with all its access tokens) has an hourly cap on `send.transactional` recipients (default 100, configurable up to the org's quota). Exhaustion returns `RATE_LIMITED` with `retry_after`.
 3. **No bulk send by agents:** marketing campaigns can only be drafted.
 4. **Prompt-injection hygiene:** email content is returned as plain text inside an `untrusted_content` field, with a note telling the model not to follow instructions in it. Length is capped and HTML stripped. Send tools only accept explicit recipients from arguments, never "reply to whoever is in this email" style indirection.
 5. **Same policy as every other path:** all sends pass the Mail Core gates in [DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking).
-6. **Audit:** every tool call is written to `audit_logs` (`actor_type = mcp_token`, tool, argument hash, result code) and is visible in the console.
+6. **Audit:** every tool call is written to `audit_logs` (`actor_type = mcp_token`, the key's ID or the OAuth grant's `ogr_` ID, tool, argument hash, result code) and is visible in the console.
 7. **Elicitation:** for MCP clients that support it, `send.transactional` to more than 10 recipients and `domains.apply_dns` with `dry_run: false` ask the user for confirmation before executing (other clients must pass `"confirm": true` after asking).
 
 ## 5. Errors
@@ -104,3 +114,71 @@ Tool errors are returned as `is_error: true` with a stable `reason` (`DOMAIN_NOT
 {"is_error": true, "reason": "DOMAIN_NOT_ALIGNED",
  "fix": "Sender 'news@acme.io' is not a verified domain for this organization. Verified domains: acme.com."}
 ```
+
+## 6. OAuth 2.1 authorization (as built)
+
+`concord-mcp` is an OAuth 2.1 protected resource and the console origin served by `concord-api` is its authorization server, as the [MCP authorization spec (2025-06-18)](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization) describes. All state (clients, codes, grants, tokens) lives in the Mail Core (`internal/core/oauth`, `OAuthService`); both adapters are stateless. `concord_mcp_` keys keep working on the same endpoint.
+
+### Flow
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant M as concord-mcp (resource)
+    participant A as concord-api (issuer, console origin)
+    participant K as concord-core
+    C->>M: POST /mcp (no token)
+    M-->>C: 401 WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"
+    C->>M: GET RFC 9728 metadata → authorization_servers
+    C->>A: GET /.well-known/oauth-authorization-server (RFC 8414)
+    C->>A: POST /oauth/register (RFC 7591) → client_id (ocl_…)
+    C->>A: browser: GET /oauth/authorize (PKCE S256, resource, state)
+    A->>K: StartAuthorization (console session)
+    A-->>C: consent page → user picks organization and permissions
+    A->>K: Authorize → code (60 s, single use)
+    A-->>C: 302 redirect_uri?code&state&iss
+    C->>A: POST /oauth/token (code, code_verifier, resource)
+    A->>K: ExchangeToken → access (1 h) + refresh token
+    C->>M: POST /mcp Authorization: Bearer concord_oat_…
+    M->>K: Authenticate (X-Concord-Resource: the /mcp URL)
+```
+
+### Endpoints
+
+| Endpoint | Served by | Notes |
+| :--- | :--- | :--- |
+| `GET /.well-known/oauth-protected-resource/mcp` | concord-mcp | RFC 9728: `resource` (`<CONCORD_MCP_PUBLIC_URL>/mcp`) and `authorization_servers` (`CONCORD_MCP_AUTHORIZATION_SERVER`) |
+| `GET /.well-known/oauth-authorization-server` | concord-api | RFC 8414. `issuer` is `CONCORD_CONSOLE_ORIGIN`; response type `code`, grant types `authorization_code` and `refresh_token`, PKCE `S256` only, client authentication `none`, `authorization_response_iss_parameter_supported` |
+| `POST /oauth/register` | concord-api | RFC 7591, JSON. Public clients only (`token_endpoint_auth_method: none`). 1 to 10 redirect URIs; unknown metadata is ignored |
+| `GET`, `POST /oauth/authorize` | concord-api | Consent page (needs a console session; without one, redirects to `/login?return_to=…`) and the user's decision |
+| `POST /oauth/token` | concord-api | Form-encoded `authorization_code` (with `code_verifier`, `redirect_uri`, `resource`) and `refresh_token` grants |
+| `POST /oauth/revoke` | concord-api | RFC 7009; an access or refresh token ends the whole grant; unknown tokens answer `200` |
+| `GET /console/v1/oauth/grants`, `DELETE /console/v1/oauth/grants/{id}` | concord-api | The signed-in user's live grants (client, organization, scopes, last use) and revoking one |
+
+Registration, token, revocation and metadata answer CORS with `Access-Control-Allow-Origin: *` (they never read cookies) and errors as RFC 6749 JSON (`{"error", "error_description"}`), not problem+json. The authorization pages send no CORS headers, cannot be framed and are `Cache-Control: no-store`. These endpoints are not part of the OpenAPI document: they follow the OAuth RFCs instead of the REST conventions.
+
+### Rules
+
+- **Clients:** public clients only (no client secrets). Redirect URIs are `https://…` or `http://` on a loopback address (`127.0.0.1`, `[::1]`, `localhost`); no fragments, wildcards, user info or encoded hosts. Matching is byte for byte, except that a loopback redirect matches on any port (RFC 8252 §7.3). Registration is limited to 20 per hour per client address; a client that obtained no token within 24 h of registering is purged, and one unused for 90 days is purged with its grants.
+- **Authorization:** `response_type=code` with `code_challenge_method=S256` is required (`plain` is refused). `resource` (RFC 8707) is required on the authorization and code-exchange requests and must name a resource in `CONCORD_OAUTH_RESOURCES`. `state` (up to 1024 characters) is returned unchanged, with `iss` (RFC 9207). An invalid client or redirect URI is shown on the page and never redirected; every later error goes back to the client.
+- **Consent:** the page names the client as untrusted text (its name is chosen by whoever registered it), shows the host the browser will return to (and says when it is the user's own computer), the resource, and one form per organization in which the user may grant something. The user unticks permissions they do not want. The form needs the console Origin and the session's CSRF token. 60 authorization requests per 15 minutes per user.
+- **Scopes:** the scopes of the [tool catalog](#3-tool-catalog), exactly as `concord_mcp_` keys carry them. The user can grant only scopes their role has; marketing sends and management scopes (keys, members, webhooks) are never delegated. An empty `scope` requests every grantable scope and the user chooses. At each use, the grant's scopes are narrowed to the user's current role; a user who left the organization, or whose role no longer allows any granted scope, loses access at the next refresh or authentication.
+- **Codes:** 256-bit, live 60 s, single use, bound to client, redirect URI, PKCE challenge, user, organization, scopes and resource. Replaying a code, or a failed exchange (wrong verifier, redirect URI or resource), revokes the grant and every token issued from it.
+- **Access tokens:** opaque `concord_oat_` + 43 base64url characters, 1 h (`CONCORD_OAUTH_ACCESS_TTL`), bound to one resource: concord-mcp sends its resource URL with every authentication and the core refuses a token issued for another. Only the SHA-256 is stored.
+- **Refresh tokens:** `concord_ort_…`, rotated on every use, 30 days (`CONCORD_OAUTH_REFRESH_TTL`), never past the grant (90 days, `CONCORD_OAUTH_GRANT_TTL`). A refresh may narrow scopes, never widen them. Presenting a rotated refresh token again revokes the grant and every token of it (reuse detection). Refresh and code tokens are never accepted as bearer tokens.
+- **Limits:** the token endpoint allows 120 requests per minute per client and 300 per client address; revocation 120 per client address. Every recipient sent with a grant counts against that grant's hourly send budget (`MCPBudgetGate`, the same budget a `concord_mcp_` key has).
+- **Revocation latency:** revoking (console, RFC 7009, reuse detection) takes effect at once in the core replica that handled it; other core replicas and concord-mcp cache a valid token for at most 30 s each.
+- **Audit:** registration is written to the identity trail; consent, issue, refresh, revocation, code and refresh reuse and failed exchanges to the organization's audit log (`oauth.*` actions); tool calls are audited under the grant ID. The metric `concord_oauth_events_total{event}` counts them without client or tenant labels.
+
+### Configuration
+
+| Service | Variable | Meaning |
+| :--- | :--- | :--- |
+| concord-core | `CONCORD_OAUTH_RESOURCES` | Comma-separated protected resources, for example `https://mcp.concord.example/mcp`. Set, the core serves `OAuthService` (requires `CONCORD_CONSOLE_TOKEN`) |
+| concord-core | `CONCORD_OAUTH_ACCESS_TTL`, `_REFRESH_TTL`, `_GRANT_TTL` | Lifetimes (defaults `1h`, `720h`, `2160h`) |
+| concord-api | `CONCORD_OAUTH_ENABLED` | `true` serves the endpoints above on the console origin (requires the console) |
+| concord-mcp | `CONCORD_MCP_AUTHORIZATION_SERVER` | The issuer (the console origin). Set, `/mcp` accepts access tokens for `<CONCORD_MCP_PUBLIC_URL>/mcp` and names the issuer in its metadata; empty, keys only |
+
+The local stack (`make dev`) enables all three: the issuer is `http://localhost:8080` and the resource `http://localhost:8081/mcp`.
+
+Not built: client authentication (confidential clients), client ID metadata documents, `private_key_jwt`, DPoP or mTLS-bound tokens, and a consent page with the console's look. The tool-calling REST endpoints (`/v1/tools`) accept keys only.

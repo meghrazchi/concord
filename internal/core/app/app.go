@@ -222,6 +222,22 @@ type Config struct {
 	// (CONCORD_CONSOLE_URL); https required when CONCORD_ENV=prod.
 	ConsoleURL string `env:"CONSOLE_URL"`
 
+	// OAuthResources are the protected resources the OAuth authorization
+	// server issues access tokens for (CONCORD_OAUTH_RESOURCES,
+	// comma-separated, for example https://mcp.concord.example/mcp; https
+	// required when CONCORD_ENV=prod). Empty disables OAuth; set, it
+	// requires the console (CONCORD_CONSOLE_TOKEN).
+	OAuthResources string `env:"OAUTH_RESOURCES"`
+	// OAuthAccessTTL is the access token lifetime (CONCORD_OAUTH_ACCESS_TTL);
+	// 0 uses the default (1h).
+	OAuthAccessTTL time.Duration `env:"OAUTH_ACCESS_TTL"`
+	// OAuthRefreshTTL is how long a refresh token stays usable
+	// (CONCORD_OAUTH_REFRESH_TTL); 0 uses the default (720h).
+	OAuthRefreshTTL time.Duration `env:"OAUTH_REFRESH_TTL"`
+	// OAuthGrantTTL bounds a consent and every token of it
+	// (CONCORD_OAUTH_GRANT_TTL); 0 uses the default (2160h).
+	OAuthGrantTTL time.Duration `env:"OAUTH_GRANT_TTL"`
+
 	// EdgeToken is the service token the edge role of concord-api presents
 	// to EdgeService (CONCORD_EDGE_TOKEN, at least 32 bytes, different from
 	// the worker and console tokens). Empty disables EdgeService. Never
@@ -647,6 +663,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateDNSProviders()...)
 	errs = append(errs, c.validateEdge()...)
 	errs = append(errs, c.validateReputation()...)
+	errs = append(errs, c.validateOAuth()...)
 	return errors.Join(errs...)
 }
 
@@ -872,6 +889,9 @@ type Drivers struct {
 	Meter metric.Meter
 	// Identity is the console identity store; nil when the console is off.
 	Identity ports.IdentityStore
+	// OAuth is the OAuth authorization server store (on the identity
+	// pool); nil when OAuth is off.
+	OAuth ports.OAuthStore
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }

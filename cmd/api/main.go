@@ -44,6 +44,10 @@ type apiConfig struct {
 	// ConsoleOrigin is the only origin allowed to make unsafe console
 	// requests (CONCORD_CONSOLE_ORIGIN); https required in production.
 	ConsoleOrigin string `env:"CONSOLE_ORIGIN"`
+	// OAuthEnabled serves the OAuth 2.1 authorization server of the MCP
+	// server on the console origin (CONCORD_OAUTH_ENABLED; requires the
+	// console, and the core's CONCORD_OAUTH_RESOURCES).
+	OAuthEnabled bool `env:"OAUTH_ENABLED"`
 	// TrustedProxies lists the addresses or CIDR prefixes of the proxies in
 	// front of the API (CONCORD_TRUSTED_PROXIES, comma-separated): only
 	// their X-Forwarded-For is believed. Required when CONCORD_ENV=prod,
@@ -61,8 +65,17 @@ func (c *apiConfig) Validate() error {
 		return err
 	}
 	if c.ConsoleToken == "" {
+		if c.OAuthEnabled {
+			return config.Invalid("OAUTH_ENABLED", "requires CONCORD_CONSOLE_TOKEN (consent runs in a console session)")
+		}
 		return nil
 	}
+	return c.validateConsole()
+}
+
+// validateConsole checks the console variables once CONCORD_CONSOLE_TOKEN
+// is set.
+func (c *apiConfig) validateConsole() error {
 	if len(c.ConsoleToken) < 32 {
 		return config.Invalid("CONSOLE_TOKEN", "must be at least 32 bytes")
 	}
@@ -160,7 +173,7 @@ func setup(cfg apiConfig) service.Setup {
 		api, err := httpapi.New(httpapi.Options{
 			CoreURL: cfg.CoreURL, Logger: d.Logger,
 			Extra:        map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
-			ConsoleToken: cfg.ConsoleToken, ConsoleOrigin: cfg.ConsoleOrigin,
+			ConsoleToken: cfg.ConsoleToken, ConsoleOrigin: cfg.ConsoleOrigin, OAuth: cfg.OAuthEnabled,
 			TrustedProxies: proxies,
 		})
 		if err != nil {
