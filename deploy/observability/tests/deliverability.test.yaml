@@ -1,0 +1,103 @@
+# promtool unit tests for ../rules/alerts/concord-deliverability.yaml.
+# scripts/check-observability.sh runs them against the plain rule files it
+# extracts, at the same relative path.
+rule_files:
+  - ../rules/alerts/concord-deliverability.yaml
+evaluation_interval: 1m
+tests:
+  - name: a listed egress IP pages at once and clears when delisted
+    interval: 1m
+    input_series:
+      - series: 'concord_ip_dnsbl_listed{ip="192.0.2.10",rbl="zen.spamhaus.org",instance="core-a"}'
+        values: '0 0 1 1 1 0 0'
+      - series: 'concord_ip_dnsbl_listed{ip="192.0.2.10",rbl="zen.spamhaus.org",instance="core-b"}'
+        values: '0 0 0 1 1 0 0'
+      - series: 'concord_ip_dnsbl_listed{ip="192.0.2.11",rbl="zen.spamhaus.org",instance="core-a"}'
+        values: '0x6'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ConcordEgressIPBlocklisted
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ConcordEgressIPBlocklisted
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1, ip: 192.0.2.10, rbl: zen.spamhaus.org}
+            exp_annotations:
+              summary: Egress IP 192.0.2.10 is listed on zen.spamhaus.org.
+              description: The DNSBL watchdog quarantined the IP. Find the sending tenant, request delisting, then release the IP.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/ip-blocklisted.md
+      - eval_time: 6m
+        alertname: ConcordEgressIPBlocklisted
+        exp_alerts: []
+
+  - name: the watchdog is blind only after an hour of lookup errors
+    interval: 5m
+    input_series:
+      - series: 'concord_dnsbl_checks_total{rbl="zen.spamhaus.org",status="error"}'
+        values: '0+1x30'
+      - series: 'concord_dnsbl_checks_total{rbl="b.barracudacentral.org",status="clean"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: ConcordDNSBLWatchdogBlind
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: ConcordDNSBLWatchdogBlind
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, rbl: zen.spamhaus.org}
+            exp_annotations:
+              summary: DNSBL lookups against zen.spamhaus.org have failed for an hour; a listing would go unnoticed.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/ip-blocklisted.md
+
+  - name: one breaker trip is not an incident, five in 15 minutes are
+    interval: 1m
+    input_series:
+      - series: 'concord_reputation_breaker_transitions_total{scope="organization",stream="marketing",from="closed",to="open",cause="hard_bounce_rate",instance="core-a"}'
+        values: '0 1 1 1 1 1 1 1 1 1 1 2 3 4 5 6 6 6'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ConcordBreakerTripSurge
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: ConcordBreakerTripSurge
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: At least 5 reputation circuit breakers opened in 15 minutes.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/breaker-tripped.md
+
+  - name: DMARC failures from platform IPs warn
+    interval: 10m
+    input_series:
+      - series: 'concord_feedback_dmarc_platform_failures_total{instance="core-a"}'
+        values: '0 0 0 40 40 40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordDMARCPlatformFailures
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ConcordDMARCPlatformFailures
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: DMARC reports show mail from Concord's own IPs failing DMARC.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dmarc-failure-spike.md
+
+  - name: an unsubscribe that cannot be recorded warns; unknown tokens do not
+    interval: 1m
+    input_series:
+      - series: 'concord_unsubscribe_requests_total{operation="unsubscribe",outcome="unknown"}'
+        values: '0+5x20'
+      - series: 'concord_unsubscribe_requests_total{operation="unsubscribe",outcome="error"}'
+        values: '0x10 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ConcordUnsubscribeFailing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ConcordUnsubscribeFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: One-click unsubscribe requests are failing.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/unsubscribe-failing.md

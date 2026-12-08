@@ -1,0 +1,30 @@
+# Cause-based alerts for the SMTP submission service (docs/SMTP.md).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-smtp
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-smtp
+      rules:
+        - alert: ConcordSMTPAuthFailureSpike
+          expr: sum(rate(concord_smtp_auth_total{result=~"failure|locked"}[10m])) > 1
+          for: 10m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: More than one failed SMTP AUTH per second for 10 minutes (credential stuffing?).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        - alert: ConcordSMTPConnectionsRejected
+          expr: sum(rate(concord_smtp_connections_rejected_total[5m])) > 1
+          for: 10m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: SMTP connections are being refused at the connection caps.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md

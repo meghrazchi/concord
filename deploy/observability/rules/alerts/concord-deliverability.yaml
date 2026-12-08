@@ -1,0 +1,70 @@
+# Cause-based deliverability alerts (SECURITY_AND_OBSERVABILITY.md Part II §4).
+# Every alert: severity, priority (docs/OPERATIONS.md §1), summary, runbook_url
+# (scripts/check-observability.sh enforces it). Tests: ../../tests/.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-deliverability
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-deliverability
+      rules:
+        - alert: ConcordEgressIPBlocklisted
+          # The watchdog records 1 for a listed IP on each pass and has
+          # already quarantined it; the page is for the delisting work.
+          expr: max by (ip, rbl) (concord_ip_dnsbl_listed) == 1
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Egress IP {{ $labels.ip }} is listed on {{ $labels.rbl }}.
+            description: The DNSBL watchdog quarantined the IP. Find the sending tenant, request delisting, then release the IP.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/ip-blocklisted.md
+        - alert: ConcordDNSBLWatchdogBlind
+          expr: sum by (rbl) (increase(concord_dnsbl_checks_total{status="error"}[30m])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: DNSBL lookups against {{ $labels.rbl }} have failed for an hour; a listing would go unnoticed.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/ip-blocklisted.md
+        - alert: ConcordBreakerTripSurge
+          # One trip is the breaker doing its job; many at once points at the
+          # platform (a listed IP, a misclassified bounce, a bad deploy).
+          expr: sum(increase(concord_reputation_breaker_transitions_total{to="open"}[15m])) >= 5
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: At least 5 reputation circuit breakers opened in 15 minutes.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/breaker-tripped.md
+        - alert: ConcordDMARCPlatformFailures
+          expr: sum(increase(concord_feedback_dmarc_platform_failures_total[6h])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: DMARC reports show mail from Concord's own IPs failing DMARC.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dmarc-failure-spike.md
+        - alert: ConcordFeedbackReportsDropped
+          expr: sum(increase(concord_feedback_reports_total{outcome="dropped"}[1h])) > 20
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Feedback reports are arriving at addresses whose token does not match.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/feedback-reports.md
+        - alert: ConcordUnsubscribeFailing
+          # One-click unsubscribe (RFC 8058) must work: mailbox providers
+          # require it of bulk senders.
+          expr: sum(increase(concord_unsubscribe_requests_total{operation="unsubscribe",outcome="error"}[15m])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: One-click unsubscribe requests are failing.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/unsubscribe-failing.md

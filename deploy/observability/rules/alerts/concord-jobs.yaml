@@ -1,0 +1,83 @@
+# Cause-based alerts for Mail Core background jobs and dependencies seen from
+# the core: DKIM rotation, DNS reconciler, rate limiter, reputation, purge,
+# metering.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-jobs
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-jobs
+      rules:
+        - alert: ConcordDKIMRotationFailing
+          # Platform steps; publish and check also fail for one customer's
+          # DNS provider or zone, which the next alert covers.
+          expr: sum by (step) (increase(concord_dkim_rotation_failures_total{step!~"publish|check"}[6h])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: DKIM key rotation failed at step {{ $labels.step }}.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dkim-rotation.md
+        - alert: ConcordDKIMRotationPublishFailing
+          expr: sum by (step) (increase(concord_dkim_rotation_failures_total{step=~"publish|check"}[6h])) > 10
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: DKIM rotations keep failing to publish or look up new keys (step {{ $labels.step }}).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dkim-rotation.md
+        - alert: ConcordDomainReconcileErrors
+          expr: sum by (stage) (increase(concord_domain_reconcile_errors_total[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The domain DNS reconciler keeps failing at stage {{ $labels.stage }}.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
+        - alert: ConcordDomainsDegradingInBulk
+          expr: sum(increase(concord_domain_status_transitions_total{to="degraded_dns"}[1h])) > 20
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: More than 20 customer domains moved to degraded_dns within an hour.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
+        - alert: ConcordRateLimiterErrors
+          expr: sum by (driver) (rate(concord_ratelimit_decisions_total{decision="error"}[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The {{ $labels.driver }} rate limiter is answering with errors.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/valkey-failover.md
+        - alert: ConcordReputationErrors
+          expr: sum by (operation) (increase(concord_reputation_errors_total[15m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Reputation {{ $labels.operation }} keeps failing; breakers may not see new outcomes.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
+        - alert: ConcordBodyPurgeFailing
+          expr: sum(increase(concord_body_purge_failures_total[6h])) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Message body purge passes are failing; retention (docs/COMPLIANCE.md) is not enforced.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
+        - alert: ConcordUsageMeteringFailing
+          expr: sum(increase(concord_usage_meter_failures_total[6h])) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Usage metering passes are failing; billing usage is behind.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md

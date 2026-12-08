@@ -1,0 +1,106 @@
+# Service availability seen from outside the code: scrape targets, Kubernetes
+# workloads, synthetic probes (../../probes), and the dead man's switch.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-availability
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-availability
+      rules:
+        - alert: Watchdog
+          # Always firing: Alertmanager forwards it to the external heartbeat
+          # service, which pages when it stops (docs/OPERATIONS.md §1).
+          expr: vector(1)
+          labels:
+            severity: none
+          annotations:
+            summary: Dead man's switch; it always fires while alerting works.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/monitoring-down.md
+        - alert: ConcordServiceDown
+          expr: sum by (job) (up{job=~"concord-.*"}) == 0
+          for: 2m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Every {{ $labels.job }} instance is down or unscrapeable.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+        - alert: ConcordServiceTargetsMissing
+          expr: |
+            absent(up{job="concord-core"}) or absent(up{job="concord-api"}) or absent(up{job="concord-smtp"})
+              or absent(up{job="concord-worker"}) or absent(up{job="concord-mcp"})
+          for: 10m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Prometheus has no scrape target for {{ $labels.job }}.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+        - alert: ConcordInstanceDown
+          expr: up{job=~"concord-.*"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: "{{ $labels.job }} instance {{ $labels.instance }} is down; redundancy is reduced."
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+        - alert: ConcordDeploymentReplicasUnavailable
+          expr: |
+            kube_deployment_status_replicas_available{deployment=~"concord-.*"}
+              < kube_deployment_spec_replicas{deployment=~"concord-.*"}
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Deployment {{ $labels.deployment }} has fewer available replicas than desired.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+        - alert: ConcordPodRestarting
+          expr: sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{pod=~"concord-.*"}[15m])) > 3
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Pod {{ $labels.pod }} restarted more than 3 times in 15 minutes.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/service-down.md
+        - alert: ConcordProbeAPIFailing
+          expr: max(probe_success{job="concord-synthetic",probe="api"}) == 0
+          for: 5m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: The public API fails its synthetic probe.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        - alert: ConcordProbeSMTPFailing
+          expr: max(probe_success{job="concord-synthetic",probe="smtp"}) == 0
+          for: 5m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: SMTP submission fails its synthetic banner and STARTTLS probe.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        - alert: ConcordProbeMCPFailing
+          expr: max(probe_success{job="concord-synthetic",probe="mcp"}) == 0
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The MCP endpoint fails its synthetic probe.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/mcp-degraded.md
+        - alert: ConcordProbeCertificateExpiring
+          expr: min by (probe, instance) (probe_ssl_earliest_cert_expiry{job="concord-synthetic"}) - time() < 14 * 86400
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The certificate served at {{ $labels.instance }} expires within 14 days.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/cert-expiry.md
