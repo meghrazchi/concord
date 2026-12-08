@@ -9,7 +9,7 @@ metadata:
   labels:
     app.kubernetes.io/component: SLO
     app.kubernetes.io/managed-by: sloth
-  name: concord-core
+  name: concord-core-slo
   namespace: monitoring
 spec:
   groups:

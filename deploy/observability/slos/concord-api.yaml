@@ -8,7 +8,7 @@
 apiVersion: sloth.slok.dev/v1
 kind: PrometheusServiceLevel
 metadata:
-  name: concord-api
+  name: concord-api-slo
   namespace: monitoring
 spec:
   service: concord-api

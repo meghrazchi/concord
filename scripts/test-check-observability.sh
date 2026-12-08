@@ -44,6 +44,10 @@ expect pass "the committed tree (with the drift check)"
 export OBS_SKIP_DRIFT=1 OBS_SKIP_COLLECTOR=1
 
 fresh
+edit "$alerts/concord-jobs.yaml" 's/^  name: concord-jobs$/  name: concord-delivery/'
+expect fail "two PrometheusRules with the same name" "PrometheusRule monitoring/concord-delivery is defined more than once"
+
+fresh
 edit "$alerts/concord-delivery.yaml" '/runbook_url: .*delivery-queue.md/d'
 expect fail "an alert without runbook_url" "annotations.runbook_url is missing"
 
