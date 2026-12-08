@@ -57,7 +57,7 @@ For work on Helm charts, policies, or rollouts, use `tilt up`, which runs the sa
 
 ### Local stack
 
-The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
+The compose stack in `deploy/compose/compose.yaml` runs PostgreSQL 18, Valkey 8, Mailpit, NATS with JetStream, Meilisearch, `concord-core` (Postgres store and blobs, Valkey rate limits, local dev keyring, nats dispatch), `concord-worker` (delivers queued messages through the core to Mailpit), `concord-api`, `concord-mcp` and `concord-smtp`. It is for development only: every secret is a public dev value, all ports bind to `127.0.0.1`, and outbound mail goes to Mailpit, never to the internet.
 
 ```bash
 make dev        # make images-local + self-signed cert + docker compose up + wait for /readyz
@@ -264,6 +264,21 @@ Secret-bearing variables (`AWS_SECRET_ACCESS_KEY`, `CONCORD_DATABASE_URL`, `CONC
 `CONCORD_TRUSTED_PROXIES` (`concord-api`, empty by default) lists the addresses or CIDR prefixes of the proxies in front of the API, comma-separated, for example `10.0.0.0/8`. When the TCP peer is one of them, the client address used for per-address rate limits and the identity trail is the right-most `X-Forwarded-For` entry that is not itself a trusted proxy; entries the client wrote further left are ignored. Empty ignores `X-Forwarded-For` entirely (the peer is the client), which is right for the local stack. It is required when `CONCORD_ENV=prod`: behind the ingress every request has the same peer, so every client would share one limit.
 
 `concord-api --role=edge` runs the edge role instead of the API ([API.md §10](./API.md#10-public-edge-endpoints)): the public one-click unsubscribe and MTA-STS policy hosts. It reads `CONCORD_CORE_URL`, `CONCORD_EDGE_TOKEN` (the core's value, required), `CONCORD_UNSUBSCRIBE_BASE_URL` (the core's value; its host serves `/u/{token}`, empty serves MTA-STS only), `CONCORD_TRUSTED_PROXIES` (required when `CONCORD_ENV=prod`), `CONCORD_VALKEY_URL` with `CONCORD_VALKEY_POOL_SIZE`, `_TIMEOUT` and `_DIAL_TIMEOUT` (the core's rules and defaults; required when `CONCORD_ENV=prod`: every replica counts the per-address limit there, under `rl:edge:ip:<hash>`, so a client gets one limit rather than one per replica; when Valkey fails each replica falls back to its own limiter and counts it in `concord_edge_ratelimit_fallback_total`; empty limits per replica only) and the base variables; `CONCORD_SERVICE_NAME` defaults to `concord-edge`. It routes by `Host`, so locally use `curl -H 'Host: mta-sts.acme.test' localhost:8080/.well-known/mta-sts.txt`. The local stack does not run it yet.
+
+Mail search (`internal/search`, [INBOX.md §7](./INBOX.md#7-search)) is configured by the services that index (`concord-inbox`) or search (`concord-api`, `concord-mcp`) through `backend.Config`:
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_SEARCH_DRIVER` | `memory` | `memory` (per process; not allowed with `CONCORD_ENV=prod`) or `meilisearch` |
+| `CONCORD_SEARCH_URL` | empty | Meilisearch base URL, for example `http://meilisearch:7700`. Required with `meilisearch` |
+| `CONCORD_SEARCH_INDEX` | `messages` | Index UID |
+| `CONCORD_SEARCH_INDEX_KEY` | empty | Indexing services only: an API key limited to the index with `documents.*`, `indexes.create`, `indexes.get`, `settings.*`, `tasks.get` |
+| `CONCORD_SEARCH_SEARCH_KEY`, `CONCORD_SEARCH_SEARCH_KEY_UID` | empty | Searching services only: the value and UID of a key limited to the index with `search`. It only signs per-search tenant tokens and is never sent. The master key is never given to a Concord service |
+| `CONCORD_SEARCH_TOKEN_TTL` | `1m` | Tenant token lifetime (1s to 1h) |
+| `CONCORD_SEARCH_TIMEOUT`, `CONCORD_SEARCH_TASK_TIMEOUT` | `5s`, `30s` | Bound on one request, and on the wait for an indexing task (a write that outlasts it is retried; writes are idempotent) |
+| `CONCORD_SEARCH_BATCH_SIZE`, `CONCORD_SEARCH_BATCH_LATENCY`, `CONCORD_SEARCH_QUEUE_SIZE` | `500`, `250ms`, `4096` | Indexer micro-batches: flushed at this many operations or this long after the first; submissions block beyond the queue size |
+
+The local stack runs Meilisearch on `127.0.0.1:7700` with a public dev master key (see `deploy/compose/compose.yaml`); create the two scoped keys with it (`POST /keys`) for a service that uses the `meilisearch` driver.
 
 `make dev KUMO=1` adds `deploy/compose/compose.kumomta.yaml`: KumoMTA (routed to Mailpit, so nothing leaves the machine), the core switched to the `kumomta` transport, and the worker's log hook.
 

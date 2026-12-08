@@ -1,0 +1,60 @@
+# Cause-based alerts for mail search (docs/INBOX.md §7, ADR-006): the
+# Meilisearch backend behind the search port and the micro-batching indexer
+# that feeds it. IMAP SEARCH is served by Stalwart and is not affected.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-search
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-search
+      rules:
+        - alert: ConcordSearchSlow
+          # PLAN.md Phase 4 exit criterion: search p99 < 45 ms.
+          expr: |
+            histogram_quantile(0.99,
+              sum by (le) (rate(concord_search_query_duration_seconds_bucket{outcome="ok"}[5m]))
+            ) > 0.045
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Search p99 latency has been above 45 ms for 15 minutes.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+        - alert: ConcordSearchFailing
+          # Invalid queries are the user's; anything else is ours.
+          expr: |
+            sum(rate(concord_search_query_duration_seconds_count{outcome=~"unavailable|rejected|error"}[5m]))
+              / sum(rate(concord_search_query_duration_seconds_count[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: More than 5% of searches fail (Meilisearch unreachable, overloaded or refusing the keys).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+        - alert: ConcordSearchIndexingFailing
+          # New mail is not searchable until the indexer catches up.
+          expr: sum by (op) (increase(concord_search_index_flushes_total{outcome="failed"}[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Search index {{ $labels.op }} batches keep failing; new mail is not searchable.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+        - alert: ConcordSearchIndexBacklog
+          # The indexer queue holds 4096 operations by default; past it,
+          # inbound hook consumers block.
+          expr: max(concord_search_index_queue_depth) > 3000
+          for: 10m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The search indexer queue has been near full for 10 minutes; mail becomes searchable late.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md

@@ -36,6 +36,12 @@ override:
   # of untrusted reports (docs/THREAT_MODEL.md, docs/DELIVERABILITY.md).
   - path: internal/core/feedback
     threshold: 95
+  # Mail search: the query parser and the Meilisearch driver that holds
+  # tenant isolation (docs/THREAT_MODEL.md T43).
+  - path: internal/search/query
+    threshold: 95
+  - path: internal/search/meili
+    threshold: 95
   # Client-side envelope encryption of stored message content (ADR-011).
   - path: internal/core/blob/envelope
     threshold: 95

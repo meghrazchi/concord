@@ -125,6 +125,27 @@ services:
     depends_on:
       seaweedfs: {condition: service_healthy}
 
+  # Mail search (ADR-006, docs/INBOX.md §7). Same version as the
+  # integration tests (internal/search/meili). The master key is a public
+  # dev value; services get index-scoped keys created with it, never the
+  # master key itself.
+  meilisearch:
+    image: getmeili/meilisearch:v1.59.0
+    environment:
+      MEILI_ENV: development
+      MEILI_MASTER_KEY: concord-dev-meili-master-key-not-for-prod   # gitleaks:allow
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - meilidata:/meili_data
+    ports:
+      - "127.0.0.1:${CONCORD_MEILI_PORT:-7700}:7700"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7700/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   # One-shot: applies migrations as concord_migrator, then exits.
   migrate:
     <<: *service
@@ -278,3 +299,4 @@ volumes:
   valkeydata:
   natsdata:
   seaweeddata:
+  meilidata:
