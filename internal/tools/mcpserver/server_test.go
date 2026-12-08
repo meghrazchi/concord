@@ -232,9 +232,19 @@ func TestConformanceElicitation(t *testing.T) {
 			return nil, errors.New("url only")
 		},
 	}
+	// A user who never answers. The server gives up after its timeout
+	// (50 ms here) and cancels the request, but the cancellation is a
+	// notification the SDK may not deliver, and while this handler runs
+	// the client does not read the tool's result. So the handler also
+	// gives up, well after the server's timeout, instead of hanging the
+	// test until the package timeout.
 	unanswered := &mcp.ClientOptions{ElicitationHandler: func(ctx context.Context, _ *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(2 * time.Second):
+			return nil, errors.New("the user did not answer")
+		}
 	}}
 	cases := []struct {
 		name    string
