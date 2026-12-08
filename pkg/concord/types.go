@@ -27,6 +27,64 @@ type SendRequest struct {
 	Tags []string `json:"tags,omitempty"`
 }
 
+// LintRequest is a draft to lint (Client.Lint). Recipients are optional.
+type LintRequest struct {
+	// From is the sender address.
+	From string `json:"from"`
+	// To and Cc are optional recipient addresses.
+	To []string `json:"to,omitempty"`
+	Cc []string `json:"cc,omitempty"`
+	// Subject is the message subject.
+	Subject string `json:"subject,omitempty"`
+	// Text and HTML are the bodies; send at least one.
+	Text string `json:"text,omitempty"`
+	HTML string `json:"html,omitempty"`
+	// Headers are extra message headers.
+	Headers map[string]string `json:"headers,omitempty"`
+	// Stream is "transactional" (default) or "marketing".
+	Stream string `json:"stream,omitempty"`
+}
+
+// LintFinding is one content rule a draft breaks.
+type LintFinding struct {
+	// Rule is the stable rule code, for example "URL_SHORTENER".
+	Rule string `json:"rule"`
+	// Weight is added to the score once.
+	Weight float64 `json:"weight"`
+	// Count is how often the rule matched.
+	Count int `json:"count"`
+	// Summary says what the rule found; Fix says how to change the draft.
+	Summary string `json:"summary"`
+	Fix     string `json:"fix"`
+}
+
+// SpamScore is the external spam scorer's verdict on a draft.
+type SpamScore struct {
+	// Verdict is "pass", "warn", "reject" or "unavailable".
+	Verdict string `json:"verdict"`
+	// Score is the spam score; WarnScore and RejectScore its thresholds.
+	Score       float64 `json:"score"`
+	WarnScore   float64 `json:"warn_score"`
+	RejectScore float64 `json:"reject_score"`
+	// Symbols names the scorer rules that matched.
+	Symbols []string `json:"symbols"`
+}
+
+// LintResult is the content verdict of a draft.
+type LintResult struct {
+	// Score is the sum of the weights of the findings.
+	Score float64 `json:"score"`
+	// Verdict is "pass", "warn" or "reject".
+	Verdict string `json:"verdict"`
+	// WarnScore and RejectScore are the organization's thresholds.
+	WarnScore   float64 `json:"warn_score"`
+	RejectScore float64 `json:"reject_score"`
+	// Findings are the broken rules, highest weight first.
+	Findings []LintFinding `json:"findings"`
+	// Spam is set when the external scorer runs for the organization.
+	Spam *SpamScore `json:"spam,omitempty"`
+}
+
 // Rejection is a recipient refused at intake.
 type Rejection struct {
 	Email  string `json:"email"`

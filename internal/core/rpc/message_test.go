@@ -113,7 +113,7 @@ func newClient(t *testing.T, blobs ports.BlobStore) (corev1connect.MessageServic
 	svc, err := message.NewService(message.Deps{
 		Authorize: rpc.RequirePrincipal, Messages: store, Idempotency: store, Transactor: store, Blobs: blobs,
 		Policy: en, IDs: idgen.New(clk), Clock: clk, MaxMessageBytes: 4 << 20,
-		Logger: slog.New(slog.DiscardHandler),
+		Logger: slog.New(slog.DiscardHandler), Lint: en,
 	})
 	require.NoError(t, err)
 	logs := &syncBuffer{}

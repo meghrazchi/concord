@@ -40,6 +40,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.GetMessageResponse'
+  /concord.core.v1.MessageService/LintMessage:
+    post:
+      tags:
+        - concord.core.v1.MessageService
+      summary: LintMessage
+      description: |-
+        LintMessage scores a draft with the content rules the policy applies to
+         the caller's organization (docs/DELIVERABILITY.md §3) and returns the
+         score, the verdict and every broken rule with its fix. Nothing is sent,
+         stored or counted against any quota. Requires the stream's send scope
+         (send:tx or send:mkt).
+      operationId: concord.core.v1.MessageService.LintMessage
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.LintMessageRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.LintMessageResponse'
   /concord.core.v1.MessageService/ListMessageEvents:
     post:
       tags:
@@ -121,6 +162,43 @@ paths:
   /concord.core.v1.MessageService/SubmitMessage: {}
 components:
   schemas:
+    concord.core.v1.ContentFinding:
+      type: object
+      properties:
+        rule:
+          type: string
+          title: rule
+          description: Stable rule code, for example "URL_SHORTENER".
+        weight:
+          type: number
+          title: weight
+          format: double
+          description: Weight added to the score (once per rule).
+        count:
+          type: integer
+          title: count
+          description: How often the rule matched.
+        summary:
+          type: string
+          title: summary
+          description: What the rule found, in plain language. Never message content.
+        fix:
+          type: string
+          title: fix
+          description: How to fix it.
+      title: ContentFinding
+      additionalProperties: false
+      description: ContentFinding is one content rule the draft breaks.
+    concord.core.v1.ContentVerdict:
+      type: string
+      title: ContentVerdict
+      enum:
+        - CONTENT_VERDICT_UNSPECIFIED
+        - CONTENT_VERDICT_PASS
+        - CONTENT_VERDICT_WARN
+        - CONTENT_VERDICT_REJECT
+        - CONTENT_VERDICT_UNAVAILABLE
+      description: ContentVerdict is what the policy does with content.
     concord.core.v1.EventType:
       type: string
       title: EventType
@@ -177,6 +255,93 @@ components:
          structural and trace headers (From, To, Date, Message-ID, DKIM-Signature,
          Received, Return-Path, Authentication-Results) are refused. Names and
          values must not contain CR, LF or NUL.
+    concord.core.v1.LintMessageRequest:
+      type: object
+      properties:
+        from:
+          type: string
+          title: from
+          description: |-
+            Sender address ("Name <addr>" or "addr"); its domain need not be
+             verified for linting.
+        to:
+          type: array
+          items:
+            type: string
+          title: to
+          description: To recipients (optional).
+        cc:
+          type: array
+          items:
+            type: string
+          title: cc
+          description: Cc recipients (optional).
+        subject:
+          type: string
+          title: subject
+          description: Subject line (no CR/LF), at most 998 octets.
+        text:
+          type: string
+          title: text
+          description: Plain-text body.
+        html:
+          type: string
+          title: html
+          description: HTML body. A text part is generated when text is empty, as
+            on send.
+        headers:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Header'
+          title: headers
+          description: Extra headers from the SendMessage allow-list.
+        stream:
+          title: stream
+          description: Stream; UNSPECIFIED means transactional.
+          $ref: '#/components/schemas/concord.core.v1.Stream'
+      title: LintMessageRequest
+      additionalProperties: false
+      description: |-
+        LintMessageRequest is a draft, with the fields of SendMessageRequest that
+         shape its content. Recipients are optional (a placeholder is used); the
+         same validation as SendMessage applies otherwise.
+    concord.core.v1.LintMessageResponse:
+      type: object
+      properties:
+        score:
+          type: number
+          title: score
+          format: double
+          description: Sum of the weights of the broken rules.
+        verdict:
+          title: verdict
+          description: What the content_lint gate would do with the draft.
+          $ref: '#/components/schemas/concord.core.v1.ContentVerdict'
+        warnScore:
+          type: number
+          title: warn_score
+          format: double
+          description: Score from which mail is sent with a warning.
+        rejectScore:
+          type: number
+          title: reject_score
+          format: double
+          description: |-
+            Score from which the caller's mail is refused (it depends on the
+             organization's trust tier).
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.ContentFinding'
+          title: findings
+          description: Broken rules, highest weight first.
+        spam:
+          title: spam
+          description: External spam score; unset when the scorer does not run.
+          $ref: '#/components/schemas/concord.core.v1.SpamScore'
+      title: LintMessageResponse
+      additionalProperties: false
+      description: LintMessageResponse is the content verdict of a draft.
     concord.core.v1.ListMessageEventsRequest:
       type: object
       properties:
@@ -468,6 +633,40 @@ components:
       title: SendMessageResponse
       additionalProperties: false
       description: SendMessageResponse reports the intake result.
+    concord.core.v1.SpamScore:
+      type: object
+      properties:
+        verdict:
+          title: verdict
+          description: Verdict; UNAVAILABLE when the scorer could not score the draft.
+          $ref: '#/components/schemas/concord.core.v1.ContentVerdict'
+        score:
+          type: number
+          title: score
+          format: double
+          description: Spam score.
+        warnScore:
+          type: number
+          title: warn_score
+          format: double
+          description: Score from which mail is sent with a warning.
+        rejectScore:
+          type: number
+          title: reject_score
+          format: double
+          description: Score from which probation mail is refused.
+        symbols:
+          type: array
+          items:
+            type: string
+          title: symbols
+          description: Names of the scorer rules that matched, sorted, at most 20.
+      title: SpamScore
+      additionalProperties: false
+      description: |-
+        SpamScore is the external spam scorer's (Rspamd) verdict. It is present
+         only when the scorer runs for the caller's organization (probation by
+         default).
     concord.core.v1.Stream:
       type: string
       title: Stream

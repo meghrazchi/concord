@@ -17,7 +17,7 @@
 // and UX (hiding tools the caller cannot use).
 //
 // Tools available (backed by existing RPCs): send.transactional,
-// messages.get_status, domains.get_dns_plan, domains.verify_dns,
+// messages.get_status, messages.lint, domains.get_dns_plan, domains.verify_dns,
 // domains.apply_dns, domains.rotate_dkim, suppressions.check, usage.get and
 // deliverability.health. The rest of the documented catalog (emails.search,
 // emails.get_thread, emails.create_draft, templates.validate,

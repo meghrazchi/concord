@@ -124,7 +124,7 @@ func TestConformanceListAndCall(t *testing.T) {
 	assert.Equal(t, []string{
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
 		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns",
-		"messages.get_status", "send.transactional", "suppressions.check", "usage.get",
+		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "usage.get",
 	}, toolNames(t, all))
 
 	dnsOnly := connectClient(t, e, e.fake.AddKey(t, authn.KindLive, "dns:read"), nil)

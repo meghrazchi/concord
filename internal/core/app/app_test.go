@@ -159,6 +159,17 @@ func TestConfigValidation(t *testing.T) {
 		"inventory required with kumomta in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_TRANSPORT_DRIVER": "kumomta"}, "CONCORD_EGRESS_INVENTORY_FILE",
 		},
+		"negative content score":    {map[string]string{"CONCORD_CONTENT_WARN_SCORE": "-1"}, "CONCORD_CONTENT_*"},
+		"content warn above reject": {map[string]string{"CONCORD_CONTENT_WARN_SCORE": "6"}, "content_warn_score"},
+		"rspamd without url":        {map[string]string{"CONCORD_CONTENT_SCORER_DRIVER": "rspamd"}, "CONCORD_RSPAMD_URL"},
+		"rspamd timeout too long": {
+			map[string]string{"CONCORD_CONTENT_SCORER_DRIVER": "rspamd", "CONCORD_RSPAMD_URL": "http://rspamd:11333", "CONCORD_RSPAMD_TIMEOUT": "1m"},
+			"CONCORD_RSPAMD_TIMEOUT",
+		},
+		"unknown content scorer": {map[string]string{"CONCORD_CONTENT_SCORER_DRIVER": "spamassassin"}, "CONCORD_CONTENT_SCORER_DRIVER"},
+		"content scorer memory in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_CONTENT_SCORER_DRIVER": "memory"}, "CONCORD_CONTENT_SCORER_DRIVER",
+		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",

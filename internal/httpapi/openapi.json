@@ -25,6 +25,17 @@
         }
       }
     },
+    "/v1/messages/lint": {
+      "post": {
+        "operationId": "lintMessage", "summary": "Lint a draft against the content rules without sending it",
+        "description": "Scores the draft with the content rules the policy applies to your organization (trust-tier thresholds) and returns each broken rule with its fix. Nothing is sent, stored or counted. Requires the stream's send scope (send:tx or send:mkt).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LintRequest" } } } },
+        "responses": {
+          "200": { "description": "Content verdict", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LintResult" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/messages/{id}": {
       "get": {
         "operationId": "getMessage", "summary": "Get a message",
@@ -414,7 +425,8 @@
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
-          "breaker_cause": { "type": "string", "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike"], "description": "Set on SENDING_PAUSED: why the breaker opened." }
+          "breaker_cause": { "type": "string", "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike"], "description": "Set on SENDING_PAUSED: why the breaker opened." },
+          "content_rules": { "type": "array", "items": { "type": "string" }, "description": "Set on CONTENT_REJECTED: the codes of the content rules the message breaks (docs/DELIVERABILITY.md §3)." }
         }
       },
       "Stream": { "type": "string", "enum": ["transactional", "marketing"] },
@@ -437,6 +449,46 @@
           "message_id": { "type": "string" }, "status": { "type": "string", "enum": ["queued"] },
           "accepted": { "type": "array", "items": { "type": "string" } },
           "rejected": { "type": "array", "items": { "type": "object", "required": ["email", "reason"], "properties": { "email": { "type": "string" }, "reason": { "type": "string" } } } }
+        }
+      },
+      "LintRequest": {
+        "type": "object", "additionalProperties": false, "required": ["from"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "array", "items": { "type": "string" }, "maxItems": 50, "description": "Optional; a placeholder recipient is used when to and cc are empty." },
+          "cc": { "type": "array", "items": { "type": "string" }, "maxItems": 50 },
+          "subject": { "type": "string", "maxLength": 998 },
+          "text": { "type": "string" },
+          "html": { "type": "string" },
+          "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+          "stream": { "$ref": "#/components/schemas/Stream" }
+        }
+      },
+      "ContentVerdict": { "type": "string", "enum": ["pass", "warn", "reject", "unavailable"] },
+      "LintFinding": {
+        "type": "object", "required": ["rule", "weight", "count", "summary", "fix"],
+        "properties": {
+          "rule": { "type": "string", "description": "Stable rule code, for example URL_SHORTENER." },
+          "weight": { "type": "number" }, "count": { "type": "integer" },
+          "summary": { "type": "string" }, "fix": { "type": "string" }
+        }
+      },
+      "LintResult": {
+        "type": "object", "required": ["score", "verdict", "warn_score", "reject_score", "findings"],
+        "properties": {
+          "score": { "type": "number" }, "verdict": { "$ref": "#/components/schemas/ContentVerdict" },
+          "warn_score": { "type": "number" },
+          "reject_score": { "type": "number", "description": "Depends on the organization's trust tier." },
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/LintFinding" } },
+          "spam": {
+            "type": "object", "description": "External spam score (Rspamd); present only when it runs for the organization.",
+            "required": ["verdict", "score", "warn_score", "reject_score", "symbols"],
+            "properties": {
+              "verdict": { "$ref": "#/components/schemas/ContentVerdict" }, "score": { "type": "number" },
+              "warn_score": { "type": "number" }, "reject_score": { "type": "number" },
+              "symbols": { "type": "array", "items": { "type": "string" } }
+            }
+          }
         }
       },
       "Recipient": {

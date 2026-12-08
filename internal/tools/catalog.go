@@ -42,6 +42,7 @@ func Catalog(core Core) []Tool {
 	return []Tool{
 		sendTransactional(core.Messages),
 		messagesGetStatus(core.Messages),
+		messagesLint(core.Messages),
 		domainsGetDNSPlan(core.Domains),
 		domainsVerifyDNS(core.Domains),
 		domainsApplyDNS(core.Domains, core.DNSProviders),
@@ -168,6 +169,108 @@ func sendConfirmation(input json.RawMessage) string {
 	}
 	return fmt.Sprintf("Send %q from %s to %d recipients (%s)?",
 		truncate(in.Subject, 120), in.From, len(all), truncate(strings.Join(all, ", "), 2000))
+}
+
+// ---- messages.lint ----
+
+type lintInput struct {
+	From    string            `json:"from"`
+	To      []string          `json:"to"`
+	Subject string            `json:"subject"`
+	Text    string            `json:"text"`
+	HTML    string            `json:"html"`
+	Headers map[string]string `json:"headers"`
+}
+
+type lintFinding struct {
+	Rule    string  `json:"rule"`
+	Weight  float64 `json:"weight"`
+	Count   uint32  `json:"count"`
+	Summary string  `json:"summary"`
+	Fix     string  `json:"fix"`
+}
+
+type lintSpam struct {
+	Verdict     string   `json:"verdict"`
+	Score       float64  `json:"score"`
+	WarnScore   float64  `json:"warn_score"`
+	RejectScore float64  `json:"reject_score"`
+	Symbols     []string `json:"symbols"`
+}
+
+type lintOutput struct {
+	Score       float64       `json:"score"`
+	Verdict     string        `json:"verdict"`
+	WarnScore   float64       `json:"warn_score"`
+	RejectScore float64       `json:"reject_score"`
+	Findings    []lintFinding `json:"findings"`
+	Spam        *lintSpam     `json:"spam,omitempty"`
+}
+
+func messagesLint(client corev1connect.MessageServiceClient) Tool {
+	return Tool{
+		Name:  "messages.lint",
+		Title: "Check an email draft against the content rules",
+		Description: "Scores a draft transactional email with the content rules Concord applies to your " +
+			"organization (missing text part, URL shorteners, mismatched link text, scripts, forms, hidden " +
+			"links, shouting subjects, dangerous attachments, ...) and returns the verdict (pass, warn or " +
+			"reject) with every broken rule and how to fix it. Nothing is sent and no quota is used. Use it " +
+			"before send.transactional when composing content, and fix every finding you can.",
+		Scope:        ScopeSendTx,
+		Risk:         RiskRead,
+		InputSchema:  mustSchema("messages.lint.input"),
+		OutputSchema: mustSchema("messages.lint.output"),
+		Validate:     lintValidate,
+		Handler: func(ctx context.Context, call Call, input json.RawMessage) (any, error) {
+			var in lintInput
+			if err := decodeInput(input, &in); err != nil {
+				return nil, err
+			}
+			req := &corev1.LintMessageRequest{
+				From: in.From, To: in.To, Subject: in.Subject, Text: in.Text, Html: in.HTML,
+				Stream: corev1.Stream_STREAM_TRANSACTIONAL,
+			}
+			for _, name := range slices.Sorted(maps.Keys(in.Headers)) {
+				req.Headers = append(req.Headers, &corev1.Header{Name: name, Value: in.Headers[name]})
+			}
+			resp, err := client.LintMessage(ctx, coreRequest(call, req))
+			if err != nil {
+				return nil, err //nolint:wrapcheck // mapped to a reason by AsToolError
+			}
+			return buildLint(resp.Msg), nil
+		},
+	}
+}
+
+// lintValidate requires a body (the schema cannot express "one of").
+func lintValidate(input json.RawMessage) error {
+	var in lintInput
+	if err := decodeInput(input, &in); err != nil {
+		return err
+	}
+	if in.Text == "" && in.HTML == "" {
+		return NewToolError(ReasonInvalidArgument, "Provide text, html or both.")
+	}
+	return nil
+}
+
+func buildLint(m *corev1.LintMessageResponse) lintOutput {
+	out := lintOutput{
+		Score: m.GetScore(), Verdict: enumName(m.GetVerdict().String(), "CONTENT_VERDICT_"),
+		WarnScore: m.GetWarnScore(), RejectScore: m.GetRejectScore(), Findings: []lintFinding{},
+	}
+	for _, f := range m.GetFindings() {
+		out.Findings = append(out.Findings, lintFinding{
+			Rule: f.GetRule(), Weight: f.GetWeight(), Count: f.GetCount(), Summary: f.GetSummary(), Fix: f.GetFix(),
+		})
+	}
+	if s := m.GetSpam(); s != nil {
+		out.Spam = &lintSpam{
+			Verdict: enumName(s.GetVerdict().String(), "CONTENT_VERDICT_"), Score: s.GetScore(),
+			WarnScore: s.GetWarnScore(), RejectScore: s.GetRejectScore(), Symbols: append([]string{}, s.GetSymbols()...),
+		}
+	}
+	return out
 }
 
 // ---- messages.get_status ----

@@ -1062,6 +1062,157 @@
     }
   },
   {
+    "name": "messages.lint",
+    "api_name": "messages_lint",
+    "title": "Check an email draft against the content rules",
+    "description": "Scores a draft transactional email with the content rules Concord applies to your organization (missing text part, URL shorteners, mismatched link text, scripts, forms, hidden links, shouting subjects, dangerous attachments, ...) and returns the verdict (pass, warn or reject) with every broken rule and how to fix it. Nothing is sent and no quota is used. Use it before send.transactional when composing content, and fix every finding you can.",
+    "scope": "send:tx",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "subject"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 320,
+          "description": "Sender, \"addr@domain\" or \"Name \u003caddr@domain\u003e\"."
+        },
+        "to": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 320,
+            "description": "Recipient e-mail address."
+          },
+          "description": "Optional To recipients; a placeholder is used when empty. Nothing is sent."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 998,
+          "pattern": "^[^\\r\\n]*$",
+          "description": "Subject line without line breaks."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 200000,
+          "description": "Plain-text body. At least one of text or html is required."
+        },
+        "html": {
+          "type": "string",
+          "maxLength": 200000,
+          "description": "HTML body. A text part is generated when text is empty, as on send."
+        },
+        "headers": {
+          "type": "object",
+          "maxProperties": 20,
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 998,
+            "pattern": "^[^\\r\\n]*$",
+            "description": "Header value without line breaks."
+          },
+          "description": "Extra headers from the send allow-list (for example Reply-To, List-Unsubscribe, X-*), name to value."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "score",
+        "verdict",
+        "warn_score",
+        "reject_score",
+        "findings"
+      ],
+      "properties": {
+        "score": {
+          "type": "number",
+          "description": "Sum of the weights of the broken rules."
+        },
+        "verdict": {
+          "type": "string",
+          "description": "pass (sent), warn (sent with a warning) or reject (refused with CONTENT_REJECTED)."
+        },
+        "warn_score": {
+          "type": "number",
+          "description": "Score from which mail is sent with a warning."
+        },
+        "reject_score": {
+          "type": "number",
+          "description": "Score from which your organization's mail is refused."
+        },
+        "findings": {
+          "type": "array",
+          "description": "Broken rules, highest weight first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string",
+                "description": "Stable rule code, for example URL_SHORTENER."
+              },
+              "weight": {
+                "type": "number",
+                "description": "Weight added to the score."
+              },
+              "count": {
+                "type": "integer",
+                "description": "How often the rule matched."
+              },
+              "summary": {
+                "type": "string",
+                "description": "What the rule found."
+              },
+              "fix": {
+                "type": "string",
+                "description": "How to fix the draft."
+              }
+            }
+          }
+        },
+        "spam": {
+          "type": "object",
+          "description": "External spam score (Rspamd); present only when it runs for your organization.",
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "description": "pass, warn, reject or unavailable."
+            },
+            "score": {
+              "type": "number",
+              "description": "Spam score."
+            },
+            "warn_score": {
+              "type": "number",
+              "description": "Score from which mail is sent with a warning."
+            },
+            "reject_score": {
+              "type": "number",
+              "description": "Score from which probation mail is refused."
+            },
+            "symbols": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Scorer rules that matched."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "send.transactional",
     "api_name": "send_transactional",
     "title": "Send a transactional email",

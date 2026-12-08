@@ -164,7 +164,7 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	msgs, err := message.NewService(message.Deps{
 		Authorize: rpc.RequirePrincipal, Messages: s.Messages, Idempotency: s.Idempotency,
 		Transactor: d.Tx, Blobs: d.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
-		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify,
+		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify, Lint: engine,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: messages: %w", err)
@@ -247,9 +247,11 @@ func (c *Core) buildPolicy(cfg Config, d Drivers, events ports.ReputationEvents,
 	p.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
 		Limiter: p.limiter, Scanner: d.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: d.Meter,
+		ContentScorer: d.ContentScorer,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 		PlatformUnsubscribe: p.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,
+		Content: cfg.contentConfig(),
 	}, clk)
 	if err != nil {
 		return p, fmt.Errorf("app: policy: %w", err)

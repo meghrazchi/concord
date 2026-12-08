@@ -84,6 +84,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `emails.create_draft` | `mail:draft` | write | `mailbox`, `to[]`, `subject`, `text`, `in_reply_to?` | `draft_id` |
 | `send.transactional` | `send:tx` | send | `from`, `to[]≤50`, `template_slug` + `variables` **or** `subject` + `text`/`html`, `idempotency_key` | `message_id`, `status` |
 | `messages.get_status` | `send:read` | read | `message_id` | event timeline |
+| `messages.lint` | `send:tx` | read | `from`, `to[]?`, `subject`, `text`/`html`, `headers?`, `stream?` | `score`, `verdict` (`pass`, `warn`, `reject`), thresholds, findings (`rule`, `weight`, `summary`, `fix`), Rspamd `spam` when enabled; nothing is sent ([DELIVERABILITY.md §3](./DELIVERABILITY.md#3-content-rules-policy-v2)) |
 | `templates.validate` | `template:write` | write | `mjml`/`html`, `subject`, `sample_variables` | rendered HTML, lint warnings, spam score |
 | `domains.get_dns_plan` | `dns:read` | read | `domain` | required records |
 | `domains.verify_dns` | `dns:read` | read | `domain` | per-record status + exact fix |

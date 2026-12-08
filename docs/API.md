@@ -60,6 +60,8 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
+`CONTENT_REJECTED` problems carry `content_rules`, the codes of the content rules the message breaks (never its content); `POST /v1/messages/lint` explains each rule and its fix ([§3](#3-sending), [DELIVERABILITY.md §3](./DELIVERABILITY.md#3-content-rules-policy-v2)). `SPAM_SCORE_TOO_HIGH` is the external (Rspamd) score of a probation organization's message.
+
 `SENDING_PAUSED` problems also carry `retry_after` (seconds), `breaker_scope` (`organization`, `domain` or `volume`) and `breaker_cause` (`hard_bounce_rate`, `complaint_rate`, `volume_spike` or `operator`). A paused stream resumes by itself at a reduced rate after its cool-down; a hold for review (`volume`, or a third trip in 7 days) needs support ([§6a](#6a-sending-reputation)). A send over an IP warmup cap is `RATE_LIMITED` with `Retry-After` up to the next UTC midnight.
 
 The same reason codes appear as SMTP replies and MCP tool errors ([DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking)).
@@ -86,6 +88,20 @@ curl -s https://api.concord.example/v1/send/transactional \
 - Mixed results across recipients are reported per recipient in the response (`accepted[]`, `rejected[]` with reasons). Suppressed recipients do not fail the whole call.
 - Attachments: upload with `POST /v1/attachments` (streamed, scanned), then pass `attachment_ids`.
 - Marketing mail is sent through campaigns, not this endpoint.
+
+### Linting a draft
+
+`POST /v1/messages/lint` scores a draft with the content rules applied to your organization, without sending, storing or counting anything. The body takes `from`, optional `to` and `cc`, `subject`, `text`, `html`, `headers` and `stream` (`transactional` by default); it needs the stream's send scope (`send:tx` or `send:mkt`) and no `Idempotency-Key`.
+
+```bash
+curl -s https://api.concord.example/v1/messages/lint \
+  -H "Authorization: Bearer $CONCORD_API_KEY" -H "Content-Type: application/json" \
+  -d '{"from":"billing@acme.com","subject":"Your receipt","html":"<p>Thanks!</p><a href=\"https://bit.ly/x\">Order</a>"}'
+# 200 {"score":3,"verdict":"warn","warn_score":3,"reject_score":10,
+#      "findings":[{"rule":"URL_SHORTENER","weight":3,"count":1,"summary":"…","fix":"…"}]}
+```
+
+`verdict` is what the send would get: `pass`, `warn` (sent with a warning) or `reject` (`CONTENT_REJECTED`). `reject_score` depends on the trust tier (5 on probation, 10 otherwise by default). `spam` (Rspamd score, symbols and verdict, possibly `unavailable`) is present only when the external scorer runs for your organization. The same check is `MessageService.LintMessage`, the MCP tool `messages.lint` and `Client.Lint` in `pkg/concord`.
 
 ## 4. Domains
 
@@ -264,7 +280,7 @@ The same summaries are `FeedbackService.GetDMARCSummary` / `GetTLSReportSummary`
 
 ## 7. Sandbox
 
-Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. Magic recipients produce deterministic outcomes:
+Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. The content gates apply to sandbox mail exactly as to live mail, so a sandbox send predicts a live one: content refused with a test key would be refused with a live key. Magic recipients produce deterministic outcomes:
 
 | Recipient | Result |
 | :--- | :--- |

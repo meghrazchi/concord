@@ -45,6 +45,9 @@ const (
 	// MessageServiceListMessageEventsProcedure is the fully-qualified name of the MessageService's
 	// ListMessageEvents RPC.
 	MessageServiceListMessageEventsProcedure = "/concord.core.v1.MessageService/ListMessageEvents"
+	// MessageServiceLintMessageProcedure is the fully-qualified name of the MessageService's
+	// LintMessage RPC.
+	MessageServiceLintMessageProcedure = "/concord.core.v1.MessageService/LintMessage"
 )
 
 // MessageServiceClient is a client for the concord.core.v1.MessageService service.
@@ -66,6 +69,12 @@ type MessageServiceClient interface {
 	// ListMessageEvents returns the delivery timeline of a message, oldest
 	// first. Errors: NOT_FOUND.
 	ListMessageEvents(context.Context, *connect.Request[v1.ListMessageEventsRequest]) (*connect.Response[v1.ListMessageEventsResponse], error)
+	// LintMessage scores a draft with the content rules the policy applies to
+	// the caller's organization (docs/DELIVERABILITY.md §3) and returns the
+	// score, the verdict and every broken rule with its fix. Nothing is sent,
+	// stored or counted against any quota. Requires the stream's send scope
+	// (send:tx or send:mkt).
+	LintMessage(context.Context, *connect.Request[v1.LintMessageRequest]) (*connect.Response[v1.LintMessageResponse], error)
 }
 
 // NewMessageServiceClient constructs a client for the concord.core.v1.MessageService service. By
@@ -103,6 +112,12 @@ func NewMessageServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(messageServiceMethods.ByName("ListMessageEvents")),
 			connect.WithClientOptions(opts...),
 		),
+		lintMessage: connect.NewClient[v1.LintMessageRequest, v1.LintMessageResponse](
+			httpClient,
+			baseURL+MessageServiceLintMessageProcedure,
+			connect.WithSchema(messageServiceMethods.ByName("LintMessage")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -112,6 +127,7 @@ type messageServiceClient struct {
 	submitMessage     *connect.Client[v1.SubmitMessageRequest, v1.SubmitMessageResponse]
 	getMessage        *connect.Client[v1.GetMessageRequest, v1.GetMessageResponse]
 	listMessageEvents *connect.Client[v1.ListMessageEventsRequest, v1.ListMessageEventsResponse]
+	lintMessage       *connect.Client[v1.LintMessageRequest, v1.LintMessageResponse]
 }
 
 // SendMessage calls concord.core.v1.MessageService.SendMessage.
@@ -134,6 +150,11 @@ func (c *messageServiceClient) ListMessageEvents(ctx context.Context, req *conne
 	return c.listMessageEvents.CallUnary(ctx, req)
 }
 
+// LintMessage calls concord.core.v1.MessageService.LintMessage.
+func (c *messageServiceClient) LintMessage(ctx context.Context, req *connect.Request[v1.LintMessageRequest]) (*connect.Response[v1.LintMessageResponse], error) {
+	return c.lintMessage.CallUnary(ctx, req)
+}
+
 // MessageServiceHandler is an implementation of the concord.core.v1.MessageService service.
 type MessageServiceHandler interface {
 	// SendMessage accepts a structured message (REST, MCP). A successful
@@ -153,6 +174,12 @@ type MessageServiceHandler interface {
 	// ListMessageEvents returns the delivery timeline of a message, oldest
 	// first. Errors: NOT_FOUND.
 	ListMessageEvents(context.Context, *connect.Request[v1.ListMessageEventsRequest]) (*connect.Response[v1.ListMessageEventsResponse], error)
+	// LintMessage scores a draft with the content rules the policy applies to
+	// the caller's organization (docs/DELIVERABILITY.md §3) and returns the
+	// score, the verdict and every broken rule with its fix. Nothing is sent,
+	// stored or counted against any quota. Requires the stream's send scope
+	// (send:tx or send:mkt).
+	LintMessage(context.Context, *connect.Request[v1.LintMessageRequest]) (*connect.Response[v1.LintMessageResponse], error)
 }
 
 // NewMessageServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -186,6 +213,12 @@ func NewMessageServiceHandler(svc MessageServiceHandler, opts ...connect.Handler
 		connect.WithSchema(messageServiceMethods.ByName("ListMessageEvents")),
 		connect.WithHandlerOptions(opts...),
 	)
+	messageServiceLintMessageHandler := connect.NewUnaryHandler(
+		MessageServiceLintMessageProcedure,
+		svc.LintMessage,
+		connect.WithSchema(messageServiceMethods.ByName("LintMessage")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.MessageService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case MessageServiceSendMessageProcedure:
@@ -196,6 +229,8 @@ func NewMessageServiceHandler(svc MessageServiceHandler, opts ...connect.Handler
 			messageServiceGetMessageHandler.ServeHTTP(w, r)
 		case MessageServiceListMessageEventsProcedure:
 			messageServiceListMessageEventsHandler.ServeHTTP(w, r)
+		case MessageServiceLintMessageProcedure:
+			messageServiceLintMessageHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -219,4 +254,8 @@ func (UnimplementedMessageServiceHandler) GetMessage(context.Context, *connect.R
 
 func (UnimplementedMessageServiceHandler) ListMessageEvents(context.Context, *connect.Request[v1.ListMessageEventsRequest]) (*connect.Response[v1.ListMessageEventsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.MessageService.ListMessageEvents is not implemented"))
+}
+
+func (UnimplementedMessageServiceHandler) LintMessage(context.Context, *connect.Request[v1.LintMessageRequest]) (*connect.Response[v1.LintMessageResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.MessageService.LintMessage is not implemented"))
 }

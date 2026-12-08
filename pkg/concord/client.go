@@ -365,6 +365,8 @@ type problem struct {
 	Detail    string `json:"detail"`
 	Field     string `json:"field"`
 	RequestID string `json:"request_id"`
+	// ContentRules is set on CONTENT_REJECTED.
+	ContentRules []string `json:"content_rules"`
 }
 
 func decodeProblem(resp *http.Response) *Error {
@@ -376,7 +378,7 @@ func decodeProblem(resp *http.Response) *Error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxProblemBytes)) //nolint:errcheck,gosec // best effort: a short read just yields a less detailed error
 	var p problem
 	if json.Unmarshal(raw, &p) == nil {
-		e.Reason, e.Title, e.Detail, e.Field = p.Reason, p.Title, p.Detail, p.Field
+		e.Reason, e.Title, e.Detail, e.Field, e.ContentRules = p.Reason, p.Title, p.Detail, p.Field, p.ContentRules
 		if p.RequestID != "" {
 			e.RequestID = p.RequestID
 		}

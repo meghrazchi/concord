@@ -988,6 +988,29 @@ type Scanner interface {
 	Scan(ctx context.Context, r io.Reader) (ScanResult, error)
 }
 
+// ContentScore is the verdict of an external content scorer.
+type ContentScore struct {
+	// Score is the spam score (Rspamd scale: 0 is clean, higher is
+	// spammier; it may be negative for trusted content).
+	Score float64
+	// Symbols names the scorer rules that matched (for example
+	// "MISSING_MID"), at most model.MaxContentSymbols, sorted. Never
+	// message content.
+	Symbols []string
+}
+
+// ContentScorer scores a message for spam with an external engine (Rspamd
+// in production; ADR-023 policy v2). It is optional: the core runs without
+// one, and the built-in content lint applies either way. The contract
+// suite is porttest.RunContentScorerSuite.
+type ContentScorer interface {
+	// Score scores content, a complete RFC 5322 message. Errors:
+	// ErrUnavailable when the scorer cannot be reached, answers badly or
+	// its circuit is open; ErrInvalid when content exceeds the scorer's
+	// size limit.
+	Score(ctx context.Context, content []byte) (ContentScore, error)
+}
+
 // IDGenerator creates unique, time-ordered identifiers.
 type IDGenerator interface {
 	// NewUUID returns a new UUIDv7. Errors only when randomness is unavailable.

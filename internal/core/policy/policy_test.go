@@ -205,7 +205,7 @@ func TestGateOrder(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{
 		"binding", "domain", "alignment", "scope", "compliance", "suppression",
-		"trust_tier", "breaker", "scan", "mcp_budget", "breaker_probe", "probation", "hourly_rate", "daily_quota",
+		"trust_tier", "breaker", "content_lint", "scan", "spam_score", "mcp_budget", "breaker_probe", "probation", "hourly_rate", "daily_quota",
 		"anomaly", "warmup",
 	}, newEnv().engine(t).Gates())
 }
@@ -612,6 +612,9 @@ func TestGateMetrics(t *testing.T) {
 	got := map[string]string{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
+			if !strings.HasPrefix(m.Name, "concord_policy_") {
+				continue // content metrics: TestContentMetrics
+			}
 			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
 				gate, _ := dp.Attributes.Value("gate")
 				r, _ := dp.Attributes.Value("reason")

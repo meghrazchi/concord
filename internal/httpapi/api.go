@@ -192,6 +192,7 @@ func (a *API) buildRoutes() []route {
 	return []route{
 		{"GET", "/v1/openapi.json", serveOpenAPI},
 		{"POST", "/v1/send/transactional", a.sendTransactional},
+		{"POST", "/v1/messages/lint", a.lintMessage},
 		{"GET", "/v1/messages/{id}", a.getMessage},
 		{"GET", "/v1/messages/{id}/events", a.listMessageEvents},
 		{"POST", "/v1/domains", a.createDomain},
