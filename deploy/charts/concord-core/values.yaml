@@ -432,6 +432,8 @@ networkPolicy:
     - app: concord-mcp
     - app: concord-smtp
     - app: concord-worker
+    - app: concord-inbox
+    - app: concord-inbox-reconciler
   # DNS (kube-system) is always allowed. The core reaches its data stores,
   # OpenBao, KumoMTA, the OTLP collector, and HTTPS on the internet for DNS
   # provider APIs and customer webhooks (never cluster or metadata ranges).
@@ -464,3 +466,5 @@ authorizationPolicy:
     - name: concord-mcp
     - name: concord-smtp
     - name: concord-worker
+    - name: concord-inbox
+    - name: concord-inbox-reconciler

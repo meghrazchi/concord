@@ -1,6 +1,8 @@
 {{- /*
 concord-lib.workload renders the workload: an Argo Rollouts canary when
-rollout.enabled (docs/DEPLOYMENT.md §6), a Deployment otherwise.
+rollout.enabled (docs/DEPLOYMENT.md §6), a Deployment otherwise. A
+singleton (one pod that must never overlap a second, such as a control
+loop that two copies would race) is one replica replaced with Recreate.
 */}}
 {{- define "concord-lib.workload" -}}
 {{- include "concord-lib.validate" . -}}
@@ -12,6 +14,11 @@ metadata:
   name: {{ .name }}
   labels:
     {{- include "concord-lib.labels" . | nindent 4 }}
+  {{- if $w.singleton }}
+  annotations:
+    # Exactly one pod by design (scripts/launch-check.sh accepts it).
+    concord.io/singleton: "true"
+  {{- end }}
 spec:
   {{- if not (include "concord-lib.autoscaled" .) }}
   replicas: {{ $w.replicaCount }}
@@ -20,7 +27,11 @@ spec:
   selector:
     matchLabels:
       {{- include "concord-lib.selectorLabels" . | nindent 6 }}
-  {{- if $rollout }}
+  {{- if $w.singleton }}
+  # Singleton: the old pod is gone before the new one starts.
+  strategy:
+    type: Recreate
+  {{- else if $rollout }}
   strategy:
     canary:
       # One extra pod at a time and never fewer ready pods than wanted.

@@ -1,0 +1,264 @@
+# concord-inbox (docs/INBOX.md): two workloads of one image.
+#
+#  - concord-inbox (the values at the top level): Stalwart's MTA hook
+#    (CONCORD_INBOX_ROLE=hook). Stalwart waits on it at DATA, so it scales
+#    out and every replica is interchangeable.
+#  - concord-inbox-reconciler (reconciler:): drives Stalwart's principals to
+#    the Mail Core's state (CONCORD_INBOX_ROLE=reconcile). A singleton: two
+#    reconcilers race to create the same principal. A restart only delays
+#    convergence; ConcordInboxReconcileStalled pages after 15 minutes.
+#
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-inbox.values.yaml. Images are referenced
+# by digest.
+replicaCount: 2
+
+image:
+  repository: ghcr.io/meghrazchi/concord/github.com/meghrazchi/concord/cmd/inbox
+  # sha256:<64 hex>; when set it wins over tag. An empty tag means the chart appVersion.
+  digest: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Trust the internal CA (concord-platform) for TLS to the data stores.
+trustInternalCA: true
+
+# Bump after rotating a secret in OpenBao: secrets reach the pods as
+# environment variables, so the pods must restart to read the new value.
+secretsRevision: ""
+
+# The MTA hook (POST /v1/inbox/mta-hook) is the only public port.
+ports:
+  - name: http
+    port: 80
+    containerPort: 8080
+
+# Admin listener (/livez /readyz /metrics). Never exposed by the Service.
+adminPort: 9090
+
+# Plain environment variables; secrets are refused here. Every variable
+# cmd/inbox reads is set or documented here or under reconciler.env
+# (scripts/check-env-wiring.sh).
+env:
+  CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
+  CONCORD_SERVICE_NAME: concord-inbox
+  CONCORD_HTTP_ADDR: ":8080"
+  CONCORD_ADMIN_ADDR: ":9090"
+  CONCORD_CORE_URL: http://concord-core:80
+  # The node-local OpenTelemetry Collector agent (TLS with the
+  # concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  CONCORD_INBOX_ROLE: hook
+  # The shard whose domains this deployment serves (the core's
+  # inbound_domains.shard).
+  CONCORD_INBOX_SHARD: default
+  # ClamAV (deploy/charts/clamav). A scanner that does not answer tempfails
+  # the message (451) and the sender retries: no mail is accepted unscanned.
+  CONCORD_CLAMD_ADDR: clamav.concord-data.svc:3310
+  # CONCORD_CLAMD_TIMEOUT: 30s
+  # reject (554 5.7.1) or quarantine.
+  CONCORD_INBOX_VIRUS_ACTION: reject
+  # Must not exceed Stalwart's session.data.limits.size or clamd's
+  # StreamMaxLength.
+  CONCORD_INBOX_MAX_MESSAGE_BYTES: "26214400"
+  # Route webhooks: HTTPS to public addresses only.
+  # CONCORD_INBOX_ROUTE_TIMEOUT: 10s
+  CONCORD_INBOX_ROUTE_ALLOW_PRIVATE: "false"
+  # Domains of the dmarc+ and tlsrpt+ report addresses, per environment
+  # (comma-separated; needs CONCORD_REPORTS_TOKEN).
+  # CONCORD_INBOX_REPORT_DOMAINS: reports.concord.example
+  # Attachment storage for route events. "none": events carry attachment
+  # metadata without download URLs. s3 needs an endpoint customers can
+  # reach (the URLs are pre-signed for it; prod refuses a cluster-internal
+  # one), which the platform does not serve yet (docs/INBOX.md §5).
+  CONCORD_INBOX_ATTACHMENTS: none
+  # CONCORD_INBOX_S3_ENDPOINT: https://files.concord.example
+  # CONCORD_INBOX_S3_REGION: us-east-1
+  # CONCORD_INBOX_S3_BUCKET: concord-inbound
+  # CONCORD_INBOX_S3_PATH_STYLE: "true"
+  # Hook calls run up to the route timeout plus a scan; drain them all.
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+  CONCORD_SHUTDOWN_TIMEOUT: 45s
+
+secretEnv:
+  # InboxSyncService token (the same OpenBao value as the core's).
+  CONCORD_INBOX_TOKEN:
+    secretName: concord-inbox-token
+    key: inbox
+  # FeedbackIngestService token, for the forwarded DMARC and TLS reports.
+  CONCORD_REPORTS_TOKEN:
+    secretName: concord-inbox-token
+    key: reports
+  # Stalwart authenticates to the hook with this secret (Basic password;
+  # the same value as Stalwart's). During a rotation the previous value
+  # goes in CONCORD_INBOX_HOOK_SECRET_PREVIOUS (docs/OPERATIONS.md).
+  CONCORD_INBOX_HOOK_SECRET:
+    secretName: concord-inbox-hook
+    key: secret
+
+secretFiles: []
+
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  existing: []
+  secrets:
+    concord-inbox-token:
+      remoteKey: concord/shared/service-tokens
+      keys: {inbox: inbox, reports: reports}
+    concord-inbox-hook:
+      remoteKey: concord/shared/stalwart
+      keys: {secret: hook_secret}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    # A message up to 25 MiB is held while it is parsed and scanned.
+    memory: 1Gi
+
+preStopSleepSeconds: 5
+# preStop + drain delay + CONCORD_SHUTDOWN_TIMEOUT + margin.
+terminationGracePeriodSeconds: 60
+
+podDisruptionBudget:
+  maxUnavailable: 1
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+keda:
+  enabled: false
+
+rollout:
+  enabled: false
+
+serviceAccount:
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+
+networkPolicy:
+  enabled: true
+  monitoringNamespace: monitoring
+  # Stalwart runs with hostNetwork on the mail nodes, so it is matched by
+  # their CIDR, appended per environment by the app-of-apps (Cilium needs
+  # policy-cidr-match-mode=nodes). Empty: nothing reaches the hook.
+  ingressFrom: []
+  extraIngressFrom: []
+  # The core, ClamAV, the collector, and HTTPS on the internet for route
+  # webhooks (never cluster or metadata ranges).
+  egressTo:
+    - {app: concord-core, ports: [8080]}
+    - {namespace: concord-data, app: clamav, ports: [3310]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
+    - cidr: 0.0.0.0/0
+      except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [443]
+  extraEgressTo: []
+
+# The reconciler: the same image with CONCORD_INBOX_ROLE=reconcile.
+reconciler:
+  # Exactly one pod, replaced with Recreate (concord-lib singleton).
+  singleton: true
+  replicaCount: 1
+  # No public port: it only calls the core and Stalwart.
+  ports: []
+  env:
+    CONCORD_ENV: prod
+    CONCORD_LOG_LEVEL: info
+    CONCORD_SERVICE_NAME: concord-inbox-reconciler
+    CONCORD_HTTP_ADDR: ":8080"
+    CONCORD_ADMIN_ADDR: ":9090"
+    CONCORD_CORE_URL: http://concord-core:80
+    CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+    CONCORD_OTLP_PROTOCOL: grpc
+    CONCORD_OTLP_INSECURE: "false"
+    CONCORD_INBOX_ROLE: reconcile
+    CONCORD_INBOX_SHARD: default
+    # Stalwart's management API on the mail nodes (TLS with the
+    # concord-internal CA) and its administrator.
+    CONCORD_STALWART_URL: https://stalwart.concord-mail.svc:8443
+    CONCORD_STALWART_USER: admin
+    # Unset values take the defaults shown.
+    # CONCORD_INBOX_RECONCILE_INTERVAL: 15s
+    # CONCORD_INBOX_RECONCILE_CONCURRENCY: "8"
+    # A pass that would delete more principals stops and alerts
+    # (ConcordInboxDeleteLimitReached).
+    # CONCORD_INBOX_RECONCILE_MAX_DELETES: "100"
+    CONCORD_SHUTDOWN_DRAIN_DELAY: 0s
+    CONCORD_SHUTDOWN_TIMEOUT: 30s
+  secretEnv:
+    CONCORD_INBOX_TOKEN:
+      secretName: concord-inbox-reconciler-token
+      key: inbox
+    # Stalwart's fallback administrator (the same value as Stalwart's).
+    CONCORD_STALWART_SECRET:
+      secretName: concord-inbox-stalwart-admin
+      key: secret
+  secretFiles: []
+  externalSecrets:
+    enabled: true
+    secretStoreRef:
+      kind: ClusterSecretStore
+      name: openbao
+    refreshInterval: 1h
+    existing: []
+    secrets:
+      concord-inbox-reconciler-token:
+        remoteKey: concord/shared/service-tokens
+        keys: {inbox: inbox}
+      concord-inbox-stalwart-admin:
+        remoteKey: concord/shared/stalwart
+        keys: {secret: admin_secret}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  preStopSleepSeconds: 0
+  terminationGracePeriodSeconds: 40
+  podDisruptionBudget:
+    maxUnavailable: 1
+  autoscaling:
+    enabled: false
+  keda:
+    enabled: false
+  rollout:
+    enabled: false
+  serviceAccount:
+    annotations: {}
+  podAnnotations: {}
+  podLabels: {}
+  service:
+    type: ClusterIP
+  networkPolicy:
+    enabled: true
+    monitoringNamespace: monitoring
+    ingressFrom: []
+    # The core and the collector; Stalwart's management port on the mail
+    # nodes is appended per environment by the app-of-apps.
+    egressTo:
+      - {app: concord-core, ports: [8080]}
+      - {namespace: monitoring, app: otel-agent, ports: [4317]}
+    extraEgressTo: []

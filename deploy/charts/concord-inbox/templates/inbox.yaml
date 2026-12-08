@@ -1,0 +1,7 @@
+{{- /* concord-inbox (docs/INBOX.md) from the concord-lib templates: the MTA
+     hook role, scaled out behind its Service, and the reconciler role, a
+     singleton (two reconcilers would race to create the same principal). */}}
+{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{ include "concord-lib.component" $ctx }}
+{{- $ctx := dict "root" . "w" .Values.reconciler "name" (printf "%s-reconciler" .Chart.Name) "component" "reconciler" }}
+{{ include "concord-lib.component" $ctx }}
