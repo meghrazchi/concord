@@ -796,16 +796,18 @@ gantt
 
 ### Phase 0 — Foundations, Tooling & CI/CD (weeks 1–2)
 
-- [ ] Initialize Go module, directory layout (§2), `Makefile`, `lefthook.yml`, `.editorconfig`, `CLAUDE.md`, `.claude/skills/*`.
-- [ ] Commit `.golangci.yml` (v2), `.testcoverage.yml`, `buf.yaml`/`buf.gen.yaml`, `sqlc.yaml`, `.ko.yaml`, Renovate config.
-- [ ] `internal/platform/{config,logging,telemetry,health,server}`: shared bootstrap (`slog` redaction handler, OTel providers, `/livez` `/readyz` `/metrics`, graceful shutdown with `signal.NotifyContext`, `GOMEMLIMIT` from cgroup).
-- [ ] Hello-world binaries for all 9 services, built with `ko`.
+- [x] Initialize Go module, directory layout (§2), `Makefile`, `lefthook.yml`, `.editorconfig`, `CLAUDE.md`, `.claude/skills/*`.
+- [x] Commit `.golangci.yml` (v2), `.testcoverage.yml`, `buf.yaml`/`buf.gen.yaml`, `sqlc.yaml`, `.ko.yaml`, Renovate config.
+- [x] `internal/platform/{config,logging,telemetry,health,server}`: shared bootstrap (`slog` redaction handler, OTel providers, `/livez` `/readyz` `/metrics`, graceful shutdown with `signal.NotifyContext`, `GOMEMLIMIT` from cgroup).
+- [x] Hello-world binaries for all 9 services, built with `ko`.
 - [ ] GitHub Actions: `ci.yml`, `security.yml`, `release.yml`, branch protection + merge queue, OIDC to GHCR, cosign signing.
 - [ ] `deploy/compose` local stack; `make dev` brings it up in < 60 s.
 - [ ] OpenTofu skeleton + Talos dev cluster; Argo CD bootstrap; `deploy/gitops/envs/dev`.
 - [ ] `scripts/*.sh` called by the Makefile and workflows (shellcheck in `make lint`); `git init` (`LICENSE` and `SECURITY.md` already exist).
 - [ ] Start the calendar-bound items in [§9](#9-day-0-steps-that-cannot-be-automated): choose the hosting provider (port 25 + PTR), order the IP blocks, register the platform domains.
 - **Exit (automated):** CI green on an empty-feature PR in < 6 min; signed images in GHCR with SBOM + provenance; Argo CD deploys all services to `dev`; `cosign verify` enforced by Kyverno.
+
+**Status (2026-12-08): mostly built.** Done: the module, tooling configs, the shared bootstrap, every binary built with ko, the CI, security and release workflows with cosign, SBOM and provenance, the compose stack (`make dev`), OpenTofu modules with Talos for staging and prod, and the Argo CD app-of-apps. Missing: branch protection and the merge queue as code, a `dev` OpenTofu environment and the Argo CD bootstrap in OpenTofu, shellcheck in `make lint`, a guard for the 60-second `make dev` target, charts for `concord-dns` and `concord-scheduler` (both still bootstrap-only binaries), and Kyverno verification of image signatures (signatures are verified in CI). Exit not met.
 
 ### Phase 1 — Mail Core & Data Layer (weeks 3–6)
 
@@ -816,39 +818,45 @@ gantt
 - [ ] `concord-api` adapter: auth middleware → `CredentialService.Authenticate`; org/credential/domain CRUD.
 - [ ] Istio `AuthorizationPolicy` + in-core SPIFFE allow-list; `depguard` boundary rules.
 - [ ] Console identity: email verification, password reset, passkeys (WebAuthn), TOTP, server-side sessions with CSRF protection, login rate limits (schema block 15).
-- [ ] `audit_logs` writer in the core (append-only role grants) and the `usage_daily` aggregator.
+- [x] `audit_logs` writer in the core (append-only role grants) and the `usage_daily` aggregator.
 - [ ] PostgreSQL roles `concord_identity` (platform tables) alongside the tenant roles; `pg_partman` partition maintenance.
 - **Exit:** cross-tenant isolation suite passes (SQL, RPC, REST) with 100% denial; `internal/core/tenancy` coverage ≥ 95%; core p99 `Authenticate` < 2 ms (cached) under k6.
+
+**Status (2026-12-08): mostly built.** Done: 17 core contracts with Buf CI, 23 goose migrations with RLS, Argon2id credentials with an in-process cache, the audit writer and usage aggregator, console identity (email verification, password reset, TOTP, server-side sessions with CSRF, login rate limits), the Istio AuthorizationPolicy and the depguard boundary. Missing: the Template, Contact, Privacy and Admin services; the `concord_system_worker` role (`concord_platform` is used instead); NATS invalidation of the credential cache; a KMS or OpenBao Transit KEK driver (KEKs come from configuration); the in-core SPIFFE allow-list (service tokens are used); passkeys; `pg_partman`; org and domain update and delete endpoints. Exit not met (no combined SQL, RPC and REST isolation suite; no load test of `Authenticate`).
 
 ### Phase 2 — Transactional Sending & SMTP Submission (weeks 7–10)
 
 - [ ] `MessageService.SendMessage`/`SubmitMessage`: validation, header-injection guard, MIME assembly (streaming), attachment scan (ClamAV), SeaweedFS put, Valkey 1-RTT Lua gate, NATS `CONCORD_TX` publish with outbox fallback.
-- [ ] `internal/core/policy` v1: domain active + alignment, suppression, quota, trust tier, probation pool routing.
+- [x] `internal/core/policy` v1: domain active + alignment, suppression, quota, trust tier, probation pool routing.
 - [ ] `concord-worker-tx`: KumoMTA HTTP injection, DKIM key fetch, VERP return-path; `concord-worker-ops`: webhook verify, bounce classification (RFC 3463), auto-suppression, `COPY` event batches.
 - [ ] KumoMTA `init.lua` + `shaping.toml` (pools, DKIM dual-signing, per-ISP shaping), Unbound resolver.
 - [ ] `concord-smtp` (465/587/2525) on go-smtp: TLS policy, AUTH lockout, bare-LF rejection, streaming to core; fuzz tests for command/DATA parsing.
-- [ ] Customer webhooks (HMAC, retries, DLQ, replay, SSRF guard on customer URLs) + sandbox mode with magic recipients.
-- [ ] `messages` / `message_recipients` ledger written by `concord-worker-ops`; `GET /v1/messages/{id}`; body purge job (`tx_body_purge_days`).
-- [ ] API conventions (§5.2): problem+json errors, cursor pagination, rate-limit headers, `oasdiff` check.
+- [x] Customer webhooks (HMAC, retries, DLQ, replay, SSRF guard on customer URLs) + sandbox mode with magic recipients.
+- [x] `messages` / `message_recipients` ledger written by `concord-worker-ops`; `GET /v1/messages/{id}`; body purge job (`tx_body_purge_days`).
+- [x] API conventions (§5.2): problem+json errors, cursor pagination, rate-limit headers, `oasdiff` check.
 - **Exit:** e2e: API send and SMTP send both arrive in Mailpit with `dkim=pass` verified by `go-msgauth`; hard bounce auto-suppresses; bare-LF smuggling attempt rejected; tx p99 intake < 35 ms; 50k marketing backlog does not delay tx p99 > 1 s.
+
+**Status (2026-12-08): mostly built.** Done: `SendMessage` and `SubmitMessage` with validation, the header-injection guard, ClamAV, S3 bodies, the Valkey rate gate and NATS with an outbox; policy v1; KumoMTA injection, VERP, bounce classification and auto-suppression; customer webhooks with sandbox mode; the ledger and body purge (written by the core, not a separate ops worker); the REST conventions; `concord-smtp` on 465 and 587 with TLS policy, lockout, bare-LF rejection and fuzzing. Missing: streaming MIME assembly (bodies are built in memory), the split `concord-worker-tx` and `-ops` binaries and `COPY` batching (there is one `concord-worker`), the 2525 mTLS relay listener, the Unbound resolver and a KumoMTA deployment in gitops (compose only). Exit not met (no e2e `dkim=pass`, auto-suppression or smuggling test; the k6 scripts are missing).
 
 ### Phase 3 — DNS Automation & Deliverability Engine (weeks 7–10, parallel with P2)
 
 - [ ] `concord-dns`: DNS plan generator (SPF/DKIM/DMARC/return-path/MX/MTA-STS/TLS-RPT/BIMI), `miekg/dns` authoritative verifier, SPF lookup counter, drift loop (6 h), libdns providers (Cloudflare, Route 53, Google, Azure, DigitalOcean, Hetzner first), Domain Connect, CNAME-delegated DKIM.
-- [ ] DKIM rotation state machine (publish → verify → switch → retire) with 90-day schedule.
+- [x] DKIM rotation state machine (publish → verify → switch → retire) with 90-day schedule.
 - [ ] MTA-STS policy hosting + cert-manager per-domain certificates.
-- [ ] DNSControl repo for platform zones + `dns.yml` workflow; PTR/FCrDNS automation for egress IPs via OpenTofu.
-- [ ] Policy v2 (ADR-023): content lint, Rspamd score for probation, List-Unsubscribe enforcement, IP warmup scheduler, anomaly detector, circuit breakers.
+- [x] DNSControl repo for platform zones + `dns.yml` workflow; PTR/FCrDNS automation for egress IPs via OpenTofu.
+- [x] Policy v2 (ADR-023): content lint, Rspamd score for probation, List-Unsubscribe enforcement, IP warmup scheduler, anomaly detector, circuit breakers.
 - [ ] DMARC `rua` + TLS-RPT ingestion; DNSBL watchdog; `deliverability.yml` seed-inbox test.
-- [ ] `egress_ips` inventory + warmup scheduler (schema block 16); staging and production IPs start warming with seed and internal traffic as soon as this lands.
+- [x] `egress_ips` inventory + warmup scheduler (schema block 16); staging and production IPs start warming with seed and internal traffic as soon as this lands.
 - [ ] Register Google Postmaster Tools, Microsoft SNDS/JMRP, and Yahoo CFL now (approval takes days to weeks).
 - [ ] `concord-api --role=edge` deployment: unsubscribe, click/open tracking, MTA-STS policy host, per-customer-domain certificates.
 - **Exit:** a fresh domain on Cloudflare goes from "added" to "active" with zero manual DNS edits in < 5 min (e2e against a test zone); DKIM rotation e2e passes with zero failed signatures; seed test shows Inbox placement at Gmail/Outlook/Yahoo with SPF/DKIM/DMARC pass.
 
+**Status (2026-12-08): partly built.** Done: DKIM rotation, DNSControl with the `dns.yml` workflow and PTR in OpenTofu, policy v2 (content lint, Rspamd probation scoring, List-Unsubscribe, warmup, anomaly detection, breakers), DMARC and TLS-RPT ingestion, the DNSBL watchdog, the egress inventory and warmup scheduler, MTA-STS hosting, and the edge role (unsubscribe, MTA-STS). The DNS plan, SPF lookup counter, drift loop and the Cloudflare and Hetzner providers run inside the core. Missing: a real `concord-dns` service, BIMI in the plan, a `miekg/dns` authoritative verifier, the Route 53, Google, Azure and DigitalOcean providers, Domain Connect, CNAME-delegated DKIM, automated per-customer certificates, click and open tracking, and the seed-inbox test (a fail-closed stub). Registering with the postmaster programmes is external. Exit not met.
+
 ### Phase 4 — Inbox (weeks 11–15)
 
 - [ ] Stalwart config (PostgreSQL + SeaweedFS backends, spam filter, ARC, outbound relay → `concord-smtp:2525`).
-- [ ] `concord-inbox`: reconcile mailbox/alias desired state from core into Stalwart; inbound hook consumer; ClamAV verdict enforcement; parse routes → JSON webhooks; reply stripping.
+- [x] `concord-inbox`: reconcile mailbox/alias desired state from core into Stalwart; inbound hook consumer; ClamAV verdict enforcement; parse routes → JSON webhooks; reply stripping.
 - [ ] Search: Go filter AST parser (fuzzed), Meilisearch indexer (micro-batched), tenant tokens.
 - [ ] JMAP proxy in `concord-api` for webmail; shared mailboxes, Sieve, retention purge, GDPR erase and export.
 - [ ] Mail-client autoconfig/autodiscover + SRV records ([docs/DNS.md](./docs/DNS.md)); app passwords for IMAP/POP3 clients.
@@ -856,14 +864,18 @@ gantt
 - [ ] Stalwart backup and restore (its PostgreSQL database + blob bucket) included in the DR drill ([docs/OPERATIONS.md §3](./docs/OPERATIONS.md#3-backup-restore--disaster-recovery)).
 - **Exit:** e2e: external SMTP → MX → IMAP fetch works; EICAR blocked inbound; spam sample quarantined; webmail-sent mail passes core policy (verified by audit log); search p99 < 45 ms on 1M-message fixture.
 
+**Status (2026-12-08): partly built.** Done: `concord-inbox` (reconciler, MTA hook, ClamAV enforcement, routes to signed JSON webhooks, reply stripping) with its Helm chart (the hook and a singleton reconciler; not enabled yet), ClamAV in every environment, and the search library (fuzzed filter parser, micro-batched Meilisearch indexer, tenant tokens). Missing: Stalwart in the cluster (compose only, no ARC), the 2525 relay, wiring search into the inbox and the API, webmail and the JMAP proxy, shared mailboxes, Sieve, mailbox retention, erase and export, autoconfig and app passwords, `concordctl mailbox import`, and Stalwart backup and restore. Exit not met.
+
 ### Phase 5 — MCP & Tool Calling (weeks 11–13, parallel with P4)
 
 - [ ] `internal/tools` registry with proto-derived JSON Schemas; risk classes; per-token budgets.
-- [ ] `concord-mcp`: Streamable HTTP via official Go SDK, OAuth 2.1 (PKCE, dynamic client registration, protected-resource metadata), `concord_mcp_*` keys; `concordctl mcp` stdio.
-- [ ] `/v1/tools` export (Anthropic + OpenAI formats) and `:invoke`.
+- [x] `concord-mcp`: Streamable HTTP via official Go SDK, OAuth 2.1 (PKCE, dynamic client registration, protected-resource metadata), `concord_mcp_*` keys; `concordctl mcp` stdio.
+- [x] `/v1/tools` export (Anthropic + OpenAI formats) and `:invoke`.
 - [ ] Prompt-injection hygiene: untrusted-content wrapping, length caps, explicit-recipient rule.
 - [ ] **Private beta (transactional API + SMTP + MCP):** 5–10 invited tenants on the production cluster, manual signup approval, status page live, on-call rota started.
 - **Exit:** MCP conformance tests pass against the reference client; e2e drives an agent loop through `domains.verify_dns` → `send.transactional` → `messages.get_status`; budget exhaustion returns a typed error; every call appears in `audit_logs`.
+
+**Status (2026-12-08): mostly built.** Done: the tool registry with risk classes and per-token budgets, `concord-mcp` on the official Go SDK with OAuth 2.1 (PKCE, dynamic client registration, protected-resource metadata), `concordctl mcp`, `/v1/tools` in Anthropic and OpenAI formats with `:invoke`, and untrusted-content wrapping with length caps. Missing: tool schemas derived from proto (they are hand-written JSON with no drift test), an e2e agent loop through `domains.verify_dns`, `send.transactional` and `messages.get_status`, conformance against a reference client in CI, and the private beta (signup approval is not built; the rest is external). Exit not met.
 
 ### Phase 6 — Templates, Marketing, Scheduler & Web UI (weeks 16–22)
 
@@ -877,10 +889,12 @@ gantt
 - [ ] Public developer docs site generated from OpenAPI + proto + the tool registry; published by CI.
 - **Exit:** fairness test (Org A 100k mkt vs Org B 500 tx) holds SLO; Gmail one-click unsubscribe works end-to-end; PWA entry < 90 KB gz, Lighthouse ≥ 95.
 
+**Status (2026-12-08): mostly not started.** Built: the `CONCORD_MKT` fair-share lanes, the RFC 8058 unsubscribe service and usage metering with a daily quota gate. Not started: templates, campaigns and consent, contacts and segments, the scheduler (a bootstrap-only binary), the web console and webmail, the staff console, billing and the developer docs site.
+
 ### Phase 7 — Production Hardening & Launch (weeks 23–28)
 
 - [ ] Prod cluster via OpenTofu + Talos; mail node pool with warmed IPs + PTR; CloudNativePG backups to off-site storage, restore drill automated monthly.
-- [ ] Argo Rollouts canaries with SLO analysis; Sloth SLOs; synthetic send-and-receive canary.
+- [x] Argo Rollouts canaries with SLO analysis; Sloth SLOs; synthetic send-and-receive canary.
 - [ ] Automated warmup reaches the launch volume on every pool (started in Phase 3); Postmaster Tools, SNDS/JMRP, and CFL data flowing into the breakers.
 - [ ] Chaos tests (pod kill, NATS quorum loss, PG failover, ClamAV outage) in staging nightly.
 - [ ] External penetration test; threat model review; a runbook in `docs/runbooks/` linked from every alert (CI fails an alert rule without a `runbook_url`).
@@ -890,6 +904,8 @@ gantt
 - [ ] Legal and policy documents published: Terms, Acceptable Use Policy, Privacy Policy, DPA, sub-processor list ([docs/COMPLIANCE.md](./docs/COMPLIANCE.md)); abuse desk staffed.
 - [ ] Every box in the [production readiness checklist](#8-production-readiness-checklist-launch-gate) ticked.
 - **Exit:** 14 consecutive days of beta traffic in production with all SLOs green and zero DNSBL listings; PostgreSQL failover < 10 s and full-region rebuild < 4 h verified; pentest findings ≥ medium closed.
+
+**Status (2026-12-08): early.** Built: the production cluster in OpenTofu with Talos and the mail pool's addresses and PTR, canaries with analysis and Sloth SLOs, the scheduled seed test and probes, runbooks enforced for every alert, Alertmanager paging routes and draft legal documents in `docs/legal/`. Missing: database backups and off-site copies, restore and DR drills, chaos tests, the load tests (`test/load/` does not exist), status page automation and ingestion from the postmaster programmes. The penetration test, legal review, on-call rota and game day are external.
 
 ### Phase 8 — Self-Hosted AI (later)
 

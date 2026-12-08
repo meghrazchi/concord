@@ -2,7 +2,7 @@
 
 > Related: [CLAUDE.md](../CLAUDE.md) · [TESTING.md](./TESTING.md) · [CI_CD.md](./CI_CD.md) · [`go-service` skill](../.claude/skills/go-service/SKILL.md) · [CONTRIBUTING.md](../CONTRIBUTING.md)
 >
-> **Status:** Phase 0 is in progress ([PLAN.md §6](../PLAN.md#6-implementation-roadmap)). What works today: the Go module and pinned tools, the Mail Core contracts in `proto/concord/core/v1` (with generated code in `gen/`), the shared `internal/platform` packages, the Mail Core domain model, ports, contract suites and in-memory store, and every `cmd/*` binary as a runnable shell with health, metrics, and graceful shutdown. The local compose stack (`make dev`, see "Local stack"), the Helm charts and the Kyverno policies exist; they run the real services only as far as the other modules have landed.
+> **Status:** Phases 0 to 2 and 5 are mostly built, 3 and 4 partly; see the status note of each phase in [PLAN.md §6](../PLAN.md#6-implementation-roadmap). The local stack runs the real services: `make dev` starts PostgreSQL, Valkey, NATS, SeaweedFS, Meilisearch, Mailpit, the Mail Core, the worker, the REST API, MCP and SMTP submission; `KUMO=1` adds KumoMTA, and `compose.inbox.yaml` adds Stalwart, ClamAV and `concord-inbox`.
 
 ## 1. Prerequisites
 
@@ -35,16 +35,16 @@ The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, S
 make dev          # build ko images, start the compose stack, wait for /readyz
 ```
 
-The fuller stack below (NATS, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
+Not in the local stack yet: Unbound, PowerDNS, Grafana and a demo organization with printed credentials.
 
 | URL | What |
 | :--- | :--- |
 | `http://localhost:8080` | `concord-api` |
 | `http://localhost:8081/mcp` | `concord-mcp` |
 | `localhost:4650` / `localhost:5870` | `concord-smtp` (465 / 587 equivalents, self-signed certificate) |
-| `http://localhost:5173` | Console and webmail (Vite dev server) |
+| `http://localhost:5173` | Console and webmail (Vite dev server; not built yet, Phase 6) |
 | `http://localhost:8025` | Mailpit: every outbound message lands here. Nothing leaves your machine |
-| `http://localhost:3000` | Grafana with local traces, logs, and metrics |
+| `http://localhost:3000` | Grafana with local traces, logs, and metrics (not in the local stack yet) |
 
 Send a first message (planned; `concordctl send` is not implemented yet):
 
@@ -322,7 +322,7 @@ The full layout is in [PLAN.md §2](../PLAN.md#2-monorepo-directory-blueprint-co
 | Format and lint | `make fmt` · `make lint` |
 | Unit tests | `make test` |
 | Integration tests (containers) | `make test-integration` (no integration tests exist yet) |
-| End-to-end tests against the compose stack | `make e2e` (planned) |
+| End-to-end tests against the compose stack | `make e2e` |
 | Coverage with thresholds | `make cover` |
 | Fuzz for 30 s per target | `make fuzz FUZZTIME=30s` |
 
