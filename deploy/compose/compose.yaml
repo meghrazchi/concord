@@ -186,6 +186,8 @@ services:
       CONCORD_CORE_URL: http://concord-core:8080
       CONCORD_CONSOLE_TOKEN: *console-token
       CONCORD_CONSOLE_ORIGIN: http://localhost:8080
+      # OAuth 2.1 authorization server of the MCP server (issuer: the console origin).
+      CONCORD_OAUTH_ENABLED: "true"
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:9091:9090"

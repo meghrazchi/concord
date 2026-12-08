@@ -16,10 +16,12 @@ Authorization: Bearer concord_live_8f92a1…
 | `concord_test_` | Sandbox key ([§7](#7-sandbox)) | No |
 | `concord_smtp_` | SMTP submission only ([SMTP.md](./SMTP.md)) | Yes |
 | `concord_mcp_` | MCP and tool calling only | Yes, within its budget |
+| `concord_oat_` | OAuth 2.1 access token of an MCP client, for `/mcp` only ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)); 1 h, bound to the MCP resource | Yes, within its grant's budget |
 
 - A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, …), an optional domain binding, and an optional `allowed_from` address.
 - The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect in under a second.
 - The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
+- `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
 
 ## 2. Conventions
 
@@ -272,6 +274,9 @@ Sandbox data is isolated from live data and purged after 7 days.
 | `GET /console/v1/orgs/{org}/members`, `PATCH` and `DELETE /console/v1/orgs/{org}/members/{user}` | List members (`member:read`), change a role or remove a member (`member:write`; anyone may leave) |
 | `POST`, `GET /console/v1/orgs/{org}/invitations`, `DELETE /console/v1/orgs/{org}/invitations/{id}` | Invite an address with a role (the token is only e-mailed, valid 7 days), list and withdraw invitations |
 | `POST /console/v1/invitations/accept` | Join with an invitation addressed to your confirmed address |
+| `GET /console/v1/oauth/grants`, `DELETE /console/v1/oauth/grants/{id}` | The MCP clients you authorized (client name, organization, scopes, resource, last use) and revoking one with all its tokens; served with `CONCORD_OAUTH_ENABLED` |
+
+With `CONCORD_OAUTH_ENABLED`, the console origin also serves the OAuth 2.1 authorization server of the MCP server (`/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`). Those endpoints follow the OAuth RFCs (form-encoded requests, RFC 6749 JSON errors, CORS for clients) instead of the REST conventions, so they are documented in [MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built) and not in the OpenAPI document.
 
 ### Roles
 

@@ -32,6 +32,9 @@ env:
   # CONCORD_ENV=prod: set it per environment in the gitops overlay; the API
   # refuses to start without it rather than rate-limit all clients as one.
   # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
+  # OAuth 2.1 authorization server of the MCP server, served on the console
+  # origin (needs the console token and origin; docs/MCP_AND_TOOLS.md §6).
+  # CONCORD_OAUTH_ENABLED: "true"
 
 # Secret references: name of the env var -> {secretName, key}. Secrets are
 # materialised by External Secrets from OpenBao, never committed.
