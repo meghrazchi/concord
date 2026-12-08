@@ -50,7 +50,7 @@ gitGraph
 
 ## 4. Changelog
 
-[`CHANGELOG.md`](../CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Feature branches add bullet points under `## [Unreleased]` in the sections `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`. The release branch renames `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD` and opens a new empty `[Unreleased]`. The release notes on GitHub are taken from that section.
+[`CHANGELOG.md`](../CHANGELOG.md) follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Branches do not edit it: each change adds a fragment `changelog.d/<topic>.<section>.md` with bullet points, where `<section>` is `added`, `changed`, `deprecated`, `removed`, `fixed` or `security` ([changelog.d/README.md](../changelog.d/README.md)). Branches merged in parallel therefore never conflict on the changelog; `scripts/check-changelog.sh` (preflight and CI) rejects badly formed fragments and new lines under `[Unreleased]`. The release branch runs `scripts/changelog-release.sh X.Y.Z`, which writes the `[X.Y.Z] - YYYY-MM-DD` section from the fragments (and anything left under `[Unreleased]`) and deletes them. The release notes on GitHub are taken from that section.
 
 ## 5. Making a release
 
@@ -58,8 +58,8 @@ gitGraph
 git switch develop && git pull --ff-only
 git switch -c release/0.2.0
 echo "0.2.0" > VERSION
-# Edit CHANGELOG.md: [Unreleased] -> [0.2.0] - 2027-01-15, add a new empty [Unreleased]
-git commit -am "chore(release): 0.2.0"
+scripts/changelog-release.sh 0.2.0   # CHANGELOG.md [0.2.0] from changelog.d/, fragments removed
+git add -A CHANGELOG.md changelog.d VERSION && git commit -m "chore(release): 0.2.0"
 git push -u origin release/0.2.0
 gh pr create --base main --head release/0.2.0 --title "chore(release): 0.2.0" --body-file <(scripts/changelog-section.sh 0.2.0)
 ```
@@ -79,7 +79,7 @@ gh pr create --base main --head release/0.2.0 --title "chore(release): 0.2.0" --
 git switch main && git pull --ff-only
 git switch -c hotfix/0.2.1
 # fix, with a test that reproduces the bug
-echo "0.2.1" > VERSION   # and add a [0.2.1] section to CHANGELOG.md
+echo "0.2.1" > VERSION   # add changelog.d/<topic>.fixed.md, then scripts/changelog-release.sh 0.2.1
 git commit -am "fix(smtp): …" && git commit -am "chore(release): 0.2.1"
 gh pr create --base main --head hotfix/0.2.1 --title "fix: 0.2.1"
 ```
