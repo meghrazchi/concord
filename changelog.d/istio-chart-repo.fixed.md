@@ -1,0 +1,1 @@
+- Istio charts now come from `https://blob.istio.io/istio-release/charts`. Istio retired `istio-release.storage.googleapis.com`, which now answers 403 Forbidden.

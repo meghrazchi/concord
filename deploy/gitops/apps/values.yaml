@@ -114,25 +114,25 @@ platform:
   istio-base:
     wave: -40
     namespace: istio-system
-    repoURL: https://istio-release.storage.googleapis.com/charts
+    repoURL: https://blob.istio.io/istio-release/charts
     chart: base
     version: 1.30.9
   istiod:
     wave: -35
     namespace: istio-system
-    repoURL: https://istio-release.storage.googleapis.com/charts
+    repoURL: https://blob.istio.io/istio-release/charts
     chart: istiod
     version: 1.30.9
   istio-cni:
     wave: -35
     namespace: istio-system
-    repoURL: https://istio-release.storage.googleapis.com/charts
+    repoURL: https://blob.istio.io/istio-release/charts
     chart: cni
     version: 1.30.9
   ztunnel:
     wave: -35
     namespace: istio-system
-    repoURL: https://istio-release.storage.googleapis.com/charts
+    repoURL: https://blob.istio.io/istio-release/charts
     chart: ztunnel
     version: 1.30.9
   openbao:
