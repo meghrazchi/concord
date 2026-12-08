@@ -32,6 +32,10 @@ override:
   # One-click unsubscribe tokens: forgery and enumeration (docs/THREAT_MODEL.md).
   - path: internal/core/unsubscribe
     threshold: 95
+  # Report address tokens and the DMARC / TLS-RPT parsers: tenant mapping
+  # of untrusted reports (docs/THREAT_MODEL.md, docs/DELIVERABILITY.md).
+  - path: internal/core/feedback
+    threshold: 95
 
 exclude:
   # Regular expressions matched against module-relative file paths

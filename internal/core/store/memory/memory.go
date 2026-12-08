@@ -72,6 +72,12 @@ type state struct {
 	// organizations that set one (organizations.tx_body_purge_days); the
 	// others use model.DefaultTxBodyPurgeDays.
 	txBodyPurgeDays map[model.OrgID]int
+
+	// feedback holds the ingested reports (never changed once stored, so
+	// a shallow clone is a copy); feedbackKeys their idempotency
+	// keys. Rows are never changed in place, so a shallow clone is a copy.
+	feedback     map[model.UUID]*feedbackEntry
+	feedbackKeys map[feedbackKey]model.UUID
 }
 
 type supKey struct {
@@ -112,6 +118,8 @@ func newState() *state {
 		dnsLeases:    map[model.DomainID]dnsLease{},
 
 		txBodyPurgeDays: map[model.OrgID]int{},
+		feedback:        map[model.UUID]*feedbackEntry{},
+		feedbackKeys:    map[feedbackKey]model.UUID{},
 	}
 }
 
@@ -169,6 +177,7 @@ var (
 	_ ports.UsageStore         = (*Store)(nil)
 	_ ports.DNSConnectionStore = (*Store)(nil)
 	_ ports.RetentionStore     = (*Store)(nil)
+	_ ports.FeedbackStore      = (*Store)(nil)
 	_ ports.EgressStore        = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
@@ -188,7 +197,7 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s,
-		Retention: s,
+		Retention: s, Feedback: s,
 	}
 }
 

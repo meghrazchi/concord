@@ -44,6 +44,8 @@ type Querier interface {
 	ConsumeCredentialTokens(ctx context.Context, arg ConsumeCredentialTokensParams) error
 	ConsumeOAuthCode(ctx context.Context, arg ConsumeOAuthCodeParams) (OauthCode, error)
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
+	CountFeedbackReports(ctx context.Context, arg CountFeedbackReportsParams) (int64, error)
+	CountFeedbackReportsInRange(ctx context.Context, arg CountFeedbackReportsInRangeParams) (int64, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
@@ -106,16 +108,25 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error)
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
+	// One statement for every row of a report: the arrays are zipped by unnest
+	// (they have the same length). COPY is not used because it does not apply
+	// row-level security.
+	InsertDMARCRows(ctx context.Context, arg InsertDMARCRowsParams) error
 	InsertDNSCheck(ctx context.Context, arg []InsertDNSCheckParams) *InsertDNSCheckBatchResults
+	InsertFeedbackReport(ctx context.Context, arg InsertFeedbackReportParams) error
 	InsertOAuthToken(ctx context.Context, arg InsertOAuthTokenParams) error
 	InsertRecipient(ctx context.Context, arg []InsertRecipientParams) *InsertRecipientBatchResults
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
+	InsertTLSRows(ctx context.Context, arg InsertTLSRowsParams) error
 	InsertWebhookDelivery(ctx context.Context, arg []InsertWebhookDeliveryParams) *InsertWebhookDeliveryBatchResults
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
 	// Cross-tenant through the SECURITY DEFINER function (the DKIM rotator).
 	ListDKIMRotationDue(ctx context.Context, arg ListDKIMRotationDueParams) ([]ListDKIMRotationDueRow, error)
+	ListDMARCDays(ctx context.Context, arg ListDMARCDaysParams) ([]ListDMARCDaysRow, error)
+	// Per day, the per_day source IPs with the most messages (then by address).
+	ListDMARCSources(ctx context.Context, arg ListDMARCSourcesParams) ([]ListDMARCSourcesRow, error)
 	ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([]ListDNSChecksRow, error)
 	ListDNSConnections(ctx context.Context, arg ListDNSConnectionsParams) ([]DnsProviderConnection, error)
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
@@ -123,6 +134,7 @@ type Querier interface {
 	// times are the epoch and a missing day is empty (the driver maps both to
 	// zero times).
 	ListEgressIPs(ctx context.Context, rowLimit int64) ([]ListEgressIPsRow, error)
+	ListFeedbackReporters(ctx context.Context, arg ListFeedbackReportersParams) ([]string, error)
 	ListIdentityEvents(ctx context.Context, arg ListIdentityEventsParams) ([]IdentityEvent, error)
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
@@ -137,6 +149,7 @@ type Querier interface {
 	// between this list and the insert (health updates are not blocked).
 	ListSubscribedWebhookEndpoints(ctx context.Context, arg ListSubscribedWebhookEndpointsParams) ([]WebhookEndpoint, error)
 	ListSuppressions(ctx context.Context, arg ListSuppressionsParams) ([]ListSuppressionsRow, error)
+	ListTLSResults(ctx context.Context, arg ListTLSResultsParams) ([]ListTLSResultsRow, error)
 	ListUsage(ctx context.Context, arg ListUsageParams) ([]ListUsageRow, error)
 	ListUserMemberships(ctx context.Context, arg ListUserMembershipsParams) ([]ListUserMembershipsRow, error)
 	ListWebhookDeliveries(ctx context.Context, arg ListWebhookDeliveriesParams) ([]WebhookDelivery, error)
@@ -165,6 +178,8 @@ type Querier interface {
 	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
 	OAuthClientExists(ctx context.Context, id uuid.UUID) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
+	// Cross-tenant through the SECURITY DEFINER function (the retention loop).
+	PurgeFeedbackReports(ctx context.Context, arg PurgeFeedbackReportsParams) (int64, error)
 	PurgeOAuthClients(ctx context.Context, arg PurgeOAuthClientsParams) (int64, error)
 	PurgeOAuthCodes(ctx context.Context, arg PurgeOAuthCodesParams) (int64, error)
 	PurgeOAuthGrants(ctx context.Context, arg PurgeOAuthGrantsParams) (int64, error)

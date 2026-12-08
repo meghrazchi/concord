@@ -1,0 +1,638 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.FeedbackIngestService/IngestReport:
+    post:
+      tags:
+        - concord.core.v1.FeedbackIngestService
+      summary: IngestReport
+      description: |-
+        IngestReport parses and stores one report. It is idempotent per
+         reporter and report ID: a repeat changes nothing and answers
+         DUPLICATE. Errors: INVALID_ARGUMENT for a malformed recipient or a
+         report that fails parsing (too large, a decompression bomb, a DOCTYPE,
+         a schema violation, an implausible period); UNAUTHENTICATED without the
+         report-ingest token; UNAVAILABLE when the store is down (retry).
+      operationId: concord.core.v1.FeedbackIngestService.IngestReport
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.IngestReportRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.IngestReportResponse'
+  /concord.core.v1.FeedbackService/GetDMARCSummary:
+    post:
+      tags:
+        - concord.core.v1.FeedbackService
+      summary: GetDMARCSummary
+      description: |-
+        GetDMARCSummary sums a domain's DMARC aggregate reports per day and
+         source IP: messages, aligned DKIM and SPF passes, DMARC passes and
+         the dispositions receivers applied. Errors: NOT_FOUND for a domain the
+         organization does not own; INVALID_ARGUMENT for days outside 1..400.
+      operationId: concord.core.v1.FeedbackService.GetDMARCSummary
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetDMARCSummaryRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetDMARCSummaryResponse'
+  /concord.core.v1.FeedbackService/GetTLSReportSummary:
+    post:
+      tags:
+        - concord.core.v1.FeedbackService
+      summary: GetTLSReportSummary
+      description: |-
+        GetTLSReportSummary sums a domain's SMTP TLS reports per day, policy
+         type and result type. Errors as GetDMARCSummary.
+      operationId: concord.core.v1.FeedbackService.GetTLSReportSummary
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetTLSReportSummaryRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetTLSReportSummaryResponse'
+components:
+  schemas:
+    concord.core.v1.DMARCCounts:
+      type: object
+      properties:
+        messages:
+          type:
+            - integer
+            - string
+          title: messages
+          format: int64
+          description: Messages reported.
+        dkimPass:
+          type:
+            - integer
+            - string
+          title: dkim_pass
+          format: int64
+          description: Messages whose DKIM passed and aligned.
+        spfPass:
+          type:
+            - integer
+            - string
+          title: spf_pass
+          format: int64
+          description: Messages whose SPF passed and aligned.
+        dmarcPass:
+          type:
+            - integer
+            - string
+          title: dmarc_pass
+          format: int64
+          description: Messages that passed DMARC (aligned DKIM or SPF).
+        dmarcFail:
+          type:
+            - integer
+            - string
+          title: dmarc_fail
+          format: int64
+          description: Messages that failed DMARC.
+        dispositionNone:
+          type:
+            - integer
+            - string
+          title: disposition_none
+          format: int64
+          description: Disposition none applied.
+        dispositionQuarantine:
+          type:
+            - integer
+            - string
+          title: disposition_quarantine
+          format: int64
+          description: Disposition quarantine applied.
+        dispositionReject:
+          type:
+            - integer
+            - string
+          title: disposition_reject
+          format: int64
+          description: Disposition reject applied.
+      title: DMARCCounts
+      additionalProperties: false
+      description: DMARCCounts are the counts of a set of DMARC report rows.
+    concord.core.v1.DMARCDay:
+      type: object
+      properties:
+        day:
+          title: day
+          description: The day (midnight UTC).
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        total:
+          title: total
+          description: The day's totals.
+          $ref: '#/components/schemas/concord.core.v1.DMARCCounts'
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.DMARCSource'
+          title: sources
+          description: Per source IP, most messages first (at most 100 per day).
+      title: DMARCDay
+      additionalProperties: false
+      description: DMARCDay is one UTC day of a DMARC summary.
+    concord.core.v1.DMARCSource:
+      type: object
+      properties:
+        sourceIp:
+          type: string
+          title: source_ip
+          description: The connecting IP address.
+        counts:
+          title: counts
+          description: Its counts.
+          $ref: '#/components/schemas/concord.core.v1.DMARCCounts'
+        platformIp:
+          type: boolean
+          title: platform_ip
+          description: |-
+            Whether the IP is one of the platform's egress IPs (mail sent through
+             Concord); other sources are the domain's other senders or spoofers.
+      title: DMARCSource
+      additionalProperties: false
+      description: DMARCSource is the counts of one source IP on one day.
+    concord.core.v1.GetDMARCSummaryRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: The sending domain's ID (dom_...).
+        days:
+          type: integer
+          title: days
+          format: int32
+          description: Number of days up to and including today (UTC), 1 to 400; 0
+            means 30.
+      title: GetDMARCSummaryRequest
+      additionalProperties: false
+      description: GetDMARCSummaryRequest names the domain and the period.
+    concord.core.v1.GetDMARCSummaryResponse:
+      type: object
+      properties:
+        domainName:
+          type: string
+          title: domain_name
+          description: The domain's name.
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.DMARCDay'
+          title: days
+          description: The days that have reports, oldest first.
+        total:
+          title: total
+          description: Totals over the period.
+          $ref: '#/components/schemas/concord.core.v1.DMARCCounts'
+        reports:
+          type:
+            - integer
+            - string
+          title: reports
+          format: int64
+          description: Number of reports ingested for the period.
+        reporters:
+          type: array
+          items:
+            type: string
+          title: reporters
+          description: |-
+            Distinct reporting organizations of the period (untrusted text, at most
+             20, sorted).
+      title: GetDMARCSummaryResponse
+      additionalProperties: false
+      description: GetDMARCSummaryResponse is the summary.
+    concord.core.v1.GetTLSReportSummaryRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: The sending domain's ID (dom_...).
+        days:
+          type: integer
+          title: days
+          format: int32
+          description: Number of days up to and including today (UTC), 1 to 400; 0
+            means 30.
+      title: GetTLSReportSummaryRequest
+      additionalProperties: false
+      description: GetTLSReportSummaryRequest names the domain and the period.
+    concord.core.v1.GetTLSReportSummaryResponse:
+      type: object
+      properties:
+        domainName:
+          type: string
+          title: domain_name
+          description: The domain's name.
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.TLSReportDay'
+          title: days
+          description: The days that have reports, oldest first.
+        successfulSessions:
+          type:
+            - integer
+            - string
+          title: successful_sessions
+          format: int64
+          description: Successful sessions over the period.
+        failedSessions:
+          type:
+            - integer
+            - string
+          title: failed_sessions
+          format: int64
+          description: Failed sessions over the period.
+        reports:
+          type:
+            - integer
+            - string
+          title: reports
+          format: int64
+          description: Number of reports ingested for the period.
+        reporters:
+          type: array
+          items:
+            type: string
+          title: reporters
+          description: |-
+            Distinct reporting organizations of the period (untrusted text, at most
+             20, sorted).
+      title: GetTLSReportSummaryResponse
+      additionalProperties: false
+      description: GetTLSReportSummaryResponse is the summary.
+    concord.core.v1.IngestOutcome:
+      type: string
+      title: IngestOutcome
+      enum:
+        - INGEST_OUTCOME_UNSPECIFIED
+        - INGEST_OUTCOME_STORED
+        - INGEST_OUTCOME_DUPLICATE
+        - INGEST_OUTCOME_DROPPED
+      description: IngestOutcome is what happened to a report.
+    concord.core.v1.IngestReportRequest:
+      type: object
+      properties:
+        recipient:
+          type: string
+          title: recipient
+          description: |-
+            The envelope recipient the report was sent to, such as
+             "dmarc+<token>@dmarc.concord.example" or
+             "tlsrpt+<token>@concord.example" (at most 254 bytes). Its local part
+             decides the format and the domain.
+        data:
+          type: string
+          title: data
+          format: byte
+          description: |-
+            The report as attached: gzip, zip (one member) or plain XML or JSON,
+             at most 10 MiB.
+      title: IngestReportRequest
+      additionalProperties: false
+      description: IngestReportRequest carries one report.
+    concord.core.v1.IngestReportResponse:
+      type: object
+      properties:
+        outcome:
+          title: outcome
+          description: The outcome.
+          $ref: '#/components/schemas/concord.core.v1.IngestOutcome'
+        kind:
+          type: string
+          title: kind
+          description: '"dmarc" or "tlsrpt".'
+      title: IngestReportResponse
+      additionalProperties: false
+      description: IngestReportResponse reports the outcome. It carries no tenant
+        data.
+    concord.core.v1.TLSReportDay:
+      type: object
+      properties:
+        day:
+          title: day
+          description: The day (midnight UTC).
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        successfulSessions:
+          type:
+            - integer
+            - string
+          title: successful_sessions
+          format: int64
+          description: Successful sessions.
+        failedSessions:
+          type:
+            - integer
+            - string
+          title: failed_sessions
+          format: int64
+          description: Failed sessions.
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.TLSResultCount'
+          title: results
+          description: Per policy and result type.
+      title: TLSReportDay
+      additionalProperties: false
+      description: TLSReportDay is one UTC day of a TLS report summary.
+    concord.core.v1.TLSResultCount:
+      type: object
+      properties:
+        policyType:
+          type: string
+          title: policy_type
+          description: sts, tlsa or no-policy-found.
+        resultType:
+          type: string
+          title: result_type
+          description: |-
+            "success", an RFC 8460 §4.3 result type (for example
+             "certificate-expired"), or "other".
+        sessions:
+          type:
+            - integer
+            - string
+          title: sessions
+          format: int64
+          description: Number of sessions.
+      title: TLSResultCount
+      additionalProperties: false
+      description: TLSResultCount is the sessions of one policy type and result type.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.FeedbackService
+    description: |-
+      FeedbackService reads the deliverability feedback mailbox providers send
+       about a sending domain (docs/DELIVERABILITY.md §7): DMARC aggregate
+       reports (RFC 7489) and SMTP TLS reports (RFC 8460) addressed to the rua
+       addresses of the domain's DNS plan. Summaries are per UTC day (the day a
+       report's period begins); reports are kept 13 months. Reporter-provided
+       text (the reporting organization's name) is untrusted. Scope:
+       analytics:read.
+  - name: concord.core.v1.FeedbackIngestService
+    description: |-
+      FeedbackIngestService takes reports in from the platform's report
+       mailboxes. It is a platform RPC: only the report-ingest service principal
+       (authenticated with the service token CONCORD_REPORTS_TOKEN) may call it:
+       the inbound mail path (Stalwart, PLAN.md Phase 4) for every message to
+       dmarc+<token>@ and tlsrpt+<token>@, and concordctl deliverability
+       import-report for operators. Tenant credentials and the other service
+       tokens are refused.
+
+       The caller never selects a tenant. The core maps a report to its domain
+       through the HMAC token in the recipient address and drops a report whose
+       token is forged or does not name the domain the report is about.

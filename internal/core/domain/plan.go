@@ -29,10 +29,33 @@ type Config struct {
 	TLSRPTRUA string
 	// TTL is the suggested TTL of every record in seconds.
 	TTL uint32
+	// ReportAddresses, when set, gives every domain its own report
+	// addresses: the mailbox of DMARCRUA and TLSRPTRUA gains a per-domain
+	// token (dmarc+<token>@host), which maps the reports to the domain
+	// (feedback.Tokens, CONCORD_REPORT_TOKEN_SECRETS). Nil keeps the shared
+	// addresses.
+	ReportAddresses ReportAddresser
 	// MTASTSEnforceAfter is how long after verification the MTA-STS
 	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); zero
 	// means DefaultMTASTSEnforceAfter.
 	MTASTSEnforceAfter time.Duration
+}
+
+// ReportAddresser derives a domain's report address from a mailbox
+// (implemented by *feedback.Tokens).
+type ReportAddresser interface {
+	// Address returns mailbox with the domain's token added to its local
+	// part.
+	Address(mailbox string, id model.DomainID) string
+}
+
+// reportURI returns the rua URI of uri ("mailto:<mailbox>") for d.
+func (c Config) reportURI(uri string, d model.Domain) string {
+	mailbox, ok := strings.CutPrefix(uri, "mailto:")
+	if c.ReportAddresses == nil || !ok {
+		return uri
+	}
+	return "mailto:" + c.ReportAddresses.Address(mailbox, d.ID)
 }
 
 // DefaultConfig returns the documented defaults.
@@ -115,7 +138,7 @@ func (c Config) Plan(d model.Domain, keys []model.DKIMKey, now time.Time) []mode
 	}
 	out = append(out,
 		rec(model.DNSReturnPath, model.DNSTypeCNAME, returnPathLabel+"."+d.Name, c.ReturnPathHost, true),
-		rec(model.DNSDMARC, model.DNSTypeTXT, dmarcLabel+"."+d.Name, "v=DMARC1; p=none; rua="+c.DMARCRUA, true),
+		rec(model.DNSDMARC, model.DNSTypeTXT, dmarcLabel+"."+d.Name, "v=DMARC1; p=none; rua="+c.reportURI(c.DMARCRUA, d), true),
 	)
 	for i, host := range c.MXHosts {
 		mx := rec(model.DNSMX, model.DNSTypeMX, d.Name, strings.ToLower(strings.TrimSuffix(host, ".")), false)
@@ -125,7 +148,7 @@ func (c Config) Plan(d model.Domain, keys []model.DKIMKey, now time.Time) []mode
 	out = append(out,
 		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+d.Name, mtastsTXT(c.MTASTSPolicy(d, now).ID), false),
 		rec(model.DNSMTASTS, model.DNSTypeCNAME, mtaSTSLabel+"."+d.Name, c.MTASTSHost, false),
-		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.TLSRPTRUA, false),
+		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.reportURI(c.TLSRPTRUA, d), false),
 	)
 	return out
 }

@@ -40,6 +40,12 @@ const usage = `usage:
                                     print KumoMTA's egress sources and pools, or
                                     the per-source warmup limits, from the
                                     inventory
+  concord-core egress blocklist     check every egress IP against
+                                    CONCORD_DNSBL_ZONES now and quarantine the
+                                    listed ones (what the watchdog does)
+  concord-core egress release -ip IP
+                                    return a quarantined IP to warming once no
+                                    blocklist lists it
 `
 
 // runCommand runs a one-shot subcommand and returns the exit code.

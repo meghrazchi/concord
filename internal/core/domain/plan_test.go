@@ -6,7 +6,9 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,4 +91,33 @@ func TestPlanRotationSets(t *testing.T) {
 	require.Len(t, withdrawn, 1)
 	assert.Equal(t, "c202606._domainkey.acme.com", withdrawn[0].Name)
 	assert.Equal(t, dkimValue(model.DKIMRSASHA256, []byte{4}), withdrawn[0].Value)
+}
+
+// tokenAddresser is a ReportAddresser that appends the domain ID.
+type tokenAddresser struct{}
+
+func (tokenAddresser) Address(mailbox string, id model.DomainID) string {
+	local, host, _ := strings.Cut(mailbox, "@")
+	return local + "+" + string(id) + "@" + host
+}
+
+func TestPlanReportAddresses(t *testing.T) {
+	t.Parallel()
+	d := model.Domain{ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com", VerifyToken: "t"}
+	c := Config{
+		DMARCRUA: "mailto:dmarc@dmarc.concord.example", TLSRPTRUA: "mailto:tlsrpt@concord.example",
+		ReportAddresses: tokenAddresser{},
+	}.withDefaults()
+	values := map[model.DNSRecordPurpose]string{}
+	for _, r := range c.Plan(d, nil, time.Unix(0, 0)) {
+		if r.Purpose == model.DNSDMARC || r.Purpose == model.DNSTLSRPT {
+			values[r.Purpose] = r.Value
+		}
+	}
+	assert.Equal(t, "v=DMARC1; p=none; rua=mailto:dmarc+dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V@dmarc.concord.example", values[model.DNSDMARC])
+	assert.Equal(t, "v=TLSRPTv1; rua=mailto:tlsrpt+dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V@concord.example", values[model.DNSTLSRPT])
+
+	// A rua that is not a mailto URI is kept as configured.
+	c.DMARCRUA = "https://reports.example/dmarc"
+	assert.Equal(t, "https://reports.example/dmarc", c.reportURI(c.DMARCRUA, d))
 }

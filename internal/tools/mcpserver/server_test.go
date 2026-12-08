@@ -122,7 +122,8 @@ func TestConformanceListAndCall(t *testing.T) {
 	assert.Equal(t, "concord", init.ServerInfo.Name)
 	assert.Contains(t, init.Instructions, "untrusted_content")
 	assert.Equal(t, []string{
-		"deliverability.health", "domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns",
+		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
+		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns",
 		"messages.get_status", "send.transactional", "suppressions.check", "usage.get",
 	}, toolNames(t, all))
 

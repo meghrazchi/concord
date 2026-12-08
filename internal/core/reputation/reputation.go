@@ -338,6 +338,9 @@ func (s *Service) decide(ctx context.Context, b model.Breaker, delta model.Outco
 			next.State, next.Cause, next.Since = model.BreakerWarning, cause, now
 			return next, true, nil
 		case level == 0 && b.State == model.BreakerWarning:
+			if b.Cause == model.CauseDMARCFailures && now.Before(b.CooldownUntil) {
+				return b, false, nil // an external signal holds until it expires
+			}
 			return s.closed(b, now), true, nil
 		}
 		return b, false, nil
@@ -493,4 +496,34 @@ func (s *Service) Reset(ctx context.Context, subj model.ReputationSubject, exemp
 		}
 		return next, true, nil
 	})
+}
+
+// Warn records an external warning signal on subj until until (the DMARC
+// failures of feedback reports): a closed breaker moves to warning with
+// cause, and a warning of the same cause is extended. It never opens a
+// breaker and leaves a breaker in any other state (a warning of a delivery
+// cause, open, half-open) as it is. Delivery outcomes may still move the
+// breaker on; once until has passed, the next evaluation without a
+// finding closes it.
+func (s *Service) Warn(ctx context.Context, subj model.ReputationSubject, cause model.BreakerCause, until time.Time) error {
+	if err := subj.Validate(); err != nil {
+		return err //nolint:wrapcheck // a validation error
+	}
+	_, err := s.update(ctx, subj, func(b model.Breaker, now time.Time) (model.Breaker, bool, error) {
+		switch {
+		case !until.After(now):
+			return b, false, nil
+		case b.State == model.BreakerClosed:
+			next := b
+			next.State, next.Cause, next.Since, next.CooldownUntil = model.BreakerWarning, cause, now, until
+			return next, true, nil
+		case b.State == model.BreakerWarning && b.Cause == cause && until.After(b.CooldownUntil):
+			next := b
+			next.CooldownUntil = until
+			return next, true, nil
+		default:
+			return b, false, nil
+		}
+	})
+	return err
 }

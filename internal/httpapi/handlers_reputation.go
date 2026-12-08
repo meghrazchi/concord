@@ -70,6 +70,7 @@ var (
 		corev1.BreakerCause_BREAKER_CAUSE_COMPLAINT_RATE:   "complaint_rate",
 		corev1.BreakerCause_BREAKER_CAUSE_VOLUME_SPIKE:     "volume_spike",
 		corev1.BreakerCause_BREAKER_CAUSE_OPERATOR:         "operator",
+		corev1.BreakerCause_BREAKER_CAUSE_DMARC_FAILURES:   "dmarc_failures",
 	}
 )
 

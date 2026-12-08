@@ -112,6 +112,7 @@ type API struct {
 	webhooks     corev1connect.WebhookServiceClient
 	usage        corev1connect.UsageServiceClient
 	reputation   corev1connect.ReputationServiceClient
+	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
 	timeout      time.Duration
 }
@@ -143,6 +144,7 @@ func New(opts Options) (*API, error) {
 		webhooks:     corev1connect.NewWebhookServiceClient(hc, base),
 		usage:        corev1connect.NewUsageServiceClient(hc, base),
 		reputation:   corev1connect.NewReputationServiceClient(hc, base),
+		feedback:     corev1connect.NewFeedbackServiceClient(hc, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(hc, base),
 		timeout:      opts.CoreTimeout,
 	}
@@ -196,6 +198,8 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/domains", a.listDomains},
 		{"GET", "/v1/domains/{id}", a.getDomain},
 		{"GET", "/v1/domains/{id}/dns-plan", a.getDNSPlan},
+		{"GET", "/v1/domains/{id}/dmarc", a.getDMARCSummary},
+		{"GET", "/v1/domains/{id}/tls-reports", a.getTLSReportSummary},
 		{"POST", "/v1/domains/{id}/verify", a.verifyDomain},
 		{"POST", "/v1/domains/{id}/dkim/rotate", a.rotateDKIM},
 		{"POST", "/v1/domains/{id}/dns-connection", a.connectDNSProvider},

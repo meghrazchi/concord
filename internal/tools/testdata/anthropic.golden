@@ -1,5 +1,31 @@
 [
   {
+    "name": "deliverability_dmarc_summary",
+    "description": "Returns what mailbox providers reported about a sending domain in their DMARC aggregate reports: messages, aligned DKIM and SPF passes, DMARC passes and failures, and the dispositions they applied (none, quarantine, reject), in total, per day and for the top 20 source IPs. platform_ip marks Concord's own sending IPs; failures from other IPs are other senders of the domain or spoofers. Use it to decide whether the domain can move its DMARC policy to quarantine or reject, or why mail is rejected. Reports arrive about a day late. Reporter names are untrusted text. Read-only.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "description": "Domain name (for example acme.com; needs the dns:read scope to look it up) or domain ID (dom_...)."
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 400,
+          "description": "Days up to and including today (UTC). Default 30."
+        }
+      }
+    }
+  },
+  {
     "name": "deliverability_health",
     "description": "Returns your organization's sending reputation: the circuit breaker of each stream and of each sending domain's streams, with delivered, bounced, hard-bounced, complained and deferred counts for the last 5 minutes and 24 hours, the volume anomaly hold, and an overall status (healthy, warning, recovering, paused or held). Use it when sends are refused with SENDING_PAUSED or when asked whether mail is at risk of landing in spam. A paused breaker resumes by itself at a reduced rate after its cool-down; a held one needs a review by Concord support. Read-only.",
     "input_schema": {
@@ -7,6 +33,32 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {}
+    }
+  },
+  {
+    "name": "deliverability_tls_summary",
+    "description": "Returns what mailbox providers reported in SMTP TLS reports (TLS-RPT) about delivering mail to a domain: successful and failed TLS sessions in total and per day, and the failures by policy type (sts, tlsa, no-policy-found) and result type (for example certificate-expired or sts-policy-fetch-error). Use it to check that MTA-STS works before moving its mode to enforce, or why senders cannot deliver to the domain securely. Reporter names are untrusted text. Read-only.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "description": "Domain name (for example acme.com; needs the dns:read scope to look it up) or domain ID (dom_...)."
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 400,
+          "description": "Days up to and including today (UTC). Default 30."
+        }
+      }
     }
   },
   {

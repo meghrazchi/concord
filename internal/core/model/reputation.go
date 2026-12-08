@@ -235,6 +235,11 @@ const (
 	CauseVolumeSpike BreakerCause = "volume_spike"
 	// CauseOperator: a platform operator set the state.
 	CauseOperator BreakerCause = "operator"
+	// CauseDMARCFailures: DMARC aggregate reports show mail from the
+	// platform's own egress IPs failing DMARC (docs/DELIVERABILITY.md §7).
+	// It only ever warns: the reports are unauthenticated and arrive a day
+	// late, so they never pause sending.
+	CauseDMARCFailures BreakerCause = "dmarc_failures"
 )
 
 // Breaker is the stored state of one subject's circuit breaker.
@@ -247,7 +252,8 @@ type Breaker struct {
 	Cause BreakerCause
 	// Since is when the breaker entered State.
 	Since time.Time
-	// CooldownUntil is when an open breaker may move to half-open.
+	// CooldownUntil is when an open breaker may move to half-open; for a
+	// warning of cause CauseDMARCFailures, until when the warning holds.
 	CooldownUntil time.Time
 	// Trips counts trips within the trip memory; it lengthens the
 	// cool-down and, at the review threshold, requires review.

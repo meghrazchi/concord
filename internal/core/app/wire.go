@@ -17,6 +17,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/dnsprovider"
 	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/feedback"
 	"github.com/meghrazchi/concord/internal/core/identity"
 	"github.com/meghrazchi/concord/internal/core/idgen"
 	"github.com/meghrazchi/concord/internal/core/message"
@@ -82,6 +83,14 @@ type Core struct {
 	Reputation *reputation.Service
 	// Warmup enforces and advances the egress IP warmup.
 	Warmup *reputation.Warmup
+	// Feedback ingests and summarizes DMARC and TLS reports.
+	Feedback *feedback.Service
+	// FeedbackPurger deletes reports after 13 months; nil when
+	// CONCORD_FEEDBACK_PURGE is false.
+	FeedbackPurger *feedback.Purger
+	// Watchdog checks the egress IPs against DNS blocklists; nil when
+	// CONCORD_DNSBL_ZONES is empty.
+	Watchdog *reputation.Watchdog
 	// queue provisions the queue's streams (nats dispatch); nil otherwise.
 	queue interface {
 		Run(ctx context.Context) error
@@ -123,24 +132,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	doms, err := domain.New(domain.Deps{
-		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
-		IDs: ids, Clock: clk, Audit: rec, Logger: log,
-		Config: domain.Config{
-			SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA,
-			MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
-		},
-		// domain.verified and domain.dns_degraded webhooks when enabled.
-		Events: domainEvents, Meter: d.Meter,
-	})
+	doms, sups, tokens, err := buildDomains(cfg, d, ids, clk, rec, log, domainEvents)
 	if err != nil {
-		return nil, fmt.Errorf("app: domains: %w", err)
-	}
-	sups, err := suppression.New(suppression.Deps{
-		Suppressions: s.Suppressions, Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk, Audit: rec,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("app: suppressions: %w", err)
+		return nil, err
 	}
 	core := &Core{Credentials: creds, Domains: doms}
 	pol, err := core.buildPolicy(cfg, d, reputationEvents(fanout), ids, clk, log)
@@ -187,6 +181,9 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
+	if err := core.addFeedback(cfg, d, &services, tokens, ids, clk, log); err != nil {
+		return nil, err
+	}
 	if err := core.addConsoleServices(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
@@ -626,6 +623,12 @@ func (c *Core) loops() []loop {
 	if c.OAuth != nil {
 		ls = append(ls, loop{"oauth purge", c.OAuth.Run})
 	}
+	if c.FeedbackPurger != nil {
+		ls = append(ls, loop{"feedback purge", c.FeedbackPurger.Run})
+	}
+	if c.Watchdog != nil {
+		ls = append(ls, loop{"dnsbl watchdog", c.Watchdog.Run})
+	}
 	return ls
 }
 
@@ -668,4 +671,40 @@ func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenanc
 		return tenancy.BootstrapResult{}, fmt.Errorf("app: bootstrap: %w", err)
 	}
 	return res, nil
+}
+
+// buildDomains builds the domain service (its DNS plans naming each
+// domain's own report addresses when CONCORD_REPORT_TOKEN_SECRETS is set)
+// and the suppression service. tokens is nil without secrets.
+func buildDomains(cfg Config, d Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
+	events ports.DomainEvents,
+) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, err error) {
+	if tokens, err = cfg.reportTokens(); err != nil {
+		return nil, nil, nil, err
+	}
+	domCfg := domain.Config{
+		SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA,
+		TLSRPTRUA: cfg.DNSTLSRPTRUA, MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
+	}
+	if tokens != nil {
+		domCfg.ReportAddresses = tokens
+	}
+	s := d.Stores
+	doms, err = domain.New(domain.Deps{
+		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
+		IDs: ids, Clock: clk, Audit: rec, Logger: log,
+		Config: domCfg,
+		// domain.verified and domain.dns_degraded webhooks when enabled.
+		Events: events, Meter: d.Meter,
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("app: domains: %w", err)
+	}
+	sups, err = suppression.New(suppression.Deps{
+		Suppressions: s.Suppressions, Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk, Audit: rec,
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("app: suppressions: %w", err)
+	}
+	return doms, sups, tokens, nil
 }

@@ -31,6 +31,8 @@ type Core struct {
 	Usage corev1connect.UsageServiceClient
 	// Reputation reports the sending reputation.
 	Reputation corev1connect.ReputationServiceClient
+	// Feedback reports the DMARC and TLS report summaries.
+	Feedback corev1connect.FeedbackServiceClient
 }
 
 // NewCore builds every client against the Mail Core at baseURL (for example
@@ -50,6 +52,7 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 		Audit:        corev1connect.NewAuditServiceClient(httpClient, baseURL, opts...),
 		Usage:        corev1connect.NewUsageServiceClient(httpClient, baseURL, opts...),
 		Reputation:   corev1connect.NewReputationServiceClient(httpClient, baseURL, opts...),
+		Feedback:     corev1connect.NewFeedbackServiceClient(httpClient, baseURL, opts...),
 	}
 }
 
