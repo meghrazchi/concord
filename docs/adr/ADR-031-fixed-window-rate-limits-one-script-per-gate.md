@@ -39,4 +39,8 @@ The first Valkey driver of `ports.RateLimiter` (`internal/core/ratelimit/valkey`
 ## Verification
 
 - `porttest.RunRateLimiterSuite` runs against both drivers and checks fixed-window semantics.
-- `internal/core/ratelimit/valkey` tests check atomicity, expiry, fail-closed behaviour, the breaker and the refused URL parameters. The integration test runs them against a real Valkey in CI.
+- `internal/platform/ratelimit/valkey` tests check atomicity, expiry, the timeout, the breaker and the refused URL parameters; `internal/core/ratelimit/valkey` runs the contract suite and checks that failures are `model.ErrUnavailable` (fail closed). The integration test runs against a real Valkey in CI.
+
+## Amendment 2026-12-08: one limiter for the core and the edge
+
+The limiter (script, lazy connection, call timeout, breaker, URL rules) moved to `internal/platform/ratelimit/valkey`, which imports nothing from the Mail Core. `internal/core/ratelimit/valkey` is now a thin adapter to `ports.RateLimiter` that maps its errors to model errors. The public edge of concord-api uses the platform limiter directly for its per-address limit, so every edge replica shares one counter per client (THREAT_MODEL T28). The edge calls Valkey rather than a core RPC: the counter is not tenant state (ADR-013 keeps tenant state in the core), and a flood at the public edge must cost one Valkey round trip, not a core call. Its fail mode differs from the core's: when Valkey fails, each edge replica falls back to its own token bucket (not fail-open, not fail-closed) and counts it in `concord_edge_ratelimit_fallback_total`. The edge maps its token bucket (rate r, burst b) to a fixed window of b requests per b/r seconds.

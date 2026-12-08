@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"go.opentelemetry.io/otel/metric"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
@@ -76,6 +77,14 @@ type EdgeOptions struct {
 	// RateLimit is the per-client-address limit; zero uses
 	// DefaultEdgeRateLimit.
 	RateLimit RateLimit
+	// SharedLimiter, when set, holds the per-address counters for every
+	// replica (Valkey, CONCORD_VALKEY_URL), so the limit is per client, not
+	// per client and replica. When it fails the replica's own limiter
+	// decides and concord_edge_ratelimit_fallback_total counts it. Nil
+	// limits per replica only.
+	SharedLimiter SharedLimiter
+	// Meter records the edge's metrics; nil records nothing.
+	Meter metric.Meter
 	// TrustedProxies are the proxies in front of the edge
 	// (CONCORD_TRUSTED_PROXIES), as for the API.
 	TrustedProxies []netip.Prefix
@@ -134,7 +143,11 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 
 	var h http.Handler = http.HandlerFunc(e.route)
 	h = bodyLimit(MaxEdgeBodyBytes, h)
-	h = edgeRateLimit(opts.RateLimit, opts.Now, h)
+	limit, err := newEdgeLimiter(opts.RateLimit, opts.Now, opts.SharedLimiter, opts.Meter)
+	if err != nil {
+		return nil, err
+	}
+	h = edgeRateLimit(limit, h)
 	h = edgeRecoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
 	h = clientAddress(opts.TrustedProxies, h)
@@ -340,25 +353,6 @@ func edgeHeaders(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Permissions-Policy", "interest-cohort=()")
-		next.ServeHTTP(w, r)
-	})
-}
-
-// edgeRateLimit charges every request to its client address (the edge has
-// no credentials) and answers 429 with Retry-After.
-func edgeRateLimit(cfg RateLimit, now func() time.Time, next http.Handler) http.Handler {
-	perIP := newLimiter(cfg, now)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		d := perIP.allow("ip:" + remoteHost(r))
-		h := w.Header()
-		h.Set("RateLimit-Limit", strconv.Itoa(d.limit))
-		h.Set("RateLimit-Remaining", strconv.Itoa(d.remaining))
-		h.Set("RateLimit-Reset", strconv.Itoa(d.resetSecs))
-		if !d.allowed {
-			h.Set("Retry-After", strconv.Itoa(d.retryAfter))
-			edgeText(w, http.StatusTooManyRequests, "Too many requests; slow down.\n")
-			return
-		}
 		next.ServeHTTP(w, r)
 	})
 }

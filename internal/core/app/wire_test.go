@@ -230,9 +230,9 @@ func TestCommands(t *testing.T) {
 	code, _, _ = runCmd(t, nil, "bootstrap", "-nope")
 	assert.Equal(t, 2, code)
 
-	code, _, errOut = runCmd(t, map[string]string{"CONCORD_BLOB_DRIVER": "s3"}, "bootstrap", "-slug", "acme")
+	code, _, errOut = runCmd(t, map[string]string{"CONCORD_KEYS_DRIVER": "openbao"}, "bootstrap", "-slug", "acme")
 	assert.Equal(t, service.ExitRuntime, code)
-	assert.Contains(t, errOut, "CONCORD_BLOB_DRIVER")
+	assert.Contains(t, errOut, "CONCORD_KEYS_DRIVER")
 
 	code, out, errOut = runCmd(t, map[string]string{"CONCORD_KEYS_DRIVER": "memory"}, "bootstrap", "-slug", "acme", "-name", "Acme")
 	require.Equal(t, 0, code, errOut)

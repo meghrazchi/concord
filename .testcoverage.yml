@@ -36,6 +36,9 @@ override:
   # of untrusted reports (docs/THREAT_MODEL.md, docs/DELIVERABILITY.md).
   - path: internal/core/feedback
     threshold: 95
+  # Client-side envelope encryption of stored message content (ADR-011).
+  - path: internal/core/blob/envelope
+    threshold: 95
 
 exclude:
   # Regular expressions matched against module-relative file paths

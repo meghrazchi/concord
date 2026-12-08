@@ -69,7 +69,7 @@ One Hetzner network zone (`eu-central`) across its three locations, with an encr
 | System | What is protected | Method | RPO | RTO | Restore test |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | PostgreSQL (tenant DB, Stalwart DB) | Everything | CloudNativePG: synchronous standby in another zone + continuous WAL archive and daily base backup to off-site object storage | 0 in-region; ≤ 5 min off-site | < 10 s failover; < 30 min PITR | Weekly automated PITR into a scratch cluster, with row-count and checksum assertions |
-| SeaweedFS (raw mail, attachments) | All blobs | Replication `010` across zones + continuous async replication to the off-site bucket (versioned, object-lock 30 days) | ≤ 15 min off-site | < 1 h to serve from off-site | Monthly: restore a random sample of 1,000 objects and verify SHA-256 |
+| SeaweedFS (raw mail, attachments; `CONCORD_BLOB_DRIVER=s3`) | All blobs (client-side encrypted; useless without the KEKs, which are backed up with OpenBao) | Replication `010` across zones + continuous async replication to the off-site bucket (versioned, object-lock 30 days) | ≤ 15 min off-site | < 1 h to serve from off-site | Monthly: restore a random sample of 1,000 objects and verify SHA-256 |
 | NATS JetStream | In-flight messages | R=3 file storage across zones; not backed up off-site (messages are transient; the outbox and the ledger allow replay) | 0 in-region | < 1 min leader election | Nightly chaos test |
 | Valkey | Rate-limit and idempotency state | Replica + AOF `everysec`; not backed up off-site (rebuildable; see idempotency rule in [PLAN.md §3](../PLAN.md#schema-rules-that-apply-to-every-table)) | ≤ 1 s | < 3 s failover | Nightly chaos test |
 | Meilisearch | Search index | Not backed up; rebuilt from Stalwart by `concordctl search reindex` | n/a | Search degraded until reindex (≈ 1 h per 10M messages); mail unaffected | Monthly reindex in staging |
@@ -85,6 +85,18 @@ Rules:
 - Backups are encrypted with a key that the production cluster can write with but not read with (separate restore role).
 - GDPR erasure reaches backups by expiry: backups older than 35 days are deleted, so erased data is gone from every copy within 35 days ([COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights)).
 - **Region loss** (all of `eu-central`, or the Hetzner account): MX records carry a secondary MX at the second provider that accepts and queues mail (store-and-forward only) so inbound mail is deferred, not bounced, while the primary region is rebuilt. Sending resumes once the rebuild completes; SMTP and API clients receive retryable errors in the meantime.
+
+### Object storage (message content)
+
+With `CONCORD_BLOB_DRIVER=s3` the Mail Core keeps raw message content in an S3-compatible bucket (SeaweedFS in-cluster, or AWS S3, R2, MinIO; [ADR-005](./adr/ADR-005-attachment-storage-seaweedfs-and-clamav.md)). Each object is `<org_id>/<sha256(key)[0:2]>/<sha256(key)>` and is encrypted before upload with a per-object data key wrapped by `CONCORD_KEYS_DRIVER` and bound to the organization and key (ADR-011). The bucket therefore holds no readable content and no addresses or subjects.
+
+- **Bucket setup** (as code, never by hand): a dedicated, private bucket with versioning **off** in the primary (the core never overwrites; versions would keep purged bodies), no public access, TLS only (`aws:SecureTransport` deny on AWS). SeaweedFS: create it with `s3.bucket.create -name <bucket>` from the deployment job and give the core an identity limited to that bucket (`Read`, `Write`, `List`). The local stack does this in the `seaweedfs-bucket` job.
+- **Permissions:** the core needs `GetObject`, `PutObject`, `DeleteObject` and `ListBucket` on the bucket only. `ListBucket` matters: without it S3 answers `403` instead of `404` for a missing object, which the core reports as a configuration error rather than "not found".
+- **Lifecycle backstop:** the body purge job ([§6](#message-body-purge)) deletes bodies when their retention ends. As a backstop, add one lifecycle rule that expires every object 100 days after creation (above the 90-day ceiling of [COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule), so it never races the job) and aborts incomplete multipart uploads after 1 day. On SeaweedFS use `s3.configure`/filer TTL (`fs.configure -locationPrefix=/buckets/<bucket>/ -ttl=100d`). An object the backstop removes before the job reaches it is reported as already deleted, which the job accepts.
+- **Credentials:** static keys come from a Secret (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, External Secrets); on AWS prefer IRSA (`eks.amazonaws.com/role-arn` on the core's ServiceAccount, no keys at all). Rotate static keys by creating a second key for the identity, updating the Secret, rolling the core, then deleting the old key; both work in between, so no request fails.
+- **Key rotation:** rotating the KEK (`CONCORD_KEYS_LOCAL_KEKS` with the new key first, or OpenBao Transit) needs no object rewrite: new objects use the new KEK, old objects keep opening as long as the old KEK stays in the keyring. Keep old KEKs at least as long as the longest body retention (90 days) plus the backup retention. Losing a KEK makes every object wrapped by it unreadable (`concord_blob_operation_errors_total{kind="corrupt"}`).
+- **Backups:** replicate the bucket to the off-site bucket of [§3](#3-backup-restore--disaster-recovery) (versioned, object-lock 30 days; the off-site copy may version, since it expires by lock and lifecycle). Restore is a copy back into the primary bucket; objects open only with the matching KEKs, so restore OpenBao first.
+- **Signals:** `concord_blob_operation_duration_seconds{driver="s3",op,result}` and `concord_blob_operation_errors_total{driver="s3",op,kind}` (`unavailable`: the store is down or throttling, sends are refused as retryable; `corrupt`: an object failed authentication, investigate tampering or a lost KEK; `error`: configuration, for example a 403). `/readyz` reports `"blobs":"degraded"` when the bucket cannot be reached; it is advisory, so the core stays in service for everything that does not need content.
 
 ### KumoMTA delivery pipeline
 
@@ -108,10 +120,11 @@ Limits today: delivery results are only as durable as KumoMTA's hook queue (3 da
 
 ### Edge: one-click unsubscribe and MTA-STS
 
-The edge role of concord-api (`edge.enabled` in its chart; [API.md §10](./API.md#10-public-edge-endpoints)) is the only public, unauthenticated surface. It holds no database credentials and reaches only the Mail Core's `EdgeService` (its NetworkPolicy allows egress to the core pods and DNS only).
+The edge role of concord-api (`edge.enabled` in its chart; [API.md §10](./API.md#10-public-edge-endpoints)) is the only public, unauthenticated surface. It holds no database credentials and reaches only the Mail Core's `EdgeService` and Valkey (its NetworkPolicy allows egress to the core pods, the Valkey pods named by `edge.networkPolicy.valkeyName` and DNS only).
 
 | Secret | Held by | Rotation |
 | :--- | :--- | :--- |
+| Edge Valkey URL (`CONCORD_VALKEY_URL`, Secret `concord-edge-valkey`) | the edge | Change the Valkey password with a second ACL user or `requirepass` switch, update the Secret and roll the edge. While a replica cannot authenticate it limits per replica (counted in `concord_edge_ratelimit_fallback_total`) and keeps serving |
 | Edge token (`CONCORD_EDGE_TOKEN`) | concord-core, the edge | Change both together with a rolling restart. In between the edge answers `503` (never `404`), and mailbox providers retry a one-click POST later |
 | Unsubscribe keyring (`CONCORD_UNSUBSCRIBE_SECRETS`) | concord-core | Prepend the new secret and roll the core; new mail is sealed with it and every listed secret still opens old links. Keep an old secret for as long as its mail may be read: at least the marketing body retention (90 days), better a year. Removing it turns its links into `404`; a recipient can still use their mail client's unsubscribe only if the client fetches it again |
 
@@ -131,6 +144,7 @@ Signals:
 
 - `concord_unsubscribe_requests_total{operation,outcome}` (`check` or `unsubscribe`; `valid`, `recorded`, `already`, `unknown`, `error`): a burst of `unknown` is someone guessing tokens (they are rate limited per address and cannot be forged); `error` above zero means the core's store failed and the edge answered `503`.
 - The edge's access log has the route pattern, status and request ID of each request, never the token or the address.
+- `concord_edge_ratelimit_fallback_total{reason}` above zero means Valkey failed and replicas are limiting on their own (a client may then get up to one limit per replica). `/readyz` shows `"ratelimit":"degraded"` (advisory). Restore Valkey; nothing else is needed.
 - Audit: each recorded unsubscribe writes `suppression.unsubscribe` (actor `concord-edge`) in the organization's audit log.
 - MTA-STS lookups run `concord_domain_by_name` (migration `00016`), a `SECURITY DEFINER` function owned by `concord_platform` that returns at most one domain by its exact name and is callable only by `concord_app`. A lookup inside a tenant transaction sees only that tenant's domains.
 

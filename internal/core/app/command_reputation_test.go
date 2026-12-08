@@ -46,10 +46,10 @@ func TestReputationCommands(t *testing.T) {
 	require.Equal(t, 0, code, errOut)
 	assert.Contains(t, out, "org:"+cmdOrg+":transactional is closed\n")
 
-	code, _, errOut = runCmd(t, map[string]string{"CONCORD_BLOB_DRIVER": "s3"}, "reputation", "reset",
+	code, _, errOut = runCmd(t, map[string]string{"CONCORD_KEYS_DRIVER": "openbao"}, "reputation", "reset",
 		"-org", cmdOrg, "-stream", "transactional")
 	assert.Equal(t, service.ExitRuntime, code)
-	assert.Contains(t, errOut, "CONCORD_BLOB_DRIVER")
+	assert.Contains(t, errOut, "CONCORD_KEYS_DRIVER")
 }
 
 func TestEgressCommands(t *testing.T) {
