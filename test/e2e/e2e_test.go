@@ -56,7 +56,11 @@ func load(t *testing.T) env {
 		run:      strconv.FormatInt(time.Now().UnixNano(), 10),
 	}
 	if e.key == "" {
-		t.Skip("CONCORD_E2E_KEY is not set; run scripts/e2e-local.sh")
+		// In CI a skipped suite would pass while testing nothing.
+		if os.Getenv("CI") != "" {
+			t.Fatal("CONCORD_E2E_KEY is not set: run make e2e against the compose stack")
+		}
+		t.Skip("CONCORD_E2E_KEY is not set; run make e2e or scripts/e2e-local.sh")
 	}
 	return e
 }

@@ -295,7 +295,7 @@ Maintenance that can affect customers is announced on the status page 72 h ahead
 - **Signals reviewed monthly** (dashboard `capacity`): PostgreSQL disk and connection headroom, NATS stream bytes, SeaweedFS volume fill, Meilisearch RSS, KumoMTA spool, per-IP daily volume vs warmup cap, node CPU/memory at p95.
 - **Thresholds:** any resource above 70% of its limit for 7 days opens a P3 issue automatically; above 85%, a P2.
 - **Autoscaling limits** (HPA/KEDA max replicas, node pool max) are set to 3× the current peak and reviewed after every 2× growth in volume.
-- **Load model:** `test/load` holds the k6 scenarios used to derive the sizing tiers in [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-reference-infrastructure-sizing-tiers). They are re-run nightly so the published numbers stay true.
+- **Load model:** `test/load` holds the k6 send-path scenarios (`smoke.js` in the merge queue, `full.js` nightly), with the send SLO as thresholds. Rates come from `LOAD_RATE` and `LOAD_DURATION`. On the compose stack the seed organization is on probation, so most nightly sends are refused 429 by quota and the run measures intake latency and the policy path. The sizing tiers in [ARCHITECTURE.md §8](../ARCHITECTURE.md#8-reference-infrastructure-sizing-tiers) need the same scenario against a sized cluster with an organization whose quota covers the run; that has not been done yet.
 - **Cost:** OpenCost exports cost per namespace; the `unit-economics` dashboard shows cost per million messages and per mailbox-month, fed by `usage_daily`.
 
 ### Usage metering

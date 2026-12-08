@@ -132,6 +132,8 @@ fi
 if touches '_test\.go$|^scripts/check-test-handshakes\.sh$'; then
   step "tests never drop a signal (non-blocking sends)" "$root/scripts/check-test-handshakes.sh"
 fi
+# Always: moving or deleting any file can break a reference to it.
+step "every referenced path exists (workflows, Makefile, coverage, compose)" "$root/scripts/check-referenced-paths.sh"
 if touches '(^|/)go\.(mod|sum)$'; then
   step "known vulnerabilities (govulncheck, every module)" "$root/scripts/check-vulns.sh"
 fi

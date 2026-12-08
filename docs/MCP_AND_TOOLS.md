@@ -102,7 +102,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `inbox.create_alias` | `inbox:write` | write | `domain`, `local_part` (`*` for the catch-all), `targets[]` (1–20 of the organization's mailboxes), `confirm?`, `idempotency_key?` | the new alias. A catch-all (`*`) needs the user's confirmation: it captures every unknown address of the domain |
 | `campaigns.create_draft` | `campaign:draft` | write | `name`, `template_slug`, `audience_id` | `campaign_id` (requires human approval in console to send) |
 
-Schemas are generated from `proto/concord/core/v1` and checked as golden files in CI.
+Schemas are written by hand in `internal/tools` and checked as golden files (`internal/tools/testdata`) in CI. Deriving them from `proto/concord/core/v1` is planned (PLAN.md Phase 5).
 
 The `inbox.*` tools resolve a domain name through the DNS service, which needs `dns:read`; a token with only the `inbox` scopes passes the `dom_` ID instead.
 
