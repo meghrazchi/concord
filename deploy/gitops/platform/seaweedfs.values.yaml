@@ -1,6 +1,7 @@
 # SeaweedFS: message content of the Mail Core (CONCORD_BLOB_DRIVER=s3,
-# docs/OPERATIONS.md "Object storage"). Objects are encrypted by the core
-# before upload. Replication across the three zones.
+# docs/OPERATIONS.md "Object storage"; objects are encrypted by the core
+# before upload) and the log and trace stores of Loki and Tempo.
+# Replication across the three zones.
 global:
   seaweedfs:
     # mTLS between master, volume and filer (the chart's own cert-manager
@@ -24,12 +25,23 @@ filer:
     # OpenBao (concord-platform dataSecrets seaweedfs-s3-config).
     enableAuth: true
     existingConfigSecret: seaweedfs-s3-config
-    # The bucket is code, never created by hand. The TTL is the lifecycle
-    # backstop above the 90-day retention ceiling (the body purge job deletes
-    # bodies first).
+    # The buckets are code, never created by hand. concord-blobs: the TTL is
+    # the lifecycle backstop above the 90-day retention ceiling (the body
+    # purge job deletes bodies first).
     createBuckets:
       - name: concord-blobs
         anonymousRead: false
         ttl: 100d
+      # Loki's chunks and index (identity loki, limited to this bucket; keys
+      # concord/monitoring/loki-s3). The compactor deletes logs after 30
+      # days; the TTL is the backstop.
+      - name: concord-loki
+        anonymousRead: false
+        ttl: 35d
+      # Tempo's blocks (identity tempo, keys concord/monitoring/tempo-s3).
+      # The compactor deletes traces after 14 days; the TTL is the backstop.
+      - name: concord-tempo
+        anonymousRead: false
+        ttl: 21d
 s3:
   tlsSecret: seaweedfs-s3-tls

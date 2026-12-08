@@ -26,3 +26,23 @@ metadata:
     concord.io/trust-internal-ca: "true"
   annotations:
     argocd.argoproj.io/sync-options: Delete=false
+{{- with .Values.monitoringNamespace }}
+---
+# The observability namespace. Enforcement stays at "privileged" for the
+# OpenTelemetry agent (hostPath /var/log/pods, root); "restricted" is audited
+# and warned on, so any other pod that falls short of it shows up.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ . }}
+  labels:
+    app.kubernetes.io/part-of: concord
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    concord.io/trust-internal-ca: "true"
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+{{- end }}

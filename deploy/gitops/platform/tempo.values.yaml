@@ -1,0 +1,142 @@
+# Grafana Tempo (ADR-024), microservices mode on Tempo 2.10: distributors
+# behind tempo-distributor:4317 (OTLP gRPC from the OpenTelemetry gateway,
+# deploy/observability/collector/gateway.yaml), three ingesters (replication
+# factor 3), queriers and query frontends behind
+# tempo-query-frontend:3200 (Grafana), and a compactor that enforces the
+# retention. Blocks go to the concord-tempo bucket of SeaweedFS.
+#
+# Tempo 3 (chart 3.x and later) replaces the ingesters with a Kafka-backed
+# write path; this platform runs no Kafka-compatible broker, so the chart is
+# held on the 2.x line (docs/DEPLOYMENT.md §4, observability backends).
+#
+# Traces are kept 14 days (docs/COMPLIANCE.md §3): the compactor deletes
+# older blocks; the bucket's TTL in seaweedfs.values.yaml is the backstop.
+fullnameOverride: tempo
+
+tempo:
+  image:
+    # The latest 2.10 patch release (the chart's appVersion is 2.10.7).
+    tag: "2.10.10"
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    readOnlyRootFilesystem: true
+    seccompProfile:
+      type: RuntimeDefault
+  podSecurityContext:
+    fsGroup: 1000
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+
+# No usage reports to Grafana Labs.
+reportingEnabled: false
+
+# Every component reads the S3 credentials from the tempo-s3 Secret
+# (ExternalSecret of OpenBao concord/monitoring/tempo-s3), expanded at start,
+# and trusts the concord-internal CA of the SeaweedFS S3 port.
+global:
+  extraArgs: [-config.expand-env=true]
+  extraEnv:
+    - {name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/concord-ca}
+  extraEnvFrom:
+    - secretRef: {name: tempo-s3}
+defaults:
+  extraVolumes:
+    - name: concord-ca
+      configMap: {name: concord-internal-ca}
+  extraVolumeMounts:
+    - {name: concord-ca, mountPath: /etc/concord-ca, readOnly: true}
+
+storage:
+  trace:
+    backend: s3
+    s3:
+      bucket: concord-tempo
+      endpoint: seaweedfs-filer.concord-data.svc:8443
+      region: us-east-1
+      forcepathstyle: true
+      insecure: false
+      access_key: ${TEMPO_S3_ACCESS_KEY_ID}
+      secret_key: ${TEMPO_S3_SECRET_ACCESS_KEY}
+
+traces:
+  otlp:
+    grpc:
+      enabled: true
+
+distributor:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+ingester:
+  replicas: 3
+  persistence:
+    enabled: true
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+  topologySpreadConstraints: |
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          {{- include "tempo.selectorLabels" (dict "ctx" . "component" "ingester") | nindent 6 }}
+querier:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+queryFrontend:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+compactor:
+  replicas: 1
+  config:
+    compaction:
+      block_retention: 336h
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+# The memcached cache is for far larger installations; the gateway and the
+# metrics generator are not used (Grafana reads the query frontend, the
+# collector writes to the distributors).
+memcached:
+  enabled: false
+cache:
+  caches: []
+metricsGenerator:
+  enabled: false
+gateway:
+  enabled: false
+
+# vmagent scrapes Tempo through ServiceMonitors (converted by the
+# VictoriaMetrics operator).
+metaMonitoring:
+  serviceMonitor:
+    enabled: true

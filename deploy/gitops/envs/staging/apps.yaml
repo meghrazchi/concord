@@ -32,6 +32,10 @@ enabled:
   otel-gateway: true
   prometheus-blackbox-exporter: true
   concord-observability: true
+  victoria-metrics: true
+  loki: true
+  tempo: true
+  grafana: true
   argo-cd: true
   cert-manager: true
   trust-manager: true

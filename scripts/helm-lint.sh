@@ -13,7 +13,17 @@
 #     schemas plus a CRD catalog pinned by commit; a kind without a schema
 #     fails), and every pod template rendered for an environment goes
 #     through the admission policies in deploy/policies with the kyverno CLI.
-#  4. Settings that must agree across charts are compared per environment
+#  4. Every upstream platform chart of an environment is rendered with its
+#     values (pinned version, from its repository), and every in-cluster
+#     address anything in the environment names (collector exporters,
+#     canary analyses, KEDA triggers, Grafana datasources, vmalert's
+#     notifiers, S3 endpoints, probes) must be a Service some chart or
+#     operator object of that environment renders, on a port it serves
+#     (scripts/check-endpoints.sh). Alertmanager's rendered configuration
+#     passes amtool, routes P1, P2, P3 and the Watchdog to their receivers,
+#     and every receiver file it reads is a key of a mounted ExternalSecret.
+#     Every committed Grafana dashboard is provisioned as a ConfigMap.
+#  5. Settings that must agree across charts are compared per environment
 #     (CONCORD_ENV, OAuth resource and issuer, unsubscribe base URL, PROXY
 #     protocol peers), and with deploy/infra of the environment: the egress
 #     inventory deploy/infra allocates, the nodes subnet, the load
@@ -22,7 +32,8 @@
 #     exist.
 #
 # One script for preflight, `make helm-check` and CI. Tools: helm, plus
-# kubeconform, yq and kyverno at the versions scripts/hooks/tool.sh pins.
+# kubeconform, yq, kyverno and amtool at the versions scripts/hooks/tool.sh
+# pins. Rendering the upstream charts needs their repositories (network).
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
@@ -123,9 +134,11 @@ check_network() { # check_network <env> <apps.yaml> <infra env dir>
 # --- platform pins ------------------------------------------------------------
 # Every upstream chart is pinned to one exact version (Dependabot does not
 # update versions held in Application values, so a range would float).
-while IFS=$'\t' read -r name version; do
-  [[ "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "deploy/gitops/apps/values.yaml: platform.$name.version '$version' is not one exact version"
-done < <(yq -N '.platform | to_entries | .[] | [.key, (.value.version // "")] | @tsv' deploy/gitops/apps/values.yaml)
+"$root/scripts/check-chart-pins.sh" || fail "an upstream chart is not pinned (above)"
+
+# --- operator UI access ---------------------------------------------------------
+# SSO admits only the listed groups; no fallback role for everyone else.
+"$root/scripts/check-sso-access.sh" || fail "single sign-on admits accounts outside the allowed groups (above)"
 
 # --- observability wiring shared by every environment ------------------------
 # The blackbox exporter runs the module set probes.yaml declares.
@@ -160,11 +173,14 @@ for envdir in deploy/gitops/envs/*/; do
 
   # Kustomize Applications (deploy/gitops/observability per environment),
   # built the way Argo CD builds them.
-  while IFS= read -r kpath; do
+  endpoints="$work/$env-endpoints"; mkdir -p "$endpoints"
+  cp "$apps" "$endpoints/$(yq '.argocdNamespace // "platform"' deploy/gitops/apps/values.yaml)@concord-root.yaml"
+  while IFS=$'\t' read -r kname kpath kns; do
     [[ -n "$kpath" ]] || continue
     kout="$work/$env-$(basename "$kpath").yaml"
     if "$tool" kustomize build --load-restrictor LoadRestrictionsNone "$kpath" >"$kout"; then
       conform "$env/$kpath" "$kout"
+      cp "$kout" "$endpoints/$kns@$kname.yaml"
       # Every rule, probe and scrape object of deploy/observability is
       # deployed, once and under its own name: a new file left out of the
       # kustomization, or two objects with one name, would silently drop
@@ -180,10 +196,16 @@ for envdir in deploy/gitops/envs/*/; do
         same "Probe concord-${probe%%:*} target and apps.yaml hosts" \
           "$(yq -N "select(.kind == \"Probe\" and .metadata.name == \"concord-${probe%%:*}\") | .spec.targets.staticConfig.static[0]" "$kout")" "${probe#*:}"
       done
+      # Every committed dashboard reaches Grafana: one ConfigMap labelled for
+      # its sidecar holds each deploy/observability/dashboards/*.json.
+      same "deploy/observability/dashboards and the grafana_dashboard ConfigMaps of $kpath" \
+        "$(find deploy/observability/dashboards -name '*.json' -exec basename {} \; | sort | tr '\n' ' ')" \
+        "$(yq -N 'select(.kind == "ConfigMap" and .metadata.labels.grafana_dashboard == "1") | .data | keys | .[]' "$kout" | sort | tr '\n' ' ')"
     else
       fail "kustomize build failed: $env/$kpath"
     fi
-  done < <(yq -N 'select(.kind == "Application" and .spec.source.kustomize != null) | .spec.source.path' "$apps")
+  done < <(yq -N 'select(.kind == "Application" and .spec.source.kustomize != null)
+      | [.metadata.name, .spec.source.path, .spec.destination.namespace] | @tsv' "$apps")
 
   # deploy/infra of this environment, when it has one (dev does not).
   infra="deploy/infra/envs/$env"
@@ -218,6 +240,7 @@ for envdir in deploy/gitops/envs/*/; do
       fail "helm template failed: $env/$name"; continue
     fi
     conform "$env/$name" "$out"
+    cp "$out" "$endpoints/$ns@$name.yaml"
     # Admission sees pods, not their controllers: lift each pod template
     # into a Pod in the destination namespace for the kyverno CLI.
     yq 'select(.kind == "Deployment" or .kind == "Rollout" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Job")
@@ -238,6 +261,30 @@ for envdir in deploy/gitops/envs/*/; do
   elif ! grep -q "to $expected resource(s)" "$work/kyverno.out"; then
     fail "kyverno did not evaluate all $expected pods for $env"; cat "$work/kyverno.out" >&2
   fi
+
+  # Upstream platform charts as Argo CD renders them: the pinned chart from
+  # its repository, the Application's value files (the per-environment one
+  # only when it exists) and its valuesObject. Their objects join the
+  # environment's inventory for the address and Alertmanager checks.
+  # shellcheck disable=SC2016 # $values is Argo CD's placeholder, not a shell variable
+  while IFS=$'\t' read -r name repo chart version ns; do
+    [[ -n "$name" ]] || continue
+    sel="select(.kind == \"Application\" and .metadata.name == \"$name\")"
+    args=()
+    while IFS= read -r vf; do
+      [[ -n "$vf" && -e "$vf" ]] && args+=(-f "$vf")
+    done < <(yq -N "$sel | .spec.sources[0].helm.valueFiles[]? | sub(\"^\\\$values/\"; \"\")" "$apps")
+    yq "$sel | .spec.sources[0].helm.valuesObject // {}" "$apps" >"$work/vo.yaml"
+    ref=("$chart" --repo "$repo")
+    [[ "$repo" == oci://* ]] && ref=("${repo%/}/$chart")
+    if ! helm template "$name" "${ref[@]}" --version "$version" --namespace "$ns" --kube-version "$k8s_version" \
+        ${args[@]+"${args[@]}"} -f "$work/vo.yaml" >"$endpoints/$ns@$name.yaml" 2>"$work/up.err"; then
+      fail "helm template failed: $env/$name ($chart $version from $repo)"; cat "$work/up.err" >&2
+    fi
+  done < <(yq -N 'select(.kind == "Application" and .spec.sources != null)
+      | [.metadata.name, .spec.sources[0].repoURL, .spec.sources[0].chart, .spec.sources[0].targetRevision, .spec.destination.namespace] | @tsv' "$apps")
+  "$root/scripts/check-endpoints.sh" --allow scripts/endpoint-allowlist.txt --env "$env" "$endpoints" || fail "$env: an in-cluster address names no rendered Service (above)"
+  "$root/scripts/check-alertmanager.sh" "$endpoints" || fail "$env: Alertmanager configuration (above)"
 
   # Settings several charts must agree on, read from the rendered pods.
   envval() { # envval <workload> <VAR>

@@ -65,6 +65,15 @@ networkPolicy:
 # Namespace of the data stores (CloudNativePG, NATS, Valkey, ...).
 dataNamespace: concord-data
 
+# Namespace of the observability stack (OpenTelemetry collectors,
+# VictoriaMetrics, Loki, Tempo, Grafana, Alertmanager; deploy/gitops). Its
+# ExternalSecrets (S3 credentials, Alertmanager receivers, Grafana SSO) read
+# the store too. The OpenTelemetry agent reads pod logs from a hostPath as
+# root, so the namespace cannot enforce more than the "privileged" Pod
+# Security Standard; it audits and warns against "restricted", which every
+# other pod in it meets (docs/DEPLOYMENT.md §4).
+monitoringNamespace: monitoring
+
 # Internal CA (cert-manager): issues the data stores' server certificates.
 # trust-manager publishes its certificate as the ConfigMap
 # concord-internal-ca (key ca.crt) in every namespace labelled
@@ -103,7 +112,9 @@ dataSecrets:
     remoteKey: concord/data/valkey
     keys: {default: default_password, concord-core: core_password, concord-edge: edge_password, sentinel: sentinel_password}
   # SeaweedFS S3 identities (JSON): concord-core may read, write, list and
-  # delete in concord-blobs only; its keys are concord/core/s3.
+  # delete in concord-blobs only; its keys are concord/core/s3. loki and
+  # tempo likewise in concord-loki and concord-tempo only (keys
+  # concord/monitoring/loki-s3 and tempo-s3).
   seaweedfs-s3-config:
     remoteKey: concord/data/seaweedfs
     keys: {seaweedfs_s3_config: s3_config}

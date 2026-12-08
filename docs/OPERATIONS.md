@@ -13,8 +13,31 @@ This guide covers what happens after deployment: who is paged, what they do, how
 | **P3** | Slow burn, capacity warning, certificate within 14 days of expiry | Ticket, handled in the next working day | Issue tracker |
 
 - Alerts come only from SLO burn rates (Sloth), the deliverability checks, and a short list of cause-based alerts in [SECURITY_AND_OBSERVABILITY.md Part II §4](../SECURITY_AND_OBSERVABILITY.md#4-golden-signals-prometheus-metrics--alerting-matrix). An alert without a `runbook_url` fails CI ([Alerts, SLOs and dashboards](#alerts-slos-and-dashboards-as-code)).
-- The rota, escalation policy, and alert routing are managed by OpenTofu (`deploy/infra/oncall/`) once the paging vendor is chosen (bootstrap step 9); the module is created with that vendor's provider and does not exist yet. Until then the rota lives in the vendor's console and its export is attached to the bootstrap record. The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
-- A dead-man's-switch alert fires continuously to an external heartbeat service. If the monitoring stack itself dies, the heartbeat service pages.
+- Alertmanager's routing by priority is in `deploy/gitops` ([Where alerts go](#where-alerts-go)). The rota and escalation policy are managed by OpenTofu (`deploy/infra/oncall/`) once the paging vendor is chosen (bootstrap step 9); the module is created with that vendor's provider and does not exist yet. Until then the rota lives in the vendor's console and its export is attached to the bootstrap record. The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
+- A dead-man's-switch alert (`Watchdog`) fires continuously to an external heartbeat service. If the monitoring stack itself dies, the heartbeat service pages.
+
+### Where alerts go
+
+vmalert (two replicas) evaluates every `PrometheusRule` of `deploy/observability` and sends to all three Alertmanager replicas, which deduplicate through gossip, so each notification goes out once while any replica lives. The routing is code: `alertmanager.config` in `deploy/gitops/platform/victoria-metrics.values.yaml` ([DEPLOYMENT.md §4](./DEPLOYMENT.md#observability-backends)).
+
+| Alert | Receiver | Destination |
+| :--- | :--- | :--- |
+| `Watchdog` (always firing) | `heartbeat` | The external heartbeat check, every minute; it pages when the pings stop ([monitoring-down.md](./runbooks/monitoring-down.md)) |
+| `priority="P1"` | `page-p1` | The pager (primary, escalating to secondary) and the incident channel, repeated hourly |
+| `priority="P2"` | `page-p2` in business hours (Monday to Friday, 07:00 to 17:00 UTC), `ticket` otherwise | The pager; the issue tracker |
+| `priority="P3"` | `ticket` | The issue tracker, repeated daily |
+| No priority: `severity="critical"` / anything else | `page-p1` / `ticket` | Every Concord alert has a priority (checked in CI); this catches anything else |
+
+Inhibitions: `ConcordServiceDown` for a job silences that job's other alerts (instances, restarts), its SLO burns (`sloth_service`) and its synthetic probe; `ConcordPostgresDown` silences `ConcordPostgresReplicationLag`; a critical alert silences the warning of the same alert (Sloth's page and ticket windows). Grafana shows Alertmanager as a datasource for silences.
+
+Receiver URLs are never in Git. Each is a file of the `alertmanager-receivers` Secret (ExternalSecret of OpenBao `concord/monitoring/alertmanager`, keys `pager_url`, `incident_chat_url`, `ticket_url`, `heartbeat_url`) mounted at `/etc/vm/secrets/alertmanager-receivers/` and read with `url_file`, so a rotation is a change in OpenBao only (ESO refreshes within the hour; the config reloader picks the file up).
+
+**Adding a receiver** (a new team channel, a second pager):
+
+1. Write its URL into OpenBao under `concord/monitoring/alertmanager` (a new property).
+2. In `deploy/gitops/observability/externalsecrets.yaml`, add a `data` entry for that property to `alertmanager-receivers`.
+3. In `victoria-metrics.values.yaml`, add the receiver (`webhook_configs` with `url_file: /etc/vm/secrets/alertmanager-receivers/<key>`, or the vendor's `*_file` field) and a route with its matchers; keep the Watchdog route first.
+4. Run `make helm-check`. `scripts/check-alertmanager.sh` fails when amtool rejects the configuration, when the Watchdog, P1, P2 or P3 no longer reach their receivers, or when a receiver reads a file that no mounted ExternalSecret writes; extend its route table when the policy above changes, in the same pull request as this section.
 
 ### Alerts, SLOs and dashboards (as code)
 
@@ -133,7 +156,7 @@ One Hetzner network zone (`eu-central`) across its three locations, with an encr
 | OpenBao | Secrets, Transit keys | Raft snapshots every hour to off-site storage, encrypted with an age key held offline; auto-unseal via the seal OpenBao (Transit), whose own unseal shares are held by 3 of 5 people | ≤ 1 h | < 30 min | Quarterly restore into a scratch cluster |
 | KEKs (OpenBao Transit) | Root of all envelope encryption | Part of the OpenBao raft snapshots above; key deletion disabled (`deletion_allowed=false`); a standby OpenBao in the DR region restores the latest snapshot daily | ≤ 1 h | < 30 min | Quarterly decrypt test from the DR region |
 | Cluster state | Everything else | Git (Argo CD, OpenTofu, DNSControl); OpenTofu state in a versioned bucket | 0 | Region rebuild < 4 h | Twice-yearly full rebuild drill |
-| Observability data | Metrics, logs, traces | Not backed up; 30 d logs, 13 months metrics, 14 d traces | n/a | n/a | — |
+| Observability data | Metrics, logs, traces | Not backed up; replicated in-region (VictoriaMetrics replication factor 2, Loki and Tempo 3 on SeaweedFS); 30 d logs, 13 months metrics, 14 d traces | n/a | n/a | — |
 
 Rules:
 
@@ -259,6 +282,7 @@ Maintenance that can affect customers is announced on the status page 72 h ahead
 ## 5. Access, break-glass & staff actions
 
 - **Normal operation needs no cluster access.** Changes go through Git; diagnosis goes through Grafana.
+- **Grafana** signs in through SSO and admits only three groups: `concord-observers` (read), `concord-oncall` (also silence and explore), and `concord-admins` (administer). Any other account is refused, even when the identity provider authenticates it.
 - **Read-only cluster access** is granted per engineer by OIDC group, for 8 h at a time, and is logged.
 - **Break-glass:** a sealed cluster-admin credential lives in OpenBao. Reading it requires two approvers, pages the whole team, expires after 1 h, and triggers a mandatory review. Talos has no SSH; node access is the Talos API with the same controls.
 - **Customer data:** staff see tenant data only through the staff console with a `staff_access_grants` row (reason, ticket, ≤ 4 h, read-only by default). The tenant sees these entries in its own audit log ([ADR-026](./adr/ADR-026-platform-admin-plane-and-abuse-desk.md)).
