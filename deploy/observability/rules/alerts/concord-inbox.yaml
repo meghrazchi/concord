@@ -1,0 +1,78 @@
+# Cause-based alerts for concord-inbox: the reconciler that applies the core's
+# desired mailbox state to Stalwart, and the MTA hook that scans inbound mail,
+# delivers inbound routes and forwards DMARC and TLS reports.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-inbox
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-inbox
+      rules:
+        - alert: ConcordInboxReconcileStalled
+          # Lag is the time since the last complete pass; the default
+          # interval is 15s, so 15 minutes means passes keep failing.
+          expr: max(concord_inbox_reconcile_lag_seconds) > 900
+          for: 5m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: The inbox reconciler has not completed a pass for over 15 minutes; mailbox changes are not reaching Stalwart.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md
+        - alert: ConcordInboxReconcileErrors
+          expr: sum by (op) (increase(concord_inbox_reconcile_errors_total{class!="limited"}[30m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The inbox reconciler keeps failing at {{ $labels.op }}.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md
+        - alert: ConcordInboxDeleteLimitReached
+          # The reconciler refuses more deletes per pass than
+          # CONCORD_INBOX_RECONCILE_MAX_DELETES: a guard against an empty or
+          # wrong desired state wiping mailboxes.
+          expr: sum(increase(concord_inbox_reconcile_errors_total{class="limited"}[15m])) > 0
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: The inbox reconciler held back deletes above its per-pass limit; check the desired state before raising it.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md
+        - alert: ConcordInboxHookTempfailing
+          # Every tempfail defers a sender; scan, core and report errors.
+          expr: |
+            sum(rate(concord_inbox_hook_verdicts_total{verdict="tempfail"}[5m]))
+              / sum(rate(concord_inbox_hook_verdicts_total[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: More than 5% of inbound messages are deferred by the inbox hook.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md
+        - alert: ConcordInboxRouteDeliveriesFailing
+          # Transport failures across all routes; one customer's endpoint
+          # answering errors shows as outcome="rejected" and is theirs.
+          expr: |
+            sum(rate(concord_inbox_route_deliveries_total{outcome="failed"}[15m]))
+              / sum(rate(concord_inbox_route_deliveries_total[15m])) > 0.5
+          for: 30m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Over half of inbound route deliveries fail in transport.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md
+        - alert: ConcordInboxReportsRetrying
+          expr: sum by (kind) (increase(concord_inbox_reports_forwarded_total{outcome="retry"}[1h])) > 10
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Inbound {{ $labels.kind }} reports keep failing to reach the core and are being deferred.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md
