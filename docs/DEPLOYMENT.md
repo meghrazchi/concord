@@ -46,7 +46,8 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | `concord-mail` | KumoMTA StatefulSet, Stalwart StatefulSet (hostNetwork) | `mail` (tainted `concord.io/mail=true:NoSchedule`) |
 | `concord-data` | CloudNativePG, NATS, Valkey, SeaweedFS, Meilisearch, ClamAV | `data` |
 | `platform` | Argo CD, Argo Rollouts, cert-manager, trust-manager, ESO, OpenBao, Kyverno, KEDA, Traefik, Istio ambient, Unbound | `app` |
-| `observability` | OTel Collector, VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Alertmanager | `app` |
+| `monitoring` | OTel Collector agent (DaemonSet) and gateway, blackbox exporter, the rules, probes and PodMonitor of `deploy/observability`; VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Alertmanager (not in `deploy/gitops` yet) | `app` |
+| `kube-system` | Cilium, Hetzner cloud controller manager | every node |
 
 ### Repository layout
 
@@ -57,10 +58,11 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | `deploy/charts/concord-platform` | Cluster-wide pieces of the `concord` environment: the OpenBao `ClusterSecretStore`, ACME and internal-CA `ClusterIssuer`s, trust-manager `Bundle`, the `concord` and `concord-data` namespaces, default-deny NetworkPolicy and the canary `ClusterAnalysisTemplate`s |
 | `deploy/gitops/apps` | App of apps (`concord-apps` chart). One `Application` per platform component (upstream chart pinned by version, values from `deploy/gitops/platform/`) and per Concord chart. Hosts, OAuth and `CONCORD_ENV` are set here once per environment and handed to every chart that needs them |
 | `deploy/gitops/envs/<env>/` | `apps.yaml` (environment, hosts, OAuth flags, enabled components), one values file per chart with the image **digest** (rewritten by `scripts/gitops-bump.sh`), the egress inventory, and optional `platform/<component>.values.yaml` overrides |
-| `deploy/gitops/bootstrap/<env>.yaml` | The one `Application` applied by hand when a cluster is created (`concord-root`); everything else follows from Git |
+| `deploy/gitops/observability` | Kustomize base deploying `deploy/observability` into `monitoring` (rules, probes, PodMonitor, the collector configs as ConfigMaps), with the agent's TLS overlay and certificate, the gateway's headless Service, RBAC and NetworkPolicies. `envs/<env>/observability` patches the probe targets per environment. Argo CD builds it with `--load-restrictor LoadRestrictionsNone` |
+| `deploy/gitops/bootstrap/<env>.yaml` | The one `Application` applied by hand when a cluster is created (`concord-root`); everything else follows from Git. Before it: `helm install` Cilium and the Hetzner cloud controller with `deploy/gitops/platform/{cilium,hcloud-ccm}.values.yaml` (no node is Ready without them) and create `kube-system/hcloud` (key `token`); Argo CD adopts both releases and ESO then keeps the token in sync from OpenBao |
 | `deploy/policies` | Kyverno admission policies, also synced by Argo CD |
 
-Sync waves order the platform: namespaces, CRDs and controllers first, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, then `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp` and `concord-worker` (wave 1) and `concord-mcp` (wave 2).
+Sync waves order the platform: Cilium and the cloud controller, then namespaces, CRDs and controllers, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, then `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp` and `concord-worker` (wave 1) and `concord-mcp` (wave 2).
 
 ### Per-service chart defaults
 
@@ -130,7 +132,16 @@ steps:
   - setWeight: 100
 ```
 
-The `ClusterAnalysisTemplate`s (`deploy/charts/concord-platform`) query VictoriaMetrics for the canary pods only (pod name prefix and `rollouts-pod-template-hash`): error rate at most `rollout.analysis.maxErrorRate` (1%; smtp 2% of 4xx replies) and p99 latency at most `rollout.analysis.maxP99Seconds` (core 0.25 s, api 0.5 s, mcp 2 s, smtp DATA 5 s). Each chart names its own request metric and error matcher. **An empty result fails the analysis**, so a canary without metrics never promotes. The HTTP and RPC servers do not yet export request metrics, so analysis is turned off in dev (`rollout.analysis.enabled: false`) and the canary pauses (2 min at 5%) instead; staging and prod need that instrumentation before the first release.
+The `ClusterAnalysisTemplate`s (`deploy/charts/concord-platform`) query VictoriaMetrics for the canary pods only (pod name prefix and `rollouts-pod-template-hash`): error rate at most `rollout.analysis.maxErrorRate` and p99 latency at most `rollout.analysis.maxP99` (in the metric's unit). Each chart names its metrics and filters:
+
+| Chart | Requests and latency | Errors | p99 limit |
+| :--- | :--- | :--- | :--- |
+| concord-core | `rpc_server_duration_milliseconds` (otelconnect), without `DeliveryService`, `DeliveryEventService` and the streaming `SubmitMessage` in the latency | `rpc_connect_rpc_error_code` unknown, internal, unavailable, data_loss | 250 ms |
+| concord-api | `http_server_request_duration_seconds` | `http_response_status_code` 5xx | 0.5 s |
+| concord-mcp | `http_server_request_duration_seconds`, latency of POSTs only (a GET on `/mcp` is a stream) | 5xx | 2 s |
+| concord-smtp | `concord_smtp_messages_total`, `concord_smtp_data_duration_seconds` | `code_class="4xx"` (2%) | 5 s |
+
+**No data never passes.** A query without series, or a window without requests (NaN), meets neither the success nor the failure condition: the measurement is Inconclusive, and more than `analysis.inconclusiveLimit` (1) of them pause the Rollout for a person to promote or abort. The HTTP and RPC server metrics arrive with the server telemetry change; until then staging and prod canaries pause at their first analysis, and dev runs without analysis (a 2 min pause at 5%).
 A failed analysis aborts and rolls back automatically, and the release PR is annotated.
 KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a time by a `concordctl ops roll` Job that **drains** the node first (KumoMTA: suspend the ready queue and let the spool flush; Stalwart: remove from MX rotation via weight).
 
@@ -185,7 +196,7 @@ KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a ti
 
 ### Ingress
 
-Traefik (Hetzner Load Balancer, PROXY protocol) terminates HTTPS. Each chart's Ingress gets a cert-manager `Certificate` per host (ACME HTTP-01, `letsencrypt`) and a Traefik `Middleware` with a per-client rate limit and a request-body limit:
+Traefik terminates HTTPS behind the ingress load balancer of `deploy/infra` (NodePorts 30080 and 30443, `externalTrafficPolicy: Local`, PROXY protocol trusted from exactly the balancer's private address, `apps.yaml` `network.loadBalancers.ingress`). Each chart's Ingress gets a cert-manager `Certificate` per host (ACME HTTP-01, `letsencrypt`) and a Traefik `Middleware` with a per-client rate limit and a request-body limit:
 
 | Host | Paths | Service | Limit |
 | :--- | :--- | :--- | :--- |
@@ -194,11 +205,13 @@ Traefik (Hetzner Load Balancer, PROXY protocol) terminates HTTPS. Each chart's I
 | `mcp.<domain>` | `/mcp`, `/.well-known/oauth-protected-resource`, `/v1/tools` | concord-mcp | streaming, no buffering |
 | `unsub.<domain>`, `edge.hosts.mtaSTS` | `/` | concord-api-edge | 20 req/s, burst 40, 64 KiB body |
 
-The submission listener (`concord-smtp`) is a `LoadBalancer` Service with `externalTrafficPolicy: Local`; its certificate uses ACME DNS-01 (`letsencrypt-dns01`).
+The submission listener (`concord-smtp`) is a `NodePort` Service (30465, 30587) with `externalTrafficPolicy: Local` behind the submission load balancer; `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` and its NetworkPolicy's only ingress peer are the balancer's private address as a `/32` (`network.loadBalancers.submission`), never the node range. Its certificate uses ACME DNS-01 (`letsencrypt-dns01`).
+
+`deploy/gitops/envs/<env>/apps.yaml` `network` is the single source of address-based rules: the nodes subnet (KumoMTA's hostNetwork pods: the core's egress to port 8000 and the worker's ingress from the log hook), the pod CIDR (`CONCORD_TRUSTED_PROXIES` of concord-api and the edge: Traefik's pods) and the two balancers' private addresses. `scripts/helm-lint.sh` compares them with `deploy/infra` (nodes subnet, NodePorts; the balancers' addresses once `deploy/infra` pins them with `hcloud_load_balancer_network.ip`, which it does not yet).
 
 ### Checks before merge
 
-- `scripts/helm-lint.sh` (`make helm-check`, preflight and CI): lints and renders every chart with its defaults and `ci/` values, then renders every environment exactly as Argo CD does (the app of apps, then each Concord chart with its `valueFiles` and `valuesObject`). Every manifest passes `kubeconform -strict` against Kubernetes 1.34 and a CRD catalog pinned by commit; every pod template passes the Kyverno policies in `deploy/policies`; OAuth, unsubscribe URL and `CONCORD_ENV` must agree across charts.
+- `scripts/helm-lint.sh` (`make helm-check`, preflight and CI): lints and renders every chart with its defaults and `ci/` values, then renders every environment exactly as Argo CD does (the app of apps, then each Concord chart with its `valueFiles` and `valuesObject`). Every manifest passes `kubeconform -strict` against Kubernetes 1.34 and a CRD catalog pinned by commit; every pod template passes the Kyverno policies in `deploy/policies`; OAuth, unsubscribe URL, `CONCORD_ENV` and the PROXY peers must agree across charts; the egress inventory equals the one `deploy/infra` allocates; the observability kustomization builds and validates, its probes target the environment's hosts, the blackbox modules match `probes.yaml`, and the agent's config validates with its TLS overlay (`otelcol validate`); every platform chart is pinned to one exact version.
 - `scripts/check-env-wiring.sh` (`make env-wiring`, preflight and CI): every environment variable a binary reads (`env:"…"` tags and `os.Getenv` in the packages it links) is set or documented in its chart's values, and every `CONCORD_*` key a chart sets is read. Binaries without a chart yet are listed in `scripts/env-wiring-allowlist.txt` with a reason.
 
 ## 9. Sizing tiers
