@@ -104,6 +104,8 @@ func TestCanonicalResource(t *testing.T) {
 		"https://mcp.example.test/mcp#f", "https://u@mcp.example.test/", "https:///mcp", "urn:x:y",
 		"https://mcp.example.test/ mcp", "https://*.example.test/", "https://:1/", "%zz",
 		"https://" + strings.Repeat("a", MaxURILen),
+		// Within the bound as given, beyond it once escaped.
+		"http://0/" + strings.Repeat("|", MaxURILen-len("http://0/")),
 	} {
 		_, ok := CanonicalResource(bad)
 		assert.False(t, ok, bad)

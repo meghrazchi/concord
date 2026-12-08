@@ -28,7 +28,7 @@ All four must pass. Packages listed in `.testcoverage.yml` overrides need ≥ 95
 - **Port contract suites:** a single `RunXxxSuite(t, newDriver func(t) ports.Xxx)` exercised by every driver.
 - **Time:** inject `clock.Clock`; for timers and rate limiters use `testing/synctest`. No `time.Sleep`.
 - **Golden files** (`testdata/*.golden`, `-update` flag) for MIME output, DNS plans, tool schemas, OpenAPI fragments.
-- **Fuzzing:** every parser of external input (SMTP commands and DATA framing, MIME headers, search queries, key formats, VERP) has `FuzzXxx` with seeds in `testdata/fuzz/FuzzXxx`. Fuzz targets assert invariants (no panic, round-trip equality, rejection of bare LF), not just "does not crash".
+- **Fuzzing:** every parser of external input (SMTP commands and DATA framing, MIME headers, search queries, key formats, VERP) has `FuzzXxx` with seeds in `testdata/fuzz/FuzzXxx`. Fuzz targets assert invariants (no panic, round-trip equality, rejection of bare LF), not just "does not crash". Every normaliser (`Canonical*`, `Normalize*`) has a fuzz target asserting idempotence: its output is accepted and maps to itself (`scripts/check-normalizer-fuzz.sh`).
 - **Integration tests** carry `//go:build integration`, use testcontainers, clean up with `t.Cleanup`, and never depend on test order.
 - **No network, no real time, no shared global state** in unit tests; they must pass with `-short`, `-race`, and `-shuffle=on`.
 - **Test data** never contains real personal data or real secrets. Generate keys in the test.

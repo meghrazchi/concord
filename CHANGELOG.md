@@ -69,6 +69,10 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - Console identity hardening from review: signing up again for an unconfirmed address keeps neither registrant's password (the account gets a random one and the mailbox a link to choose one) and ends what an earlier registrant set up (sessions, second factor); the first confirmation of an address ends every session and clears any second factor; TOTP needs a confirmed address; a password reset that confirms an address clears a second factor set up before it (account pre-hijacking). Sign-up, resend and reset issue tokens and send mail after answering, so the answer time does not reveal whether an address has an account. Invitation mail carries no inviter-controlled text and invitations are also limited per inviting user. An organization and its owner membership are created in one transaction (`concord_identity` may insert organizations). Role changes and removals re-check the actor's and the member's roles on the locked rows. Using an e-mailed or second-step token is limited per client address before a failure is recorded.
 - `audit_logs` stays append-only. `00007` revokes `UPDATE`, `DELETE` and `TRUNCATE` on it from `concord_app` and `concord_platform`. An integration test checks the privileges and the refused statements, and a unit test fails any migration that grants a mutating privilege on `audit_logs`, or anything but `SELECT` on `usage_daily` to `concord_app`.
 
+### Fixed
+
+- OAuth resource indicators whose escaped form exceeds 2000 bytes are rejected instead of yielding a canonical value that is itself invalid.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
