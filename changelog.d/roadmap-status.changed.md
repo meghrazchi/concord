@@ -1,0 +1,1 @@
+- The roadmap (PLAN.md §6) now ticks what is built and gives each phase a dated status note with what is missing; the README and the development guide describe the local stack as it is (real mail flows, `make e2e`, the SMTP ports 5870 and 4650).
