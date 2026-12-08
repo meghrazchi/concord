@@ -385,15 +385,40 @@ func coreClass(err error) string {
 }
 
 // Redact renders an address for logs: a digest prefix of the local part
-// and the domain.
+// and the domain. The envelope comes from the sender, so a domain that is
+// not a plain hostname (letters, digits, dots and hyphens, at most 253
+// bytes) is logged as a digest too: no sender-chosen bytes reach a log.
 func Redact(addr string) string {
 	at := strings.LastIndexByte(addr, '@')
 	if at < 0 {
-		sum := sha256.Sum256([]byte(strings.ToLower(addr)))
-		return hex.EncodeToString(sum[:4])
+		return digest(addr)
 	}
-	sum := sha256.Sum256([]byte(strings.ToLower(addr[:at])))
-	return hex.EncodeToString(sum[:4]) + "@" + strings.ToLower(addr[at+1:])
+	domain := strings.ToLower(addr[at+1:])
+	if !plainHostname(domain) {
+		return digest(addr[:at]) + "@" + digest(domain)
+	}
+	return digest(addr[:at]) + "@" + domain
+}
+
+// digest is the first four bytes of the SHA-256 of s, lower-cased, in hex.
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(s)))
+	return hex.EncodeToString(sum[:4])
+}
+
+// plainHostname reports whether s holds only lower-case letters, digits,
+// dots and hyphens, and is 1 to 253 bytes long.
+func plainHostname(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // eventID derives a stable event ID, so a message retried after a

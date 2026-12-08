@@ -101,7 +101,15 @@ func requestID(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		ctx := context.WithValue(r.Context(), ctxRequestID, id)
 		ctx = context.WithValue(ctx, ctxRoute, &routeHolder{})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		r = r.WithContext(ctx)
+		// Handlers that read the header (the tools mount) see the validated
+		// ID, never the client's: WithContext shares the header map, so it
+		// is cloned before the change.
+		if r.Header.Get(requestIDHeader) != id {
+			r.Header = r.Header.Clone()
+			r.Header.Set(requestIDHeader, id)
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
