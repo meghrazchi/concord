@@ -69,6 +69,7 @@ func TestConsoleConfig(t *testing.T) {
 		"no origin":   base("CONCORD_CONSOLE_TOKEN", token),
 		"path":        base("CONCORD_CONSOLE_TOKEN", token, "CONCORD_CONSOLE_ORIGIN", "https://c.example/app"),
 		"prod http":   base("CONCORD_CONSOLE_TOKEN", token, "CONCORD_CONSOLE_ORIGIN", "http://c.example", "CONCORD_ENV", "prod"),
+		"oauth alone": base("CONCORD_OAUTH_ENABLED", "true"),
 	} {
 		var cfg apiConfig
 		err := config.Load(&cfg, config.WithEnvironment(env))
@@ -82,6 +83,18 @@ func TestConsoleConfig(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/console/v1/session", http.NoBody))
 	assert.Equal(t, http.StatusUnauthorized, w.Code, "the console answers and requires a session")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody))
+	assert.Equal(t, http.StatusNotFound, w.Code, "OAuth is off by default")
+
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(base("CONCORD_CONSOLE_TOKEN", token,
+		"CONCORD_CONSOLE_ORIGIN", "http://localhost:8080", "CONCORD_OAUTH_ENABLED", "true"))))
+	h, err = setup(cfg)(context.Background(), service.Deps{Logger: logging.Discard()})
+	require.NoError(t, err)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody))
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"issuer":"http://localhost:8080"`)
 }
 
 func TestTrustedProxiesConfig(t *testing.T) {

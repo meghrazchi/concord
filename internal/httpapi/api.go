@@ -63,6 +63,11 @@ type Options struct {
 	// requests (CONCORD_CONSOLE_ORIGIN), for example
 	// https://console.example.com. Required with ConsoleToken.
 	ConsoleOrigin string
+	// OAuth serves the OAuth 2.1 authorization server endpoints of the MCP
+	// server on the console origin, which is the issuer
+	// (CONCORD_OAUTH_ENABLED; requires ConsoleToken and the core's
+	// CONCORD_OAUTH_RESOURCES).
+	OAuth bool
 	// TrustedProxies are the proxies in front of the API
 	// (CONCORD_TRUSTED_PROXIES): when the TCP peer is one of them, the
 	// client is the right-most X-Forwarded-For entry that is not. Empty
@@ -148,6 +153,12 @@ func New(opts Options) (*API, error) {
 			return nil, err
 		}
 		a.routes = append(a.routes, c.routes()...)
+		if opts.OAuth {
+			c.oauth = corev1connect.NewOAuthServiceClient(hc, base)
+			a.routes = append(a.routes, c.oauthRoutes()...)
+		}
+	} else if opts.OAuth {
+		return nil, errors.New("httpapi: OAuth requires ConsoleToken (consent runs in a console session)")
 	}
 	for _, rt := range a.routes {
 		a.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)

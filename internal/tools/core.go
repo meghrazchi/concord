@@ -53,14 +53,23 @@ func NewCore(httpClient connect.HTTPClient, baseURL string, opts ...connect.Clie
 	}
 }
 
-// coreRequest wraps msg with the caller's bearer and request ID.
+// coreRequest wraps msg with the caller's bearer, request ID and audience.
 func coreRequest[T any](call Call, msg *T) *connect.Request[T] {
 	req := connect.NewRequest(msg)
-	authn.SetBearerToken(req.Header(), call.Bearer)
-	if call.RequestID != "" {
-		req.Header().Set(RequestIDHeader, call.RequestID)
-	}
+	setCallHeaders(req.Header(), call)
 	return req
+}
+
+// setCallHeaders sets the headers every Mail Core request of a call
+// carries.
+func setCallHeaders(h http.Header, call Call) {
+	authn.SetBearerToken(h, call.Bearer)
+	if call.RequestID != "" {
+		h.Set(RequestIDHeader, call.RequestID)
+	}
+	if call.Audience != "" {
+		h.Set(authn.ResourceHeader, call.Audience)
+	}
 }
 
 // decodeInput strictly decodes validated input into dst.

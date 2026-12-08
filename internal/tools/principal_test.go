@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,4 +111,46 @@ func TestKinds(t *testing.T) {
 	assert.True(t, tools.KindAllowed(authn.KindSMTP, nil))
 	assert.True(t, tools.KindAllowed(authn.KindMCP, kinds))
 	assert.False(t, tools.KindAllowed(authn.KindSMTP, kinds))
+}
+
+func TestResourceAuthenticator(t *testing.T) {
+	t.Parallel()
+	fake := toolstest.NewCore()
+	srv := fake.Serve(t)
+	core := tools.NewCore(http.DefaultClient, srv.URL)
+	const resource = "https://mcp.concord.example/mcp"
+	a := tools.NewResourceAuthenticator(core.Credentials, nil, resource)
+	assert.Equal(t, resource, a.Audience())
+	assert.Empty(t, tools.NewAuthenticator(core.Credentials, nil).Audience())
+
+	tok := fake.AddAccessToken(t, resource, "ogr_test", "dns:read")
+	p, err := a.Authenticate(t.Context(), tok)
+	require.NoError(t, err)
+	assert.Empty(t, p.CredentialID)
+	assert.Equal(t, "ogr_test", p.GrantID)
+	assert.Equal(t, "usr_test", p.UserID)
+	assert.Equal(t, "ogr_test", p.ActorID())
+	assert.Equal(t, authn.KindMCP, p.Kind)
+
+	other := fake.AddAccessToken(t, "https://other.example/mcp", "ogr_other", "dns:read")
+	_, err = a.Authenticate(t.Context(), other)
+	require.ErrorIs(t, err, tools.ErrUnauthenticated, "issued for another resource")
+
+	calls := fake.AuthCalls()
+	for name, bearer := range map[string]string{
+		"refresh token": "concord_ort_" + strings.Repeat("A", 43),
+		"code":          "concord_oac_" + strings.Repeat("A", 43),
+		"short":         "concord_oat_short",
+	} {
+		_, err = a.Authenticate(t.Context(), bearer)
+		require.ErrorIs(t, err, tools.ErrUnauthenticated, name)
+	}
+	_, err = tools.NewAuthenticator(core.Credentials, nil).Authenticate(t.Context(), tok)
+	require.ErrorIs(t, err, tools.ErrUnauthenticated, "no audience: OAuth tokens are refused")
+	assert.Equal(t, calls, fake.AuthCalls(), "refused locally, never sent to the core")
+
+	key := fake.AddKey(t, authn.KindMCP, "dns:read")
+	p, err = a.Authenticate(t.Context(), key)
+	require.NoError(t, err, "keys keep working")
+	assert.Equal(t, p.CredentialID, p.ActorID())
 }

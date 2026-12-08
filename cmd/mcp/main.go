@@ -35,6 +35,12 @@ type Config struct {
 	// AllowedOrigins are the browser origins allowed on /mcp
 	// (CONCORD_MCP_ALLOWED_ORIGINS, comma-separated).
 	AllowedOrigins []string `env:"MCP_ALLOWED_ORIGINS" envSeparator:","`
+	// AuthorizationServer is the issuer of the OAuth 2.1 authorization
+	// server (CONCORD_MCP_AUTHORIZATION_SERVER, the console origin of
+	// concord-api, for example https://console.concord.example). Set, /mcp
+	// accepts OAuth access tokens issued for this resource and the RFC
+	// 9728 metadata names the server; empty, keys only.
+	AuthorizationServer string `env:"MCP_AUTHORIZATION_SERVER"`
 }
 
 // Validate checks the service-specific variables.
@@ -50,7 +56,25 @@ func (c *Config) Validate() error {
 	} else if c.Env == config.EnvProd && u.Scheme != "https" {
 		errs = append(errs, config.Invalid("MCP_PUBLIC_URL", "must be https in prod"))
 	}
+	errs = append(errs, c.validateAuthorizationServer())
 	return errors.Join(errs...)
+}
+
+// validateAuthorizationServer checks CONCORD_MCP_AUTHORIZATION_SERVER:
+// empty, or an http(s) origin (https in prod).
+func (c *Config) validateAuthorizationServer() error {
+	if c.AuthorizationServer == "" {
+		return nil
+	}
+	u, err := url.Parse(c.AuthorizationServer)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" || strings.TrimSuffix(u.Path, "/") != "":
+		return config.Invalid("MCP_AUTHORIZATION_SERVER", "must be an http(s) origin without a path")
+	case c.Env == config.EnvProd && u.Scheme != "https":
+		return config.Invalid("MCP_AUTHORIZATION_SERVER", "must be https in prod")
+	}
+	return nil
 }
 
 func main() {
@@ -78,7 +102,19 @@ func setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, err
 		}
+		// Tool-calling REST accepts keys only; /mcp also accepts OAuth
+		// access tokens issued for its resource when OAuth is configured.
 		resolver := tools.NewAuthenticator(core.Credentials, clock.Real{})
+		mcpResolver := resolver
+		var authServers []string
+		if cfg.AuthorizationServer != "" {
+			resource, err := mcpserver.ResourceURL(cfg.PublicURL)
+			if err != nil {
+				return nil, err
+			}
+			mcpResolver = tools.NewResourceAuthenticator(core.Credentials, clock.Real{}, resource)
+			authServers = []string{strings.TrimSuffix(cfg.AuthorizationServer, "/")}
+		}
 		inv := tools.NewInvoker(reg, core.Audit, tools.InvokerOptions{
 			Logger: d.Logger, MeterProvider: d.Telemetry.MeterProvider(),
 		})
@@ -89,10 +125,11 @@ func setup(cfg Config) service.Setup {
 			}
 		}
 		mcpSrv, err := mcpserver.New(mcpserver.Config{
-			PublicURL:      cfg.PublicURL,
-			AllowedOrigins: origins,
-			AllowedKinds:   []authn.Kind{authn.KindMCP, authn.KindLive},
-		}, inv, resolver, d.Logger)
+			PublicURL:            cfg.PublicURL,
+			AllowedOrigins:       origins,
+			AllowedKinds:         []authn.Kind{authn.KindMCP, authn.KindLive},
+			AuthorizationServers: authServers,
+		}, inv, mcpResolver, d.Logger)
 		if err != nil {
 			return nil, err
 		}

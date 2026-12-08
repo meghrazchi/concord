@@ -55,6 +55,10 @@ type Core struct {
 	mu sync.Mutex
 	// keys maps full keys to principals.
 	keys map[string]*corev1.Principal
+	// audiences maps OAuth access tokens to the resource they were issued
+	// for; like the real core, a token is accepted only with that resource
+	// in authn.ResourceHeader.
+	audiences map[string]string
 	// Budget is the recipient budget of all sends together (0: unlimited).
 	Budget int
 	sent   int
@@ -95,6 +99,7 @@ type Core struct {
 func NewCore() *Core {
 	return &Core{
 		keys:         map[string]*corev1.Principal{},
+		audiences:    map[string]string{},
 		Messages:     map[string]*corev1.Message{},
 		Events:       map[string][]*corev1.MessageEvent{},
 		Plans:        map[string][]*corev1.DNSRecord{},
@@ -122,6 +127,23 @@ func (c *Core) AddKey(tb testing.TB, kind authn.Kind, scopes ...string) string {
 		OrgId: "org_test", CredentialId: "key_" + k.KeyID(), Kind: kinds[kind], Scopes: scopes,
 	}
 	return key
+}
+
+// AddAccessToken registers a new OAuth access token for resource, issued
+// under grant, with scopes, and returns it.
+func (c *Core) AddAccessToken(tb testing.TB, resource, grant string, scopes ...string) string {
+	tb.Helper()
+	tok, _, err := authn.NewOAuthToken(authn.OAuthAccess, nil)
+	if err != nil {
+		tb.Fatalf("generating access token: %v", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keys[tok] = &corev1.Principal{
+		OrgId: "org_test", GrantId: grant, UserId: "usr_test", Kind: corev1.CredentialKind_CREDENTIAL_KIND_MCP, Scopes: scopes,
+	}
+	c.audiences[tok] = resource
+	return tok
 }
 
 // Revoke forgets key.
@@ -204,6 +226,9 @@ func (c *Core) principal(h http.Header) (*corev1.Principal, error) {
 	}
 	p, ok := c.keys[bearer]
 	if !ok {
+		return nil, reason.Errorf(reason.Unauthenticated, "")
+	}
+	if aud, oauth := c.audiences[bearer]; oauth && h.Get(authn.ResourceHeader) != aud {
 		return nil, reason.Errorf(reason.Unauthenticated, "")
 	}
 	return p, nil

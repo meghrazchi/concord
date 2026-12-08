@@ -15,7 +15,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
-	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
@@ -203,7 +202,8 @@ func (inv *Invoker) Invoke(ctx context.Context, in Invocation) Result {
 	inv.log.InfoContext(ctx, "tool call",
 		"tool", name, "action", in.Action, "reason", string(reasonCode),
 		"duration_ms", elapsed.Milliseconds(), "request_id", in.Call.RequestID,
-		"org_id", in.Call.Principal.OrgID, "credential_id", in.Call.Principal.CredentialID)
+		"org_id", in.Call.Principal.OrgID, "credential_id", in.Call.Principal.CredentialID,
+		"grant_id", in.Call.Principal.GrantID)
 	return res
 }
 
@@ -313,10 +313,7 @@ func (inv *Invoker) sendAudit(ctx context.Context, in Invocation, tool, action, 
 		RequestId:      in.Call.RequestID,
 		IdempotencyKey: "aud-" + randomHex(16),
 	})
-	authn.SetBearerToken(req.Header(), in.Call.Bearer)
-	if in.Call.RequestID != "" {
-		req.Header().Set(RequestIDHeader, in.Call.RequestID)
-	}
+	setCallHeaders(req.Header(), in.Call)
 	if _, err := inv.audit.RecordEvent(ctx, req); err != nil {
 		return fmt.Errorf("tools: recording audit event: %w", err)
 	}
