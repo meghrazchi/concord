@@ -130,7 +130,7 @@ func (s *Service) ApplyPlan(ctx context.Context, orgID model.OrgID, id model.Dom
 	if err != nil {
 		return model.Domain{}, nil, nil, err
 	}
-	return d, s.cfg.Plan(d, keys), s.cfg.Withdrawn(d, keys), nil
+	return d, s.cfg.Plan(d, keys, s.clock.Now()), s.cfg.Withdrawn(d, keys), nil
 }
 
 // ZoneDiff is what applying a DNS plan to a zone does: one change per plan

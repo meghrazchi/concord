@@ -251,3 +251,19 @@ Sandbox data is isolated from live data and purged after 7 days.
 Permissions are the same scopes API keys carry (`model.Role.Scopes`), so a console member and a key are checked by one rule. A member may assign or change only roles their own role can manage. An organization the caller does not belong to answers `404`; a missing permission answers `403`.
 
 Passkeys (WebAuthn) are not offered yet: they need a WebAuthn library and a credential table, planned as a follow-up (`users.passkey_enabled` is reserved for it).
+
+## 10. Public edge endpoints
+
+`concord-api --role=edge` serves the platform's public, unauthenticated endpoints as a separate deployment (`edge` in the concord-api chart). It shares no handler, port or credential with the REST API: it holds only `CONCORD_EDGE_TOKEN`, which opens the Mail Core's `EdgeService` and nothing else, and every decision is made by the core. These endpoints are not in `/v1/openapi.json`, because they are not part of the integration API: mailbox providers and recipients call them, never customers.
+
+| Host | Method and path | Behavior |
+| :--- | :--- | :--- |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /u/{token}` | RFC 8058 one-click unsubscribe. The body must be `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded` or `multipart/form-data`), otherwise `400`. Suppresses the recipient for the token's stream and answers `200` with a short HTML page; a repeat answers the same and changes nothing |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /u/{token}` | A confirmation page whose button posts the one-click form. It never unsubscribes: link scanners and previews follow GET links |
+| `mta-sts.<domain>` | `GET /.well-known/mta-sts.txt` | The domain's MTA-STS policy (`text/plain`, `Cache-Control: public, max-age=300` at most), [DNS.md](./DNS.md#mta-sts-as-built) |
+
+- **Uniform 404.** An unknown host, path or method, a malformed or forged token, a token of a deleted message, and an unknown or unverified domain all get the same `404` with the same `text/plain` body. Malformed tokens and hosts are refused before the core is called.
+- **Errors.** Plain text, not problem+json (the callers are mail clients and browsers): `400` for a wrong one-click body, `413`-sized bodies (over 4 KiB) are refused as `400`, `429` with `Retry-After` when rate limited, `503` with `Retry-After: 5` when the core is unreachable or the edge token is wrong (never a `404`, so a misconfiguration cannot be probed or mistaken for an unknown token).
+- **Rate limit.** Per client address, 2 requests per second with a burst of 20, with `RateLimit-*` headers. The client address is the one the trusted ingress reports (`CONCORD_TRUSTED_PROXIES`, required in production). The limiter is in memory, per replica.
+- **Headers.** Every response carries `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin` and `X-Request-Id`. Pages have a `default-src 'none'` CSP that allows only their own inline style (by hash) and `form-action 'self'`, and `Cache-Control: no-store`. No cookies, no scripts.
+- **Privacy.** Tokens are never logged (the access log records the route pattern, not the path), and the pages show no address.

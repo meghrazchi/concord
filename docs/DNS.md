@@ -104,7 +104,7 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | Return-Path | `bounce.acme.com` | CNAME | `bounces.concord.example` (aligned SPF via custom MAIL FROM) | ✔ |
 | DMARC | `_dmarc.acme.com` | TXT | `v=DMARC1; p=none; rua=mailto:dmarc+<token>@dmarc.concord.example` → graduate to `quarantine`/`reject` | ✔ |
 | MX (inbox only) | `acme.com` | MX | `10 mx1.concord.example`, `20 mx2.concord.example`, `50 mx-dr.concord.example` | inbox |
-| MTA-STS | `_mta-sts.acme.com` + `mta-sts.acme.com` | TXT + CNAME | `v=STSv1; id=…` / `mta-sts.concord.example` | inbox (recommended) |
+| MTA-STS | `_mta-sts.acme.com` + `mta-sts.acme.com` | TXT + CNAME | `v=STSv1; id=<policy id>` / `mta-sts.concord.example` (the edge, see [MTA-STS](#mta-sts-as-built)) | inbox (recommended) |
 | TLS-RPT | `_smtp._tls.acme.com` | TXT | `v=TLSRPTv1; rua=mailto:tlsrpt+<token>@concord.example` | recommended |
 | Tracking | `links.acme.com` | CNAME | `track.concord.example` (auto ACME TLS) | optional |
 | Client autoconfig | `autoconfig.acme.com`, `autodiscover.acme.com` | CNAME | `autoconfig.concord.example` (Thunderbird and Outlook set themselves up) | inbox (recommended) |
@@ -144,8 +144,28 @@ Not built yet: Domain Connect, CNAME-delegated DKIM, provider auto-repair from t
 - SPF: parse, recursively count lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) to ≤ 10, and detect duplicate SPF records and `+all`.
 - DKIM: fetch through the CNAME, parse `p=`, confirm the key matches the active keypair, and verify a signed test message.
 - DMARC: parse the policy and alignment, confirm the `rua` authorization record exists for external report destinations (RFC 7489 §7.1).
-- MTA-STS: HTTPS fetch with a valid certificate, `mode`/`mx` patterns match the MX set, and the `id` changes when the policy changes.
+- MTA-STS: the `_mta-sts` TXT must be `v=STSv1` with the `id` of the policy the edge serves now; a stale id is a mismatch (see [MTA-STS](#mta-sts-as-built)). Not built yet: an HTTPS fetch of the policy through the customer's CNAME.
 - FCrDNS for every egress IP: PTR → A must equal the IP, and the PTR must equal the KumoMTA EHLO name (checked every 30 min by `deliverability.yml`).
+
+### MTA-STS (as built)
+
+The edge role of concord-api ([API.md](./API.md#public-edge-endpoints)) serves each customer domain's policy at `https://mta-sts.<domain>/.well-known/mta-sts.txt`; the customer's `mta-sts.<domain>` CNAME points at the platform's `mta-sts.concord.example`, which routes to the edge ingress. The core builds the policy (`internal/core/domain/mtasts.go`):
+
+```text
+version: STSv1
+mode: testing
+mx: mx1.concord.example
+mx: mx2.concord.example
+max_age: 86400
+```
+
+- **Which domains.** Only a domain that was verified at least once and is `active` or `degraded_dns`. Every other name, including a paused or suspended domain and a host that is not well formed, gets the edge's uniform 404, so the host does not reveal which domains exist.
+- **Mode.** `testing` until `CONCORD_MTA_STS_ENFORCE_AFTER` (default 336h, 14 days) after the domain's first verification, then `enforce`. TLS-RPT reports from the testing period show whether every sender reaches the MX hosts over valid TLS before failures start to block mail.
+- **max_age.** 86400 (1 day) in `testing`, so a sender's cached copy picks up the switch within a day; 1209600 (14 days) in `enforce`. The edge caches responses for at most 300 seconds.
+- **MX.** `CONCORD_DNS_MX_HOSTS` (the platform's inbound hosts, also used for the MX records of the plan); the defaults are `mx1`/`mx2.concord.example`.
+- **id.** The first 20 hex characters of SHA-256 of the policy text, so it changes exactly when the policy does: when the mode switches to `enforce` or the MX hosts change. The DNS plan always shows the current id, and verification reports a stale `_mta-sts` TXT as a mismatch, so the drift loop tells the customer to republish it. Until they do, senders keep their cached policy for at most `max_age`.
+- **Certificates.** The policy host needs a certificate valid for `mta-sts.<domain>`. It is issued by cert-manager through the edge ingress (one Certificate per host), as ops work rather than Go code: [OPERATIONS.md](./OPERATIONS.md#edge-certificates).
+- **Platform zone.** `mta-sts.concord.example` itself is served when the platform domain is a verified domain of the platform's own organization; its `_mta-sts` TXT comes from the same plan.
 
 ### DKIM rotation (automatic, zero downtime)
 

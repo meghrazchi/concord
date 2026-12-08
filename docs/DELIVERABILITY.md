@@ -21,7 +21,7 @@ Gmail, Yahoo, and Outlook.com bulk-sender rules (≥ 5,000 messages/day to their
 | DMARC record published | Domain cannot become `active` without one; automated graduation path to `p=reject` | `concord-dns` |
 | Valid forward/reverse DNS | PTR ↔ A ↔ EHLO for every egress IP, audited every 30 min | OpenTofu + `deliverability.yml` |
 | TLS for transmission | Opportunistic TLS 1.3 outbound; MTA-STS + DANE honored | KumoMTA + Unbound |
-| One-click unsubscribe (bulk/marketing) | `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` mandatory on marketing stream; processed within seconds | Policy gate + unsubscribe service |
+| One-click unsubscribe (bulk/marketing) | `List-Unsubscribe` + `List-Unsubscribe-Post: List-Unsubscribe=One-Click` mandatory on marketing stream, added and DKIM-signed by the core per recipient when the caller has none; processed synchronously by the edge (§4.6) | Policy gate + `internal/core/unsubscribe` + edge role |
 | Spam rate < 0.3% (target < 0.1%) | Circuit breaker at 0.08% complaints per domain (5 min rolling + 24 h) | Valkey breakers |
 | RFC 5322-compliant messages | Core MIME builder; caller headers sanitized | `internal/core/message` |
 | No impersonation of Gmail `From:` | `From:` must be a verified domain owned by the tenant | Policy gate |
@@ -109,6 +109,16 @@ Bounce classes (`internal/core/bounce`), from the enhanced status code first and
 Recording is idempotent by KumoMTA's record (spool ID, type, attempt, time): event and suppression IDs derive from it, and events already in the timeline are skipped, so KumoMTA may redeliver. A redelivered hard bounce writes its platform-wide suppression again, because that write happens after the tenant transaction and may have failed. A recipient's status never moves back to an earlier stage (queued or deferred, sent, settled), so a result recorded before the dispatcher's own `sent` event is kept. Every recorded event enqueues customer webhooks in the same transaction (`email.delivered`, `email.bounced`, `email.complained`, …).
 
 Not yet covered: DMARC aggregate and TLS-RPT ingestion, out-of-band DSNs and ARF reports arriving by SMTP at the bounce host (a `Feedback` record is attributed by its `Original-Mail-From`; its recipient comes only from `Original-Rcpt-To`, and the VERP token decides when an FBL redacts it), and IP warmup.
+
+### 4.6 One-click unsubscribe (RFC 8058)
+
+With `CONCORD_UNSUBSCRIBE_SECRETS` and `CONCORD_UNSUBSCRIBE_BASE_URL` set, the core gives every marketing recipient its own unsubscribe link (`internal/core/unsubscribe`):
+
+- **Headers.** At delivery, before DKIM signing, the core prepends `List-Unsubscribe: <https://unsub.…/u/{token}>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` to a marketing message that has no `List-Unsubscribe` of its own. Both names are in the signed header list (`h=`), so a header changed in transit breaks DKIM. Because the token differs per recipient, such a message is signed and handed over once per recipient; a transport failure after some copies went out records those and defers the rest. Only an `https` URI is offered: Concord has no inbound path for a `mailto:` unsubscribe. Messages that carry their own `List-Unsubscribe` are sent unchanged, and transactional mail never gets the platform header.
+- **Policy.** Gate 10 still refuses a marketing message whose `List-Unsubscribe` or `List-Unsubscribe-Post` is half set or wrong. When the platform headers are configured, a marketing message with neither header passes, because the core adds them; without the variables, gate 10 behaves as before and requires the caller's own headers. A marketing message that reaches delivery with no header configuration is bounced (`no unsubscribe header configured`) instead of being sent non-compliant.
+- **Token.** 84 base64url characters: version, a 12-byte synthetic IV and the AES-256-GCM sealed organization ID, message ID, recipient position and stream. It contains no address and no readable ID; any change fails authentication. The keyring rotates like `CONCORD_VERP_SECRETS`: the first secret seals, every secret opens, and every key is tried on each token so the time taken does not reveal which one matched ([OPERATIONS.md](./OPERATIONS.md)).
+- **Processing.** The edge role of concord-api answers `POST /u/{token}` with body `List-Unsubscribe=One-Click` by calling `EdgeService.Unsubscribe`. The core opens the token, finds the recipient in the message and, in one tenant transaction, adds a suppression with reason `unsubscribed` for the token's stream, records an `unsubscribed` event (which enqueues the `email.unsubscribed` webhook) and an audit entry (`suppression.unsubscribe`, actor `concord-edge`). A repeat finds the suppression and changes nothing. `GET /u/{token}` only shows a confirmation page with a button that posts the same form: link scanners and previews that follow the URL never unsubscribe anyone.
+- **Scope.** The suppression covers the token's stream for the whole organization, so later marketing sends to the address are refused by gate 5 (`SUPPRESSED`) within the same second. Transactional mail is not affected.
 
 ---
 

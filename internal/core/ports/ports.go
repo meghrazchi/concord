@@ -111,6 +111,12 @@ type DomainStore interface {
 	// GetDomainByName returns orgID's domain with the normalized name.
 	// Errors: ErrNotFound (also when another organization owns the name).
 	GetDomainByName(ctx context.Context, orgID model.OrgID, name string) (model.Domain, error)
+	// LookupDomainByName returns the domain with the normalized name,
+	// whichever organization owns it. It serves the MTA-STS policy host of
+	// the edge, a platform lookup in which the tenant is unknown until the
+	// domain is found; inside InTenantTx it only sees that organization's
+	// domains. Errors: ErrNotFound.
+	LookupDomainByName(ctx context.Context, name string) (model.Domain, error)
 	// ListDomains returns orgID's domains, newest first.
 	ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error)
 	// UpdateDomainStatus sets the status and returns the domain. The first

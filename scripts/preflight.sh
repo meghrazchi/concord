@@ -116,7 +116,7 @@ if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi
 if touches '^deploy/charts/' && command -v helm >/dev/null; then
-  step "helm lint" sh -c 'for c in deploy/charts/*/; do helm lint --strict "$c" >/dev/null || exit 1; done'
+  step "helm lint" "$root/scripts/helm-lint.sh"
 fi
 if touches '\.md$'; then
   step "markdownlint" "$tool" markdownlint '**/*.md' '#node_modules' '#.worktrees'

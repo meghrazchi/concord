@@ -220,6 +220,31 @@ type Config struct {
 	// (CONCORD_CONSOLE_URL); https required when CONCORD_ENV=prod.
 	ConsoleURL string `env:"CONSOLE_URL"`
 
+	// EdgeToken is the service token the edge role of concord-api presents
+	// to EdgeService (CONCORD_EDGE_TOKEN, at least 32 bytes, different from
+	// the worker and console tokens). Empty disables EdgeService. Never
+	// logged.
+	EdgeToken string `env:"EDGE_TOKEN"`
+	// UnsubscribeSecrets is the keyring of the one-click unsubscribe tokens
+	// (CONCORD_UNSUBSCRIBE_SECRETS, comma-separated, each at least 32
+	// bytes, the sealing secret first). With CONCORD_UNSUBSCRIBE_BASE_URL
+	// it makes the core add RFC 8058 List-Unsubscribe headers to marketing
+	// mail without its own. Never logged.
+	UnsubscribeSecrets string `env:"UNSUBSCRIBE_SECRETS"`
+	// UnsubscribeBaseURL is the public base URL of the edge's unsubscribe
+	// host (CONCORD_UNSUBSCRIBE_BASE_URL, for example
+	// https://unsub.concord.example; https required when CONCORD_ENV=prod).
+	UnsubscribeBaseURL string `env:"UNSUBSCRIBE_BASE_URL"`
+	// MTASTSEnforceAfter is how long after verification a domain's MTA-STS
+	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); 0 uses
+	// the default (336h).
+	MTASTSEnforceAfter time.Duration `env:"MTA_STS_ENFORCE_AFTER"`
+	// DNSMXHosts are the platform's inbound MX hosts in preference order
+	// (CONCORD_DNS_MX_HOSTS, comma-separated): the MX records of the DNS
+	// plan and the mx patterns of the MTA-STS policies; empty uses the
+	// defaults.
+	DNSMXHosts string `env:"DNS_MX_HOSTS"`
+
 	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
 	// OrgHourlyLimit is the per-organization hourly recipient limit
@@ -616,6 +641,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateBodyPurge()...)
 	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)
+	errs = append(errs, c.validateEdge()...)
 	return errors.Join(errs...)
 }
 

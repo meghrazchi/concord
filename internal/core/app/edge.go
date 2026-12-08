@@ -1,0 +1,127 @@
+package app
+
+import (
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/domain"
+	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/rpc"
+	"github.com/meghrazchi/concord/internal/core/unsubscribe"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/config"
+)
+
+// unsubscribeEnabled reports whether the platform's one-click headers are
+// configured (both variables set).
+func (c *Config) unsubscribeEnabled() bool {
+	return strings.TrimSpace(c.UnsubscribeSecrets) != "" && strings.TrimSpace(c.UnsubscribeBaseURL) != ""
+}
+
+// unsubscribeHeaders builds the header builder of
+// CONCORD_UNSUBSCRIBE_SECRETS and CONCORD_UNSUBSCRIBE_BASE_URL; nil when
+// they are not set.
+func (c *Config) unsubscribeHeaders() (*unsubscribe.Headers, *unsubscribe.Codec, error) {
+	if !c.unsubscribeEnabled() {
+		return nil, nil, nil
+	}
+	codec, err := unsubscribe.ParseSecrets(c.UnsubscribeSecrets)
+	if err != nil {
+		return nil, nil, fmt.Errorf("CONCORD_UNSUBSCRIBE_SECRETS: %w", err)
+	}
+	h, err := unsubscribe.NewHeaders(codec, strings.TrimSpace(c.UnsubscribeBaseURL), c.Env != config.EnvProd)
+	if err != nil {
+		return nil, nil, fmt.Errorf("CONCORD_UNSUBSCRIBE_BASE_URL: %w", err)
+	}
+	return h, codec, nil
+}
+
+// mxHosts parses CONCORD_DNS_MX_HOSTS (empty uses the plan's defaults).
+func (c *Config) mxHosts() []string {
+	var out []string
+	for h := range strings.SplitSeq(c.DNSMXHosts, ",") {
+		if h = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), ".")); h != "" {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// validateEdge checks the edge token, the unsubscribe variables and the
+// MTA-STS variables.
+func (c *Config) validateEdge() []error {
+	var errs []error
+	if c.EdgeToken != "" {
+		if len(c.EdgeToken) < rpc.MinServiceTokenBytes {
+			errs = append(errs, config.Invalid("EDGE_TOKEN", "must be at least 32 bytes"))
+		}
+		if c.EdgeToken == c.WorkerToken || c.EdgeToken == c.ConsoleToken {
+			errs = append(errs, config.Invalid("EDGE_TOKEN", "must differ from CONCORD_WORKER_TOKEN and CONCORD_CONSOLE_TOKEN"))
+		}
+	}
+	if err := c.validateUnsubscribe(); err != nil {
+		errs = append(errs, err)
+	}
+	if c.MTASTSEnforceAfter < 0 {
+		errs = append(errs, config.Invalid("MTA_STS_ENFORCE_AFTER", "must not be negative (0 uses the default, 336h)"))
+	}
+	for _, h := range c.mxHosts() {
+		if _, err := domain.NormalizeName(h); err != nil || !strings.Contains(h, ".") {
+			errs = append(errs, config.Invalid("DNS_MX_HOSTS", "must be comma-separated host names"))
+			break
+		}
+	}
+	return errs
+}
+
+// validateUnsubscribe checks CONCORD_UNSUBSCRIBE_SECRETS and
+// CONCORD_UNSUBSCRIBE_BASE_URL: both or neither, well formed.
+func (c *Config) validateUnsubscribe() error {
+	secrets, base := strings.TrimSpace(c.UnsubscribeSecrets), strings.TrimSpace(c.UnsubscribeBaseURL)
+	switch {
+	case secrets == "" && base == "":
+		return nil
+	case secrets == "":
+		return config.Invalid("UNSUBSCRIBE_SECRETS", "is required with CONCORD_UNSUBSCRIBE_BASE_URL")
+	case base == "":
+		return config.Invalid("UNSUBSCRIBE_BASE_URL", "is required with CONCORD_UNSUBSCRIBE_SECRETS")
+	}
+	if _, err := unsubscribe.ParseSecrets(secrets); err != nil {
+		return config.Invalid("UNSUBSCRIBE_SECRETS", "must be comma-separated secrets of at least 32 bytes each")
+	}
+	if _, _, err := c.unsubscribeHeaders(); err != nil {
+		return config.Invalid("UNSUBSCRIBE_BASE_URL",
+			"must be the edge's base URL, such as https://unsub.example.com (https when CONCORD_ENV=prod, no path)")
+	}
+	return nil
+}
+
+// addEdgeService serves EdgeService when CONCORD_EDGE_TOKEN is set: the
+// one-click unsubscribe use case (when the unsubscribe variables are set
+// too) and MTA-STS policies of verified domains.
+func addEdgeService(cfg Config, services *rpc.Services, d Drivers, doms *domain.Service, codec *unsubscribe.Codec,
+	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+) error {
+	if cfg.EdgeToken == "" {
+		return nil
+	}
+	auth, err := rpc.NewServiceToken(rpc.EdgeService, cfg.EdgeToken)
+	if err != nil {
+		return fmt.Errorf("CONCORD_EDGE_TOKEN: %w", err)
+	}
+	var unsub rpc.UnsubscribeUseCases
+	if codec != nil {
+		svc, err := unsubscribe.NewService(unsubscribe.Deps{
+			Tx: d.Tx, Codec: codec, IDs: ids, Clock: clk, Audit: rec, Logger: log, Meter: d.Meter,
+		})
+		if err != nil {
+			return fmt.Errorf("app: unsubscribe: %w", err)
+		}
+		unsub = svc
+	}
+	services.EdgeAuthenticator = auth
+	services.Edge = rpc.NewEdgeHandler(unsub, doms, log)
+	return nil
+}

@@ -103,6 +103,34 @@ Signals:
 
 Limits today: delivery results are only as durable as KumoMTA's hook queue (3 days). A recipient's status never moves back to an earlier stage (queued or deferred, then sent, then delivered, bounced or complained), so a KumoMTA deferral stays in the timeline but leaves the recipient `sent`, and an outbox retry for another recipient does not inject it again.
 
+### Edge: one-click unsubscribe and MTA-STS
+
+The edge role of concord-api (`edge.enabled` in its chart; [API.md §10](./API.md#10-public-edge-endpoints)) is the only public, unauthenticated surface. It holds no database credentials and reaches only the Mail Core's `EdgeService` (its NetworkPolicy allows egress to the core pods and DNS only).
+
+| Secret | Held by | Rotation |
+| :--- | :--- | :--- |
+| Edge token (`CONCORD_EDGE_TOKEN`) | concord-core, the edge | Change both together with a rolling restart. In between the edge answers `503` (never `404`), and mailbox providers retry a one-click POST later |
+| Unsubscribe keyring (`CONCORD_UNSUBSCRIBE_SECRETS`) | concord-core | Prepend the new secret and roll the core; new mail is sealed with it and every listed secret still opens old links. Keep an old secret for as long as its mail may be read: at least the marketing body retention (90 days), better a year. Removing it turns its links into `404`; a recipient can still use their mail client's unsubscribe only if the client fetches it again |
+
+The two unsubscribe variables and `CONCORD_UNSUBSCRIBE_BASE_URL` on the edge must name the same host. Changing the base URL affects only new mail: keep the old host routed to the edge until its mail is no longer read.
+
+#### Edge certificates
+
+cert-manager issues one Certificate per edge host (`edge.certificate.enabled`; HTTP-01 through the edge Ingress, `renewBefore` 30 days, a fresh ECDSA key each time), so a customer domain whose DNS is wrong fails alone. This is ops work, never code in Go:
+
+1. The unsubscribe host is in `edge.hosts.unsubscribe`, issued once per environment.
+2. For a customer domain that publishes MTA-STS through Concord, first check that `mta-sts.<domain>` is a CNAME to the platform's MTA-STS host (`concordctl deliverability audit-dns --zone <domain>`, or the domain's DNS plan), then add `mta-sts.<domain>` to `edge.hosts.mtaSTS` in the environment's values through a pull request. Argo CD renders the Certificate and the Ingress rule; issuance follows within minutes.
+3. Remove the host the same way when the domain is deleted or its CNAME goes away, so renewals do not fail. A failed issuance or renewal alerts through `cert-expiry.md`.
+
+Until a host's certificate is issued, senders cannot fetch that domain's policy. RFC 8461 treats that as no policy (mail is still delivered), so a missing certificate never blocks a customer's inbound mail.
+
+Signals:
+
+- `concord_unsubscribe_requests_total{operation,outcome}` (`check` or `unsubscribe`; `valid`, `recorded`, `already`, `unknown`, `error`): a burst of `unknown` is someone guessing tokens (they are rate limited per address and cannot be forged); `error` above zero means the core's store failed and the edge answered `503`.
+- The edge's access log has the route pattern, status and request ID of each request, never the token or the address.
+- Audit: each recorded unsubscribe writes `suppression.unsubscribe` (actor `concord-edge`) in the organization's audit log.
+- MTA-STS lookups run `concord_domain_by_name` (migration `00016`), a `SECURITY DEFINER` function owned by `concord_platform` that returns at most one domain by its exact name and is callable only by `concord_app`. A lookup inside a tenant transaction sees only that tenant's domains.
+
 ## 4. Upgrades & maintenance (all through pull requests)
 
 | Component | Cadence | Method |

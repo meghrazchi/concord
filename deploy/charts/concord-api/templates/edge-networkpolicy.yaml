@@ -1,0 +1,58 @@
+{{- if and .Values.edge.enabled .Values.networkPolicy.enabled }}
+{{- /* The edge is public but narrow: ingress only from the ingress
+     controller's namespaces (or CIDRs) on the http port and from monitoring
+     on the admin port; egress only to the Mail Core and DNS. It never
+     reaches the database, the queue or the internet. */}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "concord.edge.name" . }}
+  labels:
+    {{- include "concord.edge.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "concord.edge.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- /* Fail closed: an empty "from" would allow every source. */}}
+    {{- if or .Values.edge.networkPolicy.allowedIngressNamespaces .Values.edge.networkPolicy.allowedIngressCIDRs }}
+    - from:
+        {{- range .Values.edge.networkPolicy.allowedIngressNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+        {{- end }}
+        {{- range .Values.edge.networkPolicy.allowedIngressCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.edge.containerPort }}
+          protocol: TCP
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace | quote }}
+      ports:
+        - port: {{ .Values.adminPort }}
+          protocol: TCP
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.edge.networkPolicy.coreName | quote }}
+      ports:
+        - port: {{ .Values.edge.networkPolicy.corePort }}
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- end }}

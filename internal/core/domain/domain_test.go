@@ -438,9 +438,15 @@ func TestVerifyRecordRules(t *testing.T) {
 				}
 			}
 		}, model.DNSCheckVerified, ""},
-		{"mta-sts txt ok", model.DNSMTASTS, model.DNSTypeTXT, func(f *fixture, _ model.Domain) {
-			f.resolver.SetTXT("_mta-sts.acme.test", "v=STSv1; id=1")
+		{"mta-sts txt current id", model.DNSMTASTS, model.DNSTypeTXT, func(f *fixture, d model.Domain) {
+			f.resolver.SetTXT("_mta-sts.acme.test", "v=STSv1;  id="+f.svc.Config().MTASTSPolicy(d, f.clock.Now()).ID+" ")
 		}, model.DNSCheckVerified, ""},
+		{"mta-sts txt stale id", model.DNSMTASTS, model.DNSTypeTXT, func(f *fixture, _ model.Domain) {
+			f.resolver.SetTXT("_mta-sts.acme.test", "v=STSv1; id=1")
+		}, model.DNSCheckMismatch, ""},
+		{"mta-sts txt wrong version", model.DNSMTASTS, model.DNSTypeTXT, func(f *fixture, d model.Domain) {
+			f.resolver.SetTXT("_mta-sts.acme.test", "v=STSv2; id="+f.svc.Config().MTASTSPolicy(d, f.clock.Now()).ID)
+		}, model.DNSCheckMismatch, ""},
 		{"tls-rpt wrong", model.DNSTLSRPT, model.DNSTypeTXT, func(f *fixture, _ model.Domain) {
 			f.resolver.SetTXT("_smtp._tls.acme.test", "v=TLSRPT")
 		}, model.DNSCheckMismatch, ""},

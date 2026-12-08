@@ -55,6 +55,10 @@ type Config struct {
 	// ProbationDailyCap is the number of recipients an organization in the
 	// probation trust tier may send to per day, on top of its daily quota.
 	ProbationDailyCap int
+	// PlatformUnsubscribe lets marketing mail without List-Unsubscribe
+	// headers pass the compliance gate, because the delivery path adds the
+	// platform's one-click headers (ComplianceGate).
+	PlatformUnsubscribe bool
 }
 
 func (c Config) withDefaults() Config {
@@ -267,7 +271,7 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 		DomainGate{Domains: deps.Domains},
 		AlignmentGate{},
 		ScopeGate{},
-		ComplianceGate{},
+		ComplianceGate{PlatformUnsubscribe: cfg.PlatformUnsubscribe},
 		SuppressionGate{Suppressions: deps.Suppressions},
 		TrustTierGate{},
 		ScanGate{Scanner: deps.Scanner},

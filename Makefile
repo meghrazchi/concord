@@ -133,8 +133,9 @@ load:
 
 ## helm-check: lint, render and schema-validate charts
 helm-check:
-	for c in deploy/charts/*/; do helm lint --strict $$c; done
-	for c in deploy/charts/*/; do helm template $$c | kubeconform -strict -summary -ignore-missing-schemas; done
+	./scripts/helm-lint.sh
+	for c in deploy/charts/*/; do helm template $$c | kubeconform -strict -summary -ignore-missing-schemas; \
+	  for v in $$c/ci/*.yaml; do [ -e "$$v" ] || continue; helm template $$c -f "$$v" | kubeconform -strict -summary -ignore-missing-schemas; done; done
 
 ## policy-test: Kyverno policy unit tests
 policy-test:

@@ -1,6 +1,7 @@
 package porttest
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,10 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		for _, get := range []func() (model.Domain, error){
 			func() (model.Domain, error) { return s.Domains.GetDomain(t.Context(), org.ID, d.ID) },
 			func() (model.Domain, error) { return s.Domains.GetDomainByName(t.Context(), org.ID, d.Name) },
+			func() (model.Domain, error) { return s.Domains.LookupDomainByName(t.Context(), d.Name) },
+			func() (model.Domain, error) {
+				return s.Domains.LookupDomainByName(t.Context(), strings.ToUpper(d.Name))
+			},
 		} {
 			got, err := get()
 			require.NoError(t, err)
@@ -75,6 +80,10 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		_, err = s.Domains.LockDomain(ctx, org.ID, missing)
 		require.ErrorIs(t, err, model.ErrNotFound)
 		_, err = s.Domains.GetDomainByName(ctx, org.ID, "missing.example")
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Domains.LookupDomainByName(ctx, "missing.example")
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = s.Domains.LookupDomainByName(ctx, "")
 		require.ErrorIs(t, err, model.ErrNotFound)
 		_, err = s.Domains.UpdateDomainStatus(ctx, org.ID, missing, model.DomainActive, at(1))
 		require.ErrorIs(t, err, model.ErrNotFound)

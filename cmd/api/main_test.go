@@ -30,7 +30,7 @@ func TestConfigRequiresCoreURL(t *testing.T) {
 
 func TestRunConfigError(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, service.ExitConfigError, run(context.Background(), map[string]string{}))
+	assert.Equal(t, service.ExitConfigError, run(context.Background(), nil, map[string]string{}))
 }
 
 func TestSetupServesOpenAPI(t *testing.T) {
