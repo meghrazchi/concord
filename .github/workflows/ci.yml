@@ -44,7 +44,7 @@ jobs:
             proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml', 'internal/httpapi/openapi.json', 'scripts/check-openapi-breaking.sh']
             migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
-            deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**']
+            deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**', 'scripts/helm-lint.sh', 'scripts/check-env-wiring.sh', 'scripts/env-wiring-allowlist.txt']
             # Inputs of the non-Go checks in lint (workflows, scripts, Markdown,
             # observability rules, dashboards and collector config).
             tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml', 'deploy/observability/**']
@@ -317,7 +317,8 @@ jobs:
 
   helm:
     needs: changes
-    if: needs.changes.outputs.deploy == 'true'
+    # Go changes too: the env-wiring check reads the binaries' env tags.
+    if: needs.changes.outputs.deploy == 'true' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -325,12 +326,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-      # Pinned release archives, verified by SHA-256 before extraction.
-      - name: Install kubeconform and the kyverno CLI
+      # Pinned release binaries, verified by SHA-256 before use. The same
+      # versions as scripts/hooks/tool.sh.
+      - name: Install kubeconform, yq and the kyverno CLI
         env:
           KUBECONFORM_VERSION: v0.8.0
           KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+          YQ_VERSION: v4.54.3
+          YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
           KYVERNO_VERSION: v1.20.0
           KYVERNO_SHA256: 06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2
         run: |
@@ -344,8 +350,13 @@ jobs:
           curl -fsSLo kyverno.tar.gz "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz"
           echo "${KYVERNO_SHA256}  kyverno.tar.gz" | sha256sum -c -
           tar -xzf kyverno.tar.gz -C "$bin" kyverno
+          curl -fsSLo "$bin/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+          echo "${YQ_SHA256}  $bin/yq" | sha256sum -c -
+          chmod +x "$bin/yq"
           echo "$bin" >> "$GITHUB_PATH"
-      - name: Helm lint + template + kubeconform
+      - name: Every env var a binary reads is wired in its chart
+        run: make env-wiring
+      - name: Helm lint + render every environment + kubeconform + kyverno
         run: make helm-check
       - name: Kyverno policy tests
         run: make policy-test
