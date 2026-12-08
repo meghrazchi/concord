@@ -136,6 +136,10 @@ check_network() { # check_network <env> <apps.yaml> <infra env dir>
 # update versions held in Application values, so a range would float).
 "$root/scripts/check-chart-pins.sh" || fail "an upstream chart is not pinned (above)"
 
+# --- operator UI access ---------------------------------------------------------
+# SSO admits only the listed groups; no fallback role for everyone else.
+"$root/scripts/check-sso-access.sh" || fail "single sign-on admits accounts outside the allowed groups (above)"
+
 # --- observability wiring shared by every environment ------------------------
 # The blackbox exporter runs the module set probes.yaml declares.
 a="$(yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "blackbox-exporter-modules") | .data["blackbox.yml"] | from_yaml' deploy/observability/probes/probes.yaml)"
