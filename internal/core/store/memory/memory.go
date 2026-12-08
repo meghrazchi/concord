@@ -78,6 +78,9 @@ type state struct {
 	// keys. Rows are never changed in place, so a shallow clone is a copy.
 	feedback     map[model.UUID]*feedbackEntry
 	feedbackKeys map[feedbackKey]model.UUID
+
+	// inbox is the inbox desired state (inbox.go).
+	inbox inboxTables
 }
 
 type supKey struct {
@@ -120,6 +123,7 @@ func newState() *state {
 		txBodyPurgeDays: map[model.OrgID]int{},
 		feedback:        map[model.UUID]*feedbackEntry{},
 		feedbackKeys:    map[feedbackKey]model.UUID{},
+		inbox:           newInboxTables(),
 	}
 }
 
@@ -178,6 +182,7 @@ var (
 	_ ports.DNSConnectionStore = (*Store)(nil)
 	_ ports.RetentionStore     = (*Store)(nil)
 	_ ports.FeedbackStore      = (*Store)(nil)
+	_ ports.InboxStore         = (*Store)(nil)
 	_ ports.EgressStore        = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
@@ -197,7 +202,7 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s,
-		Retention: s, Feedback: s,
+		Retention: s, Feedback: s, Inbox: s,
 	}
 }
 

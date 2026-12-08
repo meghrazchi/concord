@@ -124,6 +124,7 @@ func TestConformanceListAndCall(t *testing.T) {
 	assert.Equal(t, []string{
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
 		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns",
+		"inbox.create_alias", "inbox.create_mailbox", "inbox.list_aliases", "inbox.list_inbound_routes", "inbox.list_mailboxes",
 		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "usage.get",
 	}, toolNames(t, all))
 
@@ -396,7 +397,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		assert.Equal(t, "https://mcp.concord.example/mcp", m["resource"])
 		assert.Equal(t, []any{"header"}, m["bearer_methods_supported"])
 		assert.Equal(t, []any{
-			"analytics:read", "dns:read", "dns:write", "send:read", "send:tx", "suppression:read", "usage:read",
+			"analytics:read", "dns:read", "dns:write", "inbox:read", "inbox:write", "send:read", "send:tx", "suppression:read", "usage:read",
 		}, m["scopes_supported"])
 	}
 }

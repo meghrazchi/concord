@@ -114,6 +114,7 @@ type API struct {
 	reputation   corev1connect.ReputationServiceClient
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
+	inbox        corev1connect.InboxServiceClient
 	timeout      time.Duration
 }
 
@@ -146,6 +147,7 @@ func New(opts Options) (*API, error) {
 		reputation:   corev1connect.NewReputationServiceClient(hc, base),
 		feedback:     corev1connect.NewFeedbackServiceClient(hc, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(hc, base),
+		inbox:        corev1connect.NewInboxServiceClient(hc, base),
 		timeout:      opts.CoreTimeout,
 	}
 	a.routes = a.buildRoutes()
@@ -207,6 +209,20 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/domains/{id}/dns-connection", a.getDNSConnection},
 		{"DELETE", "/v1/domains/{id}/dns-connection", a.deleteDNSConnection},
 		{"POST", "/v1/domains/{id}/dns-connection/apply", a.applyDNSPlan},
+		{"GET", "/v1/domains/{id}/inbound", a.getInboundSettings},
+		{"PATCH", "/v1/domains/{id}/inbound", a.updateInboundSettings},
+		{"POST", "/v1/domains/{id}/mailboxes", a.createMailbox},
+		{"GET", "/v1/domains/{id}/mailboxes", a.listMailboxes},
+		{"GET", "/v1/domains/{id}/mailboxes/{mailbox_id}", a.getMailbox},
+		{"PATCH", "/v1/domains/{id}/mailboxes/{mailbox_id}", a.updateMailbox},
+		{"DELETE", "/v1/domains/{id}/mailboxes/{mailbox_id}", a.deleteMailbox},
+		{"POST", "/v1/domains/{id}/aliases", a.createAlias},
+		{"GET", "/v1/domains/{id}/aliases", a.listAliases},
+		{"DELETE", "/v1/domains/{id}/aliases/{alias_id}", a.deleteAlias},
+		{"POST", "/v1/domains/{id}/inbound-routes", a.createInboundRoute},
+		{"GET", "/v1/domains/{id}/inbound-routes", a.listInboundRoutes},
+		{"GET", "/v1/domains/{id}/inbound-routes/{route_id}", a.getInboundRoute},
+		{"DELETE", "/v1/domains/{id}/inbound-routes/{route_id}", a.deleteInboundRoute},
 		{"GET", "/v1/dns-providers", a.listDNSProviders},
 		{"GET", "/v1/dns-connections", a.listDNSConnections},
 		{"GET", "/v1/suppressions", a.listSuppressions},

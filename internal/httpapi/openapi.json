@@ -179,6 +179,143 @@
         }
       }
     },
+    "/v1/domains/{id}/inbound": {
+      "get": {
+        "operationId": "getInboundSettings", "summary": "Get whether the domain receives mail (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The inbound settings (enabled false before the first update)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InboundSettings" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateInboundSettings", "summary": "Enable or disable inbound mail for the domain (inbox:write)",
+        "description": "Enabling requires a verified domain (`422 DOMAIN_NOT_VERIFIED` otherwise) and its MX records. Disabling keeps the mailboxes, aliases and routes; Stalwart stops accepting mail for the domain at the next reconcile.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateInboundSettingsRequest" } } } },
+        "responses": {
+          "200": { "description": "The new settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InboundSettings" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes": {
+      "post": {
+        "operationId": "createMailbox", "summary": "Create a mailbox (inbox:write)",
+        "description": "Inbound mail must be enabled for the domain. The mailbox is `provisioning` until Stalwart has it, usually within seconds. An address is unique per domain across mailboxes, aliases and the catch-all (409 `ALREADY_EXISTS`).",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateMailboxRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Mailbox" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listMailboxes", "summary": "List the domain's mailboxes (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of mailboxes, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}": {
+      "get": {
+        "operationId": "getMailbox", "summary": "Get a mailbox (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }],
+        "responses": {
+          "200": { "description": "The mailbox", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Mailbox" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateMailbox", "summary": "Change a mailbox's quota, active flag or owner (inbox:write)",
+        "description": "Absent fields keep their value; `owner_user_id: \"\"` clears the owner. A change puts the mailbox back into `provisioning` until Stalwart has it.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateMailboxRequest" } } } },
+        "responses": {
+          "200": { "description": "The changed mailbox", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Mailbox" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMailbox", "summary": "Delete a mailbox (inbox:write)",
+        "description": "Stalwart removes the account and its mail at the next reconcile; the address can then be used again.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/aliases": {
+      "post": {
+        "operationId": "createAlias", "summary": "Create an alias or the catch-all (inbox:write)",
+        "description": "Delivers one address (local part `*` for the domain's catch-all) to 1-20 mailboxes of the organization. Inbound mail must be enabled for the domain.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateAliasRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Alias" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listAliases", "summary": "List the domain's aliases (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of aliases, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AliasPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/aliases/{alias_id}": {
+      "delete": {
+        "operationId": "deleteAlias", "summary": "Delete an alias (inbox:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/AliasId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/inbound-routes": {
+      "post": {
+        "operationId": "createInboundRoute", "summary": "Route matching addresses to a webhook (inbox:write)",
+        "description": "Mail for addresses matching `match_pattern` is parsed into JSON and posted to `webhook_url` as the `email.inbound_parsed` event, signed like other webhooks; it is not stored in a mailbox. The URL must be https and resolve only to public addresses. The signing secret is returned once. At most 100 routes per domain.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateInboundRouteRequest" } } } },
+        "responses": {
+          "201": { "description": "Created; the signing secret is shown once", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreatedInboundRoute" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listInboundRoutes", "summary": "List the domain's inbound routes (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of routes, newest first, without signing secrets", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InboundRoutePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/inbound-routes/{route_id}": {
+      "get": {
+        "operationId": "getInboundRoute", "summary": "Get an inbound route (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/RouteId" }],
+        "responses": {
+          "200": { "description": "The route, without its signing secret", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InboundRoute" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteInboundRoute", "summary": "Delete an inbound route (inbox:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/RouteId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/dns-providers": {
       "get": {
         "operationId": "listDNSProviders", "summary": "List the supported DNS providers and their credential fields (dns:read)",
@@ -397,6 +534,9 @@
       "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 255 } },
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "MailboxId": { "name": "mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox ID (mbx_...)." },
+      "AliasId": { "name": "alias_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Alias ID (als_...)." },
+      "RouteId": { "name": "route_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Inbound route ID (rte_...)." },
       "CSRFToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "schema": { "type": "string" }, "description": "The csrf_token of GET /console/v1/session or of the sign-in response." },
       "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
       "Cursor": { "name": "cursor", "in": "query", "schema": { "type": "string" } },
@@ -752,6 +892,101 @@
       "WebhookEventType": {
         "type": "string",
         "enum": ["email.queued", "email.sent", "email.delivered", "email.deferred", "email.bounced", "email.complained", "email.unsubscribed", "email.opened", "email.clicked", "email.inbound_parsed", "domain.verified", "domain.dns_degraded", "sending.paused", "sending.resumed"]
+      },
+      "InboundSettings": {
+        "type": "object", "required": ["domain_id", "enabled"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "enabled": { "type": "boolean", "description": "Whether the domain receives mail." },
+          "shard": { "type": ["string", "null"], "description": "The Stalwart shard serving the domain (assigned by the platform)." },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "UpdateInboundSettingsRequest": {
+        "type": "object", "required": ["enabled"], "additionalProperties": false,
+        "properties": { "enabled": { "type": "boolean" } }
+      },
+      "MailboxStatus": { "type": "string", "enum": ["provisioning", "active", "failed"], "description": "How far Stalwart has applied the mailbox; failed carries status_reason." },
+      "Mailbox": {
+        "type": "object", "required": ["id", "domain_id", "local_part", "address", "quota_bytes", "active", "status"],
+        "properties": {
+          "id": { "type": "string" }, "domain_id": { "type": "string" },
+          "local_part": { "type": "string" }, "address": { "type": "string" },
+          "quota_bytes": { "type": "integer", "format": "int64" },
+          "owner_user_id": { "type": ["string", "null"] },
+          "active": { "type": "boolean", "description": "Whether the mailbox receives mail and accepts logins." },
+          "status": { "$ref": "#/components/schemas/MailboxStatus" },
+          "status_reason": { "type": ["string", "null"], "description": "rejected, conflict or unavailable while status is failed." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "MailboxPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Mailbox" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CreateMailboxRequest": {
+        "type": "object", "required": ["local_part"], "additionalProperties": false,
+        "properties": {
+          "local_part": { "type": "string", "minLength": 1, "maxLength": 64, "description": "1-64 characters a-z, 0-9, '.', '_', '+' or '-' (lower-cased)." },
+          "quota_bytes": { "type": "integer", "format": "int64", "minimum": 0, "description": "1 MiB to 1 TiB; omitted or 0 means 10 GiB." },
+          "owner_user_id": { "type": "string", "maxLength": 128, "description": "Owning console user (usr_...)." }
+        }
+      },
+      "UpdateMailboxRequest": {
+        "type": "object", "additionalProperties": false, "minProperties": 1,
+        "properties": {
+          "quota_bytes": { "type": "integer", "format": "int64", "minimum": 1, "description": "1 MiB to 1 TiB." },
+          "active": { "type": "boolean" },
+          "owner_user_id": { "type": "string", "maxLength": 128, "description": "usr_..., or empty to clear the owner." }
+        }
+      },
+      "Alias": {
+        "type": "object", "required": ["id", "domain_id", "local_part", "address", "targets"],
+        "properties": {
+          "id": { "type": "string" }, "domain_id": { "type": "string" },
+          "local_part": { "type": "string", "description": "* for the catch-all." },
+          "address": { "type": "string" },
+          "targets": { "type": "array", "items": { "type": "string" } },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "AliasPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Alias" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CreateAliasRequest": {
+        "type": "object", "required": ["local_part", "targets"], "additionalProperties": false,
+        "properties": {
+          "local_part": { "type": "string", "minLength": 1, "maxLength": 64, "description": "A local part, or * for the domain's catch-all." },
+          "targets": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "maxLength": 254 }, "description": "Addresses of mailboxes of the organization." }
+        }
+      },
+      "InboundRoute": {
+        "type": "object", "required": ["id", "domain_id", "match_pattern", "webhook_url", "strip_replies"],
+        "properties": {
+          "id": { "type": "string" }, "domain_id": { "type": "string" },
+          "match_pattern": { "type": "string", "description": "Local-part pattern with at most one *, for example reply+*." },
+          "webhook_url": { "type": "string" },
+          "strip_replies": { "type": "boolean" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CreatedInboundRoute": {
+        "type": "object", "required": ["route", "signing_secret"],
+        "properties": { "route": { "$ref": "#/components/schemas/InboundRoute" }, "signing_secret": { "type": "string", "description": "whsec_...; shown once." } }
+      },
+      "InboundRoutePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/InboundRoute" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CreateInboundRouteRequest": {
+        "type": "object", "required": ["match_pattern", "webhook_url"], "additionalProperties": false,
+        "properties": {
+          "match_pattern": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Local-part pattern with at most one *, for example reply+*." },
+          "webhook_url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "https URL on a public address." },
+          "strip_replies": { "type": "boolean", "description": "Also send stripped_text, the reply without quoted history." }
+        }
       },
       "CreateWebhookRequest": {
         "type": "object", "required": ["url", "events"], "additionalProperties": false,

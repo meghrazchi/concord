@@ -40,6 +40,8 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [valkey-failover.md](./valkey-failover.md) | P2 | Failover, memory pressure, limiter in fallback mode |
 | [kumomta-queue.md](./kumomta-queue.md) | P1/P2 | Queue growth, ISP deferrals, spool disk, node drain |
 | [stalwart-mx.md](./stalwart-mx.md) | P1 | Inbound rejections, IMAP outage, shard recovery |
+| [inbox-reconcile.md](./inbox-reconcile.md) | P2/P3 | concord-inbox reconciler stalled, failing, or holding back deletes |
+| [inbox-hook.md](./inbox-hook.md) | P2/P3 | Inbound MTA hook deferring mail, route deliveries failing, reports retrying |
 | [clamav-down.md](./clamav-down.md) | P2 | Scanner pool unhealthy, stale signatures |
 | [dns-drift.md](./dns-drift.md) | P1/P2 | Platform record drift, mass domain degradation, DNSSEC/DANE failure |
 | [cert-expiry.md](./cert-expiry.md) | P2 | Renewal failure, TLSA mismatch |

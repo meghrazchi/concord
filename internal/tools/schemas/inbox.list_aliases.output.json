@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "domain_id",
+    "aliases"
+  ],
+  "properties": {
+    "domain_id": {
+      "type": "string",
+      "description": "Domain ID (dom_...)."
+    },
+    "aliases": {
+      "type": "array",
+      "description": "Aliases, newest first.",
+      "items": {
+        "type": "object",
+        "description": "An alias.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Alias ID (als_...)."
+          },
+          "address": {
+            "type": "string",
+            "description": "Full address (*@domain for the catch-all)."
+          },
+          "local_part": {
+            "type": "string",
+            "description": "Part before @; * is the catch-all."
+          },
+          "catch_all": {
+            "type": "boolean",
+            "description": "Whether this is the domain's catch-all."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Mailbox addresses it delivers to."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Creation time (RFC 3339)."
+          }
+        }
+      }
+    },
+    "next_cursor": {
+      "type": "string",
+      "description": "Cursor of the next page; absent on the last page."
+    }
+  }
+}

@@ -1,0 +1,137 @@
+# Inbox overlay for the local stack (ADR-002, docs/INBOX.md): Stalwart
+# (MX, IMAP, JMAP) on the dev PostgreSQL and SeaweedFS, ClamAV, and
+# concord-inbox, which reconciles Stalwart to the core's mailboxes and
+# aliases and serves Stalwart's MTA hook.
+#
+#   docker compose -f compose.yaml -f compose.inbox.yaml up
+#
+# DEV ONLY. Every secret below is a public development value; ports bind to
+# 127.0.0.1. Stalwart relays outbound mail to concord-smtp (submission with
+# AUTH as the dev seed key), so it passes the core's policy and lands in
+# Mailpit. The Stalwart database and role are created by
+# initdb/02-stalwart.sql, which the postgres image runs only on a fresh
+# volume: after adding this overlay to an existing stack, run
+# `docker compose ... down -v` once (or create them by hand).
+#
+# Helm and gitops wiring of concord-inbox is a later change; this overlay is
+# the only deployment so far.
+x-dev-secrets:
+  # Service token concord-inbox presents to InboxSyncService; the core gets
+  # the same value below (anchors do not cross compose files).
+  inbox-token: &inbox-token concord-dev-inbox-token-not-for-prod-0001   # gitleaks:allow
+  # Report-ingest token (FeedbackIngestService), core and inbox.
+  reports-token: &reports-token concord-dev-reports-token-not-for-prod-01   # gitleaks:allow
+  # Stalwart authenticates to the MTA hook with this secret (Basic password).
+  hook-secret: &hook-secret concord-dev-inbox-hook-secret-not-for-prod   # gitleaks:allow
+  # Stalwart's fallback administrator (management API of the reconciler).
+  stalwart-admin: &stalwart-admin concord-dev-stalwart-admin-not-for-prod   # gitleaks:allow
+
+services:
+  stalwart:
+    # Pinned to the 0.11 line: concord-inbox's Stalwart driver uses its REST
+    # management API (/api/principal); Stalwart 1.x moved management to JMAP.
+    image: stalwartlabs/mail-server:v0.11.8
+    command: ["/usr/local/bin/stalwart-mail", "--config", "/opt/stalwart-mail/etc/config.toml"]
+    environment:
+      STALWART_DB_PASSWORD: stalwart_dev   # gitleaks:allow
+      STALWART_ADMIN_SECRET: *stalwart-admin
+      STALWART_HOOK_SECRET: *hook-secret
+      # DEV ONLY: SeaweedFS runs without identities and accepts any key.
+      STALWART_S3_SECRET: concord-dev-not-a-secret   # gitleaks:allow
+      # Relay AUTH to concord-smtp: the dev seed key (prefix / secret).
+      STALWART_RELAY_USER: concord_live_devseedkey22
+      STALWART_RELAY_SECRET: devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow
+    volumes:
+      - ./stalwart/config.toml:/opt/stalwart-mail/etc/config.toml:ro
+      - stalwartdata:/opt/stalwart-mail/data
+    ports:
+      - "127.0.0.1:2525:25"     # MX (inbound SMTP)
+      - "127.0.0.1:9930:993"    # IMAPS
+      - "127.0.0.1:8084:8080"   # management API and JMAP
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      stalwart-bucket: {condition: service_completed_successfully}
+      concord-inbox: {condition: service_started}
+    restart: unless-stopped
+
+  # One-shot: creates Stalwart's blob bucket and the inbound attachment
+  # bucket (idempotent), then exits.
+  stalwart-bucket:
+    image: chrislusf/seaweedfs:4.57
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for b in stalwart-blobs concord-inbound; do
+        echo 's3.bucket.list' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 | grep -q "$$b" ||
+        echo "s3.bucket.create -name $$b" | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888; done
+    restart: "no"
+    depends_on:
+      seaweedfs: {condition: service_healthy}
+
+  clamav:
+    image: clamav/clamav:1.4.3
+    environment:
+      # clamd's stream limit must cover CONCORD_INBOX_MAX_MESSAGE_BYTES.
+      CLAMD_CONF_StreamMaxLength: 30M
+    volumes:
+      - clamavdb:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+  concord-inbox:
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    image: ${CONCORD_IMAGE_PREFIX:-ko.local/github.com/meghrazchi/concord/cmd}/inbox:latest
+    environment:
+      CONCORD_ENV: dev
+      CONCORD_LOG_LEVEL: ${CONCORD_LOG_LEVEL:-info}
+      CONCORD_HTTP_ADDR: ":8080"
+      CONCORD_ADMIN_ADDR: ":9090"
+      CONCORD_OTLP_INSECURE: "true"
+      CONCORD_SERVICE_NAME: concord-inbox
+      CONCORD_CORE_URL: http://concord-core:8080
+      CONCORD_INBOX_TOKEN: *inbox-token
+      CONCORD_REPORTS_TOKEN: *reports-token
+      CONCORD_INBOX_REPORT_DOMAINS: dmarc.example.test,example.test
+      CONCORD_STALWART_URL: http://stalwart:8080
+      CONCORD_STALWART_USER: admin
+      CONCORD_STALWART_SECRET: *stalwart-admin
+      CONCORD_INBOX_HOOK_SECRET: *hook-secret
+      CONCORD_CLAMD_ADDR: clamav:3310
+      CONCORD_INBOX_RECONCILE_INTERVAL: 5s
+      # Route webhooks may target a receiver on this machine (dev only;
+      # refused when CONCORD_ENV=prod).
+      CONCORD_INBOX_ROUTE_ALLOW_PRIVATE: "true"
+      CONCORD_INBOX_ATTACHMENTS: s3
+      CONCORD_INBOX_S3_ENDPOINT: http://seaweedfs:8333
+      CONCORD_INBOX_S3_BUCKET: concord-inbound
+      CONCORD_INBOX_S3_PATH_STYLE: "true"
+      AWS_ACCESS_KEY_ID: concord-dev
+      AWS_SECRET_ACCESS_KEY: concord-dev-not-a-secret   # gitleaks:allow
+    ports:
+      - "127.0.0.1:9095:9090"
+    depends_on:
+      concord-core: {condition: service_started}
+      clamav: {condition: service_started}
+      stalwart-bucket: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  concord-core:
+    environment:
+      CONCORD_INBOX_TOKEN: *inbox-token
+      # Report ingestion (FeedbackIngestService) for the forwarded reports.
+      CONCORD_REPORTS_TOKEN: *reports-token
+      CONCORD_REPORT_TOKEN_SECRETS: concord-dev-report-token-secret-not-for-prod   # gitleaks:allow
+
+volumes:
+  stalwartdata:
+  clamavdb:

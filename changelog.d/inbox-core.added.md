@@ -1,0 +1,3 @@
+- The Mail Core owns inbound mail state: per-domain inbound settings and shard, mailboxes (quota, owner, active flag, provisioning status), aliases and inbound routes, with addresses unique per domain across all three. New `InboxService` for tenants and `InboxSyncService` for `concord-inbox` (listing a shard's desired state, reporting mailbox status, resolving a recipient).
+- `CONCORD_INBOX_TOKEN` on `concord-core`: the service token `concord-inbox` presents to `InboxSyncService` (at least 32 bytes, distinct from the other service tokens). Unset, the sync RPCs are not served.
+- Migrations `00022_inbox.sql` (tables under row-level security) and `00023_inbound_domains_index.sql` (built concurrently).

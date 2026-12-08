@@ -52,6 +52,11 @@ func Catalog(core Core) []Tool {
 		deliverabilityHealth(core.Reputation),
 		deliverabilityDMARC(core.Domains, core.Feedback),
 		deliverabilityTLSReports(core.Domains, core.Feedback),
+		inboxListMailboxes(core.Domains, core.Inbox),
+		inboxListAliases(core.Domains, core.Inbox),
+		inboxListRoutes(core.Domains, core.Inbox),
+		inboxCreateMailbox(core.Domains, core.Inbox),
+		inboxCreateAlias(core.Domains, core.Inbox),
 	}
 }
 

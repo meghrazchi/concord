@@ -1,0 +1,2 @@
+go test fuzz v1
+string("Yes.\n-----Original Message-----\nFrom: x\nSent: y\n\nold text\n-- \nsig")

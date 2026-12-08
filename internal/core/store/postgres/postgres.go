@@ -153,6 +153,7 @@ var (
 	_ ports.DNSConnectionStore = (*view)(nil)
 	_ ports.RetentionStore     = (*view)(nil)
 	_ ports.FeedbackStore      = (*view)(nil)
+	_ ports.InboxStore         = (*view)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
 )

@@ -1,0 +1,115 @@
+# promtool unit tests for ../rules/alerts/concord-inbox.yaml.
+rule_files:
+  - ../rules/alerts/concord-inbox.yaml
+evaluation_interval: 1m
+tests:
+  - name: reconcile lag over 15 minutes pages after five minutes
+    interval: 1m
+    input_series:
+      - series: 'concord_inbox_reconcile_lag_seconds{pod="inbox-0"}'
+        values: '10+60x30'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: ConcordInboxReconcileStalled
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: ConcordInboxReconcileStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P2}
+            exp_annotations:
+              summary: The inbox reconciler has not completed a pass for over 15 minutes; mailbox changes are not reaching Stalwart.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md
+
+  - name: persistent reconcile errors warn; the delete limit pages at once
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_reconcile_errors_total{op="create",class="unavailable"}'
+        values: '0+1x20'
+      - series: 'concord_inbox_reconcile_errors_total{op="delete",class="limited"}'
+        values: '0 0 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordInboxReconcileErrors
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: ConcordInboxReconcileErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, op: create}
+            exp_annotations:
+              summary: The inbox reconciler keeps failing at create.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md
+      - eval_time: 10m
+        alertname: ConcordInboxDeleteLimitReached
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P2}
+            exp_annotations:
+              summary: The inbox reconciler held back deletes above its per-pass limit; check the desired state before raising it.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md
+      - eval_time: 45m
+        alertname: ConcordInboxDeleteLimitReached
+        exp_alerts: []
+
+  - name: hook tempfails above 5% page after ten minutes
+    interval: 1m
+    input_series:
+      - series: 'concord_inbox_hook_verdicts_total{stage="data",verdict="accept",reason="delivered"}'
+        values: '0+90x30'
+      - series: 'concord_inbox_hook_verdicts_total{stage="data",verdict="tempfail",reason="scan_error"}'
+        values: '0x5 0+10x25'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ConcordInboxHookTempfailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordInboxHookTempfailing
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P2}
+            exp_annotations:
+              summary: More than 5% of inbound messages are deferred by the inbox hook.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md
+
+  - name: route transport failures warn; receiver rejections do not
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_route_deliveries_total{outcome="rejected"}'
+        values: '0+50x20'
+      - series: 'concord_inbox_route_deliveries_total{outcome="delivered"}'
+        values: '0+10x20'
+      - series: 'concord_inbox_route_deliveries_total{outcome="failed"}'
+        values: '0x4 0+20x16'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordInboxRouteDeliveriesFailing
+        exp_alerts: []
+
+  - name: route transport failures above half warn after 30 minutes
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_route_deliveries_total{outcome="delivered"}'
+        values: '0+10x20'
+      - series: 'concord_inbox_route_deliveries_total{outcome="failed"}'
+        values: '0+20x20'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ConcordInboxRouteDeliveriesFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Over half of inbound route deliveries fail in transport.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md
+
+  - name: report forwarding retries warn
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_reports_forwarded_total{kind="dmarc",outcome="retry"}'
+        values: '0+2x12'
+      - series: 'concord_inbox_reports_forwarded_total{kind="tlsrpt",outcome="stored"}'
+        values: '0+5x12'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: ConcordInboxReportsRetrying
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, kind: dmarc}
+            exp_annotations:
+              summary: Inbound dmarc reports keep failing to reach the core and are being deferred.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md

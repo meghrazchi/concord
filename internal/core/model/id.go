@@ -135,6 +135,9 @@ const (
 	PrefixDNSConn     = "dnc"
 	PrefixOAuthClient = "ocl"
 	PrefixOAuthGrant  = "ogr"
+	PrefixMailbox     = "mbx"
+	PrefixAlias       = "als"
+	PrefixRoute       = "rte"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -392,3 +395,45 @@ func ParseOAuthGrantID(s string) (OAuthGrantID, error) {
 func (id OAuthGrantID) UUID() (UUID, error) {
 	return parseID(PrefixOAuthGrant, "grant_id", string(id))
 }
+
+// MailboxID identifies a mailbox ("mbx_...").
+type MailboxID string
+
+// NewMailboxID formats u as a MailboxID.
+func NewMailboxID(u UUID) MailboxID { return MailboxID(formatID(PrefixMailbox, u)) }
+
+// ParseMailboxID validates s and returns it as a MailboxID.
+func ParseMailboxID(s string) (MailboxID, error) {
+	return parseTyped[MailboxID](PrefixMailbox, "mailbox_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id MailboxID) UUID() (UUID, error) { return parseID(PrefixMailbox, "mailbox_id", string(id)) }
+
+// AliasID identifies an alias ("als_...").
+type AliasID string
+
+// NewAliasID formats u as an AliasID.
+func NewAliasID(u UUID) AliasID { return AliasID(formatID(PrefixAlias, u)) }
+
+// ParseAliasID validates s and returns it as an AliasID.
+func ParseAliasID(s string) (AliasID, error) {
+	return parseTyped[AliasID](PrefixAlias, "alias_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id AliasID) UUID() (UUID, error) { return parseID(PrefixAlias, "alias_id", string(id)) }
+
+// InboundRouteID identifies an inbound route ("rte_...").
+type InboundRouteID string
+
+// NewInboundRouteID formats u as an InboundRouteID.
+func NewInboundRouteID(u UUID) InboundRouteID { return InboundRouteID(formatID(PrefixRoute, u)) }
+
+// ParseInboundRouteID validates s and returns it as an InboundRouteID.
+func ParseInboundRouteID(s string) (InboundRouteID, error) {
+	return parseTyped[InboundRouteID](PrefixRoute, "route_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id InboundRouteID) UUID() (UUID, error) { return parseID(PrefixRoute, "route_id", string(id)) }

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("INSTREAM size limit exceeded. ERROR")

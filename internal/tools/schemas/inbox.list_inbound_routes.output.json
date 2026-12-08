@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "domain_id",
+    "routes"
+  ],
+  "properties": {
+    "domain_id": {
+      "type": "string",
+      "description": "Domain ID (dom_...)."
+    },
+    "routes": {
+      "type": "array",
+      "description": "Routes, newest first; never their signing secrets.",
+      "items": {
+        "type": "object",
+        "description": "An inbound route.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Route ID (rte_...)."
+          },
+          "match_pattern": {
+            "type": "string",
+            "description": "Local-part pattern, * matching any run of characters."
+          },
+          "webhook_url": {
+            "type": "string",
+            "description": "HTTPS URL the parsed message is posted to."
+          },
+          "strip_replies": {
+            "type": "boolean",
+            "description": "Whether stripped_text (the reply without quoted history) is sent."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Creation time (RFC 3339)."
+          }
+        }
+      }
+    },
+    "next_cursor": {
+      "type": "string",
+      "description": "Cursor of the next page; absent on the last page."
+    }
+  }
+}
