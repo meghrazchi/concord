@@ -247,9 +247,11 @@ func (c *Core) buildPolicy(cfg Config, d Drivers, events ports.ReputationEvents,
 	p.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
 		Limiter: p.limiter, Scanner: d.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: d.Meter,
+		ContentScorer: d.ContentScorer,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 		PlatformUnsubscribe: p.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,
+		Content: cfg.contentConfig(),
 	}, clk)
 	if err != nil {
 		return p, fmt.Errorf("app: policy: %w", err)

@@ -10,15 +10,21 @@
 // remaining gates are skipped and no quota is consumed.
 //
 // The limiter cannot give units back, so every gate that spends nothing
-// (trust tier, circuit breaker, scan) runs before the first limiter call,
-// and the limiters run from the narrowest to the widest: MCP credential
+// (trust tier, circuit breaker, content lint, scan, spam score) runs before
+// the first limiter call. Among them the local, CPU-only content lint
+// (bounded to a few milliseconds) runs before the two network checks, so
+// a refused message never reaches ClamAV or Rspamd; the optional spam
+// score, the slowest and probation-only by default, runs last. The
+// limiters run from the narrowest to the widest: MCP credential
 // budget, half-open breaker rate, probation cap, organization hourly rate,
 // organization daily quota, then the organization's volume (anomaly
 // detector) and the egress pool's warmup cap, which the whole platform
 // shares and must not be spent by a message another gate refuses. A
 // refusal by one of them leaves every wider counter untouched. Gates are
 // deterministic given their dependencies and fail closed: a dependency error
-// is an UNAVAILABLE rejection, never a pass.
+// is an UNAVAILABLE rejection, never a pass (the one documented exception:
+// an established organization's mail is sent on the content lint alone
+// while the optional spam scorer is unavailable, SpamScoreGate).
 package policy
 
 import (
@@ -66,6 +72,8 @@ type Config struct {
 	// HalfOpenHourlyLimit is the number of recipients per hour a subject
 	// whose circuit breaker is half-open may send to.
 	HalfOpenHourlyLimit int
+	// Content configures the content lint and spam score gates.
+	Content ContentConfig
 }
 
 func (c Config) withDefaults() Config {
@@ -107,7 +115,8 @@ type SuppressionFinder interface {
 	FindSuppressions(ctx context.Context, orgID model.OrgID, emails []string, stream model.Stream) (map[string]model.Suppression, error)
 }
 
-// Deps are the gates' dependencies. All are required.
+// Deps are the gates' dependencies. All are required except ContentScorer
+// and Meter.
 type Deps struct {
 	// Organizations reads the tenant (trust tier, daily quota).
 	Organizations OrganizationReader
@@ -123,6 +132,9 @@ type Deps struct {
 	Reputation ReputationReader
 	// Warmup reports the egress warmup caps.
 	Warmup WarmupCaps
+	// ContentScorer is the optional external spam scorer (Rspamd); nil
+	// runs the built-in content lint only.
+	ContentScorer ports.ContentScorer
 	// Meter records gate outcomes; optional (nil records nothing).
 	Meter metric.Meter
 }
@@ -181,6 +193,9 @@ type Decision struct {
 	Recipients []RecipientDecision
 	// Warnings lists non-blocking conditions, each once.
 	Warnings []Warning
+	// ContentRules are the codes of the content lint rules the message
+	// breaks (below the reject threshold), highest weight first.
+	ContentRules []string
 }
 
 // AcceptedCount returns the number of accepted recipients.
@@ -211,6 +226,8 @@ type Evaluation struct {
 	// throttled are the subjects whose breaker is half-open (set by
 	// BreakerGate for BreakerProbeGate).
 	throttled []model.ReputationSubject
+	// contentRules are the broken content rules (set by ContentLintGate).
+	contentRules []string
 }
 
 // Warn records a non-blocking condition once.
@@ -252,6 +269,7 @@ type Engine struct {
 	orgs      OrganizationReader
 	clock     ports.Clock
 	gates     []Gate
+	content   *content
 	rejected  metric.Int64Counter
 	recipient metric.Int64Counter
 	warnings  metric.Int64Counter
@@ -283,7 +301,14 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("policy: metrics: %w", err)
 	}
-	return &Engine{orgs: deps.Organizations, clock: clk, rejected: rejected, recipient: recipient, warnings: warnings, gates: []Gate{
+	if err := cfg.Content.Validate(); err != nil {
+		return nil, fmt.Errorf("policy: %w", err)
+	}
+	cont, err := newContent(meter, cfg.Content, deps.ContentScorer)
+	if err != nil {
+		return nil, err
+	}
+	return &Engine{orgs: deps.Organizations, clock: clk, rejected: rejected, recipient: recipient, warnings: warnings, content: cont, gates: []Gate{
 		BindingGate{Domains: deps.Domains},
 		DomainGate{Domains: deps.Domains},
 		AlignmentGate{},
@@ -292,7 +317,9 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 		SuppressionGate{Suppressions: deps.Suppressions},
 		TrustTierGate{},
 		BreakerGate{Reputation: deps.Reputation},
+		ContentLintGate{c: cont},
 		ScanGate{Scanner: deps.Scanner},
+		SpamScoreGate{c: cont},
 		MCPBudgetGate{Limiter: deps.Limiter, Budget: cfg.MCPHourlyBudget},
 		BreakerProbeGate{Limiter: deps.Limiter, HourlyLimit: cfg.HalfOpenHourlyLimit},
 		ProbationGate{Limiter: deps.Limiter, DailyCap: cfg.ProbationDailyCap},
@@ -342,7 +369,10 @@ func (en *Engine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 			return Decision{}, fmt.Errorf("policy: %s gate: %w", g.Name(), err)
 		}
 	}
-	d := Decision{Organization: org, Domain: e.Domain, Recipients: make([]RecipientDecision, len(in.Recipients)), Warnings: e.Warnings}
+	d := Decision{
+		Organization: org, Domain: e.Domain, Recipients: make([]RecipientDecision, len(in.Recipients)),
+		Warnings: e.Warnings, ContentRules: e.contentRules,
+	}
 	for _, w := range e.Warnings {
 		en.warnings.Add(ctx, 1, metric.WithAttributes(attribute.String("warning", string(w))))
 	}

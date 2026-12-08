@@ -13,6 +13,7 @@
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3 (not yet available)
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
 //	CONCORD_SCAN_DRIVER       noop (default) | clamd
+//	CONCORD_CONTENT_SCORER_DRIVER  unset (built-in content lint only) | rspamd | memory
 //	CONCORD_DNS_PROVIDERS     cloudflare,hetzner (default) | memory | empty (disabled)
 //
 // The postgres drivers share one connection pool configured by
@@ -278,6 +279,8 @@ type Config struct {
 	ReputationEnv
 	// FeedbackEnv holds the report ingestion and DNS blocklist settings.
 	FeedbackEnv
+	// ContentEnv holds the content lint and spam score settings.
+	ContentEnv
 
 	// DNSSPFInclude, DNSReturnPathHost and DNSDMARCRUA shape the DNS plan
 	// of customer domains (CONCORD_DNS_*); empty values use the defaults.
@@ -665,6 +668,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateDNSProviders()...)
 	errs = append(errs, c.validateEdge()...)
 	errs = append(errs, c.validateReputation()...)
+	errs = append(errs, c.validateContent()...)
 	errs = append(errs, c.validateOAuth()...)
 	errs = append(errs, c.validateFeedback()...)
 	return errors.Join(errs...)
@@ -888,6 +892,9 @@ type Drivers struct {
 	DNSProviders ports.DNSProviders
 	// Scanner checks message content for malware.
 	Scanner ports.Scanner
+	// ContentScorer is the optional external spam scorer; nil when
+	// CONCORD_CONTENT_SCORER_DRIVER is empty.
+	ContentScorer ports.ContentScorer
 	// Meter records the use cases' metrics; nil records nothing.
 	Meter metric.Meter
 	// Identity is the console identity store; nil when the console is off.
@@ -946,6 +953,9 @@ func Build(ctx context.Context, cfg Config, logger *slog.Logger) (d Drivers, err
 		return Drivers{}, err
 	}
 	if d.Scanner, err = buildScanner(cfg); err != nil {
+		return Drivers{}, err
+	}
+	if d.ContentScorer, err = buildContentScorer(cfg); err != nil {
 		return Drivers{}, err
 	}
 	if d.DNSProviders, err = buildDNSProviders(cfg); err != nil {
@@ -1144,7 +1154,8 @@ func Setup(cfg Config) service.Setup {
 		deps.Logger.InfoContext(ctx, "drivers ready",
 			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
 			"dispatch_driver", cfg.DispatchDriver, "keys_driver", cfg.KeysDriver, "blob_driver", cfg.BlobDriver,
-			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver, "transport_driver", cfg.TransportDriver)
+			"resolver_driver", cfg.ResolverDriver, "scan_driver", cfg.ScanDriver, "transport_driver", cfg.TransportDriver,
+			"content_scorer_driver", cfg.ContentScorerDriver)
 		return core.Handler, nil
 	}
 }
