@@ -91,6 +91,7 @@ next one.
 | Gate measured only in CI | A check passes locally and fails in CI because preflight never runs it or measures it differently (a file at 94.9% in a 95% package; package-level numbers looked fine) | Run the gate in preflight on the same artifact CI uses (the unit profile from the same `go test` command) and scope it to what the branch changed (`scripts/check-coverage-changed.sh`); a script test proves it fails |
 | Gate that cannot fail | A quality gate reports a number but always exits 0 (a threshold flag the tool ignores), or measures nothing (every mutant "timed out") | A test that runs the gate on a known-bad and a known-good input and asserts it fails and passes (`scripts/test-mutation-gate.sh`); tool settings in its config file, where the test exercises them |
 | Cost grows with item count against a fixed limit | A job that fit its timeout is cancelled after targets, packages or files were added (a fixed time per fuzz target) | Give the job one total budget and divide it by the count found at run time (`FUZZ_BUDGET`); a test that the split holds |
+| Linter reads untracked tool output | A repo-wide glob lints third-party files a tool downloaded into the tree (provider READMEs under `.terraform/`), so lint fails only on machines that ran the tool | Linters take their file list from Git (`gitignore: true` in `.markdownlint-cli2.yaml`); every tool cache directory is in `.gitignore` |
 
 Examples, one line each: a CEL typo in a Kyverno policy reached CI because
 policies were never run locally (unexecuted DSL). The tools adapter wrote a
