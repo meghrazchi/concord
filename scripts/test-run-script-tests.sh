@@ -9,7 +9,12 @@ runner="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-script-tests.sh"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d)"
 branch="script-test-probe-$$"
-cleanup() { git -C "$root" branch -q -D "$branch" 2>/dev/null || true; rm -rf "$tmp"; }
+cleanup() {
+  git -C "$root" branch -q -D "$branch" 2>/dev/null || true
+  git -C "$root" config --unset core.scriptTestProbe 2>/dev/null || true
+  git -C "$root" config --remove-section "branch.$branch" 2>/dev/null || true
+  rm -rf "$tmp"
+}
 trap cleanup EXIT
 
 cat > "$tmp/test-escapes.sh" <<SH
@@ -19,6 +24,27 @@ SH
 if "$runner" "$tmp/test-escapes.sh" 2>/dev/null; then
   echo "run-script-tests: a test that changed the real repository passed" >&2; exit 1
 fi
+cleanup; mkdir -p "$tmp"
+
+# A core setting is what breaks every worktree (core.bare, core.hooksPath).
+cat > "$tmp/test-core.sh" <<SH
+#!/usr/bin/env bash
+git -C "$root" config core.scriptTestProbe true
+SH
+chmod +x "$tmp/test-core.sh"
+if "$runner" "$tmp/test-core.sh" 2>/dev/null; then
+  echo "run-script-tests: a test that changed a core setting passed" >&2; exit 1
+fi
+cleanup; mkdir -p "$tmp"
+
+# Other worktrees set branch upstreams while tests run: not a test's doing.
+cat > "$tmp/test-upstream.sh" <<SH
+#!/usr/bin/env bash
+git -C "$root" config "branch.$branch.remote" origin
+SH
+chmod +x "$tmp/test-upstream.sh"
+"$runner" "$tmp/test-upstream.sh" >/dev/null 2>&1 \
+  || { echo "run-script-tests: another worktree's branch config failed the run" >&2; exit 1; }
 cleanup; mkdir -p "$tmp"
 cat > "$tmp/test-throwaway.sh" <<'SH'
 #!/usr/bin/env bash
