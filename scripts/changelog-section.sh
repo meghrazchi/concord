@@ -12,7 +12,9 @@ section="$(awk -v v="$version" '
   found                   { print }
 ' "$file")"
 
-if [[ -z "${section//[[:space:]]/}" ]]; then
+# grep, not ${section//[[:space:]]/}: bash 3.2 (macOS) replaces in
+# quadratic time and spins for minutes on a large section.
+if ! grep -q '[^[:space:]]' <<<"$section"; then
   echo "error: no non-empty section for [$version] in $file" >&2
   exit 1
 fi

@@ -4,6 +4,8 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 
 - Content lint policy gate (policy v2, ADR-023, docs/DELIVERABILITY.md §3): a built-in, deterministic content lint in the Mail Core (`internal/core/policy/contentlint`) with 26 rules (stable codes, weights and fixes) covering link and display-name phishing, look-alike domains, shorteners, IP-literal and script URLs, scripts, forms and embeds, hidden links, image-only and pixel-only mail, missing text parts, Gmail clipping, headers and dangerous attachments. Bounded in MIME parts, depth, HTML size, tokens and links. Gate `content_lint` runs after the breakers and before the malware scan: probation mail is refused with `CONTENT_REJECTED` from score 5, every tier from 10, and the warn band (from 3) is sent with the `content_lint` warning. Sandbox mail is gated identically. `CONTENT_REJECTED` problems list the rule codes in `content_rules`, never the content.
@@ -83,6 +85,9 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - The migration PreSync Job carries only `CONCORD_DATABASE_URL` (its own PreSync ExternalSecret), `CONCORD_MIGRATE_TIMEOUT` and the base logging and OTLP variables.
 - Canary analysis on the server telemetry names (`http_server_request_duration_seconds`, `rpc_server_duration_milliseconds` without the long-running delivery and streaming RPCs); no data is Inconclusive and pauses the Rollout instead of passing.
 - `scripts/helm-lint.sh` also checks the egress inventory, nodes subnet, NodePorts and (once pinned) load balancer addresses against `deploy/infra`, the observability kustomization, probe targets, blackbox modules, the agent's TLS overlay (`otelcol validate`) and exact platform chart pins; kustomize is pinned in `scripts/hooks/tool.sh`.
+- Mail search module (`internal/search`): the query language of docs/INBOX.md §7 (`from:`, `to:`, `subject:`, `has:attachment`, `type:`, `in:`, `is:`, `tag:`, `before:`/`after:`, `larger:`/`smaller:`, quoted phrases, `AND`/`OR`/`NOT`/`-` and parentheses) parsed into a validated tree with clear errors and strict bounds.
+- `MailIndex` search port with an in-memory driver and a Meilisearch driver (per-search tenant tokens, idempotent document IDs, index settings applied at start, erasure by mailbox and organization), a micro-batching indexer with backpressure and retries, and a contract suite both drivers pass.
+- Search configuration `CONCORD_SEARCH_*` (docs/DEVELOPMENT.md), Meilisearch v1.59 in the local stack, search metrics, alerts and the `search` runbook.
 
 ### Changed
 
@@ -99,14 +104,18 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - `concord-core migrate` loads only its own configuration (`CONCORD_DATABASE_URL`, `CONCORD_MIGRATE_TIMEOUT` and the base variables), so the PreSync migration Job no longer needs the core's KEKs, tokens, S3 or Valkey settings; a missing `CONCORD_DATABASE_URL` is now a configuration error (exit 2) naming the variable.
 - The service charts are rebuilt on `concord-lib`; their values changed shape (`secretEnv`, `externalSecrets`, `rollout`, `networkPolicy`). `scripts/gitops-bump.sh` also bumps the worker.
 
+### Fixed
+
+- OAuth resource indicators whose escaped form exceeds 2000 bytes are rejected instead of yielding a canonical value that is itself invalid.
+- The git hooks now fail closed. When lefthook cannot run, the commit or push is refused with the repair command (`make hooks`). Before, it passed without any checks. `LEFTHOOK=0` no longer skips them.
+- Istio charts now come from `https://blob.istio.io/istio-release/charts`. Istio retired `istio-release.storage.googleapis.com`, which now answers 403 Forbidden.
+- The observability check reports a generator that cannot run (for example, no network to download sloth) as a tool failure, not as stale generated files.
+
 ### Security
 
 - Console identity hardening from review: signing up again for an unconfirmed address keeps neither registrant's password (the account gets a random one and the mailbox a link to choose one) and ends what an earlier registrant set up (sessions, second factor); the first confirmation of an address ends every session and clears any second factor; TOTP needs a confirmed address; a password reset that confirms an address clears a second factor set up before it (account pre-hijacking). Sign-up, resend and reset issue tokens and send mail after answering, so the answer time does not reveal whether an address has an account. Invitation mail carries no inviter-controlled text and invitations are also limited per inviting user. An organization and its owner membership are created in one transaction (`concord_identity` may insert organizations). Role changes and removals re-check the actor's and the member's roles on the locked rows. Using an e-mailed or second-step token is limited per client address before a failure is recorded.
 - `audit_logs` stays append-only. `00007` revokes `UPDATE`, `DELETE` and `TRUNCATE` on it from `concord_app` and `concord_platform`. An integration test checks the privileges and the refused statements, and a unit test fails any migration that grants a mutating privilege on `audit_logs`, or anything but `SELECT` on `usage_daily` to `concord_app`.
-
-### Fixed
-
-- OAuth resource indicators whose escaped form exceeds 2000 bytes are rejected instead of yielding a canonical value that is itself invalid.
+- Search is confined to the caller's organization and readable mailboxes by a Meilisearch tenant token that a query cannot widen, and user input reaches filters only as escaped typed values (docs/THREAT_MODEL.md T43).
 
 ## [0.2.0] - 2026-12-05
 

@@ -1,3 +1,0 @@
-- Mail search module (`internal/search`): the query language of docs/INBOX.md §7 (`from:`, `to:`, `subject:`, `has:attachment`, `type:`, `in:`, `is:`, `tag:`, `before:`/`after:`, `larger:`/`smaller:`, quoted phrases, `AND`/`OR`/`NOT`/`-` and parentheses) parsed into a validated tree with clear errors and strict bounds.
-- `MailIndex` search port with an in-memory driver and a Meilisearch driver (per-search tenant tokens, idempotent document IDs, index settings applied at start, erasure by mailbox and organization), a micro-batching indexer with backpressure and retries, and a contract suite both drivers pass.
-- Search configuration `CONCORD_SEARCH_*` (docs/DEVELOPMENT.md), Meilisearch v1.59 in the local stack, search metrics, alerts and the `search` runbook.
