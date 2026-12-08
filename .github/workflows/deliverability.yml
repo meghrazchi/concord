@@ -4,8 +4,15 @@ name: deliverability
 on:
   schedule:
     - cron: '*/30 * * * *'
+  # Pull requests that change the workflow or the commands it runs get the
+  # smoke job (the live checks need the platform's DNS and secrets).
   pull_request:
-    paths: [.github/workflows/deliverability.yml]
+    paths:
+      - .github/workflows/deliverability.yml
+      - cmd/concordctl/**
+      - internal/ctl/**
+      - internal/platform/dnsbl/**
+      - deploy/kumomta/egress-inventory.json
   workflow_dispatch:
 
 permissions: {}
@@ -15,6 +22,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Pull requests only: the commands build and their tests pass, including
+  # the one that parses the real egress inventory.
+  smoke:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: Command tests
+        run: go test -race ./internal/ctl/ ./internal/platform/dnsbl/
+      - name: Commands are wired
+        run: go run ./cmd/concordctl deliverability help
+
   checks:
     if: vars.DELIVERABILITY_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -26,19 +51,27 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
-      - name: DNSBL status for all egress IPs and platform domains
+      # Every check runs even when an earlier one failed, so one run reports
+      # every problem.
+      - name: DNSBL status of every egress IP (Spamhaus ZEN via DQS, Barracuda, SpamCop)
         env:
           SPAMHAUS_DQS_KEY: ${{ secrets.SPAMHAUS_DQS_KEY }}
-        run: go run ./cmd/concordctl deliverability dnsbl --inventory deploy/infra/egress-ips.yaml
-      - name: Platform auth records (SPF, DKIM, DMARC, MTA-STS, TLS-RPT, TLSA, BIMI)
+        run: go run ./cmd/concordctl deliverability dnsbl --inventory deploy/kumomta/egress-inventory.json
+      - name: Platform auth records (SPF, DKIM, DMARC and report authorization, MTA-STS, TLS-RPT)
+        if: success() || failure()
         run: go run ./cmd/concordctl deliverability audit-dns --zone concord.example
-      - name: FCrDNS (PTR <-> A <-> EHLO)
-        run: go run ./cmd/concordctl deliverability fcrdns --inventory deploy/infra/egress-ips.yaml
-      - name: Certificate & MTA-STS policy expiry (>= 14 days)
-        run: go run ./cmd/concordctl deliverability tls-expiry --min-days 14
+      - name: FCrDNS (PTR <-> A/AAAA; the PTR name is the EHLO name)
+        if: success() || failure()
+        run: go run ./cmd/concordctl deliverability fcrdns --inventory deploy/kumomta/egress-inventory.json
+      - name: Certificate expiry of the MTA-STS host (>= 14 days)
+        if: success() || failure()
+        run: go run ./cmd/concordctl deliverability tls-expiry --min-days 14 --zone concord.example
 
+  # The seed-inbox test is a stub that fails closed until seed mailboxes
+  # exist (docs/DELIVERABILITY.md §7), so it has its own switch: turning the
+  # checks on must not page every 30 minutes for the stub.
   seed-inbox:
-    if: vars.DELIVERABILITY_ENABLED == 'true'
+    if: vars.DELIVERABILITY_ENABLED == 'true' && vars.SEED_INBOX_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: deliverability
     timeout-minutes: 20

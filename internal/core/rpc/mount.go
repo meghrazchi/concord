@@ -98,6 +98,16 @@ type Services struct {
 	// Edge serves the edge-only EdgeService (one-click unsubscribe and
 	// MTA-STS policies).
 	Edge corev1connect.EdgeServiceHandler
+
+	// Feedback serves the tenant FeedbackService (DMARC and TLS report
+	// summaries).
+	Feedback corev1connect.FeedbackServiceHandler
+	// ReportsAuthenticator authenticates the report mailbox and operators
+	// importing reports (CONCORD_REPORTS_TOKEN); required when
+	// FeedbackIngest is set. Separate, like the edge's.
+	ReportsAuthenticator ServiceAuthenticator
+	// FeedbackIngest serves the reports-only FeedbackIngestService.
+	FeedbackIngest corev1connect.FeedbackIngestServiceHandler
 }
 
 // validate checks that every mounted handler has its authenticator.
@@ -113,6 +123,9 @@ func (s *Services) validate() error {
 	}
 	if s.Edge != nil && s.EdgeAuthenticator == nil {
 		return errors.New("rpc: EdgeService requires an EdgeAuthenticator")
+	}
+	if s.FeedbackIngest != nil && s.ReportsAuthenticator == nil {
+		return errors.New("rpc: FeedbackIngestService requires a ReportsAuthenticator")
 	}
 	return nil
 }
@@ -171,6 +184,10 @@ func mountServiceOnly(mux *http.ServeMux, s *Services, opts []connect.HandlerOpt
 	if s.Edge != nil {
 		mux.Handle(corev1connect.NewEdgeServiceHandler(s.Edge, withServiceAuth(s.EdgeAuthenticator, IdentityReadMaxBytes)...))
 	}
+	if s.FeedbackIngest != nil {
+		mux.Handle(corev1connect.NewFeedbackIngestServiceHandler(s.FeedbackIngest,
+			withServiceAuth(s.ReportsAuthenticator, FeedbackIngestReadMaxBytes)...))
+	}
 	if s.Delivery != nil {
 		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
 		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
@@ -217,5 +234,8 @@ func mountTenantReads(mux *http.ServeMux, s Services, all []connect.HandlerOptio
 	}
 	if s.Reputation != nil {
 		mux.Handle(corev1connect.NewReputationServiceHandler(s.Reputation, all...))
+	}
+	if s.Feedback != nil {
+		mux.Handle(corev1connect.NewFeedbackServiceHandler(s.Feedback, all...))
 	}
 }

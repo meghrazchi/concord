@@ -516,6 +516,54 @@ type RetentionStore interface {
 	MarkBodyPurged(ctx context.Context, orgID model.OrgID, id model.MessageID, blobKey string, now time.Time) error
 }
 
+// MaxFeedbackPurgeBatch bounds the reports one PurgeFeedbackReports call
+// deletes.
+const MaxFeedbackPurgeBatch = 10000
+
+// FeedbackStore keeps the DMARC aggregate and SMTP TLS reports ingested
+// for an organization's sending domains (docs/DELIVERABILITY.md §7,
+// tenant data under row-level security): one header per report and its
+// aggregated rows (DMARC: per source IP; TLS: per policy and result type),
+// dated by the UTC day the report's period begins. The contract suite is
+// porttest.RunFeedbackStoreSuite.
+type FeedbackStore interface {
+	// PutDMARCReport stores a DMARC report header (Kind ReportDMARC) and
+	// its rows atomically. Errors: ErrConflict when the domain already has
+	// a report of the kind with the same Reporter and ReportID (the
+	// idempotency key) or the ID exists; ErrNotFound when the domain does
+	// not exist in orgID; ErrInvalid for a malformed header, more than
+	// model.MaxReportRows rows, a row with an invalid IP, a negative count
+	// or pass counts above Messages.
+	PutDMARCReport(ctx context.Context, orgID model.OrgID, r model.FeedbackReport, rows []model.DMARCRow) error
+	// PutTLSReport stores a TLS report header (Kind ReportTLSRPT) and its
+	// rows atomically. Errors as PutDMARCReport (a row needs a policy and
+	// a result type).
+	PutTLSReport(ctx context.Context, orgID model.OrgID, r model.FeedbackReport, rows []model.TLSRow) error
+	// CountFeedbackReports returns how many reports of the domain were
+	// received at or after since (the per-domain daily quota).
+	CountFeedbackReports(ctx context.Context, orgID model.OrgID, domainID model.DomainID, since time.Time) (int, error)
+	// FeedbackStats returns the number of reports of kind whose day is in
+	// q's range, and up to maxReporters distinct reporters (sorted).
+	FeedbackStats(ctx context.Context, orgID model.OrgID, kind model.ReportKind, q model.FeedbackQuery, maxReporters int) (int64, []string, error)
+	// DMARCDays returns the per-day totals of the domain's DMARC rows in q's
+	// range (SourceIP unset), oldest first, at most q.Limit.
+	DMARCDays(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery) ([]model.DMARCRow, error)
+	// DMARCSources returns, per day of q's range, the sums per source IP:
+	// at most perDay IPs per day (most messages first, then IP), days
+	// oldest first, at most q.Limit rows in all.
+	DMARCSources(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery, perDay int) ([]model.DMARCRow, error)
+	// TLSResults returns the sums per day, policy type and result type of
+	// the domain's TLS rows in q's range, ordered by day, policy type and
+	// result type, at most q.Limit.
+	TLSResults(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery) ([]model.TLSRow, error)
+	// PurgeFeedbackReports deletes up to limit reports (with their rows)
+	// whose day is before before, across every organization (inside
+	// InTenantTx only that organization's), and returns how many it
+	// deleted. Errors: ErrInvalid for limit <= 0 or above
+	// MaxFeedbackPurgeBatch, or a zero before.
+	PurgeFeedbackReports(ctx context.Context, before time.Time, limit int) (int, error)
+}
+
 // DNSConnectionStore persists DNS provider connections (ADR-016,
 // PLAN.md §3 dns_provider_connections): one per domain, its credentials
 // sealed by the caller. The contract suite is
@@ -571,6 +619,7 @@ type Stores struct {
 	Usage          UsageStore
 	DNSConnections DNSConnectionStore
 	Retention      RetentionStore
+	Feedback       FeedbackStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -896,6 +945,28 @@ type EgressStore interface {
 	// the IP was already decided for day or changed meanwhile. Errors:
 	// ErrInvalid for a negative stage, an invalid status or a zero day.
 	DecideWarmup(ctx context.Context, d model.WarmupDecision) (decided bool, err error)
+}
+
+// BlocklistResult is the answer of one DNS blocklist for one IP.
+type BlocklistResult struct {
+	// IP is the checked address.
+	IP netip.Addr
+	// List is the list's label (never a secret such as a query key).
+	List string
+	// Listed reports a listing.
+	Listed bool
+	// Failed reports that the list could not answer (timeout, refused
+	// query, unexpected answer): neither listed nor clean.
+	Failed bool
+	// Detail explains a listing or failure (no secrets).
+	Detail string
+}
+
+// BlocklistChecker checks IPs against the configured DNS blocklists
+// (internal/platform/dnsbl in production).
+type BlocklistChecker interface {
+	// CheckBlocklists checks every IP against every list.
+	CheckBlocklists(ctx context.Context, ips []netip.Addr) []BlocklistResult
 }
 
 // ScanResult is the verdict of a content scan.

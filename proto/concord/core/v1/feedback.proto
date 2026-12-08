@@ -1,0 +1,196 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// FeedbackService reads the deliverability feedback mailbox providers send
+// about a sending domain (docs/DELIVERABILITY.md §7): DMARC aggregate
+// reports (RFC 7489) and SMTP TLS reports (RFC 8460) addressed to the rua
+// addresses of the domain's DNS plan. Summaries are per UTC day (the day a
+// report's period begins); reports are kept 13 months. Reporter-provided
+// text (the reporting organization's name) is untrusted. Scope:
+// analytics:read.
+service FeedbackService {
+  // GetDMARCSummary sums a domain's DMARC aggregate reports per day and
+  // source IP: messages, aligned DKIM and SPF passes, DMARC passes and
+  // the dispositions receivers applied. Errors: NOT_FOUND for a domain the
+  // organization does not own; INVALID_ARGUMENT for days outside 1..400.
+  rpc GetDMARCSummary(GetDMARCSummaryRequest) returns (GetDMARCSummaryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetTLSReportSummary sums a domain's SMTP TLS reports per day, policy
+  // type and result type. Errors as GetDMARCSummary.
+  rpc GetTLSReportSummary(GetTLSReportSummaryRequest) returns (GetTLSReportSummaryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// GetDMARCSummaryRequest names the domain and the period.
+message GetDMARCSummaryRequest {
+  // The sending domain's ID (dom_...).
+  string domain_id = 1;
+  // Number of days up to and including today (UTC), 1 to 400; 0 means 30.
+  int32 days = 2;
+}
+
+// DMARCCounts are the counts of a set of DMARC report rows.
+message DMARCCounts {
+  // Messages reported.
+  int64 messages = 1;
+  // Messages whose DKIM passed and aligned.
+  int64 dkim_pass = 2;
+  // Messages whose SPF passed and aligned.
+  int64 spf_pass = 3;
+  // Messages that passed DMARC (aligned DKIM or SPF).
+  int64 dmarc_pass = 4;
+  // Messages that failed DMARC.
+  int64 dmarc_fail = 5;
+  // Disposition none applied.
+  int64 disposition_none = 6;
+  // Disposition quarantine applied.
+  int64 disposition_quarantine = 7;
+  // Disposition reject applied.
+  int64 disposition_reject = 8;
+}
+
+// DMARCSource is the counts of one source IP on one day.
+message DMARCSource {
+  // The connecting IP address.
+  string source_ip = 1;
+  // Its counts.
+  DMARCCounts counts = 2;
+  // Whether the IP is one of the platform's egress IPs (mail sent through
+  // Concord); other sources are the domain's other senders or spoofers.
+  bool platform_ip = 3;
+}
+
+// DMARCDay is one UTC day of a DMARC summary.
+message DMARCDay {
+  // The day (midnight UTC).
+  google.protobuf.Timestamp day = 1;
+  // The day's totals.
+  DMARCCounts total = 2;
+  // Per source IP, most messages first (at most 100 per day).
+  repeated DMARCSource sources = 3;
+}
+
+// GetDMARCSummaryResponse is the summary.
+message GetDMARCSummaryResponse {
+  // The domain's name.
+  string domain_name = 1;
+  // The days that have reports, oldest first.
+  repeated DMARCDay days = 2;
+  // Totals over the period.
+  DMARCCounts total = 3;
+  // Number of reports ingested for the period.
+  int64 reports = 4;
+  // Distinct reporting organizations of the period (untrusted text, at most
+  // 20, sorted).
+  repeated string reporters = 5;
+}
+
+// GetTLSReportSummaryRequest names the domain and the period.
+message GetTLSReportSummaryRequest {
+  // The sending domain's ID (dom_...).
+  string domain_id = 1;
+  // Number of days up to and including today (UTC), 1 to 400; 0 means 30.
+  int32 days = 2;
+}
+
+// TLSResultCount is the sessions of one policy type and result type.
+message TLSResultCount {
+  // sts, tlsa or no-policy-found.
+  string policy_type = 1;
+  // "success", an RFC 8460 §4.3 result type (for example
+  // "certificate-expired"), or "other".
+  string result_type = 2;
+  // Number of sessions.
+  int64 sessions = 3;
+}
+
+// TLSReportDay is one UTC day of a TLS report summary.
+message TLSReportDay {
+  // The day (midnight UTC).
+  google.protobuf.Timestamp day = 1;
+  // Successful sessions.
+  int64 successful_sessions = 2;
+  // Failed sessions.
+  int64 failed_sessions = 3;
+  // Per policy and result type.
+  repeated TLSResultCount results = 4;
+}
+
+// GetTLSReportSummaryResponse is the summary.
+message GetTLSReportSummaryResponse {
+  // The domain's name.
+  string domain_name = 1;
+  // The days that have reports, oldest first.
+  repeated TLSReportDay days = 2;
+  // Successful sessions over the period.
+  int64 successful_sessions = 3;
+  // Failed sessions over the period.
+  int64 failed_sessions = 4;
+  // Number of reports ingested for the period.
+  int64 reports = 5;
+  // Distinct reporting organizations of the period (untrusted text, at most
+  // 20, sorted).
+  repeated string reporters = 6;
+}
+
+// FeedbackIngestService takes reports in from the platform's report
+// mailboxes. It is a platform RPC: only the report-ingest service principal
+// (authenticated with the service token CONCORD_REPORTS_TOKEN) may call it:
+// the inbound mail path (Stalwart, PLAN.md Phase 4) for every message to
+// dmarc+<token>@ and tlsrpt+<token>@, and concordctl deliverability
+// import-report for operators. Tenant credentials and the other service
+// tokens are refused.
+//
+// The caller never selects a tenant. The core maps a report to its domain
+// through the HMAC token in the recipient address and drops a report whose
+// token is forged or does not name the domain the report is about.
+service FeedbackIngestService {
+  // IngestReport parses and stores one report. It is idempotent per
+  // reporter and report ID: a repeat changes nothing and answers
+  // DUPLICATE. Errors: INVALID_ARGUMENT for a malformed recipient or a
+  // report that fails parsing (too large, a decompression bomb, a DOCTYPE,
+  // a schema violation, an implausible period); UNAUTHENTICATED without the
+  // report-ingest token; UNAVAILABLE when the store is down (retry).
+  rpc IngestReport(IngestReportRequest) returns (IngestReportResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+// IngestReportRequest carries one report.
+message IngestReportRequest {
+  // The envelope recipient the report was sent to, such as
+  // "dmarc+<token>@dmarc.concord.example" or
+  // "tlsrpt+<token>@concord.example" (at most 254 bytes). Its local part
+  // decides the format and the domain.
+  string recipient = 1;
+  // The report as attached: gzip, zip (one member) or plain XML or JSON,
+  // at most 10 MiB.
+  bytes data = 2;
+}
+
+// IngestOutcome is what happened to a report.
+enum IngestOutcome {
+  // Not set.
+  INGEST_OUTCOME_UNSPECIFIED = 0;
+  // The report was new and is stored.
+  INGEST_OUTCOME_STORED = 1;
+  // The same report was stored before; nothing changed.
+  INGEST_OUTCOME_DUPLICATE = 2;
+  // The report is well formed but was not kept: the token is unknown or
+  // forged, the report is about a domain the token does not name, or the
+  // domain's daily report quota is reached. Do not retry.
+  INGEST_OUTCOME_DROPPED = 3;
+}
+
+// IngestReportResponse reports the outcome. It carries no tenant data.
+message IngestReportResponse {
+  // The outcome.
+  IngestOutcome outcome = 1;
+  // "dmarc" or "tlsrpt".
+  string kind = 2;
+}

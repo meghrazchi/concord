@@ -265,8 +265,9 @@ func (w *Warmup) DailyCap(ctx context.Context, pool string) (int, bool, error) {
 // at now: new IPs are added (warming from now, or active), existing ones
 // take the declared pool, hostname and status (a declared warming IP that
 // is already warm stays active; a resumed one continues its warmup at the
-// stage it reached), and stored IPs missing from the declaration are
-// retired. It is idempotent, so every replica may run it at startup.
+// stage it reached; a quarantined IP stays quarantined unless declared
+// paused, draining, quarantined or retired), and stored IPs missing from
+// the declaration are retired. It is idempotent, so every replica may run it at startup.
 func (w *Warmup) Sync(ctx context.Context, declared []model.EgressIP) error {
 	now := w.rep.d.Clock.Now()
 	today := model.Day(now)
@@ -339,6 +340,10 @@ func (w *Warmup) merge(cur, want model.EgressIP, now, today time.Time) (model.Eg
 	next := cur
 	next.Pool, next.Hostname = want.Pool, want.Hostname
 	switch {
+	case cur.Status == model.EgressQuarantined && want.Status.CanSend():
+		// The blocklist watchdog quarantined it: a declaration to send
+		// does not undo that (every replica syncs at startup); only
+		// "egress release" or a declaration taking it further out does.
 	case want.Status != model.EgressWarming:
 		next.Status = want.Status
 	case cur.Status == model.EgressWarming || cur.Status == model.EgressActive:

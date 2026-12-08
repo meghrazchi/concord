@@ -64,6 +64,7 @@ var (
 		corev1.BreakerCause_BREAKER_CAUSE_COMPLAINT_RATE:   "complaint_rate",
 		corev1.BreakerCause_BREAKER_CAUSE_VOLUME_SPIKE:     "volume_spike",
 		corev1.BreakerCause_BREAKER_CAUSE_OPERATOR:         "operator",
+		corev1.BreakerCause_BREAKER_CAUSE_DMARC_FAILURES:   "dmarc_failures",
 	}
 	// statusRank orders the summary status by severity.
 	statusRank = map[string]int{"healthy": 0, "warning": 1, "recovering": 2, "paused": 3, "held": 4}

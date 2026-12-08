@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"organization-name\":\"x\",\"date-range\":{\"start-datetime\":\"2026-12-06T00:00:00Z\",\"end-datetime\":\"2026-12-07T00:00:00Z\"},\"report-id\":\"1\",\"policies\":[{\"policy\":{\"policy-type\":\"sts\",\"policy-domain\":\"acme.example\"},\"summary\":{\"total-successful-session-count\":1,\"total-failure-session-count\":5},\"failure-details\":[{\"result-type\":\"x\",\"failed-session-count\":2}]}]}")

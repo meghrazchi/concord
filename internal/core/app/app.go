@@ -276,6 +276,8 @@ type Config struct {
 	ProbationDailyCap int `env:"PROBATION_DAILY_CAP"`
 	// ReputationEnv holds the circuit-breaker, anomaly and warmup settings.
 	ReputationEnv
+	// FeedbackEnv holds the report ingestion and DNS blocklist settings.
+	FeedbackEnv
 
 	// DNSSPFInclude, DNSReturnPathHost and DNSDMARCRUA shape the DNS plan
 	// of customer domains (CONCORD_DNS_*); empty values use the defaults.
@@ -664,6 +666,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateEdge()...)
 	errs = append(errs, c.validateReputation()...)
 	errs = append(errs, c.validateOAuth()...)
+	errs = append(errs, c.validateFeedback()...)
 	return errors.Join(errs...)
 }
 

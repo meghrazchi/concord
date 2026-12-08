@@ -156,6 +156,9 @@ const (
 	BreakerCause_BREAKER_CAUSE_VOLUME_SPIKE BreakerCause = 3
 	// A platform operator reset the breaker after a review.
 	BreakerCause_BREAKER_CAUSE_OPERATOR BreakerCause = 4
+	// DMARC aggregate reports show mail from Concord's egress IPs failing
+	// DMARC (a warning only, never a pause; it expires after a few days).
+	BreakerCause_BREAKER_CAUSE_DMARC_FAILURES BreakerCause = 5
 )
 
 // Enum value maps for BreakerCause.
@@ -166,6 +169,7 @@ var (
 		2: "BREAKER_CAUSE_COMPLAINT_RATE",
 		3: "BREAKER_CAUSE_VOLUME_SPIKE",
 		4: "BREAKER_CAUSE_OPERATOR",
+		5: "BREAKER_CAUSE_DMARC_FAILURES",
 	}
 	BreakerCause_value = map[string]int32{
 		"BREAKER_CAUSE_UNSPECIFIED":      0,
@@ -173,6 +177,7 @@ var (
 		"BREAKER_CAUSE_COMPLAINT_RATE":   2,
 		"BREAKER_CAUSE_VOLUME_SPIKE":     3,
 		"BREAKER_CAUSE_OPERATOR":         4,
+		"BREAKER_CAUSE_DMARC_FAILURES":   5,
 	}
 )
 
@@ -741,13 +746,14 @@ const file_concord_core_v1_reputation_proto_rawDesc = "" +
 	"\x14BREAKER_STATE_CLOSED\x10\x01\x12\x19\n" +
 	"\x15BREAKER_STATE_WARNING\x10\x02\x12\x16\n" +
 	"\x12BREAKER_STATE_OPEN\x10\x03\x12\x1b\n" +
-	"\x17BREAKER_STATE_HALF_OPEN\x10\x04*\xaf\x01\n" +
+	"\x17BREAKER_STATE_HALF_OPEN\x10\x04*\xd1\x01\n" +
 	"\fBreakerCause\x12\x1d\n" +
 	"\x19BREAKER_CAUSE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eBREAKER_CAUSE_HARD_BOUNCE_RATE\x10\x01\x12 \n" +
 	"\x1cBREAKER_CAUSE_COMPLAINT_RATE\x10\x02\x12\x1e\n" +
 	"\x1aBREAKER_CAUSE_VOLUME_SPIKE\x10\x03\x12\x1a\n" +
-	"\x16BREAKER_CAUSE_OPERATOR\x10\x042u\n" +
+	"\x16BREAKER_CAUSE_OPERATOR\x10\x04\x12 \n" +
+	"\x1cBREAKER_CAUSE_DMARC_FAILURES\x10\x052u\n" +
 	"\x11ReputationService\x12`\n" +
 	"\rGetReputation\x12%.concord.core.v1.GetReputationRequest\x1a&.concord.core.v1.GetReputationResponse\"\x00B\xbe\x01\n" +
 	"\x13com.concord.core.v1B\x0fReputationProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"

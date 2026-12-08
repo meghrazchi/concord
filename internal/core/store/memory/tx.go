@@ -69,6 +69,8 @@ func (st *state) clone() *state {
 		usage:           maps.Clone(st.usage),
 
 		txBodyPurgeDays: maps.Clone(st.txBodyPurgeDays),
+		feedback:        maps.Clone(st.feedback),
+		feedbackKeys:    maps.Clone(st.feedbackKeys),
 	}
 	for k := range st.dnsConns {
 		c.dnsConns[k] = cloneDNSConnection(st.dnsConns[k])

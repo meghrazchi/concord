@@ -59,6 +59,9 @@ enum BreakerCause {
   BREAKER_CAUSE_VOLUME_SPIKE = 3;
   // A platform operator reset the breaker after a review.
   BREAKER_CAUSE_OPERATOR = 4;
+  // DMARC aggregate reports show mail from Concord's egress IPs failing
+  // DMARC (a warning only, never a pause; it expires after a few days).
+  BREAKER_CAUSE_DMARC_FAILURES = 5;
 }
 
 // OutcomeCounts are delivery outcomes in a window.

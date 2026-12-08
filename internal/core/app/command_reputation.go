@@ -6,11 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/reputation"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	"github.com/meghrazchi/concord/internal/platform/logging"
@@ -80,10 +83,14 @@ func runReputation(ctx context.Context, cfg Config, args []string, stdout, stder
 	})
 }
 
-// runEgress runs "egress list", "egress sync" and "egress render".
+// runEgress runs "egress list", "egress sync", "egress render",
+// "egress blocklist" and "egress release".
 func runEgress(ctx context.Context, cfg Config, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: egress needs list, sync or render", errUsage)
+		return fmt.Errorf("%w: egress needs list, sync, render, blocklist or release", errUsage)
+	}
+	if args[0] == "blocklist" || args[0] == "release" {
+		return runBlocklist(ctx, cfg, args, stdout, stderr)
 	}
 	var render string
 	switch args[0] {
@@ -167,4 +174,68 @@ func printEgress(out io.Writer, ips []model.EgressIP, schedule model.WarmupSched
 			ip.WarmupStage, schedule.Stages(), capText, day)
 	}
 	return tw.Flush() //nolint:wrapcheck // a write to stdout
+}
+
+// runBlocklist runs "egress blocklist" (one watchdog pass) and "egress
+// release -ip IP" (docs/runbooks/ip-blocklisted.md).
+func runBlocklist(ctx context.Context, cfg Config, args []string, stdout, stderr io.Writer) error {
+	var addr netip.Addr
+	if args[0] == "release" {
+		fs := flag.NewFlagSet("egress release", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		ip := fs.String("ip", "", "the quarantined egress IP (required)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("%w: %w", errUsage, err)
+		}
+		a, err := netip.ParseAddr(*ip)
+		if err != nil || fs.NArg() > 0 {
+			return fmt.Errorf("%w: -ip must be an IP address", errUsage)
+		}
+		addr = a.Unmap()
+	} else if len(args) > 1 {
+		return fmt.Errorf("%w: egress blocklist takes no arguments", errUsage)
+	}
+	if strings.TrimSpace(cfg.DNSBLZones) == "" {
+		return fmt.Errorf("%w: CONCORD_DNSBL_ZONES is required", errUsage)
+	}
+	return withCore(ctx, cfg, stderr, func(c *Core) error {
+		if addr.IsValid() {
+			results, err := c.Watchdog.Release(ctx, addr)
+			printBlocklist(stdout, results)
+			if err != nil {
+				return fmt.Errorf("release: %w", err)
+			}
+			_, _ = fmt.Fprintf(stdout, "%s released: warming\n", addr)
+			return nil
+		}
+		pass, err := c.Watchdog.RunOnce(ctx)
+		printBlocklist(stdout, append(pass.Listed, pass.Failed...))
+		for _, q := range pass.Quarantined {
+			_, _ = fmt.Fprintf(stdout, "%s quarantined\n", q)
+		}
+		_, _ = fmt.Fprintf(stdout, "checked %d IPs: %d listings, %d failed lookups\n", pass.Checked, len(pass.Listed), len(pass.Failed))
+		if err != nil {
+			return fmt.Errorf("blocklist: %w", err)
+		}
+		if len(pass.Listed) > 0 || len(pass.Failed) > 0 {
+			return errProblems
+		}
+		return nil
+	})
+}
+
+// errProblems makes a command exit non-zero after printing its findings.
+var errProblems = errors.New("problems found (see above)")
+
+func printBlocklist(out io.Writer, results []ports.BlocklistResult) {
+	for _, r := range results {
+		state := "clean"
+		switch {
+		case r.Listed:
+			state = "LISTED"
+		case r.Failed:
+			state = "LOOKUP FAILED"
+		}
+		_, _ = fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", r.IP, r.List, state, r.Detail)
+	}
 }

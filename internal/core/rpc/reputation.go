@@ -87,6 +87,7 @@ var (
 		model.CauseComplaintRate:  corev1.BreakerCause_BREAKER_CAUSE_COMPLAINT_RATE,
 		model.CauseVolumeSpike:    corev1.BreakerCause_BREAKER_CAUSE_VOLUME_SPIKE,
 		model.CauseOperator:       corev1.BreakerCause_BREAKER_CAUSE_OPERATOR,
+		model.CauseDMARCFailures:  corev1.BreakerCause_BREAKER_CAUSE_DMARC_FAILURES,
 	}
 )
 

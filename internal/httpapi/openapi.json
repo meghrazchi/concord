@@ -84,6 +84,28 @@
         }
       }
     },
+    "/v1/domains/{id}/dmarc": {
+      "get": {
+        "operationId": "getDMARCSummary", "summary": "DMARC aggregate report summary of a domain (analytics:read)",
+        "description": "The DMARC aggregate reports (RFC 7489) mailbox providers sent to the domain's report address (dmarc+<token>@, from the DNS plan), summed per UTC day (the day a report's period begins) and source IP: messages, aligned DKIM and SPF passes, DMARC passes and failures, and the dispositions receivers applied. platform_ip marks Concord's egress IPs; other sources are the domain's other senders or spoofers. At most 100 sources per day. reporters are names the reporters gave themselves (untrusted text). Reports are kept 13 months.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/SummaryDays" }],
+        "responses": {
+          "200": { "description": "The summary", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DMARCSummary" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/tls-reports": {
+      "get": {
+        "operationId": "getTLSReportSummary", "summary": "SMTP TLS report summary of a domain (analytics:read)",
+        "description": "The SMTP TLS reports (RFC 8460) sent to the domain's TLS-RPT address (tlsrpt+<token>@), summed per UTC day, policy type (sts, tlsa, no-policy-found) and result type (success, an RFC 8460 failure type such as certificate-expired, or other). reporters are untrusted text. Reports are kept 13 months.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/SummaryDays" }],
+        "responses": {
+          "200": { "description": "The summary", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TLSReportSummary" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/domains/{id}/verify": {
       "post": {
         "operationId": "verifyDomain", "summary": "Check a domain's DNS now",
@@ -367,7 +389,8 @@
       "CSRFToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "schema": { "type": "string" }, "description": "The csrf_token of GET /console/v1/session or of the sign-in response." },
       "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
       "Cursor": { "name": "cursor", "in": "query", "schema": { "type": "string" } },
-      "StreamQuery": { "name": "stream", "in": "query", "schema": { "$ref": "#/components/schemas/Stream" } }
+      "StreamQuery": { "name": "stream", "in": "query", "schema": { "$ref": "#/components/schemas/Stream" } },
+      "SummaryDays": { "name": "days", "in": "query", "description": "Days up to and including today (UTC); default 30.", "schema": { "type": "integer", "minimum": 1, "maximum": 400, "default": 30 } }
     },
     "headers": {
       "RequestId": { "description": "Request correlation ID", "schema": { "type": "string" } }
@@ -774,13 +797,95 @@
           "domain_id": { "type": ["string", "null"] },
           "domain_name": { "type": ["string", "null"] },
           "state": { "type": "string", "enum": ["closed", "warning", "open", "half_open"] },
-          "cause": { "type": ["string", "null"], "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike", "operator", null] },
+          "cause": { "type": ["string", "null"], "enum": ["hard_bounce_rate", "complaint_rate", "volume_spike", "operator", "dmarc_failures", null] },
           "since": { "type": ["string", "null"], "format": "date-time", "description": "When the breaker entered its state" },
           "cooldown_until": { "type": ["string", "null"], "format": "date-time", "description": "When an open breaker moves to half-open (null while review is required)" },
           "review_required": { "type": "boolean", "description": "Open until a review (third trip within 7 days, or a volume hold)" },
           "trips": { "type": "integer", "description": "Trips within the last 7 days" },
           "short_window": { "$ref": "#/components/schemas/Outcomes" },
           "long_window": { "$ref": "#/components/schemas/Outcomes" }
+        }
+      },
+      "DMARCCounts": {
+        "type": "object",
+        "required": ["messages", "dkim_pass", "spf_pass", "dmarc_pass", "dmarc_fail", "disposition_none", "disposition_quarantine", "disposition_reject"],
+        "properties": {
+          "messages": { "type": "integer", "format": "int64", "minimum": 0 },
+          "dkim_pass": { "type": "integer", "format": "int64", "minimum": 0, "description": "Messages whose DKIM passed and aligned." },
+          "spf_pass": { "type": "integer", "format": "int64", "minimum": 0, "description": "Messages whose SPF passed and aligned." },
+          "dmarc_pass": { "type": "integer", "format": "int64", "minimum": 0, "description": "Messages with aligned DKIM or SPF." },
+          "dmarc_fail": { "type": "integer", "format": "int64", "minimum": 0 },
+          "disposition_none": { "type": "integer", "format": "int64", "minimum": 0 },
+          "disposition_quarantine": { "type": "integer", "format": "int64", "minimum": 0 },
+          "disposition_reject": { "type": "integer", "format": "int64", "minimum": 0 }
+        }
+      },
+      "DMARCSource": {
+        "allOf": [
+          { "$ref": "#/components/schemas/DMARCCounts" },
+          {
+            "type": "object", "required": ["source_ip", "platform_ip"],
+            "properties": {
+              "source_ip": { "type": "string", "description": "The connecting IP address." },
+              "platform_ip": { "type": "boolean", "description": "Whether the IP is one of Concord's egress IPs." }
+            }
+          }
+        ]
+      },
+      "DMARCSummary": {
+        "type": "object", "required": ["domain_id", "domain_name", "days", "reports", "reporters", "total", "data"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "domain_name": { "type": "string" },
+          "days": { "type": "integer", "minimum": 1, "maximum": 400 },
+          "reports": { "type": "integer", "format": "int64", "minimum": 0 },
+          "reporters": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 20, "description": "Reporting organizations as they name themselves (untrusted)." },
+          "total": { "$ref": "#/components/schemas/DMARCCounts" },
+          "data": {
+            "type": "array", "maxItems": 400,
+            "items": {
+              "type": "object", "required": ["date", "total", "sources"],
+              "properties": {
+                "date": { "type": "string", "format": "date" },
+                "total": { "$ref": "#/components/schemas/DMARCCounts" },
+                "sources": { "type": "array", "items": { "$ref": "#/components/schemas/DMARCSource" }, "maxItems": 100 }
+              }
+            }
+          }
+        }
+      },
+      "TLSReportSummary": {
+        "type": "object", "required": ["domain_id", "domain_name", "days", "reports", "reporters", "successful_sessions", "failed_sessions", "data"],
+        "properties": {
+          "domain_id": { "type": "string" },
+          "domain_name": { "type": "string" },
+          "days": { "type": "integer", "minimum": 1, "maximum": 400 },
+          "reports": { "type": "integer", "format": "int64", "minimum": 0 },
+          "reporters": { "type": "array", "items": { "type": "string", "maxLength": 256 }, "maxItems": 20, "description": "Reporting organizations as they name themselves (untrusted)." },
+          "successful_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+          "failed_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+          "data": {
+            "type": "array", "maxItems": 400,
+            "items": {
+              "type": "object", "required": ["date", "successful_sessions", "failed_sessions", "results"],
+              "properties": {
+                "date": { "type": "string", "format": "date" },
+                "successful_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+                "failed_sessions": { "type": "integer", "format": "int64", "minimum": 0 },
+                "results": {
+                  "type": "array",
+                  "items": {
+                    "type": "object", "required": ["policy_type", "result_type", "sessions"],
+                    "properties": {
+                      "policy_type": { "type": "string", "enum": ["sts", "tlsa", "no-policy-found"] },
+                      "result_type": { "type": "string", "description": "success, an RFC 8460 result type, or other." },
+                      "sessions": { "type": "integer", "format": "int64", "minimum": 0 }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "Reputation": {

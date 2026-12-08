@@ -56,6 +56,21 @@ type DkimKey struct {
 	ErasedAt          *time.Time
 }
 
+type DmarcReportRow struct {
+	OrgID                 uuid.UUID
+	ReportID              uuid.UUID
+	DomainID              uuid.UUID
+	Day                   pgtype.Date
+	SourceIp              netip.Addr
+	Messages              int64
+	DkimPass              int64
+	SpfPass               int64
+	DmarcPass             int64
+	DispositionNone       int64
+	DispositionQuarantine int64
+	DispositionReject     int64
+}
+
 type DnsApplyLease struct {
 	OrgID     uuid.UUID
 	DomainID  uuid.UUID
@@ -120,6 +135,19 @@ type EgressIp struct {
 	ListedOn        []string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+type FeedbackReport struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	DomainID   uuid.UUID
+	Kind       string
+	ReportID   string
+	Reporter   string
+	BeginAt    time.Time
+	EndAt      time.Time
+	Day        pgtype.Date
+	ReceivedAt time.Time
 }
 
 type IdempotencyKey struct {
@@ -305,6 +333,16 @@ type SuppressionList struct {
 	Stream       string
 	SourceDetail *string
 	CreatedAt    time.Time
+}
+
+type TlsReportRow struct {
+	OrgID      uuid.UUID
+	ReportID   uuid.UUID
+	DomainID   uuid.UUID
+	Day        pgtype.Date
+	PolicyType string
+	ResultType string
+	Sessions   int64
 }
 
 type UsageDaily struct {

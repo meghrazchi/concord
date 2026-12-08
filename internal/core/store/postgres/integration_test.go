@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -72,6 +73,7 @@ var tenantTables = []string{
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
 	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations", "usage_daily",
 	"dns_provider_connections", "dns_apply_leases",
+	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -173,6 +175,15 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		ActorType: model.ActorSystem, ActorID: "x", Action: "test", OccurredAt: org.CreatedAt,
 	}))
 	require.NoError(t, st.Outbox.Enqueue(ctx, org.ID, model.OutboxEntry{OrgID: org.ID, MessageID: msg.ID, Stream: msg.Stream, CreatedAt: org.CreatedAt}))
+	day := model.Day(org.CreatedAt)
+	require.NoError(t, st.Feedback.PutDMARCReport(ctx, org.ID, model.FeedbackReport{
+		ID: uuid7(t), DomainID: dom.ID, Kind: model.ReportDMARC, ReportID: "r-" + tag, Reporter: "google.com",
+		Begin: day, End: day.Add(24 * time.Hour), ReceivedAt: org.CreatedAt,
+	}, []model.DMARCRow{{Day: day, SourceIP: netip.MustParseAddr("192.0.2.1"), Messages: 2, DMARCPass: 2, None: 2}}))
+	require.NoError(t, st.Feedback.PutTLSReport(ctx, org.ID, model.FeedbackReport{
+		ID: uuid7(t), DomainID: dom.ID, Kind: model.ReportTLSRPT, ReportID: "t-" + tag, Reporter: "google.com",
+		Begin: day, End: day.Add(24 * time.Hour), ReceivedAt: org.CreatedAt,
+	}, []model.TLSRow{{Day: day, PolicyType: model.TLSPolicySTS, ResultType: model.TLSResultSuccess, Sessions: 9}}))
 	hook := model.WebhookEndpoint{
 		ID: model.NewWebhookEndpointID(uuid7(t)), OrgID: org.ID, URL: "https://hooks.example/" + tag,
 		Events: []model.WebhookEventType{model.WebhookEmailSent}, SecretSealed: []byte{1}, Active: true, CreatedAt: org.CreatedAt,

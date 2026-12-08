@@ -107,6 +107,7 @@ components:
         - BREAKER_CAUSE_COMPLAINT_RATE
         - BREAKER_CAUSE_VOLUME_SPIKE
         - BREAKER_CAUSE_OPERATOR
+        - BREAKER_CAUSE_DMARC_FAILURES
       description: BreakerCause is why a breaker left the closed state.
     concord.core.v1.BreakerScope:
       type: string

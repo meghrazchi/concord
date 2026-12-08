@@ -51,6 +51,7 @@ type Core struct {
 	corev1connect.UnimplementedUsageServiceHandler
 	corev1connect.UnimplementedReputationServiceHandler
 	corev1connect.UnimplementedDNSProviderServiceHandler
+	corev1connect.UnimplementedFeedbackServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -82,6 +83,10 @@ type Core struct {
 	Usage []*corev1.UsageDay
 	// Reputation backs GetReputation (nil: every breaker closed).
 	Reputation *corev1.GetReputationResponse
+	// DMARC and TLSReports back the FeedbackService (nil: empty
+	// summaries).
+	DMARC      *corev1.GetDMARCSummaryResponse
+	TLSReports *corev1.GetTLSReportSummaryResponse
 	// Applies backs ApplyDNSPlan by domain ID (domains without an entry
 	// have no provider connection).
 	Applies map[string]*corev1.ApplyDNSPlanResponse
@@ -164,6 +169,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewUsageServiceHandler(c))
 	mux.Handle(corev1connect.NewReputationServiceHandler(c))
 	mux.Handle(corev1connect.NewDNSProviderServiceHandler(c))
+	mux.Handle(corev1connect.NewFeedbackServiceHandler(c))
 	return mux
 }
 
@@ -573,6 +579,32 @@ func (c *Core) GetReputation(_ context.Context, req *connect.Request[corev1.GetR
 		VolumeLimit: 1000,
 		Thresholds:  &corev1.ReputationThresholds{BounceTripRate: 0.04, ComplaintTripRate: 0.0008, HalfOpenHourlyLimit: 100},
 	}), nil
+}
+
+// GetDMARCSummary returns c.DMARC (analytics:read).
+func (c *Core) GetDMARCSummary(_ context.Context, req *connect.Request[corev1.GetDMARCSummaryRequest]) (*connect.Response[corev1.GetDMARCSummaryResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "analytics:read"); err != nil {
+		return nil, err
+	}
+	if c.DMARC == nil {
+		return connect.NewResponse(&corev1.GetDMARCSummaryResponse{Total: &corev1.DMARCCounts{}}), nil
+	}
+	return connect.NewResponse(proto.CloneOf(c.DMARC)), nil
+}
+
+// GetTLSReportSummary returns c.TLSReports (analytics:read).
+func (c *Core) GetTLSReportSummary(_ context.Context, req *connect.Request[corev1.GetTLSReportSummaryRequest]) (*connect.Response[corev1.GetTLSReportSummaryResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "analytics:read"); err != nil {
+		return nil, err
+	}
+	if c.TLSReports == nil {
+		return connect.NewResponse(&corev1.GetTLSReportSummaryResponse{}), nil
+	}
+	return connect.NewResponse(proto.CloneOf(c.TLSReports)), nil
 }
 
 // Seed fills the fake with one message (msg_1 with two events, one carrying

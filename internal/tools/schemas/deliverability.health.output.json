@@ -31,7 +31,7 @@
           "stream": {"type": "string", "description": "transactional, marketing or all."},
           "domain": {"type": "string", "description": "Sending domain of a domain breaker."},
           "state": {"type": "string", "description": "closed, warning, open or half_open."},
-          "cause": {"type": "string", "description": "hard_bounce_rate, complaint_rate, volume_spike or operator."},
+          "cause": {"type": "string", "description": "hard_bounce_rate, complaint_rate, volume_spike, operator or dmarc_failures (a warning only)."},
           "cooldown_until": {"type": "string", "description": "When an open breaker resumes at a reduced rate (RFC 3339)."},
           "review_required": {"type": "boolean", "description": "Open until Concord support reviews it."},
           "trips": {"type": "integer", "description": "Trips within the last 7 days."},
