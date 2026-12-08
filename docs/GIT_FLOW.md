@@ -88,9 +88,9 @@ The rest is identical to a release: merge with a merge commit, CI tags and relea
 
 ## 7. Repository settings (to apply once)
 
-These are enforced by GitHub rather than by convention. Apply them in the repository settings or as code (`deploy/infra/github/`):
+These are enforced by GitHub rather than by convention. Apply them in the repository settings (the OpenTofu module `deploy/infra/github/` that will hold them is not written yet):
 
 - **`main`:** pull request required, 1 approval and code owners, required status checks `ci-ok` and `gitflow`, merge commits only, no force pushes or deletions, signed commits.
 - **`develop`:** pull request required for contributors, required status `ci-ok`, squash or merge commits allowed, no force pushes.
-- **Actions:** allow GitHub Actions to create pull requests (for the back-merge PR), or merge it by hand.
-- **Variables** that switch on environment-dependent jobs once the environment exists: `E2E_ENABLED`, `DELIVERABILITY_ENABLED`, `DEPLOY_ENABLED` (set to `true`).
+- **Actions:** allow GitHub Actions to create pull requests (Settings > Actions > General). The release workflow fails its `back-merge` job when it cannot open the back-merge PR, so develop never silently falls behind main.
+- **Variables** that switch on environment-dependent jobs once the environment exists: `DELIVERABILITY_ENABLED`, `DEPLOY_ENABLED` (set to `true`).
