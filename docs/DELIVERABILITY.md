@@ -16,7 +16,7 @@ Gmail, Yahoo, and Outlook.com bulk-sender rules (≥ 5,000 messages/day to their
 
 | Requirement | How Concord enforces it | Where |
 | :--- | :--- | :--- |
-| SPF pass | `include:_spf.concord.example` + aligned custom return-path (`bounce.<domain>`) | DNS plan, policy gate |
+| SPF pass | `include:spf.concord.example` + aligned custom return-path (`bounce.<domain>`) | DNS plan, policy gate |
 | DKIM pass, aligned with `From:` | Dual RSA-2048 + Ed25519 signing with `d=<customer domain>` | KumoMTA, policy gate |
 | DMARC record published | Domain cannot become `active` without one; automated graduation path to `p=reject` | `concord-dns` |
 | Valid forward/reverse DNS | PTR ↔ A ↔ EHLO for every egress IP, audited every 30 min | OpenTofu + `deliverability.yml` |
