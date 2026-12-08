@@ -134,27 +134,7 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 		return append(out, connect.WithInterceptors(NewAuthInterceptor(s.Authenticator)))
 	}
 	all := withLimit(IdentityReadMaxBytes)
-	if s.Credentials != nil {
-		mux.Handle(corev1connect.NewCredentialServiceHandler(s.Credentials, all...))
-	}
-	if s.Domains != nil {
-		mux.Handle(corev1connect.NewDomainServiceHandler(s.Domains, all...))
-	}
-	if s.Suppressions != nil {
-		mux.Handle(corev1connect.NewSuppressionServiceHandler(s.Suppressions, all...))
-	}
-	if s.Audit != nil {
-		mux.Handle(corev1connect.NewAuditServiceHandler(s.Audit, all...))
-	}
-	if s.Webhooks != nil {
-		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
-	}
-	if s.Usage != nil {
-		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
-	}
-	if s.Reputation != nil {
-		mux.Handle(corev1connect.NewReputationServiceHandler(s.Reputation, all...))
-	}
+	mountTenantReads(mux, s, all)
 	if s.DNSProviders != nil {
 		path, h := corev1connect.NewDNSProviderServiceHandler(s.DNSProviders, all...)
 		mux.Handle(path, withWriteDeadline(h, DNSProviderWriteTimeout))
@@ -197,4 +177,30 @@ func withWriteDeadline(h http.Handler, d time.Duration) http.Handler {
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// mountTenantReads registers the tenant services that share the default
+// request limit and options all.
+func mountTenantReads(mux *http.ServeMux, s Services, all []connect.HandlerOption) {
+	if s.Credentials != nil {
+		mux.Handle(corev1connect.NewCredentialServiceHandler(s.Credentials, all...))
+	}
+	if s.Domains != nil {
+		mux.Handle(corev1connect.NewDomainServiceHandler(s.Domains, all...))
+	}
+	if s.Suppressions != nil {
+		mux.Handle(corev1connect.NewSuppressionServiceHandler(s.Suppressions, all...))
+	}
+	if s.Audit != nil {
+		mux.Handle(corev1connect.NewAuditServiceHandler(s.Audit, all...))
+	}
+	if s.Webhooks != nil {
+		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
+	}
+	if s.Usage != nil {
+		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
+	}
+	if s.Reputation != nil {
+		mux.Handle(corev1connect.NewReputationServiceHandler(s.Reputation, all...))
+	}
 }

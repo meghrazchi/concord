@@ -777,8 +777,7 @@ func TestEngineWiresPlatformUnsubscribe(t *testing.T) {
 	assert.NotEmpty(t, e.warmup.pools, "the warmup gate saw the message")
 
 	e = newEnv()
-	e.rep.breakers[model.OrgSubject(orgID, model.StreamMarketing).Key()] =
-		openBreaker(model.OrgSubject(orgID, model.StreamMarketing), model.CauseComplaintRate, t0.Add(time.Hour), false)
+	e.rep.breakers[model.OrgSubject(orgID, model.StreamMarketing).Key()] = openBreaker(model.OrgSubject(orgID, model.StreamMarketing), model.CauseComplaintRate, t0.Add(time.Hour), false)
 	_, err = newEngine(e).Evaluate(t.Context(), marketing())
 	requireReason(t, err, reason.SendingPaused)
 
