@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests scripts/fuzz.sh's FUZZ_BUDGET in a throwaway module: the total budget
 # is split across every target found, a share below FUZZ_MIN_SECONDS is raised
-# to it, and an unreadable budget is refused before any fuzzing starts.
+# to it, a share above FUZZ_MAX_SECONDS is lowered to it, and an unreadable
+# budget is refused before any fuzzing starts.
 set -euo pipefail
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fuzz.sh"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -18,6 +19,9 @@ for f in FuzzOne FuzzTwo FuzzThree; do expect "$f (attempt 1)" out.txt; done
 
 FUZZ_BUDGET=1 FUZZ_MIN_SECONDS=2 FUZZ_PKGS=./b "$script" > out.txt 2>&1
 expect ">> fuzz: 1 targets, budget 1s, 2s each" out.txt
+
+FUZZ_BUDGET=60s FUZZ_MIN_SECONDS=1 FUZZ_MAX_SECONDS=1 FUZZ_PKGS=./b "$script" > out.txt 2>&1
+expect ">> fuzz: 1 targets, budget 60s, 1s each" out.txt
 
 if FUZZ_BUDGET=soon "$script" > out.txt 2>&1; then
   echo "fuzz-budget: an unreadable budget was accepted" >&2; exit 1

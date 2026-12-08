@@ -7,7 +7,8 @@
 # FUZZ_PKGS limits the run (default ./...).
 # FUZZ_BUDGET (for example 75m) is the total fuzzing time instead: it is split
 # evenly across the targets found, at least FUZZ_MIN_SECONDS (default 10) each,
-# so adding a target never pushes the run past its job's timeout.
+# so adding a target never pushes the run past its job's timeout. FUZZ_MAX_SECONDS
+# (optional) caps each target's share, so a run with few targets stays short.
 set -euo pipefail
 failed=()
 log="$(mktemp)"
@@ -36,6 +37,8 @@ if [[ -n "${FUZZ_BUDGET:-}" ]]; then
   budget="$(seconds "$FUZZ_BUDGET")"
   min="${FUZZ_MIN_SECONDS:-10}"
   per=$(( ${#targets[@]} ? budget / ${#targets[@]} : budget ))
+  max="${FUZZ_MAX_SECONDS:-}"
+  [[ -n "$max" ]] && (( per > max )) && per="$max"
   (( per < min )) && per="$min"
   fuzztime="${per}s"
   echo ">> fuzz: ${#targets[@]} targets, budget ${budget}s, ${fuzztime} each"
