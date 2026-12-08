@@ -581,6 +581,12 @@ func TestRedact(t *testing.T) {
 	assert.NotContains(t, strings.ToLower(r), "ana")
 	assert.Equal(t, r, hook.Redact("ana@a.test"))
 	assert.Len(t, hook.Redact("noat"), 8)
+
+	// A domain that is not a plain hostname is a digest, never raw bytes.
+	for _, d := range []string{"a.test\n{\"level\":\"ERROR\"}", "a test", "[192.0.2.1]", "", strings.Repeat("a", 254)} {
+		got := hook.Redact("ana@" + d)
+		assert.Regexp(t, `^[0-9a-f]{8}@[0-9a-f]{8}$`, got, "domain %q", d)
+	}
 }
 
 // Stalwart 0.11 skips the RCPT hook, so unknown addresses on a catch-all
