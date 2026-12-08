@@ -62,3 +62,4 @@ enabled:
   concord-smtp: true
   concord-worker: true
   concord-mcp: true
+  clamav: true

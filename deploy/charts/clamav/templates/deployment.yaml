@@ -1,0 +1,144 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "clamav.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "clamav.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "clamav.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "clamav.selectorLabels" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "clamav.selectorLabels" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # A new pod starts with an empty database directory; clamd refuses
+        # to start without signatures.
+        - name: freshclam-init
+          image: {{ include "clamav.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["freshclam", "--foreground", "--stdout", "--config-file=/etc/clamav-concord/freshclam-init.conf"]
+          securityContext:
+            {{- include "clamav.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.freshclam | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/clamav-concord, readOnly: true}
+            - {name: db, mountPath: /var/lib/clamav}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: clamd
+          image: {{ include "clamav.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["clamd", "--config-file=/etc/clamav-concord/clamd.conf"]
+          securityContext:
+            {{- include "clamav.securityContext" . | nindent 12 }}
+          ports:
+            - name: clamd
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          # Loading the signatures takes up to a few minutes.
+          startupProbe:
+            tcpSocket:
+              port: clamd
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: clamd
+            periodSeconds: 10
+            failureThreshold: 2
+          # A hung engine accepts connections but never answers PING.
+          livenessProbe:
+            exec:
+              command: ["clamdscan", "--config-file=/etc/clamav-concord/client.conf", "--ping", "3:2"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources.clamd | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/clamav-concord, readOnly: true}
+            - {name: db, mountPath: /var/lib/clamav}
+            - {name: tmp, mountPath: /tmp}
+        - name: freshclam
+          image: {{ include "clamav.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["freshclam", "--daemon", "--foreground", "--stdout", "--config-file=/etc/clamav-concord/freshclam.conf"]
+          securityContext:
+            {{- include "clamav.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.freshclam | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/clamav-concord, readOnly: true}
+            - {name: db, mountPath: /var/lib/clamav}
+            - {name: freshclam-tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Values.fullname }}
+            defaultMode: 0444
+        - name: db
+          emptyDir:
+            sizeLimit: {{ .Values.databaseSizeLimit }}
+        # Scanned streams are spooled here (up to MaxThreads x StreamMaxLength).
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: freshclam-tmp
+          emptyDir:
+            sizeLimit: 64Mi

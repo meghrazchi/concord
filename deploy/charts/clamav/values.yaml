@@ -1,0 +1,76 @@
+# ClamAV for the Mail Core's attachment scanning and concord-inbox's MTA
+# hook (ADR-005, docs/INBOX.md §4). Both fail closed: a scanner that does
+# not answer refuses the message as retryable, so it runs on two pods
+# spread across zones. Runs as the image's clamav user (uid 100) with a
+# read-only root filesystem; the image's /init (which chowns and edits its
+# config as root) is bypassed and clamd and freshclam run directly.
+
+# The Service name is the address the clients use
+# (CONCORD_CLAMD_ADDR=clamav.concord-data.svc:3310).
+fullname: clamav
+
+replicaCount: 2
+
+image:
+  repository: docker.io/clamav/clamav
+  # 1.4 is the LTS line; amd64 only (the nodes are x86, Hetzner CCX).
+  tag: "1.4.7"
+  digest: sha256:918b668d446b43590ab99ed418b987b38dd8785a938a8d6e15f6836961458a83
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+port: 3310
+
+# clamd's stream limit must cover the largest message a client sends
+# (CONCORD_INBOX_MAX_MESSAGE_BYTES, the core's attachment limit).
+clamd:
+  streamMaxLength: 30M
+  maxScanSize: 120M
+  maxFileSize: 30M
+  maxThreads: 12
+  # Keep scanning on the old signatures while new ones load (needs about
+  # twice the engine's memory for the duration of a reload).
+  concurrentDatabaseReload: true
+
+freshclam:
+  # Checks per day against the mirror (hourly; docs/OPERATIONS.md).
+  checks: 24
+  mirror: database.clamav.net
+
+resources:
+  clamd:
+    requests:
+      cpu: 200m
+      memory: 1536Mi
+    limits:
+      # The engine holds about 1.2 GiB of signatures; a concurrent reload
+      # briefly holds two.
+      memory: 3Gi
+  freshclam:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 512Mi
+
+# Size of the signature databases (about 400 MiB, plus a download in
+# progress).
+databaseSizeLimit: 1Gi
+
+podDisruptionBudget:
+  maxUnavailable: 1
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+
+networkPolicy:
+  enabled: true
+  # Clients of port 3310.
+  clients:
+    - {namespace: concord, app: concord-core}
+    - {namespace: concord, app: concord-inbox}
+  # freshclam's signature downloads: HTTPS on the internet only.
+  internetExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]

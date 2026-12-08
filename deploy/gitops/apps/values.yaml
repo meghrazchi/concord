@@ -286,6 +286,17 @@ concord:
     wave: 1
   concord-mcp:
     wave: 2
+  # The scanner of the core's attachments and the inbox's MTA hook
+  # (concord-data, next to the other data services). The core and the
+  # inbox fail closed without it, so it syncs before them.
+  clamav:
+    wave: -28
+    namespace: concord-data
+    project: platform
+  # The MTA hook and the reconciler of the Stalwart mailboxes. Enable it
+  # with Stalwart: without it the reconciler only reports errors.
+  concord-inbox:
+    wave: 1
 
 # Per environment: which entries above are on (name: true), so a new
 # component is never deployed to an environment by accident.
@@ -300,3 +311,5 @@ valueFiles:
   concord-smtp: [concord-smtp.values.yaml]
   concord-worker: [concord-worker.values.yaml]
   concord-mcp: [concord-mcp.values.yaml]
+  clamav: [clamav.values.yaml]
+  concord-inbox: [concord-inbox.values.yaml]
