@@ -125,8 +125,9 @@ type Service struct {
 	cfg      Config
 	recorder *audit.Recorder
 
-	ingested metric.Int64Counter
-	failures metric.Int64Counter
+	ingested    metric.Int64Counter
+	failures    metric.Int64Counter
+	tlsFailures metric.Int64Counter
 }
 
 // New validates deps and returns the service.
@@ -152,9 +153,15 @@ func New(d Deps, cfg Config) (*Service, error) {
 		metric.WithUnit("{report}")); err != nil {
 		return nil, fmt.Errorf("feedback: metric: %w", err)
 	}
-	if s.failures, err = meter.Int64Counter("concord_feedback_dmarc_platform_failures_total",
+	var tlsErr error
+	s.failures, err = meter.Int64Counter("concord_feedback_dmarc_platform_failures_total",
 		metric.WithDescription("Messages from the platform's egress IPs that DMARC reports show failing DMARC."),
-		metric.WithUnit("{message}")); err != nil {
+		metric.WithUnit("{message}"))
+	s.tlsFailures, tlsErr = meter.Int64Counter("concord_tls_rpt_failure_total",
+		metric.WithDescription("Failed TLS sessions reported by stored SMTP TLS reports (RFC 8460) for customer "+
+			"domains, by policy type and result type (no domain: the console shows each domain's reports)."),
+		metric.WithUnit("{session}"))
+	if err = errors.Join(err, tlsErr); err != nil {
 		return nil, fmt.Errorf("feedback: metric: %w", err)
 	}
 	return s, nil
@@ -213,7 +220,22 @@ func (s *Service) Ingest(ctx context.Context, recipient string, raw []byte) (Res
 	if res.Outcome == model.IngestStored && p.dmarc != nil {
 		s.judge(ctx, dom, p.dmarc)
 	}
+	if res.Outcome == model.IngestStored && p.tls != nil {
+		s.countTLSFailures(ctx, report.AggregateTLS(*p.tls, dom.Name))
+	}
 	return res, nil
+}
+
+// countTLSFailures counts the failed sessions of a stored TLS report (its
+// rows about the domain, as stored) by policy type and result type, both
+// closed sets after parsing.
+func (s *Service) countTLSFailures(ctx context.Context, rows []model.TLSRow) {
+	for _, r := range rows {
+		if r.ResultType != model.TLSResultSuccess {
+			s.tlsFailures.Add(ctx, r.Sessions, metric.WithAttributes(
+				attribute.String("policy_type", r.PolicyType), attribute.String("result_type", r.ResultType)))
+		}
+	}
 }
 
 func (s *Service) count(ctx context.Context, kind model.ReportKind, outcome string) {

@@ -74,6 +74,10 @@ type Service struct {
 	transitions metric.Int64Counter
 	failures    metric.Int64Counter
 	observed    metric.Int64Counter
+	// bounceRatio and complaintRatio record the long-window rates of each
+	// sending domain the breakers judge (no domain label).
+	bounceRatio    metric.Float64Histogram
+	complaintRatio metric.Float64Histogram
 
 	mu        sync.Mutex
 	cache     map[string]cached
@@ -123,6 +127,18 @@ func New(d Deps, cfg Config) (*Service, error) {
 	}
 	if s.observed, err = meter.Int64Counter("concord_reputation_outcomes_total",
 		metric.WithDescription("Delivery outcomes counted into the reputation windows, by outcome.")); err != nil {
+		return nil, fmt.Errorf("reputation: metrics: %w", err)
+	}
+	if s.bounceRatio, err = meter.Float64Histogram("concord_domain_hard_bounce_ratio_24h",
+		metric.WithDescription("Hard-bounce rate of a sending domain's stream over the long window (24 h), "+
+			"recorded each time its breaker is judged with at least the minimum attempts, by stream."),
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.02, 0.03, 0.04, 0.05, 0.075, 0.1, 0.2, 0.5)); err != nil {
+		return nil, fmt.Errorf("reputation: metrics: %w", err)
+	}
+	if s.complaintRatio, err = meter.Float64Histogram("concord_domain_complaint_ratio_24h",
+		metric.WithDescription("Complaint rate of a sending domain's stream over the long window (24 h), "+
+			"recorded each time its breaker is judged with at least the minimum deliveries, by stream."),
+		metric.WithExplicitBucketBoundaries(0.0001, 0.0003, 0.0005, 0.0008, 0.001, 0.002, 0.003, 0.005, 0.01, 0.05)); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
 	return s, nil
@@ -286,12 +302,30 @@ func (s *Service) windows(ctx context.Context, subj model.ReputationSubject, now
 	if err != nil {
 		return 0, "", fmt.Errorf("reputation: %w", err)
 	}
+	if subj.Scope == model.ScopeDomain {
+		s.recordDomainRates(ctx, subj.Stream, long)
+	}
 	l1, c1 := s.judge(short, s.cfg.MinAttempts, s.cfg.MinDelivered)
 	l2, c2 := s.judge(long, s.cfg.MinAttempts, s.cfg.MinDelivered)
 	if l2 > l1 || (l2 == l1 && c2 == model.CauseComplaintRate) {
 		return l2, c2, nil
 	}
 	return l1, c1, nil
+}
+
+// recordDomainRates records a sending domain's long-window rates, each only
+// with the sample the breakers require (SECURITY_AND_OBSERVABILITY.md Part
+// II §4: hard bounces <= 4% with at least 100 sends, complaints <= 0.08%).
+// The breakers act on the rates per domain; the histograms show how many
+// judgments come close to the limits without naming a tenant.
+func (s *Service) recordDomainRates(ctx context.Context, stream model.Stream, long model.OutcomeCounts) {
+	attrs := metric.WithAttributes(attribute.String("stream", string(stream)))
+	if long.Attempts() >= s.cfg.MinAttempts {
+		s.bounceRatio.Record(ctx, long.BounceRate(), attrs)
+	}
+	if long.Delivered >= s.cfg.MinDelivered {
+		s.complaintRatio.Record(ctx, long.ComplaintRate(), attrs)
+	}
 }
 
 // trip returns b opened at now for cause.

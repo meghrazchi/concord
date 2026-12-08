@@ -506,7 +506,7 @@ func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock
 		Organizations: s.Organizations,
 		Blobs:         d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
-		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub,
+		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Meter: d.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: delivery: %w", err)
