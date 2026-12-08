@@ -64,7 +64,7 @@ func TestRetryRedeliversWithBackoff(t *testing.T) {
 	require.Eventually(t, func() bool { return e.pending(t, mailq.StreamTx) == 0 }, wait, tick)
 	calls := e.core.callsFor(msgID(1))
 	assert.Equal(t, []uint32{1, 2}, []uint32{calls[0].attempt, calls[1].attempt})
-	assert.GreaterOrEqual(t, calls[1].at.Sub(calls[0].at), 20*time.Millisecond, "redelivered after the backoff")
+	assert.GreaterOrEqual(t, calls[1].at.Sub(calls[0].at), 20*time.Millisecond, "redelivered after the backoff") // timing: a lower bound, which load cannot break
 }
 
 func TestFinalAttemptLetsTheCoreGiveUp(t *testing.T) {
@@ -155,7 +155,7 @@ func TestTransactionalNotDelayedByMarketingBacklog(t *testing.T) {
 	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(1))) == 1 }, wait, time.Millisecond)
 	latency := e.core.callsFor(msgID(1))[0].at.Sub(published)
 	t.Logf("transactional latency %s with %d marketing entries still queued", latency, e.pending(t, mailq.StreamMkt))
-	assert.Less(t, latency, 500*time.Millisecond, "transactional latency under a marketing backlog")
+	assert.Less(t, latency, 500*time.Millisecond, "transactional latency under a marketing backlog") // timing: waiting, not CPU; a delayed lane waits for the 1000-entry backlog (seconds)
 	assert.Positive(t, e.pending(t, mailq.StreamMkt), "the backlog was still queued: the bound did not come from draining it")
 }
 
@@ -459,7 +459,7 @@ func TestCappedOrganizationDoesNotStallTheLane(t *testing.T) {
 	e.publish(t, mailq.LaneTx, orgB, msgID(10))
 	require.Eventually(t, func() bool { return len(e.core.callsFor(msgID(10))) == 1 }, wait, time.Millisecond)
 	latency := e.core.callsFor(msgID(10))[0].at.Sub(published)
-	assert.Less(t, latency, 300*time.Millisecond, "organization B waited behind A's capped pull")
+	assert.Less(t, latency, 300*time.Millisecond, "organization B waited behind A's capped pull") // timing: waiting, not CPU; the regression held the lane for the server's one-second pull
 }
 
 // TestDeadLetterFailureKeepsTheEntry: an entry is terminated only once its

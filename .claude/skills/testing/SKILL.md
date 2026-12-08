@@ -38,4 +38,5 @@ All four must pass. Packages listed in `.testcoverage.yml` overrides need ≥ 95
 - [ ] New code paths have tests, including failure paths and boundary values.
 - [ ] Coverage thresholds hold locally.
 - [ ] Parsers have fuzz targets; time-based logic uses an injected clock or synctest.
+- [ ] A wall-clock budget uses `testtiming.Scale` (CPU work) or says why load cannot break it (`// timing: <reason>`).
 - [ ] Integration tests tagged and self-contained.

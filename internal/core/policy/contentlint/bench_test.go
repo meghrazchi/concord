@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/meghrazchi/concord/internal/core/policy/contentlint"
+	"github.com/meghrazchi/concord/internal/platform/testtiming"
 )
 
 // newsletter returns a typical HTML newsletter of about size bytes: tables,
@@ -50,9 +51,7 @@ func BenchmarkLint(b *testing.B) {
 // message) with a generous margin for slow, shared CI runners and -race.
 func TestLatencyBudget(t *testing.T) {
 	t.Parallel()
-	if testing.Short() {
-		t.Skip("timing test")
-	}
+	testtiming.Budget(t)
 	raw := newsletter(50 << 10)
 	r, err := contentlint.Lint(t.Context(), raw, contentlint.Options{Now: now})
 	require.NoError(t, err)
@@ -69,5 +68,5 @@ func TestLatencyBudget(t *testing.T) {
 	for _, d := range durations {
 		best = min(best, d)
 	}
-	require.Less(t, best, 50*time.Millisecond, "fastest of %d runs", runs)
+	require.Less(t, best, testtiming.Scale(50*time.Millisecond), "fastest of %d runs", runs)
 }

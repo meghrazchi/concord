@@ -113,7 +113,7 @@ func TestBodyPurgeFunction(t *testing.T) {
 	got, err := st.Messages.GetMessage(ctx, orgA, msgA.ID)
 	require.NoError(t, err)
 	assert.Empty(t, got.BlobKey)
-	assert.WithinDuration(t, now, got.BodyPurgedAt, time.Millisecond)
+	assert.WithinDuration(t, now, got.BodyPurgedAt, time.Millisecond) // timing: compares stored timestamps, not elapsed time
 
 	setTxBodyPurgeDays(t, db, orgB, 0)
 	u, err := orgUUID(orgB)
