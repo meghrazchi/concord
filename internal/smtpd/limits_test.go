@@ -161,8 +161,12 @@ func TestPerIPConnectionCap(t *testing.T) {
 
 func TestAuthDeadline(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(o *Options) { o.AuthDeadline = 200 * time.Millisecond })
-	r := h.raw(t)
+	// The deadline runs from accept. The client sends nothing after the
+	// banner, so nothing it does under load (a slow TLS handshake or EHLO
+	// under -race -count=10) can race the deadline and see a reset instead
+	// of the 421.
+	h := newHarness(t, func(o *Options) { o.AuthDeadline = time.Second })
+	r := h.dial(t)
 	// The idle timeout is long, but AUTH did not happen in time.
 	code, msg := r.read(t)
 	assert.Equal(t, 421, code, msg)

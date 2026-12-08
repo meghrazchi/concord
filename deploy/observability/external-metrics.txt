@@ -16,5 +16,4 @@ gnatsd_                  # NATS server exporter (server metrics)
 kumomta_                 # KumoMTA built-in metrics
 go_                      # Go runtime collector registered by internal/platform/telemetry
 process_                 # process collector registered by internal/platform/telemetry
-rpc_client_              # otelconnect client interceptors (worker, smtp)
 target_info              # OpenTelemetry Prometheus exporter resource info

@@ -186,9 +186,7 @@ func (e *Edge) route(w http.ResponseWriter, r *http.Request) {
 		edgeNotFound(w)
 		return
 	}
-	if rh, ok := r.Context().Value(ctxRoute).(*routeHolder); ok {
-		rh.pattern = pattern
-	}
+	setRoute(r, pattern)
 	mux.ServeHTTP(w, r)
 }
 

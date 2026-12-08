@@ -101,3 +101,53 @@ tests:
             exp_annotations:
               summary: One-click unsubscribe requests are failing.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/unsubscribe-failing.md
+
+  - name: an ISP deferring over 15% of a pool's mail for 10 minutes alerts; low volume does not
+    interval: 1m
+    input_series:
+      - series: 'concord_isp_delivery_results_total{isp="gmail",pool="tx",outcome="delivered"}'
+        values: '0+60x30'
+      - series: 'concord_isp_delivery_results_total{isp="gmail",pool="tx",outcome="deferred"}'
+        values: '0+20x30'
+      - series: 'concord_isp_delivery_results_total{isp="yahoo",pool="tx",outcome="delivered"}'
+        values: '0+100x30'
+      - series: 'concord_isp_delivery_results_total{isp="yahoo",pool="tx",outcome="deferred"}'
+        values: '0+1x30'
+      - series: 'concord_isp_delivery_results_total{isp="other",pool="mkt",outcome="delivered"}'
+        values: '0+1x30'
+      - series: 'concord_isp_delivery_results_total{isp="other",pool="mkt",outcome="deferred"}'
+        values: '0+1x30'
+    promql_expr_test:
+      - expr: concord_isp_deferral_ratio{isp="gmail"}
+        eval_time: 20m
+        exp_samples:
+          - labels: 'concord_isp_deferral_ratio{isp="gmail",pool="tx"}'
+            value: 0.25
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ConcordISPDeferralsHigh
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordISPDeferralsHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, isp: gmail, pool: tx}
+            exp_annotations:
+              summary: gmail is deferring 25% of tx mail.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md
+
+  - name: TLS-RPT failures warn
+    interval: 1m
+    input_series:
+      - series: 'concord_tls_rpt_failure_total{policy_type="sts",result_type="certificate-expired"}'
+        values: '0 0 0 4 4 4'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ConcordTLSRPTFailures
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ConcordTLSRPTFailures
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, policy_type: sts, result_type: certificate-expired}
+            exp_annotations:
+              summary: TLS-RPT reports show certificate-expired failures under sts policies.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md

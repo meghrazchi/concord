@@ -1,7 +1,7 @@
 {
   "uid": "concord-api",
   "title": "Concord / API",
-  "description": "Public API seen by the synthetic probes (the API exports no request metrics yet).",
+  "description": "Public API: requests by route template, and the synthetic probes.",
   "tags": [
     "concord",
     "golden-signals"
@@ -20,7 +20,7 @@
     {
       "type": "row",
       "collapsed": false,
-      "title": "Synthetic probes",
+      "title": "Rate, errors, duration",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -35,11 +35,11 @@
       "id": 2,
       "targets": [
         {
-          "expr": "avg_over_time(probe_success{job=\"concord-synthetic\",probe=\"api\"}[$__rate_interval])",
-          "legendFormat": "{{instance}}"
+          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_count{job=\"concord-api\"}[$__rate_interval]))",
+          "legendFormat": "{{http_route}}"
         }
       ],
-      "title": "Probe success",
+      "title": "Requests by route",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -67,7 +67,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
+          "unit": "reqps",
           "custom": {}
         },
         "overrides": []
@@ -78,11 +78,11 @@
       "id": 3,
       "targets": [
         {
-          "expr": "probe_duration_seconds{job=\"concord-synthetic\",probe=\"api\"}",
-          "legendFormat": "{{instance}}"
+          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_count{job=\"concord-api\",http_response_status_code=~\"5..\"}[$__rate_interval])) / sum by (http_route) (rate(http_server_request_duration_seconds_count{job=\"concord-api\"}[$__rate_interval]))",
+          "legendFormat": "{{http_route}}"
         }
       ],
-      "title": "Probe duration",
+      "title": "5xx ratio by route",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -110,6 +110,148 @@
       },
       "fieldConfig": {
         "defaults": {
+          "unit": "percentunit",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 4,
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{job=\"concord-api\"}[$__rate_interval])))",
+          "legendFormat": "{{http_route}}"
+        }
+      ],
+      "title": "p99 by route",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Synthetic probes",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "id": 5,
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 6,
+      "targets": [
+        {
+          "expr": "avg_over_time(probe_success{job=\"concord-synthetic\",probe=\"api\"}[$__rate_interval])",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "title": "Probe success",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 7,
+      "targets": [
+        {
+          "expr": "probe_duration_seconds{job=\"concord-synthetic\",probe=\"api\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "title": "Probe duration",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
           "unit": "s",
           "custom": {}
         },
@@ -118,7 +260,7 @@
     },
     {
       "type": "stat",
-      "id": 4,
+      "id": 8,
       "targets": [
         {
           "expr": "min(probe_ssl_earliest_cert_expiry{job=\"concord-synthetic\"}) - time()",
@@ -138,7 +280,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 1
+        "y": 10
       },
       "repeatDirection": "h",
       "options": {
@@ -169,14 +311,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 18
       },
-      "id": 5,
+      "id": 9,
       "panels": []
     },
     {
       "type": "stat",
-      "id": 6,
+      "id": 10,
       "targets": [
         {
           "expr": "sum(up{job=\"concord-api\"})",
@@ -196,7 +338,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -221,7 +363,7 @@
     },
     {
       "type": "timeseries",
-      "id": 7,
+      "id": 11,
       "targets": [
         {
           "expr": "process_resident_memory_bytes{job=\"concord-api\"}",
@@ -239,7 +381,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -264,7 +406,7 @@
     },
     {
       "type": "timeseries",
-      "id": 8,
+      "id": 12,
       "targets": [
         {
           "expr": "rate(process_cpu_seconds_total{job=\"concord-api\"}[$__rate_interval])",
@@ -282,7 +424,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -307,7 +449,7 @@
     },
     {
       "type": "timeseries",
-      "id": 9,
+      "id": 13,
       "targets": [
         {
           "expr": "go_goroutines{job=\"concord-api\"}",
@@ -325,7 +467,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {

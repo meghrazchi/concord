@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"connectrpc.com/otelconnect"
 
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/platform/clock"
@@ -210,13 +209,9 @@ func Setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, err
 		}
-		otel, err := otelconnect.NewInterceptor(
-			otelconnect.WithTracerProvider(d.Telemetry.TracerProvider()),
-			otelconnect.WithMeterProvider(d.Telemetry.MeterProvider()),
-			otelconnect.WithPropagator(d.Telemetry.Propagator()),
-		)
+		otel, err := d.Telemetry.ConnectClientInterceptor()
 		if err != nil {
-			return nil, fmt.Errorf("smtpd: otel interceptor: %w", err)
+			return nil, fmt.Errorf("smtpd: %w", err)
 		}
 		proxies, err := ParseTrustedCIDRs(cfg.ProxyTrustedCIDRs)
 		if err != nil {

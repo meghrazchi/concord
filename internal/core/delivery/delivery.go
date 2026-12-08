@@ -21,6 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -127,11 +130,14 @@ type Deps struct {
 	// message is then signed and sent once per recipient, each with its own
 	// token. Nil refuses such messages with ErrNoUnsubscribe.
 	Unsubscribe *unsubscribe.Headers
+	// Meter records concord_tx_e2e_duration_seconds; nil records nothing.
+	Meter metric.Meter
 }
 
 // Dispatcher is the inline ports.Dispatcher.
 type Dispatcher struct {
-	d Deps
+	d   Deps
+	e2e metric.Float64Histogram
 }
 
 var _ ports.Dispatcher = (*Dispatcher)(nil)
@@ -145,7 +151,18 @@ func New(d Deps) (*Dispatcher, error) {
 	if d.MaxMessageBytes <= 0 {
 		d.MaxMessageBytes = 26214400
 	}
-	return &Dispatcher{d: d}, nil
+	meter := d.Meter
+	if meter == nil {
+		meter = noop.NewMeterProvider().Meter("delivery")
+	}
+	e2e, err := meter.Float64Histogram("concord_tx_e2e_duration_seconds", metric.WithUnit("s"),
+		metric.WithDescription("Transactional messages from intake to the handoff to the next MTA (KumoMTA "+
+			"injection, or the receiving server's acceptance with the smtp transport); retries after a "+
+			"remote deferral and sandbox messages are not measured."))
+	if err != nil {
+		return nil, fmt.Errorf("delivery: metrics: %w", err)
+	}
+	return &Dispatcher{d: d, e2e: e2e}, nil
 }
 
 // pending returns the recipients still waiting for delivery.
@@ -211,7 +228,8 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 	if err != nil {
 		return nil, fmt.Errorf("delivery: loading domain: %w", err)
 	}
-	events, err := d.send(ctx, &m, domain, content, to, cred.Kind == model.CredentialTest)
+	sandbox := cred.Kind == model.CredentialTest
+	events, err := d.send(ctx, &m, domain, content, to, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +238,32 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 	if err := d.d.Messages.AppendEvents(rctx, orgID, events); err != nil {
 		return nil, fmt.Errorf("delivery: appending events: %w", err)
 	}
+	if !sandbox {
+		d.observeHandoff(ctx, &m, events)
+	}
 	return events, nil
+}
+
+// observeHandoff records the end-to-end time of a transactional message
+// whose attempt handed at least one recipient to the next MTA (the SLI of
+// the transactional end-to-end SLO, SECURITY_AND_OBSERVABILITY.md Part IV).
+// A message any recipient of which a receiving server deferred before is
+// not measured: its time is the remote retry schedule, not Concord's.
+func (d *Dispatcher) observeHandoff(ctx context.Context, m *model.Message, events []model.Event) {
+	if m.Stream != model.StreamTransactional || m.CreatedAt.IsZero() {
+		return
+	}
+	for _, r := range m.Recipients {
+		if r.Status == model.RecipientDeferred {
+			return
+		}
+	}
+	for i := range events {
+		if events[i].Type == model.EventSent || events[i].Type == model.EventDelivered {
+			d.e2e.Record(ctx, max(d.d.Clock.Now().Sub(m.CreatedAt), 0).Seconds())
+			return
+		}
+	}
 }
 
 // send signs and hands over m to the pending recipients to and returns one

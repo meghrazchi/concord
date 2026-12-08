@@ -87,3 +87,20 @@ tests:
             exp_annotations:
               summary: The public API fails its synthetic probe.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+
+  - name: a slow API probe warns after 15 minutes; a fast one does not
+    interval: 1m
+    input_series:
+      - series: 'probe_duration_seconds{job="concord-synthetic",probe="api",instance="https://api.concord.example/v1/openapi.json"}'
+        values: '0.2x10 0.9x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordProbeAPISlow
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: ConcordProbeAPISlow
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: The public API's synthetic probe has taken over 500 ms on average for 15 minutes.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -225,7 +226,11 @@ func TestTripAuditsMetersAndPublishes(t *testing.T) {
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			seen[m.Name] = true
-			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if !ok {
+				continue // the domain rate histograms, TestDomainRatesAreRecordedWithoutTenantLabels
+			}
+			for _, dp := range sum.DataPoints {
 				_, hasOrg := dp.Attributes.Value("org_id")
 				assert.False(t, hasOrg, m.Name)
 			}
@@ -237,6 +242,46 @@ func TestTripAuditsMetersAndPublishes(t *testing.T) {
 	// Results of mail sent before the trip do not move an open breaker.
 	f.observe(t, bounces(200, 100))
 	assert.Equal(t, b.Version, f.breaker(t, orgSubj()).Version)
+}
+
+// histogram returns the data points of the float histogram name.
+func (f *fixture) histogram(t *testing.T, name string) []metricdata.HistogramDataPoint[float64] {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, f.reader.Collect(t.Context(), &rm))
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == name {
+				h, ok := m.Data.(metricdata.Histogram[float64])
+				require.True(t, ok, name)
+				return h.DataPoints
+			}
+		}
+	}
+	return nil
+}
+
+func TestDomainRatesAreRecordedWithoutTenantLabels(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.observe(t, model.OutcomeCounts{Delivered: 50, Bounced: 1, HardBounced: 1})
+	assert.Empty(t, f.histogram(t, "concord_domain_hard_bounce_ratio_24h"), "below the minimum attempts nothing is recorded")
+
+	f.observe(t, bounces(149, 1)) // 200 attempts, 2 hard bounces in 24 h
+	bounce := f.histogram(t, "concord_domain_hard_bounce_ratio_24h")
+	require.Len(t, bounce, 1)
+	assert.Equal(t, uint64(1), bounce[0].Count, "one judgment of the domain stream (the organization's is not a domain)")
+	assert.InDelta(t, 0.01, bounce[0].Sum, 1e-9)
+	assert.Equal(t, []attribute.KeyValue{attribute.String("stream", "transactional")}, bounce[0].Attributes.ToSlice())
+	assert.Contains(t, bounce[0].Bounds, 0.04, "the 4% trip threshold has a bucket")
+	assert.Empty(t, f.histogram(t, "concord_domain_complaint_ratio_24h"), "below the minimum deliveries")
+
+	f.observe(t, model.OutcomeCounts{Delivered: 2000, Complained: 1})
+	complaint := f.histogram(t, "concord_domain_complaint_ratio_24h")
+	require.Len(t, complaint, 1)
+	assert.InDelta(t, 1.0/2198, complaint[0].Sum, 1e-9)
+	assert.Contains(t, complaint[0].Bounds, 0.0008, "the 0.08% trip threshold has a bucket")
+	assert.Equal(t, uint64(2), f.histogram(t, "concord_domain_hard_bounce_ratio_24h")[0].Count, "judged again")
 }
 
 func TestWarningClears(t *testing.T) {

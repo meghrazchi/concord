@@ -130,6 +130,7 @@ type Service struct {
 	d       Deps
 	results metric.Int64Counter
 	bounces metric.Int64Counter
+	isp     metric.Int64Counter
 }
 
 // New validates deps and returns the service.
@@ -151,7 +152,15 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("deliveryresult: metrics: %w", err)
 	}
-	return &Service{d: d, results: results, bounces: bounces}, nil
+	isp, err := meter.Int64Counter("concord_isp_delivery_results_total",
+		metric.WithDescription("New delivery results by recipient ISP family (gmail, microsoft, yahoo, icloud, other), "+
+			"egress pool class and outcome (delivered, deferred, bounced, expired). The ISP deferral ratio is "+
+			"the deferred share of all outcomes."),
+		metric.WithUnit("{result}"))
+	if err != nil {
+		return nil, fmt.Errorf("deliveryresult: metrics: %w", err)
+	}
+	return &Service{d: d, results: results, bounces: bounces, isp: isp}, nil
 }
 
 // attributed is a result tied to its message by the VERP token.
@@ -263,11 +272,13 @@ type orgOutcome struct {
 	globals                     []model.Suppression
 	tallies                     []tally
 	// org, pool and outcomes describe the new results for the
-	// reputation windows (by sending domain and stream).
-	org      model.OrgID
-	pool     map[model.Stream]string
-	outcomes map[obsKey]model.OutcomeCounts
-	order    []obsKey
+	// reputation windows (by sending domain and stream); poolClass is the
+	// pool without the organization (the metric label).
+	org       model.OrgID
+	pool      map[model.Stream]string
+	poolClass map[model.Stream]string
+	outcomes  map[obsKey]model.OutcomeCounts
+	order     []obsKey
 }
 
 type obsKey struct {
@@ -328,6 +339,9 @@ type tally struct {
 	kind    Kind
 	outcome string
 	class   bounce.Class // set for recorded failures
+	// isp and stream are set for new delivery outcomes (not complaints).
+	isp    model.ISPFamily
+	stream model.Stream
 }
 
 // recordOrg records one organization's results in one transaction.
@@ -356,8 +370,30 @@ func (s *Service) recordOrg(ctx context.Context, org model.OrgID, items []attrib
 			s.bounces.Add(ctx, 1, metric.WithAttributes(
 				attribute.String("class", string(t.class)), attribute.String("kind", string(t.kind))))
 		}
+		if t.isp != "" {
+			pool := out.poolClass[t.stream]
+			if pool == "" {
+				pool = "unknown"
+			}
+			s.isp.Add(ctx, 1, metric.WithAttributes(attribute.String("isp", string(t.isp)),
+				attribute.String("pool", pool), attribute.String("outcome", ispOutcome(t.kind))))
+		}
 	}
 	return out, nil
+}
+
+// ispOutcome names a delivery result kind in concord_isp_delivery_results_total.
+func ispOutcome(k Kind) string {
+	switch k {
+	case KindTransientFailure:
+		return "deferred"
+	case KindBounce:
+		return "bounced"
+	case KindExpiration:
+		return "expired"
+	default:
+		return "delivered"
+	}
 }
 
 // message is a loaded message and the IDs of its recorded events.
@@ -463,6 +499,9 @@ func (w *writer) add(ctx context.Context, it attributed) error {
 	if class != nil {
 		t.class = class.Class
 	}
+	if r.Kind != KindFeedback {
+		t.isp, t.stream = model.ISPFamilyOf(rcpt), msg.m.Stream
+	}
 	w.out.tallies = append(w.out.tallies, t)
 	w.suppress(r, &msg.m, rcpt, class, at)
 	return nil
@@ -553,19 +592,21 @@ func (w *writer) globalOnly(r *Result, rcpt string, class *bounce.Classification
 
 // pools resolves the egress pool of each stream from the organization's
 // trust tier (the pool its mail is routed to now) for the pool counters
-// that judge the warmup. Without the organization the pool counters are
-// skipped.
+// that judge the warmup, and the pool class (probation, tx, mkt or
+// dedicated, never the organization) for the ISP metric. Without the
+// organization the pool counters are skipped and the class is "unknown".
 func (w *writer) pools(ctx context.Context) {
-	if w.s.d.Observer == nil || len(w.out.order) == 0 {
+	if len(w.out.order) == 0 {
 		return
 	}
 	o, err := w.tx.Organizations.GetOrganization(ctx, w.org)
 	if err != nil {
 		return
 	}
-	w.out.pool = map[model.Stream]string{}
+	w.out.pool, w.out.poolClass = map[model.Stream]string{}, map[model.Stream]string{}
 	for _, k := range w.out.order {
 		w.out.pool[k.stream] = model.InventoryPool(w.org, o.TrustTier, k.stream)
+		w.out.poolClass[k.stream] = model.PoolFor(o.TrustTier, k.stream)
 	}
 }
 

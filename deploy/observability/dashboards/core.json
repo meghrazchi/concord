@@ -1,7 +1,7 @@
 {
   "uid": "concord-core",
   "title": "Concord / Mail Core",
-  "description": "Mail Core: policy, rate limits, outbox relay, webhooks, DNS and DKIM jobs.",
+  "description": "Mail Core: RPCs, policy, rate limits, outbox relay, webhooks, DNS and DKIM jobs.",
   "tags": [
     "concord",
     "golden-signals"
@@ -20,7 +20,7 @@
     {
       "type": "row",
       "collapsed": false,
-      "title": "Send path",
+      "title": "RPCs (rate, errors, duration)",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -35,11 +35,11 @@
       "id": 2,
       "targets": [
         {
-          "expr": "sum by (gate) (rate(concord_policy_rejections_total[$__rate_interval]))",
-          "legendFormat": "{{gate}}"
+          "expr": "sum by (rpc_service) (rate(rpc_server_duration_milliseconds_count{job=\"concord-core\"}[$__rate_interval]))",
+          "legendFormat": "{{rpc_service}}"
         }
       ],
-      "title": "Policy rejections by gate",
+      "title": "RPCs by service",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -48,7 +48,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 1
       },
@@ -78,11 +78,11 @@
       "id": 3,
       "targets": [
         {
-          "expr": "sum by (decision) (rate(concord_ratelimit_decisions_total[$__rate_interval]))",
-          "legendFormat": "{{decision}}"
+          "expr": "sum by (rpc_connect_rpc_error_code) (rate(rpc_server_duration_milliseconds_count{job=\"concord-core\",rpc_connect_rpc_error_code!=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{rpc_connect_rpc_error_code}}"
         }
       ],
-      "title": "Rate-limit decisions",
+      "title": "RPC errors by code",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -91,8 +91,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 1
       },
       "repeatDirection": "h",
@@ -121,6 +121,191 @@
       "id": 4,
       "targets": [
         {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(rpc_server_duration_milliseconds_bucket{job=\"concord-core\",rpc_method=\"SendMessage\"}[$__rate_interval])))",
+          "legendFormat": "p99"
+        }
+      ],
+      "title": "SendMessage p99",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 5,
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(concord_tx_e2e_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p99"
+        }
+      ],
+      "title": "Transactional end to end p99",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Send path",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "id": 6,
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 7,
+      "targets": [
+        {
+          "expr": "sum by (gate) (rate(concord_policy_rejections_total[$__rate_interval]))",
+          "legendFormat": "{{gate}}"
+        }
+      ],
+      "title": "Policy rejections by gate",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 8,
+      "targets": [
+        {
+          "expr": "sum by (decision) (rate(concord_ratelimit_decisions_total[$__rate_interval]))",
+          "legendFormat": "{{decision}}"
+        }
+      ],
+      "title": "Rate-limit decisions",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 9,
+      "targets": [
+        {
           "expr": "histogram_quantile(0.99, sum by (le, driver) (rate(concord_ratelimit_check_duration_seconds_bucket[$__rate_interval])))",
           "legendFormat": "{{driver}}"
         }
@@ -136,7 +321,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 1
+        "y": 10
       },
       "repeatDirection": "h",
       "options": {
@@ -167,14 +352,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 18
       },
-      "id": 5,
+      "id": 10,
       "panels": []
     },
     {
       "type": "timeseries",
-      "id": 6,
+      "id": 11,
       "targets": [
         {
           "expr": "sum by (verdict, tier) (rate(concord_content_lint_verdicts_total[$__rate_interval]))",
@@ -192,7 +377,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -217,7 +402,7 @@
     },
     {
       "type": "timeseries",
-      "id": 7,
+      "id": 12,
       "targets": [
         {
           "expr": "sum by (verdict, tier) (rate(concord_content_spam_verdicts_total[$__rate_interval]))",
@@ -235,7 +420,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -260,7 +445,7 @@
     },
     {
       "type": "timeseries",
-      "id": 8,
+      "id": 13,
       "targets": [
         {
           "expr": "histogram_quantile(0.99, sum by (le) (rate(concord_content_lint_duration_seconds_bucket[$__rate_interval])))",
@@ -278,7 +463,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -303,7 +488,7 @@
     },
     {
       "type": "timeseries",
-      "id": 9,
+      "id": 14,
       "targets": [
         {
           "expr": "histogram_quantile(0.99, sum by (le, op) (rate(concord_blob_operation_duration_seconds_bucket[$__rate_interval])))",
@@ -325,7 +510,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -356,14 +541,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 27
       },
-      "id": 10,
+      "id": 15,
       "panels": []
     },
     {
       "type": "timeseries",
-      "id": 11,
+      "id": 16,
       "targets": [
         {
           "expr": "sum by (outcome) (rate(concord_outbox_dispatches_total[$__rate_interval]))",
@@ -371,148 +556,6 @@
         }
       ],
       "title": "Outbox dispatches by outcome",
-      "description": "",
-      "transparent": false,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 19
-      },
-      "repeatDirection": "h",
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "custom": {}
-        },
-        "overrides": []
-      }
-    },
-    {
-      "type": "timeseries",
-      "id": 12,
-      "targets": [
-        {
-          "expr": "sum by (outcome) (rate(concord_webhook_deliveries_total[$__rate_interval]))",
-          "legendFormat": "{{outcome}}"
-        }
-      ],
-      "title": "Webhook deliveries by outcome",
-      "description": "",
-      "transparent": false,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 19
-      },
-      "repeatDirection": "h",
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "custom": {}
-        },
-        "overrides": []
-      }
-    },
-    {
-      "type": "timeseries",
-      "id": 13,
-      "targets": [
-        {
-          "expr": "sum by (kind, outcome) (rate(concord_delivery_results_total[$__rate_interval]))",
-          "legendFormat": "{{kind}} {{outcome}}"
-        }
-      ],
-      "title": "MTA delivery results",
-      "description": "",
-      "transparent": false,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 19
-      },
-      "repeatDirection": "h",
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": []
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "custom": {}
-        },
-        "overrides": []
-      }
-    },
-    {
-      "type": "row",
-      "collapsed": false,
-      "title": "Background jobs",
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 27
-      },
-      "id": 14,
-      "panels": []
-    },
-    {
-      "type": "timeseries",
-      "id": 15,
-      "targets": [
-        {
-          "expr": "sum by (outcome) (rate(concord_domain_dns_checks_total[$__rate_interval]))",
-          "legendFormat": "{{outcome}}"
-        }
-      ],
-      "title": "Domain DNS checks by outcome",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -548,14 +591,14 @@
     },
     {
       "type": "timeseries",
-      "id": 16,
+      "id": 17,
       "targets": [
         {
-          "expr": "sum by (stage) (rate(concord_domain_reconcile_errors_total[$__rate_interval]))",
-          "legendFormat": "{{stage}}"
+          "expr": "sum by (outcome) (rate(concord_webhook_deliveries_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
         }
       ],
-      "title": "Reconciler errors by stage",
+      "title": "Webhook deliveries by outcome",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -591,14 +634,14 @@
     },
     {
       "type": "timeseries",
-      "id": 17,
+      "id": 18,
       "targets": [
         {
-          "expr": "sum by (step) (increase(concord_dkim_rotation_failures_total[1h]))",
-          "legendFormat": "{{step}}"
+          "expr": "sum by (kind, outcome) (rate(concord_delivery_results_total[$__rate_interval]))",
+          "legendFormat": "{{kind}} {{outcome}}"
         }
       ],
-      "title": "DKIM rotation failures by step",
+      "title": "MTA delivery results",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -626,6 +669,191 @@
       },
       "fieldConfig": {
         "defaults": {
+          "unit": "ops",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 19,
+      "targets": [
+        {
+          "expr": "concord_isp_deferral_ratio",
+          "legendFormat": "{{isp}} {{pool}}"
+        }
+      ],
+      "title": "Deferral ratio by provider and pool",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Background jobs",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "id": 20,
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 21,
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(concord_domain_dns_checks_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "title": "Domain DNS checks by outcome",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 37
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 22,
+      "targets": [
+        {
+          "expr": "sum by (stage) (rate(concord_domain_reconcile_errors_total[$__rate_interval]))",
+          "legendFormat": "{{stage}}"
+        }
+      ],
+      "title": "Reconciler errors by stage",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 37
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 23,
+      "targets": [
+        {
+          "expr": "sum by (step) (increase(concord_dkim_rotation_failures_total[1h]))",
+          "legendFormat": "{{step}}"
+        }
+      ],
+      "title": "DKIM rotation failures by step",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 37
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
           "unit": "short",
           "custom": {}
         },
@@ -634,7 +862,7 @@
     },
     {
       "type": "timeseries",
-      "id": 18,
+      "id": 24,
       "targets": [
         {
           "expr": "sum(increase(concord_body_purge_failures_total[1h]))",
@@ -660,7 +888,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 28
+        "y": 37
       },
       "repeatDirection": "h",
       "options": {
@@ -691,14 +919,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 45
       },
-      "id": 19,
+      "id": 25,
       "panels": []
     },
     {
       "type": "stat",
-      "id": 20,
+      "id": 26,
       "targets": [
         {
           "expr": "sum(up{job=\"concord-core\"})",
@@ -718,7 +946,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 37
+        "y": 46
       },
       "repeatDirection": "h",
       "options": {
@@ -743,7 +971,7 @@
     },
     {
       "type": "timeseries",
-      "id": 21,
+      "id": 27,
       "targets": [
         {
           "expr": "process_resident_memory_bytes{job=\"concord-core\"}",
@@ -761,7 +989,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 37
+        "y": 46
       },
       "repeatDirection": "h",
       "options": {
@@ -786,7 +1014,7 @@
     },
     {
       "type": "timeseries",
-      "id": 22,
+      "id": 28,
       "targets": [
         {
           "expr": "rate(process_cpu_seconds_total{job=\"concord-core\"}[$__rate_interval])",
@@ -804,7 +1032,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 37
+        "y": 46
       },
       "repeatDirection": "h",
       "options": {
@@ -829,7 +1057,7 @@
     },
     {
       "type": "timeseries",
-      "id": 23,
+      "id": 29,
       "targets": [
         {
           "expr": "go_goroutines{job=\"concord-core\"}",
@@ -847,7 +1075,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 37
+        "y": 46
       },
       "repeatDirection": "h",
       "options": {

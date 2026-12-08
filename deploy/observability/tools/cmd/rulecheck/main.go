@@ -19,6 +19,7 @@ func main() {
 	flag.StringVar(&cfg.RunbookDir, "runbooks", "docs/runbooks", "runbook directory")
 	flag.StringVar(&cfg.RunbookBase, "runbook-base", "https://github.com/meghrazchi/concord/blob/main/docs/runbooks/", "URL prefix of the runbook directory")
 	flag.StringVar(&code, "code", "internal,cmd,pkg", "comma-separated Go source directories")
+	flag.StringVar(&cfg.BucketsFile, "buckets", "internal/platform/telemetry/views.go", "Go file declaring the central histogram bucket boundaries")
 	flag.StringVar(&external, "external", "deploy/observability/external-metrics.txt", "allow-list of external exporter metric prefixes")
 	flag.StringVar(&cfg.DashboardsDir, "dashboards", "", "Grafana dashboard JSON directory whose queries are checked too")
 	flag.StringVar(&cfg.ProbesFile, "probes", "", "Probe manifests that define the probe_* job and probe labels")

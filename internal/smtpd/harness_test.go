@@ -316,6 +316,15 @@ type rawClient struct {
 
 func (h *harness) raw(t *testing.T) *rawClient {
 	t.Helper()
+	r := h.dial(t)
+	code, _ := r.cmd(t, "EHLO client.test")
+	require.Equal(t, 250, code)
+	return r
+}
+
+// dial connects over implicit TLS and reads the banner, without EHLO.
+func (h *harness) dial(t *testing.T) *rawClient {
+	t.Helper()
 	d := tls.Dialer{Config: clientTLS()}
 	conn, err := d.DialContext(t.Context(), "tcp", h.addr(ListenerSMTPS))
 	require.NoError(t, err)
@@ -324,8 +333,6 @@ func (h *harness) raw(t *testing.T) *rawClient {
 	r := &rawClient{conn: conn, tp: textproto.NewConn(conn)}
 	code, _ := r.read(t)
 	require.Equal(t, 220, code)
-	code, _ = r.cmd(t, "EHLO client.test")
-	require.Equal(t, 250, code)
 	return r
 }
 

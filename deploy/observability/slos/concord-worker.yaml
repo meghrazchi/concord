@@ -2,9 +2,9 @@
 # concord_worker_deliveries_total{stream,outcome} counts every queue entry the
 # worker processed. "retry" (deferred recipients) is normal mail flow; "error"
 # (core unavailable), "exhausted" and "rejected" (dead-lettered) are not.
-# The latency SLI uses the 5 s bucket: the histogram has the OpenTelemetry
-# default boundaries (0, 5, 10, ...), so the 1 s target of
-# SECURITY_AND_OBSERVABILITY.md Part IV needs second-scale buckets first.
+# The handoff SLI (queue entry to MTA within 5 s) watches the worker's own
+# stage; the 1 s end-to-end target of SECURITY_AND_OBSERVABILITY.md Part IV
+# is the transactional-e2e-latency SLO in concord-core.yaml.
 # Generated rules: ../rules/slo/concord-worker.yaml (make observability).
 apiVersion: sloth.slok.dev/v1
 kind: PrometheusServiceLevel

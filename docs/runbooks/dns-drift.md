@@ -1,6 +1,6 @@
 # Runbook: DNS Drift, Mass Domain Degradation & DNSSEC/DANE Failure
 
-**Severity:** P1 for platform records or DNSSEC; P2 for resolver or bulk customer degradation · **Alerts:** `auth-records` job in `deliverability.yml` fails, many domains move to `degraded_dns` at once, Unbound `SERVFAIL` rate up
+**Severity:** P1 for platform records or DNSSEC; P2 for resolver or bulk customer degradation · **Alerts:** `auth-records` job in `deliverability.yml` fails, many domains move to `degraded_dns` at once, Unbound `SERVFAIL` rate up, `ConcordTLSRPTFailures` (senders report failed TLS sessions to tenant domains)
 
 ## Symptoms
 
@@ -25,6 +25,7 @@ Wrong platform records break authentication for every tenant: mail goes to spam 
 - DNSSEC: `delv` or DNSViz for the zone; check DS at the registrar against the active key.
 - DANE: compare the TLSA record with the SPKI hash of the certificate actually served on port 25.
 - For customer domains: is the provider API failing (`dns_provider_connections.last_error`), or did the verifier's view of the authoritative servers change?
+- `ConcordTLSRPTFailures`: the `result_type` names the failure (`certificate-expired`, `sts-policy-fetch-error`, `tlsa-invalid`, …). Find the domains in their TLS reports (`GET /v1/domains/{id}/tls-reports`, `deliverability.tls_summary`); many domains at once points at the platform's MX certificate, MTA-STS host or TLSA records, one domain at its own DNS.
 
 ## Fix
 

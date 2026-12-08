@@ -1,6 +1,9 @@
-# Send API service levels (docs/SLA.md §1, SECURITY_AND_OBSERVABILITY.md Part IV).
-# The API and the core export no request metrics yet, so both SLIs come from
-# the synthetic probes in ../probes (blackbox exporter, job concord-synthetic).
+# Send API service levels (docs/SLA.md §1, SECURITY_AND_OBSERVABILITY.md Part IV),
+# measured on every real request: the API's server metrics (otelhttp,
+# http_server_request_duration_seconds) by route template, POST /v1/send/*
+# only. The synthetic probes in ../probes stay the black-box signal (no
+# traffic, DNS, TLS, ingress): ConcordProbeAPIFailing and ConcordProbeAPISlow
+# in ../rules/alerts/concord-availability.yaml.
 # Generated rules: ../rules/slo/concord-api.yaml (make observability).
 apiVersion: sloth.slok.dev/v1
 kind: PrometheusServiceLevel
@@ -14,17 +17,19 @@ spec:
   slos:
     - name: send-api-availability
       objective: 99.95
-      description: Synthetic requests to the public API that succeed.
+      description: POST /v1/send/* requests not answered 5xx.
       sli:
-        raw:
-          errorRatioQuery: |
-            1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[{{.window}}]))
+        events:
+          errorQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[{{.window}}]))
+          totalQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[{{.window}}]))
       alerting:
         name: ConcordAPIAvailabilityBurn
         labels:
           category: availability
         annotations:
-          summary: The public API is failing synthetic requests faster than its error budget allows.
+          summary: The send API is answering 5xx faster than its error budget allows.
           runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
         pageAlert:
           labels:
@@ -36,17 +41,21 @@ spec:
             priority: P3
     - name: send-api-latency
       objective: 99
-      description: Synthetic requests to the public API that complete within 500 ms.
+      description: POST /v1/send/* requests answered within 500 ms.
       sli:
-        raw:
-          errorRatioQuery: |
-            avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[{{.window}}:1m]))
+        events:
+          errorQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[{{.window}}]))
+            -
+            sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[{{.window}}]))
+          totalQuery: |
+            sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[{{.window}}]))
       alerting:
         name: ConcordAPILatencyBurn
         labels:
           category: latency
         annotations:
-          summary: Public API synthetic requests are slower than 500 ms too often.
+          summary: Send API requests take longer than 500 ms too often.
           runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
         pageAlert:
           labels:

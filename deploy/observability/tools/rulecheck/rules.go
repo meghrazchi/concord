@@ -46,6 +46,7 @@ type Config struct {
 	RunbookBase   string   // URL prefix that maps to RunbookDir
 	DashboardsDir string   // Grafana dashboard JSON whose queries are checked too (optional)
 	CodeDirs      []string // Go source scanned for instruments
+	BucketsFile   string   // Go file declaring the central histogram boundaries (optional; else SDK defaults)
 	External      []string // allowed name prefixes of external exporters
 	ProbesFile    string   // Probe manifests; when set, probe and job matchers on probe_* metrics must name one (optional)
 	OutDir        string   // when set, plain rule files are written here
@@ -94,7 +95,14 @@ type prometheusRule struct {
 // Check validates every rule file and returns one message per problem.
 // An error means the check itself could not run.
 func Check(cfg Config) ([]string, error) {
-	inv, err := ScanCode(cfg.CodeDirs...)
+	var central map[string][]float64
+	if cfg.BucketsFile != "" {
+		var err error
+		if central, err = LoadCentralBuckets(cfg.BucketsFile); err != nil {
+			return nil, err
+		}
+	}
+	inv, err := ScanCode(central, cfg.CodeDirs...)
 	if err != nil {
 		return nil, err
 	}

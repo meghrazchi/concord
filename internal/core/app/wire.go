@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"connectrpc.com/connect"
+
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
@@ -350,7 +352,11 @@ func mountServices(cfg Config, services rpc.Services, deliverer *delivery.Dispat
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	if err := rpc.Mount(mux, services); err != nil {
+	var opts []connect.HandlerOption
+	if len(d.RPCInterceptors) > 0 {
+		opts = append(opts, connect.WithInterceptors(d.RPCInterceptors...))
+	}
+	if err := rpc.Mount(mux, services, opts...); err != nil {
 		return nil, fmt.Errorf("app: mount: %w", err)
 	}
 	return mux, nil
@@ -500,7 +506,7 @@ func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock
 		Organizations: s.Organizations,
 		Blobs:         d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
-		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub,
+		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Meter: d.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: delivery: %w", err)
