@@ -7,13 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
-	storepg "github.com/meghrazchi/concord/internal/core/store/postgres"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
-	"github.com/meghrazchi/concord/internal/platform/logging"
 	"github.com/meghrazchi/concord/internal/platform/service"
-	"github.com/meghrazchi/concord/internal/platform/version"
 )
 
 // Exit codes of the one-shot commands.
@@ -25,7 +21,8 @@ const (
 const usage = `usage:
   concord-core                      run the Mail Core server
   concord-core migrate [up]         apply pending database migrations
-                                    (CONCORD_DATABASE_URL as concord_migrator)
+                                    (CONCORD_DATABASE_URL as concord_migrator;
+                                    reads no other core variable)
   concord-core bootstrap -slug S [-name N] [-domain D]
                                     create an organization and print its
                                     first live key once
@@ -48,19 +45,26 @@ const usage = `usage:
                                     blocklist lists it
 `
 
-// runCommand runs a one-shot subcommand and returns the exit code.
-func runCommand(ctx context.Context, p service.Program, cfg Config, args []string) int {
-	stdout, stderr := p.Stdout, p.Stderr
+// outputs returns the program's stdout and stderr, defaulting to the
+// process's.
+func outputs(p service.Program) (stdout, stderr io.Writer) {
+	stdout, stderr = p.Stdout, p.Stderr
 	if stdout == nil {
 		stdout = os.Stdout
 	}
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	return stdout, stderr
+}
+
+// runCommand runs a one-shot subcommand that needs the full core
+// configuration and returns the exit code. "migrate" does not: see
+// mainMigrate.
+func runCommand(ctx context.Context, p service.Program, cfg Config, args []string) int {
+	stdout, stderr := outputs(p)
 	var err error
 	switch args[0] {
-	case "migrate":
-		err = runMigrate(ctx, cfg, args[1:], stdout)
 	case "bootstrap":
 		err = runBootstrap(ctx, cfg, args[1:], stdout, stderr)
 	case "reputation":
@@ -76,33 +80,23 @@ func runCommand(ctx context.Context, p service.Program, cfg Config, args []strin
 		_, _ = fmt.Fprintf(stderr, "concord-core: unknown command %q\n%s", args[0], usage)
 		return exitUsage
 	}
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "concord-core %s: %v\n", args[0], err)
-		if errors.Is(err, errUsage) {
-			return exitUsage
-		}
-		return service.ExitRuntime
+	return reportCommandError(stderr, args[0], err)
+}
+
+// reportCommandError prints err of the command name and returns the exit
+// code: 0 without an error, 2 for usage errors, 1 otherwise.
+func reportCommandError(stderr io.Writer, name string, err error) int {
+	if err == nil {
+		return exitOK
 	}
-	return exitOK
+	_, _ = fmt.Fprintf(stderr, "concord-core %s: %v\n", name, err)
+	if errors.Is(err, errUsage) {
+		return exitUsage
+	}
+	return service.ExitRuntime
 }
 
 var errUsage = errors.New("invalid arguments")
-
-func runMigrate(ctx context.Context, cfg Config, args []string, logs io.Writer) error {
-	if len(args) > 1 || (len(args) == 1 && args[0] != "up") {
-		return fmt.Errorf("%w: only \"migrate up\" is supported (the schema only moves forward)", errUsage)
-	}
-	if strings.TrimSpace(cfg.DatabaseURL) == "" {
-		return fmt.Errorf("%w: CONCORD_DATABASE_URL is required", errUsage)
-	}
-	log := logging.New(logs, logging.Options{
-		Level: cfg.LogLevel, Service: cfg.ServiceName, Version: version.Get().Version, Env: string(cfg.Env),
-	})
-	if err := storepg.Migrate(ctx, cfg.DatabaseURL, log); err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	return nil
-}
 
 func runBootstrap(ctx context.Context, cfg Config, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)

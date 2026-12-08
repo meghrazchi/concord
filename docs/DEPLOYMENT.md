@@ -85,7 +85,18 @@ autoscaling:
 
 ## 5. Database migrations
 
-- `concordctl migrate up` runs as an Argo CD **PreSync** Job with the `concord_migrator` role (credentials from OpenBao via ESO).
+- `concord-core migrate up` runs as an Argo CD **PreSync** Job with the `concord_migrator` role (credentials from OpenBao via ESO).
+- The Job needs only these variables; the command reads no other core setting (no KEKs, service tokens, S3, Valkey or driver variables), so the Job's pod holds no secret besides the migrator's credentials:
+
+  | Variable | Required | Meaning |
+  | :--- | :--- | :--- |
+  | `CONCORD_DATABASE_URL` | yes | Connection string of `concord_migrator`. The password belongs in a mounted `PGPASSFILE` (or the URL); never logged |
+  | `CONCORD_ENV` | no (`dev`) | `prod` in production |
+  | `CONCORD_MIGRATE_TIMEOUT` | no (`30m`) | Budget of the whole run, including the wait for the advisory lock another run holds (at most 24h) |
+  | `CONCORD_LOG_LEVEL`, `CONCORD_SERVICE_NAME` | no | Logging, as for every service |
+  | `PGPASSFILE`, `PGSSLROOTCERT`, … | no | Standard libpq variables read by the driver |
+
+  A missing or invalid variable fails at once with exit status 2 and a message naming it (`CONCORD_DATABASE_URL: is required: …`); a database error exits with status 1.
 - Migrations must be **expand/contract**: release N adds, release N+1 removes. squawk blocks unsafe DDL in CI.
 - CloudNativePG continuous WAL archive goes to off-site object storage. Point-in-time restore into a scratch cluster is tested automatically **weekly** (`dr-drill` CronJob), asserting a restore time under 30 min. Backups and restore tests for every other stateful system are in [OPERATIONS.md §3](./OPERATIONS.md#3-backup-restore--disaster-recovery).
 
