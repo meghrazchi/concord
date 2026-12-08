@@ -1,0 +1,3 @@
+{{- /* concord-worker from the concord-lib templates. */}}
+{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{ include "concord-lib.component" $ctx }}

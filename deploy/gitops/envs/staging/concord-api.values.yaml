@@ -1,0 +1,21 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+edge:
+  hosts:
+    # One mta-sts.<domain> per customer domain that publishes MTA-STS
+    # through Concord, added by pull request after its CNAME is verified
+    # (docs/OPERATIONS.md "Edge certificates").
+    mtaSTS:
+      - mta-sts.staging.concord.example
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 4
+podDisruptionBudget:
+  minAvailable: null
+  maxUnavailable: 1

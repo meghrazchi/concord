@@ -145,11 +145,13 @@ e2e:
 load:
 	k6 run test/load/full.js
 
-## helm-check: lint, render and schema-validate charts
+## helm-check: lint, render and validate every chart and environment (kubeconform, kyverno)
 helm-check:
 	./scripts/helm-lint.sh
-	for c in deploy/charts/*/; do helm template $$c | kubeconform -strict -summary -ignore-missing-schemas; \
-	  for v in $$c/ci/*.yaml; do [ -e "$$v" ] || continue; helm template $$c -f "$$v" | kubeconform -strict -summary -ignore-missing-schemas; done; done
+
+## env-wiring: every environment variable a binary reads is wired in its chart
+env-wiring:
+	./scripts/check-env-wiring.sh
 
 ## policy-test: Kyverno policy unit tests
 policy-test:
@@ -191,5 +193,5 @@ dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
 .PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration fuzz cover mutation images-local dev \
-	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check env-wiring policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

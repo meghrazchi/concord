@@ -1,0 +1,8 @@
+{{- /* concord-mcp from the concord-lib templates. */}}
+{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{- $rules := list }}
+{{- with .Values.ingress.host }}
+{{- $rules = append $rules (dict "host" . "paths" $.Values.ingress.paths) }}
+{{- end }}
+{{- $_ := set $ctx "rules" (toJson $rules) }}
+{{ include "concord-lib.component" $ctx }}

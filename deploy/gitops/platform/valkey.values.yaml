@@ -1,0 +1,26 @@
+# Valkey with two replicas and Sentinel, TLS from the internal CA and ACL
+# users from OpenBao (the valkey-users Secret of concord-platform).
+persistence:
+  enabled: true
+  size: 10Gi
+replica:
+  enabled: true
+  replicas: 3
+sentinel:
+  enabled: true
+  replicas: 3
+  existingSecret: valkey-users
+  passwordKey: sentinel
+auth:
+  enabled: true
+  usersExistingSecret: valkey-users
+  aclUsers:
+    default:
+      permissions: "~* &* +@all"
+    concord-core:
+      permissions: "~* &* +@all -@admin -@dangerous"
+    concord-edge:
+      permissions: "~rl:edge:* +@read +@write +@scripting -@admin -@dangerous"
+tls:
+  enabled: true
+  existingSecret: valkey-tls

@@ -1,0 +1,38 @@
+# The HTTPS ingress behind the Hetzner ingress load balancer of deploy/infra
+# (modules/load-balancers: TCP with PROXY protocol to these NodePorts on the
+# nodes labelled ingress=true; docs/DEPLOYMENT.md §7). With
+# externalTrafficPolicy Local the balancer's private address stays the TCP
+# peer, and Traefik trusts the PROXY header from exactly that /32 (the
+# app-of-apps sets ports.*.proxyProtocol.trustedIPs from apps.yaml
+# network.loadBalancers.ingress). Traefik passes the client address on in
+# X-Forwarded-For, which concord-api believes from the pod network only.
+deployment:
+  replicas: 3
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+providers:
+  kubernetesCRD:
+    enabled: true
+  kubernetesIngress:
+    enabled: true
+ports:
+  web:
+    # ACME HTTP-01 challenges and the redirect to HTTPS.
+    nodePort: 30080
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    nodePort: 30443
+service:
+  spec:
+    type: NodePort
+    externalTrafficPolicy: Local

@@ -1,0 +1,66 @@
+# The agent's serving certificate, from the concord-internal CA every
+# Concord pod trusts (concord-platform). Renewed by cert-manager; the agent
+# reloads it on restart.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: otel-agent-tls
+spec:
+  secretName: otel-agent-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  dnsNames:
+    - otel-agent
+    - otel-agent.monitoring.svc
+    - otel-agent.monitoring.svc.cluster.local
+  issuerRef:
+    kind: ClusterIssuer
+    name: concord-internal
+---
+# The agent's load_balancing exporter resolves the gateway replicas through
+# this Service's endpoints (agent.yaml: otel-gateway-headless.monitoring),
+# so all spans of a trace reach one replica for tail sampling.
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-gateway-headless
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: otel-gateway
+    app.kubernetes.io/instance: otel-gateway
+  ports:
+    - name: otlp
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+---
+# The agent reads the gateway's endpoints for that resolver.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: otel-agent-resolver
+rules:
+  - apiGroups: [""]
+    resources: [endpoints]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: otel-agent-resolver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: otel-agent-resolver
+subjects:
+  - kind: ServiceAccount
+    name: otel-agent
+    namespace: monitoring

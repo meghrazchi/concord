@@ -1,0 +1,21 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+env:
+  CONCORD_DNS_MX_HOSTS: mx1.staging.concord.example,mx2.staging.concord.example
+  CONCORD_DNS_RETURN_PATH_HOST: bounces.staging.concord.example
+  CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.staging.concord.example
+  CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.staging.concord.example
+  CONCORD_IDENTITY_MAIL_FROM: no-reply@staging.concord.example
+  CONCORD_DNSBL_ZONES: zen.dqs.spamhaus.net,b.barracudacentral.org
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 4
+podDisruptionBudget:
+  minAvailable: null
+  maxUnavailable: 1

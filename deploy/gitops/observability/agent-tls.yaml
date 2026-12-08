@@ -1,0 +1,15 @@
+# TLS on the agent's OTLP receivers (merged after agent.yaml and pii.yaml):
+# the services send to otel-agent.monitoring.svc:4317 with
+# CONCORD_OTLP_INSECURE=false, which production requires, and trust the
+# concord-internal CA that signs this certificate (collector.yaml).
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        tls:
+          cert_file: /tls/tls.crt
+          key_file: /tls/tls.key
+      http:
+        tls:
+          cert_file: /tls/tls.crt
+          key_file: /tls/tls.key

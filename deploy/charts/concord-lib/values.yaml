@@ -1,0 +1,3 @@
+# Library chart: it renders nothing by itself. Every service chart includes
+# its templates (deploy/charts/concord-*/templates) and documents the values
+# they read in its own values.yaml and values.schema.json.

@@ -1,0 +1,10 @@
+# The Sloth-generated SLO rules (deploy/observability/rules/slo), named
+# <service>-slo at the source so they never clash with the alert rules.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../observability/rules/slo/concord-api.yaml
+  - ../../../observability/rules/slo/concord-core.yaml
+  - ../../../observability/rules/slo/concord-mcp.yaml
+  - ../../../observability/rules/slo/concord-smtp.yaml
+  - ../../../observability/rules/slo/concord-worker.yaml

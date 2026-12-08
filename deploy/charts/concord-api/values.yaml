@@ -1,5 +1,7 @@
-# Defaults are production-shaped. Environment overlays live in deploy/gitops/envs/*.
-# Production images are referenced by digest (Kyverno enforces it).
+# Defaults are production-shaped. Environment overlays live in
+# deploy/gitops/envs/<env>/concord-api.values.yaml; the app-of-apps
+# (deploy/gitops/apps) adds the settings several charts must agree on
+# (hosts, OAuth, the unsubscribe URL). Images are referenced by digest.
 replicaCount: 3
 
 image:
@@ -11,6 +13,13 @@ image:
 
 imagePullSecrets: []
 
+# Trust the internal CA (concord-platform) for TLS to the data stores.
+trustInternalCA: true
+
+# Bump after rotating a secret in OpenBao: secrets reach the pods as
+# environment variables, so the pods must restart to read the new value.
+secretsRevision: ""
+
 # Public listeners exposed by the Service. containerPort must match the
 # CONCORD_* listener variables in env.
 ports:
@@ -21,27 +30,55 @@ ports:
 # Admin listener (/livez /readyz /metrics). Never exposed by the Service.
 adminPort: 9090
 
-# Plain environment variables. Do not put secrets here.
+# Plain environment variables; secrets are refused here (secretEnv). Every
+# variable cmd/api reads is set or documented below or in edge.env
+# (scripts/check-env-wiring.sh).
 env:
   CONCORD_ENV: prod
+  CONCORD_LOG_LEVEL: info
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
   CONCORD_CORE_URL: http://concord-core:80
+  # The node-local OpenTelemetry Collector agent (deploy/observability/
+  # collector, TLS with the concord-internal CA). Unset turns OTLP off.
+  CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+  CONCORD_OTLP_PROTOCOL: grpc
+  CONCORD_OTLP_INSECURE: "false"
+  CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+  CONCORD_SHUTDOWN_TIMEOUT: 30s
+  # CONCORD_SERVICE_NAME defaults to concord-api.
   # Addresses or CIDR prefixes of the ingress in front of the API, whose
   # X-Forwarded-For is believed (docs/DEVELOPMENT.md). Required with
-  # CONCORD_ENV=prod: set it per environment in the gitops overlay; the API
-  # refuses to start without it rather than rate-limit all clients as one.
+  # CONCORD_ENV=prod; set per environment (the ingress pods' CIDR).
   # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
+  # Console (/console/v1): the console origin, set by the app-of-apps from
+  # the console host; CONCORD_CONSOLE_TOKEN is a secret.
+  # CONCORD_CONSOLE_ORIGIN: https://console.example.com
   # OAuth 2.1 authorization server of the MCP server, served on the console
-  # origin (needs the console token and origin; docs/MCP_AND_TOOLS.md §6).
+  # origin (docs/MCP_AND_TOOLS.md §6); set by the app-of-apps from
+  # oauth.enabled.
   # CONCORD_OAUTH_ENABLED: "true"
 
-# Secret references: name of the env var -> {secretName, key}. Secrets are
-# materialised by External Secrets from OpenBao, never committed.
-secretEnv: {}
-#  CONCORD_DATABASE_URL:
-#    secretName: concord-core-db
-#    key: url
+secretEnv:
+  # IdentityService token of the console (the same OpenBao value as the
+  # core's CONCORD_CONSOLE_TOKEN).
+  CONCORD_CONSOLE_TOKEN:
+    secretName: concord-api-service-tokens
+    key: console
+
+secretFiles: []
+
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  existing: []
+  secrets:
+    concord-api-service-tokens:
+      remoteKey: concord/shared/service-tokens
+      keys: {console: console}
 
 resources:
   requests:
@@ -50,58 +87,125 @@ resources:
   limits:
     memory: 512Mi
 
+preStopSleepSeconds: 5
 terminationGracePeriodSeconds: 45
 
 podDisruptionBudget:
   minAvailable: 2
 
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 12
+  targetCPUUtilizationPercentage: 70
+
+rollout:
+  enabled: true
+  pause: 10m
+  analysis:
+    enabled: true
+    # OpenTelemetry HTTP server histogram (seconds; http_route).
+    requestsMetric: http_server_request_duration_seconds_count
+    requestFilter: ""
+    errorMatcher: 'http_response_status_code=~"5.."'
+    latencyMetric: http_server_request_duration_seconds_bucket
+    latencyFilter: ""
+    maxErrorRate: 0.01
+    maxP99: 0.5
+
 serviceAccount:
-  create: true
   annotations: {}
 
 podAnnotations: {}
+podLabels: {}
 nodeSelector: {}
 tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+
+# Public routes (Traefik; TLS from cert-manager, one Certificate per host).
+# The API host routes everything to concord-api. The console host routes
+# only the console JSON endpoints and the OAuth authorization server
+# (/oauth/ and /.well-known/oauth-authorization-server) here; the web
+# console itself is served elsewhere. Hosts are set by the app-of-apps.
+ingress:
+  enabled: false
+  className: traefik
+  annotations: {}
+  apiHost: ""
+  consoleHost: ""
+  consolePaths:
+    - /console/v1
+    - /oauth
+    - /.well-known/oauth-authorization-server
+  certificate:
+    enabled: true
+    issuerRef:
+      kind: ClusterIssuer
+      name: letsencrypt
+  # Per client address (after the load balancer's PROXY protocol header).
+  # The API itself caps bodies at 1 MiB and rate-limits per key.
+  limits:
+    enabled: true
+    average: 50
+    burst: 100
+    period: 1s
+    maxRequestBodyBytes: 2097152
 
 networkPolicy:
   enabled: true
-  # Namespaces (by kubernetes.io/metadata.name) allowed to reach the public ports.
-  allowedIngressNamespaces: []
-  # CIDRs allowed to reach the public ports (e.g. internet clients for smtp).
-  allowedIngressCIDRs: []
-  # Allow ingress from the namespace's own pods (service-to-service calls).
-  allowSameNamespace: true
-  # Namespace that scrapes the admin port.
   monitoringNamespace: monitoring
-  # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
-  egress: []
+  # The ingress controller.
+  ingressFrom:
+    - {namespace: traefik, app: traefik}
+  egressTo:
+    - {app: concord-core, ports: [8080]}
+    - {namespace: monitoring, app: otel-agent, ports: [4317]}
 
 # Edge role (concord-api --role=edge, docs/API.md "Public edge endpoints"):
 # the public, unauthenticated one-click unsubscribe (RFC 8058) and MTA-STS
-# policy hosts, as a separate Deployment with its own ServiceAccount, so it
+# policy hosts, as a separate workload with its own ServiceAccount, so it
 # scales and is isolated apart from the authenticated API. It reaches only
-# the Mail Core's EdgeService, with CONCORD_EDGE_TOKEN.
+# the Mail Core's EdgeService, with CONCORD_EDGE_TOKEN, and holds no
+# database credentials.
 edge:
   enabled: false
   # Used only when autoscaling is disabled.
   replicaCount: 2
-  containerPort: 8080
+  args: ["--role=edge"]
+  ports:
+    - name: http
+      port: 80
+      containerPort: 8080
   env:
     CONCORD_ENV: prod
+    CONCORD_LOG_LEVEL: info
     CONCORD_SERVICE_NAME: concord-edge
     CONCORD_HTTP_ADDR: ":8080"
     CONCORD_ADMIN_ADDR: ":9090"
     CONCORD_CORE_URL: http://concord-core:80
-    # The same value as the core's CONCORD_UNSUBSCRIBE_BASE_URL; set per
-    # environment. Empty serves MTA-STS only.
+    # The node-local OpenTelemetry Collector agent (TLS).
+    CONCORD_OTLP_ENDPOINT: otel-agent.monitoring.svc:4317
+    CONCORD_OTLP_PROTOCOL: grpc
+    CONCORD_OTLP_INSECURE: "false"
+    CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
+    CONCORD_SHUTDOWN_TIMEOUT: 30s
+    # The same value as the core's CONCORD_UNSUBSCRIBE_BASE_URL (the
+    # app-of-apps sets both from one host). Empty serves MTA-STS only.
     # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
     # The ingress's addresses (required with CONCORD_ENV=prod).
     # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
-  # CONCORD_EDGE_TOKEN is the same secret as the core's, from External
-  # Secrets; it is never a plain value. CONCORD_VALKEY_URL (valkeys:// with
-  # a password, required with CONCORD_ENV=prod) holds the per-address rate
-  # limit for every edge replica; it may be the core's Valkey (the edge's
-  # keys live under rl:edge:) or a separate one.
+    # The shared per-address rate limit in Valkey (CONCORD_VALKEY_URL is a
+    # secret; required with CONCORD_ENV=prod). Unset values take the
+    # defaults shown.
+    # CONCORD_VALKEY_POOL_SIZE: "4"
+    # CONCORD_VALKEY_TIMEOUT: 100ms
+    # CONCORD_VALKEY_DIAL_TIMEOUT: 2s
+  # CONCORD_EDGE_TOKEN is the same OpenBao value as the core's.
+  # CONCORD_VALKEY_URL is valkeys://concord-edge:<password>@valkey... (its own
+  # Valkey ACL user, keys under rl:edge:).
   secretEnv:
     CONCORD_EDGE_TOKEN:
       secretName: concord-edge
@@ -109,49 +213,74 @@ edge:
     CONCORD_VALKEY_URL:
       secretName: concord-edge-valkey
       key: url
+  secretFiles: []
+  externalSecrets:
+    enabled: true
+    secretStoreRef:
+      kind: ClusterSecretStore
+      name: openbao
+    refreshInterval: 1h
+    existing: []
+    secrets:
+      concord-edge:
+        remoteKey: concord/shared/service-tokens
+        keys: {token: edge}
+      concord-edge-valkey:
+        remoteKey: concord/edge/rate-limit
+        keys: {url: url}
   resources:
     requests:
       cpu: 50m
       memory: 64Mi
     limits:
       memory: 256Mi
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 45
   autoscaling:
     enabled: true
     minReplicas: 2
     maxReplicas: 10
     targetCPUUtilizationPercentage: 70
   podDisruptionBudget:
-    minAvailable: 1
+    maxUnavailable: 1
+  rollout:
+    enabled: false
+  serviceAccount:
+    annotations: {}
   podAnnotations: {}
+  podLabels: {}
   # Public hosts: the unsubscribe host and one mta-sts.<domain> per customer
-  # domain that publishes MTA-STS through Concord (docs/DNS.md).
+  # domain that publishes MTA-STS through Concord (docs/OPERATIONS.md
+  # "Edge certificates"). The app-of-apps sets the unsubscribe host.
   hosts:
     unsubscribe: ""
     mtaSTS: []
-  # Ingress for every host above.
+  # Ingress for every host above, one cert-manager Certificate per host.
+  # Issuing a customer's mta-sts certificate is ops work, not Go code.
   ingress:
     enabled: false
-    className: ""
+    className: traefik
     annotations: {}
-  # One cert-manager Certificate per host (HTTP-01 through the ingress).
-  # Issuing a customer's mta-sts certificate is ops work, not Go code:
-  # docs/OPERATIONS.md "Edge certificates".
-  certificate:
-    enabled: false
-    issuerRef:
-      kind: ClusterIssuer
-      name: letsencrypt
+    certificate:
+      enabled: true
+      issuerRef:
+        kind: ClusterIssuer
+        name: letsencrypt
+    # Mailbox providers POST a tiny form (List-Unsubscribe=One-Click).
+    limits:
+      enabled: true
+      average: 20
+      burst: 40
+      period: 1s
+      maxRequestBodyBytes: 65536
   networkPolicy:
-    # Namespaces of the ingress controller, allowed to reach the http port.
-    allowedIngressNamespaces: []
-    allowedIngressCIDRs: []
-    # The Mail Core pods (app.kubernetes.io/name) and container port.
-    coreName: concord-core
-    corePort: 8080
-    # The Valkey pods of the shared rate limit (app.kubernetes.io/name, in
-    # valkeyNamespace, empty for the release namespace) and port. Empty
-    # valkeyName opens no Valkey egress (the edge then limits per replica,
-    # and fails its config with CONCORD_ENV=prod).
-    valkeyName: valkey
-    valkeyNamespace: ""
-    valkeyPort: 6379
+    enabled: true
+    monitoringNamespace: monitoring
+    ingressFrom:
+      - {namespace: traefik, app: traefik}
+    # The Mail Core's EdgeService, Valkey (the shared rate limit) and DNS
+    # only: never the database, the queue or the internet.
+    egressTo:
+      - {app: concord-core, ports: [8080]}
+      - {namespace: concord-data, app: valkey, ports: [6379]}
+      - {namespace: monitoring, app: otel-agent, ports: [4317]}

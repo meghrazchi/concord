@@ -49,3 +49,7 @@ crash.log
 deploy/infra/modules/**/.terraform.lock.hcl
 # Decrypted SOPS output
 *.dec.yaml
+
+# Helm dependencies, rebuilt from file://../concord-lib by helm dependency build
+/deploy/charts/*/charts/
+/deploy/charts/*/Chart.lock

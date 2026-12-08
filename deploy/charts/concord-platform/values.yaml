@@ -1,0 +1,109 @@
+# Cluster-wide resources the Concord service charts rely on. Synced by the
+# app-of-apps before the service charts (deploy/gitops/apps).
+
+# Namespace of the Concord services (the default-deny policy goes there).
+namespace: concord
+
+# External Secrets Operator store: OpenBao's KV v2 engine, authenticated
+# with External Secrets' own ServiceAccount through OpenBao's Kubernetes
+# auth method (role concord-external-secrets, read-only on the mount).
+secretStore:
+  name: openbao
+  server: https://openbao.platform.svc:8200
+  # KV v2 mount; ExternalSecrets name paths below it (concord/core/...).
+  path: kv
+  auth:
+    mountPath: kubernetes
+    role: concord-external-secrets
+    serviceAccount:
+      name: external-secrets
+      namespace: platform
+  # CA bundle of OpenBao's listener certificate (a ConfigMap written by
+  # cert-manager's trust-manager or the OpenBao chart).
+  caProvider:
+    type: ConfigMap
+    name: openbao-ca
+    namespace: platform
+    key: ca.crt
+
+# cert-manager issuers. HTTP-01 answers through Traefik (public web hosts);
+# DNS-01 serves hosts that answer no HTTP (SMTP submission), through the
+# Cloudflare API with a token synced from OpenBao.
+issuers:
+  email: ""
+  server: https://acme-v02.api.letsencrypt.org/directory
+  http01:
+    name: letsencrypt
+    ingressClassName: traefik
+  dns01:
+    name: letsencrypt-dns01
+    # Zones the token may edit (DNS-01 for the SMTP host only).
+    dnsZones: []
+    cloudflareTokenRemoteKey: concord/platform/cloudflare-dns01
+    certManagerNamespace: platform
+
+# Canary analysis (Argo Rollouts) against VictoriaMetrics' Prometheus API.
+analysis:
+  prometheusAddress: http://vmselect-vmcluster.monitoring.svc:8481/select/0/prometheus
+  # Each analysis measures `count` times, `interval` apart, and fails the
+  # canary after more than `failureLimit` bad measurements. More than
+  # `inconclusiveLimit` measurements without data (no series, or no
+  # requests in the window) make it Inconclusive: the Rollout pauses for a
+  # person; it never passes on no data.
+  interval: 1m
+  count: 5
+  failureLimit: 1
+  inconclusiveLimit: 1
+  window: 2m
+
+networkPolicy:
+  # Deny everything in the namespace that no workload policy allows.
+  defaultDeny: true
+  # The ingress controller, for cert-manager's HTTP-01 solver pods.
+  ingressNamespace: traefik
+
+# Namespace of the data stores (CloudNativePG, NATS, Valkey, ...).
+dataNamespace: concord-data
+
+# Internal CA (cert-manager): issues the data stores' server certificates.
+# trust-manager publishes its certificate as the ConfigMap
+# concord-internal-ca (key ca.crt) in every namespace labelled
+# concord.io/trust-internal-ca=true, which the services add to the system
+# roots (SSL_CERT_DIR), so TLS to Valkey, NATS and PostgreSQL is verified
+# without skip_verify.
+internalCA:
+  name: concord-internal
+  # Namespace of cert-manager and trust-manager (their trust namespace).
+  namespace: platform
+  duration: 87600h
+  serverCertificates:
+    - name: valkey-tls
+      dnsNames: [valkey, valkey.concord-data.svc, valkey.concord-data.svc.cluster.local]
+    - name: nats-tls
+      dnsNames: [nats, nats.concord-data.svc, nats.concord-data.svc.cluster.local, "*.nats-headless.concord-data.svc.cluster.local"]
+    - name: concord-db-server-tls
+      dnsNames: [concord-rw, concord-rw.concord-data.svc, concord-r, concord-r.concord-data.svc, concord-ro, concord-ro.concord-data.svc]
+    # The S3 HTTPS port of the SeaweedFS filers (CONCORD_S3_ENDPOINT).
+    - name: seaweedfs-s3-tls
+      dnsNames: [seaweedfs-filer, seaweedfs-filer.concord-data.svc, seaweedfs-filer.concord-data.svc.cluster.local]
+
+# Secrets of platform components outside the Concord namespaces: the
+# Hetzner API token of the cloud controller (kube-system/hcloud; created by
+# the bootstrap, then rotated in OpenBao).
+platformSecrets:
+  hcloud:
+    namespace: kube-system
+    remoteKey: concord/platform/hcloud
+    keys: {token: token}
+
+# Credentials of the data stores, synced from OpenBao into the data
+# namespace (the same OpenBao values the services' URLs carry).
+dataSecrets:
+  valkey-users:
+    remoteKey: concord/data/valkey
+    keys: {default: default_password, concord-core: core_password, concord-edge: edge_password, sentinel: sentinel_password}
+  # SeaweedFS S3 identities (JSON): concord-core may read, write, list and
+  # delete in concord-blobs only; its keys are concord/core/s3.
+  seaweedfs-s3-config:
+    remoteKey: concord/data/seaweedfs
+    keys: {seaweedfs_s3_config: s3_config}

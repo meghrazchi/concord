@@ -1,0 +1,68 @@
+{{- $i := .Values.issuers }}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $i.http01.name }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  acme:
+    {{- with $i.email }}
+    email: {{ . | quote }}
+    {{- end }}
+    server: {{ $i.server | quote }}
+    privateKeySecretRef:
+      name: {{ $i.http01.name }}-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: {{ $i.http01.ingressClassName | quote }}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $i.dns01.name }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  acme:
+    {{- with $i.email }}
+    email: {{ . | quote }}
+    {{- end }}
+    server: {{ $i.server | quote }}
+    privateKeySecretRef:
+      name: {{ $i.dns01.name }}-account
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: {{ $i.dns01.name }}-cloudflare
+              key: api-token
+        {{- with $i.dns01.dnsZones }}
+        selector:
+          dnsZones:
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
+---
+# The DNS-01 API token, synced from OpenBao into cert-manager's namespace.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $i.dns01.name }}-cloudflare
+  namespace: {{ $i.dns01.certManagerNamespace }}
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ .Values.secretStore.name }}
+  target:
+    name: {{ $i.dns01.name }}-cloudflare
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: api-token
+      remoteRef:
+        key: {{ $i.dns01.cloudflareTokenRemoteKey | quote }}
+        property: api_token

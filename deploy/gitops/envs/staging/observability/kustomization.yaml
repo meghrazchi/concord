@@ -1,0 +1,23 @@
+# Observability of staging (deploy/gitops/observability), with the probe
+# targets of staging's hosts (apps.yaml hosts; scripts/helm-lint.sh checks
+# them).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../observability
+patches:
+  - target: {kind: Probe, name: concord-api}
+    patch: |-
+      - op: replace
+        path: /spec/targets/staticConfig/static/0
+        value: https://api.staging.concord.example/v1/openapi.json
+  - target: {kind: Probe, name: concord-mcp}
+    patch: |-
+      - op: replace
+        path: /spec/targets/staticConfig/static/0
+        value: https://mcp.staging.concord.example/.well-known/oauth-protected-resource
+  - target: {kind: Probe, name: concord-smtp}
+    patch: |-
+      - op: replace
+        path: /spec/targets/staticConfig/static/0
+        value: smtp.staging.concord.example:587

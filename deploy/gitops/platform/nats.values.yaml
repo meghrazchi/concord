@@ -1,0 +1,20 @@
+# NATS JetStream, three nodes (R=3), TLS from the internal CA. Accounts
+# (operator mode, the creds files of concord-core and concord-worker) are
+# configured by the operator's resolver; see docs/DEPLOYMENT.md §8.
+config:
+  cluster:
+    enabled: true
+    replicas: 3
+  jetstream:
+    enabled: true
+    fileStore:
+      pvc:
+        size: 50Gi
+  nats:
+    tls:
+      enabled: true
+      secretName: nats-tls
+# prometheus-nats-exporter: the jetstream_consumer_num_pending backlog that
+# KEDA scales concord-worker on.
+promExporter:
+  enabled: true

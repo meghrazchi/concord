@@ -1,0 +1,60 @@
+# The prod environment's app-of-apps (deploy/gitops/apps), rendered by
+# its root Application (deploy/gitops/bootstrap/prod.yaml).
+environment: prod
+
+hosts:
+  api: api.concord.example
+  console: console.concord.example
+  mcp: mcp.concord.example
+  unsubscribe: unsub.concord.example
+  smtp: smtp.concord.example
+
+# deploy/infra's private Network (modules/network defaults). The load
+# balancers' private addresses must be pinned to these in deploy/infra
+# (hcloud_load_balancer_network ip); scripts/helm-lint.sh compares them
+# when deploy/infra declares them.
+network:
+  nodesSubnet: 10.0.1.0/24
+  podCIDR: 10.244.0.0/16
+  loadBalancers:
+    ingress: 10.0.1.252
+    submission: 10.0.1.253
+
+oauth:
+  enabled: false
+  advertise: true
+
+enabled:
+  cilium: true
+  hcloud-ccm: true
+  prometheus-operator-crds: true
+  otel-agent: true
+  otel-gateway: true
+  prometheus-blackbox-exporter: true
+  concord-observability: true
+  argo-cd: true
+  cert-manager: true
+  trust-manager: true
+  external-secrets: true
+  kyverno: true
+  istio-base: true
+  istiod: true
+  istio-cni: true
+  ztunnel: true
+  openbao: true
+  argo-rollouts: true
+  keda: true
+  traefik: true
+  cloudnative-pg: true
+  concord-db: true
+  nats: true
+  valkey: true
+  seaweedfs: true
+  meilisearch: true
+  concord-policies: true
+  concord-platform: true
+  concord-core: true
+  concord-api: true
+  concord-smtp: true
+  concord-worker: true
+  concord-mcp: true

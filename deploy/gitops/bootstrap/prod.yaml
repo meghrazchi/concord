@@ -1,0 +1,35 @@
+# Root Application (app-of-apps) of the prod cluster. deploy/infra applies
+# it once, right after installing Argo CD into the platform namespace;
+# from then on Argo CD reconciles everything from deploy/gitops, including
+# itself (the argo-cd platform app). Nobody applies anything by hand.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: concord-root
+  namespace: platform
+  labels:
+    app.kubernetes.io/part-of: concord
+    concord.io/env: prod
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/meghrazchi/concord.git
+    targetRevision: main
+    path: deploy/gitops/apps
+    helm:
+      releaseName: concord-apps
+      valueFiles:
+        - ../envs/prod/apps.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m

@@ -1,0 +1,15 @@
+# The tenant PostgreSQL cluster (CloudNativePG): primary and synchronous
+# standby in the German locations, a replica in Helsinki (docs/DEPLOYMENT.md
+# §7). Services name it concord (concord-rw, label cnpg.io/cluster=concord).
+fullnameOverride: concord
+version:
+  postgresql: "18"
+cluster:
+  instances: 3
+  storage:
+    size: 100Gi
+  certificates:
+    # Server certificate from the internal CA (concord-platform), so
+    # clients verify it through the trust bundle.
+    serverTLSSecret: concord-db-server-tls
+    serverCASecret: concord-db-server-tls

@@ -20,7 +20,7 @@ if [[ ! -d "$dir" ]]; then
   exit 3
 fi
 
-services="${SERVICES:-api core mcp smtp}"
+services="${SERVICES:-api core mcp smtp worker}"
 registry="${REGISTRY:-ghcr.io/${GITHUB_REPOSITORY:-meghrazchi/concord}}"
 registry="$(tr '[:upper:]' '[:lower:]' <<<"$registry")"
 

@@ -1,0 +1,38 @@
+# Argo CD manages itself after the bootstrap (deploy/infra installs the
+# first copy and applies deploy/gitops/bootstrap/<env>.yaml).
+global:
+  domain: ""
+configs:
+  cm:
+    # deploy/gitops/observability includes the files of deploy/observability
+    # (outside its directory), which kustomize refuses by default.
+    kustomize.buildOptions: --load-restrictor LoadRestrictionsNone
+    # Report an Application's health, so sync waves of the app-of-apps wait
+    # for the operators before the data stores and services sync.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil and obj.status.health ~= nil then
+        hs.status = obj.status.health.status
+        if obj.status.health.message ~= nil then
+          hs.message = obj.status.health.message
+        end
+      end
+      return hs
+redis-ha:
+  enabled: true
+controller:
+  replicas: 1
+server:
+  replicas: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+repoServer:
+  replicas: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+applicationSet:
+  replicas: 2

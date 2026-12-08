@@ -1,0 +1,181 @@
+{{- if .Values.migrations.enabled }}
+{{- /* Schema migrations before every sync (docs/DEPLOYMENT.md §5): Argo CD
+     PreSync hooks, so the new release never starts on an old schema. The
+     core image's one-shot `migrate up` loads only its own configuration
+     (MigrateConfig: the base variables, CONCORD_DATABASE_URL of
+     concord_migrator and CONCORD_MIGRATE_TIMEOUT), so the Job carries no
+     other secret: its own ExternalSecret (synced first), DNS, PostgreSQL
+     and the OTLP agent are all it reaches. */}}
+{{- $ctx := dict "root" . "w" .Values "name" (printf "%s-migrate" .Chart.Name) "component" "migrate" }}
+{{- $m := .Values.migrations }}
+{{- $es := .Values.externalSecrets }}
+{{- $timeout := include "concord-lib.durationSeconds" $m.timeout }}
+{{- if not $timeout }}{{ fail "migrations.timeout must be a Go duration in s, m or m+s" }}{{ end }}
+{{- if ge (int $timeout) (int $m.activeDeadlineSeconds) }}
+{{- fail (printf "migrations.timeout (%ss) must be shorter than migrations.activeDeadlineSeconds (%d), so the command reports its own timeout" $timeout (int $m.activeDeadlineSeconds)) }}
+{{- end }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $m.secret.name }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+  annotations:
+    # Ready before the Job starts (Argo CD waits for each hook wave).
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  refreshInterval: {{ $es.refreshInterval | default "1h" | quote }}
+  secretStoreRef:
+    kind: {{ $es.secretStoreRef.kind }}
+    name: {{ $es.secretStoreRef.name }}
+  target:
+    name: {{ $m.secret.name }}
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: url
+      remoteRef:
+        key: {{ $m.secret.remoteKey | quote }}
+        property: {{ $m.secret.property | quote }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $ctx.name }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+  annotations:
+    # Created before the Job (lower hook weight) and kept between syncs.
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "concord-lib.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace | default "kube-system" | quote }}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- range (concat (list $m.databasePeer) ($m.extraEgressTo | default list)) }}
+    - to:
+        {{- include "concord-lib.peer" . | nindent 8 }}
+      ports:
+        {{- range .ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # One name per image, so a new release always runs its own migrations.
+  name: {{ printf "%s-%s" $ctx.name (include "concord-lib.image" $ctx | sha256sum | trunc 8) }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ $m.backoffLimit }}
+  activeDeadlineSeconds: {{ $m.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "concord-lib.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Chart.Name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "concord-lib.image" $ctx | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "up"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: CONCORD_SERVICE_NAME
+              value: concord-migrate
+            - name: CONCORD_MIGRATE_TIMEOUT
+              value: {{ $m.timeout | quote }}
+            {{- /* The base variables only (environment, logging, telemetry). */}}
+            {{- range $k := list "CONCORD_ENV" "CONCORD_LOG_LEVEL" "CONCORD_OTLP_ENDPOINT" "CONCORD_OTLP_PROTOCOL" "CONCORD_OTLP_INSECURE" }}
+            {{- with get $.Values.env $k }}
+            - name: {{ $k }}
+              value: {{ . | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.trustInternalCA }}
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs:/etc/concord/ca
+            {{- end }}
+            - name: CONCORD_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $m.secret.name }}
+                  key: url
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.trustInternalCA }}
+            - name: internal-ca
+              mountPath: /etc/concord/ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- if .Values.trustInternalCA }}
+        - name: internal-ca
+          configMap:
+            name: concord-internal-ca
+            defaultMode: 0444
+        {{- end }}
+{{- end }}

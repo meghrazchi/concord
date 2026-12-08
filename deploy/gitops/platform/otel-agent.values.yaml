@@ -1,0 +1,84 @@
+# OpenTelemetry Collector agent (DaemonSet): the committed configuration
+# deploy/observability/collector/agent.yaml + pii.yaml, plus TLS on its
+# OTLP receivers (deploy/gitops/observability/agent-tls.yaml), from the
+# otel-agent-config ConfigMap of the concord-observability app. The
+# services send OTLP to otel-agent.monitoring.svc:4317 (the Service keeps
+# traffic on the node: internalTrafficPolicy Local).
+mode: daemonset
+nameOverride: otel-agent
+fullnameOverride: otel-agent
+image:
+  # The contrib distribution, at the version scripts/hooks/tool.sh pins for
+  # validating these configs (OTELCOL_VERSION).
+  repository: otel/opentelemetry-collector-contrib
+  tag: "0.166.0"
+command:
+  name: otelcol-contrib
+  extraArgs:
+    - --config=/conf-overlays/pii.yaml
+    - --config=/conf-overlays/tls.yaml
+configMap:
+  create: false
+  existingName: otel-agent-config
+extraEnvs:
+  - name: K8S_NODE_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
+extraVolumes:
+  - name: overlays
+    configMap:
+      name: otel-agent-config
+      items:
+        - {key: pii.yaml, path: pii.yaml}
+        - {key: tls.yaml, path: tls.yaml}
+  - name: tls
+    secret:
+      secretName: otel-agent-tls
+  # file_log/concord reads the pods' logs on the node.
+  - name: varlogpods
+    hostPath:
+      path: /var/log/pods
+extraVolumeMounts:
+  - {name: overlays, mountPath: /conf-overlays, readOnly: true}
+  - {name: tls, mountPath: /tls, readOnly: true}
+  - {name: varlogpods, mountPath: /var/log/pods, readOnly: true}
+# Pod logs are root-owned 0640: read as root, nothing else.
+securityContext:
+  runAsUser: 0
+  runAsGroup: 0
+  runAsNonRoot: false
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+  seccompProfile:
+    type: RuntimeDefault
+# k8s_attributes reads pod metadata cluster-wide.
+clusterRole:
+  create: true
+  rules:
+    - apiGroups: [""]
+      resources: [pods, namespaces, nodes]
+      verbs: [get, list, watch]
+    - apiGroups: [apps]
+      resources: [replicasets, deployments]
+      verbs: [get, list, watch]
+ports:
+  jaeger-compact: {enabled: false}
+  jaeger-thrift: {enabled: false}
+  jaeger-grpc: {enabled: false}
+  zipkin: {enabled: false}
+tolerations:
+  # Every node, the mail nodes included.
+  - operator: Exists
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+# otel-agent.monitoring.svc: the chart keeps a DaemonSet's Service on the
+# node (internalTrafficPolicy Local), so each pod reaches its own agent.
+service:
+  enabled: true
