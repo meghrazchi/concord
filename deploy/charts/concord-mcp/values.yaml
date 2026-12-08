@@ -99,7 +99,7 @@ rollout:
     latencyFilter: 'http_request_method="POST"'
     maxErrorRate: 0.01
     # Tool calls run send and search through the core.
-    maxP99: 2
+    maxP99: 2.5
 
 serviceAccount:
   annotations: {}

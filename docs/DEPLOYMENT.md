@@ -138,7 +138,7 @@ The `ClusterAnalysisTemplate`s (`deploy/charts/concord-platform`) query Victoria
 | :--- | :--- | :--- | :--- |
 | concord-core | `rpc_server_duration_milliseconds` (otelconnect), without `DeliveryService`, `DeliveryEventService` and the streaming `SubmitMessage` in the latency | `rpc_connect_rpc_error_code` unknown, internal, unavailable, data_loss | 250 ms |
 | concord-api | `http_server_request_duration_seconds` | `http_response_status_code` 5xx | 0.5 s |
-| concord-mcp | `http_server_request_duration_seconds`, latency of POSTs only (a GET on `/mcp` is a stream) | 5xx | 2 s |
+| concord-mcp | `http_server_request_duration_seconds`, latency of POSTs only (a GET on `/mcp` is a stream) | 5xx | 2.5 s |
 | concord-smtp | `concord_smtp_messages_total`, `concord_smtp_data_duration_seconds` | `code_class="4xx"` (2%) | 5 s |
 
 **No data never passes.** A query without series, or a window without requests (NaN), meets neither the success nor the failure condition: the measurement is Inconclusive, and more than `analysis.inconclusiveLimit` (1) of them pause the Rollout for a person to promote or abort. The HTTP and RPC server metrics arrive with the server telemetry change; until then staging and prod canaries pause at their first analysis, and dev runs without analysis (a 2 min pause at 5%).

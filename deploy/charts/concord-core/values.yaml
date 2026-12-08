@@ -371,7 +371,7 @@ rollout:
     # (MessageService/SubmitMessage) and delivery to and results from
     # KumoMTA (DeliveryService, DeliveryEventService), whose time is the
     # remote MTA's.
-    latencyFilter: 'rpc_service!~"concord.core.v1.(DeliveryService|DeliveryEventService)",rpc_method!="SubmitMessage"'
+    latencyFilter: 'rpc_service!~"concord\\.core\\.v1\\.(DeliveryService|DeliveryEventService)",rpc_method!="SubmitMessage"'
     maxErrorRate: 0.01
     maxP99: 250
 
