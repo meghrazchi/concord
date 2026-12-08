@@ -19,9 +19,15 @@ spec:
     metadata:
       labels:
         {{- include "concord.labels" . | nindent 8 }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations .Values.egressInventory }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.egressInventory }}
+        # Roll the pods when the inventory changes.
+        checksum/egress-inventory: {{ toJson .Values.egressInventory | sha256sum }}
+        {{- end }}
       {{- end }}
     spec:
       serviceAccountName: {{ if .Values.serviceAccount.create }}{{ include "concord.name" . }}{{ else }}default{{ end }}
@@ -92,6 +98,10 @@ spec:
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
+            {{- if .Values.egressInventory }}
+            - name: CONCORD_EGRESS_INVENTORY_FILE
+              value: /etc/concord/egress/egress-inventory.json
+            {{- end }}
             {{- range $k, $ref := .Values.secretEnv }}
             - name: {{ $k }}
               valueFrom:
@@ -124,6 +134,11 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.egressInventory }}
+            - name: egress-inventory
+              mountPath: /etc/concord/egress
+              readOnly: true
+            {{- end }}
             {{- if .Values.tls }}
             - name: tls
               mountPath: /certs
@@ -133,6 +148,12 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if .Values.egressInventory }}
+        - name: egress-inventory
+          configMap:
+            name: {{ include "concord.name" . }}-egress
+            defaultMode: 0444
+        {{- end }}
         {{- if .Values.tls }}
         - name: tls
           secret:

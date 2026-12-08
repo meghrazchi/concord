@@ -102,3 +102,15 @@ func TestEgressCommands(t *testing.T) {
 	assert.Equal(t, service.ExitRuntime, code)
 	assert.Contains(t, errOut, "CONCORD_EGRESS_INVENTORY_FILE")
 }
+
+// TestExampleInventory keeps deploy/kumomta/egress-inventory.json (the
+// example the Helm values and docs point to) valid and syncable.
+func TestExampleInventory(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{"CONCORD_EGRESS_INVENTORY_FILE": filepath.Join("..", "..", "..", "deploy", "kumomta", "egress-inventory.json")}
+	code, out, errOut := runCmd(t, env, "egress", "sync")
+	require.Equal(t, 0, code, errOut)
+	for _, host := range []string{"probation1", "tx1", "tx2", "mkt1"} {
+		assert.Contains(t, out, host+".mail.example.net")
+	}
+}

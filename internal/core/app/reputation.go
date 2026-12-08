@@ -24,7 +24,8 @@ import (
 type ReputationEnv struct {
 	// EgressInventoryFile is the egress IP inventory and warmup schedule
 	// (CONCORD_EGRESS_INVENTORY_FILE, JSON; deploy/kumomta/egress-inventory.json
-	// mounted from the Helm values). It is synced into the store at startup;
+	// mounted from the Helm values). It is parsed at startup and synced into
+	// the store by the reputation loop, which retries until it succeeds;
 	// empty leaves the stored inventory as it is (no warmup caps when none is
 	// stored). Required with CONCORD_TRANSPORT_DRIVER=kumomta in prod.
 	EgressInventoryFile string `env:"EGRESS_INVENTORY_FILE"`

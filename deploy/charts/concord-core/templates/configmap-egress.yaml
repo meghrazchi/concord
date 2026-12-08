@@ -1,0 +1,15 @@
+{{- if .Values.egressInventory }}
+# Egress IP inventory and warmup schedule (docs/DELIVERABILITY.md §4).
+# concord-core reads it from CONCORD_EGRESS_INVENTORY_FILE and syncs it into
+# the platform egress_ips table; `concord-core egress render` turns the same
+# inventory into KumoMTA's egress and shaping files.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "concord.name" . }}-egress
+  labels:
+    {{- include "concord.labels" . | nindent 4 }}
+data:
+  egress-inventory.json: |
+    {{- toPrettyJson .Values.egressInventory | nindent 4 }}
+{{- end }}
