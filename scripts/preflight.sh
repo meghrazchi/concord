@@ -104,8 +104,9 @@ if touches '^\.github/'; then
 fi
 if touches '^scripts/|^\.github/|^Makefile$|^\.gremlins\.yaml$'; then
   # Every script that a workflow runs only after a merge has a scripts/test-*.sh.
-  script_tests() { for t in "$root"/scripts/test-*.sh; do "$t" || return 1; done; }
-  step "script tests" script_tests
+  # One runner for preflight and CI: it isolates the tests from the git
+  # variables this hook inherits and fails if any test changes the repository.
+  step "script tests" "$root/scripts/run-script-tests.sh"
 fi
 if touches '\.sh$'; then
   shellcheck_all() { git ls-files -z '*.sh' | xargs -0 "$tool" shellcheck --severity=warning; }

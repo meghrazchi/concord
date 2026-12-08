@@ -92,7 +92,7 @@ jobs:
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
       - name: script tests
-        run: for t in scripts/test-*.sh; do "$t"; done
+        run: scripts/run-script-tests.sh
       - name: zizmor (workflow security)
         run: pipx run zizmor --min-severity medium .github/workflows
       - name: markdownlint
