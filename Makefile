@@ -41,8 +41,7 @@ setup: hooks
 
 ## hooks: install the git hooks (pre-commit, commit-msg, pre-push)
 hooks:
-	git config --unset core.hooksPath || true
-	go tool lefthook install
+	scripts/install-hooks.sh
 
 ## preflight: run locally every CI check that matches the changed files (E2E=1 adds the local e2e)
 preflight:

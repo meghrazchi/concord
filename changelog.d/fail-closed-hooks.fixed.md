@@ -1,0 +1,1 @@
+- The git hooks now fail closed. When lefthook cannot run, the commit or push is refused with the repair command (`make hooks`). Before, it passed without any checks. `LEFTHOOK=0` no longer skips them.

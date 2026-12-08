@@ -15,7 +15,7 @@
 | Node.js + pnpm | Current LTS | Only for `web/` |
 | make, git | Any recent | |
 
-Run `make setup` once. It runs `go tool lefthook install` to install the git hooks. Go tools are downloaded on first use of `go tool <name>`.
+Run `make setup` once. It builds the pinned lefthook to `.git/concord-tools/lefthook` and installs `scripts/hooks/git-hook.sh` as the pre-commit, commit-msg and pre-push hooks. The hooks fail closed: when lefthook cannot run, or `LEFTHOOK=0` is set, they refuse the commit or push. Run `make hooks` again to repair them; preflight fails until the installed hooks are current. Go tools are downloaded on first use of `go tool <name>`.
 
 ## 2. First run
 

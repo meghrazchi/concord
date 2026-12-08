@@ -1,6 +1,11 @@
 # Local git hooks, using the same tools and versions as CI.
-# Install once per clone: `make hooks` (go tool lefthook install).
-# Never bypass them (--no-verify, core.hooksPath): fix the cause instead.
+# Install once per clone: `make hooks` (scripts/install-hooks.sh). It installs
+# scripts/hooks/git-hook.sh, which fails closed when lefthook cannot run, not
+# the hooks `lefthook install` writes, which pass silently then.
+# Never bypass them (--no-verify, LEFTHOOK=0, core.hooksPath): fix the cause.
+# lefthook must not write its own hooks back over the shim.
+no_auto_install: true
+
 pre-commit:
   parallel: true
   commands:

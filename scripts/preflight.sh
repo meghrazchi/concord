@@ -58,6 +58,22 @@ commit_messages() {
   return "$bad"
 }
 step "commit messages" commit_messages
+
+# The hooks that run this script must be the fail-closed shim. Hooks written
+# by `lefthook install`, or an old copy of the shim, pass silently when
+# lefthook is missing, so a push could skip every check.
+hooks_installed() {
+  local common h bad=0
+  common="$(git rev-parse --path-format=absolute --git-common-dir)"
+  for h in pre-commit commit-msg pre-push; do
+    cmp -s "$root/scripts/hooks/git-hook.sh" "$common/hooks/$h" \
+      || { echo "$common/hooks/$h is not the current scripts/hooks/git-hook.sh: run 'make hooks'" >&2; bad=1; }
+  done
+  [[ -z "$(git config --get core.hooksPath)" ]] \
+    || { echo "core.hooksPath is set, so these hooks do not run: run 'make hooks'" >&2; bad=1; }
+  return "$bad"
+}
+if [[ -z "${CI:-}" ]]; then step "git hooks fail closed" hooks_installed; fi
 step "secrets (gitleaks)" "$tool" gitleaks git --log-opts="$base..HEAD" --redact --no-banner --exit-code 1
 step "SOPS files encrypted, no creds.json" "$root/scripts/check-sops-encrypted.sh"
 
