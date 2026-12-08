@@ -31,9 +31,22 @@ flowchart LR
 | Shared mailbox | A mailbox several users can open, with per-user read/send-as rights |
 | App password | Per-device credential for IMAP/POP3/SMTP clients; revocable individually. The account password and passkeys are for the console and webmail only |
 
-Create with `POST /v1/domains/{id}/mailboxes` or in the console. Provisioning reaches Stalwart within seconds; the mailbox status shows `provisioning` until the reconciler confirms.
+Inbound mail is enabled per domain with `PATCH /v1/domains/{id}/inbound` (`{"enabled":true}`); a domain must be verified first (`DOMAIN_NOT_VERIFIED` otherwise), and each domain gets a Stalwart shard (`default` unless the platform assigns another). Mailboxes, aliases and routes can only be created on an enabled domain.
 
-A domain needs MX records before it can receive ([DNS.md](./DNS.md)). Domains are assigned to a Stalwart shard (`domains.shard_id`); moving a domain between shards is an online operation run by `concordctl mailbox move-domain`.
+| Endpoint | Scope |
+| :--- | :--- |
+| `GET`, `PATCH /v1/domains/{id}/inbound` | `inbox:read`, `inbox:write` |
+| `POST`, `GET /v1/domains/{id}/mailboxes`; `GET`, `PATCH`, `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:read`, `inbox:write` |
+| `POST`, `GET /v1/domains/{id}/aliases`; `DELETE /v1/domains/{id}/aliases/{alias_id}` | `inbox:read`, `inbox:write` |
+| `POST`, `GET /v1/domains/{id}/inbound-routes`; `GET`, `DELETE /v1/domains/{id}/inbound-routes/{route_id}` | `inbox:read`, `inbox:write` |
+
+IDs are prefixed `mbx_`, `als_` and `rte_`. A local part is unique per domain across mailboxes, aliases and routes (`ALREADY_EXISTS`). Quotas run from 1 MiB to 1 TiB (default 10 GiB). Alias targets are 1 to 20 mailboxes of the same organization, so an alias can never forward mail outside the platform; the catch-all alias `*` is off until created explicitly (the MCP tool asks for confirmation).
+
+A new or changed mailbox shows status `provisioning` until `concord-inbox` has applied it to Stalwart, then `active`, or `failed` with a short reason. The reconciler is level-triggered: every pass (`CONCORD_INBOX_RECONCILE_INTERVAL`) reads the shard's whole desired state from the core's `InboxSyncService`, diffs it against the principals Concord manages in Stalwart and applies the difference; principals Concord did not create are never touched, and one pass deletes at most `CONCORD_INBOX_RECONCILE_MAX_DELETES` of them. A status report older than the mailbox's last change is ignored, so a slow pass cannot overwrite a newer edit.
+
+An inactive mailbox (`active: false`) keeps its mail but receives nothing: addresses resolve as unknown. Deleting a mailbox removes it from the core at once and from Stalwart on the next pass; the 30-day recovery window of §9 is not built yet, so treat deletion as final.
+
+A domain needs MX records before it can receive ([DNS.md](./DNS.md)). Moving a domain between shards (`concordctl mailbox move-domain`) is not built yet.
 
 ## 3. Connecting a mail client
 
@@ -62,15 +75,28 @@ Size limit: 25 MB by default. Quota exceeded: `452 4.2.2`, and the user and the 
 
 ## 5. Inbound routes (mail to webhook)
 
-Map an address pattern to an HTTPS endpoint:
+Map a local-part pattern of an inbound-enabled domain to an HTTPS endpoint:
 
 ```json
-POST /v1/inbound-routes
-{"domain_id":"dom_…","match_pattern":"reply+*@tickets.acme.com",
- "webhook_url":"https://app.acme.com/hooks/mail","strip_replies":true}
+POST /v1/domains/dom_…/inbound-routes
+{"match_pattern":"reply+*","webhook_url":"https://app.acme.com/hooks/mail","strip_replies":true}
 ```
 
-The `email.inbound_parsed` event contains envelope and header fields, the authentication verdicts, `text` and sanitized `html`, the reply with quoted history removed (`stripped_text`), and attachment metadata with pre-signed download URLs valid for 15 minutes. Signing and retries are the same as other webhooks ([API.md §5](./API.md#5-webhooks)). Routed mail is not stored in a mailbox unless the route says so.
+A pattern is a local part with at most one `*` wildcard (`support`, `reply+*`, `*`). When several match, the most specific wins (an exact local part before any wildcard, then the longest literal part). A domain has at most 100 routes. The URL must be `https`, at most 2048 characters, and resolve to a public address; it is checked when the route is created and again on every delivery. The response carries the route's signing secret (`whsec_…`) once; it is stored encrypted and only `concord-inbox` can read it back.
+
+A recipient resolves in this order: an active mailbox, an alias, the most specific route, a mailbox or alias for the address without its `+tag`, then the catch-all alias; anything else is refused.
+
+`concord-inbox` posts `email.inbound_parsed` (version `2026-12-01`) synchronously while the sending server waits at DATA: envelope and selected header fields, `text` and sanitized `html`, the reply with quoted history removed (`stripped_text`, when the route asks for it) and attachment metadata, with pre-signed download URLs valid for 15 minutes when attachment storage is configured (`CONCORD_INBOX_ATTACHMENTS=s3`), never the bytes inline. The request is signed like other webhooks (`X-Concord-Signature`, `X-Concord-Event-Id`, [API.md §5](./API.md#5-webhooks)); the event ID is derived from the message, so a retry carries the same ID and receivers can deduplicate. If the endpoint does not answer 2xx within `CONCORD_INBOX_ROUTE_TIMEOUT`, the message is deferred with `451 4.3.0` and the sending server retries, which is the retry schedule. Routed mail is not stored in a mailbox.
+
+Parsing is bounded (nesting depth, part count, header and decoded sizes); a message past a bound is posted as far as it was read and flagged `truncated` (or `malformed`), never dropped silently.
+
+### As built (Phase 4 core)
+
+- Stalwart calls `concord-inbox` over its MTA hook (`/v1/inbox/mta-hook`, authenticated with `CONCORD_INBOX_HOOK_SECRET`, Bearer or Basic, with `CONCORD_INBOX_HOOK_SECRET_PREVIOUS` for rotation). Stalwart 0.11 does not call the hook at `RCPT`, so step 2 of §4 happens at `DATA` for route domains: unknown recipients are removed from the delivery, and a message for unknown recipients only gets `550 5.1.1` after the body was sent.
+- ClamAV fails closed: scanner down → `451 4.3.0`. Infected mail is rejected (`554 5.7.1`) or, with `CONCORD_INBOX_VIRUS_ACTION=quarantine`, quarantined; infected mail is never posted to a route.
+- DMARC and TLS-RPT reports sent to `CONCORD_INBOX_REPORT_DOMAINS` are forwarded to the core's `FeedbackIngestService` ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)).
+- Logs and metrics carry no address (only a digest prefix and the domain), subject, body, URL or secret. Alerts and runbooks: [inbox-reconcile.md](./runbooks/inbox-reconcile.md), [inbox-hook.md](./runbooks/inbox-hook.md).
+- Not built yet: webmail, search indexing, autoconfig, app passwords, shared mailboxes, import, per-mailbox retention and the deletion grace period.
 
 ## 6. Webmail
 
