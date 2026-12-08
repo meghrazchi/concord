@@ -26,6 +26,11 @@ env:
   CONCORD_ENV: prod
   CONCORD_HTTP_ADDR: ":8080"
   CONCORD_ADMIN_ADDR: ":9090"
+  # Public base URL of the edge's unsubscribe host, written into
+  # List-Unsubscribe (with CONCORD_UNSUBSCRIBE_SECRETS); per environment.
+  # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
+  # MX hosts in MTA-STS policies and DNS plans.
+  # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
 
 
 # Secret references: name of the env var -> {secretName, key}. Secrets are
@@ -53,6 +58,16 @@ secretEnv: {}
 #  CONCORD_KUMOMTA_TOKEN:
 #    secretName: concord-kumomta
 #    key: token
+#  # Enables EdgeService for the edge role of concord-api (the same secret
+#  # as the api chart's edge.secretEnv).
+#  CONCORD_EDGE_TOKEN:
+#    secretName: concord-edge
+#    key: token
+#  # One-click unsubscribe keyring (newest first; docs/OPERATIONS.md). Set
+#  # with CONCORD_UNSUBSCRIBE_BASE_URL in env.
+#  CONCORD_UNSUBSCRIBE_SECRETS:
+#    secretName: concord-unsubscribe
+#    key: secrets
 
 resources:
   requests:

@@ -72,3 +72,70 @@ networkPolicy:
   monitoringNamespace: monitoring
   # Extra egress rules (raw NetworkPolicyEgressRule list). DNS is always allowed.
   egress: []
+
+# Edge role (concord-api --role=edge, docs/API.md "Public edge endpoints"):
+# the public, unauthenticated one-click unsubscribe (RFC 8058) and MTA-STS
+# policy hosts, as a separate Deployment with its own ServiceAccount, so it
+# scales and is isolated apart from the authenticated API. It reaches only
+# the Mail Core's EdgeService, with CONCORD_EDGE_TOKEN.
+edge:
+  enabled: false
+  # Used only when autoscaling is disabled.
+  replicaCount: 2
+  containerPort: 8080
+  env:
+    CONCORD_ENV: prod
+    CONCORD_SERVICE_NAME: concord-edge
+    CONCORD_HTTP_ADDR: ":8080"
+    CONCORD_ADMIN_ADDR: ":9090"
+    CONCORD_CORE_URL: http://concord-core:80
+    # The same value as the core's CONCORD_UNSUBSCRIBE_BASE_URL; set per
+    # environment. Empty serves MTA-STS only.
+    # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
+    # The ingress's addresses (required with CONCORD_ENV=prod).
+    # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
+  # CONCORD_EDGE_TOKEN is the same secret as the core's, from External
+  # Secrets; it is never a plain value.
+  secretEnv:
+    CONCORD_EDGE_TOKEN:
+      secretName: concord-edge
+      key: token
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    minAvailable: 1
+  podAnnotations: {}
+  # Public hosts: the unsubscribe host and one mta-sts.<domain> per customer
+  # domain that publishes MTA-STS through Concord (docs/DNS.md).
+  hosts:
+    unsubscribe: ""
+    mtaSTS: []
+  # Ingress for every host above.
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+  # One cert-manager Certificate per host (HTTP-01 through the ingress).
+  # Issuing a customer's mta-sts certificate is ops work, not Go code:
+  # docs/OPERATIONS.md "Edge certificates".
+  certificate:
+    enabled: false
+    issuerRef:
+      kind: ClusterIssuer
+      name: letsencrypt
+  networkPolicy:
+    # Namespaces of the ingress controller, allowed to reach the http port.
+    allowedIngressNamespaces: []
+    allowedIngressCIDRs: []
+    # The Mail Core pods (app.kubernetes.io/name) and container port.
+    coreName: concord-core
+    corePort: 8080

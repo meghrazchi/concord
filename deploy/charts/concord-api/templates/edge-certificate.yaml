@@ -1,0 +1,25 @@
+{{- if and .Values.edge.enabled .Values.edge.certificate.enabled }}
+{{- /* One cert-manager Certificate per host, so one customer domain whose
+     mta-sts CNAME is missing or wrong fails alone and never blocks the
+     renewal of the others (docs/OPERATIONS.md, "Edge certificates"). */}}
+{{- range $host := include "concord.edge.hosts" . | fromJsonArray }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "concord.edge.tlsSecret" (dict "root" $ "host" $host) }}
+  labels:
+    {{- include "concord.edge.labels" $ | nindent 4 }}
+spec:
+  secretName: {{ include "concord.edge.tlsSecret" (dict "root" $ "host" $host) }}
+  dnsNames:
+    - {{ $host | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  renewBefore: 720h
+  issuerRef:
+    {{- toYaml $.Values.edge.certificate.issuerRef | nindent 4 }}
+{{- end }}
+{{- end }}
