@@ -5,18 +5,6 @@ image:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   tag: ""
 
-env:
-  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
-  CONCORD_OTLP_INSECURE: "true"
-
-# The Hetzner load balancer of 465/587 (created by hcloud-cloud-controller-manager).
-service:
-  annotations:
-    load-balancer.hetzner.cloud/name: concord-smtp-staging
-    load-balancer.hetzner.cloud/location: fsn1
-    load-balancer.hetzner.cloud/use-private-ip: "true"
-    load-balancer.hetzner.cloud/uses-proxyprotocol: "false"
-
 autoscaling:
   minReplicas: 2
   maxReplicas: 4

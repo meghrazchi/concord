@@ -5,18 +5,7 @@ image:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   tag: ""
 
-env:
-  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
-  CONCORD_OTLP_INSECURE: "true"
-  # The ingress controller's pods (Traefik), whose X-Forwarded-For carries
-  # the client address taken from the load balancer's PROXY header.
-  CONCORD_TRUSTED_PROXIES: 10.10.128.0/17
-
 edge:
-  env:
-    CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
-    CONCORD_OTLP_INSECURE: "true"
-    CONCORD_TRUSTED_PROXIES: 10.10.128.0/17
   hosts:
     # One mta-sts.<domain> per customer domain that publishes MTA-STS
     # through Concord, added by pull request after its CNAME is verified

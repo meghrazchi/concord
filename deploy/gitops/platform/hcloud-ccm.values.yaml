@@ -1,0 +1,10 @@
+# Hetzner Cloud controller manager: initializes the nodes (Talos runs with
+# externalCloudProvider) and reports their addresses. The load balancers are
+# OpenTofu's (deploy/infra/modules/load-balancers), never created here.
+# The Secret kube-system/hcloud (key token) is created by the bootstrap and
+# then kept in sync from OpenBao by concord-platform (platformSecrets).
+kind: Deployment
+replicaCount: 2
+networking:
+  # Cilium runs in tunnel mode: no Hetzner routes for pod CIDRs.
+  enabled: false

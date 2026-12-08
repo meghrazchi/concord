@@ -1,0 +1,42 @@
+# Cilium, the CNI of every cluster (deploy/infra/modules/cluster: Talos runs
+# without a CNI or kube-proxy). Tunnel mode over the Hetzner private Network
+# with WireGuard, because Hetzner does not encrypt private traffic. The
+# bootstrap installs this release with these values before Argo CD exists
+# (docs/DEPLOYMENT.md "Bootstrap"); Argo CD adopts it afterwards.
+kubeProxyReplacement: true
+# KubePrism, Talos's local API server endpoint.
+k8sServiceHost: localhost
+k8sServicePort: 7445
+routingMode: tunnel
+tunnelProtocol: vxlan
+encryption:
+  enabled: true
+  type: wireguard
+# Pod CIDRs from the node specs (Talos default 10.244.0.0/16, apps.yaml
+# network.podCIDR).
+ipam:
+  mode: kubernetes
+# NetworkPolicy ipBlocks may select node addresses: KumoMTA's hostNetwork
+# pods on the mail nodes, and the load balancers' private addresses.
+policyCIDRMatchMode: [nodes]
+# Istio ambient: Cilium must not own the CNI config exclusively, and its
+# socket load balancing stays in the host namespace.
+cni:
+  exclusive: false
+socketLB:
+  hostNamespaceOnly: true
+# Talos: cgroup v2 is mounted already; the agent needs no SYS_MODULE.
+cgroup:
+  autoMount:
+    enabled: false
+  hostRoot: /sys/fs/cgroup
+securityContext:
+  capabilities:
+    ciliumAgent: [CHOWN, KILL, NET_ADMIN, NET_RAW, IPC_LOCK, SYS_ADMIN, SYS_RESOURCE, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    cleanCiliumState: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+operator:
+  replicas: 2
+hubble:
+  enabled: true
+  relay:
+    enabled: true

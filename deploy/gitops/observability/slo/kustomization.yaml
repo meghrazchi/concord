@@ -1,0 +1,12 @@
+# The Sloth-generated SLO rules (deploy/observability/rules/slo). Their
+# names repeat alert rule names (concord-smtp is both), so these get a
+# suffix: two PrometheusRules with one name would replace each other.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+nameSuffix: -slo
+resources:
+  - ../../../observability/rules/slo/concord-api.yaml
+  - ../../../observability/rules/slo/concord-core.yaml
+  - ../../../observability/rules/slo/concord-mcp.yaml
+  - ../../../observability/rules/slo/concord-smtp.yaml
+  - ../../../observability/rules/slo/concord-worker.yaml

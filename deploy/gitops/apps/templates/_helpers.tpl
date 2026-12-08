@@ -40,3 +40,15 @@ syncPolicy:
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- /* Values of a platform chart derived from apps.yaml (valuesObject wins
+     over its value files): Traefik trusts the PROXY header from exactly the
+     ingress load balancer's private address. */}}
+{{- define "concord-apps.platformValues" -}}
+{{- $net := .root.Values.network | default dict -}}
+{{- $lbs := $net.loadBalancers | default dict -}}
+{{- if and (eq .name "traefik") $lbs.ingress -}}
+{{- $pp := dict "proxyProtocol" (dict "trustedIPs" (list (printf "%s/32" $lbs.ingress))) -}}
+{{- toYaml (dict "ports" (dict "web" $pp "websecure" $pp)) -}}
+{{- end -}}
+{{- end -}}

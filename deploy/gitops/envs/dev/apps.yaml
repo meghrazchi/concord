@@ -9,11 +9,29 @@ hosts:
   unsubscribe: unsub.dev.concord.example
   smtp: smtp.dev.concord.example
 
+# deploy/infra's private Network (modules/network defaults). The load
+# balancers' private addresses must be pinned to these in deploy/infra
+# (hcloud_load_balancer_network ip); scripts/helm-lint.sh compares them
+# when deploy/infra declares them.
+network:
+  nodesSubnet: 10.0.1.0/24
+  podCIDR: 10.244.0.0/16
+  loadBalancers:
+    ingress: 10.0.1.252
+    submission: 10.0.1.253
+
 oauth:
   enabled: true
   advertise: true
 
 enabled:
+  cilium: true
+  hcloud-ccm: true
+  prometheus-operator-crds: true
+  otel-agent: true
+  otel-gateway: true
+  prometheus-blackbox-exporter: true
+  concord-observability: true
   argo-cd: true
   cert-manager: true
   trust-manager: true

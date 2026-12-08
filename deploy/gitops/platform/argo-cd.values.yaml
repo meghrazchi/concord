@@ -4,6 +4,9 @@ global:
   domain: ""
 configs:
   cm:
+    # deploy/gitops/observability includes the files of deploy/observability
+    # (outside its directory), which kustomize refuses by default.
+    kustomize.buildOptions: --load-restrictor LoadRestrictionsNone
     # Report an Application's health, so sync waves of the app-of-apps wait
     # for the operators before the data stores and services sync.
     resource.customizations.health.argoproj.io_Application: |

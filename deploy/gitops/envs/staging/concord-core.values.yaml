@@ -6,22 +6,12 @@ image:
   tag: ""
 
 env:
-  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
-  # In-cluster plaintext to the collector (refused in prod, where the
-  # collector serves TLS).
-  CONCORD_OTLP_INSECURE: "true"
   CONCORD_DNS_MX_HOSTS: mx1.staging.concord.example,mx2.staging.concord.example
   CONCORD_DNS_RETURN_PATH_HOST: bounces.staging.concord.example
   CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.staging.concord.example
   CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.staging.concord.example
   CONCORD_IDENTITY_MAIL_FROM: no-reply@staging.concord.example
   CONCORD_DNSBL_ZONES: zen.dqs.spamhaus.net,b.barracudacentral.org
-
-networkPolicy:
-  # KumoMTA's injection API on the mail nodes (hostNetwork; their private
-  # subnet, from deploy/infra).
-  extraEgressTo:
-    - {cidr: 10.20.2.0/24, ports: [8000]}
 
 autoscaling:
   minReplicas: 2

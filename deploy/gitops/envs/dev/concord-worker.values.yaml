@@ -5,10 +5,6 @@ image:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
   tag: ""
 
-env:
-  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
-  CONCORD_OTLP_INSECURE: "true"
-
 # No KumoMTA in dev (sink only): no hook secret, no hook ingress.
 secretEnv:
   CONCORD_KUMO_HOOK_SECRET: null

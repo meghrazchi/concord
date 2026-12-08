@@ -27,6 +27,22 @@ hosts:
   # SMTP submission (465/587) name and certificate.
   smtp: ""
 
+# The private Network of deploy/infra (scripts/helm-lint.sh compares it).
+# The charts derive from it every address-based rule: the PROXY protocol
+# peers of concord-smtp and Traefik (exactly the load balancers' /32), the
+# proxies concord-api believes (the pod network, where Traefik runs) and
+# the mail nodes' hostNetwork KumoMTA (the nodes subnet, one port only).
+network:
+  # Subnet of the servers and load balancers (modules/network nodes_subnet).
+  nodesSubnet: ""
+  # Pod network of the cluster (Cilium IPAM; Traefik's pod addresses).
+  podCIDR: ""
+  # Private address of each Hetzner load balancer on the Network
+  # (modules/load-balancers). Empty: no PROXY protocol is trusted.
+  loadBalancers:
+    ingress: ""
+    submission: ""
+
 # OAuth 2.1 for MCP clients. Turning it on sets, from the hosts above, the
 # three settings that must agree: the core's CONCORD_OAUTH_RESOURCES
 # (https://<mcp>/mcp), concord-api's CONCORD_OAUTH_ENABLED, and
@@ -43,6 +59,28 @@ oauth:
 # per-environment overrides in deploy/gitops/envs/<env>/platform/<name>.values.yaml.
 # A lower wave syncs (and must be healthy) first.
 platform:
+  # The CNI and the Hetzner cloud controller come first: without them no
+  # node is Ready. The bootstrap installs both by hand with these values
+  # before Argo CD (docs/DEPLOYMENT.md); Argo CD adopts them.
+  cilium:
+    wave: -50
+    namespace: kube-system
+    repoURL: https://helm.cilium.io
+    chart: cilium
+    version: 1.20.5
+  hcloud-ccm:
+    wave: -50
+    namespace: kube-system
+    repoURL: https://charts.hetzner.cloud
+    chart: hcloud-cloud-controller-manager
+    version: 1.39.3
+  # CRDs of deploy/observability (PodMonitor, Probe, PrometheusRule).
+  prometheus-operator-crds:
+    wave: -45
+    namespace: monitoring
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: prometheus-operator-crds
+    version: 33.0.2
   argo-cd:
     wave: -40
     namespace: platform
@@ -157,6 +195,27 @@ platform:
     repoURL: https://meilisearch.github.io/meilisearch-kubernetes
     chart: meilisearch
     version: 0.42.0
+  # OpenTelemetry Collector agent and gateway running the committed
+  # configs of deploy/observability/collector (concord-observability holds
+  # their ConfigMaps), and the prober of the synthetic Probes.
+  otel-agent:
+    wave: -20
+    namespace: monitoring
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    version: 0.184.3
+  otel-gateway:
+    wave: -20
+    namespace: monitoring
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    version: 0.184.3
+  prometheus-blackbox-exporter:
+    wave: -20
+    namespace: monitoring
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: prometheus-blackbox-exporter
+    version: 12.1.0
 
 # Directories of this repository applied as plain manifests.
 manifests:
@@ -166,6 +225,13 @@ manifests:
     namespace: platform
     path: deploy/policies
     exclude: "tests/*"
+  # deploy/observability (rules, probes, scrape, collector configs) with the
+  # environment's probe targets, built by kustomize.
+  concord-observability:
+    wave: -25
+    namespace: monitoring
+    path: deploy/gitops/envs/<env>/observability
+    kustomize: true
 
 # Charts of this repository. concord-platform holds the cluster-wide
 # resources the data stores and services need (namespaces, the

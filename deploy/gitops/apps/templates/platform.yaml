@@ -25,6 +25,10 @@ spec:
         # The per-environment file is optional; the base file is checked
         # by scripts/helm-lint.sh.
         ignoreMissingValueFiles: true
+        {{- with (include "concord-apps.platformValues" (dict "name" $name "root" $root) | fromYaml) }}
+        valuesObject:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
     - repoURL: {{ $root.Values.repoURL | quote }}
       targetRevision: {{ $root.Values.targetRevision | quote }}
       ref: values
@@ -51,9 +55,14 @@ spec:
   source:
     repoURL: {{ $root.Values.repoURL | quote }}
     targetRevision: {{ $root.Values.targetRevision | quote }}
-    path: {{ $m.path }}
+    path: {{ $m.path | replace "<env>" $root.Values.environment }}
+    {{- if $m.kustomize }}
+    # Built with --load-restrictor LoadRestrictionsNone (argo-cd values).
+    kustomize: {}
+    {{- else }}
     directory:
       exclude: {{ $m.exclude | quote }}
+    {{- end }}
   destination:
     server: {{ $root.Values.destinationServer | quote }}
     namespace: {{ $m.namespace }}

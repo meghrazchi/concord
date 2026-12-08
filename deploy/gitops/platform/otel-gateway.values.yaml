@@ -1,0 +1,52 @@
+# OpenTelemetry Collector gateway (Deployment): the committed configuration
+# deploy/observability/collector/gateway.yaml + pii.yaml (tail sampling,
+# redaction, Tempo and Loki), from the otel-gateway-config ConfigMap of the
+# concord-observability app. The agents reach the replicas through
+# otel-gateway-headless.
+mode: deployment
+nameOverride: otel-gateway
+fullnameOverride: otel-gateway
+replicaCount: 2
+image:
+  repository: otel/opentelemetry-collector-contrib
+  tag: "0.166.0"
+command:
+  name: otelcol-contrib
+  extraArgs:
+    - --config=/conf-overlays/pii.yaml
+configMap:
+  create: false
+  existingName: otel-gateway-config
+extraVolumes:
+  - name: overlays
+    configMap:
+      name: otel-gateway-config
+      items:
+        - {key: pii.yaml, path: pii.yaml}
+extraVolumeMounts:
+  - {name: overlays, mountPath: /conf-overlays, readOnly: true}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+ports:
+  otlp-http: {enabled: false}
+  jaeger-compact: {enabled: false}
+  jaeger-thrift: {enabled: false}
+  jaeger-grpc: {enabled: false}
+  zipkin: {enabled: false}
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+resources:
+  requests:
+    cpu: 200m
+    memory: 512Mi
+  limits:
+    memory: 2Gi

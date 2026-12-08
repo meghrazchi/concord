@@ -6,10 +6,6 @@ image:
   tag: ""
 
 env:
-  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
-  # In-cluster plaintext to the collector (refused in prod, where the
-  # collector serves TLS).
-  CONCORD_OTLP_INSECURE: "true"
   CONCORD_DNS_MX_HOSTS: mx1.dev.concord.example,mx2.dev.concord.example
   CONCORD_DNS_RETURN_PATH_HOST: bounces.dev.concord.example
   CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.dev.concord.example

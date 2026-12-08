@@ -6,6 +6,4 @@ image:
   tag: ""
 
 env:
-  CONCORD_OTLP_ENDPOINT: opentelemetry-collector.observability.svc:4317
-  CONCORD_OTLP_INSECURE: "false"
   CONCORD_MCP_ALLOWED_ORIGINS: https://console.concord.example
