@@ -61,6 +61,7 @@ type Querier interface {
 	// tenant tables whose identity_plane policy admits concord_identity.
 	CreateUser(ctx context.Context, arg CreateUserParams) error
 	CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEndpointParams) error
+	DecideEgressWarmup(ctx context.Context, arg DecideEgressWarmupParams) (bool, error)
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams) error
 	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
@@ -102,6 +103,10 @@ type Querier interface {
 	ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([]ListDNSChecksRow, error)
 	ListDNSConnections(ctx context.Context, arg ListDNSConnectionsParams) ([]DnsProviderConnection, error)
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
+	// The platform inventory through the SECURITY DEFINER function. Missing
+	// times are the epoch and a missing day is empty (the driver maps both to
+	// zero times).
+	ListEgressIPs(ctx context.Context, rowLimit int64) ([]ListEgressIPsRow, error)
 	ListIdentityEvents(ctx context.Context, arg ListIdentityEventsParams) ([]IdentityEvent, error)
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
@@ -143,6 +148,7 @@ type Querier interface {
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
+	PutEgressIP(ctx context.Context, arg PutEgressIPParams) error
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.

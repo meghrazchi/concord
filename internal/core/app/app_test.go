@@ -137,6 +137,13 @@ func TestConfigValidation(t *testing.T) {
 		"rotation within the retire window": {
 			map[string]string{"CONCORD_DKIM_ROTATION_AFTER": "240h", "CONCORD_DKIM_ROTATION_RETIRE_AFTER": "240h"}, "CONCORD_DKIM_ROTATION_*",
 		},
+		"negative reputation threshold": {map[string]string{"CONCORD_REPUTATION_BOUNCE_TRIP": "-0.1"}, "CONCORD_REPUTATION_*"},
+		"reputation warn above trip": {
+			map[string]string{"CONCORD_REPUTATION_BOUNCE_WARN": "0.05", "CONCORD_REPUTATION_BOUNCE_TRIP": "0.04"}, "bounce warn",
+		},
+		"inventory required with kumomta in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_TRANSPORT_DRIVER": "kumomta"}, "CONCORD_EGRESS_INVENTORY_FILE",
+		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -298,6 +305,8 @@ func TestBuildMemory(t *testing.T) {
 	require.NotNil(t, d.Tx)
 	require.NoError(t, d.StorePinger.Ping(t.Context()))
 	require.NotNil(t, d.RateLimiter)
+	require.NotNil(t, d.Reputation)
+	require.NotNil(t, d.Egress)
 	assert.Nil(t, d.Dispatcher)
 	assert.Nil(t, d.Keys)
 	require.NoError(t, d.Close(t.Context()))

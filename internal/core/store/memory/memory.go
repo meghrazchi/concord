@@ -150,6 +150,10 @@ type view struct {
 type Store struct {
 	view
 	rw sync.RWMutex
+
+	// egress is the platform egress inventory (not tenant data, never
+	// part of a transaction).
+	egress egressTable
 }
 
 var (
@@ -165,6 +169,7 @@ var (
 	_ ports.UsageStore         = (*Store)(nil)
 	_ ports.DNSConnectionStore = (*Store)(nil)
 	_ ports.RetentionStore     = (*Store)(nil)
+	_ ports.EgressStore        = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
 )

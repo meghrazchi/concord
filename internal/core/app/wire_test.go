@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -365,4 +366,47 @@ func TestWireRunsTheBodyPurge(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, d.Close(context.Background())) })
 	_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+func TestWireReputation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	inv := dir + "/inventory.json"
+	require.NoError(t, os.WriteFile(inv, []byte(`{"schedule": {"daily_caps": [5, 10]},
+		"ips": [{"ip": "192.0.2.10", "pool": "probation", "hostname": "pr1.mta.example.net"}]}`), 0o600))
+	cfg := memoryConfig()
+	cfg.EgressInventoryFile = inv
+	cfg.ReputationHalfOpenHourlyLimit = 7
+	core, _ := wired(t, cfg)
+	require.NotNil(t, core.Reputation)
+	require.NotNil(t, core.Warmup)
+	assert.Equal(t, 7, core.Reputation.Config().HalfOpenHourlyLimit)
+	assert.Equal(t, []int{5, 10}, core.Warmup.Schedule().DailyCaps)
+	_, _, err := core.Warmup.DailyCap(t.Context(), model.PoolProbation)
+	require.ErrorIs(t, err, model.ErrUnavailable, "fail closed until the declared inventory is synced")
+
+	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
+	require.Eventually(t, func() bool {
+		c, limited, err := core.Warmup.DailyCap(t.Context(), model.PoolProbation)
+		return err == nil && limited && c == 5
+	}, 5*time.Second, 10*time.Millisecond, "the reputation loop syncs the inventory")
+	require.NoError(t, stop(t.Context()))
+
+	for name, content := range map[string]string{"missing": "", "invalid": `{"ips": [{"ip": "x"}]}`} {
+		bad := memoryConfig()
+		bad.EgressInventoryFile = dir + "/" + name + ".json"
+		if content != "" {
+			require.NoError(t, os.WriteFile(bad.EgressInventoryFile, []byte(content), 0o600))
+		}
+		d, err := app.Build(t.Context(), bad, nil)
+		require.NoError(t, err)
+		_, err = app.Wire(bad, d, logging.New(io.Discard, logging.Options{}))
+		require.ErrorContains(t, err, "CONCORD_EGRESS_INVENTORY_FILE", name)
+		require.NoError(t, d.Close(t.Context()))
+	}
+
+	none, _ := wired(t, memoryConfig())
+	_, limited, err := none.Warmup.DailyCap(t.Context(), model.PoolTx)
+	require.NoError(t, err)
+	assert.False(t, limited, "no inventory: no warmup caps")
 }

@@ -136,6 +136,8 @@ type env struct {
 	sups    *fakeSuppressions
 	limiter ports.RateLimiter
 	scanner *fakeScanner
+	rep     *fakeReputation
+	warmup  *fakeWarmup
 	clock   *clock.Manual
 	cfg     policy.Config
 }
@@ -151,17 +153,24 @@ func newEnv() *env {
 		sups:    &fakeSuppressions{list: map[string]bool{}},
 		limiter: ratememory.New(clk),
 		scanner: &fakeScanner{res: ports.ScanResult{Clean: true}},
+		rep:     &fakeReputation{breakers: map[string]model.Breaker{}},
+		warmup:  &fakeWarmup{},
 		clock:   clk,
 	}
 }
 
 func (e *env) engine(t *testing.T) *policy.Engine {
 	t.Helper()
-	en, err := policy.New(policy.Deps{
-		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
-	}, e.cfg, e.clock)
+	en, err := policy.New(e.deps(), e.cfg, e.clock)
 	require.NoError(t, err)
 	return en
+}
+
+func (e *env) deps() policy.Deps {
+	return policy.Deps{
+		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
+		Reputation: e.rep, Warmup: e.warmup,
+	}
 }
 
 func principal() model.Principal {
@@ -196,7 +205,8 @@ func TestGateOrder(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{
 		"binding", "domain", "alignment", "scope", "compliance", "suppression",
-		"trust_tier", "scan", "mcp_budget", "probation", "hourly_rate", "daily_quota",
+		"trust_tier", "breaker", "scan", "mcp_budget", "breaker_probe", "probation", "hourly_rate", "daily_quota",
+		"anomaly", "warmup",
 	}, newEnv().engine(t).Gates())
 }
 
@@ -563,9 +573,9 @@ func TestGateMetrics(t *testing.T) {
 	e := newEnv()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
 	e.sups.list["bob@example.net"] = true
-	en, err := policy.New(policy.Deps{
-		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner, Meter: meter,
-	}, e.cfg, e.clock)
+	deps := e.deps()
+	deps.Meter = meter
+	en, err := policy.New(deps, e.cfg, e.clock)
 	require.NoError(t, err)
 	_, err = en.Evaluate(t.Context(), input())
 	require.NoError(t, err)
@@ -642,10 +652,9 @@ func TestDegradedDomain(t *testing.T) {
 			d.Status = model.DomainDegradedDNS
 			e.domains.byID[domID] = d
 			e.domains.checks = map[model.DomainID][]model.DNSCheck{domID: tc.checks}
-			en, err := policy.New(policy.Deps{
-				Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
-				Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"),
-			}, e.cfg, e.clock)
+			deps := e.deps()
+			deps.Meter = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+			en, err := policy.New(deps, e.cfg, e.clock)
 			require.NoError(t, err)
 			dec, err := en.Evaluate(t.Context(), input())
 			if tc.block != "" {
@@ -743,14 +752,38 @@ func TestComplianceGatePlatformUnsubscribe(t *testing.T) {
 	}
 }
 
+// TestEngineWiresPlatformUnsubscribe: marketing mail without its own
+// unsubscribe headers passes the compliance gate when the platform adds
+// them, and still passes every later gate, so the reputation gates hold
+// it like any other message.
 func TestEngineWiresPlatformUnsubscribe(t *testing.T) {
 	t.Parallel()
-	e, in := newEnv(), input()
-	in.Stream = model.StreamMarketing
-	en, err := policy.New(policy.Deps{
-		Organizations: e.orgs, Domains: e.domains, Suppressions: e.sups, Limiter: e.limiter, Scanner: e.scanner,
-	}, policy.Config{PlatformUnsubscribe: true}, clock.NewManual(t0))
+	newEngine := func(e *env) *policy.Engine {
+		en, err := policy.New(e.deps(), policy.Config{PlatformUnsubscribe: true}, clock.NewManual(t0))
+		require.NoError(t, err)
+		return en
+	}
+	marketing := func() policy.Input {
+		in := input()
+		in.Stream = model.StreamMarketing
+		return in
+	}
+
+	e := newEnv()
+	d, err := newEngine(e).Evaluate(t.Context(), marketing())
 	require.NoError(t, err)
-	_, err = en.Evaluate(t.Context(), in)
-	require.NoError(t, err)
+	assert.Equal(t, 2, d.AcceptedCount())
+	assert.Equal(t, 1, e.rep.admitCall, "the anomaly gate counted the message")
+	assert.NotEmpty(t, e.warmup.pools, "the warmup gate saw the message")
+
+	e = newEnv()
+	e.rep.breakers[model.OrgSubject(orgID, model.StreamMarketing).Key()] =
+		openBreaker(model.OrgSubject(orgID, model.StreamMarketing), model.CauseComplaintRate, t0.Add(time.Hour), false)
+	_, err = newEngine(e).Evaluate(t.Context(), marketing())
+	requireReason(t, err, reason.SendingPaused)
+
+	e = newEnv()
+	e.warmup.limited = true
+	_, err = newEngine(e).Evaluate(t.Context(), marketing())
+	requireReason(t, err, reason.RateLimited)
 }

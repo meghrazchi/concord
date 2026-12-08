@@ -73,9 +73,14 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases",
 }
 
-// platformTables are the identity tables without org_id, reached only by
-// concord_identity (no row-level security, not granted to concord_app).
-var platformTables = []string{"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users"}
+// platformTables are the tables without org_id that concord_app is not
+// granted at all (no row-level security): the identity tables, reached
+// only by concord_identity, and the egress inventory, reached only
+// through concord_platform's SECURITY DEFINER functions.
+var platformTables = []string{
+	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users",
+	"egress_ips", "ip_warmup_daily",
+}
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
 	t.Parallel()

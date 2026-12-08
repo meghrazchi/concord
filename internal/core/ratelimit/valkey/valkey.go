@@ -316,6 +316,17 @@ func (l *Limiter) Allow(ctx context.Context, key string, limit ports.RateLimit, 
 	return d, nil
 }
 
+// Run calls fn with the limiter's client under the same call timeout and
+// failure breaker as Allow, so other Valkey-backed core drivers (the
+// reputation store) share one connection pool and fail closed together.
+// Errors from fn are model.ErrUnavailable unless the caller's ctx ended.
+func (l *Limiter) Run(ctx context.Context, fn func(ctx context.Context, c vk.Client) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("ratelimit valkey: %w", err)
+	}
+	return l.do(ctx, fn)
+}
+
 // Ping implements ports.Pinger. It runs the rate-limit script on HealthKey,
 // so it checks the write path, and it neither waits for nor feeds the
 // breaker (see the package doc).

@@ -10,10 +10,13 @@
 // remaining gates are skipped and no quota is consumed.
 //
 // The limiter cannot give units back, so every gate that spends nothing
-// (trust tier, scan) runs before the first limiter call, and the limiters run
-// from the narrowest to the widest: MCP credential budget, probation cap,
-// organization hourly rate, organization daily quota. A refusal by one of
-// them leaves every wider counter untouched. Gates are
+// (trust tier, circuit breaker, scan) runs before the first limiter call,
+// and the limiters run from the narrowest to the widest: MCP credential
+// budget, half-open breaker rate, probation cap, organization hourly rate,
+// organization daily quota, then the organization's volume (anomaly
+// detector) and the egress pool's warmup cap, which the whole platform
+// shares and must not be spent by a message another gate refuses. A
+// refusal by one of them leaves every wider counter untouched. Gates are
 // deterministic given their dependencies and fail closed: a dependency error
 // is an UNAVAILABLE rejection, never a pass.
 package policy
@@ -39,9 +42,10 @@ import (
 
 // Defaults for Config.
 const (
-	DefaultOrgHourlyLimit    = 10000
-	DefaultMCPHourlyBudget   = 100
-	DefaultProbationDailyCap = 100
+	DefaultOrgHourlyLimit      = 10000
+	DefaultMCPHourlyBudget     = 100
+	DefaultProbationDailyCap   = 100
+	DefaultHalfOpenHourlyLimit = 100
 )
 
 // Config holds the limits the gates enforce.
@@ -59,6 +63,9 @@ type Config struct {
 	// headers pass the compliance gate, because the delivery path adds the
 	// platform's one-click headers (ComplianceGate).
 	PlatformUnsubscribe bool
+	// HalfOpenHourlyLimit is the number of recipients per hour a subject
+	// whose circuit breaker is half-open may send to.
+	HalfOpenHourlyLimit int
 }
 
 func (c Config) withDefaults() Config {
@@ -70,6 +77,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.ProbationDailyCap <= 0 {
 		c.ProbationDailyCap = DefaultProbationDailyCap
+	}
+	if c.HalfOpenHourlyLimit <= 0 {
+		c.HalfOpenHourlyLimit = DefaultHalfOpenHourlyLimit
 	}
 	return c
 }
@@ -109,6 +119,10 @@ type Deps struct {
 	Limiter ports.RateLimiter
 	// Scanner scans the message content.
 	Scanner ports.Scanner
+	// Reputation reads circuit breakers and counts the volume.
+	Reputation ReputationReader
+	// Warmup reports the egress warmup caps.
+	Warmup WarmupCaps
 	// Meter records gate outcomes; optional (nil records nothing).
 	Meter metric.Meter
 }
@@ -194,6 +208,9 @@ type Evaluation struct {
 	Warnings []Warning
 	// refused maps refused recipients to their reason.
 	refused map[string]reason.Reason
+	// throttled are the subjects whose breaker is half-open (set by
+	// BreakerGate for BreakerProbeGate).
+	throttled []model.ReputationSubject
 }
 
 // Warn records a non-blocking condition once.
@@ -243,7 +260,7 @@ type Engine struct {
 // New returns an engine with the standard gates in their documented order.
 func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 	if deps.Organizations == nil || deps.Domains == nil || deps.Suppressions == nil ||
-		deps.Limiter == nil || deps.Scanner == nil || clk == nil {
+		deps.Limiter == nil || deps.Scanner == nil || deps.Reputation == nil || deps.Warmup == nil || clk == nil {
 		return nil, errors.New("policy: every dependency is required")
 	}
 	cfg = cfg.withDefaults()
@@ -274,11 +291,15 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 		ComplianceGate{PlatformUnsubscribe: cfg.PlatformUnsubscribe},
 		SuppressionGate{Suppressions: deps.Suppressions},
 		TrustTierGate{},
+		BreakerGate{Reputation: deps.Reputation},
 		ScanGate{Scanner: deps.Scanner},
 		MCPBudgetGate{Limiter: deps.Limiter, Budget: cfg.MCPHourlyBudget},
+		BreakerProbeGate{Limiter: deps.Limiter, HourlyLimit: cfg.HalfOpenHourlyLimit},
 		ProbationGate{Limiter: deps.Limiter, DailyCap: cfg.ProbationDailyCap},
 		HourlyRateGate{Limiter: deps.Limiter, HourlyLimit: cfg.OrgHourlyLimit},
 		DailyQuotaGate{Limiter: deps.Limiter},
+		AnomalyGate{Reputation: deps.Reputation},
+		WarmupGate{Warmup: deps.Warmup, Limiter: deps.Limiter},
 	}}, nil
 }
 
