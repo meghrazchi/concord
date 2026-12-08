@@ -1,7 +1,7 @@
 {
   "uid": "concord-smtp",
   "title": "Concord / SMTP submission",
-  "description": "SMTP submission (465/587): transactions, AUTH, connection caps.",
+  "description": "SMTP submission (465/587): transactions, AUTH, connection caps, PROXY protocol headers.",
   "tags": [
     "concord",
     "golden-signals"
@@ -304,7 +304,7 @@
     {
       "type": "row",
       "collapsed": false,
-      "title": "Saturation (Go runtime)",
+      "title": "PROXY protocol",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -315,17 +315,15 @@
       "panels": []
     },
     {
-      "type": "stat",
+      "type": "timeseries",
       "id": 10,
       "targets": [
         {
-          "expr": "sum(up{job=\"concord-smtp\"})",
-          "instant": true,
-          "legendFormat": "up",
-          "range": false
+          "expr": "sum by (result) (rate(concord_smtp_proxy_headers_total[$__rate_interval]))",
+          "legendFormat": "{{result}}"
         }
       ],
-      "title": "Instances up",
+      "title": "PROXY headers by result",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -334,51 +332,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 6,
+        "w": 12,
         "x": 0,
-        "y": 19
-      },
-      "repeatDirection": "h",
-      "options": {
-        "graphMode": "area",
-        "colorMode": "value",
-        "justifyMode": "auto",
-        "textMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false,
-        "reduceOptions": {
-          "calcs": []
-        },
-        "percentChangeColorMode": "standard",
-        "orientation": ""
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      }
-    },
-    {
-      "type": "timeseries",
-      "id": 11,
-      "targets": [
-        {
-          "expr": "process_resident_memory_bytes{job=\"concord-smtp\"}",
-          "legendFormat": "{{instance}}"
-        }
-      ],
-      "title": "Resident memory",
-      "description": "",
-      "transparent": false,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 6,
         "y": 19
       },
       "repeatDirection": "h",
@@ -396,7 +351,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
+          "unit": "ops",
           "custom": {}
         },
         "overrides": []
@@ -404,14 +359,14 @@
     },
     {
       "type": "timeseries",
-      "id": 12,
+      "id": 11,
       "targets": [
         {
-          "expr": "rate(process_cpu_seconds_total{job=\"concord-smtp\"}[$__rate_interval])",
-          "legendFormat": "{{instance}}"
+          "expr": "sum(rate(concord_smtp_proxy_headers_total{result=~\"missing|invalid|timeout|overload\"}[$__rate_interval])) / sum(rate(concord_smtp_proxy_headers_total[$__rate_interval]))",
+          "legendFormat": "closed"
         }
       ],
-      "title": "CPU",
+      "title": "Connections closed at the header",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -420,7 +375,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 6,
+        "w": 12,
         "x": 12,
         "y": 19
       },
@@ -446,8 +401,152 @@
       }
     },
     {
-      "type": "timeseries",
+      "type": "row",
+      "collapsed": false,
+      "title": "Saturation (Go runtime)",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "id": 12,
+      "panels": []
+    },
+    {
+      "type": "stat",
       "id": 13,
+      "targets": [
+        {
+          "expr": "sum(up{job=\"concord-smtp\"})",
+          "instant": true,
+          "legendFormat": "up",
+          "range": false
+        }
+      ],
+      "title": "Instances up",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "options": {
+        "graphMode": "area",
+        "colorMode": "value",
+        "justifyMode": "auto",
+        "textMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "reduceOptions": {
+          "calcs": []
+        },
+        "percentChangeColorMode": "standard",
+        "orientation": ""
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 14,
+      "targets": [
+        {
+          "expr": "process_resident_memory_bytes{job=\"concord-smtp\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "title": "Resident memory",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 15,
+      "targets": [
+        {
+          "expr": "rate(process_cpu_seconds_total{job=\"concord-smtp\"}[$__rate_interval])",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "title": "CPU",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 28
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 16,
       "targets": [
         {
           "expr": "go_goroutines{job=\"concord-smtp\"}",
@@ -465,7 +564,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 19
+        "y": 28
       },
       "repeatDirection": "h",
       "options": {

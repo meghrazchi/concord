@@ -80,7 +80,7 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `core-degraded.md` | Mail Core error rate or latency SLO burn, `ConcordAPIAvailabilityBurn`, `ConcordAPILatencyBurn`, `ConcordProbeAPIFailing` |
 | `delivery-queue.md` | `ConcordWorkerCoreErrors`, `ConcordOutboxRelayGivingUp`, `ConcordDeliveryDeadLettered`, delivery and outbox SLO burns: restore the core, replay dead letters |
 | `webhook-dispatch.md` | `ConcordWebhookDispatchErrors`, `ConcordWebhookDispatchBurn`: endpoint lookups or signing secrets failing inside Concord |
-| `smtp-submission.md` | `ConcordSMTPSubmissionBurn`, `ConcordProbeSMTPFailing`, AUTH failure spikes, connection caps |
+| `smtp-submission.md` | `ConcordSMTPSubmissionBurn`, `ConcordProbeSMTPFailing`, `ConcordSMTPProxyHeadersRejected`, `ConcordSMTPProxyHeaderFailures`, AUTH failure spikes, connection caps |
 | `mcp-degraded.md` | `ConcordMCPToolAvailabilityBurn`, `ConcordProbeMCPFailing` |
 | `dkim-rotation.md` | `ConcordDKIMRotationFailing`, `ConcordDKIMRotationPublishFailing` |
 | `background-jobs.md` | `ConcordReputationErrors`, `ConcordBodyPurgeFailing`, `ConcordUsageMeteringFailing` |

@@ -24,7 +24,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [core-degraded.md](./core-degraded.md) | P1 | Mail Core availability or latency SLO burn |
 | [delivery-queue.md](./delivery-queue.md) | P1/P2 | Core errors from the worker, outbox give-ups, dead letters, slow handoff |
 | [webhook-dispatch.md](./webhook-dispatch.md) | P2/P3 | Webhook deliveries failing inside Concord |
-| [smtp-submission.md](./smtp-submission.md) | P1/P3 | SMTP submission 4xx, failing probe, AUTH spikes, connection caps |
+| [smtp-submission.md](./smtp-submission.md) | P1/P3 | SMTP submission 4xx, failing probe, AUTH spikes, connection caps, rejected PROXY headers |
 | [mcp-degraded.md](./mcp-degraded.md) | P2 | Tool calls failing server-side, failing MCP probe |
 | [dkim-rotation.md](./dkim-rotation.md) | P2/P3 | DKIM key rotation failing |
 | [background-jobs.md](./background-jobs.md) | P2/P3 | Reputation, body purge or usage metering jobs failing |

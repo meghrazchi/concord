@@ -123,7 +123,7 @@ func All() []Spec {
 		},
 		{
 			UID: "concord-smtp", Title: "Concord / SMTP submission", Tags: []string{"concord", "golden-signals"},
-			Description: "SMTP submission (465/587): transactions, AUTH, connection caps.",
+			Description: "SMTP submission (465/587): transactions, AUTH, connection caps, PROXY protocol headers.",
 			Rows: []Row{
 				{Title: "Rate, errors, duration", Panels: []Panel{
 					{Title: "Messages by reply class", Unit: "ops", Queries: []Query{q("sum by (code_class) (rate(concord_smtp_messages_total[$__rate_interval]))", "{{code_class}}")}},
@@ -134,6 +134,10 @@ func All() []Spec {
 					{Title: "Active sessions", Unit: "short", Queries: []Query{q("sum(concord_smtp_sessions_active)", "sessions")}},
 					{Title: "Connections refused at the caps", Unit: "ops", Queries: []Query{q("sum(rate(concord_smtp_connections_rejected_total[$__rate_interval]))", "refused")}},
 					{Title: "AUTH results", Unit: "ops", Queries: []Query{q("sum by (result) (rate(concord_smtp_auth_total[$__rate_interval]))", "{{result}}")}},
+				}},
+				{Title: "PROXY protocol", Panels: []Panel{
+					{Title: "PROXY headers by result", Unit: "ops", Queries: []Query{q("sum by (result) (rate(concord_smtp_proxy_headers_total[$__rate_interval]))", "{{result}}")}},
+					{Title: "Connections closed at the header", Unit: "percentunit", Queries: []Query{q(`sum(rate(concord_smtp_proxy_headers_total{result=~"missing|invalid|timeout|overload"}[$__rate_interval])) / sum(rate(concord_smtp_proxy_headers_total[$__rate_interval]))`, "closed")}},
 				}},
 				runtimeRow("concord-smtp"),
 			},
