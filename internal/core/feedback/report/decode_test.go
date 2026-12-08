@@ -115,6 +115,8 @@ func TestDecodeRefuses(t *testing.T) {
 		{"zip encrypted", encryptedZip(t, xml)},
 		{"zip unsupported method", methodZip(t, xml)},
 		{"zip corrupt", []byte("PK\x03\x04garbage")},
+		{"zip entry header missing", badHeaderOffsetZip(t, xml)},
+		{"zip entry crc mismatch", badCRCZip(t, xml)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,4 +126,33 @@ func TestDecodeRefuses(t *testing.T) {
 			assert.Nil(t, got)
 		})
 	}
+}
+
+// centralEntry returns the offset of the first central directory entry.
+func centralEntry(t *testing.T, b []byte) int {
+	t.Helper()
+	i := bytes.Index(b, []byte("PK\x01\x02"))
+	require.Positive(t, i)
+	return i
+}
+
+// badHeaderOffsetZip is a valid archive whose central directory points
+// its one entry at a local header that is not there, so opening the entry
+// fails although the directory reads.
+func badHeaderOffsetZip(t *testing.T, body []byte) []byte {
+	t.Helper()
+	b := zipOf(t, zipEntry{name: "r.xml", body: body, method: zip.Store})
+	i := centralEntry(t, b)
+	binary.LittleEndian.PutUint32(b[i+42:], 1) // local header offset
+	return b
+}
+
+// badCRCZip is a stored archive whose recorded CRC-32 (central directory
+// and local header) does not match its content.
+func badCRCZip(t *testing.T, body []byte) []byte {
+	t.Helper()
+	b := zipOf(t, zipEntry{name: "r.xml", body: body, method: zip.Store})
+	binary.LittleEndian.PutUint32(b[14:], 0xdeadbeef)
+	binary.LittleEndian.PutUint32(b[centralEntry(t, b)+16:], 0xdeadbeef)
+	return b
 }

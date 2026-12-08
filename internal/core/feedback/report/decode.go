@@ -95,12 +95,11 @@ func gunzip(raw []byte) ([]byte, error) {
 		return nil, model.Invalid("data", "is not a valid gzip stream")
 	}
 	zr.Multistream(false)
+	// readBounded read the member to io.EOF, which verifies its CRC-32
+	// and size; Close then only reports that same, nil, state.
 	out, err := readBounded(zr)
 	if err != nil {
 		return nil, err
-	}
-	if err := zr.Close(); err != nil {
-		return nil, model.Invalid("data", "is not a valid gzip stream")
 	}
 	// bytes.Reader is an io.ByteReader, so gzip read from it directly:
 	// what is left is what followed the member.
@@ -134,9 +133,10 @@ func unzip(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, model.Invalid("data", "is not a valid zip archive")
 	}
+	// A file read to io.EOF has had its CRC-32 and size checked, and
+	// closing an archive entry read from memory releases nothing, so a
+	// Close error cannot follow a successful read.
 	out, err := readBounded(rc)
-	if cerr := rc.Close(); err == nil && cerr != nil {
-		return nil, model.Invalid("data", "is not a valid zip archive")
-	}
+	_ = rc.Close() //nolint:gosec // G104: see above, no error can follow a full read
 	return out, err
 }

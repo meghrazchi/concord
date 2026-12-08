@@ -498,3 +498,81 @@ func TestPurgerRun(t *testing.T) {
 		assert.Zero(t, n, "the loop purged it")
 	})
 }
+
+// failingFeedback fails the one FeedbackStore read named by fail.
+type failingFeedback struct {
+	ports.FeedbackStore
+	fail string
+}
+
+func (f failingFeedback) FeedbackStats(ctx context.Context, org model.OrgID, kind model.ReportKind, q model.FeedbackQuery, n int) (int64, []string, error) {
+	if f.fail == "stats" {
+		return 0, nil, model.ErrUnavailable
+	}
+	return f.FeedbackStore.FeedbackStats(ctx, org, kind, q, n)
+}
+
+func (f failingFeedback) DMARCDays(ctx context.Context, org model.OrgID, q model.FeedbackQuery) ([]model.DMARCRow, error) {
+	if f.fail == "days" {
+		return nil, model.ErrUnavailable
+	}
+	return f.FeedbackStore.DMARCDays(ctx, org, q)
+}
+
+func (f failingFeedback) DMARCSources(ctx context.Context, org model.OrgID, q model.FeedbackQuery, perDay int) ([]model.DMARCRow, error) {
+	if f.fail == "sources" {
+		return nil, model.ErrUnavailable
+	}
+	return f.FeedbackStore.DMARCSources(ctx, org, q, perDay)
+}
+
+func (f failingFeedback) TLSResults(ctx context.Context, org model.OrgID, q model.FeedbackQuery) ([]model.TLSRow, error) {
+	if f.fail == "tls" {
+		return nil, model.ErrUnavailable
+	}
+	return f.FeedbackStore.TLSResults(ctx, org, q)
+}
+
+// failingReads runs tenant transactions on the memory store with one
+// feedback read failing.
+type failingReads struct {
+	st   *memory.Store
+	fail string
+}
+
+func (f failingReads) InTenantTx(ctx context.Context, org model.OrgID, fn func(context.Context, ports.Stores) error) error {
+	return f.st.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
+		tx.Feedback = failingFeedback{FeedbackStore: tx.Feedback, fail: f.fail}
+		return fn(ctx, tx)
+	})
+}
+
+// TestSummaryStoreErrors: a failing read fails the summary with the
+// store's error (retryable) instead of returning a partial summary.
+func TestSummaryStoreErrors(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, feedback.Config{})
+	d := f.domain(t, "acme.example")
+	p := principal(d, model.ScopeAnalyticsRead)
+	for _, fail := range []string{"stats", "days", "sources", "tls"} {
+		svc, err := feedback.New(feedback.Deps{
+			Tx: failingReads{st: f.store, fail: fail}, Domains: f.store, Tokens: f.tokens, IDs: idgen.New(f.clk), Clock: f.clk,
+		}, feedback.Config{})
+		require.NoError(t, err)
+		if fail == "tls" || fail == "stats" {
+			s, err := svc.TLSSummary(t.Context(), p, d.ID, 7)
+			require.ErrorIs(t, err, model.ErrUnavailable, fail)
+			assert.Empty(t, s.DomainName, "no partial summary")
+		}
+		if fail != "tls" {
+			s, err := svc.DMARCSummary(t.Context(), p, d.ID, 7)
+			require.ErrorIs(t, err, model.ErrUnavailable, fail)
+			assert.Empty(t, s.DomainName, "no partial summary")
+		}
+	}
+	// An unknown domain of the caller's own organization.
+	_, err := f.svc.TLSSummary(t.Context(), p, "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2Z", 7)
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = f.svc.TLSSummary(t.Context(), p, d.ID, 401)
+	require.ErrorIs(t, err, model.ErrInvalid)
+}
