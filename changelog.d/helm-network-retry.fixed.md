@@ -1,0 +1,1 @@
+- The Helm checks retry an upstream chart download that fails with a transient network error (a reset connection, a timeout, a DNS failure, HTTP 429 or 5xx), so one dropped connection no longer fails CI. A missing chart or a render error still fails at once.

@@ -28,7 +28,9 @@ entries="$(awk '
 
 bad=0
 while read -r name repo chart ver; do
-  if out="$("$helm" show chart --repo "$repo" "$chart" --version "$ver" 2>&1)"; then
+  # A dropped connection is retried, so only a source that stays
+  # unreachable or a chart it no longer serves is reported.
+  if out="$("$root/scripts/retry-network.sh" "$helm" show chart --repo "$repo" "$chart" --version "$ver" 2>&1)"; then
     echo "ok: ${name%:} $chart $ver ($repo)"
   else
     echo "!! ${name%:} $chart $ver cannot be downloaded from $repo: $(tail -1 <<<"$out")" >&2
