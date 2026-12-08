@@ -18,7 +18,8 @@
 //
 // The postgres drivers share one connection pool configured by
 // CONCORD_DATABASE_URL and CONCORD_DATABASE_*; the schema is applied
-// separately by "concord-core migrate" as concord_migrator. The valkey rate
+// separately by "concord-core migrate" as concord_migrator, which loads only
+// MigrateConfig (migrate.go), not this configuration. The valkey rate
 // limiter is configured by CONCORD_VALKEY_*; in prod it must use TLS
 // (valkeys://) and a password.
 //
@@ -1274,6 +1275,9 @@ func Main(ctx context.Context, opts Options) int {
 	loadOpts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": ServiceName})}
 	if p.Environ != nil {
 		loadOpts = append(loadOpts, config.WithEnvironment(p.Environ))
+	}
+	if len(opts.Args) > 0 && opts.Args[0] == "migrate" {
+		return mainMigrate(ctx, p, loadOpts, opts.Args[1:])
 	}
 	if err := config.Load(&cfg, loadOpts...); err != nil {
 		return service.ReportConfigError(p, err)

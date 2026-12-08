@@ -18,6 +18,7 @@ type metrics struct {
 	auths    metric.Int64Counter
 	messages metric.Int64Counter
 	duration metric.Float64Histogram
+	proxy    metric.Int64Counter
 }
 
 func newMetrics(m metric.Meter) *metrics {
@@ -51,7 +52,16 @@ func newMetrics(m metric.Meter) *metrics {
 	if err != nil {
 		duration = noop.Float64Histogram{}
 	}
-	return &metrics{sessions: sessions, rejects: rejects, auths: auths, messages: messages, duration: duration}
+	proxy, err := m.Int64Counter("concord_smtp_proxy_headers_total",
+		metric.WithDescription("PROXY protocol headers from trusted load balancers by result."))
+	if err != nil {
+		proxy = noop.Int64Counter{}
+	}
+	return &metrics{sessions: sessions, rejects: rejects, auths: auths, messages: messages, duration: duration, proxy: proxy}
+}
+
+func (m *metrics) proxyHeader(result string) {
+	m.proxy.Add(context.Background(), 1, metric.WithAttributes(attribute.String("result", result)))
 }
 
 func (m *metrics) session(delta int64) {

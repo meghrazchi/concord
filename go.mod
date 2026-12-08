@@ -1,6 +1,6 @@
 module github.com/meghrazchi/concord
 
-go 1.26.0
+go 1.26.9
 
 toolchain go1.26.11
 
@@ -39,6 +39,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
+	github.com/pires/go-proxyproto v0.16.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1

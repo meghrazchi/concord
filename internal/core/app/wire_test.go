@@ -217,7 +217,7 @@ func TestCommands(t *testing.T) {
 
 	code, _, errOut = runCmd(t, nil, "migrate")
 	assert.Equal(t, 2, code)
-	assert.Contains(t, errOut, "CONCORD_DATABASE_URL is required")
+	assert.Contains(t, errOut, "CONCORD_DATABASE_URL: is required")
 
 	code, _, errOut = runCmd(t, map[string]string{"CONCORD_DATABASE_URL": unreachable}, "migrate", "up")
 	assert.Equal(t, service.ExitRuntime, code)

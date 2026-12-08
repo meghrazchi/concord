@@ -14,11 +14,13 @@
 //
 // Connection limits: a global cap and a per-client-IP cap at accept (421),
 // a deadline and a command budget before AUTH (421), and a per-credential
-// cap on authenticated connections (454). The per-IP limits and the AUTH
-// lockout see the TCP peer address; the server does not speak the PROXY
-// protocol, so it must run behind a load balancer that preserves client
-// source addresses (Kubernetes externalTrafficPolicy: Local), otherwise
-// every client shares one address and one bad client locks out the rest.
+// cap on authenticated connections (454). The per-IP limits, the AUTH
+// lockout and the logs see the client address: the TCP peer, or, for a peer
+// in Options.ProxyTrustedCIDRs (CONCORD_SMTP_PROXY_TRUSTED_CIDRS), the
+// source of the PROXY protocol v1/v2 header that peer must send (proxy.go).
+// Peers outside those prefixes are never parsed as PROXY, so a client cannot
+// choose its own address. Without either, behind source NAT every client
+// shares one address and one bad client locks out the rest.
 //
 // Known limit of the smuggling defense: go-smtp removes the leading dot of
 // a DATA line before the line scanner sees the bytes, and drops the CR of a

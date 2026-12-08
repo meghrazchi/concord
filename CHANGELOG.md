@@ -62,6 +62,8 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - Client-side envelope encryption of stored message content (`internal/core/blob/envelope`, ADR-011): a fresh AES-256-GCM data key per blob, wrapped by the key manager with associated data bound to the organization and the blob key, and chunked (64 KiB) so reads stream. The s3 driver requires `CONCORD_KEYS_DRIVER`; server-side encryption can be requested on top.
 - SeaweedFS (`weed server -s3`) in the local stack; `CONCORD_DEV_BLOB_DRIVER=s3 make dev` stores content there (the default stays `postgres`). Helm examples for the S3 variables and credentials.
 - The edge role's per-address rate limit is shared by every replica through Valkey (`CONCORD_VALKEY_URL` and `CONCORD_VALKEY_POOL_SIZE`, `_TIMEOUT`, `_DIAL_TIMEOUT` on the edge; required when `CONCORD_ENV=prod`). When Valkey fails, each replica falls back to its own limiter and counts it in `concord_edge_ratelimit_fallback_total{reason}`; Valkey health is an advisory readiness check. The edge's NetworkPolicy gains egress to Valkey (`edge.networkPolicy.valkeyName`, `valkeyNamespace`, `valkeyPort`).
+- PROXY protocol v1/v2 on the `concord-smtp` listeners (docs/SMTP.md §8, THREAT_MODEL T39): with `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` set (off by default), connections from those load balancer addresses must open with a valid header within `CONCORD_SMTP_PROXY_HEADER_TIMEOUT` (default `5s`) or are closed; other peers are never parsed. The client address from the header feeds the per-IP cap, the AUTH lockout and logs. Metric `concord_smtp_proxy_headers_total{result}`. Parsing by `github.com/pires/go-proxyproto`.
+- `CONCORD_MIGRATE_TIMEOUT` (default `30m`) bounds `concord-core migrate up`.
 
 ### Changed
 
@@ -74,6 +76,7 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 - The ComplianceGate accepts marketing mail without `List-Unsubscribe` headers when the platform adds them (`CONCORD_UNSUBSCRIBE_*` set); a half-set or wrong header is still refused. A marketing message that reaches delivery without any header configuration is bounced instead of sent.
 - `domain.Plan` takes the current time: the `_mta-sts` TXT carries the id of the policy in force.
 - Delivery of a message whose body is gone (purged by the retention job, or missing from the blob store) bounces its pending recipients at once with the detail "message content expired before delivery", in the outbox relay and in `DeliveryService`, instead of "delivery retries exhausted".
+- `concord-core migrate` loads only its own configuration (`CONCORD_DATABASE_URL`, `CONCORD_MIGRATE_TIMEOUT` and the base variables), so the PreSync migration Job no longer needs the core's KEKs, tokens, S3 or Valkey settings; a missing `CONCORD_DATABASE_URL` is now a configuration error (exit 2) naming the variable.
 
 ### Security
 

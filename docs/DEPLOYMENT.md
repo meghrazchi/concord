@@ -85,7 +85,18 @@ autoscaling:
 
 ## 5. Database migrations
 
-- `concordctl migrate up` runs as an Argo CD **PreSync** Job with the `concord_migrator` role (credentials from OpenBao via ESO).
+- `concord-core migrate up` runs as an Argo CD **PreSync** Job with the `concord_migrator` role (credentials from OpenBao via ESO).
+- The Job needs only these variables; the command reads no other core setting (no KEKs, service tokens, S3, Valkey or driver variables), so the Job's pod holds no secret besides the migrator's credentials:
+
+  | Variable | Required | Meaning |
+  | :--- | :--- | :--- |
+  | `CONCORD_DATABASE_URL` | yes | Connection string of `concord_migrator`. The password belongs in a mounted `PGPASSFILE` (or the URL); never logged |
+  | `CONCORD_ENV` | no (`dev`) | `prod` in production |
+  | `CONCORD_MIGRATE_TIMEOUT` | no (`30m`) | Budget of the whole run, including the wait for the advisory lock another run holds (at most 24h) |
+  | `CONCORD_LOG_LEVEL`, `CONCORD_SERVICE_NAME` | no | Logging, as for every service |
+  | `PGPASSFILE`, `PGSSLROOTCERT`, … | no | Standard libpq variables read by the driver |
+
+  A missing or invalid variable fails at once with exit status 2 and a message naming it (`CONCORD_DATABASE_URL: is required: …`); a database error exits with status 1.
 - Migrations must be **expand/contract**: release N adds, release N+1 removes. squawk blocks unsafe DDL in CI.
 - CloudNativePG continuous WAL archive goes to off-site object storage. Point-in-time restore into a scratch cluster is tested automatically **weekly** (`dr-drill` CronJob), asserting a restore time under 30 min. Backups and restore tests for every other stateful system are in [OPERATIONS.md §3](./OPERATIONS.md#3-backup-restore--disaster-recovery).
 
@@ -121,7 +132,7 @@ KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a ti
 | Quorums | One member per location for the control plane, NATS, OpenBao, and Valkey sentinels |
 | PostgreSQL | Primary and synchronous standby in the two German locations; asynchronous replica in Helsinki |
 | Node storage | Local server disk via a local-volume provisioner for databases, queues, and spools; `hcloud-csi` Volumes for SeaweedFS and observability stores |
-| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587, created by OpenTofu (`deploy/infra/modules/load-balancers`, targets: nodes labelled `ingress=true` on NodePorts 30443, 30465 and 30587 over the private Network) so their addresses survive a cluster rebuild; MX, IMAP, and POP3 directly on mail-node addresses. The HTTPS ingress reads the PROXY header and passes the client address to `concord-api` in `X-Forwarded-For`; `concord-api` believes it only from the addresses in `CONCORD_TRUSTED_PROXIES` (required in production) |
+| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587, created by OpenTofu (`deploy/infra/modules/load-balancers`, targets: nodes labelled `ingress=true` on NodePorts 30443, 30465 and 30587 over the private Network) so their addresses survive a cluster rebuild; MX, IMAP, and POP3 directly on mail-node addresses. The HTTPS ingress reads the PROXY header and passes the client address to `concord-api` in `X-Forwarded-For`; `concord-api` believes it only from the addresses in `CONCORD_TRUSTED_PROXIES` (required in production). `concord-smtp` reads the PROXY header itself, only from the addresses in `CONCORD_SMTP_PROXY_TRUSTED_CIDRS` ([SMTP.md §8](./SMTP.md#8-client-addresses-behind-the-load-balancer-proxy-protocol)); set it to the balancer's private address (not the node range) together with enabling the PROXY protocol on the 465 and 587 services |
 | CNI | Cilium, tunnel mode over the private Network, WireGuard on |
 | Talos image | Hetzner's public Talos ISO or an Image Factory snapshot, pinned by schematic ID in `deploy/infra` |
 | Egress | IPv4 only in v1; Floating IPs survive node replacement |
