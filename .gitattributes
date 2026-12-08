@@ -2,3 +2,9 @@
 *.sh text eol=lf
 gen/** linguist-generated=true
 **/db/*.sql.go linguist-generated=true
+# Tables that parallel branches only append rows to: merge both sides'
+# rows instead of conflicting (git's built-in union driver). Applies to
+# local merges and rebases; review the merged table for a row edited on
+# both sides, which union keeps twice.
+.claude/skills/failure-prevention/SKILL.md merge=union
+docs/THREAT_MODEL.md merge=union

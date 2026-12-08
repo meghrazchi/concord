@@ -41,6 +41,13 @@ edit() { sed -e "$2" "$1" >"$1.new" && mv "$1.new" "$1"; }
 fresh
 expect pass "the committed tree (with the drift check)"
 
+# A generator that cannot run is a tool failure, never reported as drift.
+fresh
+SLOTH=false expect fail "a generator that cannot run" "tool failure, not drift"
+if SLOTH=false "$script" 2>&1 | grep -qF "are stale"; then
+  echo "check-observability: a generator failure was reported as stale files" >&2; exit 1
+fi
+
 export OBS_SKIP_DRIFT=1 OBS_SKIP_COLLECTOR=1
 
 fresh
