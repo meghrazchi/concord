@@ -96,6 +96,7 @@ Parsing is bounded (nesting depth, part count, header and decoded sizes); a mess
 - ClamAV fails closed: scanner down → `451 4.3.0`. Infected mail is rejected (`554 5.7.1`) or, with `CONCORD_INBOX_VIRUS_ACTION=quarantine`, quarantined; infected mail is never posted to a route.
 - DMARC and TLS-RPT reports sent to `CONCORD_INBOX_REPORT_DOMAINS` are forwarded to the core's `FeedbackIngestService` ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)).
 - Logs and metrics carry no address (only a digest prefix and the domain), subject, body, URL or secret. Alerts and runbooks: [inbox-reconcile.md](./runbooks/inbox-reconcile.md), [inbox-hook.md](./runbooks/inbox-hook.md).
+- In a cluster the core reads `CONCORD_INBOX_TOKEN` from OpenBao `concord/shared/service-tokens` key `inbox`. There is no `concord-inbox` chart yet; it runs in the compose overlay only.
 - Not built yet: webmail, search indexing, autoconfig, app passwords, shared mailboxes, import, per-mailbox retention and the deletion grace period.
 
 ## 6. Webmail

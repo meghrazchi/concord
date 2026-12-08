@@ -303,7 +303,7 @@ externalSecrets:
       keys: {keks: keks}
     concord-core-service-tokens:
       remoteKey: concord/shared/service-tokens
-      keys: {worker: worker, console: console, edge: edge, reports: reports}
+      keys: {worker: worker, console: console, edge: edge, reports: reports, inbox: inbox}
     concord-core-keyrings:
       remoteKey: concord/core/keyrings
       keys: {verp: verp, unsubscribe: unsubscribe, reports: reports}
