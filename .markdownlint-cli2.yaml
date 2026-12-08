@@ -9,3 +9,6 @@ config:
 ignores:
   - "web/node_modules/**"
   - "CHANGELOG.md"
+# Lint only what Git tracks: tool caches in the tree (.terraform/ provider
+# downloads, node_modules) carry third-party Markdown.
+gitignore: true

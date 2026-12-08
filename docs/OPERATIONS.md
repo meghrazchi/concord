@@ -13,7 +13,7 @@ This guide covers what happens after deployment: who is paged, what they do, how
 | **P3** | Slow burn, capacity warning, certificate within 14 days of expiry | Ticket, handled in the next working day | Issue tracker |
 
 - Alerts come only from SLO burn rates (Sloth), the deliverability checks, and a short list of cause-based alerts in [SECURITY_AND_OBSERVABILITY.md Part II §4](../SECURITY_AND_OBSERVABILITY.md#4-golden-signals-prometheus-metrics--alerting-matrix). An alert without a `runbook_url` fails CI.
-- The rota, escalation policy, and alert routing are managed by OpenTofu (`deploy/infra/oncall/`). The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
+- The rota, escalation policy, and alert routing are managed by OpenTofu (`deploy/infra/oncall/`) once the paging vendor is chosen (bootstrap step 9); the module is created with that vendor's provider and does not exist yet. Until then the rota lives in the vendor's console and its export is attached to the bootstrap record. The rota needs at least four people for sustainable 24×7 cover; until then, P1 pages around the clock and P2 waits for business hours.
 - A dead-man's-switch alert fires continuously to an external heartbeat service. If the monitoring stack itself dies, the heartbeat service pages.
 
 ## 2. Incident process

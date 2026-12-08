@@ -176,7 +176,7 @@ func TestRealInventoryParses(t *testing.T) {
 	code, out, errOut := d.run("dnsbl", "--inventory", "../../deploy/kumomta/egress-inventory.json")
 	assert.Equal(t, ctl.ExitOK, code, errOut)
 	assert.Contains(t, out, "all checks passed")
-	assert.Contains(t, out, "192.0.2.10 (probation1.mail.example.net, pool probation) is on none of 3 lists")
+	assert.Contains(t, out, "192.0.2.10 (probation1.mail.concord.example, pool probation) is on none of 3 lists")
 }
 
 func TestDNSBL(t *testing.T) {

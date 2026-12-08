@@ -7,9 +7,9 @@
     ]
   },
   "ips": [
-    {"ip": "192.0.2.10", "pool": "probation", "hostname": "probation1.mail.example.net", "status": "warming"},
-    {"ip": "192.0.2.20", "pool": "tx", "hostname": "tx1.mail.example.net", "status": "active"},
-    {"ip": "192.0.2.21", "pool": "tx", "hostname": "tx2.mail.example.net", "status": "warming"},
-    {"ip": "192.0.2.30", "pool": "mkt", "hostname": "mkt1.mail.example.net", "status": "warming"}
+    {"ip": "192.0.2.10", "pool": "probation", "hostname": "probation1.mail.concord.example", "status": "warming"},
+    {"ip": "192.0.2.20", "pool": "tx", "hostname": "tx1.mail.concord.example", "status": "active"},
+    {"ip": "192.0.2.21", "pool": "tx", "hostname": "tx2.mail.concord.example", "status": "warming"},
+    {"ip": "192.0.2.30", "pool": "mkt", "hostname": "mkt1.mail.concord.example", "status": "warming"}
   ]
 }

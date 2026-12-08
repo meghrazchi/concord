@@ -121,17 +121,36 @@ KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a ti
 | Quorums | One member per location for the control plane, NATS, OpenBao, and Valkey sentinels |
 | PostgreSQL | Primary and synchronous standby in the two German locations; asynchronous replica in Helsinki |
 | Node storage | Local server disk via a local-volume provisioner for databases, queues, and spools; `hcloud-csi` Volumes for SeaweedFS and observability stores |
-| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587; MX, IMAP, and POP3 directly on mail-node addresses. The HTTPS ingress reads the PROXY header and passes the client address to `concord-api` in `X-Forwarded-For`; `concord-api` believes it only from the addresses in `CONCORD_TRUSTED_PROXIES` (required in production) |
+| Ingress | Hetzner Load Balancers (TCP + PROXY protocol) for 443, 465, and 587, created by OpenTofu (`deploy/infra/modules/load-balancers`, targets: nodes labelled `ingress=true` on NodePorts 30443, 30465 and 30587 over the private Network) so their addresses survive a cluster rebuild; MX, IMAP, and POP3 directly on mail-node addresses. The HTTPS ingress reads the PROXY header and passes the client address to `concord-api` in `X-Forwarded-For`; `concord-api` believes it only from the addresses in `CONCORD_TRUSTED_PROXIES` (required in production) |
 | CNI | Cilium, tunnel mode over the private Network, WireGuard on |
 | Talos image | Hetzner's public Talos ISO or an Image Factory snapshot, pinned by schematic ID in `deploy/infra` |
 | Egress | IPv4 only in v1; Floating IPs survive node replacement |
 | Second provider | Off-site backups, secondary MX, standby OpenBao, warm egress addresses. Nothing else |
 
+### Infrastructure as code (`deploy/infra`)
+
+| Path | Contents |
+| :--- | :--- |
+| `modules/network` | The private Network and the nodes' subnet in `eu-central` |
+| `modules/firewall` | Hetzner Cloud Firewalls by label: every node allows inbound only ICMP and, from `admin_cidrs`, the Talos (50000) and Kubernetes (6443) APIs; outbound only DNS, NTP, HTTP(S) and ICMP. The `mail` firewall adds inbound 25/465/587/993/995 and is the only place outbound 25 is allowed |
+| `modules/cluster` | Talos servers (three control planes, one per location, enforced by variable validation; workers; mail nodes tainted `concord.io/mail=true:NoSchedule`), spread placement groups, a private load balancer for the Kubernetes API, configuration applied over the Talos API and etcd bootstrap |
+| `modules/mail` | One Floating IPv4 per egress hostname of the inventory, assigned to a mail node and configured on its interface by a Talos patch; `hcloud_rdns` PTR = hostname = EHLO; PTR `<node>.<zone>` for each mail node |
+| `modules/load-balancers` | HTTPS and submission load balancers (PTR `smtp.<zone>` for submission) |
+| `modules/object-storage` | A versioned bucket with lifecycle rules (old versions expire, incomplete uploads after 7 days, optional object lock) |
+| `modules/ci-trust` | OpenBao JWT auth for GitHub Actions: one role per GitHub environment, bound to this repository and that environment, 15-minute tokens that read only `kv/ci/<environment>` |
+| `envs/staging`, `envs/prod` | The environments (S3 backend in the state bucket with native locking). `egress.auto.tfvars.json` names the inventory and the reserved hostnames |
+| `bootstrap` | The state bucket and the CI trust, applied once from a laptop ([bootstrap runbook](./runbooks/bootstrap.md)) |
+
+- **Talos secrets.** The `talosctl gen secrets` bundle is `envs/<env>/talos-secrets.sops.yaml`, encrypted with SOPS to the age keys in `.sops.yaml`. OpenTofu reads it only as an ephemeral resource; the machine configurations and the client certificate are ephemeral too and reach the nodes through write-only attributes, so neither the state nor the Hetzner API (no `user_data`) holds a secret. New servers boot the pinned Talos snapshot (label `talos-schematic`) into maintenance mode and receive their configuration from the apply, which therefore runs on a runner inside `admin_cidrs` (`vars.INFRA_RUNNER`).
+- **Egress addresses.** Hetzner chooses Floating IP addresses, so a new one is allocated first through `egress_reserved` and enters the inventory only with its allocated address; an inventory address that differs from the allocation fails the plan.
+- **Checks.** `make infra-check` (preflight, and the `check` job of `infra.yml`): `tofu fmt`, `tofu validate` of every root without a backend and with read-only lock files, `tofu test` of the modules with mocked providers, tflint and a trivy misconfiguration scan, all at the versions pinned in `scripts/hooks/tool.sh`.
+- **Not in code yet:** the seal OpenBao server, the Talos image upload, `deploy/infra/github` and `deploy/infra/oncall` (see [OPERATIONS.md](./OPERATIONS.md)).
+
 ## 8. Secrets
 
-- Nothing secret lives in Git except SOPS + age encrypted bootstrap values.
+- Nothing secret lives in Git except SOPS + age encrypted bootstrap values (`.sops.yaml`; `scripts/check-sops-encrypted.sh` refuses plaintext in pre-commit and preflight, and gitleaks has rules for DNSControl credentials, Talos bootstrap tokens and base64 PEM keys).
 - OpenBao issues dynamic PostgreSQL credentials (24 h TTL), and Transit/KMS wraps KEKs. ESO syncs them to Kubernetes Secrets mounted as files (not env vars) where possible.
-- CI uses **GitHub OIDC** for GHCR, cosign, cloud, and OpenTofu state, so there are no long-lived cloud keys.
+- CI uses **GitHub OIDC** for GHCR, cosign, cloud, and OpenTofu state, so there are no long-lived cloud keys in GitHub. Hetzner and the DNS provider have no workload identity, so `infra.yml` and `dns.yml` exchange the OIDC token for a 15-minute OpenBao token (`deploy/infra/modules/ci-trust`) that reads their API tokens; those are rotated in OpenBao.
 
 ## 9. Sizing tiers
 

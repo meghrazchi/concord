@@ -164,10 +164,18 @@ deliverability-gate:
 launch-check:
 	./scripts/launch-check.sh $(ENV)
 
+## infra-check: offline checks of deploy/infra (tofu fmt, validate, test; tflint; trivy)
+infra-check:
+	./scripts/check-infra.sh
+
+## dns-check: dnscontrol check and the egress PTR/A/SPF cross-check
+dns-check:
+	./scripts/check-dns.sh
+
 ## dns-audit: authoritative audit of platform zones
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
 .PHONY: help setup hooks preflight e2e-local generate lint fmt test test-integration fuzz cover mutation images-local dev \
 	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check policy-test verify-images \
-	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check dns-audit
+	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

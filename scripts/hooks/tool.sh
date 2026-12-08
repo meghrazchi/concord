@@ -3,10 +3,51 @@
 # installed, otherwise the pinned version CI uses: built with Go when the tool
 # is written in Go, so a broken or missing Docker never disables a check;
 # Docker or npx otherwise.
-# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck|squawk> [args...]
+# Usage: scripts/hooks/tool.sh <golangci-lint|gitleaks|markdownlint|actionlint|kyverno|shellcheck|squawk|tofu|tflint|dnscontrol|trivy> [args...]
+#
+# The release versions below are the ones CI installs (.github/workflows/infra.yml
+# and dns.yml read them from here through `tool.sh --version <tool>`), so a
+# version is bumped in one place.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 tool="$1"; shift
+
+# Pinned release binaries: version, then "os.arch=sha256" per platform.
+TOFU_VERSION=1.13.11
+TFLINT_VERSION=0.66.0
+DNSCONTROL_VERSION=5.11.0
+TRIVY_VERSION=0.77.0
+
+if [[ "$tool" == --version ]]; then
+  case "$1" in
+    tofu) echo "$TOFU_VERSION" ;;
+    tflint) echo "$TFLINT_VERSION" ;;
+    dnscontrol) echo "$DNSCONTROL_VERSION" ;;
+    trivy) echo "$TRIVY_VERSION" ;;
+    *) echo "no pinned version for $1" >&2; exit 2 ;;
+  esac
+  exit 0
+fi
+
+# fetch <name> <version> <url> <sha256> <path of the binary in the archive>:
+# downloads a release archive once, verifies it, and prints the cached binary.
+fetch() {
+  local name="$1" v="$2" url="$3" sum="$4" member="$5"
+  local cache="${XDG_CACHE_HOME:-$HOME/.cache}/concord-tools/$name-$v"
+  if [[ ! -x "$cache/$name" ]]; then
+    local tmp; tmp="$(mktemp -d)"
+    curl -fsSLo "$tmp/a" "$url"
+    echo "$sum  $tmp/a" | shasum -a 256 -c - >/dev/null
+    case "$url" in
+      *.zip) unzip -q -o "$tmp/a" "$member" -d "$tmp/x" ;;
+      *) mkdir -p "$tmp/x" && tar -xzf "$tmp/a" -C "$tmp/x" "$member" ;;
+    esac
+    mkdir -p "$cache" && mv "$tmp/x/$member" "$cache/$name" && chmod +x "$cache/$name"
+    rm -rf "$tmp"
+  fi
+  echo "$cache/$name"
+}
+platform="$(uname -s).$(uname -m)"
 
 case "$tool" in
   golangci-lint)
@@ -69,6 +110,49 @@ case "$tool" in
       rm -rf "$tmp"
     fi
     exec "$cache/shellcheck" "$@" ;;
+  tofu)
+    # OpenTofu (deploy/infra). A different tofu on PATH is not used: the
+    # lock files and fmt output depend on the version.
+    v="$TOFU_VERSION"
+    case "$platform" in
+      Darwin.arm64)  a=darwin_arm64 sum=4566b9368d342ea4761705f2b617a05af78fac37970aa9e7b572bd5027c50449 ;;
+      Darwin.x86_64) a=darwin_amd64 sum=52cb9745f7d2c0c60429afa2f775c5462345baed6888168c1df42b8ac32d873e ;;
+      Linux.x86_64)  a=linux_amd64  sum=3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba ;;
+      Linux.aarch64) a=linux_arm64  sum=9ac9aba534832edfa9d667a818841374ec04c3355dd22d746fc3ca66a50f4c6a ;;
+      *) echo "tofu: unsupported platform $platform" >&2; exit 1 ;;
+    esac
+    exec "$(fetch tofu "$v" "https://github.com/opentofu/opentofu/releases/download/v$v/tofu_${v}_$a.zip" "$sum" tofu)" "$@" ;;
+  tflint)
+    v="$TFLINT_VERSION"
+    case "$platform" in
+      Darwin.arm64)  a=darwin_arm64 sum=859b26af07ead7e65cee7eec9d050b2e2571dc28395b7a39191cae088cd67803 ;;
+      Darwin.x86_64) a=darwin_amd64 sum=e2d98b60adb2602a252ee9efb036e237edf13c8fda91f4d513d3357e1a01a889 ;;
+      Linux.x86_64)  a=linux_amd64  sum=22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e ;;
+      Linux.aarch64) a=linux_arm64  sum=1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e ;;
+      *) echo "tflint: unsupported platform $platform" >&2; exit 1 ;;
+    esac
+    exec "$(fetch tflint "$v" "https://github.com/terraform-linters/tflint/releases/download/v$v/tflint_$a.zip" "$sum" tflint)" "$@" ;;
+  dnscontrol)
+    # DNSControl (deploy/dns). check and print-ir need no credentials.
+    v="$DNSCONTROL_VERSION"
+    case "$platform" in
+      Darwin.*)      a=darwin_all  sum=e2e3bdbc5cbd99cbee94f0db7c4b22824c2b15e0839a07b0fed702e4e30dac2a ;;
+      Linux.x86_64)  a=linux_amd64 sum=4e70606466e0cf16249aa5f55cd800b33a9b20cf36aa386aab256106a6c69e9b ;;
+      Linux.aarch64) a=linux_arm64 sum=903fac8327efc644d25a8161b1d7126ab25830fb1ca26ed3180e0277b2fe2b10 ;;
+      *) echo "dnscontrol: unsupported platform $platform" >&2; exit 1 ;;
+    esac
+    exec "$(fetch dnscontrol "$v" "https://github.com/StackExchange/dnscontrol/releases/download/v$v/dnscontrol_${v}_$a.tar.gz" "$sum" dnscontrol)" "$@" ;;
+  trivy)
+    # Misconfiguration scan of deploy/infra (CI: aquasecurity/trivy-action at this version).
+    v="$TRIVY_VERSION"
+    case "$platform" in
+      Darwin.arm64)  a=macOS-ARM64 sum=83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5 ;;
+      Darwin.x86_64) a=macOS-64bit sum=80418b41b3371b2013a28d438f6051e0d430ba6619a71efb4bcb423b367fdfd7 ;;
+      Linux.x86_64)  a=Linux-64bit sum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 ;;
+      Linux.aarch64) a=Linux-ARM64 sum=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595 ;;
+      *) echo "trivy: unsupported platform $platform" >&2; exit 1 ;;
+    esac
+    exec "$(fetch trivy "$v" "https://github.com/aquasecurity/trivy/releases/download/v$v/trivy_${v}_$a.tar.gz" "$sum" trivy)" "$@" ;;
   *)
     echo "unknown tool: $tool" >&2; exit 2 ;;
 esac

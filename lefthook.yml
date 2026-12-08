@@ -30,6 +30,15 @@ pre-commit:
     kyverno:
       glob: "deploy/policies/**"
       run: scripts/hooks/tool.sh kyverno test deploy/policies
+    sops-encrypted:
+      run: scripts/check-sops-encrypted.sh {staged_files}
+    tofu-fmt:
+      glob: "*.{tf,tftest.hcl}"
+      run: scripts/hooks/tool.sh tofu fmt {staged_files}
+      stage_fixed: true
+    dnscontrol:
+      glob: "deploy/dns/**"
+      run: scripts/hooks/tool.sh dnscontrol check --config deploy/dns/dnsconfig.js
 
 commit-msg:
   commands:

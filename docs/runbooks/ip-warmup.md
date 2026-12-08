@@ -30,7 +30,7 @@ Mail to the capped family waits and is retried by the sender; nothing is lost. A
 
 **Add an IP.** Nothing is configured by hand:
 
-1. Allocate the IP in `deploy/infra`, add its PTR/A records in `deploy/dns`.
+1. Add its hostname to `egress_reserved` in `deploy/infra/envs/<env>/egress.auto.tfvars.json`; the apply allocates the Floating IP and sets its PTR (output `egress_addresses`). After the checks of [bootstrap step 2](./bootstrap.md#2-checking-an-address-before-accepting-it), move it into the inventory with that address: `deploy/dns` then publishes its A record and SPF entry (`scripts/check-egress-dns.sh` fails if anything is missing).
 2. Add it to the `egressInventory` Helm value of `concord-core` in `deploy/gitops` with `status: warming` (or `active` when it is already warm elsewhere) and merge. The rollout syncs it into the store; `concord-core egress sync` does it at once.
 3. Render the KumoMTA files from the synced inventory and ship them through the KumoMTA config pipeline: `concord-core egress render -file egress` and `concord-core egress render -file shaping` (re-render after each daily decision, as the per-source rates follow the stage).
 

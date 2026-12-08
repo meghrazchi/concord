@@ -1,62 +1,181 @@
+# Infrastructure as code (OpenTofu on Hetzner Cloud, ADR-017, ADR-029,
+# docs/DEPLOYMENT.md).
+#
+# - check (every pull request and push that touches deploy/infra): the same
+#   offline script as preflight (fmt, validate without a backend, module
+#   tests with mocked providers, tflint, trivy) and the SOPS guard. No
+#   credentials.
+# - plan: staging and prod against the real state, as a PR comment.
+# - apply: on main, staging first, then prod after the infra-prod approval.
+# The live jobs run only when the repository variable INFRA_ENABLED is 'true'
+# and read their credentials from OpenBao through GitHub OIDC (role = the
+# job's environment): Hetzner API token, Object Storage keys (state and
+# buckets) and the age key that decrypts the Talos secrets. Nothing
+# long-lived is stored in GitHub; a missing credential fails the job.
+# Applying Talos configuration needs the runner to reach the nodes' Talos API:
+# INFRA_RUNNER names a runner inside admin_cidrs (default ubuntu-latest).
 name: infra
 
 on:
   pull_request:
-    paths: ['deploy/infra/**']
+    paths:
+      - deploy/infra/**
+      - deploy/kumomta/egress-inventory.json
+      - .sops.yaml
+      - scripts/check-infra.sh
+      - scripts/check-sops-encrypted.sh
+      - scripts/hooks/tool.sh
+      - .github/workflows/infra.yml
   push:
     branches: [main]
-    paths: ['deploy/infra/**']
+    paths:
+      - deploy/infra/**
+      - deploy/kumomta/egress-inventory.json
+      - .sops.yaml
+      - scripts/check-infra.sh
+      - scripts/check-sops-encrypted.sh
+      - scripts/hooks/tool.sh
+      - .github/workflows/infra.yml
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: infra
+  group: infra-${{ github.event.pull_request.number || 'main' }}
   cancel-in-progress: false
 
+env:
+  TF_IN_AUTOMATION: '1'
+  TF_INPUT: '0'
+
 jobs:
-  plan:
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: write
-      id-token: write
-    defaults:
-      run: { working-directory: deploy/infra }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-      - run: tofu fmt -check -recursive
-      - run: tofu init -input=false
-      - run: tofu validate
-      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
-      - run: tflint --recursive
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with: { scan-type: config, scan-ref: deploy/infra, exit-code: '1', severity: HIGH,CRITICAL }
+      - name: Offline checks (fmt, validate, tofu test, tflint, trivy)
+        run: scripts/check-infra.sh
+      - name: SOPS files are encrypted
+        run: scripts/check-sops-encrypted.sh
+
+  plan:
+    needs: check
+    if: >-
+      vars.INFRA_ENABLED == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ vars.INFRA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    environment: infra-plan
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [staging, prod]
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Read plan credentials from OpenBao (GitHub OIDC)
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: ${{ vars.OPENBAO_ADDR }}
+          method: jwt
+          path: github-actions
+          role: infra-plan
+          jwtGithubAudience: openbao
+          secrets: |
+            kv/data/ci/infra-plan hcloud_token_${{ matrix.env }} | HCLOUD_TOKEN ;
+            kv/data/ci/infra-plan s3_access_key | AWS_ACCESS_KEY_ID ;
+            kv/data/ci/infra-plan s3_secret_key | AWS_SECRET_ACCESS_KEY ;
+            kv/data/ci/infra-plan s3_access_key | MINIO_USER ;
+            kv/data/ci/infra-plan s3_secret_key | MINIO_PASSWORD ;
+            kv/data/ci/infra-plan sops_age_key_${{ matrix.env }} | SOPS_AGE_KEY
       - name: Plan
-        run: tofu plan -input=false -lock-timeout=5m -out=tfplan
-      - name: Comment plan
+        env:
+          ENV: ${{ matrix.env }}
+        run: |
+          dir="deploy/infra/envs/$ENV"
+          scripts/hooks/tool.sh tofu -chdir="$dir" init -lockfile=readonly -no-color
+          scripts/hooks/tool.sh tofu -chdir="$dir" plan -lock-timeout=5m -no-color -out=tfplan | tee plan.txt
+      - name: Comment the plan on the pull request
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          ENV: ${{ matrix.env }}
         run: |
-          { echo '### OpenTofu plan'; echo '```'; tofu show -no-color tfplan | tail -c 60000; echo '```'; } > body.md
+          { echo "### OpenTofu plan: $ENV"; echo '```'; tail -c 60000 plan.txt; echo '```'; } > body.md
           gh pr comment "$PR" --body-file body.md
 
-  apply:
-    if: github.event_name == 'push'
+  apply-staging:
     needs: plan
-    runs-on: ubuntu-latest
+    if: vars.INFRA_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.INFRA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    environment: infra-staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Read apply credentials from OpenBao (GitHub OIDC)
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: ${{ vars.OPENBAO_ADDR }}
+          method: jwt
+          path: github-actions
+          role: infra-staging
+          jwtGithubAudience: openbao
+          secrets: |
+            kv/data/ci/infra-staging hcloud_token | HCLOUD_TOKEN ;
+            kv/data/ci/infra-staging s3_access_key | AWS_ACCESS_KEY_ID ;
+            kv/data/ci/infra-staging s3_secret_key | AWS_SECRET_ACCESS_KEY ;
+            kv/data/ci/infra-staging s3_access_key | MINIO_USER ;
+            kv/data/ci/infra-staging s3_secret_key | MINIO_PASSWORD ;
+            kv/data/ci/infra-staging sops_age_key | SOPS_AGE_KEY
+      - name: Apply
+        run: |
+          dir=deploy/infra/envs/staging
+          scripts/hooks/tool.sh tofu -chdir="$dir" init -lockfile=readonly -no-color
+          scripts/hooks/tool.sh tofu -chdir="$dir" apply -auto-approve -lock-timeout=5m -no-color
+
+  apply-prod:
+    needs: apply-staging
+    if: vars.INFRA_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.INFRA_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    # Required reviewers are configured on this environment.
     environment: infra-prod
     permissions:
       contents: read
       id-token: write
-    defaults:
-      run: { working-directory: deploy/infra }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-      - run: tofu init -input=false
-      - run: tofu apply -input=false -auto-approve -lock-timeout=5m
+      - name: Read apply credentials from OpenBao (GitHub OIDC)
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: ${{ vars.OPENBAO_ADDR }}
+          method: jwt
+          path: github-actions
+          role: infra-prod
+          jwtGithubAudience: openbao
+          secrets: |
+            kv/data/ci/infra-prod hcloud_token | HCLOUD_TOKEN ;
+            kv/data/ci/infra-prod s3_access_key | AWS_ACCESS_KEY_ID ;
+            kv/data/ci/infra-prod s3_secret_key | AWS_SECRET_ACCESS_KEY ;
+            kv/data/ci/infra-prod s3_access_key | MINIO_USER ;
+            kv/data/ci/infra-prod s3_secret_key | MINIO_PASSWORD ;
+            kv/data/ci/infra-prod sops_age_key | SOPS_AGE_KEY
+      - name: Apply
+        run: |
+          dir=deploy/infra/envs/prod
+          scripts/hooks/tool.sh tofu -chdir="$dir" init -lockfile=readonly -no-color
+          scripts/hooks/tool.sh tofu -chdir="$dir" apply -auto-approve -lock-timeout=5m -no-color
