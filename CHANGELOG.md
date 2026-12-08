@@ -4,6 +4,48 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Added
+
+- Inbound mail API: `GET`/`PATCH /v1/domains/{id}/inbound` turns inbound mail on for a verified domain, and `/v1/domains/{id}/mailboxes`, `/aliases` (including the `*` catch-all) and `/inbound-routes` manage mailboxes, forwarding aliases and mail-to-webhook routes. A route's signing secret is returned once, at creation. New API key scopes `inbox:read` and `inbox:write`; the `developer` role has both.
+- MCP tools `inbox.list_mailboxes`, `inbox.list_aliases`, `inbox.list_inbound_routes`, `inbox.create_mailbox` and `inbox.create_alias` (a catch-all alias needs the user's confirmation). Agents cannot create or delete inbound routes.
+- Go SDK: `GetInboundSettings`, `UpdateInboundSettings`, `CreateMailbox`, `GetMailbox`, `ListMailboxes`, `UpdateMailbox`, `DeleteMailbox`, `CreateAlias`, `ListAliases`, `DeleteAlias`, `CreateInboundRoute`, `GetInboundRoute`, `ListInboundRoutes` and `DeleteInboundRoute`, with `Mailboxes`, `Aliases` and `InboundRoutes` iterators.
+- The Mail Core owns inbound mail state: per-domain inbound settings and shard, mailboxes (quota, owner, active flag, provisioning status), aliases and inbound routes, with addresses unique per domain across all three. New `InboxService` for tenants and `InboxSyncService` for `concord-inbox` (listing a shard's desired state, reporting mailbox status, resolving a recipient).
+- `CONCORD_INBOX_TOKEN` on `concord-core`: the service token `concord-inbox` presents to `InboxSyncService` (at least 32 bytes, distinct from the other service tokens). Unset, the sync RPCs are not served.
+- Migrations `00022_inbox.sql` (tables under row-level security) and `00023_inbound_domains_index.sql` (built concurrently).
+- Helm chart for `concord-inbox`: the MTA hook (autoscaled, two or more pods) and the mailbox reconciler (a singleton) run as separate workloads, selected with `CONCORD_INBOX_ROLE` (`all`, `hook` or `reconcile`). It is in the app-of-apps but not enabled until Stalwart is deployed.
+- ClamAV runs in every environment (`deploy/charts/clamav`, ClamAV 1.4.7): two scanner pods with signature updates, non-root with a read-only root filesystem. Staging and prod no longer defer every message with attachments for want of a scanner.
+- `concord-inbox` service: applies each shard's desired inbox state from the Mail Core (domains, mailboxes, aliases, catch-alls, inbound-route sinks) to Stalwart, and serves Stalwart's MTA hook. The hook scans every inbound message with ClamAV, posts signed `email.inbound_parsed` events to inbound routes (sanitized HTML, quoted replies stripped on request, attachments as presigned links with `CONCORD_INBOX_ATTACHMENTS=s3`), and forwards DMARC aggregate and TLS-RPT reports to the core.
+- Local stack overlay `deploy/compose/compose.inbox.yaml`: Stalwart 0.11.8 on PostgreSQL and SeaweedFS, ClamAV and `concord-inbox`, with outbound mail relayed through `concord-smtp`.
+- Alerts `ConcordInboxReconcileStalled`, `ConcordInboxDeleteLimitReached`, `ConcordInboxReconcileErrors`, `ConcordInboxHookTempfailing`, `ConcordInboxRouteDeliveriesFailing` and `ConcordInboxReportsRetrying`, with the runbooks `inbox-reconcile.md` and `inbox-hook.md`.
+- The observability backends are deployed by `deploy/gitops` in every environment (docs/DEPLOYMENT.md §4 "Observability backends"): VictoriaMetrics in a replicated cluster (13-month retention) with vmagent scraping the existing PodMonitor and Probes, vmalert evaluating the alert and SLO rules, and three Alertmanager replicas; Loki (30 days) and Tempo (14 days) in scalable modes on their own SeaweedFS buckets; Grafana with the committed dashboards and datasources, SSO only. The canary analyses and KEDA now have the `vmselect-vmcluster` endpoint they query.
+- Alerts are routed by priority (docs/OPERATIONS.md "Where alerts go"): P1 pages and posts to the incident channel, P2 pages in business hours and opens a ticket otherwise, P3 opens a ticket, the Watchdog feeds the external heartbeat. Receiver URLs, S3 keys and the Grafana SSO client come from OpenBao through ExternalSecrets.
+- The `monitoring` namespace denies all traffic by default and allows each flow by pod and port; it carries Pod Security labels (enforce `privileged` for the log-reading agent, audit and warn `restricted`).
+- `scripts/helm-lint.sh` renders every upstream platform chart and fails when an in-cluster address names no Service the environment renders (`scripts/check-endpoints.sh`), when Alertmanager's configuration is invalid, misroutes a priority or reads a receiver file no mounted ExternalSecret writes (`scripts/check-alertmanager.sh`), when a committed dashboard has no ConfigMap, or when a platform chart is not pinned (`scripts/check-chart-pins.sh`).
+
+### Changed
+
+- The roadmap (PLAN.md §6) now ticks what is built and gives each phase a dated status note with what is missing; the README and the development guide describe the local stack as it is (real mail flows, `make e2e`, the SMTP ports 5870 and 4650).
+
+### Fixed
+
+- The Helm checks retry an upstream chart download that fails with a transient network error (a reset connection, a timeout, a DNS failure, HTTP 429 or 5xx), so one dropped connection no longer fails CI. A missing chart or a render error still fails at once.
+- `make launch-check` no longer fails every chart: it counts the minimum of the autoscaler that scales a workload, accepts a declared singleton, and rebuilds the library chart before rendering.
+- `scripts/gitops-bump.sh` and `scripts/verify-images.sh` now act on every service that has a chart. Before, each kept its own list, and image verification skipped `concord-worker`.
+- The end-to-end and load jobs never ran: they waited for a repository variable and named k6 scripts and a compose overlay that did not exist. They now always run against the compose stack. `make e2e`, `make load-smoke` and `make load` default to its ports and development key. The end-to-end suite fails instead of skipping in CI, and `test/load` holds real k6 send-path scenarios with the send SLO as thresholds.
+- The coverage gate named a crypto package that does not exist; it now gates the key and envelope encryption packages at 95%. `make mutation` fails on a missing package instead of skipping it, and the release workflow's back-merge job fails when it cannot open the back-merge pull request.
+- A check now fails when a workflow, the Makefile, the coverage configuration or a compose file names a path that does not exist. The testing, CI, MCP and operations guides no longer describe tooling that was never built.
+- `TestIdempotencyInProgress` could hang CI for ten minutes: its fake signalled with a non-blocking send that was dropped whenever the call arrived before the test waited. The MCP bridge test's stderr sink dropped writes past 64, so its "key never printed" assertion could skip output. A check now refuses non-blocking sends in tests.
+
+### Security
+
+- In prod, `concord-inbox` refuses an attachment storage endpoint inside the cluster or a private network, because the download URLs it signs are handed to receivers on the internet.
+- Inbound mail is never accepted unscanned: when ClamAV, the core or the hook itself fails, Stalwart answers `451 4.3.0` and the sender retries. Infected mail is refused (`554 5.7.1`) or quarantined.
+- The MTA hook requires a shared secret of at least 32 bytes, with a previous secret accepted during rotation. Inbound-route webhooks are signed, refuse private and non-HTTPS addresses outside development, and carry HTML with scripts and event handlers removed.
+- The reconciler deletes at most `CONCORD_INBOX_RECONCILE_MAX_DELETES` principals per pass, so an empty or wrong desired state cannot wipe a shard's mailboxes.
+- Logs carry recipient addresses only as a hash of the local part plus the domain, and never message content, tokens or secrets.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
