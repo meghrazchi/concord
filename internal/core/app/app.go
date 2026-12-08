@@ -42,6 +42,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric"
 
@@ -964,6 +965,9 @@ type Drivers struct {
 	ContentScorer ports.ContentScorer
 	// Meter records the use cases' metrics; nil records nothing.
 	Meter metric.Meter
+	// RPCInterceptors run before authentication on every ConnectRPC
+	// service (the OpenTelemetry server interceptor); nil adds none.
+	RPCInterceptors []connect.Interceptor
 	// Identity is the console identity store; nil when the console is off.
 	Identity ports.IdentityStore
 	// OAuth is the OAuth authorization server store (on the identity
@@ -1206,9 +1210,9 @@ func checkPlanned(variable, name string, planned []string) error {
 // stops them before the drivers are closed.
 func Setup(cfg Config) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
-		var meter metric.Meter
-		if deps.Telemetry != nil {
-			meter = deps.Telemetry.Meter(ServiceName)
+		meter, interceptors, err := instrumentation(deps)
+		if err != nil {
+			return nil, err
 		}
 		d, err := build(ctx, cfg, deps.Logger, meter)
 		if err != nil {
@@ -1217,7 +1221,7 @@ func Setup(cfg Config) service.Setup {
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
 		}
-		d.Meter = meter
+		d.Meter, d.RPCInterceptors = meter, interceptors
 		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
 			return fail(fmt.Errorf("app: %w", err))
 		}
@@ -1257,6 +1261,20 @@ func Setup(cfg Config) service.Setup {
 	}
 }
 
+// instrumentation returns the use cases' meter and the OpenTelemetry server
+// interceptor (spans and rpc.server.* metrics of every RPC); neither
+// without telemetry.
+func instrumentation(deps service.Deps) (metric.Meter, []connect.Interceptor, error) {
+	if deps.Telemetry == nil {
+		return nil, nil, nil
+	}
+	otel, err := deps.Telemetry.ConnectServerInterceptor()
+	if err != nil {
+		return nil, nil, fmt.Errorf("app: %w", err)
+	}
+	return deps.Telemetry.Meter(ServiceName), []connect.Interceptor{otel}, nil
+}
+
 // Options customizes Main (tests).
 type Options struct {
 	// Program carries the I/O and test hooks; Name and Setup are set by Main.
@@ -1271,6 +1289,9 @@ type Options struct {
 func Main(ctx context.Context, opts Options) int {
 	p := opts.Program
 	p.Name = ServiceName
+	// Only the mesh reaches the core (ADR-022): continue the adapters'
+	// traces.
+	p.TrustTraceContext = true
 	var cfg Config
 	loadOpts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": ServiceName})}
 	if p.Environ != nil {

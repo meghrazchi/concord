@@ -15,6 +15,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/reason"
+	"github.com/meghrazchi/concord/internal/platform/telemetry"
 )
 
 type ctxKey int
@@ -47,6 +48,17 @@ func newRequestID() string {
 // routeHolder lets the innermost handler tell the access log which route
 // pattern matched, without the log middleware depending on the mux.
 type routeHolder struct{ pattern string }
+
+// setRoute records the matched route pattern for the access log and for the
+// HTTP server metrics and span (http.route): the mux sits below middleware
+// that copies the request, so the instrumentation cannot read
+// Request.Pattern itself.
+func setRoute(r *http.Request, pattern string) {
+	if rh, ok := r.Context().Value(ctxRoute).(*routeHolder); ok {
+		rh.pattern = pattern
+	}
+	telemetry.SetHTTPRoute(r.Context(), pattern)
+}
 
 // statusWriter records the status code and body size.
 type statusWriter struct {

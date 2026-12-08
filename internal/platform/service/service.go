@@ -67,6 +67,10 @@ type Options struct {
 	OnListening func(public, admin net.Addr)
 	// ServerConfig overrides the HTTP limits; zero values use defaults.
 	ServerConfig server.Config
+	// TrustTraceContext continues the trace of incoming requests: set by
+	// internal services (concord-core) that only the mesh can reach. Public
+	// services leave it false (telemetry.HTTPOptions).
+	TrustTraceContext bool
 }
 
 // Run starts the service and blocks until shutdown completes. Every error it
@@ -117,6 +121,9 @@ func Run(ctx context.Context, opts Options) error {
 	if public == nil {
 		public = http.NotFoundHandler()
 	}
+	// Every public request is measured (http.server.request.duration):
+	// the request SLOs and the canary analysis read it.
+	public = tel.HTTPHandler(public, telemetry.HTTPOptions{TrustTraceContext: opts.TrustTraceContext})
 
 	adminMux := http.NewServeMux()
 	checker.Mount(adminMux)
@@ -161,6 +168,8 @@ type Program struct {
 	Environ map[string]string
 	// OnListening is passed to Options (tests).
 	OnListening func(public, admin net.Addr)
+	// TrustTraceContext is passed to Options.
+	TrustTraceContext bool
 }
 
 // Main loads the base configuration from the environment, runs the service
@@ -194,7 +203,10 @@ func ReportConfigError(p Program, err error) int {
 // code. Binaries with their own configuration struct use it. Run has already
 // logged the error behind ExitRuntime.
 func RunProgram(ctx context.Context, p Program, cfg config.Base, setup Setup) int {
-	if err := Run(ctx, Options{Config: cfg, Logs: p.Stdout, Setup: setup, OnListening: p.OnListening}); err != nil {
+	err := Run(ctx, Options{
+		Config: cfg, Logs: p.Stdout, Setup: setup, OnListening: p.OnListening, TrustTraceContext: p.TrustTraceContext,
+	})
+	if err != nil {
 		return ExitRuntime
 	}
 	return ExitOK

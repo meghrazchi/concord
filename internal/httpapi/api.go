@@ -251,9 +251,7 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, reason.NotFound, "No such endpoint.", "", 0)
 		return
 	}
-	if rh, ok := r.Context().Value(ctxRoute).(*routeHolder); ok {
-		rh.pattern = pattern
-	}
+	setRoute(r, pattern)
 	a.mux.ServeHTTP(w, r)
 }
 

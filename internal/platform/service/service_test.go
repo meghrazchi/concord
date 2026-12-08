@@ -100,6 +100,12 @@ func TestMainServesHealthAndMetricsUntilCanceled(t *testing.T) {
 	status, body = get(t, admin+"/metrics")
 	assert.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, "go_goroutines")
+	// Every public request is measured with its route template (the
+	// request SLOs and the canary analysis read it); health is not.
+	assert.Contains(t, body, `http_server_request_duration_seconds_count{http_request_method="GET",`+
+		`http_response_status_code="200",http_route="/hello"`)
+	assert.Contains(t, body, `le="0.25"`, "second-scale buckets")
+	assert.NotContains(t, body, `http_route="/livez"`)
 
 	cancel()
 	assert.Equal(t, service.ExitOK, <-code)

@@ -7,6 +7,11 @@
 // MetricsHandler for the admin /metrics endpoint. Propagation uses W3C Trace
 // Context and Baggage.
 //
+// Every meter provider uses View: central histogram buckets by unit and the
+// metric attribute policy (DeniedAttribute). HTTPHandler and
+// ConnectServerInterceptor instrument servers with the OpenTelemetry
+// semantic conventions.
+//
 // Setup does not modify OpenTelemetry globals; call InstallGlobals once in
 // main so that instrumentation libraries (otelhttp, otelconnect, otelpgx) pick
 // the providers up.
@@ -70,8 +75,10 @@ type Config struct {
 
 // Provider holds the configured providers. It is safe for concurrent use.
 type Provider struct {
+	serviceName    string
 	tracerProvider trace.TracerProvider
-	meterProvider  *sdkmetric.MeterProvider
+	sdkMeters      *sdkmetric.MeterProvider
+	meterProvider  metric.MeterProvider // sdkMeters with the central buckets
 	propagator     propagation.TextMapPropagator
 	registry       *prometheus.Registry
 	shutdowns      []func(context.Context) error
@@ -96,6 +103,7 @@ func Setup(ctx context.Context, cfg Config) (*Provider, error) {
 	)
 
 	p := &Provider{
+		serviceName:    cfg.ServiceName,
 		tracerProvider: noop.NewTracerProvider(),
 		propagator:     propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}),
 		registry:       prometheus.NewRegistry(),
@@ -106,7 +114,9 @@ func Setup(ctx context.Context, cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: prometheus exporter: %w", err)
 	}
-	metricOpts := []sdkmetric.Option{sdkmetric.WithResource(res), sdkmetric.WithReader(promReader)}
+	metricOpts := []sdkmetric.Option{
+		sdkmetric.WithResource(res), sdkmetric.WithReader(promReader), sdkmetric.WithView(View),
+	}
 
 	if cfg.Endpoint != "" {
 		traceExp, metricExp, err := newExporters(ctx, cfg)
@@ -133,8 +143,9 @@ func Setup(ctx context.Context, cfg Config) (*Provider, error) {
 			sdkmetric.NewPeriodicReader(metricExp, sdkmetric.WithInterval(interval))))
 	}
 
-	p.meterProvider = sdkmetric.NewMeterProvider(metricOpts...)
-	p.shutdowns = append(p.shutdowns, p.meterProvider.Shutdown)
+	p.sdkMeters = sdkmetric.NewMeterProvider(metricOpts...)
+	p.meterProvider = WithCentralBuckets(p.sdkMeters)
+	p.shutdowns = append(p.shutdowns, p.sdkMeters.Shutdown)
 	return p, nil
 }
 
