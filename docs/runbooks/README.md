@@ -34,6 +34,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [monitoring-down.md](./monitoring-down.md) | P1 | Dead man's switch: alerting itself is down |
 | [blob-store.md](./blob-store.md) | P1/P2 | Message content bucket unavailable, corrupt objects, configuration errors |
 | [content-scorer.md](./content-scorer.md) | P2 | External spam scorer unavailable; probation mail refused |
+| [search.md](./search.md) | P2/P3 | Mail search slow or failing, search indexing failing or backlogged |
 | [postgres-failover.md](./postgres-failover.md) | P1/P2 | Failover, replication lag, disk pressure, restore |
 | [nats-quorum.md](./nats-quorum.md) | P2 | JetStream quorum loss, outbox fallback active |
 | [valkey-failover.md](./valkey-failover.md) | P2 | Failover, memory pressure, limiter in fallback mode |

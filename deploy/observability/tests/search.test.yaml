@@ -1,0 +1,85 @@
+# promtool unit tests for ../rules/alerts/concord-search.yaml.
+rule_files:
+  - ../rules/alerts/concord-search.yaml
+evaluation_interval: 1m
+tests:
+  - name: slow searches warn after fifteen minutes; fast ones do not
+    interval: 1m
+    input_series:
+      # 100 searches a minute, all under 35 ms for 10 minutes, then 5% over 45 ms.
+      - series: 'concord_search_query_duration_seconds_bucket{outcome="ok",le="0.035"}'
+        values: '0+100x10 1000+95x30'
+      - series: 'concord_search_query_duration_seconds_bucket{outcome="ok",le="0.045"}'
+        values: '0+100x10 1000+95x30'
+      - series: 'concord_search_query_duration_seconds_bucket{outcome="ok",le="0.05"}'
+        values: '0+100x10 1000+100x30'
+      - series: 'concord_search_query_duration_seconds_bucket{outcome="ok",le="+Inf"}'
+        values: '0+100x10 1000+100x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordSearchSlow
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: ConcordSearchSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Search p99 latency has been above 45 ms for 15 minutes.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+
+  - name: failing searches warn; invalid queries do not count
+    interval: 1m
+    input_series:
+      - series: 'concord_search_query_duration_seconds_count{outcome="ok"}'
+        values: '0+100x30'
+      - series: 'concord_search_query_duration_seconds_count{outcome="invalid"}'
+        values: '0+50x30'
+      - series: 'concord_search_query_duration_seconds_count{outcome="unavailable"}'
+        values: '0x10 0+20x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordSearchFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordSearchFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: More than 5% of searches fail (Meilisearch unreachable, overloaded or refusing the keys).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+
+  - name: failing index batches warn per operation
+    interval: 1m
+    input_series:
+      - series: 'concord_search_index_flushes_total{op="upsert",outcome="ok"}'
+        values: '0+10x40'
+      - series: 'concord_search_index_flushes_total{op="upsert",outcome="failed"}'
+        values: '0x5 0+1x35'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordSearchIndexingFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ConcordSearchIndexingFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, op: upsert}
+            exp_annotations:
+              summary: Search index upsert batches keep failing; new mail is not searchable.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+
+  - name: a near-full indexer queue warns after ten minutes
+    interval: 1m
+    input_series:
+      - series: 'concord_search_index_queue_depth{pod="inbox-0"}'
+        values: '100x5 3500x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordSearchIndexBacklog
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: ConcordSearchIndexBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: The search indexer queue has been near full for 10 minutes; mail becomes searchable late.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
