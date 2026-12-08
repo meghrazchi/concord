@@ -162,7 +162,7 @@
     {
       "type": "row",
       "collapsed": false,
-      "title": "Outbox and webhooks",
+      "title": "Content checks and blob store",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -177,11 +177,11 @@
       "id": 6,
       "targets": [
         {
-          "expr": "sum by (outcome) (rate(concord_outbox_dispatches_total[$__rate_interval]))",
-          "legendFormat": "{{outcome}}"
+          "expr": "sum by (verdict, tier) (rate(concord_content_lint_verdicts_total[$__rate_interval]))",
+          "legendFormat": "{{verdict}} {{tier}}"
         }
       ],
-      "title": "Outbox dispatches by outcome",
+      "title": "Content lint verdicts",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -190,7 +190,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 10
       },
@@ -220,11 +220,11 @@
       "id": 7,
       "targets": [
         {
-          "expr": "sum by (outcome) (rate(concord_webhook_deliveries_total[$__rate_interval]))",
-          "legendFormat": "{{outcome}}"
+          "expr": "sum by (verdict, tier) (rate(concord_content_spam_verdicts_total[$__rate_interval]))",
+          "legendFormat": "{{verdict}} {{tier}}"
         }
       ],
-      "title": "Webhook deliveries by outcome",
+      "title": "Spam score verdicts",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -233,8 +233,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 10
       },
       "repeatDirection": "h",
@@ -263,6 +263,195 @@
       "id": 8,
       "targets": [
         {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(concord_content_lint_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p99"
+        }
+      ],
+      "title": "Content lint p99",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 9,
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, op) (rate(concord_blob_operation_duration_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p99 {{op}}"
+        },
+        {
+          "expr": "sum by (op, kind) (rate(concord_blob_operation_errors_total[$__rate_interval]))",
+          "legendFormat": "errors/s {{op}} {{kind}}"
+        }
+      ],
+      "title": "Blob store p99 and errors",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 10
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "collapsed": false,
+      "title": "Outbox and webhooks",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      },
+      "id": 10,
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 11,
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(concord_outbox_dispatches_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "title": "Outbox dispatches by outcome",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 19
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 12,
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(concord_webhook_deliveries_total[$__rate_interval]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "title": "Webhook deliveries by outcome",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 19
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 13,
+      "targets": [
+        {
           "expr": "sum by (kind, outcome) (rate(concord_delivery_results_total[$__rate_interval]))",
           "legendFormat": "{{kind}} {{outcome}}"
         }
@@ -278,7 +467,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 10
+        "y": 19
       },
       "repeatDirection": "h",
       "options": {
@@ -309,14 +498,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 27
       },
-      "id": 9,
+      "id": 14,
       "panels": []
     },
     {
       "type": "timeseries",
-      "id": 10,
+      "id": 15,
       "targets": [
         {
           "expr": "sum by (outcome) (rate(concord_domain_dns_checks_total[$__rate_interval]))",
@@ -334,7 +523,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 19
+        "y": 28
       },
       "repeatDirection": "h",
       "options": {
@@ -359,7 +548,7 @@
     },
     {
       "type": "timeseries",
-      "id": 11,
+      "id": 16,
       "targets": [
         {
           "expr": "sum by (stage) (rate(concord_domain_reconcile_errors_total[$__rate_interval]))",
@@ -377,7 +566,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 19
+        "y": 28
       },
       "repeatDirection": "h",
       "options": {
@@ -402,7 +591,7 @@
     },
     {
       "type": "timeseries",
-      "id": 12,
+      "id": 17,
       "targets": [
         {
           "expr": "sum by (step) (increase(concord_dkim_rotation_failures_total[1h]))",
@@ -420,7 +609,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 19
+        "y": 28
       },
       "repeatDirection": "h",
       "options": {
@@ -445,7 +634,7 @@
     },
     {
       "type": "timeseries",
-      "id": 13,
+      "id": 18,
       "targets": [
         {
           "expr": "sum(increase(concord_body_purge_failures_total[1h]))",
@@ -471,7 +660,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 19
+        "y": 28
       },
       "repeatDirection": "h",
       "options": {
@@ -502,14 +691,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 36
       },
-      "id": 14,
+      "id": 19,
       "panels": []
     },
     {
       "type": "stat",
-      "id": 15,
+      "id": 20,
       "targets": [
         {
           "expr": "sum(up{job=\"concord-core\"})",
@@ -529,7 +718,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 28
+        "y": 37
       },
       "repeatDirection": "h",
       "options": {
@@ -554,7 +743,7 @@
     },
     {
       "type": "timeseries",
-      "id": 16,
+      "id": 21,
       "targets": [
         {
           "expr": "process_resident_memory_bytes{job=\"concord-core\"}",
@@ -572,7 +761,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 28
+        "y": 37
       },
       "repeatDirection": "h",
       "options": {
@@ -597,7 +786,7 @@
     },
     {
       "type": "timeseries",
-      "id": 17,
+      "id": 22,
       "targets": [
         {
           "expr": "rate(process_cpu_seconds_total{job=\"concord-core\"}[$__rate_interval])",
@@ -615,7 +804,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 28
+        "y": 37
       },
       "repeatDirection": "h",
       "options": {
@@ -640,7 +829,7 @@
     },
     {
       "type": "timeseries",
-      "id": 18,
+      "id": 23,
       "targets": [
         {
           "expr": "go_goroutines{job=\"concord-core\"}",
@@ -658,7 +847,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 28
+        "y": 37
       },
       "repeatDirection": "h",
       "options": {

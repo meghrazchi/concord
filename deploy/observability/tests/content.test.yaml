@@ -1,0 +1,59 @@
+# promtool unit tests for ../rules/alerts/concord-content.yaml.
+rule_files:
+  - ../rules/alerts/concord-content.yaml
+evaluation_interval: 1m
+tests:
+  - name: an unavailable blob store pages after five minutes; not_found does not
+    interval: 1m
+    input_series:
+      - series: 'concord_blob_operation_errors_total{driver="s3",op="get",kind="not_found"}'
+        values: '0+5x20'
+      - series: 'concord_blob_operation_errors_total{driver="s3",op="put",kind="unavailable"}'
+        values: '0x5 0+4x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordBlobStoreUnavailable
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ConcordBlobStoreUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: The message blob store is unavailable or throttling; sends are refused as retryable.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/blob-store.md
+
+  - name: one corrupt object pages at once
+    interval: 1m
+    input_series:
+      - series: 'concord_blob_operation_errors_total{driver="s3",op="get",kind="corrupt"}'
+        values: '0x5 1 1 1'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ConcordBlobObjectCorrupt
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ConcordBlobObjectCorrupt
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: Stored message content failed authentication (tampering or a missing key-encryption key).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/blob-store.md
+
+  - name: a scorer that is mostly unavailable warns; a few misses do not
+    interval: 1m
+    input_series:
+      - series: 'concord_content_spam_verdicts_total{verdict="pass",tier="probation"}'
+        values: '0+50x10 500+10x20'
+      - series: 'concord_content_spam_verdicts_total{verdict="unavailable",tier="probation"}'
+        values: '0+1x10 10+40x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordContentScorerUnavailable
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordContentScorerUnavailable
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: More than 20% of spam scores are unavailable; probation mail is refused as retryable.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/content-scorer.md

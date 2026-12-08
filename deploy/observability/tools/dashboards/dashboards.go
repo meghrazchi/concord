@@ -82,6 +82,15 @@ func All() []Spec {
 					{Title: "Rate-limit decisions", Unit: "reqps", Queries: []Query{q("sum by (decision) (rate(concord_ratelimit_decisions_total[$__rate_interval]))", "{{decision}}")}},
 					{Title: "Rate-limit check p99", Unit: "s", Queries: []Query{q(p99("concord_ratelimit_check_duration_seconds", ", driver"), "{{driver}}")}},
 				}},
+				{Title: "Content checks and blob store", Panels: []Panel{
+					{Title: "Content lint verdicts", Unit: "ops", Queries: []Query{q("sum by (verdict, tier) (rate(concord_content_lint_verdicts_total[$__rate_interval]))", "{{verdict}} {{tier}}")}},
+					{Title: "Spam score verdicts", Unit: "ops", Queries: []Query{q("sum by (verdict, tier) (rate(concord_content_spam_verdicts_total[$__rate_interval]))", "{{verdict}} {{tier}}")}},
+					{Title: "Content lint p99", Unit: "s", Queries: []Query{q(p99("concord_content_lint_duration_seconds", ""), "p99")}},
+					{Title: "Blob store p99 and errors", Unit: "s", Queries: []Query{
+						q(p99("concord_blob_operation_duration_seconds", ", op"), "p99 {{op}}"),
+						q("sum by (op, kind) (rate(concord_blob_operation_errors_total[$__rate_interval]))", "errors/s {{op}} {{kind}}"),
+					}},
+				}},
 				{Title: "Outbox and webhooks", Panels: []Panel{
 					{Title: "Outbox dispatches by outcome", Unit: "ops", Queries: []Query{q("sum by (outcome) (rate(concord_outbox_dispatches_total[$__rate_interval]))", "{{outcome}}")}},
 					{Title: "Webhook deliveries by outcome", Unit: "ops", Queries: []Query{q("sum by (outcome) (rate(concord_webhook_deliveries_total[$__rate_interval]))", "{{outcome}}")}},
@@ -180,6 +189,13 @@ func All() []Spec {
 					{Title: "DMARC failures from platform IPs", Unit: "short", Queries: []Query{q("sum(increase(concord_feedback_dmarc_platform_failures_total[1d]))", "messages")}},
 					{Title: "One-click unsubscribe", Unit: "ops", Queries: []Query{q("sum by (operation, outcome) (rate(concord_unsubscribe_requests_total[$__rate_interval]))", "{{operation}} {{outcome}}")}},
 					{Title: "Domains moving status", Unit: "short", Queries: []Query{q("sum by (to) (increase(concord_domain_status_transitions_total[1h]))", "{{to}}")}},
+				}},
+				{Title: "Content", Panels: []Panel{
+					{Title: "Content lint findings by rule", Unit: "short", Queries: []Query{q("topk(10, sum by (rule) (increase(concord_content_lint_findings_total[1h])))", "{{rule}}")}},
+					{Title: "Content rejections by tier", Unit: "short", Queries: []Query{
+						q(`sum by (tier) (increase(concord_content_lint_verdicts_total{verdict="reject"}[1h]))`, "lint {{tier}}"),
+						q(`sum by (tier) (increase(concord_content_spam_verdicts_total{verdict="reject"}[1h]))`, "spam score {{tier}}"),
+					}},
 				}},
 			},
 		},

@@ -88,6 +88,8 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `unsubscribe-failing.md` | `ConcordUnsubscribeFailing`: one-click unsubscribe not recorded |
 | `service-down.md` | `ConcordServiceDown`, `ConcordServiceTargetsMissing`, `ConcordInstanceDown`, `ConcordDeploymentReplicasUnavailable`, `ConcordPodRestarting` |
 | `monitoring-down.md` | The heartbeat service pages because `Watchdog` stopped arriving |
+| `blob-store.md` | `ConcordBlobStoreUnavailable`, `ConcordBlobObjectCorrupt`, `ConcordBlobStoreErrors`: the message content bucket |
+| `content-scorer.md` | `ConcordContentScorerUnavailable`: Rspamd unreachable or its circuit breaker open, probation mail refused |
 | `postgres-failover.md` | CloudNativePG failover, replication lag, disk pressure, restore |
 | `nats-quorum.md` | JetStream quorum loss, outbox fallback active, stream repair |
 | `valkey-failover.md` | Failover, memory pressure, rate limiter in local-fallback mode |

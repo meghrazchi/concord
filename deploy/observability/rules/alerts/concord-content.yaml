@@ -1,0 +1,55 @@
+# Cause-based alerts for message content: the blob store that holds it
+# (docs/OPERATIONS.md "Object storage") and the external spam scorer of the
+# content gates (docs/DELIVERABILITY.md §3).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-content
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-content
+      rules:
+        - alert: ConcordBlobStoreUnavailable
+          # Intake and delivery need the content: sends are refused (retryable).
+          expr: sum(rate(concord_blob_operation_errors_total{kind="unavailable"}[5m])) > 0
+          for: 5m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: The message blob store is unavailable or throttling; sends are refused as retryable.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/blob-store.md
+        - alert: ConcordBlobObjectCorrupt
+          # An object failed authentication: tampering or a lost KEK.
+          expr: sum(increase(concord_blob_operation_errors_total{kind="corrupt"}[15m])) > 0
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Stored message content failed authentication (tampering or a missing key-encryption key).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/blob-store.md
+        - alert: ConcordBlobStoreErrors
+          expr: sum by (op) (increase(concord_blob_operation_errors_total{kind="error"}[15m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Blob store {{ $labels.op }} operations keep failing (credentials, permissions or configuration).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/blob-store.md
+        - alert: ConcordContentScorerUnavailable
+          # Probation mail fails closed while the scorer (or its circuit
+          # breaker) is unavailable.
+          expr: |
+            sum(rate(concord_content_spam_verdicts_total{verdict="unavailable"}[5m]))
+              / sum(rate(concord_content_spam_verdicts_total[5m])) > 0.2
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: More than 20% of spam scores are unavailable; probation mail is refused as retryable.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/content-scorer.md
