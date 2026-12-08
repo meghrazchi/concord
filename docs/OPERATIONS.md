@@ -30,7 +30,7 @@ Everything lives in `deploy/observability` ([ADR-024](./adr/ADR-024-observabilit
 | `probes/probes.yaml` | Blackbox `Probe`s (`job="concord-synthetic"`, `probe=api\|mcp\|smtp`) and the exporter's modules | hand |
 | `scrape/podmonitor.yaml` | Scrape of every service's admin port; `job` is the chart name (`concord-core`, …) | hand |
 | `collector/` | OpenTelemetry Collector agent and gateway configs, with the PII redaction in `pii.yaml` | hand |
-| `external-metrics.txt` | Metric prefixes of third-party exporters the rules may use | hand |
+| `external-metrics.txt` | Metric prefixes of third-party exporters the rules may use (the `otelhttp` and `otelconnect` series are known to the checker) | hand |
 
 Every alert carries `severity` (`critical` pages, `warning` opens a ticket, `none` only for the dead man's switch), `priority` (P1 to P3 as in the table above), `summary` and a `runbook_url` to one file in `docs/runbooks/`. `scripts/check-observability.sh` runs in `make lint`, preflight and CI, and fails when:
 
@@ -45,17 +45,20 @@ Renaming a metric in Go therefore fails preflight until the rules and dashboards
 
 | Service | SLO (30 d) | SLI | Burn alert (page → priority) |
 | :--- | :--- | :--- | :--- |
-| `concord-api` | Send API availability 99.95% | Synthetic probe success (the API exports no request metrics yet) | `ConcordAPIAvailabilityBurn` → P1 |
-| `concord-api` | Send API latency 99% | Probes faster than 500 ms | `ConcordAPILatencyBurn` → P1 |
+| `concord-api` | Send API availability 99.95% | `POST /v1/send/*` requests not answered 5xx (`http_server_request_duration_seconds`; the probes stay as `ConcordProbeAPIFailing` and `ConcordProbeAPISlow`) | `ConcordAPIAvailabilityBurn` → P1 |
+| `concord-api` | Send API latency 99% | `POST /v1/send/*` requests answered within 500 ms | `ConcordAPILatencyBurn` → P1 |
 | `concord-smtp` | Submission availability 99.95% | Messages not answered 4xx (`code_class`; includes tenant `452` limits until smtpd labels the cause) | `ConcordSMTPSubmissionBurn` → P1 |
 | `concord-mcp` | Tool availability 99.9% | Tool calls not failing with `INTERNAL` or `UNAVAILABLE` | `ConcordMCPToolAvailabilityBurn` → P2 |
 | `concord-worker` | Delivery availability 99.9% | Queue entries not ending `error`, `exhausted` or `rejected` | `ConcordDeliveryAvailabilityBurn` → P1 |
-| `concord-worker` | Transactional handoff 99% | Entries handed to the MTA within 5 s (the 1 s target needs second-scale buckets) | `ConcordTransactionalHandoffLatencyBurn` → P1 |
+| `concord-worker` | Transactional handoff 99% | Entries handed to the MTA within 5 s (the worker's stage; the 1 s end-to-end target is the core's) | `ConcordTransactionalHandoffLatencyBurn` → P1 |
+| `concord-core` | RPC availability 99.95% | RPCs not failing with `internal`, `unknown`, `unavailable` or `data_loss` (`rpc_server_duration_milliseconds`) | `ConcordCoreRPCAvailabilityBurn` → P1 |
+| `concord-core` | SendMessage latency 99% | `SendMessage` answered within 35 ms | `ConcordSendMessageLatencyBurn` → P2 |
+| `concord-core` | Transactional end to end 99% | Accepted to the remote MTA within 1 s (`concord_tx_e2e_duration_seconds`) | `ConcordTransactionalE2ELatencyBurn` → P1 |
 | `concord-core` | Outbox relay 99.99% | Entries published before their attempts ran out | `ConcordOutboxRelayBurn` → P1 |
 | `concord-core` | Webhook dispatch 99.9% | Attempts not failing inside Concord | `ConcordWebhookDispatchBurn` → P2 |
 | `concord-core` | DNS verification 99% | Checks not left unresolved by lookup errors | `ConcordDNSVerificationBurn` → P2 |
 
-Every SLO also has a ticket alert (slow burn, P3). Rows of the alerting matrix whose metric the code does not export yet have no rule: `concord_tx_e2e_duration_seconds`, `concord_isp_deferral_ratio`, `concord_domain_*_ratio_24h` (the breakers act on them in code), `concord_clamav_signature_age_seconds`, `concord_tls_rpt_failure_total`, `concord_cert_expiry_seconds` (cert-manager's and the probes' expiry metrics are used instead) and `concord_backup_last_verified_seconds`.
+Every SLO also has a ticket alert (slow burn, P3). The alerting matrix's `concord_tx_e2e_duration_seconds`, `concord_isp_deferral_ratio` (recorded from `concord_isp_delivery_results_total`) and `concord_tls_rpt_failure_total` rows are `ConcordTransactionalE2ESlow`, `ConcordISPDeferralsHigh` and `ConcordTLSRPTFailures`. `concord_domain_*_ratio_24h` have no alert: the breakers act on them in code. Rows whose metric the code does not export yet have no rule: `concord_clamav_signature_age_seconds`, `concord_cert_expiry_seconds` (cert-manager's and the probes' expiry metrics are used instead) and `concord_backup_last_verified_seconds`.
 
 ## 2. Incident process
 
@@ -77,7 +80,7 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `tenant-abuse.md` | Breaker trip, anomaly hold, external complaint: suspend, preserve evidence, notify |
 | `breaker-tripped.md` | `SENDING_PAUSED` for a tenant, `concord_reputation_breaker_transitions_total{to="open"}`: diagnose, `concord-core reputation reset` after remediation |
 | `ip-warmup.md` | New egress IP, stalled warmup (`concord_warmup_decisions_total`), sends waiting on warmup caps |
-| `core-degraded.md` | Mail Core error rate or latency SLO burn, `ConcordAPIAvailabilityBurn`, `ConcordAPILatencyBurn`, `ConcordProbeAPIFailing` |
+| `core-degraded.md` | Mail Core error rate or latency SLO burn, `ConcordAPIAvailabilityBurn`, `ConcordAPILatencyBurn`, `ConcordCoreRPCAvailabilityBurn`, `ConcordSendMessageLatencyBurn`, `ConcordProbeAPIFailing`, `ConcordProbeAPISlow` |
 | `delivery-queue.md` | `ConcordWorkerCoreErrors`, `ConcordOutboxRelayGivingUp`, `ConcordDeliveryDeadLettered`, delivery and outbox SLO burns: restore the core, replay dead letters |
 | `webhook-dispatch.md` | `ConcordWebhookDispatchErrors`, `ConcordWebhookDispatchBurn`: endpoint lookups or signing secrets failing inside Concord |
 | `smtp-submission.md` | `ConcordSMTPSubmissionBurn`, `ConcordProbeSMTPFailing`, `ConcordSMTPProxyHeadersRejected`, `ConcordSMTPProxyHeaderFailures`, AUTH failure spikes, connection caps |
@@ -93,10 +96,10 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `postgres-failover.md` | CloudNativePG failover, replication lag, disk pressure, restore |
 | `nats-quorum.md` | JetStream quorum loss, outbox fallback active, stream repair |
 | `valkey-failover.md` | Failover, memory pressure, rate limiter in local-fallback mode |
-| `kumomta-queue.md` | Queue growth, ISP deferrals, spool disk, node drain |
+| `kumomta-queue.md` | Queue growth, ISP deferrals (`ConcordISPDeferralsHigh`), transactional end to end (`ConcordTransactionalE2ESlow`, `ConcordTransactionalE2ELatencyBurn`), spool disk, node drain |
 | `stalwart-mx.md` | Inbound rejections, IMAP outage, mailbox shard recovery |
 | `clamav-down.md` | Scanner pool unhealthy (fail-closed deferrals), stale signatures |
-| `dns-drift.md` | Platform record drift, customer domains degrading in bulk, DNSSEC/DANE rollover failure |
+| `dns-drift.md` | Platform record drift, customer domains degrading in bulk, DNSSEC/DANE rollover failure, `ConcordTLSRPTFailures` |
 | `cert-expiry.md` | cert-manager renewal failure, TLSA mismatch |
 | `key-compromise.md` | DKIM key, KEK, API-key, or CI credential compromise: rotate and re-sign |
 | `region-loss.md` | Rebuild in the secondary region |

@@ -1,8 +1,10 @@
-# promtool unit tests for a Sloth-generated SLO (../rules/slo/concord-smtp.yaml):
-# the generated multi-window burn alerts fire on a fast burn and stay quiet
-# on a healthy service.
+# promtool unit tests for Sloth-generated SLOs (../rules/slo/): the generated
+# multi-window burn alerts fire on a fast burn and stay quiet on a healthy
+# service, and the request-metric SLIs select what their SLO covers.
 rule_files:
   - ../rules/slo/concord-smtp.yaml
+  - ../rules/slo/concord-api.yaml
+  - ../rules/slo/concord-core.yaml
 evaluation_interval: 1m
 tests:
   - name: a healthy service burns no budget
@@ -54,3 +56,221 @@ tests:
               summary: SMTP submission is answering 4xx faster than its error budget allows.
               title: (ticket) concord-smtp submission-availability SLO error budget burn rate is too fast.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+
+  - name: 5xx on the send routes burns the send API budget; other routes do not
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route="/v1/send/transactional",http_response_status_code="202"}'
+        values: '0+900x90'
+      - series: 'http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route="/v1/send/transactional",http_response_status_code="503"}'
+        values: '0+100x90'
+      - series: 'http_server_request_duration_seconds_count{job="concord-api",http_request_method="GET",http_route="/v1/messages/{id}",http_response_status_code="500"}'
+        values: '0+1000x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordAPIAvailabilityBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              priority: P1
+              category: availability
+              sloth_severity: page
+              sloth_id: concord-api-send-api-availability
+              sloth_service: concord-api
+              sloth_slo: send-api-availability
+              team: platform
+            exp_annotations:
+              summary: The send API is answering 5xx faster than its error budget allows.
+              title: (page) concord-api send-api-availability SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+          - exp_labels:
+              severity: warning
+              priority: P3
+              category: availability
+              sloth_severity: ticket
+              sloth_id: concord-api-send-api-availability
+              sloth_service: concord-api
+              sloth_slo: send-api-availability
+              team: platform
+            exp_annotations:
+              summary: The send API is answering 5xx faster than its error budget allows.
+              title: (ticket) concord-api send-api-availability SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+
+  - name: a healthy send API burns no budget even with 5xx elsewhere
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route="/v1/send/transactional",http_response_status_code="202"}'
+        values: '0+1000x90'
+      - series: 'http_server_request_duration_seconds_count{job="concord-api",http_request_method="GET",http_route="/v1/messages/{id}",http_response_status_code="500"}'
+        values: '0+1000x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordAPIAvailabilityBurn
+        exp_alerts: []
+
+  - name: send requests slower than 500 ms burn the latency budget
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route="/v1/send/transactional",http_response_status_code="202"}'
+        values: '0+100x90'
+      - series: 'http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route="/v1/send/transactional",http_response_status_code="202",le="0.5"}'
+        values: '0+70x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordAPILatencyBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              priority: P1
+              category: latency
+              sloth_severity: page
+              sloth_id: concord-api-send-api-latency
+              sloth_service: concord-api
+              sloth_slo: send-api-latency
+              team: platform
+            exp_annotations:
+              summary: Send API requests take longer than 500 ms too often.
+              title: (page) concord-api send-api-latency SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+          - exp_labels:
+              severity: warning
+              priority: P3
+              category: latency
+              sloth_severity: ticket
+              sloth_id: concord-api-send-api-latency
+              sloth_service: concord-api
+              sloth_slo: send-api-latency
+              team: platform
+            exp_annotations:
+              summary: Send API requests take longer than 500 ms too often.
+              title: (ticket) concord-api send-api-latency SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+
+  - name: core internal errors burn the RPC budget; caller errors do not
+    interval: 1m
+    input_series:
+      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}'
+        values: '0+900x90'
+      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",rpc_connect_rpc_error_code="unavailable"}'
+        values: '0+100x90'
+      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.UsageService",rpc_method="GetUsage",rpc_connect_rpc_error_code="unauthenticated"}'
+        values: '0+5000x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordCoreRPCAvailabilityBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              priority: P1
+              category: availability
+              sloth_severity: page
+              sloth_id: concord-core-rpc-availability
+              sloth_service: concord-core
+              sloth_slo: rpc-availability
+              team: platform
+            exp_annotations:
+              summary: The Mail Core is failing RPCs from its adapters faster than its error budget allows.
+              title: (page) concord-core rpc-availability SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+          - exp_labels:
+              severity: warning
+              priority: P3
+              category: availability
+              sloth_severity: ticket
+              sloth_id: concord-core-rpc-availability
+              sloth_service: concord-core
+              sloth_slo: rpc-availability
+              team: platform
+            exp_annotations:
+              summary: The Mail Core is failing RPCs from its adapters faster than its error budget allows.
+              title: (ticket) concord-core rpc-availability SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+
+  - name: SendMessage slower than 35 ms burns the send latency budget
+    interval: 1m
+    input_series:
+      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}'
+        values: '0+100x90'
+      - series: 'rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}'
+        values: '0+80x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordSendMessageLatencyBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              priority: P2
+              category: latency
+              sloth_severity: page
+              sloth_id: concord-core-send-message-latency
+              sloth_service: concord-core
+              sloth_slo: send-message-latency
+              team: platform
+            exp_annotations:
+              summary: SendMessage takes longer than 35 ms in the Mail Core too often.
+              title: (page) concord-core send-message-latency SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+          - exp_labels:
+              severity: warning
+              priority: P3
+              category: latency
+              sloth_severity: ticket
+              sloth_id: concord-core-send-message-latency
+              sloth_service: concord-core
+              sloth_slo: send-message-latency
+              team: platform
+            exp_annotations:
+              summary: SendMessage takes longer than 35 ms in the Mail Core too often.
+              title: (ticket) concord-core send-message-latency SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+
+  - name: transactional mail slower than 1 s end to end burns its budget
+    interval: 1m
+    input_series:
+      - series: 'concord_tx_e2e_duration_seconds_count{job="concord-core"}'
+        values: '0+100x90'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="1"}'
+        values: '0+80x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordTransactionalE2ELatencyBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              priority: P1
+              category: latency
+              sloth_severity: page
+              sloth_id: concord-core-transactional-e2e-latency
+              sloth_service: concord-core
+              sloth_slo: transactional-e2e-latency
+              team: platform
+            exp_annotations:
+              summary: Transactional mail takes longer than 1 s from acceptance to the remote MTA too often.
+              title: (page) concord-core transactional-e2e-latency SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md
+          - exp_labels:
+              severity: warning
+              priority: P3
+              category: latency
+              sloth_severity: ticket
+              sloth_id: concord-core-transactional-e2e-latency
+              sloth_service: concord-core
+              sloth_slo: transactional-e2e-latency
+              team: platform
+            exp_annotations:
+              summary: Transactional mail takes longer than 1 s from acceptance to the remote MTA too often.
+              title: (ticket) concord-core transactional-e2e-latency SLO error budget burn rate is too fast.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md
+
+  - name: transactional mail within 1 s burns no budget
+    interval: 1m
+    input_series:
+      - series: 'concord_tx_e2e_duration_seconds_count{job="concord-core"}'
+        values: '0+100x90'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="1"}'
+        values: '0+100x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: ConcordTransactionalE2ELatencyBurn
+        exp_alerts: []

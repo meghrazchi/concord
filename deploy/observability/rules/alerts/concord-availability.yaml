@@ -77,6 +77,17 @@ spec:
           annotations:
             summary: The public API fails its synthetic probe.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        - alert: ConcordProbeAPISlow
+          # Black-box latency: the send-api-latency SLO measures real
+          # requests inside the cluster; this sees ingress, TLS and DNS too.
+          expr: avg(avg_over_time(probe_duration_seconds{job="concord-synthetic",probe="api"}[15m])) > 0.5
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The public API's synthetic probe has taken over 500 ms on average for 15 minutes.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
         - alert: ConcordProbeSMTPFailing
           expr: max(probe_success{job="concord-synthetic",probe="smtp"}) == 0
           for: 5m

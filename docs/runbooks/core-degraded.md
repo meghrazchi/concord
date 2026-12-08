@@ -1,6 +1,6 @@
 # Runbook: Mail Core Degraded
 
-**Severity:** P1 · **Alert:** burn-rate alert on "Send API availability" or "Send API latency"; `concord-core` readiness failures
+**Severity:** P1 · **Alerts:** `ConcordAPIAvailabilityBurn`, `ConcordAPILatencyBurn` (send API requests), `ConcordCoreRPCAvailabilityBurn`, `ConcordSendMessageLatencyBurn` (Mail Core RPCs), `ConcordProbeAPIFailing`, `ConcordProbeAPISlow` (synthetic probe); `concord-core` readiness failures
 
 ## Symptoms
 

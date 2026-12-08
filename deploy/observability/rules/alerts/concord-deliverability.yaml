@@ -12,6 +12,35 @@ spec:
   groups:
     - name: concord-deliverability
       rules:
+        - record: concord_isp_deferral_ratio
+          # The deferred share of delivery results per mailbox provider and
+          # pool class (SECURITY_AND_OBSERVABILITY.md Part II §4).
+          expr: |
+            sum by (isp, pool) (rate(concord_isp_delivery_results_total{outcome="deferred"}[10m]))
+              / sum by (isp, pool) (rate(concord_isp_delivery_results_total[10m]))
+        - alert: ConcordISPDeferralsHigh
+          # Ignores pairs with fewer than ~60 results in 10 minutes, where a
+          # handful of deferrals is noise.
+          expr: |
+            concord_isp_deferral_ratio > 0.15
+              and on (isp, pool) sum by (isp, pool) (rate(concord_isp_delivery_results_total[10m])) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: "{{ $labels.isp }} is deferring {{ $value | humanizePercentage }} of {{ $labels.pool }} mail."
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md
+        - alert: ConcordTLSRPTFailures
+          # Senders report failed TLS sessions to tenant domains (MTA-STS,
+          # DANE, certificate); the console shows which domain.
+          expr: sum by (policy_type, result_type) (increase(concord_tls_rpt_failure_total[6h])) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: "TLS-RPT reports show {{ $labels.result_type }} failures under {{ $labels.policy_type }} policies."
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dns-drift.md
         - alert: ConcordEgressIPBlocklisted
           # The watchdog records 1 for a listed IP on each pass and has
           # already quarantined it; the page is for the delisting work.

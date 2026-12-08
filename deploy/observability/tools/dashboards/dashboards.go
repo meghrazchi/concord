@@ -75,8 +75,14 @@ func All() []Spec {
 	return []Spec{
 		{
 			UID: "concord-core", Title: "Concord / Mail Core", Tags: []string{"concord", "golden-signals"},
-			Description: "Mail Core: policy, rate limits, outbox relay, webhooks, DNS and DKIM jobs.",
+			Description: "Mail Core: RPCs, policy, rate limits, outbox relay, webhooks, DNS and DKIM jobs.",
 			Rows: []Row{
+				{Title: "RPCs (rate, errors, duration)", Panels: []Panel{
+					{Title: "RPCs by service", Unit: "reqps", Queries: []Query{q(`sum by (rpc_service) (rate(rpc_server_duration_milliseconds_count{job="concord-core"}[$__rate_interval]))`, "{{rpc_service}}")}},
+					{Title: "RPC errors by code", Unit: "reqps", Queries: []Query{q(`sum by (rpc_connect_rpc_error_code) (rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code!=""}[$__rate_interval]))`, "{{rpc_connect_rpc_error_code}}")}},
+					{Title: "SendMessage p99", Unit: "ms", Queries: []Query{q(`histogram_quantile(0.99, sum by (le) (rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_method="SendMessage"}[$__rate_interval])))`, "p99")}},
+					{Title: "Transactional end to end p99", Unit: "s", Queries: []Query{q(p99("concord_tx_e2e_duration_seconds", ""), "p99")}},
+				}},
 				{Title: "Send path", Panels: []Panel{
 					{Title: "Policy rejections by gate", Unit: "reqps", Queries: []Query{q("sum by (gate) (rate(concord_policy_rejections_total[$__rate_interval]))", "{{gate}}")}},
 					{Title: "Rate-limit decisions", Unit: "reqps", Queries: []Query{q("sum by (decision) (rate(concord_ratelimit_decisions_total[$__rate_interval]))", "{{decision}}")}},
@@ -95,6 +101,7 @@ func All() []Spec {
 					{Title: "Outbox dispatches by outcome", Unit: "ops", Queries: []Query{q("sum by (outcome) (rate(concord_outbox_dispatches_total[$__rate_interval]))", "{{outcome}}")}},
 					{Title: "Webhook deliveries by outcome", Unit: "ops", Queries: []Query{q("sum by (outcome) (rate(concord_webhook_deliveries_total[$__rate_interval]))", "{{outcome}}")}},
 					{Title: "MTA delivery results", Unit: "ops", Queries: []Query{q("sum by (kind, outcome) (rate(concord_delivery_results_total[$__rate_interval]))", "{{kind}} {{outcome}}")}},
+					{Title: "Deferral ratio by provider and pool", Unit: "percentunit", Queries: []Query{q("concord_isp_deferral_ratio", "{{isp}} {{pool}}")}},
 				}},
 				{Title: "Background jobs", Panels: []Panel{
 					{Title: "Domain DNS checks by outcome", Unit: "ops", Queries: []Query{q("sum by (outcome) (rate(concord_domain_dns_checks_total[$__rate_interval]))", "{{outcome}}")}},
@@ -111,8 +118,13 @@ func All() []Spec {
 		},
 		{
 			UID: "concord-api", Title: "Concord / API", Tags: []string{"concord", "golden-signals"},
-			Description: "Public API seen by the synthetic probes (the API exports no request metrics yet).",
+			Description: "Public API: requests by route template, and the synthetic probes.",
 			Rows: []Row{
+				{Title: "Rate, errors, duration", Panels: []Panel{
+					{Title: "Requests by route", Unit: "reqps", Queries: []Query{q(`sum by (http_route) (rate(http_server_request_duration_seconds_count{job="concord-api"}[$__rate_interval]))`, "{{http_route}}")}},
+					{Title: "5xx ratio by route", Unit: "percentunit", Queries: []Query{q(`sum by (http_route) (rate(http_server_request_duration_seconds_count{job="concord-api",http_response_status_code=~"5.."}[$__rate_interval])) / sum by (http_route) (rate(http_server_request_duration_seconds_count{job="concord-api"}[$__rate_interval]))`, "{{http_route}}")}},
+					{Title: "p99 by route", Unit: "s", Queries: []Query{q(`histogram_quantile(0.99, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{job="concord-api"}[$__rate_interval])))`, "{{http_route}}")}},
+				}},
 				{Title: "Synthetic probes", Panels: []Panel{
 					{Title: "Probe success", Unit: "percentunit", Queries: []Query{q(`avg_over_time(probe_success{job="concord-synthetic",probe="api"}[$__rate_interval])`, "{{instance}}")}},
 					{Title: "Probe duration", Unit: "s", Queries: []Query{q(`probe_duration_seconds{job="concord-synthetic",probe="api"}`, "{{instance}}")}},

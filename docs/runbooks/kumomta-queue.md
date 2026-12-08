@@ -1,6 +1,6 @@
 # Runbook: KumoMTA Queue Growth, Deferrals & Node Drain
 
-**Severity:** P1 if transactional mail is delayed; otherwise P2 · **Alerts:** transactional end-to-end SLO burn, `concord_isp_deferral_ratio > 15%` for 10 min, spool disk above 80%, a KumoMTA pod not ready
+**Severity:** P1 if transactional mail is delayed; otherwise P2 · **Alerts:** `ConcordTransactionalE2ELatencyBurn` and `ConcordTransactionalE2ESlow` (transactional end to end), `ConcordISPDeferralsHigh` (`concord_isp_deferral_ratio > 15%` for 10 min), spool disk above 80%, a KumoMTA pod not ready
 
 ## Symptoms
 

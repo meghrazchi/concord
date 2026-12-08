@@ -97,3 +97,26 @@ tests:
             exp_annotations:
               summary: Webhook deliveries keep failing inside Concord (endpoint lookup or signing secret).
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webhook-dispatch.md
+
+  - name: transactional p99 above 2.5 s for 3 minutes pages; under it does not
+    interval: 1m
+    input_series:
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="1"}'
+        values: '0+90x20'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="2.5"}'
+        values: '0+90x20'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="5"}'
+        values: '0+90x5 450+100x15'
+      - series: 'concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="+Inf"}'
+        values: '0+90x5 450+100x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ConcordTransactionalE2ESlow
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: ConcordTransactionalE2ESlow
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: Transactional mail p99 from acceptance to the remote MTA is above 2.5 s.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md

@@ -11,6 +11,17 @@ spec:
   groups:
     - name: concord-delivery
       rules:
+        - alert: ConcordTransactionalE2ESlow
+          # SECURITY_AND_OBSERVABILITY.md Part II §4: p99 above 2.5 s for 3
+          # minutes; the transactional-e2e-latency SLO (1 s) burns too.
+          expr: histogram_quantile(0.99, sum by (le) (rate(concord_tx_e2e_duration_seconds_bucket[5m]))) > 2.5
+          for: 3m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Transactional mail p99 from acceptance to the remote MTA is above 2.5 s.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md
         - alert: ConcordOutboxRelayGivingUp
           expr: sum(increase(concord_outbox_dispatches_total{outcome="gave_up_exhausted"}[15m])) > 0
           labels:

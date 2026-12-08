@@ -15,8 +15,11 @@ spec:
   groups:
   - name: sloth-slo-sli-recordings-concord-api-send-api-availability
     rules:
-    - expr: |-
-        (1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[5m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[5m]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[5m]))
         )
       labels:
         sloth_id: concord-api-send-api-availability
@@ -25,8 +28,11 @@ spec:
         sloth_window: 5m
         team: platform
       record: slo:sli_error:ratio_rate5m
-    - expr: |-
-        (1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[30m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[30m]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[30m]))
         )
       labels:
         sloth_id: concord-api-send-api-availability
@@ -35,8 +41,11 @@ spec:
         sloth_window: 30m
         team: platform
       record: slo:sli_error:ratio_rate30m
-    - expr: |-
-        (1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[1h]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[1h]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[1h]))
         )
       labels:
         sloth_id: concord-api-send-api-availability
@@ -45,8 +54,11 @@ spec:
         sloth_window: 1h
         team: platform
       record: slo:sli_error:ratio_rate1h
-    - expr: |-
-        (1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[2h]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[2h]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[2h]))
         )
       labels:
         sloth_id: concord-api-send-api-availability
@@ -55,8 +67,11 @@ spec:
         sloth_window: 2h
         team: platform
       record: slo:sli_error:ratio_rate2h
-    - expr: |-
-        (1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[6h]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[6h]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[6h]))
         )
       labels:
         sloth_id: concord-api-send-api-availability
@@ -65,8 +80,11 @@ spec:
         sloth_window: 6h
         team: platform
       record: slo:sli_error:ratio_rate6h
-    - expr: |-
-        (1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[1d]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[1d]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[1d]))
         )
       labels:
         sloth_id: concord-api-send-api-availability
@@ -75,8 +93,11 @@ spec:
         sloth_window: 1d
         team: platform
       record: slo:sli_error:ratio_rate1d
-    - expr: |-
-        (1 - avg(avg_over_time(probe_success{job="concord-synthetic",probe="api"}[3d]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",http_response_status_code=~"5.."}[3d]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[3d]))
         )
       labels:
         sloth_id: concord-api-send-api-availability
@@ -163,8 +184,7 @@ spec:
     - alert: ConcordAPIAvailabilityBurn
       annotations:
         runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
-        summary: The public API is failing synthetic requests faster than its error
-          budget allows.
+        summary: The send API is answering 5xx faster than its error budget allows.
         title: (page) {{$labels.sloth_service}} {{$labels.sloth_slo}} SLO error budget
           burn rate is too fast.
       expr: |
@@ -187,8 +207,7 @@ spec:
     - alert: ConcordAPIAvailabilityBurn
       annotations:
         runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
-        summary: The public API is failing synthetic requests faster than its error
-          budget allows.
+        summary: The send API is answering 5xx faster than its error budget allows.
         title: (ticket) {{$labels.sloth_service}} {{$labels.sloth_slo}} SLO error
           budget burn rate is too fast.
       expr: |
@@ -210,8 +229,13 @@ spec:
         sloth_severity: ticket
   - name: sloth-slo-sli-recordings-concord-api-send-api-latency
     rules:
-    - expr: |-
-        (avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[5m:1m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[5m]))
+        -
+        sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[5m]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[5m]))
         )
       labels:
         sloth_id: concord-api-send-api-latency
@@ -220,8 +244,13 @@ spec:
         sloth_window: 5m
         team: platform
       record: slo:sli_error:ratio_rate5m
-    - expr: |-
-        (avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[30m:1m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[30m]))
+        -
+        sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[30m]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[30m]))
         )
       labels:
         sloth_id: concord-api-send-api-latency
@@ -230,8 +259,13 @@ spec:
         sloth_window: 30m
         team: platform
       record: slo:sli_error:ratio_rate30m
-    - expr: |-
-        (avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[1h:1m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[1h]))
+        -
+        sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[1h]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[1h]))
         )
       labels:
         sloth_id: concord-api-send-api-latency
@@ -240,8 +274,13 @@ spec:
         sloth_window: 1h
         team: platform
       record: slo:sli_error:ratio_rate1h
-    - expr: |-
-        (avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[2h:1m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[2h]))
+        -
+        sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[2h]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[2h]))
         )
       labels:
         sloth_id: concord-api-send-api-latency
@@ -250,8 +289,13 @@ spec:
         sloth_window: 2h
         team: platform
       record: slo:sli_error:ratio_rate2h
-    - expr: |-
-        (avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[6h:1m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[6h]))
+        -
+        sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[6h]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[6h]))
         )
       labels:
         sloth_id: concord-api-send-api-latency
@@ -260,8 +304,13 @@ spec:
         sloth_window: 6h
         team: platform
       record: slo:sli_error:ratio_rate6h
-    - expr: |-
-        (avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[1d:1m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[1d]))
+        -
+        sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[1d]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[1d]))
         )
       labels:
         sloth_id: concord-api-send-api-latency
@@ -270,8 +319,13 @@ spec:
         sloth_window: 1d
         team: platform
       record: slo:sli_error:ratio_rate1d
-    - expr: |-
-        (avg(avg_over_time((probe_duration_seconds{job="concord-synthetic",probe="api"} > bool 0.5)[3d:1m]))
+    - expr: |
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[3d]))
+        -
+        sum(rate(http_server_request_duration_seconds_bucket{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+",le="0.5"}[3d]))
+        )
+        /
+        (sum(rate(http_server_request_duration_seconds_count{job="concord-api",http_request_method="POST",http_route=~"/v1/send/.+"}[3d]))
         )
       labels:
         sloth_id: concord-api-send-api-latency
@@ -358,7 +412,7 @@ spec:
     - alert: ConcordAPILatencyBurn
       annotations:
         runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
-        summary: Public API synthetic requests are slower than 500 ms too often.
+        summary: Send API requests take longer than 500 ms too often.
         title: (page) {{$labels.sloth_service}} {{$labels.sloth_slo}} SLO error budget
           burn rate is too fast.
       expr: |
@@ -381,7 +435,7 @@ spec:
     - alert: ConcordAPILatencyBurn
       annotations:
         runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
-        summary: Public API synthetic requests are slower than 500 ms too often.
+        summary: Send API requests take longer than 500 ms too often.
         title: (ticket) {{$labels.sloth_service}} {{$labels.sloth_slo}} SLO error
           budget burn rate is too fast.
       expr: |

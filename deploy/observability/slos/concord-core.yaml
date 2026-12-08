@@ -1,6 +1,9 @@
-# Mail Core background paths with a service level: the outbox relay (an
-# accepted message reaches the queue), webhook dispatch (docs/SLA.md: best
-# effort, internal SLO 99.9%) and DNS verification of customer domains.
+# Mail Core service levels: its ConnectRPC server (every adapter's calls,
+# rpc_server_duration_milliseconds from otelconnect), SendMessage latency and
+# transactional end to end (SECURITY_AND_OBSERVABILITY.md Part IV), and the
+# background paths: the outbox relay (an accepted message reaches the queue),
+# webhook dispatch (docs/SLA.md: best effort, internal SLO 99.9%) and DNS
+# verification of customer domains.
 # Generated rules: ../rules/slo/concord-core.yaml (make observability).
 apiVersion: sloth.slok.dev/v1
 kind: PrometheusServiceLevel
@@ -12,6 +15,80 @@ spec:
   labels:
     team: platform
   slos:
+    - name: rpc-availability
+      objective: 99.95
+      description: Core RPCs not failing with internal, unknown, unavailable or data_loss (caller errors such as invalid_argument or unauthenticated are excluded).
+      sli:
+        events:
+          errorQuery: |
+            sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[{{.window}}]))
+          totalQuery: sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[{{.window}}]))
+      alerting:
+        name: ConcordCoreRPCAvailabilityBurn
+        labels:
+          category: availability
+        annotations:
+          summary: The Mail Core is failing RPCs from its adapters faster than its error budget allows.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
+    - name: send-message-latency
+      objective: 99
+      description: SendMessage RPCs answered within 35 ms (p99 < 35 ms).
+      sli:
+        events:
+          errorQuery: |
+            sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[{{.window}}]))
+            -
+            sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[{{.window}}]))
+          totalQuery: |
+            sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[{{.window}}]))
+      alerting:
+        name: ConcordSendMessageLatencyBurn
+        labels:
+          category: latency
+        annotations:
+          summary: SendMessage takes longer than 35 ms in the Mail Core too often.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/core-degraded.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P2
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
+    - name: transactional-e2e-latency
+      objective: 99
+      description: Transactional messages handed to the remote MTA within 1 s of acceptance (messages with a remote deferral and sandbox mail excluded).
+      sli:
+        events:
+          errorQuery: |
+            sum(rate(concord_tx_e2e_duration_seconds_count{job="concord-core"}[{{.window}}]))
+            -
+            sum(rate(concord_tx_e2e_duration_seconds_bucket{job="concord-core",le="1"}[{{.window}}]))
+          totalQuery: sum(rate(concord_tx_e2e_duration_seconds_count{job="concord-core"}[{{.window}}]))
+      alerting:
+        name: ConcordTransactionalE2ELatencyBurn
+        labels:
+          category: latency
+        annotations:
+          summary: Transactional mail takes longer than 1 s from acceptance to the remote MTA too often.
+          runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/kumomta-queue.md
+        pageAlert:
+          labels:
+            severity: critical
+            priority: P1
+        ticketAlert:
+          labels:
+            severity: warning
+            priority: P3
     - name: outbox-relay
       objective: 99.99
       description: Outbox entries published to the queue before their attempts ran out (permanent give-ups, such as a deleted message, are excluded).
