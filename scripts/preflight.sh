@@ -64,7 +64,12 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "go mod tidy" go mod tidy -diff
   step "go build + vet" sh -c 'go build ./... && go vet ./...'
   step "golangci-lint" "$tool" golangci-lint run ./...
-  step "unit tests (-race)" go test -short -race -shuffle=on -count=1 ./...
+  # The same command and profile as `make test` and CI's test job, so the
+  # coverage check below measures exactly what CI's coverage gate measures.
+  unit_cov="$(mktemp)"
+  step "unit tests (-race)" go test -short -race -shuffle=on -count=1 -covermode=atomic -coverpkg=./... -coverprofile="$unit_cov" ./...
+  step "coverage of changed strict packages" "$root/scripts/check-coverage-changed.sh" "$unit_cov" "$base"
+  rm -f "$unit_cov"
   # Packages this branch changed that build without tags (one definition,
   # shared with CI's stress step).
   fuzz_pkgs="$("$root/scripts/changed-go-packages.sh" "$base")"
