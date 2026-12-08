@@ -60,6 +60,8 @@ type Services struct {
 	Webhooks corev1connect.WebhookServiceHandler
 	// Usage serves UsageService.
 	Usage corev1connect.UsageServiceHandler
+	// Reputation serves ReputationService.
+	Reputation corev1connect.ReputationServiceHandler
 	// DNSProviders serves DNSProviderService (with its own write deadline,
 	// DNSProviderWriteTimeout).
 	DNSProviders corev1connect.DNSProviderServiceHandler
@@ -149,6 +151,9 @@ func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error 
 	}
 	if s.Usage != nil {
 		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
+	}
+	if s.Reputation != nil {
+		mux.Handle(corev1connect.NewReputationServiceHandler(s.Reputation, all...))
 	}
 	if s.DNSProviders != nil {
 		path, h := corev1connect.NewDNSProviderServiceHandler(s.DNSProviders, all...)

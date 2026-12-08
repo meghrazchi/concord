@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// ReputationService reads the organization's sending reputation
+// (docs/DELIVERABILITY.md §4–§5): the circuit breakers of its streams and
+// sending domains, their rolling delivery outcomes, and the volume anomaly
+// hold. While a breaker is open, sends it covers are refused with
+// SENDING_PAUSED; while it is half-open they pass at a reduced hourly
+// rate. Scope: analytics:read.
+service ReputationService {
+  // GetReputation returns the organization's reputation now.
+  rpc GetReputation(GetReputationRequest) returns (GetReputationResponse) {}
+}
+
+// GetReputationRequest has no fields: the organization is the caller's.
+message GetReputationRequest {}
+
+// BreakerScope is what a circuit breaker covers.
+enum BreakerScope {
+  // Not set.
+  BREAKER_SCOPE_UNSPECIFIED = 0;
+  // One stream of the organization.
+  BREAKER_SCOPE_ORGANIZATION = 1;
+  // One stream of one sending domain.
+  BREAKER_SCOPE_DOMAIN = 2;
+  // The organization's volume (anomaly hold), on every stream.
+  BREAKER_SCOPE_VOLUME = 3;
+}
+
+// BreakerState is the state of a circuit breaker.
+enum BreakerState {
+  // Not set.
+  BREAKER_STATE_UNSPECIFIED = 0;
+  // Sending normally.
+  BREAKER_STATE_CLOSED = 1;
+  // Sending normally, but a rate passed its warning threshold.
+  BREAKER_STATE_WARNING = 2;
+  // Sending paused (SENDING_PAUSED) until the cool-down ends, or until a
+  // review when review_required is set.
+  BREAKER_STATE_OPEN = 3;
+  // Sending at a reduced hourly rate while new outcomes are judged.
+  BREAKER_STATE_HALF_OPEN = 4;
+}
+
+// BreakerCause is why a breaker left the closed state.
+enum BreakerCause {
+  // None (closed).
+  BREAKER_CAUSE_UNSPECIFIED = 0;
+  // The hard-bounce rate passed its threshold.
+  BREAKER_CAUSE_HARD_BOUNCE_RATE = 1;
+  // The complaint rate passed its threshold.
+  BREAKER_CAUSE_COMPLAINT_RATE = 2;
+  // The hourly volume jumped far above its 7-day baseline.
+  BREAKER_CAUSE_VOLUME_SPIKE = 3;
+  // A platform operator reset the breaker after a review.
+  BREAKER_CAUSE_OPERATOR = 4;
+}
+
+// OutcomeCounts are delivery outcomes in a window.
+message OutcomeCounts {
+  // Acceptances by the receiving server.
+  int64 delivered = 1;
+  // Permanent failures and expirations (hard_bounced included).
+  int64 bounced = 2;
+  // Hard bounces (the address does not exist or is disabled).
+  int64 hard_bounced = 3;
+  // Feedback-loop complaints.
+  int64 complained = 4;
+  // Temporary failures.
+  int64 deferred = 5;
+}
+
+// Breaker is one circuit breaker and its rolling outcomes.
+message Breaker {
+  // What the breaker covers.
+  BreakerScope scope = 1;
+  // The stream; unspecified for the volume breaker.
+  Stream stream = 2;
+  // The sending domain of a domain breaker.
+  string domain_id = 3;
+  // The sending domain's name.
+  string domain_name = 4;
+  // The current state.
+  BreakerState state = 5;
+  // Why it left the closed state.
+  BreakerCause cause = 6;
+  // When it entered the state; unset when it never left the closed state.
+  google.protobuf.Timestamp since_time = 7;
+  // When an open breaker moves to half-open, unless review_required.
+  google.protobuf.Timestamp cooldown_end_time = 8;
+  // Set when the breaker stays open until a review (the third trip within
+  // 7 days, or a volume hold).
+  bool review_required = 9;
+  // Trips within the last 7 days.
+  int32 trips = 10;
+  // Outcomes of the short window (5 minutes by default).
+  OutcomeCounts short_window = 11;
+  // Outcomes of the long window (24 hours by default).
+  OutcomeCounts long_window = 12;
+}
+
+// ReputationThresholds are the limits the breakers apply.
+message ReputationThresholds {
+  // Length of the short window.
+  google.protobuf.Duration short_window = 1;
+  // Length of the long window.
+  google.protobuf.Duration long_window = 2;
+  // Hard-bounce rate (hard bounces over final outcomes) that warns.
+  double bounce_warn_rate = 3;
+  // Hard-bounce rate above which the breaker opens.
+  double bounce_trip_rate = 4;
+  // Complaint rate (complaints over deliveries) that warns.
+  double complaint_warn_rate = 5;
+  // Complaint rate above which the breaker opens.
+  double complaint_trip_rate = 6;
+  // Final outcomes a window needs before its bounce rate counts.
+  int64 min_attempts = 7;
+  // Deliveries a window needs before its complaint rate counts.
+  int64 min_delivered = 8;
+  // Recipients per hour a half-open breaker lets through.
+  int32 half_open_hourly_limit = 9;
+}
+
+// GetReputationResponse is the organization's reputation.
+message GetReputationResponse {
+  // The organization's streams, then each sending domain's streams (at
+  // most the first 100 domains).
+  repeated Breaker breakers = 1;
+  // The volume anomaly hold.
+  Breaker volume = 2;
+  // Recipients admitted in the current hour.
+  int64 hour_volume = 3;
+  // The hourly volume above which the organization is held for review; 0
+  // while an operator's release suspends the detector.
+  int64 volume_limit = 4;
+  // The thresholds applied.
+  ReputationThresholds thresholds = 5;
+  // When the report was computed.
+  google.protobuf.Timestamp compute_time = 6;
+}

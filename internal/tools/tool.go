@@ -36,7 +36,7 @@ func (r Risk) Valid() bool { return r == RiskRead || r == RiskWrite || r == Risk
 // (docs/MCP_AND_TOOLS.md §3).
 var Planned = []string{
 	"emails.search", "emails.get_thread", "emails.create_draft", "templates.validate",
-	"deliverability.health", "campaigns.create_draft",
+	"campaigns.create_draft",
 }
 
 // Call carries the authenticated caller of one tool call into the handler.

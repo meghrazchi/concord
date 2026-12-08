@@ -37,6 +37,7 @@ type fakeCore struct {
 	corev1connect.UnimplementedCredentialServiceHandler
 	corev1connect.UnimplementedWebhookServiceHandler
 	corev1connect.UnimplementedUsageServiceHandler
+	corev1connect.UnimplementedReputationServiceHandler
 	corev1connect.UnimplementedDNSProviderServiceHandler
 
 	mu    sync.Mutex
@@ -321,6 +322,7 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(f) },
 		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(f) },
 	} {
 		p, h := mount()
