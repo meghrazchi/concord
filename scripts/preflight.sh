@@ -107,6 +107,12 @@ fi
 if touches '\.go$|^scripts/check-normalizer-fuzz\.sh$'; then
   step "normalisers are fuzzed" "$root/scripts/check-normalizer-fuzz.sh"
 fi
+if touches '(^|/)go\.(mod|sum)$'; then
+  step "known vulnerabilities (govulncheck, every module)" "$root/scripts/check-vulns.sh"
+fi
+if touches '(^|/)go\.mod$|(^|/)package\.json$|\.terraform\.lock\.hcl$|^\.github/'; then
+  step "every dependency manifest gets updates" "$root/scripts/check-dependency-updates.sh"
+fi
 if touches '^\.github/'; then
   step "actionlint" "$tool" actionlint
   step "scheduled workflows run on pull requests" "$root/scripts/check-scheduled-workflows.sh"

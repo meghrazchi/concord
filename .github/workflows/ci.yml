@@ -94,6 +94,8 @@ jobs:
         run: scripts/check-scheduled-workflows.sh
       - name: every workflow job has a timeout
         run: scripts/check-workflow-timeouts.sh
+      - name: every dependency manifest gets updates
+        run: scripts/check-dependency-updates.sh
       - name: normalisers are fuzzed
         run: scripts/check-normalizer-fuzz.sh
       - name: shellcheck
