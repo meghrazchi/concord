@@ -1,0 +1,17 @@
+# Trivy configuration, read by security.yml (trivy-action runs from the
+# repository root) and scripts/check-trivy-config.sh. Accepted findings,
+# each with its reason, are in .trivyignore.yaml. Every chart must render:
+# the check fails when Trivy skips one, because a skipped chart reports no
+# findings and looks clean.
+ignorefile: .trivyignore.yaml
+scan:
+  skip-dirs:
+    # Third-party packages of the web build, scanned by dependency review.
+    - web/node_modules
+    # The app-of-apps renders only Argo CD Applications and AppProjects (no
+    # workloads), and only for a named environment; helm-check renders it
+    # for every environment with kubeconform and the Kyverno policies.
+    - deploy/gitops/apps
+  skip-files:
+    # Kyverno test fixtures: resources that break the policies on purpose.
+    - deploy/policies/tests/resources.yaml
