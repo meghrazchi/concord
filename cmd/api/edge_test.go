@@ -5,12 +5,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/meghrazchi/concord/internal/platform/config"
+	"github.com/meghrazchi/concord/internal/platform/health"
 	"github.com/meghrazchi/concord/internal/platform/logging"
+	"github.com/meghrazchi/concord/internal/platform/server"
 	"github.com/meghrazchi/concord/internal/platform/service"
 )
 
@@ -69,19 +73,61 @@ func TestEdgeConfig(t *testing.T) {
 		"bad proxies":      base("CONCORD_TRUSTED_PROXIES", "not-an-ip"),
 		"prod no proxies":  base("CONCORD_ENV", "prod", "CONCORD_UNSUBSCRIBE_BASE_URL", "https://unsub.example.com"),
 		"token not echoed": base("CONCORD_CORE_URL", "bad", "CONCORD_EDGE_TOKEN", testEdgeToken),
+		"prod no valkey":   base("CONCORD_ENV", "prod", "CONCORD_TRUSTED_PROXIES", "10.0.0.0/8"),
+		"prod plain valkey": base("CONCORD_ENV", "prod", "CONCORD_TRUSTED_PROXIES", "10.0.0.0/8",
+			"CONCORD_VALKEY_URL", "valkey://:"+testValkeyPassword+"@valkey:6379"),
+		"prod valkey no password": base("CONCORD_ENV", "prod", "CONCORD_TRUSTED_PROXIES", "10.0.0.0/8",
+			"CONCORD_VALKEY_URL", "valkeys://valkey:6379"),
+		"bad valkey":      base("CONCORD_VALKEY_URL", "http://:"+testValkeyPassword+"@valkey"),
+		"sentinel valkey": base("CONCORD_VALKEY_URL", "valkey://:"+testValkeyPassword+"@valkey?master_set=m"),
+		"valkey pool":     base("CONCORD_VALKEY_URL", "valkey://valkey", "CONCORD_VALKEY_POOL_SIZE", "0"),
+		"valkey timeout":  base("CONCORD_VALKEY_URL", "valkey://valkey", "CONCORD_VALKEY_TIMEOUT", "0s"),
 	} {
 		var cfg edgeConfig
 		err := config.Load(&cfg, config.WithEnvironment(env))
 		require.ErrorIs(t, err, config.ErrInvalid, name)
 		assert.NotContains(t, err.Error(), testEdgeToken, "%s: the token is never echoed", name)
+		assert.NotContains(t, err.Error(), testValkeyPassword, "%s: the Valkey password is never echoed", name)
 	}
 
 	var cfg edgeConfig
 	require.NoError(t, config.Load(&cfg, config.WithEnvironment(base(
-		"CONCORD_ENV", "prod", "CONCORD_TRUSTED_PROXIES", "10.0.0.0/8", "CONCORD_UNSUBSCRIBE_BASE_URL", "https://unsub.example.com/"))))
+		"CONCORD_ENV", "prod", "CONCORD_TRUSTED_PROXIES", "10.0.0.0/8", "CONCORD_UNSUBSCRIBE_BASE_URL", "https://unsub.example.com/",
+		"CONCORD_VALKEY_URL", "valkeys://:"+testValkeyPassword+"@valkey:6380"))))
 	host, err := cfg.unsubscribeHost()
 	require.NoError(t, err)
 	assert.Equal(t, "unsub.example.com", host)
+}
+
+// testValkeyPassword is an obviously synthetic Valkey password.
+const testValkeyPassword = "edge-valkey-test-only" // gitleaks:allow
+
+func TestSetupEdgeWithSharedLimiter(t *testing.T) {
+	t.Parallel()
+	m := miniredis.RunT(t)
+	checker := health.New(time.Second)
+	var hooks []server.Hook
+	cfg := edgeConfig{
+		CoreURL: "http://core:8080", EdgeToken: testEdgeToken, ValkeyURL: "valkey://" + m.Addr(),
+		ValkeyPoolSize: 1, ValkeyTimeout: 5 * time.Second, ValkeyDialTimeout: 5 * time.Second,
+	}
+	h, err := setupEdge(cfg)(context.Background(), service.Deps{
+		Logger: logging.Discard(), Health: checker, OnShutdown: func(f server.Hook) { hooks = append(hooks, f) },
+	})
+	require.NoError(t, err)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/mta-sts.txt", http.NoBody)
+	r.Host, r.RemoteAddr = "unknown.example", "198.51.100.7:4000"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	assert.NotEmpty(t, m.Keys(), "the request was counted in Valkey")
+	require.Len(t, hooks, 1)
+	require.NoError(t, hooks[0](t.Context()))
+
+	bad := cfg
+	bad.ValkeyPoolSize = 0
+	_, err = setupEdge(bad)(context.Background(), service.Deps{Logger: logging.Discard()})
+	require.Error(t, err)
 }
 
 func TestSetupEdge(t *testing.T) {

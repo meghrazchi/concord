@@ -1,8 +1,9 @@
 {{- if and .Values.edge.enabled .Values.networkPolicy.enabled }}
 {{- /* The edge is public but narrow: ingress only from the ingress
      controller's namespaces (or CIDRs) on the http port and from monitoring
-     on the admin port; egress only to the Mail Core and DNS. It never
-     reaches the database, the queue or the internet. */}}
+     on the admin port; egress only to the Mail Core, Valkey (the shared
+     per-address rate limit) and DNS. It never reaches the database, the
+     queue or the internet. */}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -46,6 +47,20 @@ spec:
       ports:
         - port: {{ .Values.edge.networkPolicy.corePort }}
           protocol: TCP
+    {{- with .Values.edge.networkPolicy.valkeyName }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ . | quote }}
+          {{- with $.Values.edge.networkPolicy.valkeyNamespace }}
+          namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+          {{- end }}
+      ports:
+        - port: {{ $.Values.edge.networkPolicy.valkeyPort }}
+          protocol: TCP
+    {{- end }}
     - to:
         - namespaceSelector:
             matchLabels:

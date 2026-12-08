@@ -564,14 +564,8 @@ func (c *Config) validateValkey() []error {
 	} else if sec, err := ratevalkey.ParseURL(c.ValkeyURL); err != nil {
 		errs = append(errs, config.Invalid("VALKEY_URL", "must be a valkey://, valkeys://, redis:// or rediss:// URL"))
 	} else if c.Env == config.EnvProd {
-		if !sec.TLS {
-			errs = append(errs, config.Invalid("VALKEY_URL", "must use TLS (valkeys:// or rediss://) when CONCORD_ENV=prod"))
-		}
-		if !sec.Auth {
-			errs = append(errs, config.Invalid("VALKEY_URL", "must carry a password when CONCORD_ENV=prod"))
-		}
-		if sec.SkipVerify {
-			errs = append(errs, config.Invalid("VALKEY_URL", "skip_verify is not allowed when CONCORD_ENV=prod"))
+		for _, why := range sec.ProdIssues() {
+			errs = append(errs, config.Invalid("VALKEY_URL", why))
 		}
 	}
 	if c.ValkeyPoolSize < 1 || c.ValkeyPoolSize > ratevalkey.MaxPoolSize {

@@ -98,11 +98,17 @@ edge:
     # The ingress's addresses (required with CONCORD_ENV=prod).
     # CONCORD_TRUSTED_PROXIES: "10.0.0.0/8"
   # CONCORD_EDGE_TOKEN is the same secret as the core's, from External
-  # Secrets; it is never a plain value.
+  # Secrets; it is never a plain value. CONCORD_VALKEY_URL (valkeys:// with
+  # a password, required with CONCORD_ENV=prod) holds the per-address rate
+  # limit for every edge replica; it may be the core's Valkey (the edge's
+  # keys live under rl:edge:) or a separate one.
   secretEnv:
     CONCORD_EDGE_TOKEN:
       secretName: concord-edge
       key: token
+    CONCORD_VALKEY_URL:
+      secretName: concord-edge-valkey
+      key: url
   resources:
     requests:
       cpu: 50m
@@ -142,3 +148,10 @@ edge:
     # The Mail Core pods (app.kubernetes.io/name) and container port.
     coreName: concord-core
     corePort: 8080
+    # The Valkey pods of the shared rate limit (app.kubernetes.io/name, in
+    # valkeyNamespace, empty for the release namespace) and port. Empty
+    # valkeyName opens no Valkey egress (the edge then limits per replica,
+    # and fails its config with CONCORD_ENV=prod).
+    valkeyName: valkey
+    valkeyNamespace: ""
+    valkeyPort: 6379

@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/httpapi"
+	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
+	pvalkey "github.com/meghrazchi/concord/internal/platform/ratelimit/valkey"
 	"github.com/meghrazchi/concord/internal/platform/service"
 )
 
@@ -31,6 +36,56 @@ type edgeConfig struct {
 	// (CONCORD_TRUSTED_PROXIES), whose X-Forwarded-For is believed for the
 	// per-address rate limit. Required when CONCORD_ENV=prod.
 	TrustedProxies string `env:"TRUSTED_PROXIES"`
+
+	// ValkeyURL is the server of the shared per-address rate limit
+	// (CONCORD_VALKEY_URL, the same rules as the core's): every edge
+	// replica counts on it, so a client gets one limit, not one per
+	// replica. Required when CONCORD_ENV=prod; empty limits per replica.
+	// Never logged.
+	ValkeyURL string `env:"VALKEY_URL"`
+	// ValkeyPoolSize is the number of pipelined connections per replica
+	// (CONCORD_VALKEY_POOL_SIZE).
+	ValkeyPoolSize int `env:"VALKEY_POOL_SIZE" envDefault:"4"`
+	// ValkeyTimeout bounds one check; past it the replica's own limiter
+	// decides (CONCORD_VALKEY_TIMEOUT).
+	ValkeyTimeout time.Duration `env:"VALKEY_TIMEOUT" envDefault:"100ms"`
+	// ValkeyDialTimeout bounds connecting (CONCORD_VALKEY_DIAL_TIMEOUT).
+	ValkeyDialTimeout time.Duration `env:"VALKEY_DIAL_TIMEOUT" envDefault:"2s"`
+}
+
+// valkeyConfig is the configuration of the shared limiter.
+func (c *edgeConfig) valkeyConfig() pvalkey.Config {
+	return pvalkey.Config{
+		URL: c.ValkeyURL, PoolSize: c.ValkeyPoolSize, Timeout: c.ValkeyTimeout, DialTimeout: c.ValkeyDialTimeout,
+	}
+}
+
+// validateValkey checks the CONCORD_VALKEY_* variables. Messages never
+// include the URL (it may hold a password).
+func (c *edgeConfig) validateValkey() error {
+	prod := c.Env == config.EnvProd
+	if strings.TrimSpace(c.ValkeyURL) == "" {
+		if prod {
+			return config.Invalid("VALKEY_URL", "is required when CONCORD_ENV=prod (the shared per-address rate limit)")
+		}
+		return nil
+	}
+	sec, err := pvalkey.ParseURL(c.ValkeyURL)
+	if err != nil {
+		return config.Invalid("VALKEY_URL", "must be a valkey://, valkeys://, redis:// or rediss:// URL naming one server")
+	}
+	if prod {
+		if issues := sec.ProdIssues(); len(issues) > 0 {
+			return config.Invalid("VALKEY_URL", issues[0])
+		}
+	}
+	if c.ValkeyPoolSize < 1 || c.ValkeyPoolSize > pvalkey.MaxPoolSize {
+		return config.Invalid("VALKEY_POOL_SIZE", fmt.Sprintf("must be between 1 and %d", pvalkey.MaxPoolSize))
+	}
+	if c.ValkeyTimeout <= 0 || c.ValkeyDialTimeout <= 0 {
+		return config.Invalid("VALKEY_TIMEOUT", "CONCORD_VALKEY_TIMEOUT and CONCORD_VALKEY_DIAL_TIMEOUT must be positive")
+	}
+	return nil
 }
 
 // unsubscribeHost returns the host of UnsubscribeBaseURL ("" when unset).
@@ -66,7 +121,7 @@ func (c *edgeConfig) Validate() error {
 	case c.Env == config.EnvProd && len(proxies) == 0:
 		return config.Invalid("TRUSTED_PROXIES", "is required when CONCORD_ENV=prod (the ingress's addresses), or every client shares one rate limit")
 	}
-	return nil
+	return c.validateValkey()
 }
 
 // runEdge loads the edge configuration and runs the edge role.
@@ -94,13 +149,51 @@ func setupEdge(cfg edgeConfig) service.Setup {
 		if err != nil {
 			return nil, err
 		}
-		edge, err := httpapi.NewEdge(httpapi.EdgeOptions{
+		opts := httpapi.EdgeOptions{
 			CoreURL: cfg.CoreURL, Token: cfg.EdgeToken, UnsubscribeHost: host,
 			HTTPClient: &http.Client{Timeout: httpapi.DefaultEdgeCoreTimeout}, Logger: d.Logger, TrustedProxies: proxies,
-		})
+		}
+		if d.Telemetry != nil {
+			opts.Meter = d.Telemetry.Meter(edgeServiceName)
+		}
+		if err := addSharedLimiter(cfg, d, &opts); err != nil {
+			return nil, err
+		}
+		edge, err := httpapi.NewEdge(opts)
 		if err != nil {
 			return nil, err
 		}
 		return edge, nil
 	}
+}
+
+// addSharedLimiter sets the Valkey limiter of the per-address rate limit
+// when CONCORD_VALKEY_URL is set. It connects lazily; its health is an
+// advisory /readyz check, because the edge keeps serving (on the
+// per-replica limiter) while Valkey is down.
+func addSharedLimiter(cfg edgeConfig, d service.Deps, opts *httpapi.EdgeOptions) error {
+	if strings.TrimSpace(cfg.ValkeyURL) == "" {
+		return nil
+	}
+	if err := cfg.validateValkey(); err != nil {
+		return err
+	}
+	l, err := pvalkey.New(cfg.valkeyConfig(), clock.Real{})
+	if err != nil {
+		return config.Invalid("VALKEY_URL", "cannot configure the shared rate limiter")
+	}
+	if d.Health != nil {
+		if err := d.Health.RegisterAdvisory("ratelimit", l.Ping); err != nil {
+			l.Close()
+			return fmt.Errorf("edge: %w", err)
+		}
+	}
+	if d.OnShutdown != nil {
+		d.OnShutdown(func(context.Context) error {
+			l.Close()
+			return nil
+		})
+	}
+	opts.SharedLimiter = l
+	return nil
 }
