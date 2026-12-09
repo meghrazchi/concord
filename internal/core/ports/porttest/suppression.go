@@ -30,73 +30,73 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 	t.Helper()
 
 	t.Run("add and find", func(t *testing.T) {
-		s := newStores(t)
-		org := newOrg(t, s)
+		stores := newStores(t)
+		org := newOrg(t, stores)
 		ctx := t.Context()
-		e := newSuppression(t, org.ID, "ana@example.org", model.StreamAll, model.SuppressHardBounce, 0)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, e.OrgID, e))
+		suppression := newSuppression(t, org.ID, "ana@example.org", model.StreamAll, model.SuppressHardBounce, 0)
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, suppression.OrgID, suppression))
 
 		for _, stream := range []model.Stream{model.StreamAll, model.StreamTransactional, model.StreamMarketing} {
-			got, err := s.Suppressions.FindSuppression(ctx, org.ID, "ana@example.org", stream)
+			got, err := stores.Suppressions.FindSuppression(ctx, org.ID, "ana@example.org", stream)
 			require.NoError(t, err, stream)
-			assert.Equal(t, e.ID, got.ID)
-			assert.Equal(t, e.OrgID, got.OrgID)
-			assert.Equal(t, e.Email, got.Email)
-			assert.Equal(t, e.Reason, got.Reason)
-			assert.Equal(t, e.Stream, got.Stream)
-			assert.Equal(t, e.Detail, got.Detail)
-			sameTime(t, e.CreatedAt, got.CreatedAt)
+			assert.Equal(t, suppression.ID, got.ID)
+			assert.Equal(t, suppression.OrgID, got.OrgID)
+			assert.Equal(t, suppression.Email, got.Email)
+			assert.Equal(t, suppression.Reason, got.Reason)
+			assert.Equal(t, suppression.Stream, got.Stream)
+			assert.Equal(t, suppression.Detail, got.Detail)
+			sameTime(t, suppression.CreatedAt, got.CreatedAt)
 		}
 
-		got, err := s.Suppressions.FindSuppression(ctx, org.ID, "ANA@EXAMPLE.ORG", model.StreamMarketing)
+		got, err := stores.Suppressions.FindSuppression(ctx, org.ID, "ANA@EXAMPLE.ORG", model.StreamMarketing)
 		require.NoError(t, err, "addresses compare case-insensitively")
-		assert.Equal(t, e.ID, got.ID)
+		assert.Equal(t, suppression.ID, got.ID)
 	})
 
 	t.Run("stream specific entries", func(t *testing.T) {
-		s := newStores(t)
-		org := newOrg(t, s)
+		stores := newStores(t)
+		org := newOrg(t, stores)
 		ctx := t.Context()
 		mkt := newSuppression(t, org.ID, "bob@example.org", model.StreamMarketing, model.SuppressUnsubscribed, 0)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, mkt.OrgID, mkt))
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, mkt.OrgID, mkt))
 
-		_, err := s.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamTransactional)
+		_, err := stores.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamTransactional)
 		require.ErrorIs(t, err, model.ErrNotFound, "marketing unsubscribe does not block transactional mail")
-		got, err := s.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamMarketing)
+		got, err := stores.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamMarketing)
 		require.NoError(t, err)
 		assert.Equal(t, mkt.ID, got.ID)
-		got, err = s.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamAll)
+		got, err = stores.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamAll)
 		require.NoError(t, err)
 		assert.Equal(t, mkt.ID, got.ID)
 
 		all := newSuppression(t, org.ID, "bob@example.org", model.StreamAll, model.SuppressComplaint, 1)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, all.OrgID, all), "same address, different stream")
-		got, err = s.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamMarketing)
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, all.OrgID, all), "same address, different stream")
+		got, err = stores.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamMarketing)
 		require.NoError(t, err)
 		assert.Equal(t, mkt.ID, got.ID, "exact stream entry preferred")
-		got, err = s.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamTransactional)
+		got, err = stores.Suppressions.FindSuppression(ctx, org.ID, "bob@example.org", model.StreamTransactional)
 		require.NoError(t, err)
 		assert.Equal(t, all.ID, got.ID)
 	})
 
 	t.Run("conflicts, not found and invalid", func(t *testing.T) {
-		s := newStores(t)
-		org := newOrg(t, s)
+		stores := newStores(t)
+		org := newOrg(t, stores)
 		ctx := t.Context()
 		e := newSuppression(t, org.ID, "ana@example.org", model.StreamTransactional, model.SuppressManual, 0)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, e.OrgID, e))
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, e.OrgID, e))
 
 		dup := newSuppression(t, org.ID, "Ana@Example.org", model.StreamTransactional, model.SuppressComplaint, 1)
-		require.ErrorIs(t, s.Suppressions.AddSuppression(ctx, dup.OrgID, dup), model.ErrConflict)
+		require.ErrorIs(t, stores.Suppressions.AddSuppression(ctx, dup.OrgID, dup), model.ErrConflict)
 		dupID := newSuppression(t, org.ID, "zed@example.org", model.StreamTransactional, model.SuppressManual, 1)
 		dupID.ID = e.ID
-		require.ErrorIs(t, s.Suppressions.AddSuppression(ctx, dupID.OrgID, dupID), model.ErrConflict)
+		require.ErrorIs(t, stores.Suppressions.AddSuppression(ctx, dupID.OrgID, dupID), model.ErrConflict)
 
-		_, err := s.Suppressions.FindSuppression(ctx, org.ID, "nobody@example.org", model.StreamAll)
+		_, err := stores.Suppressions.FindSuppression(ctx, org.ID, "nobody@example.org", model.StreamAll)
 		require.ErrorIs(t, err, model.ErrNotFound)
-		require.ErrorIs(t, s.Suppressions.RemoveSuppression(ctx, org.ID, "ana@example.org", model.StreamMarketing), model.ErrNotFound)
+		require.ErrorIs(t, stores.Suppressions.RemoveSuppression(ctx, org.ID, "ana@example.org", model.StreamMarketing), model.ErrNotFound)
 		ghost := missingOrg(t)
-		require.ErrorIs(t, s.Suppressions.AddSuppression(ctx, ghost, newSuppression(t, ghost, "x@example.org", model.StreamAll, model.SuppressManual, 0)), model.ErrNotFound)
+		require.ErrorIs(t, stores.Suppressions.AddSuppression(ctx, ghost, newSuppression(t, ghost, "x@example.org", model.StreamAll, model.SuppressManual, 0)), model.ErrNotFound)
 
 		for _, mutate := range []func(*model.Suppression){
 			func(s *model.Suppression) { s.ID = "" },
@@ -109,13 +109,13 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 		} {
 			bad := newSuppression(t, org.ID, "new@example.org", model.StreamAll, model.SuppressManual, 0)
 			mutate(&bad)
-			require.ErrorIs(t, s.Suppressions.AddSuppression(ctx, org.ID, bad), model.ErrInvalid)
+			require.ErrorIs(t, stores.Suppressions.AddSuppression(ctx, org.ID, bad), model.ErrInvalid)
 		}
-		other := newOrg(t, s)
+		other := newOrg(t, stores)
 		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
-			return s.Suppressions.AddSuppression(ctx, tenant, newSuppression(t, org.ID, "tenant@example.org", model.StreamAll, model.SuppressManual, 0))
+			return stores.Suppressions.AddSuppression(ctx, tenant, newSuppression(t, org.ID, "tenant@example.org", model.StreamAll, model.SuppressManual, 0))
 		})
-		page, err := s.Suppressions.ListSuppressions(ctx, other.ID, model.SuppressionFilter{}, model.PageRequest{})
+		page, err := stores.Suppressions.ListSuppressions(ctx, other.ID, model.SuppressionFilter{}, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items, "nothing stored for the other organization")
 	})
@@ -150,21 +150,21 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 	})
 
 	t.Run("tenant isolation", func(t *testing.T) {
-		s := newStores(t)
-		a, b := newOrg(t, s), newOrg(t, s)
+		stores := newStores(t)
+		orgA, orgB := newOrg(t, stores), newOrg(t, stores)
 		ctx := t.Context()
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, a.ID, newSuppression(t, a.ID, "ana@example.org", model.StreamAll, model.SuppressHardBounce, 0)))
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, orgA.ID, newSuppression(t, orgA.ID, "ana@example.org", model.StreamAll, model.SuppressHardBounce, 0)))
 
-		_, err := s.Suppressions.FindSuppression(ctx, b.ID, "ana@example.org", model.StreamAll)
+		_, err := stores.Suppressions.FindSuppression(ctx, orgB.ID, "ana@example.org", model.StreamAll)
 		require.ErrorIs(t, err, model.ErrNotFound)
-		require.ErrorIs(t, s.Suppressions.RemoveSuppression(ctx, b.ID, "ana@example.org", model.StreamAll), model.ErrNotFound)
-		page, err := s.Suppressions.ListSuppressions(ctx, b.ID, model.SuppressionFilter{}, model.PageRequest{})
+		require.ErrorIs(t, stores.Suppressions.RemoveSuppression(ctx, orgB.ID, "ana@example.org", model.StreamAll), model.ErrNotFound)
+		page, err := stores.Suppressions.ListSuppressions(ctx, orgB.ID, model.SuppressionFilter{}, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, b.ID, newSuppression(t, b.ID, "ana@example.org", model.StreamAll, model.SuppressManual, 1)),
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, orgB.ID, newSuppression(t, orgB.ID, "ana@example.org", model.StreamAll, model.SuppressManual, 1)),
 			"the same address may be suppressed by another tenant")
 
-		got, err := s.Suppressions.FindSuppression(ctx, a.ID, "ana@example.org", model.StreamAll)
+		got, err := stores.Suppressions.FindSuppression(ctx, orgA.ID, "ana@example.org", model.StreamAll)
 		require.NoError(t, err)
 		assert.Equal(t, model.SuppressHardBounce, got.Reason, "org B could not change org A's entry")
 	})
@@ -173,8 +173,8 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 	runSuppressionBatchCases(t, newStores)
 
 	t.Run("list pagination and filter", func(t *testing.T) {
-		s := newStores(t)
-		org := newOrg(t, s)
+		stores := newStores(t)
+		org := newOrg(t, stores)
 		ctx := t.Context()
 		var bounces []model.Suppression
 		for i := range 6 {
@@ -183,23 +183,23 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 				reason = model.SuppressManual
 			}
 			e := newSuppression(t, org.ID, strings.Repeat("u", i+1)+"@example.org", model.StreamAll, reason, i)
-			require.NoError(t, s.Suppressions.AddSuppression(ctx, e.OrgID, e))
+			require.NoError(t, stores.Suppressions.AddSuppression(ctx, e.OrgID, e))
 			if reason == model.SuppressHardBounce {
 				bounces = append(bounces, e)
 			}
 		}
 		all := collect(t, 4, func(p model.PageRequest) (model.Page[model.Suppression], error) {
-			return s.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{}, p)
+			return stores.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{}, p)
 		})
 		assert.Len(t, all, 6)
 		filtered := collect(t, 1, func(p model.PageRequest) (model.Page[model.Suppression], error) {
-			return s.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{Reason: model.SuppressHardBounce}, p)
+			return stores.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{Reason: model.SuppressHardBounce}, p)
 		})
 		require.Len(t, filtered, len(bounces))
 		for i, e := range filtered {
 			assert.Equal(t, bounces[len(bounces)-1-i].ID, e.ID, "newest first")
 		}
-		_, err := s.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{}, model.PageRequest{Cursor: "%%bad%%"})
+		_, err := stores.Suppressions.ListSuppressions(ctx, org.ID, model.SuppressionFilter{}, model.PageRequest{Cursor: "%%bad%%"})
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 }
@@ -208,15 +208,15 @@ func RunSuppressionStoreSuite(t *testing.T, newStores Factory) {
 func runGlobalSuppressionCases(t *testing.T, newStores Factory) {
 	t.Helper()
 	t.Run("platform-wide entries block every tenant", func(t *testing.T) {
-		s := newStores(t)
-		a, b := newOrg(t, s), newOrg(t, s)
+		stores := newStores(t)
+		orgA, orgB := newOrg(t, stores), newOrg(t, stores)
 		ctx := t.Context()
 		global := newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 0)
-		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, global))
+		require.NoError(t, stores.Suppressions.AddGlobalSuppression(ctx, global))
 
-		for _, org := range []model.OrgID{a.ID, b.ID} {
+		for _, org := range []model.OrgID{orgA.ID, orgB.ID} {
 			for _, stream := range []model.Stream{model.StreamAll, model.StreamTransactional, model.StreamMarketing} {
-				got, err := s.Suppressions.FindSuppression(ctx, org, "TRAP@example.org", stream)
+				got, err := stores.Suppressions.FindSuppression(ctx, org, "TRAP@example.org", stream)
 				require.NoError(t, err)
 				assert.Equal(t, global.ID, got.ID)
 				assert.Empty(t, got.OrgID)
@@ -225,47 +225,47 @@ func runGlobalSuppressionCases(t *testing.T, newStores Factory) {
 			}
 		}
 
-		own := newSuppression(t, a.ID, "trap@example.org", model.StreamMarketing, model.SuppressUnsubscribed, 1)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, a.ID, own), "a tenant may add its own entry")
-		got, err := s.Suppressions.FindSuppression(ctx, a.ID, "trap@example.org", model.StreamMarketing)
+		own := newSuppression(t, orgA.ID, "trap@example.org", model.StreamMarketing, model.SuppressUnsubscribed, 1)
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, orgA.ID, own), "a tenant may add its own entry")
+		got, err := stores.Suppressions.FindSuppression(ctx, orgA.ID, "trap@example.org", model.StreamMarketing)
 		require.NoError(t, err)
 		assert.Equal(t, own.ID, got.ID, "the tenant's own entry is preferred")
-		got, err = s.Suppressions.FindSuppression(ctx, a.ID, "trap@example.org", model.StreamTransactional)
+		got, err = stores.Suppressions.FindSuppression(ctx, orgA.ID, "trap@example.org", model.StreamTransactional)
 		require.NoError(t, err)
 		assert.Equal(t, global.ID, got.ID)
 
-		page, err := s.Suppressions.ListSuppressions(ctx, b.ID, model.SuppressionFilter{}, model.PageRequest{})
+		page, err := stores.Suppressions.ListSuppressions(ctx, orgB.ID, model.SuppressionFilter{}, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items, "platform-wide entries are not listed for tenants")
-		page, err = s.Suppressions.ListSuppressions(ctx, "", model.SuppressionFilter{}, model.PageRequest{})
+		page, err = stores.Suppressions.ListSuppressions(ctx, "", model.SuppressionFilter{}, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items, "an empty tenant lists nothing")
-		require.ErrorIs(t, s.Suppressions.RemoveSuppression(ctx, b.ID, "trap@example.org", model.StreamAll), model.ErrNotFound)
-		require.ErrorIs(t, s.Suppressions.RemoveSuppression(ctx, "", "trap@example.org", model.StreamAll), model.ErrNotFound,
+		require.ErrorIs(t, stores.Suppressions.RemoveSuppression(ctx, orgB.ID, "trap@example.org", model.StreamAll), model.ErrNotFound)
+		require.ErrorIs(t, stores.Suppressions.RemoveSuppression(ctx, "", "trap@example.org", model.StreamAll), model.ErrNotFound,
 			"tenant removal never reaches platform-wide entries")
 
-		require.NoError(t, s.Suppressions.RemoveGlobalSuppression(ctx, "Trap@Example.org"))
-		_, err = s.Suppressions.FindSuppression(ctx, b.ID, "trap@example.org", model.StreamAll)
+		require.NoError(t, stores.Suppressions.RemoveGlobalSuppression(ctx, "Trap@Example.org"))
+		_, err = stores.Suppressions.FindSuppression(ctx, orgB.ID, "trap@example.org", model.StreamAll)
 		require.ErrorIs(t, err, model.ErrNotFound)
-		require.ErrorIs(t, s.Suppressions.RemoveGlobalSuppression(ctx, "trap@example.org"), model.ErrNotFound)
-		got, err = s.Suppressions.FindSuppression(ctx, a.ID, "trap@example.org", model.StreamMarketing)
+		require.ErrorIs(t, stores.Suppressions.RemoveGlobalSuppression(ctx, "trap@example.org"), model.ErrNotFound)
+		got, err = stores.Suppressions.FindSuppression(ctx, orgA.ID, "trap@example.org", model.StreamMarketing)
 		require.NoError(t, err)
 		assert.Equal(t, own.ID, got.ID, "the tenant's entry survives")
 	})
 
 	t.Run("platform-wide entry errors", func(t *testing.T) {
-		s := newStores(t)
-		org := newOrg(t, s)
+		stores := newStores(t)
+		org := newOrg(t, stores)
 		ctx := t.Context()
 		global := newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 0)
-		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, global))
+		require.NoError(t, stores.Suppressions.AddGlobalSuppression(ctx, global))
 		dup := newSuppression(t, "", "TRAP@example.org", model.StreamAll, model.SuppressComplaint, 1)
-		require.ErrorIs(t, s.Suppressions.AddGlobalSuppression(ctx, dup), model.ErrConflict)
+		require.ErrorIs(t, stores.Suppressions.AddGlobalSuppression(ctx, dup), model.ErrConflict)
 		tenant := newSuppression(t, org.ID, "x@example.org", model.StreamAll, model.SuppressManual, 0)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, org.ID, tenant))
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, org.ID, tenant))
 		dupID := newSuppression(t, "", "y@example.org", model.StreamAll, model.SuppressManual, 0)
 		dupID.ID = tenant.ID
-		require.ErrorIs(t, s.Suppressions.AddGlobalSuppression(ctx, dupID), model.ErrConflict, "ids are unique across scopes")
+		require.ErrorIs(t, stores.Suppressions.AddGlobalSuppression(ctx, dupID), model.ErrConflict, "ids are unique across scopes")
 
 		for _, mutate := range []func(*model.Suppression){
 			func(s *model.Suppression) { s.ID = "" },
@@ -277,7 +277,7 @@ func runGlobalSuppressionCases(t *testing.T, newStores Factory) {
 		} {
 			bad := newSuppression(t, "", "new@example.org", model.StreamAll, model.SuppressHardBounce, 0)
 			mutate(&bad)
-			require.ErrorIs(t, s.Suppressions.AddGlobalSuppression(ctx, bad), model.ErrInvalid)
+			require.ErrorIs(t, stores.Suppressions.AddGlobalSuppression(ctx, bad), model.ErrInvalid)
 		}
 	})
 }
@@ -286,18 +286,18 @@ func runGlobalSuppressionCases(t *testing.T, newStores Factory) {
 func runSuppressionBatchCases(t *testing.T, newStores Factory) {
 	t.Helper()
 	t.Run("batch lookup", func(t *testing.T) {
-		s := newStores(t)
-		a, b := newOrg(t, s), newOrg(t, s)
+		stores := newStores(t)
+		orgA, orgB := newOrg(t, stores), newOrg(t, stores)
 		ctx := t.Context()
-		all := newSuppression(t, a.ID, "all@example.org", model.StreamAll, model.SuppressComplaint, 0)
-		mkt := newSuppression(t, a.ID, "mkt@example.org", model.StreamMarketing, model.SuppressUnsubscribed, 1)
+		all := newSuppression(t, orgA.ID, "all@example.org", model.StreamAll, model.SuppressComplaint, 0)
+		mkt := newSuppression(t, orgA.ID, "mkt@example.org", model.StreamMarketing, model.SuppressUnsubscribed, 1)
 		global := newSuppression(t, "", "trap@example.org", model.StreamAll, model.SuppressHardBounce, 2)
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, a.ID, all))
-		require.NoError(t, s.Suppressions.AddSuppression(ctx, a.ID, mkt))
-		require.NoError(t, s.Suppressions.AddGlobalSuppression(ctx, global))
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, orgA.ID, all))
+		require.NoError(t, stores.Suppressions.AddSuppression(ctx, orgA.ID, mkt))
+		require.NoError(t, stores.Suppressions.AddGlobalSuppression(ctx, global))
 		emails := []string{"all@example.org", "mkt@example.org", "trap@example.org", "ok@example.org", "ALL@example.org"}
 
-		got, err := s.Suppressions.FindSuppressions(ctx, a.ID, emails, model.StreamTransactional)
+		got, err := stores.Suppressions.FindSuppressions(ctx, orgA.ID, emails, model.StreamTransactional)
 		require.NoError(t, err)
 		require.Len(t, got, 3)
 		assert.Equal(t, all.ID, got["all@example.org"].ID)
@@ -306,20 +306,20 @@ func runSuppressionBatchCases(t *testing.T, newStores Factory) {
 		assert.NotContains(t, got, "mkt@example.org", "marketing entry does not block transactional mail")
 		assert.NotContains(t, got, "ok@example.org")
 
-		got, err = s.Suppressions.FindSuppressions(ctx, a.ID, emails, model.StreamMarketing)
+		got, err = stores.Suppressions.FindSuppressions(ctx, orgA.ID, emails, model.StreamMarketing)
 		require.NoError(t, err)
 		assert.Len(t, got, 4)
 		assert.Equal(t, mkt.ID, got["mkt@example.org"].ID)
 
-		got, err = s.Suppressions.FindSuppressions(ctx, b.ID, emails, model.StreamMarketing)
+		got, err = stores.Suppressions.FindSuppressions(ctx, orgB.ID, emails, model.StreamMarketing)
 		require.NoError(t, err)
 		require.Len(t, got, 1, "org B sees only platform-wide entries")
 		assert.Equal(t, global.ID, got["trap@example.org"].ID)
 
-		got, err = s.Suppressions.FindSuppressions(ctx, a.ID, nil, model.StreamAll)
+		got, err = stores.Suppressions.FindSuppressions(ctx, orgA.ID, nil, model.StreamAll)
 		require.NoError(t, err)
 		assert.Empty(t, got)
-		_, err = s.Suppressions.FindSuppressions(ctx, a.ID, make([]string, ports.MaxSuppressionLookup+1), model.StreamAll)
+		_, err = stores.Suppressions.FindSuppressions(ctx, orgA.ID, make([]string, ports.MaxSuppressionLookup+1), model.StreamAll)
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 }

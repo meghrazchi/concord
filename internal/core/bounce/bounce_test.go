@@ -106,25 +106,25 @@ func FuzzClassify(f *testing.F) {
 	f.Add(0, "", "")
 	f.Add(554, "5.7.1", "blocked using spamhaus")
 	f.Fuzz(func(t *testing.T, code int, enhanced, text string) {
-		c := bounce.Classify(code, enhanced, text)
-		switch c.Class {
+		classification := bounce.Classify(code, enhanced, text)
+		switch classification.Class {
 		case bounce.ClassHard, bounce.ClassSoft, bounce.ClassBlock, bounce.ClassPolicy:
 		default:
-			t.Fatalf("unknown class %q", c.Class)
+			t.Fatalf("unknown class %q", classification.Class)
 		}
-		if !c.Permanent {
-			require.NotEqual(t, bounce.ClassHard, c.Class)
-			require.Equal(t, bounce.ScopeNone, c.Scope)
+		if !classification.Permanent {
+			require.NotEqual(t, bounce.ClassHard, classification.Class)
+			require.Equal(t, bounce.ScopeNone, classification.Scope)
 		}
-		if c.Scope != bounce.ScopeNone {
-			require.Equal(t, bounce.ClassHard, c.Class)
+		if classification.Scope != bounce.ScopeNone {
+			require.Equal(t, bounce.ClassHard, classification.Class)
 		}
-		if c.Enhanced != "" {
-			st, ok := bounce.ParseStatus(c.Enhanced)
+		if classification.Enhanced != "" {
+			st, ok := bounce.ParseStatus(classification.Enhanced)
 			require.True(t, ok)
 			require.NotEqual(t, 2, st.Class)
-			require.False(t, strings.ContainsAny(c.Enhanced, " \t"))
+			require.False(t, strings.ContainsAny(classification.Enhanced, " \t"))
 		}
-		require.Equal(t, c, bounce.Classify(code, enhanced, text), "deterministic")
+		require.Equal(t, classification, bounce.Classify(code, enhanced, text), "deterministic")
 	})
 }

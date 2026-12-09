@@ -142,61 +142,61 @@ func containsAny(s string, phrases []string) bool {
 // status code if known separately (else it is looked for at the start of
 // text); text is the server's diagnostic.
 func Classify(code int, enhanced, text string) Classification {
-	st, ok := ParseStatus(enhanced)
+	status, ok := ParseStatus(enhanced)
 	if !ok {
-		st, ok = FindStatus(text)
+		status, ok = FindStatus(text)
 	}
 	lower := strings.ToLower(text)
 	permanent := code >= 500 && code < 600
 	if ok && code == 0 {
-		permanent = st.Class == 5
+		permanent = status.Class == 5
 	}
-	if ok && st.Class == 2 { // a success code on a failure record: trust the reply code
+	if ok && status.Class == 2 { // a success code on a failure record: trust the reply code
 		ok = false
 	}
-	c := Classification{Permanent: permanent}
+	classification := Classification{Permanent: permanent}
 	if ok {
-		c.Enhanced = st.String()
-		c.Class = classifyStatus(st, permanent, lower)
+		classification.Enhanced = status.String()
+		classification.Class = classifyStatus(status, permanent, lower)
 	} else {
-		c.Class = classifyText(permanent, lower)
+		classification.Class = classifyText(permanent, lower)
 	}
-	if !c.Permanent && c.Class == ClassHard {
-		c.Class = ClassSoft // a 4xx never proves the address is gone
+	if !classification.Permanent && classification.Class == ClassHard {
+		classification.Class = ClassSoft // a 4xx never proves the address is gone
 	}
-	c.Scope = scope(c, st, ok)
-	return c
+	classification.Scope = scope(classification, status, ok)
+	return classification
 }
 
-func scope(c Classification, st Status, ok bool) Scope {
-	if c.Class != ClassHard {
+func scope(classification Classification, status Status, ok bool) Scope {
+	if classification.Class != ClassHard {
 		return ScopeNone
 	}
 	// Bad mailbox, bad domain, bad syntax, null MX: the address is dead
 	// for everyone.
-	if ok && st.Subject == 1 {
+	if ok && status.Subject == 1 {
 		return ScopeGlobal
 	}
 	return ScopeTenant
 }
 
 // classifyStatus maps an enhanced status code (RFC 3463 §3, RFC 7372).
-func classifyStatus(st Status, permanent bool, lower string) Class {
-	switch st.Subject {
+func classifyStatus(status Status, permanent bool, lower string) Class {
+	switch status.Subject {
 	case 1: // addressing
-		if st.Detail == 7 || st.Detail == 8 { // bad sender address / sender system: our side
+		if status.Detail == 7 || status.Detail == 8 { // bad sender address / sender system: our side
 			return ClassPolicy
 		}
 		return hardIfPermanent(permanent)
 	case 2: // mailbox status
-		return classifyMailbox(st, permanent, lower)
+		return classifyMailbox(status, permanent, lower)
 	case 3: // mail system status
-		if st.Detail == 4 { // message too big for system
+		if status.Detail == 4 { // message too big for system
 			return ClassPolicy
 		}
 		return ClassSoft
 	case 4: // network and routing
-		if st.Detail == 4 && permanent { // unable to route: no MX / bad domain
+		if status.Detail == 4 && permanent { // unable to route: no MX / bad domain
 			return ClassHard
 		}
 		return ClassSoft
@@ -205,7 +205,7 @@ func classifyStatus(st Status, permanent bool, lower string) Class {
 	case 6: // content and media
 		return ClassPolicy
 	case 7: // security or policy
-		return classifySecurity(st, lower)
+		return classifySecurity(status, lower)
 	default: // 0 other or undefined
 		return classifyText(permanent, lower)
 	}
@@ -225,8 +225,8 @@ func classifyMailbox(st Status, permanent bool, lower string) Class {
 	}
 }
 
-func classifySecurity(st Status, lower string) Class {
-	switch st.Detail {
+func classifySecurity(status Status, lower string) Class {
+	switch status.Detail {
 	case 1: // delivery not authorized: reputation or policy, decided by text
 		switch {
 		case containsAny(lower, unknownUserPhrases):
@@ -237,7 +237,7 @@ func classifySecurity(st Status, lower string) Class {
 			return ClassPolicy
 		}
 	case 0, 28: // other security / mail flood (RFC 7372 5.7.28)
-		if containsAny(lower, blockPhrases) || st.Detail == 28 {
+		if containsAny(lower, blockPhrases) || status.Detail == 28 {
 			return ClassBlock
 		}
 		return ClassPolicy

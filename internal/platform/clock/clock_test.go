@@ -23,20 +23,20 @@ func TestReal(t *testing.T) {
 func TestManual(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("x", 3600))
-	m := clock.NewManual(start)
-	assert.True(t, m.Now().Equal(start))
-	assert.Equal(t, time.UTC, m.Now().Location())
+	manual := clock.NewManual(start)
+	assert.True(t, manual.Now().Equal(start))
+	assert.Equal(t, time.UTC, manual.Now().Location())
 
-	got := m.Advance(90 * time.Second)
+	got := manual.Advance(90 * time.Second)
 	assert.True(t, got.Equal(start.Add(90*time.Second)))
-	assert.True(t, m.Now().Equal(got))
+	assert.True(t, manual.Now().Equal(got))
 
-	m.Advance(-30 * time.Second)
-	assert.True(t, m.Now().Equal(start.Add(60*time.Second)))
+	manual.Advance(-30 * time.Second)
+	assert.True(t, manual.Now().Equal(start.Add(60*time.Second)))
 
 	later := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	m.Set(later)
-	assert.True(t, m.Now().Equal(later))
+	manual.Set(later)
+	assert.True(t, manual.Now().Equal(later))
 }
 
 func TestManualConcurrent(t *testing.T) {
