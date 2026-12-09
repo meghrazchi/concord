@@ -1,1 +1,1 @@
-- Engineering standards for all new and changed code: the naming skill (meaningful names, readable modular code), ADR-032 (the Mail Core organized by bounded context with domain-driven design) with the architecture skill, and the testing skill's definition of comprehensive, readable tests (every edge case category, names that state the rule).
+- Engineering standards for all new and changed code: the naming skill (meaningful names, readable modular code) and the testing skill's definition of comprehensive, readable tests (every edge-case category, names that state the rule).

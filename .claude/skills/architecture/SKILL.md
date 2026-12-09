@@ -7,34 +7,6 @@ description: Modular ports-and-adapters architecture for Concord — where code 
 
 Concord is built so that **every infrastructure part can be swapped by configuration**, and every protocol is a thin adapter over one Mail Core. Read [ADR-013](../../../docs/adr/ADR-013-separated-mail-core-and-api-first-contracts.md) first.
 
-## Bounded contexts (domain-driven design)
-
-The Mail Core is organized by **bounded context** ([ADR-032](../../../docs/adr/ADR-032-domain-driven-design-bounded-contexts.md)). New code goes into the context that owns the capability; existing packages move there one context at a time (the ADR's migration plan).
-
-| Context | Folder | Owns |
-| :--- | :--- | :--- |
-| Shared kernel | `internal/core/kernel` | identifiers, errors, paging, principal, idempotency, `Transactor`, `IDGenerator` |
-| Access | `internal/core/access` | organizations, members, users, sessions, credentials, OAuth grants |
-| Sending domains | `internal/core/domains` | domains, verification, DKIM, DNS plans and providers, resolvers |
-| Sending | `internal/core/sending` | messages, policy gates, outbox, dispatch, delivery, bounces, unsubscribe, scanning |
-| Reputation | `internal/core/reputation` | breakers, warmup, feedback, suppressions, rate limits |
-| Inbox | `internal/core/inbox` | inbound domains, mailboxes, aliases, inbound routes |
-| Webhooks | `internal/core/webhooks` | endpoints, events, deliveries, signing |
-| Governance | `internal/core/governance` | audit, retention, usage |
-
-Inside a context:
-
-```text
-internal/core/<context>/
-  doc.go              purpose and glossary (the ubiquitous language)
-  <aggregate>/        <aggregate>.go (entity, value objects, invariants; no I/O),
-                      service.go (use cases), ports.go (what it needs), events.go
-  adapter/memory/     in-memory adapters; adapter/postgres/, adapter/<tech>/
-  <context>test/      contract suites and fakes
-```
-
-Rules: domain code imports only the standard library and `kernel`; use cases import their own domain, ports and `kernel`; contexts reach each other only through ports they define or domain events, never another context's internals or adapters; one aggregate changes per transaction; invariants live on the aggregate (it cannot be built invalid); names come from the context glossary and the [naming skill](../naming/SKILL.md).
-
 ## Layers and allowed imports
 
 | Layer | Path | May import | Must not import |

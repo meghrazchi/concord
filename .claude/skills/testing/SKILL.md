@@ -39,7 +39,7 @@ Every unit under test gets cases for each of these that applies. List them befor
 - **Expected values are literal** in the test (`"QUOTA_EXCEEDED"`, `3`), not recomputed with the code under test.
 - **Failure messages explain:** pass the case name and the relevant input to assertions so a failure reads without opening the code.
 - **No logic in tests** beyond a loop over cases: no conditionals that decide what to assert.
-- **Helpers** are named for what they do (`mustCreateDomain`), call `t.Helper()`, and live in the test file or a `<context>test` package.
+- **Helpers** are named for what they do (`mustCreateDomain`), call `t.Helper()`, and live in the test file or a shared `<package>test` package.
 
 ## How to write the tests
 
