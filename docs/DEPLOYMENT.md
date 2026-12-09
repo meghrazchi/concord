@@ -176,7 +176,7 @@ The `ClusterAnalysisTemplate`s (`deploy/charts/concord-platform`) query Victoria
 
 | Chart | Requests and latency | Errors | p99 limit |
 | :--- | :--- | :--- | :--- |
-| concord-core | `rpc_server_duration_milliseconds` (otelconnect), without `DeliveryService`, `DeliveryEventService` and the streaming `SubmitMessage` in the latency | `rpc_connect_rpc_error_code` unknown, internal, unavailable, data_loss | 250 ms |
+| concord-core | `rpc_server_call_duration_seconds` (otelconnect), without `DeliveryService`, `DeliveryEventService` and the streaming `SubmitMessage` in the latency | `rpc_response_status_code` UNKNOWN, INTERNAL, UNAVAILABLE, DATA_LOSS | 250 ms |
 | concord-api | `http_server_request_duration_seconds` | `http_response_status_code` 5xx | 0.5 s |
 | concord-mcp | `http_server_request_duration_seconds`, latency of POSTs only (a GET on `/mcp` is a stream) | 5xx | 2.5 s |
 | concord-smtp | `concord_smtp_messages_total`, `concord_smtp_data_duration_seconds` | `code_class="4xx"` (2%) | 5 s |

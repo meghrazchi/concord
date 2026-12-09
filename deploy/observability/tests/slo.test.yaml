@@ -150,11 +150,11 @@ tests:
   - name: core internal errors burn the RPC budget; caller errors do not
     interval: 1m
     input_series:
-      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}'
+      - series: 'rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}'
         values: '0+900x90'
-      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",rpc_connect_rpc_error_code="unavailable"}'
+      - series: 'rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",rpc_response_status_code="UNAVAILABLE",error_type="UNAVAILABLE"}'
         values: '0+100x90'
-      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.UsageService",rpc_method="GetUsage",rpc_connect_rpc_error_code="unauthenticated"}'
+      - series: 'rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.UsageService/GetUsage",rpc_response_status_code="UNAUTHENTICATED",error_type="UNAUTHENTICATED"}'
         values: '0+5000x90'
     alert_rule_test:
       - eval_time: 80m
@@ -190,9 +190,9 @@ tests:
   - name: SendMessage slower than 35 ms burns the send latency budget
     interval: 1m
     input_series:
-      - series: 'rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}'
+      - series: 'rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}'
         values: '0+100x90'
-      - series: 'rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}'
+      - series: 'rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}'
         values: '0+80x90'
     alert_rule_test:
       - eval_time: 80m

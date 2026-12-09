@@ -35,7 +35,7 @@
       "id": 2,
       "targets": [
         {
-          "expr": "sum by (rpc_service) (rate(rpc_server_duration_milliseconds_count{job=\"concord-core\"}[$__rate_interval]))",
+          "expr": "sum by (rpc_service) (label_replace(rate(rpc_server_call_duration_seconds_count{job=\"concord-core\"}[$__rate_interval]), \"rpc_service\", \"$1\", \"rpc_method\", \"(.*)/.*\"))",
           "legendFormat": "{{rpc_service}}"
         }
       ],
@@ -78,8 +78,8 @@
       "id": 3,
       "targets": [
         {
-          "expr": "sum by (rpc_connect_rpc_error_code) (rate(rpc_server_duration_milliseconds_count{job=\"concord-core\",rpc_connect_rpc_error_code!=\"\"}[$__rate_interval]))",
-          "legendFormat": "{{rpc_connect_rpc_error_code}}"
+          "expr": "sum by (error_type) (rate(rpc_server_call_duration_seconds_count{job=\"concord-core\",error_type!=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{error_type}}"
         }
       ],
       "title": "RPC errors by code",
@@ -121,7 +121,7 @@
       "id": 4,
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(rpc_server_duration_milliseconds_bucket{job=\"concord-core\",rpc_method=\"SendMessage\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(rpc_server_call_duration_seconds_bucket{job=\"concord-core\",rpc_method=\"concord.core.v1.MessageService/SendMessage\"}[$__rate_interval])))",
           "legendFormat": "p99"
         }
       ],
@@ -153,7 +153,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ms",
+          "unit": "s",
           "custom": {}
         },
         "overrides": []

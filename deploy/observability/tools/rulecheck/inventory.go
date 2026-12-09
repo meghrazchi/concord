@@ -158,11 +158,7 @@ func rpcInstruments(sides ...string) []Instrument {
 	var out []Instrument
 	for _, side := range sides {
 		out = append(out,
-			Instrument{Name: "rpc." + side + ".duration", Kind: KindHistogram, Unit: "ms"},
-			Instrument{Name: "rpc." + side + ".request.size", Kind: KindHistogram, Unit: "By"},
-			Instrument{Name: "rpc." + side + ".response.size", Kind: KindHistogram, Unit: "By"},
-			Instrument{Name: "rpc." + side + ".requests_per_rpc", Kind: KindHistogram, Unit: "1"},
-			Instrument{Name: "rpc." + side + ".responses_per_rpc", Kind: KindHistogram, Unit: "1"},
+			Instrument{Name: "rpc." + side + ".call.duration", Kind: KindHistogram, Unit: "s"},
 		)
 	}
 	return out

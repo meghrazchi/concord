@@ -16,10 +16,10 @@ spec:
   - name: sloth-slo-sli-recordings-concord-core-rpc-availability
     rules:
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[5m]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[5m]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[5m])))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[5m])))
       labels:
         sloth_id: concord-core-rpc-availability
         sloth_service: concord-core
@@ -28,10 +28,10 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate5m
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[30m]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[30m]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[30m])))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[30m])))
       labels:
         sloth_id: concord-core-rpc-availability
         sloth_service: concord-core
@@ -40,10 +40,10 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate30m
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[1h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[1h]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[1h])))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[1h])))
       labels:
         sloth_id: concord-core-rpc-availability
         sloth_service: concord-core
@@ -52,10 +52,10 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate1h
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[2h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[2h]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[2h])))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[2h])))
       labels:
         sloth_id: concord-core-rpc-availability
         sloth_service: concord-core
@@ -64,10 +64,10 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate2h
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[6h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[6h]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[6h])))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[6h])))
       labels:
         sloth_id: concord-core-rpc-availability
         sloth_service: concord-core
@@ -76,10 +76,10 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate6h
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[1d]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[1d]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[1d])))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[1d])))
       labels:
         sloth_id: concord-core-rpc-availability
         sloth_service: concord-core
@@ -88,10 +88,10 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate1d
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[3d]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[3d]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[3d])))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[3d])))
       labels:
         sloth_id: concord-core-rpc-availability
         sloth_service: concord-core
@@ -225,12 +225,12 @@ spec:
   - name: sloth-slo-sli-recordings-concord-core-send-message-latency
     rules:
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[5m]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[5m]))
         -
-        sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[5m]))
+        sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[5m]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[5m]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[5m]))
         )
       labels:
         sloth_id: concord-core-send-message-latency
@@ -240,12 +240,12 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate5m
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[30m]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[30m]))
         -
-        sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[30m]))
+        sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[30m]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[30m]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[30m]))
         )
       labels:
         sloth_id: concord-core-send-message-latency
@@ -255,12 +255,12 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate30m
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[1h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[1h]))
         -
-        sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[1h]))
+        sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[1h]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[1h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[1h]))
         )
       labels:
         sloth_id: concord-core-send-message-latency
@@ -270,12 +270,12 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate1h
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[2h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[2h]))
         -
-        sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[2h]))
+        sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[2h]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[2h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[2h]))
         )
       labels:
         sloth_id: concord-core-send-message-latency
@@ -285,12 +285,12 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate2h
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[6h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[6h]))
         -
-        sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[6h]))
+        sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[6h]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[6h]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[6h]))
         )
       labels:
         sloth_id: concord-core-send-message-latency
@@ -300,12 +300,12 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate6h
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[1d]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[1d]))
         -
-        sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[1d]))
+        sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[1d]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[1d]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[1d]))
         )
       labels:
         sloth_id: concord-core-send-message-latency
@@ -315,12 +315,12 @@ spec:
         team: platform
       record: slo:sli_error:ratio_rate1d
     - expr: |
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[3d]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[3d]))
         -
-        sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[3d]))
+        sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[3d]))
         )
         /
-        (sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[3d]))
+        (sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[3d]))
         )
       labels:
         sloth_id: concord-core-send-message-latency

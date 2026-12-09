@@ -1,5 +1,5 @@
 # Mail Core service levels: its ConnectRPC server (every adapter's calls,
-# rpc_server_duration_milliseconds from otelconnect), SendMessage latency and
+# rpc_server_call_duration_seconds from otelconnect), SendMessage latency and
 # transactional end to end (SECURITY_AND_OBSERVABILITY.md Part IV), and the
 # background paths: the outbox relay (an accepted message reaches the queue),
 # webhook dispatch (docs/SLA.md: best effort, internal SLO 99.9%) and DNS
@@ -21,8 +21,8 @@ spec:
       sli:
         events:
           errorQuery: |
-            sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code=~"internal|unknown|unavailable|data_loss"}[{{.window}}]))
-          totalQuery: sum(rate(rpc_server_duration_milliseconds_count{job="concord-core"}[{{.window}}]))
+            sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_response_status_code=~"INTERNAL|UNKNOWN|UNAVAILABLE|DATA_LOSS"}[{{.window}}]))
+          totalQuery: sum(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[{{.window}}]))
       alerting:
         name: ConcordCoreRPCAvailabilityBurn
         labels:
@@ -44,11 +44,11 @@ spec:
       sli:
         events:
           errorQuery: |
-            sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[{{.window}}]))
+            sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[{{.window}}]))
             -
-            sum(rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage",le="35"}[{{.window}}]))
+            sum(rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage",le="0.035"}[{{.window}}]))
           totalQuery: |
-            sum(rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_service="concord.core.v1.MessageService",rpc_method="SendMessage"}[{{.window}}]))
+            sum(rate(rpc_server_call_duration_seconds_count{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[{{.window}}]))
       alerting:
         name: ConcordSendMessageLatencyBurn
         labels:

@@ -12,8 +12,7 @@
      analysisArgs): HTTP services the OpenTelemetry HTTP server histogram
      http_server_request_duration_seconds (http_route,
      http_response_status_code), the core the RPC server histogram
-     rpc_server_duration_milliseconds (rpc_service, rpc_method; its limit is
-     in milliseconds) without its long-running streaming and delivery RPCs,
+     rpc_server_call_duration_seconds (rpc_method is "package.Service/Method") without its long-running streaming and delivery RPCs,
      concord-smtp its own SMTP metrics. Both templates declare every
      argument, since the Rollout passes one argument list to each step. */}}
 {{- $a := .Values.analysis }}
