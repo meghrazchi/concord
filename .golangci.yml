@@ -38,6 +38,9 @@ linters:
     # security
     - gosec
     - depguard
+    # naming (.claude/skills/naming/SKILL.md)
+    - varnamelen
+    - predeclared
     # style & maintainability
     - revive
     - gocritic
@@ -116,6 +119,31 @@ linters:
         - name: early-return
         - name: defer
         - name: confusing-results
+        # naming (.claude/skills/naming/SKILL.md)
+        - name: confusing-naming
+        - name: redefines-builtin-id
+        - name: import-shadowing
+
+    # A name that lives more than ten lines is a meaningful word; only the
+    # idioms below may stay short (.claude/skills/naming/SKILL.md).
+    varnamelen:
+      max-distance: 10
+      min-name-length: 3
+      check-return: true
+      ignore-type-assert-ok: true
+      ignore-map-index-ok: true
+      ignore-chan-recv-ok: true
+      ignore-names: [ctx, err, ok, id, ip, i, j, k, n, tx, db, wg, mu, tc, tt, fn, in, out]
+      ignore-decls:
+        - t *testing.T
+        - b *testing.B
+        - f *testing.F
+        - tb testing.TB
+        - w http.ResponseWriter
+        - r *http.Request
+        - wg sync.WaitGroup
+        - mu sync.Mutex
+        - mu sync.RWMutex
 
     gocritic:
       enabled-tags: [diagnostic, performance, style]
