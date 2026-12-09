@@ -508,7 +508,7 @@ func (c *console) authorizeFailed(w http.ResponseWriter, r *http.Request, v url.
 // and iss (RFC 9207) added to its query.
 func (c *console) redirect(w http.ResponseWriter, r *http.Request, redirectURI string, params url.Values, state string) {
 	u, err := url.Parse(redirectURI)
-	if err != nil || redirectURI == "" {
+	if err != nil || redirectURI == "" || !isAllowedRedirectTarget(u) {
 		c.errorPage(w, r, http.StatusBadRequest, "The redirect URI is not valid.")
 		return
 	}
@@ -525,6 +525,26 @@ func (c *console) redirect(w http.ResponseWriter, r *http.Request, redirectURI s
 	// registration reaches here (RFC 6749 §4.1.2.1): from its response, or
 	// from the request when the core marked its refusal redirectable.
 	http.Redirect(w, r, u.String(), http.StatusFound) //nolint:gosec // G710: the core verified the target, see above
+}
+
+// isAllowedRedirectTarget repeats the core's rules for a redirect URI (an
+// absolute https URI, or http on a loopback host; no user info, fragment or
+// opaque part) right before the browser is sent there, so a fault in the
+// core cannot turn the console into a redirect to any other scheme or host
+// form.
+func isAllowedRedirectTarget(target *url.URL) bool {
+	if target.User != nil || target.Fragment != "" || target.Opaque != "" || target.Hostname() == "" {
+		return false
+	}
+	switch target.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := target.Hostname()
+		return host == "127.0.0.1" || host == "::1" || host == "localhost"
+	default:
+		return false
+	}
 }
 
 func (c *console) redirectError(w http.ResponseWriter, r *http.Request, redirectURI, state, code, desc string) {
