@@ -124,24 +124,24 @@ type Document struct {
 // addresses and keywords in lower case, duplicates removed, ReceivedAt in
 // UTC seconds. It is idempotent: NormalizeDocument of its output returns
 // the output unchanged.
-func NormalizeDocument(d Document) (Document, error) {
-	at, err := checkDocument(d)
+func NormalizeDocument(document Document) (Document, error) {
+	receivedAt, err := checkDocument(document)
 	if err != nil {
 		return Document{}, err
 	}
 	out := Document{
-		Ref:        d.Ref,
-		ThreadID:   d.ThreadID,
-		Folder:     normalizeFolder(d.Folder),
-		From:       normalizeAddress(d.From),
-		Subject:    cleanText(d.Subject, MaxSubjectBytes, false),
-		Text:       cleanText(d.Text, MaxTextBytes, true),
-		Unread:     d.Unread,
-		Starred:    d.Starred,
-		SizeBytes:  d.SizeBytes,
-		ReceivedAt: at,
+		Ref:        document.Ref,
+		ThreadID:   document.ThreadID,
+		Folder:     normalizeFolder(document.Folder),
+		From:       normalizeAddress(document.From),
+		Subject:    cleanText(document.Subject, MaxSubjectBytes, false),
+		Text:       cleanText(document.Text, MaxTextBytes, true),
+		Unread:     document.Unread,
+		Starred:    document.Starred,
+		SizeBytes:  document.SizeBytes,
+		ReceivedAt: receivedAt,
 	}
-	for _, a := range d.To {
+	for _, a := range document.To {
 		if len(out.To) == MaxRecipients {
 			break
 		}
@@ -149,15 +149,15 @@ func NormalizeDocument(d Document) (Document, error) {
 			out.To = append(out.To, a)
 		}
 	}
-	out.AttachmentTypes = tokens(d.AttachmentTypes, MaxAttachmentTypes, func(s string) string {
+	out.AttachmentTypes = tokens(document.AttachmentTypes, MaxAttachmentTypes, func(s string) string {
 		s = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), ".")
 		if !validKeyword(s, 16, false) {
 			return ""
 		}
 		return s
 	})
-	out.HasAttachment = d.HasAttachment || len(out.AttachmentTypes) > 0
-	out.Tags = tokens(d.Tags, MaxTags, func(s string) string {
+	out.HasAttachment = document.HasAttachment || len(out.AttachmentTypes) > 0
+	out.Tags = tokens(document.Tags, MaxTags, func(s string) string {
 		s = strings.ToLower(strings.TrimSpace(s))
 		if !validKeyword(s, 64, true) {
 			return ""
@@ -169,20 +169,20 @@ func NormalizeDocument(d Document) (Document, error) {
 
 // checkDocument validates what normalisation cannot repair and returns
 // the stored receive time.
-func checkDocument(d Document) (time.Time, error) {
-	if err := d.Validate(); err != nil {
+func checkDocument(document Document) (time.Time, error) {
+	if err := document.Validate(); err != nil {
 		return time.Time{}, err
 	}
-	if d.ThreadID != "" && !ValidID(d.ThreadID) {
+	if document.ThreadID != "" && !ValidID(document.ThreadID) {
 		return time.Time{}, fmt.Errorf("%w: thread_id must be 1 to %d letters, digits, '.', '_', ':' or '-'", ErrInvalidDocument, MaxIDBytes)
 	}
-	if d.SizeBytes < 0 || d.SizeBytes > query.MaxSizeBytes {
+	if document.SizeBytes < 0 || document.SizeBytes > query.MaxSizeBytes {
 		return time.Time{}, fmt.Errorf("%w: size_bytes out of range", ErrInvalidDocument)
 	}
 	// The range is checked on the stored value (UTC seconds), not on the
 	// input, whose zone may put it on the other side of a bound.
-	at := time.Unix(d.ReceivedAt.Unix(), 0).UTC()
-	if d.ReceivedAt.IsZero() || at.Year() < 1970 || at.Year() > 9999 {
+	at := time.Unix(document.ReceivedAt.Unix(), 0).UTC()
+	if document.ReceivedAt.IsZero() || at.Year() < 1970 || at.Year() > 9999 {
 		return time.Time{}, fmt.Errorf("%w: received_at out of range", ErrInvalidDocument)
 	}
 	return at, nil
@@ -212,9 +212,9 @@ func normalizeAddress(a Address) Address {
 // breaks and tabs when multiline), collapses runs of spaces outside
 // multiline text, and cuts the result to limit bytes at a character
 // boundary.
-func cleanText(s string, limit int, multiline bool) string {
-	s = strings.ToValidUTF8(s, "�")
-	s = strings.Map(func(r rune) rune {
+func cleanText(text string, limit int, multiline bool) string {
+	text = strings.ToValidUTF8(text, "�")
+	text = strings.Map(func(r rune) rune {
 		switch {
 		case multiline && (r == '\n' || r == '\t'):
 			return r
@@ -222,21 +222,21 @@ func cleanText(s string, limit int, multiline bool) string {
 			return ' '
 		}
 		return r
-	}, s)
+	}, text)
 	if !multiline {
-		s = strings.Join(strings.Fields(s), " ")
+		text = strings.Join(strings.Fields(text), " ")
 	}
-	if len(s) > limit {
+	if len(text) > limit {
 		cut := limit
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
 			cut--
 		}
-		s = s[:cut]
+		text = text[:cut]
 		if !multiline {
-			s = strings.TrimRight(s, " ")
+			text = strings.TrimRight(text, " ")
 		}
 	}
-	return s
+	return text
 }
 
 // tokens normalises each value with norm (empty drops it), removes

@@ -108,19 +108,19 @@ func buildDNSProviders(cfg Config) (ports.DNSProviders, error) {
 // buildDNSProviderService wires DNS provider automation; nil when no
 // provider is enabled or envelope encryption is disabled (credentials are
 // sealed).
-func buildDNSProviderService(cfg Config, d Drivers, doms *domain.Service, ids ports.IDGenerator, clk clock.Clock,
+func buildDNSProviderService(cfg Config, drivers Drivers, doms *domain.Service, ids ports.IDGenerator, clk clock.Clock,
 	rec *audit.Recorder, log *slog.Logger,
 ) (*dnsprovider.Service, error) {
-	if d.DNSProviders == nil {
+	if drivers.DNSProviders == nil {
 		return nil, nil //nolint:nilnil // disabled
 	}
-	if d.Keys == nil {
+	if drivers.Keys == nil {
 		log.Warn("DNS provider automation is disabled: CONCORD_KEYS_DRIVER is required to seal provider credentials")
 		return nil, nil //nolint:nilnil // disabled
 	}
 	svc, err := dnsprovider.New(dnsprovider.Deps{
-		Connections: d.Stores.DNSConnections, Domains: doms, Providers: d.DNSProviders, Tx: d.Tx,
-		Idempotency: d.Stores.Idempotency, Keys: d.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
+		Connections: drivers.Stores.DNSConnections, Domains: doms, Providers: drivers.DNSProviders, Tx: drivers.Tx,
+		Idempotency: drivers.Stores.Idempotency, Keys: drivers.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Timeout: cfg.DNSProviderTimeout,
 	})
 	if err != nil {

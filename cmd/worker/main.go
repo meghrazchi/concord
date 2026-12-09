@@ -51,19 +51,19 @@ func main() {
 // when non-nil) and runs a subcommand when args names one, otherwise the
 // service.
 func run(ctx context.Context, args []string, environ map[string]string) int {
-	p := service.Program{Name: worker.ServiceName}
+	program := service.Program{Name: worker.ServiceName}
 	var cfg workerConfig
-	opts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": p.Name})}
+	opts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": program.Name})}
 	if environ != nil {
 		opts = append(opts, config.WithEnvironment(environ))
 	}
 	if err := config.Load(&cfg, opts...); err != nil {
-		return service.ReportConfigError(p, err)
+		return service.ReportConfigError(program, err)
 	}
 	if len(args) > 0 {
 		return worker.RunCommand(ctx, &cfg.Worker, args, os.Stdout, os.Stderr)
 	}
-	return service.RunProgram(ctx, p, cfg.Worker.Base, setup(cfg))
+	return service.RunProgram(ctx, program, cfg.Worker.Base, setup(cfg))
 }
 
 // setup builds the log-hook handler first (it has no side effects), then

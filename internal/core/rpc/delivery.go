@@ -68,21 +68,21 @@ func (h *DeliveryHandler) DeliverMessage(ctx context.Context, req *connect.Reque
 	if svc.Name != WorkerService {
 		return nil, identFail(ctx, h.log, proc, model.ErrPermissionDenied)
 	}
-	m := req.Msg
-	orgID, err := model.ParseOrgID(m.GetOrgId())
+	in := req.Msg
+	orgID, err := model.ParseOrgID(in.GetOrgId())
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	id, err := model.ParseMessageID(m.GetMessageId())
+	id, err := model.ParseMessageID(in.GetMessageId())
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	attempt := int(min(m.GetAttempt(), math.MaxInt32))
+	attempt := int(min(in.GetAttempt(), math.MaxInt32))
 	// Never run past the bound the route is served for (the worker sets a
 	// shorter deadline; a caller without one is capped here).
 	ctx, cancel := context.WithTimeout(ctx, mailq.MaxDeliverCallTimeout)
 	defer cancel()
-	res, err := h.uc.Deliver(ctx, orgID, id, DeliveryAttempt{Number: attempt, Final: m.GetFinalAttempt()})
+	res, err := h.uc.Deliver(ctx, orgID, id, DeliveryAttempt{Number: attempt, Final: in.GetFinalAttempt()})
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}

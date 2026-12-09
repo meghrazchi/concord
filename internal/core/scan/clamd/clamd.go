@@ -150,7 +150,7 @@ func (s *Scanner) Scan(ctx context.Context, r io.Reader) (ports.ScanResult, erro
 }
 
 // stream writes r as INSTREAM chunks followed by the zero-length terminator.
-func (s *Scanner) stream(w *bufio.Writer, r io.Reader) error {
+func (s *Scanner) stream(writer *bufio.Writer, r io.Reader) error {
 	buf := make([]byte, s.cfg.ChunkSize)
 	var total int64
 	var hdr [4]byte
@@ -162,10 +162,10 @@ func (s *Scanner) stream(w *bufio.Writer, r io.Reader) error {
 				return fmt.Errorf("clamd: content exceeds %d bytes: %w", s.cfg.MaxBytes, model.ErrInvalid)
 			}
 			binary.BigEndian.PutUint32(hdr[:], uint32(n)) //nolint:gosec // G115: n <= ChunkSize
-			if _, err := w.Write(hdr[:]); err != nil {
+			if _, err := writer.Write(hdr[:]); err != nil {
 				return unavailable("write", err)
 			}
-			if _, err := w.Write(buf[:n]); err != nil {
+			if _, err := writer.Write(buf[:n]); err != nil {
 				return unavailable("write", err)
 			}
 		}
@@ -177,7 +177,7 @@ func (s *Scanner) stream(w *bufio.Writer, r io.Reader) error {
 		}
 	}
 	binary.BigEndian.PutUint32(hdr[:], 0)
-	if _, err := w.Write(hdr[:]); err != nil {
+	if _, err := writer.Write(hdr[:]); err != nil {
 		return unavailable("write", err)
 	}
 	return nil

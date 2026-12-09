@@ -30,11 +30,11 @@ func base() search.Document {
 
 func TestNormalizeDocument(t *testing.T) {
 	t.Parallel()
-	d := base()
-	d.ThreadID = "thr:1"
-	d.Folder = " INBOX "
-	d.From = search.Address{Name: "  Ana \t Silva ", Address: " Ana@Billing.Stripe.COM "}
-	d.To = []search.Address{
+	document := base()
+	document.ThreadID = "thr:1"
+	document.Folder = " INBOX "
+	document.From = search.Address{Name: "  Ana \t Silva ", Address: " Ana@Billing.Stripe.COM "}
+	document.To = []search.Address{
 		{Name: "Bob", Address: "bob@acme.example"},
 		{Name: "Bob", Address: "BOB@acme.example"},
 		{Address: "not an address"},
@@ -42,13 +42,13 @@ func TestNormalizeDocument(t *testing.T) {
 		{Name: "Carl"},
 		{Address: "a@b@c"},
 	}
-	d.Subject = "Re:\x00 Invoice\r\n  for March"
-	d.Text = "line one\nline\ttwo\x07 \xff end"
-	d.AttachmentTypes = []string{".PDF", "pdf", "a/b", "", strings.Repeat("x", 17), "docx"}
-	d.Tags = []string{"$Flagged", "work", "WORK", "bad tag"}
-	d.SizeBytes = 42
+	document.Subject = "Re:\x00 Invoice\r\n  for March"
+	document.Text = "line one\nline\ttwo\x07 \xff end"
+	document.AttachmentTypes = []string{".PDF", "pdf", "a/b", "", strings.Repeat("x", 17), "docx"}
+	document.Tags = []string{"$Flagged", "work", "WORK", "bad tag"}
+	document.SizeBytes = 42
 
-	n, err := search.NormalizeDocument(d)
+	n, err := search.NormalizeDocument(document)
 	require.NoError(t, err)
 	assert.Equal(t, "inbox", n.Folder)
 	assert.Equal(t, search.Address{Name: "Ana Silva", Address: "ana@billing.stripe.com"}, n.From)
@@ -64,8 +64,8 @@ func TestNormalizeDocument(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, n, again)
 
-	d.Folder = "Projects/2026"
-	n, err = search.NormalizeDocument(d)
+	document.Folder = "Projects/2026"
+	n, err = search.NormalizeDocument(document)
 	require.NoError(t, err)
 	assert.Empty(t, n.Folder, "a folder without a role is not addressable by in:")
 }
@@ -225,20 +225,20 @@ func TestOutcome(t *testing.T) {
 func TestInstrumented(t *testing.T) {
 	t.Parallel()
 	reader := sdkmetric.NewManualReader()
-	ix := search.Instrument(memory.New(), sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	index := search.Instrument(memory.New(), sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	ctx := t.Context()
 	d := base()
-	require.NoError(t, ix.Upsert(ctx, []search.Document{d}))
-	require.NoError(t, ix.Delete(ctx, []search.Ref{d.Ref}))
-	require.Error(t, ix.EraseMailbox(ctx, "", ""))
-	require.NoError(t, ix.EraseOrg(ctx, "org-1"))
+	require.NoError(t, index.Upsert(ctx, []search.Document{d}))
+	require.NoError(t, index.Delete(ctx, []search.Ref{d.Ref}))
+	require.Error(t, index.EraseMailbox(ctx, "", ""))
+	require.NoError(t, index.EraseOrg(ctx, "org-1"))
 	scope := search.Scope{OrgID: "org-1", MailboxIDs: []string{"mbx-1"}}
-	_, err := ix.SearchText(ctx, scope, "from:a.com invoice", search.Request{Limit: 5})
+	_, err := index.SearchText(ctx, scope, "from:a.com invoice", search.Request{Limit: 5})
 	require.NoError(t, err)
-	_, err = ix.SearchText(ctx, scope, "foo:bar", search.Request{})
+	_, err = index.SearchText(ctx, scope, "foo:bar", search.Request{})
 	var qe *query.Error
 	require.ErrorAs(t, err, &qe)
-	_, err = ix.SearchText(ctx, search.Scope{}, "", search.Request{})
+	_, err = index.SearchText(ctx, search.Scope{}, "", search.Request{})
 	require.ErrorIs(t, err, search.ErrInvalidScope)
 	assert.NoError(t, search.Instrument(memory.New(), nil).EraseOrg(ctx, "o"))
 
@@ -246,11 +246,11 @@ func TestInstrumented(t *testing.T) {
 	require.NoError(t, reader.Collect(ctx, &rm))
 	got := map[string]int64{}
 	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			switch data := m.Data.(type) {
+		for _, recorded := range sm.Metrics {
+			switch data := recorded.Data.(type) {
 			case metricdata.Sum[int64]:
 				for _, dp := range data.DataPoints {
-					key := m.Name
+					key := recorded.Name
 					var keySb250 strings.Builder
 					for _, kv := range dp.Attributes.ToSlice() {
 						keySb250.WriteString(" " + string(kv.Key) + "=" + kv.Value.AsString())
@@ -261,7 +261,7 @@ func TestInstrumented(t *testing.T) {
 			case metricdata.Histogram[float64]:
 				for _, dp := range data.DataPoints {
 					v, _ := dp.Attributes.Value("outcome")
-					got[m.Name+" outcome="+v.AsString()] += int64(dp.Count)
+					got[recorded.Name+" outcome="+v.AsString()] += int64(dp.Count)
 				}
 			}
 		}

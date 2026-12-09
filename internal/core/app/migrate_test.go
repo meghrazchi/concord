@@ -88,7 +88,7 @@ func TestMigrateConfigErrors(t *testing.T) {
 func TestMigrateTimeout(t *testing.T) {
 	t.Parallel()
 	var lc net.ListenConfig
-	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	var (
 		mu     sync.Mutex
@@ -96,7 +96,7 @@ func TestMigrateTimeout(t *testing.T) {
 		closed bool
 	)
 	t.Cleanup(func() {
-		_ = l.Close()
+		_ = listener.Close()
 		mu.Lock()
 		defer mu.Unlock()
 		closed = true
@@ -106,7 +106,7 @@ func TestMigrateTimeout(t *testing.T) {
 	})
 	go func() {
 		for {
-			c, err := l.Accept()
+			c, err := listener.Accept()
 			if err != nil {
 				return
 			}
@@ -120,7 +120,7 @@ func TestMigrateTimeout(t *testing.T) {
 		}
 	}()
 	env := map[string]string{
-		"CONCORD_DATABASE_URL":    "postgres://concord_migrator:pw@" + l.Addr().String() + "/concord?connect_timeout=60&sslmode=disable",
+		"CONCORD_DATABASE_URL":    "postgres://concord_migrator:pw@" + listener.Addr().String() + "/concord?connect_timeout=60&sslmode=disable",
 		"CONCORD_MIGRATE_TIMEOUT": "300ms",
 	}
 	start := time.Now()

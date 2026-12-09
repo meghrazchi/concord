@@ -80,51 +80,51 @@ type identStack struct {
 
 func newIdentStack(t *testing.T) *identStack {
 	t.Helper()
-	m := memory.New()
-	s := m.Stores()
+	store := memory.New()
+	stores := store.Stores()
 	clk := clock.NewManual(identEpoch)
 	ids := idgen.New(clk)
 	log := slog.New(slog.DiscardHandler)
-	km, err := keysmemory.New(nil)
+	keyManager, err := keysmemory.New(nil)
 	require.NoError(t, err)
-	auditSvc, err := audit.NewService(audit.Deps{Tx: m, Idempotency: s.Idempotency, IDs: ids, Clock: clk})
+	auditSvc, err := audit.NewService(audit.Deps{Tx: store, Idempotency: stores.Idempotency, IDs: ids, Clock: clk})
 	require.NoError(t, err)
 	rec := auditSvc.Recorder()
 	creds, err := credential.New(credential.Deps{
-		Credentials: s.Credentials, Domains: s.Domains, Idempotency: s.Idempotency, Tx: m, Keys: km,
+		Credentials: stores.Credentials, Domains: stores.Domains, Idempotency: stores.Idempotency, Tx: store, Keys: keyManager,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: credential.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}},
 	})
 	require.NoError(t, err)
-	r := static.New()
+	resolver := static.New()
 	doms, err := domain.New(domain.Deps{
-		Domains: s.Domains, Tx: m, Idempotency: s.Idempotency, Keys: km, Resolver: r, IDs: ids, Clock: clk,
+		Domains: stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: keyManager, Resolver: resolver, IDs: ids, Clock: clk,
 		Audit: rec, Logger: log, KeyGen: identTestKeys,
 	})
 	require.NoError(t, err)
 	sups, err := suppression.New(suppression.Deps{
-		Suppressions: s.Suppressions, Tx: m, Idempotency: s.Idempotency, IDs: ids, Clock: clk, Audit: rec,
+		Suppressions: stores.Suppressions, Tx: store, Idempotency: stores.Idempotency, IDs: ids, Clock: clk, Audit: rec,
 	})
 	require.NoError(t, err)
 
-	r.SetIP("hooks.acme.example", netip.MustParseAddr("93.184.216.34"))
+	resolver.SetIP("hooks.acme.example", netip.MustParseAddr("93.184.216.34"))
 	hooks, err := webhook.New(webhook.Deps{
-		Webhooks: s.Webhooks, Tx: m, Idempotency: s.Idempotency, Keys: km, Resolver: r, IDs: ids, Clock: clk, Audit: rec,
+		Webhooks: stores.Webhooks, Tx: store, Idempotency: stores.Idempotency, Keys: keyManager, Resolver: resolver, IDs: ids, Clock: clk, Audit: rec,
 	})
 	require.NoError(t, err)
 
-	use, err := usage.New(usage.Deps{Usage: s.Usage, Clock: clk})
+	use, err := usage.New(usage.Deps{Usage: stores.Usage, Clock: clk})
 	require.NoError(t, err)
 	rep, err := reputation.New(reputation.Deps{
-		Store: repmemory.New(), Tx: m, Domains: s.Domains, IDs: ids, Clock: clk, Logger: log,
+		Store: repmemory.New(), Tx: store, Domains: stores.Domains, IDs: ids, Clock: clk, Logger: log,
 	}, reputation.Config{})
 	require.NoError(t, err)
 	zones := dnszonememory.New()
 	dnsLogs := &bytes.Buffer{}
 	dnsLog := slog.New(slog.NewJSONHandler(dnsLogs, nil))
 	dnsSvc, err := dnsprovider.New(dnsprovider.Deps{
-		Connections: s.DNSConnections, Domains: doms, Providers: zones, Tx: m, Idempotency: s.Idempotency,
-		Keys: km, IDs: ids, Clock: clk, Audit: rec, Logger: dnsLog,
+		Connections: stores.DNSConnections, Domains: doms, Providers: zones, Tx: store, Idempotency: stores.Idempotency,
+		Keys: keyManager, IDs: ids, Clock: clk, Audit: rec, Logger: dnsLog,
 	})
 	require.NoError(t, err)
 	_, err = doms.NewRotator(domain.RotationConfig{}, dnsSvc) // RotateDKIM needs a rotator
@@ -146,8 +146,8 @@ func newIdentStack(t *testing.T) *identStack {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	st := &identStack{
-		t: t, store: m, resolver: r, creds: creds,
+	stack := &identStack{
+		t: t, store: store, resolver: resolver, creds: creds,
 		credentials:  corev1connect.NewCredentialServiceClient(srv.Client(), srv.URL),
 		domains:      corev1connect.NewDomainServiceClient(srv.Client(), srv.URL),
 		suppressions: corev1connect.NewSuppressionServiceClient(srv.Client(), srv.URL),
@@ -162,19 +162,19 @@ func newIdentStack(t *testing.T) *identStack {
 		logs:         dnsLogs,
 	}
 	deps := tenancy.Deps{
-		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains, Tx: m, IDs: ids,
+		Organizations: stores.Organizations, Credentials: stores.Credentials, Domains: stores.Domains, Tx: store, IDs: ids,
 		Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	for i, slug := range []string{"acme", "globex"} {
 		res, err := tenancy.Bootstrap(t.Context(), deps, tenancy.BootstrapInput{Slug: slug})
 		require.NoError(t, err)
 		if i == 0 {
-			st.orgA, st.adminA = res.Organization.ID, res.Secret
+			stack.orgA, stack.adminA = res.Organization.ID, res.Secret
 		} else {
-			st.orgB, st.adminB = res.Organization.ID, res.Secret
+			stack.orgB, stack.adminB = res.Organization.ID, res.Secret
 		}
 	}
-	return st
+	return stack
 }
 
 // identAuthed wraps msg in a request carrying key as a bearer token.

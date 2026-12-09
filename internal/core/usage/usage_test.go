@@ -106,44 +106,44 @@ func TestNewRequiresDeps(t *testing.T) {
 
 func TestGetReportsTheRange(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	other := f.newOrg(t)
-	f.send(t, f.org, day("2026-12-01").Add(time.Hour), model.StreamTransactional, 2)
-	f.send(t, f.org, day("2026-12-06").Add(time.Hour), model.StreamTransactional, 3)
-	f.send(t, f.org, day("2026-12-06").Add(2*time.Hour), model.StreamMarketing, 1)
-	f.send(t, f.org, day("2026-10-01"), model.StreamTransactional, 9)
-	f.send(t, other, day("2026-12-06"), model.StreamTransactional, 7)
-	f.meter(t)
-	p := reader(f.org, model.ScopeUsageRead)
+	fixture := newFixture(t)
+	other := fixture.newOrg(t)
+	fixture.send(t, fixture.org, day("2026-12-01").Add(time.Hour), model.StreamTransactional, 2)
+	fixture.send(t, fixture.org, day("2026-12-06").Add(time.Hour), model.StreamTransactional, 3)
+	fixture.send(t, fixture.org, day("2026-12-06").Add(2*time.Hour), model.StreamMarketing, 1)
+	fixture.send(t, fixture.org, day("2026-10-01"), model.StreamTransactional, 9)
+	fixture.send(t, other, day("2026-12-06"), model.StreamTransactional, 7)
+	fixture.meter(t)
+	principal := reader(fixture.org, model.ScopeUsageRead)
 
-	r, err := f.svc.Get(t.Context(), p, usage.Query{})
+	report, err := fixture.svc.Get(t.Context(), principal, usage.Query{})
 	require.NoError(t, err)
-	assert.Equal(t, day("2026-11-07"), r.From, "30 days ending today by default")
-	assert.Equal(t, day("2026-12-06"), r.To)
-	require.Len(t, r.Days, 3)
-	assert.Equal(t, model.UsageCounters{Messages: 3, Accepted: 6, SizeBytes: 30}, r.Totals)
+	assert.Equal(t, day("2026-11-07"), report.From, "30 days ending today by default")
+	assert.Equal(t, day("2026-12-06"), report.To)
+	require.Len(t, report.Days, 3)
+	assert.Equal(t, model.UsageCounters{Messages: 3, Accepted: 6, SizeBytes: 30}, report.Totals)
 
-	r, err = f.svc.Get(t.Context(), p, usage.Query{StartDate: "2026-12-06", EndDate: "2026-12-06", Stream: model.StreamTransactional})
+	report, err = fixture.svc.Get(t.Context(), principal, usage.Query{StartDate: "2026-12-06", EndDate: "2026-12-06", Stream: model.StreamTransactional})
 	require.NoError(t, err)
-	require.Len(t, r.Days, 1)
-	assert.Equal(t, int64(3), r.Totals.Accepted)
-	assert.Equal(t, model.StreamTransactional, r.Stream)
+	require.Len(t, report.Days, 1)
+	assert.Equal(t, int64(3), report.Totals.Accepted)
+	assert.Equal(t, model.StreamTransactional, report.Stream)
 
-	r, err = f.svc.Get(t.Context(), p, usage.Query{EndDate: "2026-10-30"})
+	report, err = fixture.svc.Get(t.Context(), principal, usage.Query{EndDate: "2026-10-30"})
 	require.NoError(t, err)
-	assert.Equal(t, day("2026-10-01"), r.From)
-	assert.Equal(t, int64(9), r.Totals.Accepted)
+	assert.Equal(t, day("2026-10-01"), report.From)
+	assert.Equal(t, int64(9), report.Totals.Accepted)
 }
 
 func TestGetRefusals(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	_, err := f.svc.Get(ctx, model.Principal{}, usage.Query{})
+	_, err := fixture.svc.Get(ctx, model.Principal{}, usage.Query{})
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
-	_, err = f.svc.Get(ctx, reader(f.org, model.ScopeSendTx), usage.Query{})
+	_, err = fixture.svc.Get(ctx, reader(fixture.org, model.ScopeSendTx), usage.Query{})
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	p := reader(f.org, model.ScopeUsageRead)
+	p := reader(fixture.org, model.ScopeUsageRead)
 	for name, q := range map[string]usage.Query{
 		"bad start":  {StartDate: "12/01/2026"},
 		"bad end":    {EndDate: "2026-13-01"},
@@ -151,31 +151,31 @@ func TestGetRefusals(t *testing.T) {
 		"too long":   {StartDate: "2025-01-01", EndDate: "2026-12-01"},
 		"bad stream": {Stream: "inbound"},
 	} {
-		_, err := f.svc.Get(ctx, p, q)
+		_, err := fixture.svc.Get(ctx, p, q)
 		require.ErrorIs(t, err, model.ErrInvalid, name)
 	}
 }
 
 func TestTotals(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.send(t, f.org, day("2026-11-30"), model.StreamTransactional, 5)
-	f.send(t, f.org, day("2026-12-01"), model.StreamTransactional, 2)
-	f.send(t, f.org, day("2026-12-06"), model.StreamTransactional, 3)
-	f.send(t, f.org, day("2026-12-06"), model.StreamMarketing, 1)
-	f.meter(t)
-	got, err := f.svc.Totals(t.Context(), f.org, now)
+	fixture := newFixture(t)
+	fixture.send(t, fixture.org, day("2026-11-30"), model.StreamTransactional, 5)
+	fixture.send(t, fixture.org, day("2026-12-01"), model.StreamTransactional, 2)
+	fixture.send(t, fixture.org, day("2026-12-06"), model.StreamTransactional, 3)
+	fixture.send(t, fixture.org, day("2026-12-06"), model.StreamMarketing, 1)
+	fixture.meter(t)
+	got, err := fixture.svc.Totals(t.Context(), fixture.org, now)
 	require.NoError(t, err)
 	assert.Equal(t, day("2026-12-06"), got.Day)
 	assert.Equal(t, int64(4), got.Today.Accepted)
 	assert.Equal(t, int64(6), got.MonthToDate.Accepted, "November is not in the month")
 	assert.Equal(t, int64(3), got.MonthToDate.Messages)
 
-	broken, err := usage.New(usage.Deps{Usage: failingUsage{}, Clock: f.clock})
+	broken, err := usage.New(usage.Deps{Usage: failingUsage{}, Clock: fixture.clock})
 	require.NoError(t, err)
-	_, err = broken.Totals(t.Context(), f.org, now)
+	_, err = broken.Totals(t.Context(), fixture.org, now)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = broken.Get(t.Context(), reader(f.org, model.ScopeUsageRead), usage.Query{})
+	_, err = broken.Get(t.Context(), reader(fixture.org, model.ScopeUsageRead), usage.Query{})
 	require.ErrorIs(t, err, model.ErrUnavailable)
 }
 
@@ -211,9 +211,9 @@ func TestAggregatorMetersAndRecordsMetrics(t *testing.T) {
 	t.Parallel()
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-	f := newFixture(t)
-	f.send(t, f.org, now, model.StreamTransactional, 3)
-	a, err := usage.NewAggregator(usage.AggregatorDeps{Usage: f.store, Clock: f.clock, Meter: meter}, usage.AggregatorConfig{BatchSize: 2})
+	fixture := newFixture(t)
+	fixture.send(t, fixture.org, now, model.StreamTransactional, 3)
+	a, err := usage.NewAggregator(usage.AggregatorDeps{Usage: fixture.store, Clock: fixture.clock, Meter: meter}, usage.AggregatorConfig{BatchSize: 2})
 	require.NoError(t, err)
 	assert.Equal(t, 2, a.Config().BatchSize)
 	r, err := a.RunOnce(t.Context())
@@ -223,7 +223,7 @@ func TestAggregatorMetersAndRecordsMetrics(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.MeterResult{Events: 1}, r)
 
-	failing, err := usage.NewAggregator(usage.AggregatorDeps{Usage: failingUsage{}, Clock: f.clock, Meter: meter}, usage.AggregatorConfig{})
+	failing, err := usage.NewAggregator(usage.AggregatorDeps{Usage: failingUsage{}, Clock: fixture.clock, Meter: meter}, usage.AggregatorConfig{})
 	require.NoError(t, err)
 	_, err = failing.RunOnce(t.Context())
 	require.ErrorIs(t, err, model.ErrUnavailable)
@@ -275,10 +275,10 @@ func (c *countingUsage) MeterUsage(ctx context.Context, now time.Time, limit int
 func TestAggregatorRunDrainsBacklogThenWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
-		f.send(t, f.org, now, model.StreamTransactional, 5)
-		store := &countingUsage{UsageStore: f.store}
-		a, err := usage.NewAggregator(usage.AggregatorDeps{Usage: store, Clock: f.clock}, usage.AggregatorConfig{
+		fixture := newFixture(t)
+		fixture.send(t, fixture.org, now, model.StreamTransactional, 5)
+		store := &countingUsage{UsageStore: fixture.store}
+		a, err := usage.NewAggregator(usage.AggregatorDeps{Usage: store, Clock: fixture.clock}, usage.AggregatorConfig{
 			Interval: time.Minute, BatchSize: 2,
 		})
 		require.NoError(t, err)
@@ -291,7 +291,7 @@ func TestAggregatorRunDrainsBacklogThenWaits(t *testing.T) {
 		synctest.Wait()
 		// 5 events in batches of 2: full, full, then a short pass.
 		assert.Equal(t, int64(4), store.passes.Load())
-		r, err := f.svc.Get(t.Context(), reader(f.org, model.ScopeUsageRead), usage.Query{})
+		r, err := fixture.svc.Get(t.Context(), reader(fixture.org, model.ScopeUsageRead), usage.Query{})
 		require.NoError(t, err)
 		assert.Equal(t, int64(5), r.Totals.Accepted)
 		cancel()

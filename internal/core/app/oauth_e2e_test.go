@@ -64,10 +64,10 @@ func newOAuthWorld(t *testing.T) *oauthWorld {
 	cfg := memoryConfig()
 	cfg.ConsoleToken = consoleToken
 	cfg.OAuthResources = resource
-	d, err := app.Build(t.Context(), cfg, nil)
+	drivers, err := app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close(t.Context())) })
-	core, err := app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
+	t.Cleanup(func() { require.NoError(t, drivers.Close(t.Context())) })
+	core, err := app.Wire(cfg, drivers, logging.New(io.Discard, logging.Options{}))
 	require.NoError(t, err)
 	require.NoError(t, core.Seed(t.Context(), cfg, logging.New(io.Discard, logging.Options{})))
 	coreSrv := httptest.NewServer(core.Handler)
@@ -80,15 +80,15 @@ func newOAuthWorld(t *testing.T) *oauthWorld {
 
 	now := time.Now()
 	uid := model.NewUserID(mustUUID(t, now))
-	require.NoError(t, d.Identity.CreateUser(t.Context(), model.User{
+	require.NoError(t, drivers.Identity.CreateUser(t.Context(), model.User{
 		ID: uid, Email: "owner@example.org", EmailVerifiedAt: now, CreatedAt: now,
 	}))
-	require.NoError(t, d.Identity.AddMembership(t.Context(), model.Membership{
+	require.NoError(t, drivers.Identity.AddMembership(t.Context(), model.Membership{
 		OrgID: model.OrgID(orgID), UserID: uid, Role: model.RoleOwner, CreatedAt: now,
 	}))
 	tok, hash, err := identity.NewToken(identity.KindSession, rand.Reader)
 	require.NoError(t, err)
-	require.NoError(t, d.Identity.CreateSession(t.Context(), model.Session{
+	require.NoError(t, drivers.Identity.CreateSession(t.Context(), model.Session{
 		ID: model.NewSessionID(mustUUID(t, now)), UserID: uid, TokenHash: hash, CreatedAt: now, LastSeenAt: now,
 		IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(time.Hour),
 	}))
@@ -252,10 +252,10 @@ func (w *oauthWorld) mcpStatus(t *testing.T, token string) int {
 // a second grant revoked through RFC 7009 and the console.
 func TestOAuthEndToEnd(t *testing.T) {
 	t.Parallel()
-	w := newOAuthWorld(t)
+	world := newOAuthWorld(t)
 
 	// Discovery: the resource names the issuer, the issuer its endpoints.
-	resp, err := http.Get(w.mcpURL + "/.well-known/oauth-protected-resource/mcp") //nolint:noctx // test
+	resp, err := http.Get(world.mcpURL + "/.well-known/oauth-protected-resource/mcp") //nolint:noctx // test
 	require.NoError(t, err)
 	var prm struct {
 		Resource             string   `json:"resource"`
@@ -263,20 +263,20 @@ func TestOAuthEndToEnd(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&prm))
 	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, w.resource, prm.Resource)
+	assert.Equal(t, world.resource, prm.Resource)
 	assert.Equal(t, []string{oauthConsoleOrigin}, prm.AuthorizationServers)
-	md := w.call(t, http.MethodGet, httpapi.OAuthMetadataPath, nil, nil)
+	md := world.call(t, http.MethodGet, httpapi.OAuthMetadataPath, nil, nil)
 	var asm map[string]any
 	require.NoError(t, json.NewDecoder(md.Body).Decode(&asm))
 	require.NoError(t, md.Body.Close())
 	assert.Equal(t, oauthConsoleOrigin, asm["issuer"])
 	assert.Equal(t, []any{"S256"}, asm["code_challenge_methods_supported"])
 
-	client := w.register(t)
+	client := world.register(t)
 	verifier, challenge := pkce(t)
 	// RFC 8252: a loopback redirect matches on any port.
 	redirect := "http://127.0.0.1:53111/callback"
-	loc := w.consent(t, w.authParams(client, challenge, redirect))
+	loc := world.consent(t, world.authParams(client, challenge, redirect))
 	assert.Equal(t, "127.0.0.1:53111", loc.Host)
 	assert.Equal(t, "st-123", loc.Query().Get("state"))
 	assert.Equal(t, oauthConsoleOrigin, loc.Query().Get("iss"))
@@ -285,9 +285,9 @@ func TestOAuthEndToEnd(t *testing.T) {
 
 	exchange := url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code},
-		"redirect_uri": {redirect}, "code_verifier": {verifier}, "resource": {w.resource},
+		"redirect_uri": {redirect}, "code_verifier": {verifier}, "resource": {world.resource},
 	}
-	status, tok := w.form(t, httpapi.OAuthTokenPath, exchange)
+	status, tok := world.form(t, httpapi.OAuthTokenPath, exchange)
 	require.Equal(t, http.StatusOK, status, tok)
 	assert.Equal(t, "Bearer", tok["token_type"])
 	assert.Equal(t, "dns:read", tok["scope"])
@@ -297,24 +297,24 @@ func TestOAuthEndToEnd(t *testing.T) {
 	require.True(t, strings.HasPrefix(access, "concord_oat_"))
 	require.True(t, strings.HasPrefix(refresh, "concord_ort_"))
 
-	status, again := w.form(t, httpapi.OAuthTokenPath, exchange)
+	status, again := world.form(t, httpapi.OAuthTokenPath, exchange)
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, "invalid_grant", again["error"], "a code is single use")
-	assert.Equal(t, http.StatusUnauthorized, w.mcpStatus(t, access), "reusing the code revoked its grant")
+	assert.Equal(t, http.StatusUnauthorized, world.mcpStatus(t, access), "reusing the code revoked its grant")
 
 	// A fresh authorization; this time it is used.
 	verifier, challenge = pkce(t)
-	code = w.consent(t, w.authParams(client, challenge, oauthRedirect)).Query().Get("code")
+	code = world.consent(t, world.authParams(client, challenge, oauthRedirect)).Query().Get("code")
 	exchange = url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code},
-		"redirect_uri": {oauthRedirect}, "code_verifier": {verifier}, "resource": {w.resource},
+		"redirect_uri": {oauthRedirect}, "code_verifier": {verifier}, "resource": {world.resource},
 	}
-	status, tok = w.form(t, httpapi.OAuthTokenPath, exchange)
+	status, tok = world.form(t, httpapi.OAuthTokenPath, exchange)
 	require.Equal(t, http.StatusOK, status, tok)
 	access, _ = tok["access_token"].(string)
 	refresh, _ = tok["refresh_token"].(string)
 
-	cs, err := w.mcpSession(t, access)
+	cs, err := world.mcpSession(t, access)
 	require.NoError(t, err)
 	list, err := cs.ListTools(t.Context(), nil)
 	require.NoError(t, err)
@@ -328,52 +328,52 @@ func TestOAuthEndToEnd(t *testing.T) {
 	assert.False(t, res.IsError, "the tool runs in the consented organization")
 
 	// Scope escalation on refresh is refused.
-	status, esc := w.form(t, httpapi.OAuthTokenPath, url.Values{
+	status, esc := world.form(t, httpapi.OAuthTokenPath, url.Values{
 		"grant_type": {"refresh_token"}, "client_id": {client}, "refresh_token": {refresh}, "scope": {"dns:read send:email"},
 	})
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, "invalid_scope", esc["error"])
 
-	status, rot := w.form(t, httpapi.OAuthTokenPath, url.Values{"grant_type": {"refresh_token"}, "client_id": {client}, "refresh_token": {refresh}})
+	status, rot := world.form(t, httpapi.OAuthTokenPath, url.Values{"grant_type": {"refresh_token"}, "client_id": {client}, "refresh_token": {refresh}})
 	require.Equal(t, http.StatusOK, status, rot)
 	access2, _ := rot["access_token"].(string)
 	refresh2, _ := rot["refresh_token"].(string)
 	assert.NotEqual(t, refresh, refresh2, "refresh tokens rotate")
-	assert.Equal(t, http.StatusOK, w.mcpStatus(t, access2))
+	assert.Equal(t, http.StatusOK, world.mcpStatus(t, access2))
 
 	// Reusing the old refresh token revokes the whole family.
-	status, reuse := w.form(t, httpapi.OAuthTokenPath, url.Values{"grant_type": {"refresh_token"}, "client_id": {client}, "refresh_token": {refresh}})
+	status, reuse := world.form(t, httpapi.OAuthTokenPath, url.Values{"grant_type": {"refresh_token"}, "client_id": {client}, "refresh_token": {refresh}})
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, "invalid_grant", reuse["error"])
-	w.afterResourceCache()
-	assert.Equal(t, http.StatusUnauthorized, w.mcpStatus(t, access2), "the family's access token is revoked")
-	status, _ = w.form(t, httpapi.OAuthTokenPath, url.Values{"grant_type": {"refresh_token"}, "client_id": {client}, "refresh_token": {refresh2}})
+	world.afterResourceCache()
+	assert.Equal(t, http.StatusUnauthorized, world.mcpStatus(t, access2), "the family's access token is revoked")
+	status, _ = world.form(t, httpapi.OAuthTokenPath, url.Values{"grant_type": {"refresh_token"}, "client_id": {client}, "refresh_token": {refresh2}})
 	assert.Equal(t, http.StatusBadRequest, status, "and so is its newest refresh token")
 
 	// RFC 7009 revocation of a third grant.
 	verifier, challenge = pkce(t)
-	code = w.consent(t, w.authParams(client, challenge, oauthRedirect)).Query().Get("code")
+	code = world.consent(t, world.authParams(client, challenge, oauthRedirect)).Query().Get("code")
 	exchange["code"], exchange["code_verifier"] = []string{code}, []string{verifier}
-	status, tok = w.form(t, httpapi.OAuthTokenPath, exchange)
+	status, tok = world.form(t, httpapi.OAuthTokenPath, exchange)
 	require.Equal(t, http.StatusOK, status, tok)
 	access, _ = tok["access_token"].(string)
 	refresh, _ = tok["refresh_token"].(string)
-	assert.Equal(t, http.StatusOK, w.mcpStatus(t, access))
-	status, _ = w.form(t, httpapi.OAuthRevokePath, url.Values{"client_id": {client}, "token": {refresh}})
+	assert.Equal(t, http.StatusOK, world.mcpStatus(t, access))
+	status, _ = world.form(t, httpapi.OAuthRevokePath, url.Values{"client_id": {client}, "token": {refresh}})
 	assert.Equal(t, http.StatusOK, status)
-	w.afterResourceCache()
-	assert.Equal(t, http.StatusUnauthorized, w.mcpStatus(t, access), "revoking the refresh token ends the grant")
-	status, _ = w.form(t, httpapi.OAuthRevokePath, url.Values{"client_id": {client}, "token": {"concord_ort_unknown"}})
+	world.afterResourceCache()
+	assert.Equal(t, http.StatusUnauthorized, world.mcpStatus(t, access), "revoking the refresh token ends the grant")
+	status, _ = world.form(t, httpapi.OAuthRevokePath, url.Values{"client_id": {client}, "token": {"concord_ort_unknown"}})
 	assert.Equal(t, http.StatusOK, status, "unknown tokens are not an error (RFC 7009)")
 
 	// The console lists live grants and revokes them.
 	verifier, challenge = pkce(t)
-	code = w.consent(t, w.authParams(client, challenge, oauthRedirect)).Query().Get("code")
+	code = world.consent(t, world.authParams(client, challenge, oauthRedirect)).Query().Get("code")
 	exchange["code"], exchange["code_verifier"] = []string{code}, []string{verifier}
-	status, tok = w.form(t, httpapi.OAuthTokenPath, exchange)
+	status, tok = world.form(t, httpapi.OAuthTokenPath, exchange)
 	require.Equal(t, http.StatusOK, status, tok)
 	access, _ = tok["access_token"].(string)
-	lr := w.call(t, http.MethodGet, httpapi.ConsolePrefix+"/oauth/grants", nil, map[string]string{"Cookie": w.cookie()})
+	lr := world.call(t, http.MethodGet, httpapi.ConsolePrefix+"/oauth/grants", nil, map[string]string{"Cookie": world.cookie()})
 	var grants struct {
 		Data []struct {
 			ID         string   `json:"id"`
@@ -386,14 +386,14 @@ func TestOAuthEndToEnd(t *testing.T) {
 	require.NoError(t, lr.Body.Close())
 	require.Len(t, grants.Data, 1, "only the live grant is listed")
 	assert.Equal(t, "Test Agent", grants.Data[0].ClientName)
-	csrf := w.csrf(t, client)
-	del := w.call(t, http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/"+grants.Data[0].ID, nil, map[string]string{
-		"Cookie": w.cookie(), "Origin": oauthConsoleOrigin, httpapi.CSRFHeader: csrf,
+	csrf := world.csrf(t, client)
+	del := world.call(t, http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/"+grants.Data[0].ID, nil, map[string]string{
+		"Cookie": world.cookie(), "Origin": oauthConsoleOrigin, httpapi.CSRFHeader: csrf,
 	})
 	require.NoError(t, del.Body.Close())
 	assert.Equal(t, http.StatusNoContent, del.StatusCode)
-	w.afterResourceCache()
-	assert.Equal(t, http.StatusUnauthorized, w.mcpStatus(t, access), "a grant revoked in the console stops working")
+	world.afterResourceCache()
+	assert.Equal(t, http.StatusUnauthorized, world.mcpStatus(t, access), "a grant revoked in the console stops working")
 }
 
 // csrf reads the session's CSRF token from a consent page.
@@ -416,57 +416,57 @@ func (w *oauthWorld) csrf(t *testing.T, client string) string {
 // another origin, and an access token presented to another resource.
 func TestOAuthEndToEndRefusals(t *testing.T) {
 	t.Parallel()
-	w := newOAuthWorld(t)
-	client := w.register(t)
+	world := newOAuthWorld(t)
+	client := world.register(t)
 
 	// An unregistered redirect URI is shown to the user, never followed.
 	_, challenge := pkce(t)
-	bad := w.call(t, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+w.authParams(client, challenge, "https://evil.example/cb").Encode(), nil,
-		map[string]string{"Cookie": w.cookie()})
+	bad := world.call(t, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+world.authParams(client, challenge, "https://evil.example/cb").Encode(), nil,
+		map[string]string{"Cookie": world.cookie()})
 	require.NoError(t, bad.Body.Close())
 	assert.Equal(t, http.StatusBadRequest, bad.StatusCode)
 	assert.Empty(t, bad.Header.Get("Location"))
 
 	// Without a session the user signs in first.
-	anon := w.call(t, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+w.authParams(client, challenge, oauthRedirect).Encode(), nil, nil)
+	anon := world.call(t, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+world.authParams(client, challenge, oauthRedirect).Encode(), nil, nil)
 	require.NoError(t, anon.Body.Close())
 	assert.Equal(t, http.StatusFound, anon.StatusCode)
 	assert.True(t, strings.HasPrefix(anon.Header.Get("Location"), oauthConsoleOrigin+"/login?return_to="))
 
 	// Consent without CSRF or from another origin is refused.
-	post := w.authParams(client, challenge, oauthRedirect)
+	post := world.authParams(client, challenge, oauthRedirect)
 	post.Set("decision", "allow")
-	post.Set("org_id", w.orgID)
+	post.Set("org_id", world.orgID)
 	for name, hdr := range map[string]map[string]string{
-		"no csrf":      {"Cookie": w.cookie(), "Origin": oauthConsoleOrigin},
-		"cross origin": {"Cookie": w.cookie(), "Origin": "https://evil.example"},
+		"no csrf":      {"Cookie": world.cookie(), "Origin": oauthConsoleOrigin},
+		"cross origin": {"Cookie": world.cookie(), "Origin": "https://evil.example"},
 	} {
 		hdr["Content-Type"] = "application/x-www-form-urlencoded"
-		r := w.call(t, http.MethodPost, httpapi.OAuthAuthorizePath, strings.NewReader(post.Encode()), hdr)
+		r := world.call(t, http.MethodPost, httpapi.OAuthAuthorizePath, strings.NewReader(post.Encode()), hdr)
 		require.NoError(t, r.Body.Close())
 		assert.Equal(t, http.StatusForbidden, r.StatusCode, name)
 	}
 
 	// A wrong verifier fails and burns the code's grant.
 	verifier, challenge := pkce(t)
-	code := w.consent(t, w.authParams(client, challenge, oauthRedirect)).Query().Get("code")
-	status, out := w.form(t, httpapi.OAuthTokenPath, url.Values{
+	code := world.consent(t, world.authParams(client, challenge, oauthRedirect)).Query().Get("code")
+	status, out := world.form(t, httpapi.OAuthTokenPath, url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code},
-		"redirect_uri": {oauthRedirect}, "code_verifier": {verifier + "x"}, "resource": {w.resource},
+		"redirect_uri": {oauthRedirect}, "code_verifier": {verifier + "x"}, "resource": {world.resource},
 	})
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, "invalid_grant", out["error"])
 
 	// A code exchanged for another resource fails.
 	verifier, challenge = pkce(t)
-	code = w.consent(t, w.authParams(client, challenge, oauthRedirect)).Query().Get("code")
-	status, _ = w.form(t, httpapi.OAuthTokenPath, url.Values{
+	code = world.consent(t, world.authParams(client, challenge, oauthRedirect)).Query().Get("code")
+	status, _ = world.form(t, httpapi.OAuthTokenPath, url.Values{
 		"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code},
 		"redirect_uri": {oauthRedirect}, "code_verifier": {verifier}, "resource": {"https://other.example/mcp"},
 	})
 	assert.Equal(t, http.StatusBadRequest, status)
 
 	// A key-shaped or refresh token is not an access token at /mcp.
-	assert.Equal(t, http.StatusUnauthorized, w.mcpStatus(t, "concord_ort_"+strings.Repeat("a", 43)))
-	assert.Equal(t, http.StatusUnauthorized, w.mcpStatus(t, "concord_oat_"+strings.Repeat("a", 43)))
+	assert.Equal(t, http.StatusUnauthorized, world.mcpStatus(t, "concord_ort_"+strings.Repeat("a", 43)))
+	assert.Equal(t, http.StatusUnauthorized, world.mcpStatus(t, "concord_oat_"+strings.Repeat("a", 43)))
 }

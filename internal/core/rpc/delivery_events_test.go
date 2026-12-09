@@ -64,14 +64,14 @@ func withToken[T any](msg *T, token string) *connect.Request[T] {
 
 func TestRecordDeliveryResults(t *testing.T) {
 	t.Parallel()
-	uc := &fakeResults{}
-	c := deliveryClient(t, uc)
-	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	results := &fakeResults{}
+	c := deliveryClient(t, results)
+	occurredAt := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	resp, err := c.RecordDeliveryResults(t.Context(), withToken(&corev1.RecordDeliveryResultsRequest{Results: []*corev1.DeliveryResult{
 		{
 			EventKey: "k", Kind: corev1.DeliveryResultKind_DELIVERY_RESULT_KIND_BOUNCE, ReturnPath: "b@x",
 			Recipient: "r@x", SmtpCode: 550, EnhancedStatus: "5.1.1", Diagnostic: "d", FeedbackType: "f",
-			OccurTime: timestamppb.New(at),
+			OccurTime: timestamppb.New(occurredAt),
 		},
 		{EventKey: "k2", Kind: corev1.DeliveryResultKind_DELIVERY_RESULT_KIND_UNSPECIFIED, SmtpCode: 100000},
 	}}, svcToken))
@@ -79,14 +79,14 @@ func TestRecordDeliveryResults(t *testing.T) {
 	assert.Equal(t, uint32(2), resp.Msg.GetRecorded())
 	assert.Equal(t, uint32(1), resp.Msg.GetRejected())
 	assert.Equal(t, uint32(2), resp.Msg.GetIgnored())
-	require.Len(t, uc.got, 2)
+	require.Len(t, results.got, 2)
 	assert.Equal(t, deliveryresult.Result{
 		EventKey: "k", Kind: deliveryresult.KindBounce, ReturnPath: "b@x", Recipient: "r@x", SMTPCode: 550,
-		Enhanced: "5.1.1", Diagnostic: "d", FeedbackType: "f", OccurredAt: at,
-	}, uc.got[0])
-	assert.Equal(t, deliveryresult.Kind(""), uc.got[1].Kind)
-	assert.Equal(t, 0, uc.got[1].SMTPCode, "an out-of-range code is dropped")
-	assert.True(t, uc.got[1].OccurredAt.IsZero())
+		Enhanced: "5.1.1", Diagnostic: "d", FeedbackType: "f", OccurredAt: occurredAt,
+	}, results.got[0])
+	assert.Equal(t, deliveryresult.Kind(""), results.got[1].Kind)
+	assert.Equal(t, 0, results.got[1].SMTPCode, "an out-of-range code is dropped")
+	assert.True(t, results.got[1].OccurredAt.IsZero())
 }
 
 func TestRecordDeliveryResultsAuthentication(t *testing.T) {

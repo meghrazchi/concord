@@ -32,7 +32,7 @@ func TestVerify(t *testing.T) {
 	old := webhook.Sign([]byte("old"), body, now)
 	oldSig := strings.SplitN(old, ",v1=", 2)[1]
 	goodSig := strings.SplitN(good, ",v1=", 2)[1]
-	ts := "t=1767225600"
+	timestamp := "t=1767225600"
 
 	tests := []struct {
 		name    string
@@ -50,21 +50,21 @@ func TestVerify(t *testing.T) {
 		{"future", secret, good, body, now.Add(-6 * time.Minute), 0, webhook.ErrTimestampFuture},
 		{"tampered body", secret, good, []byte(`{"type":"email.bounced"}`), now, 0, webhook.ErrSignatureMismatch},
 		{"wrong secret", []byte("other"), good, body, now, 0, webhook.ErrSignatureMismatch},
-		{"rotation second matches", secret, ts + ",v1=" + oldSig + ",v1=" + goodSig, body, now, 0, nil},
-		{"rotation none match", []byte("third"), ts + ",v1=" + oldSig + ",v1=" + goodSig, body, now, 0, webhook.ErrSignatureMismatch},
+		{"rotation second matches", secret, timestamp + ",v1=" + oldSig + ",v1=" + goodSig, body, now, 0, nil},
+		{"rotation none match", []byte("third"), timestamp + ",v1=" + oldSig + ",v1=" + goodSig, body, now, 0, webhook.ErrSignatureMismatch},
 		{"unknown keys ignored", secret, "v0=zz," + good, body, now, 0, nil},
 		{"empty secret", nil, good, body, now, 0, webhook.ErrNoSecret},
 		{"empty header", secret, "", body, now, 0, webhook.ErrMissingHeader},
 		{"no timestamp", secret, "v1=" + goodSig, body, now, 0, webhook.ErrMalformedHeader},
-		{"no signature", secret, ts, body, now, 0, webhook.ErrMalformedHeader},
+		{"no signature", secret, timestamp, body, now, 0, webhook.ErrMalformedHeader},
 		{"bad timestamp", secret, "t=abc,v1=" + goodSig, body, now, 0, webhook.ErrMalformedHeader},
 		{"negative timestamp", secret, "t=-1,v1=" + goodSig, body, now, 0, webhook.ErrMalformedHeader},
-		{"duplicate timestamp", secret, ts + "," + ts + ",v1=" + goodSig, body, now, 0, webhook.ErrMalformedHeader},
-		{"short v1", secret, ts + ",v1=abcd", body, now, 0, webhook.ErrMalformedHeader},
-		{"non-hex v1", secret, ts + ",v1=" + strings.Repeat("z", 64), body, now, 0, webhook.ErrMalformedHeader},
+		{"duplicate timestamp", secret, timestamp + "," + timestamp + ",v1=" + goodSig, body, now, 0, webhook.ErrMalformedHeader},
+		{"short v1", secret, timestamp + ",v1=abcd", body, now, 0, webhook.ErrMalformedHeader},
+		{"non-hex v1", secret, timestamp + ",v1=" + strings.Repeat("z", 64), body, now, 0, webhook.ErrMalformedHeader},
 		{"no equals", secret, "garbage", body, now, 0, webhook.ErrMalformedHeader},
-		{"too long", secret, ts + ",v9=" + strings.Repeat("a", 3000), body, now, 0, webhook.ErrMalformedHeader},
-		{"too many v1", secret, ts + strings.Repeat(",v1="+goodSig, 9), body, now, 0, webhook.ErrMalformedHeader},
+		{"too long", secret, timestamp + ",v9=" + strings.Repeat("a", 3000), body, now, 0, webhook.ErrMalformedHeader},
+		{"too many v1", secret, timestamp + strings.Repeat(",v1="+goodSig, 9), body, now, 0, webhook.ErrMalformedHeader},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,32 +98,32 @@ func TestMiddleware(t *testing.T) {
 		seen = string(b)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mw := webhook.Middleware([][]byte{[]byte("new"), secret},
+	middleware := webhook.Middleware([][]byte{[]byte("new"), secret},
 		webhook.WithClock(func() time.Time { return now }),
 		webhook.WithMaxBodyBytes(100),
 		webhook.WithTolerance(time.Minute),
 		webhook.WithRejectHook(func(_ *http.Request, err error) { rejected = append(rejected, err) }),
 	)(next)
 
-	do := func(header string, b []byte) int {
+	deliver := func(header string, b []byte) int {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/hook", strings.NewReader(string(b)))
 		if header != "" {
 			req.Header.Set(webhook.SignatureHeader, header)
 		}
 		rec := httptest.NewRecorder()
-		mw.ServeHTTP(rec, req)
+		middleware.ServeHTTP(rec, req)
 		return rec.Code
 	}
 
-	assert.Equal(t, http.StatusNoContent, do(webhook.Sign(secret, body, now), body))
+	assert.Equal(t, http.StatusNoContent, deliver(webhook.Sign(secret, body, now), body))
 	assert.Equal(t, string(body), seen)
-	assert.Equal(t, http.StatusNoContent, do(webhook.Sign([]byte("new"), body, now), body))
-	assert.Equal(t, http.StatusUnauthorized, do(webhook.Sign([]byte("bad"), body, now), body))
-	assert.Equal(t, http.StatusUnauthorized, do(webhook.Sign(secret, body, now.Add(-time.Hour)), body))
-	assert.Equal(t, http.StatusBadRequest, do("", body))
-	assert.Equal(t, http.StatusBadRequest, do("nonsense", body))
+	assert.Equal(t, http.StatusNoContent, deliver(webhook.Sign([]byte("new"), body, now), body))
+	assert.Equal(t, http.StatusUnauthorized, deliver(webhook.Sign([]byte("bad"), body, now), body))
+	assert.Equal(t, http.StatusUnauthorized, deliver(webhook.Sign(secret, body, now.Add(-time.Hour)), body))
+	assert.Equal(t, http.StatusBadRequest, deliver("", body))
+	assert.Equal(t, http.StatusBadRequest, deliver("nonsense", body))
 	big := []byte(strings.Repeat("x", 101))
-	assert.Equal(t, http.StatusRequestEntityTooLarge, do(webhook.Sign(secret, big, now), big))
+	assert.Equal(t, http.StatusRequestEntityTooLarge, deliver(webhook.Sign(secret, big, now), big))
 	assert.Len(t, rejected, 5)
 
 	empty := webhook.Middleware(nil)(next)

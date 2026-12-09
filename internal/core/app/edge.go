@@ -101,7 +101,7 @@ func (c *Config) validateUnsubscribe() error {
 // addEdgeService serves EdgeService when CONCORD_EDGE_TOKEN is set: the
 // one-click unsubscribe use case (when the unsubscribe variables are set
 // too) and MTA-STS policies of verified domains.
-func addEdgeService(cfg Config, services *rpc.Services, d Drivers, doms *domain.Service, codec *unsubscribe.Codec,
+func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *domain.Service, codec *unsubscribe.Codec,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if cfg.EdgeToken == "" {
@@ -114,7 +114,7 @@ func addEdgeService(cfg Config, services *rpc.Services, d Drivers, doms *domain.
 	var unsub rpc.UnsubscribeUseCases
 	if codec != nil {
 		svc, err := unsubscribe.NewService(unsubscribe.Deps{
-			Tx: d.Tx, Codec: codec, IDs: ids, Clock: clk, Audit: rec, Logger: log, Meter: d.Meter,
+			Tx: drivers.Tx, Codec: codec, IDs: ids, Clock: clk, Audit: rec, Logger: log, Meter: drivers.Meter,
 		})
 		if err != nil {
 			return fmt.Errorf("app: unsubscribe: %w", err)

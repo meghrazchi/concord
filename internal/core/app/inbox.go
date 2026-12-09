@@ -53,18 +53,18 @@ func (c *Core) addInbound(cfg Config, d Drivers, services *rpc.Services, tokens 
 // addInbox wires the inbox use cases: the tenant InboxService whenever
 // keys and a host resolver exist (route secrets are sealed and route hosts
 // resolved), and InboxSyncService with CONCORD_INBOX_TOKEN.
-func addInbox(cfg Config, d Drivers, services *rpc.Services, hosts ports.HostResolver, ids ports.IDGenerator,
+func addInbox(cfg Config, drivers Drivers, services *rpc.Services, hosts ports.HostResolver, ids ports.IDGenerator,
 	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
-	if d.Keys == nil || hosts == nil {
+	if drivers.Keys == nil || hosts == nil {
 		if cfg.InboxToken != "" {
 			return errors.New("CONCORD_INBOX_TOKEN: requires CONCORD_KEYS_DRIVER and a DNS resolver (route secrets are sealed)")
 		}
 		return nil
 	}
-	s := d.Stores
+	s := drivers.Stores
 	svc, err := inbox.New(inbox.Deps{
-		Inbox: s.Inbox, Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: hosts,
+		Inbox: s.Inbox, Domains: s.Domains, Tx: drivers.Tx, Idempotency: s.Idempotency, Keys: drivers.Keys, Resolver: hosts,
 		IDs: ids, Clock: clk, Audit: rec, Policy: webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure},
 	})
 	if err != nil {

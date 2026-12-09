@@ -329,12 +329,12 @@ func getPage[T any](ctx context.Context, c *Client, path string, q url.Values) (
 // (yielded once), when the cursor runs out, or when the cursor does not advance.
 func paginate[T any](start *ListOptions, fetch func(*ListOptions) (*Page[T], error)) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		var lo ListOptions
+		var options ListOptions
 		if start != nil {
-			lo = *start
+			options = *start
 		}
 		for {
-			page, err := fetch(&lo)
+			page, err := fetch(&options)
 			if err != nil {
 				var zero T
 				yield(zero, err)
@@ -345,10 +345,10 @@ func paginate[T any](start *ListOptions, fetch func(*ListOptions) (*Page[T], err
 					return
 				}
 			}
-			if page.NextCursor == "" || page.NextCursor == lo.Cursor {
+			if page.NextCursor == "" || page.NextCursor == options.Cursor {
 				return
 			}
-			lo.Cursor = page.NextCursor
+			options.Cursor = page.NextCursor
 		}
 	}
 }

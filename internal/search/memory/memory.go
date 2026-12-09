@@ -144,52 +144,52 @@ func (ix *Index) Search(ctx context.Context, req search.Request) (search.Result,
 
 // Match reports whether a record matches a query node. It is the
 // reference semantics of the query language over Record.
-func Match(n query.Node, r *search.Record) bool {
-	switch x := n.(type) {
+func Match(n query.Node, record *search.Record) bool {
+	switch node := n.(type) {
 	case query.And:
-		for _, c := range x.Nodes {
-			if !Match(c, r) {
+		for _, c := range node.Nodes {
+			if !Match(c, record) {
 				return false
 			}
 		}
 		return true
 	case query.Or:
-		for _, c := range x.Nodes {
-			if Match(c, r) {
+		for _, c := range node.Nodes {
+			if Match(c, record) {
 				return true
 			}
 		}
 		return false
 	case query.Not:
-		return !Match(x.Node, r)
+		return !Match(node.Node, record)
 	default:
-		return matchLeaf(n, r)
+		return matchLeaf(n, record)
 	}
 }
 
-func matchLeaf(n query.Node, r *search.Record) bool {
-	switch x := n.(type) {
+func matchLeaf(n query.Node, record *search.Record) bool {
+	switch node := n.(type) {
 	case query.Text:
-		return matchText(x, r)
+		return matchText(node, record)
 	case query.Party:
-		if x.Role == query.From {
-			return matchParty(x, []string{r.FromAddress}, r.FromDomains, r.FromTerms)
+		if node.Role == query.From {
+			return matchParty(node, []string{record.FromAddress}, record.FromDomains, record.FromTerms)
 		}
-		return matchParty(x, r.ToAddresses, r.ToDomains, r.ToTerms)
+		return matchParty(node, record.ToAddresses, record.ToDomains, record.ToTerms)
 	case query.Subject:
-		return containsAll(r.SubjectTerms, x.Words())
+		return containsAll(record.SubjectTerms, node.Words())
 	case query.Attachment:
-		return matchAttachment(x, r)
+		return matchAttachment(node, record)
 	case query.Folder:
-		return r.Folder == x.Name
+		return record.Folder == node.Name
 	case query.Tag:
-		return slices.Contains(r.Tags, x.Name)
+		return slices.Contains(record.Tags, node.Name)
 	case query.Flag:
-		return matchFlag(x, r)
+		return matchFlag(node, record)
 	case query.Date:
-		return matchDate(x, r)
+		return matchDate(node, record)
 	case query.Size:
-		return matchSize(x, r)
+		return matchSize(node, record)
 	default:
 		return false
 	}

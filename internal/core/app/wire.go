@@ -115,57 +115,57 @@ type Core struct {
 // When webhooks are enabled, the stores and transactor are wrapped by the
 // webhook fan-out first, so every message event any use case records
 // enqueues its webhook deliveries in the same transaction.
-func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
+func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	clk := clock.Real{}
 	ids := idgen.New(clk)
-	hosts, domainEvents, fanout := wrapWebhooks(&d, ids, clk)
+	hosts, domainEvents, fanout := wrapWebhooks(&drivers, ids, clk)
 	webhooksOn := fanout != nil
-	s := d.Stores
+	stores := drivers.Stores
 
-	auditSvc, err := audit.NewService(audit.Deps{Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk})
+	auditSvc, err := audit.NewService(audit.Deps{Tx: drivers.Tx, Idempotency: stores.Idempotency, IDs: ids, Clock: clk})
 	if err != nil {
 		return nil, fmt.Errorf("app: audit: %w", err)
 	}
 	rec := auditSvc.Recorder()
 	creds, err := credential.New(credential.Deps{
-		Credentials: s.Credentials, Domains: s.Domains, Idempotency: s.Idempotency,
-		Tx: d.Tx, Keys: d.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
+		Credentials: stores.Credentials, Domains: stores.Domains, Idempotency: stores.Idempotency,
+		Tx: drivers.Tx, Keys: drivers.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	doms, sups, tokens, err := buildDomains(cfg, d, ids, clk, rec, log, domainEvents)
+	doms, sups, tokens, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents)
 	if err != nil {
 		return nil, err
 	}
 	core := &Core{Credentials: creds, Domains: doms}
-	pol, err := core.buildPolicy(cfg, d, reputationEvents(fanout), ids, clk, log)
+	pol, err := core.buildPolicy(cfg, drivers, reputationEvents(fanout), ids, clk, log)
 	if err != nil {
 		return nil, err
 	}
 	engine, limiter, unsubHeaders, unsubCodec := pol.engine, pol.limiter, pol.unsubHeaders, pol.unsubCodec
 
-	if err := core.addLoops(cfg, d, clk, log); err != nil {
+	if err := core.addLoops(cfg, drivers, clk, log); err != nil {
 		return nil, err
 	}
 	var hooks *webhook.Service
 	if webhooksOn {
-		if hooks, core.Webhooks, err = buildWebhooks(cfg, d, hosts, ids, clk, rec, log); err != nil {
+		if hooks, core.Webhooks, err = buildWebhooks(cfg, drivers, hosts, ids, clk, rec, log); err != nil {
 			return nil, err
 		}
 	}
-	dnsProviders, err := core.addDNSAutomation(cfg, d, ids, clk, rec, log)
+	dnsProviders, err := core.addDNSAutomation(cfg, drivers, ids, clk, rec, log)
 	if err != nil {
 		return nil, err
 	}
-	notify, deliverer, err := core.addRelay(cfg, d, ids, clk, log, unsubHeaders)
+	notify, deliverer, err := core.addRelay(cfg, drivers, ids, clk, log, unsubHeaders)
 	if err != nil {
 		return nil, err
 	}
 
 	msgs, err := message.NewService(message.Deps{
-		Authorize: rpc.RequirePrincipal, Messages: s.Messages, Idempotency: s.Idempotency,
-		Transactor: d.Tx, Blobs: d.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
+		Authorize: rpc.RequirePrincipal, Messages: stores.Messages, Idempotency: stores.Idempotency,
+		Transactor: drivers.Tx, Blobs: drivers.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
 		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify, Lint: engine,
 	})
 	if err != nil {
@@ -183,21 +183,21 @@ func Wire(cfg Config, d Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
-	if err := core.addInbound(cfg, d, &services, tokens, hosts, ids, clk, rec, log); err != nil {
+	if err := core.addInbound(cfg, drivers, &services, tokens, hosts, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
-	if err := core.addConsoleServices(cfg, d, &services, msgs, limiter, ids, clk, rec, log); err != nil {
+	if err := core.addConsoleServices(cfg, drivers, &services, msgs, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
-	if err := addEdgeService(cfg, &services, d, doms, unsubCodec, ids, clk, rec, log); err != nil {
+	if err := addEdgeService(cfg, &services, drivers, doms, unsubCodec, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
-	if core.Handler, err = mountServices(cfg, services, deliverer, d, core.Reputation, clk, log); err != nil {
+	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
 		return nil, err
 	}
 	core.bootstrap = tenancy.Deps{
-		Organizations: s.Organizations, Credentials: s.Credentials, Domains: s.Domains,
-		Tx: d.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
+		Organizations: stores.Organizations, Credentials: stores.Credentials, Domains: stores.Domains,
+		Tx: drivers.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
 }
@@ -231,59 +231,59 @@ type policyParts struct {
 // published as sending.paused and sending.resumed) and the policy engine
 // that enforces them. Marketing mail without List-Unsubscribe passes only
 // when the platform adds the headers.
-func (c *Core) buildPolicy(cfg Config, d Drivers, events ports.ReputationEvents, ids ports.IDGenerator,
+func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationEvents, ids ports.IDGenerator,
 	clk clock.Clock, log *slog.Logger,
 ) (policyParts, error) {
-	var p policyParts
+	var parts policyParts
 	var err error
-	if p.unsubHeaders, p.unsubCodec, err = cfg.unsubscribeHeaders(); err != nil {
-		return p, err
+	if parts.unsubHeaders, parts.unsubCodec, err = cfg.unsubscribeHeaders(); err != nil {
+		return parts, err
 	}
-	if p.limiter, err = ratelimit.Instrument(d.RateLimiter, cfg.RateLimitDriver, d.Meter); err != nil {
-		return p, fmt.Errorf("app: rate limiter: %w", err)
+	if parts.limiter, err = ratelimit.Instrument(drivers.RateLimiter, cfg.RateLimitDriver, drivers.Meter); err != nil {
+		return parts, fmt.Errorf("app: rate limiter: %w", err)
 	}
-	if c.Reputation, c.Warmup, err = buildReputation(cfg, d, events, ids, clk, log); err != nil {
-		return p, err
+	if c.Reputation, c.Warmup, err = buildReputation(cfg, drivers, events, ids, clk, log); err != nil {
+		return parts, err
 	}
-	s := d.Stores
-	p.engine, err = policy.New(policy.Deps{
+	s := drivers.Stores
+	parts.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
-		Limiter: p.limiter, Scanner: d.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: d.Meter,
-		ContentScorer: d.ContentScorer,
+		Limiter: parts.limiter, Scanner: drivers.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: drivers.Meter,
+		ContentScorer: drivers.ContentScorer,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
-		PlatformUnsubscribe: p.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,
+		PlatformUnsubscribe: parts.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,
 		Content: cfg.contentConfig(),
 	}, clk)
 	if err != nil {
-		return p, fmt.Errorf("app: policy: %w", err)
+		return parts, fmt.Errorf("app: policy: %w", err)
 	}
-	return p, nil
+	return parts, nil
 }
 
 // addLoops wires the DNS reconciler (when CONCORD_DNS_RECONCILE is set),
 // the usage read side, the usage aggregator (when
 // CONCORD_USAGE_AGGREGATOR is set) and the body purge job (when
 // CONCORD_BODY_PURGE is set). c.Domains must be wired.
-func (c *Core) addLoops(cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
+func (c *Core) addLoops(cfg Config, drivers Drivers, clk clock.Clock, log *slog.Logger) error {
 	var err error
 	if cfg.DNSReconcile {
 		if c.Reconciler, err = c.Domains.NewReconciler(cfg.reconcileConfig()); err != nil {
 			return fmt.Errorf("app: dns reconciler: %w", err)
 		}
 	}
-	if c.Usage, err = metering.New(metering.Deps{Usage: d.Stores.Usage, Clock: clk}); err != nil {
+	if c.Usage, err = metering.New(metering.Deps{Usage: drivers.Stores.Usage, Clock: clk}); err != nil {
 		return fmt.Errorf("app: usage: %w", err)
 	}
 	if cfg.UsageAggregator {
 		c.Aggregator, err = metering.NewAggregator(metering.AggregatorDeps{
-			Usage: d.Stores.Usage, Clock: clk, Logger: log, Meter: d.Meter,
+			Usage: drivers.Stores.Usage, Clock: clk, Logger: log, Meter: drivers.Meter,
 		}, cfg.aggregatorConfig())
 		if err != nil {
 			return fmt.Errorf("app: usage aggregator: %w", err)
 		}
 	}
-	return c.addPurger(cfg, d, clk, log)
+	return c.addPurger(cfg, drivers, clk, log)
 }
 
 // addPurger wires the message body purge job (when CONCORD_BODY_PURGE is
@@ -370,35 +370,35 @@ func mountServices(cfg Config, services rpc.Services, deliverer *delivery.Dispat
 // inline: the relay delivers each entry itself. nats: the relay publishes
 // each entry to JetStream (falling back to retries while NATS cannot
 // acknowledge) and concord-worker delivers it through DeliveryService.
-func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
+func (c *Core) addRelay(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
 	unsub *unsubscribe.Headers,
 ) (func(), *delivery.Dispatcher, error) {
 	var wakers []func()
 	var deliverer *delivery.Dispatcher
 	if cfg.DispatchDriver == dispatchInline || cfg.DispatchDriver == dispatchnats.Name {
 		var err error
-		if deliverer, err = buildDelivery(cfg, d, ids, clk, log, unsub); err != nil {
+		if deliverer, err = buildDelivery(cfg, drivers, ids, clk, log, unsub); err != nil {
 			return nil, nil, err
 		}
 		var target ports.Dispatcher = deliverer
 		relayCfg := outbox.Config{}
 		if cfg.DispatchDriver == dispatchnats.Name {
-			if d.Dispatcher == nil {
+			if drivers.Dispatcher == nil {
 				return nil, nil, errors.New("app: CONCORD_DISPATCH_DRIVER=nats: the NATS dispatcher was not built")
 			}
-			target = d.Dispatcher
+			target = drivers.Dispatcher
 			// A publish fails only while NATS is unreachable: keep retrying
 			// for about two days (backoff capped at one hour) before the
 			// pending recipients are bounced.
 			relayCfg.MaxAttempts = natsRelayMaxAttempts
-			if q, ok := d.Dispatcher.(interface {
+			if q, ok := drivers.Dispatcher.(interface {
 				Run(ctx context.Context) error
 			}); ok {
 				c.queue = q
 			}
 		}
 		relay, err := outbox.New(outbox.Deps{
-			Outbox: d.Stores.Outbox, Transactor: d.Tx, Dispatcher: target, IDs: ids, Clock: clk, Logger: log, Meter: d.Meter,
+			Outbox: drivers.Stores.Outbox, Transactor: drivers.Tx, Dispatcher: target, IDs: ids, Clock: clk, Logger: log, Meter: drivers.Meter,
 		}, relayCfg)
 		if err != nil {
 			return nil, nil, fmt.Errorf("app: outbox: %w", err)
@@ -419,7 +419,7 @@ func (c *Core) addRelay(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.
 // addServiceRPCs serves the service-only RPCs, authenticated by
 // CONCORD_WORKER_TOKEN: DeliveryService under nats dispatch, and
 // DeliveryEventService when CONCORD_VERP_SECRETS is configured too.
-func addServiceRPCs(cfg Config, services *rpc.Services, deliverer *delivery.Dispatcher, d Drivers,
+func addServiceRPCs(cfg Config, services *rpc.Services, deliverer *delivery.Dispatcher, drivers Drivers,
 	rep deliveryresult.Observer, clk clock.Clock, log *slog.Logger,
 ) error {
 	if cfg.WorkerToken == "" {
@@ -439,7 +439,7 @@ func addServiceRPCs(cfg Config, services *rpc.Services, deliverer *delivery.Disp
 		}
 		services.Delivery = rpc.NewDeliveryHandler(deliveryAdapter{deliverer}, log)
 	}
-	return addDeliveryEvents(services, cfg, d, rep, clk, log)
+	return addDeliveryEvents(services, cfg, drivers, rep, clk, log)
 }
 
 // natsRelayMaxAttempts bounds the publish attempts of one outbox entry
@@ -466,19 +466,19 @@ func (a deliveryAdapter) Deliver(ctx context.Context, orgID model.OrgID, id mode
 // buildWebhooks wires customer webhooks: the endpoint use cases and the
 // dispatcher, whose SSRF-safe poster enforces the same address policy as
 // endpoint creation on every connection.
-func buildWebhooks(cfg Config, d Drivers, hosts ports.HostResolver, ids ports.IDGenerator, clk clock.Clock,
+func buildWebhooks(cfg Config, drivers Drivers, hosts ports.HostResolver, ids ports.IDGenerator, clk clock.Clock,
 	rec *audit.Recorder, log *slog.Logger,
 ) (*webhook.Service, *webhook.Dispatcher, error) {
 	urls := webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure}
 	disp, err := webhook.NewDispatcher(webhook.DispatcherDeps{
-		Webhooks: d.Stores.Webhooks, Keys: d.Keys, Clock: clk, Logger: log,
+		Webhooks: drivers.Stores.Webhooks, Keys: drivers.Keys, Clock: clk, Logger: log,
 		Poster: webhookhttp.New(webhookhttp.Config{Policy: urls.Addresses(), AllowHTTP: cfg.WebhookAllowInsecure}),
 	}, webhook.DispatcherConfig{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("app: webhook dispatcher: %w", err)
 	}
 	svc, err := webhook.New(webhook.Deps{
-		Webhooks: d.Stores.Webhooks, Tx: d.Tx, Idempotency: d.Stores.Idempotency, Keys: d.Keys, Resolver: hosts,
+		Webhooks: drivers.Stores.Webhooks, Tx: drivers.Tx, Idempotency: drivers.Stores.Idempotency, Keys: drivers.Keys, Resolver: hosts,
 		IDs: ids, Clock: clk, Audit: rec, Policy: urls, Notify: disp.Wake,
 	})
 	if err != nil {
@@ -490,23 +490,23 @@ func buildWebhooks(cfg Config, d Drivers, hosts ports.HostResolver, ids ports.ID
 // buildDelivery wires the core delivery path shared by inline and nats
 // dispatch: it DKIM-signs each message and hands it to the transport
 // (SMTP to CONCORD_RELAY_ADDR, or KumoMTA's injection API).
-func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
+func buildDelivery(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
 	unsub *unsubscribe.Headers,
 ) (*delivery.Dispatcher, error) {
-	if d.Keys == nil {
+	if drivers.Keys == nil {
 		return nil, fmt.Errorf("CONCORD_DISPATCH_DRIVER=%s: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)", cfg.DispatchDriver)
 	}
 	next, err := buildTransport(cfg)
 	if err != nil {
 		return nil, err
 	}
-	s := d.Stores
+	s := drivers.Stores
 	disp, err := delivery.New(delivery.Deps{
 		Messages: s.Messages, Domains: s.Domains, Credentials: s.Credentials, Suppressions: s.Suppressions,
 		Organizations: s.Organizations,
-		Blobs:         d.Blobs, Signer: dkim.NewSigner(s.Domains, d.Keys), Transport: next,
+		Blobs:         drivers.Blobs, Signer: dkim.NewSigner(s.Domains, drivers.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
-		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Meter: d.Meter,
+		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Meter: drivers.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: delivery: %w", err)
@@ -519,7 +519,7 @@ func buildDelivery(cfg Config, d Drivers, ids ports.IDGenerator, clk clock.Clock
 // results, relayed by concord-worker, become message events (and, through
 // the fan-out, webhooks) and suppressions, and their outcomes feed the
 // reputation windows (rep).
-func addDeliveryEvents(services *rpc.Services, cfg Config, d Drivers, rep deliveryresult.Observer,
+func addDeliveryEvents(services *rpc.Services, cfg Config, drivers Drivers, rep deliveryresult.Observer,
 	clk clock.Clock, log *slog.Logger,
 ) error {
 	if strings.TrimSpace(cfg.VERPSecrets) == "" {
@@ -530,7 +530,7 @@ func addDeliveryEvents(services *rpc.Services, cfg Config, d Drivers, rep delive
 		return fmt.Errorf("CONCORD_VERP_SECRETS: %w", err)
 	}
 	results, err := deliveryresult.New(deliveryresult.Deps{
-		Tx: d.Tx, Suppressions: d.Stores.Suppressions, Codec: codec, Clock: clk, Logger: log, Meter: d.Meter,
+		Tx: drivers.Tx, Suppressions: drivers.Stores.Suppressions, Codec: codec, Clock: clk, Logger: log, Meter: drivers.Meter,
 		Observer: rep,
 	})
 	if err != nil {
@@ -603,41 +603,41 @@ type loop struct {
 
 // loops lists the background loops that are wired, in start order.
 func (c *Core) loops() []loop {
-	var ls []loop
+	var wired []loop
 	if c.queue != nil {
-		ls = append(ls, loop{"queue provisioning", c.queue.Run})
+		wired = append(wired, loop{"queue provisioning", c.queue.Run})
 	}
 	if c.Relay != nil {
-		ls = append(ls, loop{"outbox relay", c.Relay.Run})
+		wired = append(wired, loop{"outbox relay", c.Relay.Run})
 	}
 	if c.Webhooks != nil {
-		ls = append(ls, loop{"webhook dispatcher", c.Webhooks.Run})
+		wired = append(wired, loop{"webhook dispatcher", c.Webhooks.Run})
 	}
 	if c.Reconciler != nil {
-		ls = append(ls, loop{"dns reconciler", c.Reconciler.Run})
+		wired = append(wired, loop{"dns reconciler", c.Reconciler.Run})
 	}
 	if c.Aggregator != nil {
-		ls = append(ls, loop{"usage aggregator", c.Aggregator.Run})
+		wired = append(wired, loop{"usage aggregator", c.Aggregator.Run})
 	}
 	if c.Purger != nil {
-		ls = append(ls, loop{"body purge", c.Purger.Run})
+		wired = append(wired, loop{"body purge", c.Purger.Run})
 	}
 	if c.Rotator != nil {
-		ls = append(ls, loop{"dkim rotator", c.Rotator.Run})
+		wired = append(wired, loop{"dkim rotator", c.Rotator.Run})
 	}
 	if c.Reputation != nil {
-		ls = append(ls, loop{"reputation", c.runReputation})
+		wired = append(wired, loop{"reputation", c.runReputation})
 	}
 	if c.OAuth != nil {
-		ls = append(ls, loop{"oauth purge", c.OAuth.Run})
+		wired = append(wired, loop{"oauth purge", c.OAuth.Run})
 	}
 	if c.FeedbackPurger != nil {
-		ls = append(ls, loop{"feedback purge", c.FeedbackPurger.Run})
+		wired = append(wired, loop{"feedback purge", c.FeedbackPurger.Run})
 	}
 	if c.Watchdog != nil {
-		ls = append(ls, loop{"dnsbl watchdog", c.Watchdog.Run})
+		wired = append(wired, loop{"dnsbl watchdog", c.Watchdog.Run})
 	}
-	return ls
+	return wired
 }
 
 // ErrSeedInProd is returned when a dev seed is configured with CONCORD_ENV=prod.
@@ -684,7 +684,7 @@ func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenanc
 // buildDomains builds the domain service (its DNS plans naming each
 // domain's own report addresses when CONCORD_REPORT_TOKEN_SECRETS is set)
 // and the suppression service. tokens is nil without secrets.
-func buildDomains(cfg Config, d Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
+func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
 	events ports.DomainEvents,
 ) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, err error) {
 	if tokens, err = cfg.reportTokens(); err != nil {
@@ -697,19 +697,19 @@ func buildDomains(cfg Config, d Drivers, ids ports.IDGenerator, clk ports.Clock,
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens
 	}
-	s := d.Stores
+	stores := drivers.Stores
 	doms, err = domain.New(domain.Deps{
-		Domains: s.Domains, Tx: d.Tx, Idempotency: s.Idempotency, Keys: d.Keys, Resolver: d.Resolver,
+		Domains: stores.Domains, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.
-		Events: events, Meter: d.Meter,
+		Events: events, Meter: drivers.Meter,
 	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("app: domains: %w", err)
 	}
 	sups, err = suppression.New(suppression.Deps{
-		Suppressions: s.Suppressions, Tx: d.Tx, Idempotency: s.Idempotency, IDs: ids, Clock: clk, Audit: rec,
+		Suppressions: stores.Suppressions, Tx: drivers.Tx, Idempotency: stores.Idempotency, IDs: ids, Clock: clk, Audit: rec,
 	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("app: suppressions: %w", err)

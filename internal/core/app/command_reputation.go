@@ -125,9 +125,9 @@ func runEgress(ctx context.Context, cfg Config, args []string, stdout, stderr io
 
 // loadEgress syncs the inventory file (sync) or rereads the stored
 // inventory.
-func loadEgress(ctx context.Context, cfg Config, w *reputation.Warmup, sync bool) error {
+func loadEgress(ctx context.Context, cfg Config, warmup *reputation.Warmup, sync bool) error {
 	if !sync {
-		if err := w.Refresh(ctx); err != nil {
+		if err := warmup.Refresh(ctx); err != nil {
 			return fmt.Errorf("egress: %w", err)
 		}
 		return nil
@@ -136,7 +136,7 @@ func loadEgress(ctx context.Context, cfg Config, w *reputation.Warmup, sync bool
 	if err != nil {
 		return err
 	}
-	if err := w.Sync(ctx, declared); err != nil {
+	if err := warmup.Sync(ctx, declared); err != nil {
 		return fmt.Errorf("sync: %w", err)
 	}
 	return nil
@@ -159,8 +159,8 @@ func writeEgress(stdout io.Writer, w *reputation.Warmup, render string) error {
 
 // printEgress prints the inventory as a table.
 func printEgress(out io.Writer, ips []model.EgressIP, schedule model.WarmupSchedule) error {
-	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "IP\tPOOL\tHOSTNAME\tSTATUS\tSTAGE\tDAILY CAP\tSTAGE DAY")
+	table := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "IP\tPOOL\tHOSTNAME\tSTATUS\tSTAGE\tDAILY CAP\tSTAGE DAY")
 	for i := range ips {
 		ip := &ips[i]
 		capText, day := "-", "-"
@@ -170,10 +170,10 @@ func printEgress(out io.Writer, ips []model.EgressIP, schedule model.WarmupSched
 		if !ip.StageDay.IsZero() {
 			day = ip.StageDay.Format(time.DateOnly)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%s\n", ip.IP, ip.Pool, ip.Hostname, ip.Status,
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%d/%d\t%s\t%s\n", ip.IP, ip.Pool, ip.Hostname, ip.Status,
 			ip.WarmupStage, schedule.Stages(), capText, day)
 	}
-	return tw.Flush() //nolint:wrapcheck // a write to stdout
+	return table.Flush() //nolint:wrapcheck // a write to stdout
 }
 
 // runBlocklist runs "egress blocklist" (one watchdog pass) and "egress

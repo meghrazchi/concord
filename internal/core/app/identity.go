@@ -159,13 +159,13 @@ func (m discardMailer) Send(ctx context.Context, mail identity.Mail) error {
 // addIdentityService serves IdentityService when the console is enabled.
 // It returns the service (nil when the console is off), whose background
 // steps the shutdown waits for.
-func addIdentityService(cfg Config, d Drivers, services *rpc.Services, msgs sender, limiter ports.RateLimiter,
+func addIdentityService(cfg Config, drivers Drivers, services *rpc.Services, msgs sender, limiter ports.RateLimiter,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) (*identity.Service, error) {
 	if !cfg.consoleEnabled() {
 		return nil, nil //nolint:nilnil // no console, no service and no error.
 	}
-	if d.Identity == nil || d.Keys == nil {
+	if drivers.Identity == nil || drivers.Keys == nil {
 		return nil, errors.New("app: CONCORD_CONSOLE_TOKEN: the identity store and a KeyManager are required")
 	}
 	var mailer identity.Mailer = discardMailer{log: log}
@@ -173,7 +173,7 @@ func addIdentityService(cfg Config, d Drivers, services *rpc.Services, msgs send
 		mailer = platformMailer{send: msgs, org: model.OrgID(cfg.IdentityMailOrgID), from: cfg.IdentityMailFrom}
 	}
 	svc, err := identity.New(identity.Deps{
-		Store: d.Identity, Tx: d.Tx, Audit: rec, Keys: d.Keys,
+		Store: drivers.Identity, Tx: drivers.Tx, Audit: rec, Keys: drivers.Keys,
 		Limiter: limiter, Mailer: mailer, IDs: ids, Clock: clk, Logger: log,
 	}, identity.Config{ConsoleURL: cfg.ConsoleURL})
 	if err != nil {

@@ -24,7 +24,7 @@ const instrumentation = "github.com/meghrazchi/concord/internal/worker"
 // HTTP/2 with prior knowledge (h2c) for http:// URLs, negotiated for
 // https://. Deadlines come from contexts.
 func NewCoreHTTPClient(coreURL string) *http.Client {
-	tr := &http.Transport{
+	transport := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 10 * time.Second,
@@ -38,8 +38,8 @@ func NewCoreHTTPClient(coreURL string) *http.Client {
 		p.SetHTTP1(true)
 		p.SetHTTP2(true)
 	}
-	tr.Protocols = &p
-	return &http.Client{Transport: tr}
+	transport.Protocols = &p
+	return &http.Client{Transport: transport}
 }
 
 // bearer returns a client interceptor that presents the service token.
@@ -66,31 +66,31 @@ func NewCoreClient(cfg *Config, opts ...connect.ClientOption) DeliveryClient {
 // shutdown hook that drains in-flight deliveries. The public HTTP handler
 // serves nothing (health is on the admin port).
 func Setup(cfg Config) service.Setup {
-	return func(ctx context.Context, d service.Deps) (http.Handler, error) {
-		otel, err := d.Telemetry.ConnectClientInterceptor()
+	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
+		otel, err := deps.Telemetry.ConnectClientInterceptor()
 		if err != nil {
 			return nil, fmt.Errorf("worker: %w", err)
 		}
-		nc, err := mailq.Connect(cfg.conn(), d.Logger)
+		nc, err := mailq.Connect(cfg.conn(), deps.Logger)
 		if err != nil {
 			return nil, fmt.Errorf("CONCORD_NATS_URL: %w", err)
 		}
-		w, err := New(Options{
-			Conn: nc, Core: NewCoreClient(&cfg, connect.WithInterceptors(otel)), Config: cfg, Logger: d.Logger,
-			Meter: d.Telemetry.Meter(instrumentation), Tracer: d.Telemetry.Tracer(instrumentation),
+		worker, err := New(Options{
+			Conn: nc, Core: NewCoreClient(&cfg, connect.WithInterceptors(otel)), Config: cfg, Logger: deps.Logger,
+			Meter: deps.Telemetry.Meter(instrumentation), Tracer: deps.Telemetry.Tracer(instrumentation),
 		})
 		if err != nil {
 			nc.Close()
 			return nil, err
 		}
-		if err := w.Start(ctx); err != nil {
-			return nil, errors.Join(err, w.Shutdown(ctx))
+		if err := worker.Start(ctx); err != nil {
+			return nil, errors.Join(err, worker.Shutdown(ctx))
 		}
-		d.OnShutdown(w.Shutdown)
-		if err := d.Health.Register("nats", w.Ready); err != nil {
-			return nil, errors.Join(fmt.Errorf("worker: register readiness: %w", err), w.Shutdown(ctx))
+		deps.OnShutdown(worker.Shutdown)
+		if err := deps.Health.Register("nats", worker.Ready); err != nil {
+			return nil, errors.Join(fmt.Errorf("worker: register readiness: %w", err), worker.Shutdown(ctx))
 		}
-		d.Logger.InfoContext(ctx, "worker ready", "lanes", cfg.laneNames())
+		deps.Logger.InfoContext(ctx, "worker ready", "lanes", cfg.laneNames())
 		return http.NotFoundHandler(), nil
 	}
 }

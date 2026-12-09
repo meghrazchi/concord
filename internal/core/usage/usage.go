@@ -87,18 +87,18 @@ func FormatDay(t time.Time) string { return t.UTC().Format(dateLayout) }
 // Get returns p's organization's usage (scope usage:read). Errors:
 // ErrUnauthenticated, ErrPermissionDenied, ErrInvalid (dates, a reversed
 // range, more than model.MaxUsageDays days, an unknown stream).
-func (s *Service) Get(ctx context.Context, p model.Principal, q Query) (Report, error) {
-	if p.OrgID == "" {
+func (s *Service) Get(ctx context.Context, principal model.Principal, q Query) (Report, error) {
+	if principal.OrgID == "" {
 		return Report{}, model.ErrUnauthenticated
 	}
-	if !p.HasScope(model.ScopeUsageRead) {
+	if !principal.HasScope(model.ScopeUsageRead) {
 		return Report{}, model.ErrPermissionDenied
 	}
 	f, err := s.filter(q)
 	if err != nil {
 		return Report{}, err
 	}
-	days, err := s.usage.ListUsage(ctx, p.OrgID, f)
+	days, err := s.usage.ListUsage(ctx, principal.OrgID, f)
 	if err != nil {
 		return Report{}, fmt.Errorf("usage: list: %w", err)
 	}
@@ -110,23 +110,23 @@ func (s *Service) Get(ctx context.Context, p model.Principal, q Query) (Report, 
 }
 
 func (s *Service) filter(q Query) (model.UsageFilter, error) {
-	f := model.UsageFilter{To: model.UTCDay(s.clock.Now()), Stream: q.Stream}
+	filter := model.UsageFilter{To: model.UTCDay(s.clock.Now()), Stream: q.Stream}
 	var err error
 	if q.EndDate != "" {
-		if f.To, err = ParseDay("end_date", q.EndDate); err != nil {
+		if filter.To, err = ParseDay("end_date", q.EndDate); err != nil {
 			return model.UsageFilter{}, err
 		}
 	}
-	f.From = f.To.AddDate(0, 0, -(DefaultRangeDays - 1))
+	filter.From = filter.To.AddDate(0, 0, -(DefaultRangeDays - 1))
 	if q.StartDate != "" {
-		if f.From, err = ParseDay("start_date", q.StartDate); err != nil {
+		if filter.From, err = ParseDay("start_date", q.StartDate); err != nil {
 			return model.UsageFilter{}, err
 		}
 	}
-	if err := f.Validate(); err != nil {
+	if err := filter.Validate(); err != nil {
 		return model.UsageFilter{}, fmt.Errorf("usage: %w", err)
 	}
-	return f, nil
+	return filter, nil
 }
 
 // Totals are an organization's metered totals for one UTC day and for its

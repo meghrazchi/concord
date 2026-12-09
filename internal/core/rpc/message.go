@@ -120,19 +120,19 @@ func resultsToProto(res []message.RecipientResult) []*corev1.RecipientResult {
 
 // SendMessage implements corev1connect.MessageServiceHandler.
 func (h *messageHandler) SendMessage(ctx context.Context, req *connect.Request[corev1.SendMessageRequest]) (*connect.Response[corev1.SendMessageResponse], error) {
-	m := req.Msg
-	stream, err := streamFromProto(m.GetStream())
+	in := req.Msg
+	stream, err := streamFromProto(in.GetStream())
 	if err != nil {
 		return nil, h.fail(ctx, "SendMessage", err)
 	}
-	headers := make([]message.Header, len(m.GetHeaders()))
-	for i, hd := range m.GetHeaders() {
+	headers := make([]message.Header, len(in.GetHeaders()))
+	for i, hd := range in.GetHeaders() {
 		headers[i] = message.Header{Name: hd.GetName(), Value: hd.GetValue()}
 	}
 	res, err := h.svc.SendMessage(ctx, &message.SendRequest{
-		From: m.GetFrom(), To: m.GetTo(), Cc: m.GetCc(), Bcc: m.GetBcc(), Subject: m.GetSubject(),
-		Text: m.GetText(), HTML: m.GetHtml(), Headers: headers, Tags: m.GetTags(),
-		IdempotencyKey: m.GetIdempotencyKey(), Stream: stream,
+		From: in.GetFrom(), To: in.GetTo(), Cc: in.GetCc(), Bcc: in.GetBcc(), Subject: in.GetSubject(),
+		Text: in.GetText(), HTML: in.GetHtml(), Headers: headers, Tags: in.GetTags(),
+		IdempotencyKey: in.GetIdempotencyKey(), Stream: stream,
 	})
 	if err != nil {
 		return nil, h.fail(ctx, "SendMessage", err)
@@ -152,7 +152,7 @@ type chunkReader struct {
 
 var errChunkTooLarge = errors.New("chunk frame larger than 1 MiB")
 
-func (r *chunkReader) Read(p []byte) (int, error) {
+func (r *chunkReader) Read(buffer []byte) (int, error) {
 	for len(r.buf) == 0 {
 		if r.err != nil {
 			return 0, r.err
@@ -175,7 +175,7 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 		}
 		r.buf = frame.GetChunk()
 	}
-	n := copy(p, r.buf)
+	n := copy(buffer, r.buf)
 	r.buf = r.buf[n:]
 	return n, nil
 }
@@ -210,12 +210,12 @@ func (h *messageHandler) SubmitMessage(ctx context.Context, stream *connect.Clie
 
 // GetMessage implements corev1connect.MessageServiceHandler.
 func (h *messageHandler) GetMessage(ctx context.Context, req *connect.Request[corev1.GetMessageRequest]) (*connect.Response[corev1.GetMessageResponse], error) {
-	m, err := h.svc.GetMessage(ctx, req.Msg.GetMessageId())
+	fetched, err := h.svc.GetMessage(ctx, req.Msg.GetMessageId())
 	if err != nil {
 		return nil, h.fail(ctx, "GetMessage", err)
 	}
-	rcpts := make([]*corev1.Recipient, len(m.Recipients))
-	for i, r := range m.Recipients {
+	rcpts := make([]*corev1.Recipient, len(fetched.Recipients))
+	for i, r := range fetched.Recipients {
 		rcpts[i] = &corev1.Recipient{
 			Email: r.Email, Type: typeToProto[r.Type], Status: statusToProto[r.Status],
 			LastSmtpCode:  uint32(max(r.LastSMTPCode, 0)), //nolint:gosec // G115: clamped to >= 0, SMTP codes are 3 digits
@@ -223,8 +223,8 @@ func (h *messageHandler) GetMessage(ctx context.Context, req *connect.Request[co
 		}
 	}
 	return connect.NewResponse(&corev1.GetMessageResponse{Message: &corev1.Message{
-		Id: string(m.ID), Stream: streamToProto(m.Stream), From: m.From, Recipients: rcpts,
-		Tags: m.Tags, SizeBytes: m.SizeBytes, CreateTime: timestamppb.New(m.CreatedAt),
+		Id: string(fetched.ID), Stream: streamToProto(fetched.Stream), From: fetched.From, Recipients: rcpts,
+		Tags: fetched.Tags, SizeBytes: fetched.SizeBytes, CreateTime: timestamppb.New(fetched.CreatedAt),
 	}}), nil
 }
 
@@ -260,18 +260,18 @@ var verdictToProto = map[policy.Verdict]corev1.ContentVerdict{
 
 // LintMessage implements corev1connect.MessageServiceHandler.
 func (h *messageHandler) LintMessage(ctx context.Context, req *connect.Request[corev1.LintMessageRequest]) (*connect.Response[corev1.LintMessageResponse], error) {
-	m := req.Msg
-	stream, err := streamFromProto(m.GetStream())
+	in := req.Msg
+	stream, err := streamFromProto(in.GetStream())
 	if err != nil {
 		return nil, h.fail(ctx, "LintMessage", err)
 	}
-	headers := make([]message.Header, len(m.GetHeaders()))
-	for i, hd := range m.GetHeaders() {
+	headers := make([]message.Header, len(in.GetHeaders()))
+	for i, hd := range in.GetHeaders() {
 		headers[i] = message.Header{Name: hd.GetName(), Value: hd.GetValue()}
 	}
 	rep, err := h.svc.LintMessage(ctx, &message.LintRequest{
-		From: m.GetFrom(), To: m.GetTo(), Cc: m.GetCc(), Subject: m.GetSubject(), Text: m.GetText(),
-		HTML: m.GetHtml(), Headers: headers, Stream: stream,
+		From: in.GetFrom(), To: in.GetTo(), Cc: in.GetCc(), Subject: in.GetSubject(), Text: in.GetText(),
+		HTML: in.GetHtml(), Headers: headers, Stream: stream,
 	})
 	if err != nil {
 		return nil, h.fail(ctx, "LintMessage", err)
