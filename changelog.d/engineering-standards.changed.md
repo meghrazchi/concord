@@ -1,1 +1,0 @@
-- Engineering standards for all new and changed code: the naming skill (meaningful names, readable modular code) and the testing skill's definition of comprehensive, readable tests (every edge-case category, names that state the rule).

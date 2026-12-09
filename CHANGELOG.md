@@ -4,6 +4,19 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Changed
+
+- Engineering standards for all new and changed code: the naming skill (meaningful names, readable modular code) and the testing skill's definition of comprehensive, readable tests (every edge-case category, names that state the rule).
+- Every Go package now uses meaningful names: about 2,100 short or unclear local variables, parameters and unexported functions were renamed (no exported API, field, tag, proto, SQL, environment variable or metric changed). golangci-lint enforces it from now on: `varnamelen` (a name used beyond ten lines must be a word; only common idioms stay short), `predeclared`, and the revive rules `confusing-naming`, `redefines-builtin-id` and `import-shadowing`.
+- Core RPC metrics follow the current OpenTelemetry conventions (otelconnect v0.12): `rpc_server_call_duration_seconds` and `rpc_client_call_duration_seconds` replace the `*_duration_milliseconds` histograms, `rpc_method` holds `package.Service/Method`, and the result is in `rpc_response_status_code` (`OK` or the upper-case Connect code) and `error_type`. The per-RPC size and message-count histograms are gone. SLO rules, alerts, dashboards and canary analysis use the new names; the canary p99 limit is now 0.25 s. Dashboards and queries of your own that read the old names need the same change.
+
+### Security
+
+- Dependencies: golang.org/x/crypto v0.60.0, otelhttp v0.73.0, hcloud-go v2.54.0 and go.yaml.in/yaml/v3 v3.0.6. Hetzner "token readonly" errors are classified as authentication errors through the "forbidden" code they now share.
+- The OAuth console checks a redirect target again right before redirecting (https, or http on a loopback host; no user info or fragment), so a fault in the core cannot send a browser to another scheme. The open-alerts job counts only code findings (CodeQL, Trivy); Scorecard findings stay in the weekly Scorecard report.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
