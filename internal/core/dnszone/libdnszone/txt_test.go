@@ -40,23 +40,23 @@ func FuzzTXTRoundTrip(f *testing.F) {
 	for _, s := range []string{"", "v=spf1 include:spf.example ~all", strings.Repeat("k", 600), "concord-verify=abc"} {
 		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, s string) {
-		if strings.ContainsAny(s, "\"\\") {
+	f.Fuzz(func(t *testing.T, text string) {
+		if strings.ContainsAny(text, "\"\\") {
 			t.Skip()
 		}
-		q := libdnszone.QuoteTXT(s)
+		q := libdnszone.QuoteTXT(text)
 		for chunk := range strings.SplitSeq(q, `" "`) {
 			if len(strings.Trim(chunk, `"`)) > 255 {
 				t.Fatalf("chunk longer than 255 bytes: %q", chunk)
 			}
 		}
-		if got := libdnszone.UnquoteTXT(q); got != s {
-			t.Fatalf("quoted round trip: %q -> %q -> %q", s, q, got)
+		if got := libdnszone.UnquoteTXT(q); got != text {
+			t.Fatalf("quoted round trip: %q -> %q -> %q", text, q, got)
 		}
 		trimmed := strings.Trim(q, `"`)
-		if s != "" && strings.TrimSpace(s) == s {
-			if got := libdnszone.UnquoteTXT(trimmed); got != s {
-				t.Fatalf("trimmed round trip: %q -> %q -> %q", s, trimmed, got)
+		if text != "" && strings.TrimSpace(text) == text {
+			if got := libdnszone.UnquoteTXT(trimmed); got != text {
+				t.Fatalf("trimmed round trip: %q -> %q -> %q", text, trimmed, got)
 			}
 		}
 	})

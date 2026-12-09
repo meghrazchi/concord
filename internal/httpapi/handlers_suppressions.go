@@ -57,8 +57,8 @@ func (a *API) listSuppressions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
-	if email := q.Get("email"); email != "" {
+	query := r.URL.Query()
+	if email := query.Get("email"); email != "" {
 		if !validEmailParam(email) {
 			invalid(w, r, "email", "email is not a valid address.")
 			return
@@ -75,7 +75,7 @@ func (a *API) listSuppressions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var why corev1.SuppressionReason
-	if v := q.Get("reason"); v != "" {
+	if v := query.Get("reason"); v != "" {
 		if why, ok = parseSuppressionReason(v); !ok {
 			invalid(w, r, "reason", "reason is not a known suppression reason.")
 			return

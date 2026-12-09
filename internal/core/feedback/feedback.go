@@ -131,40 +131,40 @@ type Service struct {
 }
 
 // New validates deps and returns the service.
-func New(d Deps, cfg Config) (*Service, error) {
-	if d.Tx == nil || d.Domains == nil || d.IDs == nil || d.Clock == nil {
+func New(deps Deps, cfg Config) (*Service, error) {
+	if deps.Tx == nil || deps.Domains == nil || deps.IDs == nil || deps.Clock == nil {
 		return nil, errors.New("feedback: transactor, domains, ids and clock are required")
 	}
 	cfg = cfg.withDefaults()
 	if cfg.DailyQuota < 1 || cfg.FailureRate <= 0 || cfg.FailureRate > 1 || cfg.FailureMinMessages < 1 || cfg.WarnFor < time.Hour {
 		return nil, errors.New("feedback: invalid configuration")
 	}
-	if d.Logger == nil {
-		d.Logger = slog.New(slog.DiscardHandler)
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.DiscardHandler)
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("feedback")
 	}
-	s := &Service{d: d, cfg: cfg, recorder: audit.NewRecorder(d.IDs, d.Clock)}
+	service := &Service{d: deps, cfg: cfg, recorder: audit.NewRecorder(deps.IDs, deps.Clock)}
 	var err error
-	if s.ingested, err = meter.Int64Counter("concord_feedback_reports_total",
+	if service.ingested, err = meter.Int64Counter("concord_feedback_reports_total",
 		metric.WithDescription("Feedback reports received, by kind and outcome (stored, duplicate, dropped, invalid)."),
 		metric.WithUnit("{report}")); err != nil {
 		return nil, fmt.Errorf("feedback: metric: %w", err)
 	}
 	var tlsErr error
-	s.failures, err = meter.Int64Counter("concord_feedback_dmarc_platform_failures_total",
+	service.failures, err = meter.Int64Counter("concord_feedback_dmarc_platform_failures_total",
 		metric.WithDescription("Messages from the platform's egress IPs that DMARC reports show failing DMARC."),
 		metric.WithUnit("{message}"))
-	s.tlsFailures, tlsErr = meter.Int64Counter("concord_tls_rpt_failure_total",
+	service.tlsFailures, tlsErr = meter.Int64Counter("concord_tls_rpt_failure_total",
 		metric.WithDescription("Failed TLS sessions reported by stored SMTP TLS reports (RFC 8460) for customer "+
 			"domains, by policy type and result type (no domain: the console shows each domain's reports)."),
 		metric.WithUnit("{session}"))
 	if err = errors.Join(err, tlsErr); err != nil {
 		return nil, fmt.Errorf("feedback: metric: %w", err)
 	}
-	return s, nil
+	return service, nil
 }
 
 // Result is the outcome of Ingest.
@@ -197,12 +197,12 @@ func (s *Service) Ingest(ctx context.Context, recipient string, raw []byte) (Res
 		return Result{}, err
 	}
 	res := Result{Kind: rcpt.Kind}
-	p, err := s.parse(rcpt.Kind, raw)
+	parsedReport, err := s.parse(rcpt.Kind, raw)
 	if err != nil {
 		s.count(ctx, rcpt.Kind, "invalid")
 		return Result{}, err
 	}
-	dom, ok, err := s.resolve(ctx, rcpt.Token, p.domains)
+	dom, ok, err := s.resolve(ctx, rcpt.Token, parsedReport.domains)
 	if err != nil {
 		return Result{}, err
 	}
@@ -212,16 +212,16 @@ func (s *Service) Ingest(ctx context.Context, recipient string, raw []byte) (Res
 		res.Outcome = model.IngestDropped
 		return res, nil
 	}
-	res.Outcome, err = s.store(ctx, dom, p)
+	res.Outcome, err = s.store(ctx, dom, parsedReport)
 	if err != nil {
 		return Result{}, err
 	}
 	s.count(ctx, rcpt.Kind, string(res.Outcome))
-	if res.Outcome == model.IngestStored && p.dmarc != nil {
-		s.judge(ctx, dom, p.dmarc)
+	if res.Outcome == model.IngestStored && parsedReport.dmarc != nil {
+		s.judge(ctx, dom, parsedReport.dmarc)
 	}
-	if res.Outcome == model.IngestStored && p.tls != nil {
-		s.countTLSFailures(ctx, report.AggregateTLS(*p.tls, dom.Name))
+	if res.Outcome == model.IngestStored && parsedReport.tls != nil {
+		s.countTLSFailures(ctx, report.AggregateTLS(*parsedReport.tls, dom.Name))
 	}
 	return res, nil
 }
@@ -301,14 +301,14 @@ func (s *Service) resolve(ctx context.Context, token string, names []string) (mo
 }
 
 // store writes the report for dom, within the daily quota.
-func (s *Service) store(ctx context.Context, dom model.Domain, p parsed) (model.FeedbackIngest, error) {
+func (s *Service) store(ctx context.Context, dom model.Domain, parsedReport parsed) (model.FeedbackIngest, error) {
 	id, err := s.d.IDs.NewUUID()
 	if err != nil {
 		return "", fmt.Errorf("feedback: %w", err)
 	}
 	now := s.d.Clock.Now()
-	h := p.header
-	h.ID, h.DomainID, h.ReceivedAt = id, dom.ID, now
+	header := parsedReport.header
+	header.ID, header.DomainID, header.ReceivedAt = id, dom.ID, now
 	outcome := model.IngestStored
 	err = s.d.Tx.InTenantTx(ctx, dom.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		n, err := tx.Feedback.CountFeedbackReports(ctx, dom.OrgID, dom.ID, now.Add(-24*time.Hour))
@@ -319,10 +319,10 @@ func (s *Service) store(ctx context.Context, dom model.Domain, p parsed) (model.
 			outcome = model.IngestDropped
 			return nil
 		}
-		if p.dmarc != nil {
-			err = tx.Feedback.PutDMARCReport(ctx, dom.OrgID, h, report.AggregateDMARC(*p.dmarc))
+		if parsedReport.dmarc != nil {
+			err = tx.Feedback.PutDMARCReport(ctx, dom.OrgID, header, report.AggregateDMARC(*parsedReport.dmarc))
 		} else {
-			err = tx.Feedback.PutTLSReport(ctx, dom.OrgID, h, report.AggregateTLS(*p.tls, dom.Name))
+			err = tx.Feedback.PutTLSReport(ctx, dom.OrgID, header, report.AggregateTLS(*parsedReport.tls, dom.Name))
 		}
 		if errors.Is(err, model.ErrConflict) {
 			outcome = model.IngestDuplicate
@@ -331,9 +331,9 @@ func (s *Service) store(ctx context.Context, dom model.Domain, p parsed) (model.
 		if err != nil {
 			return err //nolint:wrapcheck // wrapped below
 		}
-		sum := sha256.Sum256([]byte(string(h.Kind) + "\x00" + h.Reporter + "\x00" + h.ReportID))
+		sum := sha256.Sum256([]byte(string(header.Kind) + "\x00" + header.Reporter + "\x00" + header.ReportID))
 		_, err = s.recorder.RecordSystem(ctx, tx.Audit, dom.OrgID, audit.Entry{
-			Action: "feedback_report." + string(h.Kind) + ".ingest", ArgsSHA256: hex.EncodeToString(sum[:]),
+			Action: "feedback_report." + string(header.Kind) + ".ingest", ArgsSHA256: hex.EncodeToString(sum[:]),
 			ResultReason: audit.ResultOK,
 		})
 		return err //nolint:wrapcheck // wrapped below
@@ -343,7 +343,7 @@ func (s *Service) store(ctx context.Context, dom model.Domain, p parsed) (model.
 	}
 	if outcome == model.IngestDropped {
 		s.d.Logger.WarnContext(ctx, "feedback report dropped", "org_id", string(dom.OrgID),
-			"domain_id", string(dom.ID), "kind", string(h.Kind), "reason", "daily_quota")
+			"domain_id", string(dom.ID), "kind", string(header.Kind), "reason", "daily_quota")
 	}
 	return outcome, nil
 }

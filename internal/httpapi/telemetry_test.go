@@ -44,10 +44,10 @@ func instrumented(t *testing.T) *telemetry.Provider {
 // server metrics, as the template and never the raw path.
 func TestServerMetricsCarryRouteTemplates(t *testing.T) {
 	t.Parallel()
-	p := instrumented(t)
+	provider := instrumented(t)
 	api, err := httpapi.New(httpapi.Options{CoreURL: "http://127.0.0.1:1", Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, err)
-	h := p.HTTPHandler(api, telemetry.HTTPOptions{})
+	h := provider.HTTPHandler(api, telemetry.HTTPOptions{})
 	for _, target := range []string{"/v1/messages/msg_secret_1", "/v1/suppressions/ana%40example.org", "/v1/nothing/here"} {
 		method := http.MethodGet
 		if strings.HasPrefix(target, "/v1/suppressions/") {
@@ -55,7 +55,7 @@ func TestServerMetricsCarryRouteTemplates(t *testing.T) {
 		}
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody))
 	}
-	got := metricsOf(t, p)
+	got := metricsOf(t, provider)
 	assert.Contains(t, got, `http_route="/v1/messages/{id}"`)
 	assert.Contains(t, got, `http_route="/v1/suppressions/{email}"`)
 	assert.Contains(t, got, `http_response_status_code="404"`)

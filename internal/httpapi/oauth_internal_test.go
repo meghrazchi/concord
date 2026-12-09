@@ -32,8 +32,8 @@ func FuzzDecodeRegistration(f *testing.F) {
 func FuzzRepeated(f *testing.F) {
 	f.Add("scope_choice=a&scope_choice=b&org_id=1&org_id=2")
 	f.Add("a=1&b=2")
-	f.Fuzz(func(t *testing.T, q string) {
-		v, err := url.ParseQuery(q)
+	f.Fuzz(func(t *testing.T, query string) {
+		v, err := url.ParseQuery(query)
 		if err != nil {
 			return
 		}
@@ -44,7 +44,7 @@ func FuzzRepeated(f *testing.F) {
 			}
 		}
 		if got := repeated(v, "scope_choice") != ""; got != want {
-			t.Fatalf("repeated(%q) = %v, want %v", q, got, want)
+			t.Fatalf("repeated(%q) = %v, want %v", query, got, want)
 		}
 	})
 }

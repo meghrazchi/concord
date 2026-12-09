@@ -105,18 +105,18 @@ type Service struct {
 }
 
 // New validates deps and returns the service.
-func New(d Deps) (*Service, error) {
-	if d.Connections == nil || d.Domains == nil || d.Providers == nil || d.Tx == nil || d.Idempotency == nil ||
-		d.Keys == nil || d.IDs == nil || d.Clock == nil || d.Audit == nil {
+func New(deps Deps) (*Service, error) {
+	if deps.Connections == nil || deps.Domains == nil || deps.Providers == nil || deps.Tx == nil || deps.Idempotency == nil ||
+		deps.Keys == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil {
 		return nil, errors.New("dnsprovider: every dependency except Logger and Timeout is required")
 	}
-	if d.Logger == nil {
-		d.Logger = slog.New(slog.DiscardHandler)
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.DiscardHandler)
 	}
-	if d.Timeout <= 0 {
-		d.Timeout = DefaultTimeout
+	if deps.Timeout <= 0 {
+		deps.Timeout = DefaultTimeout
 	}
-	return &Service{d: d, once: audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock}}, nil
+	return &Service{d: deps, once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock}}, nil
 }
 
 func requireScope(p model.Principal, scope model.Scope) error {
@@ -178,11 +178,11 @@ type ConnectInput struct {
 // Connect stores a provider connection for a domain (dns:write) after one
 // read call proves the credentials can see the zone. A domain has at most
 // one connection (ErrConflict); delete it to replace it.
-func (s *Service) Connect(ctx context.Context, p model.Principal, in ConnectInput) (model.DNSConnection, error) {
-	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+func (s *Service) Connect(ctx context.Context, principal model.Principal, in ConnectInput) (model.DNSConnection, error) {
+	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.DNSConnection{}, err
 	}
-	id, err := domainID(p, in.DomainID)
+	id, err := domainID(principal, in.DomainID)
 	if err != nil {
 		return model.DNSConnection{}, err
 	}
@@ -193,11 +193,11 @@ func (s *Service) Connect(ctx context.Context, p model.Principal, in ConnectInpu
 	if !model.ValidDNSProviderName(provider) {
 		return model.DNSConnection{}, model.Invalid("provider", "must be one of the providers ListDNSProviders returns")
 	}
-	d, _, err := s.d.Domains.Plan(ctx, p.OrgID, id)
+	targetDomain, _, err := s.d.Domains.Plan(ctx, principal.OrgID, id)
 	if err != nil {
 		return model.DNSConnection{}, err //nolint:wrapcheck // domain errors are already wrapped
 	}
-	zone, err := zoneFor(d.Name, in.Zone)
+	zone, err := zoneFor(targetDomain.Name, in.Zone)
 	if err != nil {
 		return model.DNSConnection{}, err
 	}
@@ -209,14 +209,14 @@ func (s *Service) Connect(ctx context.Context, p model.Principal, in ConnectInpu
 	_, err = client.GetRecords(callCtx, zone)
 	cancel()
 	if err != nil {
-		return model.DNSConnection{}, s.providerFailure(ctx, p.OrgID, id, "connect", err)
+		return model.DNSConnection{}, s.providerFailure(ctx, principal.OrgID, id, "connect", err)
 	}
 	var created model.DNSConnection
-	out, err := s.once.Run(ctx, p.OrgID, OperationConnect, in.IdempotencyKey,
-		audit.RequestHash(p.ActorID(), string(id), provider, zone, credentialsDigest(in.Credentials)),
+	out, err := s.once.Run(ctx, principal.OrgID, OperationConnect, in.IdempotencyKey,
+		audit.RequestHash(principal.ActorID(), string(id), provider, zone, credentialsDigest(in.Credentials)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			var err error
-			if created, err = s.create(ctx, tx, p, d.ID, provider, zone, in.Credentials); err != nil {
+			if created, err = s.create(ctx, tx, principal, targetDomain.ID, provider, zone, in.Credentials); err != nil {
 				return "", nil, err
 			}
 			return string(created.ID), nil, nil
@@ -227,7 +227,7 @@ func (s *Service) Connect(ctx context.Context, p model.Principal, in ConnectInpu
 	if !out.Replayed {
 		return created, nil
 	}
-	c, err := s.d.Connections.GetDNSConnection(ctx, p.OrgID, id)
+	c, err := s.d.Connections.GetDNSConnection(ctx, principal.OrgID, id)
 	if err != nil {
 		return model.DNSConnection{}, fmt.Errorf("dnsprovider: get: %w", err)
 	}
@@ -271,7 +271,7 @@ func zoneFor(name, raw string) (string, error) {
 	return zone, nil
 }
 
-func (s *Service) create(ctx context.Context, tx ports.Stores, p model.Principal, id model.DomainID, provider, zone string,
+func (s *Service) create(ctx context.Context, tx ports.Stores, principal model.Principal, id model.DomainID, provider, zone string,
 	creds map[string]string,
 ) (model.DNSConnection, error) {
 	u, err := s.d.IDs.NewUUID()
@@ -279,25 +279,25 @@ func (s *Service) create(ctx context.Context, tx ports.Stores, p model.Principal
 		return model.DNSConnection{}, fmt.Errorf("dnsprovider: new id: %w", err)
 	}
 	now := s.d.Clock.Now()
-	c := model.DNSConnection{
-		ID: model.NewDNSConnectionID(u), OrgID: p.OrgID, DomainID: id, Provider: provider, Zone: zone,
+	connection := model.DNSConnection{
+		ID: model.NewDNSConnectionID(u), OrgID: principal.OrgID, DomainID: id, Provider: provider, Zone: zone,
 		Status: model.DNSConnectionActive, CreatedAt: now, UpdatedAt: now,
 	}
 	plain, err := json.Marshal(creds)
 	if err != nil {
 		return model.DNSConnection{}, errors.New("dnsprovider: encoding the credentials failed")
 	}
-	if c.CredentialsSealed, err = s.d.Keys.Encrypt(ctx, plain, model.DNSCredentialsAAD(p.OrgID, c.ID, provider)); err != nil {
+	if connection.CredentialsSealed, err = s.d.Keys.Encrypt(ctx, plain, model.DNSCredentialsAAD(principal.OrgID, connection.ID, provider)); err != nil {
 		return model.DNSConnection{}, fmt.Errorf("dnsprovider: sealing the credentials: %w", err)
 	}
 	clear(plain)
-	if err := tx.DNSConnections.CreateDNSConnection(ctx, p.OrgID, c); err != nil {
+	if err := tx.DNSConnections.CreateDNSConnection(ctx, principal.OrgID, connection); err != nil {
 		return model.DNSConnection{}, fmt.Errorf("dnsprovider: create: %w", err)
 	}
-	if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionConnect}); err != nil {
+	if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionConnect}); err != nil {
 		return model.DNSConnection{}, err //nolint:wrapcheck // audit errors are already wrapped
 	}
-	return c, nil
+	return connection, nil
 }
 
 // Get returns the connection of a domain (dns:read). Errors: ErrNotFound
@@ -319,15 +319,15 @@ func (s *Service) Get(ctx context.Context, p model.Principal, rawDomainID string
 
 // List returns the organization's connections, newest first (dns:read). A
 // domain-bound principal only sees its own domain's connection.
-func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRequest) (model.Page[model.DNSConnection], error) {
-	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+func (s *Service) List(ctx context.Context, principal model.Principal, page model.PageRequest) (model.Page[model.DNSConnection], error) {
+	if err := requireScope(principal, model.ScopeDNSRead); err != nil {
 		return model.Page[model.DNSConnection]{}, err
 	}
-	if p.DomainID != "" {
+	if principal.DomainID != "" {
 		if page.Cursor != "" {
 			return model.Page[model.DNSConnection]{}, model.Invalid("page_token", "malformed cursor")
 		}
-		c, err := s.d.Connections.GetDNSConnection(ctx, p.OrgID, p.DomainID)
+		c, err := s.d.Connections.GetDNSConnection(ctx, principal.OrgID, principal.DomainID)
 		if errors.Is(err, model.ErrNotFound) {
 			return model.Page[model.DNSConnection]{}, nil
 		}
@@ -336,7 +336,7 @@ func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRe
 		}
 		return model.Page[model.DNSConnection]{Items: []model.DNSConnection{c}}, nil
 	}
-	out, err := s.d.Connections.ListDNSConnections(ctx, p.OrgID, page)
+	out, err := s.d.Connections.ListDNSConnections(ctx, principal.OrgID, page)
 	if err != nil {
 		return model.Page[model.DNSConnection]{}, fmt.Errorf("dnsprovider: list: %w", err)
 	}
@@ -346,22 +346,22 @@ func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRe
 // Delete removes the connection of a domain and its sealed credentials
 // (dns:write). Records already published stay in the zone. Deleting is
 // naturally idempotent; a non-empty idempotency key is only validated.
-func (s *Service) Delete(ctx context.Context, p model.Principal, rawDomainID, idempotencyKey string) error {
-	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+func (s *Service) Delete(ctx context.Context, principal model.Principal, rawDomainID, idempotencyKey string) error {
+	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return err
 	}
-	id, err := domainID(p, rawDomainID)
+	id, err := domainID(principal, rawDomainID)
 	if err != nil {
 		return err
 	}
 	if err := validateKey(idempotencyKey); err != nil {
 		return err
 	}
-	return s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
-		if err := tx.DNSConnections.DeleteDNSConnection(ctx, p.OrgID, id); err != nil {
+	return s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
+		if err := tx.DNSConnections.DeleteDNSConnection(ctx, principal.OrgID, id); err != nil {
 			return fmt.Errorf("dnsprovider: delete: %w", err)
 		}
-		_, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionDelete})
+		_, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionDelete})
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
 }
@@ -385,19 +385,19 @@ type ApplyInput struct {
 // partially_applied when the undo fails too), never claiming success.
 // Conflicts are reported, never forced. The connection's status records
 // the outcome.
-func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (model.DNSApplyResult, error) {
-	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+func (s *Service) Apply(ctx context.Context, principal model.Principal, in ApplyInput) (model.DNSApplyResult, error) {
+	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.DNSApplyResult{}, err
 	}
-	id, err := domainID(p, in.DomainID)
+	id, err := domainID(principal, in.DomainID)
 	if err != nil {
 		return model.DNSApplyResult{}, err
 	}
 	if err := validateKey(in.IdempotencyKey); err != nil {
 		return model.DNSApplyResult{}, err
 	}
-	res, err := s.apply(ctx, p.OrgID, id, in.DryRun, func(ctx context.Context, tx ports.Stores) error {
-		_, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionApply})
+	res, err := s.applyForOrg(ctx, principal.OrgID, id, in.DryRun, func(ctx context.Context, tx ports.Stores) error {
+		_, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionApply})
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
 	if errors.Is(err, errApplyBusy) {
@@ -408,13 +408,13 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 	if err != nil || in.DryRun {
 		return res, err
 	}
-	if dom, checks, err := s.d.Domains.Verify(ctx, p, string(id), ""); err == nil {
+	if dom, checks, err := s.d.Domains.Verify(ctx, principal, string(id), ""); err == nil {
 		res.Domain, res.Checks = dom, checks
 	} else {
 		// The records are written; verification runs again in the drift
 		// loop. Only the class of the error is logged.
 		s.d.Logger.WarnContext(ctx, "dns apply: verification after apply failed",
-			"org_id", string(p.OrgID), "domain_id", string(id), "unavailable", errors.Is(err, model.ErrUnavailable))
+			"org_id", string(principal.OrgID), "domain_id", string(id), "unavailable", errors.Is(err, model.ErrUnavailable))
 	}
 	return res, nil
 }
@@ -427,7 +427,7 @@ func (s *Service) Apply(ctx context.Context, p model.Principal, in ApplyInput) (
 // provider connection; ErrConflict while another apply of the domain runs;
 // otherwise the provider failures of Apply (secret-free).
 func (s *Service) PublishDNS(ctx context.Context, orgID model.OrgID, id model.DomainID) error {
-	_, err := s.apply(ctx, orgID, id, false, func(ctx context.Context, tx ports.Stores) error {
+	_, err := s.applyForOrg(ctx, orgID, id, false, func(ctx context.Context, tx ports.Stores) error {
 		_, err := s.d.Audit.RecordSystem(ctx, tx.Audit, orgID, audit.Entry{Action: ActionApply})
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
@@ -437,17 +437,17 @@ func (s *Service) PublishDNS(ctx context.Context, orgID model.OrgID, id model.Do
 // errApplyBusy reports that another apply of the domain holds its lease.
 var errApplyBusy = fmt.Errorf("dnsprovider: another apply of the domain is running: %w", model.ErrConflict)
 
-// apply is Apply without the principal: it plans, diffs and, unless
+// applyForOrg is Apply without the principal: it plans, diffs and, unless
 // dryRun, writes the changes and records the outcome on the connection,
 // auditing a write through audited in the same transaction.
-func (s *Service) apply(ctx context.Context, orgID model.OrgID, id model.DomainID, dryRun bool,
+func (s *Service) applyForOrg(ctx context.Context, orgID model.OrgID, id model.DomainID, dryRun bool,
 	audited func(context.Context, ports.Stores) error,
 ) (model.DNSApplyResult, error) {
 	conn, err := s.d.Connections.GetDNSConnection(ctx, orgID, id)
 	if err != nil {
 		return model.DNSApplyResult{}, fmt.Errorf("dnsprovider: get: %w", err)
 	}
-	d, plan, withdraw, err := s.d.Domains.ApplyPlan(ctx, orgID, id)
+	targetDomain, plan, withdraw, err := s.d.Domains.ApplyPlan(ctx, orgID, id)
 	if err != nil {
 		return model.DNSApplyResult{}, err //nolint:wrapcheck // domain errors are already wrapped
 	}
@@ -469,7 +469,7 @@ func (s *Service) apply(ctx context.Context, orgID model.OrgID, id model.DomainI
 		return model.DNSApplyResult{}, s.recordFailure(ctx, conn, "read", err)
 	}
 	diff := s.d.Domains.Diff(ctx, plan, withdraw, zone)
-	res := model.DNSApplyResult{Domain: d, Connection: conn, DryRun: dryRun, Changes: diff.Changes}
+	res := model.DNSApplyResult{Domain: targetDomain, Connection: conn, DryRun: dryRun, Changes: diff.Changes}
 	if dryRun {
 		if conn.Status != model.DNSConnectionActive {
 			res.Connection, err = s.setState(ctx, conn, model.DNSConnectionState{Status: model.DNSConnectionActive, At: s.d.Clock.Now()}, nil)

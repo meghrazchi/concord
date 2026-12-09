@@ -62,8 +62,8 @@ func (f *fakeSync) fail(op, key string) error {
 	return f.failOn[op]
 }
 
-func (f *fakeSync) ListInboundDomains(_ context.Context, r *connect.Request[corev1.ListInboundDomainsRequest]) (*connect.Response[corev1.ListInboundDomainsResponse], error) {
-	if r.Msg.GetShard() != "default" {
+func (f *fakeSync) ListInboundDomains(_ context.Context, request *connect.Request[corev1.ListInboundDomainsRequest]) (*connect.Response[corev1.ListInboundDomainsResponse], error) {
+	if request.Msg.GetShard() != "default" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("shard"))
 	}
 	if err := f.fail("domains", ""); err != nil {
@@ -74,11 +74,11 @@ func (f *fakeSync) ListInboundDomains(_ context.Context, r *connect.Request[core
 	if f.endless {
 		return connect.NewResponse(&corev1.ListInboundDomainsResponse{Page: &corev1.PageResponse{NextPageToken: "0"}}), nil
 	}
-	items, next := page(f.domains, r.Msg.GetPage().GetPageToken())
+	items, next := page(f.domains, request.Msg.GetPage().GetPageToken())
 	return connect.NewResponse(&corev1.ListInboundDomainsResponse{Domains: items, Page: &corev1.PageResponse{NextPageToken: next}}), nil
 }
 
-func (f *fakeSync) ListDomainMailboxes(_ context.Context, r *connect.Request[corev1.ListDomainMailboxesRequest]) (*connect.Response[corev1.ListDomainMailboxesResponse], error) {
+func (f *fakeSync) ListDomainMailboxes(_ context.Context, request *connect.Request[corev1.ListDomainMailboxesRequest]) (*connect.Response[corev1.ListDomainMailboxesResponse], error) {
 	n := f.inflight.Add(1)
 	defer f.inflight.Add(-1)
 	for {
@@ -88,16 +88,16 @@ func (f *fakeSync) ListDomainMailboxes(_ context.Context, r *connect.Request[cor
 		}
 	}
 	time.Sleep(f.delay)
-	if err := f.fail("mailboxes", r.Msg.GetDomainId()); err != nil {
+	if err := f.fail("mailboxes", request.Msg.GetDomainId()); err != nil {
 		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var all []*corev1.Mailbox
-	for _, m := range f.mailboxes[r.Msg.GetDomainId()] {
+	for _, m := range f.mailboxes[request.Msg.GetDomainId()] {
 		all = append(all, proto.CloneOf(m))
 	}
-	items, next := page(all, r.Msg.GetPage().GetPageToken())
+	items, next := page(all, request.Msg.GetPage().GetPageToken())
 	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{Mailboxes: items, Page: &corev1.PageResponse{NextPageToken: next}}), nil
 }
 
@@ -139,36 +139,36 @@ func (f *fakeSync) takeReports() []*corev1.ReportMailboxStatusRequest {
 	return r
 }
 
-var t0 = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+var baseTime = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 func mbx(id, dom, addr string, active bool) *corev1.Mailbox {
 	return &corev1.Mailbox{
 		Id: id, DomainId: dom, Address: addr, QuotaBytes: 1 << 30, Active: active,
-		Status: corev1.MailboxStatus_MAILBOX_STATUS_PROVISIONING, UpdateTime: timestamppb.New(t0),
+		Status: corev1.MailboxStatus_MAILBOX_STATUS_PROVISIONING, UpdateTime: timestamppb.New(baseTime),
 	}
 }
 
 // world is two domains: a.test with two mailboxes (one inactive), an
 // alias and routes; b.test with a catch-all and routes.
 func world() *fakeSync {
-	f := newSync()
-	f.domains = []*corev1.InboundDomain{
+	syncServer := newSync()
+	syncServer.domains = []*corev1.InboundDomain{
 		{OrgId: "org_1", DomainId: "dom_a", Name: "a.test"},
 		{OrgId: "org_2", DomainId: "dom_b", Name: "B.test"},
 		{OrgId: "org_2", DomainId: "dom_c", Name: "c.test"},
 	}
-	f.mailboxes["dom_a"] = []*corev1.Mailbox{
+	syncServer.mailboxes["dom_a"] = []*corev1.Mailbox{
 		mbx("mbx_1", "dom_a", "ana@a.test", true),
 		mbx("mbx_2", "dom_a", "old@a.test", false),
 		mbx("mbx_3", "dom_a", "bo@a.test", true),
 	}
-	f.aliases["dom_a"] = []*corev1.Alias{
+	syncServer.aliases["dom_a"] = []*corev1.Alias{
 		{Id: "als_1", DomainId: "dom_a", LocalPart: "sales", Address: "sales@a.test", Targets: []string{"Ana@a.test", "old@a.test", "x@elsewhere.test"}},
 	}
-	f.routes["dom_a"] = true
-	f.aliases["dom_b"] = []*corev1.Alias{{Id: "als_2", DomainId: "dom_b", LocalPart: "*", Address: "*@b.test", Targets: []string{"ana@a.test"}}}
-	f.routes["dom_b"] = true
-	return f
+	syncServer.routes["dom_a"] = true
+	syncServer.aliases["dom_b"] = []*corev1.Alias{{Id: "als_2", DomainId: "dom_b", LocalPart: "*", Address: "*@b.test", Targets: []string{"ana@a.test"}}}
+	syncServer.routes["dom_b"] = true
+	return syncServer
 }
 
 type env struct {
@@ -181,7 +181,7 @@ type env struct {
 
 func newEnv(t *testing.T, f *fakeSync, o reconcile.Options) *env {
 	t.Helper()
-	e := &env{sync: f, store: mailstore.NewMemory(), clk: clock.NewManual(t0), rd: sdkmetric.NewManualReader()}
+	e := &env{sync: f, store: mailstore.NewMemory(), clk: clock.NewManual(baseTime), rd: sdkmetric.NewManualReader()}
 	o.Sync, o.Store, o.Clock = f, e.store, e.clk
 	o.Meter = sdkmetric.NewMeterProvider(sdkmetric.WithReader(e.rd)).Meter("t")
 	r, err := reconcile.New(o)
@@ -199,64 +199,64 @@ func (e *env) get(t *testing.T, kind mailstore.Kind, name string) mailstore.Prin
 
 func TestCreatesDesiredState(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, world(), reconcile.Options{})
-	require.NoError(t, e.r.Pass(t.Context()))
+	env := newEnv(t, world(), reconcile.Options{})
+	require.NoError(t, env.r.Pass(t.Context()))
 
-	e.get(t, mailstore.KindDomain, "a.test")
-	assert.Equal(t, "dom_b", e.get(t, mailstore.KindDomain, "b.test").Ref)
-	ana := e.get(t, mailstore.KindAccount, "ana@a.test")
+	env.get(t, mailstore.KindDomain, "a.test")
+	assert.Equal(t, "dom_b", env.get(t, mailstore.KindDomain, "b.test").Ref)
+	ana := env.get(t, mailstore.KindAccount, "ana@a.test")
 	assert.Equal(t, []string{"ana@a.test"}, ana.Emails)
 	assert.True(t, ana.Login)
 	assert.Equal(t, int64(1<<30), ana.QuotaBytes)
 	assert.Equal(t, "mbx_1", ana.Ref)
-	old := e.get(t, mailstore.KindAccount, "old@a.test")
+	old := env.get(t, mailstore.KindAccount, "old@a.test")
 	assert.False(t, old.Login, "an inactive mailbox cannot log in")
 	assert.Empty(t, old.Emails, "an inactive mailbox receives nothing")
-	sales := e.get(t, mailstore.KindList, "concord-alias-als_1")
+	sales := env.get(t, mailstore.KindList, "concord-alias-als_1")
 	assert.Equal(t, []string{"sales@a.test"}, sales.Emails)
 	assert.Equal(t, []string{"ana@a.test"}, sales.Members, "only active managed accounts are members")
-	assert.Equal(t, []string{"@a.test"}, e.get(t, mailstore.KindList, "concord-routes-a.test").Emails)
-	assert.Equal(t, []string{"@b.test"}, e.get(t, mailstore.KindList, "concord-alias-als_2").Emails)
-	_, ok := e.store.Get(mailstore.KindList, "concord-routes-b.test")
+	assert.Equal(t, []string{"@a.test"}, env.get(t, mailstore.KindList, "concord-routes-a.test").Emails)
+	assert.Equal(t, []string{"@b.test"}, env.get(t, mailstore.KindList, "concord-alias-als_2").Emails)
+	_, ok := env.store.Get(mailstore.KindList, "concord-routes-b.test")
 	assert.False(t, ok, "the catch-all already accepts route addresses")
-	_, ok = e.store.Get(mailstore.KindList, "concord-routes-c.test")
+	_, ok = env.store.Get(mailstore.KindList, "concord-routes-c.test")
 	assert.False(t, ok)
 
-	reports := e.sync.takeReports()
+	reports := env.sync.takeReports()
 	require.Len(t, reports, 3)
 	for _, r := range reports {
 		assert.Equal(t, corev1.MailboxStatus_MAILBOX_STATUS_ACTIVE, r.GetStatus())
 		assert.Equal(t, "org_1", r.GetOrgId())
-		assert.True(t, r.GetObservedUpdateTime().AsTime().Equal(t0))
+		assert.True(t, r.GetObservedUpdateTime().AsTime().Equal(baseTime))
 	}
-	assert.Equal(t, t0, e.r.LastSuccess())
+	assert.Equal(t, baseTime, env.r.LastSuccess())
 
-	calls := e.store.Calls()
-	require.NoError(t, e.r.Pass(t.Context()))
-	assert.Equal(t, calls, e.store.Calls(), "a converged pass changes nothing")
-	assert.Empty(t, e.sync.takeReports(), "unchanged statuses are not reported again")
+	calls := env.store.Calls()
+	require.NoError(t, env.r.Pass(t.Context()))
+	assert.Equal(t, calls, env.store.Calls(), "a converged pass changes nothing")
+	assert.Empty(t, env.sync.takeReports(), "unchanged statuses are not reported again")
 }
 
 func TestUpdatesAndDeletes(t *testing.T) {
 	t.Parallel()
-	f := world()
-	e := newEnv(t, f, reconcile.Options{})
-	e.store.AddUnmanaged(mailstore.Principal{Kind: mailstore.KindAccount, Name: "postmaster", Emails: []string{"postmaster@a.test"}})
-	require.NoError(t, e.r.Pass(t.Context()))
-	e.sync.takeReports()
+	syncServer := world()
+	env := newEnv(t, syncServer, reconcile.Options{})
+	env.store.AddUnmanaged(mailstore.Principal{Kind: mailstore.KindAccount, Name: "postmaster", Emails: []string{"postmaster@a.test"}})
+	require.NoError(t, env.r.Pass(t.Context()))
+	env.sync.takeReports()
 
-	f.mu.Lock()
-	f.mailboxes["dom_a"][0].QuotaBytes = 5 << 30
-	f.mailboxes["dom_a"][0].Active = false
-	f.mailboxes["dom_a"][0].UpdateTime = timestamppb.New(t0.Add(time.Minute))
-	f.mailboxes["dom_a"][0].Status = corev1.MailboxStatus_MAILBOX_STATUS_PROVISIONING // the core does this on change
-	f.mailboxes["dom_a"] = f.mailboxes["dom_a"][:1]
-	f.aliases["dom_a"] = nil
-	f.domains = f.domains[:1]
-	f.mu.Unlock()
+	syncServer.mu.Lock()
+	syncServer.mailboxes["dom_a"][0].QuotaBytes = 5 << 30
+	syncServer.mailboxes["dom_a"][0].Active = false
+	syncServer.mailboxes["dom_a"][0].UpdateTime = timestamppb.New(baseTime.Add(time.Minute))
+	syncServer.mailboxes["dom_a"][0].Status = corev1.MailboxStatus_MAILBOX_STATUS_PROVISIONING // the core does this on change
+	syncServer.mailboxes["dom_a"] = syncServer.mailboxes["dom_a"][:1]
+	syncServer.aliases["dom_a"] = nil
+	syncServer.domains = syncServer.domains[:1]
+	syncServer.mu.Unlock()
 
-	require.NoError(t, e.r.Pass(t.Context()))
-	ana := e.get(t, mailstore.KindAccount, "ana@a.test")
+	require.NoError(t, env.r.Pass(t.Context()))
+	ana := env.get(t, mailstore.KindAccount, "ana@a.test")
 	assert.Equal(t, int64(5<<30), ana.QuotaBytes)
 	assert.False(t, ana.Login)
 	for _, gone := range []mailstore.Key{
@@ -265,14 +265,14 @@ func TestUpdatesAndDeletes(t *testing.T) {
 		{Kind: mailstore.KindDomain, Name: "b.test"},
 		{Kind: mailstore.KindList, Name: "concord-alias-als_2"},
 	} {
-		_, ok := e.store.Get(gone.Kind, gone.Name)
+		_, ok := env.store.Get(gone.Kind, gone.Name)
 		assert.False(t, ok, gone.Name)
 	}
-	_, ok := e.store.Unmanaged("postmaster")
+	_, ok := env.store.Unmanaged("postmaster")
 	assert.True(t, ok, "unmanaged principals are never touched")
-	reports := e.sync.takeReports()
+	reports := env.sync.takeReports()
 	require.Len(t, reports, 1)
-	assert.True(t, reports[0].GetObservedUpdateTime().AsTime().Equal(t0.Add(time.Minute)))
+	assert.True(t, reports[0].GetObservedUpdateTime().AsTime().Equal(baseTime.Add(time.Minute)))
 }
 
 func TestFailedReadDeletesNothing(t *testing.T) {
@@ -316,11 +316,11 @@ func TestFailedReadDeletesNothing(t *testing.T) {
 
 func TestBackoffAndFailedStatus(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, world(), reconcile.Options{BackoffMin: time.Second, BackoffMax: 4 * time.Second, FailAfter: 3})
+	env := newEnv(t, world(), reconcile.Options{BackoffMin: time.Second, BackoffMax: 4 * time.Second, FailAfter: 3})
 	var attempts atomic.Int32
 	reject := atomic.Bool{}
 	reject.Store(true)
-	e.store.Fail = func(op, name string) error {
+	env.store.Fail = func(op, name string) error {
 		if op == "create" && name == "bo@a.test" {
 			attempts.Add(1)
 			if reject.Load() {
@@ -329,42 +329,42 @@ func TestBackoffAndFailedStatus(t *testing.T) {
 		}
 		return nil
 	}
-	err := e.r.Pass(t.Context())
+	err := env.r.Pass(t.Context())
 	require.Error(t, err)
-	assert.Equal(t, t0, e.r.LastSuccess(), "an item failure does not hold the lag")
-	e.sync.takeReports()
+	assert.Equal(t, baseTime, env.r.LastSuccess(), "an item failure does not hold the lag")
+	env.sync.takeReports()
 
-	require.Error(t, e.r.Pass(t.Context()))
+	require.Error(t, env.r.Pass(t.Context()))
 	assert.Equal(t, int32(1), attempts.Load(), "backing off: not retried yet")
 
-	e.clk.Advance(time.Second)
-	require.Error(t, e.r.Pass(t.Context()))
+	env.clk.Advance(time.Second)
+	require.Error(t, env.r.Pass(t.Context()))
 	assert.Equal(t, int32(2), attempts.Load())
-	assert.Empty(t, e.sync.takeReports(), "two failures are not reported")
+	assert.Empty(t, env.sync.takeReports(), "two failures are not reported")
 
-	e.clk.Advance(time.Second)
-	require.Error(t, e.r.Pass(t.Context()))
+	env.clk.Advance(time.Second)
+	require.Error(t, env.r.Pass(t.Context()))
 	assert.Equal(t, int32(2), attempts.Load(), "the delay doubled")
-	e.clk.Advance(time.Second)
-	require.Error(t, e.r.Pass(t.Context()))
+	env.clk.Advance(time.Second)
+	require.Error(t, env.r.Pass(t.Context()))
 	assert.Equal(t, int32(3), attempts.Load())
-	reports := e.sync.takeReports()
+	reports := env.sync.takeReports()
 	require.Len(t, reports, 1)
 	assert.Equal(t, corev1.MailboxStatus_MAILBOX_STATUS_FAILED, reports[0].GetStatus())
 	assert.Equal(t, "rejected", reports[0].GetStatusReason())
 	assert.Equal(t, "mbx_3", reports[0].GetMailboxId())
 
 	for range 3 {
-		e.clk.Advance(time.Hour)
-		_ = e.r.Pass(t.Context())
+		env.clk.Advance(time.Hour)
+		_ = env.r.Pass(t.Context())
 	}
-	assert.Empty(t, e.sync.takeReports(), "FAILED with the same reason is not reported again")
+	assert.Empty(t, env.sync.takeReports(), "FAILED with the same reason is not reported again")
 	assert.Equal(t, int32(6), attempts.Load(), "the delay is capped")
 
 	reject.Store(false)
-	e.clk.Advance(time.Hour)
-	require.NoError(t, e.r.Pass(t.Context()))
-	reports = e.sync.takeReports()
+	env.clk.Advance(time.Hour)
+	require.NoError(t, env.r.Pass(t.Context()))
+	reports = env.sync.takeReports()
 	require.Len(t, reports, 1)
 	assert.Equal(t, corev1.MailboxStatus_MAILBOX_STATUS_ACTIVE, reports[0].GetStatus())
 }

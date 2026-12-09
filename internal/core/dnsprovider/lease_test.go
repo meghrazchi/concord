@@ -19,54 +19,54 @@ import (
 // and writing the zone next to it; the dry run, which writes nothing, runs.
 func TestAppliesOfADomainAreSerialized(t *testing.T) {
 	t.Parallel()
-	h := &hookedProviders{}
-	f := newFixture(t, hooked(h))
-	f.zones.AddZone("acme.com", secretToken, customerSPF)
-	f.resolver.SetTXT("_spf.acme.example", "v=spf1 ip4:198.51.100.0/24 -all")
-	f.connect(f.adminA, f.domA, secretToken)
-	f.connect(f.adminB, f.domB, secretToken+"-b")
+	hooks := &hookedProviders{}
+	env := newFixture(t, hooked(hooks))
+	env.zones.AddZone("acme.com", secretToken, customerSPF)
+	env.resolver.SetTXT("_spf.acme.example", "v=spf1 ip4:198.51.100.0/24 -all")
+	env.connect(env.adminA, env.domA, secretToken)
+	env.connect(env.adminB, env.domB, secretToken+"-b")
 
 	var started bool // only the first apply's first append nests (the hook runs on one goroutine)
 	var second, dry, otherDomain error
-	h.app = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
+	hooks.app = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
 		if !started {
 			started = true
-			_, second = f.svc.Apply(ctx, f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
-			_, dry = f.svc.Apply(ctx, f.adminA, ApplyInput{DomainID: string(f.domA.ID), DryRun: true})
-			_, otherDomain = f.svc.Apply(ctx, f.adminB, ApplyInput{DomainID: string(f.domB.ID)})
+			_, second = env.svc.Apply(ctx, env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
+			_, dry = env.svc.Apply(ctx, env.adminA, ApplyInput{DomainID: string(env.domA.ID), DryRun: true})
+			_, otherDomain = env.svc.Apply(ctx, env.adminB, ApplyInput{DomainID: string(env.domB.ID)})
 		}
 		return next.AppendRecords(ctx, zone, recs)
 	}
-	require.NoError(t, f.apply(t))
+	require.NoError(t, env.apply(t))
 	rej := rejection(t, second)
 	assert.Equal(t, reason.Unavailable, rej.Reason)
 	assert.Contains(t, rej.Message, "Another apply")
 	assert.Equal(t, "5", rej.Metadata["retry_after"])
 	require.NoError(t, dry, "a dry run takes no lease")
 	require.NoError(t, otherDomain, "leases are per domain")
-	assert.Equal(t, []string{"v=spf1 include:_spf.acme.example include:spf.concord.example -all"}, spfAt(f.zones.Records("acme.com")))
+	assert.Equal(t, []string{"v=spf1 include:_spf.acme.example include:spf.concord.example -all"}, spfAt(env.zones.Records("acme.com")))
 
-	h.app = nil
-	require.NoError(t, f.apply(t), "the lease is released when the apply ends")
+	hooks.app = nil
+	require.NoError(t, env.apply(t), "the lease is released when the apply ends")
 }
 
 // TestConcurrentAppliesKeepOneSPFRecord runs applies of one domain in
 // parallel: at most one writes at a time, and the zone ends with one SPF.
 func TestConcurrentAppliesKeepOneSPFRecord(t *testing.T) {
 	t.Parallel()
-	f, z := newFaultyFixture(t, customerSPF)
+	env, z := newFaultyFixture(t, customerSPF)
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			if err := f.apply(t); err != nil {
+			if err := env.apply(t); err != nil {
 				assert.Equal(t, reason.Unavailable, rejection(t, err).Reason)
 			}
 		})
 	}
 	wg.Wait()
 	assert.Zero(t, z.twoSPF)
-	require.NoError(t, f.apply(t))
-	assert.Len(t, spfAt(f.zones.Records("acme.com")), 1)
+	require.NoError(t, env.apply(t))
+	assert.Len(t, spfAt(env.zones.Records("acme.com")), 1)
 }
 
 // leaseStore fails lease calls on demand.

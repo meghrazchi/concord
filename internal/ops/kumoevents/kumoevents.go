@@ -202,20 +202,20 @@ func New(rec Recorder, opts Options) (*Handler, error) {
 	if len(opts.Secret) < MinSecretBytes {
 		return nil, fmt.Errorf("kumoevents: the hook secret must be at least %d bytes", MinSecretBytes)
 	}
-	h := &Handler{rec: rec, secrets: [][sha256.Size]byte{sha256.Sum256([]byte(opts.Secret))}, timeout: opts.CoreTimeout, log: opts.Logger}
+	handler := &Handler{rec: rec, secrets: [][sha256.Size]byte{sha256.Sum256([]byte(opts.Secret))}, timeout: opts.CoreTimeout, log: opts.Logger}
 	if opts.PreviousSecret != "" {
 		if len(opts.PreviousSecret) < MinSecretBytes {
 			return nil, fmt.Errorf("kumoevents: the previous hook secret must be at least %d bytes", MinSecretBytes)
 		}
-		h.secrets = append(h.secrets, sha256.Sum256([]byte(opts.PreviousSecret)))
+		handler.secrets = append(handler.secrets, sha256.Sum256([]byte(opts.PreviousSecret)))
 	}
-	if h.timeout <= 0 {
-		h.timeout = DefaultCoreTimeout
+	if handler.timeout <= 0 {
+		handler.timeout = DefaultCoreTimeout
 	}
-	if h.log == nil {
-		h.log = slog.New(slog.DiscardHandler)
+	if handler.log == nil {
+		handler.log = slog.New(slog.DiscardHandler)
 	}
-	return h, nil
+	return handler, nil
 }
 
 // Mount registers the endpoint on mux.
@@ -374,30 +374,30 @@ func translate(records []record) ([]*corev1.DeliveryResult, uint32) {
 	out := make([]*corev1.DeliveryResult, 0, len(records))
 	var ignored uint32
 	for i := range records {
-		r := &records[i]
-		kind, ok := kinds[r.Type]
+		record := &records[i]
+		kind, ok := kinds[record.Type]
 		if !ok {
 			ignored++
 			continue
 		}
 		res := &corev1.DeliveryResult{
-			EventKey: eventKey(r), Kind: kind, ReturnPath: clip(r.Sender), Recipient: clip(firstRecipient(r.Recipient)),
-			Diagnostic: clip(r.Response.Content), OccurTime: occurTime(r),
+			EventKey: eventKey(record), Kind: kind, ReturnPath: clip(record.Sender), Recipient: clip(firstRecipient(record.Recipient)),
+			Diagnostic: clip(record.Response.Content), OccurTime: occurTime(record),
 		}
-		if c := r.Response.Code; c > 0 && c < 1000 {
+		if c := record.Response.Code; c > 0 && c < 1000 {
 			res.SmtpCode = uint32(c)
 		}
-		if e := r.Response.EnhancedCode; e != nil && e.Class > 0 {
+		if e := record.Response.EnhancedCode; e != nil && e.Class > 0 {
 			res.EnhancedStatus = strconv.Itoa(e.Class) + "." + strconv.Itoa(e.Subject) + "." + strconv.Itoa(e.Detail)
 		}
-		if r.Type == "Feedback" {
+		if record.Type == "Feedback" {
 			// The record's own recipient is the FBL mailbox the report was
 			// sent to, not the complainer. Only the report's
 			// Original-Rcpt-To names the complainer; FBLs that redact it
 			// leave the recipient to the VERP token.
 			res.Recipient = ""
 		}
-		if fb := r.FeedbackReport; fb != nil {
+		if fb := record.FeedbackReport; fb != nil {
 			res.FeedbackType = clip(fb.FeedbackType)
 			// The report concerns the original message: its envelope sender
 			// is the VERP return path.

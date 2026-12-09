@@ -98,8 +98,8 @@ type Memory struct {
 }
 
 // Put implements Store.
-func (m *Memory) Put(_ context.Context, o Object) (Ref, error) {
-	key, err := Key(o)
+func (m *Memory) Put(_ context.Context, object Object) (Ref, error) {
+	key, err := Key(object)
 	if err != nil {
 		return Ref{}, err
 	}
@@ -111,7 +111,7 @@ func (m *Memory) Put(_ context.Context, o Object) (Ref, error) {
 	if m.objects == nil {
 		m.objects = map[string][]byte{}
 	}
-	m.objects[key] = append([]byte(nil), o.Data...)
+	m.objects[key] = append([]byte(nil), object.Data...)
 	now := time.Now
 	if m.Now != nil {
 		now = m.Now

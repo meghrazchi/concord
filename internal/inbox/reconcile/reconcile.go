@@ -79,44 +79,44 @@ type Reconciler struct {
 }
 
 // New validates o and returns a Reconciler.
-func New(o Options) (*Reconciler, error) {
-	if o.Sync == nil || o.Store == nil {
+func New(options Options) (*Reconciler, error) {
+	if options.Sync == nil || options.Store == nil {
 		return nil, errors.New("reconcile: Sync and Store are required")
 	}
-	r := &Reconciler{
-		sync: o.Sync, store: o.Store, shard: o.Shard, interval: o.Interval, concurrency: o.Concurrency,
-		maxDeletes: o.MaxDeletes, failAfter: o.FailAfter, backoffMin: o.BackoffMin, backoffMax: o.BackoffMax,
-		clock: o.Clock, log: o.Logger, wait: o.Wait,
+	reconciler := &Reconciler{
+		sync: options.Sync, store: options.Store, shard: options.Shard, interval: options.Interval, concurrency: options.Concurrency,
+		maxDeletes: options.MaxDeletes, failAfter: options.FailAfter, backoffMin: options.BackoffMin, backoffMax: options.BackoffMax,
+		clock: options.Clock, log: options.Logger, wait: options.Wait,
 		back: backoffs{items: map[mailstore.Key]*itemState{}},
 	}
-	if r.shard == "" {
-		r.shard = "default"
+	if reconciler.shard == "" {
+		reconciler.shard = "default"
 	}
-	r.interval = orDefault(r.interval, 15*time.Second)
-	r.backoffMin = orDefault(r.backoffMin, 15*time.Second)
-	r.backoffMax = max(orDefault(r.backoffMax, 15*time.Minute), r.backoffMin)
-	r.concurrency = orDefault(r.concurrency, 8)
-	r.maxDeletes = orDefault(r.maxDeletes, 100)
-	r.failAfter = orDefault(r.failAfter, 3)
-	if r.clock == nil {
-		r.clock = clock.Real{}
+	reconciler.interval = orDefault(reconciler.interval, 15*time.Second)
+	reconciler.backoffMin = orDefault(reconciler.backoffMin, 15*time.Second)
+	reconciler.backoffMax = max(orDefault(reconciler.backoffMax, 15*time.Minute), reconciler.backoffMin)
+	reconciler.concurrency = orDefault(reconciler.concurrency, 8)
+	reconciler.maxDeletes = orDefault(reconciler.maxDeletes, 100)
+	reconciler.failAfter = orDefault(reconciler.failAfter, 3)
+	if reconciler.clock == nil {
+		reconciler.clock = clock.Real{}
 	}
-	if r.log == nil {
-		r.log = slog.New(slog.DiscardHandler)
+	if reconciler.log == nil {
+		reconciler.log = slog.New(slog.DiscardHandler)
 	}
-	if r.wait == nil {
-		r.wait = sleep
+	if reconciler.wait == nil {
+		reconciler.wait = sleep
 	}
-	meter := o.Meter
+	meter := options.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("reconcile")
 	}
 	var err error
-	if r.m, err = newMetrics(meter, r.lag); err != nil {
+	if reconciler.m, err = newMetrics(meter, reconciler.lag); err != nil {
 		return nil, err
 	}
-	r.started = r.clock.Now()
-	return r, nil
+	reconciler.started = reconciler.clock.Now()
+	return reconciler, nil
 }
 
 func orDefault[T int | time.Duration](v, d T) T {
@@ -245,8 +245,8 @@ func (r *Reconciler) deletes(ctx context.Context, want desired, haveBy map[mails
 	failed := false
 	n := 0
 	for _, kind := range slices.Backward(mailstore.Kinds) {
-		for _, p := range sortedOf(haveBy, kind) {
-			if _, ok := want.principals[p.Key()]; ok {
+		for _, principal := range sortedOf(haveBy, kind) {
+			if _, ok := want.principals[principal.Key()]; ok {
 				continue
 			}
 			if n >= r.maxDeletes {
@@ -255,8 +255,8 @@ func (r *Reconciler) deletes(ctx context.Context, want desired, haveBy map[mails
 				break
 			}
 			n++
-			if !r.do(ctx, "delete", p, results, func() error {
-				err := r.store.Delete(ctx, p.Kind, p.Name)
+			if !r.do(ctx, "delete", principal, results, func() error {
+				err := r.store.Delete(ctx, principal.Kind, principal.Name)
 				if err == nil || errors.Is(err, mailstore.ErrNotFound) {
 					return nil
 				}
@@ -314,24 +314,24 @@ func sortedOf(m map[mailstore.Key]mailstore.Principal, kind mailstore.Kind) []ma
 
 // do runs one change unless the item is backing off, and records the
 // outcome. It reports false when the change failed or was skipped.
-func (r *Reconciler) do(ctx context.Context, action string, p mailstore.Principal, results map[mailstore.Key]result, f func() error) bool {
+func (r *Reconciler) do(ctx context.Context, action string, principal mailstore.Principal, results map[mailstore.Key]result, f func() error) bool {
 	now := r.clock.Now()
-	if r.back.waiting(p.Key(), now) {
-		results[p.Key()] = resultSkipped
+	if r.back.waiting(principal.Key(), now) {
+		results[principal.Key()] = resultSkipped
 		return false
 	}
 	if err := f(); err != nil {
 		class := mailstore.Class(err)
-		n := r.back.fail(p.Key(), class, now, r.backoffMin, r.backoffMax)
-		results[p.Key()] = resultFailed
+		n := r.back.fail(principal.Key(), class, now, r.backoffMin, r.backoffMax)
+		results[principal.Key()] = resultFailed
 		r.m.errors.Add(ctx, 1, metric.WithAttributes(attribute.String("op", action), attribute.String("class", class)))
 		r.log.WarnContext(ctx, "inbox principal change failed",
-			"action", action, "kind", string(p.Kind), "ref", p.Ref, "error_class", class, "failures", n)
+			"action", action, "kind", string(principal.Kind), "ref", principal.Ref, "error_class", class, "failures", n)
 		return false
 	}
-	r.back.clear(p.Key())
-	results[p.Key()] = resultOK
-	r.m.changes.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", string(p.Kind)), attribute.String("action", action)))
+	r.back.clear(principal.Key())
+	results[principal.Key()] = resultOK
+	r.m.changes.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", string(principal.Kind)), attribute.String("action", action)))
 	return true
 }
 
@@ -414,22 +414,22 @@ func (b *backoffs) waiting(k mailstore.Key, now time.Time) bool {
 	return s != nil && now.UnixNano() < s.next
 }
 
-func (b *backoffs) fail(k mailstore.Key, class string, now time.Time, lo, hi time.Duration) int {
+func (b *backoffs) fail(k mailstore.Key, class string, now time.Time, minDelay, maxDelay time.Duration) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := b.items[k]
-	if s == nil {
-		s = &itemState{}
-		b.items[k] = s
+	state := b.items[k]
+	if state == nil {
+		state = &itemState{}
+		b.items[k] = state
 	}
-	s.failures++
-	s.class = class
-	d := lo
-	for i := 1; i < s.failures && d < hi; i++ {
+	state.failures++
+	state.class = class
+	d := minDelay
+	for i := 1; i < state.failures && d < maxDelay; i++ {
 		d *= 2
 	}
-	s.next = now.Add(min(d, hi)).UnixNano()
-	return s.failures
+	state.next = now.Add(min(d, maxDelay)).UnixNano()
+	return state.failures
 }
 
 func (b *backoffs) clear(k mailstore.Key) {
@@ -455,13 +455,13 @@ type metrics struct {
 }
 
 func newMetrics(meter metric.Meter, lag func() time.Duration) (metrics, error) {
-	var m metrics
+	var instruments metrics
 	var errs [4]error
-	m.duration, errs[0] = meter.Float64Histogram("concord_inbox_reconcile_duration_seconds",
+	instruments.duration, errs[0] = meter.Float64Histogram("concord_inbox_reconcile_duration_seconds",
 		metric.WithDescription("Time to run one inbox reconcile pass."), metric.WithUnit("s"))
-	m.errors, errs[1] = meter.Int64Counter("concord_inbox_reconcile_errors_total",
+	instruments.errors, errs[1] = meter.Int64Counter("concord_inbox_reconcile_errors_total",
 		metric.WithDescription("Inbox reconcile failures, by operation and error class."))
-	m.changes, errs[2] = meter.Int64Counter("concord_inbox_reconcile_changes_total",
+	instruments.changes, errs[2] = meter.Int64Counter("concord_inbox_reconcile_changes_total",
 		metric.WithDescription("Mail server principals changed by the inbox reconciler, by kind and action."))
 	_, errs[3] = meter.Float64ObservableGauge("concord_inbox_reconcile_lag_seconds",
 		metric.WithDescription("Seconds since the last successful inbox reconcile pass."), metric.WithUnit("s"),
@@ -469,5 +469,5 @@ func newMetrics(meter metric.Meter, lag func() time.Duration) (metrics, error) {
 			o.Observe(lag().Seconds())
 			return nil
 		}))
-	return m, errors.Join(errs[:]...)
+	return instruments, errors.Join(errs[:]...)
 }

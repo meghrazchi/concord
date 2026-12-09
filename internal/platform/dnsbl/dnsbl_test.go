@@ -29,7 +29,7 @@ type fakeResolver struct {
 func (f *fakeResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
 	f.mu.Lock()
 	f.queries = append(f.queries, host)
-	a, ok := f.answers[host]
+	answer, ok := f.answers[host]
 	err := f.errs[host]
 	block := f.block
 	f.mu.Unlock()
@@ -43,7 +43,7 @@ func (f *fakeResolver) LookupHost(ctx context.Context, host string) ([]string, e
 	if !ok {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
-	return a, nil
+	return answer, nil
 }
 
 const secretKey = "testdqskey"
@@ -62,24 +62,24 @@ func TestQuery(t *testing.T) {
 
 func TestParseZones(t *testing.T) {
 	t.Parallel()
-	z, err := dnsbl.ParseZones(dnsbl.DefaultZones, "")
+	zones, err := dnsbl.ParseZones(dnsbl.DefaultZones, "")
 	require.NoError(t, err)
-	require.Len(t, z, 3)
-	assert.Equal(t, dnsbl.Zone{Name: "zen.spamhaus.org", Label: "zen.spamhaus.org", Spamhaus: true}, z[0])
-	assert.Equal(t, "b.barracudacentral.org", z[1].Name)
-	assert.Equal(t, "bl.spamcop.net", z[2].Name)
+	require.Len(t, zones, 3)
+	assert.Equal(t, dnsbl.Zone{Name: "zen.spamhaus.org", Label: "zen.spamhaus.org", Spamhaus: true}, zones[0])
+	assert.Equal(t, "b.barracudacentral.org", zones[1].Name)
+	assert.Equal(t, "bl.spamcop.net", zones[2].Name)
 
-	z, err = dnsbl.ParseZones(" Spamhaus , spamhaus, dnsbl.example.org. ,", secretKey)
+	zones, err = dnsbl.ParseZones(" Spamhaus , spamhaus, dnsbl.example.org. ,", secretKey)
 	require.NoError(t, err)
-	require.Len(t, z, 2)
-	assert.Equal(t, secretKey+".zen.dq.spamhaus.net", z[0].Name)
-	assert.Equal(t, "zen.dq.spamhaus.net", z[0].Label)
-	assert.True(t, z[0].Spamhaus)
-	assert.Equal(t, dnsbl.Zone{Name: "dnsbl.example.org", Label: "dnsbl.example.org"}, z[1])
+	require.Len(t, zones, 2)
+	assert.Equal(t, secretKey+".zen.dq.spamhaus.net", zones[0].Name)
+	assert.Equal(t, "zen.dq.spamhaus.net", zones[0].Label)
+	assert.True(t, zones[0].Spamhaus)
+	assert.Equal(t, dnsbl.Zone{Name: "dnsbl.example.org", Label: "dnsbl.example.org"}, zones[1])
 
-	z, err = dnsbl.ParseZones("sbl.spamhaus.org", "")
+	zones, err = dnsbl.ParseZones("sbl.spamhaus.org", "")
 	require.NoError(t, err)
-	assert.True(t, z[0].Spamhaus)
+	assert.True(t, zones[0].Spamhaus)
 
 	bad := []struct{ spec, key, want string }{
 		{"", "", "no zones"},
@@ -125,7 +125,7 @@ func TestClassification(t *testing.T) {
 	ip6 := netip.MustParseAddr("2001:db8::25")
 	spam := dnsbl.Zone{Name: secretKey + ".zen.dq.spamhaus.net", Label: "zen.dq.spamhaus.net", Spamhaus: true}
 	other := dnsbl.Zone{Name: "bl.spamcop.net", Label: "bl.spamcop.net"}
-	q := func(z dnsbl.Zone, a netip.Addr) string { return dnsbl.Query(a, z.Name) }
+	queryFor := func(z dnsbl.Zone, a netip.Addr) string { return dnsbl.Query(a, z.Name) }
 	cases := []struct {
 		name    string
 		zone    dnsbl.Zone
@@ -154,8 +154,8 @@ func TestClassification(t *testing.T) {
 		{name: "ipv6 answer", zone: other, ip: ip, answer: []string{"::1"}, status: dnsbl.StatusError, detail: "outside"},
 		{name: "garbage answer", zone: other, ip: ip, answer: []string{"not-an-ip"}, status: dnsbl.StatusError, detail: "outside", ncodes: 0},
 		{name: "empty answer", zone: other, ip: ip, answer: []string{}, status: dnsbl.StatusError, detail: "empty answer"},
-		{name: "servfail", zone: spam, ip: ip, err: &net.DNSError{Err: "server misbehaving " + secretKey, Name: q(spam, ip), IsTemporary: true}, status: dnsbl.StatusError, detail: "temporary DNS failure"},
-		{name: "dns timeout", zone: spam, ip: ip, err: &net.DNSError{Err: "i/o timeout", Name: q(spam, ip), IsTimeout: true}, status: dnsbl.StatusError, detail: "timeout"},
+		{name: "servfail", zone: spam, ip: ip, err: &net.DNSError{Err: "server misbehaving " + secretKey, Name: queryFor(spam, ip), IsTemporary: true}, status: dnsbl.StatusError, detail: "temporary DNS failure"},
+		{name: "dns timeout", zone: spam, ip: ip, err: &net.DNSError{Err: "i/o timeout", Name: queryFor(spam, ip), IsTimeout: true}, status: dnsbl.StatusError, detail: "timeout"},
 		{name: "other error", zone: spam, ip: ip, err: errors.New("boom " + secretKey), status: dnsbl.StatusError, detail: "DNS error"},
 		{name: "canceled", zone: spam, ip: ip, err: context.Canceled, status: dnsbl.StatusError, detail: "canceled"},
 		{name: "invalid ip", zone: spam, ip: netip.Addr{}, status: dnsbl.StatusError, detail: "invalid IP", noQuery: true},
@@ -163,16 +163,16 @@ func TestClassification(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := &fakeResolver{answers: map[string][]string{}, errs: map[string]error{}}
+			resolver := &fakeResolver{answers: map[string][]string{}, errs: map[string]error{}}
 			if tc.ip.IsValid() {
 				if tc.answer != nil {
-					f.answers[q(tc.zone, tc.ip)] = tc.answer
+					resolver.answers[queryFor(tc.zone, tc.ip)] = tc.answer
 				}
 				if tc.err != nil {
-					f.errs[q(tc.zone, tc.ip)] = tc.err
+					resolver.errs[queryFor(tc.zone, tc.ip)] = tc.err
 				}
 			}
-			c, err := dnsbl.NewChecker(f, []dnsbl.Zone{tc.zone})
+			c, err := dnsbl.NewChecker(resolver, []dnsbl.Zone{tc.zone})
 			require.NoError(t, err)
 			res := c.Check(t.Context(), tc.ip)
 			require.Len(t, res, 1)
@@ -186,7 +186,7 @@ func TestClassification(t *testing.T) {
 			assert.NotContains(t, r.Detail, secretKey)
 			assert.NotContains(t, r.Zone, secretKey)
 			if tc.noQuery {
-				assert.Empty(t, f.queries)
+				assert.Empty(t, resolver.queries)
 			}
 		})
 	}
@@ -226,20 +226,20 @@ func TestCheckAllOrderAndConcurrency(t *testing.T) {
 	t.Parallel()
 	zones, err := dnsbl.ParseZones(dnsbl.DefaultZones, "")
 	require.NoError(t, err)
-	r := &countingResolver{}
-	c, err := dnsbl.NewChecker(r, zones, dnsbl.WithConcurrency(3))
+	resolver := &countingResolver{}
+	checker, err := dnsbl.NewChecker(resolver, zones, dnsbl.WithConcurrency(3))
 	require.NoError(t, err)
 	ips := make([]netip.Addr, 0, 10)
 	for i := range 10 {
 		ips = append(ips, netip.AddrFrom4([4]byte{192, 0, 2, byte(i + 1)}))
 	}
-	res := c.CheckAll(t.Context(), ips)
+	res := checker.CheckAll(t.Context(), ips)
 	require.Len(t, res, 30)
 	for i, r := range res {
 		assert.Equal(t, ips[i/3], r.IP)
 		assert.Equal(t, zones[i%3].Label, r.Zone)
 		assert.Equal(t, dnsbl.StatusClean, r.Status)
 	}
-	assert.LessOrEqual(t, r.peak.Load(), int64(3))
-	assert.Empty(t, c.CheckAll(t.Context(), nil))
+	assert.LessOrEqual(t, resolver.peak.Load(), int64(3))
+	assert.Empty(t, checker.CheckAll(t.Context(), nil))
 }

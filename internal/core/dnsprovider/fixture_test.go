@@ -88,25 +88,25 @@ type opt func(*Deps)
 
 func newFixture(t *testing.T, opts ...opt) *fixture {
 	t.Helper()
-	m := storememory.New()
+	stores := storememory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
-	km, err := keysmemory.New(nil)
+	keys, err := keysmemory.New(nil)
 	require.NoError(t, err)
-	r := static.New()
-	r.SetTXT("spf.concord.example", "v=spf1 ip4:192.0.2.0/24 -all")
+	resolver := static.New()
+	resolver.SetTXT("spf.concord.example", "v=spf1 ip4:192.0.2.0/24 -all")
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	rec := audit.NewRecorder(ids, clk)
 	doms, err := domain.New(domain.Deps{
-		Domains: m.Stores().Domains, Tx: m, Idempotency: m.Stores().Idempotency, Keys: km, Resolver: r,
+		Domains: stores.Stores().Domains, Tx: stores, Idempotency: stores.Stores().Idempotency, Keys: keys, Resolver: resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: logger, KeyGen: testKeys,
 	})
 	require.NoError(t, err)
 	zones := memory.New()
 	d := Deps{
-		Connections: m.Stores().DNSConnections, Domains: doms, Providers: zones, Tx: m, Idempotency: m.Stores().Idempotency,
-		Keys: km, IDs: ids, Clock: clk, Audit: rec, Logger: logger,
+		Connections: stores.Stores().DNSConnections, Domains: doms, Providers: zones, Tx: stores, Idempotency: stores.Stores().Idempotency,
+		Keys: keys, IDs: ids, Clock: clk, Audit: rec, Logger: logger,
 	}
 	for _, o := range opts {
 		o(&d)
@@ -114,7 +114,7 @@ func newFixture(t *testing.T, opts ...opt) *fixture {
 	svc, err := New(d)
 	require.NoError(t, err)
 	f := &fixture{
-		t: t, stores: m.Stores(), clock: clk, ids: ids, keys: km, resolver: r, zones: zones, domains: doms, svc: svc, logs: logs,
+		t: t, stores: stores.Stores(), clock: clk, ids: ids, keys: keys, resolver: resolver, zones: zones, domains: doms, svc: svc, logs: logs,
 	}
 	f.orgA, f.orgB = f.newOrg("acme"), f.newOrg("globex")
 	f.adminA = model.Principal{OrgID: f.orgA, CredentialID: "key_a", Kind: model.CredentialLive, Scopes: model.AllScopes()}

@@ -80,7 +80,7 @@ func writeProblemDoc(w http.ResponseWriter, r *http.Request, status int, rs reas
 	if detail == "" {
 		detail = info.Fix
 	}
-	p := problem{
+	body := problem{
 		Type: reasonType(info.Reason), Title: reasonTitle(info.Reason), Status: status,
 		Reason: string(info.Reason), Detail: detail, Field: field, RequestID: requestIDFrom(r.Context()),
 		DNSProviderError: codes.dnsErr, BreakerScope: codes.breakerScope, BreakerCause: codes.breakerCause,
@@ -96,7 +96,7 @@ func writeProblemDoc(w http.ResponseWriter, r *http.Request, status int, rs reas
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 	}
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(p); err != nil {
+	if err := json.NewEncoder(&buf).Encode(body); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -109,9 +109,9 @@ func writeProblemDoc(w http.ResponseWriter, r *http.Request, status int, rs reas
 // Connect errors that carry no Concord ErrorInfo (transport failures, proxies)
 // never expose their message: it can name internal hosts.
 func writeCoreError(w http.ResponseWriter, r *http.Request, err error) {
-	rs, md, ok := reason.FromError(err)
+	reasonCode, metadata, ok := reason.FromError(err)
 	if !ok {
-		rs = reason.Internal
+		reasonCode = reason.Internal
 	}
 	detail := ""
 	var cerr *connect.Error
@@ -119,14 +119,14 @@ func writeCoreError(w http.ResponseWriter, r *http.Request, err error) {
 		detail = cerr.Message()
 	}
 	retry := 0
-	if v, found := md["retry_after"]; found {
+	if v, found := metadata["retry_after"]; found {
 		if n, perr := strconv.Atoi(v); perr == nil && n > 0 {
 			retry = n
 		}
 	}
-	writeProblemDoc(w, r, 0, rs, detail, md["field"], retry, problemCodes{
-		dnsErr: codeOnly(md["dns_provider_error"]), breakerScope: codeOnly(md["breaker_scope"]),
-		breakerCause: codeOnly(md["breaker_cause"]), contentRules: ruleCodes(md["content_rules"]),
+	writeProblemDoc(w, r, 0, reasonCode, detail, metadata["field"], retry, problemCodes{
+		dnsErr: codeOnly(metadata["dns_provider_error"]), breakerScope: codeOnly(metadata["breaker_scope"]),
+		breakerCause: codeOnly(metadata["breaker_cause"]), contentRules: ruleCodes(metadata["content_rules"]),
 	})
 }
 

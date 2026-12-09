@@ -140,24 +140,24 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/client/v4")
-	q := r.URL.Query()
+	query := r.URL.Query()
 	switch {
 	case r.Method == http.MethodGet && path == "/zones":
 		var zones []map[string]string
-		if strings.TrimSuffix(q.Get("name"), ".") == f.zone {
+		if strings.TrimSuffix(query.Get("name"), ".") == f.zone {
 			zones = append(zones, map[string]string{"id": "z1", "name": f.zone})
 		}
 		f.reply(w, http.StatusOK, zones, "")
 	case r.Method == http.MethodGet && path == "/zones/z1/dns_records" && f.lookupStatus != 0 &&
-		(q.Has("content.contains") || q.Has("content.exact")):
+		(query.Has("content.contains") || query.Has("content.exact")):
 		f.reply(w, f.lookupStatus, nil, "lookup failed")
 	case r.Method == http.MethodGet && path == "/zones/z1/dns_records":
 		out := []map[string]any{}
 		for _, rec := range f.recs {
-			if (q.Get("type") == "" || rec["type"] == q.Get("type")) &&
-				(q.Get("name") == "" || rec["name"] == strings.TrimSuffix(q.Get("name"), ".")) &&
-				(q.Get("content.contains") == "" || strings.Contains(fmt.Sprint(rec["content"]), q.Get("content.contains"))) &&
-				(q.Get("content.exact") == "" || rec["content"] == q.Get("content.exact")) {
+			if (query.Get("type") == "" || rec["type"] == query.Get("type")) &&
+				(query.Get("name") == "" || rec["name"] == strings.TrimSuffix(query.Get("name"), ".")) &&
+				(query.Get("content.contains") == "" || strings.Contains(fmt.Sprint(rec["content"]), query.Get("content.contains"))) &&
+				(query.Get("content.exact") == "" || rec["content"] == query.Get("content.exact")) {
 				out = append(out, rec)
 			}
 		}

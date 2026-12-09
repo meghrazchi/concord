@@ -89,18 +89,18 @@ func New(opts Options, factories ...Factory) (*Registry, error) {
 	if opts.Transport == nil {
 		opts.Transport = http.DefaultTransport
 	}
-	r := &Registry{factories: make(map[string]Factory, len(factories)), opts: opts}
+	registry := &Registry{factories: make(map[string]Factory, len(factories)), opts: opts}
 	for _, f := range factories {
 		name := f.Info.Name
 		if !model.ValidDNSProviderName(name) || f.New == nil {
 			return nil, fmt.Errorf("libdnszone: provider %q: a valid name and New are required", name)
 		}
-		if _, dup := r.factories[name]; dup {
+		if _, dup := registry.factories[name]; dup {
 			return nil, fmt.Errorf("libdnszone: provider %q registered twice", name)
 		}
-		r.factories[name] = f
+		registry.factories[name] = f
 	}
-	return r, nil
+	return registry, nil
 }
 
 // Providers implements ports.DNSProviders.
@@ -157,19 +157,19 @@ func printable(s string) bool {
 
 // Open implements ports.DNSProviders.
 func (r *Registry) Open(provider string, credentials map[string]string) (ports.DNSZoneClient, error) {
-	f, ok := r.factories[provider]
+	factory, ok := r.factories[provider]
 	if !ok {
 		return nil, model.Invalid("provider", "is not a supported DNS provider")
 	}
-	if err := CheckCredentials(f.Info.Fields, credentials); err != nil {
+	if err := CheckCredentials(factory.Info.Fields, credentials); err != nil {
 		return nil, err
 	}
 	rec := &statusRecorder{next: r.opts.Transport}
-	p, err := f.New(credentials, &http.Client{Transport: rec, Timeout: r.opts.Timeout})
+	p, err := factory.New(credentials, &http.Client{Transport: rec, Timeout: r.opts.Timeout})
 	if err != nil {
 		return nil, model.Invalid("credentials", "were not accepted by the provider driver")
 	}
-	return &client{p: p, f: f, rec: rec}, nil
+	return &client{p: p, f: factory, rec: rec}, nil
 }
 
 // statusRecorder remembers the status of the last response.
@@ -211,7 +211,7 @@ func (c *client) fail(ctx context.Context, op string, err error) error {
 	return &model.DNSProviderError{Code: c.classify(ctx, op, err)}
 }
 
-func (c *client) classify(ctx context.Context, op string, err error) model.DNSProviderErrorCode {
+func (c *client) classify(ctx context.Context, operation string, err error) model.DNSProviderErrorCode {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return model.DNSErrTimeout
 	}
@@ -224,7 +224,7 @@ func (c *client) classify(ctx context.Context, op string, err error) model.DNSPr
 			return code
 		}
 	}
-	return ByStatus(c.rec.last.get(), op == opGet)
+	return ByStatus(c.rec.last.get(), operation == opGet)
 }
 
 // ByStatus classifies a failure by the last HTTP status: 401/403 auth,
@@ -331,15 +331,15 @@ func (c *client) AppendRecords(ctx context.Context, zone string, records []model
 }
 
 func (c *client) fromLibdns(zone string, r libdns.Record) model.ZoneRecord {
-	rr := r.RR()
+	resourceRecord := r.RR()
 	out := model.ZoneRecord{
-		Name: strings.ToLower(strings.TrimSuffix(libdns.AbsoluteName(rr.Name, fqdnZone(zone)), ".")),
-		Type: model.DNSRecordType(strings.ToUpper(rr.Type)),
-		TTL:  uint32(max(rr.TTL/time.Second, 0)), //nolint:gosec // G115: provider TTLs are far below 2^32 s
+		Name: strings.ToLower(strings.TrimSuffix(libdns.AbsoluteName(resourceRecord.Name, fqdnZone(zone)), ".")),
+		Type: model.DNSRecordType(strings.ToUpper(resourceRecord.Type)),
+		TTL:  uint32(max(resourceRecord.TTL/time.Second, 0)), //nolint:gosec // G115: provider TTLs are far below 2^32 s
 	}
-	parsed, err := rr.Parse()
+	parsed, err := resourceRecord.Parse()
 	if err != nil {
-		out.Value = rr.Data
+		out.Value = resourceRecord.Data
 		return out
 	}
 	switch v := parsed.(type) {
@@ -353,7 +353,7 @@ func (c *client) fromLibdns(zone string, r libdns.Record) model.ZoneRecord {
 	case libdns.MX:
 		out.Value, out.Priority = strings.ToLower(strings.TrimSuffix(v.Target, ".")), v.Preference
 	default:
-		out.Value = rr.Data
+		out.Value = resourceRecord.Data
 	}
 	return out
 }
@@ -361,24 +361,24 @@ func (c *client) fromLibdns(zone string, r libdns.Record) model.ZoneRecord {
 func (c *client) toLibdns(zone string, records []model.ZoneRecord) ([]libdns.Record, error) {
 	z := strings.TrimSuffix(strings.ToLower(zone), ".")
 	out := make([]libdns.Record, 0, len(records))
-	for _, r := range records {
-		name := strings.TrimSuffix(strings.ToLower(r.Name), ".")
+	for _, record := range records {
+		name := strings.TrimSuffix(strings.ToLower(record.Name), ".")
 		if name != z && !strings.HasSuffix(name, "."+z) {
 			return nil, model.Invalid("record", "is outside the zone")
 		}
 		rel := libdns.RelativeName(name+".", z+".")
-		ttl := time.Duration(r.TTL) * time.Second
-		switch r.Type {
+		ttl := time.Duration(record.TTL) * time.Second
+		switch record.Type {
 		case model.DNSTypeTXT:
-			text := r.Value
+			text := record.Value
 			if c.f.EncodeTXT != nil {
 				text = c.f.EncodeTXT(text)
 			}
 			out = append(out, libdns.TXT{Name: rel, TTL: ttl, Text: text})
 		case model.DNSTypeCNAME:
-			out = append(out, libdns.CNAME{Name: rel, TTL: ttl, Target: strings.TrimSuffix(r.Value, ".") + "."})
+			out = append(out, libdns.CNAME{Name: rel, TTL: ttl, Target: strings.TrimSuffix(record.Value, ".") + "."})
 		case model.DNSTypeMX:
-			out = append(out, libdns.MX{Name: rel, TTL: ttl, Preference: r.Priority, Target: strings.TrimSuffix(r.Value, ".") + "."})
+			out = append(out, libdns.MX{Name: rel, TTL: ttl, Preference: record.Priority, Target: strings.TrimSuffix(record.Value, ".") + "."})
 		default:
 			return nil, model.Invalid("record", "type must be TXT, CNAME or MX")
 		}

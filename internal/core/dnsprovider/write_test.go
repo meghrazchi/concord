@@ -167,12 +167,12 @@ func TestApplyNeverLeavesTwoSPFRecords(t *testing.T) {
 	t.Parallel()
 	for _, commit := range []bool{false, true} {
 		for budget := range 12 {
-			f, z := newFaultyFixture(t, customerSPF)
-			z.commitThenFail, z.once = commit, true
-			z.set(budget, model.DNSErrUnavailable)
-			err := f.apply(t)
-			zone := f.zones.Records("acme.com")
-			assert.Zero(t, z.twoSPF, "budget %d commit %v: two SPF records after a call", budget, commit)
+			env, faulty := newFaultyFixture(t, customerSPF)
+			faulty.commitThenFail, faulty.once = commit, true
+			faulty.set(budget, model.DNSErrUnavailable)
+			err := env.apply(t)
+			zone := env.zones.Records("acme.com")
+			assert.Zero(t, faulty.twoSPF, "budget %d commit %v: two SPF records after a call", budget, commit)
 			spf := spfAt(zone)
 			require.Len(t, spf, 1, "budget %d commit %v: %v", budget, commit, spf)
 			if err != nil {
@@ -180,10 +180,10 @@ func TestApplyNeverLeavesTwoSPFRecords(t *testing.T) {
 				assert.Contains(t, []string{string(model.DNSErrUnavailable), string(model.DNSErrIncomplete)}, code)
 			}
 			// A later apply that is not interrupted completes the plan.
-			z.set(-1, "")
-			require.NoError(t, f.apply(t))
-			assert.Equal(t, []string{"v=spf1 include:_spf.acme.example include:spf.concord.example -all"}, spfAt(f.zones.Records("acme.com")))
-			assert.Zero(t, z.twoSPF)
+			faulty.set(-1, "")
+			require.NoError(t, env.apply(t))
+			assert.Equal(t, []string{"v=spf1 include:_spf.acme.example include:spf.concord.example -all"}, spfAt(env.zones.Records("acme.com")))
+			assert.Zero(t, faulty.twoSPF)
 		}
 	}
 }
@@ -196,19 +196,19 @@ func TestApplyUndoesAPartialDelete(t *testing.T) {
 		{Name: "_concord.acme.com", Type: model.DNSTypeTXT, Value: "concord-verify=old-1", TTL: 300},
 		{Name: "_concord.acme.com", Type: model.DNSTypeTXT, Value: "concord-verify=old-2", TTL: 300},
 	}
-	f, z := newFaultyFixture(t, stale...)
+	env, z := newFaultyFixture(t, stale...)
 	z.once = true
 	z.set(1, model.DNSErrRateLimited)
-	err := f.apply(t)
+	err := env.apply(t)
 	assert.Equal(t, string(model.DNSErrRateLimited), rejection(t, err).Metadata[MetadataErrorCode])
 	var tokens []model.ZoneRecord
-	for _, r := range f.zones.Records("acme.com") {
+	for _, r := range env.zones.Records("acme.com") {
 		if r.Name == "_concord.acme.com" {
 			tokens = append(tokens, r)
 		}
 	}
 	assert.ElementsMatch(t, stale, tokens, "the token deleted before the failure is back")
-	c, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	c, err := env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
 	assert.Equal(t, model.DNSErrRateLimited, c.LastErrorCode)
 }
@@ -258,8 +258,8 @@ func TestApplyDoesNotAddASecondSPFRecord(t *testing.T) {
 	t.Run("before the append", func(t *testing.T) {
 		t.Parallel()
 		h := &hookedProviders{}
-		f := newFixture(t, hooked(h))
-		f.connect(f.adminA, f.domA, secretToken)
+		env := newFixture(t, hooked(h))
+		env.connect(env.adminA, env.domA, secretToken)
 		reads := 0
 		h.get = func(ctx context.Context, next ports.DNSZoneClient, zone string) ([]model.ZoneRecord, error) {
 			reads++
@@ -268,9 +268,9 @@ func TestApplyDoesNotAddASecondSPFRecord(t *testing.T) {
 			}
 			return next.GetRecords(ctx, zone)
 		}
-		err := f.apply(t)
+		err := env.apply(t)
 		assert.Equal(t, string(model.DNSErrIncomplete), rejection(t, err).Metadata[MetadataErrorCode])
-		assert.Equal(t, []string{foreign.Value}, spfAt(f.zones.Records("acme.com")))
+		assert.Equal(t, []string{foreign.Value}, spfAt(env.zones.Records("acme.com")))
 	})
 
 	t.Run("with the append", func(t *testing.T) {
@@ -294,23 +294,23 @@ func TestApplyDoesNotAddASecondSPFRecord(t *testing.T) {
 // failed write, so the state is unknown and reported as partial.
 func TestApplyUndoWithAnUnreadableZone(t *testing.T) {
 	t.Parallel()
-	h := &hookedProviders{}
-	f := newFixture(t, hooked(h))
-	f.zones.AddZone("acme.com", secretToken, customerSPF)
-	f.resolver.SetTXT("_spf.acme.example", "v=spf1 ip4:198.51.100.0/24 -all")
-	f.connect(f.adminA, f.domA, secretToken)
+	hooks := &hookedProviders{}
+	env := newFixture(t, hooked(hooks))
+	env.zones.AddZone("acme.com", secretToken, customerSPF)
+	env.resolver.SetTXT("_spf.acme.example", "v=spf1 ip4:198.51.100.0/24 -all")
+	env.connect(env.adminA, env.domA, secretToken)
 	broken := false
-	h.get = func(ctx context.Context, next ports.DNSZoneClient, zone string) ([]model.ZoneRecord, error) {
+	hooks.get = func(ctx context.Context, next ports.DNSZoneClient, zone string) ([]model.ZoneRecord, error) {
 		if broken {
 			return nil, &model.DNSProviderError{Code: model.DNSErrUnavailable}
 		}
 		return next.GetRecords(ctx, zone)
 	}
-	h.del = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
+	hooks.del = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
 		broken = true
 		return next.DeleteRecords(ctx, zone, recs)
 	}
-	err := f.apply(t)
+	err := env.apply(t)
 	rej := rejection(t, err)
 	assert.Equal(t, string(model.DNSErrPartial), rej.Metadata[MetadataErrorCode])
 	assert.True(t, strings.HasSuffix(rej.Message, "Records: acme.com TXT."), rej.Message)

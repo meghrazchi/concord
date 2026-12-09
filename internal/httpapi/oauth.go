@@ -57,7 +57,7 @@ const maxOAuthState = 1024
 var oauthParams = []string{"client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "scope", "resource", "state"}
 
 func (c *console) oauthRoutes() []route {
-	p := ConsolePrefix
+	prefix := ConsolePrefix
 	return []route{
 		{"GET", OAuthMetadataPath, cors(c.oauthMetadata)},
 		{"OPTIONS", OAuthMetadataPath, cors(noContent)},
@@ -69,8 +69,8 @@ func (c *console) oauthRoutes() []route {
 		{"OPTIONS", OAuthRevokePath, cors(noContent)},
 		{"GET", OAuthAuthorizePath, c.oauthAuthorizeGet},
 		{"POST", OAuthAuthorizePath, c.oauthAuthorizePost},
-		{"GET", p + "/oauth/grants", c.guard(true, c.listGrants)},
-		{"DELETE", p + "/oauth/grants/{id}", c.guard(true, c.revokeGrant)},
+		{"GET", prefix + "/oauth/grants", c.guard(true, c.listGrants)},
+		{"DELETE", prefix + "/oauth/grants/{id}", c.guard(true, c.revokeGrant)},
 	}
 }
 
@@ -162,23 +162,23 @@ func writeOAuthError(w http.ResponseWriter, r *http.Request, status int, code, d
 // temporarily_unavailable (429 or 503 with Retry-After); the rest is
 // server_error without detail.
 func writeOAuthCoreError(w http.ResponseWriter, r *http.Request, err error) {
-	rs, md, ok := reason.FromError(err)
+	reasonCode, metadata, ok := reason.FromError(err)
 	var cerr *connect.Error
 	desc := ""
 	if errors.As(err, &cerr) && ok {
 		desc = cerr.Message()
 	}
 	switch {
-	case md["oauth_error"] != "":
+	case metadata["oauth_error"] != "":
 		status := http.StatusBadRequest
-		if md["oauth_error"] == "invalid_client" {
+		if metadata["oauth_error"] == "invalid_client" {
 			status = http.StatusUnauthorized
 		}
-		writeOAuthError(w, r, status, md["oauth_error"], desc)
-	case rs == reason.RateLimited:
-		w.Header().Set("Retry-After", retryAfter(md))
+		writeOAuthError(w, r, status, metadata["oauth_error"], desc)
+	case reasonCode == reason.RateLimited:
+		w.Header().Set("Retry-After", retryAfter(metadata))
 		writeOAuthError(w, r, http.StatusTooManyRequests, "temporarily_unavailable", "Too many requests; retry later.")
-	case rs == reason.Unavailable || connect.CodeOf(err) == connect.CodeUnavailable:
+	case reasonCode == reason.Unavailable || connect.CodeOf(err) == connect.CodeUnavailable:
 		w.Header().Set("Retry-After", "1")
 		writeOAuthError(w, r, http.StatusServiceUnavailable, "temporarily_unavailable", "Retry later.")
 	default:
@@ -331,18 +331,18 @@ type tokenJSON struct {
 }
 
 func (c *console) oauthToken(w http.ResponseWriter, r *http.Request) {
-	f, ok := oauthForm(w, r)
+	form, ok := oauthForm(w, r)
 	if !ok {
 		return
 	}
-	id, ok := clientID(w, r, f)
+	id, ok := clientID(w, r, form)
 	if !ok {
 		return
 	}
 	res, err := oauthCall(c, r, &corev1.ExchangeTokenRequest{
-		Client: clientInfo(r), GrantType: f.Get("grant_type"), ClientId: id, Code: f.Get("code"),
-		RedirectUri: f.Get("redirect_uri"), CodeVerifier: f.Get("code_verifier"), RefreshToken: f.Get("refresh_token"),
-		Scope: f.Get("scope"), Resource: f.Get("resource"),
+		Client: clientInfo(r), GrantType: form.Get("grant_type"), ClientId: id, Code: form.Get("code"),
+		RedirectUri: form.Get("redirect_uri"), CodeVerifier: form.Get("code_verifier"), RefreshToken: form.Get("refresh_token"),
+		Scope: form.Get("scope"), Resource: form.Get("resource"),
 	}, c.oauth.ExchangeToken)
 	if err != nil {
 		writeOAuthCoreError(w, r, err)
@@ -403,23 +403,23 @@ func sessionCookie(r *http.Request) string {
 
 func (c *console) oauthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
 	pageHeaders(w)
-	q := r.URL.Query()
-	if p := repeated(q); p != "" {
+	query := r.URL.Query()
+	if p := repeated(query); p != "" {
 		c.errorPage(w, r, http.StatusBadRequest, "Parameter "+p+" is repeated.")
 		return
 	}
 	res, err := oauthCall(c, r, &corev1.StartAuthorizationRequest{
-		Client: clientInfo(r), SessionToken: sessionCookie(r), Request: authRequest(q),
+		Client: clientInfo(r), SessionToken: sessionCookie(r), Request: authRequest(query),
 	}, c.oauth.StartAuthorization)
 	if err != nil {
-		c.authorizeFailed(w, r, q, err)
+		c.authorizeFailed(w, r, query, err)
 		return
 	}
-	if len(q.Get("state")) > maxOAuthState {
+	if len(query.Get("state")) > maxOAuthState {
 		c.redirectError(w, r, res.GetRedirectUri(), "", "invalid_request", "state is too long")
 		return
 	}
-	c.consentPage(w, r, q, res)
+	c.consentPage(w, r, query, res)
 }
 
 func (c *console) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
@@ -432,35 +432,35 @@ func (c *console) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
 		c.errorPage(w, r, http.StatusBadRequest, "The form is not valid.")
 		return
 	}
-	f := r.PostForm
+	form := r.PostForm
 	session := sessionCookie(r)
-	if p := repeated(f, "scope_choice"); p != "" {
+	if p := repeated(form, "scope_choice"); p != "" {
 		c.errorPage(w, r, http.StatusBadRequest, "Parameter "+p+" is repeated.")
 		return
 	}
-	if session == "" || !validCSRF(session, f.Get("csrf")) {
+	if session == "" || !validCSRF(session, form.Get("csrf")) {
 		c.errorPage(w, r, http.StatusForbidden, "Your consent form expired or was not sent from this page. Start again from the application.")
 		return
 	}
-	state := f.Get("state")
+	state := form.Get("state")
 	if len(state) > maxOAuthState {
 		state = ""
 	}
-	if f.Get("decision") != "allow" {
+	if form.Get("decision") != "allow" {
 		// Verify the client and redirect URI before redirecting anything.
-		res, err := oauthCall(c, r, &corev1.StartAuthorizationRequest{Client: clientInfo(r), SessionToken: session, Request: authRequest(f)}, c.oauth.StartAuthorization)
+		res, err := oauthCall(c, r, &corev1.StartAuthorizationRequest{Client: clientInfo(r), SessionToken: session, Request: authRequest(form)}, c.oauth.StartAuthorization)
 		if err != nil {
-			c.authorizeFailed(w, r, f, err)
+			c.authorizeFailed(w, r, form, err)
 			return
 		}
 		c.redirectError(w, r, res.GetRedirectUri(), state, "access_denied", "the user denied the request")
 		return
 	}
 	res, err := oauthCall(c, r, &corev1.AuthorizeRequest{
-		Client: clientInfo(r), SessionToken: session, Request: authRequest(f), OrgId: f.Get("org_id"), Scopes: f["scope_choice"],
+		Client: clientInfo(r), SessionToken: session, Request: authRequest(form), OrgId: form.Get("org_id"), Scopes: form["scope_choice"],
 	}, c.oauth.Authorize)
 	if err != nil {
-		c.authorizeFailed(w, r, f, err)
+		c.authorizeFailed(w, r, form, err)
 		return
 	}
 	c.redirect(w, r, res.GetRedirectUri(), url.Values{"code": {res.GetCode()}}, state)
@@ -470,21 +470,21 @@ func (c *console) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
 // session the user signs in first; refusals about the client or redirect
 // URI are shown here (never redirected, RFC 6749 §4.1.2.1); the rest go
 // back to the client.
-func (c *console) authorizeFailed(w http.ResponseWriter, r *http.Request, v url.Values, err error) {
-	rs, md, _ := reason.FromError(err)
-	code := md["oauth_error"]
+func (c *console) authorizeFailed(w http.ResponseWriter, r *http.Request, params url.Values, err error) {
+	reasonCode, metadata, _ := reason.FromError(err)
+	code := metadata["oauth_error"]
 	switch {
-	case code != "" && md["redirect"] == "true":
+	case code != "" && metadata["redirect"] == "true":
 		var cerr *connect.Error
 		desc := ""
 		if errors.As(err, &cerr) {
 			desc = cerr.Message()
 		}
-		state := v.Get("state")
+		state := params.Get("state")
 		if len(state) > maxOAuthState {
 			state = ""
 		}
-		c.redirectError(w, r, v.Get("redirect_uri"), state, code, desc)
+		c.redirectError(w, r, params.Get("redirect_uri"), state, code, desc)
 	case code != "":
 		var cerr *connect.Error
 		msg := "The authorization request is not valid."
@@ -492,12 +492,12 @@ func (c *console) authorizeFailed(w http.ResponseWriter, r *http.Request, v url.
 			msg = cerr.Message()
 		}
 		c.errorPage(w, r, http.StatusBadRequest, msg)
-	case rs == reason.Unauthenticated && r.Method == http.MethodGet:
+	case reasonCode == reason.Unauthenticated && r.Method == http.MethodGet:
 		http.Redirect(w, r, c.origin+"/login?return_to="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-	case rs == reason.Unauthenticated:
+	case reasonCode == reason.Unauthenticated:
 		c.errorPage(w, r, http.StatusUnauthorized, "Your console session ended. Sign in and start again from the application.")
-	case rs == reason.RateLimited:
-		w.Header().Set("Retry-After", retryAfter(md))
+	case reasonCode == reason.RateLimited:
+		w.Header().Set("Retry-After", retryAfter(metadata))
 		c.errorPage(w, r, http.StatusTooManyRequests, "Too many authorization requests. Wait a few minutes and try again.")
 	default:
 		c.errorPage(w, r, http.StatusServiceUnavailable, "The authorization server is temporarily unavailable. Try again later.")
@@ -507,12 +507,12 @@ func (c *console) authorizeFailed(w http.ResponseWriter, r *http.Request, v url.
 // redirect sends the browser to a verified redirect URI with params, state
 // and iss (RFC 9207) added to its query.
 func (c *console) redirect(w http.ResponseWriter, r *http.Request, redirectURI string, params url.Values, state string) {
-	u, err := url.Parse(redirectURI)
-	if err != nil || redirectURI == "" || !isAllowedRedirectTarget(u) {
+	target, err := url.Parse(redirectURI)
+	if err != nil || redirectURI == "" || !isAllowedRedirectTarget(target) {
 		c.errorPage(w, r, http.StatusBadRequest, "The redirect URI is not valid.")
 		return
 	}
-	q := u.Query()
+	q := target.Query()
 	for k, vs := range params {
 		q[k] = vs
 	}
@@ -520,11 +520,11 @@ func (c *console) redirect(w http.ResponseWriter, r *http.Request, redirectURI s
 		q.Set("state", state)
 	}
 	q.Set("iss", c.origin)
-	u.RawQuery = q.Encode()
+	target.RawQuery = q.Encode()
 	// Only a redirect URI the core matched against the client's
 	// registration reaches here (RFC 6749 §4.1.2.1): from its response, or
 	// from the request when the core marked its refusal redirectable.
-	http.Redirect(w, r, u.String(), http.StatusFound) //nolint:gosec // G710: the core verified the target, see above
+	http.Redirect(w, r, target.String(), http.StatusFound) //nolint:gosec // G710: the core verified the target, see above
 }
 
 // isAllowedRedirectTarget repeats the core's rules for a redirect URI (an
@@ -614,32 +614,32 @@ func redirectTarget(raw string) (string, bool) {
 	}
 }
 
-func (c *console) consentPage(w http.ResponseWriter, r *http.Request, q url.Values, res *corev1.StartAuthorizationResponse) {
+func (c *console) consentPage(w http.ResponseWriter, r *http.Request, params url.Values, res *corev1.StartAuthorizationResponse) {
 	dest, loopback := redirectTarget(res.GetRedirectUri())
-	d := consentData{
+	page := consentData{
 		ClientName: res.GetClient().GetName(), ClientID: res.GetClient().GetId(), Destination: dest, Loopback: loopback,
 		Resource: res.GetResource(), Email: res.GetUserEmail(), CSRF: csrfToken(sessionCookie(r)), Action: OAuthAuthorizePath,
 	}
 	for _, o := range res.GetOrganizations() {
-		co := consentOrg{ID: o.GetOrgId(), Name: o.GetName(), Role: o.GetRole()}
-		if co.Name == "" {
-			co.Name = o.GetOrgId()
+		org := consentOrg{ID: o.GetOrgId(), Name: o.GetName(), Role: o.GetRole()}
+		if org.Name == "" {
+			org.Name = o.GetOrgId()
 		}
 		for _, s := range o.GetGrantableScopes() {
 			text := scopeText[s]
 			if text == "" {
 				text = s
 			}
-			co.Scopes = append(co.Scopes, consentScope{Name: s, Text: text})
+			org.Scopes = append(org.Scopes, consentScope{Name: s, Text: text})
 		}
-		d.Orgs = append(d.Orgs, co)
+		page.Orgs = append(page.Orgs, org)
 	}
 	for _, k := range oauthParams {
-		if v := q.Get(k); v != "" {
-			d.Hidden = append(d.Hidden, [2]string{k, v})
+		if v := params.Get(k); v != "" {
+			page.Hidden = append(page.Hidden, [2]string{k, v})
 		}
 	}
-	writePage(w, http.StatusOK, consentTemplate, d)
+	writePage(w, http.StatusOK, consentTemplate, page)
 }
 
 func (c *console) errorPage(w http.ResponseWriter, _ *http.Request, status int, msg string) {

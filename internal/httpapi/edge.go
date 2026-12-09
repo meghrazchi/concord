@@ -109,8 +109,8 @@ type Edge struct {
 // NewEdge builds the edge handler. It never opens a connection: the core
 // is dialed on the first request.
 func NewEdge(opts EdgeOptions) (*Edge, error) {
-	u, err := url.Parse(opts.CoreURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	coreEndpoint, err := url.Parse(opts.CoreURL)
+	if err != nil || (coreEndpoint.Scheme != "http" && coreEndpoint.Scheme != "https") || coreEndpoint.Host == "" {
 		return nil, errors.New("httpapi: CoreURL must be an absolute http(s) URL")
 	}
 	if len(opts.Token) < 32 {
@@ -132,29 +132,29 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: opts.CoreTimeout}
 	}
-	e := &Edge{
-		core:  corev1connect.NewEdgeServiceClient(hc, u.String()),
+	edge := &Edge{
+		core:  corev1connect.NewEdgeServiceClient(hc, coreEndpoint.String()),
 		token: opts.Token, unsubHost: normalizeHost(opts.UnsubscribeHost), timeout: opts.CoreTimeout, log: opts.Logger,
 		unsub: http.NewServeMux(), mtasts: http.NewServeMux(),
 	}
-	e.unsub.HandleFunc("GET "+unsubscribePrefix+"{token}", e.confirmPage)
-	e.unsub.HandleFunc("POST "+unsubscribePrefix+"{token}", e.oneClick)
-	e.mtasts.HandleFunc("GET "+mtaSTSPath, e.policy)
+	edge.unsub.HandleFunc("GET "+unsubscribePrefix+"{token}", edge.confirmPage)
+	edge.unsub.HandleFunc("POST "+unsubscribePrefix+"{token}", edge.oneClick)
+	edge.mtasts.HandleFunc("GET "+mtaSTSPath, edge.policy)
 
-	var h http.Handler = http.HandlerFunc(e.route)
-	h = bodyLimit(MaxEdgeBodyBytes, h)
+	var handler http.Handler = http.HandlerFunc(edge.route)
+	handler = bodyLimit(MaxEdgeBodyBytes, handler)
 	limit, err := newEdgeLimiter(opts.RateLimit, opts.Now, opts.SharedLimiter, opts.Meter)
 	if err != nil {
 		return nil, err
 	}
-	h = edgeRateLimit(limit, h)
-	h = edgeRecoverer(opts.Logger, h)
-	h = accessLog(opts.Logger, opts.Now, h)
-	h = clientAddress(opts.TrustedProxies, h)
-	h = edgeHeaders(h)
-	h = requestID(h)
-	e.Handler = h
-	return e, nil
+	handler = edgeRateLimit(limit, handler)
+	handler = edgeRecoverer(opts.Logger, handler)
+	handler = accessLog(opts.Logger, opts.Now, handler)
+	handler = clientAddress(opts.TrustedProxies, handler)
+	handler = edgeHeaders(handler)
+	handler = requestID(handler)
+	edge.Handler = handler
+	return edge, nil
 }
 
 // normalizeHost lower-cases a Host value and drops its port and trailing

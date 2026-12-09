@@ -62,7 +62,7 @@ func Instrument(next ports.RateLimiter, driver string, meter metric.Meter) (*Ins
 // Allow implements ports.RateLimiter.
 func (i *Instrumented) Allow(ctx context.Context, key string, limit ports.RateLimit, n int) (ports.RateDecision, error) {
 	start := time.Now()
-	d, err := i.next.Allow(ctx, key, limit, n)
+	rateDecision, err := i.next.Allow(ctx, key, limit, n)
 	i.duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(i.driver))
 	decision := DecisionDenied
 	switch {
@@ -70,9 +70,9 @@ func (i *Instrumented) Allow(ctx context.Context, key string, limit ports.RateLi
 		decision = DecisionInvalid
 	case err != nil:
 		decision = DecisionError
-	case d.Allowed:
+	case rateDecision.Allowed:
 		decision = DecisionAllowed
 	}
 	i.decisions.Add(ctx, 1, metric.WithAttributes(i.driver, attribute.String("decision", decision)))
-	return d, err //nolint:wrapcheck // a transparent decorator
+	return rateDecision, err //nolint:wrapcheck // a transparent decorator
 }
