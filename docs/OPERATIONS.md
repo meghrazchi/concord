@@ -74,7 +74,7 @@ Renaming a metric in Go therefore fails preflight until the rules and dashboards
 | `concord-mcp` | Tool availability 99.9% | Tool calls not failing with `INTERNAL` or `UNAVAILABLE` | `ConcordMCPToolAvailabilityBurn` → P2 |
 | `concord-worker` | Delivery availability 99.9% | Queue entries not ending `error`, `exhausted` or `rejected` | `ConcordDeliveryAvailabilityBurn` → P1 |
 | `concord-worker` | Transactional handoff 99% | Entries handed to the MTA within 5 s (the worker's stage; the 1 s end-to-end target is the core's) | `ConcordTransactionalHandoffLatencyBurn` → P1 |
-| `concord-core` | RPC availability 99.95% | RPCs not failing with `internal`, `unknown`, `unavailable` or `data_loss` (`rpc_server_duration_milliseconds`) | `ConcordCoreRPCAvailabilityBurn` → P1 |
+| `concord-core` | RPC availability 99.95% | RPCs not failing with `INTERNAL`, `UNKNOWN`, `UNAVAILABLE` or `DATA_LOSS` (`rpc_server_call_duration_seconds`) | `ConcordCoreRPCAvailabilityBurn` → P1 |
 | `concord-core` | SendMessage latency 99% | `SendMessage` answered within 35 ms | `ConcordSendMessageLatencyBurn` → P2 |
 | `concord-core` | Transactional end to end 99% | Accepted to the remote MTA within 1 s (`concord_tx_e2e_duration_seconds`) | `ConcordTransactionalE2ELatencyBurn` → P1 |
 | `concord-core` | Outbox relay 99.99% | Entries published before their attempts ran out | `ConcordOutboxRelayBurn` → P1 |

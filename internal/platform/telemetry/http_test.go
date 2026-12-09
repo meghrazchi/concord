@@ -148,15 +148,15 @@ func TestDeniedAttribute(t *testing.T) {
 		"method":                     {"http.server.request.duration", "http.request.method", false},
 		"scheme":                     {"http.server.request.duration", "url.scheme", false},
 		"status":                     {"http.server.request.duration", "http.response.status_code", false},
-		"rpc method":                 {"rpc.server.duration", "rpc.method", false},
-		"connect code":               {"rpc.server.duration", "rpc.connect_rpc.error_code", false},
+		"rpc method":                 {"rpc.server.call.duration", "rpc.method", false},
+		"connect code":               {"rpc.server.call.duration", "rpc.response.status_code", false},
 		"policy type":                {"concord_tls_rpt_failure_total", "policy_type", false},
 		"raw path":                   {"http.server.request.duration", "url.path", true},
 		"full url":                   {"http.client.request.duration", "url.full", true},
 		"user agent":                 {"http.server.request.duration", "user_agent.original", true},
 		"host header":                {"http.server.request.duration", "server.address", true},
 		"port":                       {"http.server.request.duration", "server.port", true},
-		"peer":                       {"rpc.server.duration", "net.peer.name", true},
+		"peer":                       {"rpc.server.call.duration", "network.peer.address", true},
 		"client address":             {"http.server.request.duration", "client.address", true},
 		"email":                      {"concord_x_total", "email", true},
 		"recipient domain":           {"concord_x_total", "recipient_domain", true},
@@ -283,10 +283,11 @@ func TestConnectInterceptorsRecordRPCMetrics(t *testing.T) {
 	require.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
 
 	body := scrape(t, provider.MetricsHandler())
-	srvLines := strings.Join(series(body, "rpc_server_duration_milliseconds_bucket"), "\n")
-	assert.Contains(t, srvLines, `rpc_method="GetUsage"`)
-	assert.Contains(t, srvLines, `rpc_service="concord.core.v1.UsageService"`)
-	assert.Contains(t, srvLines, `le="35"`, "the 35 ms send latency SLO has a bucket")
-	assert.Contains(t, body, "rpc_client_duration_milliseconds_bucket")
-	assert.NotContains(t, strings.Join(series(body, "rpc_"), "\n"), "net_peer", "peer addresses are dropped")
+	serverLines := strings.Join(series(body, "rpc_server_call_duration_seconds_bucket"), "\n")
+	assert.Contains(t, serverLines, `rpc_method="concord.core.v1.UsageService/GetUsage"`)
+	assert.Contains(t, serverLines, `rpc_response_status_code="UNIMPLEMENTED"`)
+	assert.Contains(t, serverLines, `le="0.035"`, "the 35 ms send latency SLO has a bucket")
+	clientLines := strings.Join(series(body, "rpc_client_call_duration_seconds_bucket"), "\n")
+	assert.Contains(t, clientLines, `le="0.035"`, "client RPC durations use the central buckets too")
+	assert.NotContains(t, strings.Join(series(body, "rpc_"), "\n"), "peer", "peer addresses are dropped")
 }

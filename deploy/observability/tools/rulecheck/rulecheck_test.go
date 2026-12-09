@@ -106,8 +106,7 @@ func TestScanCode(t *testing.T) {
 		"concord_sized_bytes_bucket", "concord_inflight", "concord_listed",
 		"concord_wait_ms_milliseconds_bucket", "concord_items_bucket", "concord_share_ratio",
 		"http_server_request_duration_seconds_bucket", "http_server_request_body_size_bytes_bucket",
-		"rpc_server_duration_milliseconds_count", "rpc_client_response_size_bytes_sum",
-		"rpc_server_requests_per_rpc_bucket",
+		"rpc_server_call_duration_seconds_count", "rpc_client_call_duration_seconds_bucket",
 	} {
 		if _, ok := inv.Lookup(name); !ok {
 			t.Errorf("Lookup(%q) = false, want an exported series", name)
@@ -115,7 +114,8 @@ func TestScanCode(t *testing.T) {
 	}
 	for _, name := range []string{
 		"concord_sends_total_total", "concord_wait_seconds", "concord_only_in_tests_total", "concord_sized_bucket",
-		"rpc_server_requests_per_rpc_ratio_bucket", "http.server.request.duration_bucket",
+		"rpc_server_requests_per_rpc_bucket", "rpc_server_duration_milliseconds_count",
+		"http.server.request.duration_bucket",
 	} {
 		if _, ok := inv.Lookup(name); ok {
 			t.Errorf("Lookup(%q) = true, want not exported", name)
@@ -130,8 +130,8 @@ func TestScanCode(t *testing.T) {
 		"concord_items":                  DefaultBuckets,
 		"http.server.request.duration":   semconvHTTPDuration,
 		"http.server.response.body.size": {64, 1024, 4096},
-		"rpc.server.duration":            {5, 35, 1000, 2500},
-		"rpc.client.requests_per_rpc":    DefaultBuckets,
+		"rpc.server.call.duration":       {0.005, 0.035, 1, 2.5},
+		"rpc.client.call.duration":       {0.005, 0.035, 1, 2.5},
 	} {
 		if got := inv.Instruments[name].Buckets; !slices.Equal(got, want) {
 			t.Errorf("%s buckets = %v, want %v", name, got, want)
@@ -198,7 +198,7 @@ func TestCheck(t *testing.T) {
 		{name: "metric only in tests", rules: alert("A", `rate(concord_only_in_tests_total[5m]) > 0`, goodLabels, goodAnn("ok.md")), want: []string{"concord_only_in_tests_total is not exported"}},
 		{name: "counter without _total", rules: alert("A", `rate(concord_bare[5m]) > 0`, goodLabels, goodAnn("ok.md")), want: []string{"concord_bare is not exported"}},
 		{name: "bucket the histogram lacks", rules: alert("A", `rate(concord_wait_seconds_bucket{le="5"}[5m]) > 0`, goodLabels, goodAnn("ok.md")), want: []string{`le="5"`}},
-		{name: "central bucket", rules: alert("A", `rate(concord_wait_seconds_bucket{le="0.035"}[5m]) > 0 and rate(rpc_server_duration_milliseconds_bucket{le="35"}[5m]) > 0`, goodLabels, goodAnn("ok.md"))},
+		{name: "central bucket", rules: alert("A", `rate(concord_wait_seconds_bucket{le="0.035"}[5m]) > 0 and rate(rpc_server_call_duration_seconds_bucket{le="0.035"}[5m]) > 0`, goodLabels, goodAnn("ok.md"))},
 		{name: "library bucket the semconv advice lacks", rules: alert("A", `rate(http_server_request_duration_seconds_bucket{le="0.035"}[5m]) > 0`, goodLabels, goodAnn("ok.md")), want: []string{`le="0.035"`}},
 		{name: "invalid PromQL", rules: alert("A", `sum(rate(concord_sends_total[5m])`, goodLabels, goodAnn("ok.md")), want: []string{"invalid PromQL"}},
 		{name: "selector without a name", rules: alert("A", `{job="x"} == 0`, goodLabels, goodAnn("ok.md")), want: []string{"has no metric name"}},
