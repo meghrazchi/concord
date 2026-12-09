@@ -8,8 +8,8 @@
 | :--- | :--- | :--- | :--- |
 | [`ci.yml`](../.github/workflows/ci.yml) | PR, merge queue, push `main` and `develop` | `gitflow` (PRs into `main`), `changes`, `lint`, `proto`, `migrations`, `test`, `integration`, `fuzz-smoke`, `build`, `helm`, `web` | ✔ (all but `web` when unchanged) |
 | [`security.yml`](../.github/workflows/security.yml) | PR, push, nightly | `codeql`, `govulncheck` (every Go module, `scripts/check-vulns.sh`), `gitleaks`, `trivy`, `dependency-review`, `scorecard` (weekly) | ✔ codeql, govulncheck, gitleaks |
-| [`e2e.yml`](../.github/workflows/e2e.yml) | merge queue, nightly, manual | `e2e` (compose stack + Go e2e suite), `load-smoke` (k6) | ✔ in merge queue |
-| [`nightly.yml`](../.github/workflows/nightly.yml) | cron | long fuzzing, mutation testing, full k6 | — (opens issue on failure) |
+| [`e2e.yml`](../.github/workflows/e2e.yml) | PRs touching `deploy/compose`, `test/e2e`, `test/load`, merge queue, nightly, manual | `e2e` (compose stack + Go e2e suite; fails instead of skipping in CI), `load-smoke` (k6 with the send SLO as thresholds) | ✔ in merge queue |
+| [`nightly.yml`](../.github/workflows/nightly.yml) | cron, PRs touching it (short run) | long fuzzing, mutation testing, full k6 (`make load`) | — (opens issue on failure) |
 | [`release.yml`](../.github/workflows/release.yml) | push `main` (a merged `release/*` or `hotfix/*`) | `tag` (annotated `vX.Y.Z` + GitHub release from `VERSION` and `CHANGELOG.md`), `back-merge` (PR into `develop`), `images` (ko + cosign + SBOM + provenance), `cli` (GoReleaser), then calls `deploy.yml` | — |
 | [`deploy.yml`](../.github/workflows/deploy.yml) | called by `release.yml`, manual (`workflow_dispatch`) | `staging` (digest bump PR + gates), `production` (approval) | — |
 | [`dns.yml`](../.github/workflows/dns.yml) | PR / push touching `deploy/dns/**`, `deploy/infra/envs/**` or the egress inventory | `check` (offline); `preview`, `push` when `vars.DNS_ENABLED` | ✔ check |
@@ -20,7 +20,7 @@ Dependabot (`.github/dependabot.yml`) opens update pull requests against `develo
 
 ## Repository settings (managed as code)
 
-Repository settings, branch rulesets, and environments are managed by OpenTofu (`deploy/infra/github/`, `integrations/github` provider), so they are reviewable and reproducible:
+Repository settings, branch rulesets, and environments are to be managed by OpenTofu (`deploy/infra/github/`, `integrations/github` provider), so they are reviewable and reproducible. That module is not written yet; until it is, apply the settings below by hand ([GIT_FLOW.md §7](./GIT_FLOW.md#7-repository-settings-to-apply-once)):
 
 - Ruleset on `main`: PRs required, 1 approving review + CODEOWNERS, linear history, merge queue, signed commits, required checks listed above.
 - Environments: `staging` (no reviewers), `production` (required reviewers, wait timer 5 min, only the `main` branch), `dns-prod`, `infra-prod`.
@@ -53,4 +53,4 @@ Concord uses **git flow** with Semantic Versioning ([docs/GIT_FLOW.md](./GIT_FLO
 - CI runs on pull requests and on pushes to `main` and `develop`.
 - Only `release/X.Y.Z` and `hotfix/X.Y.Z` branches may target `main`; the `gitflow` job checks the branch name, `VERSION`, tag order, and `CHANGELOG.md`.
 - Merging a release or hotfix into `main` makes `release.yml` create the annotated tag `vX.Y.Z` and the GitHub release, build and sign images and `concordctl` binaries (GoReleaser, SBOM, provenance) **in the same run**, open the back-merge PR into `develop`, and call `deploy.yml` when `DEPLOY_ENABLED` is set.
-- Environment-dependent jobs (`e2e`, `deliverability`, `deploy`, nightly load) stay switched off until the repository variables `E2E_ENABLED`, `DELIVERABILITY_ENABLED`, and `DEPLOY_ENABLED` are set to `true`, so scheduled runs do not fail before the environment exists.
+- Environment-dependent jobs (`deliverability`, `deploy`) stay switched off until the repository variables `DELIVERABILITY_ENABLED` and `DEPLOY_ENABLED` are set to `true`, so scheduled runs do not fail before the environment exists. The e2e and load jobs need no environment (they boot `deploy/compose`) and always run.

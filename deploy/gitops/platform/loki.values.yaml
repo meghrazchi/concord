@@ -1,0 +1,210 @@
+# Grafana Loki (ADR-024) in simple scalable mode: three write, read and
+# backend replicas (replication factor 3), chunks and index in the
+# concord-loki bucket of SeaweedFS. The OpenTelemetry gateway sends the
+# redacted logs to loki-gateway.monitoring/otlp
+# (deploy/observability/collector/gateway.yaml); Grafana reads through the
+# same Service. scripts/helm-lint.sh fails when either address names no
+# rendered Service.
+#
+# Logs are kept 30 days (docs/COMPLIANCE.md §3): the compactor deletes older
+# chunks; the bucket's TTL in seaweedfs.values.yaml is the backstop.
+deploymentMode: SimpleScalable
+fullnameOverride: loki
+
+loki:
+  # One tenant: the collector sends no X-Scope-OrgID.
+  auth_enabled: false
+  schemaConfig:
+    configs:
+      - from: "2026-12-01"
+        store: tsdb
+        object_store: s3
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  storage:
+    type: s3
+    bucketNames:
+      chunks: concord-loki
+      ruler: concord-loki
+      admin: concord-loki
+    s3:
+      # The filers' S3 port over HTTPS, with the certificate of the
+      # concord-internal CA (SSL_CERT_DIR below).
+      endpoint: seaweedfs-filer.concord-data.svc:8443
+      region: us-east-1
+      s3ForcePathStyle: true
+      insecure: false
+      # From the loki-s3 Secret (ExternalSecret of OpenBao
+      # concord/monitoring/loki-s3), expanded at start (-config.expand-env).
+      accessKeyId: ${LOKI_S3_ACCESS_KEY_ID}
+      secretAccessKey: ${LOKI_S3_SECRET_ACCESS_KEY}
+  limits_config:
+    retention_period: 720h
+    reject_old_samples: true
+    reject_old_samples_max_age: 168h
+    max_cache_freshness_per_query: 10m
+    split_queries_by_interval: 15m
+    query_timeout: 300s
+    volume_enabled: true
+    allow_structured_metadata: true
+  compactor:
+    retention_enabled: true
+    delete_request_store: s3
+    working_directory: /var/loki/compactor
+  # No usage reports to Grafana Labs.
+  analytics:
+    reporting_enabled: false
+  ingester:
+    chunk_encoding: snappy
+
+# The three targets of simple scalable mode. Each reads the S3 credentials
+# from the loki-s3 Secret and trusts the concord-internal CA.
+write:
+  replicas: 3
+  extraArgs: [-config.expand-env=true]
+  extraEnv:
+    - {name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/concord-ca}
+  extraEnvFrom:
+    - secretRef: {name: loki-s3}
+  extraVolumes:
+    - name: concord-ca
+      configMap: {name: concord-internal-ca}
+  extraVolumeMounts:
+    - {name: concord-ca, mountPath: /etc/concord-ca, readOnly: true}
+  persistence:
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels: {app.kubernetes.io/name: loki, app.kubernetes.io/component: write}
+read:
+  replicas: 3
+  extraArgs: [-config.expand-env=true]
+  extraEnv:
+    - {name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/concord-ca}
+  extraEnvFrom:
+    - secretRef: {name: loki-s3}
+  extraVolumes:
+    - name: concord-ca
+      configMap: {name: concord-internal-ca}
+  extraVolumeMounts:
+    - {name: concord-ca, mountPath: /etc/concord-ca, readOnly: true}
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels: {app.kubernetes.io/name: loki, app.kubernetes.io/component: read}
+backend:
+  replicas: 3
+  extraArgs: [-config.expand-env=true]
+  extraEnv:
+    - {name: SSL_CERT_DIR, value: /etc/ssl/certs:/etc/concord-ca}
+  extraEnvFrom:
+    - secretRef: {name: loki-s3}
+  extraVolumes:
+    - name: concord-ca
+      configMap: {name: concord-internal-ca}
+  extraVolumeMounts:
+    - {name: concord-ca, mountPath: /etc/concord-ca, readOnly: true}
+  persistence:
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels: {app.kubernetes.io/name: loki, app.kubernetes.io/component: backend}
+
+# nginx in front of the write and read paths (loki-gateway:80). Internal
+# only: no Ingress.
+gateway:
+  enabled: true
+  replicas: 2
+  verboseLogging: false
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: loki, app.kubernetes.io/component: gateway}
+
+# Off: the other deployment modes' components, the memcached caches (sized
+# for far larger installations), the canary DaemonSet and the test pod.
+singleBinary:
+  replicas: 0
+ingester:
+  replicas: 0
+querier:
+  replicas: 0
+queryFrontend:
+  replicas: 0
+queryScheduler:
+  replicas: 0
+distributor:
+  replicas: 0
+compactor:
+  replicas: 0
+indexGateway:
+  replicas: 0
+bloomGateway:
+  replicas: 0
+bloomPlanner:
+  replicas: 0
+bloomBuilder:
+  replicas: 0
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+
+# vmagent scrapes Loki through a ServiceMonitor (converted by the
+# VictoriaMetrics operator); no rules or dashboards of the chart.
+monitoring:
+  serviceMonitor:
+    enabled: true
+  selfMonitoring:
+    enabled: false
+  rules:
+    enabled: false
+  dashboards:
+    enabled: false
+# No alerting or recording rules from ConfigMaps: alerts are vmalert's.
+sidecar:
+  rules:
+    enabled: false

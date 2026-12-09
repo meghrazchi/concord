@@ -147,7 +147,7 @@ var roleScopes = map[Role][]Scope{
 	RoleDeveloper: {
 		ScopeSendTx, ScopeSendRead, ScopeTemplateWrite, ScopeDNSRead, ScopeDNSWrite, ScopeAnalyticsRead,
 		ScopeSuppressionRead, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeWebhookRead, ScopeWebhookWrite,
-		ScopeMemberRead, ScopeUsageRead,
+		ScopeMemberRead, ScopeUsageRead, ScopeInboxRead, ScopeInboxWrite,
 	},
 	RoleMarketer: {
 		ScopeSendMkt, ScopeSendRead, ScopeTemplateWrite, ScopeCampaignDraft, ScopeAnalyticsRead,

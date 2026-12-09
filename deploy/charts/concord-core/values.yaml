@@ -239,6 +239,10 @@ secretEnv:
   CONCORD_REPORTS_TOKEN:
     secretName: concord-core-service-tokens
     key: reports
+  # InboxSyncService token of concord-inbox (docs/INBOX.md).
+  CONCORD_INBOX_TOKEN:
+    secretName: concord-core-service-tokens
+    key: inbox
   # Signed VERP return paths (newest first; docs/OPERATIONS.md).
   CONCORD_VERP_SECRETS:
     secretName: concord-core-keyrings
@@ -299,7 +303,7 @@ externalSecrets:
       keys: {keks: keks}
     concord-core-service-tokens:
       remoteKey: concord/shared/service-tokens
-      keys: {worker: worker, console: console, edge: edge, reports: reports}
+      keys: {worker: worker, console: console, edge: edge, reports: reports, inbox: inbox}
     concord-core-keyrings:
       remoteKey: concord/core/keyrings
       keys: {verp: verp, unsubscribe: unsubscribe, reports: reports}
@@ -428,6 +432,8 @@ networkPolicy:
     - app: concord-mcp
     - app: concord-smtp
     - app: concord-worker
+    - app: concord-inbox
+    - app: concord-inbox-reconciler
   # DNS (kube-system) is always allowed. The core reaches its data stores,
   # OpenBao, KumoMTA, the OTLP collector, and HTTPS on the internet for DNS
   # provider APIs and customer webhooks (never cluster or metadata ranges).
@@ -460,3 +466,5 @@ authorizationPolicy:
     - name: concord-mcp
     - name: concord-smtp
     - name: concord-worker
+    - name: concord-inbox
+    - name: concord-inbox-reconciler

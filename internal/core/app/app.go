@@ -285,6 +285,8 @@ type Config struct {
 	ReputationEnv
 	// FeedbackEnv holds the report ingestion and DNS blocklist settings.
 	FeedbackEnv
+	// InboxEnv holds the inbox settings.
+	InboxEnv
 	// ContentEnv holds the content lint and spam score settings.
 	ContentEnv
 
@@ -736,6 +738,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateContent()...)
 	errs = append(errs, c.validateOAuth()...)
 	errs = append(errs, c.validateFeedback()...)
+	errs = append(errs, c.validateInbox()...)
 	return errors.Join(errs...)
 }
 

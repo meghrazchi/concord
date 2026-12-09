@@ -11,7 +11,7 @@ FUZZTIME     ?= 30s
 TIMEOUT      ?= 120s
 ENV          ?= dev
 VERSION      ?= $(shell git describe --tags --always --dirty)
-COMPOSE      := docker compose -f deploy/compose/compose.yaml $(if $(E2E),-f deploy/compose/compose.e2e.yaml,) $(if $(KUMO),-f deploy/compose/compose.kumomta.yaml,)
+COMPOSE      := docker compose -f deploy/compose/compose.yaml $(if $(KUMO),-f deploy/compose/compose.kumomta.yaml,)
 KO_DOCKER_REPO ?= ko.local
 export KO_DOCKER_REPO
 
@@ -110,7 +110,7 @@ cover:
 mutation:
 	@for p in $(MUTATION_PKGS); do \
 	  if [ -d "$$p" ]; then $(GREMLINS) unleash --config .gremlins.yaml $(MUTATION_FLAGS) ./$$p || exit 1; \
-	  else echo ">> mutation: $$p does not exist yet, skipping"; fi; \
+	  else echo ">> mutation: $$p does not exist" >&2; exit 1; fi; \
 	done
 
 ## images-local: build all service images into the local Docker daemon
@@ -136,13 +136,26 @@ compose-logs:
 compose-down:
 	$(COMPOSE) down -v --remove-orphans
 
-## e2e: end-to-end suite against the compose stack (with binary coverage)
-e2e:
-	go test -tags=e2e -count=1 -timeout=20m ./test/e2e/...
+# The compose stack's published ports and its public development seed key
+# (deploy/compose/compose.yaml); a variable set in the environment wins.
+COMPOSE_TARGET := CONCORD_E2E_API_URL=$${CONCORD_E2E_API_URL:-http://127.0.0.1:8080} \
+	CONCORD_E2E_MCP_URL=$${CONCORD_E2E_MCP_URL:-http://127.0.0.1:8081/mcp} \
+	CONCORD_E2E_SMTP_ADDR=$${CONCORD_E2E_SMTP_ADDR:-127.0.0.1:5870} \
+	CONCORD_E2E_MAILPIT_URL=$${CONCORD_E2E_MAILPIT_URL:-http://127.0.0.1:8025} \
+	CONCORD_E2E_DOMAIN=$${CONCORD_E2E_DOMAIN:-example.test} \
+	CONCORD_E2E_KEY=$${CONCORD_E2E_KEY:-concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa} # gitleaks:allow
 
-## load: k6 load test against local stack
+## e2e: end-to-end suite against the compose stack (make compose-up compose-wait first)
+e2e:
+	$(COMPOSE_TARGET) go test -tags=e2e -count=1 -timeout=20m ./test/e2e/...
+
+## load-smoke: short k6 run with SLO thresholds against the compose stack
+load-smoke:
+	$(COMPOSE_TARGET) k6 run test/load/smoke.js
+
+## load: longer k6 run against the compose stack
 load:
-	k6 run test/load/full.js
+	$(COMPOSE_TARGET) k6 run test/load/full.js
 
 ## helm-check: lint, render and validate every chart and environment (kubeconform, kyverno)
 helm-check:
@@ -192,5 +205,5 @@ dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
 .PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration fuzz cover mutation images-local dev \
-	compose-certs compose-up compose-wait compose-logs compose-down e2e load helm-check env-wiring policy-test verify-images \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load helm-check env-wiring policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

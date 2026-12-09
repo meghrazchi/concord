@@ -47,8 +47,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       res.writeHead(401).end();
       return;
     }
-    // De-duplicate on x-concord-event-id: delivery is at least once.
-    console.log("event", req.headers["x-concord-event-id"]);
+    // De-duplicate on x-concord-event-id: delivery is at least once. Header
+    // values come from the network: log the ID only when it is a plain token.
+    const eventId = String(req.headers["x-concord-event-id"] ?? "");
+    console.log("event", /^[A-Za-z0-9_-]{1,64}$/.test(eventId) ? eventId : "(invalid id)");
     res.writeHead(204).end();
   }).listen(8000);
 }

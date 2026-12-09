@@ -1,0 +1,2 @@
+# One scanner is enough in dev.
+replicaCount: 1

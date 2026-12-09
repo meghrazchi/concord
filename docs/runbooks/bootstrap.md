@@ -9,7 +9,7 @@ These steps are done once by a person ([PLAN.md §9](../../PLAN.md#9-day-0-steps
 | 1b | Second-provider account opened; port 25 and PTR control confirmed there | | | |
 | 2 | Floating IPv4s allocated for each pool; each one checked on Spamhaus, Talos, SenderScore, and with a test send to Outlook.com before acceptance | | | |
 | 3 | Platform domains registered; registrar lock on; DNSSEC signing switched on at the DNS provider and the DS record published at the registrar | | | |
-| 4 | GitHub organization created; 2FA enforced; `deploy/infra/github` applied | | | |
+| 4 | GitHub organization created; 2FA enforced; repository settings applied ([GIT_FLOW.md §7](../GIT_FLOW.md#7-repository-settings-to-apply-once)) | | | |
 | 5 | Hosting accounts and the seal OpenBao created; the OpenTofu state bucket and the GitHub OIDC trust created by `deploy/infra/bootstrap`; Talos snapshot uploaded | | | |
 | 6 | age keys generated and listed in `.sops.yaml`; Talos secrets bundle encrypted per environment; OpenBao recovery shares distributed to 5 holders (3 needed) | | | |
 | 7 | Seed mailboxes created at Gmail, Outlook.com, Yahoo, iCloud, GMX; app passwords stored in OpenBao | | | |

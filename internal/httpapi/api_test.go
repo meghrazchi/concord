@@ -737,7 +737,9 @@ func TestOpenAPIServed(t *testing.T) {
 
 func TestExtraMount(t *testing.T) {
 	t.Parallel()
+	var seen []string
 	tools := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Request-Id"))
 		_, _ = io.WriteString(w, "tools:"+r.URL.Path)
 	})
 	api, f := newAPI(t, func(o *httpapi.Options) { o.Extra = map[string]http.Handler{httpapi.ToolsPrefix: tools} })
@@ -747,6 +749,13 @@ func TestExtraMount(t *testing.T) {
 		assert.NotEmpty(t, w.Header().Get("X-Request-Id"))
 		assert.NotEmpty(t, w.Header().Get("RateLimit-Limit"))
 	}
+
+	// The mount reads the validated request ID, never the client's header.
+	seen = nil
+	w := do(t, api, reqSpec{method: "GET", path: "/v1/tools", headers: map[string]string{"X-Request-Id": "bad\nid"}})
+	require.Len(t, seen, 1)
+	assert.True(t, strings.HasPrefix(seen[0], "req_"), seen[0])
+	assert.Equal(t, w.Header().Get("X-Request-Id"), seen[0])
 	assert.Zero(t, f.callCount())
 
 	api, _ = newAPI(t, nil)

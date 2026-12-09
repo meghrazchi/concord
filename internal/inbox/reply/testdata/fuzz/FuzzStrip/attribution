@@ -1,0 +1,2 @@
+go test fuzz v1
+string("Thanks!\r\n\r\nOn Mon, 1 Dec 2026, Ana <ana@example.com> wrote:\r\n> old\r\n> older\r\n")

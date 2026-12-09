@@ -95,9 +95,18 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `deliverability.tls_summary` | `analytics:read` | read | `domain`, `days?` (1–400, default 30) | SMTP TLS report totals, failures by policy type and result type, per-day sessions; reporter names as **untrusted_content** |
 | `suppressions.check` | `suppression:read` | read | `email` | suppressed?, reason, since |
 | `usage.get` | `usage:read` | read | `from?`, `to?` (`YYYY-MM-DD`, ≤ 366 days), `stream?` | metered counters per UTC day and stream, totals |
+| `inbox.list_mailboxes` | `inbox:read` | read | `domain` (name or `dom_` ID), `limit?` (1–100), `cursor?` | the domain's mailboxes (address, quota, active, owner, provisioning `status` and `status_reason`), `next_cursor` |
+| `inbox.list_aliases` | `inbox:read` | read | `domain`, `limit?`, `cursor?` | aliases with their targets; `catch_all` marks the `*` alias |
+| `inbox.list_inbound_routes` | `inbox:read` | read | `domain`, `limit?`, `cursor?` | routes (pattern, webhook URL, `strip_replies`); never the signing secret |
+| `inbox.create_mailbox` | `inbox:write` | write | `domain`, `local_part`, `quota_bytes?` (1 MiB–1 TiB, default 10 GiB), `idempotency_key?` | the new mailbox (`status` `provisioning`); `ALREADY_EXISTS` when the address is taken, `INVALID_ARGUMENT` when inbound mail is not enabled on the domain |
+| `inbox.create_alias` | `inbox:write` | write | `domain`, `local_part` (`*` for the catch-all), `targets[]` (1–20 of the organization's mailboxes), `confirm?`, `idempotency_key?` | the new alias. A catch-all (`*`) needs the user's confirmation: it captures every unknown address of the domain |
 | `campaigns.create_draft` | `campaign:draft` | write | `name`, `template_slug`, `audience_id` | `campaign_id` (requires human approval in console to send) |
 
-Schemas are generated from `proto/concord/core/v1` and checked as golden files in CI.
+Schemas are written by hand in `internal/tools` and checked as golden files (`internal/tools/testdata`) in CI. Deriving them from `proto/concord/core/v1` is planned (PLAN.md Phase 5).
+
+The `inbox.*` tools resolve a domain name through the DNS service, which needs `dns:read`; a token with only the `inbox` scopes passes the `dom_` ID instead.
+
+Inbound routes can be listed but not created or deleted by an agent. A route posts every matching message, with its full text and attachments, to any public HTTPS URL, so an agent that could create one (for example after reading a prompt-injected email) could forward a domain's mail to an attacker. Deleting a route silently stops delivery to the application that relies on it. Both stay with people: the REST API, the SDK and the console ([API.md §4](./API.md#inbound-routes)).
 
 ## 4. Safety model
 
@@ -107,7 +116,7 @@ Schemas are generated from `proto/concord/core/v1` and checked as golden files i
 4. **Prompt-injection hygiene:** email content, and any text from external reports (DMARC and TLS-RPT reporter names), is returned as plain text inside an `untrusted_content` field, with a note telling the model not to follow instructions in it. Length is capped and HTML stripped. Send tools only accept explicit recipients from arguments, never "reply to whoever is in this email" style indirection.
 5. **Same policy as every other path:** all sends pass the Mail Core gates in [DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking).
 6. **Audit:** every tool call is written to `audit_logs` (`actor_type = mcp_token`, the key's ID or the OAuth grant's `ogr_` ID, tool, argument hash, result code) and is visible in the console.
-7. **Elicitation:** for MCP clients that support it, `send.transactional` to more than 10 recipients and `domains.apply_dns` with `dry_run: false` ask the user for confirmation before executing (other clients must pass `"confirm": true` after asking).
+7. **Elicitation:** for MCP clients that support it, `send.transactional` to more than 10 recipients, `domains.apply_dns` with `dry_run: false` and `inbox.create_alias` for the catch-all (`*`) ask the user for confirmation before executing (other clients must pass `"confirm": true` after asking).
 
 ## 5. Errors
 

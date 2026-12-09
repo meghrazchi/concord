@@ -195,6 +195,38 @@ platform:
     repoURL: https://meilisearch.github.io/meilisearch-kubernetes
     chart: meilisearch
     version: 0.42.0
+  # The backends of deploy/observability (ADR-024): VictoriaMetrics (the
+  # operator, a replicated VMCluster, vmagent, vmalert, Alertmanager and
+  # kube-state-metrics), Loki and Tempo on the SeaweedFS buckets, and
+  # Grafana with the committed dashboards. They follow concord-observability
+  # (wave -25: their Secrets, NetworkPolicies and dashboard ConfigMaps) and
+  # precede the collectors that write to them.
+  victoria-metrics:
+    wave: -22
+    namespace: monitoring
+    repoURL: https://victoriametrics.github.io/helm-charts
+    chart: victoria-metrics-k8s-stack
+    version: 0.100.1
+  loki:
+    wave: -22
+    namespace: monitoring
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: loki
+    version: 21.6.6
+  # Held on the 2.x chart line (Tempo 2.10): Tempo 3 needs a Kafka-compatible
+  # broker (tempo.values.yaml).
+  tempo:
+    wave: -22
+    namespace: monitoring
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: tempo-distributed
+    version: 2.26.2
+  grafana:
+    wave: -20
+    namespace: monitoring
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: grafana
+    version: 14.7.1
   # OpenTelemetry Collector agent and gateway running the committed
   # configs of deploy/observability/collector (concord-observability holds
   # their ConfigMaps), and the prober of the synthetic Probes.
@@ -254,6 +286,17 @@ concord:
     wave: 1
   concord-mcp:
     wave: 2
+  # The scanner of the core's attachments and the inbox's MTA hook
+  # (concord-data, next to the other data services). The core and the
+  # inbox fail closed without it, so it syncs before them.
+  clamav:
+    wave: -28
+    namespace: concord-data
+    project: platform
+  # The MTA hook and the reconciler of the Stalwart mailboxes. Enable it
+  # with Stalwart: without it the reconciler only reports errors.
+  concord-inbox:
+    wave: 1
 
 # Per environment: which entries above are on (name: true), so a new
 # component is never deployed to an environment by accident.
@@ -268,3 +311,5 @@ valueFiles:
   concord-smtp: [concord-smtp.values.yaml]
   concord-worker: [concord-worker.values.yaml]
   concord-mcp: [concord-mcp.values.yaml]
+  clamav: [clamav.values.yaml]
+  concord-inbox: [concord-inbox.values.yaml]

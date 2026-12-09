@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -338,18 +339,22 @@ func TestIdempotency(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// blockingEvaluator parks the first evaluation until released.
+// blockingEvaluator parks the first evaluation until released. The first
+// call always parks (a non-blocking signal would be dropped whenever the
+// call arrives before the test waits for it, and the test would hang).
 type blockingEvaluator struct {
 	inner   message.Evaluator
+	once    sync.Once
 	entered chan struct{}
 	release chan struct{}
 }
 
 func (b *blockingEvaluator) Evaluate(ctx context.Context, in policy.Input) (policy.Decision, error) {
-	select {
-	case b.entered <- struct{}{}:
+	first := false
+	b.once.Do(func() { first = true })
+	if first {
+		close(b.entered)
 		<-b.release
-	default:
 	}
 	return b.inner.Evaluate(ctx, in)
 }
@@ -364,7 +369,11 @@ func TestIdempotencyInProgress(t *testing.T) {
 		_, err := f.svc.SendMessage(ctxA(t), request())
 		done <- err
 	}()
-	<-be.entered
+	select {
+	case <-be.entered:
+	case err := <-done:
+		t.Fatalf("the first send finished without reaching the evaluator: %v", err)
+	}
 	_, err := f.svc.SendMessage(ctxA(t), request())
 	requireReason(t, err, reason.Unavailable)
 	var rej *model.RejectionError

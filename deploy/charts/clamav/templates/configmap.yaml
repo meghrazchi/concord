@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "clamav.labels" . | nindent 4 }}
+data:
+  # clamd: TCP only, logs to stdout, no pid or socket file (read-only root).
+  clamd.conf: |
+    Foreground yes
+    LogTime yes
+    DatabaseDirectory /var/lib/clamav
+    TemporaryDirectory /tmp
+    TCPSocket {{ .Values.port }}
+    TCPAddr 0.0.0.0
+    MaxConnectionQueueLength 64
+    MaxThreads {{ .Values.clamd.maxThreads }}
+    StreamMaxLength {{ .Values.clamd.streamMaxLength }}
+    MaxScanSize {{ .Values.clamd.maxScanSize }}
+    MaxFileSize {{ .Values.clamd.maxFileSize }}
+    MaxRecursion 16
+    MaxFiles 10000
+    AlertExceedsMax yes
+    ConcurrentDatabaseReload {{ ternary "yes" "no" .Values.clamd.concurrentDatabaseReload }}
+    SelfCheck 600
+  # The address freshclam notifies after an update, and the probes use.
+  client.conf: |
+    TCPSocket {{ .Values.port }}
+    TCPAddr 127.0.0.1
+  # freshclam: the database is tested by clamd's own reload, which keeps
+  # the old engine when a new one fails to load.
+  freshclam.conf: |
+    Foreground yes
+    LogTime yes
+    DatabaseDirectory /var/lib/clamav
+    DatabaseMirror {{ .Values.freshclam.mirror }}
+    ScriptedUpdates yes
+    TestDatabases no
+    Checks {{ .Values.freshclam.checks }}
+    NotifyClamd /etc/clamav-concord/client.conf
+  # The first download, before clamd starts (no clamd to notify yet).
+  freshclam-init.conf: |
+    Foreground yes
+    LogTime yes
+    DatabaseDirectory /var/lib/clamav
+    DatabaseMirror {{ .Values.freshclam.mirror }}
+    ScriptedUpdates yes
+    TestDatabases no

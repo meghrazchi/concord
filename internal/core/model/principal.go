@@ -42,6 +42,12 @@ const (
 	ScopeMemberWrite Scope = "member:write"
 	// ScopeUsageRead allows reading the organization's metered usage.
 	ScopeUsageRead Scope = "usage:read"
+	// ScopeInboxRead allows reading a domain's inbound settings, mailboxes,
+	// aliases and inbound routes.
+	ScopeInboxRead Scope = "inbox:read"
+	// ScopeInboxWrite allows enabling inbound mail and creating, changing
+	// and deleting mailboxes, aliases and inbound routes.
+	ScopeInboxWrite Scope = "inbox:write"
 )
 
 var allScopes = []Scope{
@@ -49,6 +55,7 @@ var allScopes = []Scope{
 	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeUsageRead,
+	ScopeInboxRead, ScopeInboxWrite,
 }
 
 // AllScopes returns every known scope (a copy).

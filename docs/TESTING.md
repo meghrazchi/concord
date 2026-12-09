@@ -10,9 +10,9 @@
 | `make test` | `go test -race -shuffle=on -count=1 -coverprofile=… ./...` (unit only, `-short`) |
 | `make test-integration` | `go test -tags=integration -race ./...` (testcontainers; needs Docker) |
 | `make fuzz FUZZTIME=30s` | Runs every `Fuzz*` target for `FUZZTIME` |
-| `make e2e` | Boots `deploy/compose`, runs `test/e2e` with binary coverage (`GOCOVERDIR`) |
-| `make cover` | Merges unit + integration + e2e coverage and enforces `.testcoverage.yml` |
-| `make load` | k6 scenarios in `test/load` against the local stack |
+| `make e2e` | Runs `test/e2e` against the compose stack (`make images-local compose-up compose-wait` first); its ports and dev seed key are the defaults |
+| `make cover` | Merges the unit and integration profiles (`*.cov`) and enforces `.testcoverage.yml` |
+| `make load-smoke` / `make load` | k6 send-path scenarios in `test/load` against the compose stack, failing on an SLO breach (`LOAD_RATE`, `LOAD_DURATION` tune `make load`) |
 | `make mutation` | gremlins on policy and tenancy packages |
 
 ## 2. Conventions
@@ -42,14 +42,18 @@
 
 | Scope | Threshold |
 | :--- | :--- |
-| Total (merged unit + integration + e2e) | **≥ 85%** |
-| `internal/core/policy/**`, `internal/core/tenancy/**`, `internal/platform/crypto/**`, `internal/smtpd/**` | **≥ 95%** per package |
+| Total (merged unit + integration) | **≥ 85%** |
+| `internal/core/policy/**`, `internal/core/tenancy/**`, `internal/core/keys/local`, `internal/core/blob/envelope`, `internal/smtpd/**` | **≥ 95%** per package |
 | Any other package | ≥ 75% per package |
 | PR diff | Total may not drop > 0.5% vs `main` |
 
 Excluded: `gen/**`, `**/mocks/**`, `cmd/**/main.go`, `**/*_string.go`.
 
 ## 5. End-to-end scenarios (`test/e2e`)
+
+Built (`TestEveryEntryPointDelivers`, against the compose stack): one message each through REST `POST /v1/send/transactional`, the REST tool call `send_transactional:invoke`, MCP over Streamable HTTP, and SMTP submission (STARTTLS + AUTH), each found in Mailpit with its headers.
+
+Planned (the target suite):
 
 1. Create org → add domain (test zone on PowerDNS) → automatic DNS publish → domain `active`.
 2. Send via REST → received in Mailpit → `go-msgauth` verifies DKIM (RSA + Ed25519) and DMARC alignment.

@@ -316,3 +316,25 @@ func TestRedactionOfAnyInGroupsAndWith(t *testing.T) {
 	assert.NotContains(t, out, subjectMarker)
 	assert.Contains(t, out, "concord.core.v1.SendMessageRequest")
 }
+
+// TestNewKeepsUntrustedValuesOnOneLine is the log-injection guard: a value
+// holding newlines or JSON (a sender-chosen domain, a scanner reply) stays a
+// single escaped string, so it can neither start a record nor add a field.
+func TestNewKeepsUntrustedValuesOnOneLine(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	l := logging.New(&buf, logging.Options{Level: slog.LevelInfo})
+	forged := "a.test\n{\"level\":\"ERROR\",\"msg\":\"forged\"}\r\n\"admin\":true"
+	l.Info("received", "domain", forged)
+	assert.Equal(t, 1, strings.Count(buf.String(), "\n"), buf.String())
+	m := decode(t, &buf)
+	assert.Equal(t, forged, m["domain"])
+	assert.NotContains(t, m, "admin")
+	assert.Equal(t, "received", m["msg"])
+}
+
+func TestLine(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "a.test{x}", logging.Line("a.test\r\n{x}\n"))
+	assert.Equal(t, "plain", logging.Line("plain"))
+}

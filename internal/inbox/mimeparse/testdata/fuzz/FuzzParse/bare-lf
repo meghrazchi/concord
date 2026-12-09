@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("Subject: x\nContent-Type: text/html\n\n<b>hi</b>")

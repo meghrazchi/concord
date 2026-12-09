@@ -1,6 +1,86 @@
-# The collectors' flows in the monitoring namespace. The services' own
-# policies (concord-lib) allow their egress to the agent on 4317 and the
-# monitoring namespace's scrape of their admin port.
+# The flows of the monitoring namespace. Everything is denied unless a policy
+# below allows it; each component gets exactly its own callers and
+# destinations:
+#
+#   Concord pods -OTLP-> otel-agent -> otel-gateway -> loki-gateway -> loki
+#                                                   \-> tempo-distributor -> tempo
+#   loki, tempo -S3 over HTTPS-> seaweedfs-filer.concord-data:8443
+#   vmagent -scrape-> every pod here, the services' admin port, the kubelets,
+#                     exporters in the platform and data namespaces
+#   vmagent, vmalert -> vminsert -> vmstorage <- vmselect <- vmalert, Grafana,
+#                       KEDA and Argo Rollouts (platform namespace)
+#   vmalert -> Alertmanager -> receivers (HTTPS out)
+#   Grafana -> vmselect, loki-gateway, tempo-query-frontend, Alertmanager
+#
+# The services' own policies (concord-lib) allow their egress to the agent and
+# the monitoring namespace's scrape of their admin port. Pod labels: the
+# VictoriaMetrics operator labels its pods app.kubernetes.io/name=<component>
+# (vmagent, vmalert, vmalertmanager, vminsert, vmselect, vmstorage); the
+# charts use their own names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Every pod resolves names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+# vmagent scrapes every pod of this namespace, on whatever port its chart
+# exposes metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: scrape
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmagent
+---
+# The pods that talk to the Kubernetes API: the operator, vmagent's service
+# discovery, the config reloaders of vmalert and Alertmanager, Grafana's
+# dashboard sidecar, kube-state-metrics and the agent (k8s_attributes, the
+# gateway resolver). The API server is not a pod, so the rule is by port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubernetes-api
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [victoria-metrics-operator, vmagent, vmalert, vmalertmanager, grafana, kube-state-metrics, otel-agent]
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - {port: 443, protocol: TCP}
+        - {port: 6443, protocol: TCP}
+---
+# --- OpenTelemetry collectors and the prober ---------------------------------
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -19,12 +99,6 @@ spec:
       ports:
         - {port: 4317, protocol: TCP}
         - {port: 4318, protocol: TCP}
-    # Its own metrics and health, from the monitoring namespace.
-    - from:
-        - podSelector: {}
-      ports:
-        - {port: 8888, protocol: TCP}
-        - {port: 13133, protocol: TCP}
   egress:
     - to:
         - podSelector:
@@ -32,20 +106,6 @@ spec:
               app.kubernetes.io/name: otel-gateway
       ports:
         - {port: 4317, protocol: TCP}
-    # The Kubernetes API (k8s_attributes, the gateway resolver).
-    - ports:
-        - {port: 443, protocol: TCP}
-        - {port: 6443, protocol: TCP}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -63,27 +123,26 @@ spec:
               app.kubernetes.io/name: otel-agent
       ports:
         - {port: 4317, protocol: TCP}
-    - from:
-        - podSelector: {}
-      ports:
-        - {port: 8888, protocol: TCP}
-        - {port: 13133, protocol: TCP}
   egress:
-    # Tempo and Loki in this namespace.
+    # Logs to the Loki gateway (OTLP over HTTP).
     - to:
-        - podSelector: {}
-    - to:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/component: gateway
       ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
+        - {port: 8080, protocol: TCP}
+    # Traces to the Tempo distributors (OTLP gRPC).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+              app.kubernetes.io/component: distributor
+      ports:
+        - {port: 4317, protocol: TCP}
 ---
-# The blackbox exporter probes the public hosts from inside the cluster.
+# The blackbox exporter probes the public hosts from inside the cluster;
+# vmagent calls it (the scrape policy).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -92,23 +151,372 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: prometheus-blackbox-exporter
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - podSelector: {}
-      ports:
-        - {port: 9115, protocol: TCP}
+  policyTypes: [Egress]
   egress:
     - ports:
         - {port: 443, protocol: TCP}
         - {port: 587, protocol: TCP}
+---
+# --- VictoriaMetrics -----------------------------------------------------------
+# The operator's admission webhook, called by the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vm-operator
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-metrics-operator
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {port: 9443, protocol: TCP}
+---
+# vmagent: every pod of this namespace (scrapes, remote write to vminsert),
+# the services' admin port, exporters in the platform and data namespaces,
+# and the kubelets (host network, so no pod selector matches them).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vmagent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vmagent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              kubernetes.io/metadata.name: concord
+      ports:
+        - {port: 9090, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [concord-data, concord-mail, platform, traefik, istio-system, kube-system]
+    - ports:
+        - {port: 10250, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vminsert
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vminsert
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [vmagent, vmalert]}
+      ports:
+        - {port: 8480, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmstorage
+      ports:
+        - {port: 8400, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vmstorage
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vmstorage
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vminsert
+      ports:
+        - {port: 8400, protocol: TCP}
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmselect
+      ports:
+        - {port: 8401, protocol: TCP}
+---
+# vmselect: the Prometheus API of vmalert, Grafana, KEDA's operator and Argo
+# Rollouts' analysis runs (the last two in the platform namespace).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vmselect
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vmselect
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [vmalert, grafana]}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform
+          podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [keda-operator, argo-rollouts]}
+      ports:
+        - {port: 8481, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmstorage
+      ports:
+        - {port: 8401, protocol: TCP}
+    # vmalert's API behind vmselect's /vmalert proxy.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalert
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vmalert
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vmalert
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmselect
+      ports:
+        - {port: 8080, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmselect
+      ports:
+        - {port: 8481, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vminsert
+      ports:
+        - {port: 8480, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalertmanager
+      ports:
+        - {port: 9093, protocol: TCP}
+---
+# Alertmanager: alerts from vmalert, the Grafana datasource, gossip between
+# the replicas, and HTTPS out to the receivers (pager, chat, tracker,
+# heartbeat), whose addresses are the vendors'.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vmalertmanager
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vmalertmanager
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [vmalert, grafana]}
+      ports:
+        - {port: 9093, protocol: TCP}
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalertmanager
+      ports:
+        - {port: 9094, protocol: TCP}
+        - {port: 9094, protocol: UDP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalertmanager
+      ports:
+        - {port: 9094, protocol: TCP}
+        - {port: 9094, protocol: UDP}
+    - ports:
+        - {port: 443, protocol: TCP}
+---
+# --- Loki and Tempo ------------------------------------------------------------
+# Each store's components talk among themselves (gRPC, memberlist) and to
+# SeaweedFS's S3 port; only their front doors take calls from outside.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: concord-data
           podSelector:
             matchLabels:
-              k8s-app: kube-dns
+              app.kubernetes.io/name: seaweedfs
+              app.kubernetes.io/component: filer
       ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
+        - {port: 8443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/component: gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [otel-gateway, grafana]}
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tempo
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: concord-data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: seaweedfs
+              app.kubernetes.io/component: filer
+      ports:
+        - {port: 8443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tempo-distributor
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+      app.kubernetes.io/component: distributor
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: otel-gateway
+      ports:
+        - {port: 4317, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tempo-query-frontend
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+      app.kubernetes.io/component: query-frontend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - {port: 3200, protocol: TCP}
+---
+# --- Grafana -------------------------------------------------------------------
+# Staff reach Grafana through kubectl port-forward or the ops access proxy
+# (no Ingress). It reads the datasources and, for SSO, the identity provider
+# over HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmselect
+      ports:
+        - {port: 8481, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/component: gateway
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+              app.kubernetes.io/component: query-frontend
+      ports:
+        - {port: 3200, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalertmanager
+      ports:
+        - {port: 9093, protocol: TCP}
+    - ports:
+        - {port: 443, protocol: TCP}

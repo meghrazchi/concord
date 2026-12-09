@@ -1,0 +1,11 @@
+# Image digest, rewritten by scripts/gitops-bump.sh (deploy.yml) on every
+# promotion. The zero digest is a placeholder: nothing is deployed until
+# the first release bumps it. concord-inbox is not enabled in apps.yaml
+# until Stalwart is deployed.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  tag: ""
+
+autoscaling:
+  minReplicas: 1
+  maxReplicas: 2

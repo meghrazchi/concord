@@ -1,0 +1,556 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// InboxService manages the inbound mail of a domain (docs/INBOX.md): whether
+// the domain receives mail, its mailboxes, its aliases and its inbound
+// routes (mail to webhook). The Mail Core owns this desired state;
+// concord-inbox reconciles Stalwart to it, so a new mailbox shows
+// MAILBOX_STATUS_PROVISIONING until Stalwart has it (ADR-002, ADR-013).
+//
+// A domain must be verified (DOMAIN_STATUS_ACTIVE or DEGRADED_DNS) before
+// inbound mail can be enabled, and inbound mail must be enabled before
+// mailboxes, aliases or routes are created on it (INVALID_ARGUMENT
+// otherwise). Addresses are unique per domain across mailboxes, aliases
+// and the catch-all (ALREADY_EXISTS).
+//
+// Scopes: inbox:read for Get and List RPCs, inbox:write for the others.
+// A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
+service InboxService {
+  // GetInboundSettings returns whether a domain receives mail.
+  rpc GetInboundSettings(GetInboundSettingsRequest) returns (GetInboundSettingsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // UpdateInboundSettings enables or disables inbound mail for a domain.
+  // Enabling requires a verified domain (DOMAIN_NOT_VERIFIED otherwise).
+  // Disabling keeps the mailboxes, aliases and routes; Stalwart stops
+  // accepting mail for the domain at the next reconcile.
+  rpc UpdateInboundSettings(UpdateInboundSettingsRequest) returns (UpdateInboundSettingsResponse) {}
+  // CreateMailbox creates a mailbox. It starts in
+  // MAILBOX_STATUS_PROVISIONING and becomes MAILBOX_STATUS_ACTIVE once
+  // Stalwart has it.
+  rpc CreateMailbox(CreateMailboxRequest) returns (CreateMailboxResponse) {}
+  // GetMailbox returns one mailbox of a domain.
+  rpc GetMailbox(GetMailboxRequest) returns (GetMailboxResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListMailboxes lists a domain's mailboxes, newest first.
+  rpc ListMailboxes(ListMailboxesRequest) returns (ListMailboxesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // UpdateMailbox changes the quota, the active flag or the owner of a
+  // mailbox. Fields left unset keep their value. A change puts the mailbox
+  // back into MAILBOX_STATUS_PROVISIONING until Stalwart has it.
+  rpc UpdateMailbox(UpdateMailboxRequest) returns (UpdateMailboxResponse) {}
+  // DeleteMailbox deletes a mailbox. Stalwart removes the account and its
+  // mail at the next reconcile; the address can then be used again.
+  rpc DeleteMailbox(DeleteMailboxRequest) returns (DeleteMailboxResponse) {}
+  // CreateAlias creates an alias: one address (local part "*" for the
+  // domain's catch-all) delivered to one or more mailboxes of the same
+  // organization.
+  rpc CreateAlias(CreateAliasRequest) returns (CreateAliasResponse) {}
+  // ListAliases lists a domain's aliases, newest first.
+  rpc ListAliases(ListAliasesRequest) returns (ListAliasesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // DeleteAlias deletes an alias.
+  rpc DeleteAlias(DeleteAliasRequest) returns (DeleteAliasResponse) {}
+  // CreateInboundRoute maps an address pattern of a domain to an HTTPS
+  // webhook: matching mail is parsed into JSON and posted, signed like
+  // other webhooks (X-Concord-Signature), and is not stored in a mailbox.
+  // The URL must resolve to public addresses only. The signing secret is
+  // returned exactly once (and in idempotent replays of the same request).
+  rpc CreateInboundRoute(CreateInboundRouteRequest) returns (CreateInboundRouteResponse) {}
+  // GetInboundRoute returns one route without its signing secret.
+  rpc GetInboundRoute(GetInboundRouteRequest) returns (GetInboundRouteResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListInboundRoutes lists a domain's routes, newest first.
+  rpc ListInboundRoutes(ListInboundRoutesRequest) returns (ListInboundRoutesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // DeleteInboundRoute deletes a route.
+  rpc DeleteInboundRoute(DeleteInboundRouteRequest) returns (DeleteInboundRouteResponse) {}
+}
+
+// MailboxStatus is how far Stalwart has applied a mailbox.
+enum MailboxStatus {
+  // Not set.
+  MAILBOX_STATUS_UNSPECIFIED = 0;
+  // Created or changed in the core; Stalwart does not have it yet.
+  MAILBOX_STATUS_PROVISIONING = 1;
+  // Stalwart has the mailbox as stored.
+  MAILBOX_STATUS_ACTIVE = 2;
+  // Stalwart refused the mailbox; status_reason says why. The reconciler
+  // keeps retrying with backoff.
+  MAILBOX_STATUS_FAILED = 3;
+}
+
+// InboundSettings is whether a domain receives mail.
+message InboundSettings {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Whether the domain receives mail.
+  bool enabled = 2;
+  // The Stalwart shard serving the domain (assigned by the platform).
+  string shard = 3;
+  // Time of the last change; unset before the first.
+  google.protobuf.Timestamp update_time = 4;
+}
+
+// Mailbox is one mailbox of a domain.
+message Mailbox {
+  // Mailbox ID ("mbx_...").
+  string id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Local part, lower case (the part before "@").
+  string local_part = 3;
+  // Full address, local_part@domain.
+  string address = 4;
+  // Storage quota in bytes.
+  int64 quota_bytes = 5;
+  // Owning console user ("usr_..."); empty when none.
+  string owner_user_id = 6;
+  // Whether the mailbox receives mail and accepts logins.
+  bool active = 7;
+  // How far Stalwart has applied the mailbox.
+  MailboxStatus status = 8;
+  // Stable code of the last provisioning failure, for example
+  // "rejected"; empty unless status is FAILED.
+  string status_reason = 9;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 10;
+  // Time of the last change.
+  google.protobuf.Timestamp update_time = 11;
+}
+
+// Alias delivers one address to mailboxes.
+message Alias {
+  // Alias ID ("als_...").
+  string id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Local part, lower case; "*" is the domain's catch-all.
+  string local_part = 3;
+  // Full address ("*@domain" for the catch-all).
+  string address = 4;
+  // Target addresses: mailboxes of the organization, at most 20.
+  repeated string targets = 5;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 6;
+}
+
+// InboundRoute posts mail for matching addresses to a webhook.
+message InboundRoute {
+  // Route ID ("rte_...").
+  string id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Local-part pattern with at most one "*" wildcard, for example
+  // "reply+*" (matches reply+123@domain) or "support".
+  string match_pattern = 3;
+  // HTTPS URL the parsed message is posted to.
+  string webhook_url = 4;
+  // Whether stripped_text (the reply without quoted history) is computed.
+  bool strip_replies = 5;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 6;
+}
+
+// GetInboundSettingsRequest names the domain.
+message GetInboundSettingsRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+}
+
+// GetInboundSettingsResponse carries the settings.
+message GetInboundSettingsResponse {
+  // The settings (enabled false before the first update).
+  InboundSettings settings = 1;
+}
+
+// UpdateInboundSettingsRequest changes the settings.
+message UpdateInboundSettingsRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Whether the domain receives mail.
+  bool enabled = 2;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 3;
+}
+
+// UpdateInboundSettingsResponse carries the new settings.
+message UpdateInboundSettingsResponse {
+  // The settings.
+  InboundSettings settings = 1;
+}
+
+// CreateMailboxRequest describes a mailbox.
+message CreateMailboxRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Local part: 1-64 characters [a-z0-9._+-] (lower-cased), not starting
+  // or ending with "." and without "..".
+  string local_part = 2;
+  // Quota in bytes, 1 MiB to 1 TiB; 0 means the default (10 GiB).
+  int64 quota_bytes = 3;
+  // Optional owning console user ("usr_...").
+  string owner_user_id = 4;
+  // Idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 5;
+}
+
+// CreateMailboxResponse carries the new mailbox.
+message CreateMailboxResponse {
+  // The mailbox.
+  Mailbox mailbox = 1;
+}
+
+// GetMailboxRequest names a mailbox.
+message GetMailboxRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+}
+
+// GetMailboxResponse carries the mailbox.
+message GetMailboxResponse {
+  // The mailbox.
+  Mailbox mailbox = 1;
+}
+
+// ListMailboxesRequest asks for a page of a domain's mailboxes.
+message ListMailboxesRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Page to return.
+  PageRequest page = 2;
+}
+
+// ListMailboxesResponse is one page of mailboxes.
+message ListMailboxesResponse {
+  // Mailboxes, newest first.
+  repeated Mailbox mailboxes = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
+// UpdateMailboxRequest changes a mailbox; unset fields keep their value.
+message UpdateMailboxRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // New quota in bytes, 1 MiB to 1 TiB.
+  optional int64 quota_bytes = 3;
+  // New active flag.
+  optional bool active = 4;
+  // New owner ("usr_..."), or "" to clear it.
+  optional string owner_user_id = 5;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 6;
+}
+
+// UpdateMailboxResponse carries the changed mailbox.
+message UpdateMailboxResponse {
+  // The mailbox.
+  Mailbox mailbox = 1;
+}
+
+// DeleteMailboxRequest names a mailbox.
+message DeleteMailboxRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 3;
+}
+
+// DeleteMailboxResponse is empty.
+message DeleteMailboxResponse {}
+
+// CreateAliasRequest describes an alias.
+message CreateAliasRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Local part (same rules as a mailbox), or "*" for the catch-all.
+  string local_part = 2;
+  // Target addresses: 1-20 mailboxes of the organization.
+  repeated string targets = 3;
+  // Idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 4;
+}
+
+// CreateAliasResponse carries the new alias.
+message CreateAliasResponse {
+  // The alias.
+  Alias alias = 1;
+}
+
+// ListAliasesRequest asks for a page of a domain's aliases.
+message ListAliasesRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Page to return.
+  PageRequest page = 2;
+}
+
+// ListAliasesResponse is one page of aliases.
+message ListAliasesResponse {
+  // Aliases, newest first.
+  repeated Alias aliases = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
+// DeleteAliasRequest names an alias.
+message DeleteAliasRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Alias ID ("als_...").
+  string alias_id = 2;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 3;
+}
+
+// DeleteAliasResponse is empty.
+message DeleteAliasResponse {}
+
+// CreateInboundRouteRequest describes a route.
+message CreateInboundRouteRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Local-part pattern: the mailbox local-part characters plus at most one
+  // "*" (1-64 characters).
+  string match_pattern = 2;
+  // HTTPS URL on a public address, at most 2048 bytes.
+  string webhook_url = 3;
+  // Whether to compute stripped_text.
+  bool strip_replies = 4;
+  // Idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 5;
+}
+
+// CreateInboundRouteResponse carries the route and its signing secret.
+message CreateInboundRouteResponse {
+  // The route.
+  InboundRoute route = 1;
+  // The signing secret ("whsec_..."), shown once.
+  string signing_secret = 2;
+}
+
+// GetInboundRouteRequest names a route.
+message GetInboundRouteRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Route ID ("rte_...").
+  string route_id = 2;
+}
+
+// GetInboundRouteResponse carries the route.
+message GetInboundRouteResponse {
+  // The route.
+  InboundRoute route = 1;
+}
+
+// ListInboundRoutesRequest asks for a page of a domain's routes.
+message ListInboundRoutesRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Page to return.
+  PageRequest page = 2;
+}
+
+// ListInboundRoutesResponse is one page of routes.
+message ListInboundRoutesResponse {
+  // Routes, newest first.
+  repeated InboundRoute routes = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
+// DeleteInboundRouteRequest names a route.
+message DeleteInboundRouteRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Route ID ("rte_...").
+  string route_id = 2;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 3;
+}
+
+// DeleteInboundRouteResponse is empty.
+message DeleteInboundRouteResponse {}
+
+// InboxSyncService is the platform side of the inbox: concord-inbox reads
+// the desired state it reconciles Stalwart to, writes back how far it got,
+// and resolves inbound recipients. Only the inbox service principal
+// (authenticated with the service token CONCORD_INBOX_TOKEN) may call it;
+// tenant credentials and the other service tokens are refused
+// (docs/THREAT_MODEL.md T40). The caller names the organization of a
+// domain it learned from ListInboundDomains; the core checks that the
+// domain belongs to it.
+service InboxSyncService {
+  // ListInboundDomains lists the domains with inbound mail enabled on one
+  // shard, across organizations, in a stable order.
+  rpc ListInboundDomains(ListInboundDomainsRequest) returns (ListInboundDomainsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListDomainMailboxes lists every mailbox of a domain (desired state).
+  rpc ListDomainMailboxes(ListDomainMailboxesRequest) returns (ListDomainMailboxesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListDomainAliases lists every alias of a domain (desired state) and
+  // whether the domain has inbound routes.
+  rpc ListDomainAliases(ListDomainAliasesRequest) returns (ListDomainAliasesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ReportMailboxStatus records how far Stalwart has applied a mailbox. It
+  // is a set and safe to repeat. A report about a mailbox changed after
+  // observed_update_time is ignored (the change is not applied yet).
+  rpc ReportMailboxStatus(ReportMailboxStatusRequest) returns (ReportMailboxStatusResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // ResolveRecipient says what an inbound address delivers to: an active
+  // mailbox, an alias (or the catch-all), an inbound route (with what is
+  // needed to post to it), or nothing (the SMTP session answers 550).
+  rpc ResolveRecipient(ResolveRecipientRequest) returns (ResolveRecipientResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// InboundDomain is a domain the inbox serves.
+message InboundDomain {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Domain name (lower-case A-label).
+  string name = 3;
+}
+
+// ListInboundDomainsRequest asks for a page of one shard's domains.
+message ListInboundDomainsRequest {
+  // The shard ("default" when empty).
+  string shard = 1;
+  // Page to return (at most 1000 per page).
+  PageRequest page = 2;
+}
+
+// ListInboundDomainsResponse is one page of domains.
+message ListInboundDomainsResponse {
+  // Domains.
+  repeated InboundDomain domains = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
+// ListDomainMailboxesRequest asks for a page of a domain's mailboxes.
+message ListDomainMailboxesRequest {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Page to return (at most 100 per page).
+  PageRequest page = 3;
+}
+
+// ListDomainMailboxesResponse is one page of mailboxes.
+message ListDomainMailboxesResponse {
+  // Mailboxes.
+  repeated Mailbox mailboxes = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
+// ListDomainAliasesRequest asks for a page of a domain's aliases.
+message ListDomainAliasesRequest {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Page to return (at most 100 per page).
+  PageRequest page = 3;
+}
+
+// ListDomainAliasesResponse is one page of aliases.
+message ListDomainAliasesResponse {
+  // Aliases.
+  repeated Alias aliases = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+  // Whether the domain has at least one inbound route (the reconciler then
+  // makes Stalwart accept route addresses).
+  bool has_routes = 3;
+}
+
+// ReportMailboxStatusRequest is the outcome of applying a mailbox.
+message ReportMailboxStatusRequest {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // ACTIVE or FAILED.
+  MailboxStatus status = 3;
+  // Stable failure code for FAILED: "rejected", "conflict" or
+  // "unavailable".
+  string status_reason = 4;
+  // The mailbox's update_time the reconciler applied.
+  google.protobuf.Timestamp observed_update_time = 5;
+}
+
+// ReportMailboxStatusResponse says whether the report was recorded.
+message ReportMailboxStatusResponse {
+  // False when the mailbox changed since (or is gone): nothing was written.
+  bool applied = 1;
+}
+
+// RecipientKind is what an inbound address delivers to.
+enum RecipientKind {
+  // Not set.
+  RECIPIENT_KIND_UNSPECIFIED = 0;
+  // No mailbox, alias, route or catch-all: reject with 550 5.1.1.
+  RECIPIENT_KIND_UNKNOWN = 1;
+  // An active mailbox.
+  RECIPIENT_KIND_MAILBOX = 2;
+  // An alias or the domain's catch-all.
+  RECIPIENT_KIND_ALIAS = 3;
+  // An inbound route: post to its webhook.
+  RECIPIENT_KIND_ROUTE = 4;
+}
+
+// RouteTarget is what concord-inbox needs to post to a route.
+message RouteTarget {
+  // Route ID ("rte_...").
+  string route_id = 1;
+  // HTTPS URL.
+  string webhook_url = 2;
+  // The signing secret ("whsec_..."). Secret: never logged.
+  string signing_secret = 3;
+  // Whether to compute stripped_text.
+  bool strip_replies = 4;
+}
+
+// ResolveRecipientRequest names an envelope recipient.
+message ResolveRecipientRequest {
+  // The address (at most 254 bytes).
+  string address = 1;
+}
+
+// ResolveRecipientResponse says where the address delivers to.
+message ResolveRecipientResponse {
+  // What the address delivers to.
+  RecipientKind kind = 1;
+  // Owning organization; empty for UNKNOWN.
+  string org_id = 2;
+  // Domain ID; empty for UNKNOWN.
+  string domain_id = 3;
+  // Set for ROUTE.
+  RouteTarget route = 4;
+}

@@ -1,0 +1,1750 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.InboxService/CreateAlias:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: CreateAlias
+      description: |-
+        CreateAlias creates an alias: one address (local part "*" for the
+         domain's catch-all) delivered to one or more mailboxes of the same
+         organization.
+      operationId: concord.core.v1.InboxService.CreateAlias
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateAliasRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateAliasResponse'
+  /concord.core.v1.InboxService/CreateInboundRoute:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: CreateInboundRoute
+      description: |-
+        CreateInboundRoute maps an address pattern of a domain to an HTTPS
+         webhook: matching mail is parsed into JSON and posted, signed like
+         other webhooks (X-Concord-Signature), and is not stored in a mailbox.
+         The URL must resolve to public addresses only. The signing secret is
+         returned exactly once (and in idempotent replays of the same request).
+      operationId: concord.core.v1.InboxService.CreateInboundRoute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateInboundRouteRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateInboundRouteResponse'
+  /concord.core.v1.InboxService/CreateMailbox:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: CreateMailbox
+      description: |-
+        CreateMailbox creates a mailbox. It starts in
+         MAILBOX_STATUS_PROVISIONING and becomes MAILBOX_STATUS_ACTIVE once
+         Stalwart has it.
+      operationId: concord.core.v1.InboxService.CreateMailbox
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateMailboxRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateMailboxResponse'
+  /concord.core.v1.InboxService/DeleteAlias:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: DeleteAlias
+      description: DeleteAlias deletes an alias.
+      operationId: concord.core.v1.InboxService.DeleteAlias
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteAliasRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteAliasResponse'
+  /concord.core.v1.InboxService/DeleteInboundRoute:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: DeleteInboundRoute
+      description: DeleteInboundRoute deletes a route.
+      operationId: concord.core.v1.InboxService.DeleteInboundRoute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteInboundRouteRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteInboundRouteResponse'
+  /concord.core.v1.InboxService/DeleteMailbox:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: DeleteMailbox
+      description: |-
+        DeleteMailbox deletes a mailbox. Stalwart removes the account and its
+         mail at the next reconcile; the address can then be used again.
+      operationId: concord.core.v1.InboxService.DeleteMailbox
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteMailboxRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteMailboxResponse'
+  /concord.core.v1.InboxService/GetInboundRoute:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: GetInboundRoute
+      description: GetInboundRoute returns one route without its signing secret.
+      operationId: concord.core.v1.InboxService.GetInboundRoute
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetInboundRouteRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetInboundRouteResponse'
+  /concord.core.v1.InboxService/GetInboundSettings:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: GetInboundSettings
+      description: GetInboundSettings returns whether a domain receives mail.
+      operationId: concord.core.v1.InboxService.GetInboundSettings
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetInboundSettingsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetInboundSettingsResponse'
+  /concord.core.v1.InboxService/GetMailbox:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: GetMailbox
+      description: GetMailbox returns one mailbox of a domain.
+      operationId: concord.core.v1.InboxService.GetMailbox
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetMailboxRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetMailboxResponse'
+  /concord.core.v1.InboxService/ListAliases:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: ListAliases
+      description: ListAliases lists a domain's aliases, newest first.
+      operationId: concord.core.v1.InboxService.ListAliases
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListAliasesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListAliasesResponse'
+  /concord.core.v1.InboxService/ListInboundRoutes:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: ListInboundRoutes
+      description: ListInboundRoutes lists a domain's routes, newest first.
+      operationId: concord.core.v1.InboxService.ListInboundRoutes
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListInboundRoutesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListInboundRoutesResponse'
+  /concord.core.v1.InboxService/ListMailboxes:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: ListMailboxes
+      description: ListMailboxes lists a domain's mailboxes, newest first.
+      operationId: concord.core.v1.InboxService.ListMailboxes
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListMailboxesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListMailboxesResponse'
+  /concord.core.v1.InboxService/UpdateInboundSettings:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: UpdateInboundSettings
+      description: |-
+        UpdateInboundSettings enables or disables inbound mail for a domain.
+         Enabling requires a verified domain (DOMAIN_NOT_VERIFIED otherwise).
+         Disabling keeps the mailboxes, aliases and routes; Stalwart stops
+         accepting mail for the domain at the next reconcile.
+      operationId: concord.core.v1.InboxService.UpdateInboundSettings
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UpdateInboundSettingsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UpdateInboundSettingsResponse'
+  /concord.core.v1.InboxService/UpdateMailbox:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: UpdateMailbox
+      description: |-
+        UpdateMailbox changes the quota, the active flag or the owner of a
+         mailbox. Fields left unset keep their value. A change puts the mailbox
+         back into MAILBOX_STATUS_PROVISIONING until Stalwart has it.
+      operationId: concord.core.v1.InboxService.UpdateMailbox
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UpdateMailboxRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UpdateMailboxResponse'
+  /concord.core.v1.InboxSyncService/ListDomainAliases:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: ListDomainAliases
+      description: |-
+        ListDomainAliases lists every alias of a domain (desired state) and
+         whether the domain has inbound routes.
+      operationId: concord.core.v1.InboxSyncService.ListDomainAliases
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListDomainAliasesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListDomainAliasesResponse'
+  /concord.core.v1.InboxSyncService/ListDomainMailboxes:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: ListDomainMailboxes
+      description: ListDomainMailboxes lists every mailbox of a domain (desired state).
+      operationId: concord.core.v1.InboxSyncService.ListDomainMailboxes
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListDomainMailboxesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListDomainMailboxesResponse'
+  /concord.core.v1.InboxSyncService/ListInboundDomains:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: ListInboundDomains
+      description: |-
+        ListInboundDomains lists the domains with inbound mail enabled on one
+         shard, across organizations, in a stable order.
+      operationId: concord.core.v1.InboxSyncService.ListInboundDomains
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListInboundDomainsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListInboundDomainsResponse'
+  /concord.core.v1.InboxSyncService/ReportMailboxStatus:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: ReportMailboxStatus
+      description: |-
+        ReportMailboxStatus records how far Stalwart has applied a mailbox. It
+         is a set and safe to repeat. A report about a mailbox changed after
+         observed_update_time is ignored (the change is not applied yet).
+      operationId: concord.core.v1.InboxSyncService.ReportMailboxStatus
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ReportMailboxStatusRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ReportMailboxStatusResponse'
+  /concord.core.v1.InboxSyncService/ResolveRecipient:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: ResolveRecipient
+      description: |-
+        ResolveRecipient says what an inbound address delivers to: an active
+         mailbox, an alias (or the catch-all), an inbound route (with what is
+         needed to post to it), or nothing (the SMTP session answers 550).
+      operationId: concord.core.v1.InboxSyncService.ResolveRecipient
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ResolveRecipientRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ResolveRecipientResponse'
+components:
+  schemas:
+    concord.core.v1.Alias:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Alias ID ("als_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        localPart:
+          type: string
+          title: local_part
+          description: Local part, lower case; "*" is the domain's catch-all.
+        address:
+          type: string
+          title: address
+          description: Full address ("*@domain" for the catch-all).
+        targets:
+          type: array
+          items:
+            type: string
+          title: targets
+          description: 'Target addresses: mailboxes of the organization, at most 20.'
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Alias
+      additionalProperties: false
+      description: Alias delivers one address to mailboxes.
+    concord.core.v1.CreateAliasRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        localPart:
+          type: string
+          title: local_part
+          description: Local part (same rules as a mailbox), or "*" for the catch-all.
+        targets:
+          type: array
+          items:
+            type: string
+          title: targets
+          description: 'Target addresses: 1-20 mailboxes of the organization.'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key (1-255 printable ASCII characters).
+      title: CreateAliasRequest
+      additionalProperties: false
+      description: CreateAliasRequest describes an alias.
+    concord.core.v1.CreateAliasResponse:
+      type: object
+      properties:
+        alias:
+          title: alias
+          description: The alias.
+          $ref: '#/components/schemas/concord.core.v1.Alias'
+      title: CreateAliasResponse
+      additionalProperties: false
+      description: CreateAliasResponse carries the new alias.
+    concord.core.v1.CreateInboundRouteRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        matchPattern:
+          type: string
+          title: match_pattern
+          description: |-
+            Local-part pattern: the mailbox local-part characters plus at most one
+             "*" (1-64 characters).
+        webhookUrl:
+          type: string
+          title: webhook_url
+          description: HTTPS URL on a public address, at most 2048 bytes.
+        stripReplies:
+          type: boolean
+          title: strip_replies
+          description: Whether to compute stripped_text.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key (1-255 printable ASCII characters).
+      title: CreateInboundRouteRequest
+      additionalProperties: false
+      description: CreateInboundRouteRequest describes a route.
+    concord.core.v1.CreateInboundRouteResponse:
+      type: object
+      properties:
+        route:
+          title: route
+          description: The route.
+          $ref: '#/components/schemas/concord.core.v1.InboundRoute'
+        signingSecret:
+          type: string
+          title: signing_secret
+          description: The signing secret ("whsec_..."), shown once.
+      title: CreateInboundRouteResponse
+      additionalProperties: false
+      description: CreateInboundRouteResponse carries the route and its signing secret.
+    concord.core.v1.CreateMailboxRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        localPart:
+          type: string
+          title: local_part
+          description: |-
+            Local part: 1-64 characters [a-z0-9._+-] (lower-cased), not starting
+             or ending with "." and without "..".
+        quotaBytes:
+          type:
+            - integer
+            - string
+          title: quota_bytes
+          format: int64
+          description: Quota in bytes, 1 MiB to 1 TiB; 0 means the default (10 GiB).
+        ownerUserId:
+          type: string
+          title: owner_user_id
+          description: Optional owning console user ("usr_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key (1-255 printable ASCII characters).
+      title: CreateMailboxRequest
+      additionalProperties: false
+      description: CreateMailboxRequest describes a mailbox.
+    concord.core.v1.CreateMailboxResponse:
+      type: object
+      properties:
+        mailbox:
+          title: mailbox
+          description: The mailbox.
+          $ref: '#/components/schemas/concord.core.v1.Mailbox'
+      title: CreateMailboxResponse
+      additionalProperties: false
+      description: CreateMailboxResponse carries the new mailbox.
+    concord.core.v1.DeleteAliasRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        aliasId:
+          type: string
+          title: alias_id
+          description: Alias ID ("als_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Optional idempotency key (1-255 printable ASCII characters).
+      title: DeleteAliasRequest
+      additionalProperties: false
+      description: DeleteAliasRequest names an alias.
+    concord.core.v1.DeleteAliasResponse:
+      type: object
+      title: DeleteAliasResponse
+      additionalProperties: false
+      description: DeleteAliasResponse is empty.
+    concord.core.v1.DeleteInboundRouteRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        routeId:
+          type: string
+          title: route_id
+          description: Route ID ("rte_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Optional idempotency key (1-255 printable ASCII characters).
+      title: DeleteInboundRouteRequest
+      additionalProperties: false
+      description: DeleteInboundRouteRequest names a route.
+    concord.core.v1.DeleteInboundRouteResponse:
+      type: object
+      title: DeleteInboundRouteResponse
+      additionalProperties: false
+      description: DeleteInboundRouteResponse is empty.
+    concord.core.v1.DeleteMailboxRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Optional idempotency key (1-255 printable ASCII characters).
+      title: DeleteMailboxRequest
+      additionalProperties: false
+      description: DeleteMailboxRequest names a mailbox.
+    concord.core.v1.DeleteMailboxResponse:
+      type: object
+      title: DeleteMailboxResponse
+      additionalProperties: false
+      description: DeleteMailboxResponse is empty.
+    concord.core.v1.GetInboundRouteRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        routeId:
+          type: string
+          title: route_id
+          description: Route ID ("rte_...").
+      title: GetInboundRouteRequest
+      additionalProperties: false
+      description: GetInboundRouteRequest names a route.
+    concord.core.v1.GetInboundRouteResponse:
+      type: object
+      properties:
+        route:
+          title: route
+          description: The route.
+          $ref: '#/components/schemas/concord.core.v1.InboundRoute'
+      title: GetInboundRouteResponse
+      additionalProperties: false
+      description: GetInboundRouteResponse carries the route.
+    concord.core.v1.GetInboundSettingsRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+      title: GetInboundSettingsRequest
+      additionalProperties: false
+      description: GetInboundSettingsRequest names the domain.
+    concord.core.v1.GetInboundSettingsResponse:
+      type: object
+      properties:
+        settings:
+          title: settings
+          description: The settings (enabled false before the first update).
+          $ref: '#/components/schemas/concord.core.v1.InboundSettings'
+      title: GetInboundSettingsResponse
+      additionalProperties: false
+      description: GetInboundSettingsResponse carries the settings.
+    concord.core.v1.GetMailboxRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+      title: GetMailboxRequest
+      additionalProperties: false
+      description: GetMailboxRequest names a mailbox.
+    concord.core.v1.GetMailboxResponse:
+      type: object
+      properties:
+        mailbox:
+          title: mailbox
+          description: The mailbox.
+          $ref: '#/components/schemas/concord.core.v1.Mailbox'
+      title: GetMailboxResponse
+      additionalProperties: false
+      description: GetMailboxResponse carries the mailbox.
+    concord.core.v1.InboundDomain:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Owning organization ("org_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        name:
+          type: string
+          title: name
+          description: Domain name (lower-case A-label).
+      title: InboundDomain
+      additionalProperties: false
+      description: InboundDomain is a domain the inbox serves.
+    concord.core.v1.InboundRoute:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Route ID ("rte_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        matchPattern:
+          type: string
+          title: match_pattern
+          description: |-
+            Local-part pattern with at most one "*" wildcard, for example
+             "reply+*" (matches reply+123@domain) or "support".
+        webhookUrl:
+          type: string
+          title: webhook_url
+          description: HTTPS URL the parsed message is posted to.
+        stripReplies:
+          type: boolean
+          title: strip_replies
+          description: Whether stripped_text (the reply without quoted history) is
+            computed.
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: InboundRoute
+      additionalProperties: false
+      description: InboundRoute posts mail for matching addresses to a webhook.
+    concord.core.v1.InboundSettings:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        enabled:
+          type: boolean
+          title: enabled
+          description: Whether the domain receives mail.
+        shard:
+          type: string
+          title: shard
+          description: The Stalwart shard serving the domain (assigned by the platform).
+        updateTime:
+          title: update_time
+          description: Time of the last change; unset before the first.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: InboundSettings
+      additionalProperties: false
+      description: InboundSettings is whether a domain receives mail.
+    concord.core.v1.ListAliasesRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        page:
+          title: page
+          description: Page to return.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListAliasesRequest
+      additionalProperties: false
+      description: ListAliasesRequest asks for a page of a domain's aliases.
+    concord.core.v1.ListAliasesResponse:
+      type: object
+      properties:
+        aliases:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Alias'
+          title: aliases
+          description: Aliases, newest first.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListAliasesResponse
+      additionalProperties: false
+      description: ListAliasesResponse is one page of aliases.
+    concord.core.v1.ListDomainAliasesRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Owning organization ("org_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        page:
+          title: page
+          description: Page to return (at most 100 per page).
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListDomainAliasesRequest
+      additionalProperties: false
+      description: ListDomainAliasesRequest asks for a page of a domain's aliases.
+    concord.core.v1.ListDomainAliasesResponse:
+      type: object
+      properties:
+        aliases:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Alias'
+          title: aliases
+          description: Aliases.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+        hasRoutes:
+          type: boolean
+          title: has_routes
+          description: |-
+            Whether the domain has at least one inbound route (the reconciler then
+             makes Stalwart accept route addresses).
+      title: ListDomainAliasesResponse
+      additionalProperties: false
+      description: ListDomainAliasesResponse is one page of aliases.
+    concord.core.v1.ListDomainMailboxesRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Owning organization ("org_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        page:
+          title: page
+          description: Page to return (at most 100 per page).
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListDomainMailboxesRequest
+      additionalProperties: false
+      description: ListDomainMailboxesRequest asks for a page of a domain's mailboxes.
+    concord.core.v1.ListDomainMailboxesResponse:
+      type: object
+      properties:
+        mailboxes:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Mailbox'
+          title: mailboxes
+          description: Mailboxes.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListDomainMailboxesResponse
+      additionalProperties: false
+      description: ListDomainMailboxesResponse is one page of mailboxes.
+    concord.core.v1.ListInboundDomainsRequest:
+      type: object
+      properties:
+        shard:
+          type: string
+          title: shard
+          description: The shard ("default" when empty).
+        page:
+          title: page
+          description: Page to return (at most 1000 per page).
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListInboundDomainsRequest
+      additionalProperties: false
+      description: ListInboundDomainsRequest asks for a page of one shard's domains.
+    concord.core.v1.ListInboundDomainsResponse:
+      type: object
+      properties:
+        domains:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.InboundDomain'
+          title: domains
+          description: Domains.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListInboundDomainsResponse
+      additionalProperties: false
+      description: ListInboundDomainsResponse is one page of domains.
+    concord.core.v1.ListInboundRoutesRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        page:
+          title: page
+          description: Page to return.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListInboundRoutesRequest
+      additionalProperties: false
+      description: ListInboundRoutesRequest asks for a page of a domain's routes.
+    concord.core.v1.ListInboundRoutesResponse:
+      type: object
+      properties:
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.InboundRoute'
+          title: routes
+          description: Routes, newest first.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListInboundRoutesResponse
+      additionalProperties: false
+      description: ListInboundRoutesResponse is one page of routes.
+    concord.core.v1.ListMailboxesRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        page:
+          title: page
+          description: Page to return.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListMailboxesRequest
+      additionalProperties: false
+      description: ListMailboxesRequest asks for a page of a domain's mailboxes.
+    concord.core.v1.ListMailboxesResponse:
+      type: object
+      properties:
+        mailboxes:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Mailbox'
+          title: mailboxes
+          description: Mailboxes, newest first.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListMailboxesResponse
+      additionalProperties: false
+      description: ListMailboxesResponse is one page of mailboxes.
+    concord.core.v1.Mailbox:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Mailbox ID ("mbx_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        localPart:
+          type: string
+          title: local_part
+          description: Local part, lower case (the part before "@").
+        address:
+          type: string
+          title: address
+          description: Full address, local_part@domain.
+        quotaBytes:
+          type:
+            - integer
+            - string
+          title: quota_bytes
+          format: int64
+          description: Storage quota in bytes.
+        ownerUserId:
+          type: string
+          title: owner_user_id
+          description: Owning console user ("usr_..."); empty when none.
+        active:
+          type: boolean
+          title: active
+          description: Whether the mailbox receives mail and accepts logins.
+        status:
+          title: status
+          description: How far Stalwart has applied the mailbox.
+          $ref: '#/components/schemas/concord.core.v1.MailboxStatus'
+        statusReason:
+          type: string
+          title: status_reason
+          description: |-
+            Stable code of the last provisioning failure, for example
+             "rejected"; empty unless status is FAILED.
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        updateTime:
+          title: update_time
+          description: Time of the last change.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Mailbox
+      additionalProperties: false
+      description: Mailbox is one mailbox of a domain.
+    concord.core.v1.MailboxStatus:
+      type: string
+      title: MailboxStatus
+      enum:
+        - MAILBOX_STATUS_UNSPECIFIED
+        - MAILBOX_STATUS_PROVISIONING
+        - MAILBOX_STATUS_ACTIVE
+        - MAILBOX_STATUS_FAILED
+      description: MailboxStatus is how far Stalwart has applied a mailbox.
+    concord.core.v1.PageRequest:
+      type: object
+      properties:
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: |-
+            Maximum number of items to return. 0 means the default (50); values above
+             100 are clamped to 100.
+        pageToken:
+          type: string
+          title: page_token
+          description: |-
+            Opaque cursor from a previous PageResponse.next_page_token. Empty for the
+             first page. A token is only valid for the same list and filters.
+      title: PageRequest
+      additionalProperties: false
+      description: PageRequest asks for one page of a list.
+    concord.core.v1.PageResponse:
+      type: object
+      properties:
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Cursor for the next page; empty when this is the last page.
+      title: PageResponse
+      additionalProperties: false
+      description: PageResponse describes where the next page starts.
+    concord.core.v1.RecipientKind:
+      type: string
+      title: RecipientKind
+      enum:
+        - RECIPIENT_KIND_UNSPECIFIED
+        - RECIPIENT_KIND_UNKNOWN
+        - RECIPIENT_KIND_MAILBOX
+        - RECIPIENT_KIND_ALIAS
+        - RECIPIENT_KIND_ROUTE
+      description: RecipientKind is what an inbound address delivers to.
+    concord.core.v1.ReportMailboxStatusRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Owning organization ("org_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        status:
+          title: status
+          description: ACTIVE or FAILED.
+          $ref: '#/components/schemas/concord.core.v1.MailboxStatus'
+        statusReason:
+          type: string
+          title: status_reason
+          description: |-
+            Stable failure code for FAILED: "rejected", "conflict" or
+             "unavailable".
+        observedUpdateTime:
+          title: observed_update_time
+          description: The mailbox's update_time the reconciler applied.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: ReportMailboxStatusRequest
+      additionalProperties: false
+      description: ReportMailboxStatusRequest is the outcome of applying a mailbox.
+    concord.core.v1.ReportMailboxStatusResponse:
+      type: object
+      properties:
+        applied:
+          type: boolean
+          title: applied
+          description: 'False when the mailbox changed since (or is gone): nothing
+            was written.'
+      title: ReportMailboxStatusResponse
+      additionalProperties: false
+      description: ReportMailboxStatusResponse says whether the report was recorded.
+    concord.core.v1.ResolveRecipientRequest:
+      type: object
+      properties:
+        address:
+          type: string
+          title: address
+          description: The address (at most 254 bytes).
+      title: ResolveRecipientRequest
+      additionalProperties: false
+      description: ResolveRecipientRequest names an envelope recipient.
+    concord.core.v1.ResolveRecipientResponse:
+      type: object
+      properties:
+        kind:
+          title: kind
+          description: What the address delivers to.
+          $ref: '#/components/schemas/concord.core.v1.RecipientKind'
+        orgId:
+          type: string
+          title: org_id
+          description: Owning organization; empty for UNKNOWN.
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID; empty for UNKNOWN.
+        route:
+          title: route
+          description: Set for ROUTE.
+          $ref: '#/components/schemas/concord.core.v1.RouteTarget'
+      title: ResolveRecipientResponse
+      additionalProperties: false
+      description: ResolveRecipientResponse says where the address delivers to.
+    concord.core.v1.RouteTarget:
+      type: object
+      properties:
+        routeId:
+          type: string
+          title: route_id
+          description: Route ID ("rte_...").
+        webhookUrl:
+          type: string
+          title: webhook_url
+          description: HTTPS URL.
+        signingSecret:
+          type: string
+          title: signing_secret
+          description: 'The signing secret ("whsec_..."). Secret: never logged.'
+        stripReplies:
+          type: boolean
+          title: strip_replies
+          description: Whether to compute stripped_text.
+      title: RouteTarget
+      additionalProperties: false
+      description: RouteTarget is what concord-inbox needs to post to a route.
+    concord.core.v1.UpdateInboundSettingsRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        enabled:
+          type: boolean
+          title: enabled
+          description: Whether the domain receives mail.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Optional idempotency key (1-255 printable ASCII characters).
+      title: UpdateInboundSettingsRequest
+      additionalProperties: false
+      description: UpdateInboundSettingsRequest changes the settings.
+    concord.core.v1.UpdateInboundSettingsResponse:
+      type: object
+      properties:
+        settings:
+          title: settings
+          description: The settings.
+          $ref: '#/components/schemas/concord.core.v1.InboundSettings'
+      title: UpdateInboundSettingsResponse
+      additionalProperties: false
+      description: UpdateInboundSettingsResponse carries the new settings.
+    concord.core.v1.UpdateMailboxRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        quotaBytes:
+          type:
+            - integer
+            - string
+            - "null"
+          title: quota_bytes
+          format: int64
+          description: New quota in bytes, 1 MiB to 1 TiB.
+        active:
+          type:
+            - boolean
+            - "null"
+          title: active
+          description: New active flag.
+        ownerUserId:
+          type:
+            - string
+            - "null"
+          title: owner_user_id
+          description: New owner ("usr_..."), or "" to clear it.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Optional idempotency key (1-255 printable ASCII characters).
+      title: UpdateMailboxRequest
+      additionalProperties: false
+      description: UpdateMailboxRequest changes a mailbox; unset fields keep their
+        value.
+    concord.core.v1.UpdateMailboxResponse:
+      type: object
+      properties:
+        mailbox:
+          title: mailbox
+          description: The mailbox.
+          $ref: '#/components/schemas/concord.core.v1.Mailbox'
+      title: UpdateMailboxResponse
+      additionalProperties: false
+      description: UpdateMailboxResponse carries the changed mailbox.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+    google.protobuf.Timestamp:
+      type: string
+      examples:
+        - "2023-01-15T01:30:15.01Z"
+        - "2024-12-25T12:00:00Z"
+      format: date-time
+      description: |-
+        A Timestamp represents a point in time independent of any time zone or local
+         calendar, encoded as a count of seconds and fractions of seconds at
+         nanosecond resolution. The count is relative to an epoch at UTC midnight on
+         January 1, 1970, in the proleptic Gregorian calendar which extends the
+         Gregorian calendar backwards to year one.
+
+         All minutes are 60 seconds long. Leap seconds are "smeared" so that no leap
+         second table is needed for interpretation, using a [24-hour linear
+         smear](https://developers.google.com/time/smear).
+
+         The range is from 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z. By
+         restricting to that range, we ensure that we can convert to and from [RFC
+         3339](https://www.ietf.org/rfc/rfc3339.txt) date strings.
+
+         # Examples
+
+         Example 1: Compute Timestamp from POSIX `time()`.
+
+             Timestamp timestamp;
+             timestamp.set_seconds(time(NULL));
+             timestamp.set_nanos(0);
+
+         Example 2: Compute Timestamp from POSIX `gettimeofday()`.
+
+             struct timeval tv;
+             gettimeofday(&tv, NULL);
+
+             Timestamp timestamp;
+             timestamp.set_seconds(tv.tv_sec);
+             timestamp.set_nanos(tv.tv_usec * 1000);
+
+         Example 3: Compute Timestamp from Win32 `GetSystemTimeAsFileTime()`.
+
+             FILETIME ft;
+             GetSystemTimeAsFileTime(&ft);
+             UINT64 ticks = (((UINT64)ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+
+             // A Windows tick is 100 nanoseconds. Windows epoch 1601-01-01T00:00:00Z
+             // is 11644473600 seconds before Unix epoch 1970-01-01T00:00:00Z.
+             Timestamp timestamp;
+             timestamp.set_seconds((INT64) ((ticks / 10000000) - 11644473600LL));
+             timestamp.set_nanos((INT32) ((ticks % 10000000) * 100));
+
+         Example 4: Compute Timestamp from Java `System.currentTimeMillis()`.
+
+             long millis = System.currentTimeMillis();
+
+             Timestamp timestamp = Timestamp.newBuilder().setSeconds(millis / 1000)
+                 .setNanos((int) ((millis % 1000) * 1000000)).build();
+
+         Example 5: Compute Timestamp from Java `Instant.now()`.
+
+             Instant now = Instant.now();
+
+             Timestamp timestamp =
+                 Timestamp.newBuilder().setSeconds(now.getEpochSecond())
+                     .setNanos(now.getNano()).build();
+
+         Example 6: Compute Timestamp from current time in Python.
+
+             timestamp = Timestamp()
+             timestamp.GetCurrentTime()
+
+         # JSON Mapping
+
+         In JSON format, the Timestamp type is encoded as a string in the
+         [RFC 3339](https://www.ietf.org/rfc/rfc3339.txt) format. That is, the
+         format is "{year}-{month}-{day}T{hour}:{min}:{sec}[.{frac_sec}]Z"
+         where {year} is always expressed using four digits while {month}, {day},
+         {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
+         seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
+         are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         able to accept both UTC and other timezones (as indicated by an offset).
+
+         For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
+         01:30 UTC on January 15, 2017.
+
+         In JavaScript, one can convert a Date object to this format using the
+         standard
+         [toISOString()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/toISOString)
+         method. In Python, a standard `datetime.datetime` object can be converted
+         to this format using
+         [`strftime`](https://docs.python.org/2/library/time.html#time.strftime) with
+         the time format spec '%Y-%m-%dT%H:%M:%S.%fZ'. Likewise, in Java, one can use
+         the Joda Time's [`ISODateTimeFormat.dateTime()`](
+         http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
+         ) to obtain a formatter capable of generating timestamps in this format.
+security: []
+tags:
+  - name: concord.core.v1.InboxService
+    description: |-
+      InboxService manages the inbound mail of a domain (docs/INBOX.md): whether
+       the domain receives mail, its mailboxes, its aliases and its inbound
+       routes (mail to webhook). The Mail Core owns this desired state;
+       concord-inbox reconciles Stalwart to it, so a new mailbox shows
+       MAILBOX_STATUS_PROVISIONING until Stalwart has it (ADR-002, ADR-013).
+
+       A domain must be verified (DOMAIN_STATUS_ACTIVE or DEGRADED_DNS) before
+       inbound mail can be enabled, and inbound mail must be enabled before
+       mailboxes, aliases or routes are created on it (INVALID_ARGUMENT
+       otherwise). Addresses are unique per domain across mailboxes, aliases
+       and the catch-all (ALREADY_EXISTS).
+
+       Scopes: inbox:read for Get and List RPCs, inbox:write for the others.
+       A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
+  - name: concord.core.v1.InboxSyncService
+    description: |-
+      InboxSyncService is the platform side of the inbox: concord-inbox reads
+       the desired state it reconciles Stalwart to, writes back how far it got,
+       and resolves inbound recipients. Only the inbox service principal
+       (authenticated with the service token CONCORD_INBOX_TOKEN) may call it;
+       tenant credentials and the other service tokens are refused
+       (docs/THREAT_MODEL.md T40). The caller names the organization of a
+       domain it learned from ListInboundDomains; the core checks that the
+       domain belongs to it.

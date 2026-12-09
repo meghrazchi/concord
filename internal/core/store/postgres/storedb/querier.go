@@ -33,6 +33,7 @@ type Querier interface {
 	AppendIdentityEvent(ctx context.Context, arg AppendIdentityEventParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
 	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]Domain, error)
+	ClaimInboxAddress(ctx context.Context, arg ClaimInboxAddressParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the dispatcher).
@@ -46,14 +47,18 @@ type Querier interface {
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
 	CountFeedbackReports(ctx context.Context, arg CountFeedbackReportsParams) (int64, error)
 	CountFeedbackReportsInRange(ctx context.Context, arg CountFeedbackReportsInRangeParams) (int64, error)
+	CountInboundRoutes(ctx context.Context, arg CountInboundRoutesParams) (int64, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
+	CreateAlias(ctx context.Context, arg CreateAliasParams) error
 	CreateCredential(ctx context.Context, arg CreateCredentialParams) error
 	CreateDNSConnection(ctx context.Context, arg CreateDNSConnectionParams) error
 	CreateDomain(ctx context.Context, arg CreateDomainParams) error
+	CreateInboundRoute(ctx context.Context, arg CreateInboundRouteParams) error
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) error
+	CreateMailbox(ctx context.Context, arg CreateMailboxParams) error
 	CreateMessage(ctx context.Context, arg CreateMessageParams) error
 	// OAuth 2.1 authorization server (ports.OAuthStore), reached by the identity
 	// pool as concord_identity. oauth_clients is a platform table; grants,
@@ -74,9 +79,12 @@ type Querier interface {
 	CreateUser(ctx context.Context, arg CreateUserParams) error
 	CreateWebhookEndpoint(ctx context.Context, arg CreateWebhookEndpointParams) error
 	DecideEgressWarmup(ctx context.Context, arg DecideEgressWarmupParams) (bool, error)
+	DeleteAlias(ctx context.Context, arg DeleteAliasParams) (string, error)
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams) error
 	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
+	DeleteInboundRoute(ctx context.Context, arg DeleteInboundRouteParams) (int64, error)
+	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) (string, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
@@ -86,6 +94,7 @@ type Querier interface {
 	EnqueueOutbox(ctx context.Context, arg EnqueueOutboxParams) error
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
+	GetAliasByLocalPart(ctx context.Context, arg GetAliasByLocalPartParams) (Alias, error)
 	GetBlob(ctx context.Context, arg GetBlobParams) ([]byte, error)
 	GetCredential(ctx context.Context, arg GetCredentialParams) (Credential, error)
 	// Cross-tenant through the SECURITY DEFINER function (authentication).
@@ -94,6 +103,10 @@ type Querier interface {
 	GetDomain(ctx context.Context, arg GetDomainParams) (Domain, error)
 	GetDomainByName(ctx context.Context, arg GetDomainByNameParams) (Domain, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (IdempotencyKey, error)
+	GetInboundRoute(ctx context.Context, arg GetInboundRouteParams) (InboundRoute, error)
+	GetInboundSettings(ctx context.Context, arg GetInboundSettingsParams) (InboundSetting, error)
+	GetMailbox(ctx context.Context, arg GetMailboxParams) (Mailbox, error)
+	GetMailboxByLocalPart(ctx context.Context, arg GetMailboxByLocalPartParams) (Mailbox, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
 	GetOAuthAccessToken(ctx context.Context, arg GetOAuthAccessTokenParams) (GetOAuthAccessTokenRow, error)
@@ -119,6 +132,7 @@ type Querier interface {
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
 	InsertTLSRows(ctx context.Context, arg InsertTLSRowsParams) error
 	InsertWebhookDelivery(ctx context.Context, arg []InsertWebhookDeliveryParams) *InsertWebhookDeliveryBatchResults
+	ListAliases(ctx context.Context, arg ListAliasesParams) ([]Alias, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
@@ -136,7 +150,12 @@ type Querier interface {
 	ListEgressIPs(ctx context.Context, rowLimit int64) ([]ListEgressIPsRow, error)
 	ListFeedbackReporters(ctx context.Context, arg ListFeedbackReportersParams) ([]string, error)
 	ListIdentityEvents(ctx context.Context, arg ListIdentityEventsParams) ([]IdentityEvent, error)
+	// Cross-tenant through the SECURITY DEFINER function (the inbox
+	// reconciler); the function caps the page at 1000 rows.
+	ListInboundDomains(ctx context.Context, arg ListInboundDomainsParams) ([]ListInboundDomainsRow, error)
+	ListInboundRoutes(ctx context.Context, arg ListInboundRoutesParams) ([]InboundRoute, error)
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
+	ListMailboxes(ctx context.Context, arg ListMailboxesParams) ([]Mailbox, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
 	ListOAuthGrants(ctx context.Context, arg ListOAuthGrantsParams) ([]ListOAuthGrantsRow, error)
@@ -169,6 +188,7 @@ type Querier interface {
 	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
 	// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
 	LookupDomainByName(ctx context.Context, name string) (Domain, error)
+	MailboxExists(ctx context.Context, arg MailboxExistsParams) (bool, error)
 	// Applies only while the message still points at the purged body, so a
 	// repeated or late call changes nothing.
 	MarkBodyPurged(ctx context.Context, arg MarkBodyPurgedParams) (int64, error)
@@ -187,12 +207,14 @@ type Querier interface {
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
 	PutEgressIP(ctx context.Context, arg PutEgressIPParams) error
+	PutInboundSettings(ctx context.Context, arg PutInboundSettingsParams) error
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.
 	RecordWebhookEndpointHealth(ctx context.Context, arg RecordWebhookEndpointHealthParams) (WebhookEndpoint, error)
 	ReleaseDNSApplyLease(ctx context.Context, arg ReleaseDNSApplyLeaseParams) error
 	ReleaseIdempotencyKey(ctx context.Context, arg ReleaseIdempotencyKeyParams) (int64, error)
+	ReleaseInboxAddress(ctx context.Context, arg ReleaseInboxAddressParams) error
 	RemoveGlobalSuppression(ctx context.Context, email string) (int64, error)
 	RemoveMember(ctx context.Context, arg RemoveMemberParams) error
 	RemoveSuppression(ctx context.Context, arg RemoveSuppressionParams) (int64, error)
@@ -208,6 +230,7 @@ type Querier interface {
 	RevokeUserSessions(ctx context.Context, arg RevokeUserSessionsParams) (int64, error)
 	RotateOAuthRefreshToken(ctx context.Context, arg RotateOAuthRefreshTokenParams) (uuid.UUID, error)
 	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
+	SetMailboxStatus(ctx context.Context, arg SetMailboxStatusParams) (int64, error)
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	SetPassword(ctx context.Context, arg SetPasswordParams) (int64, error)
 	// Transaction context. Both settings are transaction-local (is_local =
@@ -220,6 +243,7 @@ type Querier interface {
 	TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error)
 	UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (Domain, error)
+	UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (Mailbox, error)
 	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
 	UserExists(ctx context.Context, id uuid.UUID) (bool, error)
 }

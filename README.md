@@ -172,23 +172,22 @@ Every choice is justified in an [Architecture Decision Record](./docs/adr/README
 
 ## 🚀 Quickstart
 
-> Concord is in active development and cannot send mail yet. Today the repository holds the Mail Core contracts, the shared platform libraries, the core domain model with an in-memory store, and runnable service shells. See the [roadmap](#-roadmap) and [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) for what works.
+> Concord is in active development and not in production yet. The local stack sends real mail end to end: the REST API, SMTP submission and MCP all pass the Mail Core's policy, are signed with DKIM and arrive in Mailpit. Business inboxes run in an optional overlay. See the [roadmap](#-roadmap) for what is built and what is missing.
 
 ```bash
 git clone https://github.com/meghrazchi/concord && cd concord
 make setup      # git hooks
 make test       # unit tests (race detector on)
-go run ./cmd/core   # Mail Core shell: health on :9090/readyz, metrics on :9090/metrics
+make dev        # build the images with ko and start the stack (Docker Compose)
+make e2e        # API, SMTP and MCP mail flows against the running stack
 ```
 
-Planned once the compose stack lands: `make dev` (builds images with ko and starts the full stack with Docker Compose) and `make e2e` (full mail flows against the local stack).
+Local endpoints: API `localhost:8080` · MCP `localhost:8081/mcp` · SMTP submission `localhost:5870` (STARTTLS) and `localhost:4650` (implicit TLS) · Mailpit UI `localhost:8025`. `make dev KUMO=1` routes delivery through KumoMTA; `compose.inbox.yaml` adds Stalwart, ClamAV and `concord-inbox` ([docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md)).
 
-Planned local endpoints: API `localhost:8080` · MCP `localhost:8081/mcp` · SMTP `localhost:1587` · Mailpit UI `localhost:8025` · Grafana `localhost:3000`.
-
-### Send over SMTP (planned)
+### Send over SMTP
 
 ```bash
-swaks --server localhost:1587 --tls --auth PLAIN \
+swaks --server localhost:5870 --tls --auth PLAIN \
   --auth-user apikey --auth-password "$CONCORD_SMTP_KEY" \
   --from billing@acme.test --to ana@example.test --header "Subject: Hello from Concord"
 ```
@@ -241,17 +240,17 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 In progress |
-| 1 | Mail Core, data layer, tenancy | ⚪ |
-| 2 | Transactional API + SMTP submission | ⚪ |
-| 3 | DNS automation + deliverability engine | ⚪ |
-| 4 | Business inboxes + search | ⚪ |
-| 5 | MCP + tool calling | ⚪ |
-| 6 | Templates, marketing, scheduler, web UI | ⚪ |
-| 7 | Production hardening and launch | ⚪ |
+| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 Mostly built: no `dev` cluster environment, no image-signature admission yet |
+| 1 | Mail Core, data layer, tenancy | 🟡 Mostly built: no passkeys, no KMS key driver, no partitioning yet |
+| 2 | Transactional API + SMTP submission | 🟡 Mostly built: no 2525 relay, KumoMTA not in gitops, no load tests |
+| 3 | DNS automation + deliverability engine | 🟡 Partly built: DNS runs inside the core, no seed-inbox test, no click and open tracking |
+| 4 | Business inboxes + search | 🟡 Partly built: inbox adapter and ClamAV deployed; no Stalwart in the cluster, no webmail |
+| 5 | MCP + tool calling | 🟡 Mostly built: no proto-derived schemas, no agent-loop e2e test |
+| 6 | Templates, marketing, scheduler, web UI | ⚪ Not started (only fair-share lanes, unsubscribe and metering) |
+| 7 | Production hardening and launch | ⚪ Early: no backups, DR, chaos or load tests |
 | 8 | Self-hosted AI (on-prem only) | ⚪ |
 
-Detailed tasks and automated exit criteria are in [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
+Latest release: [v0.3.0](https://github.com/meghrazchi/concord/releases/tag/v0.3.0). What each phase still lacks, item by item, is in the status notes of [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
 
 ---
 

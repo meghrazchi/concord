@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -49,17 +50,23 @@ func envOf(m map[string]string) func(string) (string, bool) {
 	}
 }
 
-// syncBuffer is a goroutine-safe stderr sink.
+// syncBuffer is a goroutine-safe stderr sink that keeps every byte, so an
+// assertion on it sees everything that was written.
 type syncBuffer struct {
-	ch chan []byte
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
 func (b *syncBuffer) Write(p []byte) (int, error) {
-	select {
-	case b.ch <- bytes.Clone(p):
-	default:
-	}
-	return len(p), nil
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestMCPBridgeRoundTrip(t *testing.T) {
@@ -69,7 +76,7 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	stderr := &syncBuffer{ch: make(chan []byte, 64)}
+	stderr := &syncBuffer{}
 	done := make(chan int, 1)
 	go func() {
 		done <- ctl.RunIO(t.Context(), []string{"mcp"}, ctl.IO{
@@ -126,10 +133,7 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 	require.NoError(t, cs.Close())
 	_ = inW.Close()
 	assert.Equal(t, ctl.ExitOK, <-done)
-	close(stderr.ch)
-	for line := range stderr.ch {
-		assert.NotContains(t, string(line), key, "the key is never printed")
-	}
+	assert.NotContains(t, stderr.String(), key, "the key is never printed")
 }
 
 func TestMCPBridgeConfigErrors(t *testing.T) {

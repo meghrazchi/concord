@@ -16,6 +16,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/logging"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
@@ -200,8 +201,8 @@ func (inv *Invoker) Invoke(ctx context.Context, in Invocation) Result {
 	inv.calls.Add(ctx, 1, attrs)
 	inv.duration.Record(ctx, elapsed.Seconds(), attrs)
 	inv.log.InfoContext(ctx, "tool call",
-		"tool", name, "action", in.Action, "reason", string(reasonCode),
-		"duration_ms", elapsed.Milliseconds(), "request_id", in.Call.RequestID,
+		"tool", logging.Line(name), "action", in.Action, "reason", string(reasonCode),
+		"duration_ms", elapsed.Milliseconds(), "request_id", logging.Line(in.Call.RequestID),
 		"org_id", in.Call.Principal.OrgID, "credential_id", in.Call.Principal.CredentialID,
 		"grant_id", in.Call.Principal.GrantID)
 	return res
@@ -244,7 +245,7 @@ func (inv *Invoker) run(ctx context.Context, in Invocation, tool Tool, found boo
 	if tool.Risk == RiskSend {
 		if err := inv.recordStrict(ctx, in, tool.Name, argsHash); err != nil {
 			inv.log.ErrorContext(ctx, "pre-send audit failed, call refused",
-				"tool", tool.Name, "request_id", in.Call.RequestID, "error", err)
+				"tool", tool.Name, "request_id", logging.Line(in.Call.RequestID), "error", err)
 			return ErrorResult(NewToolError(ReasonUnavailable,
 				"The audit log is unavailable, so nothing was sent; retry with the same idempotency_key later."))
 		}
@@ -296,7 +297,7 @@ func (inv *Invoker) recordStrict(ctx context.Context, in Invocation, tool, argsH
 func (inv *Invoker) record(ctx context.Context, in Invocation, tool, action, argsHash string, r reason.Reason, d time.Duration) {
 	if err := inv.sendAudit(ctx, in, tool, action, argsHash, r, d); err != nil {
 		inv.log.WarnContext(ctx, "audit record failed",
-			"tool", tool, "request_id", in.Call.RequestID, "error", err)
+			"tool", logging.Line(tool), "request_id", logging.Line(in.Call.RequestID), "error", err)
 	}
 }
 

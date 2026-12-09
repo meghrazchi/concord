@@ -12,6 +12,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Alias struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	DomainID  uuid.UUID
+	LocalPart string
+	Targets   []string
+	CreatedAt time.Time
+}
+
 type AuditLog struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID
@@ -173,6 +182,33 @@ type IdentityEvent struct {
 	OccurredAt time.Time
 }
 
+type InboundRoute struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	DomainID     uuid.UUID
+	Pattern      string
+	WebhookUrl   string
+	StripReplies bool
+	SecretEnc    []byte
+	CreatedAt    time.Time
+}
+
+type InboundSetting struct {
+	OrgID     uuid.UUID
+	DomainID  uuid.UUID
+	Enabled   bool
+	Shard     string
+	UpdatedAt time.Time
+}
+
+type InboxAddress struct {
+	OrgID     uuid.UUID
+	DomainID  uuid.UUID
+	LocalPart string
+	OwnerKind string
+	OwnerID   uuid.UUID
+}
+
 type IpWarmupDaily struct {
 	IpID        uuid.UUID
 	Day         pgtype.Date
@@ -186,6 +222,20 @@ type IpWarmupDaily struct {
 	Complained  int64
 	Deferred    int64
 	DecidedAt   time.Time
+}
+
+type Mailbox struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	DomainID     uuid.UUID
+	LocalPart    string
+	QuotaBytes   int64
+	OwnerUserID  *uuid.UUID
+	Active       bool
+	Status       string
+	StatusReason *string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type Message struct {

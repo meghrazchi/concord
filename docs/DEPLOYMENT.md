@@ -46,7 +46,7 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | `concord-mail` | KumoMTA StatefulSet, Stalwart StatefulSet (hostNetwork) | `mail` (tainted `concord.io/mail=true:NoSchedule`) |
 | `concord-data` | CloudNativePG, NATS, Valkey, SeaweedFS, Meilisearch, ClamAV | `data` |
 | `platform` | Argo CD, Argo Rollouts, cert-manager, trust-manager, ESO, OpenBao, Kyverno, KEDA, Traefik, Istio ambient, Unbound | `app` |
-| `monitoring` | OTel Collector agent (DaemonSet) and gateway, blackbox exporter, the rules, probes and PodMonitor of `deploy/observability`; VictoriaMetrics, Loki, Tempo, Pyroscope, Grafana, Alertmanager (not in `deploy/gitops` yet) | `app` |
+| `monitoring` | OTel Collector agent (DaemonSet) and gateway, blackbox exporter, the rules, probes and PodMonitor of `deploy/observability`; VictoriaMetrics (operator, VMCluster, vmagent, vmalert, Alertmanager, kube-state-metrics), Loki, Tempo, Grafana ([Observability backends](#observability-backends)); Pyroscope is not deployed yet | `app` |
 | `kube-system` | Cilium, Hetzner cloud controller manager | every node |
 
 ### Repository layout
@@ -54,22 +54,62 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | Path | What it is |
 | :--- | :--- |
 | `deploy/charts/concord-lib` | Library chart every service chart renders from: workload (Argo Rollout or Deployment), Service, ServiceAccount, PDB, HPA or KEDA ScaledObject, NetworkPolicy, Istio AuthorizationPolicy, ExternalSecrets, Ingress with cert-manager Certificates and Traefik limits. Its `validate` template refuses unsafe values at render time (below). |
-| `deploy/charts/concord-{core,api,mcp,smtp,worker}` | One chart per binary. `values.yaml` sets or documents every environment variable the binary reads; `scripts/check-env-wiring.sh` fails CI when one is missing. `concord-api` also renders the edge role (`concord-api-edge`) |
+| `deploy/charts/concord-{core,api,mcp,smtp,worker,inbox}` | One chart per binary. `values.yaml` sets or documents every environment variable the binary reads; `scripts/check-env-wiring.sh` fails CI when one is missing. `concord-api` also renders the edge role (`concord-api-edge`); `concord-inbox` renders the MTA hook and the reconciler (`concord-inbox-reconciler`, a singleton: one pod, replaced with `Recreate`, because two reconcilers race) |
+| `deploy/charts/clamav` | The scanner pool in `concord-data`: `clamd` with a `freshclam` sidecar, run directly as the image's `clamav` user with a read-only root filesystem (the image's root `/init` is bypassed), two pods across zones, reachable on 3310 from the core and the inbox hook only |
 | `deploy/charts/concord-platform` | Cluster-wide pieces of the `concord` environment: the OpenBao `ClusterSecretStore`, ACME and internal-CA `ClusterIssuer`s, trust-manager `Bundle`, the `concord` and `concord-data` namespaces, default-deny NetworkPolicy and the canary `ClusterAnalysisTemplate`s |
 | `deploy/gitops/apps` | App of apps (`concord-apps` chart). One `Application` per platform component (upstream chart pinned by version, values from `deploy/gitops/platform/`) and per Concord chart. Hosts, OAuth and `CONCORD_ENV` are set here once per environment and handed to every chart that needs them |
 | `deploy/gitops/envs/<env>/` | `apps.yaml` (environment, hosts, OAuth flags, enabled components), one values file per chart with the image **digest** (rewritten by `scripts/gitops-bump.sh`), the egress inventory, and optional `platform/<component>.values.yaml` overrides |
-| `deploy/gitops/observability` | Kustomize base deploying `deploy/observability` into `monitoring` (rules, probes, PodMonitor, the collector configs as ConfigMaps), with the agent's TLS overlay and certificate, the gateway's headless Service, RBAC and NetworkPolicies. `envs/<env>/observability` patches the probe targets per environment. Argo CD builds it with `--load-restrictor LoadRestrictionsNone` |
+| `deploy/gitops/observability` | Kustomize base deploying `deploy/observability` into `monitoring` (rules, probes, PodMonitor, the collector configs and the Grafana dashboards as ConfigMaps), with the agent's TLS overlay and certificate, the gateway's headless Service, RBAC, the backends' ExternalSecrets and the namespace's NetworkPolicies (default deny). `envs/<env>/observability` patches the probe targets per environment. Argo CD builds it with `--load-restrictor LoadRestrictionsNone` |
 | `deploy/gitops/bootstrap/<env>.yaml` | The one `Application` applied by hand when a cluster is created (`concord-root`); everything else follows from Git. Before it: `helm install` Cilium and the Hetzner cloud controller with `deploy/gitops/platform/{cilium,hcloud-ccm}.values.yaml` (no node is Ready without them) and create `kube-system/hcloud` (key `token`); Argo CD adopts both releases and ESO then keeps the token in sync from OpenBao |
 | `deploy/policies` | Kyverno admission policies, also synced by Argo CD |
 
-Sync waves order the platform: Cilium and the cloud controller, then namespaces, CRDs and controllers, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, then `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp` and `concord-worker` (wave 1) and `concord-mcp` (wave 2).
+Sync waves order the platform: Cilium and the cloud controller, then namespaces, CRDs and controllers, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, `concord-observability` (wave -25), the observability backends (-22) and Grafana and the collectors (-20), then ClamAV (wave -28), `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp`, `concord-worker` and `concord-inbox` (wave 1) and `concord-mcp` (wave 2).
+
+### Observability backends
+
+The stores and evaluators of `deploy/observability` ([ADR-024](./adr/ADR-024-observability-stack-lgtm-and-slos-as-code.md)) are platform Applications in `monitoring`, each an upstream chart pinned to one exact version in `deploy/gitops/apps/values.yaml`, with its values in `deploy/gitops/platform/<name>.values.yaml`:
+
+| Application | Chart | What runs | HA |
+| :--- | :--- | :--- | :--- |
+| `victoria-metrics` | `victoria-metrics-k8s-stack` 0.100.1 (VictoriaMetrics v1.158.0) | The operator, a `VMCluster` named `vmcluster` (3 vmstorage, 2 vmselect, 2 vminsert), vmagent, vmalert, Alertmanager (v0.35.0), kube-state-metrics | `replicationFactor: 2` across zones; vmagent ×2 scraping the same targets, deduplicated at 30 s; vmalert ×2; Alertmanager ×3 in one gossip cluster; PDBs, zone spread and hostname anti-affinity |
+| `loki` | `loki` 21.6.6 from `grafana-community` (Loki 3.7) | Simple scalable mode: write, read and backend ×3, nginx gateway ×2 | Replication factor 3, zone spread, PDBs |
+| `tempo` | `tempo-distributed` 2.26.2 from `grafana-community` (Tempo 2.10.10) | Distributors ×2, ingesters ×3, queriers and query frontends ×2, compactor | Replication factor 3, zone spread, PDBs |
+| `grafana` | `grafana` 14.7.1 from `grafana-community` (Grafana 13.3) | One replica with the dashboards sidecar | Stateless: everything is provisioned from Git; a second replica needs a shared database first |
+
+The operator converts the Prometheus CRDs of `deploy/observability` (PodMonitor, Probe, PrometheusRule, and the charts' ServiceMonitors) into its own objects; vmagent scrapes them, vmalert evaluates the rules. No sync job, default rules or dashboards run: nothing is fetched at deploy time, and the only alerts are the repository's. The node exporter is off (it needs the host's network, PID namespace and filesystem, and nothing reads `node_` metrics).
+
+Tempo is held on the 2.x chart line: Tempo 3 replaces the ingesters with a Kafka-compatible write path, and the platform runs no such broker. Moving to Tempo 3 means deploying one first.
+
+**Who talks to whom** (each address is checked, below):
+
+| Consumer | Address | Defined in |
+| :--- | :--- | :--- |
+| Canary `ClusterAnalysisTemplate`s, KEDA (concord-worker), Grafana, vmalert (datasource) | `http://vmselect-vmcluster.monitoring.svc:8481/select/0/prometheus` | `deploy/charts/concord-platform` `analysis.prometheusAddress`, `deploy/charts/concord-worker` `keda.prometheus.serverAddress`, `grafana.values.yaml`, the chart |
+| vmagent, vmalert (remote write) | `vminsert-vmcluster.monitoring.svc:8480` | the chart |
+| vmalert (notifiers, one per replica) | `vmalertmanager-vmcluster-<n>.vmalertmanager-vmcluster.monitoring.svc:9093` | the chart |
+| Collector gateway (traces) | `tempo-distributor.monitoring:4317` (OTLP gRPC) | `deploy/observability/collector/gateway.yaml` |
+| Collector gateway (logs) | `http://loki-gateway.monitoring/otlp` (OTLP HTTP) | `deploy/observability/collector/gateway.yaml` |
+| Grafana | `loki-gateway:80`, `tempo-query-frontend:3200`, `vmalertmanager-vmcluster:9093` | `grafana.values.yaml` |
+| Loki, Tempo (object storage) | `seaweedfs-filer.concord-data.svc:8443` (HTTPS, concord-internal CA), buckets `concord-loki`, `concord-tempo` | `loki.values.yaml`, `tempo.values.yaml`, `seaweedfs.values.yaml` |
+
+**Retention** ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)): metrics 13 months (`retentionPeriod: "13"`), logs 30 days (Loki's compactor, `retention_period: 720h`), traces 14 days (Tempo's compactor, `block_retention: 336h`). The buckets' TTLs (35 and 21 days) are backstops above them.
+
+**Secrets** (ExternalSecrets of `deploy/gitops/observability/externalsecrets.yaml`, OpenBao KV `concord/monitoring/*`; the `openbao` ClusterSecretStore admits the `monitoring` namespace): `loki-s3` and `tempo-s3` (`access_key_id`, `secret_access_key` of identities limited to their bucket, added to `concord/data/seaweedfs` `s3_config`), `alertmanager-receivers` ([OPERATIONS.md §1](./OPERATIONS.md#where-alerts-go)), `grafana-admin` (`user`, `password`; break-glass and the sidecar's reloads) and `grafana-sso` (`client_id`, `client_secret`, `auth_url`, `token_url`, `api_url`, `root_url`).
+
+**Exposure:** none. Every backend is a ClusterIP Service; there is no Ingress. Staff open Grafana through the ops access proxy (behind SSO, not in code yet) or `kubectl port-forward`; Grafana allows no anonymous access, no login form and no sign-up, and maps identity-provider groups to roles ([THREAT_MODEL.md](./THREAT_MODEL.md) T44).
+
+**Network:** `monitoring` denies all traffic by default (`deploy/gitops/observability/networkpolicies.yaml`) and allows, by pod and port: OTLP from `concord` to the agent, agent to gateway, gateway to the Loki gateway and the Tempo distributors, Loki and Tempo among themselves and to the SeaweedFS filers' 8443, vmagent to every pod of the namespace, the services' admin port (9090), the platform and data namespaces and the kubelets (10250), vminsert to vmstorage, vmselect from vmalert, Grafana, KEDA's operator and Argo Rollouts, vmalert to vmselect, vminsert and Alertmanager, Alertmanager gossip and HTTPS out to its receivers, Grafana to its datasources and HTTPS out (SSO), DNS for everyone and the Kubernetes API for the pods that watch it.
+
+**Pod security:** every new pod runs non-root with a read-only root filesystem, no privilege escalation, all capabilities dropped and the RuntimeDefault seccomp profile (VictoriaMetrics: `VM_ENABLESTRICTSECURITY` and `useStrictSecurity`; the other charts' security contexts). The one exception in the namespace is the OpenTelemetry agent, which reads `/var/log/pods` from a hostPath as root; so `monitoring` (declared in `concord-platform`) enforces the `privileged` Pod Security Standard and audits and warns on `restricted`, which surfaces any other pod that falls short.
+
+**Not deployed yet:** Pyroscope; the exporters of cert-manager, CloudNativePG, Valkey and NATS are not scraped (no ServiceMonitor or PodMonitor in their values), so the dependency alerts on `certmanager_`, `cnpg_` and `redis_` metrics and KEDA's `jetstream_consumer_num_pending` trigger have no data until they are.
 
 ### Per-service chart defaults
 
 Kyverno enforces the security context, digests and resource limits at admission. The library chart produces them for every service:
 
 ```yaml
-replicas: 3 core, api, smtp; 2 mcp, edge, worker; 1 in dev   # prod refuses fewer than minProdReplicas
+replicas: 3 core, api, smtp; 2 mcp, edge, worker, inbox hook; 1 in dev   # prod refuses fewer than minProdReplicas, except a declared singleton (the inbox reconciler)
 securityContext:            # pod: runAsNonRoot, uid/gid 65532, seccomp RuntimeDefault
   readOnlyRootFilesystem: true
   allowPrivilegeEscalation: false
@@ -211,7 +251,7 @@ The submission listener (`concord-smtp`) is a `NodePort` Service (30465, 30587) 
 
 ### Checks before merge
 
-- `scripts/helm-lint.sh` (`make helm-check`, preflight and CI): lints and renders every chart with its defaults and `ci/` values, then renders every environment exactly as Argo CD does (the app of apps, then each Concord chart with its `valueFiles` and `valuesObject`). Every manifest passes `kubeconform -strict` against Kubernetes 1.34 and a CRD catalog pinned by commit; every pod template passes the Kyverno policies in `deploy/policies`; OAuth, unsubscribe URL, `CONCORD_ENV` and the PROXY peers must agree across charts; the egress inventory equals the one `deploy/infra` allocates; the observability kustomization builds and validates, its probes target the environment's hosts, the blackbox modules match `probes.yaml`, and the agent's config validates with its TLS overlay (`otelcol validate`); every platform chart is pinned to one exact version.
+- `scripts/helm-lint.sh` (`make helm-check`, preflight and CI): lints and renders every chart with its defaults and `ci/` values, then renders every environment exactly as Argo CD does (the app of apps, then each Concord chart with its `valueFiles` and `valuesObject`). Every manifest passes `kubeconform -strict` against Kubernetes 1.34 and a CRD catalog pinned by commit; every pod template passes the Kyverno policies in `deploy/policies`; OAuth, unsubscribe URL, `CONCORD_ENV` and the PROXY peers must agree across charts; the egress inventory equals the one `deploy/infra` allocates; the observability kustomization builds and validates, its probes target the environment's hosts, every committed dashboard has its ConfigMap, the blackbox modules match `probes.yaml`, and the agent's config validates with its TLS overlay (`otelcol validate`); every platform chart is pinned to one exact version with its values file (`scripts/check-chart-pins.sh`). Every upstream platform chart is rendered too (from its repository, at its pinned version, with the environment's values), and every in-cluster address anything in the environment names (collector exporters, analysis templates, KEDA triggers, Grafana datasources, vmalert's notifiers, S3 endpoints, probes) must be a Service some chart or operator object of that environment renders, on a port it serves (`scripts/check-endpoints.sh`; Services still to come are listed with a reason in `scripts/endpoint-allowlist.txt`, and an entry no longer needed fails). Alertmanager's rendered configuration passes `amtool check-config`, routes the Watchdog, P1, P2 and P3 to their receivers, and reads receiver files only from keys of mounted ExternalSecrets (`scripts/check-alertmanager.sh`).
 - `scripts/check-env-wiring.sh` (`make env-wiring`, preflight and CI): every environment variable a binary reads (`env:"…"` tags and `os.Getenv` in the packages it links) is set or documented in its chart's values, and every `CONCORD_*` key a chart sets is read. Binaries without a chart yet are listed in `scripts/env-wiring-allowlist.txt` with a reason.
 
 ## 9. Sizing tiers

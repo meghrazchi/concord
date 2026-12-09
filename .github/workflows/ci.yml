@@ -44,7 +44,7 @@ jobs:
             proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml', 'internal/httpapi/openapi.json', 'scripts/check-openapi-breaking.sh']
             migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
-            deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**', 'deploy/observability/**', 'deploy/infra/**', 'deploy/kumomta/egress-inventory.json', 'scripts/hooks/tool.sh', 'scripts/helm-lint.sh', 'scripts/check-env-wiring.sh', 'scripts/env-wiring-allowlist.txt']
+            deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**', 'deploy/observability/**', 'deploy/infra/**', 'deploy/kumomta/egress-inventory.json', 'scripts/hooks/tool.sh', 'scripts/helm-lint.sh', 'scripts/check-endpoints.sh', 'scripts/check-alertmanager.sh', 'scripts/check-chart-pins.sh', 'scripts/check-sso-access.sh', 'scripts/endpoint-allowlist.txt', 'scripts/check-env-wiring.sh', 'scripts/env-wiring-allowlist.txt']
             # Inputs of the non-Go checks in lint (workflows, scripts, Markdown,
             # observability rules, dashboards and collector config).
             tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml', 'deploy/observability/**']
@@ -101,6 +101,10 @@ jobs:
         run: scripts/check-normalizer-fuzz.sh
       - name: wall-clock assertions survive slow runs
         run: scripts/check-timing-budgets.sh
+      - name: tests never drop a signal (non-blocking sends)
+        run: scripts/check-test-handshakes.sh
+      - name: every referenced path exists (workflows, Makefile, coverage, compose)
+        run: scripts/check-referenced-paths.sh
       - name: changelog entries are fragments
         env:
           BASE_REF: ${{ github.base_ref }}

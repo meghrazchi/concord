@@ -2,7 +2,7 @@
 
 > Related: [CLAUDE.md](../CLAUDE.md) · [TESTING.md](./TESTING.md) · [CI_CD.md](./CI_CD.md) · [`go-service` skill](../.claude/skills/go-service/SKILL.md) · [CONTRIBUTING.md](../CONTRIBUTING.md)
 >
-> **Status:** Phase 0 is in progress ([PLAN.md §6](../PLAN.md#6-implementation-roadmap)). What works today: the Go module and pinned tools, the Mail Core contracts in `proto/concord/core/v1` (with generated code in `gen/`), the shared `internal/platform` packages, the Mail Core domain model, ports, contract suites and in-memory store, and every `cmd/*` binary as a runnable shell with health, metrics, and graceful shutdown. The local compose stack (`make dev`, see "Local stack"), the Helm charts and the Kyverno policies exist; they run the real services only as far as the other modules have landed.
+> **Status:** Phases 0 to 2 and 5 are mostly built, 3 and 4 partly; see the status note of each phase in [PLAN.md §6](../PLAN.md#6-implementation-roadmap). The local stack runs the real services: `make dev` starts PostgreSQL, Valkey, NATS, SeaweedFS, Meilisearch, Mailpit, the Mail Core, the worker, the REST API, MCP and SMTP submission; `KUMO=1` adds KumoMTA, and `compose.inbox.yaml` adds Stalwart, ClamAV and `concord-inbox`.
 
 ## 1. Prerequisites
 
@@ -35,16 +35,16 @@ The compose stack (see [Local stack](#local-stack)) starts the core, API, MCP, S
 make dev          # build ko images, start the compose stack, wait for /readyz
 ```
 
-The fuller stack below (NATS, SeaweedFS, ClamAV, Meilisearch, Stalwart, KumoMTA, Unbound, PowerDNS, Grafana, demo organization with printed credentials) is planned and not part of `make dev` yet.
+Not in the local stack yet: Unbound, PowerDNS, Grafana and a demo organization with printed credentials.
 
 | URL | What |
 | :--- | :--- |
 | `http://localhost:8080` | `concord-api` |
 | `http://localhost:8081/mcp` | `concord-mcp` |
 | `localhost:4650` / `localhost:5870` | `concord-smtp` (465 / 587 equivalents, self-signed certificate) |
-| `http://localhost:5173` | Console and webmail (Vite dev server) |
+| `http://localhost:5173` | Console and webmail (Vite dev server; not built yet, Phase 6) |
 | `http://localhost:8025` | Mailpit: every outbound message lands here. Nothing leaves your machine |
-| `http://localhost:3000` | Grafana with local traces, logs, and metrics |
+| `http://localhost:3000` | Grafana with local traces, logs, and metrics (not in the local stack yet) |
 
 Send a first message (planned; `concordctl send` is not implemented yet):
 
@@ -197,6 +197,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_CONSOLE_TOKEN` | empty | Service token the console adapter in `concord-api` presents to the core's `IdentityService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, compared in constant time). Set, the core serves the console identity plane (sign-up, login, sessions, TOTP, memberships, invitations) and needs `CONCORD_KEYS_DRIVER` (TOTP secrets are sealed). Empty disables it; never logged ([THREAT_MODEL.md](./THREAT_MODEL.md) T5, T27) |
 | `CONCORD_EDGE_TOKEN` | empty | Service token the edge role of `concord-api` presents to the core's `EdgeService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN` and `CONCORD_CONSOLE_TOKEN`, compared in constant time). Set, the core serves one-click unsubscribe and MTA-STS policies to the edge; it opens no other service. Empty disables it; never logged ([API.md §10](./API.md#10-public-edge-endpoints)) |
 | `CONCORD_REPORT_TOKEN_SECRETS` | empty | Keyring of the per-domain report address tokens: comma-separated secrets of at least 32 bytes, the deriving one first ([DNS.md, Report addresses](./DNS.md#report-addresses)). Set, every DNS plan names the domain's own `dmarc+<token>@…` and `tlsrpt+<token>@…` addresses. Empty keeps the shared addresses and ingests no reports |
+| `CONCORD_INBOX_TOKEN` | empty | Service token `concord-inbox` presents to the core's `InboxSyncService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_EDGE_TOKEN` and `CONCORD_REPORTS_TOKEN`, compared in constant time). Empty leaves the sync RPCs unmounted; the tenant `InboxService` is served either way. Never logged ([INBOX.md](./INBOX.md)) |
 | `CONCORD_REPORTS_TOKEN` | empty | Service token the report mailbox and `concordctl deliverability import-report` present to the core's `FeedbackIngestService` (at least 32 bytes, different from `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN` and `CONCORD_EDGE_TOKEN`, compared in constant time; needs `CONCORD_REPORT_TOKEN_SECRETS`). Empty disables ingestion; never logged ([DELIVERABILITY.md §4.8](./DELIVERABILITY.md#48-dmarc-and-tls-rpt-reports)) |
 | `CONCORD_FEEDBACK_DAILY_QUOTA` | `200` | DMARC and TLS-RPT reports stored per domain and 24 hours; the rest are dropped. 0 keeps the default |
 | `CONCORD_FEEDBACK_PURGE` | `true` | Runs the report retention purge in this replica (13 months, hourly; [OPERATIONS.md §6](./OPERATIONS.md#feedback-report-purge)). Every replica may run it |
@@ -236,7 +237,7 @@ Every service reads its configuration from environment variables with the `CONCO
 | `CONCORD_REPUTATION_ANOMALY_MULTIPLIER`, `CONCORD_REPUTATION_ANOMALY_FLOOR` | `5`, `1000` | Volume anomaly limit per organization and hour: `max(floor, multiplier × 7-day hourly p95)`; the multiplier is at least 1. 0 keeps the default |
 | `CONCORD_DEV_SEED_KEY`, `CONCORD_DEV_SEED_DOMAIN` | empty | Development seed (organization `dev`, the given live key, and an active domain). Rejected when `CONCORD_ENV=prod` |
 
-Secret-bearing variables (`AWS_SECRET_ACCESS_KEY`, `CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_NATS_URL`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_EDGE_TOKEN`, `CONCORD_REPORTS_TOKEN`, `CONCORD_REPORT_TOKEN_SECRETS`, `CONCORD_SPAMHAUS_DQS_KEY`, `CONCORD_UNSUBSCRIBE_SECRETS`, `CONCORD_IDENTITY_DATABASE_URL`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once. Platform operators also have `concord-core reputation reset -org <id> -scope organization|domain|volume [-stream <stream>] [-domain <id>] [-exempt <duration>]` ([runbooks/breaker-tripped.md](./runbooks/breaker-tripped.md)) `concord-core egress list|sync|render -file egress|shaping` ([runbooks/ip-warmup.md](./runbooks/ip-warmup.md)), and `concord-core egress blocklist` and `egress release -ip <ip>` ([runbooks/ip-blocklisted.md](./runbooks/ip-blocklisted.md)).
+Secret-bearing variables (`AWS_SECRET_ACCESS_KEY`, `CONCORD_DATABASE_URL`, `CONCORD_VALKEY_URL`, `CONCORD_KEYS_LOCAL_KEKS`, `CONCORD_RELAY_PASSWORD`, `CONCORD_NATS_URL`, `CONCORD_KUMOMTA_TOKEN`, `CONCORD_KUMOMTA_PASSWORD`, `CONCORD_VERP_SECRETS`, `CONCORD_WORKER_TOKEN`, `CONCORD_CONSOLE_TOKEN`, `CONCORD_EDGE_TOKEN`, `CONCORD_REPORTS_TOKEN`, `CONCORD_INBOX_TOKEN`, `CONCORD_REPORT_TOKEN_SECRETS`, `CONCORD_SPAMHAUS_DQS_KEY`, `CONCORD_UNSUBSCRIBE_SECRETS`, `CONCORD_IDENTITY_DATABASE_URL`, `CONCORD_KUMO_HOOK_SECRET`, `CONCORD_KUMO_HOOK_SECRET_PREVIOUS`) are never logged; outside development they come from Kubernetes Secrets, never from committed values. One-shot commands: `concord-core migrate up` applies the schema as `concord_migrator`; `concord-core bootstrap -slug <slug> [-name <name>] [-domain <domain>]` creates an organization and prints its first live key once. Platform operators also have `concord-core reputation reset -org <id> -scope organization|domain|volume [-stream <stream>] [-domain <id>] [-exempt <duration>]` ([runbooks/breaker-tripped.md](./runbooks/breaker-tripped.md)) `concord-core egress list|sync|render -file egress|shaping` ([runbooks/ip-warmup.md](./runbooks/ip-warmup.md)), and `concord-core egress blocklist` and `egress release -ip <ip>` ([runbooks/ip-blocklisted.md](./runbooks/ip-blocklisted.md)).
 
 `concordctl deliverability <check>` runs the platform deliverability checks of [DELIVERABILITY.md §7](./DELIVERABILITY.md#7-continuous-verification-deliverabilityyml--runtime) (`dnsbl`, `fcrdns`, `audit-dns`, `tls-expiry`, `seed-test`, which fails closed until seed mailboxes exist) and imports saved reports: `CONCORD_CORE_URL=… CONCORD_REPORTS_TOKEN=… go run ./cmd/concordctl deliverability import-report --recipient dmarc+<token>@dmarc.concord.example report.xml.gz`. `dnsbl` reads `SPAMHAUS_DQS_KEY`. Exit codes: 0 passed, 1 problem found or check impossible, 2 usage.
 
@@ -282,6 +283,30 @@ The local stack runs Meilisearch on `127.0.0.1:7700` with a public dev master ke
 
 `make dev KUMO=1` adds `deploy/compose/compose.kumomta.yaml`: KumoMTA (routed to Mailpit, so nothing leaves the machine), the core switched to the `kumomta` transport, and the worker's log hook.
 
+`concord-inbox` applies the core's desired inbox state to Stalwart and serves Stalwart's MTA hook at `POST /v1/inbox/mta-hook` ([inbox-hook.md](./runbooks/inbox-hook.md), [inbox-reconcile.md](./runbooks/inbox-reconcile.md)). `/readyz` fails when the core is unreachable or rejects the inbox token; ClamAV is advisory (`"clamd":"degraded"`), and the hook tempfails messages it cannot scan. Its variables:
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_CORE_URL` | empty | Mail Core ConnectRPC URL (required; `http://` uses h2c) |
+| `CONCORD_INBOX_TOKEN` | empty | Bearer for `InboxSyncService`; the core's `CONCORD_INBOX_TOKEN` (required, at least 32 bytes, never logged) |
+| `CONCORD_REPORTS_TOKEN` | empty | Bearer for `FeedbackIngestService`; the core's `CONCORD_REPORTS_TOKEN` (at least 32 bytes). Required when `CONCORD_INBOX_REPORT_DOMAINS` is set |
+| `CONCORD_INBOX_SHARD` | `default` | Stalwart shard this instance reconciles (1–32 characters `[a-z0-9-]`) |
+| `CONCORD_INBOX_RECONCILE_INTERVAL` | `15s` | Time between reconcile passes |
+| `CONCORD_INBOX_RECONCILE_CONCURRENCY` | `8` | Stalwart API calls in flight per pass |
+| `CONCORD_INBOX_RECONCILE_MAX_DELETES` | `100` | Deletes allowed per pass; more are held back and alert (`ConcordInboxDeleteLimitReached`) |
+| `CONCORD_STALWART_URL`, `CONCORD_STALWART_USER`, `CONCORD_STALWART_SECRET` | empty | Stalwart management API and its admin user and password (URL and secret required; with no user the secret is sent as a Bearer API key; never logged) |
+| `CONCORD_INBOX_HOOK_SECRET`, `CONCORD_INBOX_HOOK_SECRET_PREVIOUS` | empty | Secret Stalwart sends on hook calls (required, at least 32 bytes, never logged); the previous one is accepted during rotation |
+| `CONCORD_INBOX_REPORT_DOMAINS` | empty | Comma-separated domains whose `dmarc+…@` and `tlsrpt+…@` addresses are forwarded to the core as reports |
+| `CONCORD_INBOX_MAX_MESSAGE_BYTES` | `26214400` | Largest message the hook accepts (`552 5.3.4` above); keep equal to Stalwart's `session.data.limits.size` |
+| `CONCORD_INBOX_VIRUS_ACTION` | `reject` | `reject` (`554 5.7.1`) or `quarantine` (Stalwart's quarantine; routes are not delivered) |
+| `CONCORD_CLAMD_ADDR`, `CONCORD_CLAMD_TIMEOUT` | empty, `30s` | ClamAV daemon (`host:port`, required) and the bound on one scan |
+| `CONCORD_INBOX_ROUTE_TIMEOUT` | `10s` | Bound on one inbound-route webhook post |
+| `CONCORD_INBOX_ROUTE_ALLOW_PRIVATE` | `false` | Allow route URLs on private addresses and plain http. Development only; refused with `CONCORD_ENV=prod` |
+| `CONCORD_INBOX_ATTACHMENTS` | `none` | `none` (route events list attachments without URLs) or `s3` (stored and linked with presigned URLs; needs `CONCORD_INBOX_S3_BUCKET` and the AWS credential chain) |
+| `CONCORD_INBOX_S3_ENDPOINT`, `CONCORD_INBOX_S3_REGION`, `CONCORD_INBOX_S3_BUCKET`, `CONCORD_INBOX_S3_PATH_STYLE` | empty, `us-east-1`, empty, `false` | Attachment bucket, as for the core's `CONCORD_S3_*` |
+
+`docker compose -f compose.yaml -f compose.inbox.yaml up` (in `deploy/compose`, after `make images-local`) adds Stalwart 0.11.8 (PostgreSQL database `stalwart`, blobs in SeaweedFS; SMTP on `localhost:2525`, IMAPS on `localhost:9930`, admin on `http://localhost:8084`), ClamAV and `concord-inbox` (admin `:9095`), and sets `CONCORD_INBOX_TOKEN` and `CONCORD_REPORTS_TOKEN` on the core. Stalwart relays outbound mail to `concord-smtp` with the dev seed key. The `stalwart` database is created by `initdb/02-stalwart.sql`, which PostgreSQL runs only on an empty volume: run `make compose-down` first if the stack was started before. Stalwart 0.11 does not call MTA hooks at RCPT, so unknown addresses on a route domain are accepted and then removed at DATA.
+
 ## 4. Repository map
 
 The full layout is in [PLAN.md §2](../PLAN.md#2-monorepo-directory-blueprint-concord). The rule that matters most:
@@ -297,7 +322,7 @@ The full layout is in [PLAN.md §2](../PLAN.md#2-monorepo-directory-blueprint-co
 | Format and lint | `make fmt` · `make lint` |
 | Unit tests | `make test` |
 | Integration tests (containers) | `make test-integration` (no integration tests exist yet) |
-| End-to-end tests against the compose stack | `make e2e` (planned) |
+| End-to-end tests against the compose stack | `make e2e` |
 | Coverage with thresholds | `make cover` |
 | Fuzz for 30 s per target | `make fuzz FUZZTIME=30s` |
 

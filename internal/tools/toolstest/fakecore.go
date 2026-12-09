@@ -27,6 +27,7 @@ import (
 // AllToolScopes are the scopes of every v0.1 tool plus audit:write.
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
+	"inbox:read", "inbox:write",
 }
 
 // NewKey returns a new random full key of kind.
@@ -52,6 +53,7 @@ type Core struct {
 	corev1connect.UnimplementedReputationServiceHandler
 	corev1connect.UnimplementedDNSProviderServiceHandler
 	corev1connect.UnimplementedFeedbackServiceHandler
+	corev1connect.UnimplementedInboxServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -90,12 +92,19 @@ type Core struct {
 	// Applies backs ApplyDNSPlan by domain ID (domains without an entry
 	// have no provider connection).
 	Applies map[string]*corev1.ApplyDNSPlanResponse
+	// Mailboxes, Aliases and Routes back the InboxService by domain ID.
+	// Inbound maps the domain IDs with inbound mail enabled.
+	Mailboxes map[string][]*corev1.Mailbox
+	Aliases   map[string][]*corev1.Alias
+	Routes    map[string][]*corev1.InboundRoute
+	Inbound   map[string]bool
 
 	authCalls   int
 	audits      []*corev1.RecordEventRequest
 	sends       []*corev1.SendMessageRequest
 	applies     []*corev1.ApplyDNSPlanRequest
 	rotations   []*corev1.RotateDKIMRequest
+	inboxWrites []proto.Message
 	bearers     []string
 	listDomains int
 }
@@ -111,6 +120,10 @@ func NewCore() *Core {
 		Checks:       map[string][]*corev1.DNSRecordCheck{},
 		Suppressions: map[string]*corev1.Suppression{},
 		Applies:      map[string]*corev1.ApplyDNSPlanResponse{},
+		Mailboxes:    map[string][]*corev1.Mailbox{},
+		Aliases:      map[string][]*corev1.Alias{},
+		Routes:       map[string][]*corev1.InboundRoute{},
+		Inbound:      map[string]bool{},
 	}
 }
 
@@ -170,6 +183,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewReputationServiceHandler(c))
 	mux.Handle(corev1connect.NewDNSProviderServiceHandler(c))
 	mux.Handle(corev1connect.NewFeedbackServiceHandler(c))
+	mux.Handle(corev1connect.NewInboxServiceHandler(c))
 	return mux
 }
 
@@ -698,6 +712,24 @@ func (c *Core) Seed() {
 		Id: "sup_1", Email: "gone@example.net", Reason: corev1.SuppressionReason_SUPPRESSION_REASON_HARD_BOUNCE,
 		Detail: "550 mailbox <i>unavailable</i>", CreateTime: ts,
 	}
+	c.Inbound["dom_a"] = true
+	c.Mailboxes["dom_a"] = []*corev1.Mailbox{
+		{
+			Id: "mbx_2", DomainId: "dom_a", LocalPart: "bo", Address: "bo@example.com", QuotaBytes: 1 << 30, Active: true,
+			Status: corev1.MailboxStatus_MAILBOX_STATUS_FAILED, StatusReason: "rejected", CreateTime: ts, UpdateTime: ts,
+		},
+		{
+			Id: "mbx_1", DomainId: "dom_a", LocalPart: "ana", Address: "ana@example.com", QuotaBytes: 10 << 30, Active: true,
+			OwnerUserId: "usr_test", Status: corev1.MailboxStatus_MAILBOX_STATUS_ACTIVE, CreateTime: ts, UpdateTime: ts,
+		},
+	}
+	c.Aliases["dom_a"] = []*corev1.Alias{{
+		Id: "als_1", DomainId: "dom_a", LocalPart: "*", Address: "*@example.com", Targets: []string{"ana@example.com"}, CreateTime: ts,
+	}}
+	c.Routes["dom_a"] = []*corev1.InboundRoute{{
+		Id: "rte_1", DomainId: "dom_a", MatchPattern: "reply+*", WebhookUrl: "https://app.example.com/hooks/mail",
+		StripReplies: true, CreateTime: ts,
+	}}
 	c.Usage = []*corev1.UsageDay{
 		{Date: "2026-11-30", Stream: corev1.Stream_STREAM_TRANSACTIONAL, Counters: &corev1.UsageCounters{Messages: 3, Accepted: 4, Delivered: 4}},
 		{Date: "2026-12-01", Stream: corev1.Stream_STREAM_MARKETING, Counters: &corev1.UsageCounters{Messages: 1, Accepted: 2, Bounced: 1}},

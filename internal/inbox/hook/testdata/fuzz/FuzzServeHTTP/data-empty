@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"context\": {\"stage\": \"data\"}, \"envelope\": {\"to\": [{\"address\": \"ana@a.test\"}]}, \"message\": {\"headers\": [], \"contents\": \"\", \"size\": 0}}")
