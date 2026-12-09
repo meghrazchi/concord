@@ -223,7 +223,7 @@ func (c *checker) checkSPF(ctx context.Context, rec model.DNSRecord) model.DNSCh
 	}
 	var spf []string
 	for _, v := range values {
-		if isSPF(v) {
+		if hasSPFVersion(v) {
 			spf = append(spf, v)
 		}
 	}

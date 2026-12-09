@@ -48,23 +48,23 @@ func newOAuthEnv(t *testing.T) *env {
 
 func TestOAuthAccessTokenCallsTools(t *testing.T) {
 	t.Parallel()
-	e := newOAuthEnv(t)
-	tok := e.fake.AddAccessToken(t, resource, "ogr_test", "dns:read")
-	cs := connectClient(t, e, tok, nil)
+	testEnv := newOAuthEnv(t)
+	tok := testEnv.fake.AddAccessToken(t, resource, "ogr_test", "dns:read")
+	cs := connectClient(t, testEnv, tok, nil)
 	assert.Equal(t, []string{"domains.get_dns_plan", "domains.verify_dns"}, toolNames(t, cs),
 		"an OAuth token sees the tools of its scopes, like a key")
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "domains.get_dns_plan", Arguments: map[string]any{"domain": "example.org"}})
 	require.NoError(t, err)
 	assert.False(t, res.IsError)
-	for _, b := range e.fake.Bearers() {
+	for _, b := range testEnv.fake.Bearers() {
 		assert.Equal(t, tok, b)
 	}
-	audits := e.fake.Audits()
+	audits := testEnv.fake.Audits()
 	require.NotEmpty(t, audits, "the tool call is audited under the token's grant")
 
 	// Keys keep working next to OAuth.
-	key := e.fake.AddKey(t, authn.KindMCP, "dns:read")
-	assert.NotEmpty(t, toolNames(t, connectClient(t, e, key, nil)))
+	key := testEnv.fake.AddKey(t, authn.KindMCP, "dns:read")
+	assert.NotEmpty(t, toolNames(t, connectClient(t, testEnv, key, nil)))
 }
 
 func TestOAuthAccessTokenOfAnotherResource(t *testing.T) {
@@ -93,18 +93,18 @@ func TestOAuthRefusedWithoutAuthorizationServer(t *testing.T) {
 // cannot be used with another grant's token.
 func TestSessionBoundToGrant(t *testing.T) {
 	t.Parallel()
-	e := newOAuthEnv(t)
-	a := e.fake.AddAccessToken(t, resource, "ogr_a", "dns:read")
-	b := e.fake.AddAccessToken(t, resource, "ogr_b", "dns:read")
-	refreshed := e.fake.AddAccessToken(t, resource, "ogr_a", "dns:read")
-	resp := do(t, http.MethodPost, e.url+"/mcp", mcpHeaders(a), initBody)
+	testEnv := newOAuthEnv(t)
+	a := testEnv.fake.AddAccessToken(t, resource, "ogr_a", "dns:read")
+	b := testEnv.fake.AddAccessToken(t, resource, "ogr_b", "dns:read")
+	refreshed := testEnv.fake.AddAccessToken(t, resource, "ogr_a", "dns:read")
+	resp := do(t, http.MethodPost, testEnv.url+"/mcp", mcpHeaders(a), initBody)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	sid := resp.Header.Get("Mcp-Session-Id")
 	require.NotEmpty(t, sid)
 	list := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
-	resp = do(t, http.MethodPost, e.url+"/mcp", merge(mcpHeaders(b), "Mcp-Session-Id", sid), list)
+	resp = do(t, http.MethodPost, testEnv.url+"/mcp", merge(mcpHeaders(b), "Mcp-Session-Id", sid), list)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "another grant cannot use the session")
-	resp = do(t, http.MethodPost, e.url+"/mcp", merge(mcpHeaders(refreshed), "Mcp-Session-Id", sid), list)
+	resp = do(t, http.MethodPost, testEnv.url+"/mcp", merge(mcpHeaders(refreshed), "Mcp-Session-Id", sid), list)
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "a refreshed token of the same grant keeps the session")
 }
 

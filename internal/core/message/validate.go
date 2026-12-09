@@ -200,25 +200,25 @@ func validateHeaders(in []Header) ([]Header, error) {
 	}
 	out := make([]Header, 0, len(in))
 	seen := map[string]bool{}
-	for i, h := range in {
+	for i, header := range in {
 		field := "headers[" + strconv.Itoa(i) + "]"
-		if model.ValidateHeaderName(h.Name) != nil || model.ValidateHeaderValue(h.Value) != nil {
+		if model.ValidateHeaderName(header.Name) != nil || model.ValidateHeaderValue(header.Value) != nil {
 			return nil, model.Invalid(field, "name and value must not contain CR, LF, NUL or colon in the name")
 		}
-		lower := strings.ToLower(h.Name)
+		lower := strings.ToLower(header.Name)
 		name, fixed := fixedHeaders[lower]
 		switch {
 		case fixed:
 		case strings.HasPrefix(lower, "x-") && !strings.HasPrefix(lower, reservedXPrefix) && len(lower) > 2:
-			name = h.Name
+			name = header.Name
 		default:
-			return nil, model.Invalid(field, "header "+strconv.Quote(h.Name)+" is not allowed")
+			return nil, model.Invalid(field, "header "+strconv.Quote(header.Name)+" is not allowed")
 		}
 		if seen[lower] {
 			return nil, model.Invalid(field, "duplicate header "+strconv.Quote(name))
 		}
 		seen[lower] = true
-		value, err := normalizeHeaderValue(name, strings.TrimSpace(h.Value))
+		value, err := normalizeHeaderValue(name, strings.TrimSpace(header.Value))
 		if err != nil {
 			return nil, model.Invalid(field, err.Error())
 		}
@@ -234,13 +234,13 @@ type headerError string
 
 func (e headerError) Error() string { return string(e) }
 
-func normalizeHeaderValue(name, v string) (string, error) {
-	if v == "" {
+func normalizeHeaderValue(name, value string) (string, error) {
+	if value == "" {
 		return "", headerError("value must not be empty")
 	}
 	switch name {
 	case "Reply-To":
-		list, err := mail.ParseAddressList(v)
+		list, err := mail.ParseAddressList(value)
 		if err != nil || len(list) > MaxReplyTo {
 			return "", headerError("Reply-To must be a list of up to 10 addresses")
 		}
@@ -254,11 +254,11 @@ func normalizeHeaderValue(name, v string) (string, error) {
 		}
 		return strings.Join(parts, ", "), nil
 	case "List-Unsubscribe", "List-Unsubscribe-Post", "X-Entity-Ref-ID":
-		if !printableASCII(v) {
+		if !printableASCII(value) {
 			return "", headerError(name + " must be printable ASCII")
 		}
 	}
-	return v, nil
+	return value, nil
 }
 
 // compose validates and normalizes req.

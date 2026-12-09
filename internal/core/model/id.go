@@ -102,18 +102,18 @@ func decode(s string) (UUID, error) {
 	if len(s) != encodedLen || crockfordIndex[s[0]] > 7 { // 26*5 = 130 bits: top 2 must be 0
 		return NilUUID, errBadEncoding
 	}
-	var hi, lo uint64
+	var high, low uint64
 	for i := range encodedLen {
 		v := crockfordIndex[s[i]]
 		if v == 0xff {
 			return NilUUID, errBadEncoding
 		}
-		hi = hi<<5 | lo>>59
-		lo = lo<<5 | uint64(v)
+		high = high<<5 | low>>59
+		low = low<<5 | uint64(v)
 	}
 	var u UUID
-	binary.BigEndian.PutUint64(u[:8], hi)
-	binary.BigEndian.PutUint64(u[8:], lo)
+	binary.BigEndian.PutUint64(u[:8], high)
+	binary.BigEndian.PutUint64(u[8:], low)
 	return u, nil
 }
 

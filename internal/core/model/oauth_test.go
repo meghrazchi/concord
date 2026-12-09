@@ -10,24 +10,24 @@ import (
 
 func TestOAuthIDs(t *testing.T) {
 	t.Parallel()
-	u := UUID{1, 2, 3}
-	c := NewOAuthClientID(u)
+	uuid := UUID{1, 2, 3}
+	c := NewOAuthClientID(uuid)
 	assert.Contains(t, string(c), "ocl_")
 	parsed, err := ParseOAuthClientID(string(c))
 	require.NoError(t, err)
 	got, err := parsed.UUID()
 	require.NoError(t, err)
-	assert.Equal(t, u, got)
-	_, err = ParseOAuthClientID(string(NewOAuthGrantID(u)))
+	assert.Equal(t, uuid, got)
+	_, err = ParseOAuthClientID(string(NewOAuthGrantID(uuid)))
 	require.ErrorIs(t, err, ErrInvalid, "a grant ID is not a client ID")
 
-	g := NewOAuthGrantID(u)
+	g := NewOAuthGrantID(uuid)
 	assert.Contains(t, string(g), "ogr_")
 	pg, err := ParseOAuthGrantID(string(g))
 	require.NoError(t, err)
 	got, err = pg.UUID()
 	require.NoError(t, err)
-	assert.Equal(t, u, got)
+	assert.Equal(t, uuid, got)
 	_, err = ParseOAuthGrantID("ogr_nope")
 	require.ErrorIs(t, err, ErrInvalid)
 }

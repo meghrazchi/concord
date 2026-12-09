@@ -22,30 +22,30 @@ func TestMemorySuite(t *testing.T) {
 
 func TestMemoryHelpers(t *testing.T) {
 	t.Parallel()
-	m := mailstore.NewMemory()
-	m.AddUnmanaged(mailstore.Principal{Kind: mailstore.KindAccount, Name: "Admin"})
-	_, ok := m.Unmanaged("admin")
+	store := mailstore.NewMemory()
+	store.AddUnmanaged(mailstore.Principal{Kind: mailstore.KindAccount, Name: "Admin"})
+	_, ok := store.Unmanaged("admin")
 	assert.True(t, ok)
 	boom := errors.New("boom")
-	m.Fail = func(op, _ string) error {
+	store.Fail = func(op, _ string) error {
 		if op == "list" {
 			return boom
 		}
 		return nil
 	}
-	_, err := m.List(t.Context())
+	_, err := store.List(t.Context())
 	require.ErrorIs(t, err, boom)
-	require.NoError(t, m.Create(t.Context(), mailstore.Principal{Kind: mailstore.KindDomain, Name: "x.test"}))
-	_, ok = m.Get(mailstore.KindDomain, "X.test")
+	require.NoError(t, store.Create(t.Context(), mailstore.Principal{Kind: mailstore.KindDomain, Name: "x.test"}))
+	_, ok = store.Get(mailstore.KindDomain, "X.test")
 	assert.True(t, ok)
-	assert.Equal(t, 1, m.Calls())
-	require.ErrorIs(t, m.Create(t.Context(), mailstore.Principal{Kind: mailstore.KindDomain}), mailstore.ErrRejected)
+	assert.Equal(t, 1, store.Calls())
+	require.ErrorIs(t, store.Create(t.Context(), mailstore.Principal{Kind: mailstore.KindDomain}), mailstore.ErrRejected)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.ErrorIs(t, m.Create(ctx, mailstore.Principal{}), mailstore.ErrUnavailable)
-	require.ErrorIs(t, m.Update(ctx, mailstore.Principal{}), mailstore.ErrUnavailable)
-	require.ErrorIs(t, m.Delete(ctx, mailstore.KindDomain, "x"), mailstore.ErrUnavailable)
-	_, err = m.List(ctx)
+	require.ErrorIs(t, store.Create(ctx, mailstore.Principal{}), mailstore.ErrUnavailable)
+	require.ErrorIs(t, store.Update(ctx, mailstore.Principal{}), mailstore.ErrUnavailable)
+	require.ErrorIs(t, store.Delete(ctx, mailstore.KindDomain, "x"), mailstore.ErrUnavailable)
+	_, err = store.List(ctx)
 	require.ErrorIs(t, err, mailstore.ErrUnavailable)
 }
 

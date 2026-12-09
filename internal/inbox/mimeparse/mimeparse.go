@@ -54,29 +54,29 @@ var DefaultLimits = Limits{
 }
 
 func (l Limits) withDefaults() Limits {
-	d := DefaultLimits
+	defaults := DefaultLimits
 	if l.MaxDepth > 0 {
-		d.MaxDepth = l.MaxDepth
+		defaults.MaxDepth = l.MaxDepth
 	}
 	if l.MaxParts > 0 {
-		d.MaxParts = l.MaxParts
+		defaults.MaxParts = l.MaxParts
 	}
 	if l.MaxHeaderBytes > 0 {
-		d.MaxHeaderBytes = l.MaxHeaderBytes
+		defaults.MaxHeaderBytes = l.MaxHeaderBytes
 	}
 	if l.MaxPartBytes > 0 {
-		d.MaxPartBytes = l.MaxPartBytes
+		defaults.MaxPartBytes = l.MaxPartBytes
 	}
 	if l.MaxTotalBytes > 0 {
-		d.MaxTotalBytes = l.MaxTotalBytes
+		defaults.MaxTotalBytes = l.MaxTotalBytes
 	}
 	if l.MaxTextBytes > 0 {
-		d.MaxTextBytes = l.MaxTextBytes
+		defaults.MaxTextBytes = l.MaxTextBytes
 	}
 	if l.MaxAttachments > 0 {
-		d.MaxAttachments = l.MaxAttachments
+		defaults.MaxAttachments = l.MaxAttachments
 	}
-	return d
+	return defaults
 }
 
 // maxHeaderValue bounds one decoded header value kept in Headers.
@@ -146,21 +146,21 @@ type parser struct {
 // Parse parses raw. It never fails: problems are reported through
 // Message.Partial and Message.Malformed.
 func Parse(raw []byte, lim Limits) *Message {
-	p := &parser{lim: lim.withDefaults(), msg: &Message{Headers: map[string]string{}}}
-	hdr, body, err := p.readHeader(bufio.NewReader(bytes.NewReader(raw)))
+	mimeParser := &parser{lim: lim.withDefaults(), msg: &Message{Headers: map[string]string{}}}
+	hdr, body, err := mimeParser.readHeader(bufio.NewReader(bytes.NewReader(raw)))
 	if err != nil {
-		p.fail(err)
-		return p.msg
+		mimeParser.fail(err)
+		return mimeParser.msg
 	}
 	for _, name := range KeptHeaders {
 		if v := hdr.Get(name); v != "" {
-			p.msg.Headers[name] = clip(decodeWords(v), maxHeaderValue)
+			mimeParser.msg.Headers[name] = clip(decodeWords(v), maxHeaderValue)
 		}
 	}
-	if err := p.entity(hdr, body, 0); err != nil {
-		p.fail(err)
+	if err := mimeParser.entity(hdr, body, 0); err != nil {
+		mimeParser.fail(err)
 	}
-	return p.msg
+	return mimeParser.msg
 }
 
 func (p *parser) fail(err error) {
@@ -172,10 +172,10 @@ func (p *parser) fail(err error) {
 }
 
 // readHeader reads one header block of at most MaxHeaderBytes.
-func (p *parser) readHeader(r *bufio.Reader) (textproto.MIMEHeader, io.Reader, error) {
-	limited := &limitedReader{r: r, n: int64(p.lim.MaxHeaderBytes)}
-	tr := textproto.NewReader(bufio.NewReader(limited))
-	hdr, err := tr.ReadMIMEHeader()
+func (p *parser) readHeader(reader *bufio.Reader) (textproto.MIMEHeader, io.Reader, error) {
+	limited := &limitedReader{r: reader, n: int64(p.lim.MaxHeaderBytes)}
+	headerReader := textproto.NewReader(bufio.NewReader(limited))
+	hdr, err := headerReader.ReadMIMEHeader()
 	if err != nil {
 		if limited.hit {
 			return nil, nil, errLimit
@@ -185,7 +185,7 @@ func (p *parser) readHeader(r *bufio.Reader) (textproto.MIMEHeader, io.Reader, e
 		}
 	}
 	// The textproto reader buffered past the header; continue from it.
-	return hdr, io.MultiReader(tr.R, r), nil
+	return hdr, io.MultiReader(headerReader.R, reader), nil
 }
 
 // limitedReader is io.LimitReader that records that the limit was hit.
@@ -301,20 +301,20 @@ func (p *parser) leaf(hdr textproto.MIMEHeader, ctype string, params map[string]
 // decode reads and transfer-decodes a part within the part and total
 // limits; on a limit it returns what fit and errLimit.
 func (p *parser) decode(cte string, body io.Reader) ([]byte, error) {
-	var r io.Reader
+	var decoder io.Reader
 	switch strings.ToLower(strings.TrimSpace(cte)) {
 	case "base64":
-		r = base64.NewDecoder(base64.StdEncoding, &base64Cleaner{r: body})
+		decoder = base64.NewDecoder(base64.StdEncoding, &base64Cleaner{r: body})
 	case "quoted-printable":
-		r = quotedprintable.NewReader(body)
+		decoder = quotedprintable.NewReader(body)
 	default:
-		r = body
+		decoder = body
 	}
 	room := min(p.lim.MaxPartBytes, p.lim.MaxTotalBytes-p.total)
 	if room < 0 {
 		room = 0
 	}
-	data, err := io.ReadAll(io.LimitReader(r, room+1))
+	data, err := io.ReadAll(io.LimitReader(decoder, room+1))
 	if int64(len(data)) > room {
 		data = data[:room]
 		p.total += int64(len(data))

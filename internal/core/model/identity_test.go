@@ -10,7 +10,7 @@ import (
 
 func TestIdentityIDs(t *testing.T) {
 	t.Parallel()
-	u := UUID{1, 2, 3}
+	uuid := UUID{1, 2, 3}
 	for _, tc := range []struct {
 		name  string
 		id    string
@@ -18,15 +18,15 @@ func TestIdentityIDs(t *testing.T) {
 		uuid  func(string) (UUID, error)
 	}{
 		{
-			"user", string(NewUserID(u)), func(s string) (string, error) { v, err := ParseUserID(s); return string(v), err },
+			"user", string(NewUserID(uuid)), func(s string) (string, error) { v, err := ParseUserID(s); return string(v), err },
 			func(s string) (UUID, error) { return UserID(s).UUID() },
 		},
 		{
-			"session", string(NewSessionID(u)), func(s string) (string, error) { v, err := ParseSessionID(s); return string(v), err },
+			"session", string(NewSessionID(uuid)), func(s string) (string, error) { v, err := ParseSessionID(s); return string(v), err },
 			func(s string) (UUID, error) { return SessionID(s).UUID() },
 		},
 		{
-			"invitation", string(NewInvitationID(u)), func(s string) (string, error) { v, err := ParseInvitationID(s); return string(v), err },
+			"invitation", string(NewInvitationID(uuid)), func(s string) (string, error) { v, err := ParseInvitationID(s); return string(v), err },
 			func(s string) (UUID, error) { return InvitationID(s).UUID() },
 		},
 	} {
@@ -37,7 +37,7 @@ func TestIdentityIDs(t *testing.T) {
 			assert.Equal(t, tc.id, got)
 			back, err := tc.uuid(tc.id)
 			require.NoError(t, err)
-			assert.Equal(t, u, back)
+			assert.Equal(t, uuid, back)
 			_, err = tc.parse("org_" + tc.id[4:])
 			require.ErrorIs(t, err, ErrInvalid)
 		})

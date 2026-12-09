@@ -117,23 +117,23 @@ func (s ReputationSubject) Key() string {
 // ParseReputationSubject parses a Key. Errors: ErrInvalid.
 func ParseReputationSubject(key string) (ReputationSubject, error) {
 	parts := strings.Split(key, ":")
-	var s ReputationSubject
+	var subject ReputationSubject
 	switch {
 	case len(parts) == 3 && parts[0] == "org":
-		s = OrgSubject(OrgID(parts[1]), Stream(parts[2]))
+		subject = OrgSubject(OrgID(parts[1]), Stream(parts[2]))
 	case len(parts) == 4 && parts[0] == "dom":
-		s = DomainSubject(OrgID(parts[1]), DomainID(parts[2]), Stream(parts[3]))
+		subject = DomainSubject(OrgID(parts[1]), DomainID(parts[2]), Stream(parts[3]))
 	case len(parts) == 2 && parts[0] == "vol":
-		s = VolumeSubject(OrgID(parts[1]))
+		subject = VolumeSubject(OrgID(parts[1]))
 	case len(parts) == 2 && parts[0] == "pool":
-		s = PoolSubject(parts[1])
+		subject = PoolSubject(parts[1])
 	default:
 		return ReputationSubject{}, Invalid("subject", "is not a reputation subject key")
 	}
-	if err := s.Validate(); err != nil {
+	if err := subject.Validate(); err != nil {
 		return ReputationSubject{}, err
 	}
-	return s, nil
+	return subject, nil
 }
 
 // OutcomeCounts are delivery outcomes reported by the MTA.

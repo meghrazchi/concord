@@ -91,26 +91,26 @@ var reportExts = []string{".gz", ".gzip", ".zip", ".xml", ".json"}
 // whose content type or file name is a report format, or else the text
 // body when it looks like XML or JSON. It returns nil when there is none or
 // it is larger than MaxBytes.
-func Extract(m *mimeparse.Message) []byte {
-	if m == nil {
+func Extract(message *mimeparse.Message) []byte {
+	if message == nil {
 		return nil
 	}
-	for _, a := range m.Attachments {
-		ct := strings.ToLower(a.ContentType)
+	for _, attachment := range message.Attachments {
+		ct := strings.ToLower(attachment.ContentType)
 		if i := strings.IndexByte(ct, ';'); i >= 0 {
 			ct = ct[:i]
 		}
 		ct = strings.TrimSpace(ct)
-		ext := strings.ToLower(path.Ext(a.Filename))
+		ext := strings.ToLower(path.Ext(attachment.Filename))
 		if !slices.Contains(reportTypes, ct) && !slices.Contains(reportExts, ext) {
 			continue
 		}
-		if len(a.Data) == 0 || len(a.Data) > MaxBytes {
+		if len(attachment.Data) == 0 || len(attachment.Data) > MaxBytes {
 			return nil
 		}
-		return a.Data
+		return attachment.Data
 	}
-	body := strings.TrimSpace(m.Text)
+	body := strings.TrimSpace(message.Text)
 	if body == "" || len(body) > MaxBytes {
 		return nil
 	}

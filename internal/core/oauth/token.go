@@ -51,8 +51,8 @@ type Tokens struct {
 }
 
 // Token runs the token endpoint for one request.
-func (s *Service) Token(ctx context.Context, c identity.Client, req TokenRequest) (Tokens, error) {
-	if err := s.limit(ctx, "token:ip:"+ipKey(c), limitTokenIP); err != nil {
+func (s *Service) Token(ctx context.Context, caller identity.Client, req TokenRequest) (Tokens, error) {
+	if err := s.limit(ctx, "token:ip:"+ipKey(caller), limitTokenIP); err != nil {
 		return Tokens{}, err
 	}
 	client, err := s.client(ctx, req.ClientID)
@@ -64,9 +64,9 @@ func (s *Service) Token(ctx context.Context, c identity.Client, req TokenRequest
 	}
 	switch req.GrantType {
 	case GrantAuthorizationCode:
-		return s.exchange(ctx, c, client, req)
+		return s.exchange(ctx, caller, client, req)
 	case GrantRefreshToken:
-		return s.refresh(ctx, c, client, req)
+		return s.refresh(ctx, caller, client, req)
 	case "":
 		return Tokens{}, oauthError(ErrInvalidRequest, "grant_type is required", false)
 	default:
@@ -93,7 +93,7 @@ var errBadGrant = oauthError(ErrInvalidGrant, "the code or refresh token is inva
 
 // exchange redeems an authorization code. The code is spent by the first
 // attempt whatever its outcome; a replayed code revokes its grant.
-func (s *Service) exchange(ctx context.Context, c identity.Client, client model.OAuthClient, req TokenRequest) (Tokens, error) {
+func (s *Service) exchange(ctx context.Context, caller identity.Client, client model.OAuthClient, req TokenRequest) (Tokens, error) {
 	if req.Code == "" || req.RedirectURI == "" || req.CodeVerifier == "" {
 		return Tokens{}, oauthError(ErrInvalidRequest, "code, redirect_uri and code_verifier are required", false)
 	}
@@ -105,7 +105,7 @@ func (s *Service) exchange(ctx context.Context, c identity.Client, client model.
 	code, grant, err := s.d.Store.ConsumeOAuthCode(ctx, hash, now)
 	switch {
 	case errors.Is(err, model.ErrConflict):
-		s.reused(ctx, c, client, grant, "code_reuse", ActionCodeReuse)
+		s.reused(ctx, caller, client, grant, "code_reuse", ActionCodeReuse)
 		return Tokens{}, errBadGrant
 	case errors.Is(err, model.ErrNotFound):
 		return Tokens{}, errBadGrant
@@ -118,7 +118,7 @@ func (s *Service) exchange(ctx context.Context, c identity.Client, client model.
 			s.d.Logger.WarnContext(ctx, "oauth: revoking a failed exchange's grant failed", "grant_id", string(grant.ID), "error", rerr)
 		}
 		s.count(ctx, "exchange_failed")
-		s.bestEffort(ctx, ActionExchangeFailed, s.auditGrant(ctx, grant, c, ActionExchangeFailed, string(reason.InvalidArgument)))
+		s.bestEffort(ctx, ActionExchangeFailed, s.auditGrant(ctx, grant, caller, ActionExchangeFailed, string(reason.InvalidArgument)))
 		return Tokens{}, err
 	}
 	if _, err := s.member(ctx, grant); err != nil {
@@ -134,7 +134,7 @@ func (s *Service) exchange(ctx context.Context, c identity.Client, client model.
 		return Tokens{}, fmt.Errorf("oauth: issue tokens: %w", err)
 	}
 	s.count(ctx, "token_issued")
-	s.bestEffort(ctx, ActionTokenIssue, s.auditGrant(ctx, grant, c, ActionTokenIssue, ""))
+	s.bestEffort(ctx, ActionTokenIssue, s.auditGrant(ctx, grant, caller, ActionTokenIssue, ""))
 	return out, nil
 }
 
@@ -182,22 +182,22 @@ func (s *Service) member(ctx context.Context, g model.OAuthGrant) (model.Role, e
 // mint creates an access and a refresh token for grant, neither outliving
 // it.
 func (s *Service) mint(grant model.OAuthGrant, scopes []model.Scope, now time.Time) (Tokens, []model.OAuthToken, error) {
-	at, atHash, err := authn.NewOAuthToken(authn.OAuthAccess, s.d.Rand)
+	accessToken, accessHash, err := authn.NewOAuthToken(authn.OAuthAccess, s.d.Rand)
 	if err != nil {
 		return Tokens{}, nil, fmt.Errorf("oauth: %w", err)
 	}
-	rt, rtHash, err := authn.NewOAuthToken(authn.OAuthRefresh, s.d.Rand)
+	refreshToken, refreshHash, err := authn.NewOAuthToken(authn.OAuthRefresh, s.d.Rand)
 	if err != nil {
 		return Tokens{}, nil, fmt.Errorf("oauth: %w", err)
 	}
 	accessEnd := minTime(now.Add(s.cfg.AccessTTL), grant.ExpiresAt)
 	refreshEnd := minTime(now.Add(s.cfg.RefreshTTL), grant.ExpiresAt)
 	tokens := []model.OAuthToken{
-		{Hash: atHash, Kind: model.OAuthAccessToken, GrantID: grant.ID, OrgID: grant.OrgID, Scopes: scopes, CreatedAt: now, ExpiresAt: accessEnd},
-		{Hash: rtHash, Kind: model.OAuthRefreshToken, GrantID: grant.ID, OrgID: grant.OrgID, Scopes: grant.Scopes, CreatedAt: now, ExpiresAt: refreshEnd},
+		{Hash: accessHash, Kind: model.OAuthAccessToken, GrantID: grant.ID, OrgID: grant.OrgID, Scopes: scopes, CreatedAt: now, ExpiresAt: accessEnd},
+		{Hash: refreshHash, Kind: model.OAuthRefreshToken, GrantID: grant.ID, OrgID: grant.OrgID, Scopes: grant.Scopes, CreatedAt: now, ExpiresAt: refreshEnd},
 	}
 	return Tokens{
-		AccessToken: at, RefreshToken: rt, ExpiresIn: accessEnd.Sub(now), Scopes: slices.Clone(scopes), Resource: grant.Resource,
+		AccessToken: accessToken, RefreshToken: refreshToken, ExpiresIn: accessEnd.Sub(now), Scopes: slices.Clone(scopes), Resource: grant.Resource,
 	}, tokens, nil
 }
 
@@ -241,7 +241,7 @@ func minTime(a, b time.Time) time.Time {
 
 // refresh rotates a refresh token. Reuse of a rotated token revokes the
 // whole grant (RFC 9700 §4.14.2).
-func (s *Service) refresh(ctx context.Context, c identity.Client, client model.OAuthClient, req TokenRequest) (Tokens, error) {
+func (s *Service) refresh(ctx context.Context, caller identity.Client, client model.OAuthClient, req TokenRequest) (Tokens, error) {
 	if req.RefreshToken == "" {
 		return Tokens{}, oauthError(ErrInvalidRequest, "refresh_token is required", false)
 	}
@@ -276,7 +276,7 @@ func (s *Service) refresh(ctx context.Context, c identity.Client, client model.O
 	})
 	switch {
 	case errors.Is(err, model.ErrConflict):
-		s.reused(ctx, c, client, grant, "refresh_reuse", ActionRefreshReuse)
+		s.reused(ctx, caller, client, grant, "refresh_reuse", ActionRefreshReuse)
 		return Tokens{}, errBadGrant
 	case errors.Is(err, model.ErrNotFound):
 		return Tokens{}, errBadGrant
@@ -296,7 +296,7 @@ func (s *Service) refresh(ctx context.Context, c identity.Client, client model.O
 		return Tokens{}, err
 	}
 	s.count(ctx, "token_refreshed")
-	s.bestEffort(ctx, ActionTokenRefresh, s.auditGrant(ctx, grant, c, ActionTokenRefresh, ""))
+	s.bestEffort(ctx, ActionTokenRefresh, s.auditGrant(ctx, grant, caller, ActionTokenRefresh, ""))
 	return out, nil
 }
 
@@ -304,8 +304,8 @@ func (s *Service) refresh(ctx context.Context, c identity.Client, client model.O
 // ends its whole grant, an access token only itself. Unknown tokens, and
 // tokens of another client, are not an error (the endpoint answers 200
 // either way); an unknown client is invalid_client.
-func (s *Service) Revoke(ctx context.Context, c identity.Client, clientID, token string) error {
-	if err := s.limit(ctx, "revoke:ip:"+ipKey(c), limitRevokeIP); err != nil {
+func (s *Service) Revoke(ctx context.Context, caller identity.Client, clientID, token string) error {
+	if err := s.limit(ctx, "revoke:ip:"+ipKey(caller), limitRevokeIP); err != nil {
 		return err
 	}
 	client, err := s.client(ctx, clientID)
@@ -324,7 +324,7 @@ func (s *Service) Revoke(ctx context.Context, c identity.Client, clientID, token
 	if hash == nil {
 		return nil
 	}
-	g, err := s.d.Store.RevokeOAuthToken(ctx, hash, client.ID, s.d.Clock.Now())
+	grant, err := s.d.Store.RevokeOAuthToken(ctx, hash, client.ID, s.d.Clock.Now())
 	if errors.Is(err, model.ErrNotFound) {
 		return nil
 	} else if err != nil {
@@ -334,10 +334,10 @@ func (s *Service) Revoke(ctx context.Context, c identity.Client, clientID, token
 	if authn.IsOAuthAccessToken(token) {
 		s.count(ctx, "access_token_revoked")
 	} else {
-		s.cache.invalidateGrant(g.ID)
+		s.cache.invalidateGrant(grant.ID)
 		s.count(ctx, "grant_revoked_by_client")
 	}
-	s.bestEffort(ctx, ActionTokenRevoke, s.auditGrant(ctx, g, c, ActionTokenRevoke, ""))
+	s.bestEffort(ctx, ActionTokenRevoke, s.auditGrant(ctx, grant, caller, ActionTokenRevoke, ""))
 	return nil
 }
 
@@ -358,7 +358,7 @@ func (s *Service) AuthenticateAccessToken(ctx context.Context, token, audience s
 		return model.Principal{}, model.ErrUnauthenticated
 	}
 	now := s.d.Clock.Now()
-	p, resource, ok := s.cache.get(hash, now)
+	principal, resource, ok := s.cache.get(hash, now)
 	if !ok {
 		gen := s.cache.generation()
 		access, err := s.d.Store.GetOAuthAccessToken(ctx, hash, now)
@@ -374,13 +374,13 @@ func (s *Service) AuthenticateAccessToken(ctx context.Context, token, audience s
 		} else if err != nil {
 			return model.Principal{}, fmt.Errorf("oauth: %w", model.ErrUnavailable)
 		}
-		p = access.Principal()
-		p.Scopes = grantable(role, p.Scopes)
+		principal = access.Principal()
+		principal.Scopes = grantable(role, principal.Scopes)
 		resource = access.Grant.Resource
-		s.cache.put(hash, p, resource, now, minTime(now.Add(s.cfg.CacheTTL), access.Token.ExpiresAt), gen)
+		s.cache.put(hash, principal, resource, now, minTime(now.Add(s.cfg.CacheTTL), access.Token.ExpiresAt), gen)
 	}
 	if subtle.ConstantTimeCompare([]byte(resource), []byte(aud)) != 1 {
 		return model.Principal{}, model.ErrUnauthenticated
 	}
-	return p, nil
+	return principal, nil
 }

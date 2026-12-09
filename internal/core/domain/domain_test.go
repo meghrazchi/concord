@@ -15,28 +15,28 @@ import (
 
 func TestCreate(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	d, plan := f.create(f.adminA, " Acme.TEST. ")
-	assert.Equal(t, "acme.test", d.Name)
-	assert.Equal(t, f.orgA, d.OrgID)
-	assert.Equal(t, model.DomainPending, d.Status)
-	assert.Equal(t, "c202612", d.DKIMSelector)
-	assert.Len(t, d.VerifyToken, 32)
-	assert.Equal(t, epoch, d.CreatedAt)
-	assert.Equal(t, "concord-verify="+d.VerifyToken, find(t, plan, model.DNSOwnership, model.DNSTypeTXT).Value)
+	domain, plan := fixture.create(fixture.adminA, " Acme.TEST. ")
+	assert.Equal(t, "acme.test", domain.Name)
+	assert.Equal(t, fixture.orgA, domain.OrgID)
+	assert.Equal(t, model.DomainPending, domain.Status)
+	assert.Equal(t, "c202612", domain.DKIMSelector)
+	assert.Len(t, domain.VerifyToken, 32)
+	assert.Equal(t, epoch, domain.CreatedAt)
+	assert.Equal(t, "concord-verify="+domain.VerifyToken, find(t, plan, model.DNSOwnership, model.DNSTypeTXT).Value)
 
-	keys, err := f.stores.Domains.ListDKIMKeys(ctx, f.orgA, d.ID)
+	keys, err := fixture.stores.Domains.ListDKIMKeys(ctx, fixture.orgA, domain.ID)
 	require.NoError(t, err)
 	require.Len(t, keys, 2)
 	byAlg := map[model.DKIMAlgorithm]model.DKIMKey{}
 	for _, k := range keys {
 		byAlg[k.Algorithm] = k
 		assert.Equal(t, model.DKIMKeyActive, k.Status)
-		priv, err := f.keys.Decrypt(ctx, k.PrivateKeySealed, model.DKIMKeyAAD(f.orgA, d.ID, k.Selector, k.Algorithm))
+		priv, err := fixture.keys.Decrypt(ctx, k.PrivateKeySealed, model.DKIMKeyAAD(fixture.orgA, domain.ID, k.Selector, k.Algorithm))
 		require.NoError(t, err, "the private key is sealed bound to its owner")
 		assert.NotEmpty(t, priv)
-		_, err = f.keys.Decrypt(ctx, k.PrivateKeySealed, model.DKIMKeyAAD(f.orgB, d.ID, k.Selector, k.Algorithm))
+		_, err = fixture.keys.Decrypt(ctx, k.PrivateKeySealed, model.DKIMKeyAAD(fixture.orgB, domain.ID, k.Selector, k.Algorithm))
 		require.ErrorIs(t, err, model.ErrInvalid)
 	}
 	assert.Equal(t, "c202612", byAlg[model.DKIMRSASHA256].Selector)
@@ -52,17 +52,17 @@ func TestCreate(t *testing.T) {
 		"c202612e._domainkey.acme.test v=DKIM1; k=ed25519; p=" + pubB64(byAlg[model.DKIMEd25519SHA256].PublicKey),
 	}, dkim)
 
-	page, err := f.stores.Audit.ListAudit(ctx, f.orgA, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, ActionCreate, page.Items[0].Action)
 
-	got, gotPlan, err := f.svc.GetDNSPlan(ctx, f.adminA, string(d.ID))
+	got, gotPlan, err := fixture.svc.GetDNSPlan(ctx, fixture.adminA, string(domain.ID))
 	require.NoError(t, err)
-	assert.Equal(t, d, got)
+	assert.Equal(t, domain, got)
 	assert.Equal(t, plan, gotPlan)
 
-	_, _, err = f.svc.Create(ctx, f.adminB, CreateInput{Name: "acme.test"})
+	_, _, err = fixture.svc.Create(ctx, fixture.adminB, CreateInput{Name: "acme.test"})
 	require.ErrorIs(t, err, model.ErrConflict, "names are unique across organizations")
 }
 
@@ -84,10 +84,10 @@ func TestCreateIdempotent(t *testing.T) {
 
 func TestCreateRejects(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	bound := f.adminA
+	fixture := newFixture(t)
+	bound := fixture.adminA
 	bound.DomainID = "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V"
-	readOnly := model.Principal{OrgID: f.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}
+	readOnly := model.Principal{OrgID: fixture.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}
 	tests := []struct {
 		name    string
 		p       model.Principal
@@ -97,15 +97,15 @@ func TestCreateRejects(t *testing.T) {
 		{"no principal", model.Principal{}, "acme.test", model.ErrUnauthenticated},
 		{"no dns:write", readOnly, "acme.test", model.ErrPermissionDenied},
 		{"bound key", bound, "acme.test", model.ErrPermissionDenied},
-		{"public suffix", f.adminA, "co.uk", model.ErrInvalid},
-		{"malformed", f.adminA, "acme..test", model.ErrInvalid},
-		{"platform domain", f.adminA, "concord.example", model.ErrInvalid},
-		{"platform subdomain", f.adminA, "evil.concord.example", model.ErrInvalid},
+		{"public suffix", fixture.adminA, "co.uk", model.ErrInvalid},
+		{"malformed", fixture.adminA, "acme..test", model.ErrInvalid},
+		{"platform domain", fixture.adminA, "concord.example", model.ErrInvalid},
+		{"platform subdomain", fixture.adminA, "evil.concord.example", model.ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := f.svc.Create(t.Context(), tt.p, CreateInput{Name: tt.domain})
+			_, _, err := fixture.svc.Create(t.Context(), tt.p, CreateInput{Name: tt.domain})
 			require.ErrorIs(t, err, tt.wantErr)
 		})
 	}
@@ -154,32 +154,32 @@ func TestCreateFailures(t *testing.T) {
 
 func TestProvision(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 	var d model.Domain
-	err := f.mem.InTenantTx(ctx, f.orgA, func(ctx context.Context, tx ports.Stores) error {
+	err := fixture.mem.InTenantTx(ctx, fixture.orgA, func(ctx context.Context, tx ports.Stores) error {
 		var err error
-		d, err = f.svc.Provision(ctx, tx, f.orgA, "dev.acme.test", model.DomainActive)
+		d, err = fixture.svc.Provision(ctx, tx, fixture.orgA, "dev.acme.test", model.DomainActive)
 		return err
 	})
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainActive, d.Status)
 	assert.Equal(t, epoch, d.VerifiedAt)
 
-	err = f.mem.InTenantTx(ctx, f.orgA, func(ctx context.Context, tx ports.Stores) error {
-		_, err := f.svc.Provision(ctx, tx, f.orgA, "com", model.DomainActive)
+	err = fixture.mem.InTenantTx(ctx, fixture.orgA, func(ctx context.Context, tx ports.Stores) error {
+		_, err := fixture.svc.Provision(ctx, tx, fixture.orgA, "com", model.DomainActive)
 		return err
 	})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	err = f.mem.InTenantTx(ctx, f.orgA, func(ctx context.Context, tx ports.Stores) error {
-		_, err := f.svc.Provision(ctx, tx, f.orgA, "bad.acme.test", "bogus")
+	err = fixture.mem.InTenantTx(ctx, fixture.orgA, func(ctx context.Context, tx ports.Stores) error {
+		_, err := fixture.svc.Provision(ctx, tx, fixture.orgA, "bad.acme.test", "bogus")
 		return err
 	})
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	f = newFixture(t, func(d *Deps) { d.Keys = nil })
-	err = f.mem.InTenantTx(ctx, f.orgA, func(ctx context.Context, tx ports.Stores) error {
-		_, err := f.svc.Provision(ctx, tx, f.orgA, "dev.acme.test", model.DomainActive)
+	fixture = newFixture(t, func(d *Deps) { d.Keys = nil })
+	err = fixture.mem.InTenantTx(ctx, fixture.orgA, func(ctx context.Context, tx ports.Stores) error {
+		_, err := fixture.svc.Provision(ctx, tx, fixture.orgA, "dev.acme.test", model.DomainActive)
 		return err
 	})
 	require.ErrorIs(t, err, model.ErrUnavailable)
@@ -187,72 +187,72 @@ func TestProvision(t *testing.T) {
 
 func TestGetAndList(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	a1, _ := f.create(f.adminA, "acme.test")
-	f.clock.Advance(time.Second)
-	a2, _ := f.create(f.adminA, "mail.acme.test")
-	b1, _ := f.create(f.adminB, "globex.test")
+	acmeDomain, _ := fixture.create(fixture.adminA, "acme.test")
+	fixture.clock.Advance(time.Second)
+	acmeMailDomain, _ := fixture.create(fixture.adminA, "mail.acme.test")
+	globexDomain, _ := fixture.create(fixture.adminB, "globex.test")
 
-	got, err := f.svc.Get(ctx, f.adminA, string(a1.ID))
+	got, err := fixture.svc.Get(ctx, fixture.adminA, string(acmeDomain.ID))
 	require.NoError(t, err)
-	assert.Equal(t, a1, got)
+	assert.Equal(t, acmeDomain, got)
 
-	page, err := f.svc.List(ctx, f.adminA, model.PageRequest{})
+	page, err := fixture.svc.List(ctx, fixture.adminA, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2)
-	assert.Equal(t, a2.ID, page.Items[0].ID, "newest first")
+	assert.Equal(t, acmeMailDomain.ID, page.Items[0].ID, "newest first")
 
-	bound := f.adminA
-	bound.DomainID = a1.ID
-	page, err = f.svc.List(ctx, bound, model.PageRequest{})
+	bound := fixture.adminA
+	bound.DomainID = acmeDomain.ID
+	page, err = fixture.svc.List(ctx, bound, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
-	assert.Equal(t, a1.ID, page.Items[0].ID)
-	_, err = f.svc.List(ctx, bound, model.PageRequest{Cursor: "x"})
+	assert.Equal(t, acmeDomain.ID, page.Items[0].ID)
+	_, err = fixture.svc.List(ctx, bound, model.PageRequest{Cursor: "x"})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	ghost := f.adminA
-	ghost.DomainID = b1.ID
-	page, err = f.svc.List(ctx, ghost, model.PageRequest{})
+	ghost := fixture.adminA
+	ghost.DomainID = globexDomain.ID
+	page, err = fixture.svc.List(ctx, ghost, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)
 
-	readOnly := model.Principal{OrgID: f.orgA, Scopes: []model.Scope{model.ScopeSendTx}}
+	readOnly := model.Principal{OrgID: fixture.orgA, Scopes: []model.Scope{model.ScopeSendTx}}
 	tests := []struct {
 		name    string
 		p       model.Principal
 		id      string
 		wantErr error
 	}{
-		{"other tenant", f.adminB, string(a1.ID), model.ErrNotFound},
-		{"outside binding", bound, string(a2.ID), model.ErrNotFound},
-		{"malformed id", f.adminA, "dom_nope", model.ErrInvalid},
-		{"missing scope", readOnly, string(a1.ID), model.ErrPermissionDenied},
-		{"no principal", model.Principal{}, string(a1.ID), model.ErrUnauthenticated},
+		{"other tenant", fixture.adminB, string(acmeDomain.ID), model.ErrNotFound},
+		{"outside binding", bound, string(acmeMailDomain.ID), model.ErrNotFound},
+		{"malformed id", fixture.adminA, "dom_nope", model.ErrInvalid},
+		{"missing scope", readOnly, string(acmeDomain.ID), model.ErrPermissionDenied},
+		{"no principal", model.Principal{}, string(acmeDomain.ID), model.ErrUnauthenticated},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := f.svc.Get(t.Context(), tt.p, tt.id)
+			_, err := fixture.svc.Get(t.Context(), tt.p, tt.id)
 			require.ErrorIs(t, err, tt.wantErr)
-			_, _, err = f.svc.GetDNSPlan(t.Context(), tt.p, tt.id)
+			_, _, err = fixture.svc.GetDNSPlan(t.Context(), tt.p, tt.id)
 			require.ErrorIs(t, err, tt.wantErr)
 		})
 	}
-	_, err = f.svc.List(ctx, readOnly, model.PageRequest{})
+	_, err = fixture.svc.List(ctx, readOnly, model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	_, err = f.svc.List(ctx, f.adminA, model.PageRequest{Cursor: "!!"})
+	_, err = fixture.svc.List(ctx, fixture.adminA, model.PageRequest{Cursor: "!!"})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	assert.Equal(t, "spf.concord.example", f.svc.Config().SPFInclude)
+	assert.Equal(t, "spf.concord.example", fixture.svc.Config().SPFInclude)
 }
 
 func TestVerifyLifecycle(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	d, plan := f.create(f.adminA, "acme.test")
+	domain, plan := fixture.create(fixture.adminA, "acme.test")
 
-	got, checks, err := f.svc.Verify(ctx, f.adminA, string(d.ID), "verify-1")
+	got, checks, err := fixture.svc.Verify(ctx, fixture.adminA, string(domain.ID), "verify-1")
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainPending, got.Status, "nothing is published yet")
 	require.Len(t, checks, len(plan))
@@ -261,13 +261,13 @@ func TestVerifyLifecycle(t *testing.T) {
 		assert.NotEmpty(t, c.Fix)
 		assert.Equal(t, epoch, c.CheckedAt)
 	}
-	assert.Equal(t, `Add a TXT record at _concord.acme.test with the value "concord-verify=`+d.VerifyToken+`".`,
+	assert.Equal(t, `Add a TXT record at _concord.acme.test with the value "concord-verify=`+domain.VerifyToken+`".`,
 		checkOf(t, checks, model.DNSOwnership, model.DNSTypeTXT).Fix)
 	assert.Equal(t, "Add an MX record at acme.test with priority 10 pointing to mx1.concord.example.", checks[6].Fix)
 
-	f.publish(plan)
-	f.clock.Advance(time.Minute)
-	got, checks, err = f.svc.Verify(ctx, f.adminA, string(d.ID), "")
+	fixture.publish(plan)
+	fixture.clock.Advance(time.Minute)
+	got, checks, err = fixture.svc.Verify(ctx, fixture.adminA, string(domain.ID), "")
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainActive, got.Status)
 	assert.Equal(t, epoch.Add(time.Minute), got.VerifiedAt)
@@ -275,14 +275,14 @@ func TestVerifyLifecycle(t *testing.T) {
 		assert.Equal(t, model.DNSCheckVerified, c.Status, c.Record.Name)
 		assert.Empty(t, c.Fix)
 	}
-	stored, err := f.stores.Domains.ListDNSChecks(ctx, f.orgA, d.ID)
+	stored, err := fixture.stores.Domains.ListDNSChecks(ctx, fixture.orgA, domain.ID)
 	require.NoError(t, err)
 	assert.Equal(t, checks, stored)
 
 	// Drift: the DKIM key disappears.
 	dkim := find(t, plan, model.DNSDKIM, model.DNSTypeTXT)
-	f.resolver.SetTXT(dkim.Name, "v=DKIM1; k=rsa; p=AAAA")
-	got, checks, err = f.svc.Verify(ctx, f.adminA, string(d.ID), "")
+	fixture.resolver.SetTXT(dkim.Name, "v=DKIM1; k=rsa; p=AAAA")
+	got, checks, err = fixture.svc.Verify(ctx, fixture.adminA, string(domain.ID), "")
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainDegradedDNS, got.Status)
 	c := checkOf(t, checks, model.DNSDKIM, model.DNSTypeTXT)
@@ -290,20 +290,20 @@ func TestVerifyLifecycle(t *testing.T) {
 	assert.Equal(t, []string{"v=DKIM1; k=rsa; p=AAAA"}, c.Observed)
 
 	// Fixed, with the key split by a DNS console.
-	f.resolver.SetTXT(dkim.Name, splitKey(dkim.Value))
-	got, _, err = f.svc.Verify(ctx, f.adminA, string(d.ID), "")
+	fixture.resolver.SetTXT(dkim.Name, splitKey(dkim.Value))
+	got, _, err = fixture.svc.Verify(ctx, fixture.adminA, string(domain.ID), "")
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainActive, got.Status)
 	assert.Equal(t, epoch.Add(time.Minute), got.VerifiedAt, "VerifiedAt keeps the first activation")
 
 	// A temporary failure never degrades an active domain.
-	f.resolver.SetError("_dmarc.acme.test", model.ErrUnavailable)
-	got, checks, err = f.svc.Verify(ctx, f.adminA, string(d.ID), "")
+	fixture.resolver.SetError("_dmarc.acme.test", model.ErrUnavailable)
+	got, checks, err = fixture.svc.Verify(ctx, fixture.adminA, string(domain.ID), "")
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainActive, got.Status)
 	assert.Equal(t, model.DNSCheckError, checkOf(t, checks, model.DNSDMARC, model.DNSTypeTXT).Status)
 
-	page, err := f.stores.Audit.ListAudit(ctx, f.orgA, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.orgA, model.PageRequest{})
 	require.NoError(t, err)
 	actions := make([]string, 0, len(page.Items))
 	for _, e := range page.Items {
@@ -318,9 +318,9 @@ func TestVerifyLifecycle(t *testing.T) {
 
 func TestVerifyRejects(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	d, _ := f.create(f.adminA, "acme.test")
-	readOnly := model.Principal{OrgID: f.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}
+	fixture := newFixture(t)
+	domain, _ := fixture.create(fixture.adminA, "acme.test")
+	readOnly := model.Principal{OrgID: fixture.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}
 	tests := []struct {
 		name    string
 		p       model.Principal
@@ -328,29 +328,29 @@ func TestVerifyRejects(t *testing.T) {
 		key     string
 		wantErr error
 	}{
-		{"other tenant", f.adminB, string(d.ID), "", model.ErrNotFound},
-		{"no dns:write", readOnly, string(d.ID), "", model.ErrPermissionDenied},
-		{"bad key", f.adminA, string(d.ID), "a b", model.ErrInvalid},
-		{"bad id", f.adminA, "x", "", model.ErrInvalid},
+		{"other tenant", fixture.adminB, string(domain.ID), "", model.ErrNotFound},
+		{"no dns:write", readOnly, string(domain.ID), "", model.ErrPermissionDenied},
+		{"bad key", fixture.adminA, string(domain.ID), "a b", model.ErrInvalid},
+		{"bad id", fixture.adminA, "x", "", model.ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := f.svc.Verify(t.Context(), tt.p, tt.id, tt.key)
+			_, _, err := fixture.svc.Verify(t.Context(), tt.p, tt.id, tt.key)
 			require.ErrorIs(t, err, tt.wantErr)
 		})
 	}
 
-	f = newFixture(t, func(d *Deps) { d.Resolver = nil })
-	d, _ = f.create(f.adminA, "acme.test")
-	_, _, err := f.svc.Verify(t.Context(), f.adminA, string(d.ID), "")
+	fixture = newFixture(t, func(d *Deps) { d.Resolver = nil })
+	domain, _ = fixture.create(fixture.adminA, "acme.test")
+	_, _, err := fixture.svc.Verify(t.Context(), fixture.adminA, string(domain.ID), "")
 	require.ErrorIs(t, err, model.ErrUnavailable)
 
-	f = newFixture(t)
-	d, _ = f.create(f.adminA, "acme.test")
+	fixture = newFixture(t)
+	domain, _ = fixture.create(fixture.adminA, "acme.test")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err = f.svc.Verify(ctx, f.adminA, string(d.ID), "")
+	_, _, err = fixture.svc.Verify(ctx, fixture.adminA, string(domain.ID), "")
 	require.ErrorIs(t, err, context.Canceled)
 }
 

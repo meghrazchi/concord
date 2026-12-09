@@ -52,19 +52,19 @@ func (t *textRenderer) tag(z *html.Tokenizer, tt html.TokenType) {
 // with block elements on their own lines, link targets in parentheses, and
 // script, style and head content dropped.
 func htmlToText(src string) string {
-	z := html.NewTokenizer(strings.NewReader(src))
-	t := &textRenderer{}
+	tokenizer := html.NewTokenizer(strings.NewReader(src))
+	renderer := &textRenderer{}
 	for {
-		switch tt := z.Next(); tt {
+		switch tt := tokenizer.Next(); tt {
 		case html.ErrorToken:
-			t.flush()
-			return strings.TrimRight(t.out.String(), "\n") + "\n"
+			renderer.flush()
+			return strings.TrimRight(renderer.out.String(), "\n") + "\n"
 		case html.TextToken:
-			if t.skip == 0 {
-				t.line.Write(z.Text())
+			if renderer.skip == 0 {
+				renderer.line.Write(tokenizer.Text())
 			}
 		case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken:
-			t.tag(z, tt)
+			renderer.tag(tokenizer, tt)
 		case html.CommentToken, html.DoctypeToken:
 		}
 	}

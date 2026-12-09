@@ -20,7 +20,7 @@ var update = flag.Bool("update", false, "rewrite golden files")
 
 func TestPlanGolden(t *testing.T) {
 	t.Parallel()
-	d := model.Domain{
+	domain := model.Domain{
 		ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com",
 		Status: model.DomainPending, VerifyToken: "abcdefghijklmnopqrstuvwxyz234567", DKIMSelector: "c202612", CreatedAt: epoch,
 	}
@@ -38,7 +38,7 @@ func TestPlanGolden(t *testing.T) {
 		TTL      uint32 `json:"ttl"`
 		Required bool   `json:"required"`
 	}
-	plan := Config{}.withDefaults().Plan(d, keys, epoch)
+	plan := Config{}.withDefaults().Plan(domain, keys, epoch)
 	records := make([]goldenRecord, 0, len(plan))
 	for _, r := range plan {
 		records = append(records, goldenRecord{string(r.Purpose), string(r.Type), r.Name, r.Value, r.Priority, r.TTL, r.Required})
@@ -67,7 +67,7 @@ func TestConfigDefaults(t *testing.T) {
 
 func TestPlanRotationSets(t *testing.T) {
 	t.Parallel()
-	d := model.Domain{ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com", VerifyToken: "abcdefghijklmnopqrstuvwxyz234567"}
+	domain := model.Domain{ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com", VerifyToken: "abcdefghijklmnopqrstuvwxyz234567"}
 	erasedAt := epoch
 	keys := []model.DKIMKey{
 		{Selector: "c202612", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{1}, Status: model.DKIMKeyActive},
@@ -75,9 +75,9 @@ func TestPlanRotationSets(t *testing.T) {
 		{Selector: "c202609", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{3}, Status: model.DKIMKeyRetired},
 		{Selector: "c202606", Algorithm: model.DKIMRSASHA256, PublicKey: []byte{4}, Status: model.DKIMKeyRetired, ErasedAt: erasedAt},
 	}
-	c := Config{}.withDefaults()
+	cfg := Config{}.withDefaults()
 	required := map[string]bool{}
-	for _, r := range c.Plan(d, keys, epoch) {
+	for _, r := range cfg.Plan(domain, keys, epoch) {
 		if r.Purpose == model.DNSDKIM {
 			required[r.Name] = r.Required
 		}
@@ -87,7 +87,7 @@ func TestPlanRotationSets(t *testing.T) {
 		"c202703._domainkey.acme.com": false,
 		"c202609._domainkey.acme.com": false,
 	}, required, "pending and retiring keys are published but not required; erased keys are gone")
-	withdrawn := c.Withdrawn(d, keys)
+	withdrawn := cfg.Withdrawn(domain, keys)
 	require.Len(t, withdrawn, 1)
 	assert.Equal(t, "c202606._domainkey.acme.com", withdrawn[0].Name)
 	assert.Equal(t, dkimValue(model.DKIMRSASHA256, []byte{4}), withdrawn[0].Value)
@@ -103,13 +103,13 @@ func (tokenAddresser) Address(mailbox string, id model.DomainID) string {
 
 func TestPlanReportAddresses(t *testing.T) {
 	t.Parallel()
-	d := model.Domain{ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com", VerifyToken: "t"}
-	c := Config{
+	domain := model.Domain{ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Name: "acme.com", VerifyToken: "t"}
+	cfg := Config{
 		DMARCRUA: "mailto:dmarc@dmarc.concord.example", TLSRPTRUA: "mailto:tlsrpt@concord.example",
 		ReportAddresses: tokenAddresser{},
 	}.withDefaults()
 	values := map[model.DNSRecordPurpose]string{}
-	for _, r := range c.Plan(d, nil, time.Unix(0, 0)) {
+	for _, r := range cfg.Plan(domain, nil, time.Unix(0, 0)) {
 		if r.Purpose == model.DNSDMARC || r.Purpose == model.DNSTLSRPT {
 			values[r.Purpose] = r.Value
 		}
@@ -118,6 +118,6 @@ func TestPlanReportAddresses(t *testing.T) {
 	assert.Equal(t, "v=TLSRPTv1; rua=mailto:tlsrpt+dom_01JE5Z3W3Q8V7K2N4M6P8R0T2V@concord.example", values[model.DNSTLSRPT])
 
 	// A rua that is not a mailto URI is kept as configured.
-	c.DMARCRUA = "https://reports.example/dmarc"
-	assert.Equal(t, "https://reports.example/dmarc", c.reportURI(c.DMARCRUA, d))
+	cfg.DMARCRUA = "https://reports.example/dmarc"
+	assert.Equal(t, "https://reports.example/dmarc", cfg.reportURI(cfg.DMARCRUA, domain))
 }

@@ -109,26 +109,26 @@ type Service struct {
 }
 
 // New returns the domain service.
-func New(d Deps) (*Service, error) {
-	if d.Domains == nil || d.Tx == nil || d.Idempotency == nil || d.IDs == nil || d.Clock == nil || d.Audit == nil || d.Logger == nil {
+func New(deps Deps) (*Service, error) {
+	if deps.Domains == nil || deps.Tx == nil || deps.Idempotency == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
 		return nil, errors.New("domain: Domains, Tx, Idempotency, IDs, Clock, Audit and Logger are required")
 	}
-	cfg := d.Config.withDefaults()
-	if d.KeyGen == nil {
-		d.KeyGen = GenerateKeys
+	cfg := deps.Config.withDefaults()
+	if deps.KeyGen == nil {
+		deps.KeyGen = GenerateKeys
 	}
-	if d.Events == nil {
-		d.Events = NoEvents{}
+	if deps.Events == nil {
+		deps.Events = NoEvents{}
 	}
-	m, err := newMetrics(d.Meter)
+	m, err := newMetrics(deps.Meter)
 	if err != nil {
 		return nil, err
 	}
 	s := &Service{
-		events: d.Events, metrics: m,
-		domains: d.Domains, tx: d.Tx, keys: d.Keys, resolver: d.Resolver, ids: d.IDs, clock: d.Clock,
-		audit: d.Audit, log: d.Logger, cfg: cfg, keyGen: d.KeyGen, random: rand.Reader,
-		once: audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock},
+		events: deps.Events, metrics: m,
+		domains: deps.Domains, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
+		audit: deps.Audit, log: deps.Logger, cfg: cfg, keyGen: deps.KeyGen, random: rand.Reader,
+		once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
 	}
 	for _, host := range append([]string{cfg.SPFInclude, cfg.ReturnPathHost, cfg.MTASTSHost}, cfg.MXHosts...) {
 		s.platform = append(s.platform, registrable(host))
@@ -150,11 +150,11 @@ type CreateInput struct {
 // Create registers a pending domain for the caller's organization with a
 // verification token and DKIM keys, and returns it with its DNS plan.
 // Requires dns:write and an unbound principal.
-func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput) (model.Domain, []model.DNSRecord, error) {
-	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+func (s *Service) Create(ctx context.Context, principal model.Principal, in CreateInput) (model.Domain, []model.DNSRecord, error) {
+	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.Domain{}, nil, err
 	}
-	if p.DomainID != "" {
+	if principal.DomainID != "" {
 		return model.Domain{}, nil, fmt.Errorf("a domain-bound key cannot add domains: %w", model.ErrPermissionDenied)
 	}
 	name, err := s.validateName(in.Name)
@@ -166,13 +166,13 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 	}
 	var created model.Domain
 	var plan []model.DNSRecord
-	out, err := s.once.Run(ctx, p.OrgID, OperationCreate, in.IdempotencyKey, audit.RequestHash(name),
+	out, err := s.once.Run(ctx, principal.OrgID, OperationCreate, in.IdempotencyKey, audit.RequestHash(name),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			d, keys, err := s.provision(ctx, tx, p.OrgID, name, model.DomainPending)
+			d, keys, err := s.provisionWithKeys(ctx, tx, principal.OrgID, name, model.DomainPending)
 			if err != nil {
 				return "", nil, err
 			}
-			if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionCreate}); err != nil {
+			if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionCreate}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
 			created, plan = d, s.cfg.Plan(d, keys, s.clock.Now())
@@ -182,7 +182,7 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 		return model.Domain{}, nil, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if out.Replayed {
-		return s.planOf(ctx, p.OrgID, model.DomainID(out.ResourceID))
+		return s.planOf(ctx, principal.OrgID, model.DomainID(out.ResourceID))
 	}
 	return created, plan, nil
 }
@@ -208,7 +208,7 @@ func (s *Service) Provision(ctx context.Context, tx ports.Stores, orgID model.Or
 	if err != nil {
 		return model.Domain{}, err
 	}
-	d, _, err := s.provision(ctx, tx, orgID, name, status)
+	d, _, err := s.provisionWithKeys(ctx, tx, orgID, name, status)
 	return d, err
 }
 
@@ -227,7 +227,7 @@ func (s *Service) CheckProvision(name string) (string, error) {
 	return name, nil
 }
 
-func (s *Service) provision(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, []model.DKIMKey, error) {
+func (s *Service) provisionWithKeys(ctx context.Context, tx ports.Stores, orgID model.OrgID, name string, status model.DomainStatus) (model.Domain, []model.DKIMKey, error) {
 	u, err := s.ids.NewUUID()
 	if err != nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: new id: %w", err)
@@ -237,7 +237,7 @@ func (s *Service) provision(ctx context.Context, tx ports.Stores, orgID model.Or
 		return model.Domain{}, nil, fmt.Errorf("domain: verify token: %w", err)
 	}
 	now := s.clock.Now()
-	d := model.Domain{
+	domain := model.Domain{
 		ID:           model.NewDomainID(u),
 		OrgID:        orgID,
 		Name:         name,
@@ -246,11 +246,11 @@ func (s *Service) provision(ctx context.Context, tx ports.Stores, orgID model.Or
 		DKIMSelector: "c" + now.UTC().Format("200601"),
 		CreatedAt:    now,
 	}
-	keys, err := s.sealKeys(ctx, d)
+	keys, err := s.sealKeys(ctx, domain)
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
-	if err := tx.Domains.CreateDomain(ctx, orgID, d); err != nil {
+	if err := tx.Domains.CreateDomain(ctx, orgID, domain); err != nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: create: %w", err)
 	}
 	for i := range keys {
@@ -259,11 +259,11 @@ func (s *Service) provision(ctx context.Context, tx ports.Stores, orgID model.Or
 		}
 	}
 	if status != model.DomainPending {
-		if d, err = tx.Domains.UpdateDomainStatus(ctx, orgID, d.ID, status, now); err != nil {
+		if domain, err = tx.Domains.UpdateDomainStatus(ctx, orgID, domain.ID, status, now); err != nil {
 			return model.Domain{}, nil, fmt.Errorf("domain: set status: %w", err)
 		}
 	}
-	return d, keys, nil
+	return domain, keys, nil
 }
 
 func (s *Service) sealKeys(ctx context.Context, d model.Domain) ([]model.DKIMKey, error) {
@@ -276,7 +276,7 @@ func (s *Service) sealKeys(ctx context.Context, d model.Domain) ([]model.DKIMKey
 
 // sealKeySet generates a key set (one key per algorithm) with the base
 // selector, created at createdAt in status, and seals its private keys.
-func (s *Service) sealKeySet(ctx context.Context, d model.Domain, base string, createdAt time.Time, status model.DKIMKeyStatus) ([]model.DKIMKey, error) {
+func (s *Service) sealKeySet(ctx context.Context, domain model.Domain, base string, createdAt time.Time, status model.DKIMKeyStatus) ([]model.DKIMKey, error) {
 	pairs, err := s.keyGen()
 	if err != nil {
 		return nil, fmt.Errorf("domain: dkim keys: %w", err)
@@ -289,12 +289,12 @@ func (s *Service) sealKeySet(ctx context.Context, d model.Domain, base string, c
 	out := make([]model.DKIMKey, 0, len(pairs))
 	for _, kp := range pairs {
 		selector := selectorFor(base, kp.Algorithm)
-		sealed, err := s.keys.Encrypt(ctx, kp.PrivateKey, model.DKIMKeyAAD(d.OrgID, d.ID, selector, kp.Algorithm))
+		sealed, err := s.keys.Encrypt(ctx, kp.PrivateKey, model.DKIMKeyAAD(domain.OrgID, domain.ID, selector, kp.Algorithm))
 		if err != nil {
 			return nil, fmt.Errorf("domain: seal dkim key: %w", err)
 		}
 		out = append(out, model.DKIMKey{
-			OrgID: d.OrgID, DomainID: d.ID, Selector: selector, Algorithm: kp.Algorithm,
+			OrgID: domain.OrgID, DomainID: domain.ID, Selector: selector, Algorithm: kp.Algorithm,
 			PublicKey: kp.PublicKey, PrivateKeySealed: sealed, Status: status, CreatedAt: createdAt,
 		})
 	}
@@ -307,10 +307,10 @@ func (s *Service) Get(ctx context.Context, p model.Principal, rawID string) (mod
 	if err := requireScope(p, model.ScopeDNSRead); err != nil {
 		return model.Domain{}, err
 	}
-	return s.get(ctx, p, rawID)
+	return s.getForPrincipal(ctx, p, rawID)
 }
 
-func (s *Service) get(ctx context.Context, p model.Principal, rawID string) (model.Domain, error) {
+func (s *Service) getForPrincipal(ctx context.Context, p model.Principal, rawID string) (model.Domain, error) {
 	id, err := model.ParseDomainID(strings.TrimSpace(rawID))
 	if err != nil {
 		return model.Domain{}, fmt.Errorf("domain: %w", err)
@@ -327,15 +327,15 @@ func (s *Service) get(ctx context.Context, p model.Principal, rawID string) (mod
 
 // List returns the organization's domains, newest first. Requires dns:read; a
 // domain-bound principal only sees its own domain.
-func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRequest) (model.Page[model.Domain], error) {
-	if err := requireScope(p, model.ScopeDNSRead); err != nil {
+func (s *Service) List(ctx context.Context, principal model.Principal, page model.PageRequest) (model.Page[model.Domain], error) {
+	if err := requireScope(principal, model.ScopeDNSRead); err != nil {
 		return model.Page[model.Domain]{}, err
 	}
-	if p.DomainID != "" {
+	if principal.DomainID != "" {
 		if page.Cursor != "" {
 			return model.Page[model.Domain]{}, model.Invalid("page_token", "malformed cursor")
 		}
-		d, err := s.domains.GetDomain(ctx, p.OrgID, p.DomainID)
+		d, err := s.domains.GetDomain(ctx, principal.OrgID, principal.DomainID)
 		if errors.Is(err, model.ErrNotFound) {
 			return model.Page[model.Domain]{}, nil
 		}
@@ -344,7 +344,7 @@ func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRe
 		}
 		return model.Page[model.Domain]{Items: []model.Domain{d}}, nil
 	}
-	out, err := s.domains.ListDomains(ctx, p.OrgID, page)
+	out, err := s.domains.ListDomains(ctx, principal.OrgID, page)
 	if err != nil {
 		return model.Page[model.Domain]{}, fmt.Errorf("domain: list: %w", err)
 	}
@@ -357,7 +357,7 @@ func (s *Service) GetDNSPlan(ctx context.Context, p model.Principal, rawID strin
 	if err := requireScope(p, model.ScopeDNSRead); err != nil {
 		return model.Domain{}, nil, err
 	}
-	d, err := s.get(ctx, p, rawID)
+	d, err := s.getForPrincipal(ctx, p, rawID)
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
@@ -389,8 +389,8 @@ func (s *Service) loadKeys(ctx context.Context, orgID model.OrgID, id model.Doma
 // and moves the domain between pending, active and degraded_dns. Requires
 // dns:write. Verification is naturally idempotent; a non-empty idempotency
 // key is only validated.
-func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempotencyKey string) (model.Domain, []model.DNSCheck, error) {
-	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+func (s *Service) Verify(ctx context.Context, principal model.Principal, rawID, idempotencyKey string) (model.Domain, []model.DNSCheck, error) {
+	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.Domain{}, nil, err
 	}
 	if idempotencyKey != "" {
@@ -398,14 +398,14 @@ func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempote
 			return model.Domain{}, nil, fmt.Errorf("domain: %w", err)
 		}
 	}
-	d, err := s.get(ctx, p, rawID)
+	domain, err := s.getForPrincipal(ctx, principal, rawID)
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
 	if s.resolver == nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: no DNS resolver configured: %w", model.ErrUnavailable)
 	}
-	_, plan, err := s.planOf(ctx, p.OrgID, d.ID)
+	_, plan, err := s.planOf(ctx, principal.OrgID, domain.ID)
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
@@ -414,30 +414,30 @@ func (s *Service) Verify(ctx context.Context, p model.Principal, rawID, idempote
 		return model.Domain{}, nil, err
 	}
 	var change *model.DomainStatusChange
-	err = s.tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
+	err = s.tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		var err error
-		d, checks, change, err = s.storeVerification(ctx, tx, p, d.ID, checks)
+		domain, checks, change, err = s.storeVerification(ctx, tx, principal, domain.ID, checks)
 		return err
 	})
 	if err != nil {
 		return model.Domain{}, nil, err //nolint:wrapcheck // errors are wrapped inside the transaction
 	}
 	s.committed(ctx, change, triggerManual)
-	return d, checks, nil
+	return domain, checks, nil
 }
 
 // storeVerification commits a verification inside tx: it locks the
 // domain, stores checks and applies the transition they call for, and
 // audits the verification. When a check whose lookups started later
 // committed first, it keeps and returns that result instead.
-func (s *Service) storeVerification(ctx context.Context, tx ports.Stores, p model.Principal, id model.DomainID, checks []model.DNSCheck) (
+func (s *Service) storeVerification(ctx context.Context, tx ports.Stores, principal model.Principal, id model.DomainID, checks []model.DNSCheck) (
 	model.Domain, []model.DNSCheck, *model.DomainStatusChange, error,
 ) {
-	d, err := current(ctx, tx, p.OrgID, id) // locks the domain first
+	domain, err := current(ctx, tx, principal.OrgID, id) // locks the domain first
 	if err != nil {
 		return model.Domain{}, nil, nil, err
 	}
-	stored, stale, err := superseded(ctx, tx, d, checks)
+	stored, stale, err := superseded(ctx, tx, domain, checks)
 	if err != nil {
 		return model.Domain{}, nil, nil, err
 	}
@@ -445,21 +445,21 @@ func (s *Service) storeVerification(ctx context.Context, tx ports.Stores, p mode
 	if stale {
 		checks = stored
 	} else {
-		if err := tx.Domains.PutDNSChecks(ctx, p.OrgID, id, checks); err != nil {
+		if err := tx.Domains.PutDNSChecks(ctx, principal.OrgID, id, checks); err != nil {
 			return model.Domain{}, nil, nil, fmt.Errorf("domain: store checks: %w", err)
 		}
-		d, change, err = s.apply(ctx, tx, d, checks, func(ctx context.Context, e audit.Entry) error {
-			_, err := s.audit.Record(ctx, tx.Audit, p, e)
+		domain, change, err = s.apply(ctx, tx, domain, checks, func(ctx context.Context, e audit.Entry) error {
+			_, err := s.audit.Record(ctx, tx.Audit, principal, e)
 			return err //nolint:wrapcheck // audit errors are already wrapped
 		})
 		if err != nil {
 			return model.Domain{}, nil, nil, err
 		}
 	}
-	if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionVerify}); err != nil {
+	if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionVerify}); err != nil {
 		return model.Domain{}, nil, nil, err //nolint:wrapcheck // audit errors are already wrapped
 	}
-	return d, checks, change, nil
+	return domain, checks, change, nil
 }
 
 func requireScope(p model.Principal, scope model.Scope) error {

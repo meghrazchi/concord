@@ -46,19 +46,19 @@ func newEnvWith(t *testing.T, configure func(*toolstest.Core), elicitTimeout tim
 	reg, err := tools.NewDefaultRegistry(core)
 	require.NoError(t, err)
 	inv := tools.NewInvoker(reg, core.Audit, tools.InvokerOptions{})
-	s, err := mcpserver.New(mcpserver.Config{
+	server, err := mcpserver.New(mcpserver.Config{
 		PublicURL:      "https://mcp.concord.example/",
 		AllowedOrigins: []string{"https://app.example.com"},
 		ElicitTimeout:  elicitTimeout,
 	}, inv, tools.NewAuthenticator(core.Credentials, nil), nil)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	s.Mount(mux)
+	server.Mount(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	assert.Equal(t, "https://mcp.concord.example/.well-known/oauth-protected-resource/mcp", s.ResourceMetadataURL())
-	assert.NotNil(t, s.Handler())
-	assert.NotNil(t, s.MetadataHandler())
+	assert.Equal(t, "https://mcp.concord.example/.well-known/oauth-protected-resource/mcp", server.ResourceMetadataURL())
+	assert.NotNil(t, server.Handler())
+	assert.NotNil(t, server.MetadataHandler())
 	return &env{fake: fake, url: srv.URL}
 }
 
@@ -114,9 +114,9 @@ func callError(t *testing.T, res *mcp.CallToolResult) toolError {
 
 func TestConformanceListAndCall(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
+	testEnv := newEnv(t, nil)
 
-	all := connectClient(t, e, e.fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), nil)
+	all := connectClient(t, testEnv, testEnv.fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), nil)
 	init := all.InitializeResult()
 	require.NotNil(t, init)
 	assert.Equal(t, "concord", init.ServerInfo.Name)
@@ -128,7 +128,7 @@ func TestConformanceListAndCall(t *testing.T) {
 		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "usage.get",
 	}, toolNames(t, all))
 
-	dnsOnly := connectClient(t, e, e.fake.AddKey(t, authn.KindLive, "dns:read"), nil)
+	dnsOnly := connectClient(t, testEnv, testEnv.fake.AddKey(t, authn.KindLive, "dns:read"), nil)
 	assert.Equal(t, []string{"domains.get_dns_plan", "domains.verify_dns"}, toolNames(t, dnsOnly), "filtered by scope")
 	res, err := dnsOnly.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: map[string]any{}})
 	require.Error(t, err, "hidden tools cannot be called")
@@ -160,7 +160,7 @@ func TestConformanceListAndCall(t *testing.T) {
 	assert.True(t, *tl.Annotations.OpenWorldHint)
 	assert.True(t, toolsByName(t, all)["suppressions.check"].Annotations.ReadOnlyHint)
 
-	audits := e.fake.Audits()
+	audits := testEnv.fake.Audits()
 	actions := make([]string, 0, len(audits))
 	for _, a := range audits {
 		actions = append(actions, a.GetAction()+" "+a.GetToolName()+" "+a.GetResultReason())
@@ -270,8 +270,8 @@ func TestConformanceElicitation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newEnvWith(t, nil, tc.timeout)
-			cs := connectClient(t, e, e.fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), tc.opts)
+			testEnv := newEnvWith(t, nil, tc.timeout)
+			cs := connectClient(t, testEnv, testEnv.fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), tc.opts)
 			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: sendArgs(11, tc.confirm)})
 			require.NoError(t, err)
 			if tc.want == "" {
@@ -281,7 +281,7 @@ func TestConformanceElicitation(t *testing.T) {
 				assert.Equal(t, tc.reason, te.Reason)
 				assert.Contains(t, te.Fix, tc.want)
 			}
-			assert.Len(t, e.fake.Sends(), tc.sends)
+			assert.Len(t, testEnv.fake.Sends(), tc.sends)
 		})
 	}
 }
@@ -320,9 +320,9 @@ func mcpHeaders(key string) map[string]string {
 
 func TestHTTPAuthAndOrigin(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	mcpKey := e.fake.AddKey(t, authn.KindMCP, "dns:read")
-	smtpKey := e.fake.AddKey(t, authn.KindSMTP, "dns:read")
+	testEnv := newEnv(t, nil)
+	mcpKey := testEnv.fake.AddKey(t, authn.KindMCP, "dns:read")
+	smtpKey := testEnv.fake.AddKey(t, authn.KindSMTP, "dns:read")
 	unknown := toolstest.NewKey(t, authn.KindMCP)
 	meta := `resource_metadata="https://mcp.concord.example/.well-known/oauth-protected-resource/mcp"`
 
@@ -344,7 +344,7 @@ func TestHTTPAuthAndOrigin(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			resp := do(t, http.MethodPost, e.url+"/mcp", tc.header, initBody)
+			resp := do(t, http.MethodPost, testEnv.url+"/mcp", tc.header, initBody)
 			assert.Equal(t, tc.status, resp.StatusCode)
 			assert.Equal(t, tc.auth, resp.Header.Get("WWW-Authenticate"))
 		})
@@ -353,7 +353,7 @@ func TestHTTPAuthAndOrigin(t *testing.T) {
 	t.Run("body limit", func(t *testing.T) {
 		t.Parallel()
 		big := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"x":"` + strings.Repeat("a", mcpserver.DefaultMaxBodyBytes) + `"}}`
-		resp := do(t, http.MethodPost, e.url+"/mcp", mcpHeaders(mcpKey), big)
+		resp := do(t, http.MethodPost, testEnv.url+"/mcp", mcpHeaders(mcpKey), big)
 		assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	})
 }

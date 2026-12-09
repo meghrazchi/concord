@@ -18,49 +18,49 @@ import (
 
 func TestCache(t *testing.T) {
 	t.Parallel()
-	c := newCache(time.Minute, 4)
-	p := model.Principal{OrgID: "org_a", GrantID: "ogr_a"}
-	h := func(i int) []byte { return []byte(fmt.Sprintf("hash-%d", i)) }
+	tokenCache := newCache(time.Minute, 4)
+	principal := model.Principal{OrgID: "org_a", GrantID: "ogr_a"}
+	hashOf := func(i int) []byte { return []byte(fmt.Sprintf("hash-%d", i)) }
 
-	c.put(h(0), p, resource, epoch, epoch.Add(time.Minute), c.generation())
-	got, res, ok := c.get(h(0), epoch)
+	tokenCache.put(hashOf(0), principal, resource, epoch, epoch.Add(time.Minute), tokenCache.generation())
+	got, res, ok := tokenCache.get(hashOf(0), epoch)
 	require.True(t, ok)
-	assert.Equal(t, p, got)
+	assert.Equal(t, principal, got)
 	assert.Equal(t, resource, res)
-	_, _, ok = c.get(h(0), epoch.Add(time.Minute))
+	_, _, ok = tokenCache.get(hashOf(0), epoch.Add(time.Minute))
 	assert.False(t, ok, "expired")
-	_, _, ok = c.get(h(0), epoch)
+	_, _, ok = tokenCache.get(hashOf(0), epoch)
 	assert.False(t, ok, "expired entries are dropped")
 
 	// A lookup that raced an invalidation does not repopulate the cache.
-	gen := c.generation()
-	c.invalidateGrant("ogr_other")
-	c.put(h(1), p, resource, epoch, epoch.Add(time.Minute), gen)
-	_, _, ok = c.get(h(1), epoch)
+	gen := tokenCache.generation()
+	tokenCache.invalidateGrant("ogr_other")
+	tokenCache.put(hashOf(1), principal, resource, epoch, epoch.Add(time.Minute), gen)
+	_, _, ok = tokenCache.get(hashOf(1), epoch)
 	assert.False(t, ok)
 
 	// Full: expired entries go first, then half of the rest.
-	gen = c.generation()
+	gen = tokenCache.generation()
 	for i := range 4 {
-		c.put(h(i), p, resource, epoch, epoch.Add(time.Duration(i+1)*time.Second), gen)
+		tokenCache.put(hashOf(i), principal, resource, epoch, epoch.Add(time.Duration(i+1)*time.Second), gen)
 	}
-	c.put(h(9), p, resource, epoch.Add(2*time.Second), epoch.Add(time.Minute), gen)
-	assert.Len(t, c.entries, 3, "two expired entries evicted, one added")
+	tokenCache.put(hashOf(9), principal, resource, epoch.Add(2*time.Second), epoch.Add(time.Minute), gen)
+	assert.Len(t, tokenCache.entries, 3, "two expired entries evicted, one added")
 	for i := 10; i < 12; i++ {
-		c.put(h(i), p, resource, epoch, epoch.Add(time.Minute), gen)
+		tokenCache.put(hashOf(i), principal, resource, epoch, epoch.Add(time.Minute), gen)
 	}
-	assert.LessOrEqual(t, len(c.entries), 4)
+	assert.LessOrEqual(t, len(tokenCache.entries), 4)
 
-	c.invalidateHash(h(9))
-	_, _, ok = c.get(h(9), epoch)
+	tokenCache.invalidateHash(hashOf(9))
+	_, _, ok = tokenCache.get(hashOf(9), epoch)
 	assert.False(t, ok)
-	c.invalidateGrant("ogr_a")
-	assert.Empty(t, c.entries)
-	c.invalidateGrant("")
+	tokenCache.invalidateGrant("ogr_a")
+	assert.Empty(t, tokenCache.entries)
+	tokenCache.invalidateGrant("")
 
 	off := newCache(-1, 10)
-	off.put(h(0), p, resource, epoch, epoch.Add(time.Minute), off.generation())
-	_, _, ok = off.get(h(0), epoch)
+	off.put(hashOf(0), principal, resource, epoch, epoch.Add(time.Minute), off.generation())
+	_, _, ok = off.get(hashOf(0), epoch)
 	assert.False(t, ok, "a negative TTL disables the cache")
 }
 
@@ -119,61 +119,61 @@ func (failMembers) AppendIdentityEvent(context.Context, model.IdentityEvent) err
 
 func TestDependencyFailures(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	client := f.register(t)
+	client := fixture.register(t)
 	ann := "sess-ann@example.test"
-	decision := Decision{Request: authReq(client, "send:tx"), OrgID: string(f.orgA), Scopes: []string{"send:tx"}}
+	decision := Decision{Request: authReq(client, "send:tx"), OrgID: string(fixture.orgA), Scopes: []string{"send:tx"}}
 
-	noRand := f.with(t, func(d *Deps, _ *Config) { d.Rand = errReader{} })
-	_, err := noRand.Authorize(ctx, f.c, ann, decision)
+	noRand := fixture.with(t, func(d *Deps, _ *Config) { d.Rand = errReader{} })
+	_, err := noRand.Authorize(ctx, fixture.c, ann, decision)
 	require.Error(t, err)
-	_, err = noRand.exchange(ctx, f.c, client, TokenRequest{Code: f.code(t, client, f.ann, f.orgA, model.ScopeSendTx), RedirectURI: redirect, CodeVerifier: verifier})
+	_, err = noRand.exchange(ctx, fixture.c, client, TokenRequest{Code: fixture.code(t, client, fixture.ann, fixture.orgA, model.ScopeSendTx), RedirectURI: redirect, CodeVerifier: verifier})
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	tok := f.tokens(t, client, f.ann, f.orgA, model.ScopeSendTx)
-	_, err = noRand.refresh(ctx, f.c, client, TokenRequest{RefreshToken: tok.RefreshToken})
+	tok := fixture.tokens(t, client, fixture.ann, fixture.orgA, model.ScopeSendTx)
+	_, err = noRand.refresh(ctx, fixture.c, client, TokenRequest{RefreshToken: tok.RefreshToken})
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	_, err = f.refresh(client, tok.RefreshToken)
+	_, err = fixture.refresh(client, tok.RefreshToken)
 	require.NoError(t, err, "a failed rotation rolls back")
 
-	noIDs := f.with(t, func(d *Deps, _ *Config) { d.IDs = failIDs{} })
-	_, err = noIDs.RegisterClient(ctx, f.c, Registration{RedirectURIs: []string{redirect}})
+	noIDs := fixture.with(t, func(d *Deps, _ *Config) { d.IDs = failIDs{} })
+	_, err = noIDs.RegisterClient(ctx, fixture.c, Registration{RedirectURIs: []string{redirect}})
 	require.Error(t, err)
-	_, err = noIDs.Authorize(ctx, f.c, ann, decision)
+	_, err = noIDs.Authorize(ctx, fixture.c, ann, decision)
 	require.Error(t, err)
 
-	noTx := f.with(t, func(d *Deps, _ *Config) { d.Tx = failTx{} })
-	_, err = noTx.Authorize(ctx, f.c, ann, decision)
+	noTx := fixture.with(t, func(d *Deps, _ *Config) { d.Tx = failTx{} })
+	_, err = noTx.Authorize(ctx, fixture.c, ann, decision)
 	require.ErrorContains(t, err, "tx down", "consent is strictly audited")
-	consent, err := noTx.StartAuthorization(ctx, f.c, ann, authReq(client, ""))
+	consent, err := noTx.StartAuthorization(ctx, fixture.c, ann, authReq(client, ""))
 	require.NoError(t, err)
 	assert.Empty(t, consent.Orgs[0].Name, "a missing organization name does not block consent")
-	_, err = noTx.Token(ctx, f.c, TokenRequest{
+	_, err = noTx.Token(ctx, fixture.c, TokenRequest{
 		GrantType: GrantAuthorizationCode, ClientID: string(client.ID),
-		Code: f.code(t, client, f.ann, f.orgA, model.ScopeSendTx), RedirectURI: redirect, CodeVerifier: verifier,
+		Code: fixture.code(t, client, fixture.ann, fixture.orgA, model.ScopeSendTx), RedirectURI: redirect, CodeVerifier: verifier,
 	})
 	require.NoError(t, err, "token audit is best effort")
-	assert.Contains(t, f.logs.String(), "oauth audit failed")
-	grants, err := f.svc.ListGrants(ctx, ann)
+	assert.Contains(t, fixture.logs.String(), "oauth audit failed")
+	grants, err := fixture.svc.ListGrants(ctx, ann)
 	require.NoError(t, err)
-	require.ErrorContains(t, noTx.RevokeGrant(ctx, f.c, ann, string(grants[0].ID)), "tx down")
+	require.ErrorContains(t, noTx.RevokeGrant(ctx, fixture.c, ann, string(grants[0].ID)), "tx down")
 
-	noLimiter := f.with(t, func(d *Deps, _ *Config) { d.Limiter = failLimiter{} })
-	_, err = noLimiter.RegisterClient(ctx, f.c, Registration{RedirectURIs: []string{redirect}})
+	noLimiter := fixture.with(t, func(d *Deps, _ *Config) { d.Limiter = failLimiter{} })
+	_, err = noLimiter.RegisterClient(ctx, fixture.c, Registration{RedirectURIs: []string{redirect}})
 	require.ErrorIs(t, err, model.ErrUnavailable)
 
-	noMembers := f.with(t, func(d *Deps, _ *Config) { d.Members = failMembers{f.ident} })
-	_, err = noMembers.StartAuthorization(ctx, f.c, ann, authReq(client, ""))
+	noMembers := fixture.with(t, func(d *Deps, _ *Config) { d.Members = failMembers{fixture.ident} })
+	_, err = noMembers.StartAuthorization(ctx, fixture.c, ann, authReq(client, ""))
 	require.ErrorContains(t, err, "members down")
-	_, err = noMembers.Authorize(ctx, f.c, ann, decision)
+	_, err = noMembers.Authorize(ctx, fixture.c, ann, decision)
 	require.ErrorContains(t, err, "members down")
-	_, err = noMembers.exchange(ctx, f.c, client, TokenRequest{Code: f.code(t, client, f.ann, f.orgA, model.ScopeSendTx), RedirectURI: redirect, CodeVerifier: verifier})
+	_, err = noMembers.exchange(ctx, fixture.c, client, TokenRequest{Code: fixture.code(t, client, fixture.ann, fixture.orgA, model.ScopeSendTx), RedirectURI: redirect, CodeVerifier: verifier})
 	require.ErrorContains(t, err, "members down")
 	_, err = noMembers.AuthenticateAccessToken(ctx, tok.AccessToken+"", resource)
 	require.Error(t, err)
 	_, err = noMembers.RegisterClient(ctx, identity.Client{}, Registration{RedirectURIs: []string{redirect}})
 	require.NoError(t, err, "the identity trail is best effort")
-	assert.Contains(t, f.logs.String(), "oauth identity trail failed")
+	assert.Contains(t, fixture.logs.String(), "oauth identity trail failed")
 }
 
 func TestAccessTokenOfMemberFailure(t *testing.T) {

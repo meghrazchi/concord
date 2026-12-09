@@ -37,10 +37,10 @@ var voidTags = map[atom.Atom]bool{atom.Br: true, atom.Hr: true, atom.Img: true}
 // elements are removed with their content. Text is re-escaped. The result
 // is still untrusted content to be rendered sandboxed; it is not a CSP.
 func SanitizeHTML(in string, maxBytes int) string {
-	var sz sanitizer
+	var cleaner sanitizer
 	z := xhtml.NewTokenizer(strings.NewReader(in))
 	z.SetMaxBuf(1 << 20)
-	for sz.b.Len() < maxBytes {
+	for cleaner.b.Len() < maxBytes {
 		tt := z.Next()
 		if tt == xhtml.ErrorToken {
 			break // io.EOF, or the tokenizer's buffer limit: stop either way
@@ -48,17 +48,17 @@ func SanitizeHTML(in string, maxBytes int) string {
 		tok := z.Token()
 		switch tt {
 		case xhtml.StartTagToken, xhtml.SelfClosingTagToken:
-			sz.start(tok, tt == xhtml.StartTagToken)
+			cleaner.start(tok, tt == xhtml.StartTagToken)
 		case xhtml.EndTagToken:
-			sz.end(tok)
+			cleaner.end(tok)
 		case xhtml.TextToken:
-			if sz.skip == 0 {
-				sz.b.WriteString(html.EscapeString(tok.Data))
+			if cleaner.skip == 0 {
+				cleaner.b.WriteString(html.EscapeString(tok.Data))
 			}
 		default: // comments, doctype: dropped
 		}
 	}
-	return clip(sz.b.String(), maxBytes)
+	return clip(cleaner.b.String(), maxBytes)
 }
 
 // sanitizer is the state of one SanitizeHTML pass.
@@ -107,31 +107,31 @@ func isDroppedName(name string) bool {
 
 // startTag renders an allowed start tag with its allowed attributes.
 func startTag(tok xhtml.Token) string {
-	var b strings.Builder
-	b.WriteString("<" + tok.DataAtom.String())
-	for _, a := range tok.Attr {
-		if a.Namespace != "" {
+	var rendered strings.Builder
+	rendered.WriteString("<" + tok.DataAtom.String())
+	for _, attribute := range tok.Attr {
+		if attribute.Namespace != "" {
 			continue
 		}
-		key := strings.ToLower(a.Key)
+		key := strings.ToLower(attribute.Key)
 		var ok bool
 		switch {
 		case tok.DataAtom == atom.A && key == "href":
-			ok = safeURL(a.Val, "http", "https", "mailto")
+			ok = safeURL(attribute.Val, "http", "https", "mailto")
 		case tok.DataAtom == atom.Img && key == "src":
-			ok = safeURL(a.Val, "https", "cid")
+			ok = safeURL(attribute.Val, "https", "cid")
 		case tok.DataAtom == atom.Img && key == "alt":
 			ok = true
 		}
 		if ok {
-			b.WriteString(" " + key + `="` + html.EscapeString(a.Val) + `"`)
+			rendered.WriteString(" " + key + `="` + html.EscapeString(attribute.Val) + `"`)
 		}
 	}
 	if voidTags[tok.DataAtom] {
-		b.WriteString(" /")
+		rendered.WriteString(" /")
 	}
-	b.WriteString(">")
-	return b.String()
+	rendered.WriteString(">")
+	return rendered.String()
 }
 
 // safeURL reports whether raw is an absolute URL with one of schemes.

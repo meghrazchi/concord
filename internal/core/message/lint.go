@@ -46,7 +46,7 @@ func (s *Service) LintMessage(ctx context.Context, req *LintRequest) (policy.Con
 	if err != nil {
 		return policy.ContentReport{}, err
 	}
-	p, err := s.d.Authorize(ctx, model.StreamScope(stream))
+	principal, err := s.d.Authorize(ctx, model.StreamScope(stream))
 	if err != nil {
 		return policy.ContentReport{}, err
 	}
@@ -54,7 +54,7 @@ func (s *Service) LintMessage(ctx context.Context, req *LintRequest) (policy.Con
 	if len(to) == 0 && len(req.Cc) == 0 {
 		to = []string{lintPlaceholder}
 	}
-	c, err := compose(&SendRequest{
+	draft, err := compose(&SendRequest{
 		From: req.From, To: to, Cc: req.Cc, Subject: req.Subject, Text: req.Text, HTML: req.HTML,
 		Headers: req.Headers, IdempotencyKey: "lint", Stream: stream,
 	})
@@ -65,11 +65,11 @@ func (s *Service) LintMessage(ctx context.Context, req *LintRequest) (policy.Con
 	if err != nil {
 		return policy.ContentReport{}, fmt.Errorf("message: id: %w", err)
 	}
-	content := buildMIME(c, model.NewMessageID(u), s.d.Clock.Now())
+	content := buildMIME(draft, model.NewMessageID(u), s.d.Clock.Now())
 	if int64(len(content)) > s.d.MaxMessageBytes {
 		return policy.ContentReport{}, tooLarge(s.d.MaxMessageBytes)
 	}
-	rep, err := s.d.Lint.LintContent(ctx, p.OrgID, content)
+	rep, err := s.d.Lint.LintContent(ctx, principal.OrgID, content)
 	if err != nil {
 		return policy.ContentReport{}, fmt.Errorf("message: lint: %w", err)
 	}
