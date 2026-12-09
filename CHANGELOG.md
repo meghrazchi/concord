@@ -40,6 +40,11 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ### Security
 
+- The tools endpoint used the client's raw `X-Request-Id` in audit records, logs and error responses; it now uses the validated ID the API returns (a new one when the header is not a plain token of up to 64 characters).
+- Inbox hook logs carry an envelope domain only when it is a plain hostname; any other domain is logged as a digest, like the local part.
+- The Node webhook example logs the event ID only when it is a plain token.
+- Trivy now scans every chart. It had skipped all service charts, whose library dependency was not built, and reported them clean. Configuration findings of medium severity or above, and charts Trivy cannot read, fail CI and preflight; accepted findings are listed with their reasons in `.trivyignore.yaml`.
+- After every analysis of `develop` and `main`, an open code-scanning alert of medium severity or above fails the security workflow, so findings no longer accumulate unseen between releases.
 - In prod, `concord-inbox` refuses an attachment storage endpoint inside the cluster or a private network, because the download URLs it signs are handed to receivers on the internet.
 - Inbound mail is never accepted unscanned: when ClamAV, the core or the hook itself fails, Stalwart answers `451 4.3.0` and the sender retries. Infected mail is refused (`554 5.7.1`) or quarantined.
 - The MTA hook requires a shared secret of at least 32 bytes, with a previous secret accepted during rotation. Inbound-route webhooks are signed, refuse private and non-HTTPS addresses outside development, and carry HTML with scripts and event handlers removed.

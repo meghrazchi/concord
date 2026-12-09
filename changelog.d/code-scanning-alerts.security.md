@@ -1,5 +1,0 @@
-- The tools endpoint used the client's raw `X-Request-Id` in audit records, logs and error responses; it now uses the validated ID the API returns (a new one when the header is not a plain token of up to 64 characters).
-- Inbox hook logs carry an envelope domain only when it is a plain hostname; any other domain is logged as a digest, like the local part.
-- The Node webhook example logs the event ID only when it is a plain token.
-- Trivy now scans every chart. It had skipped all service charts, whose library dependency was not built, and reported them clean. Configuration findings of medium severity or above, and charts Trivy cannot read, fail CI and preflight; accepted findings are listed with their reasons in `.trivyignore.yaml`.
-- After every analysis of `develop` and `main`, an open code-scanning alert of medium severity or above fails the security workflow, so findings no longer accumulate unseen between releases.
