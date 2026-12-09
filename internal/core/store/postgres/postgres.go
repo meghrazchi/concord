@@ -92,25 +92,25 @@ func (cfg PoolConfig) Validate() error {
 }
 
 func poolConfig(cfg PoolConfig) (*pgxpool.Config, error) {
-	pc, err := pgxpool.ParseConfig(cfg.URL)
+	parsed, err := pgxpool.ParseConfig(cfg.URL)
 	if err != nil || cfg.URL == "" {
 		return nil, ErrInvalidURL
 	}
-	pc.MaxConns = orDefault(cfg.MaxConns, DefaultMaxConns)
-	pc.MinConns = min(max(cfg.MinConns, 0), pc.MaxConns)
-	pc.MaxConnLifetime = orDefault(cfg.MaxConnLifetime, DefaultMaxConnLifetime)
-	pc.MaxConnLifetimeJitter = pc.MaxConnLifetime / 10
-	pc.MaxConnIdleTime = orDefault(cfg.MaxConnIdleTime, DefaultMaxConnIdleTime)
-	if pc.ConnConfig.ConnectTimeout == 0 {
-		pc.ConnConfig.ConnectTimeout = orDefault(cfg.ConnectTimeout, DefaultConnectTimeout)
+	parsed.MaxConns = orDefault(cfg.MaxConns, DefaultMaxConns)
+	parsed.MinConns = min(max(cfg.MinConns, 0), parsed.MaxConns)
+	parsed.MaxConnLifetime = orDefault(cfg.MaxConnLifetime, DefaultMaxConnLifetime)
+	parsed.MaxConnLifetimeJitter = parsed.MaxConnLifetime / 10
+	parsed.MaxConnIdleTime = orDefault(cfg.MaxConnIdleTime, DefaultMaxConnIdleTime)
+	if parsed.ConnConfig.ConnectTimeout == 0 {
+		parsed.ConnConfig.ConnectTimeout = orDefault(cfg.ConnectTimeout, DefaultConnectTimeout)
 	}
-	rp := pc.ConnConfig.RuntimeParams
+	rp := parsed.ConnConfig.RuntimeParams
 	rp["statement_timeout"] = millis(orDefault(cfg.StatementTimeout, DefaultStatementTimeout))
 	rp["idle_in_transaction_session_timeout"] = millis(idleInTransactionTimeout)
 	if cfg.ApplicationName != "" {
 		rp["application_name"] = cfg.ApplicationName
 	}
-	return pc, nil
+	return parsed, nil
 }
 
 func orDefault[T int32 | time.Duration](v, def T) T {

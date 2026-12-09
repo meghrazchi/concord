@@ -45,20 +45,20 @@ func TestNewValidates(t *testing.T) {
 
 func TestDispatchPublishesAndDeduplicates(t *testing.T) {
 	t.Parallel()
-	nc := natstest.Connect(t, natstest.Start(t))
-	d := newDispatcher(t, nc)
+	conn := natstest.Connect(t, natstest.Start(t))
+	dispatcher := newDispatcher(t, conn)
 	ctx := t.Context()
-	require.NoError(t, d.Run(ctx))
-	assert.True(t, d.Provisioned())
-	require.NoError(t, d.Ready(ctx))
+	require.NoError(t, dispatcher.Run(ctx))
+	assert.True(t, dispatcher.Provisioned())
+	require.NoError(t, dispatcher.Ready(ctx))
 
-	require.NoError(t, d.Dispatch(ctx, orgID, msgID, model.StreamTransactional))
-	require.NoError(t, d.Dispatch(ctx, orgID, msgID, model.StreamTransactional), "a replay is acknowledged as a duplicate")
-	require.NoError(t, d.Dispatch(ctx, orgID, "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2B", model.StreamMarketing))
+	require.NoError(t, dispatcher.Dispatch(ctx, orgID, msgID, model.StreamTransactional))
+	require.NoError(t, dispatcher.Dispatch(ctx, orgID, msgID, model.StreamTransactional), "a replay is acknowledged as a duplicate")
+	require.NoError(t, dispatcher.Dispatch(ctx, orgID, "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2B", model.StreamMarketing))
 
-	js, err := jetstream.New(nc)
+	jetStream, err := jetstream.New(conn)
 	require.NoError(t, err)
-	tx, err := js.Stream(ctx, mailq.StreamTx)
+	tx, err := jetStream.Stream(ctx, mailq.StreamTx)
 	require.NoError(t, err)
 	info, err := tx.Info(ctx)
 	require.NoError(t, err)
@@ -72,14 +72,14 @@ func TestDispatchPublishesAndDeduplicates(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, mailq.Envelope{OrgID: string(orgID), MessageID: string(msgID), Lane: mailq.LaneTx}, env)
 
-	mkt, err := js.Stream(ctx, mailq.StreamMkt)
+	mkt, err := jetStream.Stream(ctx, mailq.StreamMkt)
 	require.NoError(t, err)
 	info, err = mkt.Info(ctx, jetstream.WithSubjectFilter("mkt.batch.*.*"))
 	require.NoError(t, err)
 	assert.Equal(t, map[string]uint64{"mkt.batch." + string(orgID) + ".none": 1}, info.State.Subjects)
 
-	require.NoError(t, d.Close(ctx))
-	require.Error(t, d.Ready(ctx))
+	require.NoError(t, dispatcher.Close(ctx))
+	require.Error(t, dispatcher.Ready(ctx))
 }
 
 func TestDispatchErrors(t *testing.T) {

@@ -43,7 +43,7 @@ func TestInvokeDeliverabilityHealthStatus(t *testing.T) {
 			ShortWindow: &corev1.OutcomeCounts{Delivered: 1000, Complained: 2},
 		}
 	}
-	for want, b := range map[string]*corev1.Breaker{
+	for want, breaker := range map[string]*corev1.Breaker{
 		"warning":    breaker(corev1.BreakerState_BREAKER_STATE_WARNING, false),
 		"recovering": breaker(corev1.BreakerState_BREAKER_STATE_HALF_OPEN, false),
 		"paused":     breaker(corev1.BreakerState_BREAKER_STATE_OPEN, false),
@@ -55,7 +55,7 @@ func TestInvokeDeliverabilityHealthStatus(t *testing.T) {
 				c.Reputation = &corev1.GetReputationResponse{
 					Breakers: []*corev1.Breaker{
 						{Scope: corev1.BreakerScope_BREAKER_SCOPE_ORGANIZATION, State: corev1.BreakerState_BREAKER_STATE_CLOSED},
-						b,
+						breaker,
 					},
 				}
 			})

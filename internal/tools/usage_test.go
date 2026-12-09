@@ -11,8 +11,8 @@ import (
 
 func TestInvokeUsageGet(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "usage.get", `{}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "usage.get", `{}`)
 	require.False(t, res.IsError, res.Fix)
 	out := asMap(t, res.Content)
 	assert.Equal(t, "2026-11-07", out["from"])
@@ -30,7 +30,7 @@ func TestInvokeUsageGet(t *testing.T) {
 	assert.InDelta(t, 6, totals["accepted"], 0)
 	assert.InDelta(t, 0, totals["complained"], 0, "zero counters are present")
 
-	res = e.invoke(t, "usage.get", `{"from":"2026-12-01","to":"2026-12-01","stream":"marketing"}`)
+	res = testEnv.invoke(t, "usage.get", `{"from":"2026-12-01","to":"2026-12-01","stream":"marketing"}`)
 	require.False(t, res.IsError, res.Fix)
 	out = asMap(t, res.Content)
 	assert.Equal(t, "marketing", out["stream"])

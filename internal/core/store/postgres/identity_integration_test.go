@@ -18,7 +18,7 @@ import (
 
 // newIdentityStore returns the tenant Store (concord_app) and the
 // IdentityStore (concord_identity) over one fresh database.
-func newIdentityStore(t *testing.T) (*IdentityStore, *Store, string) {
+func openIdentityStore(t *testing.T) (*IdentityStore, *Store, string) {
 	t.Helper()
 	s, db := newStore(t)
 	pool, err := OpenPool(t.Context(), PoolConfig{URL: server.IdentityDSN(db), MaxConns: 40, ApplicationName: "concord-identity-test"})
@@ -31,14 +31,14 @@ func TestIdentityContract(t *testing.T) {
 	t.Parallel()
 	porttest.RunIdentityStoreSuite(t, func(t *testing.T) (ports.IdentityStore, ports.Stores) {
 		t.Helper()
-		id, s, _ := newIdentityStore(t)
+		id, s, _ := openIdentityStore(t)
 		return id, s.Stores()
 	})
 }
 
 func TestIdentityPing(t *testing.T) {
 	t.Parallel()
-	id, _, _ := newIdentityStore(t)
+	id, _, _ := openIdentityStore(t)
 	require.NoError(t, id.Ping(t.Context()))
 }
 
@@ -57,7 +57,7 @@ func requirePrivilegeDenied(t *testing.T, err error, what string) {
 func TestIdentityRoleSeparation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	idStore, s, db := newIdentityStore(t)
+	idStore, store, db := openIdentityStore(t)
 	app := pgtest.Pool(t, server.AppDSN(db))
 	ident := pgtest.Pool(t, server.IdentityDSN(db))
 
@@ -88,8 +88,8 @@ func TestIdentityRoleSeparation(t *testing.T) {
 	// concord_app sees its own tenant's memberships only.
 	orgA := model.Organization{ID: model.NewOrgID(model.UUID{1, 1}), Slug: "org-a", Name: "A", CreatedAt: time.Now()}
 	orgB := model.Organization{ID: model.NewOrgID(model.UUID{2, 2}), Slug: "org-b", Name: "B", CreatedAt: time.Now()}
-	require.NoError(t, s.Stores().Organizations.CreateOrganization(ctx, orgA))
-	require.NoError(t, s.Stores().Organizations.CreateOrganization(ctx, orgB))
+	require.NoError(t, store.Stores().Organizations.CreateOrganization(ctx, orgA))
+	require.NoError(t, store.Stores().Organizations.CreateOrganization(ctx, orgB))
 	user := model.User{ID: model.NewUserID(model.UUID{3, 3}), Email: "owner@example.org", CreatedAt: time.Now()}
 	require.NoError(t, idStore.CreateUser(ctx, user))
 	require.NoError(t, idStore.AddMembership(ctx, model.Membership{OrgID: orgA.ID, UserID: user.ID, Role: model.RoleOwner, CreatedAt: time.Now()}))

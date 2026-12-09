@@ -132,18 +132,18 @@ func deliverabilityDMARC(domains corev1connect.DomainServiceClient, client corev
 			if err != nil {
 				return nil, err //nolint:wrapcheck // mapped to a reason by AsToolError
 			}
-			m := resp.Msg
+			summary := resp.Msg
 			out := dmarcOutput{
-				Domain: m.GetDomainName(), Days: cmp.Or(in.Days, 30), Reports: m.GetReports(),
-				ByDay: make([]dmarcDayOut, 0, len(m.GetDays())), TopSources: []dmarcSourceOut{},
-				Reporters: reporters(m.GetReporters()),
+				Domain: summary.GetDomainName(), Days: cmp.Or(in.Days, 30), Reports: summary.GetReports(),
+				ByDay: make([]dmarcDayOut, 0, len(summary.GetDays())), TopSources: []dmarcSourceOut{},
+				Reporters: reporters(summary.GetReporters()),
 			}
-			out.Total.add(m.GetTotal())
+			out.Total.add(summary.GetTotal())
 			if out.Total.Messages > 0 {
 				out.PassRate = float64(out.Total.DMARCPass) / float64(out.Total.Messages)
 			}
 			bySource := map[string]*dmarcSourceOut{}
-			for _, d := range m.GetDays() {
+			for _, d := range summary.GetDays() {
 				day := dmarcDayOut{Date: dateOf(d.GetDay())}
 				day.add(d.GetTotal())
 				out.ByDay = append(out.ByDay, day)

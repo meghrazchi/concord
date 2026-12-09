@@ -119,10 +119,10 @@ func domainsApplyDNS(domains corev1connect.DomainServiceClient, providers corev1
 	}
 }
 
-func toApplyDNSOutput(m *corev1.ApplyDNSPlanResponse) applyDNSOutput {
-	c := m.GetConnection()
+func toApplyDNSOutput(response *corev1.ApplyDNSPlanResponse) applyDNSOutput {
+	c := response.GetConnection()
 	out := applyDNSOutput{
-		Domain: toDomainOut(m.GetDomain()), DryRun: m.GetDryRun(), Changes: []applyChangeOut{}, Checks: []checkOut{},
+		Domain: toDomainOut(response.GetDomain()), DryRun: response.GetDryRun(), Changes: []applyChangeOut{}, Checks: []checkOut{},
 		Connection: connectionOut{
 			Provider: c.GetProvider(), Zone: c.GetZone(), Status: enumName(c.GetStatus().String(), "DNS_CONNECTION_STATUS_"),
 		},
@@ -130,7 +130,7 @@ func toApplyDNSOutput(m *corev1.ApplyDNSPlanResponse) applyDNSOutput {
 	if c.GetLastError() != corev1.DNSProviderError_DNS_PROVIDER_ERROR_UNSPECIFIED {
 		out.Connection.LastError = enumName(c.GetLastError().String(), "DNS_PROVIDER_ERROR_")
 	}
-	for _, ch := range m.GetChanges() {
+	for _, ch := range response.GetChanges() {
 		prev := []string{}
 		for _, v := range ch.GetPreviousValues() {
 			if len(prev) == maxPreviousValues {
@@ -143,7 +143,7 @@ func toApplyDNSOutput(m *corev1.ApplyDNSPlanResponse) applyDNSOutput {
 			Reason: ch.GetReason(), Detail: ch.GetDetail(), Previous: WrapUntrusted(DNSNotice, prev),
 		})
 	}
-	for _, ck := range m.GetChecks() {
+	for _, ck := range response.GetChecks() {
 		observed := []string{}
 		for _, v := range ck.GetObservedValues() {
 			if len(observed) == maxObservedValues {

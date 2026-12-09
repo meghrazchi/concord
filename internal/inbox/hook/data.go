@@ -22,29 +22,29 @@ import (
 // or the contents already start with the first header, the contents are
 // the whole message.
 func rawMessage(req *request) []byte {
-	m := req.Message
+	message := req.Message
 	var hdr [][]string
-	for _, p := range m.Headers {
+	for _, p := range message.Headers {
 		if len(p) == 2 && p[0] != "" {
 			hdr = append(hdr, p)
 		}
 	}
-	if len(hdr) == 0 || hasPrefixFold(m.Contents, hdr[0][0]+":") {
-		return []byte(m.Contents)
+	if len(hdr) == 0 || hasPrefixFold(message.Contents, hdr[0][0]+":") {
+		return []byte(message.Contents)
 	}
-	var b bytes.Buffer
-	b.Grow(len(m.Contents) + 4096)
+	var rebuilt bytes.Buffer
+	rebuilt.Grow(len(message.Contents) + 4096)
 	for _, p := range hdr {
-		b.WriteString(p[0])
-		b.WriteByte(':')
-		b.WriteString(p[1])
+		rebuilt.WriteString(p[0])
+		rebuilt.WriteByte(':')
+		rebuilt.WriteString(p[1])
 		if !strings.HasSuffix(p[1], "\n") {
-			b.WriteString("\r\n")
+			rebuilt.WriteString("\r\n")
 		}
 	}
-	b.WriteString("\r\n")
-	b.WriteString(m.Contents)
-	return b.Bytes()
+	rebuilt.WriteString("\r\n")
+	rebuilt.WriteString(message.Contents)
+	return rebuilt.Bytes()
 }
 
 func hasPrefixFold(s, prefix string) bool {
@@ -63,30 +63,30 @@ func (h *Handler) data(ctx context.Context, req *request) verdict {
 	if max(int64(len(raw)), req.Message.Size) > h.o.MaxMessageBytes {
 		return reject(552, "5.3.4", "Message too big", "too_large")
 	}
-	v, err := h.o.Scanner.Scan(ctx, bytes.NewReader(raw))
+	scanResult, err := h.o.Scanner.Scan(ctx, bytes.NewReader(raw))
 	if err != nil {
 		h.o.Logger.WarnContext(ctx, "inbox virus scan failed; deferring the message")
 		return tempfail("scan_error")
 	}
-	infected := v.Infected
+	infected := scanResult.Infected
 	if infected && h.o.VirusAction == VirusReject {
-		h.o.Logger.InfoContext(ctx, "inbox message refused: malware", "signature", logging.Line(v.Signature))
+		h.o.Logger.InfoContext(ctx, "inbox message refused: malware", "signature", logging.Line(scanResult.Signature))
 		return reject(554, "5.7.1", "Message refused: malware detected", "infected")
 	}
 
-	rc, failure := h.classify(ctx, req, infected)
+	targets, failure := h.classify(ctx, req, infected)
 	if failure != "" {
 		return tempfail(failure)
 	}
-	if len(rc.unknown) == len(req.Envelope.To) {
+	if len(targets.unknown) == len(req.Envelope.To) {
 		return reject(550, "5.1.1", "Recipient address rejected: no such user", "unknown")
 	}
 	if !infected {
-		if reason := h.hand(ctx, req, raw, rc); reason != "" {
+		if reason := h.hand(ctx, req, raw, targets); reason != "" {
 			return tempfail(reason)
 		}
 	}
-	remove := rc.handled()
+	remove := targets.handled()
 
 	mods := make([]modification, 0, len(remove)+1)
 	for _, a := range remove {
@@ -96,7 +96,7 @@ func (h *Handler) data(ctx context.Context, req *request) verdict {
 		return verdict{resp: response{Action: "discard"}, reason: discardReason(infected)}
 	}
 	if infected {
-		h.o.Logger.InfoContext(ctx, "inbox message quarantined: malware", "signature", logging.Line(v.Signature))
+		h.o.Logger.InfoContext(ctx, "inbox message quarantined: malware", "signature", logging.Line(scanResult.Signature))
 		return verdict{resp: response{Action: "quarantine", Modifications: mods}, reason: "infected"}
 	}
 	mods = append(mods, modification{Type: "addHeader", Name: "X-Concord-Inbox", Value: "scanned"})
@@ -123,44 +123,44 @@ func (rc recipients) handled() []string {
 
 // classify resolves every recipient; a non-empty failure is the tempfail
 // reason. An infected (quarantined) message resolves nothing.
-func (h *Handler) classify(ctx context.Context, req *request, infected bool) (rc recipients, failure string) {
-	for _, to := range req.Envelope.To {
-		if h.o.ReportAddresses.Kind(to.Address) != "" {
-			rc.reports = append(rc.reports, to.Address)
+func (h *Handler) classify(ctx context.Context, req *request, infected bool) (targets recipients, failure string) {
+	for _, recipient := range req.Envelope.To {
+		if h.o.ReportAddresses.Kind(recipient.Address) != "" {
+			targets.reports = append(targets.reports, recipient.Address)
 			continue
 		}
 		if infected {
 			continue
 		}
-		res, err := h.resolve(ctx, to.Address)
+		res, err := h.resolve(ctx, recipient.Address)
 		if err != nil {
-			h.o.Logger.WarnContext(ctx, "inbox recipient resolution failed", "recipient", Redact(to.Address), "error_class", coreClass(err))
+			h.o.Logger.WarnContext(ctx, "inbox recipient resolution failed", "recipient", Redact(recipient.Address), "error_class", coreClass(err))
 			return recipients{}, "resolve_error"
 		}
 		switch res.GetKind() {
 		case corev1.RecipientKind_RECIPIENT_KIND_ROUTE:
 			if res.GetRoute() != nil {
-				rc.routes = append(rc.routes, routeRcpt{addr: to.Address, res: res})
+				targets.routes = append(targets.routes, routeRcpt{addr: recipient.Address, res: res})
 			}
 		case corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, corev1.RecipientKind_RECIPIENT_KIND_ALIAS:
 		default:
 			// Stalwart 0.11 does not call the hook at RCPT, so a domain's
 			// catch-all sink accepts unknown addresses there; they are
 			// removed here rather than delivered to the sink.
-			rc.unknown = append(rc.unknown, to.Address)
+			targets.unknown = append(targets.unknown, recipient.Address)
 		}
 	}
-	return rc, ""
+	return targets, ""
 }
 
 // hand forwards reports and delivers routes; a non-empty result is the
 // tempfail reason.
-func (h *Handler) hand(ctx context.Context, req *request, raw []byte, rc recipients) string {
-	if len(rc.reports) == 0 && len(rc.routes) == 0 {
+func (h *Handler) hand(ctx context.Context, req *request, raw []byte, targets recipients) string {
+	if len(targets.reports) == 0 && len(targets.routes) == 0 {
 		return ""
 	}
 	msg := mimeparse.Parse(raw, h.o.Limits)
-	for _, addr := range rc.reports {
+	for _, addr := range targets.reports {
 		kind := h.o.ReportAddresses.Kind(addr)
 		out, err := reports.Forward(ctx, h.o.Ingester, addr, msg)
 		h.m.reports.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", kind), attribute.String("outcome", out)))
@@ -168,8 +168,8 @@ func (h *Handler) hand(ctx context.Context, req *request, raw []byte, rc recipie
 			return "report_retry"
 		}
 	}
-	if len(rc.routes) > 0 {
-		return h.deliverRoutes(ctx, req, raw, msg, rc.routes)
+	if len(targets.routes) > 0 {
+		return h.deliverRoutes(ctx, req, raw, msg, targets.routes)
 	}
 	return ""
 }
@@ -185,15 +185,15 @@ func discardReason(infected bool) string {
 // when all were delivered, otherwise the failure reason.
 func (h *Handler) deliverRoutes(ctx context.Context, req *request, raw []byte, msg *mimeparse.Message, routes []routeRcpt) string {
 	urls := map[string]attachmentURL{}
-	for _, rc := range routes {
-		body, id, err := h.event(ctx, req, raw, msg, rc, urls)
+	for _, routeRecipient := range routes {
+		body, id, err := h.event(ctx, req, raw, msg, routeRecipient, urls)
 		if err != nil {
-			h.o.Logger.WarnContext(ctx, "inbox route attachment upload failed", "recipient", Redact(rc.addr))
+			h.o.Logger.WarnContext(ctx, "inbox route attachment upload failed", "recipient", Redact(routeRecipient.addr))
 			h.m.routes.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "attachment_failed")))
 			return "attachment_error"
 		}
 		start := time.Now()
-		err = h.o.Poster.Post(ctx, rc.res.GetRoute().GetWebhookUrl(), []byte(rc.res.GetRoute().GetSigningSecret()), id, body)
+		err = h.o.Poster.Post(ctx, routeRecipient.res.GetRoute().GetWebhookUrl(), []byte(routeRecipient.res.GetRoute().GetSigningSecret()), id, body)
 		h.m.routeDur.Record(ctx, time.Since(start).Seconds())
 		outcome := route.OutcomeOf(err)
 		h.m.routes.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
@@ -204,7 +204,7 @@ func (h *Handler) deliverRoutes(ctx context.Context, req *request, raw []byte, m
 				status = re.Status
 			}
 			h.o.Logger.WarnContext(ctx, "inbox route delivery failed; deferring the message",
-				"route_id", rc.res.GetRoute().GetRouteId(), "outcome", outcome, "status", status)
+				"route_id", routeRecipient.res.GetRoute().GetRouteId(), "outcome", outcome, "status", status)
 			return "route_failed"
 		}
 	}

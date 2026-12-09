@@ -145,10 +145,10 @@ func TestFlushesAfterMaxLatency(t *testing.T) {
 func TestCoalescesOperationsOnOneMessage(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := newWriter()
-		ix, stop := start(t, w, indexer.Options{MaxLatency: time.Second})
+		writer := newWriter()
+		ix, stop := start(t, writer, indexer.Options{MaxLatency: time.Second})
 		defer stop()
-		require.NoError(t, w.inner.Upsert(t.Context(), []search.Document{doc("y", "old")}))
+		require.NoError(t, writer.inner.Upsert(t.Context(), []search.Document{doc("y", "old")}))
 		errs := make(chan error, 4)
 		go func() { errs <- ix.Upsert(t.Context(), doc("x", "v1")) }()
 		synctest.Wait()
@@ -160,55 +160,55 @@ func TestCoalescesOperationsOnOneMessage(t *testing.T) {
 		for range 4 {
 			require.NoError(t, <-errs)
 		}
-		ups, dels := w.batches()
+		ups, dels := writer.batches()
 		assert.Equal(t, [][]string{{"x/v2"}}, ups, "the last write of a message wins")
 		assert.Equal(t, [][]string{{"y"}}, dels)
-		assert.Equal(t, 1, w.inner.Len())
+		assert.Equal(t, 1, writer.inner.Len())
 	})
 }
 
 func TestRetriesTransientErrors(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := newWriter()
-		w.fail = func(call int, _ []search.Document) error {
+		writer := newWriter()
+		writer.fail = func(call int, _ []search.Document) error {
 			if call <= 2 {
 				return fmt.Errorf("%w: down", search.ErrUnavailable)
 			}
 			return nil
 		}
 		reader := sdkmetric.NewManualReader()
-		ix, stop := start(t, w, indexer.Options{
+		ix, stop := start(t, writer, indexer.Options{
 			MaxLatency: time.Millisecond, BaseBackoff: 100 * time.Millisecond,
 			MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),
 		})
 		defer stop()
 		require.NoError(t, ix.Upsert(t.Context(), doc("a", "1")))
-		ups, _ := w.batches()
+		ups, _ := writer.batches()
 		assert.Len(t, ups, 3, "the same batch is tried again")
-		assert.Equal(t, 1, w.inner.Len())
+		assert.Equal(t, 1, writer.inner.Len())
 
 		var rm metricdata.ResourceMetrics
 		require.NoError(t, reader.Collect(t.Context(), &rm))
 		got := map[string]int64{}
 		for _, sm := range rm.ScopeMetrics {
-			for _, m := range sm.Metrics {
-				switch d := m.Data.(type) {
+			for _, recorded := range sm.Metrics {
+				switch data := recorded.Data.(type) {
 				case metricdata.Sum[int64]:
-					for _, dp := range d.DataPoints {
-						got[m.Name] += dp.Value
+					for _, dp := range data.DataPoints {
+						got[recorded.Name] += dp.Value
 					}
 				case metricdata.Histogram[int64]:
-					for _, dp := range d.DataPoints {
-						got[m.Name] += int64(dp.Count)
+					for _, dp := range data.DataPoints {
+						got[recorded.Name] += int64(dp.Count)
 					}
 				case metricdata.Histogram[float64]:
-					for _, dp := range d.DataPoints {
-						got[m.Name] += int64(dp.Count)
+					for _, dp := range data.DataPoints {
+						got[recorded.Name] += int64(dp.Count)
 					}
 				case metricdata.Gauge[int64]:
-					for _, dp := range d.DataPoints {
-						got[m.Name] += dp.Value
+					for _, dp := range data.DataPoints {
+						got[recorded.Name] += dp.Value
 					}
 				}
 			}
@@ -252,8 +252,8 @@ func TestPermanentErrorIsNotRetried(t *testing.T) {
 func TestInvalidDocumentDoesNotFailItsBatch(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := newWriter()
-		w.fail = func(_ int, docs []search.Document) error {
+		writer := newWriter()
+		writer.fail = func(_ int, docs []search.Document) error {
 			for i := range docs {
 				if docs[i].MessageID == "bad" {
 					return search.ErrInvalidDocument
@@ -261,22 +261,22 @@ func TestInvalidDocumentDoesNotFailItsBatch(t *testing.T) {
 			}
 			return nil
 		}
-		ix, stop := start(t, w, indexer.Options{MaxBatch: 3, MaxLatency: time.Hour})
+		ix, stop := start(t, writer, indexer.Options{MaxBatch: 3, MaxLatency: time.Hour})
 		defer stop()
 		errs := submitAll(t.Context(), ix, doc("a", "1"), doc("bad", "1"), doc("c", "1"))
 		require.NoError(t, errs[0])
 		require.ErrorIs(t, errs[1], search.ErrInvalidDocument)
 		require.NoError(t, errs[2])
-		assert.Equal(t, 2, w.inner.Len())
+		assert.Equal(t, 2, writer.inner.Len())
 	})
 }
 
 func TestBackpressure(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := newWriter()
-		w.block = make(chan struct{})
-		ix, stop := start(t, w, indexer.Options{MaxBatch: 1, QueueSize: 1, MaxLatency: time.Millisecond})
+		writer := newWriter()
+		writer.block = make(chan struct{})
+		ix, stop := start(t, writer, indexer.Options{MaxBatch: 1, QueueSize: 1, MaxLatency: time.Millisecond})
 		first := make(chan error, 2)
 		go func() { first <- ix.Upsert(t.Context(), doc("a", "1")) }() // being written (blocked)
 		synctest.Wait()
@@ -287,7 +287,7 @@ func TestBackpressure(t *testing.T) {
 		err := ix.Upsert(ctx, doc("c", "1"))
 		require.ErrorIs(t, err, context.DeadlineExceeded, "a full queue blocks the submitter until its deadline")
 		assert.Contains(t, err.Error(), "queue full")
-		close(w.block)
+		close(writer.block)
 		require.NoError(t, <-first)
 		require.NoError(t, <-first)
 		stop()

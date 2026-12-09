@@ -72,22 +72,22 @@ func TestImportReport(t *testing.T) {
 
 	// Errors from the core, and no outcome.
 	f := &fakeIngest{err: connect.NewError(connect.CodeInvalidArgument, assert.AnError)}
-	d := deliv{t: t, env: map[string]string{"CONCORD_CORE_URL": ingestServer(t, f), "CONCORD_REPORTS_TOKEN": reportsToken}}
-	code, _, errOut := d.run("import-report", "--recipient", rcpt, file)
+	harness := deliv{t: t, env: map[string]string{"CONCORD_CORE_URL": ingestServer(t, f), "CONCORD_REPORTS_TOKEN": reportsToken}}
+	code, _, errOut := harness.run("import-report", "--recipient", rcpt, file)
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, errOut, "invalid_argument")
 	assert.NotContains(t, errOut, reportsToken)
 
 	f = &fakeIngest{}
-	d.env["CONCORD_CORE_URL"] = ingestServer(t, f)
-	code, _, errOut = d.run("import-report", "--recipient", rcpt, file)
+	harness.env["CONCORD_CORE_URL"] = ingestServer(t, f)
+	code, _, errOut = harness.run("import-report", "--recipient", rcpt, file)
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, errOut, "no outcome")
 
 	// Unreachable core.
-	d.env["CONCORD_CORE_URL"] = "http://127.0.0.1:1"
-	d.hc = &http.Client{}
-	code, _, errOut = d.run("import-report", "--recipient", rcpt, file)
+	harness.env["CONCORD_CORE_URL"] = "http://127.0.0.1:1"
+	harness.hc = &http.Client{}
+	code, _, errOut = harness.run("import-report", "--recipient", rcpt, file)
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, errOut, "the core refused the report")
 }

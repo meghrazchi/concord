@@ -12,34 +12,34 @@ import (
 
 func TestInvokeInboxListMailboxes(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "inbox.list_mailboxes", `{"domain":"example.com","limit":1}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "inbox.list_mailboxes", `{"domain":"example.com","limit":1}`)
 	require.False(t, res.IsError, res.Fix)
 	out := asMap(t, res.Content)
 	assert.Equal(t, "dom_a", out["domain_id"])
 	assert.Equal(t, "1", out["next_cursor"])
 	mbx := out["mailboxes"].([]any)
 	require.Len(t, mbx, 1)
-	m := mbx[0].(map[string]any)
-	assert.Equal(t, "bo@example.com", m["address"])
-	assert.Equal(t, "failed", m["status"])
-	assert.Equal(t, "rejected", m["status_reason"])
-	assert.NotContains(t, m, "owner_user_id", "unset fields are omitted")
+	mailbox := mbx[0].(map[string]any)
+	assert.Equal(t, "bo@example.com", mailbox["address"])
+	assert.Equal(t, "failed", mailbox["status"])
+	assert.Equal(t, "rejected", mailbox["status_reason"])
+	assert.NotContains(t, mailbox, "owner_user_id", "unset fields are omitted")
 
-	res = e.invoke(t, "inbox.list_mailboxes", `{"domain":"dom_a","cursor":"1"}`)
+	res = testEnv.invoke(t, "inbox.list_mailboxes", `{"domain":"dom_a","cursor":"1"}`)
 	require.False(t, res.IsError, res.Fix)
 	out = asMap(t, res.Content)
 	assert.NotContains(t, out, "next_cursor", "the last page has no cursor")
-	m = out["mailboxes"].([]any)[0].(map[string]any)
-	assert.Equal(t, "active", m["status"])
-	assert.Equal(t, "usr_test", m["owner_user_id"])
-	assert.NotContains(t, m, "status_reason")
+	mailbox = out["mailboxes"].([]any)[0].(map[string]any)
+	assert.Equal(t, "active", mailbox["status"])
+	assert.Equal(t, "usr_test", mailbox["owner_user_id"])
+	assert.NotContains(t, mailbox, "status_reason")
 }
 
 func TestInvokeInboxListAliasesAndRoutes(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "inbox.list_aliases", `{"domain":"dom_a"}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "inbox.list_aliases", `{"domain":"dom_a"}`)
 	require.False(t, res.IsError, res.Fix)
 	aliases := asMap(t, res.Content)["aliases"].([]any)
 	require.Len(t, aliases, 1)
@@ -47,7 +47,7 @@ func TestInvokeInboxListAliasesAndRoutes(t *testing.T) {
 	assert.Equal(t, true, a["catch_all"])
 	assert.Equal(t, []any{"ana@example.com"}, a["targets"])
 
-	res = e.invoke(t, "inbox.list_inbound_routes", `{"domain":"dom_a"}`)
+	res = testEnv.invoke(t, "inbox.list_inbound_routes", `{"domain":"dom_a"}`)
 	require.False(t, res.IsError, res.Fix)
 	routes := asMap(t, res.Content)["routes"].([]any)
 	require.Len(t, routes, 1)
@@ -56,43 +56,43 @@ func TestInvokeInboxListAliasesAndRoutes(t *testing.T) {
 	assert.Equal(t, true, r["strip_replies"])
 	assert.NotContains(t, r, "signing_secret")
 
-	res = e.invoke(t, "inbox.list_aliases", `{"domain":"example.org"}`)
+	res = testEnv.invoke(t, "inbox.list_aliases", `{"domain":"example.org"}`)
 	require.False(t, res.IsError, res.Fix)
 	assert.Empty(t, asMap(t, res.Content)["aliases"], "an empty list is [] not null")
 
-	res = e.invoke(t, "inbox.list_inbound_routes", `{"domain":"dom_a","limit":101}`)
+	res = testEnv.invoke(t, "inbox.list_inbound_routes", `{"domain":"dom_a","limit":101}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.InvalidArgument, res.Reason)
 
-	res = e.invoke(t, "inbox.list_inbound_routes", `{"domain":"dom_a","cursor":"x"}`)
+	res = testEnv.invoke(t, "inbox.list_inbound_routes", `{"domain":"dom_a","cursor":"x"}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.InvalidArgument, res.Reason)
 }
 
 func TestInvokeInboxCreateMailbox(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "inbox.create_mailbox", `{"domain":"example.com","local_part":"Carla","quota_bytes":2097152}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "inbox.create_mailbox", `{"domain":"example.com","local_part":"Carla","quota_bytes":2097152}`)
 	require.False(t, res.IsError, res.Fix)
 	m := asMap(t, res.Content)["mailbox"].(map[string]any)
 	assert.Equal(t, "carla@example.com", m["address"])
 	assert.Equal(t, "provisioning", m["status"])
-	writes := e.fake.InboxWrites()
+	writes := testEnv.fake.InboxWrites()
 	require.Len(t, writes, 1)
 	req := writes[0].(*corev1.CreateMailboxRequest)
 	assert.Equal(t, "dom_a", req.GetDomainId())
 	assert.Equal(t, int64(2<<20), req.GetQuotaBytes())
 	assert.Regexp(t, `^mbx-[0-9a-f]{32}$`, req.GetIdempotencyKey(), "a key is generated")
 
-	res = e.invoke(t, "inbox.create_mailbox", `{"domain":"dom_a","local_part":"dan","idempotency_key":"k-1"}`)
+	res = testEnv.invoke(t, "inbox.create_mailbox", `{"domain":"dom_a","local_part":"dan","idempotency_key":"k-1"}`)
 	require.False(t, res.IsError, res.Fix)
-	assert.Equal(t, "k-1", e.fake.InboxWrites()[1].(*corev1.CreateMailboxRequest).GetIdempotencyKey())
+	assert.Equal(t, "k-1", testEnv.fake.InboxWrites()[1].(*corev1.CreateMailboxRequest).GetIdempotencyKey())
 
-	res = e.invoke(t, "inbox.create_mailbox", `{"domain":"dom_a","local_part":"ana"}`)
+	res = testEnv.invoke(t, "inbox.create_mailbox", `{"domain":"dom_a","local_part":"ana"}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.AlreadyExists, res.Reason)
 
-	res = e.invoke(t, "inbox.create_mailbox", `{"domain":"dom_b","local_part":"ana"}`)
+	res = testEnv.invoke(t, "inbox.create_mailbox", `{"domain":"dom_b","local_part":"ana"}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.InvalidArgument, res.Reason, "inbound mail is not enabled")
 
@@ -102,36 +102,36 @@ func TestInvokeInboxCreateMailbox(t *testing.T) {
 		`{"domain":"dom_a"}`,
 		`{"domain":"dom_a","local_part":"a","password":"x"}`,
 	} {
-		res = e.invoke(t, "inbox.create_mailbox", bad)
+		res = testEnv.invoke(t, "inbox.create_mailbox", bad)
 		require.True(t, res.IsError, bad)
 		assert.Equal(t, reason.InvalidArgument, res.Reason, bad)
 	}
-	assert.Len(t, e.fake.InboxWrites(), 2)
+	assert.Len(t, testEnv.fake.InboxWrites(), 2)
 }
 
 func TestInvokeInboxCreateAlias(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "inbox.create_alias", `{"domain":"dom_a","local_part":"sales","targets":["ana@example.com","bo@example.com"]}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "inbox.create_alias", `{"domain":"dom_a","local_part":"sales","targets":["ana@example.com","bo@example.com"]}`)
 	require.False(t, res.IsError, res.Fix)
 	a := asMap(t, res.Content)["alias"].(map[string]any)
 	assert.Equal(t, "sales@example.com", a["address"])
 	assert.Equal(t, false, a["catch_all"])
 	assert.Equal(t, []any{"ana@example.com", "bo@example.com"}, a["targets"])
-	req := e.fake.InboxWrites()[0].(*corev1.CreateAliasRequest)
+	req := testEnv.fake.InboxWrites()[0].(*corev1.CreateAliasRequest)
 	assert.Regexp(t, `^als-[0-9a-f]{32}$`, req.GetIdempotencyKey())
 
-	res = e.invoke(t, "inbox.create_alias", `{"domain":"dom_a","local_part":"*","targets":["ana@example.com"]}`)
+	res = testEnv.invoke(t, "inbox.create_alias", `{"domain":"dom_a","local_part":"*","targets":["ana@example.com"]}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.InvalidArgument, res.Reason)
 	assert.Contains(t, res.Fix, "CONFIRMATION_REQUIRED")
 	assert.Contains(t, res.Fix, "catch-all")
-	assert.Len(t, e.fake.InboxWrites(), 1, "no catch-all without confirmation")
+	assert.Len(t, testEnv.fake.InboxWrites(), 1, "no catch-all without confirmation")
 
-	res = e.invoke(t, "inbox.create_alias", `{"domain":"dom_a","local_part":"*","targets":["ana@example.com"],"confirm":true}`)
+	res = testEnv.invoke(t, "inbox.create_alias", `{"domain":"dom_a","local_part":"*","targets":["ana@example.com"],"confirm":true}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.AlreadyExists, res.Reason, "the seeded catch-all exists")
-	assert.Len(t, e.fake.InboxWrites(), 1)
+	assert.Len(t, testEnv.fake.InboxWrites(), 1)
 
 	many := `["a@example.com","b@example.com","c@example.com","d@example.com","e@example.com","f@example.com","g@example.com",` +
 		`"h@example.com","i@example.com","j@example.com","k@example.com","l@example.com","m@example.com","n@example.com",` +
@@ -141,7 +141,7 @@ func TestInvokeInboxCreateAlias(t *testing.T) {
 		`{"domain":"dom_a","local_part":"x","targets":` + many + `}`,
 		`{"domain":"dom_a","local_part":"x*","targets":["ana@example.com"]}`,
 	} {
-		res = e.invoke(t, "inbox.create_alias", bad)
+		res = testEnv.invoke(t, "inbox.create_alias", bad)
 		require.True(t, res.IsError, bad)
 		assert.Equal(t, reason.InvalidArgument, res.Reason, bad)
 	}
@@ -172,7 +172,7 @@ func TestInboxToolScopes(t *testing.T) {
 
 func TestInboxToolErrors(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
+	testEnv := newEnv(t, nil)
 	for name, input := range map[string]string{
 		"inbox.list_mailboxes":      `{"domain":"unknown.example"}`,
 		"inbox.list_aliases":        `{"domain":"unknown.example"}`,
@@ -180,14 +180,14 @@ func TestInboxToolErrors(t *testing.T) {
 		"inbox.create_mailbox":      `{"domain":"unknown.example","local_part":"x"}`,
 		"inbox.create_alias":        `{"domain":"unknown.example","local_part":"x","targets":["ana@example.com"]}`,
 	} {
-		res := e.invoke(t, name, input)
+		res := testEnv.invoke(t, name, input)
 		require.True(t, res.IsError, name)
 		assert.Equal(t, reason.NotFound, res.Reason, "%s: an unknown domain name is not found", name)
 	}
 	for _, name := range []string{"inbox.list_mailboxes", "inbox.list_aliases"} {
-		res := e.invoke(t, name, `{"domain":"dom_a","cursor":"x"}`)
+		res := testEnv.invoke(t, name, `{"domain":"dom_a","cursor":"x"}`)
 		require.True(t, res.IsError, name)
 		assert.Equal(t, reason.InvalidArgument, res.Reason, "%s: the core's error is returned", name)
 	}
-	assert.Empty(t, e.fake.InboxWrites())
+	assert.Empty(t, testEnv.fake.InboxWrites())
 }

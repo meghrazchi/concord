@@ -41,7 +41,7 @@ const (
 	reportAddr = "dmarc+tok@reports.example"
 )
 
-var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+var fixedNow = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
 type fakeResolver struct {
 	mu    sync.Mutex
@@ -98,18 +98,18 @@ type receiver struct {
 
 func newReceiver(tb testing.TB) *receiver {
 	tb.Helper()
-	rc := &receiver{status: 200}
-	rc.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	webhookReceiver := &receiver{status: 200}
+	webhookReceiver.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		rc.mu.Lock()
-		defer rc.mu.Unlock()
-		rc.bodies = append(rc.bodies, b)
-		rc.sigs = append(rc.sigs, r.Header.Get(webhook.SignatureHeader))
-		rc.ids = append(rc.ids, r.Header.Get(webhook.EventIDHeader))
-		w.WriteHeader(rc.status)
+		webhookReceiver.mu.Lock()
+		defer webhookReceiver.mu.Unlock()
+		webhookReceiver.bodies = append(webhookReceiver.bodies, b)
+		webhookReceiver.sigs = append(webhookReceiver.sigs, r.Header.Get(webhook.SignatureHeader))
+		webhookReceiver.ids = append(webhookReceiver.ids, r.Header.Get(webhook.EventIDHeader))
+		w.WriteHeader(webhookReceiver.status)
 	}))
-	tb.Cleanup(rc.srv.Close)
-	return rc
+	tb.Cleanup(webhookReceiver.srv.Close)
+	return webhookReceiver
 }
 
 type env struct {
@@ -126,38 +126,38 @@ type env struct {
 
 func newEnv(tb testing.TB, mod func(*hook.Options)) *env {
 	tb.Helper()
-	e := &env{
+	testEnv := &env{
 		res: &fakeResolver{kinds: map[string]*corev1.ResolveRecipientResponse{}}, ing: &fakeIngester{resp: corev1.IngestOutcome_INGEST_OUTCOME_STORED},
-		clamd: clamavtest.New(tb), rcv: newReceiver(tb), clk: clock.NewManual(t0), logs: &bytes.Buffer{},
+		clamd: clamavtest.New(tb), rcv: newReceiver(tb), clk: clock.NewManual(fixedNow), logs: &bytes.Buffer{},
 		reader: sdkmetric.NewManualReader(),
 	}
-	e.store = &attach.Memory{BaseURL: "https://files.example", Now: e.clk.Now}
-	e.res.kinds["ana@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, OrgId: orgID, DomainId: "dom_a"}
-	e.res.kinds["sales@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_ALIAS, OrgId: orgID, DomainId: "dom_a"}
-	e.res.kinds["support@a.test"] = &corev1.ResolveRecipientResponse{
+	testEnv.store = &attach.Memory{BaseURL: "https://files.example", Now: testEnv.clk.Now}
+	testEnv.res.kinds["ana@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, OrgId: orgID, DomainId: "dom_a"}
+	testEnv.res.kinds["sales@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_ALIAS, OrgId: orgID, DomainId: "dom_a"}
+	testEnv.res.kinds["support@a.test"] = &corev1.ResolveRecipientResponse{
 		Kind: corev1.RecipientKind_RECIPIENT_KIND_ROUTE, OrgId: orgID, DomainId: "dom_a",
-		Route: &corev1.RouteTarget{RouteId: "rte_1", WebhookUrl: e.rcv.srv.URL + "/hook", SigningSecret: routeSec, StripReplies: true},
+		Route: &corev1.RouteTarget{RouteId: "rte_1", WebhookUrl: testEnv.rcv.srv.URL + "/hook", SigningSecret: routeSec, StripReplies: true},
 	}
-	o := hook.Options{
-		Resolver: e.res, Ingester: e.ing,
-		Scanner:         &clamav.Client{Addr: e.clamd.Addr, Timeout: 2 * time.Second},
-		Poster:          route.New(route.Config{Policy: netguard.Policy{AllowPrivate: true}, AllowHTTP: true, Now: e.clk.Now}),
-		Attachments:     e.store,
+	opts := hook.Options{
+		Resolver: testEnv.res, Ingester: testEnv.ing,
+		Scanner:         &clamav.Client{Addr: testEnv.clamd.Addr, Timeout: 2 * time.Second},
+		Poster:          route.New(route.Config{Policy: netguard.Policy{AllowPrivate: true}, AllowHTTP: true, Now: testEnv.clk.Now}),
+		Attachments:     testEnv.store,
 		Secret:          secret,
 		PreviousSecret:  previous,
 		ReportAddresses: reports.NewAddresses([]string{"reports.example"}),
 		MaxMessageBytes: 1 << 20,
-		Clock:           e.clk,
-		Logger:          slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Meter:           sdkmetric.NewMeterProvider(sdkmetric.WithReader(e.reader)).Meter("t"),
+		Clock:           testEnv.clk,
+		Logger:          slog.New(slog.NewJSONHandler(testEnv.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Meter:           sdkmetric.NewMeterProvider(sdkmetric.WithReader(testEnv.reader)).Meter("t"),
 	}
 	if mod != nil {
-		mod(&o)
+		mod(&opts)
 	}
-	h, err := hook.New(o)
+	h, err := hook.New(opts)
 	require.NoError(tb, err)
-	e.h = h
-	return e
+	testEnv.h = h
+	return testEnv
 }
 
 type answer struct {
@@ -249,18 +249,18 @@ func dataReq(raw string, to ...string) map[string]any {
 
 func TestRequestValidation(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
+	testEnv := newEnv(t, nil)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, hook.Path, nil)
 	rec := httptest.NewRecorder()
-	e.h.ServeHTTP(rec, req)
+	testEnv.h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 
 	for _, auth := range []string{"", "Bearer wrong-secret-0123456789abcdef0123456789", "Basic " + base64.StdEncoding.EncodeToString([]byte("u:nope"))} {
-		rec, _ := e.post(t, rcptReq("ana@a.test"), auth)
+		rec, _ := testEnv.post(t, rcptReq("ana@a.test"), auth)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	}
 	for _, auth := range []string{"Bearer " + previous, "Basic " + base64.StdEncoding.EncodeToString([]byte("stalwart:"+secret))} {
-		rec, a := e.post(t, rcptReq("ana@a.test"), auth)
+		rec, a := testEnv.post(t, rcptReq("ana@a.test"), auth)
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, "accept", a.Action)
 	}
@@ -269,24 +269,24 @@ func TestRequestValidation(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("Content-Type", "text/plain")
 	rec = httptest.NewRecorder()
-	e.h.ServeHTTP(rec, req)
+	testEnv.h.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnsupportedMediaType, rec.Code)
 
 	for _, body := range []string{`{`, `{} {}`, `{"context":{"stage":"rcpt"},"envelope":{"to":[]}}`, `{"context":{"stage":"data"},"envelope":{"to":[{"address":"a@b"}]}}`} {
-		rec, _ := e.post(t, body, "Bearer "+secret)
+		rec, _ := testEnv.post(t, body, "Bearer "+secret)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
 	}
 	huge := `{"x":"` + strings.Repeat("a", 4<<20) + `"}`
-	rec, _ = e.post(t, huge, "Bearer "+secret)
+	rec, _ = testEnv.post(t, huge, "Bearer "+secret)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
-	a := e.call(t, map[string]any{"context": map[string]any{"stage": "ehlo"}})
+	a := testEnv.call(t, map[string]any{"context": map[string]any{"stage": "ehlo"}})
 	assert.Equal(t, "accept", a.Action)
 }
 
 func TestRcpt(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
+	testEnv := newEnv(t, nil)
 	cases := []struct {
 		to       string
 		action   string
@@ -301,34 +301,34 @@ func TestRcpt(t *testing.T) {
 		{"not-an-address", "reject", 550, "5.1.1"},
 	}
 	for _, c := range cases {
-		a := e.call(t, rcptReq("first@a.test", c.to))
+		a := testEnv.call(t, rcptReq("first@a.test", c.to))
 		assert.Equal(t, c.action, a.Action, c.to)
 		assert.Equal(t, c.status, a.status(), c.to)
 		if c.enhanced != "" {
 			assert.Equal(t, c.enhanced, a.Response.Enhanced)
 		}
 	}
-	assert.Equal(t, 4, e.res.count(), "report and malformed addresses never reach the core")
+	assert.Equal(t, 4, testEnv.res.count(), "report and malformed addresses never reach the core")
 
-	e.call(t, rcptReq("ana@a.test"))
-	assert.Equal(t, 4, e.res.count(), "cached")
-	e.clk.Advance(31 * time.Second)
-	e.call(t, rcptReq("ana@a.test"))
-	assert.Equal(t, 5, e.res.count(), "expired")
+	testEnv.call(t, rcptReq("ana@a.test"))
+	assert.Equal(t, 4, testEnv.res.count(), "cached")
+	testEnv.clk.Advance(31 * time.Second)
+	testEnv.call(t, rcptReq("ana@a.test"))
+	assert.Equal(t, 5, testEnv.res.count(), "expired")
 
-	e.res.mu.Lock()
-	e.res.err = connect.NewError(connect.CodeUnavailable, errors.New("down"))
-	e.res.mu.Unlock()
-	a := e.call(t, rcptReq("bo@a.test"))
+	testEnv.res.mu.Lock()
+	testEnv.res.err = connect.NewError(connect.CodeUnavailable, errors.New("down"))
+	testEnv.res.mu.Unlock()
+	a := testEnv.call(t, rcptReq("bo@a.test"))
 	assert.Equal(t, 451, a.status())
 	assert.Equal(t, "4.3.0", a.Response.Enhanced)
 
-	e.res.mu.Lock()
-	e.res.err = connect.NewError(connect.CodeInvalidArgument, errors.New("bad"))
-	e.res.mu.Unlock()
-	a = e.call(t, rcptReq("weird@a.test"))
+	testEnv.res.mu.Lock()
+	testEnv.res.err = connect.NewError(connect.CodeInvalidArgument, errors.New("bad"))
+	testEnv.res.mu.Unlock()
+	a = testEnv.call(t, rcptReq("weird@a.test"))
 	assert.Equal(t, 550, a.status())
-	assert.NotContains(t, e.logs.String(), "bo@a.test")
+	assert.NotContains(t, testEnv.logs.String(), "bo@a.test")
 }
 
 func TestCacheIsBounded(t *testing.T) {
@@ -344,8 +344,8 @@ func TestCacheIsBounded(t *testing.T) {
 
 func TestDataRouteDelivered(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	a := e.call(t, dataReq(mime, "support@a.test", "ana@a.test"))
+	testEnv := newEnv(t, nil)
+	a := testEnv.call(t, dataReq(mime, "support@a.test", "ana@a.test"))
 	assert.Equal(t, "accept", a.Action)
 	assert.Equal(t, []string{"support@a.test"}, a.deleted())
 	assert.Contains(t, a.Modifications, struct {
@@ -354,10 +354,10 @@ func TestDataRouteDelivered(t *testing.T) {
 		Value string `json:"value"`
 	}{"addHeader", "X-Concord-Inbox", "scanned"})
 
-	require.Len(t, e.rcv.bodies, 1)
-	body := e.rcv.bodies[0]
-	require.NoError(t, webhook.Verify([]byte(routeSec), e.rcv.sigs[0], body, t0, time.Minute))
-	var ev struct {
+	require.Len(t, testEnv.rcv.bodies, 1)
+	body := testEnv.rcv.bodies[0]
+	require.NoError(t, webhook.Verify([]byte(routeSec), testEnv.rcv.sigs[0], body, fixedNow, time.Minute))
+	var event struct {
 		Data struct {
 			RouteID     string            `json:"route_id"`
 			DomainID    string            `json:"domain_id"`
@@ -379,38 +379,38 @@ func TestDataRouteDelivered(t *testing.T) {
 			} `json:"attachments"`
 		} `json:"data"`
 	}
-	require.NoError(t, json.Unmarshal(body, &ev))
+	require.NoError(t, json.Unmarshal(body, &event))
 	var top map[string]any
 	require.NoError(t, json.Unmarshal(body, &top))
 	assert.Equal(t, hook.EventType, top["type"])
 	assert.Equal(t, hook.EventVersion, top["version"])
-	assert.Equal(t, e.rcv.ids[0], top["id"])
+	assert.Equal(t, testEnv.rcv.ids[0], top["id"])
 	assert.Equal(t, "2026-12-01T10:00:00Z", top["created_at"])
-	d := ev.Data
-	assert.Equal(t, "rte_1", d.RouteID)
-	assert.Equal(t, "dom_a", d.DomainID)
-	assert.Equal(t, map[string]string{"from": "bob@sender.test", "to": "support@a.test"}, d.Envelope)
-	assert.Equal(t, []string{"bob@sender.test"}, d.From)
-	assert.Equal(t, []string{"support@a.test", "ana@a.test"}, d.To)
-	assert.Equal(t, []string{}, d.Cc)
-	assert.Equal(t, "Secret plans", d.Subject)
-	assert.Contains(t, d.Text, "Thanks!")
-	require.NotNil(t, d.Stripped)
-	assert.Equal(t, "Thanks!", strings.TrimSpace(*d.Stripped))
-	assert.NotContains(t, d.HTML, "script")
-	assert.NotContains(t, d.HTML, "onclick")
-	assert.Equal(t, "mx.a.test; dkim=pass", d.AuthResults)
-	require.Len(t, d.Attachments, 1)
-	assert.Equal(t, "a.pdf", d.Attachments[0].Filename)
-	assert.True(t, strings.HasPrefix(d.Attachments[0].URL, "https://files.example/inbound/"+orgID+"/"))
-	assert.Equal(t, "2026-12-01T10:15:00Z", d.Attachments[0].Expires)
+	data := event.Data
+	assert.Equal(t, "rte_1", data.RouteID)
+	assert.Equal(t, "dom_a", data.DomainID)
+	assert.Equal(t, map[string]string{"from": "bob@sender.test", "to": "support@a.test"}, data.Envelope)
+	assert.Equal(t, []string{"bob@sender.test"}, data.From)
+	assert.Equal(t, []string{"support@a.test", "ana@a.test"}, data.To)
+	assert.Equal(t, []string{}, data.Cc)
+	assert.Equal(t, "Secret plans", data.Subject)
+	assert.Contains(t, data.Text, "Thanks!")
+	require.NotNil(t, data.Stripped)
+	assert.Equal(t, "Thanks!", strings.TrimSpace(*data.Stripped))
+	assert.NotContains(t, data.HTML, "script")
+	assert.NotContains(t, data.HTML, "onclick")
+	assert.Equal(t, "mx.a.test; dkim=pass", data.AuthResults)
+	require.Len(t, data.Attachments, 1)
+	assert.Equal(t, "a.pdf", data.Attachments[0].Filename)
+	assert.True(t, strings.HasPrefix(data.Attachments[0].URL, "https://files.example/inbound/"+orgID+"/"))
+	assert.Equal(t, "2026-12-01T10:15:00Z", data.Attachments[0].Expires)
 
 	// A retry posts the same event ID.
-	e.call(t, dataReq(mime, "support@a.test", "ana@a.test"))
-	assert.Equal(t, e.rcv.ids[0], e.rcv.ids[1])
+	testEnv.call(t, dataReq(mime, "support@a.test", "ana@a.test"))
+	assert.Equal(t, testEnv.rcv.ids[0], testEnv.rcv.ids[1])
 
-	logs := e.logs.String()
-	for _, leak := range []string{"support@a.test", "ana@a.test", "bob@", "Secret plans", routeSec, e.rcv.srv.URL} {
+	logs := testEnv.logs.String()
+	for _, leak := range []string{"support@a.test", "ana@a.test", "bob@", "Secret plans", routeSec, testEnv.rcv.srv.URL} {
 		assert.NotContains(t, logs, leak)
 	}
 }
@@ -504,26 +504,26 @@ func TestVirus(t *testing.T) {
 func TestReports(t *testing.T) {
 	t.Parallel()
 	report := "Subject: Report\r\nContent-Type: text/xml\r\n\r\n<feedback/>"
-	e := newEnv(t, nil)
-	a := e.call(t, dataReq(report, reportAddr))
-	assert.Equal(t, "discard", a.Action)
-	require.Len(t, e.ing.got, 1)
-	assert.Equal(t, reportAddr, e.ing.got[0].GetRecipient())
+	testEnv := newEnv(t, nil)
+	reply := testEnv.call(t, dataReq(report, reportAddr))
+	assert.Equal(t, "discard", reply.Action)
+	require.Len(t, testEnv.ing.got, 1)
+	assert.Equal(t, reportAddr, testEnv.ing.got[0].GetRecipient())
 
-	a = e.call(t, dataReq(report, reportAddr, "ana@a.test"))
-	assert.Equal(t, "accept", a.Action)
-	assert.Equal(t, []string{reportAddr}, a.deleted())
+	reply = testEnv.call(t, dataReq(report, reportAddr, "ana@a.test"))
+	assert.Equal(t, "accept", reply.Action)
+	assert.Equal(t, []string{reportAddr}, reply.deleted())
 
-	e.ing.err = connect.NewError(connect.CodeInvalidArgument, errors.New("bad"))
-	a = e.call(t, dataReq(report, reportAddr))
-	assert.Equal(t, "discard", a.Action, "a malformed report is dropped, not retried")
+	testEnv.ing.err = connect.NewError(connect.CodeInvalidArgument, errors.New("bad"))
+	reply = testEnv.call(t, dataReq(report, reportAddr))
+	assert.Equal(t, "discard", reply.Action, "a malformed report is dropped, not retried")
 
-	e.ing.err = connect.NewError(connect.CodeUnavailable, errors.New("down"))
-	a = e.call(t, dataReq(report, reportAddr))
-	assert.Equal(t, 451, a.status())
+	testEnv.ing.err = connect.NewError(connect.CodeUnavailable, errors.New("down"))
+	reply = testEnv.call(t, dataReq(report, reportAddr))
+	assert.Equal(t, 451, reply.status())
 
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, e.reader.Collect(t.Context(), &rm))
+	require.NoError(t, testEnv.reader.Collect(t.Context(), &rm))
 	names := map[string]bool{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
@@ -536,19 +536,19 @@ func TestReports(t *testing.T) {
 
 func TestHeadersAreRebuilt(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
+	testEnv := newEnv(t, nil)
 	r := dataReq("hello body", "support@a.test")
 	r["message"].(map[string]any)["headers"] = [][]string{{"Subject", " Rebuilt\r\n"}, {"Message-ID", " <r@x>"}, {"bad"}}
-	e.call(t, r)
-	require.Len(t, e.rcv.bodies, 1)
-	assert.Contains(t, string(e.rcv.bodies[0]), `"subject":"Rebuilt"`)
-	assert.Contains(t, string(e.rcv.bodies[0]), `"text":"hello body"`)
+	testEnv.call(t, r)
+	require.Len(t, testEnv.rcv.bodies, 1)
+	assert.Contains(t, string(testEnv.rcv.bodies[0]), `"subject":"Rebuilt"`)
+	assert.Contains(t, string(testEnv.rcv.bodies[0]), `"text":"hello body"`)
 
 	// Contents that already carry the headers are used as they are.
 	r = dataReq("Subject: Inline\r\n\r\nbody", "support@a.test")
 	r["message"].(map[string]any)["headers"] = [][]string{{"subject", " Inline\r\n"}}
-	e.call(t, r)
-	assert.Contains(t, string(e.rcv.bodies[1]), `"subject":"Inline"`)
+	testEnv.call(t, r)
+	assert.Contains(t, string(testEnv.rcv.bodies[1]), `"subject":"Inline"`)
 }
 
 func TestNew(t *testing.T) {

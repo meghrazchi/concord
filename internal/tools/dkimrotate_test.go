@@ -11,14 +11,14 @@ import (
 
 func TestInvokeRotateDKIMNeedsConfirmation(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "domains.rotate_dkim", `{"domain":"example.com"}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "domains.rotate_dkim", `{"domain":"example.com"}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.InvalidArgument, res.Reason)
 	assert.Contains(t, res.Fix, "CONFIRMATION_REQUIRED")
-	assert.Empty(t, e.fake.Rotations(), "nothing rotates without confirmation")
+	assert.Empty(t, testEnv.fake.Rotations(), "nothing rotates without confirmation")
 
-	res = e.invoke(t, "domains.rotate_dkim", `{"domain":"example.com","confirm":true}`)
+	res = testEnv.invoke(t, "domains.rotate_dkim", `{"domain":"example.com","confirm":true}`)
 	require.False(t, res.IsError, res.Fix)
 	out := asMap(t, res.Content)
 	assert.Equal(t, "dom_a", out["domain"].(map[string]any)["id"])
@@ -35,7 +35,7 @@ func TestInvokeRotateDKIMNeedsConfirmation(t *testing.T) {
 	assert.Equal(t, "dkim", records[0].(map[string]any)["purpose"])
 	assert.Equal(t, false, records[0].(map[string]any)["required"])
 
-	rot := e.fake.Rotations()
+	rot := testEnv.fake.Rotations()
 	require.Len(t, rot, 1)
 	assert.Equal(t, "dom_a", rot[0].GetDomainId())
 	assert.NotEmpty(t, rot[0].GetIdempotencyKey())
@@ -43,22 +43,22 @@ func TestInvokeRotateDKIMNeedsConfirmation(t *testing.T) {
 
 func TestInvokeRotateDKIMErrors(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "domains.rotate_dkim", `{"domain":"example.org","confirm":true}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "domains.rotate_dkim", `{"domain":"example.org","confirm":true}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.DomainNotVerified, res.Reason, "a pending domain is not rotated")
 
-	res = e.invoke(t, "domains.rotate_dkim", `{"domain":"dom_a","confirm":true}`)
+	res = testEnv.invoke(t, "domains.rotate_dkim", `{"domain":"dom_a","confirm":true}`)
 	require.False(t, res.IsError, res.Fix)
-	res = e.invoke(t, "domains.rotate_dkim", `{"domain":"dom_a","confirm":true}`)
+	res = testEnv.invoke(t, "domains.rotate_dkim", `{"domain":"dom_a","confirm":true}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.AlreadyExists, res.Reason, "one rotation at a time")
 
-	res = e.invoke(t, "domains.rotate_dkim", `{"domain":"nope.example","confirm":true}`)
+	res = testEnv.invoke(t, "domains.rotate_dkim", `{"domain":"nope.example","confirm":true}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.NotFound, res.Reason)
 
-	res = e.invoke(t, "domains.rotate_dkim", `{"domain":"example.com","confirm":true,"extra":1}`)
+	res = testEnv.invoke(t, "domains.rotate_dkim", `{"domain":"example.com","confirm":true,"extra":1}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.InvalidArgument, res.Reason)
 

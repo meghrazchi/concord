@@ -17,8 +17,8 @@ import (
 
 // reportHeader validates a header for orgID and returns its insert
 // parameters.
-func reportHeader(orgID model.OrgID, r *model.FeedbackReport, rows int) (storedb.InsertFeedbackReportParams, error) {
-	if err := r.Validate(); err != nil {
+func reportHeader(orgID model.OrgID, report *model.FeedbackReport, rows int) (storedb.InsertFeedbackReportParams, error) {
+	if err := report.Validate(); err != nil {
 		return storedb.InsertFeedbackReportParams{}, err
 	}
 	if rows > model.MaxReportRows {
@@ -28,14 +28,14 @@ func reportHeader(orgID model.OrgID, r *model.FeedbackReport, rows int) (storedb
 	if err != nil {
 		return storedb.InsertFeedbackReportParams{}, err
 	}
-	dom, err := fromModel(r.DomainID.UUID())
+	dom, err := fromModel(report.DomainID.UUID())
 	if err != nil {
 		return storedb.InsertFeedbackReportParams{}, err
 	}
 	return storedb.InsertFeedbackReportParams{
-		ID: uuid.UUID(r.ID), OrgID: org, DomainID: dom, Kind: string(r.Kind), ReportID: r.ReportID,
-		Reporter: r.Reporter, BeginAt: r.Begin.UTC(), EndAt: r.End.UTC(),
-		Day: pgDate(model.Day(r.Begin)), ReceivedAt: r.ReceivedAt.UTC(),
+		ID: uuid.UUID(report.ID), OrgID: org, DomainID: dom, Kind: string(report.Kind), ReportID: report.ReportID,
+		Reporter: report.Reporter, BeginAt: report.Begin.UTC(), EndAt: report.End.UTC(),
+		Day: pgDate(model.Day(report.Begin)), ReceivedAt: report.ReceivedAt.UTC(),
 	}, nil
 }
 
@@ -47,12 +47,12 @@ func (v *view) PutDMARCReport(ctx context.Context, orgID model.OrgID, r model.Fe
 	if r.Kind != model.ReportDMARC {
 		return model.Invalid("kind", "must be dmarc")
 	}
-	h, err := reportHeader(orgID, &r, len(rows))
+	header, err := reportHeader(orgID, &r, len(rows))
 	if err != nil {
 		return err
 	}
-	p := storedb.InsertDMARCRowsParams{
-		OrgID: h.OrgID, ReportID: h.ID, DomainID: h.DomainID, Day: h.Day,
+	params := storedb.InsertDMARCRowsParams{
+		OrgID: header.OrgID, ReportID: header.ID, DomainID: header.DomainID, Day: header.Day,
 		SourceIps: make([]string, len(rows)), Messages: make([]int64, len(rows)), DkimPass: make([]int64, len(rows)),
 		SpfPass: make([]int64, len(rows)), DmarcPass: make([]int64, len(rows)), DispositionNone: make([]int64, len(rows)),
 		DispositionQuarantine: make([]int64, len(rows)), DispositionReject: make([]int64, len(rows)),
@@ -62,18 +62,18 @@ func (v *view) PutDMARCReport(ctx context.Context, orgID model.OrgID, r model.Fe
 		if err := row.Validate(); err != nil {
 			return err
 		}
-		p.SourceIps[i] = row.SourceIP.Unmap().String()
-		p.Messages[i], p.DkimPass[i], p.SpfPass[i], p.DmarcPass[i] = row.Messages, row.DKIMPass, row.SPFPass, row.DMARCPass
-		p.DispositionNone[i], p.DispositionQuarantine[i], p.DispositionReject[i] = row.None, row.Quarantine, row.Reject
+		params.SourceIps[i] = row.SourceIP.Unmap().String()
+		params.Messages[i], params.DkimPass[i], params.SpfPass[i], params.DmarcPass[i] = row.Messages, row.DKIMPass, row.SPFPass, row.DMARCPass
+		params.DispositionNone[i], params.DispositionQuarantine[i], params.DispositionReject[i] = row.None, row.Quarantine, row.Reject
 	}
 	return v.tenantCall(ctx, "put dmarc report", orgID, true, func(q *storedb.Queries) error {
-		if err := q.InsertFeedbackReport(ctx, h); err != nil {
+		if err := q.InsertFeedbackReport(ctx, header); err != nil {
 			return err
 		}
 		if len(rows) == 0 {
 			return nil
 		}
-		return q.InsertDMARCRows(ctx, p)
+		return q.InsertDMARCRows(ctx, params)
 	})
 }
 
@@ -82,12 +82,12 @@ func (v *view) PutTLSReport(ctx context.Context, orgID model.OrgID, r model.Feed
 	if r.Kind != model.ReportTLSRPT {
 		return model.Invalid("kind", "must be tlsrpt")
 	}
-	h, err := reportHeader(orgID, &r, len(rows))
+	header, err := reportHeader(orgID, &r, len(rows))
 	if err != nil {
 		return err
 	}
-	p := storedb.InsertTLSRowsParams{
-		OrgID: h.OrgID, ReportID: h.ID, DomainID: h.DomainID, Day: h.Day,
+	params := storedb.InsertTLSRowsParams{
+		OrgID: header.OrgID, ReportID: header.ID, DomainID: header.DomainID, Day: header.Day,
 		PolicyTypes: make([]string, len(rows)), ResultTypes: make([]string, len(rows)), Sessions: make([]int64, len(rows)),
 	}
 	for i := range rows {
@@ -95,16 +95,16 @@ func (v *view) PutTLSReport(ctx context.Context, orgID model.OrgID, r model.Feed
 		if err := row.Validate(); err != nil {
 			return err
 		}
-		p.PolicyTypes[i], p.ResultTypes[i], p.Sessions[i] = row.PolicyType, row.ResultType, row.Sessions
+		params.PolicyTypes[i], params.ResultTypes[i], params.Sessions[i] = row.PolicyType, row.ResultType, row.Sessions
 	}
 	return v.tenantCall(ctx, "put tls report", orgID, true, func(q *storedb.Queries) error {
-		if err := q.InsertFeedbackReport(ctx, h); err != nil {
+		if err := q.InsertFeedbackReport(ctx, header); err != nil {
 			return err
 		}
 		if len(rows) == 0 {
 			return nil
 		}
-		return q.InsertTLSRows(ctx, p)
+		return q.InsertTLSRows(ctx, params)
 	})
 }
 
@@ -143,7 +143,7 @@ func feedbackParams(orgID model.OrgID, q *model.FeedbackQuery) (org, dom uuid.UU
 
 // FeedbackStats implements ports.FeedbackStore.
 func (v *view) FeedbackStats(ctx context.Context, orgID model.OrgID, kind model.ReportKind, q model.FeedbackQuery, maxReporters int) (int64, []string, error) {
-	org, dom, from, to, err := feedbackParams(orgID, &q)
+	org, dom, from, until, err := feedbackParams(orgID, &q)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -151,7 +151,7 @@ func (v *view) FeedbackStats(ctx context.Context, orgID model.OrgID, kind model.
 	reporters := []string{}
 	err = v.tenantCall(ctx, "feedback stats", orgID, false, func(qs *storedb.Queries) error {
 		if n, err = qs.CountFeedbackReportsInRange(ctx, storedb.CountFeedbackReportsInRangeParams{
-			OrgID: org, DomainID: dom, Kind: string(kind), FromDay: from, ToDay: to,
+			OrgID: org, DomainID: dom, Kind: string(kind), FromDay: from, ToDay: until,
 		}); err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func (v *view) FeedbackStats(ctx context.Context, orgID model.OrgID, kind model.
 			return nil
 		}
 		reporters, err = qs.ListFeedbackReporters(ctx, storedb.ListFeedbackReportersParams{
-			OrgID: org, DomainID: dom, Kind: string(kind), FromDay: from, ToDay: to, RowLimit: int64(maxReporters),
+			OrgID: org, DomainID: dom, Kind: string(kind), FromDay: from, ToDay: until, RowLimit: int64(maxReporters),
 		})
 		return err
 	})
@@ -197,8 +197,8 @@ func (v *view) DMARCDays(ctx context.Context, orgID model.OrgID, q model.Feedbac
 }
 
 // DMARCSources implements ports.FeedbackStore.
-func (v *view) DMARCSources(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery, perDay int) ([]model.DMARCRow, error) {
-	org, dom, from, to, err := feedbackParams(orgID, &q)
+func (v *view) DMARCSources(ctx context.Context, orgID model.OrgID, query model.FeedbackQuery, perDay int) ([]model.DMARCRow, error) {
+	org, dom, from, to, err := feedbackParams(orgID, &query)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (v *view) DMARCSources(ctx context.Context, orgID model.OrgID, q model.Feed
 	var rows []storedb.ListDMARCSourcesRow
 	err = v.tenantCall(ctx, "list dmarc sources", orgID, false, func(qs *storedb.Queries) error {
 		rows, err = qs.ListDMARCSources(ctx, storedb.ListDMARCSourcesParams{
-			OrgID: org, DomainID: dom, FromDay: from, ToDay: to, PerDay: int64(perDay), RowLimit: int64(q.Limit),
+			OrgID: org, DomainID: dom, FromDay: from, ToDay: to, PerDay: int64(perDay), RowLimit: int64(query.Limit),
 		})
 		return err
 	})

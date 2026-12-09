@@ -25,30 +25,30 @@ func TestAuthenticatorCaches(t *testing.T) {
 	srv := fake.Serve(t)
 	core := tools.NewCore(http.DefaultClient, srv.URL)
 	clk := clock.NewManual(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
-	a := tools.NewAuthenticator(core.Credentials, clk)
+	authenticator := tools.NewAuthenticator(core.Credentials, clk)
 	key := fake.AddKey(t, authn.KindLive, "dns:read")
 
-	p, err := a.Authenticate(t.Context(), key)
+	p, err := authenticator.Authenticate(t.Context(), key)
 	require.NoError(t, err)
 	assert.Equal(t, "org_test", p.OrgID)
 	assert.Equal(t, authn.KindLive, p.Kind)
 	assert.True(t, p.HasScope("dns:read"))
 	assert.False(t, p.HasScope("send:tx"))
 
-	_, err = a.Authenticate(t.Context(), key)
+	_, err = authenticator.Authenticate(t.Context(), key)
 	require.NoError(t, err)
 	assert.Equal(t, 1, fake.AuthCalls(), "second call served from the cache")
 
 	fake.Revoke(key)
 	clk.Advance(tools.AuthCacheTTL - time.Second)
-	_, err = a.Authenticate(t.Context(), key)
+	_, err = authenticator.Authenticate(t.Context(), key)
 	require.NoError(t, err, "still cached")
 	clk.Advance(2 * time.Second)
-	_, err = a.Authenticate(t.Context(), key)
+	_, err = authenticator.Authenticate(t.Context(), key)
 	require.ErrorIs(t, err, tools.ErrUnauthenticated, "re-checked after the TTL")
 	assert.Equal(t, 2, fake.AuthCalls())
 
-	_, err = a.Authenticate(t.Context(), "concord_live_garbage")
+	_, err = authenticator.Authenticate(t.Context(), "concord_live_garbage")
 	require.ErrorIs(t, err, tools.ErrUnauthenticated)
 	assert.Equal(t, 2, fake.AuthCalls(), "malformed keys never reach the core")
 }
@@ -119,21 +119,21 @@ func TestResourceAuthenticator(t *testing.T) {
 	srv := fake.Serve(t)
 	core := tools.NewCore(http.DefaultClient, srv.URL)
 	const resource = "https://mcp.concord.example/mcp"
-	a := tools.NewResourceAuthenticator(core.Credentials, nil, resource)
-	assert.Equal(t, resource, a.Audience())
+	authenticator := tools.NewResourceAuthenticator(core.Credentials, nil, resource)
+	assert.Equal(t, resource, authenticator.Audience())
 	assert.Empty(t, tools.NewAuthenticator(core.Credentials, nil).Audience())
 
 	tok := fake.AddAccessToken(t, resource, "ogr_test", "dns:read")
-	p, err := a.Authenticate(t.Context(), tok)
+	principal, err := authenticator.Authenticate(t.Context(), tok)
 	require.NoError(t, err)
-	assert.Empty(t, p.CredentialID)
-	assert.Equal(t, "ogr_test", p.GrantID)
-	assert.Equal(t, "usr_test", p.UserID)
-	assert.Equal(t, "ogr_test", p.ActorID())
-	assert.Equal(t, authn.KindMCP, p.Kind)
+	assert.Empty(t, principal.CredentialID)
+	assert.Equal(t, "ogr_test", principal.GrantID)
+	assert.Equal(t, "usr_test", principal.UserID)
+	assert.Equal(t, "ogr_test", principal.ActorID())
+	assert.Equal(t, authn.KindMCP, principal.Kind)
 
 	other := fake.AddAccessToken(t, "https://other.example/mcp", "ogr_other", "dns:read")
-	_, err = a.Authenticate(t.Context(), other)
+	_, err = authenticator.Authenticate(t.Context(), other)
 	require.ErrorIs(t, err, tools.ErrUnauthenticated, "issued for another resource")
 
 	calls := fake.AuthCalls()
@@ -142,7 +142,7 @@ func TestResourceAuthenticator(t *testing.T) {
 		"code":          "concord_oac_" + strings.Repeat("A", 43),
 		"short":         "concord_oat_short",
 	} {
-		_, err = a.Authenticate(t.Context(), bearer)
+		_, err = authenticator.Authenticate(t.Context(), bearer)
 		require.ErrorIs(t, err, tools.ErrUnauthenticated, name)
 	}
 	_, err = tools.NewAuthenticator(core.Credentials, nil).Authenticate(t.Context(), tok)
@@ -150,7 +150,7 @@ func TestResourceAuthenticator(t *testing.T) {
 	assert.Equal(t, calls, fake.AuthCalls(), "refused locally, never sent to the core")
 
 	key := fake.AddKey(t, authn.KindMCP, "dns:read")
-	p, err = a.Authenticate(t.Context(), key)
+	principal, err = authenticator.Authenticate(t.Context(), key)
 	require.NoError(t, err, "keys keep working")
-	assert.Equal(t, p.CredentialID, p.ActorID())
+	assert.Equal(t, principal.CredentialID, principal.ActorID())
 }

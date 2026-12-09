@@ -58,21 +58,21 @@ var ingestOutcomes = map[corev1.IngestOutcome]string{
 
 // runImportReport sends a report file to FeedbackIngestService.
 func runImportReport(ctx context.Context, args []string, sio IO) int {
-	fs := flag.NewFlagSet("import-report", flag.ContinueOnError)
-	fs.Usage = func() { printText(sio.Stderr, importReportUsage) }
-	recipient := fs.String("recipient", "", "address the report was sent to (required)")
-	timeout := fs.Duration("timeout", time.Minute, "timeout of the call")
-	if code, ok := parseFlags(fs, args, 1, sio); !ok {
+	flags := flag.NewFlagSet("import-report", flag.ContinueOnError)
+	flags.Usage = func() { printText(sio.Stderr, importReportUsage) }
+	recipient := flags.String("recipient", "", "address the report was sent to (required)")
+	timeout := flags.Duration("timeout", time.Minute, "timeout of the call")
+	if code, ok := parseFlags(flags, args, 1, sio); !ok {
 		return code
 	}
-	if fs.NArg() != 1 || strings.TrimSpace(*recipient) == "" {
+	if flags.NArg() != 1 || strings.TrimSpace(*recipient) == "" {
 		return usageError(sio, "import-report", "give --recipient and one report file")
 	}
 	base, token, err := ingestConfig(sio)
 	if err != nil {
 		return usageError(sio, "import-report", err.Error())
 	}
-	data, err := readReportFile(fs.Arg(0))
+	data, err := readReportFile(flags.Arg(0))
 	if err != nil {
 		printText(sio.Stderr, "concordctl deliverability import-report: "+err.Error()+"\n")
 		return ExitError

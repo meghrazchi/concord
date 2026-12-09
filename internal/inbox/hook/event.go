@@ -79,12 +79,12 @@ type attachmentURL struct {
 
 // event builds the email.inbound_parsed event for one route recipient.
 // It stores the attachments first (once per organization and digest).
-func (h *Handler) event(ctx context.Context, req *request, raw []byte, msg *mimeparse.Message, rc routeRcpt, urls map[string]attachmentURL) ([]byte, string, error) {
-	rt := rc.res.GetRoute()
-	id := eventID(rt.GetRouteId(), rc.addr, msg.Header("Message-Id"), raw)
-	d := inboundData{
-		RouteID: rt.GetRouteId(), DomainID: rc.res.GetDomainId(),
-		Envelope:  envelopeJSON{From: req.Envelope.From.Address, To: rc.addr},
+func (h *Handler) event(ctx context.Context, req *request, raw []byte, msg *mimeparse.Message, routeRecipient routeRcpt, urls map[string]attachmentURL) ([]byte, string, error) {
+	routeConfig := routeRecipient.res.GetRoute()
+	id := eventID(routeConfig.GetRouteId(), routeRecipient.addr, msg.Header("Message-Id"), raw)
+	payload := inboundData{
+		RouteID: routeConfig.GetRouteId(), DomainID: routeRecipient.res.GetDomainId(),
+		Envelope:  envelopeJSON{From: req.Envelope.From.Address, To: routeRecipient.addr},
 		MessageID: msg.Header("Message-Id"), InReplyTo: msg.Header("In-Reply-To"), References: msg.Header("References"),
 		From: list(msg, "From"), To: list(msg, "To"), Cc: list(msg, "Cc"), ReplyTo: list(msg, "Reply-To"),
 		Subject: msg.Header("Subject"), Date: msg.Header("Date"), AuthResults: msg.Header("Authentication-Results"),
@@ -92,34 +92,34 @@ func (h *Handler) event(ctx context.Context, req *request, raw []byte, msg *mime
 		Attachments: make([]attachmentJSON, 0, len(msg.Attachments)),
 		SizeBytes:   int64(len(raw)), Truncated: msg.Partial, Malformed: msg.Malformed, VirusScanned: true,
 	}
-	if rt.GetStripReplies() {
+	if routeConfig.GetStripReplies() {
 		s := reply.Strip(msg.Text)
-		d.StrippedText = &s
+		payload.StrippedText = &s
 	}
 	for _, a := range msg.Attachments {
-		aj := attachmentJSON{
+		attachmentEntry := attachmentJSON{
 			Filename: a.Filename, ContentType: a.ContentType, ContentID: a.ContentID, Inline: a.Inline,
 			SizeBytes: a.Size, SHA256: a.SHA256,
 		}
-		key := rc.res.GetOrgId() + "/" + a.SHA256
-		u, ok := urls[key]
+		key := routeRecipient.res.GetOrgId() + "/" + a.SHA256
+		storedURL, ok := urls[key]
 		if !ok {
-			ref, err := h.o.Attachments.Put(ctx, attach.Object{OrgID: rc.res.GetOrgId(), SHA256: a.SHA256, Filename: a.Filename, Data: a.Data})
+			ref, err := h.o.Attachments.Put(ctx, attach.Object{OrgID: routeRecipient.res.GetOrgId(), SHA256: a.SHA256, Filename: a.Filename, Data: a.Data})
 			if err != nil {
 				return nil, "", fmt.Errorf("store attachment: %w", err)
 			}
-			u = attachmentURL{url: ref.URL}
+			storedURL = attachmentURL{url: ref.URL}
 			if !ref.ExpiresAt.IsZero() {
-				u.expires = ref.ExpiresAt.UTC().Format(time.RFC3339)
+				storedURL.expires = ref.ExpiresAt.UTC().Format(time.RFC3339)
 			}
-			urls[key] = u
+			urls[key] = storedURL
 		}
-		aj.URL, aj.ExpiresAt = u.url, u.expires
-		d.Attachments = append(d.Attachments, aj)
+		attachmentEntry.URL, attachmentEntry.ExpiresAt = storedURL.url, storedURL.expires
+		payload.Attachments = append(payload.Attachments, attachmentEntry)
 	}
 	body, err := json.Marshal(eventJSON{
 		ID: id, Type: EventType, Version: EventVersion,
-		CreatedAt: h.o.Clock.Now().UTC().Format(time.RFC3339), Data: d,
+		CreatedAt: h.o.Clock.Now().UTC().Format(time.RFC3339), Data: payload,
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("encode event: %w", err)

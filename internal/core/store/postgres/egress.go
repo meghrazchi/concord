@@ -46,20 +46,20 @@ func (s *Store) ListEgressIPs(ctx context.Context) ([]model.EgressIP, error) {
 }
 
 // egressFromRow maps a row; the epoch and an empty day are zero times.
-func egressFromRow(r *storedb.ListEgressIPsRow) (model.EgressIP, error) {
-	addr, err := netip.ParseAddr(r.Ip)
+func egressFromRow(row *storedb.ListEgressIPsRow) (model.EgressIP, error) {
+	addr, err := netip.ParseAddr(row.Ip)
 	if err != nil {
 		return model.EgressIP{}, fmt.Errorf("postgres: egress ip: %w", errInternal)
 	}
 	ip := model.EgressIP{
-		ID: model.UUID(r.ID), IP: addr, Pool: r.Pool, Hostname: r.Hostname, Status: model.EgressStatus(r.Status),
-		WarmupStage: int(r.WarmupStage), UpdatedAt: r.UpdatedAt.UTC(),
+		ID: model.UUID(row.ID), IP: addr, Pool: row.Pool, Hostname: row.Hostname, Status: model.EgressStatus(row.Status),
+		WarmupStage: int(row.WarmupStage), UpdatedAt: row.UpdatedAt.UTC(),
 	}
-	if r.WarmupStartedAt.Unix() > 0 {
-		ip.WarmupStartedAt = r.WarmupStartedAt.UTC()
+	if row.WarmupStartedAt.Unix() > 0 {
+		ip.WarmupStartedAt = row.WarmupStartedAt.UTC()
 	}
-	if r.StageDay != "" {
-		d, err := time.Parse(dayLayout, r.StageDay)
+	if row.StageDay != "" {
+		d, err := time.Parse(dayLayout, row.StageDay)
 		if err != nil {
 			return model.EgressIP{}, fmt.Errorf("postgres: egress stage day: %w", errInternal)
 		}
@@ -82,39 +82,39 @@ func (s *Store) PutEgressIP(ctx context.Context, ip model.EgressIP) error {
 	if err := requireTime("updated_at", ip.UpdatedAt); err != nil {
 		return err
 	}
-	p := storedb.PutEgressIPParams{
+	params := storedb.PutEgressIPParams{
 		ID: uuid.UUID(ip.ID), Ip: ip.IP.String(), Pool: ip.Pool, Hostname: ip.Hostname, Status: string(ip.Status),
 		WarmupStage: int64(ip.WarmupStage), UpdatedAt: ip.UpdatedAt,
 	}
 	if !ip.WarmupStartedAt.IsZero() {
 		t := ip.WarmupStartedAt
-		p.WarmupStartedAt = &t
+		params.WarmupStartedAt = &t
 	}
 	if !ip.StageDay.IsZero() {
 		d := model.Day(ip.StageDay).Format(dayLayout)
-		p.StageDay = &d
+		params.StageDay = &d
 	}
 	return s.run(ctx, "put egress ip", "", func(q *storedb.Queries) error {
-		return q.PutEgressIP(ctx, p)
+		return q.PutEgressIP(ctx, params)
 	})
 }
 
 // DecideWarmup implements ports.EgressStore.
-func (s *Store) DecideWarmup(ctx context.Context, d model.WarmupDecision) (bool, error) {
+func (s *Store) DecideWarmup(ctx context.Context, decision model.WarmupDecision) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("postgres: %w", err)
 	}
-	if err := d.Validate(); err != nil {
+	if err := decision.Validate(); err != nil {
 		return false, err
 	}
 	var decided bool
 	err := s.run(ctx, "decide egress warmup", "", func(q *storedb.Queries) error {
 		var err error
 		decided, err = q.DecideEgressWarmup(ctx, storedb.DecideEgressWarmupParams{
-			ID: uuid.UUID(d.IPID), Day: d.Day.Format(dayLayout), FromStage: int64(d.FromStage), ToStage: int64(d.ToStage),
-			Status: string(d.Status), Verdict: string(d.Verdict), DailyCap: int64(d.DailyCap),
-			Delivered: d.Outcomes.Delivered, Bounced: d.Outcomes.Bounced, HardBounced: d.Outcomes.HardBounced,
-			Complained: d.Outcomes.Complained, Deferred: d.Outcomes.Deferred, DecidedAt: d.DecidedAt,
+			ID: uuid.UUID(decision.IPID), Day: decision.Day.Format(dayLayout), FromStage: int64(decision.FromStage), ToStage: int64(decision.ToStage),
+			Status: string(decision.Status), Verdict: string(decision.Verdict), DailyCap: int64(decision.DailyCap),
+			Delivered: decision.Outcomes.Delivered, Bounced: decision.Outcomes.Bounced, HardBounced: decision.Outcomes.HardBounced,
+			Complained: decision.Outcomes.Complained, Deferred: decision.Outcomes.Deferred, DecidedAt: decision.DecidedAt,
 		})
 		return err
 	})

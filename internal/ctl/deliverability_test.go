@@ -109,7 +109,7 @@ const inventoryJSON = `{"ips": [
 
 func TestDeliverabilityUsage(t *testing.T) {
 	t.Parallel()
-	d := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: newFakeDNS()}}
+	harness := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: newFakeDNS()}}
 	cases := []struct {
 		args     []string
 		code     int
@@ -141,7 +141,7 @@ func TestDeliverabilityUsage(t *testing.T) {
 		{[]string{"import-report", "--recipient", "a@b", "f1", "f2"}, ctl.ExitUsage, "", `unexpected argument "f2"`},
 	}
 	for _, tc := range cases {
-		code, out, errOut := d.run(tc.args...)
+		code, out, errOut := harness.run(tc.args...)
 		assert.Equal(t, tc.code, code, tc.args)
 		assert.Contains(t, out, tc.inStdout, tc.args)
 		assert.Contains(t, errOut, tc.inStderr, tc.args)
@@ -150,7 +150,7 @@ func TestDeliverabilityUsage(t *testing.T) {
 
 func TestInventoryParsing(t *testing.T) {
 	t.Parallel()
-	d := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: newFakeDNS()}}
+	harness := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: newFakeDNS()}}
 	bad := []string{
 		`{"ips": [], "extra": 1}`,
 		`{"ips": [{"ip": "nope", "pool": "tx", "hostname": "a.example"}]}`,
@@ -161,7 +161,7 @@ func TestInventoryParsing(t *testing.T) {
 		`not json`,
 	}
 	for _, inv := range bad {
-		code, _, errOut := d.run("fcrdns", "--inventory", writeFile(t, "inv.json", inv))
+		code, _, errOut := harness.run("fcrdns", "--inventory", writeFile(t, "inv.json", inv))
 		assert.Equal(t, ctl.ExitUsage, code, inv)
 		assert.Contains(t, errOut, "inventory", inv)
 	}
@@ -185,8 +185,8 @@ func TestDNSBL(t *testing.T) {
 	inv := writeFile(t, "inv.json", inventoryJSON)
 
 	dns := newFakeDNS()
-	d := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: dns}, env: map[string]string{"SPAMHAUS_DQS_KEY": key}}
-	code, out, _ := d.run("dnsbl", "--inventory", inv)
+	harness := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: dns}, env: map[string]string{"SPAMHAUS_DQS_KEY": key}}
+	code, out, _ := harness.run("dnsbl", "--inventory", inv)
 	assert.Equal(t, ctl.ExitOK, code, out)
 	assert.Contains(t, out, "192.0.2.10 (tx1.mail.example.net, pool tx) is on none of 3 lists")
 	assert.Contains(t, out, "2001:db8::25 (mkt1.mail.example.net, pool mkt)")
@@ -194,7 +194,7 @@ func TestDNSBL(t *testing.T) {
 
 	dns.host["10.2.0.192."+key+".zen.dq.spamhaus.net"] = []string{"127.0.0.3"}
 	dns.host["10.2.0.192.bl.spamcop.net"] = []string{"127.255.255.254"}
-	code, out, errOut := d.run("dnsbl", "--inventory", inv)
+	code, out, errOut := harness.run("dnsbl", "--inventory", inv)
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, out, "192.0.2.10 (tx1.mail.example.net, pool tx) on zen.dq.spamhaus.net: LISTED, listed with code 127.0.0.3")
 	assert.Contains(t, out, "on bl.spamcop.net: could not check")
@@ -203,11 +203,11 @@ func TestDNSBL(t *testing.T) {
 	assert.NotContains(t, out+errOut, key)
 
 	// Zones from the environment, then the flag.
-	d.env["CONCORD_DNSBL_ZONES"] = "barracuda"
-	code, out, _ = d.run("dnsbl", "--inventory", inv)
+	harness.env["CONCORD_DNSBL_ZONES"] = "barracuda"
+	code, out, _ = harness.run("dnsbl", "--inventory", inv)
 	assert.Equal(t, ctl.ExitOK, code)
 	assert.Contains(t, out, "is on none of 1 lists")
-	code, out, _ = d.run("dnsbl", "--inventory", inv, "--zones", "spamhaus")
+	code, out, _ = harness.run("dnsbl", "--inventory", inv, "--zones", "spamhaus")
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, out, "LISTED")
 }
@@ -398,60 +398,60 @@ func (ca *testCA) leaf(t *testing.T, host string, notAfter time.Time) tls.Certif
 func listen(t *testing.T, serve func(net.Conn)) string {
 	t.Helper()
 	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
+	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
 		for {
-			c, err := ln.Accept()
+			c, err := listener.Accept()
 			if err != nil {
 				return
 			}
 			go serve(c)
 		}
 	}()
-	return ln.Addr().String()
+	return listener.Addr().String()
 }
 
 // serveSMTP is a minimal SMTP server that offers STARTTLS.
 func serveSMTP(conn net.Conn, cfg *tls.Config) {
 	defer func() { _ = conn.Close() }()
-	var rw io.ReadWriter = conn
-	_, _ = io.WriteString(rw, "220 mx ESMTP\r\n")
-	r := bufio.NewReader(rw)
+	var stream io.ReadWriter = conn
+	_, _ = io.WriteString(stream, "220 mx ESMTP\r\n")
+	reader := bufio.NewReader(stream)
 	for {
-		line, err := r.ReadString('\n')
+		line, err := reader.ReadString('\n')
 		if err != nil {
 			return
 		}
 		switch cmd := strings.ToUpper(strings.TrimSpace(line)); {
 		case strings.HasPrefix(cmd, "EHLO"):
-			_, _ = io.WriteString(rw, "250-mx\r\n250 STARTTLS\r\n")
+			_, _ = io.WriteString(stream, "250-mx\r\n250 STARTTLS\r\n")
 		case cmd == "STARTTLS":
-			_, _ = io.WriteString(rw, "220 go ahead\r\n")
+			_, _ = io.WriteString(stream, "220 go ahead\r\n")
 			tc := tls.Server(conn, cfg)
 			if tc.HandshakeContext(context.Background()) != nil {
 				return
 			}
-			rw, r = tc, bufio.NewReader(tc)
+			stream, reader = tc, bufio.NewReader(tc)
 		case cmd == "QUIT":
-			_, _ = io.WriteString(rw, "221 bye\r\n")
+			_, _ = io.WriteString(stream, "221 bye\r\n")
 			return
 		default:
-			_, _ = io.WriteString(rw, "500 what\r\n")
+			_, _ = io.WriteString(stream, "500 what\r\n")
 		}
 	}
 }
 
 func TestTLSExpiry(t *testing.T) {
 	t.Parallel()
-	ca := newTestCA(t)
+	authority := newTestCA(t)
 	now := time.Now()
 	certs := map[string]tls.Certificate{
-		"mta-sts.concord.example": ca.leaf(t, "mta-sts.concord.example", now.Add(60*24*time.Hour)),
-		"mx1.concord.example":     ca.leaf(t, "mx1.concord.example", now.Add(90*24*time.Hour)),
-		"soon.concord.example":    ca.leaf(t, "soon.concord.example", now.Add(5*24*time.Hour)),
-		"wrong.concord.example":   ca.leaf(t, "other.concord.example", now.Add(90*24*time.Hour)),
+		"mta-sts.concord.example": authority.leaf(t, "mta-sts.concord.example", now.Add(60*24*time.Hour)),
+		"mx1.concord.example":     authority.leaf(t, "mx1.concord.example", now.Add(90*24*time.Hour)),
+		"soon.concord.example":    authority.leaf(t, "soon.concord.example", now.Add(5*24*time.Hour)),
+		"wrong.concord.example":   authority.leaf(t, "other.concord.example", now.Add(90*24*time.Hour)),
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		c, ok := certs[h.ServerName]
@@ -479,15 +479,15 @@ func TestTLSExpiry(t *testing.T) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, to)
 	}
-	d := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: newFakeDNS(), Dial: dial, TLSRoots: ca.pool, Now: func() time.Time { return now }}}
+	harness := deliv{t: t, deps: &ctl.DeliverabilityDeps{Resolver: newFakeDNS(), Dial: dial, TLSRoots: authority.pool, Now: func() time.Time { return now }}}
 
-	code, out, _ := d.run("tls-expiry", "--min-days", "14", "--zone", "concord.example", "--host", "mx1.concord.example:25")
+	code, out, _ := harness.run("tls-expiry", "--min-days", "14", "--zone", "concord.example", "--host", "mx1.concord.example:25")
 	assert.Equal(t, ctl.ExitOK, code, out)
 	assert.Contains(t, out, "mta-sts.concord.example:443: certificate chain valid until")
 	assert.Contains(t, out, "(59 days)")
 	assert.Contains(t, out, "mx1.concord.example:25: certificate chain valid")
 
-	code, out, _ = d.run("tls-expiry", "--host", "soon.concord.example:443", "--host", "wrong.concord.example:443",
+	code, out, _ = harness.run("tls-expiry", "--host", "soon.concord.example:443", "--host", "wrong.concord.example:443",
 		"--host", "gone.concord.example:443", "--host", "soon.concord.example:25")
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, out, "soon.concord.example:443: certificate chain expires")
@@ -498,8 +498,8 @@ func TestTLSExpiry(t *testing.T) {
 	assert.Contains(t, out, "4 problem(s) found")
 
 	// Untrusted chain (system roots do not know the test CA).
-	d.deps.TLSRoots = x509.NewCertPool()
-	code, out, _ = d.run("tls-expiry", "--zone", "concord.example", "--host", "mx1.concord.example:25")
+	harness.deps.TLSRoots = x509.NewCertPool()
+	code, out, _ = harness.run("tls-expiry", "--zone", "concord.example", "--host", "mx1.concord.example:25")
 	assert.Equal(t, ctl.ExitError, code)
 	assert.Contains(t, out, "mta-sts.concord.example:443: TLS check failed")
 	assert.Contains(t, out, "mx1.concord.example:25: TLS check failed: STARTTLS")

@@ -16,7 +16,7 @@ import (
 
 func TestEgressValidationNeedsNoDatabase(t *testing.T) {
 	t.Parallel()
-	s := offlineStore(t)
+	store := offlineStore(t)
 	ctx := t.Context()
 	day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	ip := model.EgressIP{
@@ -25,40 +25,40 @@ func TestEgressValidationNeedsNoDatabase(t *testing.T) {
 	}
 	bad := ip
 	bad.Pool = "gold"
-	require.ErrorIs(t, s.PutEgressIP(ctx, bad), model.ErrInvalid)
+	require.ErrorIs(t, store.PutEgressIP(ctx, bad), model.ErrInvalid)
 	noID := ip
 	noID.ID = model.NilUUID
-	require.ErrorIs(t, s.PutEgressIP(ctx, noID), model.ErrInvalid)
+	require.ErrorIs(t, store.PutEgressIP(ctx, noID), model.ErrInvalid)
 	noTime := ip
 	noTime.UpdatedAt = time.Time{}
-	require.ErrorIs(t, s.PutEgressIP(ctx, noTime), model.ErrInvalid)
-	_, err := s.DecideWarmup(ctx, model.WarmupDecision{})
+	require.ErrorIs(t, store.PutEgressIP(ctx, noTime), model.ErrInvalid)
+	_, err := store.DecideWarmup(ctx, model.WarmupDecision{})
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	require.ErrorIs(t, s.PutEgressIP(ctx, ip), model.ErrUnavailable)
-	_, err = s.ListEgressIPs(ctx)
+	require.ErrorIs(t, store.PutEgressIP(ctx, ip), model.ErrUnavailable)
+	_, err = store.ListEgressIPs(ctx)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = s.DecideWarmup(ctx, model.WarmupDecision{
+	_, err = store.DecideWarmup(ctx, model.WarmupDecision{
 		IPID: ip.ID, Day: day, Status: model.EgressWarming, Verdict: model.WarmupHold, DecidedAt: day,
 	})
 	require.ErrorIs(t, err, model.ErrUnavailable)
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	require.ErrorIs(t, s.PutEgressIP(canceled, ip), context.Canceled)
-	_, err = s.ListEgressIPs(canceled)
+	require.ErrorIs(t, store.PutEgressIP(canceled, ip), context.Canceled)
+	_, err = store.ListEgressIPs(canceled)
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = s.DecideWarmup(canceled, model.WarmupDecision{})
+	_, err = store.DecideWarmup(canceled, model.WarmupDecision{})
 	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestEgressRowConversion(t *testing.T) {
 	t.Parallel()
 	id := uuid7(t)
-	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	timestamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	ip, err := egressFromRow(&storedb.ListEgressIPsRow{
 		ID: uuid.UUID(id), Ip: "2001:db8::1", Pool: model.PoolMkt, Hostname: "mta.concord.test", Status: "active",
-		WarmupStartedAt: time.Unix(0, 0), WarmupStage: 25, StageDay: "", UpdatedAt: at,
+		WarmupStartedAt: time.Unix(0, 0), WarmupStage: 25, StageDay: "", UpdatedAt: timestamp,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, id, ip.ID)
@@ -66,9 +66,9 @@ func TestEgressRowConversion(t *testing.T) {
 	assert.True(t, ip.StageDay.IsZero())
 	assert.Equal(t, 25, ip.WarmupStage)
 
-	ip, err = egressFromRow(&storedb.ListEgressIPsRow{Ip: "198.51.100.1", WarmupStartedAt: at, StageDay: "2026-01-02", UpdatedAt: at})
+	ip, err = egressFromRow(&storedb.ListEgressIPsRow{Ip: "198.51.100.1", WarmupStartedAt: timestamp, StageDay: "2026-01-02", UpdatedAt: timestamp})
 	require.NoError(t, err)
-	assert.Equal(t, at, ip.WarmupStartedAt)
+	assert.Equal(t, timestamp, ip.WarmupStartedAt)
 	assert.Equal(t, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), ip.StageDay)
 
 	_, err = egressFromRow(&storedb.ListEgressIPsRow{Ip: "not-an-ip"})

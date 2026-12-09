@@ -13,19 +13,19 @@ import (
 	"github.com/meghrazchi/concord/internal/core/store/postgres/storedb"
 )
 
-func toDomain(d *storedb.Domain) model.Domain {
+func toDomain(row *storedb.Domain) model.Domain {
 	return model.Domain{
-		ID:            model.NewDomainID(model.UUID(d.ID)),
-		OrgID:         toOrgID(d.OrgID),
-		Name:          d.Name,
-		Status:        model.DomainStatus(d.Status),
-		VerifyToken:   d.VerifyToken,
-		DKIMSelector:  d.DkimSelector,
-		CreatedAt:     utc(d.CreatedAt),
-		VerifiedAt:    optionalTime(d.VerifiedAt),
-		NextCheckAt:   optionalTime(d.NextCheckAt),
-		LastCheckedAt: optionalTime(d.LastCheckedAt),
-		CheckFailures: int(d.CheckFailures),
+		ID:            model.NewDomainID(model.UUID(row.ID)),
+		OrgID:         toOrgID(row.OrgID),
+		Name:          row.Name,
+		Status:        model.DomainStatus(row.Status),
+		VerifyToken:   row.VerifyToken,
+		DKIMSelector:  row.DkimSelector,
+		CreatedAt:     utc(row.CreatedAt),
+		VerifiedAt:    optionalTime(row.VerifiedAt),
+		NextCheckAt:   optionalTime(row.NextCheckAt),
+		LastCheckedAt: optionalTime(row.LastCheckedAt),
+		CheckFailures: int(row.CheckFailures),
 	}
 }
 
@@ -42,24 +42,24 @@ func domainKey(orgID model.OrgID, id model.DomainID) (org, dom uuid.UUID, err er
 }
 
 // CreateDomain implements ports.DomainStore.
-func (v *view) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error {
+func (v *view) CreateDomain(ctx context.Context, orgID model.OrgID, domain model.Domain) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if d.ID == "" || d.Name == "" || orgID == "" || d.OrgID != orgID {
+	if domain.ID == "" || domain.Name == "" || orgID == "" || domain.OrgID != orgID {
 		return model.Invalid("domain", "id and name are required and org_id must match the tenant")
 	}
-	if err := requireTime("created_at", d.CreatedAt); err != nil {
+	if err := requireTime("created_at", domain.CreatedAt); err != nil {
 		return err
 	}
-	status := d.Status
+	status := domain.Status
 	if status == "" {
 		status = model.DomainPending
 	}
 	if !status.Valid() {
 		return model.Invalid("status", "unknown domain status")
 	}
-	id, err := fromModel(d.ID.UUID())
+	id, err := fromModel(domain.ID.UUID())
 	if err != nil {
 		return err
 	}
@@ -69,8 +69,8 @@ func (v *view) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Doma
 	}
 	return v.tenantCall(ctx, "create domain", orgID, true, func(q *storedb.Queries) error {
 		return q.CreateDomain(ctx, storedb.CreateDomainParams{
-			ID: id, OrgID: org, Name: d.Name, Status: string(status), VerifyToken: d.VerifyToken,
-			DkimSelector: d.DKIMSelector, CreatedAt: d.CreatedAt,
+			ID: id, OrgID: org, Name: domain.Name, Status: string(status), VerifyToken: domain.VerifyToken,
+			DkimSelector: domain.DKIMSelector, CreatedAt: domain.CreatedAt,
 		})
 	})
 }
@@ -171,7 +171,7 @@ func (v *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.Pa
 }
 
 // UpdateDomainStatus implements ports.DomainStore.
-func (v *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error) {
+func (v *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, changedAt time.Time) (model.Domain, error) {
 	if !status.Valid() {
 		return model.Domain{}, model.Invalid("status", "unknown domain status")
 	}
@@ -180,14 +180,14 @@ func (v *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id mod
 		return model.Domain{}, err
 	}
 	if status == model.DomainActive {
-		if err := requireTime("verified_at", at); err != nil {
+		if err := requireTime("verified_at", changedAt); err != nil {
 			return model.Domain{}, err
 		}
 	}
 	var row storedb.Domain
 	err = v.tenantCall(ctx, "update domain status", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.UpdateDomainStatus(ctx, storedb.UpdateDomainStatusParams{
-			Status: string(status), ChangedAt: at, OrgID: org, ID: dom,
+			Status: string(status), ChangedAt: changedAt, OrgID: org, ID: dom,
 		})
 		return err
 	})
@@ -232,19 +232,19 @@ func (v *view) PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.Dom
 	}
 	params := make([]storedb.InsertDNSCheckParams, len(checks))
 	for i := range checks {
-		c := &checks[i]
-		if !validCheckStatus(c.Status) {
+		check := &checks[i]
+		if !validCheckStatus(check.Status) {
 			return model.Invalid("status", "unknown DNS check status")
 		}
-		observed := slices.Clone(c.Observed)
+		observed := slices.Clone(check.Observed)
 		if observed == nil {
 			observed = []string{}
 		}
 		params[i] = storedb.InsertDNSCheckParams{
 			OrgID: org, DomainID: dom, Position: int64(i),
-			Purpose: string(c.Record.Purpose), RecordType: string(c.Record.Type), Name: c.Record.Name, Value: c.Record.Value,
-			Priority: int64(c.Record.Priority), Ttl: int64(c.Record.TTL), Required: c.Record.Required,
-			Status: string(c.Status), Observed: observed, Fix: c.Fix, CheckedAt: nullTime(c.CheckedAt),
+			Purpose: string(check.Record.Purpose), RecordType: string(check.Record.Type), Name: check.Record.Name, Value: check.Record.Value,
+			Priority: int64(check.Record.Priority), Ttl: int64(check.Record.TTL), Required: check.Record.Required,
+			Status: string(check.Status), Observed: observed, Fix: check.Fix, CheckedAt: nullTime(check.CheckedAt),
 		}
 	}
 	return v.tenantCall(ctx, "put dns checks", orgID, true, func(q *storedb.Queries) error {
@@ -300,20 +300,20 @@ func (v *view) ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.Do
 	}
 	out := make([]model.DNSCheck, len(rows))
 	for i := range rows {
-		r := &rows[i]
+		row := &rows[i]
 		var observed []string
-		if len(r.Observed) > 0 {
-			observed = r.Observed
+		if len(row.Observed) > 0 {
+			observed = row.Observed
 		}
 		out[i] = model.DNSCheck{
 			Record: model.DNSRecord{
-				Purpose: model.DNSRecordPurpose(r.Purpose), Type: model.DNSRecordType(r.RecordType),
-				Name: r.Name, Value: r.Value,
-				Priority: uint16(r.Priority), //nolint:gosec // G115: CHECK (priority BETWEEN 0 AND 65535)
-				TTL:      uint32(r.Ttl),      //nolint:gosec // G115: CHECK (ttl BETWEEN 0 AND 4294967295)
-				Required: r.Required,
+				Purpose: model.DNSRecordPurpose(row.Purpose), Type: model.DNSRecordType(row.RecordType),
+				Name: row.Name, Value: row.Value,
+				Priority: uint16(row.Priority), //nolint:gosec // G115: CHECK (priority BETWEEN 0 AND 65535)
+				TTL:      uint32(row.Ttl),      //nolint:gosec // G115: CHECK (ttl BETWEEN 0 AND 4294967295)
+				Required: row.Required,
 			},
-			Status: model.DNSCheckStatus(r.Status), Observed: observed, Fix: r.Fix, CheckedAt: optionalTime(r.CheckedAt),
+			Status: model.DNSCheckStatus(row.Status), Observed: observed, Fix: row.Fix, CheckedAt: optionalTime(row.CheckedAt),
 		}
 	}
 	return out, nil
@@ -368,18 +368,18 @@ func (v *view) ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.Dom
 	}
 	out := make([]model.DKIMKey, len(rows))
 	for i := range rows {
-		r := &rows[i]
+		row := &rows[i]
 		var sealed []byte
-		if len(r.PrivateKeySealed) > 0 {
-			sealed = r.PrivateKeySealed
+		if len(row.PrivateKeySealed) > 0 {
+			sealed = row.PrivateKeySealed
 		}
 		out[i] = model.DKIMKey{
-			OrgID: toOrgID(r.OrgID), DomainID: model.NewDomainID(model.UUID(r.DomainID)),
-			Selector: r.Selector, Algorithm: model.DKIMAlgorithm(r.Algorithm),
-			PublicKey: r.PublicKey, PrivateKeySealed: sealed,
-			Status: model.DKIMKeyStatus(r.Status), CreatedAt: utc(r.CreatedAt),
-			ActivatedAt: optionalTime(r.ActivatedAt), PendingVerifiedAt: optionalTime(r.PendingVerifiedAt),
-			RetiredAt: optionalTime(r.RetiredAt), ErasedAt: optionalTime(r.ErasedAt),
+			OrgID: toOrgID(row.OrgID), DomainID: model.NewDomainID(model.UUID(row.DomainID)),
+			Selector: row.Selector, Algorithm: model.DKIMAlgorithm(row.Algorithm),
+			PublicKey: row.PublicKey, PrivateKeySealed: sealed,
+			Status: model.DKIMKeyStatus(row.Status), CreatedAt: utc(row.CreatedAt),
+			ActivatedAt: optionalTime(row.ActivatedAt), PendingVerifiedAt: optionalTime(row.PendingVerifiedAt),
+			RetiredAt: optionalTime(row.RetiredAt), ErasedAt: optionalTime(row.ErasedAt),
 		}
 	}
 	return out, nil
@@ -387,14 +387,14 @@ func (v *view) ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.Dom
 
 // ListDKIMRotationDue implements ports.DomainStore through the SECURITY
 // DEFINER concord_dkim_rotation_due (read-only, keyset-paged by domain ID).
-func (v *view) ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuery) ([]model.DKIMRotationRef, error) {
-	if err := q.Validate(); err != nil {
+func (v *view) ListDKIMRotationDue(ctx context.Context, query model.DKIMRotationQuery) ([]model.DKIMRotationRef, error) {
+	if err := query.Validate(); err != nil {
 		return nil, err
 	}
 	after := uuid.Nil
-	if q.After != "" {
+	if query.After != "" {
 		var err error
-		if after, err = fromModel(q.After.UUID()); err != nil {
+		if after, err = fromModel(query.After.UUID()); err != nil {
 			return nil, model.Invalid("after", "must be a domain ID")
 		}
 	}
@@ -402,7 +402,7 @@ func (v *view) ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuer
 	err := v.platformCall(ctx, "list dkim rotation due", false, func(qs *storedb.Queries) error {
 		var err error
 		rows, err = qs.ListDKIMRotationDue(ctx, storedb.ListDKIMRotationDueParams{
-			ActiveBefore: q.ActiveBefore, RetiredBefore: q.RetiredBefore, AfterID: after, RowLimit: int64(q.Limit),
+			ActiveBefore: query.ActiveBefore, RetiredBefore: query.RetiredBefore, AfterID: after, RowLimit: int64(query.Limit),
 		})
 		return err
 	})
@@ -448,7 +448,7 @@ func (v *view) ClaimDomainChecks(ctx context.Context, now time.Time, lease time.
 }
 
 // ScheduleDomainCheck implements ports.DomainStore.
-func (v *view) ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id model.DomainID, s model.DomainCheckSchedule) error {
+func (v *view) ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id model.DomainID, schedule model.DomainCheckSchedule) error {
 	org, dom, err := domainKey(orgID, id)
 	if err != nil {
 		return err
@@ -456,18 +456,18 @@ func (v *view) ScheduleDomainCheck(ctx context.Context, orgID model.OrgID, id mo
 	for _, t := range []struct {
 		field string
 		at    time.Time
-	}{{"claim", s.Claim}, {"checked_at", s.CheckedAt}, {"next_check_at", s.NextCheckAt}} {
+	}{{"claim", schedule.Claim}, {"checked_at", schedule.CheckedAt}, {"next_check_at", schedule.NextCheckAt}} {
 		if err := requireTime(t.field, t.at); err != nil {
 			return err
 		}
 	}
-	if s.Failures < 0 {
+	if schedule.Failures < 0 {
 		return model.Invalid("failures", "must not be negative")
 	}
 	return v.tenantCall(ctx, "schedule domain check", orgID, true, func(q *storedb.Queries) error {
 		n, err := q.ScheduleDomainCheck(ctx, storedb.ScheduleDomainCheckParams{
-			CheckedAt: s.CheckedAt, NextCheckAt: s.NextCheckAt, Failures: int64(s.Failures),
-			OrgID: org, ID: dom, Claim: s.Claim,
+			CheckedAt: schedule.CheckedAt, NextCheckAt: schedule.NextCheckAt, Failures: int64(schedule.Failures),
+			OrgID: org, ID: dom, Claim: schedule.Claim,
 		})
 		if err != nil || n > 0 {
 			return err
