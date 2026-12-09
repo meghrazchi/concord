@@ -46,7 +46,7 @@ func classifyHetzner(err error) (model.DNSProviderErrorCode, bool) {
 	var apiErr hcloud.Error
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case hcloud.ErrorCodeUnauthorized, hcloud.ErrorCodeForbidden, hcloud.ErrorCodeTokenReadonly:
+		case hcloud.ErrorCodeUnauthorized, hcloud.ErrorCodeForbidden:
 			return model.DNSErrAuth, true
 		case hcloud.ErrorCodeNotFound:
 			return model.DNSErrZoneNotFound, true
