@@ -1,1 +1,0 @@
-- The OAuth console checks a redirect target again right before redirecting (https, or http on a loopback host; no user info or fragment), so a fault in the core cannot send a browser to another scheme. The open-alerts job counts only code findings (CodeQL, Trivy); Scorecard findings stay in the weekly Scorecard report.
