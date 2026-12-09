@@ -3,7 +3,6 @@ package valkey_test
 import (
 	"context"
 	"errors"
-	"net"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports/porttest"
 	"github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 var base = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -54,13 +54,10 @@ func TestAllowMapsTheDecision(t *testing.T) {
 
 func TestErrorsAreModelErrors(t *testing.T) {
 	t.Parallel()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
+	addr := testnet.DeadAddr(t)
 	limiter := newMiniLimiter(t, addr, clock.NewManual(base))
 
-	_, err = limiter.Allow(t.Context(), "k", ports.RateLimit{Limit: 1, Window: time.Second}, 1)
+	_, err := limiter.Allow(t.Context(), "k", ports.RateLimit{Limit: 1, Window: time.Second}, 1)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Contains(t, err.Error(), "ratelimit valkey: unavailable")
 	assert.NotContains(t, err.Error(), addr)

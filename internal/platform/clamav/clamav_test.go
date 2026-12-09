@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/platform/clamav"
 	"github.com/meghrazchi/concord/internal/platform/clamav/clamavtest"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 func TestScan(t *testing.T) {
@@ -56,12 +56,8 @@ func TestScanFailsClosed(t *testing.T) {
 	})
 	t.Run("unreachable", func(t *testing.T) {
 		t.Parallel()
-		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		addr := ln.Addr().String()
-		require.NoError(t, ln.Close())
-		c := &clamav.Client{Addr: addr}
-		_, err = c.Scan(t.Context(), strings.NewReader("x"))
+		c := &clamav.Client{Addr: testnet.DeadAddr(t)}
+		_, err := c.Scan(t.Context(), strings.NewReader("x"))
 		require.ErrorIs(t, err, clamav.ErrUnavailable)
 		require.ErrorIs(t, c.Ping(t.Context()), clamav.ErrUnavailable)
 	})

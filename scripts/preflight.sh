@@ -132,6 +132,9 @@ fi
 if touches '_test\.go$|^scripts/check-test-handshakes\.sh$'; then
   step "tests never drop a signal (non-blocking sends)" "$root/scripts/check-test-handshakes.sh"
 fi
+if touches '_test\.go$|^scripts/check-dead-server-tests\.sh$'; then
+  step "tests never dial a closed server's port" "$root/scripts/check-dead-server-tests.sh"
+fi
 if touches '^deploy/|^trivy\.yaml$|^\.trivyignore\.yaml$|Dockerfile|^scripts/(check-trivy-config|build-chart-deps)\.sh$'; then
   step "configuration scan: no finding, every chart scanned (trivy)" "$root/scripts/check-trivy-config.sh"
 fi

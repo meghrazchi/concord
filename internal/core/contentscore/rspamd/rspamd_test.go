@@ -16,6 +16,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/ports/porttest"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 const goodReply = `{"is_skipped":false,"score":6.5,"required_score":15,"action":"add header",` +
@@ -89,9 +90,7 @@ func TestFailures(t *testing.T) {
 
 func TestUnreachable(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
+	url := testnet.DeadURL(t)
 	_, err := newScorer(t, url, clock.Real{}).Score(t.Context(), []byte("x"))
 	require.ErrorIs(t, err, model.ErrUnavailable)
 }

@@ -26,7 +26,7 @@ Every unit under test gets cases for each of these that applies. List them befor
 - **Boundaries:** zero, one, many; empty string, empty slice, nil; the exact limit, one below and one above it (sizes, counts, lengths, quotas, timeouts); first and last element.
 - **Invalid input:** every validation rule broken once, each with its own case and its own expected reason code or field name; malformed encodings (bad UTF-8, bare LF, oversize headers); values of the wrong kind.
 - **State and lifecycle:** each allowed transition and each forbidden one (activate an already active domain, revoke a revoked key); idempotent retries (same key, same result; same key, different body, conflict).
-- **Failures of dependencies:** each port returning an error, a timeout or `ErrNotFound`/`ErrConflict`; partial failure in the middle of a multi-step use case and what remains afterwards.
+- **Failures of dependencies:** each port returning an error, a timeout or `ErrNotFound`/`ErrConflict`; partial failure in the middle of a multi-step use case and what remains afterwards. A server that is down comes from `internal/platform/testnet` (`DeadAddr`, `DeadURL`, `RefusingHTTPClient`, `UnreachableAddr`), never from closing a server and dialing its old port.
 - **Security and tenancy:** another tenant's resource (must look like not found), a missing or insufficient scope, an expired or tampered token, injection attempts in every free-text field.
 - **Concurrency:** two callers racing on the same resource (one wins, the other gets a conflict), cancellation of the context mid-way, run under `-race`.
 - **Time:** before, at and after every expiry, window edge and schedule boundary, with an injected clock or `testing/synctest`.

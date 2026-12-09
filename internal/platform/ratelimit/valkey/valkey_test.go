@@ -17,6 +17,7 @@ import (
 	vk "github.com/valkey-io/valkey-go"
 
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 var base = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -137,14 +138,11 @@ func TestInvalidInputAndCanceledContext(t *testing.T) {
 
 func TestServerDownIsUnavailableAndConnectsLazily(t *testing.T) {
 	t.Parallel()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
+	addr := testnet.DeadAddr(t)
 
 	limiter := newLimiter(t, addr, clock.NewManual(base))
 	start := time.Now()
-	_, err = limiter.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
+	_, err := limiter.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.NotContains(t, err.Error(), addr, "errors do not echo the server")
 	require.ErrorIs(t, limiter.Ping(t.Context()), ErrUnavailable)
