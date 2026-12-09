@@ -83,22 +83,22 @@ func FuzzCheck(f *testing.F) {
 	for _, s := range []string{"127.0.0.1", "::ffff:10.0.0.1", "2002:a00:1::1", "8.8.8.8", "fe80::1%lo"} {
 		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, s string) {
-		a, err := netip.ParseAddr(s)
+	f.Fuzz(func(t *testing.T, raw string) {
+		addr, err := netip.ParseAddr(raw)
 		if err != nil {
 			return
 		}
-		prod := netguard.Policy{}.Check(a)
-		dev := netguard.Policy{AllowPrivate: true}.Check(a)
+		prod := netguard.Policy{}.Check(addr)
+		dev := netguard.Policy{AllowPrivate: true}.Check(addr)
 		// Development may only ever allow more than production.
 		if prod == nil && dev != nil {
-			t.Fatalf("%s allowed in prod but blocked in dev", s)
+			t.Fatalf("%s allowed in prod but blocked in dev", raw)
 		}
 		// The mapped and unmapped forms of an IPv4 address agree.
-		if a.Is4() {
-			m := netip.AddrFrom16(a.As16())
+		if addr.Is4() {
+			m := netip.AddrFrom16(addr.As16())
 			if (netguard.Policy{}.Check(m) == nil) != (prod == nil) {
-				t.Fatalf("%s and its mapped form disagree", s)
+				t.Fatalf("%s and its mapped form disagree", raw)
 			}
 		}
 	})

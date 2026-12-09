@@ -42,29 +42,29 @@ func ispCounts(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
 
 func TestRecordCountsResultsByISPFamily(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	require.NoError(t, f.store.CreateMessage(t.Context(), orgA, model.Message{
+	fixture := newFixture(t)
+	require.NoError(t, fixture.store.CreateMessage(t.Context(), orgA, model.Message{
 		ID: msgG, OrgID: orgA, DomainID: domA, CredentialID: cred, Stream: model.StreamTransactional,
-		Source: model.SourceREST, From: "a@x.test", CreatedAt: t0,
+		Source: model.SourceREST, From: "a@x.test", CreatedAt: baseTime,
 		Recipients: []model.Recipient{
-			{Email: "gi@gmail.com", Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: t0},
-			{Email: "ho@Hotmail.com", Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: t0},
+			{Email: "gi@gmail.com", Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: baseTime},
+			{Email: "ho@Hotmail.com", Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: baseTime},
 		},
 	}))
 	reader := sdkmetric.NewManualReader()
 	svc, err := deliveryresult.New(deliveryresult.Deps{
-		Tx: f.store, Suppressions: f.store, Codec: f.codec, Clock: f.clock, Logger: slog.New(slog.DiscardHandler),
+		Tx: fixture.store, Suppressions: fixture.store, Codec: fixture.codec, Clock: fixture.clock, Logger: slog.New(slog.DiscardHandler),
 		Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"),
 	})
 	require.NoError(t, err)
 	batch := []deliveryresult.Result{
-		{EventKey: "i1", Kind: deliveryresult.KindTransientFailure, ReturnPath: f.rp(t, orgA, msgG, 0), SMTPCode: 421},
-		{EventKey: "i2", Kind: deliveryresult.KindDelivered, ReturnPath: f.rp(t, orgA, msgG, 0), SMTPCode: 250},
-		{EventKey: "i3", Kind: deliveryresult.KindTransientFailure, ReturnPath: f.rp(t, orgA, msgG, 1), SMTPCode: 451},
-		{EventKey: "i4", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 0), SMTPCode: 550, Enhanced: "5.1.1"},
-		{EventKey: "i5", Kind: deliveryresult.KindExpiration, ReturnPath: f.rp(t, orgA, msgA, 1)},
-		{EventKey: "i6", Kind: deliveryresult.KindFeedback, ReturnPath: f.rp(t, orgB, msgB, 0), FeedbackType: "abuse"},
-		{EventKey: "i7", Kind: deliveryresult.KindDelivered, ReturnPath: f.rp(t, orgA, ghost, 0)},
+		{EventKey: "i1", Kind: deliveryresult.KindTransientFailure, ReturnPath: fixture.rp(t, orgA, msgG, 0), SMTPCode: 421},
+		{EventKey: "i2", Kind: deliveryresult.KindDelivered, ReturnPath: fixture.rp(t, orgA, msgG, 0), SMTPCode: 250},
+		{EventKey: "i3", Kind: deliveryresult.KindTransientFailure, ReturnPath: fixture.rp(t, orgA, msgG, 1), SMTPCode: 451},
+		{EventKey: "i4", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 0), SMTPCode: 550, Enhanced: "5.1.1"},
+		{EventKey: "i5", Kind: deliveryresult.KindExpiration, ReturnPath: fixture.rp(t, orgA, msgA, 1)},
+		{EventKey: "i6", Kind: deliveryresult.KindFeedback, ReturnPath: fixture.rp(t, orgB, msgB, 0), FeedbackType: "abuse"},
+		{EventKey: "i7", Kind: deliveryresult.KindDelivered, ReturnPath: fixture.rp(t, orgA, ghost, 0)},
 	}
 	_, err = svc.Record(t.Context(), batch)
 	require.NoError(t, err)

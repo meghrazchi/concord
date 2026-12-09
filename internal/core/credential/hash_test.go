@@ -12,17 +12,17 @@ import (
 func TestHashDefaultParams(t *testing.T) {
 	t.Parallel()
 	secret := []byte("0123456789abcdef0123456789abcdef")
-	enc, err := hashSecret(secret, DefaultParams, nil)
+	enc, err := hashArgon2id(secret, DefaultParams, nil)
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(enc, "$argon2id$v=19$m=19456,t=2,p=1$"), enc)
-	ok, err := verifySecret(enc, secret)
+	ok, err := verifyArgon2id(enc, secret)
 	require.NoError(t, err)
 	assert.True(t, ok)
-	ok, err = verifySecret(enc, []byte("0123456789abcdef0123456789abcdeX"))
+	ok, err = verifyArgon2id(enc, []byte("0123456789abcdef0123456789abcdeX"))
 	require.NoError(t, err)
 	assert.False(t, ok)
 
-	other, err := hashSecret(secret, DefaultParams, nil)
+	other, err := hashArgon2id(secret, DefaultParams, nil)
 	require.NoError(t, err)
 	assert.NotEqual(t, enc, other, "salts are random")
 }
@@ -33,12 +33,12 @@ func (errReader) Read([]byte) (int, error) { return 0, errors.New("no entropy") 
 
 func TestHashErrors(t *testing.T) {
 	t.Parallel()
-	_, err := hashSecret([]byte("x"), cheap, errReader{})
+	_, err := hashArgon2id([]byte("x"), cheap, errReader{})
 	require.ErrorContains(t, err, "salt")
-	_, err = hashSecret([]byte("x"), Params{Memory: 1 << 30, Time: 1, Threads: 1}, nil)
+	_, err = hashArgon2id([]byte("x"), Params{Memory: 1 << 30, Time: 1, Threads: 1}, nil)
 	require.Error(t, err)
 
-	good, err := hashSecret([]byte("x"), cheap, nil)
+	good, err := hashArgon2id([]byte("x"), cheap, nil)
 	require.NoError(t, err)
 	parts := strings.Split(good, "$")
 	salt, sum := parts[4], parts[5]
@@ -60,13 +60,13 @@ func TestHashErrors(t *testing.T) {
 		"x$argon2id$v=19$m=64,t=1,p=1$" + salt + "$" + sum,
 	}
 	for _, enc := range bad {
-		_, err := verifySecret(enc, []byte("x"))
+		_, err := verifyArgon2id(enc, []byte("x"))
 		require.ErrorIs(t, err, errMalformedHash, enc)
 	}
 }
 
 func FuzzParseHash(f *testing.F) {
-	good, err := hashSecret([]byte("x"), cheap, nil)
+	good, err := hashArgon2id([]byte("x"), cheap, nil)
 	if err != nil {
 		f.Fatal(err)
 	}

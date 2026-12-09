@@ -74,9 +74,9 @@ func TestCanonical(t *testing.T) {
 func TestParseTree(t *testing.T) {
 	t.Parallel()
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	q, err := query.Parse(`from:ana@example.org to:example.org subject:invoice has:attachment type:pdf in:inbox tag:work is:unread is:starred after:2026-01-01 before:2026-01-01 larger:1kb smaller:2 "a b" -c`)
+	parsed, err := query.Parse(`from:ana@example.org to:example.org subject:invoice has:attachment type:pdf in:inbox tag:work is:unread is:starred after:2026-01-01 before:2026-01-01 larger:1kb smaller:2 "a b" -c`)
 	require.NoError(t, err)
-	assert.False(t, q.IsEmpty())
+	assert.False(t, parsed.IsEmpty())
 	want := query.And{Nodes: []query.Node{
 		query.Party{Role: query.From, Value: "ana@example.org"},
 		query.Party{Role: query.To, Value: "example.org"},
@@ -94,7 +94,7 @@ func TestParseTree(t *testing.T) {
 		query.Text{Value: "a b", Phrase: true},
 		query.Not{Node: query.Text{Value: "c"}},
 	}}
-	assert.Equal(t, want, q.Root)
+	assert.Equal(t, want, parsed.Root)
 	assert.True(t, query.Party{Value: "a@b"}.Exact())
 	assert.False(t, query.Party{Value: "b.com"}.Exact())
 	assert.Equal(t, []string{"ana", "silva"}, query.Party{Value: "ana.silva"}.Words())

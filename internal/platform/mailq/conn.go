@@ -51,13 +51,13 @@ func (c ConnConfig) Validate(prod bool) error {
 // unreachable server does not fail Connect: the connection retries in the
 // background and Ready reports it. Connection events are logged without the
 // URL.
-func Connect(c ConnConfig, log *slog.Logger) (*nats.Conn, error) {
-	timeout := c.ConnectTimeout
+func Connect(cfg ConnConfig, log *slog.Logger) (*nats.Conn, error) {
+	timeout := cfg.ConnectTimeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
 	opts := []nats.Option{
-		nats.Name(c.Name), nats.Timeout(timeout),
+		nats.Name(cfg.Name), nats.Timeout(timeout),
 		nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1), nats.ReconnectWait(time.Second),
 		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
 			if err != nil {
@@ -69,12 +69,12 @@ func Connect(c ConnConfig, log *slog.Logger) (*nats.Conn, error) {
 			log.Warn("nats async error", "error", err)
 		}),
 	}
-	if c.CredsFile != "" {
-		opts = append(opts, nats.UserCredentials(c.CredsFile))
+	if cfg.CredsFile != "" {
+		opts = append(opts, nats.UserCredentials(cfg.CredsFile))
 	}
-	nc, err := nats.Connect(c.URL, opts...)
+	nc, err := nats.Connect(cfg.URL, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("mailq: connect: %w", errors.New(redact(err.Error(), c.URL)))
+		return nil, fmt.Errorf("mailq: connect: %w", errors.New(redact(err.Error(), cfg.URL)))
 	}
 	return nc, nil
 }
@@ -109,21 +109,21 @@ func ExtractTrace(ctx context.Context, h nats.Header) context.Context {
 
 // Drain drains nc (flushing publishes and pending acks) and waits for it to
 // close or ctx to end.
-func Drain(ctx context.Context, nc *nats.Conn) error {
-	if nc == nil || nc.IsClosed() {
+func Drain(ctx context.Context, conn *nats.Conn) error {
+	if conn == nil || conn.IsClosed() {
 		return nil
 	}
 	closed := make(chan struct{})
-	nc.SetClosedHandler(func(*nats.Conn) { close(closed) })
-	if err := nc.Drain(); err != nil {
-		nc.Close()
+	conn.SetClosedHandler(func(*nats.Conn) { close(closed) })
+	if err := conn.Drain(); err != nil {
+		conn.Close()
 		return fmt.Errorf("mailq: drain: %w", err)
 	}
 	select {
 	case <-closed:
 		return nil
 	case <-ctx.Done():
-		nc.Close()
+		conn.Close()
 		return fmt.Errorf("mailq: drain: %w", ctx.Err())
 	}
 }

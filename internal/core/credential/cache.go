@@ -64,7 +64,7 @@ func (c *cache) generation() uint64 {
 }
 
 // put caches p unless a credential was invalidated since gen was read.
-func (c *cache) put(k [sha256.Size]byte, p model.Principal, now time.Time, gen uint64) {
+func (c *cache) put(k [sha256.Size]byte, principal model.Principal, now time.Time, gen uint64) {
 	if !c.enabled() {
 		return
 	}
@@ -76,11 +76,11 @@ func (c *cache) put(k [sha256.Size]byte, p model.Principal, now time.Time, gen u
 	if _, exists := c.entries[k]; !exists && len(c.entries) >= c.max {
 		c.evictLocked(now)
 	}
-	if old, ok := c.byCred[p.CredentialID]; ok && old != k {
+	if old, ok := c.byCred[principal.CredentialID]; ok && old != k {
 		delete(c.entries, old)
 	}
-	c.entries[k] = cacheEntry{principal: clonePrincipal(p), expires: now.Add(c.ttl)}
-	c.byCred[p.CredentialID] = k
+	c.entries[k] = cacheEntry{principal: clonePrincipal(principal), expires: now.Add(c.ttl)}
+	c.byCred[principal.CredentialID] = k
 }
 
 // evictLocked drops expired entries, then arbitrary ones until there is room.

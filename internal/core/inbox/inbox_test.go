@@ -46,7 +46,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	m := memory.New()
+	memoryStore := memory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
 	km, err := keysmemory.New(nil)
@@ -55,11 +55,11 @@ func newFixture(t *testing.T) *fixture {
 	r.SetIP(hookHost, netip.MustParseAddr("93.184.216.34"))
 	r.SetIP("internal.acme.example", netip.MustParseAddr("10.0.0.5"))
 	svc, err := inbox.New(inbox.Deps{
-		Inbox: m.Stores().Inbox, Domains: m.Stores().Domains, Tx: m, Idempotency: m.Stores().Idempotency, Keys: km,
+		Inbox: memoryStore.Stores().Inbox, Domains: memoryStore.Stores().Domains, Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency, Keys: km,
 		Resolver: r, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
 	})
 	require.NoError(t, err)
-	f := &fixture{t: t, mem: m, clock: clk, ids: ids, svc: svc}
+	f := &fixture{t: t, mem: memoryStore, clock: clk, ids: ids, svc: svc}
 	f.orgA, f.orgB = f.newOrg("acme"), f.newOrg("globex")
 	f.adminA = model.Principal{OrgID: f.orgA, CredentialID: "key_a", Kind: model.CredentialLive, Scopes: model.AllScopes()}
 	f.adminB = model.Principal{OrgID: f.orgB, CredentialID: "key_b", Kind: model.CredentialLive, Scopes: model.AllScopes()}
@@ -134,137 +134,137 @@ func TestNewRequiresDeps(t *testing.T) {
 
 func TestSettings(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 
-	st, err := f.svc.GetSettings(ctx, f.adminA, string(f.domA.ID))
+	settings, err := fixture.svc.GetSettings(ctx, fixture.adminA, string(fixture.domA.ID))
 	require.NoError(t, err)
-	assert.False(t, st.Enabled)
+	assert.False(t, settings.Enabled)
 
-	st, err = f.svc.UpdateSettings(ctx, f.adminA, string(f.domA.ID), true, "set-1")
+	settings, err = fixture.svc.UpdateSettings(ctx, fixture.adminA, string(fixture.domA.ID), true, "set-1")
 	require.NoError(t, err)
-	assert.True(t, st.Enabled)
-	assert.Equal(t, model.DefaultShard, st.Shard)
+	assert.True(t, settings.Enabled)
+	assert.Equal(t, model.DefaultShard, settings.Shard)
 
 	// Replay returns the same.
-	again, err := f.svc.UpdateSettings(ctx, f.adminA, string(f.domA.ID), true, "set-1")
+	again, err := fixture.svc.UpdateSettings(ctx, fixture.adminA, string(fixture.domA.ID), true, "set-1")
 	require.NoError(t, err)
 	assert.True(t, again.Enabled)
 
-	st, err = f.svc.UpdateSettings(ctx, f.adminA, string(f.domA.ID), false, "")
+	settings, err = fixture.svc.UpdateSettings(ctx, fixture.adminA, string(fixture.domA.ID), false, "")
 	require.NoError(t, err)
-	assert.False(t, st.Enabled)
-	assert.Equal(t, model.DefaultShard, st.Shard)
+	assert.False(t, settings.Enabled)
+	assert.Equal(t, model.DefaultShard, settings.Shard)
 
 	// Pending domains cannot receive.
-	pending := f.newDomain(f.orgA, "pending.acme.example", model.DomainPending)
-	_, err = f.svc.UpdateSettings(ctx, f.adminA, string(pending.ID), true, "")
+	pending := fixture.newDomain(fixture.orgA, "pending.acme.example", model.DomainPending)
+	_, err = fixture.svc.UpdateSettings(ctx, fixture.adminA, string(pending.ID), true, "")
 	assert.Equal(t, reason.DomainNotVerified, reasonOf(err))
 
 	// Another organization's domain is not found.
-	_, err = f.svc.UpdateSettings(ctx, f.adminB, string(f.domA.ID), true, "")
+	_, err = fixture.svc.UpdateSettings(ctx, fixture.adminB, string(fixture.domA.ID), true, "")
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = f.svc.GetSettings(ctx, f.adminB, string(f.domA.ID))
+	_, err = fixture.svc.GetSettings(ctx, fixture.adminB, string(fixture.domA.ID))
 	require.ErrorIs(t, err, model.ErrNotFound)
 
 	// Scopes and domain binding.
-	readOnly := f.adminA
+	readOnly := fixture.adminA
 	readOnly.Scopes = []model.Scope{model.ScopeInboxRead}
-	_, err = f.svc.UpdateSettings(ctx, readOnly, string(f.domA.ID), true, "")
+	_, err = fixture.svc.UpdateSettings(ctx, readOnly, string(fixture.domA.ID), true, "")
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	_, err = f.svc.GetSettings(ctx, model.Principal{}, string(f.domA.ID))
+	_, err = fixture.svc.GetSettings(ctx, model.Principal{}, string(fixture.domA.ID))
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
-	bound := f.adminA
-	bound.DomainID = f.domA2.ID
-	_, err = f.svc.GetSettings(ctx, bound, string(f.domA.ID))
+	bound := fixture.adminA
+	bound.DomainID = fixture.domA2.ID
+	_, err = fixture.svc.GetSettings(ctx, bound, string(fixture.domA.ID))
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = f.svc.GetSettings(ctx, f.adminA, "dom_bad")
+	_, err = fixture.svc.GetSettings(ctx, fixture.adminA, "dom_bad")
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.UpdateSettings(ctx, f.adminA, string(f.domA.ID), true, "bad key\n")
+	_, err = fixture.svc.UpdateSettings(ctx, fixture.adminA, string(fixture.domA.ID), true, "bad key\n")
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 
 func TestMailboxLifecycle(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 
-	_, err := f.svc.CreateMailbox(ctx, f.adminA, inbox.CreateMailboxInput{DomainID: string(f.domA.ID), LocalPart: "ana"})
+	_, err := fixture.svc.CreateMailbox(ctx, fixture.adminA, inbox.CreateMailboxInput{DomainID: string(fixture.domA.ID), LocalPart: "ana"})
 	require.ErrorIs(t, err, model.ErrInvalid, "inbound mail must be enabled first")
 
-	f.enable(f.adminA, f.domA)
-	m, err := f.svc.CreateMailbox(ctx, f.adminA, inbox.CreateMailboxInput{DomainID: string(f.domA.ID), LocalPart: "Ana.Silva", IdempotencyKey: "mb-1"})
+	fixture.enable(fixture.adminA, fixture.domA)
+	mailbox, err := fixture.svc.CreateMailbox(ctx, fixture.adminA, inbox.CreateMailboxInput{DomainID: string(fixture.domA.ID), LocalPart: "Ana.Silva", IdempotencyKey: "mb-1"})
 	require.NoError(t, err)
-	assert.Equal(t, "ana.silva", m.LocalPart)
-	assert.Equal(t, "ana.silva@acme.example", m.Address)
-	assert.Equal(t, model.DefaultMailboxQuota, m.QuotaBytes)
-	assert.Equal(t, model.MailboxProvisioning, m.Status)
-	assert.True(t, m.Active)
+	assert.Equal(t, "ana.silva", mailbox.LocalPart)
+	assert.Equal(t, "ana.silva@acme.example", mailbox.Address)
+	assert.Equal(t, model.DefaultMailboxQuota, mailbox.QuotaBytes)
+	assert.Equal(t, model.MailboxProvisioning, mailbox.Status)
+	assert.True(t, mailbox.Active)
 
-	replay, err := f.svc.CreateMailbox(ctx, f.adminA, inbox.CreateMailboxInput{DomainID: string(f.domA.ID), LocalPart: "Ana.Silva", IdempotencyKey: "mb-1"})
+	replay, err := fixture.svc.CreateMailbox(ctx, fixture.adminA, inbox.CreateMailboxInput{DomainID: string(fixture.domA.ID), LocalPart: "Ana.Silva", IdempotencyKey: "mb-1"})
 	require.NoError(t, err)
-	assert.Equal(t, m.ID, replay.ID)
+	assert.Equal(t, mailbox.ID, replay.ID)
 
-	_, err = f.svc.CreateMailbox(ctx, f.adminA, inbox.CreateMailboxInput{DomainID: string(f.domA.ID), LocalPart: "ana.silva"})
+	_, err = fixture.svc.CreateMailbox(ctx, fixture.adminA, inbox.CreateMailboxInput{DomainID: string(fixture.domA.ID), LocalPart: "ana.silva"})
 	assert.Equal(t, reason.AlreadyExists, reasonOf(err))
 
 	for _, in := range []inbox.CreateMailboxInput{
-		{DomainID: string(f.domA.ID), LocalPart: "bad..dots"},
-		{DomainID: string(f.domA.ID), LocalPart: "x", QuotaBytes: 10},
-		{DomainID: string(f.domA.ID), LocalPart: "x", OwnerUserID: "nope"},
-		{DomainID: string(f.domA.ID), LocalPart: "x", IdempotencyKey: "\x00"},
+		{DomainID: string(fixture.domA.ID), LocalPart: "bad..dots"},
+		{DomainID: string(fixture.domA.ID), LocalPart: "x", QuotaBytes: 10},
+		{DomainID: string(fixture.domA.ID), LocalPart: "x", OwnerUserID: "nope"},
+		{DomainID: string(fixture.domA.ID), LocalPart: "x", IdempotencyKey: "\x00"},
 	} {
-		_, err := f.svc.CreateMailbox(ctx, f.adminA, in)
+		_, err := fixture.svc.CreateMailbox(ctx, fixture.adminA, in)
 		require.ErrorIs(t, err, model.ErrInvalid)
 	}
 
-	got, err := f.svc.GetMailbox(ctx, f.adminA, string(f.domA.ID), string(m.ID))
+	got, err := fixture.svc.GetMailbox(ctx, fixture.adminA, string(fixture.domA.ID), string(mailbox.ID))
 	require.NoError(t, err)
-	assert.Equal(t, m.Address, got.Address)
-	_, err = f.svc.GetMailbox(ctx, f.adminB, string(f.domA.ID), string(m.ID))
+	assert.Equal(t, mailbox.Address, got.Address)
+	_, err = fixture.svc.GetMailbox(ctx, fixture.adminB, string(fixture.domA.ID), string(mailbox.ID))
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = f.svc.GetMailbox(ctx, f.adminA, string(f.domA.ID), "mbx_bad")
+	_, err = fixture.svc.GetMailbox(ctx, fixture.adminA, string(fixture.domA.ID), "mbx_bad")
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	page, err := f.svc.ListMailboxes(ctx, f.adminA, string(f.domA.ID), model.PageRequest{})
+	page, err := fixture.svc.ListMailboxes(ctx, fixture.adminA, string(fixture.domA.ID), model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 
 	// Update: partial, back to provisioning, strictly newer UpdatedAt.
-	f.reportActive(m)
+	fixture.reportActive(mailbox)
 	q := int64(2 << 30)
 	off := false
-	user := string(model.NewUserID(f.uuid()))
-	up, err := f.svc.UpdateMailbox(ctx, f.adminA, inbox.UpdateMailboxInput{
-		DomainID: string(f.domA.ID), MailboxID: string(m.ID), QuotaBytes: &q, Active: &off, OwnerUserID: &user,
+	user := string(model.NewUserID(fixture.uuid()))
+	up, err := fixture.svc.UpdateMailbox(ctx, fixture.adminA, inbox.UpdateMailboxInput{
+		DomainID: string(fixture.domA.ID), MailboxID: string(mailbox.ID), QuotaBytes: &q, Active: &off, OwnerUserID: &user,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, q, up.QuotaBytes)
 	assert.False(t, up.Active)
 	assert.Equal(t, model.UserID(user), up.OwnerUserID)
 	assert.Equal(t, model.MailboxProvisioning, up.Status)
-	assert.True(t, up.UpdatedAt.After(m.UpdatedAt))
+	assert.True(t, up.UpdatedAt.After(mailbox.UpdatedAt))
 
-	_, err = f.svc.UpdateMailbox(ctx, f.adminA, inbox.UpdateMailboxInput{DomainID: string(f.domA.ID), MailboxID: string(m.ID)})
+	_, err = fixture.svc.UpdateMailbox(ctx, fixture.adminA, inbox.UpdateMailboxInput{DomainID: string(fixture.domA.ID), MailboxID: string(mailbox.ID)})
 	require.ErrorIs(t, err, model.ErrInvalid)
 	zero := int64(0)
-	_, err = f.svc.UpdateMailbox(ctx, f.adminA, inbox.UpdateMailboxInput{DomainID: string(f.domA.ID), MailboxID: string(m.ID), QuotaBytes: &zero})
+	_, err = fixture.svc.UpdateMailbox(ctx, fixture.adminA, inbox.UpdateMailboxInput{DomainID: string(fixture.domA.ID), MailboxID: string(mailbox.ID), QuotaBytes: &zero})
 	require.ErrorIs(t, err, model.ErrInvalid)
 
 	// Idempotent update replays the current state.
 	on := true
-	u1, err := f.svc.UpdateMailbox(ctx, f.adminA, inbox.UpdateMailboxInput{DomainID: string(f.domA.ID), MailboxID: string(m.ID), Active: &on, IdempotencyKey: "up-1"})
+	u1, err := fixture.svc.UpdateMailbox(ctx, fixture.adminA, inbox.UpdateMailboxInput{DomainID: string(fixture.domA.ID), MailboxID: string(mailbox.ID), Active: &on, IdempotencyKey: "up-1"})
 	require.NoError(t, err)
-	u2, err := f.svc.UpdateMailbox(ctx, f.adminA, inbox.UpdateMailboxInput{DomainID: string(f.domA.ID), MailboxID: string(m.ID), Active: &on, IdempotencyKey: "up-1"})
+	u2, err := fixture.svc.UpdateMailbox(ctx, fixture.adminA, inbox.UpdateMailboxInput{DomainID: string(fixture.domA.ID), MailboxID: string(mailbox.ID), Active: &on, IdempotencyKey: "up-1"})
 	require.NoError(t, err)
 	assert.Equal(t, u1.UpdatedAt, u2.UpdatedAt)
 
-	require.ErrorIs(t, f.svc.DeleteMailbox(ctx, f.adminB, string(f.domA.ID), string(m.ID), ""), model.ErrNotFound)
-	require.NoError(t, f.svc.DeleteMailbox(ctx, f.adminA, string(f.domA.ID), string(m.ID), "del-1"))
-	require.ErrorIs(t, f.svc.DeleteMailbox(ctx, f.adminA, string(f.domA.ID), string(m.ID), ""), model.ErrNotFound)
-	require.ErrorIs(t, f.svc.DeleteMailbox(ctx, f.adminA, string(f.domA.ID), "x", ""), model.ErrInvalid)
+	require.ErrorIs(t, fixture.svc.DeleteMailbox(ctx, fixture.adminB, string(fixture.domA.ID), string(mailbox.ID), ""), model.ErrNotFound)
+	require.NoError(t, fixture.svc.DeleteMailbox(ctx, fixture.adminA, string(fixture.domA.ID), string(mailbox.ID), "del-1"))
+	require.ErrorIs(t, fixture.svc.DeleteMailbox(ctx, fixture.adminA, string(fixture.domA.ID), string(mailbox.ID), ""), model.ErrNotFound)
+	require.ErrorIs(t, fixture.svc.DeleteMailbox(ctx, fixture.adminA, string(fixture.domA.ID), "x", ""), model.ErrInvalid)
 	// The address is free again.
-	f.mailbox(f.adminA, f.domA, "ana.silva")
+	fixture.mailbox(fixture.adminA, fixture.domA, "ana.silva")
 }
 
 func (f *fixture) reportActive(m inbox.MailboxView) {
@@ -277,30 +277,30 @@ func (f *fixture) reportActive(m inbox.MailboxView) {
 
 func TestAliases(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	f.enable(f.adminA, f.domA)
-	f.enable(f.adminA, f.domA2)
-	f.enable(f.adminB, f.domB)
-	f.mailbox(f.adminA, f.domA, "ana")
-	f.mailbox(f.adminA, f.domA2, "support")
-	f.mailbox(f.adminB, f.domB, "eve")
+	fixture.enable(fixture.adminA, fixture.domA)
+	fixture.enable(fixture.adminA, fixture.domA2)
+	fixture.enable(fixture.adminB, fixture.domB)
+	fixture.mailbox(fixture.adminA, fixture.domA, "ana")
+	fixture.mailbox(fixture.adminA, fixture.domA2, "support")
+	fixture.mailbox(fixture.adminB, fixture.domB, "eve")
 
-	a, err := f.svc.CreateAlias(ctx, f.adminA, inbox.CreateAliasInput{
-		DomainID: string(f.domA.ID), LocalPart: "Sales", Targets: []string{"ANA@acme.example", "support@tickets.acme.example", "ana@acme.example"},
+	alias, err := fixture.svc.CreateAlias(ctx, fixture.adminA, inbox.CreateAliasInput{
+		DomainID: string(fixture.domA.ID), LocalPart: "Sales", Targets: []string{"ANA@acme.example", "support@tickets.acme.example", "ana@acme.example"},
 		IdempotencyKey: "al-1",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "sales@acme.example", a.Address)
-	assert.Equal(t, []string{"ana@acme.example", "support@tickets.acme.example"}, a.Targets)
-	replay, err := f.svc.CreateAlias(ctx, f.adminA, inbox.CreateAliasInput{
-		DomainID: string(f.domA.ID), LocalPart: "Sales", Targets: []string{"ANA@acme.example", "support@tickets.acme.example", "ana@acme.example"},
+	assert.Equal(t, "sales@acme.example", alias.Address)
+	assert.Equal(t, []string{"ana@acme.example", "support@tickets.acme.example"}, alias.Targets)
+	replay, err := fixture.svc.CreateAlias(ctx, fixture.adminA, inbox.CreateAliasInput{
+		DomainID: string(fixture.domA.ID), LocalPart: "Sales", Targets: []string{"ANA@acme.example", "support@tickets.acme.example", "ana@acme.example"},
 		IdempotencyKey: "al-1",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, a.ID, replay.ID)
+	assert.Equal(t, alias.ID, replay.ID)
 
-	catch, err := f.svc.CreateAlias(ctx, f.adminA, inbox.CreateAliasInput{DomainID: string(f.domA.ID), LocalPart: "*", Targets: []string{"ana@acme.example"}})
+	catch, err := fixture.svc.CreateAlias(ctx, fixture.adminA, inbox.CreateAliasInput{DomainID: string(fixture.domA.ID), LocalPart: "*", Targets: []string{"ana@acme.example"}})
 	require.NoError(t, err)
 	assert.Equal(t, "*@acme.example", catch.Address)
 
@@ -315,44 +315,44 @@ func TestAliases(t *testing.T) {
 		"bad local":            {LocalPart: "a b", Targets: []string{"ana@acme.example"}},
 		"second catch-all":     {LocalPart: "*", Targets: []string{"ana@acme.example"}},
 	} {
-		in.DomainID = string(f.domA.ID)
-		_, err := f.svc.CreateAlias(ctx, f.adminA, in)
+		in.DomainID = string(fixture.domA.ID)
+		_, err := fixture.svc.CreateAlias(ctx, fixture.adminA, in)
 		require.Error(t, err, name)
 	}
 
-	page, err := f.svc.ListAliases(ctx, f.adminA, string(f.domA.ID), model.PageRequest{})
+	page, err := fixture.svc.ListAliases(ctx, fixture.adminA, string(fixture.domA.ID), model.PageRequest{})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 2)
-	_, err = f.svc.ListAliases(ctx, f.adminB, string(f.domA.ID), model.PageRequest{})
+	_, err = fixture.svc.ListAliases(ctx, fixture.adminB, string(fixture.domA.ID), model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrNotFound)
 
-	require.ErrorIs(t, f.svc.DeleteAlias(ctx, f.adminB, string(f.domA.ID), string(a.ID), ""), model.ErrNotFound)
-	require.NoError(t, f.svc.DeleteAlias(ctx, f.adminA, string(f.domA.ID), string(a.ID), ""))
-	require.ErrorIs(t, f.svc.DeleteAlias(ctx, f.adminA, string(f.domA.ID), "als_x", ""), model.ErrInvalid)
+	require.ErrorIs(t, fixture.svc.DeleteAlias(ctx, fixture.adminB, string(fixture.domA.ID), string(alias.ID), ""), model.ErrNotFound)
+	require.NoError(t, fixture.svc.DeleteAlias(ctx, fixture.adminA, string(fixture.domA.ID), string(alias.ID), ""))
+	require.ErrorIs(t, fixture.svc.DeleteAlias(ctx, fixture.adminA, string(fixture.domA.ID), "als_x", ""), model.ErrInvalid)
 }
 
 func TestRoutes(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	f.enable(f.adminA, f.domA2)
+	fixture.enable(fixture.adminA, fixture.domA2)
 
-	c, err := f.svc.CreateRoute(ctx, f.adminA, inbox.CreateRouteInput{
-		DomainID: string(f.domA2.ID), Pattern: "Reply+*", WebhookURL: "https://" + hookHost + "/mail", StripReplies: true,
+	route, err := fixture.svc.CreateRoute(ctx, fixture.adminA, inbox.CreateRouteInput{
+		DomainID: string(fixture.domA2.ID), Pattern: "Reply+*", WebhookURL: "https://" + hookHost + "/mail", StripReplies: true,
 		IdempotencyKey: "rt-1",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "reply+*", c.Route.Pattern)
-	assert.True(t, strings.HasPrefix(c.Secret, webhook.SecretPrefix))
-	replay, err := f.svc.CreateRoute(ctx, f.adminA, inbox.CreateRouteInput{
-		DomainID: string(f.domA2.ID), Pattern: "Reply+*", WebhookURL: "https://" + hookHost + "/mail", StripReplies: true,
+	assert.Equal(t, "reply+*", route.Route.Pattern)
+	assert.True(t, strings.HasPrefix(route.Secret, webhook.SecretPrefix))
+	replay, err := fixture.svc.CreateRoute(ctx, fixture.adminA, inbox.CreateRouteInput{
+		DomainID: string(fixture.domA2.ID), Pattern: "Reply+*", WebhookURL: "https://" + hookHost + "/mail", StripReplies: true,
 		IdempotencyKey: "rt-1",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, c.Secret, replay.Secret)
-	assert.Equal(t, c.Route.ID, replay.Route.ID)
+	assert.Equal(t, route.Secret, replay.Secret)
+	assert.Equal(t, route.Route.ID, replay.Route.ID)
 
-	_, err = f.svc.CreateRoute(ctx, f.adminA, inbox.CreateRouteInput{DomainID: string(f.domA2.ID), Pattern: "reply+*", WebhookURL: "https://" + hookHost + "/other"})
+	_, err = fixture.svc.CreateRoute(ctx, fixture.adminA, inbox.CreateRouteInput{DomainID: string(fixture.domA2.ID), Pattern: "reply+*", WebhookURL: "https://" + hookHost + "/other"})
 	assert.Equal(t, reason.AlreadyExists, reasonOf(err))
 	for name, in := range map[string]inbox.CreateRouteInput{
 		"http":       {Pattern: "a", WebhookURL: "http://" + hookHost + "/x"},
@@ -360,29 +360,29 @@ func TestRoutes(t *testing.T) {
 		"bad url":    {Pattern: "a", WebhookURL: "::"},
 		"two stars":  {Pattern: "a*b*", WebhookURL: "https://" + hookHost + "/x"},
 		"bad key":    {Pattern: "a", WebhookURL: "https://" + hookHost + "/x", IdempotencyKey: "\n"},
-		"not enable": {Pattern: "a", WebhookURL: "https://" + hookHost + "/x", DomainID: string(f.domA.ID)},
+		"not enable": {Pattern: "a", WebhookURL: "https://" + hookHost + "/x", DomainID: string(fixture.domA.ID)},
 	} {
 		if in.DomainID == "" {
-			in.DomainID = string(f.domA2.ID)
+			in.DomainID = string(fixture.domA2.ID)
 		}
-		_, err := f.svc.CreateRoute(ctx, f.adminA, in)
+		_, err := fixture.svc.CreateRoute(ctx, fixture.adminA, in)
 		require.Error(t, err, name)
 	}
 
-	got, err := f.svc.GetRoute(ctx, f.adminA, string(f.domA2.ID), string(c.Route.ID))
+	got, err := fixture.svc.GetRoute(ctx, fixture.adminA, string(fixture.domA2.ID), string(route.Route.ID))
 	require.NoError(t, err)
-	assert.Equal(t, c.Route.WebhookURL, got.WebhookURL)
-	_, err = f.svc.GetRoute(ctx, f.adminB, string(f.domA2.ID), string(c.Route.ID))
+	assert.Equal(t, route.Route.WebhookURL, got.WebhookURL)
+	_, err = fixture.svc.GetRoute(ctx, fixture.adminB, string(fixture.domA2.ID), string(route.Route.ID))
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = f.svc.GetRoute(ctx, f.adminA, string(f.domA2.ID), "rte_x")
+	_, err = fixture.svc.GetRoute(ctx, fixture.adminA, string(fixture.domA2.ID), "rte_x")
 	require.ErrorIs(t, err, model.ErrInvalid)
-	page, err := f.svc.ListRoutes(ctx, f.adminA, string(f.domA2.ID), model.PageRequest{})
+	page, err := fixture.svc.ListRoutes(ctx, fixture.adminA, string(fixture.domA2.ID), model.PageRequest{})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1)
 
-	require.NoError(t, f.svc.DeleteRoute(ctx, f.adminA, string(f.domA2.ID), string(c.Route.ID), ""))
-	require.ErrorIs(t, f.svc.DeleteRoute(ctx, f.adminA, string(f.domA2.ID), string(c.Route.ID), ""), model.ErrNotFound)
-	require.ErrorIs(t, f.svc.DeleteRoute(ctx, f.adminA, string(f.domA2.ID), "x", ""), model.ErrInvalid)
+	require.NoError(t, fixture.svc.DeleteRoute(ctx, fixture.adminA, string(fixture.domA2.ID), string(route.Route.ID), ""))
+	require.ErrorIs(t, fixture.svc.DeleteRoute(ctx, fixture.adminA, string(fixture.domA2.ID), string(route.Route.ID), ""), model.ErrNotFound)
+	require.ErrorIs(t, fixture.svc.DeleteRoute(ctx, fixture.adminA, string(fixture.domA2.ID), "x", ""), model.ErrInvalid)
 }
 
 func TestRouteLimit(t *testing.T) {
@@ -401,88 +401,88 @@ func TestRouteLimit(t *testing.T) {
 
 func TestSync(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	f.enable(f.adminA, f.domA)
-	f.enable(f.adminB, f.domB)
-	m := f.mailbox(f.adminA, f.domA, "ana")
-	_, err := f.svc.CreateAlias(ctx, f.adminA, inbox.CreateAliasInput{DomainID: string(f.domA.ID), LocalPart: "info", Targets: []string{"ana@acme.example"}})
+	fixture.enable(fixture.adminA, fixture.domA)
+	fixture.enable(fixture.adminB, fixture.domB)
+	mailbox := fixture.mailbox(fixture.adminA, fixture.domA, "ana")
+	_, err := fixture.svc.CreateAlias(ctx, fixture.adminA, inbox.CreateAliasInput{DomainID: string(fixture.domA.ID), LocalPart: "info", Targets: []string{"ana@acme.example"}})
 	require.NoError(t, err)
 
-	all, err := f.svc.ListInboundDomains(ctx, "", model.PageRequest{Size: 1})
+	all, err := fixture.svc.ListInboundDomains(ctx, "", model.PageRequest{Size: 1})
 	require.NoError(t, err)
 	require.Len(t, all.Items, 1)
 	require.NotEmpty(t, all.NextCursor)
-	rest, err := f.svc.ListInboundDomains(ctx, model.DefaultShard, model.PageRequest{Cursor: all.NextCursor, Size: 5000})
+	rest, err := fixture.svc.ListInboundDomains(ctx, model.DefaultShard, model.PageRequest{Cursor: all.NextCursor, Size: 5000})
 	require.NoError(t, err)
 	require.Len(t, rest.Items, 1)
 	assert.Empty(t, rest.NextCursor)
-	_, err = f.svc.ListInboundDomains(ctx, "BAD", model.PageRequest{})
+	_, err = fixture.svc.ListInboundDomains(ctx, "BAD", model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.ListInboundDomains(ctx, "", model.PageRequest{Cursor: "junk"})
+	_, err = fixture.svc.ListInboundDomains(ctx, "", model.PageRequest{Cursor: "junk"})
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	mbs, err := f.svc.ListDomainMailboxes(ctx, string(f.orgA), string(f.domA.ID), model.PageRequest{})
+	mbs, err := fixture.svc.ListDomainMailboxes(ctx, string(fixture.orgA), string(fixture.domA.ID), model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, mbs.Items, 1)
 	assert.Equal(t, "ana@acme.example", mbs.Items[0].Address)
-	_, err = f.svc.ListDomainMailboxes(ctx, string(f.orgB), string(f.domA.ID), model.PageRequest{})
+	_, err = fixture.svc.ListDomainMailboxes(ctx, string(fixture.orgB), string(fixture.domA.ID), model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrNotFound, "the domain must belong to the named organization")
-	_, err = f.svc.ListDomainMailboxes(ctx, "org_x", string(f.domA.ID), model.PageRequest{})
+	_, err = fixture.svc.ListDomainMailboxes(ctx, "org_x", string(fixture.domA.ID), model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.ListDomainMailboxes(ctx, string(f.orgA), "dom_x", model.PageRequest{})
+	_, err = fixture.svc.ListDomainMailboxes(ctx, string(fixture.orgA), "dom_x", model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	als, routes, err := f.svc.ListDomainAliases(ctx, string(f.orgA), string(f.domA.ID), model.PageRequest{})
+	als, routes, err := fixture.svc.ListDomainAliases(ctx, string(fixture.orgA), string(fixture.domA.ID), model.PageRequest{})
 	require.NoError(t, err)
 	assert.Len(t, als.Items, 1)
 	assert.False(t, routes)
-	_, _, err = f.svc.ListDomainAliases(ctx, string(f.orgB), string(f.domA.ID), model.PageRequest{})
+	_, _, err = fixture.svc.ListDomainAliases(ctx, string(fixture.orgB), string(fixture.domA.ID), model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrNotFound)
 
 	// Status reports: stale versions are ignored, deleted mailboxes too.
-	ok, err := f.svc.ReportMailboxStatus(ctx, string(f.orgA), string(m.ID),
-		model.MailboxStatusReport{Status: model.MailboxFailed, Reason: model.MailboxRejected, ObservedUpdatedAt: m.UpdatedAt.Add(-time.Second)})
+	ok, err := fixture.svc.ReportMailboxStatus(ctx, string(fixture.orgA), string(mailbox.ID),
+		model.MailboxStatusReport{Status: model.MailboxFailed, Reason: model.MailboxRejected, ObservedUpdatedAt: mailbox.UpdatedAt.Add(-time.Second)})
 	require.NoError(t, err)
 	assert.False(t, ok)
-	ok, err = f.svc.ReportMailboxStatus(ctx, string(f.orgA), string(m.ID),
-		model.MailboxStatusReport{Status: model.MailboxFailed, Reason: model.MailboxRejected, ObservedUpdatedAt: m.UpdatedAt})
+	ok, err = fixture.svc.ReportMailboxStatus(ctx, string(fixture.orgA), string(mailbox.ID),
+		model.MailboxStatusReport{Status: model.MailboxFailed, Reason: model.MailboxRejected, ObservedUpdatedAt: mailbox.UpdatedAt})
 	require.NoError(t, err)
 	assert.True(t, ok)
-	got, err := f.svc.GetMailbox(ctx, f.adminA, string(f.domA.ID), string(m.ID))
+	got, err := fixture.svc.GetMailbox(ctx, fixture.adminA, string(fixture.domA.ID), string(mailbox.ID))
 	require.NoError(t, err)
 	assert.Equal(t, model.MailboxFailed, got.Status)
 	assert.Equal(t, model.MailboxRejected, got.StatusReason)
-	_, err = f.svc.ReportMailboxStatus(ctx, string(f.orgA), string(m.ID), model.MailboxStatusReport{Status: model.MailboxProvisioning})
+	_, err = fixture.svc.ReportMailboxStatus(ctx, string(fixture.orgA), string(mailbox.ID), model.MailboxStatusReport{Status: model.MailboxProvisioning})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.ReportMailboxStatus(ctx, "x", string(m.ID), model.MailboxStatusReport{})
+	_, err = fixture.svc.ReportMailboxStatus(ctx, "x", string(mailbox.ID), model.MailboxStatusReport{})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.ReportMailboxStatus(ctx, string(f.orgA), "x", model.MailboxStatusReport{})
+	_, err = fixture.svc.ReportMailboxStatus(ctx, string(fixture.orgA), "x", model.MailboxStatusReport{})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	ok, err = f.svc.ReportMailboxStatus(ctx, string(f.orgB), string(m.ID),
-		model.MailboxStatusReport{Status: model.MailboxActive, ObservedUpdatedAt: m.UpdatedAt})
+	ok, err = fixture.svc.ReportMailboxStatus(ctx, string(fixture.orgB), string(mailbox.ID),
+		model.MailboxStatusReport{Status: model.MailboxActive, ObservedUpdatedAt: mailbox.UpdatedAt})
 	require.NoError(t, err)
 	assert.False(t, ok, "another organization cannot report on the mailbox")
 }
 
 func TestResolveRecipient(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	f.enable(f.adminA, f.domA)
-	f.mailbox(f.adminA, f.domA, "ana")
-	f.mailbox(f.adminA, f.domA, "reply")
-	off := f.mailbox(f.adminA, f.domA, "gone")
+	fixture.enable(fixture.adminA, fixture.domA)
+	fixture.mailbox(fixture.adminA, fixture.domA, "ana")
+	fixture.mailbox(fixture.adminA, fixture.domA, "reply")
+	off := fixture.mailbox(fixture.adminA, fixture.domA, "gone")
 	no := false
-	_, err := f.svc.UpdateMailbox(ctx, f.adminA, inbox.UpdateMailboxInput{DomainID: string(f.domA.ID), MailboxID: string(off.ID), Active: &no})
+	_, err := fixture.svc.UpdateMailbox(ctx, fixture.adminA, inbox.UpdateMailboxInput{DomainID: string(fixture.domA.ID), MailboxID: string(off.ID), Active: &no})
 	require.NoError(t, err)
-	_, err = f.svc.CreateAlias(ctx, f.adminA, inbox.CreateAliasInput{DomainID: string(f.domA.ID), LocalPart: "info", Targets: []string{"ana@acme.example"}})
+	_, err = fixture.svc.CreateAlias(ctx, fixture.adminA, inbox.CreateAliasInput{DomainID: string(fixture.domA.ID), LocalPart: "info", Targets: []string{"ana@acme.example"}})
 	require.NoError(t, err)
-	wild, err := f.svc.CreateRoute(ctx, f.adminA, inbox.CreateRouteInput{DomainID: string(f.domA.ID), Pattern: "reply+*", WebhookURL: "https://" + hookHost + "/a"})
+	wild, err := fixture.svc.CreateRoute(ctx, fixture.adminA, inbox.CreateRouteInput{DomainID: string(fixture.domA.ID), Pattern: "reply+*", WebhookURL: "https://" + hookHost + "/a"})
 	require.NoError(t, err)
-	exact, err := f.svc.CreateRoute(ctx, f.adminA, inbox.CreateRouteInput{DomainID: string(f.domA.ID), Pattern: "reply+vip", WebhookURL: "https://" + hookHost + "/b", StripReplies: true})
+	exact, err := fixture.svc.CreateRoute(ctx, fixture.adminA, inbox.CreateRouteInput{DomainID: string(fixture.domA.ID), Pattern: "reply+vip", WebhookURL: "https://" + hookHost + "/b", StripReplies: true})
 	require.NoError(t, err)
-	f.enable(f.adminB, f.domB) // no mailboxes
+	fixture.enable(fixture.adminB, fixture.domB) // no mailboxes
 
 	cases := []struct {
 		addr  string
@@ -508,27 +508,27 @@ func TestResolveRecipient(t *testing.T) {
 		{"", inbox.RecipientUnknown, nil},
 		{strings.Repeat("a", 300) + "@acme.example", inbox.RecipientUnknown, nil},
 	}
-	for _, c := range cases {
-		res, err := f.svc.ResolveRecipient(ctx, c.addr)
-		require.NoError(t, err, c.addr)
-		assert.Equal(t, c.kind, res.Kind, c.addr)
-		if c.kind != inbox.RecipientUnknown {
-			assert.Equal(t, f.orgA, res.OrgID, c.addr)
-			assert.Equal(t, f.domA.ID, res.DomainID, c.addr)
+	for _, tc := range cases {
+		res, err := fixture.svc.ResolveRecipient(ctx, tc.addr)
+		require.NoError(t, err, tc.addr)
+		assert.Equal(t, tc.kind, res.Kind, tc.addr)
+		if tc.kind != inbox.RecipientUnknown {
+			assert.Equal(t, fixture.orgA, res.OrgID, tc.addr)
+			assert.Equal(t, fixture.domA.ID, res.DomainID, tc.addr)
 		}
-		if c.route != nil {
-			require.NotNil(t, res.Route, c.addr)
-			assert.Equal(t, c.route.Route.ID, res.Route.ID)
-			assert.Equal(t, c.route.Secret, res.Route.Secret)
-			assert.Equal(t, c.route.Route.StripReplies, res.Route.StripReplies)
+		if tc.route != nil {
+			require.NotNil(t, res.Route, tc.addr)
+			assert.Equal(t, tc.route.Route.ID, res.Route.ID)
+			assert.Equal(t, tc.route.Secret, res.Route.Secret)
+			assert.Equal(t, tc.route.Route.StripReplies, res.Route.StripReplies)
 		} else {
-			assert.Nil(t, res.Route, c.addr)
+			assert.Nil(t, res.Route, tc.addr)
 		}
 	}
 
-	_, err = f.svc.CreateAlias(ctx, f.adminA, inbox.CreateAliasInput{DomainID: string(f.domA.ID), LocalPart: "*", Targets: []string{"ana@acme.example"}})
+	_, err = fixture.svc.CreateAlias(ctx, fixture.adminA, inbox.CreateAliasInput{DomainID: string(fixture.domA.ID), LocalPart: "*", Targets: []string{"ana@acme.example"}})
 	require.NoError(t, err)
-	res, err := f.svc.ResolveRecipient(ctx, "nobody@acme.example")
+	res, err := fixture.svc.ResolveRecipient(ctx, "nobody@acme.example")
 	require.NoError(t, err)
 	assert.Equal(t, inbox.RecipientAlias, res.Kind, "the catch-all takes unknown addresses")
 }
@@ -542,19 +542,19 @@ func (failingInbox) GetInboundSettings(context.Context, model.OrgID, model.Domai
 
 func TestResolveRecipientStoreDown(t *testing.T) {
 	t.Parallel()
-	m := memory.New()
+	memoryStore := memory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
 	km, err := keysmemory.New(nil)
 	require.NoError(t, err)
 	org := model.NewOrgID(model.UUID{1})
-	require.NoError(t, m.Stores().Organizations.CreateOrganization(t.Context(), model.Organization{
+	require.NoError(t, memoryStore.Stores().Organizations.CreateOrganization(t.Context(), model.Organization{
 		ID: org, Slug: "o", Name: "o", TrustTier: model.TrustProbation, CreatedAt: epoch,
 	}))
 	d := model.Domain{ID: model.NewDomainID(model.UUID{2}), OrgID: org, Name: "down.example", Status: model.DomainActive, CreatedAt: epoch}
-	require.NoError(t, m.Stores().Domains.CreateDomain(t.Context(), org, d))
+	require.NoError(t, memoryStore.Stores().Domains.CreateDomain(t.Context(), org, d))
 	svc, err := inbox.New(inbox.Deps{
-		Inbox: failingInbox{m.Stores().Inbox}, Domains: m.Stores().Domains, Tx: m, Idempotency: m.Stores().Idempotency,
+		Inbox: failingInbox{memoryStore.Stores().Inbox}, Domains: memoryStore.Stores().Domains, Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency,
 		Keys: km, Resolver: static.New(), IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
 	})
 	require.NoError(t, err)

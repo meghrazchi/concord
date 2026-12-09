@@ -31,18 +31,18 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	m := memory.New()
+	memoryStore := memory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
-	svc, err := audit.NewService(audit.Deps{Tx: m, Idempotency: m.Stores().Idempotency, IDs: ids, Clock: clk})
+	svc, err := audit.NewService(audit.Deps{Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency, IDs: ids, Clock: clk})
 	require.NoError(t, err)
 	u, err := ids.NewUUID()
 	require.NoError(t, err)
 	org := model.NewOrgID(u)
-	require.NoError(t, m.Stores().Organizations.CreateOrganization(t.Context(), model.Organization{
+	require.NoError(t, memoryStore.Stores().Organizations.CreateOrganization(t.Context(), model.Organization{
 		ID: org, Slug: "acme-" + strings.ToLower(u.String()[:8]), Name: "Acme", TrustTier: model.TrustProbation, CreatedAt: epoch,
 	}))
-	return fixture{stores: m.Stores(), tx: m, clock: clk, ids: ids, svc: svc, org: org}
+	return fixture{stores: memoryStore.Stores(), tx: memoryStore, clock: clk, ids: ids, svc: svc, org: org}
 }
 
 func (f fixture) principal(kind model.CredentialKind) model.Principal {
@@ -62,15 +62,15 @@ func validInput() audit.RecordInput {
 
 func TestRecordEvent(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 	in := validInput()
-	id, err := f.svc.RecordEvent(ctx, f.principal(model.CredentialMCP), in)
+	id, err := fixture.svc.RecordEvent(ctx, fixture.principal(model.CredentialMCP), in)
 	require.NoError(t, err)
 	_, err = model.ParseAuditEventID(string(id))
 	require.NoError(t, err)
 
-	page, err := f.stores.Audit.ListAudit(ctx, f.org, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.org, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	ev := page.Items[0]
@@ -86,14 +86,14 @@ func TestRecordEvent(t *testing.T) {
 
 	in.ResultReason = audit.ResultPending
 	in.IdempotencyKey += "-pending"
-	_, err = f.svc.RecordEvent(ctx, f.principal(model.CredentialLive), in)
+	_, err = fixture.svc.RecordEvent(ctx, fixture.principal(model.CredentialLive), in)
 	require.NoError(t, err, "adapters record PENDING before a send")
 
 	in.ResultReason = ""
 	in.IdempotencyKey += "-empty"
-	_, err = f.svc.RecordEvent(ctx, f.principal(model.CredentialLive), in)
+	_, err = fixture.svc.RecordEvent(ctx, fixture.principal(model.CredentialLive), in)
 	require.NoError(t, err)
-	page, err = f.stores.Audit.ListAudit(ctx, f.org, model.PageRequest{})
+	page, err = fixture.stores.Audit.ListAudit(ctx, fixture.org, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 3)
 	for _, e := range page.Items {
@@ -102,42 +102,42 @@ func TestRecordEvent(t *testing.T) {
 			assert.Equal(t, model.ActorCredential, e.ActorType)
 		}
 	}
-	assert.NotNil(t, f.svc.Recorder())
+	assert.NotNil(t, fixture.svc.Recorder())
 }
 
 func TestRecordEventIdempotency(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	p := f.principal(model.CredentialMCP)
+	principal := fixture.principal(model.CredentialMCP)
 	in := validInput()
 	in.IdempotencyKey = "retry-1"
-	first, err := f.svc.RecordEvent(ctx, p, in)
+	first, err := fixture.svc.RecordEvent(ctx, principal, in)
 	require.NoError(t, err)
-	again, err := f.svc.RecordEvent(ctx, p, in)
+	again, err := fixture.svc.RecordEvent(ctx, principal, in)
 	require.NoError(t, err)
 	assert.Equal(t, first, again, "a retry returns the stored event")
-	page, err := f.stores.Audit.ListAudit(ctx, f.org, model.PageRequest{})
+	page, err := fixture.stores.Audit.ListAudit(ctx, fixture.org, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1, "a retry stores nothing")
 
-	other := p
+	other := principal
 	other.CredentialID = "key_01JE5Z3W3Q8V7K2N4M6P8R0T2W"
-	_, err = f.svc.RecordEvent(ctx, other, in)
+	_, err = fixture.svc.RecordEvent(ctx, other, in)
 	require.ErrorIs(t, err, model.ErrIdempotencyConflict, "another credential never gets the stored result")
 
 	in.Action = "mcp.other"
-	_, err = f.svc.RecordEvent(ctx, p, in)
+	_, err = fixture.svc.RecordEvent(ctx, principal, in)
 	require.ErrorIs(t, err, model.ErrIdempotencyConflict)
 
 	in.IdempotencyKey = "bad key"
-	_, err = f.svc.RecordEvent(ctx, p, in)
+	_, err = fixture.svc.RecordEvent(ctx, principal, in)
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 
 func TestRecordEventValidation(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	tests := []struct {
 		name  string
 		mod   func(*audit.RecordInput)
@@ -159,45 +159,45 @@ func TestRecordEventValidation(t *testing.T) {
 			t.Parallel()
 			in := validInput()
 			tt.mod(&in)
-			_, err := f.svc.RecordEvent(t.Context(), f.principal(model.CredentialLive), in)
+			_, err := fixture.svc.RecordEvent(t.Context(), fixture.principal(model.CredentialLive), in)
 			var ve *model.ValidationError
 			require.ErrorAs(t, err, &ve)
 			assert.Equal(t, tt.field, ve.Field)
 		})
 	}
-	_, err := f.svc.RecordEvent(t.Context(), model.Principal{}, validInput())
+	_, err := fixture.svc.RecordEvent(t.Context(), model.Principal{}, validInput())
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
 }
 
 func TestRecorder(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	r := audit.NewRecorder(f.ids, f.clock)
+	fixture := newFixture(t)
+	recorder := audit.NewRecorder(fixture.ids, fixture.clock)
 	ctx := t.Context()
-	ev, err := r.RecordSystem(ctx, f.stores.Audit, f.org, audit.Entry{Action: "org.bootstrap"})
+	ev, err := recorder.RecordSystem(ctx, fixture.stores.Audit, fixture.org, audit.Entry{Action: "org.bootstrap"})
 	require.NoError(t, err)
 	assert.Equal(t, model.ActorSystem, ev.ActorType)
 	assert.Equal(t, "system", ev.ActorID)
 
 	uid := model.UserID("usr_01JE5Z3W3Q8V7K2N4M6P8R0T2V")
-	ev, err = r.RecordUser(ctx, f.stores.Audit, f.org, uid, audit.Entry{Action: "member.role_change"})
+	ev, err = recorder.RecordUser(ctx, fixture.stores.Audit, fixture.org, uid, audit.Entry{Action: "member.role_change"})
 	require.NoError(t, err)
 	assert.Equal(t, model.ActorUser, ev.ActorType)
 	assert.Equal(t, string(uid), ev.ActorID)
-	_, err = r.RecordUser(ctx, f.stores.Audit, f.org, "", audit.Entry{Action: "x"})
+	_, err = recorder.RecordUser(ctx, fixture.stores.Audit, fixture.org, "", audit.Entry{Action: "x"})
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
 
-	_, err = r.Record(ctx, f.stores.Audit, model.Principal{}, audit.Entry{Action: "x"})
+	_, err = recorder.Record(ctx, fixture.stores.Audit, model.Principal{}, audit.Entry{Action: "x"})
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
-	_, err = r.Record(ctx, f.stores.Audit, f.principal(model.CredentialLive), audit.Entry{})
+	_, err = recorder.Record(ctx, fixture.stores.Audit, fixture.principal(model.CredentialLive), audit.Entry{})
 	require.ErrorIs(t, err, model.ErrInvalid)
 
 	other := model.Principal{OrgID: "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V", CredentialID: "key_x"}
-	_, err = r.Record(ctx, f.stores.Audit, other, audit.Entry{Action: "x"})
+	_, err = recorder.Record(ctx, fixture.stores.Audit, other, audit.Entry{Action: "x"})
 	require.ErrorIs(t, err, model.ErrNotFound, "the organization must exist")
 
-	bad := audit.NewRecorder(failingIDs{}, f.clock)
-	_, err = bad.Record(ctx, f.stores.Audit, f.principal(model.CredentialLive), audit.Entry{Action: "x"})
+	bad := audit.NewRecorder(failingIDs{}, fixture.clock)
+	_, err = bad.Record(ctx, fixture.stores.Audit, fixture.principal(model.CredentialLive), audit.Entry{Action: "x"})
 	require.ErrorContains(t, err, "new id")
 }
 
@@ -238,7 +238,7 @@ func (s *stubIdem) Release(context.Context, model.OrgID, model.IdempotencyRecord
 
 func TestIdempotentRun(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 	ok := func(context.Context, ports.Stores) (string, []byte, error) { return "res", []byte("resp"), nil }
 	boom := errors.New("boom")
@@ -246,37 +246,37 @@ func TestIdempotentRun(t *testing.T) {
 
 	t.Run("no key", func(t *testing.T) {
 		t.Parallel()
-		i := audit.Idempotent{Store: f.stores.Idempotency, Tx: f.tx, Clock: f.clock}
-		out, err := i.Run(ctx, f.org, "op", "", audit.RequestHash("x"), ok)
+		i := audit.Idempotent{Store: fixture.stores.Idempotency, Tx: fixture.tx, Clock: fixture.clock}
+		out, err := i.Run(ctx, fixture.org, "op", "", audit.RequestHash("x"), ok)
 		require.NoError(t, err)
 		assert.Equal(t, audit.Outcome{ResourceID: "res", Response: []byte("resp")}, out)
-		_, err = i.Run(ctx, f.org, "op", "", audit.RequestHash("x"), fail)
+		_, err = i.Run(ctx, fixture.org, "op", "", audit.RequestHash("x"), fail)
 		require.ErrorIs(t, err, boom)
 	})
 	t.Run("replay", func(t *testing.T) {
 		t.Parallel()
-		i := audit.Idempotent{Store: f.stores.Idempotency, Tx: f.tx, Clock: f.clock}
-		out, err := i.Run(ctx, f.org, "op-replay", "k", audit.RequestHash("x"), ok)
+		i := audit.Idempotent{Store: fixture.stores.Idempotency, Tx: fixture.tx, Clock: fixture.clock}
+		out, err := i.Run(ctx, fixture.org, "op-replay", "k", audit.RequestHash("x"), ok)
 		require.NoError(t, err)
 		assert.False(t, out.Replayed)
-		out, err = i.Run(ctx, f.org, "op-replay", "k", audit.RequestHash("x"), fail)
+		out, err = i.Run(ctx, fixture.org, "op-replay", "k", audit.RequestHash("x"), fail)
 		require.NoError(t, err)
 		assert.Equal(t, audit.Outcome{Replayed: true, ResourceID: "res", Response: []byte("resp")}, out)
 	})
 	t.Run("failure releases", func(t *testing.T) {
 		t.Parallel()
-		i := audit.Idempotent{Store: f.stores.Idempotency, Tx: f.tx, Clock: f.clock}
-		_, err := i.Run(ctx, f.org, "op-fail", "k", audit.RequestHash("x"), fail)
+		i := audit.Idempotent{Store: fixture.stores.Idempotency, Tx: fixture.tx, Clock: fixture.clock}
+		_, err := i.Run(ctx, fixture.org, "op-fail", "k", audit.RequestHash("x"), fail)
 		require.ErrorIs(t, err, boom)
-		out, err := i.Run(ctx, f.org, "op-fail", "k", audit.RequestHash("x"), ok)
+		out, err := i.Run(ctx, fixture.org, "op-fail", "k", audit.RequestHash("x"), ok)
 		require.NoError(t, err, "the key is free again after a failure")
 		assert.False(t, out.Replayed)
 	})
 	t.Run("in progress", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubIdem{rec: model.IdempotencyRecord{State: model.IdempotencyInProgress}}
-		i := audit.Idempotent{Store: stub, Tx: f.tx, Clock: f.clock}
-		_, err := i.Run(ctx, f.org, "op", "k", audit.RequestHash("x"), ok)
+		i := audit.Idempotent{Store: stub, Tx: fixture.tx, Clock: fixture.clock}
+		_, err := i.Run(ctx, fixture.org, "op", "k", audit.RequestHash("x"), ok)
 		var rej *model.RejectionError
 		require.ErrorAs(t, err, &rej)
 		assert.Equal(t, "1", rej.Metadata["retry_after"])
@@ -284,17 +284,17 @@ func TestIdempotentRun(t *testing.T) {
 	t.Run("reserve error", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubIdem{err: model.ErrUnavailable}
-		i := audit.Idempotent{Store: stub, Tx: f.tx, Clock: f.clock}
-		_, err := i.Run(ctx, f.org, "op", "k", audit.RequestHash("x"), ok)
+		i := audit.Idempotent{Store: stub, Tx: fixture.tx, Clock: fixture.clock}
+		_, err := i.Run(ctx, fixture.org, "op", "k", audit.RequestHash("x"), ok)
 		require.ErrorIs(t, err, model.ErrUnavailable)
 	})
 	t.Run("complete fails and release fails", func(t *testing.T) {
 		t.Parallel()
 		// The stub reservation is unknown to the real store, so Complete
 		// fails inside the transaction.
-		stub := &stubIdem{reserved: true, rec: model.IdempotencyRecord{OrgID: f.org, Operation: "op", Key: "k"}, relErr: model.ErrUnavailable}
-		i := audit.Idempotent{Store: stub, Tx: f.tx, Clock: f.clock}
-		_, err := i.Run(ctx, f.org, "op", "k", audit.RequestHash("x"), ok)
+		stub := &stubIdem{reserved: true, rec: model.IdempotencyRecord{OrgID: fixture.org, Operation: "op", Key: "k"}, relErr: model.ErrUnavailable}
+		i := audit.Idempotent{Store: stub, Tx: fixture.tx, Clock: fixture.clock}
+		_, err := i.Run(ctx, fixture.org, "op", "k", audit.RequestHash("x"), ok)
 		require.ErrorContains(t, err, "idempotency complete")
 		require.ErrorContains(t, err, "idempotency release")
 		assert.Equal(t, 1, stub.released)

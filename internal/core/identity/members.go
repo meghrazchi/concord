@@ -30,11 +30,11 @@ type Member struct {
 	Membership model.Membership
 }
 
-// authorize resolves the session and the caller's membership of org and
+// authorizeMember resolves the session and the caller's membership of org and
 // checks scope against the role. A non-member gets ErrNotFound (the
 // organization's existence is not revealed); a member without the scope
 // gets ErrPermissionDenied.
-func (s *Service) authorize(ctx context.Context, token string, org model.OrgID, scope model.Scope) (Member, error) {
+func (s *Service) authorizeMember(ctx context.Context, token string, org model.OrgID, scope model.Scope) (Member, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return Member{}, err
@@ -54,10 +54,10 @@ func (s *Service) authorize(ctx context.Context, token string, org model.OrgID, 
 	return Member{Current: cur, Membership: m}, nil
 }
 
-// Authorize is authorize for adapters: it resolves the caller's principal
+// Authorize is authorizeMember for adapters: it resolves the caller's principal
 // in org for scope.
 func (s *Service) Authorize(ctx context.Context, token string, org model.OrgID, scope model.Scope) (Member, error) {
-	return s.authorize(ctx, token, org, scope)
+	return s.authorizeMember(ctx, token, org, scope)
 }
 
 // orgAudit records a membership change in the organization's audit log as
@@ -80,7 +80,7 @@ func (s *Service) orgAudit(ctx context.Context, c Client, org model.OrgID, actor
 
 // CreateOrganization creates an organization with the caller as its owner.
 // The caller must have confirmed the address.
-func (s *Service) CreateOrganization(ctx context.Context, c Client, token, slug, name string) (model.Organization, model.Membership, error) {
+func (s *Service) CreateOrganization(ctx context.Context, client Client, token, slug, name string) (model.Organization, model.Membership, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return model.Organization{}, model.Membership{}, err
@@ -117,7 +117,7 @@ func (s *Service) CreateOrganization(ctx context.Context, c Client, token, slug,
 		return model.Organization{}, model.Membership{}, fmt.Errorf("identity: create organization: %w", err)
 	}
 	m.Email = cur.User.Email
-	return org, m, s.orgAudit(ctx, c, org.ID, cur.User.ID, "org.create")
+	return org, m, s.orgAudit(ctx, client, org.ID, cur.User.ID, "org.create")
 }
 
 // ListMemberships lists the caller's organizations and roles.
@@ -135,7 +135,7 @@ func (s *Service) ListMemberships(ctx context.Context, token string) ([]model.Me
 
 // ListMembers lists an organization's members (member:read).
 func (s *Service) ListMembers(ctx context.Context, token string, org model.OrgID, page model.PageRequest) (model.Page[model.Membership], error) {
-	if _, err := s.authorize(ctx, token, org, model.ScopeMemberRead); err != nil {
+	if _, err := s.authorizeMember(ctx, token, org, model.ScopeMemberRead); err != nil {
 		return model.Page[model.Membership]{}, err
 	}
 	p, err := s.d.Store.ListMembers(ctx, org, page)
@@ -166,11 +166,11 @@ func (s *Service) target(ctx context.Context, actor Member, user model.UserID) e
 // owner is ErrConflict. The checks here answer early; the store repeats
 // them on the rows it locks, so a role changed meanwhile (the actor's or
 // the member's) is judged as it is when the change is made.
-func (s *Service) UpdateMemberRole(ctx context.Context, c Client, token string, org model.OrgID, user model.UserID, role model.Role) (model.Membership, error) {
+func (s *Service) UpdateMemberRole(ctx context.Context, client Client, token string, org model.OrgID, user model.UserID, role model.Role) (model.Membership, error) {
 	if !role.Valid() {
 		return model.Membership{}, model.Invalid("role", "must be one of owner, admin, developer, marketer, mailbox_user")
 	}
-	actor, err := s.authorize(ctx, token, org, model.ScopeMemberWrite)
+	actor, err := s.authorizeMember(ctx, token, org, model.ScopeMemberWrite)
 	if err != nil {
 		return model.Membership{}, err
 	}
@@ -184,13 +184,13 @@ func (s *Service) UpdateMemberRole(ctx context.Context, c Client, token string, 
 	if err != nil {
 		return model.Membership{}, fmt.Errorf("identity: set role: %w", err)
 	}
-	return m, s.orgAudit(ctx, c, org, actor.Current.User.ID, "member.role_change")
+	return m, s.orgAudit(ctx, client, org, actor.Current.User.ID, "member.role_change")
 }
 
 // RemoveMember removes a member (member:write and a manageable role); any
 // member may remove themselves. Removing the last owner is ErrConflict. As
 // for UpdateMemberRole, the store repeats the checks under its locks.
-func (s *Service) RemoveMember(ctx context.Context, c Client, token string, org model.OrgID, user model.UserID) error {
+func (s *Service) RemoveMember(ctx context.Context, client Client, token string, org model.OrgID, user model.UserID) error {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return err
@@ -199,7 +199,7 @@ func (s *Service) RemoveMember(ctx context.Context, c Client, token string, org 
 	if user == cur.User.ID {
 		actor, err = s.selfMember(ctx, cur, org)
 	} else {
-		actor, err = s.authorize(ctx, token, org, model.ScopeMemberWrite)
+		actor, err = s.authorizeMember(ctx, token, org, model.ScopeMemberWrite)
 	}
 	if err != nil {
 		return err
@@ -212,7 +212,7 @@ func (s *Service) RemoveMember(ctx context.Context, c Client, token string, org 
 	if err := s.d.Store.RemoveMember(ctx, org, cur.User.ID, user); err != nil {
 		return fmt.Errorf("identity: remove member: %w", err)
 	}
-	return s.orgAudit(ctx, c, org, cur.User.ID, "member.remove")
+	return s.orgAudit(ctx, client, org, cur.User.ID, "member.remove")
 }
 
 // selfMember resolves the caller's membership without a scope check.
@@ -227,7 +227,7 @@ func (s *Service) selfMember(ctx context.Context, cur Current, org model.OrgID) 
 // CreateInvitation invites an address to org with role (member:write, a
 // manageable role, a confirmed inviter). The token is e-mailed to the
 // address and never returned.
-func (s *Service) CreateInvitation(ctx context.Context, c Client, token string, org model.OrgID, email string, role model.Role) (model.Invitation, error) {
+func (s *Service) CreateInvitation(ctx context.Context, client Client, token string, org model.OrgID, email string, role model.Role) (model.Invitation, error) {
 	email, err := normalizeEmail(email)
 	if err != nil {
 		return model.Invitation{}, err
@@ -235,7 +235,7 @@ func (s *Service) CreateInvitation(ctx context.Context, c Client, token string, 
 	if !role.Valid() {
 		return model.Invitation{}, model.Invalid("role", "must be one of owner, admin, developer, marketer, mailbox_user")
 	}
-	actor, err := s.authorize(ctx, token, org, model.ScopeMemberWrite)
+	actor, err := s.authorizeMember(ctx, token, org, model.ScopeMemberWrite)
 	if err != nil {
 		return model.Invitation{}, err
 	}
@@ -289,12 +289,12 @@ func (s *Service) CreateInvitation(ctx context.Context, c Client, token string, 
 		IdempotencyKey: mailKey("invite", hash),
 	})
 	inv.TokenHash = nil
-	return inv, s.orgAudit(ctx, c, org, actor.Current.User.ID, "member.invite")
+	return inv, s.orgAudit(ctx, client, org, actor.Current.User.ID, "member.invite")
 }
 
 // ListInvitations lists an organization's pending invitations (member:read).
 func (s *Service) ListInvitations(ctx context.Context, token string, org model.OrgID) ([]model.Invitation, error) {
-	if _, err := s.authorize(ctx, token, org, model.ScopeMemberRead); err != nil {
+	if _, err := s.authorizeMember(ctx, token, org, model.ScopeMemberRead); err != nil {
 		return nil, err
 	}
 	list, err := s.d.Store.ListInvitations(ctx, org, s.d.Clock.Now())
@@ -309,7 +309,7 @@ func (s *Service) ListInvitations(ctx context.Context, token string, org model.O
 
 // RevokeInvitation withdraws a pending invitation (member:write).
 func (s *Service) RevokeInvitation(ctx context.Context, c Client, token string, org model.OrgID, id model.InvitationID) error {
-	actor, err := s.authorize(ctx, token, org, model.ScopeMemberWrite)
+	actor, err := s.authorizeMember(ctx, token, org, model.ScopeMemberWrite)
 	if err != nil {
 		return err
 	}
@@ -322,7 +322,7 @@ func (s *Service) RevokeInvitation(ctx context.Context, c Client, token string, 
 // AcceptInvitation joins the organization of an invitation addressed to the
 // caller's confirmed address. An unknown, expired or used token, or one for
 // another address, is ErrNotFound; already being a member is ErrConflict.
-func (s *Service) AcceptInvitation(ctx context.Context, c Client, token, invitation string) (model.Membership, error) {
+func (s *Service) AcceptInvitation(ctx context.Context, client Client, token, invitation string) (model.Membership, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return model.Membership{}, err
@@ -338,5 +338,5 @@ func (s *Service) AcceptInvitation(ctx context.Context, c Client, token, invitat
 	if err != nil {
 		return model.Membership{}, fmt.Errorf("identity: accept invitation: %w", err)
 	}
-	return m, s.orgAudit(ctx, c, m.OrgID, cur.User.ID, "member.join")
+	return m, s.orgAudit(ctx, client, m.OrgID, cur.User.ID, "member.join")
 }

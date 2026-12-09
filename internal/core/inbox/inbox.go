@@ -97,18 +97,18 @@ type Service struct {
 }
 
 // New validates deps and returns the service.
-func New(d Deps) (*Service, error) {
-	if d.Inbox == nil || d.Domains == nil || d.Tx == nil || d.Idempotency == nil || d.Keys == nil ||
-		d.Resolver == nil || d.IDs == nil || d.Clock == nil || d.Audit == nil {
+func New(deps Deps) (*Service, error) {
+	if deps.Inbox == nil || deps.Domains == nil || deps.Tx == nil || deps.Idempotency == nil || deps.Keys == nil ||
+		deps.Resolver == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil {
 		return nil, errors.New("inbox: every dependency except Shard is required")
 	}
-	if d.Shard == "" {
-		d.Shard = model.DefaultShard
+	if deps.Shard == "" {
+		deps.Shard = model.DefaultShard
 	}
-	if !model.ValidShard(d.Shard) {
+	if !model.ValidShard(deps.Shard) {
 		return nil, errors.New("inbox: the shard must be 1-32 characters [a-z0-9-]")
 	}
-	return &Service{d: d, once: audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock}, random: rand.Reader}, nil
+	return &Service{d: deps, once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock}, random: rand.Reader}, nil
 }
 
 // MailboxView is a mailbox with its full address.
@@ -204,49 +204,49 @@ func (s *Service) GetSettings(ctx context.Context, p model.Principal, rawDomainI
 // UpdateSettings enables or disables inbound mail (inbox:write). Enabling
 // requires a verified domain (DOMAIN_NOT_VERIFIED). The shard of a domain
 // is kept once assigned.
-func (s *Service) UpdateSettings(ctx context.Context, p model.Principal, rawDomainID string, enabled bool, key string) (model.InboundSettings, error) {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) UpdateSettings(ctx context.Context, principal model.Principal, rawDomainID string, enabled bool, key string) (model.InboundSettings, error) {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return model.InboundSettings{}, err
 	}
 	if err := validateKey(key); err != nil {
 		return model.InboundSettings{}, err
 	}
-	d, err := s.domain(ctx, p, rawDomainID)
+	domain, err := s.domain(ctx, principal, rawDomainID)
 	if err != nil {
 		return model.InboundSettings{}, err
 	}
-	if enabled && d.Status != model.DomainActive && d.Status != model.DomainDegradedDNS {
+	if enabled && domain.Status != model.DomainActive && domain.Status != model.DomainDegradedDNS {
 		return model.InboundSettings{}, model.Reject(reason.DomainNotVerified, //nolint:wrapcheck // a rejection is returned as is
 			"verify the domain's DNS records before it receives mail")
 	}
 	var out model.InboundSettings
-	_, err = s.once.Run(ctx, p.OrgID, OperationSettings, key,
-		audit.RequestHash(p.ActorID(), string(d.ID), strconv.FormatBool(enabled)),
+	_, err = s.once.Run(ctx, principal.OrgID, OperationSettings, key,
+		audit.RequestHash(principal.ActorID(), string(domain.ID), strconv.FormatBool(enabled)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			shard := s.d.Shard
-			if cur, err := tx.Inbox.GetInboundSettings(ctx, p.OrgID, d.ID); err == nil {
+			if cur, err := tx.Inbox.GetInboundSettings(ctx, principal.OrgID, domain.ID); err == nil {
 				shard = cur.Shard
 			} else if !errors.Is(err, model.ErrNotFound) {
 				return "", nil, fmt.Errorf("inbox: settings: %w", err)
 			}
-			out = model.InboundSettings{OrgID: p.OrgID, DomainID: d.ID, Enabled: enabled, Shard: shard, UpdatedAt: s.now()}
-			if err := tx.Inbox.PutInboundSettings(ctx, p.OrgID, out); err != nil {
+			out = model.InboundSettings{OrgID: principal.OrgID, DomainID: domain.ID, Enabled: enabled, Shard: shard, UpdatedAt: s.now()}
+			if err := tx.Inbox.PutInboundSettings(ctx, principal.OrgID, out); err != nil {
 				return "", nil, fmt.Errorf("inbox: settings: %w", err)
 			}
 			action := ActionDisable
 			if enabled {
 				action = ActionEnable
 			}
-			if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: action}); err != nil {
+			if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: action}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
-			return string(d.ID), nil, nil
+			return string(domain.ID), nil, nil
 		})
 	if err != nil {
 		return model.InboundSettings{}, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if out.DomainID == "" { // replayed
-		return s.GetSettings(ctx, p, string(d.ID))
+		return s.GetSettings(ctx, principal, string(domain.ID))
 	}
 	return out, nil
 }
@@ -290,14 +290,14 @@ func owner(raw string) (model.UserID, error) {
 }
 
 // CreateMailbox creates a mailbox in provisioning state (inbox:write).
-func (s *Service) CreateMailbox(ctx context.Context, p model.Principal, in CreateMailboxInput) (MailboxView, error) {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) CreateMailbox(ctx context.Context, principal model.Principal, in CreateMailboxInput) (MailboxView, error) {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return MailboxView{}, err
 	}
 	if err := validateKey(in.IdempotencyKey); err != nil {
 		return MailboxView{}, err
 	}
-	d, err := s.domain(ctx, p, in.DomainID)
+	domain, err := s.domain(ctx, principal, in.DomainID)
 	if err != nil {
 		return MailboxView{}, err
 	}
@@ -305,7 +305,7 @@ func (s *Service) CreateMailbox(ctx context.Context, p model.Principal, in Creat
 	if err != nil {
 		return MailboxView{}, err //nolint:wrapcheck // a validation error
 	}
-	q, err := quota(in.QuotaBytes)
+	quotaBytes, err := quota(in.QuotaBytes)
 	if err != nil {
 		return MailboxView{}, err
 	}
@@ -314,10 +314,10 @@ func (s *Service) CreateMailbox(ctx context.Context, p model.Principal, in Creat
 		return MailboxView{}, err
 	}
 	var created model.Mailbox
-	out, err := s.once.Run(ctx, p.OrgID, OperationCreateMbx, in.IdempotencyKey,
-		audit.RequestHash(p.ActorID(), string(d.ID), local, strconv.FormatInt(q, 10), string(own)),
+	out, err := s.once.Run(ctx, principal.OrgID, OperationCreateMbx, in.IdempotencyKey,
+		audit.RequestHash(principal.ActorID(), string(domain.ID), local, strconv.FormatInt(quotaBytes, 10), string(own)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			if err := requireEnabled(ctx, tx, p.OrgID, d.ID); err != nil {
+			if err := requireEnabled(ctx, tx, principal.OrgID, domain.ID); err != nil {
 				return "", nil, err
 			}
 			u, err := s.d.IDs.NewUUID()
@@ -326,13 +326,13 @@ func (s *Service) CreateMailbox(ctx context.Context, p model.Principal, in Creat
 			}
 			now := s.now()
 			created = model.Mailbox{
-				ID: model.NewMailboxID(u), OrgID: p.OrgID, DomainID: d.ID, LocalPart: local, QuotaBytes: q,
+				ID: model.NewMailboxID(u), OrgID: principal.OrgID, DomainID: domain.ID, LocalPart: local, QuotaBytes: quotaBytes,
 				OwnerUserID: own, Active: true, Status: model.MailboxProvisioning, CreatedAt: now, UpdatedAt: now,
 			}
-			if err := tx.Inbox.CreateMailbox(ctx, p.OrgID, created); err != nil {
+			if err := tx.Inbox.CreateMailbox(ctx, principal.OrgID, created); err != nil {
 				return "", nil, addressTaken(fmt.Errorf("inbox: create mailbox: %w", err))
 			}
-			if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionMailboxCreate}); err != nil {
+			if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionMailboxCreate}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
 			return string(created.ID), nil, nil
@@ -341,13 +341,13 @@ func (s *Service) CreateMailbox(ctx context.Context, p model.Principal, in Creat
 		return MailboxView{}, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if out.Replayed {
-		m, err := s.d.Inbox.GetMailbox(ctx, p.OrgID, d.ID, model.MailboxID(out.ResourceID))
+		m, err := s.d.Inbox.GetMailbox(ctx, principal.OrgID, domain.ID, model.MailboxID(out.ResourceID))
 		if err != nil {
 			return MailboxView{}, fmt.Errorf("inbox: replay: %w", err)
 		}
 		created = m
 	}
-	return MailboxView{Mailbox: created, Address: address(created.LocalPart, d.Name)}, nil
+	return MailboxView{Mailbox: created, Address: address(created.LocalPart, domain.Name)}, nil
 }
 
 // addressTaken turns a store conflict into a clear message.
@@ -359,11 +359,11 @@ func addressTaken(err error) error {
 }
 
 // GetMailbox returns a mailbox (inbox:read).
-func (s *Service) GetMailbox(ctx context.Context, p model.Principal, rawDomainID, rawID string) (MailboxView, error) {
-	if err := requireScope(p, model.ScopeInboxRead); err != nil {
+func (s *Service) GetMailbox(ctx context.Context, principal model.Principal, rawDomainID, rawID string) (MailboxView, error) {
+	if err := requireScope(principal, model.ScopeInboxRead); err != nil {
 		return MailboxView{}, err
 	}
-	d, err := s.domain(ctx, p, rawDomainID)
+	domain, err := s.domain(ctx, principal, rawDomainID)
 	if err != nil {
 		return MailboxView{}, err
 	}
@@ -371,11 +371,11 @@ func (s *Service) GetMailbox(ctx context.Context, p model.Principal, rawDomainID
 	if err != nil {
 		return MailboxView{}, fmt.Errorf("inbox: %w", err)
 	}
-	m, err := s.d.Inbox.GetMailbox(ctx, p.OrgID, d.ID, id)
+	m, err := s.d.Inbox.GetMailbox(ctx, principal.OrgID, domain.ID, id)
 	if err != nil {
 		return MailboxView{}, fmt.Errorf("inbox: get mailbox: %w", err)
 	}
-	return MailboxView{Mailbox: m, Address: address(m.LocalPart, d.Name)}, nil
+	return MailboxView{Mailbox: m, Address: address(m.LocalPart, domain.Name)}, nil
 }
 
 // ListMailboxes lists a domain's mailboxes, newest first (inbox:read).
@@ -387,10 +387,10 @@ func (s *Service) ListMailboxes(ctx context.Context, p model.Principal, rawDomai
 	if err != nil {
 		return model.Page[MailboxView]{}, err
 	}
-	return s.listMailboxes(ctx, d, page)
+	return s.fetchMailboxPage(ctx, d, page)
 }
 
-func (s *Service) listMailboxes(ctx context.Context, d model.Domain, page model.PageRequest) (model.Page[MailboxView], error) {
+func (s *Service) fetchMailboxPage(ctx context.Context, d model.Domain, page model.PageRequest) (model.Page[MailboxView], error) {
 	res, err := s.d.Inbox.ListMailboxes(ctx, d.OrgID, d.ID, page)
 	if err != nil {
 		return model.Page[MailboxView]{}, fmt.Errorf("inbox: list mailboxes: %w", err)
@@ -420,14 +420,14 @@ type UpdateMailboxInput struct {
 
 // UpdateMailbox changes a mailbox (inbox:write); it is provisioning again
 // until Stalwart has the change.
-func (s *Service) UpdateMailbox(ctx context.Context, p model.Principal, in UpdateMailboxInput) (MailboxView, error) {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) UpdateMailbox(ctx context.Context, principal model.Principal, in UpdateMailboxInput) (MailboxView, error) {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return MailboxView{}, err
 	}
 	if err := validateKey(in.IdempotencyKey); err != nil {
 		return MailboxView{}, err
 	}
-	d, err := s.domain(ctx, p, in.DomainID)
+	domain, err := s.domain(ctx, principal, in.DomainID)
 	if err != nil {
 		return MailboxView{}, err
 	}
@@ -435,23 +435,23 @@ func (s *Service) UpdateMailbox(ctx context.Context, p model.Principal, in Updat
 	if err != nil {
 		return MailboxView{}, fmt.Errorf("inbox: %w", err)
 	}
-	ch, err := newMailboxChange(in)
+	change, err := newMailboxChange(in)
 	if err != nil {
 		return MailboxView{}, err
 	}
-	hash := append([]string{p.ActorID(), string(d.ID), string(id)}, ch.hash...)
+	hash := append([]string{principal.ActorID(), string(domain.ID), string(id)}, change.hash...)
 	var updated model.Mailbox
-	_, err = s.once.Run(ctx, p.OrgID, OperationUpdateMbx, in.IdempotencyKey, audit.RequestHash(hash...),
+	_, err = s.once.Run(ctx, principal.OrgID, OperationUpdateMbx, in.IdempotencyKey, audit.RequestHash(hash...),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			m, err := tx.Inbox.GetMailbox(ctx, p.OrgID, d.ID, id)
+			m, err := tx.Inbox.GetMailbox(ctx, principal.OrgID, domain.ID, id)
 			if err != nil {
 				return "", nil, fmt.Errorf("inbox: get mailbox: %w", err)
 			}
-			ch.apply(&m, s.now())
-			if updated, err = tx.Inbox.UpdateMailbox(ctx, p.OrgID, m); err != nil {
+			change.apply(&m, s.now())
+			if updated, err = tx.Inbox.UpdateMailbox(ctx, principal.OrgID, m); err != nil {
 				return "", nil, fmt.Errorf("inbox: update mailbox: %w", err)
 			}
-			if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionMailboxUpdate}); err != nil {
+			if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionMailboxUpdate}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
 			return string(id), nil, nil
@@ -460,9 +460,9 @@ func (s *Service) UpdateMailbox(ctx context.Context, p model.Principal, in Updat
 		return MailboxView{}, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if updated.ID == "" { // replayed: the current state
-		return s.GetMailbox(ctx, p, string(d.ID), string(id))
+		return s.GetMailbox(ctx, principal, string(domain.ID), string(id))
 	}
-	return MailboxView{Mailbox: updated, Address: address(updated.LocalPart, d.Name)}, nil
+	return MailboxView{Mailbox: updated, Address: address(updated.LocalPart, domain.Name)}, nil
 }
 
 // mailboxChange is a validated UpdateMailboxInput.
@@ -477,58 +477,58 @@ func newMailboxChange(in UpdateMailboxInput) (mailboxChange, error) {
 	if in.QuotaBytes == nil && in.Active == nil && in.OwnerUserID == nil {
 		return mailboxChange{}, model.Invalid("mailbox", "set at least one of quota_bytes, active and owner_user_id")
 	}
-	var ch mailboxChange
+	var change mailboxChange
 	if in.QuotaBytes != nil {
 		q, err := quota(*in.QuotaBytes)
 		if err != nil || *in.QuotaBytes == 0 {
 			return mailboxChange{}, model.Invalid("quota_bytes", "must be between 1 MiB and 1 TiB")
 		}
-		ch.quota = &q
-		ch.hash = append(ch.hash, "q", strconv.FormatInt(q, 10))
+		change.quota = &q
+		change.hash = append(change.hash, "q", strconv.FormatInt(q, 10))
 	}
 	if in.OwnerUserID != nil {
 		own, err := owner(*in.OwnerUserID)
 		if err != nil {
 			return mailboxChange{}, err
 		}
-		ch.owner = &own
-		ch.hash = append(ch.hash, "o", string(own))
+		change.owner = &own
+		change.hash = append(change.hash, "o", string(own))
 	}
 	if in.Active != nil {
-		ch.active = in.Active
-		ch.hash = append(ch.hash, "a", strconv.FormatBool(*in.Active))
+		change.active = in.Active
+		change.hash = append(change.hash, "a", strconv.FormatBool(*in.Active))
 	}
-	return ch, nil
+	return change, nil
 }
 
 // apply changes m; UpdatedAt strictly increases, so a status report for
 // the previous version is recognized as stale.
-func (ch mailboxChange) apply(m *model.Mailbox, now time.Time) {
+func (ch mailboxChange) apply(mailbox *model.Mailbox, now time.Time) {
 	if ch.quota != nil {
-		m.QuotaBytes = *ch.quota
+		mailbox.QuotaBytes = *ch.quota
 	}
 	if ch.owner != nil {
-		m.OwnerUserID = *ch.owner
+		mailbox.OwnerUserID = *ch.owner
 	}
 	if ch.active != nil {
-		m.Active = *ch.active
+		mailbox.Active = *ch.active
 	}
-	if !now.After(m.UpdatedAt) {
-		now = m.UpdatedAt.Add(time.Microsecond)
+	if !now.After(mailbox.UpdatedAt) {
+		now = mailbox.UpdatedAt.Add(time.Microsecond)
 	}
-	m.UpdatedAt = now
+	mailbox.UpdatedAt = now
 }
 
 // DeleteMailbox deletes a mailbox (inbox:write). The key is validated
 // only: deleting twice reports not found.
-func (s *Service) DeleteMailbox(ctx context.Context, p model.Principal, rawDomainID, rawID, key string) error {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) DeleteMailbox(ctx context.Context, principal model.Principal, rawDomainID, rawID, key string) error {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return err
 	}
 	if err := validateKey(key); err != nil {
 		return err
 	}
-	d, err := s.domain(ctx, p, rawDomainID)
+	d, err := s.domain(ctx, principal, rawDomainID)
 	if err != nil {
 		return err
 	}
@@ -536,11 +536,11 @@ func (s *Service) DeleteMailbox(ctx context.Context, p model.Principal, rawDomai
 	if err != nil {
 		return fmt.Errorf("inbox: %w", err)
 	}
-	return s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
-		if err := tx.Inbox.DeleteMailbox(ctx, p.OrgID, d.ID, id); err != nil {
+	return s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
+		if err := tx.Inbox.DeleteMailbox(ctx, principal.OrgID, d.ID, id); err != nil {
 			return fmt.Errorf("inbox: delete mailbox: %w", err)
 		}
-		_, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionMailboxDelete})
+		_, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionMailboxDelete})
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
 }
@@ -592,14 +592,14 @@ func (s *Service) targets(ctx context.Context, tx ports.Stores, orgID model.OrgI
 		if err != nil {
 			return nil, err
 		}
-		a := address(local, dom)
-		if a == self {
+		fullAddress := address(local, dom)
+		if fullAddress == self {
 			return nil, model.Invalid("targets", "an alias cannot deliver to itself")
 		}
-		if seen[a] {
+		if seen[fullAddress] {
 			continue
 		}
-		seen[a] = true
+		seen[fullAddress] = true
 		td, err := tx.Domains.GetDomainByName(ctx, orgID, dom)
 		if err == nil {
 			_, err = tx.Inbox.GetMailboxByLocalPart(ctx, orgID, td.ID, local)
@@ -610,20 +610,20 @@ func (s *Service) targets(ctx context.Context, tx ports.Stores, orgID model.OrgI
 		if err != nil {
 			return nil, fmt.Errorf("inbox: alias target: %w", err)
 		}
-		out = append(out, a)
+		out = append(out, fullAddress)
 	}
 	return out, nil
 }
 
 // CreateAlias creates an alias (inbox:write).
-func (s *Service) CreateAlias(ctx context.Context, p model.Principal, in CreateAliasInput) (AliasView, error) {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) CreateAlias(ctx context.Context, principal model.Principal, in CreateAliasInput) (AliasView, error) {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return AliasView{}, err
 	}
 	if err := validateKey(in.IdempotencyKey); err != nil {
 		return AliasView{}, err
 	}
-	d, err := s.domain(ctx, p, in.DomainID)
+	domain, err := s.domain(ctx, principal, in.DomainID)
 	if err != nil {
 		return AliasView{}, err
 	}
@@ -631,15 +631,15 @@ func (s *Service) CreateAlias(ctx context.Context, p model.Principal, in CreateA
 	if err != nil {
 		return AliasView{}, err
 	}
-	self := address(local, d.Name)
+	self := address(local, domain.Name)
 	var created model.Alias
-	out, err := s.once.Run(ctx, p.OrgID, OperationCreateAlias, in.IdempotencyKey,
-		audit.RequestHash(append([]string{p.ActorID(), string(d.ID), local}, in.Targets...)...),
+	out, err := s.once.Run(ctx, principal.OrgID, OperationCreateAlias, in.IdempotencyKey,
+		audit.RequestHash(append([]string{principal.ActorID(), string(domain.ID), local}, in.Targets...)...),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			if err := requireEnabled(ctx, tx, p.OrgID, d.ID); err != nil {
+			if err := requireEnabled(ctx, tx, principal.OrgID, domain.ID); err != nil {
 				return "", nil, err
 			}
-			ts, err := s.targets(ctx, tx, p.OrgID, self, in.Targets)
+			ts, err := s.targets(ctx, tx, principal.OrgID, self, in.Targets)
 			if err != nil {
 				return "", nil, err
 			}
@@ -648,12 +648,12 @@ func (s *Service) CreateAlias(ctx context.Context, p model.Principal, in CreateA
 				return "", nil, fmt.Errorf("inbox: new id: %w", err)
 			}
 			created = model.Alias{
-				ID: model.NewAliasID(u), OrgID: p.OrgID, DomainID: d.ID, LocalPart: local, Targets: ts, CreatedAt: s.now(),
+				ID: model.NewAliasID(u), OrgID: principal.OrgID, DomainID: domain.ID, LocalPart: local, Targets: ts, CreatedAt: s.now(),
 			}
-			if err := tx.Inbox.CreateAlias(ctx, p.OrgID, created); err != nil {
+			if err := tx.Inbox.CreateAlias(ctx, principal.OrgID, created); err != nil {
 				return "", nil, addressTaken(fmt.Errorf("inbox: create alias: %w", err))
 			}
-			if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionAliasCreate}); err != nil {
+			if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionAliasCreate}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
 			return string(created.ID), nil, nil
@@ -662,11 +662,11 @@ func (s *Service) CreateAlias(ctx context.Context, p model.Principal, in CreateA
 		return AliasView{}, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if out.Replayed {
-		if created, err = s.replayAlias(ctx, d, local, out.ResourceID); err != nil {
+		if created, err = s.replayAlias(ctx, domain, local, out.ResourceID); err != nil {
 			return AliasView{}, err
 		}
 	}
-	return AliasView{Alias: created, Address: address(created.LocalPart, d.Name)}, nil
+	return AliasView{Alias: created, Address: address(created.LocalPart, domain.Name)}, nil
 }
 
 // aliasLocalPart validates an alias's local part and target count.
@@ -702,10 +702,10 @@ func (s *Service) ListAliases(ctx context.Context, p model.Principal, rawDomainI
 	if err != nil {
 		return model.Page[AliasView]{}, err
 	}
-	return s.listAliases(ctx, d, page)
+	return s.fetchAliasPage(ctx, d, page)
 }
 
-func (s *Service) listAliases(ctx context.Context, d model.Domain, page model.PageRequest) (model.Page[AliasView], error) {
+func (s *Service) fetchAliasPage(ctx context.Context, d model.Domain, page model.PageRequest) (model.Page[AliasView], error) {
 	res, err := s.d.Inbox.ListAliases(ctx, d.OrgID, d.ID, page)
 	if err != nil {
 		return model.Page[AliasView]{}, fmt.Errorf("inbox: list aliases: %w", err)
@@ -718,14 +718,14 @@ func (s *Service) listAliases(ctx context.Context, d model.Domain, page model.Pa
 }
 
 // DeleteAlias deletes an alias (inbox:write).
-func (s *Service) DeleteAlias(ctx context.Context, p model.Principal, rawDomainID, rawID, key string) error {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) DeleteAlias(ctx context.Context, principal model.Principal, rawDomainID, rawID, key string) error {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return err
 	}
 	if err := validateKey(key); err != nil {
 		return err
 	}
-	d, err := s.domain(ctx, p, rawDomainID)
+	d, err := s.domain(ctx, principal, rawDomainID)
 	if err != nil {
 		return err
 	}
@@ -733,11 +733,11 @@ func (s *Service) DeleteAlias(ctx context.Context, p model.Principal, rawDomainI
 	if err != nil {
 		return fmt.Errorf("inbox: %w", err)
 	}
-	return s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
-		if err := tx.Inbox.DeleteAlias(ctx, p.OrgID, d.ID, id); err != nil {
+	return s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
+		if err := tx.Inbox.DeleteAlias(ctx, principal.OrgID, d.ID, id); err != nil {
 			return fmt.Errorf("inbox: delete alias: %w", err)
 		}
-		_, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionAliasDelete})
+		_, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionAliasDelete})
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
 }
@@ -769,14 +769,14 @@ type CreatedRoute struct {
 // CreateRoute creates an inbound route (inbox:write). The URL is checked
 // and its host resolved before anything is stored; a replay with the same
 // key returns the same route and secret.
-func (s *Service) CreateRoute(ctx context.Context, p model.Principal, in CreateRouteInput) (CreatedRoute, error) {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) CreateRoute(ctx context.Context, principal model.Principal, in CreateRouteInput) (CreatedRoute, error) {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return CreatedRoute{}, err
 	}
 	if err := validateKey(in.IdempotencyKey); err != nil {
 		return CreatedRoute{}, err
 	}
-	d, err := s.domain(ctx, p, in.DomainID)
+	domain, err := s.domain(ctx, principal, in.DomainID)
 	if err != nil {
 		return CreatedRoute{}, err
 	}
@@ -795,11 +795,11 @@ func (s *Service) CreateRoute(ctx context.Context, p model.Principal, in CreateR
 		return CreatedRoute{}, err //nolint:wrapcheck // validation errors of the URL policy
 	}
 	var created CreatedRoute
-	out, err := s.once.Run(ctx, p.OrgID, OperationCreateRoute, in.IdempotencyKey,
-		audit.RequestHash(p.ActorID(), string(d.ID), pattern, rawURL, strconv.FormatBool(in.StripReplies)),
+	out, err := s.once.Run(ctx, principal.OrgID, OperationCreateRoute, in.IdempotencyKey,
+		audit.RequestHash(principal.ActorID(), string(domain.ID), pattern, rawURL, strconv.FormatBool(in.StripReplies)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			var err error
-			if created, err = s.createRoute(ctx, tx, p, d.ID, pattern, rawURL, in.StripReplies); err != nil {
+			if created, err = s.createRouteInTx(ctx, tx, principal, domain.ID, pattern, rawURL, in.StripReplies); err != nil {
 				return "", nil, err
 			}
 			return string(created.Route.ID), nil, nil
@@ -810,24 +810,24 @@ func (s *Service) CreateRoute(ctx context.Context, p model.Principal, in CreateR
 	if !out.Replayed {
 		return created, nil
 	}
-	r, err := s.d.Inbox.GetInboundRoute(ctx, p.OrgID, d.ID, model.InboundRouteID(out.ResourceID))
+	r, err := s.d.Inbox.GetInboundRoute(ctx, principal.OrgID, domain.ID, model.InboundRouteID(out.ResourceID))
 	if err != nil {
 		return CreatedRoute{}, fmt.Errorf("inbox: replay: %w", err)
 	}
-	secret, err := s.d.Keys.Decrypt(ctx, r.SecretSealed, model.InboundRouteSecretAAD(p.OrgID, r.ID))
+	secret, err := s.d.Keys.Decrypt(ctx, r.SecretSealed, model.InboundRouteSecretAAD(principal.OrgID, r.ID))
 	if err != nil {
 		return CreatedRoute{}, fmt.Errorf("inbox: opening the secret: %w", err)
 	}
 	return CreatedRoute{Route: r, Secret: string(secret)}, nil
 }
 
-func (s *Service) createRoute(ctx context.Context, tx ports.Stores, p model.Principal, domainID model.DomainID,
+func (s *Service) createRouteInTx(ctx context.Context, tx ports.Stores, principal model.Principal, domainID model.DomainID,
 	pattern, rawURL string, strip bool,
 ) (CreatedRoute, error) {
-	if err := requireEnabled(ctx, tx, p.OrgID, domainID); err != nil {
+	if err := requireEnabled(ctx, tx, principal.OrgID, domainID); err != nil {
 		return CreatedRoute{}, err
 	}
-	n, err := tx.Inbox.CountInboundRoutes(ctx, p.OrgID, domainID)
+	n, err := tx.Inbox.CountInboundRoutes(ctx, principal.OrgID, domainID)
 	if err != nil {
 		return CreatedRoute{}, fmt.Errorf("inbox: count routes: %w", err)
 	}
@@ -843,31 +843,31 @@ func (s *Service) createRoute(ctx context.Context, tx ports.Stores, p model.Prin
 		return CreatedRoute{}, fmt.Errorf("inbox: generating the secret: %w", err)
 	}
 	secret := webhook.SecretPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
-	r := model.InboundRoute{
-		ID: model.NewInboundRouteID(u), OrgID: p.OrgID, DomainID: domainID, Pattern: pattern, WebhookURL: rawURL,
+	route := model.InboundRoute{
+		ID: model.NewInboundRouteID(u), OrgID: principal.OrgID, DomainID: domainID, Pattern: pattern, WebhookURL: rawURL,
 		StripReplies: strip, CreatedAt: s.now(),
 	}
-	if r.SecretSealed, err = s.d.Keys.Encrypt(ctx, []byte(secret), model.InboundRouteSecretAAD(p.OrgID, r.ID)); err != nil {
+	if route.SecretSealed, err = s.d.Keys.Encrypt(ctx, []byte(secret), model.InboundRouteSecretAAD(principal.OrgID, route.ID)); err != nil {
 		return CreatedRoute{}, fmt.Errorf("inbox: sealing the secret: %w", err)
 	}
-	if err := tx.Inbox.CreateInboundRoute(ctx, p.OrgID, r); err != nil {
+	if err := tx.Inbox.CreateInboundRoute(ctx, principal.OrgID, route); err != nil {
 		if errors.Is(err, model.ErrConflict) {
 			return CreatedRoute{}, &model.RejectionError{Reason: reason.AlreadyExists, Message: "the domain already has a route with this pattern"}
 		}
 		return CreatedRoute{}, fmt.Errorf("inbox: create route: %w", err)
 	}
-	if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionRouteCreate}); err != nil {
+	if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionRouteCreate}); err != nil {
 		return CreatedRoute{}, err //nolint:wrapcheck // audit errors are already wrapped
 	}
-	return CreatedRoute{Route: r, Secret: secret}, nil
+	return CreatedRoute{Route: route, Secret: secret}, nil
 }
 
 // GetRoute returns a route without its secret (inbox:read).
-func (s *Service) GetRoute(ctx context.Context, p model.Principal, rawDomainID, rawID string) (model.InboundRoute, error) {
-	if err := requireScope(p, model.ScopeInboxRead); err != nil {
+func (s *Service) GetRoute(ctx context.Context, principal model.Principal, rawDomainID, rawID string) (model.InboundRoute, error) {
+	if err := requireScope(principal, model.ScopeInboxRead); err != nil {
 		return model.InboundRoute{}, err
 	}
-	d, err := s.domain(ctx, p, rawDomainID)
+	d, err := s.domain(ctx, principal, rawDomainID)
 	if err != nil {
 		return model.InboundRoute{}, err
 	}
@@ -875,7 +875,7 @@ func (s *Service) GetRoute(ctx context.Context, p model.Principal, rawDomainID, 
 	if err != nil {
 		return model.InboundRoute{}, fmt.Errorf("inbox: %w", err)
 	}
-	r, err := s.d.Inbox.GetInboundRoute(ctx, p.OrgID, d.ID, id)
+	r, err := s.d.Inbox.GetInboundRoute(ctx, principal.OrgID, d.ID, id)
 	if err != nil {
 		return model.InboundRoute{}, fmt.Errorf("inbox: get route: %w", err)
 	}
@@ -899,14 +899,14 @@ func (s *Service) ListRoutes(ctx context.Context, p model.Principal, rawDomainID
 }
 
 // DeleteRoute deletes a route (inbox:write).
-func (s *Service) DeleteRoute(ctx context.Context, p model.Principal, rawDomainID, rawID, key string) error {
-	if err := requireScope(p, model.ScopeInboxWrite); err != nil {
+func (s *Service) DeleteRoute(ctx context.Context, principal model.Principal, rawDomainID, rawID, key string) error {
+	if err := requireScope(principal, model.ScopeInboxWrite); err != nil {
 		return err
 	}
 	if err := validateKey(key); err != nil {
 		return err
 	}
-	d, err := s.domain(ctx, p, rawDomainID)
+	d, err := s.domain(ctx, principal, rawDomainID)
 	if err != nil {
 		return err
 	}
@@ -914,11 +914,11 @@ func (s *Service) DeleteRoute(ctx context.Context, p model.Principal, rawDomainI
 	if err != nil {
 		return fmt.Errorf("inbox: %w", err)
 	}
-	return s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
-		if err := tx.Inbox.DeleteInboundRoute(ctx, p.OrgID, d.ID, id); err != nil {
+	return s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
+		if err := tx.Inbox.DeleteInboundRoute(ctx, principal.OrgID, d.ID, id); err != nil {
 			return fmt.Errorf("inbox: delete route: %w", err)
 		}
-		_, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionRouteDelete})
+		_, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionRouteDelete})
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
 }

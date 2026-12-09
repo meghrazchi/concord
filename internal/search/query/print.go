@@ -8,10 +8,10 @@ import (
 // render prints n; grouped is true where an Or must be parenthesised
 // (inside And or Not).
 func render(n Node, grouped bool) string {
-	switch x := n.(type) {
+	switch node := n.(type) {
 	case And:
-		parts := make([]string, len(x.Nodes))
-		for i, c := range x.Nodes {
+		parts := make([]string, len(node.Nodes))
+		for i, c := range node.Nodes {
 			parts[i] = render(c, true)
 		}
 		s := strings.Join(parts, " ")
@@ -22,8 +22,8 @@ func render(n Node, grouped bool) string {
 		}
 		return s
 	case Or:
-		parts := make([]string, len(x.Nodes))
-		for i, c := range x.Nodes {
+		parts := make([]string, len(node.Nodes))
+		for i, c := range node.Nodes {
 			parts[i] = render(c, false)
 		}
 		s := strings.Join(parts, " OR ")
@@ -32,38 +32,38 @@ func render(n Node, grouped bool) string {
 		}
 		return s
 	case Not:
-		return "-" + render(x.Node, true)
+		return "-" + render(node.Node, true)
 	default:
 		return renderLeaf(n)
 	}
 }
 
 func renderLeaf(n Node) string {
-	switch x := n.(type) {
+	switch node := n.(type) {
 	case Text:
-		if x.Phrase {
-			return quote(x.Value)
+		if node.Phrase {
+			return quote(node.Value)
 		}
-		return x.Value
+		return node.Value
 	case Party:
-		return x.Role.String() + ":" + fieldValue(x.Value)
+		return node.Role.String() + ":" + fieldValue(node.Value)
 	case Subject:
-		return "subject:" + fieldValue(x.Value)
+		return "subject:" + fieldValue(node.Value)
 	case Attachment:
-		if x.Type == "" {
+		if node.Type == "" {
 			return "has:attachment"
 		}
-		return "type:" + x.Type
+		return "type:" + node.Type
 	case Folder:
-		return "in:" + x.Name
+		return "in:" + node.Name
 	case Tag:
-		return "tag:" + x.Name
+		return "tag:" + node.Name
 	case Flag:
-		return renderFlag(x)
+		return renderFlag(node)
 	case Date:
-		return pick(x.Before, "before:", "after:") + x.Day.Format(time.DateOnly)
+		return pick(node.Before, "before:", "after:") + node.Day.Format(time.DateOnly)
 	case Size:
-		return pick(x.Larger, "larger:", "smaller:") + formatSize(x.Bytes)
+		return pick(node.Larger, "larger:", "smaller:") + formatSize(node.Bytes)
 	default:
 		return ""
 	}

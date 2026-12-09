@@ -29,22 +29,22 @@ func ids(tb testing.TB, n byte) (model.OrgID, model.MessageID) {
 
 func TestRoundTrip(t *testing.T) {
 	t.Parallel()
-	c, err := verp.New(secretA)
+	codec, err := verp.New(secretA)
 	require.NoError(t, err)
 	org, msg := ids(t, 1)
 	for _, idx := range []int{0, 1, 49, 255} {
 		tok := verp.Token{OrgID: org, MessageID: msg, Recipient: idx}
-		addr, err := c.Address(tok, "bounce.example.com")
+		addr, err := codec.Address(tok, "bounce.example.com")
 		require.NoError(t, err)
 		local, _, _ := strings.Cut(addr, "@")
 		assert.Len(t, local, verp.LocalPartLen)
 		assert.LessOrEqual(t, len(local), 64, "RFC 5321 local-part limit")
 		assert.Equal(t, strings.ToLower(local), local)
-		got, err := c.Decode(addr)
+		got, err := codec.Decode(addr)
 		require.NoError(t, err)
 		assert.Equal(t, tok, got)
 		// Receivers may fold the case of the local part.
-		got, err = c.Decode(strings.ToUpper(local))
+		got, err = codec.Decode(strings.ToUpper(local))
 		require.NoError(t, err)
 		assert.Equal(t, tok, got)
 	}
@@ -69,12 +69,12 @@ func TestRotation(t *testing.T) {
 
 func TestDecodeRejects(t *testing.T) {
 	t.Parallel()
-	c, err := verp.New(secretA)
+	codec, err := verp.New(secretA)
 	require.NoError(t, err)
 	other, err := verp.New(secretB)
 	require.NoError(t, err)
 	org, msg := ids(t, 3)
-	good, err := c.LocalPart(verp.Token{OrgID: org, MessageID: msg, Recipient: 1})
+	good, err := codec.LocalPart(verp.Token{OrgID: org, MessageID: msg, Recipient: 1})
 	require.NoError(t, err)
 	forged, err := other.LocalPart(verp.Token{OrgID: org, MessageID: msg, Recipient: 1})
 	require.NoError(t, err)
@@ -93,7 +93,7 @@ func TestDecodeRejects(t *testing.T) {
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := c.Decode(in)
+			_, err := codec.Decode(in)
 			require.ErrorIs(t, err, verp.ErrInvalid)
 			require.ErrorIs(t, err, model.ErrInvalid)
 		})
@@ -102,7 +102,7 @@ func TestDecodeRejects(t *testing.T) {
 
 func TestEncodeRejects(t *testing.T) {
 	t.Parallel()
-	c, err := verp.New(secretA)
+	codec, err := verp.New(secretA)
 	require.NoError(t, err)
 	org, msg := ids(t, 4)
 	for name, tok := range map[string]verp.Token{
@@ -111,9 +111,9 @@ func TestEncodeRejects(t *testing.T) {
 		"negative":     {OrgID: org, MessageID: msg, Recipient: -1},
 		"out of range": {OrgID: org, MessageID: msg, Recipient: verp.MaxRecipients},
 	} {
-		_, err := c.LocalPart(tok)
+		_, err := codec.LocalPart(tok)
 		require.ErrorIs(t, err, model.ErrInvalid, name)
-		_, err = c.Address(tok, "d")
+		_, err = codec.Address(tok, "d")
 		require.ErrorIs(t, err, model.ErrInvalid, name)
 	}
 }
@@ -135,23 +135,23 @@ func TestNewRejects(t *testing.T) {
 // re-encodes to the same (lower-case) local part, and that encoding any
 // token round-trips.
 func FuzzDecode(f *testing.F) {
-	c, err := verp.New(secretA)
+	codec, err := verp.New(secretA)
 	require.NoError(f, err)
 	org, msg := ids(f, 5)
-	good, err := c.LocalPart(verp.Token{OrgID: org, MessageID: msg, Recipient: 7})
+	good, err := codec.LocalPart(verp.Token{OrgID: org, MessageID: msg, Recipient: 7})
 	require.NoError(f, err)
 	f.Add(good, []byte{}, byte(0))
 	f.Add(good+"@bounce.example.com", []byte{1, 2}, byte(9))
 	f.Add("b", []byte{}, byte(255))
 	f.Add(strings.Repeat("a", verp.LocalPartLen), []byte(nil), byte(1))
 	f.Fuzz(func(t *testing.T, in string, seed []byte, idx byte) {
-		tok, err := c.Decode(in)
+		tok, err := codec.Decode(in)
 		if err == nil {
 			local := in
 			if at := strings.LastIndexByte(in, '@'); at >= 0 {
 				local = in[:at]
 			}
-			again, err := c.LocalPart(tok)
+			again, err := codec.LocalPart(tok)
 			require.NoError(t, err)
 			require.Equal(t, strings.ToLower(local), again)
 		}
@@ -159,9 +159,9 @@ func FuzzDecode(f *testing.F) {
 		copy(o[:], seed)
 		copy(m[:], in)
 		want := verp.Token{OrgID: model.NewOrgID(o), MessageID: model.NewMessageID(m), Recipient: int(idx)}
-		lp, err := c.LocalPart(want)
+		lp, err := codec.LocalPart(want)
 		require.NoError(t, err)
-		got, err := c.Decode(lp)
+		got, err := codec.Decode(lp)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	})
