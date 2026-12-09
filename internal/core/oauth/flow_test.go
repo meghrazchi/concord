@@ -591,3 +591,35 @@ func TestRunStopsOnCancel(t *testing.T) {
 	}
 	assert.Contains(t, f.logs.String(), "oauth purge failed")
 }
+
+// TestRedirectableRefusalsCarryTheVerifiedRedirectURI: the adapter sends a
+// redirectable refusal to the redirect URI the core matched against the
+// client's registration, so it never has to trust the request's.
+func TestRedirectableRefusalsCarryTheVerifiedRedirectURI(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	client := fixture.register(t, redirect, loopback)
+	bob := "sess-bob@example.test"
+
+	badResponseType := authReq(client, "send:tx")
+	badResponseType.ResponseType = "token"
+	_, err := fixture.svc.StartAuthorization(ctx, fixture.c, bob, badResponseType)
+	requireCode(t, err, ErrUnsupportedResponseType, true)
+	assert.Equal(t, redirect, redirectURIOf(err), "validate")
+
+	_, err = fixture.svc.StartAuthorization(ctx, fixture.c, "sess-dave@example.test", authReq(client, ""))
+	requireCode(t, err, ErrAccessDenied, true)
+	assert.Equal(t, redirect, redirectURIOf(err), "after validate")
+
+	loopbackPort := authReq(client, "send:tx")
+	loopbackPort.RedirectURI = "http://127.0.0.1:49152/callback"
+	_, err = fixture.svc.Authorize(ctx, fixture.c, bob, Decision{Request: loopbackPort, OrgID: "", Scopes: []string{"send:tx"}})
+	requireCode(t, err, ErrAccessDenied, true)
+	assert.Equal(t, "http://127.0.0.1:49152/callback", redirectURIOf(err), "the matched loopback URI with its port")
+
+	unregistered := authReq(client, "send:tx")
+	unregistered.RedirectURI = "https://attacker.example/cb"
+	_, err = fixture.svc.StartAuthorization(ctx, fixture.c, bob, unregistered)
+	requireCode(t, err, ErrInvalidRequest, false)
+}

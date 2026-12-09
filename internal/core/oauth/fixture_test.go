@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -228,4 +229,16 @@ func requireCode(t *testing.T, err error, code string, redirect bool) {
 	require.True(t, ok, "not an OAuth refusal: %v", err)
 	assert.Equal(t, code, got, "%v", err)
 	assert.Equal(t, redirect, red, "redirect of %v", err)
+	if !redirect {
+		assert.Empty(t, redirectURIOf(err), "a refusal that is not redirected names no redirect URI")
+	}
+}
+
+// redirectURIOf returns the verified redirect URI an OAuth refusal carries.
+func redirectURIOf(err error) string {
+	var rej *model.RejectionError
+	if !errors.As(err, &rej) {
+		return ""
+	}
+	return rej.Metadata[MetaRedirectURI]
 }

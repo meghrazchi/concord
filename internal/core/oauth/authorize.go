@@ -45,7 +45,7 @@ type validRequest struct {
 
 // validate checks req in the order RFC 6749 §4.1.2.1 requires: errors about
 // the client or redirect URI are never redirected; the rest are.
-func (s *Service) validate(ctx context.Context, req AuthorizationRequest) (validRequest, error) {
+func (s *Service) validate(ctx context.Context, req AuthorizationRequest) (_ validRequest, err error) {
 	id, err := model.ParseOAuthClientID(req.ClientID)
 	if err != nil {
 		return validRequest{}, oauthError(ErrInvalidRequest, "client_id is missing or unknown", false)
@@ -60,6 +60,7 @@ func (s *Service) validate(ctx context.Context, req AuthorizationRequest) (valid
 	if !ok {
 		return validRequest{}, oauthError(ErrInvalidRequest, "redirect_uri is missing or not registered for this client", false)
 	}
+	defer func() { err = withRedirectURI(err, redirect) }()
 	if req.ResponseType != "code" {
 		return validRequest{}, oauthError(ErrUnsupportedResponseType, "response_type must be code", true)
 	}
@@ -165,11 +166,12 @@ func (s *Service) orgName(ctx context.Context, org model.OrgID) string {
 // user of sessionToken and returns what the consent screen shows. Errors:
 // model.ErrUnauthenticated without a live session (the adapter sends the
 // user to sign in); OAuth refusals (Code tells whether to redirect).
-func (s *Service) StartAuthorization(ctx context.Context, _ identity.Client, sessionToken string, req AuthorizationRequest) (Consent, error) {
+func (s *Service) StartAuthorization(ctx context.Context, _ identity.Client, sessionToken string, req AuthorizationRequest) (_ Consent, err error) {
 	validated, err := s.validate(ctx, req)
 	if err != nil {
 		return Consent{}, err
 	}
+	defer func() { err = withRedirectURI(err, validated.redirectURI) }()
 	cur, err := s.signedIn(ctx, sessionToken)
 	if err != nil {
 		return Consent{}, err
@@ -205,11 +207,12 @@ type Decision struct {
 // authorization code bound to the client, redirect URI, PKCE challenge,
 // user, organization, scopes and resource. Every check of
 // StartAuthorization runs again, so a forged form gains nothing.
-func (s *Service) Authorize(ctx context.Context, caller identity.Client, sessionToken string, decision Decision) (string, error) {
+func (s *Service) Authorize(ctx context.Context, caller identity.Client, sessionToken string, decision Decision) (_ string, err error) {
 	validated, err := s.validate(ctx, decision.Request)
 	if err != nil {
 		return "", err
 	}
+	defer func() { err = withRedirectURI(err, validated.redirectURI) }()
 	cur, err := s.signedIn(ctx, sessionToken)
 	if err != nil {
 		return "", err
