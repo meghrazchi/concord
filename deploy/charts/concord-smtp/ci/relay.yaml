@@ -1,0 +1,8 @@
+# Renders the mailbox relay (relay.enabled), which is off by default
+# (scripts/helm-lint.sh renders every ci/ values file).
+relay:
+  enabled: true
+  allowedClients:
+    - spiffe://concord.example/ns/mail/sa/stalwart
+  allowedFrom:
+    - cidr: 10.0.2.0/24

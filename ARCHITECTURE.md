@@ -140,7 +140,7 @@ sequenceDiagram
 
 As built today (`CONCORD_DISPATCH_DRIVER=nats`), the publish goes through the transactional outbox relay, and the worker asks the core to deliver each entry with `DeliveryService.DeliverMessage`; the core DKIM-signs and hands the message to its transport (`CONCORD_TRANSPORT_DRIVER`: SMTP to `CONCORD_RELAY_ADDR`, or KumoMTA's injection API with a signed VERP return path), so DKIM keys stay in the core ([OPERATIONS.md](./docs/OPERATIONS.md#delivery-queue)). KumoMTA's log hook posts its results to `concord-worker`, which relays them with `DeliveryEventService.RecordDeliveryResults`; both service-only RPCs accept only `CONCORD_WORKER_TOKEN`.
 
-**SMTP submission (apps, devices, webmail)**: `client → concord-smtp :587 (STARTTLS, AUTH) → stream DATA → core.SubmitMessage → same policy + queue → SMTP reply code from core`. Stalwart relays mailbox-user mail via `:2525` mTLS into the same path ([ADR-015](./docs/adr/ADR-015-transactional-smtp-submission-service.md)).
+**SMTP submission (apps, devices, webmail)**: `client → concord-smtp :587 (STARTTLS, AUTH) → stream DATA → core.SubmitMessage → same policy + queue → SMTP reply code from core`. Stalwart relays mailbox-user mail via `:2525` (implicit TLS, client certificate allow-list) to `core.RelayMessage`, which resolves the sender to its mailbox, checks the `From:` against the mailbox and its aliases, and then takes the same path ([ADR-015](./docs/adr/ADR-015-transactional-smtp-submission-service.md)).
 
 **Inbound mail**: `Internet MTA → Stalwart MX :25 (SPF/DKIM/DMARC/ARC, spam filter, ClamAV) → store mailbox → hook → concord-inbox → core.RecordInbound → search index + parse-route webhook`.
 

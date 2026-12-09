@@ -36,6 +36,57 @@ ports:
 # Admin listener (/livez /readyz /metrics). Never exposed by the Service.
 adminPort: 9090
 
+# Mailbox relay (docs/SMTP.md §9): the in-cluster listener on which Stalwart
+# relays the outbound mail of mailbox users. Off by default.
+#
+# It is deliberately not in `ports`: that list is the public NodePort
+# Service behind the submission load balancer. The relay is served only by
+# its own ClusterIP Service (<release>-relay) and only the pods in
+# `allowedFrom` may connect (its own NetworkPolicy). Implicit TLS with a
+# required client certificate: the client must chain to the internal CA
+# bundle and carry one of `allowedClients`. The pods authenticate to the
+# core's MailboxRelayService with the relay service token (OpenBao
+# concord/shared/service-tokens key relay, the same value as the core's
+# CONCORD_RELAY_TOKEN).
+#
+# `enabled` also sets CONCORD_SMTP_RELAY_ADDR, _TLS_CERT_FILE, _TLS_KEY_FILE,
+# _CLIENT_CA_FILE and _ALLOWED_CLIENTS and CONCORD_RELAY_TOKEN; do not set
+# them in `env`. CONCORD_SMTP_RELAY_MAX_CONNECTIONS (default 200) may be set
+# there.
+relay:
+  enabled: false
+  # Port of the ClusterIP Service, and the port the container listens on.
+  port: 2525
+  containerPort: 2525
+  # Client identities allowed to relay: SPIFFE IDs (URI SAN) or DNS names
+  # (DNS SAN) of the client certificates, for example
+  # spiffe://concord.example/ns/mail/sa/stalwart. Required when enabled.
+  allowedClients: []
+  # Peers that may connect to the relay port ({app, namespace, labels,
+  # cidr}, as networkPolicy.ingressFrom): the Stalwart pods, and nothing
+  # else. Stalwart runs with hostNetwork on the mail nodes, so its source
+  # is the mail nodes' subnet (cidr). Required when enabled.
+  allowedFrom: []
+  # The relay's own certificate, requested from cert-manager for the
+  # Service's in-cluster names (<release>-relay, .<namespace>.svc and
+  # .<namespace>.svc.cluster.local). Stalwart verifies it against the
+  # internal CA.
+  tls:
+    secretName: concord-smtp-relay-tls
+    certificate:
+      issuerRef:
+        kind: ClusterIssuer
+        name: concord-internal
+  # Bundle of the CAs that issue client certificates: the internal CA that
+  # trustInternalCA mounts (trust-manager's concord-internal-ca, key ca.crt).
+  # Stalwart's client certificate must come from that CA.
+  clientCAFile: /etc/concord/ca/ca.crt
+  # Service token the pods present to the core, synced from OpenBao.
+  token:
+    secretName: concord-smtp-relay-token
+    remoteKey: concord/shared/service-tokens
+    key: relay
+
 # Plain environment variables; secrets are refused here. Every variable
 # cmd/smtp reads is set or documented below (scripts/check-env-wiring.sh).
 env:
@@ -75,6 +126,11 @@ env:
   # with deploy/infra. Empty turns PROXY parsing off.
   # CONCORD_SMTP_PROXY_TRUSTED_CIDRS: 10.0.1.253/32
   # CONCORD_SMTP_PROXY_HEADER_TIMEOUT: 5s
+  # Mailbox relay (docs/SMTP.md §9): set by `relay.enabled` above, never
+  # here. CONCORD_SMTP_RELAY_ADDR, CONCORD_SMTP_RELAY_TLS_CERT_FILE,
+  # CONCORD_SMTP_RELAY_TLS_KEY_FILE, CONCORD_SMTP_RELAY_CLIENT_CA_FILE,
+  # CONCORD_SMTP_RELAY_ALLOWED_CLIENTS and CONCORD_RELAY_TOKEN come from it.
+  # CONCORD_SMTP_RELAY_MAX_CONNECTIONS: "200"
 
 # TLS certificate Secret (keys tls.crt and tls.key), mounted read-only at
 # /certs. With certificate.enabled the chart requests it from cert-manager

@@ -268,6 +268,13 @@ secretEnv:
   CONCORD_INBOX_TOKEN:
     secretName: concord-core-service-tokens
     key: inbox
+  # MailboxRelayService token of concord-smtp's mailbox relay (docs/SMTP.md
+  # §9; the same OpenBao value as the concord-smtp chart's relay.token).
+  # Enable it with the relay, in the same pull request that adds the key
+  # `relay: relay` to concord-core-service-tokens below and the OpenBao value:
+  # CONCORD_RELAY_TOKEN:
+  #   secretName: concord-core-service-tokens
+  #   key: relay
   # Signed VERP return paths (newest first; docs/OPERATIONS.md).
   CONCORD_VERP_SECRETS:
     secretName: concord-core-keyrings
