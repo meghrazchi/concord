@@ -107,21 +107,21 @@ func TestNewWarmupValidates(t *testing.T) {
 
 func TestWarmupCaps(t *testing.T) {
 	t.Parallel()
-	f := newWarmup(t)
-	c, limited := f.dailyCap(t, model.PoolTx)
+	fixture := newWarmup(t)
+	c, limited := fixture.dailyCap(t, model.PoolTx)
 	assert.True(t, limited)
 	assert.Equal(t, 20, c, "two warming IPs at stage 0")
-	_, limited = f.dailyCap(t, model.PoolMkt)
+	_, limited = fixture.dailyCap(t, model.PoolMkt)
 	assert.False(t, limited, "a pool with a warm IP is shaped by KumoMTA")
-	c, limited = f.dailyCap(t, model.PoolProbation)
+	c, limited = fixture.dailyCap(t, model.PoolProbation)
 	assert.True(t, limited)
 	assert.Zero(t, c, "no IP of the pool may send")
-	_, limited = f.dailyCap(t, "ded_org_01JE5Z3W3Q8V7K2N4M6P8R0T2V")
+	_, limited = fixture.dailyCap(t, "ded_org_01JE5Z3W3Q8V7K2N4M6P8R0T2V")
 	assert.False(t, limited, "unmanaged pool")
-	ip := f.ip(t, "192.0.2.10")
-	assert.Equal(t, t0, ip.WarmupStartedAt)
-	assert.Equal(t, model.Day(t0), ip.StageDay)
-	assert.Equal(t, 3, f.ip(t, "192.0.2.20").WarmupStage)
+	ip := fixture.ip(t, "192.0.2.10")
+	assert.Equal(t, startTime, ip.WarmupStartedAt)
+	assert.Equal(t, model.Day(startTime), ip.StageDay)
+	assert.Equal(t, 3, fixture.ip(t, "192.0.2.20").WarmupStage)
 }
 
 func dayOutcomes(t *testing.T, f *warmFixture, c model.OutcomeCounts) {
@@ -146,25 +146,25 @@ func TestWarmupDecisions(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newWarmup(t)
+			fixture := newWarmup(t)
 			ctx := t.Context()
-			dayOutcomes(t, f, tc.day)
-			n, err := f.w.Decide(ctx)
+			dayOutcomes(t, fixture, tc.day)
+			n, err := fixture.w.Decide(ctx)
 			require.NoError(t, err)
 			assert.Zero(t, n, "today was not judged yet")
 
-			f.clk.Advance(14 * time.Hour) // the next UTC day
-			n, err = f.w.Decide(ctx)
+			fixture.clk.Advance(14 * time.Hour) // the next UTC day
+			n, err = fixture.w.Decide(ctx)
 			require.NoError(t, err)
 			assert.Equal(t, 2, n)
-			ip := f.ip(t, "192.0.2.10")
+			ip := fixture.ip(t, "192.0.2.10")
 			assert.Equal(t, tc.stage, ip.WarmupStage)
-			d, ok := f.db.WarmupHistory(ip.ID, model.Day(f.clk.Now()).Unix())
+			d, ok := fixture.db.WarmupHistory(ip.ID, model.Day(fixture.clk.Now()).Unix())
 			require.True(t, ok)
 			assert.Equal(t, tc.verdict, d.Verdict)
 			assert.Equal(t, tc.day, d.Outcomes)
 
-			n, err = f.w.Decide(ctx)
+			n, err = fixture.w.Decide(ctx)
 			require.NoError(t, err)
 			assert.Zero(t, n, "one decision per day")
 		})
@@ -173,13 +173,13 @@ func TestWarmupDecisions(t *testing.T) {
 
 func TestWarmupCompletes(t *testing.T) {
 	t.Parallel()
-	f := newWarmup(t)
+	fixture := newWarmup(t)
 	for day := range 3 {
-		dayOutcomes(t, f, bounces(1000, 0))
-		f.clk.Advance(24 * time.Hour)
-		_, err := f.w.Decide(t.Context())
+		dayOutcomes(t, fixture, bounces(1000, 0))
+		fixture.clk.Advance(24 * time.Hour)
+		_, err := fixture.w.Decide(t.Context())
 		require.NoError(t, err)
-		c, limited := f.dailyCap(t, model.PoolTx)
+		c, limited := fixture.dailyCap(t, model.PoolTx)
 		if day < 2 {
 			assert.True(t, limited)
 			assert.Equal(t, 2*[]int{20, 40}[day], c)
@@ -187,7 +187,7 @@ func TestWarmupCompletes(t *testing.T) {
 			assert.False(t, limited, "warm after the last stage")
 		}
 	}
-	assert.Equal(t, model.EgressActive, f.ip(t, "192.0.2.10").Status)
+	assert.Equal(t, model.EgressActive, fixture.ip(t, "192.0.2.10").Status)
 }
 
 func TestWarmupBacksOff(t *testing.T) {
@@ -207,46 +207,46 @@ func TestWarmupBacksOff(t *testing.T) {
 
 func TestWarmupSync(t *testing.T) {
 	t.Parallel()
-	f := newWarmup(t)
+	fixture := newWarmup(t)
 	ctx := t.Context()
 	declared, _, err := reputation.ParseInventory(strings.NewReader(inventoryJSON))
 	require.NoError(t, err)
-	require.NoError(t, f.w.Sync(ctx, declared), "idempotent")
-	before := f.ip(t, "192.0.2.10")
+	require.NoError(t, fixture.w.Sync(ctx, declared), "idempotent")
+	before := fixture.ip(t, "192.0.2.10")
 
 	// Drop one IP, pause one, resume the paused one as warming.
 	next := []model.EgressIP{declared[0], declared[2], declared[3]}
 	next[0].Status = model.EgressPaused
 	next[2].Status = model.EgressWarming
-	f.clk.Advance(time.Hour)
-	require.NoError(t, f.w.Sync(ctx, next))
-	assert.Equal(t, model.EgressPaused, f.ip(t, "192.0.2.10").Status)
-	assert.Equal(t, before.ID, f.ip(t, "192.0.2.10").ID)
-	assert.Equal(t, model.EgressRetired, f.ip(t, "192.0.2.11").Status)
-	pr := f.ip(t, "2001:db8::30")
+	fixture.clk.Advance(time.Hour)
+	require.NoError(t, fixture.w.Sync(ctx, next))
+	assert.Equal(t, model.EgressPaused, fixture.ip(t, "192.0.2.10").Status)
+	assert.Equal(t, before.ID, fixture.ip(t, "192.0.2.10").ID)
+	assert.Equal(t, model.EgressRetired, fixture.ip(t, "192.0.2.11").Status)
+	pr := fixture.ip(t, "2001:db8::30")
 	assert.Equal(t, model.EgressWarming, pr.Status)
-	assert.Equal(t, f.clk.Now(), pr.WarmupStartedAt)
+	assert.Equal(t, fixture.clk.Now(), pr.WarmupStartedAt)
 
 	// Resuming continues the warmup where it was.
 	next[0].Status = model.EgressWarming
-	require.NoError(t, f.w.Sync(ctx, next))
-	assert.Equal(t, model.EgressWarming, f.ip(t, "192.0.2.10").Status)
-	assert.Equal(t, before.WarmupStartedAt, f.ip(t, "192.0.2.10").WarmupStartedAt)
+	require.NoError(t, fixture.w.Sync(ctx, next))
+	assert.Equal(t, model.EgressWarming, fixture.ip(t, "192.0.2.10").Status)
+	assert.Equal(t, before.WarmupStartedAt, fixture.ip(t, "192.0.2.10").WarmupStartedAt)
 
 	// A warm IP declared warming stays active; one declared active is warm.
 	next[1].Status = model.EgressWarming
 	next[0].Status = model.EgressActive
-	require.NoError(t, f.w.Sync(ctx, next))
-	assert.Equal(t, model.EgressActive, f.ip(t, "192.0.2.20").Status)
-	assert.Equal(t, model.EgressActive, f.ip(t, "192.0.2.10").Status)
-	assert.Equal(t, 3, f.ip(t, "192.0.2.10").WarmupStage)
+	require.NoError(t, fixture.w.Sync(ctx, next))
+	assert.Equal(t, model.EgressActive, fixture.ip(t, "192.0.2.20").Status)
+	assert.Equal(t, model.EgressActive, fixture.ip(t, "192.0.2.10").Status)
+	assert.Equal(t, 3, fixture.ip(t, "192.0.2.10").WarmupStage)
 
 	// A paused warm IP resumed as warming is active again.
 	next[0].Status = model.EgressPaused
-	require.NoError(t, f.w.Sync(ctx, next))
+	require.NoError(t, fixture.w.Sync(ctx, next))
 	next[0].Status = model.EgressWarming
-	require.NoError(t, f.w.Sync(ctx, next))
-	assert.Equal(t, model.EgressActive, f.ip(t, "192.0.2.10").Status)
+	require.NoError(t, fixture.w.Sync(ctx, next))
+	assert.Equal(t, model.EgressActive, fixture.ip(t, "192.0.2.10").Status)
 }
 
 // flakyEgress fails chosen calls of an egress store.
@@ -321,22 +321,22 @@ func TestWarmupKeepsStaleSnapshot(t *testing.T) {
 
 func TestWarmupWriteFailures(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ips, schedule, err := reputation.ParseInventory(strings.NewReader(inventoryJSON))
 	require.NoError(t, err)
-	eg := &flakyEgress{EgressStore: f.db, failPut: true}
-	w, err := reputation.NewWarmup(eg, f.svc, schedule)
+	eg := &flakyEgress{EgressStore: fixture.db, failPut: true}
+	warmup, err := reputation.NewWarmup(eg, fixture.svc, schedule)
 	require.NoError(t, err)
-	require.ErrorIs(t, w.Sync(t.Context(), ips), model.ErrUnavailable)
+	require.ErrorIs(t, warmup.Sync(t.Context(), ips), model.ErrUnavailable)
 
 	eg.failPut = false
-	require.NoError(t, w.Sync(t.Context(), ips))
+	require.NoError(t, warmup.Sync(t.Context(), ips))
 	eg.failPut = true
-	require.ErrorIs(t, w.Sync(t.Context(), ips[:1]), model.ErrUnavailable, "retiring fails too")
+	require.ErrorIs(t, warmup.Sync(t.Context(), ips[:1]), model.ErrUnavailable, "retiring fails too")
 
 	eg.failDecide = true
-	f.clk.Advance(24 * time.Hour)
-	n, err := w.Decide(t.Context())
+	fixture.clk.Advance(24 * time.Hour)
+	n, err := warmup.Decide(t.Context())
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Zero(t, n)
 }

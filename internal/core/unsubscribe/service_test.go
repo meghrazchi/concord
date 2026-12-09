@@ -34,7 +34,7 @@ const (
 	cred  model.CredentialID = "key_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
 )
 
-var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+var startTime = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 
 type fixture struct {
 	store  *memory.Store
@@ -49,28 +49,28 @@ type fixture struct {
 func newFixture(t *testing.T, wrap func(*memory.Store) ports.Transactor) *fixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &fixture{store: memory.New(), codec: codec(t, secretA), logs: &bytes.Buffer{}, reader: sdkmetric.NewManualReader()}
-	require.NoError(t, f.store.CreateOrganization(ctx, model.Organization{ID: orgA, Slug: "a", CreatedAt: t0}))
-	require.NoError(t, f.store.CreateOrganization(ctx, model.Organization{ID: orgB, Slug: "b", CreatedAt: t0}))
-	require.NoError(t, f.store.CreateDomain(ctx, orgA, model.Domain{ID: domA, OrgID: orgA, Name: "acme.test", Status: model.DomainActive, CreatedAt: t0}))
-	m := model.Message{ID: msgA, OrgID: orgA, DomainID: domA, CredentialID: cred, Stream: model.StreamMarketing, Source: model.SourceREST, From: "news@acme.test", CreatedAt: t0}
+	fixture := &fixture{store: memory.New(), codec: codec(t, secretA), logs: &bytes.Buffer{}, reader: sdkmetric.NewManualReader()}
+	require.NoError(t, fixture.store.CreateOrganization(ctx, model.Organization{ID: orgA, Slug: "a", CreatedAt: startTime}))
+	require.NoError(t, fixture.store.CreateOrganization(ctx, model.Organization{ID: orgB, Slug: "b", CreatedAt: startTime}))
+	require.NoError(t, fixture.store.CreateDomain(ctx, orgA, model.Domain{ID: domA, OrgID: orgA, Name: "acme.test", Status: model.DomainActive, CreatedAt: startTime}))
+	m := model.Message{ID: msgA, OrgID: orgA, DomainID: domA, CredentialID: cred, Stream: model.StreamMarketing, Source: model.SourceREST, From: "news@acme.test", CreatedAt: startTime}
 	for _, r := range []string{"ana@example.org", "bo@example.org"} {
-		m.Recipients = append(m.Recipients, model.Recipient{Email: r, Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: t0})
+		m.Recipients = append(m.Recipients, model.Recipient{Email: r, Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: startTime})
 	}
-	require.NoError(t, f.store.CreateMessage(ctx, orgA, m))
-	var tx ports.Transactor = f.store
+	require.NoError(t, fixture.store.CreateMessage(ctx, orgA, m))
+	var tx ports.Transactor = fixture.store
 	if wrap != nil {
-		tx = wrap(f.store)
+		tx = wrap(fixture.store)
 	}
-	clk := clock.NewManual(t0)
+	clk := clock.NewManual(startTime)
 	ids := idgen.New(clk)
 	svc, err := unsubscribe.NewService(unsubscribe.Deps{
-		Tx: tx, Codec: f.codec, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
-		Logger: slog.New(slog.NewJSONHandler(f.logs, nil)), Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(f.reader)).Meter("t"),
+		Tx: tx, Codec: fixture.codec, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
+		Logger: slog.New(slog.NewJSONHandler(fixture.logs, nil)), Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(fixture.reader)).Meter("t"),
 	})
 	require.NoError(t, err)
-	f.svc = svc
-	return f
+	fixture.svc = svc
+	return fixture
 }
 
 func (f *fixture) token(t *testing.T, org model.OrgID, msg model.MessageID, idx int, s model.Stream) string {
@@ -110,31 +110,31 @@ func (f *fixture) counts(t *testing.T) map[string]int64 {
 
 func TestUnsubscribeRecordsOnce(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, nil)
+	fixture := newFixture(t, nil)
 	ctx := t.Context()
-	tok := f.token(t, orgA, msgA, 1, model.StreamMarketing)
+	tok := fixture.token(t, orgA, msgA, 1, model.StreamMarketing)
 
-	require.NoError(t, f.svc.Check(ctx, tok))
-	_, err := f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamMarketing)
+	require.NoError(t, fixture.svc.Check(ctx, tok))
+	_, err := fixture.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamMarketing)
 	require.ErrorIs(t, err, model.ErrNotFound, "a check never unsubscribes")
 
-	already, err := f.svc.Unsubscribe(ctx, tok, "req_1")
+	already, err := fixture.svc.Unsubscribe(ctx, tok, "req_1")
 	require.NoError(t, err)
 	assert.False(t, already)
-	sup, err := f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamMarketing)
+	sup, err := fixture.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamMarketing)
 	require.NoError(t, err)
 	assert.Equal(t, model.SuppressUnsubscribed, sup.Reason)
 	assert.Equal(t, model.StreamMarketing, sup.Stream)
-	_, err = f.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamTransactional)
+	_, err = fixture.store.FindSuppression(ctx, orgA, "bo@example.org", model.StreamTransactional)
 	require.ErrorIs(t, err, model.ErrNotFound, "only the token's stream is suppressed")
-	_, err = f.store.FindSuppression(ctx, orgA, "ana@example.org", model.StreamMarketing)
+	_, err = fixture.store.FindSuppression(ctx, orgA, "ana@example.org", model.StreamMarketing)
 	require.ErrorIs(t, err, model.ErrNotFound, "only the token's recipient is suppressed")
 
-	evs := f.events(t)
+	evs := fixture.events(t)
 	require.Len(t, evs, 1)
 	assert.Equal(t, model.EventUnsubscribed, evs[0].Type)
 	assert.Equal(t, "bo@example.org", evs[0].Recipient)
-	auditPage, err := f.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
+	auditPage, err := fixture.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
 	require.NoError(t, err)
 	require.Len(t, auditPage.Items, 1)
 	assert.Equal(t, unsubscribe.ActionUnsubscribe, auditPage.Items[0].Action)
@@ -142,17 +142,17 @@ func TestUnsubscribeRecordsOnce(t *testing.T) {
 	assert.Equal(t, "req_1", auditPage.Items[0].RequestID)
 
 	// Idempotent: a repeat changes nothing.
-	already, err = f.svc.Unsubscribe(ctx, tok, "")
+	already, err = fixture.svc.Unsubscribe(ctx, tok, "")
 	require.NoError(t, err)
 	assert.True(t, already)
-	assert.Len(t, f.events(t), 1)
-	auditPage, err = f.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
+	assert.Len(t, fixture.events(t), 1)
+	auditPage, err = fixture.store.ListAudit(ctx, orgA, model.PageRequest{Size: 10})
 	require.NoError(t, err)
 	assert.Len(t, auditPage.Items, 1)
 
-	assert.NotContains(t, f.logs.String(), "bo@example.org", "no address in logs")
-	assert.NotContains(t, f.logs.String(), tok, "no token in logs")
-	assert.Equal(t, map[string]int64{"check/valid": 1, "unsubscribe/recorded": 1, "unsubscribe/already": 1}, f.counts(t))
+	assert.NotContains(t, fixture.logs.String(), "bo@example.org", "no address in logs")
+	assert.NotContains(t, fixture.logs.String(), tok, "no token in logs")
+	assert.Equal(t, map[string]int64{"check/valid": 1, "unsubscribe/recorded": 1, "unsubscribe/already": 1}, fixture.counts(t))
 }
 
 // TestTokenStreamSelectsTheSuppression: the stream comes from the token,
@@ -176,7 +176,7 @@ func TestExistingSuppressionIsAlready(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, f.store.AddSuppression(ctx, orgA, model.Suppression{
 		ID: "sup_01JE5Z3W3Q8V7K2N4M6P8R0T2A", OrgID: orgA, Email: "ana@example.org",
-		Reason: model.SuppressManual, Stream: model.StreamAll, CreatedAt: t0,
+		Reason: model.SuppressManual, Stream: model.StreamAll, CreatedAt: startTime,
 	}))
 	already, err := f.svc.Unsubscribe(ctx, f.token(t, orgA, msgA, 0, model.StreamMarketing), "")
 	require.NoError(t, err)
@@ -186,7 +186,7 @@ func TestExistingSuppressionIsAlready(t *testing.T) {
 
 func TestUnknownTokensAreOneAnswer(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, nil)
+	fixture := newFixture(t, nil)
 	ctx := t.Context()
 	other := codec(t, secretB)
 	forged, err := other.Encode(unsubscribe.Token{OrgID: orgA, MessageID: msgA, Recipient: 0, Stream: model.StreamMarketing})
@@ -196,23 +196,23 @@ func TestUnknownTokensAreOneAnswer(t *testing.T) {
 		"garbage":         "not-a-token",
 		"too long":        strings.Repeat("A", unsubscribe.MaxTokenBytes+1),
 		"other keyring":   forged,
-		"unknown message": f.token(t, orgA, ghost, 0, model.StreamMarketing),
-		"unknown rcpt":    f.token(t, orgA, msgA, 7, model.StreamMarketing),
-		"other tenant":    f.token(t, orgB, msgA, 0, model.StreamMarketing),
+		"unknown message": fixture.token(t, orgA, ghost, 0, model.StreamMarketing),
+		"unknown rcpt":    fixture.token(t, orgA, msgA, 7, model.StreamMarketing),
+		"other tenant":    fixture.token(t, orgB, msgA, 0, model.StreamMarketing),
 	} {
-		_, err := f.svc.Unsubscribe(ctx, tok, "")
+		_, err := fixture.svc.Unsubscribe(ctx, tok, "")
 		require.ErrorIs(t, err, model.ErrNotFound, name)
 		require.NotErrorIs(t, err, model.ErrInvalid, name)
 		assert.Equal(t, "unsubscribe: unknown token: not found", err.Error(), "%s: one message for every unknown token", name)
 	}
-	require.ErrorIs(t, f.svc.Check(ctx, forged), model.ErrNotFound)
-	require.NoError(t, f.svc.Check(ctx, f.token(t, orgA, ghost, 0, model.StreamMarketing)),
+	require.ErrorIs(t, fixture.svc.Check(ctx, forged), model.ErrNotFound)
+	require.NoError(t, fixture.svc.Check(ctx, fixture.token(t, orgA, ghost, 0, model.StreamMarketing)),
 		"a check is cryptographic only: it reads nothing")
-	assert.Empty(t, f.events(t))
-	_, err = f.store.FindSuppression(ctx, orgA, "ana@example.org", model.StreamMarketing)
+	assert.Empty(t, fixture.events(t))
+	_, err = fixture.store.FindSuppression(ctx, orgA, "ana@example.org", model.StreamMarketing)
 	require.ErrorIs(t, err, model.ErrNotFound)
 
-	_, err = f.svc.Unsubscribe(ctx, f.token(t, orgA, msgA, 0, model.StreamMarketing), "bad id with spaces")
+	_, err = fixture.svc.Unsubscribe(ctx, fixture.token(t, orgA, msgA, 0, model.StreamMarketing), "bad id with spaces")
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 
@@ -346,20 +346,20 @@ func TestConcurrentRequestsRecordOnce(t *testing.T) {
 // unsubscribed event enqueues email.unsubscribed for a subscribed endpoint.
 func TestUnsubscribeEnqueuesWebhook(t *testing.T) {
 	t.Parallel()
-	clk := clock.NewManual(t0)
-	f := newFixture(t, func(s *memory.Store) ports.Transactor {
+	clk := clock.NewManual(startTime)
+	fixture := newFixture(t, func(s *memory.Store) ports.Transactor {
 		_, tx := webhook.NewFanout(idgen.New(clk), clk).Wrap(s.Stores(), s)
 		return tx
 	})
 	ctx := t.Context()
-	require.NoError(t, f.store.CreateWebhookEndpoint(ctx, orgA, model.WebhookEndpoint{
+	require.NoError(t, fixture.store.CreateWebhookEndpoint(ctx, orgA, model.WebhookEndpoint{
 		ID: "whk_01JE5Z3W3Q8V7K2N4M6P8R0T2A", OrgID: orgA, URL: "https://hooks.example.org/x",
 		Events: []model.WebhookEventType{model.WebhookEmailUnsubscribed}, SecretSealed: []byte("sealed"),
-		Active: true, CreatedAt: t0,
+		Active: true, CreatedAt: startTime,
 	}))
-	_, err := f.svc.Unsubscribe(ctx, f.token(t, orgA, msgA, 0, model.StreamMarketing), "")
+	_, err := fixture.svc.Unsubscribe(ctx, fixture.token(t, orgA, msgA, 0, model.StreamMarketing), "")
 	require.NoError(t, err)
-	page, err := f.store.ListWebhookDeliveries(ctx, orgA, "whk_01JE5Z3W3Q8V7K2N4M6P8R0T2A", model.PageRequest{Size: 10})
+	page, err := fixture.store.ListWebhookDeliveries(ctx, orgA, "whk_01JE5Z3W3Q8V7K2N4M6P8R0T2A", model.PageRequest{Size: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, model.WebhookEmailUnsubscribed, page.Items[0].EventType)

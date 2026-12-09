@@ -73,21 +73,21 @@ func NewWatchdog(egress ports.EgressStore, warmup *Warmup, checker ports.Blockli
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("reputation")
 	}
-	w := &Watchdog{egress: egress, warmup: warmup, checker: checker, clock: clk, log: log, interval: interval}
+	watchdog := &Watchdog{egress: egress, warmup: warmup, checker: checker, clock: clk, log: log, interval: interval}
 	var err error
-	if w.listed, err = meter.Int64Gauge("concord_ip_dnsbl_listed",
+	if watchdog.listed, err = meter.Int64Gauge("concord_ip_dnsbl_listed",
 		metric.WithDescription("1 while an egress IP is listed on a DNS blocklist, 0 when clean (by ip and rbl; no organization).")); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	if w.checks, err = meter.Int64Counter("concord_dnsbl_checks_total",
+	if watchdog.checks, err = meter.Int64Counter("concord_dnsbl_checks_total",
 		metric.WithDescription("DNS blocklist lookups of egress IPs, by rbl and status (clean, listed, error).")); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	if w.quarantines, err = meter.Int64Counter("concord_dnsbl_quarantines_total",
+	if watchdog.quarantines, err = meter.Int64Counter("concord_dnsbl_quarantines_total",
 		metric.WithDescription("Egress IPs quarantined because a DNS blocklist lists them, by pool.")); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	return w, nil
+	return watchdog, nil
 }
 
 // RunOnce checks every IP of the inventory that is not retired and
@@ -143,26 +143,26 @@ func (w *Watchdog) RunOnce(ctx context.Context) (BlocklistPass, error) {
 }
 
 // observe records one lookup result in pass, the metrics and the log.
-func (w *Watchdog) observe(ctx context.Context, r ports.BlocklistResult, pass *BlocklistPass) {
-	status, v := "clean", int64(0)
+func (w *Watchdog) observe(ctx context.Context, result ports.BlocklistResult, pass *BlocklistPass) {
+	status, listedValue := "clean", int64(0)
 	switch {
-	case r.Failed:
-		pass.Failed = append(pass.Failed, r)
-		w.checks.Add(ctx, 1, metric.WithAttributes(attribute.String("rbl", r.List), attribute.String("status", "error")))
+	case result.Failed:
+		pass.Failed = append(pass.Failed, result)
+		w.checks.Add(ctx, 1, metric.WithAttributes(attribute.String("rbl", result.List), attribute.String("status", "error")))
 		return
-	case r.Listed:
-		status, v = "listed", 1
-		pass.Listed = append(pass.Listed, r)
-		w.log.ErrorContext(ctx, "egress ip listed on a dns blocklist", "ip", r.IP.String(), "rbl", r.List, "detail", r.Detail)
+	case result.Listed:
+		status, listedValue = "listed", 1
+		pass.Listed = append(pass.Listed, result)
+		w.log.ErrorContext(ctx, "egress ip listed on a dns blocklist", "ip", result.IP.String(), "rbl", result.List, "detail", result.Detail)
 	}
-	w.checks.Add(ctx, 1, metric.WithAttributes(attribute.String("rbl", r.List), attribute.String("status", status)))
-	w.listed.Record(ctx, v, metric.WithAttributes(attribute.String("ip", r.IP.String()), attribute.String("rbl", r.List)))
+	w.checks.Add(ctx, 1, metric.WithAttributes(attribute.String("rbl", result.List), attribute.String("status", status)))
+	w.listed.Record(ctx, listedValue, metric.WithAttributes(attribute.String("ip", result.IP.String()), attribute.String("rbl", result.List)))
 }
 
 // Run checks every interval until ctx ends.
 func (w *Watchdog) Run(ctx context.Context) error {
-	t := time.NewTicker(w.interval)
-	defer t.Stop()
+	ticker := time.NewTicker(w.interval)
+	defer ticker.Stop()
 	for {
 		if pass, err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
 			w.log.WarnContext(ctx, "dns blocklist check failed", "error", err)
@@ -172,7 +172,7 @@ func (w *Watchdog) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-t.C:
+		case <-ticker.C:
 		}
 	}
 }

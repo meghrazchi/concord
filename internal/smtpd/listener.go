@@ -60,18 +60,18 @@ func newConnTracker(limits trackerLimits, onOpen func(delta int64), onReject fun
 
 // admit tracks c when both the global and the per-IP limits allow it;
 // otherwise it returns the reply to send before closing c.
-func (t *connTracker) admit(c net.Conn) (*trackedConn, string) {
+func (t *connTracker) admit(conn net.Conn) (*trackedConn, string) {
 	select {
 	case t.sem <- struct{}{}:
 	default:
 		return nil, replyServerBusy
 	}
-	ip := hostOf(c.RemoteAddr())
+	ip := hostOf(conn.RemoteAddr())
 	if !t.perIP.acquire(ip) {
 		<-t.sem
 		return nil, replyIPBusy
 	}
-	tc := &trackedConn{Conn: c, t: t, ip: ip, acceptedAt: time.Now()}
+	tc := &trackedConn{Conn: conn, t: t, ip: ip, acceptedAt: time.Now()}
 	t.mu.Lock()
 	t.conns[tc] = struct{}{}
 	t.mu.Unlock()
@@ -143,21 +143,21 @@ func newLimitListener(l net.Listener, t *connTracker, implicitTLS bool) *limitLi
 // Accept returns the next connection that is within the limits.
 func (l *limitListener) Accept() (net.Conn, error) {
 	for {
-		c, err := l.Listener.Accept()
+		conn, err := l.Listener.Accept()
 		if err != nil {
 			return nil, err //nolint:wrapcheck // go-smtp type-asserts net.Error to detect temporary failures
 		}
-		tc, reply := l.t.admit(c)
+		tc, reply := l.t.admit(conn)
 		if tc != nil {
 			return tc, nil
 		}
 		l.t.onReject()
 		if !l.implicit {
 			// Best effort: the connection is closed either way.
-			_ = c.SetWriteDeadline(time.Now().Add(rejectWriteTimeout)) //nolint:errcheck,gosec // see above
-			_, _ = c.Write([]byte(reply))                              //nolint:errcheck,gosec // see above
+			_ = conn.SetWriteDeadline(time.Now().Add(rejectWriteTimeout)) //nolint:errcheck,gosec // see above
+			_, _ = conn.Write([]byte(reply))                              //nolint:errcheck,gosec // see above
 		}
-		_ = c.Close() //nolint:gosec // see above
+		_ = conn.Close() //nolint:gosec // see above
 	}
 }
 
@@ -186,23 +186,23 @@ type trackedConn struct {
 //   - during DATA, reads never extend past the absolute DATA deadline.
 //
 // go-smtp answers an expired read with 421 4.4.2 and closes the connection.
-func (c *trackedConn) SetReadDeadline(t time.Time) error {
+func (c *trackedConn) SetReadDeadline(deadline time.Time) error {
 	switch {
 	case c.expired.Load():
-		t = pastDeadline
+		deadline = pastDeadline
 	case c.t.draining.Load() && c.busy.Load() == 0:
-		t = pastDeadline
+		deadline = pastDeadline
 	case !c.authed.Load() && c.reads.Add(1) > c.t.limits.maxPreAuthCommands:
-		t = pastDeadline
+		deadline = pastDeadline
 	default:
 		if !c.authed.Load() {
-			t = earliest(t, c.acceptedAt.Add(c.t.limits.authDeadline))
+			deadline = earliest(deadline, c.acceptedAt.Add(c.t.limits.authDeadline))
 		}
 		if until := c.dataUntil.Load(); until != 0 {
-			t = earliest(t, time.Unix(0, until))
+			deadline = earliest(deadline, time.Unix(0, until))
 		}
 	}
-	return c.Conn.SetReadDeadline(t) //nolint:wrapcheck // net.Conn contract
+	return c.Conn.SetReadDeadline(deadline) //nolint:wrapcheck // net.Conn contract
 }
 
 // Close closes the connection and frees its slot once.

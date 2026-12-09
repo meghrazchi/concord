@@ -30,52 +30,52 @@ func TestP95AndAnomalyLimit(t *testing.T) {
 
 func TestAnomalyHoldsAtTheFloor(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	ok, err := f.svc.AdmitVolume(ctx, orgID, 900)
+	ok, err := fixture.svc.AdmitVolume(ctx, orgID, 900)
 	require.NoError(t, err)
 	assert.True(t, ok)
-	ok, err = f.svc.AdmitVolume(ctx, orgID, 101)
+	ok, err = fixture.svc.AdmitVolume(ctx, orgID, 101)
 	require.NoError(t, err)
 	assert.False(t, ok)
-	b := f.breaker(t, model.VolumeSubject(orgID))
+	b := fixture.breaker(t, model.VolumeSubject(orgID))
 	assert.Equal(t, model.BreakerOpen, b.State)
 	assert.True(t, b.ReviewRequired)
 	assert.Equal(t, model.CauseVolumeSpike, b.Cause)
-	assert.Equal(t, []string{"circuit_breaker.volume.tripped/SENDING_PAUSED"}, f.actions(t))
+	assert.Equal(t, []string{"circuit_breaker.volume.tripped/SENDING_PAUSED"}, fixture.actions(t))
 
-	ok, err = f.svc.AdmitVolume(ctx, orgID, 200)
+	ok, err = fixture.svc.AdmitVolume(ctx, orgID, 200)
 	require.NoError(t, err)
 	assert.False(t, ok)
-	assert.Len(t, f.actions(t), 1, "a held organization is held once")
+	assert.Len(t, fixture.actions(t), 1, "a held organization is held once")
 
-	_, err = f.svc.AdmitVolume(ctx, orgID, 0)
+	_, err = fixture.svc.AdmitVolume(ctx, orgID, 0)
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 
 func TestAnomalyReleaseExempts(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	ok, err := f.svc.AdmitVolume(ctx, orgID, 1001)
+	ok, err := fixture.svc.AdmitVolume(ctx, orgID, 1001)
 	require.NoError(t, err)
 	require.False(t, ok)
-	f.clk.Advance(time.Minute)
-	b, err := f.svc.Reset(ctx, model.VolumeSubject(orgID), 2*time.Hour)
+	fixture.clk.Advance(time.Minute)
+	b, err := fixture.svc.Reset(ctx, model.VolumeSubject(orgID), 2*time.Hour)
 	require.NoError(t, err)
-	assert.Equal(t, t0.Add(time.Minute+2*time.Hour), b.ExemptUntil)
-	ok, err = f.svc.AdmitVolume(ctx, orgID, 50000)
+	assert.Equal(t, startTime.Add(time.Minute+2*time.Hour), b.ExemptUntil)
+	ok, err = fixture.svc.AdmitVolume(ctx, orgID, 50000)
 	require.NoError(t, err)
 	assert.True(t, ok, "the exemption suspends the detector")
 
-	f.clk.Advance(3 * time.Hour)
-	ok, err = f.svc.AdmitVolume(ctx, orgID, 50000)
+	fixture.clk.Advance(3 * time.Hour)
+	ok, err = fixture.svc.AdmitVolume(ctx, orgID, 50000)
 	require.NoError(t, err)
 	assert.False(t, ok, "past the exemption, the baseline applies again")
 	assert.Equal(t, []string{
 		"circuit_breaker.volume.tripped/SENDING_PAUSED", "circuit_breaker.volume.reset/OK",
 		"circuit_breaker.volume.tripped/SENDING_PAUSED",
-	}, f.actions(t))
+	}, fixture.actions(t))
 }
 
 func TestAnomalyFollowsBaseline(t *testing.T) {
@@ -83,7 +83,7 @@ func TestAnomalyFollowsBaseline(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	for h := 1; h <= 20; h++ {
-		ok, _, err := f.rep.AdmitVolume(ctx, orgID, t0.Add(-time.Duration(h)*time.Hour), 1000, 0)
+		ok, _, err := f.rep.AdmitVolume(ctx, orgID, startTime.Add(-time.Duration(h)*time.Hour), 1000, 0)
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
@@ -105,59 +105,59 @@ func TestAnomalyBaselineFailure(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	f.observe(t, bounces(200, 10))
-	ok, err := f.svc.AdmitVolume(ctx, orgID, 40)
+	fixture.observe(t, bounces(200, 10))
+	ok, err := fixture.svc.AdmitVolume(ctx, orgID, 40)
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	_, err = f.svc.Status(ctx, model.Principal{})
+	_, err = fixture.svc.Status(ctx, model.Principal{})
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
-	_, err = f.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeSendTx}})
+	_, err = fixture.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeSendTx}})
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
 
-	r, err := f.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}})
+	report, err := fixture.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}})
 	require.NoError(t, err)
-	require.Len(t, r.Subjects, 4)
-	assert.Equal(t, model.BreakerOpen, r.Subjects[0].Breaker.State)
-	assert.Equal(t, int64(200), r.Subjects[0].Short.Attempts())
-	assert.Equal(t, int64(200), r.Subjects[0].Long.Attempts())
-	assert.Equal(t, model.BreakerClosed, r.Subjects[1].Breaker.State)
-	assert.Equal(t, model.StreamMarketing, r.Subjects[1].Breaker.Subject.Stream)
-	assert.Equal(t, "acme.com", r.Subjects[2].DomainName)
-	assert.Equal(t, model.BreakerOpen, r.Subjects[2].Breaker.State)
-	assert.Equal(t, model.BreakerClosed, r.Volume.State)
-	assert.Equal(t, int64(40), r.HourVolume)
-	assert.Equal(t, int64(reputation.DefaultAnomalyFloor), r.VolumeLimit)
-	assert.InDelta(t, reputation.DefaultBounceTrip, r.Thresholds.BounceTrip, 1e-12)
-	assert.Equal(t, t0, r.At)
+	require.Len(t, report.Subjects, 4)
+	assert.Equal(t, model.BreakerOpen, report.Subjects[0].Breaker.State)
+	assert.Equal(t, int64(200), report.Subjects[0].Short.Attempts())
+	assert.Equal(t, int64(200), report.Subjects[0].Long.Attempts())
+	assert.Equal(t, model.BreakerClosed, report.Subjects[1].Breaker.State)
+	assert.Equal(t, model.StreamMarketing, report.Subjects[1].Breaker.Subject.Stream)
+	assert.Equal(t, "acme.com", report.Subjects[2].DomainName)
+	assert.Equal(t, model.BreakerOpen, report.Subjects[2].Breaker.State)
+	assert.Equal(t, model.BreakerClosed, report.Volume.State)
+	assert.Equal(t, int64(40), report.HourVolume)
+	assert.Equal(t, int64(reputation.DefaultAnomalyFloor), report.VolumeLimit)
+	assert.InDelta(t, reputation.DefaultBounceTrip, report.Thresholds.BounceTrip, 1e-12)
+	assert.Equal(t, startTime, report.At)
 
-	_, err = f.svc.Reset(ctx, model.VolumeSubject(orgID), 0)
+	_, err = fixture.svc.Reset(ctx, model.VolumeSubject(orgID), 0)
 	require.NoError(t, err)
-	r, err = f.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}})
+	report, err = fixture.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}})
 	require.NoError(t, err)
-	assert.Zero(t, r.VolumeLimit, "no limit while exempt")
+	assert.Zero(t, report.VolumeLimit, "no limit while exempt")
 }
 
 func TestStatusFailures(t *testing.T) {
 	t.Parallel()
-	p := model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}}
-	f := newFixture(t)
+	principal := model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}}
+	fixture := newFixture(t)
 	for name, st := range map[string]*flakyStore{
-		"counts":  {ReputationStore: f.rep, failList: true},
-		"volumes": {ReputationStore: f.rep, failVolumes: true},
+		"counts":  {ReputationStore: fixture.rep, failList: true},
+		"volumes": {ReputationStore: fixture.rep, failVolumes: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := f.serviceOver(t, st).Status(t.Context(), p)
+			_, err := fixture.serviceOver(t, st).Status(t.Context(), principal)
 			require.ErrorIs(t, err, model.ErrUnavailable)
 		})
 	}
 	noDomains, err := reputation.New(reputation.Deps{
-		Store: f.rep, Tx: f.db, IDs: idgen.New(f.clk), Clock: f.clk, Logger: slog.New(slog.DiscardHandler),
+		Store: fixture.rep, Tx: fixture.db, IDs: idgen.New(fixture.clk), Clock: fixture.clk, Logger: slog.New(slog.DiscardHandler),
 	}, reputation.Config{})
 	require.NoError(t, err)
-	_, err = noDomains.Status(t.Context(), p)
+	_, err = noDomains.Status(t.Context(), principal)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 }

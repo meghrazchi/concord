@@ -44,26 +44,26 @@ func series(body, name string) []string {
 
 func TestCentralBucketsByUnit(t *testing.T) {
 	t.Parallel()
-	p := newProvider(t)
-	m := p.Meter("test")
-	seconds, err := m.Float64Histogram("concord_test_duration_seconds", metric.WithUnit("s"))
+	provider := newProvider(t)
+	meter := provider.Meter("test")
+	seconds, err := meter.Float64Histogram("concord_test_duration_seconds", metric.WithUnit("s"))
 	require.NoError(t, err)
 	seconds.Record(t.Context(), 0.03)
-	own, err := m.Float64Histogram("concord_test_check_duration_seconds", metric.WithUnit("s"),
+	own, err := meter.Float64Histogram("concord_test_check_duration_seconds", metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.0001, 0.001))
 	require.NoError(t, err)
 	own.Record(t.Context(), 0.0005)
-	ms, err := m.Int64Histogram("concord_test_rpc_duration", metric.WithUnit("ms"))
+	ms, err := meter.Int64Histogram("concord_test_rpc_duration", metric.WithUnit("ms"))
 	require.NoError(t, err)
 	ms.Record(t.Context(), 30)
-	size, err := m.Int64Histogram("concord_test_size", metric.WithUnit("By"))
+	size, err := meter.Int64Histogram("concord_test_size", metric.WithUnit("By"))
 	require.NoError(t, err)
 	size.Record(t.Context(), 2000)
-	ratio, err := m.Float64Histogram("concord_test_ratio", metric.WithExplicitBucketBoundaries(0.5))
+	ratio, err := meter.Float64Histogram("concord_test_ratio", metric.WithExplicitBucketBoundaries(0.5))
 	require.NoError(t, err)
 	ratio.Record(t.Context(), 0.1)
 
-	body := scrape(t, p.MetricsHandler())
+	body := scrape(t, provider.MetricsHandler())
 	for _, b := range telemetry.DurationBuckets() {
 		assert.Contains(t, body, `concord_test_duration_seconds_bucket{le="`+trimFloat(b)+`"}`)
 	}
@@ -81,23 +81,23 @@ func trimFloat(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
 func TestBucketsForUnit(t *testing.T) {
 	t.Parallel()
-	ms, ok := telemetry.BucketsForUnit("ms")
+	millisecondBuckets, ok := telemetry.BucketsForUnit("ms")
 	require.True(t, ok)
-	s, _ := telemetry.BucketsForUnit("s")
-	require.Len(t, ms, len(s))
-	for i := range s {
-		assert.InDelta(t, s[i]*1000, ms[i], 1e-9)
+	secondBuckets, _ := telemetry.BucketsForUnit("s")
+	require.Len(t, millisecondBuckets, len(secondBuckets))
+	for i := range secondBuckets {
+		assert.InDelta(t, secondBuckets[i]*1000, millisecondBuckets[i], 1e-9)
 	}
-	assert.Contains(t, s, 1.0, "the 1 s transactional SLO needs a bucket at 1 s")
-	assert.Contains(t, s, 0.035, "the 35 ms send latency SLO needs its bucket")
-	assert.Contains(t, s, 0.25, "the canary p99 gate needs 250 ms")
-	assert.IsIncreasing(t, s)
+	assert.Contains(t, secondBuckets, 1.0, "the 1 s transactional SLO needs a bucket at 1 s")
+	assert.Contains(t, secondBuckets, 0.035, "the 35 ms send latency SLO needs its bucket")
+	assert.Contains(t, secondBuckets, 0.25, "the canary p99 gate needs 250 ms")
+	assert.IsIncreasing(t, secondBuckets)
 	size, ok := telemetry.BucketsForUnit("By")
 	require.True(t, ok)
 	assert.IsIncreasing(t, size)
 	_, ok = telemetry.BucketsForUnit("{report}")
 	assert.False(t, ok)
-	s[0] = 99
+	secondBuckets[0] = 99
 	assert.NotEqual(t, 99.0, telemetry.DurationBuckets()[0], "callers get a copy")
 }
 
@@ -193,15 +193,15 @@ type ctxKey struct{}
 
 func TestHTTPHandlerRecordsBoundedServerMetrics(t *testing.T) {
 	t.Parallel()
-	p := newProvider(t)
+	provider := newProvider(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/messages/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("POST /v1/send/transactional", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	direct := p.HTTPHandler(mux, telemetry.HTTPOptions{})
-	copied := p.HTTPHandler(routeHops(mux), telemetry.HTTPOptions{TrustTraceContext: true})
+	direct := provider.HTTPHandler(mux, telemetry.HTTPOptions{})
+	copied := provider.HTTPHandler(routeHops(mux), telemetry.HTTPOptions{TrustTraceContext: true})
 
 	do := func(h http.Handler, method, target, host string) int {
 		req := httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody)
@@ -215,7 +215,7 @@ func TestHTTPHandlerRecordsBoundedServerMetrics(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, do(direct, "BREW", "/no/such/path/xyz", "x.example"))
 	do(direct, http.MethodGet, "/livez", "api.example")
 
-	body := scrape(t, p.MetricsHandler())
+	body := scrape(t, provider.MetricsHandler())
 	lines := series(body, "http_server_request_duration_seconds_count")
 	require.Len(t, lines, 3, "one series per route, method and status; /livez is not measured: %v", lines)
 	joined := strings.Join(series(body, "http_server_"), "\n")
@@ -269,10 +269,10 @@ type usageServer struct {
 
 func TestConnectInterceptorsRecordRPCMetrics(t *testing.T) {
 	t.Parallel()
-	p := newProvider(t)
-	server, err := p.ConnectServerInterceptor()
+	provider := newProvider(t)
+	server, err := provider.ConnectServerInterceptor()
 	require.NoError(t, err)
-	client, err := p.ConnectClientInterceptor()
+	client, err := provider.ConnectClientInterceptor()
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	mux.Handle(corev1connect.NewUsageServiceHandler(usageServer{}, connect.WithInterceptors(server)))
@@ -282,7 +282,7 @@ func TestConnectInterceptorsRecordRPCMetrics(t *testing.T) {
 	_, err = c.GetUsage(t.Context(), connect.NewRequest(&corev1.GetUsageRequest{}))
 	require.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
 
-	body := scrape(t, p.MetricsHandler())
+	body := scrape(t, provider.MetricsHandler())
 	srvLines := strings.Join(series(body, "rpc_server_duration_milliseconds_bucket"), "\n")
 	assert.Contains(t, srvLines, `rpc_method="GetUsage"`)
 	assert.Contains(t, srvLines, `rpc_service="concord.core.v1.UsageService"`)

@@ -16,22 +16,22 @@ import (
 type Harness func(t *testing.T) (store mailstore.Store, addUnmanaged func(p mailstore.Principal))
 
 // Lifecycle runs the create, list, update and delete case alone.
-func Lifecycle(t *testing.T, h Harness) { t.Helper(); lifecycle(t, h) }
+func Lifecycle(t *testing.T, h Harness) { t.Helper(); runLifecycle(t, h) }
 
 // Conflicts runs the address and name conflict case alone.
-func Conflicts(t *testing.T, h Harness) { t.Helper(); conflicts(t, h) }
+func Conflicts(t *testing.T, h Harness) { t.Helper(); runConflicts(t, h) }
 
 // Run runs the suite.
 func Run(t *testing.T, h Harness) {
 	t.Helper()
-	t.Run("lifecycle", func(t *testing.T) { t.Parallel(); lifecycle(t, h) })
-	t.Run("conflicts", func(t *testing.T) { t.Parallel(); conflicts(t, h) })
+	t.Run("lifecycle", func(t *testing.T) { t.Parallel(); runLifecycle(t, h) })
+	t.Run("conflicts", func(t *testing.T) { t.Parallel(); runConflicts(t, h) })
 	t.Run("unmanaged invisible", func(t *testing.T) { t.Parallel(); unmanaged(t, h) })
 }
 
-func lifecycle(t *testing.T, h Harness) {
+func runLifecycle(t *testing.T, h Harness) {
 	t.Helper()
-	s, _ := h(t)
+	store, _ := h(t)
 	ctx := t.Context()
 	dom := mailstore.Principal{Kind: mailstore.KindDomain, Name: "Example.com", Ref: "dom_1"}
 	acct := mailstore.Principal{
@@ -43,9 +43,9 @@ func lifecycle(t *testing.T, h Harness) {
 		Emails: []string{"sales@example.com", "@example.com"}, Members: []string{"ana@example.com"},
 	}
 	for _, p := range []mailstore.Principal{dom, acct, list} {
-		require.NoError(t, s.Create(ctx, p))
+		require.NoError(t, store.Create(ctx, p))
 	}
-	got, err := s.List(ctx)
+	got, err := store.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, got, 3)
 	byKey := map[mailstore.Key]mailstore.Principal{}
@@ -60,10 +60,10 @@ func lifecycle(t *testing.T, h Harness) {
 	}
 
 	acct.QuotaBytes, acct.Login, acct.Emails = 2<<30, false, nil
-	require.NoError(t, s.Update(ctx, acct))
+	require.NoError(t, store.Update(ctx, acct))
 	list.Members = []string{}
-	require.NoError(t, s.Update(ctx, list))
-	got, err = s.List(ctx)
+	require.NoError(t, store.Update(ctx, list))
+	got, err = store.List(ctx)
 	require.NoError(t, err)
 	for _, p := range got {
 		switch p.Kind {
@@ -77,30 +77,30 @@ func lifecycle(t *testing.T, h Harness) {
 		}
 	}
 
-	require.NoError(t, s.Delete(ctx, mailstore.KindList, list.Name))
-	require.NoError(t, s.Delete(ctx, mailstore.KindAccount, acct.Name))
-	require.NoError(t, s.Delete(ctx, mailstore.KindDomain, "example.com"))
-	require.ErrorIs(t, s.Delete(ctx, mailstore.KindDomain, "example.com"), mailstore.ErrNotFound)
-	require.ErrorIs(t, s.Update(ctx, acct), mailstore.ErrNotFound)
-	got, err = s.List(ctx)
+	require.NoError(t, store.Delete(ctx, mailstore.KindList, list.Name))
+	require.NoError(t, store.Delete(ctx, mailstore.KindAccount, acct.Name))
+	require.NoError(t, store.Delete(ctx, mailstore.KindDomain, "example.com"))
+	require.ErrorIs(t, store.Delete(ctx, mailstore.KindDomain, "example.com"), mailstore.ErrNotFound)
+	require.ErrorIs(t, store.Update(ctx, acct), mailstore.ErrNotFound)
+	got, err = store.List(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }
 
-func conflicts(t *testing.T, h Harness) {
+func runConflicts(t *testing.T, h Harness) {
 	t.Helper()
-	s, _ := h(t)
+	store, _ := h(t)
 	ctx := t.Context()
 	a := mailstore.Principal{Kind: mailstore.KindAccount, Name: "a@x.test", Ref: "mbx_a", Emails: []string{"a@x.test"}, QuotaBytes: 1 << 20}
-	require.NoError(t, s.Create(ctx, a))
-	require.ErrorIs(t, s.Create(ctx, a), mailstore.ErrConflict)
+	require.NoError(t, store.Create(ctx, a))
+	require.ErrorIs(t, store.Create(ctx, a), mailstore.ErrConflict)
 	b := mailstore.Principal{Kind: mailstore.KindAccount, Name: "b@x.test", Ref: "mbx_b", Emails: []string{"a@x.test"}, QuotaBytes: 1 << 20}
-	require.ErrorIs(t, s.Create(ctx, b), mailstore.ErrConflict)
+	require.ErrorIs(t, store.Create(ctx, b), mailstore.ErrConflict)
 	b.Emails = []string{"b@x.test"}
-	require.NoError(t, s.Create(ctx, b))
+	require.NoError(t, store.Create(ctx, b))
 	b.Emails = []string{"a@x.test"}
-	require.ErrorIs(t, s.Update(ctx, b), mailstore.ErrConflict)
-	require.Error(t, s.Create(ctx, mailstore.Principal{Kind: "bogus", Name: "x"}))
+	require.ErrorIs(t, store.Update(ctx, b), mailstore.ErrConflict)
+	require.Error(t, store.Create(ctx, mailstore.Principal{Kind: "bogus", Name: "x"}))
 }
 
 func unmanaged(t *testing.T, h Harness) {

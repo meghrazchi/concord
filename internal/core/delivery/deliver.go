@@ -57,29 +57,29 @@ func (r *Result) add(events []model.Event) {
 // finish bounces the pending recipients and sets GaveUp. Errors are
 // returned only when the queue should retry (model.ErrUnavailable and
 // other infrastructure failures) and the attempt is not final.
-func (d *Dispatcher) Deliver(ctx context.Context, orgID model.OrgID, id model.MessageID, a Attempt) (Result, error) {
+func (d *Dispatcher) Deliver(ctx context.Context, orgID model.OrgID, id model.MessageID, attempt Attempt) (Result, error) {
 	events, err := d.attempt(ctx, orgID, id)
-	var r Result
-	r.add(events)
+	var result Result
+	result.add(events)
 	switch {
 	case err == nil && !deferred(events):
-		return r, nil
-	case err == nil && !a.Final:
-		r.Retry = true
-		return r, nil
-	case err != nil && !permanent(err) && !a.Final:
+		return result, nil
+	case err == nil && !attempt.Final:
+		result.Retry = true
+		return result, nil
+	case err != nil && !permanent(err) && !attempt.Final:
 		return Result{}, err
 	case err != nil:
 		d.d.Logger.WarnContext(ctx, "delivery abandoned", "org_id", string(orgID), "message_id", string(id),
-			"attempt", a.Number, "error", err)
+			"attempt", attempt.Number, "error", err)
 	}
-	n, gerr := d.giveUp(ctx, orgID, id, GiveUpDetail(err, a.Number))
+	n, gerr := d.giveUp(ctx, orgID, id, GiveUpDetail(err, attempt.Number))
 	if gerr != nil {
 		return Result{}, gerr
 	}
-	r.Bounced += n
-	r.GaveUp = true
-	return r, nil
+	result.Bounced += n
+	result.GaveUp = true
+	return result, nil
 }
 
 // permanent reports whether an attempt error can never succeed on retry.

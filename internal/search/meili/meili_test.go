@@ -58,7 +58,7 @@ func TestNewValidatesConfig(t *testing.T) {
 func TestTenantTokenIsSignedJWT(t *testing.T) {
 	t.Parallel()
 	exp := time.Unix(1_800_000_000, 0)
-	tok, err := tenantToken([]byte(testSearchKey), "uid-1", "messages", `org_id = "o"`, exp)
+	tok, err := signTenantToken([]byte(testSearchKey), "uid-1", "messages", `org_id = "o"`, exp)
 	require.NoError(t, err)
 	parts := strings.Split(tok, ".")
 	require.Len(t, parts, 3)
@@ -133,7 +133,7 @@ func TestEnsureSettings(t *testing.T) {
 	t.Run("creates the index and applies settings", func(t *testing.T) {
 		t.Parallel()
 		var created bool
-		ix, f := newFake(t, func(w http.ResponseWriter, r *http.Request, _ string) {
+		index, fake := newFake(t, func(w http.ResponseWriter, r *http.Request, _ string) {
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/indexes/messages/settings" && !created:
 				reply(w, 404, `{"code":"index_not_found","type":"invalid_request","message":"Index messages not found"}`)
@@ -150,8 +150,8 @@ func TestEnsureSettings(t *testing.T) {
 				reply(w, 200, `{"status":"succeeded"}`)
 			}
 		})
-		require.NoError(t, ix.EnsureSettings(t.Context()))
-		reqs := f.recorded()
+		require.NoError(t, index.EnsureSettings(t.Context()))
+		reqs := fake.recorded()
 		var patch recorded
 		for _, r := range reqs {
 			assert.Equal(t, "Bearer index-key", r.auth)
@@ -216,7 +216,7 @@ func doc() search.Document {
 
 func TestWrites(t *testing.T) {
 	t.Parallel()
-	ix, f := newFake(t, func(w http.ResponseWriter, r *http.Request, _ string) {
+	index, fake := newFake(t, func(w http.ResponseWriter, r *http.Request, _ string) {
 		if strings.HasPrefix(r.URL.Path, "/tasks/") {
 			reply(w, 200, `{"status":"succeeded"}`)
 			return
@@ -224,20 +224,20 @@ func TestWrites(t *testing.T) {
 		reply(w, 202, `{"taskUid":7}`)
 	})
 	ctx := t.Context()
-	require.NoError(t, ix.Upsert(ctx, nil))
-	require.NoError(t, ix.Delete(ctx, nil))
-	require.NoError(t, ix.Upsert(ctx, []search.Document{doc()}))
-	require.NoError(t, ix.Delete(ctx, []search.Ref{doc().Ref}))
-	require.NoError(t, ix.EraseMailbox(ctx, "o1", "m1"))
-	require.NoError(t, ix.EraseOrg(ctx, "o1"))
-	require.ErrorIs(t, ix.Upsert(ctx, []search.Document{{}}), search.ErrInvalidDocument)
-	require.ErrorIs(t, ix.Delete(ctx, []search.Ref{{}}), search.ErrInvalidDocument)
-	require.ErrorIs(t, ix.EraseMailbox(ctx, "o1", "a b"), search.ErrInvalidDocument)
-	require.ErrorIs(t, ix.EraseOrg(ctx, ""), search.ErrInvalidDocument)
+	require.NoError(t, index.Upsert(ctx, nil))
+	require.NoError(t, index.Delete(ctx, nil))
+	require.NoError(t, index.Upsert(ctx, []search.Document{doc()}))
+	require.NoError(t, index.Delete(ctx, []search.Ref{doc().Ref}))
+	require.NoError(t, index.EraseMailbox(ctx, "o1", "m1"))
+	require.NoError(t, index.EraseOrg(ctx, "o1"))
+	require.ErrorIs(t, index.Upsert(ctx, []search.Document{{}}), search.ErrInvalidDocument)
+	require.ErrorIs(t, index.Delete(ctx, []search.Ref{{}}), search.ErrInvalidDocument)
+	require.ErrorIs(t, index.EraseMailbox(ctx, "o1", "a b"), search.ErrInvalidDocument)
+	require.ErrorIs(t, index.EraseOrg(ctx, ""), search.ErrInvalidDocument)
 
 	var paths []string
 	var bodies []string
-	for _, r := range f.recorded() {
+	for _, r := range fake.recorded() {
 		if !strings.HasPrefix(r.path, "/tasks/") {
 			paths = append(paths, r.method+" "+r.path)
 			bodies = append(bodies, r.body)
@@ -333,7 +333,7 @@ func TestSearchRequests(t *testing.T) {
 	t.Parallel()
 	hit := `{"id":"x","org_id":"o1","mailbox_id":"m1","message_id":"x1","subject":"Hello","received_at":1700000000}`
 	leak := `{"id":"y","org_id":"o2","mailbox_id":"m9","message_id":"y1","subject":"Other"}`
-	ix, f := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+	index, fake := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
 		reply(w, 200, `{"hits":[`+hit+`,`+leak+`],"estimatedTotalHits":5000}`)
 	})
 	scope := search.Scope{OrgID: "o1", MailboxIDs: []string{"m2", "m1", "m1"}}
@@ -343,19 +343,19 @@ func TestSearchRequests(t *testing.T) {
 		return q
 	}
 
-	res, err := ix.Search(t.Context(), search.Request{Scope: scope, Query: parse("invoice is:unread"), Limit: 10, Offset: 20})
+	res, err := index.Search(t.Context(), search.Request{Scope: scope, Query: parse("invoice is:unread"), Limit: 10, Offset: 20})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 1, "a hit outside the scope is dropped")
 	assert.Equal(t, "Hello", res.Hits[0].Subject)
 	assert.Equal(t, time.Unix(1_700_000_000, 0).UTC(), res.Hits[0].ReceivedAt)
 	assert.Equal(t, search.MaxWindow, res.EstimatedTotal)
 
-	_, err = ix.Search(t.Context(), search.Request{Scope: scope})
+	_, err = index.Search(t.Context(), search.Request{Scope: scope})
 	require.NoError(t, err)
-	_, err = ix.Search(t.Context(), search.Request{Scope: scope, Query: parse("invoice OR receipt"), Sort: search.SortNewest})
+	_, err = index.Search(t.Context(), search.Request{Scope: scope, Query: parse("invoice OR receipt"), Sort: search.SortNewest})
 	require.NoError(t, err)
 
-	reqs := f.recorded()
+	reqs := fake.recorded()
 	require.Len(t, reqs, 3)
 	scopeFilter := `org_id = \"o1\" AND mailbox_id IN [\"m1\", \"m2\"]`
 	assert.Equal(t, "/indexes/messages/search", reqs[0].path)
@@ -394,27 +394,27 @@ func mustJSON(t *testing.T, v any) string {
 
 func TestSearchRefusals(t *testing.T) {
 	t.Parallel()
-	ix, f := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+	index, fake := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
 		reply(w, 400, `{"code":"invalid_search_filter","type":"invalid_request"}`)
 	})
 	scope := search.Scope{OrgID: "o1", MailboxIDs: []string{"m1"}}
-	_, err := ix.Search(t.Context(), search.Request{Scope: scope})
+	_, err := index.Search(t.Context(), search.Request{Scope: scope})
 	require.ErrorIs(t, err, search.ErrInvalidRequest)
-	_, err = ix.Search(t.Context(), search.Request{})
+	_, err = index.Search(t.Context(), search.Request{})
 	require.ErrorIs(t, err, search.ErrInvalidScope)
-	_, err = ix.Search(t.Context(), search.Request{Scope: scope, Limit: 1000})
+	_, err = index.Search(t.Context(), search.Request{Scope: scope, Limit: 1000})
 	require.ErrorIs(t, err, search.ErrInvalidRequest)
 	ors := make([]query.Node, 0, query.MaxBranches+1)
 	for i := range query.MaxBranches + 1 {
 		ors = append(ors, query.Text{Value: strings.Repeat("w", i+1)})
 	}
-	_, err = ix.Search(t.Context(), search.Request{Scope: scope, Query: query.Query{Root: query.Or{Nodes: ors}}})
+	_, err = index.Search(t.Context(), search.Request{Scope: scope, Query: query.Query{Root: query.Or{Nodes: ors}}})
 	require.ErrorIs(t, err, search.ErrInvalidRequest)
-	_, err = ix.Search(t.Context(), search.Request{Scope: scope, Query: query.Query{Root: query.And{Nodes: []query.Node{
+	_, err = index.Search(t.Context(), search.Request{Scope: scope, Query: query.Query{Root: query.And{Nodes: []query.Node{
 		query.Text{Value: "a"}, query.Subject{Value: "!!"},
 	}}}})
 	require.ErrorIs(t, err, search.ErrInvalidRequest)
-	assert.Len(t, f.recorded(), 1, "refused requests never reach the backend")
+	assert.Len(t, fake.recorded(), 1, "refused requests never reach the backend")
 
 	writeOnly, err := New(Config{URL: "http://meili", IndexKey: "k"})
 	require.NoError(t, err)

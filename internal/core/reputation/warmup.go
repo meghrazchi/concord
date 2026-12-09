@@ -392,18 +392,18 @@ func (w *Warmup) Decide(ctx context.Context) (int, error) {
 		if ip.Status != model.EgressWarming || !ip.StageDay.Before(today) {
 			continue
 		}
-		v, ok := verdicts[ip.Pool]
+		verdict, ok := verdicts[ip.Pool]
 		if !ok {
 			c, err := w.rep.d.Store.Counts(ctx, model.PoolSubject(ip.Pool), today.Add(-time.Nanosecond), 24*time.Hour)
 			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			v = w.verdict(c)
-			verdicts[ip.Pool], outcomes[ip.Pool] = v, c
+			verdict = w.verdict(c)
+			verdicts[ip.Pool], outcomes[ip.Pool] = verdict, c
 		}
-		d := w.decision(*ip, today, v, outcomes[ip.Pool])
-		decided, err := w.egress.DecideWarmup(ctx, d)
+		decision := w.decision(*ip, today, verdict, outcomes[ip.Pool])
+		decided, err := w.egress.DecideWarmup(ctx, decision)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -412,10 +412,10 @@ func (w *Warmup) Decide(ctx context.Context) (int, error) {
 			n++
 			if w.decisions != nil {
 				w.decisions.Add(ctx, 1, metric.WithAttributes(
-					attribute.String("pool", poolLabel(ip.Pool)), attribute.String("verdict", string(v))))
+					attribute.String("pool", poolLabel(ip.Pool)), attribute.String("verdict", string(verdict))))
 			}
 			w.rep.d.Logger.InfoContext(ctx, "egress warmup decided", "hostname", ip.Hostname, "pool", ip.Pool,
-				"verdict", string(v), "stage", d.ToStage, "daily_cap", d.DailyCap)
+				"verdict", string(verdict), "stage", decision.ToStage, "daily_cap", decision.DailyCap)
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -453,22 +453,22 @@ func (w *Warmup) verdict(c model.OutcomeCounts) model.WarmupVerdict {
 	}
 }
 
-func (w *Warmup) decision(ip model.EgressIP, today time.Time, v model.WarmupVerdict, c model.OutcomeCounts) model.WarmupDecision {
-	to := ip.WarmupStage
-	switch v {
+func (w *Warmup) decision(ip model.EgressIP, today time.Time, verdict model.WarmupVerdict, counts model.OutcomeCounts) model.WarmupDecision {
+	stage := ip.WarmupStage
+	switch verdict {
 	case model.WarmupAdvance:
-		to++
+		stage++
 	case model.WarmupBackOff:
-		to = max(to-1, 0)
+		stage = max(stage-1, 0)
 	case model.WarmupHold:
 	}
 	status := model.EgressWarming
-	if to >= w.schedule.Stages() {
+	if stage >= w.schedule.Stages() {
 		status = model.EgressActive
 	}
 	return model.WarmupDecision{
-		IPID: ip.ID, Day: today, FromStage: ip.WarmupStage, ToStage: to, Status: status, Verdict: v,
-		DailyCap: w.schedule.Cap(to), Outcomes: c, DecidedAt: w.rep.d.Clock.Now(),
+		IPID: ip.ID, Day: today, FromStage: ip.WarmupStage, ToStage: stage, Status: status, Verdict: verdict,
+		DailyCap: w.schedule.Cap(stage), Outcomes: counts, DecidedAt: w.rep.d.Clock.Now(),
 	}
 }
 
@@ -489,24 +489,24 @@ const sweepBatch = 500
 // half-open and takes the daily warmup decisions every SweepInterval until
 // ctx ends; w may be nil. Failures are logged and retried on the next
 // tick. Every replica may run it: the store serializes each change.
-func Run(ctx context.Context, s *Service, w *Warmup) error {
-	t := time.NewTicker(s.cfg.SweepInterval)
-	defer t.Stop()
+func Run(ctx context.Context, service *Service, w *Warmup) error {
+	ticker := time.NewTicker(service.cfg.SweepInterval)
+	defer ticker.Stop()
 	for {
-		if _, err := s.Sweep(ctx, sweepBatch); err != nil && ctx.Err() == nil {
-			s.d.Logger.WarnContext(ctx, "reputation sweep failed", "error", err)
+		if _, err := service.Sweep(ctx, sweepBatch); err != nil && ctx.Err() == nil {
+			service.d.Logger.WarnContext(ctx, "reputation sweep failed", "error", err)
 		}
 		if w != nil {
 			if err := w.syncDeclared(ctx); err != nil && ctx.Err() == nil {
-				s.d.Logger.WarnContext(ctx, "egress inventory sync failed", "error", err)
+				service.d.Logger.WarnContext(ctx, "egress inventory sync failed", "error", err)
 			} else if _, err := w.Decide(ctx); err != nil && ctx.Err() == nil {
-				s.d.Logger.WarnContext(ctx, "egress warmup decision failed", "error", err)
+				service.d.Logger.WarnContext(ctx, "egress warmup decision failed", "error", err)
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-t.C:
+		case <-ticker.C:
 		}
 	}
 }

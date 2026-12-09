@@ -140,7 +140,7 @@ func runEdge(ctx context.Context, environ map[string]string) int {
 
 // setupEdge builds the edge handler.
 func setupEdge(cfg edgeConfig) service.Setup {
-	return func(_ context.Context, d service.Deps) (http.Handler, error) {
+	return func(_ context.Context, deps service.Deps) (http.Handler, error) {
 		proxies, err := httpapi.ParseTrustedProxies(cfg.TrustedProxies)
 		if err != nil {
 			return nil, config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes")
@@ -151,12 +151,12 @@ func setupEdge(cfg edgeConfig) service.Setup {
 		}
 		opts := httpapi.EdgeOptions{
 			CoreURL: cfg.CoreURL, Token: cfg.EdgeToken, UnsubscribeHost: host,
-			HTTPClient: &http.Client{Timeout: httpapi.DefaultEdgeCoreTimeout}, Logger: d.Logger, TrustedProxies: proxies,
+			HTTPClient: &http.Client{Timeout: httpapi.DefaultEdgeCoreTimeout}, Logger: deps.Logger, TrustedProxies: proxies,
 		}
-		if d.Telemetry != nil {
-			opts.Meter = d.Telemetry.Meter(edgeServiceName)
+		if deps.Telemetry != nil {
+			opts.Meter = deps.Telemetry.Meter(edgeServiceName)
 		}
-		if err := addSharedLimiter(cfg, d, &opts); err != nil {
+		if err := addSharedLimiter(cfg, deps, &opts); err != nil {
 			return nil, err
 		}
 		edge, err := httpapi.NewEdge(opts)
@@ -171,29 +171,29 @@ func setupEdge(cfg edgeConfig) service.Setup {
 // when CONCORD_VALKEY_URL is set. It connects lazily; its health is an
 // advisory /readyz check, because the edge keeps serving (on the
 // per-replica limiter) while Valkey is down.
-func addSharedLimiter(cfg edgeConfig, d service.Deps, opts *httpapi.EdgeOptions) error {
+func addSharedLimiter(cfg edgeConfig, deps service.Deps, opts *httpapi.EdgeOptions) error {
 	if strings.TrimSpace(cfg.ValkeyURL) == "" {
 		return nil
 	}
 	if err := cfg.validateValkey(); err != nil {
 		return err
 	}
-	l, err := pvalkey.New(cfg.valkeyConfig(), clock.Real{})
+	limiter, err := pvalkey.New(cfg.valkeyConfig(), clock.Real{})
 	if err != nil {
 		return config.Invalid("VALKEY_URL", "cannot configure the shared rate limiter")
 	}
-	if d.Health != nil {
-		if err := d.Health.RegisterAdvisory("ratelimit", l.Ping); err != nil {
-			l.Close()
+	if deps.Health != nil {
+		if err := deps.Health.RegisterAdvisory("ratelimit", limiter.Ping); err != nil {
+			limiter.Close()
 			return fmt.Errorf("edge: %w", err)
 		}
 	}
-	if d.OnShutdown != nil {
-		d.OnShutdown(func(context.Context) error {
-			l.Close()
+	if deps.OnShutdown != nil {
+		deps.OnShutdown(func(context.Context) error {
+			limiter.Close()
 			return nil
 		})
 	}
-	opts.SharedLimiter = l
+	opts.SharedLimiter = limiter
 	return nil
 }

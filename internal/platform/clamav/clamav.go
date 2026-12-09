@@ -175,7 +175,7 @@ func (c *Client) Scan(ctx context.Context, r io.Reader) (Verdict, error) {
 }
 
 // stream writes r as INSTREAM chunks, without the terminating chunk.
-func (c *Client) stream(w *bufio.Writer, r io.Reader) error {
+func (c *Client) stream(writer *bufio.Writer, r io.Reader) error {
 	buf := make([]byte, c.chunkSize())
 	var total int64
 	var hdr [4]byte
@@ -187,10 +187,10 @@ func (c *Client) stream(w *bufio.Writer, r io.Reader) error {
 				return ErrTooLarge
 			}
 			binary.BigEndian.PutUint32(hdr[:], uint32(n)) //nolint:gosec // G115: n <= chunk size
-			if _, err := w.Write(hdr[:]); err != nil {
+			if _, err := writer.Write(hdr[:]); err != nil {
 				return unavailable("write", err)
 			}
-			if _, err := w.Write(buf[:n]); err != nil {
+			if _, err := writer.Write(buf[:n]); err != nil {
 				return unavailable("write", err)
 			}
 		}

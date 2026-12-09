@@ -13,20 +13,20 @@ import (
 // Encode produces: authenticated but meaningless, so it is invalid.
 func TestDecodeRejectsUnknownStream(t *testing.T) {
 	t.Parallel()
-	c, err := New([]byte("internal-unsubscribe-secret-0000000000"))
+	codec, err := New([]byte("internal-unsubscribe-secret-0000000000"))
 	require.NoError(t, err)
 	payload := make([]byte, payloadBytes)
 	payload[33] = 9
-	k := c.keys[0]
+	k := codec.keys[0]
 	h := hmac.New(sha256.New, k.iv)
 	h.Write(payload)
 	iv := h.Sum(nil)[:ivBytes]
 	raw := append([]byte{version}, iv...)
 	raw = k.aead.Seal(raw, iv, payload, additionalData())
-	_, err = c.Decode(base64.RawURLEncoding.EncodeToString(raw))
+	_, err = codec.Decode(base64.RawURLEncoding.EncodeToString(raw))
 	require.ErrorIs(t, err, ErrInvalid)
 
 	raw[0] = version + 1
-	_, err = c.Decode(base64.RawURLEncoding.EncodeToString(raw))
+	_, err = codec.Decode(base64.RawURLEncoding.EncodeToString(raw))
 	require.ErrorIs(t, err, ErrInvalid, "an unknown version is invalid")
 }

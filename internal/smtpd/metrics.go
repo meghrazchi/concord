@@ -21,38 +21,38 @@ type metrics struct {
 	proxy    metric.Int64Counter
 }
 
-func newMetrics(m metric.Meter) *metrics {
-	if m == nil {
-		m = noop.NewMeterProvider().Meter("smtpd")
+func newMetrics(meter metric.Meter) *metrics {
+	if meter == nil {
+		meter = noop.NewMeterProvider().Meter("smtpd")
 	}
 	// Instrument constructors only fail on invalid names; fall back to no-op
 	// instruments so telemetry can never stop the server.
-	sessions, err := m.Int64UpDownCounter("concord_smtp_sessions_active",
+	sessions, err := meter.Int64UpDownCounter("concord_smtp_sessions_active",
 		metric.WithDescription("Open SMTP connections."))
 	if err != nil {
 		sessions = noop.Int64UpDownCounter{}
 	}
-	rejects, err := m.Int64Counter("concord_smtp_connections_rejected_total",
+	rejects, err := meter.Int64Counter("concord_smtp_connections_rejected_total",
 		metric.WithDescription("Connections refused at accept for exceeding a connection limit."))
 	if err != nil {
 		rejects = noop.Int64Counter{}
 	}
-	auths, err := m.Int64Counter("concord_smtp_auth_total",
+	auths, err := meter.Int64Counter("concord_smtp_auth_total",
 		metric.WithDescription("SMTP AUTH attempts by result."))
 	if err != nil {
 		auths = noop.Int64Counter{}
 	}
-	messages, err := m.Int64Counter("concord_smtp_messages_total",
+	messages, err := meter.Int64Counter("concord_smtp_messages_total",
 		metric.WithDescription("Messages received in DATA by reply class."))
 	if err != nil {
 		messages = noop.Int64Counter{}
 	}
-	duration, err := m.Float64Histogram("concord_smtp_data_duration_seconds",
+	duration, err := meter.Float64Histogram("concord_smtp_data_duration_seconds",
 		metric.WithDescription("Time from DATA to the final reply."), metric.WithUnit("s"))
 	if err != nil {
 		duration = noop.Float64Histogram{}
 	}
-	proxy, err := m.Int64Counter("concord_smtp_proxy_headers_total",
+	proxy, err := meter.Int64Counter("concord_smtp_proxy_headers_total",
 		metric.WithDescription("PROXY protocol headers from trusted load balancers by result."))
 	if err != nil {
 		proxy = noop.Int64Counter{}

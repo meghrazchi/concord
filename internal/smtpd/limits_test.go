@@ -50,12 +50,12 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, nil)
-			r := h.startBDAT(t)
-			r.write(t, fmt.Appendf(nil, "BDAT %d\r\n%s", len(tt.chunk), tt.chunk))
-			code, _ := r.read(t)
+			harness := newHarness(t, nil)
+			client := harness.startBDAT(t)
+			client.write(t, fmt.Appendf(nil, "BDAT %d\r\n%s", len(tt.chunk), tt.chunk))
+			code, _ := client.read(t)
 			require.Equal(t, 250, code)
-			code, _ = r.cmd(t, tt.abort)
+			code, _ = client.cmd(t, tt.abort)
 			require.Equal(t, tt.code, code)
 			if tt.abort == "RSET" {
 				// No new transaction completes on this connection: it is
@@ -63,11 +63,11 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 				// connection goroutine, so MAIL may still be answered 250
 				// before the late transfer marks the connection abandoned;
 				// the connection must then end at a following command.
-				code, _ = r.cmd(t, "MAIL FROM:<billing@acme.test>")
+				code, _ = client.cmd(t, "MAIL FROM:<billing@acme.test>")
 				require.Contains(t, []int{250, 421}, code)
 				for deadline := time.Now().Add(waitTimeout); code == 250 && time.Now().Before(deadline); {
 					time.Sleep(time.Millisecond)
-					code, _ = r.cmd(t, "NOOP")
+					code, _ = client.cmd(t, "NOOP")
 				}
 				require.Equal(t, 421, code)
 			}
@@ -76,7 +76,7 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 			// deadline, and a command read just before that still gets its
 			// 421 reply first. Nothing else may follow.
 			for {
-				line, err := r.tp.ReadLine()
+				line, err := client.tp.ReadLine()
 				if err != nil {
 					require.ErrorIs(t, err, io.EOF)
 					break
@@ -86,8 +86,8 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 			// Shutdown waits for every Data goroutine.
 			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
 			defer cancel()
-			require.NoError(t, h.srv.Shutdown(ctx))
-			assert.Zero(t, h.core.cleanSubmissions(), "an aborted transfer never reaches the core")
+			require.NoError(t, harness.srv.Shutdown(ctx))
+			assert.Zero(t, harness.core.cleanSubmissions(), "an aborted transfer never reaches the core")
 		})
 	}
 }
@@ -96,27 +96,27 @@ func TestBDATAbortedMidTransfer(t *testing.T) {
 // own goroutine) is finished before Shutdown returns.
 func TestShutdownWaitsForBDAT(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	r := h.startBDAT(t)
+	harness := newHarness(t, nil)
+	client := harness.startBDAT(t)
 	head := "Subject: x\r\n\r\n"
-	r.write(t, fmt.Appendf(nil, "BDAT %d\r\n%s", len(head), head))
-	code, _ := r.read(t)
+	client.write(t, fmt.Appendf(nil, "BDAT %d\r\n%s", len(head), head))
+	code, _ := client.read(t)
 	require.Equal(t, 250, code)
 
 	done := make(chan error, 1)
-	go func() { done <- h.srv.Shutdown(context.WithoutCancel(t.Context())) }()
-	require.Eventually(t, func() bool { return h.srv.Ready(t.Context()) != nil }, waitTimeout, time.Millisecond)
+	go func() { done <- harness.srv.Shutdown(context.WithoutCancel(t.Context())) }()
+	require.Eventually(t, func() bool { return harness.srv.Ready(t.Context()) != nil }, waitTimeout, time.Millisecond)
 	select {
 	case err := <-done:
 		t.Fatalf("Shutdown returned during a transfer: %v", err)
 	default:
 	}
 	tail := "body\r\n"
-	r.write(t, fmt.Appendf(nil, "BDAT %d LAST\r\n%s", len(tail), tail))
-	code, _ = r.read(t)
+	client.write(t, fmt.Appendf(nil, "BDAT %d LAST\r\n%s", len(tail), tail))
+	code, _ = client.read(t)
 	require.Equal(t, 250, code)
 	require.NoError(t, <-done)
-	assert.Equal(t, head+tail, string(h.core.wait(t).data))
+	assert.Equal(t, head+tail, string(harness.core.wait(t).data))
 }
 
 // TestForcedShutdownCancelsBDAT checks that a forced shutdown ends a stuck
@@ -135,13 +135,13 @@ func TestForcedShutdownCancelsBDAT(t *testing.T) {
 
 func TestPerIPConnectionCap(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(o *Options) { o.MaxConnsPerIP = 2 })
-	h.raw(t)
-	h.dialStartTLS(t)
+	harness := newHarness(t, func(o *Options) { o.MaxConnsPerIP = 2 })
+	harness.raw(t)
+	harness.dialStartTLS(t)
 
 	// 587: the third connection is told why before it is closed.
 	var d net.Dialer
-	c, err := d.DialContext(t.Context(), "tcp", h.addr(ListenerSubmission))
+	c, err := d.DialContext(t.Context(), "tcp", harness.addr(ListenerSubmission))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 	require.NoError(t, c.SetDeadline(time.Now().Add(waitTimeout)))
@@ -151,7 +151,7 @@ func TestPerIPConnectionCap(t *testing.T) {
 	assert.Contains(t, msg, "your address")
 
 	// 465: no plaintext reply is possible, the connection is closed.
-	c2, err := smtp.DialTLS(h.addr(ListenerSMTPS), clientTLS())
+	c2, err := smtp.DialTLS(harness.addr(ListenerSMTPS), clientTLS())
 	if err == nil {
 		t.Cleanup(func() { _ = c2.Close() })
 		err = c2.Hello("client.test")
@@ -177,8 +177,8 @@ func TestAuthDeadline(t *testing.T) {
 
 func TestPreAuthCommandBudget(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(o *Options) { o.MaxPreAuthCommands = 4 })
-	r := h.raw(t) // TLS handshake read and EHLO: 2 of 4
+	harness := newHarness(t, func(o *Options) { o.MaxPreAuthCommands = 4 })
+	r := harness.raw(t) // TLS handshake read and EHLO: 2 of 4
 	code, _ := r.cmd(t, "NOOP")
 	require.Equal(t, 250, code)
 	code, _ = r.cmd(t, "NOOP")
@@ -187,8 +187,8 @@ func TestPreAuthCommandBudget(t *testing.T) {
 	assert.Equal(t, 421, code, "the budget is spent")
 
 	// Authentication lifts the budget.
-	user, pass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
-	r2 := h.raw(t)
+	user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	r2 := harness.raw(t)
 	r2.auth(t, user, pass)
 	for range 10 {
 		code, _ = r2.cmd(t, "NOOP")
@@ -198,23 +198,23 @@ func TestPreAuthCommandBudget(t *testing.T) {
 
 func TestPerKeyConnectionCap(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(o *Options) { o.MaxConnsPerKey = 1 })
-	user, pass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
-	c1 := h.dialTLS(t)
-	require.NoError(t, c1.Auth(sasl.NewPlainClient("", user, pass)))
-	c2 := h.dialTLS(t)
+	harness := newHarness(t, func(o *Options) { o.MaxConnsPerKey = 1 })
+	user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	firstClient := harness.dialTLS(t)
+	require.NoError(t, firstClient.Auth(sasl.NewPlainClient("", user, pass)))
+	c2 := harness.dialTLS(t)
 	serr := smtpErr(t, c2.Auth(sasl.NewPlainClient("", user, pass)))
 	assert.Equal(t, 454, serr.Code)
 	// Other keys are not affected, and the refusal is not a failed attempt.
-	other, otherPass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
-	c3 := h.dialTLS(t)
+	other, otherPass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	c3 := harness.dialTLS(t)
 	require.NoError(t, c3.Auth(sasl.NewPlainClient("", other, otherPass)))
-	assert.False(t, h.srv.lockout.Locked("127.0.0.1"))
+	assert.False(t, harness.srv.lockout.Locked("127.0.0.1"))
 
 	// The slot is freed when the session ends.
-	require.NoError(t, c1.Quit())
-	require.Eventually(t, func() bool { return h.srv.keyConns.len() == 1 }, waitTimeout, time.Millisecond)
-	c4 := h.dialTLS(t)
+	require.NoError(t, firstClient.Quit())
+	require.Eventually(t, func() bool { return harness.srv.keyConns.len() == 1 }, waitTimeout, time.Millisecond)
+	c4 := harness.dialTLS(t)
 	require.NoError(t, c4.Auth(sasl.NewPlainClient("", user, pass)))
 }
 

@@ -98,50 +98,50 @@ type baseline struct {
 const maxCache = 100_000
 
 // New validates deps and cfg and returns the service.
-func New(d Deps, cfg Config) (*Service, error) {
-	if d.Store == nil || d.Tx == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
+func New(deps Deps, cfg Config) (*Service, error) {
+	if deps.Store == nil || deps.Tx == nil || deps.IDs == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("reputation: store, transactor, ids, clock and logger are required")
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if d.Events == nil {
-		d.Events = noEvents{}
+	if deps.Events == nil {
+		deps.Events = noEvents{}
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("reputation")
 	}
-	s := &Service{
-		d: d, cfg: cfg.WithDefaults(), recorder: audit.NewRecorder(d.IDs, d.Clock),
+	service := &Service{
+		d: deps, cfg: cfg.WithDefaults(), recorder: audit.NewRecorder(deps.IDs, deps.Clock),
 		cache: map[string]cached{}, baselines: map[model.OrgID]baseline{},
 	}
 	var err error
-	if s.transitions, err = meter.Int64Counter("concord_reputation_breaker_transitions_total",
+	if service.transitions, err = meter.Int64Counter("concord_reputation_breaker_transitions_total",
 		metric.WithDescription("Circuit-breaker transitions by scope, stream, from, to and cause (no organization).")); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	if s.failures, err = meter.Int64Counter("concord_reputation_errors_total",
+	if service.failures, err = meter.Int64Counter("concord_reputation_errors_total",
 		metric.WithDescription("Reputation operations that failed, by operation (observe, audit, sweep, warmup).")); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	if s.observed, err = meter.Int64Counter("concord_reputation_outcomes_total",
+	if service.observed, err = meter.Int64Counter("concord_reputation_outcomes_total",
 		metric.WithDescription("Delivery outcomes counted into the reputation windows, by outcome.")); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	if s.bounceRatio, err = meter.Float64Histogram("concord_domain_hard_bounce_ratio_24h",
+	if service.bounceRatio, err = meter.Float64Histogram("concord_domain_hard_bounce_ratio_24h",
 		metric.WithDescription("Hard-bounce rate of a sending domain's stream over the long window (24 h), "+
 			"recorded each time its breaker is judged with at least the minimum attempts, by stream."),
 		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.02, 0.03, 0.04, 0.05, 0.075, 0.1, 0.2, 0.5)); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	if s.complaintRatio, err = meter.Float64Histogram("concord_domain_complaint_ratio_24h",
+	if service.complaintRatio, err = meter.Float64Histogram("concord_domain_complaint_ratio_24h",
 		metric.WithDescription("Complaint rate of a sending domain's stream over the long window (24 h), "+
 			"recorded each time its breaker is judged with at least the minimum deliveries, by stream."),
 		metric.WithExplicitBucketBoundaries(0.0001, 0.0003, 0.0005, 0.0008, 0.001, 0.002, 0.003, 0.005, 0.01, 0.05)); err != nil {
 		return nil, fmt.Errorf("reputation: metrics: %w", err)
 	}
-	return s, nil
+	return service, nil
 }
 
 // Config returns the effective configuration.
@@ -175,26 +175,26 @@ type Observation struct {
 func (s *Service) Observe(ctx context.Context, obs []Observation) error {
 	now := s.d.Clock.Now()
 	var errs []error
-	for _, o := range obs {
-		if o.Counts.IsZero() {
+	for _, observation := range obs {
+		if observation.Counts.IsZero() {
 			continue
 		}
-		s.countOutcomes(ctx, o.Counts)
-		subjects := []model.ReputationSubject{model.OrgSubject(o.OrgID, o.Stream)}
-		if o.DomainID != "" {
-			subjects = append(subjects, model.DomainSubject(o.OrgID, o.DomainID, o.Stream))
+		s.countOutcomes(ctx, observation.Counts)
+		subjects := []model.ReputationSubject{model.OrgSubject(observation.OrgID, observation.Stream)}
+		if observation.DomainID != "" {
+			subjects = append(subjects, model.DomainSubject(observation.OrgID, observation.DomainID, observation.Stream))
 		}
 		for _, subj := range subjects {
-			if err := s.d.Store.AddOutcomes(ctx, subj, now, o.Counts); err != nil {
+			if err := s.d.Store.AddOutcomes(ctx, subj, now, observation.Counts); err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			if err := s.Evaluate(ctx, subj, o.Counts); err != nil {
+			if err := s.Evaluate(ctx, subj, observation.Counts); err != nil {
 				errs = append(errs, err)
 			}
 		}
-		if o.Pool != "" {
-			if err := s.d.Store.AddOutcomes(ctx, model.PoolSubject(o.Pool), now, o.Counts); err != nil {
+		if observation.Pool != "" {
+			if err := s.d.Store.AddOutcomes(ctx, model.PoolSubject(observation.Pool), now, observation.Counts); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -241,16 +241,16 @@ func (s *Service) update(ctx context.Context, subj model.ReputationSubject,
 	change func(b model.Breaker, now time.Time) (model.Breaker, bool, error),
 ) (model.Breaker, error) {
 	for range maxSwapAttempts {
-		b, err := s.d.Store.GetBreaker(ctx, subj)
+		breaker, err := s.d.Store.GetBreaker(ctx, subj)
 		if err != nil {
 			return model.Breaker{}, fmt.Errorf("reputation: %w", err)
 		}
 		now := s.d.Clock.Now()
-		next, changed, err := change(b, now)
+		next, changed, err := change(breaker, now)
 		if err != nil || !changed {
-			return b, err
+			return breaker, err
 		}
-		next.Subject, next.Version = subj, b.Version
+		next.Subject, next.Version = subj, breaker.Version
 		stored, ok, err := s.d.Store.SwapBreaker(ctx, next)
 		if err != nil {
 			return model.Breaker{}, fmt.Errorf("reputation: %w", err)
@@ -259,8 +259,8 @@ func (s *Service) update(ctx context.Context, subj model.ReputationSubject,
 			continue
 		}
 		s.remember(stored, now)
-		if stored.State != b.State || stored.Cause == model.CauseOperator {
-			s.transitioned(ctx, b.State, stored, now)
+		if stored.State != breaker.State || stored.Cause == model.CauseOperator {
+			s.transitioned(ctx, breaker.State, stored, now)
 		}
 		return stored, nil
 	}
@@ -271,18 +271,18 @@ func (s *Service) update(ctx context.Context, subj model.ReputationSubject,
 // with its cause. A rate counts only with at least minAttempts final
 // outcomes (bounce) or minDelivered deliveries (complaint) and MinEvents
 // events.
-func (s *Service) judge(c model.OutcomeCounts, minAttempts, minDelivered int64) (int, model.BreakerCause) {
+func (s *Service) judge(counts model.OutcomeCounts, minAttempts, minDelivered int64) (int, model.BreakerCause) {
 	level, cause := 0, model.CauseNone
-	if c.Attempts() >= minAttempts && c.HardBounced >= s.cfg.MinEvents {
-		switch r := c.BounceRate(); {
+	if counts.Attempts() >= minAttempts && counts.HardBounced >= s.cfg.MinEvents {
+		switch r := counts.BounceRate(); {
 		case r > s.cfg.BounceTrip:
 			level, cause = 2, model.CauseHardBounceRate
 		case r >= s.cfg.BounceWarn:
 			level, cause = 1, model.CauseHardBounceRate
 		}
 	}
-	if c.Delivered >= minDelivered && c.Complained >= s.cfg.MinEvents {
-		switch r := c.ComplaintRate(); {
+	if counts.Delivered >= minDelivered && counts.Complained >= s.cfg.MinEvents {
+		switch r := counts.ComplaintRate(); {
 		case r > s.cfg.ComplaintTrip:
 			return 2, model.CauseComplaintRate // complaints weigh most
 		case r >= s.cfg.ComplaintWarn && level < 1:
@@ -329,9 +329,9 @@ func (s *Service) recordDomainRates(ctx context.Context, stream model.Stream, lo
 }
 
 // trip returns b opened at now for cause.
-func (s *Service) trip(b model.Breaker, cause model.BreakerCause, now time.Time) model.Breaker {
-	trips := b.Trips
-	if b.LastTripAt.IsZero() || now.Sub(b.LastTripAt) > s.cfg.TripMemory {
+func (s *Service) trip(breaker model.Breaker, cause model.BreakerCause, now time.Time) model.Breaker {
+	trips := breaker.Trips
+	if breaker.LastTripAt.IsZero() || now.Sub(breaker.LastTripAt) > s.cfg.TripMemory {
 		trips = 0
 	}
 	trips++
@@ -341,61 +341,61 @@ func (s *Service) trip(b model.Breaker, cause model.BreakerCause, now time.Time)
 	}
 	cool = min(cool, s.cfg.MaxCooldown)
 	return model.Breaker{
-		Subject: b.Subject, State: model.BreakerOpen, Cause: cause, Since: now, CooldownUntil: now.Add(cool),
-		Trips: trips, LastTripAt: now, ReviewRequired: trips >= s.cfg.ReviewAfterTrips, ExemptUntil: b.ExemptUntil,
+		Subject: breaker.Subject, State: model.BreakerOpen, Cause: cause, Since: now, CooldownUntil: now.Add(cool),
+		Trips: trips, LastTripAt: now, ReviewRequired: trips >= s.cfg.ReviewAfterTrips, ExemptUntil: breaker.ExemptUntil,
 	}
 }
 
 // decide is the state machine of one breaker.
-func (s *Service) decide(ctx context.Context, b model.Breaker, delta model.OutcomeCounts, now time.Time) (model.Breaker, bool, error) {
-	switch b.State {
+func (s *Service) decide(ctx context.Context, breaker model.Breaker, delta model.OutcomeCounts, now time.Time) (model.Breaker, bool, error) {
+	switch breaker.State {
 	case model.BreakerOpen:
-		if b.Paused(now) {
-			return b, false, nil // results of mail sent before the trip
+		if breaker.Paused(now) {
+			return breaker, false, nil // results of mail sent before the trip
 		}
-		next := b
+		next := breaker
 		next.State, next.Since, next.Probe = model.BreakerHalfOpen, now, delta
 		return next, true, nil
 	case model.BreakerHalfOpen:
-		next, changed := s.probe(b, delta, now)
+		next, changed := s.probe(breaker, delta, now)
 		return next, changed, nil
 	default: // closed, warning
-		level, cause, err := s.windows(ctx, b.Subject, now)
+		level, cause, err := s.windows(ctx, breaker.Subject, now)
 		if err != nil {
-			return b, false, err
+			return breaker, false, err
 		}
 		switch {
 		case level == 2:
-			return s.trip(b, cause, now), true, nil
-		case level == 1 && (b.State != model.BreakerWarning || b.Cause != cause):
-			next := b
+			return s.trip(breaker, cause, now), true, nil
+		case level == 1 && (breaker.State != model.BreakerWarning || breaker.Cause != cause):
+			next := breaker
 			next.State, next.Cause, next.Since = model.BreakerWarning, cause, now
 			return next, true, nil
-		case level == 0 && b.State == model.BreakerWarning:
-			if b.Cause == model.CauseDMARCFailures && now.Before(b.CooldownUntil) {
-				return b, false, nil // an external signal holds until it expires
+		case level == 0 && breaker.State == model.BreakerWarning:
+			if breaker.Cause == model.CauseDMARCFailures && now.Before(breaker.CooldownUntil) {
+				return breaker, false, nil // an external signal holds until it expires
 			}
-			return s.closed(b, now), true, nil
+			return s.closed(breaker, now), true, nil
 		}
-		return b, false, nil
+		return breaker, false, nil
 	}
 }
 
 // probe judges a half-open breaker after delta: it trips again on a bad
 // probe, closes after ProbeAttempts outcomes or HalfOpenMax, and otherwise
 // accumulates the probe.
-func (s *Service) probe(b model.Breaker, delta model.OutcomeCounts, now time.Time) (model.Breaker, bool) {
-	probe := b.Probe.Add(delta)
+func (s *Service) probe(breaker model.Breaker, delta model.OutcomeCounts, now time.Time) (model.Breaker, bool) {
+	probe := breaker.Probe.Add(delta)
 	if level, cause := s.judge(probe, s.cfg.ProbeMinSample, s.cfg.ProbeMinSample); level == 2 {
-		return s.trip(b, cause, now), true
+		return s.trip(breaker, cause, now), true
 	}
-	if probe.Attempts() >= s.cfg.ProbeAttempts || now.Sub(b.Since) >= s.cfg.HalfOpenMax {
-		return s.closed(b, now), true
+	if probe.Attempts() >= s.cfg.ProbeAttempts || now.Sub(breaker.Since) >= s.cfg.HalfOpenMax {
+		return s.closed(breaker, now), true
 	}
 	if delta.IsZero() {
-		return b, false
+		return breaker, false
 	}
-	next := b
+	next := breaker
 	next.Probe = probe
 	return next, true
 }
@@ -452,24 +452,24 @@ func (s *Service) transitioned(ctx context.Context, from model.BreakerState, b m
 	s.record(ctx, from, b, now, verb)
 }
 
-func (s *Service) record(ctx context.Context, from model.BreakerState, b model.Breaker, now time.Time, verb string) {
-	subj := b.Subject
+func (s *Service) record(ctx context.Context, from model.BreakerState, breaker model.Breaker, now time.Time, verb string) {
+	subj := breaker.Subject
 	s.transitions.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("scope", string(subj.Scope)), attribute.String("stream", string(subj.Stream)),
-		attribute.String("from", string(from)), attribute.String("to", string(b.State)),
-		attribute.String("cause", string(b.Cause))))
+		attribute.String("from", string(from)), attribute.String("to", string(breaker.State)),
+		attribute.String("cause", string(breaker.Cause))))
 	level := slog.LevelInfo
-	if b.State == model.BreakerOpen {
+	if breaker.State == model.BreakerOpen {
 		level = slog.LevelWarn
 	}
 	s.d.Logger.Log(ctx, level, "reputation breaker transition", "org_id", string(subj.OrgID),
 		"scope", string(subj.Scope), "domain_id", string(subj.DomainID), "stream", string(subj.Stream),
-		"from", string(from), "to", string(b.State), "cause", string(b.Cause), "review_required", b.ReviewRequired)
+		"from", string(from), "to", string(breaker.State), "cause", string(breaker.Cause), "review_required", breaker.ReviewRequired)
 	if subj.OrgID == "" {
 		return
 	}
 	result := audit.ResultOK
-	if b.State == model.BreakerOpen {
+	if breaker.State == model.BreakerOpen {
 		result = string(reason.SendingPaused)
 	}
 	sum := sha256.Sum256([]byte(subj.Key()))
@@ -482,12 +482,12 @@ func (s *Service) record(ctx context.Context, from model.BreakerState, b model.B
 		if _, err := s.recorder.RecordSystem(ctx, tx.Audit, subj.OrgID, entry); err != nil {
 			return err //nolint:wrapcheck // logged below
 		}
-		return s.d.Events.BreakerChanged(ctx, tx, model.BreakerChange{Breaker: b, From: from, At: now})
+		return s.d.Events.BreakerChanged(ctx, tx, model.BreakerChange{Breaker: breaker, From: from, At: now})
 	})
 	if err != nil {
 		s.failures.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", "audit")))
 		s.d.Logger.ErrorContext(ctx, "auditing a reputation breaker transition failed", "org_id", string(subj.OrgID),
-			"scope", string(subj.Scope), "to", string(b.State), "error", err)
+			"scope", string(subj.Scope), "to", string(breaker.State), "error", err)
 	}
 }
 
@@ -543,20 +543,20 @@ func (s *Service) Warn(ctx context.Context, subj model.ReputationSubject, cause 
 	if err := subj.Validate(); err != nil {
 		return err //nolint:wrapcheck // a validation error
 	}
-	_, err := s.update(ctx, subj, func(b model.Breaker, now time.Time) (model.Breaker, bool, error) {
+	_, err := s.update(ctx, subj, func(breaker model.Breaker, now time.Time) (model.Breaker, bool, error) {
 		switch {
 		case !until.After(now):
-			return b, false, nil
-		case b.State == model.BreakerClosed:
-			next := b
+			return breaker, false, nil
+		case breaker.State == model.BreakerClosed:
+			next := breaker
 			next.State, next.Cause, next.Since, next.CooldownUntil = model.BreakerWarning, cause, now, until
 			return next, true, nil
-		case b.State == model.BreakerWarning && b.Cause == cause && until.After(b.CooldownUntil):
-			next := b
+		case breaker.State == model.BreakerWarning && breaker.Cause == cause && until.After(breaker.CooldownUntil):
+			next := breaker
 			next.CooldownUntil = until
 			return next, true, nil
 		default:
-			return b, false, nil
+			return breaker, false, nil
 		}
 	})
 	return err

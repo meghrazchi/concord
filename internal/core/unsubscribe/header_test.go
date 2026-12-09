@@ -13,9 +13,9 @@ import (
 
 func TestNewHeadersValidation(t *testing.T) {
 	t.Parallel()
-	c := codec(t, secretA)
+	tokenCodec := codec(t, secretA)
 	for _, ok := range []string{"https://unsub.example.com", "https://unsub.example.com/", "https://unsub.example.com:8443"} {
-		_, err := unsubscribe.NewHeaders(c, ok, false)
+		_, err := unsubscribe.NewHeaders(tokenCodec, ok, false)
 		require.NoError(t, err, ok)
 	}
 	for _, bad := range []string{
@@ -23,10 +23,10 @@ func TestNewHeadersValidation(t *testing.T) {
 		"https://unsub.example.com/?q=1", "https://unsub.example.com/#f", "ftp://unsub.example.com", "https://" + strings.Repeat("a", 200) + ".com",
 		"https://%zz",
 	} {
-		_, err := unsubscribe.NewHeaders(c, bad, false)
+		_, err := unsubscribe.NewHeaders(tokenCodec, bad, false)
 		require.ErrorIs(t, err, model.ErrInvalid, bad)
 	}
-	_, err := unsubscribe.NewHeaders(c, "http://localhost:8081", true)
+	_, err := unsubscribe.NewHeaders(tokenCodec, "http://localhost:8081", true)
 	require.NoError(t, err, "http is allowed in development")
 	_, err = unsubscribe.NewHeaders(nil, "https://unsub.example.com", false)
 	require.ErrorIs(t, err, model.ErrInvalid)
@@ -35,12 +35,12 @@ func TestNewHeadersValidation(t *testing.T) {
 func TestPrepend(t *testing.T) {
 	t.Parallel()
 	c := codec(t, secretA)
-	h, err := unsubscribe.NewHeaders(c, "https://unsub.example.com/", false)
+	headers, err := unsubscribe.NewHeaders(c, "https://unsub.example.com/", false)
 	require.NoError(t, err)
 	org, msg := ids(t, 8)
 	tok := unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: 2, Stream: model.StreamMarketing}
 	body := []byte("From: a@acme.test\r\nSubject: x\r\n\r\nhi\r\n")
-	out, err := h.Prepend(body, tok)
+	out, err := headers.Prepend(body, tok)
 	require.NoError(t, err)
 	enc, err := c.Encode(tok)
 	require.NoError(t, err)
@@ -52,7 +52,7 @@ func TestPrepend(t *testing.T) {
 	}
 	assert.True(t, unsubscribe.HasListUnsubscribe(out))
 
-	_, err = h.Prepend(body, unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: -1, Stream: model.StreamMarketing})
+	_, err = headers.Prepend(body, unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: -1, Stream: model.StreamMarketing})
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 

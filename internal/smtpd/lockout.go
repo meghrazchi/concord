@@ -33,9 +33,9 @@ type lockoutEntry struct {
 // within window, tracking at most capacity clients. Non-positive arguments
 // take the defaults of docs/SMTP.md §5: 5 failures, 15 minutes, 100000
 // clients.
-func NewLockout(c clock.Clock, limit int, window time.Duration, capacity int) *Lockout {
-	if c == nil {
-		c = clock.Real{}
+func NewLockout(clk clock.Clock, limit int, window time.Duration, capacity int) *Lockout {
+	if clk == nil {
+		clk = clock.Real{}
 	}
 	if limit <= 0 {
 		limit = 5
@@ -47,7 +47,7 @@ func NewLockout(c clock.Clock, limit int, window time.Duration, capacity int) *L
 		capacity = 100_000
 	}
 	return &Lockout{
-		clock: c, limit: limit, window: window, capacity: capacity,
+		clock: clk, limit: limit, window: window, capacity: capacity,
 		entries: make(map[string]*lockoutEntry),
 	}
 }
@@ -71,7 +71,7 @@ func (l *Lockout) Reserve(key string) bool {
 	if e := l.lookup(key); e != nil && len(e.failures) >= l.limit {
 		return false
 	}
-	l.fail(key)
+	l.recordFailure(key)
 	return true
 }
 
@@ -95,27 +95,27 @@ func (l *Lockout) Release(key string) {
 func (l *Lockout) Fail(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.fail(key)
+	return l.recordFailure(key)
 }
 
-// fail records a failure; l.mu must be held.
-func (l *Lockout) fail(key string) bool {
-	e := l.lookup(key)
-	if e == nil {
+// recordFailure records a failure; l.mu must be held.
+func (l *Lockout) recordFailure(key string) bool {
+	entry := l.lookup(key)
+	if entry == nil {
 		for len(l.entries) >= l.capacity {
 			l.remove(l.tail)
 		}
-		e = &lockoutEntry{key: key}
-		l.entries[key] = e
+		entry = &lockoutEntry{key: key}
+		l.entries[key] = entry
 	} else {
-		l.unlink(e)
+		l.unlink(entry)
 	}
-	l.pushFront(e)
-	e.failures = append(e.failures, l.clock.Now())
-	if len(e.failures) > l.limit {
-		e.failures = append(e.failures[:0], e.failures[len(e.failures)-l.limit:]...)
+	l.pushFront(entry)
+	entry.failures = append(entry.failures, l.clock.Now())
+	if len(entry.failures) > l.limit {
+		entry.failures = append(entry.failures[:0], entry.failures[len(entry.failures)-l.limit:]...)
 	}
-	return len(e.failures) >= l.limit
+	return len(entry.failures) >= l.limit
 }
 
 // Len returns the number of tracked clients.
@@ -128,21 +128,21 @@ func (l *Lockout) Len() int {
 // lookup returns the entry for key with failures older than the window
 // dropped, or nil (removing the entry) when none remain. l.mu must be held.
 func (l *Lockout) lookup(key string) *lockoutEntry {
-	e, ok := l.entries[key]
+	entry, ok := l.entries[key]
 	if !ok {
 		return nil
 	}
 	cutoff := l.clock.Now().Add(-l.window)
 	i := 0
-	for i < len(e.failures) && !e.failures[i].After(cutoff) {
+	for i < len(entry.failures) && !entry.failures[i].After(cutoff) {
 		i++
 	}
-	e.failures = e.failures[i:]
-	if len(e.failures) == 0 {
-		l.remove(e)
+	entry.failures = entry.failures[i:]
+	if len(entry.failures) == 0 {
+		l.remove(entry)
 		return nil
 	}
-	return e
+	return entry
 }
 
 func (l *Lockout) remove(e *lockoutEntry) {
@@ -161,16 +161,16 @@ func (l *Lockout) pushFront(e *lockoutEntry) {
 	}
 }
 
-func (l *Lockout) unlink(e *lockoutEntry) {
-	if e.prev != nil {
-		e.prev.next = e.next
+func (l *Lockout) unlink(entry *lockoutEntry) {
+	if entry.prev != nil {
+		entry.prev.next = entry.next
 	} else {
-		l.head = e.next
+		l.head = entry.next
 	}
-	if e.next != nil {
-		e.next.prev = e.prev
+	if entry.next != nil {
+		entry.next.prev = entry.prev
 	} else {
-		l.tail = e.prev
+		l.tail = entry.prev
 	}
-	e.prev, e.next = nil, nil
+	entry.prev, entry.next = nil, nil
 }

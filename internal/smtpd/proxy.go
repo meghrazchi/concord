@@ -60,32 +60,32 @@ func ParseTrustedCIDRs(entries []string) ([]netip.Prefix, error) {
 		return nil, nil // set but empty: disabled
 	}
 	out := make([]netip.Prefix, 0, len(entries))
-	for _, e := range entries {
-		e = strings.TrimSpace(e)
-		var p netip.Prefix
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		var prefix netip.Prefix
 		var err error
-		if strings.Contains(e, "/") {
-			p, err = netip.ParsePrefix(e)
+		if strings.Contains(entry, "/") {
+			prefix, err = netip.ParsePrefix(entry)
 		} else {
 			var a netip.Addr
-			if a, err = netip.ParseAddr(e); err == nil && a.Zone() != "" {
+			if a, err = netip.ParseAddr(entry); err == nil && a.Zone() != "" {
 				err = errors.New("zoned address")
 			}
-			p = netip.PrefixFrom(a, a.BitLen())
+			prefix = netip.PrefixFrom(a, a.BitLen())
 		}
 		switch {
-		case err != nil || !p.IsValid() || p.Addr().Zone() != "":
-			return nil, fmt.Errorf("%q is not a CIDR or IP address", e)
-		case p.Addr().Is4In6() && p.Bits() < 96:
-			return nil, fmt.Errorf("%q mixes IPv4-mapped and IPv6 addresses", e)
-		case p.Addr().Is4In6():
+		case err != nil || !prefix.IsValid() || prefix.Addr().Zone() != "":
+			return nil, fmt.Errorf("%q is not a CIDR or IP address", entry)
+		case prefix.Addr().Is4In6() && prefix.Bits() < 96:
+			return nil, fmt.Errorf("%q mixes IPv4-mapped and IPv6 addresses", entry)
+		case prefix.Addr().Is4In6():
 			// Peers are compared unmapped.
-			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 		}
-		if p.Bits() == 0 {
-			return nil, fmt.Errorf("%q trusts every address", e)
+		if prefix.Bits() == 0 {
+			return nil, fmt.Errorf("%q trusts every address", entry)
 		}
-		out = append(out, p.Masked())
+		out = append(out, prefix.Masked())
 	}
 	return out, nil
 }
@@ -181,7 +181,7 @@ func (p *proxyListener) Close() error {
 
 func (p *proxyListener) run() {
 	for {
-		c, err := p.Listener.Accept()
+		conn, err := p.Listener.Accept()
 		if err != nil {
 			// The consumer (go-smtp) decides whether to retry.
 			select {
@@ -194,29 +194,29 @@ func (p *proxyListener) run() {
 			}
 			continue
 		}
-		if !p.settings.trust.trusts(c.RemoteAddr()) {
-			p.deliver(c)
+		if !p.settings.trust.trusts(conn.RemoteAddr()) {
+			p.deliver(conn)
 			continue
 		}
 		select {
 		case p.pending <- struct{}{}:
 		default:
 			p.settings.result(proxyResultOverload)
-			_ = c.Close() //nolint:gosec // refused: nothing else to do with it
+			_ = conn.Close() //nolint:gosec // refused: nothing else to do with it
 			continue
 		}
-		if !p.track(c) {
+		if !p.track(conn) {
 			<-p.pending
-			_ = c.Close() //nolint:gosec // the listener is closed
+			_ = conn.Close() //nolint:gosec // the listener is closed
 			return
 		}
 		p.wg.Go(func() {
 			defer func() { <-p.pending }()
-			pc, result, err := readProxyHeader(c, p.settings.timeout)
-			p.untrack(c)
+			pc, result, err := readProxyHeader(conn, p.settings.timeout)
+			p.untrack(conn)
 			p.settings.result(result)
 			if err != nil {
-				_ = c.Close() //nolint:gosec // rejected: the peer gets no reply
+				_ = conn.Close() //nolint:gosec // rejected: the peer gets no reply
 				return
 			}
 			p.deliver(pc)
@@ -254,22 +254,22 @@ func (p *proxyListener) deliver(c net.Conn) {
 
 // readProxyHeader reads the mandatory PROXY header of c within timeout and
 // returns the connection carrying the client address, with the result label.
-func readProxyHeader(c net.Conn, timeout time.Duration) (net.Conn, string, error) {
-	if err := c.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+func readProxyHeader(conn net.Conn, timeout time.Duration) (net.Conn, string, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		return nil, proxyResultInvalid, fmt.Errorf("smtpd: proxy header deadline: %w", err)
 	}
-	br := bufio.NewReaderSize(c, proxyReadBuffer)
-	remote, result, err := parseProxyHeader(br, c.RemoteAddr())
+	reader := bufio.NewReaderSize(conn, proxyReadBuffer)
+	remote, result, err := parseProxyHeader(reader, conn.RemoteAddr())
 	if err != nil {
 		return nil, result, err
 	}
-	if err := c.SetReadDeadline(time.Time{}); err != nil {
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return nil, proxyResultInvalid, fmt.Errorf("smtpd: proxy header deadline: %w", err)
 	}
-	pc := &proxiedConn{Conn: c, remote: remote}
+	pc := &proxiedConn{Conn: conn, remote: remote}
 	// Bytes that followed the header (a TLS ClientHello on 465). Peeking
 	// what is buffered cannot fail.
-	if pre, err := br.Peek(br.Buffered()); err == nil && len(pre) > 0 {
+	if pre, err := reader.Peek(reader.Buffered()); err == nil && len(pre) > 0 {
 		pc.pre = bytes.Clone(pre)
 	}
 	return pc, result, nil
@@ -279,7 +279,7 @@ func readProxyHeader(c net.Conn, timeout time.Duration) (net.Conn, string, error
 // client address it assigns to the connection from socket, with the result
 // label. On success br holds exactly the bytes that followed the header.
 func parseProxyHeader(br *bufio.Reader, socket net.Addr) (net.Addr, string, error) {
-	h, err := proxyproto.Read(br)
+	header, err := proxyproto.Read(br)
 	if err != nil {
 		var ne net.Error
 		switch {
@@ -291,7 +291,7 @@ func parseProxyHeader(br *bufio.Reader, socket net.Addr) (net.Addr, string, erro
 			return nil, proxyResultInvalid, fmt.Errorf("%w: %w", errProxyHeader, err)
 		}
 	}
-	return clientAddr(h, socket)
+	return clientAddr(header, socket)
 }
 
 // clientAddr returns the address a header assigns to the connection from

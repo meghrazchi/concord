@@ -66,7 +66,7 @@ func FuzzParseControls(f *testing.F) {
 		f.Add([]byte(s), true)
 	}
 	f.Fuzz(func(t *testing.T, head []byte, complete bool) {
-		c, err := parseControls(head, complete)
+		parsed, err := parseControls(head, complete)
 		if err != nil {
 			return
 		}
@@ -74,11 +74,11 @@ func FuzzParseControls(f *testing.F) {
 		if i := bytes.Index(head, []byte("\r\n\r\n")); i >= 0 {
 			hdr = head[:i+2]
 		}
-		if bytes.Count(bytes.ToLower(append([]byte("\r\n"), hdr...)), []byte("\r\nx-concord-stream:")) > 1 && c.stream != 0 {
+		if bytes.Count(bytes.ToLower(append([]byte("\r\n"), hdr...)), []byte("\r\nx-concord-stream:")) > 1 && parsed.stream != 0 {
 			t.Fatalf("a repeated stream header was accepted in %q", head)
 		}
-		if c.idempotencyKey != "" && !validControlValue(c.idempotencyKey) {
-			t.Fatalf("unsafe idempotency key %q", c.idempotencyKey)
+		if parsed.idempotencyKey != "" && !validControlValue(parsed.idempotencyKey) {
+			t.Fatalf("unsafe idempotency key %q", parsed.idempotencyKey)
 		}
 		if !complete && !bytes.HasPrefix(head, []byte("\r\n")) && !bytes.Contains(head, []byte("\r\n\r\n")) {
 			t.Fatalf("accepted an unterminated header section %q", head)
@@ -91,7 +91,7 @@ func FuzzParseControls(f *testing.F) {
 // header yields the socket address or a usable TCP client address, and the
 // bytes after the header reach the SMTP server unchanged.
 func FuzzProxyHeader(f *testing.F) {
-	for _, s := range []string{
+	for _, header := range []string{
 		"PROXY TCP4 192.0.2.10 198.51.100.1 40000 587\r\nEHLO x\r\n",
 		"PROXY TCP6 2001:db8::10 2001:db8::1 40000 587\r\n",
 		"PROXY UNKNOWN\r\n",
@@ -103,12 +103,12 @@ func FuzzProxyHeader(f *testing.F) {
 		"\r\n\r\n\x00\r\nQUIT\n\x21\x11\x00\x10\xc0\x00\x02\x0a\xc6\x33\x64\x01\x9c\x40\x02\x4b\x04\x00\x01\x00",
 		"\r\n\r\n\x00\r\nQUIT\n\x21\x11\xff\xff",
 	} {
-		f.Add([]byte(s))
+		f.Add([]byte(header))
 	}
 	v1sig, v2sig := []byte("PROXY "), []byte("\r\n\r\n\x00\r\nQUIT\n")
 	f.Fuzz(func(t *testing.T, data []byte) {
-		br := bufio.NewReaderSize(bytes.NewReader(data), proxyReadBuffer)
-		addr, result, err := parseProxyHeader(br, socketAddr)
+		reader := bufio.NewReaderSize(bytes.NewReader(data), proxyReadBuffer)
+		addr, result, err := parseProxyHeader(reader, socketAddr)
 		if err != nil {
 			if !errors.Is(err, errProxyHeader) || addr != nil {
 				t.Fatalf("parse(%q) = %v, %v: a rejection must wrap errProxyHeader and carry no address", data, addr, err)
@@ -134,7 +134,7 @@ func FuzzProxyHeader(f *testing.F) {
 		default:
 			t.Fatalf("accepted %q with result %q", data, result)
 		}
-		rest, rerr := io.ReadAll(br)
+		rest, rerr := io.ReadAll(reader)
 		if rerr != nil || !bytes.HasSuffix(data, rest) {
 			t.Fatalf("the bytes after the header changed: %q is not a suffix of %q", rest, data)
 		}

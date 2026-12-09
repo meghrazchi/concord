@@ -77,19 +77,19 @@ func newFixture(docs int) *fixture {
 	}
 	// Real words the queries look for, spread over the corpus.
 	vocab = append([]string{"invoice", "receipt", "meeting", "report", "contract", "newsletter", "shipping", "payment"}, vocab...)
-	f := &fixture{
+	fixture := &fixture{
 		rng: rng, vocab: vocab, zipf: rand.NewZipf(rng, 1.1, 2, uint64(len(vocab)-1)),
 		orgs: max(1, docs/10_000), start: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 		folders:  []string{"inbox", "inbox", "inbox", "inbox", "archive", "archive", "sent", "junk", "trash", "drafts"},
 		attTypes: []string{"pdf", "pdf", "docx", "xlsx", "png", "jpg", "zip", "ics"},
 	}
 	for i := range 40 {
-		f.domains = append(f.domains, vocab[100+i]+".example")
+		fixture.domains = append(fixture.domains, vocab[100+i]+".example")
 	}
 	for i := range 400 {
-		f.senders = append(f.senders, fmt.Sprintf("%s.%s@%s", vocab[200+i%300], vocab[600+i%200], f.domains[i%len(f.domains)]))
+		fixture.senders = append(fixture.senders, fmt.Sprintf("%s.%s@%s", vocab[200+i%300], vocab[600+i%200], fixture.domains[i%len(fixture.domains)]))
 	}
-	return f
+	return fixture
 }
 
 func (f *fixture) words(n int) string {
@@ -105,7 +105,7 @@ func (f *fixture) mailbox(i int) string { return fmt.Sprintf("mbx-%02d", i) }
 
 func (f *fixture) doc(i int) search.Document {
 	org := i % f.orgs
-	d := search.Document{
+	document := search.Document{
 		Ref:      search.Ref{OrgID: f.org(org), MailboxID: f.mailbox(f.rng.IntN(mailboxesPerOrg)), MessageID: fmt.Sprintf("m%08d", i)},
 		ThreadID: fmt.Sprintf("t%07d", i/3),
 		Folder:   f.folders[f.rng.IntN(len(f.folders))],
@@ -120,42 +120,42 @@ func (f *fixture) doc(i int) search.Document {
 		ReceivedAt: f.start.Add(time.Duration(f.rng.Int64N(int64(2 * 365 * 24 * time.Hour)))),
 	}
 	if f.rng.IntN(5) == 0 {
-		d.AttachmentTypes = []string{f.attTypes[f.rng.IntN(len(f.attTypes))]}
+		document.AttachmentTypes = []string{f.attTypes[f.rng.IntN(len(f.attTypes))]}
 	}
 	if f.rng.IntN(10) == 0 {
-		d.Tags = []string{"work"}
+		document.Tags = []string{"work"}
 	}
-	return d
+	return document
 }
 
 // queries are the shapes measured, in proportion to how often a webmail
 // user runs them.
 func (f *fixture) query() string {
-	w := func() string { return f.vocab[f.zipf.Uint64()] }
+	randomWord := func() string { return f.vocab[f.zipf.Uint64()] }
 	dom := f.domains[f.rng.IntN(len(f.domains))]
 	switch f.rng.IntN(12) {
 	case 0:
 		return ""
 	case 1, 2:
-		return w()
+		return randomWord()
 	case 3:
-		return w() + " " + w()
+		return randomWord() + " " + randomWord()
 	case 4:
 		return "from:" + dom
 	case 5:
-		return "from:" + dom + " " + w()
+		return "from:" + dom + " " + randomWord()
 	case 6:
 		return "has:attachment type:pdf after:2025-06-01"
 	case 7:
 		return "is:unread in:inbox"
 	case 8:
-		return w() + " OR " + w()
+		return randomWord() + " OR " + randomWord()
 	case 9:
-		return w() + " -" + w()
+		return randomWord() + " -" + randomWord()
 	case 10:
-		return "subject:" + w()
+		return "subject:" + randomWord()
 	}
-	return `"` + w() + " " + w() + `"`
+	return `"` + randomWord() + " " + randomWord() + `"`
 }
 
 func percentile(sorted []time.Duration, p float64) time.Duration {
@@ -166,36 +166,36 @@ func TestSearchLatency(t *testing.T) { //nolint:paralleltest // measures latency
 	docs := envInt(t, "CONCORD_SEARCH_LOAD_DOCS", 20_000)
 	queries := envInt(t, "CONCORD_SEARCH_LOAD_QUERIES", 1_000)
 	index := newIndexName()
-	ix, _ := newDriver(t, index)
-	f := newFixture(docs)
+	driver, _ := newDriver(t, index)
+	fixture := newFixture(docs)
 
 	begin := time.Now()
 	const batch = 10_000
 	for from := 0; from < docs; from += batch {
 		chunk := make([]search.Document, 0, batch)
 		for i := from; i < min(from+batch, docs); i++ {
-			chunk = append(chunk, f.doc(i))
+			chunk = append(chunk, fixture.doc(i))
 		}
-		require.NoError(t, ix.Upsert(t.Context(), chunk))
+		require.NoError(t, driver.Upsert(t.Context(), chunk))
 	}
-	t.Logf("indexed %d documents (%d organizations) in %s", docs, f.orgs, time.Since(begin).Round(time.Second))
+	t.Logf("indexed %d documents (%d organizations) in %s", docs, fixture.orgs, time.Since(begin).Round(time.Second))
 
 	run := func() (time.Duration, int) {
-		org := f.rng.IntN(f.orgs)
+		org := fixture.rng.IntN(fixture.orgs)
 		// A user who reads one to three mailboxes of an organization.
-		n := 1 + f.rng.IntN(3)
+		n := 1 + fixture.rng.IntN(3)
 		mbx := make([]string, 0, n)
 		for range n {
-			mbx = append(mbx, f.mailbox(f.rng.IntN(mailboxesPerOrg)))
+			mbx = append(mbx, fixture.mailbox(fixture.rng.IntN(mailboxesPerOrg)))
 		}
-		q, err := query.Parse(f.query())
+		q, err := query.Parse(fixture.query())
 		require.NoError(t, err)
 		start := time.Now()
-		res, err := ix.Search(t.Context(), search.Request{Scope: search.Scope{OrgID: f.org(org), MailboxIDs: mbx}, Query: q, Limit: 25})
+		res, err := driver.Search(t.Context(), search.Request{Scope: search.Scope{OrgID: fixture.org(org), MailboxIDs: mbx}, Query: q, Limit: 25})
 		elapsed := time.Since(start)
 		require.NoError(t, err)
 		for _, h := range res.Hits {
-			require.Equal(t, f.org(org), h.OrgID)
+			require.Equal(t, fixture.org(org), h.OrgID)
 			require.Contains(t, mbx, h.MailboxID)
 		}
 		return elapsed, len(res.Hits)

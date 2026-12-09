@@ -17,27 +17,27 @@ import (
 
 func TestDeliverCountsAndRetries(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, true)
-	f.message(t, liveCred, "ana@example.org", "bounce@example.org", "later@example.org")
-	d := f.dispatcher(t)
+	fixture := newFixture(t, true)
+	fixture.message(t, liveCred, "ana@example.org", "bounce@example.org", "later@example.org")
+	dispatcher := fixture.dispatcher(t)
 
-	r, err := d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 1})
+	result, err := dispatcher.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 1})
 	require.NoError(t, err)
-	assert.Equal(t, delivery.Result{Sent: 1, Bounced: 1, Deferred: 1, Retry: true}, r)
+	assert.Equal(t, delivery.Result{Sent: 1, Bounced: 1, Deferred: 1, Retry: true}, result)
 
 	// The final attempt bounces the recipient that is still deferred.
-	f.clock.Advance(time.Minute)
-	r, err = d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 8, Final: true})
+	fixture.clock.Advance(time.Minute)
+	result, err = dispatcher.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 8, Final: true})
 	require.NoError(t, err)
-	assert.Equal(t, delivery.Result{Deferred: 1, Bounced: 1, GaveUp: true}, r)
-	assert.Equal(t, model.RecipientBounced, f.statuses(t)["later@example.org"])
-	assert.Equal(t, []string{"later@example.org"}, f.transport.calls[1].To, "only pending recipients are attempted")
+	assert.Equal(t, delivery.Result{Deferred: 1, Bounced: 1, GaveUp: true}, result)
+	assert.Equal(t, model.RecipientBounced, fixture.statuses(t)["later@example.org"])
+	assert.Equal(t, []string{"later@example.org"}, fixture.transport.calls[1].To, "only pending recipients are attempted")
 
 	// A redelivered entry of a finished message sends nothing.
-	r, err = d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 9})
+	result, err = dispatcher.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 9})
 	require.NoError(t, err)
-	assert.Equal(t, delivery.Result{}, r)
-	assert.Len(t, f.transport.calls, 2)
+	assert.Equal(t, delivery.Result{}, result)
+	assert.Len(t, fixture.transport.calls, 2)
 }
 
 func TestDeliverSandboxOutcomes(t *testing.T) {
@@ -51,19 +51,19 @@ func TestDeliverSandboxOutcomes(t *testing.T) {
 
 func TestDeliverRetryableErrors(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, true)
-	f.message(t, liveCred, "ana@example.org")
-	f.transport.err = errors.Join(model.ErrUnavailable, errors.New("relay down"))
-	d := f.dispatcher(t)
+	fixture := newFixture(t, true)
+	fixture.message(t, liveCred, "ana@example.org")
+	fixture.transport.err = errors.Join(model.ErrUnavailable, errors.New("relay down"))
+	d := fixture.dispatcher(t)
 
 	_, err := d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 1})
 	require.ErrorIs(t, err, model.ErrUnavailable, "not final: the queue retries")
-	assert.Equal(t, model.RecipientQueued, f.statuses(t)["ana@example.org"])
+	assert.Equal(t, model.RecipientQueued, fixture.statuses(t)["ana@example.org"])
 
 	r, err := d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 8, Final: true})
 	require.NoError(t, err)
 	assert.Equal(t, delivery.Result{Bounced: 1, GaveUp: true}, r)
-	assert.Equal(t, model.RecipientBounced, f.statuses(t)["ana@example.org"])
+	assert.Equal(t, model.RecipientBounced, fixture.statuses(t)["ana@example.org"])
 }
 
 func TestDeliverPermanentErrorsGiveUp(t *testing.T) {
@@ -128,28 +128,28 @@ func (s ctxCheckingStore) AppendEvents(ctx context.Context, orgID model.OrgID, e
 // transport also stops before the caller's deadline to leave time for it.
 func TestDeliverRecordsAfterCallerGaveUp(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, true)
-	f.message(t, liveCred, "ana@example.org")
-	f.deps.Messages = ctxCheckingStore{f.store}
+	fixture := newFixture(t, true)
+	fixture.message(t, liveCred, "ana@example.org")
+	fixture.deps.Messages = ctxCheckingStore{fixture.store}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	callerDeadline, _ := ctx.Deadline()
 	var sendDeadline time.Time
-	f.transport.onSend = func(sctx context.Context) {
+	fixture.transport.onSend = func(sctx context.Context) {
 		sendDeadline, _ = sctx.Deadline()
 		cancel() // the caller gives up while the relay answers
 	}
-	r, err := f.dispatcher(t).Deliver(ctx, orgID, msgID, delivery.Attempt{Number: 1})
+	r, err := fixture.dispatcher(t).Deliver(ctx, orgID, msgID, delivery.Attempt{Number: 1})
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.Sent)
-	assert.Equal(t, model.RecipientSent, f.statuses(t)["ana@example.org"], "the send was recorded")
+	assert.Equal(t, model.RecipientSent, fixture.statuses(t)["ana@example.org"], "the send was recorded")
 	assert.WithinDuration(t, callerDeadline.Add(-10*time.Second), sendDeadline, time.Second,
 		"the transport ends before the caller's deadline")
 
 	// Another attempt sends nothing.
-	_, err = f.dispatcher(t).Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 2})
+	_, err = fixture.dispatcher(t).Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 2})
 	require.NoError(t, err)
-	assert.Len(t, f.transport.calls, 1)
+	assert.Len(t, fixture.transport.calls, 1)
 }
 
 // TestDeliverBouncesWhenContentExpired checks that a message whose content
@@ -162,7 +162,7 @@ func TestDeliverBouncesWhenContentExpired(t *testing.T) {
 			t.Helper()
 			key := "mime/" + string(msgID) + ".eml"
 			require.NoError(t, f.blobs.Delete(t.Context(), orgID, key))
-			require.NoError(t, f.store.MarkBodyPurged(t.Context(), orgID, msgID, key, t0))
+			require.NoError(t, f.store.MarkBodyPurged(t.Context(), orgID, msgID, key, startTime))
 		},
 		"deleted before marking": func(t *testing.T, f *fixture) {
 			t.Helper()
@@ -171,10 +171,10 @@ func TestDeliverBouncesWhenContentExpired(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, true)
-			f.message(t, liveCred, "ana@example.org", "bob@example.org")
-			expire(t, f)
-			d := f.dispatcher(t)
+			fixture := newFixture(t, true)
+			fixture.message(t, liveCred, "ana@example.org", "bob@example.org")
+			expire(t, fixture)
+			d := fixture.dispatcher(t)
 			require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrContentExpired)
 
 			r, err := d.Deliver(t.Context(), orgID, msgID, delivery.Attempt{Number: 1})
@@ -182,14 +182,14 @@ func TestDeliverBouncesWhenContentExpired(t *testing.T) {
 			assert.Equal(t, delivery.Result{Bounced: 2, GaveUp: true}, r, "not retried")
 			assert.Equal(t, map[string]model.RecipientStatus{
 				"ana@example.org": model.RecipientBounced, "bob@example.org": model.RecipientBounced,
-			}, f.statuses(t))
-			events := f.events(t)
+			}, fixture.statuses(t))
+			events := fixture.events(t)
 			require.Len(t, events, 2)
 			for _, e := range events {
 				assert.Equal(t, model.EventBounced, e.Type)
 				assert.Equal(t, delivery.ContentExpiredDetail, e.Detail)
 			}
-			assert.Empty(t, f.transport.calls, "nothing was sent")
+			assert.Empty(t, fixture.transport.calls, "nothing was sent")
 		})
 	}
 }
