@@ -453,3 +453,39 @@ func TestOAuthConsoleGrants(t *testing.T) {
 	w = b.do(http.MethodGet, httpapi.ConsolePrefix+"/oauth/grants", "")
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
+
+func TestIsAllowedRedirectTarget(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		target    string
+		isAllowed bool
+	}{
+		{name: "allows an https URI with a path and query", target: "https://app.example/cb?x=1", isAllowed: true},
+		{name: "allows https on a port", target: "https://app.example:8443/cb", isAllowed: true},
+		{name: "allows http on 127.0.0.1", target: "http://127.0.0.1:53111/cb", isAllowed: true},
+		{name: "allows http on [::1]", target: "http://[::1]:53111/cb", isAllowed: true},
+		{name: "allows http on localhost", target: "http://localhost/cb", isAllowed: true},
+		{name: "refuses http on a public host", target: "http://app.example/cb", isAllowed: false},
+		{name: "refuses a host that only starts like a loopback name", target: "http://localhost.evil.example/cb", isAllowed: false},
+		{name: "refuses user info", target: "https://user@app.example/cb", isAllowed: false},
+		{name: "refuses a fragment", target: "https://app.example/cb#frag", isAllowed: false},
+		{name: "refuses a javascript URI", target: "javascript:alert(1)", isAllowed: false},
+		{name: "refuses a data URI", target: "data:text/html,x", isAllowed: false},
+		{name: "refuses a custom scheme", target: "myapp://cb", isAllowed: false},
+		{name: "refuses a relative path", target: "/cb", isAllowed: false},
+		{name: "refuses a scheme-relative URI", target: "//app.example/cb", isAllowed: false},
+		{name: "refuses an empty host", target: "https:///cb", isAllowed: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			target, err := url.Parse(tc.target)
+			require.NoError(t, err)
+
+			isAllowed := httpapi.IsAllowedRedirectTarget(target)
+
+			assert.Equal(t, tc.isAllowed, isAllowed, tc.target)
+		})
+	}
+}
