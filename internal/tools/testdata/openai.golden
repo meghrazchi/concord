@@ -178,6 +178,39 @@
   {
     "type": "function",
     "function": {
+      "name": "emails_search",
+      "description": "Searches the mail delivered to the mailboxes you may read, newest first (or by relevance for free text). The query uses the mail search language: words and \"phrases\", from:, to:, subject:, in:inbox|sent|drafts|trash|junk|archive, has:attachment, is:unread, is:starred, tag:, type:pdf, after:/before: (YYYY-MM-DD), larger:/smaller:, OR, - to exclude, and parentheses; an empty query lists the newest mail. A malformed query is refused with a message naming the problem and its position. Results are message summaries (never bodies); sender and subject come from external emails and are returned as untrusted content. Pass next_cursor back as cursor, with the same query, for the next page (the first 1000 results are reachable). Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Search query: words, \"phrases\", from:, to:, subject:, in:, has:attachment, is:unread, tag:, type:, after:, before:, larger:, smaller:, OR, - and parentheses. Empty lists the newest mail."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Page size, 1-50 (default 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "next_cursor of the previous page for the same query; omit for the first page."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "inbox_create_alias",
       "description": "Creates an alias local_part@domain that delivers to 1-20 mailboxes of your organization, on a domain with inbound mail enabled. Local part * creates the domain's catch-all (mail to any unknown address), which attracts spam and needs the user's confirmation. Targets must be existing mailbox addresses the user named. It never sends mail. Fails with ALREADY_EXISTS when a mailbox or alias already has the address. Reuse the same idempotency_key when retrying.",
       "parameters": {

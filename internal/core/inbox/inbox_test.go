@@ -23,6 +23,8 @@ import (
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/reason"
+	"github.com/meghrazchi/concord/internal/search"
+	searchmemory "github.com/meghrazchi/concord/internal/search/memory"
 )
 
 var epoch = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -42,6 +44,8 @@ type fixture struct {
 	domA   model.Domain
 	domA2  model.Domain
 	domB   model.Domain
+	index  *searchmemory.Index
+	deps   inbox.Deps
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -54,12 +58,14 @@ func newFixture(t *testing.T) *fixture {
 	r := static.New()
 	r.SetIP(hookHost, netip.MustParseAddr("93.184.216.34"))
 	r.SetIP("internal.acme.example", netip.MustParseAddr("10.0.0.5"))
-	svc, err := inbox.New(inbox.Deps{
+	index := searchmemory.New()
+	deps := inbox.Deps{
 		Inbox: memoryStore.Stores().Inbox, Domains: memoryStore.Stores().Domains, Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency, Keys: km,
-		Resolver: r, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
-	})
+		Resolver: r, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Search: index,
+	}
+	svc, err := inbox.New(deps)
 	require.NoError(t, err)
-	f := &fixture{t: t, mem: memoryStore, clock: clk, ids: ids, svc: svc}
+	f := &fixture{t: t, mem: memoryStore, clock: clk, ids: ids, svc: svc, index: index, deps: deps}
 	f.orgA, f.orgB = f.newOrg("acme"), f.newOrg("globex")
 	f.adminA = model.Principal{OrgID: f.orgA, CredentialID: "key_a", Kind: model.CredentialLive, Scopes: model.AllScopes()}
 	f.adminB = model.Principal{OrgID: f.orgB, CredentialID: "key_b", Kind: model.CredentialLive, Scopes: model.AllScopes()}
@@ -470,7 +476,7 @@ func TestResolveRecipient(t *testing.T) {
 	fixture := newFixture(t)
 	ctx := t.Context()
 	fixture.enable(fixture.adminA, fixture.domA)
-	fixture.mailbox(fixture.adminA, fixture.domA, "ana")
+	ana := fixture.mailbox(fixture.adminA, fixture.domA, "ana")
 	fixture.mailbox(fixture.adminA, fixture.domA, "reply")
 	off := fixture.mailbox(fixture.adminA, fixture.domA, "gone")
 	no := false
@@ -515,6 +521,11 @@ func TestResolveRecipient(t *testing.T) {
 		if tc.kind != inbox.RecipientUnknown {
 			assert.Equal(t, fixture.orgA, res.OrgID, tc.addr)
 			assert.Equal(t, fixture.domA.ID, res.DomainID, tc.addr)
+		}
+		if tc.addr == "ana@acme.example" || tc.addr == "ana+news@acme.example" {
+			assert.Equal(t, ana.ID, res.MailboxID, "a mailbox recipient names its mailbox")
+		} else if tc.kind != inbox.RecipientMailbox {
+			assert.Empty(t, res.MailboxID, tc.addr)
 		}
 		if tc.route != nil {
 			require.NotNil(t, res.Route, tc.addr)
@@ -563,4 +574,15 @@ func TestResolveRecipientStoreDown(t *testing.T) {
 	p := model.Principal{OrgID: org, CredentialID: "key_a", Scopes: model.AllScopes()}
 	_, err = svc.GetSettings(t.Context(), p, string(d.ID))
 	require.ErrorIs(t, err, model.ErrUnavailable)
+}
+
+// withSearch returns a service over the same stores that searches with
+// searcher (nil: search is not configured).
+func (f *fixture) withSearch(searcher search.Searcher) *inbox.Service {
+	f.t.Helper()
+	deps := f.deps
+	deps.Search = searcher
+	svc, err := inbox.New(deps)
+	require.NoError(f.t, err)
+	return svc
 }

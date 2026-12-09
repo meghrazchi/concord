@@ -3,6 +3,7 @@ package inbox_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,10 @@ func TestConfigDefaults(t *testing.T) {
 	assert.Equal(t, int64(25<<20), cfg.MaxMessageBytes)
 	assert.Equal(t, 8, cfg.ReconcileConcurrency)
 	assert.False(t, cfg.RouteAllowPrivate)
+	assert.Equal(t, "memory", cfg.Search.Driver)
+	assert.Equal(t, 1024, cfg.IndexQueueSize)
+	assert.Equal(t, 4, cfg.IndexWorkers)
+	assert.Equal(t, 30*time.Second, cfg.IndexTimeout)
 }
 
 func TestConfigValidation(t *testing.T) {
@@ -78,6 +83,17 @@ func TestConfigValidation(t *testing.T) {
 		"interval":        {map[string]string{"CONCORD_INBOX_RECONCILE_INTERVAL": "10ms"}, "CONCORD_INBOX_RECONCILE_INTERVAL"},
 		"clamd timeout":   {map[string]string{"CONCORD_CLAMD_TIMEOUT": "1h"}, "CONCORD_CLAMD_TIMEOUT"},
 		"route timeout":   {map[string]string{"CONCORD_INBOX_ROUTE_TIMEOUT": "0s"}, "CONCORD_INBOX_ROUTE_TIMEOUT"},
+		"index queue":     {map[string]string{"CONCORD_INBOX_INDEX_QUEUE_SIZE": "0"}, "CONCORD_INBOX_INDEX_QUEUE_SIZE"},
+		"index workers":   {map[string]string{"CONCORD_INBOX_INDEX_WORKERS": "0"}, "CONCORD_INBOX_INDEX_WORKERS"},
+		"index timeout":   {map[string]string{"CONCORD_INBOX_INDEX_TIMEOUT": "0s"}, "CONCORD_INBOX_INDEX_TIMEOUT"},
+		"search driver":   {map[string]string{"CONCORD_SEARCH_DRIVER": "elastic"}, "CONCORD_SEARCH_DRIVER"},
+		"search keys": {
+			map[string]string{
+				"CONCORD_SEARCH_DRIVER": "meilisearch", "CONCORD_SEARCH_URL": "http://meilisearch:7700",
+				"CONCORD_SEARCH_SEARCH_KEY": "search-only", "CONCORD_SEARCH_SEARCH_KEY_UID": "uid",
+			},
+			"CONCORD_SEARCH_INDEX_KEY",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

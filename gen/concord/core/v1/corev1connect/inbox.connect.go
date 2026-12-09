@@ -76,6 +76,8 @@ const (
 	// InboxServiceDeleteInboundRouteProcedure is the fully-qualified name of the InboxService's
 	// DeleteInboundRoute RPC.
 	InboxServiceDeleteInboundRouteProcedure = "/concord.core.v1.InboxService/DeleteInboundRoute"
+	// InboxServiceSearchMailProcedure is the fully-qualified name of the InboxService's SearchMail RPC.
+	InboxServiceSearchMailProcedure = "/concord.core.v1.InboxService/SearchMail"
 	// InboxSyncServiceListInboundDomainsProcedure is the fully-qualified name of the InboxSyncService's
 	// ListInboundDomains RPC.
 	InboxSyncServiceListInboundDomainsProcedure = "/concord.core.v1.InboxSyncService/ListInboundDomains"
@@ -137,6 +139,15 @@ type InboxServiceClient interface {
 	ListInboundRoutes(context.Context, *connect.Request[v1.ListInboundRoutesRequest]) (*connect.Response[v1.ListInboundRoutesResponse], error)
 	// DeleteInboundRoute deletes a route.
 	DeleteInboundRoute(context.Context, *connect.Request[v1.DeleteInboundRouteRequest]) (*connect.Response[v1.DeleteInboundRouteResponse], error)
+	// SearchMail searches the mail delivered to the caller's mailboxes
+	// (docs/INBOX.md section 7). The query is parsed and validated here;
+	// INVALID_ARGUMENT names the problem and its position. The search covers
+	// the caller's organization only, and only the active mailboxes the
+	// credential may read: a domain-bound credential reads its domain's, an
+	// OAuth user reads the mailboxes they own. Results are newest first (or by
+	// relevance for free text) and never include message bodies.
+	// UNAVAILABLE when the search backend is down (retry later).
+	SearchMail(context.Context, *connect.Request[v1.SearchMailRequest]) (*connect.Response[v1.SearchMailResponse], error)
 }
 
 // NewInboxServiceClient constructs a client for the concord.core.v1.InboxService service. By
@@ -240,6 +251,13 @@ func NewInboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(inboxServiceMethods.ByName("DeleteInboundRoute")),
 			connect.WithClientOptions(opts...),
 		),
+		searchMail: connect.NewClient[v1.SearchMailRequest, v1.SearchMailResponse](
+			httpClient,
+			baseURL+InboxServiceSearchMailProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("SearchMail")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -259,6 +277,7 @@ type inboxServiceClient struct {
 	getInboundRoute       *connect.Client[v1.GetInboundRouteRequest, v1.GetInboundRouteResponse]
 	listInboundRoutes     *connect.Client[v1.ListInboundRoutesRequest, v1.ListInboundRoutesResponse]
 	deleteInboundRoute    *connect.Client[v1.DeleteInboundRouteRequest, v1.DeleteInboundRouteResponse]
+	searchMail            *connect.Client[v1.SearchMailRequest, v1.SearchMailResponse]
 }
 
 // GetInboundSettings calls concord.core.v1.InboxService.GetInboundSettings.
@@ -331,6 +350,11 @@ func (c *inboxServiceClient) DeleteInboundRoute(ctx context.Context, req *connec
 	return c.deleteInboundRoute.CallUnary(ctx, req)
 }
 
+// SearchMail calls concord.core.v1.InboxService.SearchMail.
+func (c *inboxServiceClient) SearchMail(ctx context.Context, req *connect.Request[v1.SearchMailRequest]) (*connect.Response[v1.SearchMailResponse], error) {
+	return c.searchMail.CallUnary(ctx, req)
+}
+
 // InboxServiceHandler is an implementation of the concord.core.v1.InboxService service.
 type InboxServiceHandler interface {
 	// GetInboundSettings returns whether a domain receives mail.
@@ -375,6 +399,15 @@ type InboxServiceHandler interface {
 	ListInboundRoutes(context.Context, *connect.Request[v1.ListInboundRoutesRequest]) (*connect.Response[v1.ListInboundRoutesResponse], error)
 	// DeleteInboundRoute deletes a route.
 	DeleteInboundRoute(context.Context, *connect.Request[v1.DeleteInboundRouteRequest]) (*connect.Response[v1.DeleteInboundRouteResponse], error)
+	// SearchMail searches the mail delivered to the caller's mailboxes
+	// (docs/INBOX.md section 7). The query is parsed and validated here;
+	// INVALID_ARGUMENT names the problem and its position. The search covers
+	// the caller's organization only, and only the active mailboxes the
+	// credential may read: a domain-bound credential reads its domain's, an
+	// OAuth user reads the mailboxes they own. Results are newest first (or by
+	// relevance for free text) and never include message bodies.
+	// UNAVAILABLE when the search backend is down (retry later).
+	SearchMail(context.Context, *connect.Request[v1.SearchMailRequest]) (*connect.Response[v1.SearchMailResponse], error)
 }
 
 // NewInboxServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -474,6 +507,13 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(inboxServiceMethods.ByName("DeleteInboundRoute")),
 		connect.WithHandlerOptions(opts...),
 	)
+	inboxServiceSearchMailHandler := connect.NewUnaryHandler(
+		InboxServiceSearchMailProcedure,
+		svc.SearchMail,
+		connect.WithSchema(inboxServiceMethods.ByName("SearchMail")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.InboxService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case InboxServiceGetInboundSettingsProcedure:
@@ -504,6 +544,8 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 			inboxServiceListInboundRoutesHandler.ServeHTTP(w, r)
 		case InboxServiceDeleteInboundRouteProcedure:
 			inboxServiceDeleteInboundRouteHandler.ServeHTTP(w, r)
+		case InboxServiceSearchMailProcedure:
+			inboxServiceSearchMailHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -567,6 +609,10 @@ func (UnimplementedInboxServiceHandler) ListInboundRoutes(context.Context, *conn
 
 func (UnimplementedInboxServiceHandler) DeleteInboundRoute(context.Context, *connect.Request[v1.DeleteInboundRouteRequest]) (*connect.Response[v1.DeleteInboundRouteResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.DeleteInboundRoute is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) SearchMail(context.Context, *connect.Request[v1.SearchMailRequest]) (*connect.Response[v1.SearchMailResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.SearchMail is not implemented"))
 }
 
 // InboxSyncServiceClient is a client for the concord.core.v1.InboxSyncService service.

@@ -81,6 +81,31 @@ env:
   # CONCORD_INBOX_S3_REGION: us-east-1
   # CONCORD_INBOX_S3_BUCKET: concord-inbound
   # CONCORD_INBOX_S3_PATH_STYLE: "true"
+  # Mail search indexing (docs/INBOX.md section 7). Each message delivered
+  # to a mailbox is queued for the index; a failure to index never changes
+  # the verdict. With meilisearch the hook needs the indexing key (secretEnv
+  # CONCORD_SEARCH_INDEX_KEY: a key limited to the index with documents.*,
+  # indexes.create, indexes.get, settings.* and tasks.get); the search key
+  # CONCORD_SEARCH_SEARCH_KEY (and its _UID) belongs to the core. none turns
+  # indexing off until Meilisearch and its keys are provisioned; memory is
+  # refused in prod.
+  CONCORD_SEARCH_DRIVER: none
+  # CONCORD_SEARCH_URL: http://meilisearch.concord-data.svc:7700
+  # CONCORD_SEARCH_INDEX: messages
+  # CONCORD_SEARCH_SEARCH_KEY: the core's; unused by the hook
+  # CONCORD_SEARCH_SEARCH_KEY_UID: the core's; unused by the hook
+  # CONCORD_SEARCH_TOKEN_TTL: 1m
+  # CONCORD_SEARCH_TIMEOUT: 5s
+  # CONCORD_SEARCH_TASK_TIMEOUT: 30s
+  # CONCORD_SEARCH_BATCH_SIZE: "500"
+  # CONCORD_SEARCH_BATCH_LATENCY: 250ms
+  # CONCORD_SEARCH_QUEUE_SIZE: "4096"
+  # Delivered messages waiting for the indexer (a full queue drops the
+  # message from the index, never from delivery), concurrent submissions,
+  # and the bound on indexing one message.
+  # CONCORD_INBOX_INDEX_QUEUE_SIZE: "1024"
+  # CONCORD_INBOX_INDEX_WORKERS: "4"
+  # CONCORD_INBOX_INDEX_TIMEOUT: 30s
   # Hook calls run up to the route timeout plus a scan; drain them all.
   CONCORD_SHUTDOWN_DRAIN_DELAY: 5s
   CONCORD_SHUTDOWN_TIMEOUT: 45s

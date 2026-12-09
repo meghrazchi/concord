@@ -35,7 +35,7 @@ func (r Risk) Valid() bool { return r == RiskRead || r == RiskWrite || r == Risk
 // because the Mail Core does not expose the RPCs behind them
 // (docs/MCP_AND_TOOLS.md §3).
 var Planned = []string{
-	"emails.search", "emails.get_thread", "emails.create_draft", "templates.validate",
+	"emails.get_thread", "emails.create_draft", "templates.validate",
 	"campaigns.create_draft",
 }
 

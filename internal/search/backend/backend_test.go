@@ -78,3 +78,15 @@ func TestRefusals(t *testing.T) {
 	_, err = backend.Open(c, backend.Options{})
 	require.Error(t, err)
 }
+
+func TestNoneTurnsSearchOff(t *testing.T) {
+	t.Parallel()
+	c, err := load(t, map[string]string{"CONCORD_SEARCH_DRIVER": "none"})
+	require.NoError(t, err)
+	assert.False(t, c.Enabled())
+	_, err = backend.Open(c, backend.Options{Env: config.EnvProd})
+	require.ErrorIs(t, err, backend.ErrDisabled, "production may turn search off")
+
+	c.Driver = "memory"
+	assert.True(t, c.Enabled())
+}

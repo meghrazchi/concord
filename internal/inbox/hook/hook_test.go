@@ -37,6 +37,7 @@ const (
 	secret     = "hook-secret-0123456789abcdef0123456789"
 	previous   = "hook-secret-previous-0123456789abcdef"
 	orgID      = "org_01JABCDEFGHJKMNPQRSTVWXYZ0"
+	otherOrgID = "org_01JABCDEFGHJKMNPQRSTVWXYZ1"
 	routeSec   = "whsec_routesecret"
 	reportAddr = "dmarc+tok@reports.example"
 )
@@ -132,7 +133,10 @@ func newEnv(tb testing.TB, mod func(*hook.Options)) *env {
 		reader: sdkmetric.NewManualReader(),
 	}
 	testEnv.store = &attach.Memory{BaseURL: "https://files.example", Now: testEnv.clk.Now}
-	testEnv.res.kinds["ana@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, OrgId: orgID, DomainId: "dom_a"}
+	testEnv.res.kinds["ana@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, OrgId: orgID, DomainId: "dom_a", MailboxId: "mbx_ana"}
+	testEnv.res.kinds["ana+news@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, OrgId: orgID, DomainId: "dom_a", MailboxId: "mbx_ana"}
+	testEnv.res.kinds["bo@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, OrgId: orgID, DomainId: "dom_a", MailboxId: "mbx_bo"}
+	testEnv.res.kinds["eve@b.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, OrgId: otherOrgID, DomainId: "dom_b", MailboxId: "mbx_eve"}
 	testEnv.res.kinds["sales@a.test"] = &corev1.ResolveRecipientResponse{Kind: corev1.RecipientKind_RECIPIENT_KIND_ALIAS, OrgId: orgID, DomainId: "dom_a"}
 	testEnv.res.kinds["support@a.test"] = &corev1.ResolveRecipientResponse{
 		Kind: corev1.RecipientKind_RECIPIENT_KIND_ROUTE, OrgId: orgID, DomainId: "dom_a",

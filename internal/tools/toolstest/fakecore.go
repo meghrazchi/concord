@@ -27,7 +27,7 @@ import (
 // AllToolScopes are the scopes of every v0.1 tool plus audit:write.
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
-	"inbox:read", "inbox:write",
+	"inbox:read", "inbox:write", "mail:search",
 }
 
 // NewKey returns a new random full key of kind.
@@ -98,6 +98,10 @@ type Core struct {
 	Aliases   map[string][]*corev1.Alias
 	Routes    map[string][]*corev1.InboundRoute
 	Inbound   map[string]bool
+	// MailHits back SearchMail: every hit is returned (paged), whatever the
+	// query; SearchQueries records the queries.
+	MailHits      []*corev1.MailHit
+	SearchQueries []string
 
 	authCalls     int
 	audits        []*corev1.RecordEventRequest

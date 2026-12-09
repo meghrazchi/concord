@@ -223,6 +223,7 @@ func (a *API) buildRoutes() []route {
 		{"GET", "/v1/domains/{id}/inbound-routes", a.listInboundRoutes},
 		{"GET", "/v1/domains/{id}/inbound-routes/{route_id}", a.getInboundRoute},
 		{"DELETE", "/v1/domains/{id}/inbound-routes/{route_id}", a.deleteInboundRoute},
+		{"GET", "/v1/mail/search", a.searchMail},
 		{"GET", "/v1/dns-providers", a.listDNSProviders},
 		{"GET", "/v1/dns-connections", a.listDNSConnections},
 		{"GET", "/v1/suppressions", a.listSuppressions},

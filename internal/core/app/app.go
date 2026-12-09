@@ -75,6 +75,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/mailq"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/search"
 )
 
 // ServiceName is the default CONCORD_SERVICE_NAME of the Mail Core.
@@ -968,6 +969,8 @@ type Drivers struct {
 	ContentScorer ports.ContentScorer
 	// Meter records the use cases' metrics; nil records nothing.
 	Meter metric.Meter
+	// Search runs mail searches (SearchMail); nil answers unavailable.
+	Search search.Searcher
 	// RPCInterceptors run before authentication on every ConnectRPC
 	// service (the OpenTelemetry server interceptor); nil adds none.
 	RPCInterceptors []connect.Interceptor
@@ -1225,24 +1228,11 @@ func Setup(cfg Config) service.Setup {
 			return nil, errors.Join(err, drivers.Close(context.WithoutCancel(ctx)))
 		}
 		drivers.Meter, drivers.RPCInterceptors = meter, interceptors
-		if err := deps.Health.Register("store", drivers.StorePinger.Ping); err != nil {
-			return fail(fmt.Errorf("app: %w", err))
+		if drivers.Search, err = openSearch(cfg, meterProvider(deps)); err != nil {
+			return fail(err)
 		}
-		if drivers.RateLimiterPinger != nil {
-			// Advisory: only sends need the rate limiter, and they fail closed
-			// on their own. Gating readiness on it would remove every core
-			// pod from the Service during a Valkey outage (ARCHITECTURE §6).
-			if err := deps.Health.RegisterAdvisory("ratelimit", drivers.RateLimiterPinger.Ping); err != nil {
-				return fail(fmt.Errorf("app: %w", err))
-			}
-		}
-		if drivers.BlobPinger != nil {
-			// Advisory, like the rate limiter: only sends and deliveries need
-			// the object store, and they fail with retryable errors on their
-			// own; everything else the core serves keeps working.
-			if err := deps.Health.RegisterAdvisory("blobs", drivers.BlobPinger.Ping); err != nil {
-				return fail(fmt.Errorf("app: %w", err))
-			}
+		if err := registerHealth(deps, &drivers); err != nil {
+			return fail(err)
 		}
 		core, err := Wire(cfg, drivers, deps.Logger)
 		if err != nil {
@@ -1262,6 +1252,39 @@ func Setup(cfg Config) service.Setup {
 			"content_scorer_driver", cfg.ContentScorerDriver)
 		return core.Handler, nil
 	}
+}
+
+// registerHealth registers the readiness checks of the drivers: the store
+// gates readiness, the rate limiter and the object store are advisory.
+func registerHealth(deps service.Deps, drivers *Drivers) error {
+	if err := deps.Health.Register("store", drivers.StorePinger.Ping); err != nil {
+		return fmt.Errorf("app: %w", err)
+	}
+	if drivers.RateLimiterPinger != nil {
+		// Advisory: only sends need the rate limiter, and they fail closed
+		// on their own. Gating readiness on it would remove every core
+		// pod from the Service during a Valkey outage (ARCHITECTURE §6).
+		if err := deps.Health.RegisterAdvisory("ratelimit", drivers.RateLimiterPinger.Ping); err != nil {
+			return fmt.Errorf("app: %w", err)
+		}
+	}
+	if drivers.BlobPinger != nil {
+		// Advisory, like the rate limiter: only sends and deliveries need
+		// the object store, and they fail with retryable errors on their
+		// own; everything else the core serves keeps working.
+		if err := deps.Health.RegisterAdvisory("blobs", drivers.BlobPinger.Ping); err != nil {
+			return fmt.Errorf("app: %w", err)
+		}
+	}
+	return nil
+}
+
+// meterProvider returns the meter provider of deps; nil without telemetry.
+func meterProvider(deps service.Deps) metric.MeterProvider {
+	if deps.Telemetry == nil {
+		return nil
+	}
+	return deps.Telemetry.MeterProvider()
 }
 
 // instrumentation returns the use cases' meter and the OpenTelemetry server

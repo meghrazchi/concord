@@ -147,6 +147,12 @@ A verified domain can receive mail. Mailboxes, aliases and routes live under the
 | `GET /v1/domains/{id}/aliases` | `inbox:read` | List aliases, newest first (`limit`, `cursor`) |
 | `DELETE /v1/domains/{id}/aliases/{alias_id}` | `inbox:write` | `204` |
 
+### Mail search
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/mail/search?q=…` | `mail:search` | Searches the mail delivered to the active mailboxes of your organization that the credential may read (a domain-bound key: its domain's; an OAuth user: the mailboxes they own). `q` is the [search language](./INBOX.md#7-search) (words, `"phrases"`, `from:`, `to:`, `subject:`, `in:`, `has:attachment`, `is:unread`, `after:`, `larger:`, `OR`, `-`, parentheses); empty lists the newest mail. `limit` (1 to 100, default 50) and `cursor` page through the first 1,000 results; a cursor is valid only for the same `q`. Returns `{"data":[{"mailbox_id","message_id","thread_id","folder","from_name","from_address","subject","received_at","unread","starred","has_attachment","size_bytes"}],"next_cursor","estimated_total"}`; message bodies are never returned. `400 INVALID_ARGUMENT` with `field` `query` and a `detail` that names the problem and its position for a malformed query, `403 UNAUTHORIZED_SCOPE` without the scope, `503 UNAVAILABLE` while the search engine is down or not configured |
+
 ### Inbound routes
 
 An inbound route posts mail for matching addresses to your HTTPS endpoint instead of storing it in a mailbox ([INBOX.md §5](./INBOX.md#5-inbound-routes-mail-to-webhook)). The pattern matches the local part and may contain one `*`:

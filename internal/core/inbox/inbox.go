@@ -38,6 +38,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/reason"
+	"github.com/meghrazchi/concord/internal/search"
 )
 
 // Idempotency operations and audit actions.
@@ -60,7 +61,8 @@ const (
 	secretBytes           = 32
 )
 
-// Deps are the dependencies of Service; all but Shard are required.
+// Deps are the dependencies of Service; all but Shard and Search are
+// required.
 type Deps struct {
 	// Inbox reads the inbox state outside transactions.
 	Inbox ports.InboxStore
@@ -86,6 +88,9 @@ type Deps struct {
 	// Shard is the Stalwart shard new inbound domains are assigned to
 	// (default model.DefaultShard).
 	Shard string
+	// Search runs mail searches (SearchMail). Optional: without it
+	// SearchMail answers unavailable.
+	Search search.Searcher
 }
 
 // Service implements InboxService and InboxSyncService. It is safe for

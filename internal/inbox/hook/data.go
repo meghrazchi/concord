@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,11 @@ func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
+// mailboxRcpt is a recipient that delivers to a mailbox.
+type mailboxRcpt struct {
+	orgID, mailboxID string
+}
+
 // routeRcpt is a recipient that matched an inbound route.
 type routeRcpt struct {
 	addr string
@@ -86,6 +92,9 @@ func (h *Handler) data(ctx context.Context, req *request) verdict {
 			return tempfail(reason)
 		}
 	}
+	if !infected {
+		h.index(ctx, raw, targets.mailboxes)
+	}
 	remove := targets.handled()
 
 	mods := make([]modification, 0, len(remove)+1)
@@ -107,6 +116,16 @@ func (h *Handler) data(ctx context.Context, req *request) verdict {
 type recipients struct {
 	reports, unknown []string
 	routes           []routeRcpt
+	mailboxes        []mailboxRcpt
+}
+
+// addMailbox records the mailbox of a resolved recipient once, whatever
+// number of addresses (subaddresses) of it the message names.
+func (rc *recipients) addMailbox(res *corev1.ResolveRecipientResponse) {
+	target := mailboxRcpt{orgID: res.GetOrgId(), mailboxID: res.GetMailboxId()}
+	if target.mailboxID != "" && !slices.Contains(rc.mailboxes, target) {
+		rc.mailboxes = append(rc.mailboxes, target)
+	}
 }
 
 // handled lists the recipients Stalwart must not deliver: reports and
@@ -142,7 +161,9 @@ func (h *Handler) classify(ctx context.Context, req *request, infected bool) (ta
 			if res.GetRoute() != nil {
 				targets.routes = append(targets.routes, routeRcpt{addr: recipient.Address, res: res})
 			}
-		case corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, corev1.RecipientKind_RECIPIENT_KIND_ALIAS:
+		case corev1.RecipientKind_RECIPIENT_KIND_MAILBOX:
+			targets.addMailbox(res)
+		case corev1.RecipientKind_RECIPIENT_KIND_ALIAS:
 		default:
 			// Stalwart 0.11 does not call the hook at RCPT, so a domain's
 			// catch-all sink accepts unknown addresses there; they are

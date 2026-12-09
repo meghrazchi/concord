@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/app"
+	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/logging"
 )
 
@@ -85,4 +87,80 @@ func TestInboxConfigValidation(t *testing.T) {
 	cfg.TransportDriver = "smtp"
 	cfg.InboxToken = testInboxToken
 	require.NoError(t, cfg.Validate())
+}
+
+func TestSearchConfigValidation(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.TransportDriver = "smtp"
+	cfg.Search.Driver = "meilisearch"
+	cfg.Search.IndexKey = "indexing-key-only"
+	err := cfg.Validate()
+	require.Error(t, err, "the core searches, so it needs the search key")
+	assert.Contains(t, err.Error(), "CONCORD_SEARCH_SEARCH_KEY")
+	assert.NotContains(t, err.Error(), "indexing-key-only")
+
+	cfg.Search.SearchKey = "search-key"
+	require.NoError(t, cfg.Validate(), "the backend's own variables are checked when the configuration is loaded")
+}
+
+func TestOpenSearch(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.Search.Driver = "memory"
+	cfg.Search.TokenTTL = time.Minute
+	cfg.Search.Timeout = time.Second
+	cfg.Search.TaskTimeout = time.Second
+	cfg.Search.BatchLatency = time.Second
+	cfg.Search.BatchSize = 10
+	cfg.Search.QueueSize = 10
+	searcher, err := app.OpenSearch(cfg, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, searcher)
+
+	cfg.Env = config.EnvProd
+	_, err = app.OpenSearch(cfg, nil)
+	require.Error(t, err, "the memory index is refused in production")
+	assert.Contains(t, err.Error(), "CONCORD_SEARCH_DRIVER")
+
+	cfg.Search.Driver = "none"
+	searcher, err = app.OpenSearch(cfg, nil)
+	require.NoError(t, err, "production may turn search off")
+	assert.Nil(t, searcher)
+}
+
+func TestSearchMailUnavailableWithoutBackend(t *testing.T) {
+	t.Parallel()
+	core, _ := wired(t, memoryConfig())
+	require.NoError(t, core.Seed(t.Context(), memoryConfig(), logging.New(io.Discard, logging.Options{})))
+	srv := httptest.NewServer(core.Handler)
+	t.Cleanup(srv.Close)
+	tenant := corev1connect.NewInboxServiceClient(srv.Client(), srv.URL)
+	_, err := tenant.SearchMail(t.Context(), bearer(&corev1.SearchMailRequest{Query: "anything"}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+}
+
+func TestSearchConfigFromEnvironment(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(t, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "memory", cfg.Search.Driver)
+	assert.Equal(t, "messages", cfg.Search.Index)
+	assert.Equal(t, time.Minute, cfg.Search.TokenTTL)
+
+	meili := map[string]string{
+		"CONCORD_SEARCH_DRIVER": "meilisearch", "CONCORD_SEARCH_URL": "http://meilisearch:7700",
+		"CONCORD_SEARCH_SEARCH_KEY": "key", "CONCORD_SEARCH_SEARCH_KEY_UID": "uid",
+	}
+	cfg, err = load(t, meili)
+	require.NoError(t, err)
+	assert.Equal(t, "meilisearch", cfg.Search.Driver)
+	assert.Equal(t, "key", cfg.Search.SearchKey)
+
+	delete(meili, "CONCORD_SEARCH_SEARCH_KEY")
+	meili["CONCORD_SEARCH_INDEX_KEY"] = "indexing-only"
+	_, err = load(t, meili)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CONCORD_SEARCH_SEARCH_KEY")
 }
