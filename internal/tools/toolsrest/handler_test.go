@@ -121,6 +121,12 @@ func TestListTools(t *testing.T) {
 	assert.Equal(t, "my-req-1", r.body["request_id"])
 	assert.Equal(t, "my-req-1", r.header.Get("X-Request-Id"))
 
+	// A request ID that is not a plain token is replaced, never echoed.
+	r = send(t, http.MethodGet, e.url+"/v1/tools", "", "", "", "X-Request-Id", "bad id <script>")
+	rid, _ := r.body["request_id"].(string)
+	assert.Regexp(t, `^req_[0-9a-f]{32}$`, rid)
+	assert.NotContains(t, string(r.raw), "script")
+
 	r = send(t, http.MethodDelete, e.url+"/v1/tools", dnsKey, "", "")
 	assert.Equal(t, http.StatusMethodNotAllowed, r.status)
 	assert.Equal(t, "GET", r.header.Get("Allow"))

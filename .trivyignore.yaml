@@ -1,0 +1,30 @@
+# Trivy findings accepted on purpose. Every entry names the paths it covers
+# and why; an entry for a path that is fixed should be removed. Review in the
+# quarterly access review (docs/OPERATIONS.md).
+misconfigurations:
+  - id: KSV-0011
+    paths: ["deploy/charts/**"]
+    statement: >-
+      No CPU limits by design (docs/DEPLOYMENT.md "Workload defaults"): CFS
+      quotas throttle latency-sensitive Go services well below their
+      request. Every container sets CPU and memory requests and a memory
+      limit; namespaces carry quotas.
+  - id: KSV-0110
+    paths: ["deploy/charts/**"]
+    statement: >-
+      Charts do not hard-code a namespace; Argo CD installs each one into
+      the namespace of its Application (deploy/gitops/apps/values.yaml), so
+      nothing lands in default. Trivy renders without a release namespace.
+  - id: KSV-0125
+    paths: ["deploy/charts/**"]
+    statement: >-
+      Trivy's trusted-registry list does not include the registries in use.
+      Every image is pinned by digest; Concord's own images are signed with
+      cosign and verified before deploy (scripts/verify-images.sh), and
+      upstream images (ClamAV) are digest-pinned and bumped through review.
+  - id: KSV-0037
+    paths: ["deploy/charts/concord-platform/templates/clustersecretstore.yaml"]
+    statement: >-
+      The Hetzner cloud controller manager and CSI driver run in kube-system
+      and read their API token from a Secret there; the ExternalSecret
+      'hcloud' must therefore target kube-system.

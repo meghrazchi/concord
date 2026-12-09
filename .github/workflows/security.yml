@@ -91,6 +91,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      # Trivy skips, with only a warning, a chart whose library dependency
+      # is missing: build them first so every chart is scanned.
+      - name: Build chart dependencies
+        run: scripts/build-chart-deps.sh
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
@@ -100,6 +105,34 @@ jobs:
           severity: MEDIUM,HIGH,CRITICAL
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with: { sarif_file: trivy.sarif, category: trivy }
+      - name: Configuration findings and unscanned charts fail (trivy.yaml, .trivyignore.yaml)
+        run: scripts/check-trivy-config.sh
+
+  # A pull request's code-scanning check reports only alerts on the lines it
+  # changes, so findings whose source and sink came in different pull
+  # requests reach develop unseen. After every analysis of develop and main,
+  # an open alert of medium severity or above fails the run: fix it, or
+  # dismiss it in the Security tab with the reason written down.
+  open-alerts:
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    needs: [codeql, trivy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      security-events: read
+    steps:
+      - name: No open code-scanning alert of medium severity or above
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+        run: |
+          open="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/code-scanning/alerts?state=open&ref=${REF}&per_page=100" \
+            -q '.[] | select((.rule.security_severity_level // .rule.severity) | IN("medium","high","critical","error")) | "#\(.number) \(.rule.id) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"')"
+          if [ -n "$open" ]; then
+            echo "::error::Open code-scanning alerts on ${REF}:"
+            echo "$open"
+            exit 1
+          fi
 
   dependency-review:
     if: github.event_name == 'pull_request'

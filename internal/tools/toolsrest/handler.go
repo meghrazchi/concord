@@ -167,7 +167,7 @@ func (h *handler) invoke(w http.ResponseWriter, r *http.Request) {
 	res := h.inv.Invoke(r.Context(), tools.Invocation{
 		Tool:   name,
 		Input:  in.Input,
-		Call:   tools.Call{Bearer: bearer, Principal: p, RequestID: r.Header.Get(tools.RequestIDHeader)},
+		Call:   tools.Call{Bearer: bearer, Principal: p, RequestID: tools.RequestID(r.Header)},
 		Action: tools.ActionREST,
 	})
 	if res.RetryAfter > 0 {
@@ -226,7 +226,7 @@ func writeProblem(w http.ResponseWriter, r *http.Request, status int, rsn reason
 		Reason:    string(rsn),
 		Detail:    detail,
 		Field:     field,
-		RequestID: r.Header.Get(tools.RequestIDHeader),
+		RequestID: tools.RequestID(r.Header),
 	}
 	b, err := json.Marshal(p)
 	if err != nil {
