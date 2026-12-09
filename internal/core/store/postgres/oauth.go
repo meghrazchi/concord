@@ -68,20 +68,20 @@ func toScopes(in []string) []model.Scope {
 }
 
 // CreateOAuthClient implements ports.OAuthStore.
-func (s *OAuthStore) CreateOAuthClient(ctx context.Context, c model.OAuthClient) error {
-	if c.ID == "" || c.Name == "" || len(c.RedirectURIs) == 0 {
+func (s *OAuthStore) CreateOAuthClient(ctx context.Context, client model.OAuthClient) error {
+	if client.ID == "" || client.Name == "" || len(client.RedirectURIs) == 0 {
 		return model.Invalid("client", "id, name and redirect_uris are required")
 	}
-	if err := requireTime("created_at", c.CreatedAt); err != nil {
+	if err := requireTime("created_at", client.CreatedAt); err != nil {
 		return err
 	}
-	id, err := fromModel(c.ID.UUID())
+	id, err := fromModel(client.ID.UUID())
 	if err != nil {
 		return err
 	}
 	return s.run(ctx, "create oauth client", func(q *storedb.Queries) error {
 		return q.CreateOAuthClient(ctx, storedb.CreateOAuthClientParams{
-			ID: id, ClientName: c.Name, RedirectUris: c.RedirectURIs, CreatedAt: c.CreatedAt,
+			ID: id, ClientName: client.Name, RedirectUris: client.RedirectURIs, CreatedAt: client.CreatedAt,
 		})
 	})
 }
@@ -110,46 +110,46 @@ type grantKeys struct {
 	id, org, user, client uuid.UUID
 }
 
-func grantParams(g model.OAuthGrant) (grantKeys, error) {
-	if g.ID == "" || g.OrgID == "" || g.UserID == "" || g.ClientID == "" || len(g.Scopes) == 0 || g.Resource == "" {
+func grantParams(grant model.OAuthGrant) (grantKeys, error) {
+	if grant.ID == "" || grant.OrgID == "" || grant.UserID == "" || grant.ClientID == "" || len(grant.Scopes) == 0 || grant.Resource == "" {
 		return grantKeys{}, model.Invalid("grant", "id, org_id, user_id, client_id, scopes and resource are required")
 	}
-	if g.CreatedAt.IsZero() || g.ExpiresAt.IsZero() {
+	if grant.CreatedAt.IsZero() || grant.ExpiresAt.IsZero() {
 		return grantKeys{}, model.Invalid("grant", "created_at and expires_at are required")
 	}
 	var k grantKeys
 	var err error
-	if k.id, err = fromModel(g.ID.UUID()); err != nil {
+	if k.id, err = fromModel(grant.ID.UUID()); err != nil {
 		return grantKeys{}, err
 	}
-	if k.org, err = orgUUID(g.OrgID); err != nil {
+	if k.org, err = orgUUID(grant.OrgID); err != nil {
 		return grantKeys{}, err
 	}
-	if k.user, err = userUUID(g.UserID); err != nil {
+	if k.user, err = userUUID(grant.UserID); err != nil {
 		return grantKeys{}, err
 	}
-	if k.client, err = fromModel(g.ClientID.UUID()); err != nil {
+	if k.client, err = fromModel(grant.ClientID.UUID()); err != nil {
 		return grantKeys{}, err
 	}
 	return k, nil
 }
 
 // CreateOAuthAuthorization implements ports.OAuthStore.
-func (s *OAuthStore) CreateOAuthAuthorization(ctx context.Context, g model.OAuthGrant, code model.OAuthCode) error {
-	k, err := grantParams(g)
+func (s *OAuthStore) CreateOAuthAuthorization(ctx context.Context, grant model.OAuthGrant, code model.OAuthCode) error {
+	k, err := grantParams(grant)
 	if err != nil {
 		return err
 	}
 	if !validHash(code.Hash) || code.RedirectURI == "" || code.CodeChallenge == "" || code.CreatedAt.IsZero() || code.ExpiresAt.IsZero() {
 		return model.Invalid("code", "hash, redirect_uri, code_challenge and times are required")
 	}
-	if code.GrantID != g.ID || code.OrgID != g.OrgID || code.ClientID != g.ClientID {
+	if code.GrantID != grant.ID || code.OrgID != grant.OrgID || code.ClientID != grant.ClientID {
 		return model.Invalid("code", "must belong to the grant")
 	}
 	return s.run(ctx, "create oauth authorization", func(q *storedb.Queries) error {
 		if err := q.CreateOAuthGrant(ctx, storedb.CreateOAuthGrantParams{
-			ID: k.id, OrgID: k.org, UserID: k.user, ClientID: k.client, Scopes: scopeStrings(g.Scopes),
-			Resource: g.Resource, CreatedAt: g.CreatedAt, ExpiresAt: g.ExpiresAt,
+			ID: k.id, OrgID: k.org, UserID: k.user, ClientID: k.client, Scopes: scopeStrings(grant.Scopes),
+			Resource: grant.Resource, CreatedAt: grant.CreatedAt, ExpiresAt: grant.ExpiresAt,
 		}); err != nil {
 			return err
 		}
@@ -189,10 +189,10 @@ func (s *OAuthStore) ConsumeOAuthCode(ctx context.Context, hash []byte, now time
 	var code model.OAuthCode
 	var grant model.OAuthGrant
 	reused := false
-	err := s.run(ctx, "consume oauth code", func(q *storedb.Queries) error {
-		row, err := q.ConsumeOAuthCode(ctx, storedb.ConsumeOAuthCodeParams{Now: &now, CodeHash: hash})
+	err := s.run(ctx, "consume oauth code", func(queries *storedb.Queries) error {
+		row, err := queries.ConsumeOAuthCode(ctx, storedb.ConsumeOAuthCodeParams{Now: &now, CodeHash: hash})
 		if errors.Is(err, pgx.ErrNoRows) {
-			use, err := q.GetOAuthCodeUse(ctx, hash)
+			use, err := queries.GetOAuthCodeUse(ctx, hash)
 			if err != nil {
 				return err // unknown: ErrNotFound
 			}
@@ -200,13 +200,13 @@ func (s *OAuthStore) ConsumeOAuthCode(ctx context.Context, hash []byte, now time
 				return notFound("oauth code") // expired, or its grant is dead
 			}
 			reused = true
-			grant, err = revokeGrant(ctx, q, use.GrantID, now, model.OAuthCodeReuse)
+			grant, err = revokeGrant(ctx, queries, use.GrantID, now, model.OAuthCodeReuse)
 			return err
 		}
 		if err != nil {
 			return err
 		}
-		g, err := q.GetOAuthGrant(ctx, row.GrantID)
+		g, err := queries.GetOAuthGrant(ctx, row.GrantID)
 		if err != nil {
 			return err
 		}
@@ -236,20 +236,20 @@ func validToken(t model.OAuthToken) error {
 
 // insertTokens stores tokens under the locked live grant and records the
 // use on the grant and its client.
-func insertTokens(ctx context.Context, q *storedb.Queries, g storedb.LockLiveOAuthGrantRow, tokens []model.OAuthToken, now time.Time) error {
+func insertTokens(ctx context.Context, queries *storedb.Queries, grant storedb.LockLiveOAuthGrantRow, tokens []model.OAuthToken, now time.Time) error {
 	for i := range tokens {
 		t := &tokens[i]
-		if err := q.InsertOAuthToken(ctx, storedb.InsertOAuthTokenParams{
-			TokenHash: t.Hash, Kind: string(t.Kind), GrantID: g.ID, OrgID: g.OrgID, Scopes: scopeStrings(t.Scopes),
+		if err := queries.InsertOAuthToken(ctx, storedb.InsertOAuthTokenParams{
+			TokenHash: t.Hash, Kind: string(t.Kind), GrantID: grant.ID, OrgID: grant.OrgID, Scopes: scopeStrings(t.Scopes),
 			CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
 		}); err != nil {
 			return err
 		}
 	}
-	if err := q.TouchOAuthGrant(ctx, storedb.TouchOAuthGrantParams{Now: &now, ID: g.ID}); err != nil {
+	if err := queries.TouchOAuthGrant(ctx, storedb.TouchOAuthGrantParams{Now: &now, ID: grant.ID}); err != nil {
 		return err
 	}
-	return q.TouchOAuthClient(ctx, storedb.TouchOAuthClientParams{Now: &now, ID: g.ClientID})
+	return queries.TouchOAuthClient(ctx, storedb.TouchOAuthClientParams{Now: &now, ID: grant.ClientID})
 }
 
 // IssueOAuthTokens implements ports.OAuthStore.
@@ -311,21 +311,21 @@ func (s *OAuthStore) RotateOAuthRefreshToken(ctx context.Context, hash []byte, c
 	var grant model.OAuthGrant
 	var nextErr error
 	reused := false
-	err := s.run(ctx, "rotate oauth refresh token", func(q *storedb.Queries) error {
-		grantID, err := q.RotateOAuthRefreshToken(ctx, storedb.RotateOAuthRefreshTokenParams{Now: &now, TokenHash: hash, ClientID: client})
+	err := s.run(ctx, "rotate oauth refresh token", func(queries *storedb.Queries) error {
+		grantID, err := queries.RotateOAuthRefreshToken(ctx, storedb.RotateOAuthRefreshTokenParams{Now: &now, TokenHash: hash, ClientID: client})
 		if errors.Is(err, pgx.ErrNoRows) {
 			reused = true
-			grant, err = revokeReusedRefresh(ctx, q, hash, client, now)
+			grant, err = revokeReusedRefresh(ctx, queries, hash, client, now)
 			return err
 		}
 		if err != nil {
 			return err
 		}
-		g, err := q.LockLiveOAuthGrant(ctx, storedb.LockLiveOAuthGrantParams{ID: grantID, Now: now})
+		liveGrant, err := queries.LockLiveOAuthGrant(ctx, storedb.LockLiveOAuthGrantParams{ID: grantID, Now: now})
 		if err != nil {
 			return err
 		}
-		row, err := q.GetOAuthGrant(ctx, grantID)
+		row, err := queries.GetOAuthGrant(ctx, grantID)
 		if err != nil {
 			return err
 		}
@@ -338,7 +338,7 @@ func (s *OAuthStore) RotateOAuthRefreshToken(ctx context.Context, hash []byte, c
 			nextErr = err
 			return err
 		}
-		return insertTokens(ctx, q, g, tokens, now)
+		return insertTokens(ctx, queries, liveGrant, tokens, now)
 	})
 	if nextErr != nil {
 		return model.OAuthGrant{}, nextErr
@@ -357,26 +357,26 @@ func (s *OAuthStore) GetOAuthAccessToken(ctx context.Context, hash []byte, now t
 	if !validHash(hash) {
 		return model.OAuthAccess{}, notFound("oauth access token")
 	}
-	var r storedb.GetOAuthAccessTokenRow
+	var row storedb.GetOAuthAccessTokenRow
 	err := s.run(ctx, "get oauth access token", func(q *storedb.Queries) error {
 		var err error
-		r, err = q.GetOAuthAccessToken(ctx, storedb.GetOAuthAccessTokenParams{TokenHash: hash, Now: now})
+		row, err = q.GetOAuthAccessToken(ctx, storedb.GetOAuthAccessTokenParams{TokenHash: hash, Now: now})
 		return err
 	})
 	if err != nil {
 		return model.OAuthAccess{}, err
 	}
-	grant := toGrantID(r.GrantID)
-	org := toOrgID(r.OrgID)
+	grant := toGrantID(row.GrantID)
+	org := toOrgID(row.OrgID)
 	return model.OAuthAccess{
 		Token: model.OAuthToken{
-			Hash: r.TokenHash, Kind: model.OAuthAccessToken, GrantID: grant, OrgID: org, Scopes: toScopes(r.Scopes),
-			CreatedAt: utc(r.CreatedAt), ExpiresAt: utc(r.ExpiresAt),
+			Hash: row.TokenHash, Kind: model.OAuthAccessToken, GrantID: grant, OrgID: org, Scopes: toScopes(row.Scopes),
+			CreatedAt: utc(row.CreatedAt), ExpiresAt: utc(row.ExpiresAt),
 		},
 		Grant: model.OAuthGrant{
-			ID: grant, OrgID: org, UserID: toUserID(r.UserID), ClientID: toClientID(r.ClientID), ClientName: r.ClientName,
-			Scopes: toScopes(r.GrantScopes), Resource: r.Resource, CreatedAt: utc(r.GrantCreatedAt),
-			ExpiresAt: utc(r.GrantExpiresAt), LastUsedAt: optionalTime(r.GrantLastUsedAt),
+			ID: grant, OrgID: org, UserID: toUserID(row.UserID), ClientID: toClientID(row.ClientID), ClientName: row.ClientName,
+			Scopes: toScopes(row.GrantScopes), Resource: row.Resource, CreatedAt: utc(row.GrantCreatedAt),
+			ExpiresAt: utc(row.GrantExpiresAt), LastUsedAt: optionalTime(row.GrantLastUsedAt),
 		},
 	}, nil
 }
@@ -388,8 +388,8 @@ func (s *OAuthStore) RevokeOAuthToken(ctx context.Context, hash []byte, clientID
 		return model.OAuthGrant{}, notFound("oauth token")
 	}
 	var grant model.OAuthGrant
-	err := s.run(ctx, "revoke oauth token", func(q *storedb.Queries) error {
-		owner, err := q.GetOAuthTokenOwner(ctx, hash)
+	err := s.run(ctx, "revoke oauth token", func(queries *storedb.Queries) error {
+		owner, err := queries.GetOAuthTokenOwner(ctx, hash)
 		if err != nil {
 			return err
 		}
@@ -397,13 +397,13 @@ func (s *OAuthStore) RevokeOAuthToken(ctx context.Context, hash []byte, clientID
 			return notFound("oauth token")
 		}
 		if owner.Kind == string(model.OAuthRefreshToken) {
-			grant, err = revokeGrant(ctx, q, owner.GrantID, now, model.OAuthRevokedByClient)
+			grant, err = revokeGrant(ctx, queries, owner.GrantID, now, model.OAuthRevokedByClient)
 			return err
 		}
-		if err := q.RevokeOAuthAccessToken(ctx, storedb.RevokeOAuthAccessTokenParams{Now: &now, TokenHash: hash}); err != nil {
+		if err := queries.RevokeOAuthAccessToken(ctx, storedb.RevokeOAuthAccessTokenParams{Now: &now, TokenHash: hash}); err != nil {
 			return err
 		}
-		row, err := q.GetOAuthGrant(ctx, owner.GrantID)
+		row, err := queries.GetOAuthGrant(ctx, owner.GrantID)
 		grant = toGrant(row)
 		return err
 	})
@@ -462,29 +462,29 @@ func (s *OAuthStore) RevokeOAuthGrant(ctx context.Context, userID model.UserID, 
 
 // PurgeOAuth implements ports.OAuthStore. Each kind is one bounded DELETE;
 // deleting a client cascades to its grants, codes and tokens.
-func (s *OAuthStore) PurgeOAuth(ctx context.Context, p ports.OAuthPurge) (ports.OAuthPurged, error) {
-	if p.Limit <= 0 || p.Limit > math.MaxInt32 {
+func (s *OAuthStore) PurgeOAuth(ctx context.Context, purge ports.OAuthPurge) (ports.OAuthPurged, error) {
+	if purge.Limit <= 0 || purge.Limit > math.MaxInt32 {
 		return ports.OAuthPurged{}, model.Invalid("limit", "must be between 1 and 2^31-1")
 	}
-	limit := int32(p.Limit)
+	limit := int32(purge.Limit)
 	var out ports.OAuthPurged
-	err := s.run(ctx, "purge oauth", func(q *storedb.Queries) error {
-		n, err := q.PurgeOAuthClients(ctx, storedb.PurgeOAuthClientsParams{
-			UnusedBefore: p.UnusedClientsBefore, IdleBefore: &p.IdleClientsBefore, MaxRows: limit,
+	err := s.run(ctx, "purge oauth", func(queries *storedb.Queries) error {
+		n, err := queries.PurgeOAuthClients(ctx, storedb.PurgeOAuthClientsParams{
+			UnusedBefore: purge.UnusedClientsBefore, IdleBefore: &purge.IdleClientsBefore, MaxRows: limit,
 		})
 		if err != nil {
 			return err
 		}
 		out.Clients = int(n)
-		if n, err = q.PurgeOAuthGrants(ctx, storedb.PurgeOAuthGrantsParams{DeadBefore: p.DeadBefore, MaxRows: limit}); err != nil {
+		if n, err = queries.PurgeOAuthGrants(ctx, storedb.PurgeOAuthGrantsParams{DeadBefore: purge.DeadBefore, MaxRows: limit}); err != nil {
 			return err
 		}
 		out.Grants = int(n)
-		if n, err = q.PurgeOAuthCodes(ctx, storedb.PurgeOAuthCodesParams{DeadBefore: p.DeadBefore, MaxRows: limit}); err != nil {
+		if n, err = queries.PurgeOAuthCodes(ctx, storedb.PurgeOAuthCodesParams{DeadBefore: purge.DeadBefore, MaxRows: limit}); err != nil {
 			return err
 		}
 		out.Codes = int(n)
-		if n, err = q.PurgeOAuthTokens(ctx, storedb.PurgeOAuthTokensParams{DeadBefore: p.DeadBefore, MaxRows: limit}); err != nil {
+		if n, err = queries.PurgeOAuthTokens(ctx, storedb.PurgeOAuthTokensParams{DeadBefore: purge.DeadBefore, MaxRows: limit}); err != nil {
 			return err
 		}
 		out.Tokens = int(n)

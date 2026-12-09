@@ -14,20 +14,20 @@ func FuzzNormalize(f *testing.F) {
 	f.Add("", "", "")
 	f.Add("İ@x.test", "K@x.test,k@x.test", "ß@x.test")
 	f.Fuzz(func(t *testing.T, name, emails, members string) {
-		p := mailstore.Principal{
+		principal := mailstore.Principal{
 			Kind: mailstore.KindAccount, Name: name,
 			Emails: strings.Split(emails, ","), Members: strings.Split(members, ","),
 		}
-		p.Normalize()
-		q := p
-		q.Emails = append([]string(nil), p.Emails...)
-		q.Members = append([]string(nil), p.Members...)
+		principal.Normalize()
+		q := principal
+		q.Emails = append([]string(nil), principal.Emails...)
+		q.Members = append([]string(nil), principal.Members...)
 		q.Normalize()
-		if !p.Equal(&q) {
-			t.Fatalf("Normalize is not idempotent: %#v then %#v", p, q)
+		if !principal.Equal(&q) {
+			t.Fatalf("Normalize is not idempotent: %#v then %#v", principal, q)
 		}
-		if p.Key() != q.Key() {
-			t.Fatalf("key changed: %v then %v", p.Key(), q.Key())
+		if principal.Key() != q.Key() {
+			t.Fatalf("key changed: %v then %v", principal.Key(), q.Key())
 		}
 	})
 }

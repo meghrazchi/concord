@@ -26,14 +26,14 @@ func run() error {
 	if u := os.Getenv("CONCORD_API_URL"); u != "" {
 		opts = append(opts, concord.WithBaseURL(u))
 	}
-	c, err := concord.New(os.Getenv("CONCORD_API_KEY"), opts...)
+	client, err := concord.New(os.Getenv("CONCORD_API_KEY"), opts...)
 	if err != nil {
 		return fmt.Errorf("create client: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	res, err := c.Send(ctx, &concord.SendRequest{
+	res, err := client.Send(ctx, &concord.SendRequest{
 		From:    os.Getenv("FROM"),
 		To:      []string{os.Getenv("TO")},
 		Subject: "Hello from Concord",
@@ -50,7 +50,7 @@ func run() error {
 	}
 	fmt.Println("queued", res.MessageID, "accepted", res.Accepted)
 
-	for ev, err := range c.Events(ctx, res.MessageID, &concord.ListOptions{Limit: 20}) {
+	for ev, err := range client.Events(ctx, res.MessageID, &concord.ListOptions{Limit: 20}) {
 		if err != nil {
 			return fmt.Errorf("list events: %w", err)
 		}

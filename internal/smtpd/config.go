@@ -179,7 +179,7 @@ func (c *Config) TLSConfig(clk clock.Clock, log *slog.Logger) (*tls.Config, erro
 // so SubmitMessage streams without buffering; https:// URLs negotiate HTTP/2
 // or HTTP/1.1. Call deadlines come from contexts, not from the client.
 func NewCoreHTTPClient(coreURL string) *http.Client {
-	tr := &http.Transport{
+	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   10 * time.Second,
@@ -194,8 +194,8 @@ func NewCoreHTTPClient(coreURL string) *http.Client {
 		p.SetHTTP1(true)
 		p.SetHTTP2(true)
 	}
-	tr.Protocols = &p
-	return &http.Client{Transport: tr}
+	transport.Protocols = &p
+	return &http.Client{Transport: transport}
 }
 
 // Setup returns the service.Setup hook of concord-smtp: it builds the core
@@ -203,13 +203,13 @@ func NewCoreHTTPClient(coreURL string) *http.Client {
 // a shutdown hook that drains open sessions. The public HTTP handler is nil
 // (concord-smtp serves no HTTP API; health is on the admin port).
 func Setup(cfg Config) service.Setup {
-	return func(ctx context.Context, d service.Deps) (http.Handler, error) {
+	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
 		clk := clock.Real{}
-		tlsCfg, err := cfg.TLSConfig(clk, d.Logger)
+		tlsCfg, err := cfg.TLSConfig(clk, deps.Logger)
 		if err != nil {
 			return nil, err
 		}
-		otel, err := d.Telemetry.ConnectClientInterceptor()
+		otel, err := deps.Telemetry.ConnectClientInterceptor()
 		if err != nil {
 			return nil, fmt.Errorf("smtpd: %w", err)
 		}
@@ -226,9 +226,9 @@ func Setup(cfg Config) service.Setup {
 			Credentials:     corev1connect.NewCredentialServiceClient(httpClient, cfg.CoreURL, connect.WithInterceptors(otel)),
 			Messages:        corev1connect.NewMessageServiceClient(httpClient, cfg.CoreURL, connect.WithInterceptors(otel)),
 			Clock:           clk,
-			Logger:          d.Logger,
-			Meter:           d.Telemetry.Meter("github.com/meghrazchi/concord/internal/smtpd"),
-			Tracer:          d.Telemetry.Tracer("github.com/meghrazchi/concord/internal/smtpd"),
+			Logger:          deps.Logger,
+			Meter:           deps.Telemetry.Meter("github.com/meghrazchi/concord/internal/smtpd"),
+			Tracer:          deps.Telemetry.Tracer("github.com/meghrazchi/concord/internal/smtpd"),
 			MaxMessageBytes: cfg.MaxMessageBytes,
 			MaxConnections:  cfg.MaxConnections,
 			MaxConnsPerIP:   cfg.MaxConnsPerIP,
@@ -246,8 +246,8 @@ func Setup(cfg Config) service.Setup {
 		if err := srv.Start(ctx); err != nil {
 			return nil, err
 		}
-		d.OnShutdown(srv.Shutdown)
-		if err := d.Health.Register("smtp", srv.Ready); err != nil {
+		deps.OnShutdown(srv.Shutdown)
+		if err := deps.Health.Register("smtp", srv.Ready); err != nil {
 			return nil, errors.Join(fmt.Errorf("smtpd: register readiness: %w", err), srv.Shutdown(ctx))
 		}
 		return http.NotFoundHandler(), nil

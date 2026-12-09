@@ -19,6 +19,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	"github.com/meghrazchi/concord/internal/core/verp"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 const (
@@ -116,7 +117,7 @@ func TestSendInjectsEachRecipientWithVERP(t *testing.T) {
 		assert.Equal(t, []string{"a@example.org", "b@example.org"}[i], r.Recipient)
 	}
 	require.Len(t, k.got, 2)
-	c := codec(t)
+	verpCodec := codec(t)
 	seen := map[string]int{}
 	for _, in := range k.got {
 		assert.Equal(t, "Bearer tok", in.auth)
@@ -129,7 +130,7 @@ func TestSendInjectsEachRecipientWithVERP(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "bounce.acme.com", host, "aligned return path")
 		assert.LessOrEqual(t, len(local), 64)
-		tok, err := c.Decode(in.EnvelopeSender)
+		tok, err := verpCodec.Decode(in.EnvelopeSender)
 		require.NoError(t, err)
 		assert.Equal(t, orgID, tok.OrgID)
 		assert.Equal(t, msgID, tok.MessageID)
@@ -243,11 +244,9 @@ func TestSendPerRecipientOutcomes(t *testing.T) {
 
 func TestSendConnectionRefusedIsRetriedThenUnavailable(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
+	url := "http://kumomta.invalid:8000"
 	var waits atomic.Int32
-	inj, err := kumomta.New(kumomta.Config{URL: url, Codec: codec(t), Backoff: func(int) time.Duration {
+	inj, err := kumomta.New(kumomta.Config{URL: url, Codec: codec(t), Client: testnet.RefusingHTTPClient(), Backoff: func(int) time.Duration {
 		waits.Add(1)
 		return time.Millisecond
 	}})
@@ -339,23 +338,23 @@ func TestSendBadReturnPathInjectsNothing(t *testing.T) {
 
 func TestNewValidates(t *testing.T) {
 	t.Parallel()
-	c := codec(t)
+	verpCodec := codec(t)
 	cases := map[string]kumomta.Config{
-		"no url":        {Codec: c},
-		"bad scheme":    {URL: "ftp://kumo", Codec: c},
-		"query":         {URL: "https://kumo?x=1", Codec: c},
+		"no url":        {Codec: verpCodec},
+		"bad scheme":    {URL: "ftp://kumo", Codec: verpCodec},
+		"query":         {URL: "https://kumo?x=1", Codec: verpCodec},
 		"no codec":      {URL: "https://kumo"},
-		"both auths":    {URL: "https://kumo", Codec: c, Token: "t", Username: "u"},
-		"token on http": {URL: "http://kumo", Codec: c, Token: "t"},
-		"basic on http": {URL: "http://kumo", Codec: c, Username: "u", Password: "p"},
+		"both auths":    {URL: "https://kumo", Codec: verpCodec, Token: "t", Username: "u"},
+		"token on http": {URL: "http://kumo", Codec: verpCodec, Token: "t"},
+		"basic on http": {URL: "http://kumo", Codec: verpCodec, Username: "u", Password: "p"},
 	}
 	for name, cfg := range cases {
 		_, err := kumomta.New(cfg)
 		require.ErrorIs(t, err, model.ErrInvalid, name)
 	}
-	_, err := kumomta.New(kumomta.Config{URL: "https://kumo:8000", Codec: c, Token: "t"})
+	_, err := kumomta.New(kumomta.Config{URL: "https://kumo:8000", Codec: verpCodec, Token: "t"})
 	require.NoError(t, err)
-	_, err = kumomta.New(kumomta.Config{URL: "http://kumo:8000", Codec: c})
+	_, err = kumomta.New(kumomta.Config{URL: "http://kumo:8000", Codec: verpCodec})
 	require.NoError(t, err, "plain http without credentials is allowed (cluster-internal)")
 }
 

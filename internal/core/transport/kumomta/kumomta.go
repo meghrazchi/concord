@@ -119,8 +119,8 @@ var _ transport.Transport = (*Injector)(nil)
 
 // New validates cfg and returns the injector. Errors: model.ErrInvalid.
 func New(cfg Config) (*Injector, error) {
-	u, err := url.Parse(cfg.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+	endpoint, err := url.Parse(cfg.URL)
+	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return nil, model.Invalid("kumomta_url", "must be an absolute http(s) URL")
 	}
 	if cfg.Codec == nil {
@@ -129,7 +129,7 @@ func New(cfg Config) (*Injector, error) {
 	if cfg.Token != "" && cfg.Username != "" {
 		return nil, model.Invalid("kumomta_token", "set a bearer token or basic auth, not both")
 	}
-	if u.Scheme == "http" && (cfg.Token != "" || cfg.Username != "") && !cfg.AllowInsecure {
+	if endpoint.Scheme == "http" && (cfg.Token != "" || cfg.Username != "") && !cfg.AllowInsecure {
 		return nil, model.Invalid("kumomta_url", "credentials require https")
 	}
 	cfg = cfg.withDefaults()
@@ -137,7 +137,7 @@ func New(cfg Config) (*Injector, error) {
 	if client == nil {
 		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	return &Injector{cfg: cfg, endpoint: strings.TrimSuffix(u.String(), "/") + InjectPath, client: client}, nil
+	return &Injector{cfg: cfg, endpoint: strings.TrimSuffix(endpoint.String(), "/") + InjectPath, client: client}, nil
 }
 
 func (cfg Config) withDefaults() Config {

@@ -46,10 +46,10 @@ func TestMainMeasuresRequests(t *testing.T) {
 	metrics := string(body)
 	assert.Regexp(t, `http_server_request_duration_seconds_count\{[^}]*http_response_status_code="401",`+
 		`http_route="/concord.core.v1.UsageService/"[^}]*\} 1`, metrics)
-	assert.Regexp(t, `rpc_server_duration_milliseconds_count\{[^}]*rpc_connect_rpc_error_code="unauthenticated",`+
-		`rpc_method="GetUsage",rpc_service="concord.core.v1.UsageService",rpc_system="connect_rpc"\} 1`, metrics)
-	assert.Contains(t, metrics, `le="35"`, "the send latency SLO (35 ms) has a bucket")
-	assert.NotContains(t, metrics, "net_peer")
+	assert.Regexp(t, `rpc_server_call_duration_seconds_count\{[^}]*rpc_method="concord.core.v1.UsageService/GetUsage",`+
+		`rpc_response_status_code="UNAUTHENTICATED"[^}]*\} 1`, metrics)
+	assert.Regexp(t, `rpc_server_call_duration_seconds_bucket\{[^}]*le="0.035"`, metrics, "the send latency SLO (35 ms) has a bucket")
+	assert.NotContains(t, metrics, "peer_address")
 	cancel()
 	assert.Equal(t, service.ExitOK, <-code)
 }

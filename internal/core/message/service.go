@@ -166,30 +166,30 @@ func (s *Service) SendMessage(ctx context.Context, req *SendRequest) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	p, err := s.d.Authorize(ctx, model.StreamScope(stream))
+	principal, err := s.d.Authorize(ctx, model.StreamScope(stream))
 	if err != nil {
 		return Result{}, err
 	}
-	c, err := compose(req)
+	draft, err := compose(req)
 	if err != nil {
 		return Result{}, err
 	}
 	hash, err := hashOf(canonicalSend{
-		FromName: c.fromName, From: c.from, To: c.addresses(model.RecipientTo), Cc: c.addresses(model.RecipientCc),
-		Bcc: c.addresses(model.RecipientBcc), Subject: c.subject, Text: c.text, HTML: c.html,
-		Headers: c.headers, Tags: c.tags, Stream: string(c.stream),
+		FromName: draft.fromName, From: draft.from, To: draft.addresses(model.RecipientTo), Cc: draft.addresses(model.RecipientCc),
+		Bcc: draft.addresses(model.RecipientBcc), Subject: draft.subject, Text: draft.text, HTML: draft.html,
+		Headers: draft.headers, Tags: draft.tags, Stream: string(draft.stream),
 	})
 	if err != nil {
 		return Result{}, err
 	}
 	in := intake{
-		principal: p, source: sourceFor(p, false), stream: c.stream, key: req.IdempotencyKey, hash: hash,
-		from: c.from, recipients: c.recipients, subject: c.subject, tags: c.tags,
+		principal: principal, source: sourceFor(principal, false), stream: draft.stream, key: req.IdempotencyKey, hash: hash,
+		from: draft.from, recipients: draft.recipients, subject: draft.subject, tags: draft.tags,
 		policy: policy.Input{
-			Principal: p, Stream: c.stream, From: c.from,
-			ListUnsubscribe: c.header("List-Unsubscribe"), ListUnsubscribePost: c.header("List-Unsubscribe-Post"),
+			Principal: principal, Stream: draft.stream, From: draft.from,
+			ListUnsubscribe: draft.header("List-Unsubscribe"), ListUnsubscribePost: draft.header("List-Unsubscribe-Post"),
 		},
-		content: func(id model.MessageID, now time.Time) []byte { return buildMIME(c, id, now) },
+		content: func(id model.MessageID, now time.Time) []byte { return buildMIME(draft, id, now) },
 	}
 	return s.accept(ctx, &in)
 }
@@ -344,38 +344,38 @@ func tooLarge(limit int64) error {
 }
 
 // ledger builds the message row and its first events from the decision.
-func (s *Service) ledger(in *intake, id model.MessageID, now time.Time, d policy.Decision, size int64) (model.Message, []model.Event, Result, error) {
+func (s *Service) ledger(in *intake, id model.MessageID, now time.Time, decision policy.Decision, size int64) (model.Message, []model.Event, Result, error) {
 	subject := sha256.Sum256([]byte(in.subject))
-	m := model.Message{
-		ID: id, OrgID: in.principal.OrgID, DomainID: d.Domain.ID, CredentialID: in.principal.CredentialID,
+	message := model.Message{
+		ID: id, OrgID: in.principal.OrgID, DomainID: decision.Domain.ID, CredentialID: in.principal.CredentialID,
 		Stream: in.stream, Source: in.source, IdempotencyKey: in.key, From: in.from,
 		SubjectSHA256: subject[:], Tags: in.tags, SizeBytes: size, BlobKey: BlobKey(id), CreatedAt: now,
 		Recipients: make([]model.Recipient, len(in.recipients)),
 	}
 	events := make([]model.Event, len(in.recipients))
 	res := Result{MessageID: id, Recipients: make([]RecipientResult, len(in.recipients))}
-	for i, r := range in.recipients {
-		status, ev := model.RecipientQueued, model.EventQueued
-		why := d.Recipients[i].Reason
+	for i, recipient := range in.recipients {
+		status, eventType := model.RecipientQueued, model.EventQueued
+		why := decision.Recipients[i].Reason
 		switch why {
 		case "":
 		case reason.Suppressed:
-			status, ev = model.RecipientSuppressed, model.EventSuppressed
+			status, eventType = model.RecipientSuppressed, model.EventSuppressed
 		default:
-			status, ev = model.RecipientRejected, model.EventRejected
+			status, eventType = model.RecipientRejected, model.EventRejected
 		}
 		eid, err := newEventID(s.d.IDs)
 		if err != nil {
 			return model.Message{}, nil, Result{}, err
 		}
-		m.Recipients[i] = model.Recipient{Email: r.email, Type: r.typ, Status: status, LastEventAt: now}
+		message.Recipients[i] = model.Recipient{Email: recipient.email, Type: recipient.typ, Status: status, LastEventAt: now}
 		events[i] = model.Event{
-			ID: eid, OrgID: m.OrgID, MessageID: id, Type: ev, Recipient: r.email,
+			ID: eid, OrgID: message.OrgID, MessageID: id, Type: eventType, Recipient: recipient.email,
 			Detail: string(why), OccurredAt: now,
 		}
-		res.Recipients[i] = RecipientResult{Email: r.email, Status: status, Reason: why}
+		res.Recipients[i] = RecipientResult{Email: recipient.email, Status: status, Reason: why}
 	}
-	return m, events, res, nil
+	return message, events, res, nil
 }
 
 // commit writes the ledger, events, outbox entry and idempotency completion

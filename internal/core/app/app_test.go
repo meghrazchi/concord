@@ -51,7 +51,7 @@ func TestConfigDefaults(t *testing.T) {
 func TestConfigDatabase(t *testing.T) {
 	t.Parallel()
 	const url = "postgres://concord_app:s3cret-pw@db.internal:5432/concord"
-	pg := func(extra map[string]string) map[string]string {
+	postgresEnv := func(extra map[string]string) map[string]string {
 		env := map[string]string{"CONCORD_STORE_DRIVER": "postgres", "CONCORD_DATABASE_URL": url}
 		for k, v := range extra {
 			env[k] = v
@@ -64,20 +64,20 @@ func TestConfigDatabase(t *testing.T) {
 	}{
 		"store without url": {map[string]string{"CONCORD_STORE_DRIVER": "postgres"}, "CONCORD_DATABASE_URL: is required"},
 		"blob without url":  {map[string]string{"CONCORD_BLOB_DRIVER": "postgres"}, "CONCORD_DATABASE_URL: is required"},
-		"blank url":         {pg(map[string]string{"CONCORD_DATABASE_URL": "  "}), "CONCORD_DATABASE_URL: is required"},
+		"blank url":         {postgresEnv(map[string]string{"CONCORD_DATABASE_URL": "  "}), "CONCORD_DATABASE_URL: is required"},
 		"bad url": {
-			pg(map[string]string{"CONCORD_DATABASE_URL": "postgres://u:s3cret-pw@[::1"}), "CONCORD_DATABASE_URL: is not a valid",
+			postgresEnv(map[string]string{"CONCORD_DATABASE_URL": "postgres://u:s3cret-pw@[::1"}), "CONCORD_DATABASE_URL: is not a valid",
 		},
-		"zero max conns":     {pg(map[string]string{"CONCORD_DATABASE_MAX_CONNS": "0"}), "CONCORD_DATABASE_MAX_CONNS"},
-		"huge max conns":     {pg(map[string]string{"CONCORD_DATABASE_MAX_CONNS": "5000"}), "CONCORD_DATABASE_MAX_CONNS"},
-		"negative min conns": {pg(map[string]string{"CONCORD_DATABASE_MIN_CONNS": "-1"}), "CONCORD_DATABASE_MIN_CONNS"},
+		"zero max conns":     {postgresEnv(map[string]string{"CONCORD_DATABASE_MAX_CONNS": "0"}), "CONCORD_DATABASE_MAX_CONNS"},
+		"huge max conns":     {postgresEnv(map[string]string{"CONCORD_DATABASE_MAX_CONNS": "5000"}), "CONCORD_DATABASE_MAX_CONNS"},
+		"negative min conns": {postgresEnv(map[string]string{"CONCORD_DATABASE_MIN_CONNS": "-1"}), "CONCORD_DATABASE_MIN_CONNS"},
 		"min above max": {
-			pg(map[string]string{"CONCORD_DATABASE_MIN_CONNS": "30"}), "CONCORD_DATABASE_MIN_CONNS",
+			postgresEnv(map[string]string{"CONCORD_DATABASE_MIN_CONNS": "30"}), "CONCORD_DATABASE_MIN_CONNS",
 		},
-		"zero lifetime":  {pg(map[string]string{"CONCORD_DATABASE_MAX_CONN_LIFETIME": "0s"}), "CONCORD_DATABASE_MAX_CONN_LIFETIME"},
-		"zero idle":      {pg(map[string]string{"CONCORD_DATABASE_MAX_CONN_IDLE_TIME": "0s"}), "CONCORD_DATABASE_MAX_CONN_IDLE_TIME"},
-		"zero statement": {pg(map[string]string{"CONCORD_DATABASE_STATEMENT_TIMEOUT": "0s"}), "CONCORD_DATABASE_STATEMENT_TIMEOUT"},
-		"zero connect":   {pg(map[string]string{"CONCORD_DATABASE_CONNECT_TIMEOUT": "-1s"}), "CONCORD_DATABASE_CONNECT_TIMEOUT"},
+		"zero lifetime":  {postgresEnv(map[string]string{"CONCORD_DATABASE_MAX_CONN_LIFETIME": "0s"}), "CONCORD_DATABASE_MAX_CONN_LIFETIME"},
+		"zero idle":      {postgresEnv(map[string]string{"CONCORD_DATABASE_MAX_CONN_IDLE_TIME": "0s"}), "CONCORD_DATABASE_MAX_CONN_IDLE_TIME"},
+		"zero statement": {postgresEnv(map[string]string{"CONCORD_DATABASE_STATEMENT_TIMEOUT": "0s"}), "CONCORD_DATABASE_STATEMENT_TIMEOUT"},
+		"zero connect":   {postgresEnv(map[string]string{"CONCORD_DATABASE_CONNECT_TIMEOUT": "-1s"}), "CONCORD_DATABASE_CONNECT_TIMEOUT"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestConfigDatabase(t *testing.T) {
 		})
 	}
 
-	cfg, err := load(t, pg(map[string]string{"CONCORD_BLOB_DRIVER": "postgres", "CONCORD_DATABASE_MAX_CONNS": "8", "CONCORD_DATABASE_MIN_CONNS": "2"}))
+	cfg, err := load(t, postgresEnv(map[string]string{"CONCORD_BLOB_DRIVER": "postgres", "CONCORD_DATABASE_MAX_CONNS": "8", "CONCORD_DATABASE_MIN_CONNS": "2"}))
 	require.NoError(t, err)
 	assert.Equal(t, int32(8), cfg.DatabaseMaxConns)
 	assert.Equal(t, int32(2), cfg.DatabaseMinConns)
@@ -326,10 +326,10 @@ func TestMainRunsCoreWithS3BlobReadiness(t *testing.T) {
 
 func TestMainRunsCoreWithValkeyReadiness(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
+	redisServer := miniredis.RunT(t)
 	env := baseEnv()
 	env["CONCORD_RATELIMIT_DRIVER"] = "valkey"
-	env["CONCORD_VALKEY_URL"] = "valkey://" + m.Addr()
+	env["CONCORD_VALKEY_URL"] = "valkey://" + redisServer.Addr()
 	env["CONCORD_VALKEY_TIMEOUT"] = "5s" // loaded CI runners
 	ctx, cancel := context.WithCancel(t.Context())
 	admin := make(chan net.Addr, 1)
@@ -354,7 +354,7 @@ func TestMainRunsCoreWithValkeyReadiness(t *testing.T) {
 	status, body := ready()
 	assert.Equal(t, http.StatusOK, status)
 	assert.Contains(t, body, `"ratelimit":"ok"`)
-	m.SetError("ERR down")
+	redisServer.SetError("ERR down")
 	status, body = ready()
 	// A Valkey outage refuses sends (fail closed) but must not pull every
 	// core pod from the Service: the check is reported, not gating.
@@ -366,31 +366,31 @@ func TestMainRunsCoreWithValkeyReadiness(t *testing.T) {
 
 func TestBuildMemory(t *testing.T) {
 	t.Parallel()
-	d, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory"}, nil)
+	drivers, err := app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory"}, nil)
 	require.NoError(t, err)
-	require.NotNil(t, d.Blobs)
-	require.NotNil(t, d.Stores.Organizations)
-	require.NotNil(t, d.Stores.Credentials)
-	require.NotNil(t, d.Stores.Domains)
-	require.NotNil(t, d.Stores.Suppressions)
-	require.NotNil(t, d.Stores.Messages)
-	require.NotNil(t, d.Stores.Idempotency)
-	require.NotNil(t, d.Stores.Audit)
-	require.NotNil(t, d.Stores.Outbox)
-	require.NotNil(t, d.Tx)
-	require.NoError(t, d.StorePinger.Ping(t.Context()))
-	require.NotNil(t, d.RateLimiter)
-	require.NotNil(t, d.Reputation)
-	require.NotNil(t, d.Egress)
-	assert.Nil(t, d.Dispatcher)
-	assert.Nil(t, d.Keys)
-	require.NoError(t, d.Close(t.Context()))
+	require.NotNil(t, drivers.Blobs)
+	require.NotNil(t, drivers.Stores.Organizations)
+	require.NotNil(t, drivers.Stores.Credentials)
+	require.NotNil(t, drivers.Stores.Domains)
+	require.NotNil(t, drivers.Stores.Suppressions)
+	require.NotNil(t, drivers.Stores.Messages)
+	require.NotNil(t, drivers.Stores.Idempotency)
+	require.NotNil(t, drivers.Stores.Audit)
+	require.NotNil(t, drivers.Stores.Outbox)
+	require.NotNil(t, drivers.Tx)
+	require.NoError(t, drivers.StorePinger.Ping(t.Context()))
+	require.NotNil(t, drivers.RateLimiter)
+	require.NotNil(t, drivers.Reputation)
+	require.NotNil(t, drivers.Egress)
+	assert.Nil(t, drivers.Dispatcher)
+	assert.Nil(t, drivers.Keys)
+	require.NoError(t, drivers.Close(t.Context()))
 
-	d, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "memory"}, nil)
+	drivers, err = app.Build(t.Context(), app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "memory", BlobDriver: "memory"}, nil)
 	require.NoError(t, err)
-	ct, err := d.Keys.Encrypt(t.Context(), []byte("x"), []byte("aad"))
+	ct, err := drivers.Keys.Encrypt(t.Context(), []byte("x"), []byte("aad"))
 	require.NoError(t, err)
-	pt, err := d.Keys.Decrypt(t.Context(), ct, []byte("aad"))
+	pt, err := drivers.Keys.Decrypt(t.Context(), ct, []byte("aad"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte("x"), pt)
 }
@@ -447,18 +447,18 @@ func TestBuildPostgres(t *testing.T) {
 		{StoreDriver: "postgres", RateLimitDriver: "memory", BlobDriver: "memory", DatabaseURL: unreachable, DatabaseStatementTimeout: time.Second},
 		{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "postgres", DatabaseURL: unreachable},
 	} {
-		d, err := app.Build(t.Context(), cfg, nil)
+		drivers, err := app.Build(t.Context(), cfg, nil)
 		require.NoError(t, err, "the pool connects lazily")
-		require.NotNil(t, d.Blobs)
-		require.NotNil(t, d.Stores.Organizations)
-		require.NotNil(t, d.Stores.Outbox)
-		require.NotNil(t, d.Tx)
+		require.NotNil(t, drivers.Blobs)
+		require.NotNil(t, drivers.Stores.Organizations)
+		require.NotNil(t, drivers.Stores.Outbox)
+		require.NotNil(t, drivers.Tx)
 		if cfg.StoreDriver == "postgres" {
-			err := d.StorePinger.Ping(t.Context())
+			err := drivers.StorePinger.Ping(t.Context())
 			require.ErrorIs(t, err, model.ErrUnavailable)
 			assert.NotContains(t, err.Error(), "pw@")
 		}
-		require.NoError(t, d.Close(t.Context()))
+		require.NoError(t, drivers.Close(t.Context()))
 	}
 }
 

@@ -34,25 +34,25 @@ func envelope() message.Envelope {
 
 func TestSubmitAccepted(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	res, err := f.svc.SubmitMessage(ctxA(t), envelope(), iotest.OneByteReader(strings.NewReader(raw)))
+	fixture := newFixture(t)
+	res, err := fixture.svc.SubmitMessage(ctxA(t), envelope(), iotest.OneByteReader(strings.NewReader(raw)))
 	require.NoError(t, err)
 	require.Len(t, res.Recipients, 2)
-	assert.Equal(t, raw, f.blob(t, res.MessageID), "raw bytes are stored unchanged")
+	assert.Equal(t, raw, fixture.blob(t, res.MessageID), "raw bytes are stored unchanged")
 
-	m, err := f.svc.GetMessage(ctxA(t), string(res.MessageID))
+	m, err := fixture.svc.GetMessage(ctxA(t), string(res.MessageID))
 	require.NoError(t, err)
 	assert.Equal(t, model.SourceSMTP, m.Source)
 	assert.Equal(t, "bounce@acme.com", m.From)
 	assert.Equal(t, model.RecipientEnvelope, m.Recipients[0].Type)
 	assert.Equal(t, int64(len(raw)), m.SizeBytes)
-	assert.Len(t, f.outbox(t), 1)
+	assert.Len(t, fixture.outbox(t), 1)
 
-	again, err := f.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader(raw))
+	again, err := fixture.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader(raw))
 	require.NoError(t, err)
 	assert.Equal(t, res, again)
 
-	_, err = f.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader(raw+"P.S.\r\n"))
+	_, err = fixture.svc.SubmitMessage(ctxA(t), envelope(), strings.NewReader(raw+"P.S.\r\n"))
 	requireReason(t, err, reason.IdempotencyConflict)
 }
 

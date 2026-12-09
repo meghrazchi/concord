@@ -127,46 +127,46 @@ func (m *Memory) exists(name string) bool {
 }
 
 // Create implements Store.
-func (m *Memory) Create(ctx context.Context, p Principal) error {
+func (m *Memory) Create(ctx context.Context, principal Principal) error {
 	if err := ctx.Err(); err != nil {
 		return ErrUnavailable
 	}
-	p.Normalize()
+	principal.Normalize()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls++
-	if err := m.fail("create", p.Name); err != nil {
+	if err := m.fail("create", principal.Name); err != nil {
 		return err
 	}
-	if p.Name == "" || !slices.Contains(Kinds, p.Kind) {
+	if principal.Name == "" || !slices.Contains(Kinds, principal.Kind) {
 		return ErrRejected
 	}
-	if m.exists(p.Name) || m.taken(&p) {
+	if m.exists(principal.Name) || m.taken(&principal) {
 		return ErrConflict
 	}
-	m.managed[p.Key()] = clone(p)
+	m.managed[principal.Key()] = clone(principal)
 	return nil
 }
 
 // Update implements Store.
-func (m *Memory) Update(ctx context.Context, p Principal) error {
+func (m *Memory) Update(ctx context.Context, principal Principal) error {
 	if err := ctx.Err(); err != nil {
 		return ErrUnavailable
 	}
-	p.Normalize()
+	principal.Normalize()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls++
-	if err := m.fail("update", p.Name); err != nil {
+	if err := m.fail("update", principal.Name); err != nil {
 		return err
 	}
-	if _, ok := m.managed[p.Key()]; !ok {
+	if _, ok := m.managed[principal.Key()]; !ok {
 		return ErrNotFound
 	}
-	if m.taken(&p) {
+	if m.taken(&principal) {
 		return ErrConflict
 	}
-	m.managed[p.Key()] = clone(p)
+	m.managed[principal.Key()] = clone(principal)
 	return nil
 }
 

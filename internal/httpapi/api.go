@@ -121,8 +121,8 @@ type API struct {
 // New builds the REST API. It never opens a connection: the core is dialed on
 // the first request.
 func New(opts Options) (*API, error) {
-	u, err := url.Parse(opts.CoreURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	coreEndpoint, err := url.Parse(opts.CoreURL)
+	if err != nil || (coreEndpoint.Scheme != "http" && coreEndpoint.Scheme != "https") || coreEndpoint.Host == "" {
 		return nil, errors.New("httpapi: CoreURL must be an absolute http(s) URL")
 	}
 	for k := range opts.Extra {
@@ -131,56 +131,56 @@ func New(opts Options) (*API, error) {
 		}
 	}
 	opts = opts.withDefaults()
-	hc := opts.HTTPClient
-	if hc == nil {
-		hc = &http.Client{Timeout: opts.CoreTimeout}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: opts.CoreTimeout}
 	}
-	base := u.String()
-	a := &API{
+	base := coreEndpoint.String()
+	api := &API{
 		mux:          http.NewServeMux(),
-		messages:     corev1connect.NewMessageServiceClient(hc, base),
-		domains:      corev1connect.NewDomainServiceClient(hc, base),
-		suppress:     corev1connect.NewSuppressionServiceClient(hc, base),
-		credentials:  corev1connect.NewCredentialServiceClient(hc, base),
-		webhooks:     corev1connect.NewWebhookServiceClient(hc, base),
-		usage:        corev1connect.NewUsageServiceClient(hc, base),
-		reputation:   corev1connect.NewReputationServiceClient(hc, base),
-		feedback:     corev1connect.NewFeedbackServiceClient(hc, base),
-		dnsProviders: corev1connect.NewDNSProviderServiceClient(hc, base),
-		inbox:        corev1connect.NewInboxServiceClient(hc, base),
+		messages:     corev1connect.NewMessageServiceClient(httpClient, base),
+		domains:      corev1connect.NewDomainServiceClient(httpClient, base),
+		suppress:     corev1connect.NewSuppressionServiceClient(httpClient, base),
+		credentials:  corev1connect.NewCredentialServiceClient(httpClient, base),
+		webhooks:     corev1connect.NewWebhookServiceClient(httpClient, base),
+		usage:        corev1connect.NewUsageServiceClient(httpClient, base),
+		reputation:   corev1connect.NewReputationServiceClient(httpClient, base),
+		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
+		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
+		inbox:        corev1connect.NewInboxServiceClient(httpClient, base),
 		timeout:      opts.CoreTimeout,
 	}
-	a.routes = a.buildRoutes()
+	api.routes = api.buildRoutes()
 	if opts.ConsoleToken != "" {
-		c, err := newConsole(a, hc, base, opts.ConsoleToken, opts.ConsoleOrigin, opts.Now)
+		c, err := newConsole(api, httpClient, base, opts.ConsoleToken, opts.ConsoleOrigin, opts.Now)
 		if err != nil {
 			return nil, err
 		}
-		a.routes = append(a.routes, c.routes()...)
+		api.routes = append(api.routes, c.routes()...)
 		if opts.OAuth {
-			c.oauth = corev1connect.NewOAuthServiceClient(hc, base)
-			a.routes = append(a.routes, c.oauthRoutes()...)
+			c.oauth = corev1connect.NewOAuthServiceClient(httpClient, base)
+			api.routes = append(api.routes, c.oauthRoutes()...)
 		}
 	} else if opts.OAuth {
 		return nil, errors.New("httpapi: OAuth requires ConsoleToken (consent runs in a console session)")
 	}
-	for _, rt := range a.routes {
-		a.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
+	for _, rt := range api.routes {
+		api.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
 	}
 	if h, ok := opts.Extra[ToolsPrefix]; ok && h != nil {
-		a.mux.Handle(ToolsPrefix, h)
-		a.mux.Handle(ToolsPrefix+"/", h)
+		api.mux.Handle(ToolsPrefix, h)
+		api.mux.Handle(ToolsPrefix+"/", h)
 	}
 
-	var h http.Handler = http.HandlerFunc(a.dispatch)
+	var h http.Handler = http.HandlerFunc(api.dispatch)
 	h = bodyLimit(opts.MaxBodyBytes, h)
 	h = rateLimit(opts.RateLimit, opts.Now, h)
 	h = recoverer(opts.Logger, h)
 	h = accessLog(opts.Logger, opts.Now, h)
 	h = clientAddress(opts.TrustedProxies, h)
 	h = requestID(h)
-	a.Handler = h
-	return a, nil
+	api.Handler = h
+	return api, nil
 }
 
 // Routes lists the registered routes as "METHOD /path" (tools excluded).

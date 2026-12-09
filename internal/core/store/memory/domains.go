@@ -10,32 +10,32 @@ import (
 )
 
 // CreateDomain implements ports.DomainStore.
-func (s *view) CreateDomain(ctx context.Context, orgID model.OrgID, d model.Domain) error {
+func (s *view) CreateDomain(ctx context.Context, orgID model.OrgID, domain model.Domain) error {
 	if err := s.live(ctx); err != nil {
 		return err
 	}
 	if err := s.scope(orgID); err != nil {
 		return err
 	}
-	if d.ID == "" || d.Name == "" || !sameTenant(orgID, d.OrgID) {
+	if domain.ID == "" || domain.Name == "" || !sameTenant(orgID, domain.OrgID) {
 		return model.Invalid("domain", "id and name are required and org_id must match the tenant")
 	}
-	if err := requireTime("created_at", d.CreatedAt); err != nil {
+	if err := requireTime("created_at", domain.CreatedAt); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.requireOrg(d.OrgID); err != nil {
+	if err := s.requireOrg(domain.OrgID); err != nil {
 		return err
 	}
-	if _, dup := s.domains[d.ID]; dup {
+	if _, dup := s.domains[domain.ID]; dup {
 		return conflict("domain id")
 	}
-	if _, dup := s.domainNames[fold(d.Name)]; dup {
+	if _, dup := s.domainNames[fold(domain.Name)]; dup {
 		return conflict("domain name")
 	}
-	s.domains[d.ID] = d
-	s.domainNames[fold(d.Name)] = d.ID
+	s.domains[domain.ID] = domain
+	s.domainNames[fold(domain.Name)] = domain.ID
 	return nil
 }
 
@@ -123,7 +123,7 @@ func (s *view) ListDomains(ctx context.Context, orgID model.OrgID, page model.Pa
 }
 
 // UpdateDomainStatus implements ports.DomainStore.
-func (s *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error) {
+func (s *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, changedAt time.Time) (model.Domain, error) {
 	if err := s.live(ctx); err != nil {
 		return model.Domain{}, err
 	}
@@ -141,7 +141,7 @@ func (s *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id mod
 	}
 	d.Status = status
 	if status == model.DomainActive && d.VerifiedAt.IsZero() {
-		d.VerifiedAt = at
+		d.VerifiedAt = changedAt
 	}
 	s.domains[id] = d
 	return d, nil
@@ -347,11 +347,11 @@ func validSchedule(sched model.DomainCheckSchedule) error {
 }
 
 // ListDKIMRotationDue implements ports.DomainStore.
-func (s *view) ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuery) ([]model.DKIMRotationRef, error) {
+func (s *view) ListDKIMRotationDue(ctx context.Context, query model.DKIMRotationQuery) ([]model.DKIMRotationRef, error) {
 	if err := s.live(ctx); err != nil {
 		return nil, err
 	}
-	if err := q.Validate(); err != nil {
+	if err := query.Validate(); err != nil {
 		return nil, err //nolint:wrapcheck // a validation error is returned as is
 	}
 	s.mu.RLock()
@@ -359,19 +359,19 @@ func (s *view) ListDKIMRotationDue(ctx context.Context, q model.DKIMRotationQuer
 	due := make([]model.DKIMRotationRef, 0)
 	for id := range s.domains {
 		org, status := s.domains[id].OrgID, s.domains[id].Status
-		if s.scope(org) != nil || (q.After != "" && id <= q.After) {
+		if s.scope(org) != nil || (query.After != "" && id <= query.After) {
 			continue
 		}
-		if rotationDue(status, s.dkimKeys[id], q) {
+		if rotationDue(status, s.dkimKeys[id], query) {
 			due = append(due, model.DKIMRotationRef{OrgID: org, DomainID: id})
 		}
 	}
 	slices.SortFunc(due, func(a, b model.DKIMRotationRef) int { return cmp.Compare(a.DomainID, b.DomainID) })
-	return slices.Clone(due[:min(q.Limit, len(due))]), nil
+	return slices.Clone(due[:min(query.Limit, len(due))]), nil
 }
 
 // rotationDue reports whether domain d with keys has DKIM rotation work.
-func rotationDue(status model.DomainStatus, keys []model.DKIMKey, q model.DKIMRotationQuery) bool {
+func rotationDue(status model.DomainStatus, keys []model.DKIMKey, query model.DKIMRotationQuery) bool {
 	var newestActive time.Time
 	pending := false
 	for i := range keys {
@@ -380,7 +380,7 @@ func rotationDue(status model.DomainStatus, keys []model.DKIMKey, q model.DKIMRo
 		case model.DKIMKeyPending:
 			pending = true
 		case model.DKIMKeyRetired:
-			if !k.Erased() && !k.RetiredAt.IsZero() && !k.RetiredAt.After(q.RetiredBefore) {
+			if !k.Erased() && !k.RetiredAt.IsZero() && !k.RetiredAt.After(query.RetiredBefore) {
 				return true
 			}
 		case model.DKIMKeyActive:
@@ -392,5 +392,5 @@ func rotationDue(status model.DomainStatus, keys []model.DKIMKey, q model.DKIMRo
 	if pending {
 		return true
 	}
-	return status == model.DomainActive && !newestActive.IsZero() && !newestActive.After(q.ActiveBefore)
+	return status == model.DomainActive && !newestActive.IsZero() && !newestActive.After(query.ActiveBefore)
 }

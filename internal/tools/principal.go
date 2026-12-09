@@ -193,8 +193,8 @@ func (a *Authenticator) Authenticate(ctx context.Context, bearer string) (Princi
 		}
 		return Principal{}, fmt.Errorf("%w: %w", ErrAuthUnavailable, err)
 	}
-	p := principalFromProto(resp.Msg.GetPrincipal())
-	if p.OrgID == "" || p.ActorID() == "" {
+	principal := principalFromProto(resp.Msg.GetPrincipal())
+	if principal.OrgID == "" || principal.ActorID() == "" {
 		return Principal{}, fmt.Errorf("%w: core returned an empty principal", ErrAuthUnavailable)
 	}
 
@@ -210,8 +210,8 @@ func (a *Authenticator) Authenticate(ctx context.Context, bearer string) (Princi
 			clear(a.entries)
 		}
 	}
-	a.entries[key] = cacheEntry{p: p, expires: now.Add(AuthCacheTTL)}
-	return p, nil
+	a.entries[key] = cacheEntry{p: principal, expires: now.Add(AuthCacheTTL)}
+	return principal, nil
 }
 
 // KindAllowed reports whether kind is one of allowed (case-sensitive). An

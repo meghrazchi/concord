@@ -107,32 +107,32 @@ type Options struct {
 }
 
 // Open builds the configured driver, wrapped with metrics.
-func Open(c Config, o Options) (*search.Instrumented, error) {
-	if err := c.Validate(); err != nil {
+func Open(cfg Config, options Options) (*search.Instrumented, error) {
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	var ix search.MailIndex
-	switch c.Driver {
+	var index search.MailIndex
+	switch cfg.Driver {
 	case DriverMemory:
-		if o.Env == config.EnvProd {
+		if options.Env == config.EnvProd {
 			return nil, config.Invalid("SEARCH_DRIVER", "memory is not allowed when CONCORD_ENV=prod (the index would be lost on restart and not shared between replicas)")
 		}
-		ix = memory.New()
+		index = memory.New()
 	default:
-		client := o.HTTPClient
+		client := options.HTTPClient
 		if client == nil {
-			client = &http.Client{Timeout: c.Timeout}
+			client = &http.Client{Timeout: cfg.Timeout}
 		}
 		m, err := meili.New(meili.Config{
-			URL: c.URL, Index: c.Index, IndexKey: c.IndexKey, SearchKey: c.SearchKey, SearchKeyUID: c.SearchKeyUID,
-			TokenTTL: c.TokenTTL, TaskTimeout: c.TaskTimeout, HTTPClient: client,
+			URL: cfg.URL, Index: cfg.Index, IndexKey: cfg.IndexKey, SearchKey: cfg.SearchKey, SearchKeyUID: cfg.SearchKeyUID,
+			TokenTTL: cfg.TokenTTL, TaskTimeout: cfg.TaskTimeout, HTTPClient: client,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("search backend: %w", err)
 		}
-		ix = m
+		index = m
 	}
-	return search.Instrument(ix, o.MeterProvider), nil
+	return search.Instrument(index, options.MeterProvider), nil
 }
 
 // IndexerOptions returns the indexer options of the configuration.

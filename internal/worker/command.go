@@ -57,33 +57,33 @@ func RunCommand(ctx context.Context, cfg *Config, args []string, stdout, stderr 
 var errUsage = errors.New("invalid arguments")
 
 func runReplay(ctx context.Context, cfg *Config, args []string, stderr io.Writer) (ReplayResult, error) {
-	fs := flag.NewFlagSet("dlq-replay", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	lane := fs.String("lane", "", "replay one lane only: tx or mkt")
-	reason := fs.String("reason", ReasonExhausted, "replay entries with this reason: exhausted, rejected or any")
-	limit := fs.Int("limit", 0, "replay at most this many entries (0: all)")
-	dry := fs.Bool("dry-run", false, "count the matching entries without replaying them")
-	if err := fs.Parse(args); err != nil {
+	flags := flag.NewFlagSet("dlq-replay", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	lane := flags.String("lane", "", "replay one lane only: tx or mkt")
+	reason := flags.String("reason", ReasonExhausted, "replay entries with this reason: exhausted, rejected or any")
+	limit := flags.Int("limit", 0, "replay at most this many entries (0: all)")
+	dry := flags.Bool("dry-run", false, "count the matching entries without replaying them")
+	if err := flags.Parse(args); err != nil {
 		return ReplayResult{}, fmt.Errorf("%w: %w", errUsage, err)
 	}
-	o := ReplayOptions{Reason: *reason, Limit: *limit, DryRun: *dry}
+	options := ReplayOptions{Reason: *reason, Limit: *limit, DryRun: *dry}
 	switch *lane {
 	case "":
 	case "tx":
-		o.Lane = mailq.LaneTx
+		options.Lane = mailq.LaneTx
 	case "mkt":
-		o.Lane = mailq.LaneMkt
+		options.Lane = mailq.LaneMkt
 	default:
 		return ReplayResult{}, fmt.Errorf("%w: -lane must be tx or mkt", errUsage)
 	}
 	switch *reason {
 	case ReasonExhausted, ReasonRejected:
 	case "any":
-		o.Reason = ""
+		options.Reason = ""
 	default:
 		return ReplayResult{}, fmt.Errorf("%w: -reason must be exhausted, rejected or any", errUsage)
 	}
-	if fs.NArg() > 0 || *limit < 0 {
+	if flags.NArg() > 0 || *limit < 0 {
 		return ReplayResult{}, fmt.Errorf("%w: no positional arguments; -limit must not be negative", errUsage)
 	}
 	nc, err := mailq.Connect(cfg.conn(), slog.New(slog.NewTextHandler(stderr, nil)))
@@ -95,5 +95,5 @@ func runReplay(ctx context.Context, cfg *Config, args []string, stderr io.Writer
 	if err != nil {
 		return ReplayResult{}, fmt.Errorf("jetstream: %w", err)
 	}
-	return ReplayDLQ(ctx, js, o)
+	return ReplayDLQ(ctx, js, options)
 }

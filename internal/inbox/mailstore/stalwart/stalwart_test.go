@@ -70,7 +70,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.order = append(f.order, n)
 		f.reply(w, 200, map[string]any{"data": len(f.order)})
 	case r.Method == http.MethodPatch:
-		p, ok := f.principals[name]
+		principal, ok := f.principals[name]
 		if !ok {
 			f.reply(w, 404, map[string]any{"error": "notFound"})
 			return
@@ -88,7 +88,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, op := range ops {
-			p[op.Field] = op.Value
+			principal[op.Field] = op.Value
 		}
 		f.reply(w, 200, map[string]any{"data": nil})
 	case r.Method == http.MethodDelete:
@@ -160,7 +160,7 @@ func TestSuite(t *testing.T) {
 
 func TestPaginationAndAuth(t *testing.T) {
 	t.Parallel()
-	f, srv := newFake(t)
+	fake, srv := newFake(t)
 	s := newStore(t, srv, "")
 	for i := range 250 {
 		require.NoError(t, s.Create(t.Context(), mailstore.Principal{Kind: mailstore.KindDomain, Name: "d" + strconv.Itoa(i) + ".test", Ref: "dom"}))
@@ -168,12 +168,12 @@ func TestPaginationAndAuth(t *testing.T) {
 	got, err := s.List(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, got, 250)
-	assert.Equal(t, "Bearer s3cret", f.auth)
+	assert.Equal(t, "Bearer s3cret", fake.auth)
 
 	b := newStore(t, srv, "admin")
 	_, err = b.List(t.Context())
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(f.auth, "Basic "))
+	assert.True(t, strings.HasPrefix(fake.auth, "Basic "))
 }
 
 func TestErrors(t *testing.T) {

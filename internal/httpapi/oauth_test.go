@@ -182,16 +182,16 @@ func TestOAuthMetadata(t *testing.T) {
 
 func TestOAuthRegister(t *testing.T) {
 	t.Parallel()
-	api, f := newOAuthAPI(t)
-	w := serve(t, api, http.MethodPost, httpapi.OAuthRegisterPath, "application/json",
+	api, oauthCore := newOAuthAPI(t)
+	recorder := serve(t, api, http.MethodPost, httpapi.OAuthRegisterPath, "application/json",
 		`{"client_name":"Agent","redirect_uris":["http://127.0.0.1/cb"],"software_id":"ignored","jwks":{"keys":[]}}`)
-	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	m := oauthBody(t, w)
-	assert.Equal(t, "ocl_1", m["client_id"])
-	assert.Equal(t, "none", m["token_endpoint_auth_method"])
-	assert.NotZero(t, m["client_id_issued_at"])
-	assert.Equal(t, "Bearer "+consoleToken, f.tokens[0], "the adapter calls the core as the console")
-	assert.Equal(t, "Agent", f.register.GetClientName())
+	require.Equal(t, http.StatusCreated, recorder.Code, recorder.Body.String())
+	body := oauthBody(t, recorder)
+	assert.Equal(t, "ocl_1", body["client_id"])
+	assert.Equal(t, "none", body["token_endpoint_auth_method"])
+	assert.NotZero(t, body["client_id_issued_at"])
+	assert.Equal(t, "Bearer "+consoleToken, oauthCore.tokens[0], "the adapter calls the core as the console")
+	assert.Equal(t, "Agent", oauthCore.register.GetClientName())
 
 	for name, tc := range map[string]struct{ ct, body string }{
 		"not json":    {"text/plain", `{}`},
@@ -206,17 +206,17 @@ func TestOAuthRegister(t *testing.T) {
 		assert.Equal(t, "invalid_client_metadata", oauthBody(t, w)["error"], name)
 	}
 
-	f.fail(reason.NewError(reason.InvalidArgument, "redirect_uris: not allowed", map[string]string{"oauth_error": "invalid_redirect_uri"}))
-	w = serve(t, api, http.MethodPost, httpapi.OAuthRegisterPath, "application/json", `{"redirect_uris":["ftp://x"]}`)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	m = oauthBody(t, w)
-	assert.Equal(t, "invalid_redirect_uri", m["error"])
-	assert.Equal(t, "redirect_uris: not allowed", m["error_description"])
+	oauthCore.fail(reason.NewError(reason.InvalidArgument, "redirect_uris: not allowed", map[string]string{"oauth_error": "invalid_redirect_uri"}))
+	recorder = serve(t, api, http.MethodPost, httpapi.OAuthRegisterPath, "application/json", `{"redirect_uris":["ftp://x"]}`)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	body = oauthBody(t, recorder)
+	assert.Equal(t, "invalid_redirect_uri", body["error"])
+	assert.Equal(t, "redirect_uris: not allowed", body["error_description"])
 }
 
 func TestOAuthTokenAndRevoke(t *testing.T) {
 	t.Parallel()
-	api, f := newOAuthAPI(t)
+	api, oauthCore := newOAuthAPI(t)
 	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {"ocl_1"}, "code": {"c"}}.Encode()
 	w := serve(t, api, http.MethodPost, httpapi.OAuthTokenPath, formCT, form)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -259,7 +259,7 @@ func TestOAuthTokenAndRevoke(t *testing.T) {
 		"unavailable":    {reason.Errorf(reason.Unavailable, "down"), http.StatusServiceUnavailable, "temporarily_unavailable"},
 		"internal":       {connect.NewError(connect.CodeInternal, nil), http.StatusInternalServerError, "server_error"},
 	} {
-		f.fail(tc.err)
+		oauthCore.fail(tc.err)
 		w := serve(t, api, http.MethodPost, httpapi.OAuthTokenPath, formCT, form)
 		assert.Equal(t, tc.status, w.Code, name)
 		assert.Equal(t, tc.code, oauthBody(t, w)["error"], name)
@@ -281,11 +281,11 @@ const testSession = "cses_session-token"
 
 func TestOAuthConsentPage(t *testing.T) {
 	t.Parallel()
-	api, f := newOAuthAPI(t)
+	api, oauthCore := newOAuthAPI(t)
 	q := authorizeQuery(`"><img src=x>`)
-	w := serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+q.Encode(), "", "", "Cookie", httpapi.SessionCookie+"="+testSession)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	body := w.Body.String()
+	recorder := serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+q.Encode(), "", "", "Cookie", httpapi.SessionCookie+"="+testSession)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	body := recorder.Body.String()
 	assert.NotContains(t, body, "<script>alert(1)</script>", "the client name is untrusted text")
 	assert.Contains(t, body, "&lt;script&gt;alert(1)&lt;/script&gt; Agent")
 	assert.NotContains(t, body, `"><img src=x>`, "state is escaped")
@@ -294,18 +294,18 @@ func TestOAuthConsentPage(t *testing.T) {
 	assert.Contains(t, body, "org_b", "an organization without a name shows its ID")
 	assert.Contains(t, body, "Read domains and their DNS status")
 	assert.Contains(t, body, "x:custom", "an unknown scope is shown by name")
-	assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"))
-	assert.Contains(t, w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
-	assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"), "authorization pages never answer CORS")
-	assert.Equal(t, []string{testSession}, f.sessions)
+	assert.Equal(t, "DENY", recorder.Header().Get("X-Frame-Options"))
+	assert.Contains(t, recorder.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'")
+	assert.Empty(t, recorder.Header().Get("Access-Control-Allow-Origin"), "authorization pages never answer CORS")
+	assert.Equal(t, []string{testSession}, oauthCore.sessions)
 
-	w = serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?client_id=a&client_id=b", "", "")
-	assert.Equal(t, http.StatusBadRequest, w.Code, "repeated parameters are refused")
+	recorder = serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?client_id=a&client_id=b", "", "")
+	assert.Equal(t, http.StatusBadRequest, recorder.Code, "repeated parameters are refused")
 
 	long := authorizeQuery(strings.Repeat("s", 1025))
-	w = serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+long.Encode(), "", "", "Cookie", httpapi.SessionCookie+"="+testSession)
-	require.Equal(t, http.StatusFound, w.Code)
-	loc, err := url.Parse(w.Header().Get("Location"))
+	recorder = serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+long.Encode(), "", "", "Cookie", httpapi.SessionCookie+"="+testSession)
+	require.Equal(t, http.StatusFound, recorder.Code)
+	loc, err := url.Parse(recorder.Header().Get("Location"))
 	require.NoError(t, err)
 	assert.Equal(t, "invalid_request", loc.Query().Get("error"))
 	assert.Empty(t, loc.Query().Get("state"), "an oversized state is not echoed")
@@ -313,25 +313,25 @@ func TestOAuthConsentPage(t *testing.T) {
 
 func TestOAuthAuthorizeFailures(t *testing.T) {
 	t.Parallel()
-	api, f := newOAuthAPI(t)
+	api, oauthCore := newOAuthAPI(t)
 	target := httpapi.OAuthAuthorizePath + "?" + authorizeQuery("s1").Encode()
 	cookie := httpapi.SessionCookie + "=" + testSession
 
-	f.fail(reason.Errorf(reason.Unauthenticated, "no session"))
-	w := serve(t, api, http.MethodGet, target, "", "")
-	require.Equal(t, http.StatusFound, w.Code)
-	assert.Equal(t, consoleOrigin+"/login?return_to="+url.QueryEscape(target), w.Header().Get("Location"))
+	oauthCore.fail(reason.Errorf(reason.Unauthenticated, "no session"))
+	recorder := serve(t, api, http.MethodGet, target, "", "")
+	require.Equal(t, http.StatusFound, recorder.Code)
+	assert.Equal(t, consoleOrigin+"/login?return_to="+url.QueryEscape(target), recorder.Header().Get("Location"))
 
-	f.fail(reason.NewError(reason.InvalidArgument, "redirect_uri is not registered for this client", map[string]string{"oauth_error": "invalid_request"}))
-	w = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Empty(t, w.Header().Get("Location"), "a client or redirect refusal is never redirected")
-	assert.Contains(t, w.Body.String(), "redirect_uri is not registered")
+	oauthCore.fail(reason.NewError(reason.InvalidArgument, "redirect_uri is not registered for this client", map[string]string{"oauth_error": "invalid_request"}))
+	recorder = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Empty(t, recorder.Header().Get("Location"), "a client or redirect refusal is never redirected")
+	assert.Contains(t, recorder.Body.String(), "redirect_uri is not registered")
 
-	f.fail(reason.NewError(reason.InvalidArgument, "unknown scope", map[string]string{"oauth_error": "invalid_scope", "redirect": "true"}))
-	w = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
-	require.Equal(t, http.StatusFound, w.Code)
-	loc, err := url.Parse(w.Header().Get("Location"))
+	oauthCore.fail(reason.NewError(reason.InvalidArgument, "unknown scope", map[string]string{"oauth_error": "invalid_scope", "redirect": "true"}))
+	recorder = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
+	require.Equal(t, http.StatusFound, recorder.Code)
+	loc, err := url.Parse(recorder.Header().Get("Location"))
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1:9999", loc.Host)
 	assert.Equal(t, "1", loc.Query().Get("x"), "the redirect URI's own query is kept")
@@ -340,19 +340,19 @@ func TestOAuthAuthorizeFailures(t *testing.T) {
 	assert.Equal(t, "s1", loc.Query().Get("state"))
 	assert.Equal(t, consoleOrigin, loc.Query().Get("iss"))
 
-	f.fail(reason.NewError(reason.RateLimited, "slow", map[string]string{"retry_after": "60"}))
-	w = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
-	assert.Equal(t, http.StatusTooManyRequests, w.Code)
-	assert.Equal(t, "60", w.Header().Get("Retry-After"))
+	oauthCore.fail(reason.NewError(reason.RateLimited, "slow", map[string]string{"retry_after": "60"}))
+	recorder = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
+	assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
+	assert.Equal(t, "60", recorder.Header().Get("Retry-After"))
 
-	f.fail(reason.Errorf(reason.Unavailable, "down"))
-	w = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	oauthCore.fail(reason.Errorf(reason.Unavailable, "down"))
+	recorder = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
+	assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 }
 
 func TestOAuthConsentDecision(t *testing.T) {
 	t.Parallel()
-	api, f := newOAuthAPI(t)
+	api, oauthCore := newOAuthAPI(t)
 	cookie := httpapi.SessionCookie + "=" + testSession
 	page := serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+authorizeQuery("s1").Encode(), "", "", "Cookie", cookie)
 	require.Equal(t, http.StatusOK, page.Code)
@@ -368,22 +368,22 @@ func TestOAuthConsentDecision(t *testing.T) {
 	allow.Set("org_id", "org_a")
 	allow["scope_choice"] = []string{"dns:read", "x:custom"}
 
-	w := post(allow, "Cookie", cookie, "Origin", consoleOrigin)
-	require.Equal(t, http.StatusFound, w.Code, w.Body.String())
-	loc, err := url.Parse(w.Header().Get("Location"))
+	recorder := post(allow, "Cookie", cookie, "Origin", consoleOrigin)
+	require.Equal(t, http.StatusFound, recorder.Code, recorder.Body.String())
+	loc, err := url.Parse(recorder.Header().Get("Location"))
 	require.NoError(t, err)
 	assert.Equal(t, "concord_oac_x", loc.Query().Get("code"))
 	assert.Equal(t, "s1", loc.Query().Get("state"))
 	assert.Equal(t, consoleOrigin, loc.Query().Get("iss"))
-	assert.Equal(t, "org_a", f.last.GetOrgId())
-	assert.Equal(t, []string{"dns:read", "x:custom"}, f.last.GetScopes())
+	assert.Equal(t, "org_a", oauthCore.last.GetOrgId())
+	assert.Equal(t, []string{"dns:read", "x:custom"}, oauthCore.last.GetScopes())
 
 	deny := authorizeQuery("s2")
 	deny.Set("csrf", csrf)
 	deny.Set("decision", "deny")
-	w = post(deny, "Cookie", cookie, "Sec-Fetch-Site", "same-origin")
-	require.Equal(t, http.StatusFound, w.Code)
-	loc, err = url.Parse(w.Header().Get("Location"))
+	recorder = post(deny, "Cookie", cookie, "Sec-Fetch-Site", "same-origin")
+	require.Equal(t, http.StatusFound, recorder.Code)
+	loc, err = url.Parse(recorder.Header().Get("Location"))
 	require.NoError(t, err)
 	assert.Equal(t, "access_denied", loc.Query().Get("error"))
 	assert.Equal(t, "s2", loc.Query().Get("state"))
@@ -402,7 +402,7 @@ func TestOAuthConsentDecision(t *testing.T) {
 		assert.Equal(t, tc.status, post(tc.v, tc.hdr...).Code, name)
 	}
 
-	f.fail(reason.Errorf(reason.Unauthenticated, "session ended"))
+	oauthCore.fail(reason.Errorf(reason.Unauthenticated, "session ended"))
 	assert.Equal(t, http.StatusUnauthorized, post(allow, "Cookie", cookie, "Origin", consoleOrigin).Code,
 		"a POST without a session is not redirected to the login")
 	assert.Equal(t, http.StatusUnauthorized, post(deny, "Cookie", cookie, "Origin", consoleOrigin).Code)
@@ -428,28 +428,64 @@ func between(s, start, end string) string {
 
 func TestOAuthConsoleGrants(t *testing.T) {
 	t.Parallel()
-	api, f := newOAuthAPI(t)
-	b := &browser{t: t, api: api, cookie: testSession}
-	w := b.do(http.MethodGet, httpapi.ConsolePrefix+"/oauth/grants", "")
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	api, oauthCore := newOAuthAPI(t)
+	client := &browser{t: t, api: api, cookie: testSession}
+	recorder := client.do(http.MethodGet, httpapi.ConsolePrefix+"/oauth/grants", "")
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	var out struct {
 		Data []map[string]any `json:"data"`
 	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &out))
 	require.Len(t, out.Data, 1)
 	assert.Equal(t, "ogr_1", out.Data[0]["id"])
 	assert.Equal(t, "Agent", out.Data[0]["client_name"])
 
-	w = b.do(http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/ogr_1", "")
-	assert.Equal(t, http.StatusForbidden, w.Code, "unsafe console calls need the CSRF header")
+	recorder = client.do(http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/ogr_1", "")
+	assert.Equal(t, http.StatusForbidden, recorder.Code, "unsafe console calls need the CSRF header")
 	page := serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+authorizeQuery("s").Encode(), "", "", "Cookie", httpapi.SessionCookie+"="+testSession)
-	b.csrf = between(page.Body.String(), `name="csrf" value="`, `"`)
-	w = b.do(http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/ogr_1", "")
-	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	client.csrf = between(page.Body.String(), `name="csrf" value="`, `"`)
+	recorder = client.do(http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/ogr_1", "")
+	assert.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
 
-	f.fail(reason.Errorf(reason.NotFound, "no such grant"))
-	w = b.do(http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/ogr_2", "")
-	assert.Equal(t, http.StatusNotFound, w.Code)
-	w = b.do(http.MethodGet, httpapi.ConsolePrefix+"/oauth/grants", "")
-	assert.Equal(t, http.StatusNotFound, w.Code)
+	oauthCore.fail(reason.Errorf(reason.NotFound, "no such grant"))
+	recorder = client.do(http.MethodDelete, httpapi.ConsolePrefix+"/oauth/grants/ogr_2", "")
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+	recorder = client.do(http.MethodGet, httpapi.ConsolePrefix+"/oauth/grants", "")
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+}
+
+func TestIsAllowedRedirectTarget(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		target    string
+		isAllowed bool
+	}{
+		{name: "allows an https URI with a path and query", target: "https://app.example/cb?x=1", isAllowed: true},
+		{name: "allows https on a port", target: "https://app.example:8443/cb", isAllowed: true},
+		{name: "allows http on 127.0.0.1", target: "http://127.0.0.1:53111/cb", isAllowed: true},
+		{name: "allows http on [::1]", target: "http://[::1]:53111/cb", isAllowed: true},
+		{name: "allows http on localhost", target: "http://localhost/cb", isAllowed: true},
+		{name: "refuses http on a public host", target: "http://app.example/cb", isAllowed: false},
+		{name: "refuses a host that only starts like a loopback name", target: "http://localhost.evil.example/cb", isAllowed: false},
+		{name: "refuses user info", target: "https://user@app.example/cb", isAllowed: false},
+		{name: "refuses a fragment", target: "https://app.example/cb#frag", isAllowed: false},
+		{name: "refuses a javascript URI", target: "javascript:alert(1)", isAllowed: false},
+		{name: "refuses a data URI", target: "data:text/html,x", isAllowed: false},
+		{name: "refuses a custom scheme", target: "myapp://cb", isAllowed: false},
+		{name: "refuses a relative path", target: "/cb", isAllowed: false},
+		{name: "refuses a scheme-relative URI", target: "//app.example/cb", isAllowed: false},
+		{name: "refuses an empty host", target: "https:///cb", isAllowed: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			target, err := url.Parse(tc.target)
+			require.NoError(t, err)
+
+			isAllowed := httpapi.IsAllowedRedirectTarget(target)
+
+			assert.Equal(t, tc.isAllowed, isAllowed, tc.target)
+		})
+	}
 }

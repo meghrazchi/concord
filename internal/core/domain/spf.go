@@ -45,20 +45,20 @@ var spfMechanisms = map[string]bool{
 	"all": true, "include": true, "a": true, "mx": true, "ptr": true, "ip4": true, "ip6": true, "exists": true,
 }
 
-// isSPF reports whether a TXT value is an SPF record ("v=spf1" followed by
-// a space or the end).
 // IsSPF reports whether a TXT value is an SPF record (RFC 7208 §4.5: it
 // starts with "v=spf1" followed by a space or nothing).
-func IsSPF(txt string) bool { return isSPF(txt) }
+func IsSPF(txt string) bool { return hasSPFVersion(txt) }
 
-func isSPF(txt string) bool {
+// hasSPFVersion reports whether txt starts with the "v=spf1" version tag
+// followed by a space or the end.
+func hasSPFVersion(txt string) bool {
 	t := strings.TrimSpace(txt)
 	return len(t) >= 6 && strings.EqualFold(t[:6], "v=spf1") && (len(t) == 6 || t[6] == ' ')
 }
 
 // parseSPF parses an SPF record into its terms.
 func parseSPF(rec string) (spfRecord, error) {
-	if len(rec) > maxSPFLen || !isSPF(rec) {
+	if len(rec) > maxSPFLen || !hasSPFVersion(rec) {
 		return spfRecord{}, errSPFSyntax
 	}
 	fields := strings.Fields(rec)[1:]
@@ -76,46 +76,46 @@ func parseSPF(rec string) (spfRecord, error) {
 	return out, nil
 }
 
-func parseSPFTerm(f string) (spfTerm, error) {
+func parseSPFTerm(field string) (spfTerm, error) {
 	// A modifier is name=value where name contains no ':' or '/'.
-	if i := strings.IndexByte(f, '='); i > 0 && !strings.ContainsAny(f[:i], ":/") {
-		name := strings.ToLower(f[:i])
+	if i := strings.IndexByte(field, '='); i > 0 && !strings.ContainsAny(field[:i], ":/") {
+		name := strings.ToLower(field[:i])
 		if !validSPFName(name) {
 			return spfTerm{}, errSPFSyntax
 		}
-		return spfTerm{name: name, value: f[i+1:], modifier: true}, nil
+		return spfTerm{name: name, value: field[i+1:], modifier: true}, nil
 	}
-	t := spfTerm{qualifier: '+'}
-	if strings.ContainsRune("+-~?", rune(f[0])) {
-		t.qualifier = f[0]
-		f = f[1:]
+	term := spfTerm{qualifier: '+'}
+	if strings.ContainsRune("+-~?", rune(field[0])) {
+		term.qualifier = field[0]
+		field = field[1:]
 	}
-	end := strings.IndexAny(f, ":/")
+	end := strings.IndexAny(field, ":/")
 	if end < 0 {
-		end = len(f)
+		end = len(field)
 	}
-	t.name = strings.ToLower(f[:end])
-	if !spfMechanisms[t.name] {
+	term.name = strings.ToLower(field[:end])
+	if !spfMechanisms[term.name] {
 		return spfTerm{}, errSPFSyntax
 	}
-	if end < len(f) && f[end] == ':' {
-		t.value = f[end+1:]
-		if t.value == "" {
+	if end < len(field) && field[end] == ':' {
+		term.value = field[end+1:]
+		if term.value == "" {
 			return spfTerm{}, errSPFSyntax
 		}
 	}
-	switch t.name {
+	switch term.name {
 	case "include", "exists", "ip4", "ip6":
-		if t.value == "" {
+		if term.value == "" {
 			return spfTerm{}, errSPFSyntax
 		}
 	case "all":
-		if end != len(f) {
+		if end != len(field) {
 			return spfTerm{}, errSPFSyntax
 		}
 	default:
 	}
-	return t, nil
+	return term, nil
 }
 
 func validSPFName(name string) bool {
@@ -256,7 +256,7 @@ func fetchSPF(ctx context.Context, r ports.Resolver, name string) (spfRecord, er
 	}
 	var found []string
 	for _, v := range txt {
-		if isSPF(v) {
+		if hasSPFVersion(v) {
 			found = append(found, v)
 		}
 	}

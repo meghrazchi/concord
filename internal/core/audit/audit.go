@@ -130,35 +130,35 @@ func (r *Recorder) RecordUser(ctx context.Context, store ports.AuditStore, orgID
 	return r.append(ctx, store, orgID, model.ActorUser, string(userID), e)
 }
 
-func (r *Recorder) append(ctx context.Context, store ports.AuditStore, orgID model.OrgID, actor model.ActorType, actorID string, e Entry) (model.AuditEvent, error) {
-	if err := e.Validate(); err != nil {
+func (r *Recorder) append(ctx context.Context, store ports.AuditStore, orgID model.OrgID, actor model.ActorType, actorID string, entry Entry) (model.AuditEvent, error) {
+	if err := entry.Validate(); err != nil {
 		return model.AuditEvent{}, err
 	}
 	u, err := r.ids.NewUUID()
 	if err != nil {
 		return model.AuditEvent{}, fmt.Errorf("audit: new id: %w", err)
 	}
-	result := e.ResultReason
+	result := entry.ResultReason
 	if result == "" {
 		result = ResultOK
 	}
-	ev := model.AuditEvent{
+	event := model.AuditEvent{
 		ID:           model.NewAuditEventID(u),
 		OrgID:        orgID,
 		ActorType:    actor,
 		ActorID:      actorID,
-		Action:       e.Action,
-		ToolName:     e.ToolName,
-		ArgsSHA256:   e.ArgsSHA256,
+		Action:       entry.Action,
+		ToolName:     entry.ToolName,
+		ArgsSHA256:   entry.ArgsSHA256,
 		ResultReason: result,
-		Duration:     e.Duration,
-		RequestID:    e.RequestID,
+		Duration:     entry.Duration,
+		RequestID:    entry.RequestID,
 		OccurredAt:   r.clock.Now(),
 	}
-	if err := store.AppendAudit(ctx, orgID, ev); err != nil {
+	if err := store.AppendAudit(ctx, orgID, event); err != nil {
 		return model.AuditEvent{}, fmt.Errorf("audit: append: %w", err)
 	}
-	return ev, nil
+	return event, nil
 }
 
 // Deps are the dependencies of Service.

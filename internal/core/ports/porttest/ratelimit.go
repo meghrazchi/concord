@@ -22,37 +22,37 @@ func RunRateLimiterSuite(t *testing.T, newLimiter RateLimiterFactory) {
 
 	t.Run("fixed window, remaining and retry-after", func(t *testing.T) {
 		clk := clock.NewManual(base)
-		l := newLimiter(t, clk)
+		limiter := newLimiter(t, clk)
 		ctx := t.Context()
 
-		d, err := l.Allow(ctx, "org:a:tx", limit, 2)
+		decision, err := limiter.Allow(ctx, "org:a:tx", limit, 2)
 		require.NoError(t, err)
-		assert.True(t, d.Allowed)
-		assert.Equal(t, 3, d.Remaining)
-		assert.Zero(t, d.RetryAfter)
-		sameTime(t, base.Add(time.Minute), d.ResetAt, "the first grant opens the window")
+		assert.True(t, decision.Allowed)
+		assert.Equal(t, 3, decision.Remaining)
+		assert.Zero(t, decision.RetryAfter)
+		sameTime(t, base.Add(time.Minute), decision.ResetAt, "the first grant opens the window")
 
 		clk.Advance(20 * time.Second)
-		d, err = l.Allow(ctx, "org:a:tx", limit, 3)
+		decision, err = limiter.Allow(ctx, "org:a:tx", limit, 3)
 		require.NoError(t, err)
-		assert.True(t, d.Allowed)
-		assert.Equal(t, 0, d.Remaining)
-		sameTime(t, base.Add(time.Minute), d.ResetAt, "the window does not slide")
+		assert.True(t, decision.Allowed)
+		assert.Equal(t, 0, decision.Remaining)
+		sameTime(t, base.Add(time.Minute), decision.ResetAt, "the window does not slide")
 
 		clk.Advance(10 * time.Second)
-		d, err = l.Allow(ctx, "org:a:tx", limit, 1)
+		decision, err = limiter.Allow(ctx, "org:a:tx", limit, 1)
 		require.NoError(t, err)
-		assert.False(t, d.Allowed)
-		assert.Equal(t, 0, d.Remaining)
-		assert.Equal(t, 30*time.Second, d.RetryAfter)
-		sameTime(t, base.Add(time.Minute), d.ResetAt)
+		assert.False(t, decision.Allowed)
+		assert.Equal(t, 0, decision.Remaining)
+		assert.Equal(t, 30*time.Second, decision.RetryAfter)
+		sameTime(t, base.Add(time.Minute), decision.ResetAt)
 
 		clk.Set(base.Add(time.Minute))
-		d, err = l.Allow(ctx, "org:a:tx", limit, 5)
+		decision, err = limiter.Allow(ctx, "org:a:tx", limit, 5)
 		require.NoError(t, err)
-		assert.True(t, d.Allowed, "a new window opens at ResetAt")
-		assert.Equal(t, 0, d.Remaining)
-		sameTime(t, base.Add(2*time.Minute), d.ResetAt)
+		assert.True(t, decision.Allowed, "a new window opens at ResetAt")
+		assert.Equal(t, 0, decision.Remaining)
+		sameTime(t, base.Add(2*time.Minute), decision.ResetAt)
 	})
 
 	t.Run("a denied call consumes nothing", func(t *testing.T) {
@@ -109,18 +109,21 @@ func RunRateLimiterSuite(t *testing.T, newLimiter RateLimiterFactory) {
 	})
 
 	t.Run("invalid input", func(t *testing.T) {
-		l := newLimiter(t, clock.NewManual(base))
+		limiter := newLimiter(t, clock.NewManual(base))
 		ctx := t.Context()
 		for name, call := range map[string]func() error{
-			"empty key":   func() error { _, err := l.Allow(ctx, "", limit, 1); return wrap("allow", err) },
-			"zero units":  func() error { _, err := l.Allow(ctx, "k", limit, 0); return wrap("allow", err) },
-			"above limit": func() error { _, err := l.Allow(ctx, "k", limit, limit.Limit+1); return wrap("allow", err) },
+			"empty key":   func() error { _, err := limiter.Allow(ctx, "", limit, 1); return wrap("allow", err) },
+			"zero units":  func() error { _, err := limiter.Allow(ctx, "k", limit, 0); return wrap("allow", err) },
+			"above limit": func() error { _, err := limiter.Allow(ctx, "k", limit, limit.Limit+1); return wrap("allow", err) },
 			"zero limit": func() error {
-				_, err := l.Allow(ctx, "k", ports.RateLimit{Window: time.Minute}, 1)
+				_, err := limiter.Allow(ctx, "k", ports.RateLimit{Window: time.Minute}, 1)
 				return wrap("allow", err)
 			},
-			"zero window":   func() error { _, err := l.Allow(ctx, "k", ports.RateLimit{Limit: 1}, 1); return wrap("allow", err) },
-			"negative unit": func() error { _, err := l.Allow(ctx, "k", limit, -1); return wrap("allow", err) },
+			"zero window": func() error {
+				_, err := limiter.Allow(ctx, "k", ports.RateLimit{Limit: 1}, 1)
+				return wrap("allow", err)
+			},
+			"negative unit": func() error { _, err := limiter.Allow(ctx, "k", limit, -1); return wrap("allow", err) },
 		} {
 			require.ErrorIs(t, call(), model.ErrInvalid, name)
 		}

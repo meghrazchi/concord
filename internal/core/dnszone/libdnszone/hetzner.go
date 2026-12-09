@@ -46,7 +46,7 @@ func classifyHetzner(err error) (model.DNSProviderErrorCode, bool) {
 	var apiErr hcloud.Error
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case hcloud.ErrorCodeUnauthorized, hcloud.ErrorCodeForbidden, hcloud.ErrorCodeTokenReadonly:
+		case hcloud.ErrorCodeUnauthorized, hcloud.ErrorCodeForbidden:
 			return model.DNSErrAuth, true
 		case hcloud.ErrorCodeNotFound:
 			return model.DNSErrZoneNotFound, true
@@ -89,24 +89,24 @@ func QuoteTXT(text string) string {
 // UnquoteTXT joins zone-file character-strings into one text. The Hetzner
 // module strips the outer quotes, so they are optional. Text that is not
 // quoted strings is returned unchanged.
-func UnquoteTXT(v string) string {
-	s := strings.TrimSpace(v)
-	if !strings.HasPrefix(s, `"`) {
-		s = `"` + s
+func UnquoteTXT(raw string) string {
+	text := strings.TrimSpace(raw)
+	if !strings.HasPrefix(text, `"`) {
+		text = `"` + text
 	}
-	if !strings.HasSuffix(s, `"`) || strings.HasSuffix(s, `\"`) || len(s) < 2 {
-		s += `"`
+	if !strings.HasSuffix(text, `"`) || strings.HasSuffix(text, `\"`) || len(text) < 2 {
+		text += `"`
 	}
 	var out strings.Builder
-	for s = strings.TrimLeft(s, " "); s != ""; s = strings.TrimLeft(s, " ") {
-		if s[0] != '"' {
-			return v
+	for text = strings.TrimLeft(text, " "); text != ""; text = strings.TrimLeft(text, " ") {
+		if text[0] != '"' {
+			return raw
 		}
-		rest, ok := readQuoted(s[1:], &out)
+		rest, ok := readQuoted(text[1:], &out)
 		if !ok {
-			return v
+			return raw
 		}
-		s = rest
+		text = rest
 	}
 	return out.String()
 }

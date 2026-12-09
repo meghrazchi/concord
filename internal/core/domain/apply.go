@@ -50,7 +50,7 @@ func MergeSPF(txt []string, include string) SPFMerge {
 	include = strings.ToLower(strings.TrimSuffix(include, "."))
 	var spf []string
 	for _, v := range txt {
-		if isSPF(v) {
+		if hasSPFVersion(v) {
 			spf = append(spf, v)
 		}
 	}
@@ -90,26 +90,26 @@ func MergeSPF(txt []string, include string) SPFMerge {
 // (through the service's resolver). A record over the limit, or one whose
 // lookups cannot be counted now, becomes a conflict: nothing is written.
 func (s *Service) MergeSPF(ctx context.Context, txt []string) SPFMerge {
-	m := MergeSPF(txt, s.cfg.SPFInclude)
-	if m.Action != model.DNSApplyCreate && m.Action != model.DNSApplyUpdate {
-		return m
+	merged := MergeSPF(txt, s.cfg.SPFInclude)
+	if merged.Action != model.DNSApplyCreate && merged.Action != model.DNSApplyUpdate {
+		return merged
 	}
-	parsed, err := parseSPF(m.Value)
+	parsed, err := parseSPF(merged.Value)
 	if err == nil && s.resolver != nil {
 		err = (&spfCounter{r: s.resolver}).count(ctx, parsed)
 	}
 	switch {
 	case err == nil && s.resolver != nil:
-		return m
+		return merged
 	case errors.Is(err, errSPFTooMany):
 		return SPFMerge{
-			Action: model.DNSApplyConflict, Previous: m.Previous, Reason: ReasonSPFTooMany,
+			Action: model.DNSApplyConflict, Previous: merged.Previous, Reason: ReasonSPFTooMany,
 			Detail: fmt.Sprintf("Adding include:%s would make the SPF record need more than %d DNS lookups. Remove includes you no longer use, then apply again.",
 				s.cfg.SPFInclude, MaxSPFLookups),
 		}
 	default:
 		return SPFMerge{
-			Action: model.DNSApplyConflict, Previous: m.Previous, Reason: ReasonSPFUnverifiable,
+			Action: model.DNSApplyConflict, Previous: merged.Previous, Reason: ReasonSPFUnverifiable,
 			Detail: "The DNS lookups of the merged SPF record could not be counted now, so it was not written. Apply again later.",
 		}
 	}
@@ -240,8 +240,8 @@ func newRecord(rec model.DNSRecord, value string, same []model.ZoneRecord) model
 	return model.ZoneRecord{Name: rec.Name, Type: rec.Type, Value: value, Priority: rec.Priority, TTL: ttl}
 }
 
-func (s *Service) diffRecord(ctx context.Context, rec model.DNSRecord, at []model.ZoneRecord) (out model.DNSApplyChange, del, app []model.ZoneRecord) {
-	same, values := ofType(at, rec.Type)
+func (s *Service) diffRecord(ctx context.Context, rec model.DNSRecord, existing []model.ZoneRecord) (out model.DNSApplyChange, del, app []model.ZoneRecord) {
+	same, values := ofType(existing, rec.Type)
 	change := model.DNSApplyChange{Record: rec, Previous: values}
 	conflict := func(reason, detail string) (model.DNSApplyChange, []model.ZoneRecord, []model.ZoneRecord) {
 		change.Action, change.Reason, change.Detail = model.DNSApplyConflict, reason, detail
@@ -253,30 +253,30 @@ func (s *Service) diffRecord(ctx context.Context, rec model.DNSRecord, at []mode
 		return change, nil, nil
 	}
 	if rec.Type == model.DNSTypeTXT {
-		if cnames, _ := ofType(at, model.DNSTypeCNAME); len(cnames) > 0 {
+		if cnames, _ := ofType(existing, model.DNSTypeCNAME); len(cnames) > 0 {
 			return conflict(ReasonCNAMEAtName, rec.Name+" is a CNAME, so it cannot hold this TXT record. Remove the CNAME or publish the record by hand.")
 		}
 	}
 	switch rec.Purpose {
 	case model.DNSSPF:
-		m := s.MergeSPF(ctx, values)
-		if m.Action == model.DNSApplyConflict {
-			return conflict(m.Reason, m.Detail)
+		merged := s.MergeSPF(ctx, values)
+		if merged.Action == model.DNSApplyConflict {
+			return conflict(merged.Reason, merged.Detail)
 		}
-		change.Record.Value, change.Action = m.Value, m.Action
-		if m.Action == model.DNSApplyUnchanged {
+		change.Record.Value, change.Action = merged.Value, merged.Action
+		if merged.Action == model.DNSApplyUnchanged {
 			return change, nil, nil
 		}
 		for _, r := range same {
-			if r.Value == m.Previous && m.Previous != "" {
+			if r.Value == merged.Previous && merged.Previous != "" {
 				del = append(del, r)
 			}
 		}
-		return change, del, []model.ZoneRecord{newRecord(rec, m.Value, same)}
+		return change, del, []model.ZoneRecord{newRecord(rec, merged.Value, same)}
 	case model.DNSDMARC:
 		return diffDMARC(change, rec, same)
 	case model.DNSReturnPath:
-		if len(same) == 0 && len(at) > 0 {
+		if len(same) == 0 && len(existing) > 0 {
 			return conflict(ReasonNameInUse, rec.Name+" already has other records, so it cannot be a CNAME. Remove them or publish the return-path record by hand.")
 		}
 	default:

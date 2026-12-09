@@ -102,14 +102,14 @@ type edgeEnv struct {
 
 func newEdgeEnv(t *testing.T, mod func(*httpapi.EdgeOptions)) *edgeEnv {
 	t.Helper()
-	e := &edgeEnv{core: &fakeEdgeCore{}, logs: &bytes.Buffer{}, now: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)}
+	env := &edgeEnv{core: &fakeEdgeCore{}, logs: &bytes.Buffer{}, now: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)}
 	mux := http.NewServeMux()
-	mux.Handle(corev1connect.NewEdgeServiceHandler(e.core))
+	mux.Handle(corev1connect.NewEdgeServiceHandler(env.core))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	opts := httpapi.EdgeOptions{
 		CoreURL: srv.URL, Token: edgeTok, UnsubscribeHost: unsubHost, HTTPClient: srv.Client(),
-		Logger: slog.New(slog.NewJSONHandler(e.logs, nil)), Now: func() time.Time { return e.now },
+		Logger: slog.New(slog.NewJSONHandler(env.logs, nil)), Now: func() time.Time { return env.now },
 		RateLimit: httpapi.RateLimit{Rate: 100, Burst: 100},
 	}
 	if mod != nil {
@@ -117,8 +117,8 @@ func newEdgeEnv(t *testing.T, mod func(*httpapi.EdgeOptions)) *edgeEnv {
 	}
 	edge, err := httpapi.NewEdge(opts)
 	require.NoError(t, err)
-	e.edge = edge
-	return e
+	env.edge = edge
+	return env
 }
 
 func (e *edgeEnv) do(t *testing.T, method, host, path, contentType string, body io.Reader) *httptest.ResponseRecorder {
@@ -139,59 +139,59 @@ const formType = "application/x-www-form-urlencoded"
 
 func TestEdgeGetShowsConfirmationWithoutUnsubscribing(t *testing.T) {
 	t.Parallel()
-	e := newEdgeEnv(t, nil)
-	w := e.do(t, http.MethodGet, unsubHost, "/u/"+goodToken, "", nil)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, "text/html; charset=utf-8", w.Header().Get("Content-Type"))
-	body := w.Body.String()
+	env := newEdgeEnv(t, nil)
+	recorder := env.do(t, http.MethodGet, unsubHost, "/u/"+goodToken, "", nil)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "text/html; charset=utf-8", recorder.Header().Get("Content-Type"))
+	body := recorder.Body.String()
 	assert.Contains(t, body, `<form method="post" action="/u/`+goodToken+`">`)
 	assert.Contains(t, body, `name="List-Unsubscribe" value="One-Click"`)
-	csp := w.Header().Get("Content-Security-Policy")
+	csp := recorder.Header().Get("Content-Security-Policy")
 	assert.Contains(t, csp, "default-src 'none'")
 	assert.Contains(t, csp, "form-action 'self'")
 	assert.Contains(t, csp, "style-src 'sha256-")
-	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
-	assert.Equal(t, 1, e.core.checks)
-	assert.Empty(t, e.core.unsubscribed, "GET never unsubscribes (link scanners prefetch)")
+	assert.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
+	assert.Equal(t, 1, env.core.checks)
+	assert.Empty(t, env.core.unsubscribed, "GET never unsubscribes (link scanners prefetch)")
 
-	w = e.do(t, http.MethodHead, unsubHost, "/u/"+goodToken, "", nil)
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Empty(t, e.core.unsubscribed)
-	assert.Equal(t, []string{"Bearer " + edgeTok, "Bearer " + edgeTok}, e.core.auth, "the edge authenticates with its service token")
+	recorder = env.do(t, http.MethodHead, unsubHost, "/u/"+goodToken, "", nil)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Empty(t, env.core.unsubscribed)
+	assert.Equal(t, []string{"Bearer " + edgeTok, "Bearer " + edgeTok}, env.core.auth, "the edge authenticates with its service token")
 }
 
 func TestEdgeOneClickPost(t *testing.T) {
 	t.Parallel()
-	e := newEdgeEnv(t, nil)
-	w := e.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, formType, oneClick())
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "You have been unsubscribed")
-	require.Len(t, e.core.unsubscribed, 1)
-	assert.Equal(t, w.Header().Get("X-Request-Id"), e.core.requestIDs[0])
+	env := newEdgeEnv(t, nil)
+	recorder := env.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, formType, oneClick())
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "You have been unsubscribed")
+	require.Len(t, env.core.unsubscribed, 1)
+	assert.Equal(t, recorder.Header().Get("X-Request-Id"), env.core.requestIDs[0])
 
 	// Idempotent: a repeat answers the same.
-	w = e.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, formType+"; charset=utf-8", oneClick())
-	assert.Equal(t, http.StatusOK, w.Code)
+	recorder = env.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, formType+"; charset=utf-8", oneClick())
+	assert.Equal(t, http.StatusOK, recorder.Code)
 
 	// Multipart bodies are accepted (RFC 8058 §3.1).
 	var b bytes.Buffer
 	mw := multipart.NewWriter(&b)
 	require.NoError(t, mw.WriteField("List-Unsubscribe", "One-Click"))
 	require.NoError(t, mw.Close())
-	w = e.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, mw.FormDataContentType(), &b)
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Len(t, e.core.unsubscribed, 3)
-	assert.NotContains(t, e.logs.String(), goodToken, "tokens are never logged")
-	assert.Contains(t, e.logs.String(), `"route":"POST /u/{token}"`)
+	recorder = env.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, mw.FormDataContentType(), &b)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Len(t, env.core.unsubscribed, 3)
+	assert.NotContains(t, env.logs.String(), goodToken, "tokens are never logged")
+	assert.Contains(t, env.logs.String(), `"route":"POST /u/{token}"`)
 }
 
 func TestEdgeOneClickBodyIsRequired(t *testing.T) {
 	t.Parallel()
-	e := newEdgeEnv(t, nil)
-	var mb bytes.Buffer
-	mw := multipart.NewWriter(&mb)
-	require.NoError(t, mw.WriteField("List-Unsubscribe", "Yes"))
-	require.NoError(t, mw.Close())
+	env := newEdgeEnv(t, nil)
+	var body bytes.Buffer
+	formWriter := multipart.NewWriter(&body)
+	require.NoError(t, formWriter.WriteField("List-Unsubscribe", "Yes"))
+	require.NoError(t, formWriter.Close())
 	for name, tc := range map[string]struct {
 		ct   string
 		body io.Reader
@@ -203,20 +203,20 @@ func TestEdgeOneClickBodyIsRequired(t *testing.T) {
 		"bad media type":  {"multipart/", oneClick()},
 		"broken form":     {formType, strings.NewReader("%zz")},
 		"broken mp":       {"multipart/form-data; boundary=x", oneClick()},
-		"mp wrong value":  {mw.FormDataContentType(), &mb},
+		"mp wrong value":  {formWriter.FormDataContentType(), &body},
 		"too large":       {formType, strings.NewReader("List-Unsubscribe=One-Click&x=" + strings.Repeat("a", httpapi.MaxEdgeBodyBytes))},
 	} {
-		w := e.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, tc.ct, tc.body)
+		w := env.do(t, http.MethodPost, unsubHost, "/u/"+goodToken, tc.ct, tc.body)
 		assert.Equal(t, http.StatusBadRequest, w.Code, name)
 	}
-	assert.Empty(t, e.core.unsubscribed)
+	assert.Empty(t, env.core.unsubscribed)
 }
 
 // TestEdgeUniformNotFound: unknown hosts, paths, methods and invalid tokens
 // all get the same 404, and malformed input never reaches the core.
 func TestEdgeUniformNotFound(t *testing.T) {
 	t.Parallel()
-	e := newEdgeEnv(t, nil)
+	env := newEdgeEnv(t, nil)
 	bodies := make([]string, 0, 19)
 	for name, tc := range map[string]struct{ method, host, path string }{
 		"unknown host":        {http.MethodGet, "api.concord.test", "/u/" + goodToken},
@@ -239,7 +239,7 @@ func TestEdgeUniformNotFound(t *testing.T) {
 		"policy wrong path":   {http.MethodGet, "mta-sts.acme.test", "/.well-known/mta-sts"},
 		"policy path escaped": {http.MethodGet, "mta-sts.acme.test", "/.well-known/../.well-known/mta-sts.txt/x"},
 	} {
-		w := e.do(t, tc.method, tc.host, tc.path, "", nil)
+		w := env.do(t, tc.method, tc.host, tc.path, "", nil)
 		assert.Equal(t, http.StatusNotFound, w.Code, name)
 		assert.Equal(t, "text/plain; charset=utf-8", w.Header().Get("Content-Type"), name)
 		assert.Empty(t, w.Header().Get("Allow"), name)
@@ -248,8 +248,8 @@ func TestEdgeUniformNotFound(t *testing.T) {
 	for _, b := range bodies {
 		assert.Equal(t, bodies[0], b, "one 404 body for every case")
 	}
-	assert.Equal(t, []string{"unknown.test"}, e.core.domains, "only well-formed policy hosts reach the core")
-	assert.Equal(t, 1, e.core.checks, "only well-formed tokens reach the core")
+	assert.Equal(t, []string{"unknown.test"}, env.core.domains, "only well-formed policy hosts reach the core")
+	assert.Equal(t, 1, env.core.checks, "only well-formed tokens reach the core")
 }
 
 func TestEdgeMTASTSPolicy(t *testing.T) {
@@ -302,7 +302,7 @@ func TestEdgeCoreUnavailable(t *testing.T) {
 func TestEdgeRateLimitPerClient(t *testing.T) {
 	t.Parallel()
 	trusted := netip.MustParsePrefix("10.0.0.0/8")
-	e := newEdgeEnv(t, func(o *httpapi.EdgeOptions) {
+	env := newEdgeEnv(t, func(o *httpapi.EdgeOptions) {
 		o.RateLimit = httpapi.RateLimit{Rate: 1, Burst: 2}
 		o.TrustedProxies = []netip.Prefix{trusted}
 	})
@@ -313,7 +313,7 @@ func TestEdgeRateLimitPerClient(t *testing.T) {
 			r.Header.Set("X-Forwarded-For", xff)
 		}
 		w := httptest.NewRecorder()
-		e.edge.ServeHTTP(w, r)
+		env.edge.ServeHTTP(w, r)
 		return w
 	}
 	assert.Equal(t, http.StatusOK, get("10.0.0.1", "198.51.100.7").Code)
@@ -325,7 +325,7 @@ func TestEdgeRateLimitPerClient(t *testing.T) {
 	assert.Equal(t, http.StatusOK, get("10.0.0.1", "198.51.100.8").Code, "another client has its own bucket")
 	assert.Equal(t, http.StatusOK, get("203.0.113.9", "198.51.100.7").Code, "an untrusted peer's header is ignored")
 
-	e.now = e.now.Add(2 * time.Second)
+	env.now = env.now.Add(2 * time.Second)
 	assert.Equal(t, http.StatusOK, get("10.0.0.1", "198.51.100.7").Code, "the bucket refills")
 }
 

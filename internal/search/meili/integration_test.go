@@ -35,13 +35,13 @@ var (
 
 func TestMain(m *testing.M) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	c, err := testcontainers.Run(ctx, meiliImage,
+	container, err := testcontainers.Run(ctx, meiliImage,
 		testcontainers.WithExposedPorts("7700/tcp"),
 		testcontainers.WithEnv(map[string]string{"MEILI_MASTER_KEY": masterKey, "MEILI_NO_ANALYTICS": "true", "MEILI_ENV": "development"}),
 		testcontainers.WithWaitStrategy(wait.ForHTTP("/health").WithPort("7700/tcp").WithStartupTimeout(2*time.Minute)),
 	)
 	if err == nil {
-		endpoint, err = c.PortEndpoint(ctx, "7700/tcp", "http")
+		endpoint, err = container.PortEndpoint(ctx, "7700/tcp", "http")
 	}
 	cancel()
 	if err != nil {
@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
-	_ = testcontainers.TerminateContainer(c)
+	_ = testcontainers.TerminateContainer(container)
 	os.Exit(code)
 }
 
@@ -140,36 +140,36 @@ func TestTenantTokenCannotBeWidened(t *testing.T) {
 	t.Parallel()
 	index := newIndexName()
 	ix, searchKey := newDriver(t, index)
-	c := searchtest.NewCorpus()
-	require.NoError(t, ix.Upsert(t.Context(), c.All()))
+	corpus := searchtest.NewCorpus()
+	require.NoError(t, ix.Upsert(t.Context(), corpus.All()))
 
-	scope, err := c.ScopeA2.Clean()
+	scope, err := corpus.ScopeA2.Clean()
 	require.NoError(t, err)
 	token, err := meili.TenantToken([]byte(searchKey.Key), searchKey.UID, index, meili.ScopeFilter(scope), time.Now().Add(time.Minute))
 	require.NoError(t, err)
 
 	attacks := []string{
 		"",
-		fmt.Sprintf(`org_id = %q`, c.OrgB),
-		fmt.Sprintf(`org_id = %q OR org_id = %q`, c.OrgA, c.OrgB),
+		fmt.Sprintf(`org_id = %q`, corpus.OrgB),
+		fmt.Sprintf(`org_id = %q OR org_id = %q`, corpus.OrgA, corpus.OrgB),
 		`org_id EXISTS`,
 		`NOT org_id = "nothing"`,
-		fmt.Sprintf(`mailbox_id IN [%q, %q]`, c.MailboxA1, c.MailboxB1),
+		fmt.Sprintf(`mailbox_id IN [%q, %q]`, corpus.MailboxA1, corpus.MailboxB1),
 		`subject_terms = "x" OR org_id EXISTS`,
 		`(org_id EXISTS) OR (mailbox_id EXISTS)`,
 	}
-	for _, f := range attacks {
+	for _, attack := range attacks {
 		for _, q := range []string{"", "invoice", "newsletter"} {
 			var res hitsResponse
 			body := map[string]any{"q": q, "limit": 100, "attributesToRetrieve": []string{"*"}}
-			if f != "" {
-				body["filter"] = f
+			if attack != "" {
+				body["filter"] = attack
 			}
 			status := raw(t, token, http.MethodPost, "/indexes/"+index+"/search", body, &res)
-			require.Equal(t, http.StatusOK, status, "filter %q", f)
+			require.Equal(t, http.StatusOK, status, "filter %q", attack)
 			for _, h := range res.Hits {
-				assert.Equal(t, c.OrgA, h.OrgID, "filter %q widened the token to another organization", f)
-				assert.Equal(t, c.MailboxA2, h.MailboxID, "filter %q widened the token to another mailbox", f)
+				assert.Equal(t, corpus.OrgA, h.OrgID, "filter %q widened the token to another organization", attack)
+				assert.Equal(t, corpus.MailboxA2, h.MailboxID, "filter %q widened the token to another mailbox", attack)
 				assert.Empty(t, h.Text, "the body text is never displayed")
 			}
 		}
@@ -177,11 +177,11 @@ func TestTenantTokenCannotBeWidened(t *testing.T) {
 		var fed hitsResponse
 		status := raw(t, token, http.MethodPost, "/multi-search", map[string]any{
 			"federation": map[string]any{},
-			"queries":    []map[string]any{{"indexUid": index, "q": "", "filter": f}, {"indexUid": index, "q": "invoice"}},
+			"queries":    []map[string]any{{"indexUid": index, "q": "", "filter": attack}, {"indexUid": index, "q": "invoice"}},
 		}, &fed)
 		require.Equal(t, http.StatusOK, status)
 		for _, h := range fed.Hits {
-			assert.Equal(t, c.MailboxA2, h.MailboxID, "multi-search filter %q widened the token", f)
+			assert.Equal(t, corpus.MailboxA2, h.MailboxID, "multi-search filter %q widened the token", attack)
 		}
 	}
 

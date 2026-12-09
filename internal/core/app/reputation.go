@@ -111,15 +111,15 @@ func readInventory(path string) ([]model.EgressIP, model.WarmupSchedule, error) 
 // stores; events publishes breaker transitions as webhooks (nil: none). A
 // declared inventory (CONCORD_EGRESS_INVENTORY_FILE) is synced by the
 // reputation loop.
-func buildReputation(cfg Config, d Drivers, events ports.ReputationEvents, ids ports.IDGenerator,
+func buildReputation(cfg Config, drivers Drivers, events ports.ReputationEvents, ids ports.IDGenerator,
 	clk clock.Clock, log *slog.Logger,
 ) (*reputation.Service, *reputation.Warmup, error) {
-	if d.Reputation == nil || d.Egress == nil {
+	if drivers.Reputation == nil || drivers.Egress == nil {
 		return nil, nil, errors.New("app: reputation: the reputation and egress stores are required")
 	}
 	svc, err := reputation.New(reputation.Deps{
-		Store: d.Reputation, Tx: d.Tx, Events: events, Domains: d.Stores.Domains, IDs: ids, Clock: clk,
-		Logger: log, Meter: d.Meter,
+		Store: drivers.Reputation, Tx: drivers.Tx, Events: events, Domains: drivers.Stores.Domains, IDs: ids, Clock: clk,
+		Logger: log, Meter: drivers.Meter,
 	}, cfg.reputationConfig())
 	if err != nil {
 		return nil, nil, fmt.Errorf("app: reputation: %w", err)
@@ -131,7 +131,7 @@ func buildReputation(cfg Config, d Drivers, events ports.ReputationEvents, ids p
 			return nil, nil, err
 		}
 	}
-	warmup, err := reputation.NewWarmup(d.Egress, svc, schedule)
+	warmup, err := reputation.NewWarmup(drivers.Egress, svc, schedule)
 	if err != nil {
 		return nil, nil, fmt.Errorf("app: warmup: %w", err)
 	}

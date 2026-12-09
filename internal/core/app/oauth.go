@@ -78,18 +78,18 @@ func (c *Config) validateOAuth() []error {
 // addOAuthService serves OAuthService and authenticates OAuth access
 // tokens on the tenant services when OAuth is enabled. It returns the
 // service (nil when OAuth is off), whose purge job Start runs.
-func addOAuthService(cfg Config, d Drivers, services *rpc.Services, sessions *identity.Service, limiter ports.RateLimiter,
+func addOAuthService(cfg Config, drivers Drivers, services *rpc.Services, sessions *identity.Service, limiter ports.RateLimiter,
 	ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) (*oauth.Service, error) {
 	if !cfg.oauthEnabled() {
 		return nil, nil //nolint:nilnil // OAuth off: no service and no error.
 	}
-	if d.OAuth == nil || d.Identity == nil || sessions == nil {
+	if drivers.OAuth == nil || drivers.Identity == nil || sessions == nil {
 		return nil, errors.New("app: CONCORD_OAUTH_RESOURCES: the console, its identity store and the OAuth store are required")
 	}
 	svc, err := oauth.New(oauth.Deps{
-		Store: d.OAuth, Members: d.Identity, Sessions: sessions, Tx: d.Tx, Audit: rec,
-		Limiter: limiter, IDs: ids, Clock: clk, Logger: log, Meter: d.Meter,
+		Store: drivers.OAuth, Members: drivers.Identity, Sessions: sessions, Tx: drivers.Tx, Audit: rec,
+		Limiter: limiter, IDs: ids, Clock: clk, Logger: log, Meter: drivers.Meter,
 	}, cfg.oauthConfig())
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)

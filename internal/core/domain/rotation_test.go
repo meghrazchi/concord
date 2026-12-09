@@ -53,7 +53,7 @@ func rotationKeys() KeyGenerator {
 			return nil, errRSAPool
 		}
 		mu.Lock()
-		r := rsaPool[n%len(rsaPool)]
+		keyPair := rsaPool[n%len(rsaPool)]
 		n++
 		mu.Unlock()
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -65,7 +65,7 @@ func rotationKeys() KeyGenerator {
 			return nil, err
 		}
 		return []KeyPair{
-			{Algorithm: r.Algorithm, PublicKey: bytes.Clone(r.PublicKey), PrivateKey: bytes.Clone(r.PrivateKey)},
+			{Algorithm: keyPair.Algorithm, PublicKey: bytes.Clone(keyPair.PublicKey), PrivateKey: bytes.Clone(keyPair.PrivateKey)},
 			{Algorithm: model.DKIMEd25519SHA256, PublicKey: []byte(pub), PrivateKey: der},
 		}, nil
 	}
@@ -208,22 +208,22 @@ func TestRotatorFullCycle(t *testing.T) {
 	t.Parallel()
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-	f := newRotationFixture(t, func(d *Deps) { d.Meter = meter })
-	r := newRotator(t, f, nil)
-	d := f.activeDomain(f.adminA, "acme.test")
-	original := f.keysOf(d)
+	fixture := newRotationFixture(t, func(d *Deps) { d.Meter = meter })
+	rotator := newRotator(t, fixture, nil)
+	domain := fixture.activeDomain(fixture.adminA, "acme.test")
+	original := fixture.keysOf(domain)
 	require.Len(t, original, 2)
-	assert.Equal(t, []string{"c202612", "c202612e"}, signedSelectors(t, f, d))
+	assert.Equal(t, []string{"c202612", "c202612e"}, signedSelectors(t, fixture, domain))
 
-	assert.Zero(t, runRotation(t, r), "a fresh key set is not due")
-	f.clock.Advance(90*24*time.Hour - time.Second)
-	assert.Zero(t, runRotation(t, r))
+	assert.Zero(t, runRotation(t, rotator), "a fresh key set is not due")
+	fixture.clock.Advance(90*24*time.Hour - time.Second)
+	assert.Zero(t, runRotation(t, rotator))
 
 	// Due: a pending set with a new selector, published in the plan but not
 	// required, and not signing.
-	f.clock.Advance(time.Second)
-	assert.Equal(t, 1, runRotation(t, r))
-	keys := f.keysOf(d)
+	fixture.clock.Advance(time.Second)
+	assert.Equal(t, 1, runRotation(t, rotator))
+	keys := fixture.keysOf(domain)
 	pending := withStatus(keys, model.DKIMKeyPending)
 	require.Len(t, pending, 2)
 	assert.ElementsMatch(t, []string{"c20270301", "c20270301e"}, selectors(pending))
@@ -234,7 +234,7 @@ func TestRotatorFullCycle(t *testing.T) {
 		assert.False(t, slices.ContainsFunc(original, func(o model.DKIMKey) bool { return bytes.Equal(o.PublicKey, k.PublicKey) }),
 			"a new key, not a copy")
 	}
-	_, plan, err := f.svc.GetDNSPlan(t.Context(), f.adminA, string(d.ID))
+	_, plan, err := fixture.svc.GetDNSPlan(t.Context(), fixture.adminA, string(domain.ID))
 	require.NoError(t, err)
 	var dkimRecs []model.DNSRecord
 	for _, rec := range plan {
@@ -246,27 +246,27 @@ func TestRotatorFullCycle(t *testing.T) {
 	for _, rec := range dkimRecs {
 		assert.Equal(t, strings.HasPrefix(rec.Name, "c202612"), rec.Required, "only the active keys are required: %s", rec.Name)
 	}
-	assert.Equal(t, []string{"c202612", "c202612e"}, signedSelectors(t, f, d), "pending keys never sign")
+	assert.Equal(t, []string{"c202612", "c202612e"}, signedSelectors(t, fixture, domain), "pending keys never sign")
 
 	// Not published yet: nothing changes, however long it takes.
-	f.clock.Advance(24 * time.Hour)
-	runRotation(t, r)
-	assert.True(t, withStatus(f.keysOf(d), model.DKIMKeyPending)[0].PendingVerifiedAt.IsZero())
+	fixture.clock.Advance(24 * time.Hour)
+	runRotation(t, rotator)
+	assert.True(t, withStatus(fixture.keysOf(domain), model.DKIMKeyPending)[0].PendingVerifiedAt.IsZero())
 
 	// First good check, then a check before 2xTTL, then one at 2xTTL.
-	f.publishPending(d)
-	runRotation(t, r)
-	firstGood := f.clock.Now()
-	for _, k := range withStatus(f.keysOf(d), model.DKIMKeyPending) {
+	fixture.publishPending(domain)
+	runRotation(t, rotator)
+	firstGood := fixture.clock.Now()
+	for _, k := range withStatus(fixture.keysOf(domain), model.DKIMKeyPending) {
 		assert.True(t, firstGood.Equal(k.PendingVerifiedAt))
 	}
-	f.clock.Advance(2*time.Hour - time.Second)
-	runRotation(t, r)
-	require.Len(t, withStatus(f.keysOf(d), model.DKIMKeyPending), 2, "no switch before twice the TTL")
-	f.clock.Advance(time.Second)
-	runRotation(t, r)
-	switched := f.clock.Now()
-	keys = f.keysOf(d)
+	fixture.clock.Advance(2*time.Hour - time.Second)
+	runRotation(t, rotator)
+	require.Len(t, withStatus(fixture.keysOf(domain), model.DKIMKeyPending), 2, "no switch before twice the TTL")
+	fixture.clock.Advance(time.Second)
+	runRotation(t, rotator)
+	switched := fixture.clock.Now()
+	keys = fixture.keysOf(domain)
 	assert.Empty(t, withStatus(keys, model.DKIMKeyPending))
 	active, retired := withStatus(keys, model.DKIMKeyActive), withStatus(keys, model.DKIMKeyRetired)
 	assert.ElementsMatch(t, []string{"c20270301", "c20270301e"}, selectors(active))
@@ -277,21 +277,21 @@ func TestRotatorFullCycle(t *testing.T) {
 	for _, k := range retired {
 		assert.True(t, switched.Equal(k.RetiredAt))
 	}
-	assert.Equal(t, []string{"c20270301", "c20270301e"}, signedSelectors(t, f, d), "only the new active keys sign")
-	dom, err := f.svc.Get(t.Context(), f.adminA, string(d.ID))
+	assert.Equal(t, []string{"c20270301", "c20270301e"}, signedSelectors(t, fixture, domain), "only the new active keys sign")
+	dom, err := fixture.svc.Get(t.Context(), fixture.adminA, string(domain.ID))
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainActive, dom.Status, "rotation never changes the domain status")
 
 	// Retired keys stay published for 7 days, then leave the plan and lose
 	// their private keys.
-	f.clock.Advance(7*24*time.Hour - time.Second)
-	runRotation(t, r)
-	_, keysOut, _, err := f.svc.DKIMKeys(t.Context(), d.OrgID, d.ID)
+	fixture.clock.Advance(7*24*time.Hour - time.Second)
+	runRotation(t, rotator)
+	_, keysOut, _, err := fixture.svc.DKIMKeys(t.Context(), domain.OrgID, domain.ID)
 	require.NoError(t, err)
 	assert.Len(t, keysOut, 4)
-	f.clock.Advance(time.Second)
-	runRotation(t, r)
-	_, keysOut, plan, err = f.svc.DKIMKeys(t.Context(), d.OrgID, d.ID)
+	fixture.clock.Advance(time.Second)
+	runRotation(t, rotator)
+	_, keysOut, plan, err = fixture.svc.DKIMKeys(t.Context(), domain.OrgID, domain.ID)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"c20270301", "c20270301e"}, selectors(keysOut))
 	for _, k := range keysOut {
@@ -301,18 +301,18 @@ func TestRotatorFullCycle(t *testing.T) {
 		assert.NotContains(t, rec.Name, "c202612.", "erased keys leave the plan")
 		assert.NotContains(t, rec.Name, "c202612e.", "erased keys leave the plan")
 	}
-	for _, k := range withStatus(f.keysOf(d), model.DKIMKeyRetired) {
+	for _, k := range withStatus(fixture.keysOf(domain), model.DKIMKeyRetired) {
 		assert.True(t, k.Erased())
 		assert.Empty(t, k.PrivateKeySealed, "the sealed private key is erased")
 	}
-	_, _, withdraw, err := f.svc.ApplyPlan(t.Context(), d.OrgID, d.ID)
+	_, _, withdraw, err := fixture.svc.ApplyPlan(t.Context(), domain.OrgID, domain.ID)
 	require.NoError(t, err)
 	assert.Len(t, withdraw, 2, "erased keys are withdrawn from the zone by the next apply")
-	assert.Zero(t, runRotation(t, r), "nothing left to do")
+	assert.Zero(t, runRotation(t, rotator), "nothing left to do")
 
 	assert.Equal(t, map[string]model.ActorType{
 		ActionRotationStart: model.ActorSystem, ActionRotationSwitch: model.ActorSystem, ActionRotationRetire: model.ActorSystem,
-	}, filterRotation(auditActions(t, f, f.orgA)))
+	}, filterRotation(auditActions(t, fixture, fixture.orgA)))
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(t.Context(), &rm))
@@ -353,97 +353,97 @@ func startRotation(t *testing.T, f *fixture, r *Rotator, d model.Domain) {
 
 func TestRotatorNeverSwitchesToUnpublishedKeys(t *testing.T) {
 	t.Parallel()
-	f := newRotationFixture(t)
-	r := newRotator(t, f, nil)
-	d := f.activeDomain(f.adminA, "acme.test")
-	startRotation(t, f, r, d)
-	pending := withStatus(f.keysOf(d), model.DKIMKeyPending)
-	recs := []model.DNSRecord{f.svc.cfg.dkimRecord(d, &pending[0]), f.svc.cfg.dkimRecord(d, &pending[1])}
+	fixture := newRotationFixture(t)
+	r := newRotator(t, fixture, nil)
+	domain := fixture.activeDomain(fixture.adminA, "acme.test")
+	startRotation(t, fixture, r, domain)
+	pending := withStatus(fixture.keysOf(domain), model.DKIMKeyPending)
+	recs := []model.DNSRecord{fixture.svc.cfg.dkimRecord(domain, &pending[0]), fixture.svc.cfg.dkimRecord(domain, &pending[1])}
 
 	pass := func() {
-		f.clock.Advance(3 * time.Hour)
+		fixture.clock.Advance(3 * time.Hour)
 		runRotation(t, r)
 	}
 	// Only one algorithm published.
-	f.resolver.SetTXT(recs[0].Name, recs[0].Value)
+	fixture.resolver.SetTXT(recs[0].Name, recs[0].Value)
 	pass()
 	pass()
-	assert.Len(t, withStatus(f.keysOf(d), model.DKIMKeyPending), 2)
-	assert.True(t, withStatus(f.keysOf(d), model.DKIMKeyPending)[0].PendingVerifiedAt.IsZero())
+	assert.Len(t, withStatus(fixture.keysOf(domain), model.DKIMKeyPending), 2)
+	assert.True(t, withStatus(fixture.keysOf(domain), model.DKIMKeyPending)[0].PendingVerifiedAt.IsZero())
 
 	// Both published, but one with another key's p=.
-	f.resolver.SetTXT(recs[1].Name, "v=DKIM1; k=ed25519; p="+pubB64(make([]byte, 32)))
+	fixture.resolver.SetTXT(recs[1].Name, "v=DKIM1; k=ed25519; p="+pubB64(make([]byte, 32)))
 	pass()
 	pass()
-	assert.Len(t, withStatus(f.keysOf(d), model.DKIMKeyPending), 2, "a record with the wrong key does not count")
+	assert.Len(t, withStatus(fixture.keysOf(domain), model.DKIMKeyPending), 2, "a record with the wrong key does not count")
 
 	// Correct: the first good check is recorded ...
-	f.resolver.SetTXT(recs[1].Name, recs[1].Value)
+	fixture.resolver.SetTXT(recs[1].Name, recs[1].Value)
 	pass()
-	first := withStatus(f.keysOf(d), model.DKIMKeyPending)[0].PendingVerifiedAt
+	first := withStatus(fixture.keysOf(domain), model.DKIMKeyPending)[0].PendingVerifiedAt
 	require.False(t, first.IsZero())
 
 	// ... a temporary lookup error changes nothing ...
-	f.resolver.SetError(recs[0].Name, model.ErrUnavailable)
+	fixture.resolver.SetError(recs[0].Name, model.ErrUnavailable)
 	pass()
-	keys := f.keysOf(d)
+	keys := fixture.keysOf(domain)
 	require.Len(t, withStatus(keys, model.DKIMKeyPending), 2)
 	assert.True(t, first.Equal(withStatus(keys, model.DKIMKeyPending)[0].PendingVerifiedAt))
 
 	// ... and records that disappear start the wait again.
-	f.resolver.SetError(recs[0].Name, nil)
-	f.resolver.SetTXT(recs[0].Name, "unrelated")
+	fixture.resolver.SetError(recs[0].Name, nil)
+	fixture.resolver.SetTXT(recs[0].Name, "unrelated")
 	pass()
-	keys = f.keysOf(d)
+	keys = fixture.keysOf(domain)
 	require.Len(t, withStatus(keys, model.DKIMKeyPending), 2)
 	assert.True(t, withStatus(keys, model.DKIMKeyPending)[0].PendingVerifiedAt.IsZero())
-	assert.Equal(t, []string{"c202612", "c202612e"}, signedSelectors(t, f, d))
+	assert.Equal(t, []string{"c202612", "c202612e"}, signedSelectors(t, fixture, domain))
 
-	f.resolver.SetTXT(recs[0].Name, recs[0].Value)
+	fixture.resolver.SetTXT(recs[0].Name, recs[0].Value)
 	pass() // first good check again
 	pass() // 3h later: switch
-	assert.Empty(t, withStatus(f.keysOf(d), model.DKIMKeyPending))
+	assert.Empty(t, withStatus(fixture.keysOf(domain), model.DKIMKeyPending))
 }
 
 func TestRotatorOnlyStartsForActiveDomains(t *testing.T) {
 	t.Parallel()
-	f := newRotationFixture(t)
-	r := newRotator(t, f, nil)
-	pending, _ := f.create(f.adminA, "pending.test")
-	degraded := f.activeDomain(f.adminA, "degraded.test")
-	paused := f.activeDomain(f.adminA, "paused.test")
+	fixture := newRotationFixture(t)
+	rotator := newRotator(t, fixture, nil)
+	pending, _ := fixture.create(fixture.adminA, "pending.test")
+	degraded := fixture.activeDomain(fixture.adminA, "degraded.test")
+	paused := fixture.activeDomain(fixture.adminA, "paused.test")
 	for d, st := range map[model.DomainID]model.DomainStatus{degraded.ID: model.DomainDegradedDNS, paused.ID: model.DomainPaused} {
-		_, err := f.stores.Domains.UpdateDomainStatus(t.Context(), f.orgA, d, st, epoch)
+		_, err := fixture.stores.Domains.UpdateDomainStatus(t.Context(), fixture.orgA, d, st, epoch)
 		require.NoError(t, err)
 	}
-	f.clock.Advance(365 * 24 * time.Hour)
-	assert.Zero(t, runRotation(t, r))
+	fixture.clock.Advance(365 * 24 * time.Hour)
+	assert.Zero(t, runRotation(t, rotator))
 	for _, d := range []model.Domain{pending, degraded, paused} {
-		assert.Empty(t, withStatus(f.keysOf(d), model.DKIMKeyPending), d.Name)
+		assert.Empty(t, withStatus(fixture.keysOf(d), model.DKIMKeyPending), d.Name)
 	}
 
 	// A rotation that is already pending still completes on a paused domain.
-	active := f.activeDomain(f.adminA, "active.test")
-	startRotation(t, f, r, active)
-	_, err := f.stores.Domains.UpdateDomainStatus(t.Context(), f.orgA, active.ID, model.DomainPaused, epoch)
+	active := fixture.activeDomain(fixture.adminA, "active.test")
+	startRotation(t, fixture, rotator, active)
+	_, err := fixture.stores.Domains.UpdateDomainStatus(t.Context(), fixture.orgA, active.ID, model.DomainPaused, epoch)
 	require.NoError(t, err)
-	f.publishPending(active)
-	runRotation(t, r)
-	f.clock.Advance(2 * time.Hour)
-	runRotation(t, r)
-	assert.Empty(t, withStatus(f.keysOf(active), model.DKIMKeyPending))
+	fixture.publishPending(active)
+	runRotation(t, rotator)
+	fixture.clock.Advance(2 * time.Hour)
+	runRotation(t, rotator)
+	assert.Empty(t, withStatus(fixture.keysOf(active), model.DKIMKeyPending))
 }
 
 // Two replicas run the same passes at the same time: one pending set, one
 // switch, one erase.
 func TestRotatorReplicasRace(t *testing.T) {
 	t.Parallel()
-	f := newRotationFixture(t)
-	r1, r2 := newRotator(t, f, nil), newRotator(t, f, nil)
-	d := f.activeDomain(f.adminA, "acme.test")
+	fixture := newRotationFixture(t)
+	firstRotator, secondRotator := newRotator(t, fixture, nil), newRotator(t, fixture, nil)
+	domain := fixture.activeDomain(fixture.adminA, "acme.test")
 	both := func() {
 		var wg sync.WaitGroup
-		for _, r := range []*Rotator{r1, r2, r1, r2} {
+		for _, r := range []*Rotator{firstRotator, secondRotator, firstRotator, secondRotator} {
 			wg.Go(func() {
 				_, err := r.RunOnce(t.Context())
 				assert.NoError(t, err)
@@ -451,23 +451,23 @@ func TestRotatorReplicasRace(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	f.clock.Advance(r1.Config().After)
+	fixture.clock.Advance(firstRotator.Config().After)
 	both()
-	keys := f.keysOf(d)
+	keys := fixture.keysOf(domain)
 	assert.Len(t, keys, 4, "one pending set however many replicas start it")
 	require.Len(t, withStatus(keys, model.DKIMKeyPending), 2)
 
-	f.publishPending(d)
+	fixture.publishPending(domain)
 	both()
-	f.clock.Advance(2 * time.Hour)
+	fixture.clock.Advance(2 * time.Hour)
 	both()
-	keys = f.keysOf(d)
+	keys = fixture.keysOf(domain)
 	assert.Len(t, withStatus(keys, model.DKIMKeyActive), 2)
 	assert.Len(t, withStatus(keys, model.DKIMKeyRetired), 2)
 
-	f.clock.Advance(7 * 24 * time.Hour)
+	fixture.clock.Advance(7 * 24 * time.Hour)
 	both()
-	page, err := f.stores.Audit.ListAudit(t.Context(), f.orgA, model.PageRequest{Size: model.MaxPageSize})
+	page, err := fixture.stores.Audit.ListAudit(t.Context(), fixture.orgA, model.PageRequest{Size: model.MaxPageSize})
 	require.NoError(t, err)
 	count := map[string]int{}
 	for _, e := range page.Items {
@@ -480,27 +480,27 @@ func TestRotatorReplicasRace(t *testing.T) {
 
 func TestRotatorPublishesThroughProvider(t *testing.T) {
 	t.Parallel()
-	f := newRotationFixture(t)
+	fixture := newRotationFixture(t)
 	pub := &recordingPublisher{}
-	r := newRotator(t, f, pub)
-	d := f.activeDomain(f.adminA, "acme.test")
+	rotator := newRotator(t, fixture, pub)
+	d := fixture.activeDomain(fixture.adminA, "acme.test")
 
-	runRotation(t, r)
+	runRotation(t, rotator)
 	assert.Zero(t, pub.count(), "nothing to publish")
-	startRotation(t, f, r, d)
+	startRotation(t, fixture, rotator, d)
 	assert.Equal(t, 1, pub.count(), "a new key set is published at once")
-	runRotation(t, r)
+	runRotation(t, rotator)
 	assert.Equal(t, 2, pub.count(), "unseen pending records are offered again on every pass")
 
-	f.publishPending(d)
-	runRotation(t, r) // first good check (publishes once more before it)
+	fixture.publishPending(d)
+	runRotation(t, rotator) // first good check (publishes once more before it)
 	calls := pub.count()
-	f.clock.Advance(2 * time.Hour)
-	runRotation(t, r) // switch
+	fixture.clock.Advance(2 * time.Hour)
+	runRotation(t, rotator) // switch
 	assert.Equal(t, calls, pub.count(), "seen records are not published again")
 
-	f.clock.Advance(7 * 24 * time.Hour)
-	runRotation(t, r)
+	fixture.clock.Advance(7 * 24 * time.Hour)
+	runRotation(t, rotator)
 	assert.Equal(t, calls+1, pub.count(), "erased keys are withdrawn through the provider")
 }
 
@@ -544,36 +544,36 @@ func TestRotatorPublishFailures(t *testing.T) {
 
 func TestRotateDKIM(t *testing.T) {
 	t.Parallel()
-	f := newRotationFixture(t)
-	d := f.activeDomain(f.adminA, "acme.test")
+	fixture := newRotationFixture(t)
+	domain := fixture.activeDomain(fixture.adminA, "acme.test")
 	ctx := t.Context()
 
-	_, _, _, err := f.svc.RotateDKIM(ctx, f.adminA, string(d.ID), "")
+	_, _, _, err := fixture.svc.RotateDKIM(ctx, fixture.adminA, string(domain.ID), "")
 	require.ErrorIs(t, err, model.ErrUnavailable, "refused while no rotator runs")
-	newRotator(t, f, nil)
+	newRotator(t, fixture, nil)
 
-	readOnly := f.adminA
+	readOnly := fixture.adminA
 	readOnly.Scopes = []model.Scope{model.ScopeDNSRead}
-	_, _, _, err = f.svc.RotateDKIM(ctx, readOnly, string(d.ID), "")
+	_, _, _, err = fixture.svc.RotateDKIM(ctx, readOnly, string(domain.ID), "")
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	_, _, _, err = f.svc.RotateDKIM(ctx, f.adminB, string(d.ID), "")
+	_, _, _, err = fixture.svc.RotateDKIM(ctx, fixture.adminB, string(domain.ID), "")
 	require.ErrorIs(t, err, model.ErrNotFound, "another organization's domain")
-	bound := f.adminA
+	bound := fixture.adminA
 	bound.DomainID = model.NewDomainID(model.NilUUID)
-	_, _, _, err = f.svc.RotateDKIM(ctx, bound, string(d.ID), "")
+	_, _, _, err = fixture.svc.RotateDKIM(ctx, bound, string(domain.ID), "")
 	require.ErrorIs(t, err, model.ErrNotFound, "a key bound to another domain")
-	_, _, _, err = f.svc.RotateDKIM(ctx, f.adminA, string(d.ID), "bad key with spaces")
+	_, _, _, err = fixture.svc.RotateDKIM(ctx, fixture.adminA, string(domain.ID), "bad key with spaces")
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	pendingDomain, _ := f.create(f.adminA, "new.test")
-	_, _, _, err = f.svc.RotateDKIM(ctx, f.adminA, string(pendingDomain.ID), "")
+	pendingDomain, _ := fixture.create(fixture.adminA, "new.test")
+	_, _, _, err = fixture.svc.RotateDKIM(ctx, fixture.adminA, string(pendingDomain.ID), "")
 	var rej *model.RejectionError
 	require.ErrorAs(t, err, &rej)
 	assert.Equal(t, reason.DomainNotVerified, rej.Reason)
 
-	got, keys, plan, err := f.svc.RotateDKIM(ctx, f.adminA, string(d.ID), "rotate-1")
+	got, keys, plan, err := fixture.svc.RotateDKIM(ctx, fixture.adminA, string(domain.ID), "rotate-1")
 	require.NoError(t, err)
-	assert.Equal(t, d.ID, got.ID)
+	assert.Equal(t, domain.ID, got.ID)
 	require.Len(t, keys, 4)
 	assert.Len(t, withStatus(keys, model.DKIMKeyPending), 2)
 	for _, k := range keys {
@@ -587,24 +587,24 @@ func TestRotateDKIM(t *testing.T) {
 	}
 	assert.Equal(t, 2, pendingRecs, "the plan lists the pending records")
 
-	_, keys, _, err = f.svc.RotateDKIM(ctx, f.adminA, string(d.ID), "rotate-1")
+	_, keys, _, err = fixture.svc.RotateDKIM(ctx, fixture.adminA, string(domain.ID), "rotate-1")
 	require.NoError(t, err, "a retry with the same key replays")
 	assert.Len(t, keys, 4)
 
-	_, _, _, err = f.svc.RotateDKIM(ctx, f.adminA, string(d.ID), "rotate-2")
+	_, _, _, err = fixture.svc.RotateDKIM(ctx, fixture.adminA, string(domain.ID), "rotate-2")
 	require.ErrorAs(t, err, &rej)
 	assert.Equal(t, reason.AlreadyExists, rej.Reason, "one rotation at a time")
-	assert.Len(t, f.keysOf(d), 4)
-	assert.Equal(t, model.ActorCredential, auditActions(t, f, f.orgA)[ActionRotationStart])
+	assert.Len(t, fixture.keysOf(domain), 4)
+	assert.Equal(t, model.ActorCredential, auditActions(t, fixture, fixture.orgA)[ActionRotationStart])
 
 	// A manual rotation completes like a scheduled one.
-	r := newRotator(t, f, nil)
-	f.publishPending(d)
+	r := newRotator(t, fixture, nil)
+	fixture.publishPending(domain)
 	runRotation(t, r)
-	f.clock.Advance(2 * time.Hour)
+	fixture.clock.Advance(2 * time.Hour)
 	runRotation(t, r)
-	assert.Empty(t, withStatus(f.keysOf(d), model.DKIMKeyPending))
-	assert.Len(t, withStatus(f.keysOf(d), model.DKIMKeyActive), 2)
+	assert.Empty(t, withStatus(fixture.keysOf(domain), model.DKIMKeyPending))
+	assert.Len(t, withStatus(fixture.keysOf(domain), model.DKIMKeyActive), 2)
 }
 
 func TestNextSelector(t *testing.T) {
@@ -652,26 +652,26 @@ func (s failingRotationStore) ListDKIMRotationDue(ctx context.Context, q model.D
 
 func TestRotatorFailures(t *testing.T) {
 	t.Parallel()
-	f := newRotationFixture(t, func(d *Deps) {
+	fixture := newRotationFixture(t, func(d *Deps) {
 		d.Domains = failingRotationStore{DomainStore: d.Domains, listErr: model.ErrUnavailable}
 	})
-	r := newRotator(t, f, nil)
-	_, err := r.RunOnce(t.Context())
+	rotator := newRotator(t, fixture, nil)
+	_, err := rotator.RunOnce(t.Context())
 	require.ErrorIs(t, err, model.ErrUnavailable)
 
 	// A key manager that fails: the rotation does not start, and nothing
 	// is stored.
 	sealing := &switchableKeys{KeyManager: nil}
-	f = newRotationFixture(t, func(d *Deps) { sealing.KeyManager = d.Keys; d.Keys = sealing })
-	r = newRotator(t, f, nil)
-	d := f.activeDomain(f.adminA, "acme.test")
+	fixture = newRotationFixture(t, func(d *Deps) { sealing.KeyManager = d.Keys; d.Keys = sealing })
+	rotator = newRotator(t, fixture, nil)
+	d := fixture.activeDomain(fixture.adminA, "acme.test")
 	sealing.fail.Store(true)
-	f.clock.Advance(r.Config().After)
-	assert.Equal(t, 1, runRotation(t, r))
-	assert.Len(t, f.keysOf(d), 2)
+	fixture.clock.Advance(rotator.Config().After)
+	assert.Equal(t, 1, runRotation(t, rotator))
+	assert.Len(t, fixture.keysOf(d), 2)
 	sealing.fail.Store(false)
-	runRotation(t, r)
-	assert.Len(t, f.keysOf(d), 4, "the next pass starts it")
+	runRotation(t, rotator)
+	assert.Len(t, fixture.keysOf(d), 4, "the next pass starts it")
 }
 
 func TestRotatorRunStopsWithContext(t *testing.T) {

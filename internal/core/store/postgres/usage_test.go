@@ -18,24 +18,24 @@ import (
 
 func TestUsageValidationNeedsNoDatabase(t *testing.T) {
 	t.Parallel()
-	st := offlineStore(t).Stores()
+	stores := offlineStore(t).Stores()
 	ctx := t.Context()
 	org := model.NewOrgID(uuid7(t))
 	day := model.UTCDay(time.Now())
 	ok := model.UsageFilter{From: day, To: day}
 
-	_, err := st.Usage.MeterUsage(ctx, time.Now(), 0)
+	_, err := stores.Usage.MeterUsage(ctx, time.Now(), 0)
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.Usage.MeterUsage(ctx, time.Time{}, 10)
+	_, err = stores.Usage.MeterUsage(ctx, time.Time{}, 10)
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.Usage.ListUsage(ctx, org, model.UsageFilter{From: day, To: day.Add(-24 * time.Hour)})
+	_, err = stores.Usage.ListUsage(ctx, org, model.UsageFilter{From: day, To: day.Add(-24 * time.Hour)})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.Usage.ListUsage(ctx, "org_bad", ok)
+	_, err = stores.Usage.ListUsage(ctx, "org_bad", ok)
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	_, err = st.Usage.MeterUsage(ctx, time.Now(), 10)
+	_, err = stores.Usage.MeterUsage(ctx, time.Now(), 10)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = st.Usage.ListUsage(ctx, org, ok)
+	_, err = stores.Usage.ListUsage(ctx, org, ok)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 }
 
@@ -65,7 +65,7 @@ func TestUsageConversions(t *testing.T) {
 
 	org := uuid.New()
 	local := time.Date(2026, 3, 4, 0, 0, 0, 0, time.FixedZone("x", 3600))
-	d := toUsageDay(&storedb.ListUsageRow{
+	day := toUsageDay(&storedb.ListUsageRow{
 		OrgID: org, Day: pgtype.Date{Time: local, Valid: true}, Stream: "marketing",
 		Messages: 1, Accepted: 2, Rejected: 3, Suppressed: 4, SizeBytes: 5, Sent: 6, Delivered: 7, Deferred: 8,
 		Bounced: 9, Complained: 10,
@@ -76,7 +76,7 @@ func TestUsageConversions(t *testing.T) {
 			Messages: 1, Accepted: 2, Rejected: 3, Suppressed: 4, SizeBytes: 5, Sent: 6, Delivered: 7, Deferred: 8,
 			Bounced: 9, Complained: 10,
 		},
-	}, d)
+	}, day)
 }
 
 // TestMeterUsageLocksUsageRowsInKeyOrder guards against deadlocks between

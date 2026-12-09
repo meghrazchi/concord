@@ -25,17 +25,17 @@ type ReputationReader interface {
 type WarmupCaps interface {
 	// DailyCap returns today's cap per ISP family of an inventory pool;
 	// limited is false for a pool without warmup limits.
-	DailyCap(ctx context.Context, pool string) (cap int, limited bool, err error)
+	DailyCap(ctx context.Context, pool string) (dailyCap int, limited bool, err error)
 }
 
 // holdRetry is the retry interval suggested while review is pending.
 const holdRetry = time.Hour
 
 // pausedError is the SENDING_PAUSED refusal of breaker b at now.
-func pausedError(b model.Breaker, now time.Time, what string) error {
-	wait := b.CooldownUntil.Sub(now)
-	msg := what + " is paused by a reputation circuit breaker (" + string(b.Cause) + ")"
-	if b.ReviewRequired {
+func pausedError(breaker model.Breaker, now time.Time, what string) error {
+	wait := breaker.CooldownUntil.Sub(now)
+	msg := what + " is paused by a reputation circuit breaker (" + string(breaker.Cause) + ")"
+	if breaker.ReviewRequired {
 		wait = holdRetry
 		msg += " and held for review; check deliverability health and contact support"
 	} else {
@@ -44,20 +44,20 @@ func pausedError(b model.Breaker, now time.Time, what string) error {
 	return &model.RejectionError{
 		Reason: reason.SendingPaused, Message: msg,
 		Metadata: map[string]string{
-			"retry_after": retryAfter(wait), "breaker_scope": string(b.Subject.Scope), "breaker_cause": string(b.Cause),
+			"retry_after": retryAfter(wait), "breaker_scope": string(breaker.Subject.Scope), "breaker_cause": string(breaker.Cause),
 		},
 	}
 }
 
 // subjectLabel names a subject in a refusal.
-func subjectLabel(e *Evaluation, s model.ReputationSubject) string {
-	switch s.Scope {
+func subjectLabel(evaluation *Evaluation, subject model.ReputationSubject) string {
+	switch subject.Scope {
 	case model.ScopeDomain:
-		return "sending on the " + string(s.Stream) + " stream of " + e.Domain.Name
+		return "sending on the " + string(subject.Stream) + " stream of " + evaluation.Domain.Name
 	case model.ScopeVolume:
 		return "sending for this organization"
 	default:
-		return "sending on this organization's " + string(s.Stream) + " stream"
+		return "sending on this organization's " + string(subject.Stream) + " stream"
 	}
 }
 
@@ -75,20 +75,20 @@ type BreakerGate struct {
 func (BreakerGate) Name() string { return "breaker" }
 
 // Check implements Gate.
-func (g BreakerGate) Check(ctx context.Context, e *Evaluation) error {
-	org, stream := e.Organization.ID, e.Input.Stream
-	for _, subj := range []model.ReputationSubject{
-		model.VolumeSubject(org), model.OrgSubject(org, stream), model.DomainSubject(org, e.Domain.ID, stream),
+func (g BreakerGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	org, stream := evaluation.Organization.ID, evaluation.Input.Stream
+	for _, subject := range []model.ReputationSubject{
+		model.VolumeSubject(org), model.OrgSubject(org, stream), model.DomainSubject(org, evaluation.Domain.ID, stream),
 	} {
-		b, err := g.Reputation.Breaker(ctx, subj)
+		breaker, err := g.Reputation.Breaker(ctx, subject)
 		if err != nil {
 			return unavailable("reputation breaker", err)
 		}
 		switch {
-		case b.Paused(e.Now):
-			return pausedError(b, e.Now, subjectLabel(e, subj))
-		case b.Throttled(e.Now):
-			e.throttled = append(e.throttled, subj)
+		case breaker.Paused(evaluation.Now):
+			return pausedError(breaker, evaluation.Now, subjectLabel(evaluation, subject))
+		case breaker.Throttled(evaluation.Now):
+			evaluation.throttled = append(evaluation.throttled, subject)
 		}
 	}
 	return nil
@@ -108,10 +108,10 @@ type BreakerProbeGate struct {
 func (BreakerProbeGate) Name() string { return "breaker_probe" }
 
 // Check implements Gate.
-func (g BreakerProbeGate) Check(ctx context.Context, e *Evaluation) error {
-	for _, subj := range e.throttled {
-		err := consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":breaker:"+subj.Key()+":hour",
-			ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, len(e.Accepted()), reason.SendingPaused,
+func (g BreakerProbeGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	for _, subject := range evaluation.throttled {
+		err := consume(ctx, g.Limiter, "org:"+string(evaluation.Organization.ID)+":breaker:"+subject.Key()+":hour",
+			ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, len(evaluation.Accepted()), reason.SendingPaused,
 			"reduced sending rate after a circuit breaker")
 		if err != nil {
 			return err
@@ -133,18 +133,18 @@ type AnomalyGate struct {
 func (AnomalyGate) Name() string { return "anomaly" }
 
 // Check implements Gate.
-func (g AnomalyGate) Check(ctx context.Context, e *Evaluation) error {
-	ok, err := g.Reputation.AdmitVolume(ctx, e.Organization.ID, len(e.Accepted()))
+func (g AnomalyGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	isAdmitted, err := g.Reputation.AdmitVolume(ctx, evaluation.Organization.ID, len(evaluation.Accepted()))
 	if err != nil {
 		return unavailable("volume anomaly detector", err)
 	}
-	if ok {
+	if isAdmitted {
 		return nil
 	}
 	return pausedError(model.Breaker{
-		Subject: model.VolumeSubject(e.Organization.ID), State: model.BreakerOpen,
+		Subject: model.VolumeSubject(evaluation.Organization.ID), State: model.BreakerOpen,
 		Cause: model.CauseVolumeSpike, ReviewRequired: true,
-	}, e.Now, "sending for this organization")
+	}, evaluation.Now, "sending for this organization")
 }
 
 // WarmupGate applies the egress warmup caps (docs/DELIVERABILITY.md §2
@@ -164,18 +164,18 @@ type WarmupGate struct {
 func (WarmupGate) Name() string { return "warmup" }
 
 // Check implements Gate.
-func (g WarmupGate) Check(ctx context.Context, e *Evaluation) error {
-	pool := model.InventoryPool(e.Organization.ID, e.Organization.TrustTier, e.Input.Stream)
-	limit, limited, err := g.Warmup.DailyCap(ctx, pool)
+func (g WarmupGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	pool := model.InventoryPool(evaluation.Organization.ID, evaluation.Organization.TrustTier, evaluation.Input.Stream)
+	dailyCap, limited, err := g.Warmup.DailyCap(ctx, pool)
 	if err != nil {
 		return unavailable("egress warmup", err)
 	}
 	if !limited {
 		return nil
 	}
-	day := model.Day(e.Now)
-	untilTomorrow := day.Add(24 * time.Hour).Sub(e.Now)
-	if limit <= 0 {
+	day := model.Day(evaluation.Now)
+	untilTomorrow := day.Add(24 * time.Hour).Sub(evaluation.Now)
+	if dailyCap <= 0 {
 		return &model.RejectionError{
 			Reason:   reason.RateLimited,
 			Message:  "no egress IP of this sending pool may send right now; retry after " + retryAfter(holdRetry) + " seconds",
@@ -183,26 +183,26 @@ func (g WarmupGate) Check(ctx context.Context, e *Evaluation) error {
 		}
 	}
 	counts := map[model.ISPFamily]int{}
-	for _, r := range e.Accepted() {
-		counts[model.ISPFamilyOf(r)]++
+	for _, recipient := range evaluation.Accepted() {
+		counts[model.ISPFamilyOf(recipient)]++
 	}
 	date := day.Format(time.DateOnly)
-	for _, fam := range model.ISPFamilies() {
-		n := counts[fam]
+	for _, family := range model.ISPFamilies() {
+		n := counts[family]
 		if n == 0 {
 			continue
 		}
-		key := "warmup:" + pool + ":" + string(fam) + ":" + date
-		d, err := consumeWarmup(ctx, g.Limiter, key, limit, n)
+		key := "warmup:" + pool + ":" + string(family) + ":" + date
+		decision, err := consumeWarmup(ctx, g.Limiter, key, dailyCap, n)
 		if err != nil {
 			return err
 		}
-		if !d.Allowed {
-			wait := min(d.RetryAfter, untilTomorrow)
+		if !decision.Allowed {
+			wait := min(decision.RetryAfter, untilTomorrow)
 			return &model.RejectionError{
 				Reason: reason.RateLimited,
-				Message: "today's warmup cap of this sending pool for " + string(fam) + " recipients (" +
-					strconv.Itoa(limit) + ") is reached; retry after " + retryAfter(wait) + " seconds",
+				Message: "today's warmup cap of this sending pool for " + string(family) + " recipients (" +
+					strconv.Itoa(dailyCap) + ") is reached; retry after " + retryAfter(wait) + " seconds",
 				Metadata: map[string]string{"retry_after": retryAfter(wait)},
 			}
 		}
@@ -212,13 +212,13 @@ func (g WarmupGate) Check(ctx context.Context, e *Evaluation) error {
 
 // consumeWarmup takes n units of a warmup key; a message larger than the
 // cap waits for a day with a larger one.
-func consumeWarmup(ctx context.Context, l ports.RateLimiter, key string, limit, n int) (ports.RateDecision, error) {
+func consumeWarmup(ctx context.Context, limiter ports.RateLimiter, key string, limit, n int) (ports.RateDecision, error) {
 	if n > limit {
 		return ports.RateDecision{RetryAfter: 24 * time.Hour}, nil
 	}
-	d, err := l.Allow(ctx, key, ports.RateLimit{Limit: limit, Window: 24 * time.Hour}, n)
+	decision, err := limiter.Allow(ctx, key, ports.RateLimit{Limit: limit, Window: 24 * time.Hour}, n)
 	if err != nil {
 		return ports.RateDecision{}, unavailable("rate limiter", err)
 	}
-	return d, nil
+	return decision, nil
 }

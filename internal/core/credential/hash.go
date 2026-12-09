@@ -52,12 +52,12 @@ func (p Params) valid() bool {
 		p.Memory >= 8*uint32(p.Threads) && p.Memory <= maxMemory
 }
 
-// hashSecret returns the Argon2id hash of secret in PHC string format:
+// hashArgon2id returns the Argon2id hash of secret in PHC string format:
 // $argon2id$v=19$m=<KiB>,t=<passes>,p=<threads>$<salt>$<hash> (unpadded
 // standard base64).
-func hashSecret(secret []byte, p Params, r io.Reader) (string, error) {
-	if !p.valid() {
-		return "", fmt.Errorf("credential: invalid argon2id parameters m=%d t=%d p=%d", p.Memory, p.Time, p.Threads)
+func hashArgon2id(secret []byte, params Params, r io.Reader) (string, error) {
+	if !params.valid() {
+		return "", fmt.Errorf("credential: invalid argon2id parameters m=%d t=%d p=%d", params.Memory, params.Time, params.Threads)
 	}
 	if r == nil {
 		r = rand.Reader
@@ -66,14 +66,14 @@ func hashSecret(secret []byte, p Params, r io.Reader) (string, error) {
 	if _, err := io.ReadFull(r, salt); err != nil {
 		return "", fmt.Errorf("credential: salt: %w", err)
 	}
-	sum := argon2.IDKey(secret, salt, p.Time, p.Memory, p.Threads, hashLen)
+	sum := argon2.IDKey(secret, salt, params.Time, params.Memory, params.Threads, hashLen)
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
-		argon2.Version, p.Memory, p.Time, p.Threads, b64.EncodeToString(salt), b64.EncodeToString(sum)), nil
+		argon2.Version, params.Memory, params.Time, params.Threads, b64.EncodeToString(salt), b64.EncodeToString(sum)), nil
 }
 
-// verifySecret reports whether secret matches encoded, comparing in constant
+// verifyArgon2id reports whether secret matches encoded, comparing in constant
 // time. It fails with errMalformedHash for unsupported strings.
-func verifySecret(encoded string, secret []byte) (bool, error) {
+func verifyArgon2id(encoded string, secret []byte) (bool, error) {
 	p, salt, want, err := parseHash(encoded)
 	if err != nil {
 		return false, err
@@ -82,12 +82,12 @@ func verifySecret(encoded string, secret []byte) (bool, error) {
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
-func parseHash(encoded string) (p Params, salt, sum []byte, err error) {
+func parseHash(encoded string) (params Params, salt, sum []byte, err error) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v="+strconv.Itoa(argon2.Version) {
 		return Params{}, nil, nil, errMalformedHash
 	}
-	p, ok := parseParams(parts[3])
+	params, ok := parseParams(parts[3])
 	if !ok {
 		return Params{}, nil, nil, errMalformedHash
 	}
@@ -96,11 +96,11 @@ func parseHash(encoded string) (p Params, salt, sum []byte, err error) {
 	if !okSalt || !okSum {
 		return Params{}, nil, nil, errMalformedHash
 	}
-	return p, salt, sum, nil
+	return params, salt, sum, nil
 }
 
 func parseParams(s string) (Params, bool) {
-	var p Params
+	var params Params
 	for _, kv := range strings.Split(s, ",") {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
@@ -112,19 +112,19 @@ func parseParams(s string) (Params, bool) {
 		}
 		switch k {
 		case "m":
-			p.Memory = uint32(n)
+			params.Memory = uint32(n)
 		case "t":
-			p.Time = uint32(n)
+			params.Time = uint32(n)
 		case "p":
 			if n > maxThreads {
 				return Params{}, false
 			}
-			p.Threads = uint8(n)
+			params.Threads = uint8(n)
 		default:
 			return Params{}, false
 		}
 	}
-	return p, p.valid()
+	return params, params.valid()
 }
 
 func decodeBounded(s string, minLen, maxLen int) ([]byte, bool) {
@@ -147,18 +147,22 @@ type argonHasher struct {
 	rand   io.Reader
 }
 
-func (a argonHasher) hash(secret []byte) (string, error) { return hashSecret(secret, a.params, a.rand) }
+func (a argonHasher) hash(secret []byte) (string, error) {
+	return hashArgon2id(secret, a.params, a.rand)
+}
 
 func (argonHasher) verify(encoded string, secret []byte) (bool, error) {
-	return verifySecret(encoded, secret)
+	return verifyArgon2id(encoded, secret)
 }
 
 // HashSecret returns the Argon2id PHC string of secret under p with a fresh
 // random salt. It is the one Argon2id implementation of the Mail Core:
 // console passwords (internal/core/identity) use it too.
-func HashSecret(secret []byte, p Params) (string, error) { return hashSecret(secret, p, nil) }
+func HashSecret(secret []byte, p Params) (string, error) { return hashArgon2id(secret, p, nil) }
 
 // VerifySecret reports whether secret matches a PHC string made by
 // HashSecret, comparing in constant time. A string that is not a supported
 // Argon2id PHC string (or whose parameters are out of bounds) is an error.
-func VerifySecret(encoded string, secret []byte) (bool, error) { return verifySecret(encoded, secret) }
+func VerifySecret(encoded string, secret []byte) (bool, error) {
+	return verifyArgon2id(encoded, secret)
+}

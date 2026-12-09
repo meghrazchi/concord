@@ -98,27 +98,27 @@ const maxDetail = 200
 
 // SanitizeDetail makes a server reply safe to store: printable ASCII only,
 // whitespace collapsed, at most 200 bytes.
-func SanitizeDetail(s string) string {
-	var b strings.Builder
-	space := false
-	for _, r := range s {
+func SanitizeDetail(reply string) string {
+	var detail strings.Builder
+	isPendingSpace := false
+	for _, char := range reply {
 		switch {
-		case r == ' ' || r == '\t' || r == '\r' || r == '\n':
-			space = b.Len() > 0
+		case char == ' ' || char == '\t' || char == '\r' || char == '\n':
+			isPendingSpace = detail.Len() > 0
 			continue
-		case r < 0x21 || r > 0x7e:
-			r = '?'
+		case char < 0x21 || char > 0x7e:
+			char = '?'
 		}
-		if space {
-			b.WriteByte(' ')
-			space = false
+		if isPendingSpace {
+			detail.WriteByte(' ')
+			isPendingSpace = false
 		}
-		if b.Len() >= maxDetail {
+		if detail.Len() >= maxDetail {
 			break
 		}
-		b.WriteRune(r)
+		detail.WriteRune(char)
 	}
-	out := b.String()
+	out := detail.String()
 	if len(out) > maxDetail {
 		out = out[:maxDetail]
 	}

@@ -93,10 +93,10 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 		},
 	})
-	cs, err := client.Connect(t.Context(), &mcp.IOTransport{Reader: outR, Writer: inW}, nil)
+	clientSession, err := client.Connect(t.Context(), &mcp.IOTransport{Reader: outR, Writer: inW}, nil)
 	require.NoError(t, err)
 
-	res, err := cs.ListTools(t.Context(), nil)
+	res, err := clientSession.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	// The bridge lists exactly the registry's tools (the key has every tool
 	// scope), so adding a tool does not need this test changed.
@@ -107,12 +107,12 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 		assert.Equal(t, tt.Name, res.Tools[i].Name)
 	}
 
-	call, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "suppressions.check", Arguments: map[string]any{"email": "gone@example.net"}})
+	call, err := clientSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "suppressions.check", Arguments: map[string]any{"email": "gone@example.net"}})
 	require.NoError(t, err)
 	require.False(t, call.IsError)
 	assert.Contains(t, call.Content[0].(*mcp.TextContent).Text, `"suppressed":true`)
 
-	call, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "messages.get_status", Arguments: map[string]any{"message_id": "msg_404"}})
+	call, err = clientSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "messages.get_status", Arguments: map[string]any{"message_id": "msg_404"}})
 	require.NoError(t, err)
 	assert.True(t, call.IsError)
 	assert.Contains(t, call.Content[0].(*mcp.TextContent).Text, "NOT_FOUND")
@@ -121,7 +121,7 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 	for i := range to {
 		to[i] = fmt.Sprintf("u%d@example.net", i)
 	}
-	call, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: map[string]any{
+	call, err = clientSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: map[string]any{
 		"from": "app@example.com", "to": to, "subject": "Hi", "text": "Hello", "idempotency_key": "k",
 	}})
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestMCPBridgeRoundTrip(t *testing.T) {
 	assert.Contains(t, prompts[0], "11 recipients")
 	assert.Len(t, fake.Sends(), 1)
 
-	require.NoError(t, cs.Close())
+	require.NoError(t, clientSession.Close())
 	_ = inW.Close()
 	assert.Equal(t, ctl.ExitOK, <-done)
 	assert.NotContains(t, stderr.String(), key, "the key is never printed")
@@ -247,9 +247,9 @@ func startBridge(t *testing.T, url, key string, opts *mcp.ClientOptions) *mcp.Cl
 
 func TestMCPBridgeElicitation(t *testing.T) {
 	t.Parallel()
-	to := make([]string, 11)
-	for i := range to {
-		to[i] = fmt.Sprintf("u%d@example.net", i)
+	recipients := make([]string, 11)
+	for i := range recipients {
+		recipients[i] = fmt.Sprintf("u%d@example.net", i)
 	}
 	failing := &mcp.ClientOptions{ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		return nil, errors.New("prompt crashed")
@@ -270,7 +270,7 @@ func TestMCPBridgeElicitation(t *testing.T) {
 			t.Parallel()
 			fake, url := remote(t)
 			cs := startBridge(t, url, fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), tc.opts)
-			args := map[string]any{"from": "app@example.com", "to": to, "subject": "Hi", "text": "Hello", "idempotency_key": "k"}
+			args := map[string]any{"from": "app@example.com", "to": recipients, "subject": "Hi", "text": "Hello", "idempotency_key": "k"}
 			if tc.confirm {
 				args["confirm"] = true
 			}

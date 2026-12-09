@@ -78,23 +78,23 @@ func TestConsoleConfig(t *testing.T) {
 	}
 	var cfg apiConfig
 	require.NoError(t, config.Load(&cfg, config.WithEnvironment(base("CONCORD_CONSOLE_TOKEN", token, "CONCORD_CONSOLE_ORIGIN", "http://localhost:8080"))))
-	h, err := setup(cfg)(context.Background(), service.Deps{Logger: logging.Discard()})
+	handler, err := setup(cfg)(context.Background(), service.Deps{Logger: logging.Discard()})
 	require.NoError(t, err)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/console/v1/session", http.NoBody))
-	assert.Equal(t, http.StatusUnauthorized, w.Code, "the console answers and requires a session")
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody))
-	assert.Equal(t, http.StatusNotFound, w.Code, "OAuth is off by default")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/console/v1/session", http.NoBody))
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code, "the console answers and requires a session")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody))
+	assert.Equal(t, http.StatusNotFound, recorder.Code, "OAuth is off by default")
 
 	require.NoError(t, config.Load(&cfg, config.WithEnvironment(base("CONCORD_CONSOLE_TOKEN", token,
 		"CONCORD_CONSOLE_ORIGIN", "http://localhost:8080", "CONCORD_OAUTH_ENABLED", "true"))))
-	h, err = setup(cfg)(context.Background(), service.Deps{Logger: logging.Discard()})
+	handler, err = setup(cfg)(context.Background(), service.Deps{Logger: logging.Discard()})
 	require.NoError(t, err)
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody))
-	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), `"issuer":"http://localhost:8080"`)
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-authorization-server", http.NoBody))
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), `"issuer":"http://localhost:8080"`)
 }
 
 func TestTrustedProxiesConfig(t *testing.T) {

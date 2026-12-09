@@ -25,7 +25,7 @@ func Expand(q Query) ([]Branch, error) {
 	if q.Root == nil {
 		return []Branch{{}}, nil
 	}
-	return expand(nnf(q.Root, false))
+	return expandNode(nnf(q.Root, false))
 }
 
 // nnf pushes negations down to the leaves (De Morgan) for subtrees that
@@ -38,12 +38,12 @@ func nnf(n Node, negated bool) Node {
 		}
 		return n
 	}
-	switch x := n.(type) {
+	switch node := n.(type) {
 	case Not:
-		return nnf(x.Node, !negated)
+		return nnf(node.Node, !negated)
 	case And:
-		out := make([]Node, len(x.Nodes))
-		for i, c := range x.Nodes {
+		out := make([]Node, len(node.Nodes))
+		for i, c := range node.Nodes {
 			out[i] = nnf(c, negated)
 		}
 		if negated {
@@ -51,8 +51,8 @@ func nnf(n Node, negated bool) Node {
 		}
 		return newAnd(out)
 	case Or:
-		out := make([]Node, len(x.Nodes))
-		for i, c := range x.Nodes {
+		out := make([]Node, len(node.Nodes))
+		for i, c := range node.Nodes {
 			out[i] = nnf(c, negated)
 		}
 		if negated {
@@ -68,19 +68,19 @@ func nnf(n Node, negated bool) Node {
 }
 
 func hasText(n Node) bool {
-	switch x := n.(type) {
+	switch node := n.(type) {
 	case Text:
 		return true
 	case Not:
-		return hasText(x.Node)
+		return hasText(node.Node)
 	case And:
-		for _, c := range x.Nodes {
+		for _, c := range node.Nodes {
 			if hasText(c) {
 				return true
 			}
 		}
 	case Or:
-		for _, c := range x.Nodes {
+		for _, c := range node.Nodes {
 			if hasText(c) {
 				return true
 			}
@@ -94,22 +94,22 @@ func tooComplex() error {
 		"free text inside OR expands to more than %d alternatives; use fewer OR groups around words", MaxBranches)
 }
 
-func expand(n Node) ([]Branch, error) {
+func expandNode(n Node) ([]Branch, error) {
 	if !hasText(n) {
 		return []Branch{{Filter: n}}, nil
 	}
-	switch x := n.(type) {
+	switch node := n.(type) {
 	case Text:
-		return []Branch{{Text: []TextTerm{{Text: x}}}}, nil
+		return []Branch{{Text: []TextTerm{{Text: node}}}}, nil
 	case Not:
 		// nnf leaves Not only around a Text leaf here.
-		if t, ok := x.Node.(Text); ok {
+		if t, ok := node.Node.(Text); ok {
 			return []Branch{{Text: []TextTerm{{Text: t, Negated: true}}}}, nil
 		}
 	case Or:
-		return expandOr(x)
+		return expandOr(node)
 	case And:
-		return expandAnd(x)
+		return expandAnd(node)
 	}
 	return nil, tooComplex()
 }
@@ -117,7 +117,7 @@ func expand(n Node) ([]Branch, error) {
 func expandOr(x Or) ([]Branch, error) {
 	var out []Branch
 	for _, c := range x.Nodes {
-		bs, err := expand(c)
+		bs, err := expandNode(c)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +132,7 @@ func expandOr(x Or) ([]Branch, error) {
 func expandAnd(x And) ([]Branch, error) {
 	out := []Branch{{}}
 	for _, c := range x.Nodes {
-		bs, err := expand(c)
+		bs, err := expandNode(c)
 		if err != nil {
 			return nil, err
 		}

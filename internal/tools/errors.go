@@ -75,16 +75,16 @@ func AsToolError(err error) *ToolError {
 	if !ok {
 		return NewToolError(reason.Internal, "")
 	}
-	te := NewToolError(r, "")
+	toolErr := NewToolError(r, "")
 	if exposeCoreMessage[r] {
 		if cerr, isConnect := errors.AsType[*connect.Error](err); isConnect && cerr.Message() != "" {
-			te.Fix = truncate(cerr.Message(), maxFixLen)
+			toolErr.Fix = truncate(cerr.Message(), maxFixLen)
 		}
 	}
 	if s, has := meta["retry_after"]; has {
 		if n, perr := strconv.Atoi(s); perr == nil && n > 0 {
-			te.RetryAfter = n
+			toolErr.RetryAfter = n
 		}
 	}
-	return te
+	return toolErr
 }

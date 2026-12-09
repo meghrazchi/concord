@@ -280,20 +280,20 @@ func (a *auditDNS) fetchPolicy(ctx context.Context, url string) (map[string][]st
 }
 
 // checkPolicy validates an MTA-STS policy (RFC 8461 §3.2).
-func checkPolicy(p map[string][]string) error {
-	if len(p["version"]) != 1 || p["version"][0] != "STSv1" {
+func checkPolicy(policy map[string][]string) error {
+	if len(policy["version"]) != 1 || policy["version"][0] != "STSv1" {
 		return errors.New("version is not STSv1")
 	}
-	if len(p["mode"]) != 1 || (p["mode"][0] != "enforce" && p["mode"][0] != "testing") {
+	if len(policy["mode"]) != 1 || (policy["mode"][0] != "enforce" && policy["mode"][0] != "testing") {
 		return errors.New("mode is not enforce or testing")
 	}
-	if len(p["mx"]) == 0 {
+	if len(policy["mx"]) == 0 {
 		return errors.New("no mx lines")
 	}
-	if len(p["max_age"]) != 1 {
+	if len(policy["max_age"]) != 1 {
 		return errors.New("max_age is missing")
 	}
-	age, err := strconv.ParseInt(p["max_age"][0], 10, 64)
+	age, err := strconv.ParseInt(policy["max_age"][0], 10, 64)
 	if err != nil || age < 86400 || age > 31557600 {
 		return errors.New("max_age must be between 86400 (1 day) and 31557600 seconds")
 	}

@@ -96,28 +96,28 @@ func TestNewValidation(t *testing.T) {
 
 func TestKeyRedaction(t *testing.T) {
 	t.Parallel()
-	c, err := New(testKey)
+	client, err := New(testKey)
 	require.NoError(t, err)
 	secretPart := testKey[len("concord_live_abcdef123456_"):]
 	var buf strings.Builder
 	l := slog.New(slog.NewTextHandler(&buf, nil))
-	l.Info("client", "c", c, "key", *c.apiKey)
-	jsonKey, _ := json.Marshal(*c.apiKey)
+	l.Info("client", "c", client, "key", *client.apiKey)
+	jsonKey, _ := json.Marshal(*client.apiKey)
 	for _, s := range []string{
-		c.String(), fmt.Sprintf("%v %+v %#v %s %q %d", c, c, c, c, c, c), fmt.Sprintf("%v %+v %#v %v", *c, *c, c.apiKey, c.apiKey),
-		c.String(), c.GoString(), buf.String(), string(jsonKey), CreatedCredential{Secret: testKey}.String(),
+		client.String(), fmt.Sprintf("%v %+v %#v %s %q %d", client, client, client, client, client, client), fmt.Sprintf("%v %+v %#v %v", *client, *client, client.apiKey, client.apiKey),
+		client.String(), client.GoString(), buf.String(), string(jsonKey), CreatedCredential{Secret: testKey}.String(),
 	} {
 		assert.NotContains(t, s, secretPart)
 		assert.NotContains(t, s, "abcdef123456")
 	}
-	assert.Contains(t, c.String(), "[REDACTED]")
+	assert.Contains(t, client.String(), "[REDACTED]")
 }
 
 func TestHeadersAndSend(t *testing.T) {
 	t.Parallel()
 	var got *http.Request
 	var gotBody SendRequest
-	c, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
 		writeJSON(w, 202, SendResponse{
@@ -125,7 +125,7 @@ func TestHeadersAndSend(t *testing.T) {
 			Rejected: []Rejection{{Email: "x@y.com", Reason: "SUPPRESSED"}},
 		})
 	}), WithUserAgent("test-agent"))
-	res, err := c.Send(t.Context(), &SendRequest{From: "f@acme.com", To: []string{"a@b.com"}, Subject: "s", Text: "t", Tags: []string{"x"}})
+	res, err := client.Send(t.Context(), &SendRequest{From: "f@acme.com", To: []string{"a@b.com"}, Subject: "s", Text: "t", Tags: []string{"x"}})
 	require.NoError(t, err)
 	assert.Equal(t, "msg_1", res.MessageID)
 	assert.Equal(t, "SUPPRESSED", res.Rejected[0].Reason)
@@ -136,7 +136,7 @@ func TestHeadersAndSend(t *testing.T) {
 	assert.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, got.Header.Get("Idempotency-Key"))
 	assert.Equal(t, "f@acme.com", gotBody.From)
 
-	_, err = c.Send(t.Context(), nil)
+	_, err = client.Send(t.Context(), nil)
 	require.Error(t, err)
 }
 
@@ -202,65 +202,65 @@ func TestMethods(t *testing.T) {
 			problemJSON(w, 404, "NOT_FOUND", "nope")
 		}
 	})
-	c, _ := newClient(t, mux)
+	client, _ := newClient(t, mux)
 	ctx := t.Context()
 
-	m, err := c.GetMessage(ctx, "msg_1")
+	m, err := client.GetMessage(ctx, "msg_1")
 	require.NoError(t, err)
 	assert.Equal(t, "delivered", m.Recipients[0].Status)
 
-	plan, err := c.DNSPlan(ctx, "dom_1")
+	plan, err := client.DNSPlan(ctx, "dom_1")
 	require.NoError(t, err)
 	assert.True(t, plan.Records[0].Required)
 
-	vr, err := c.VerifyDomain(ctx, "dom_1")
+	vr, err := client.VerifyDomain(ctx, "dom_1")
 	require.NoError(t, err)
 	assert.Equal(t, "acme.com", vr.Domain.Name)
 	assert.Equal(t, "pass", vr.Checks[0].Status)
 
-	rot, err := c.RotateDKIM(ctx, "dom_1", IdempotencyKey("rotate-1"))
+	rot, err := client.RotateDKIM(ctx, "dom_1", IdempotencyKey("rotate-1"))
 	require.NoError(t, err)
 	assert.Equal(t, "pending", rot.DKIMKeys[0].Status)
 	assert.Nil(t, rot.DKIMKeys[0].ActivatedAt)
 	assert.Equal(t, "c20261208._domainkey.acme.com", rot.Records[0].Name)
 
-	d, err := c.GetDomain(ctx, "dom_1")
+	d, err := client.GetDomain(ctx, "dom_1")
 	require.NoError(t, err)
 	assert.Equal(t, now, d.VerifiedAt.UTC())
 
-	chk, err := c.CheckSuppression(ctx, "a+b@x.com", "transactional")
+	chk, err := client.CheckSuppression(ctx, "a+b@x.com", "transactional")
 	require.NoError(t, err)
 	assert.True(t, chk.Suppressed)
 
-	s, err := c.CreateSuppression(ctx, &CreateSuppressionRequest{Email: "a@b.com", Reason: "manual"})
+	s, err := client.CreateSuppression(ctx, &CreateSuppressionRequest{Email: "a@b.com", Reason: "manual"})
 	require.NoError(t, err)
 	assert.Equal(t, "sup_1", s.ID)
 	assert.Equal(t, "a@b.com", lastBody["email"])
 
-	require.NoError(t, c.DeleteSuppression(ctx, "a@b.com", "marketing"))
-	require.NoError(t, c.DeleteSuppression(ctx, "a@b.com", ""))
+	require.NoError(t, client.DeleteSuppression(ctx, "a@b.com", "marketing"))
+	require.NoError(t, client.DeleteSuppression(ctx, "a@b.com", ""))
 
-	cc, err := c.CreateCredential(ctx, &CreateCredentialRequest{Name: "n", Kind: "live", Scopes: []string{"send"}})
+	cc, err := client.CreateCredential(ctx, &CreateCredentialRequest{Name: "n", Kind: "live", Scopes: []string{"send"}})
 	require.NoError(t, err)
 	assert.Equal(t, "s3cret", cc.Secret)
 	assert.NotContains(t, cc.String(), "s3cret")
 
-	cr, err := c.RevokeCredential(ctx, "key_1")
+	cr, err := client.RevokeCredential(ctx, "key_1")
 	require.NoError(t, err)
 	assert.NotNil(t, cr.RevokedAt)
 
-	tools, err := c.ListTools(ctx, "anthropic")
+	tools, err := client.ListTools(ctx, "anthropic")
 	require.NoError(t, err)
 	assert.JSONEq(t, `[{"name":"send_email"}]`, string(tools))
-	_, err = c.ListTools(ctx, "")
+	_, err = client.ListTools(ctx, "")
 	require.NoError(t, err)
 
-	tr, err := c.InvokeTool(ctx, "send_email", map[string]any{"to": "a@b.com"})
+	tr, err := client.InvokeTool(ctx, "send_email", map[string]any{"to": "a@b.com"})
 	require.NoError(t, err)
 	assert.True(t, tr.IsError)
 	assert.Equal(t, "SUPPRESSED", tr.Reason)
 	assert.JSONEq(t, `{"to":"a@b.com"}`, mustJSON(t, lastBody["input"]))
-	_, err = c.InvokeTool(ctx, "send_email", nil)
+	_, err = client.InvokeTool(ctx, "send_email", nil)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{}`, mustJSON(t, lastBody["input"]))
 
@@ -285,23 +285,23 @@ func mustJSON(t *testing.T, v any) string {
 
 func TestValidationOfEmptyArguments(t *testing.T) {
 	t.Parallel()
-	c, err := New(testKey)
+	client, err := New(testKey)
 	require.NoError(t, err)
 	ctx := t.Context()
-	_, e1 := c.GetMessage(ctx, "")
-	_, e2 := c.ListEvents(ctx, "", nil)
-	_, e3 := c.CreateDomain(ctx, "")
-	_, e4 := c.GetDomain(ctx, "")
-	_, e5 := c.DNSPlan(ctx, "")
-	_, e6 := c.VerifyDomain(ctx, "")
-	_, e7 := c.CreateSuppression(ctx, nil)
-	e8 := c.DeleteSuppression(ctx, "", "")
-	_, e9 := c.CheckSuppression(ctx, "", "")
-	_, e10 := c.CreateCredential(ctx, nil)
-	_, e11 := c.RevokeCredential(ctx, "")
-	_, e12 := c.InvokeTool(ctx, "", nil)
-	_, e13 := c.RotateDKIM(ctx, "")
-	errs := []error{e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13}
+	_, errGet := client.GetMessage(ctx, "")
+	_, errList := client.ListEvents(ctx, "", nil)
+	_, errCreate := client.CreateDomain(ctx, "")
+	_, e4 := client.GetDomain(ctx, "")
+	_, e5 := client.DNSPlan(ctx, "")
+	_, e6 := client.VerifyDomain(ctx, "")
+	_, e7 := client.CreateSuppression(ctx, nil)
+	e8 := client.DeleteSuppression(ctx, "", "")
+	_, e9 := client.CheckSuppression(ctx, "", "")
+	_, e10 := client.CreateCredential(ctx, nil)
+	_, e11 := client.RevokeCredential(ctx, "")
+	_, e12 := client.InvokeTool(ctx, "", nil)
+	_, e13 := client.RotateDKIM(ctx, "")
+	errs := []error{errGet, errList, errCreate, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13}
 	for i, e := range errs {
 		require.Error(t, e, "case %d", i)
 	}
@@ -383,7 +383,7 @@ func TestRetryHonorsRetryAfter(t *testing.T) {
 	var n atomic.Int32
 	var keys []string
 	var mu sync.Mutex
-	c, sl := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client, recordedSleeps := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		keys = append(keys, r.Header.Get("Idempotency-Key"))
 		mu.Unlock()
@@ -398,12 +398,12 @@ func TestRetryHonorsRetryAfter(t *testing.T) {
 			writeJSON(w, 202, SendResponse{MessageID: "msg_ok"})
 		}
 	}), WithRetry(3))
-	res, err := c.Send(t.Context(), &SendRequest{From: "a@b.com", To: []string{"c@d.com"}})
+	res, err := client.Send(t.Context(), &SendRequest{From: "a@b.com", To: []string{"c@d.com"}})
 	require.NoError(t, err)
 	assert.Equal(t, "msg_ok", res.MessageID)
-	require.Len(t, sl.d, 2)
-	assert.Equal(t, 7*time.Second, sl.d[0])
-	assert.InDelta(t, 20*time.Second, sl.d[1], float64(2*time.Second))
+	require.Len(t, recordedSleeps.d, 2)
+	assert.Equal(t, 7*time.Second, recordedSleeps.d[0])
+	assert.InDelta(t, 20*time.Second, recordedSleeps.d[1], float64(2*time.Second))
 	require.Len(t, keys, 3)
 	assert.NotEmpty(t, keys[0])
 	assert.Equal(t, keys[0], keys[1], "same key across retries")
@@ -413,18 +413,18 @@ func TestRetryHonorsRetryAfter(t *testing.T) {
 func TestRetryBackoffWithoutHeaderAndExhaustion(t *testing.T) {
 	t.Parallel()
 	var n atomic.Int32
-	c, sl := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client, recordedSleeps := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n.Add(1)
 		problemJSON(w, 503, "UNAVAILABLE", "down")
 	}), WithRetry(2))
-	_, err := c.GetDomain(t.Context(), "dom_1")
+	_, err := client.GetDomain(t.Context(), "dom_1")
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.EqualValues(t, 3, n.Load())
-	require.Len(t, sl.d, 2)
-	assert.GreaterOrEqual(t, sl.d[0], baseBackoff/2)
-	assert.LessOrEqual(t, sl.d[0], baseBackoff)
-	assert.GreaterOrEqual(t, sl.d[1], baseBackoff)
-	assert.LessOrEqual(t, sl.d[1], 2*baseBackoff)
+	require.Len(t, recordedSleeps.d, 2)
+	assert.GreaterOrEqual(t, recordedSleeps.d[0], baseBackoff/2)
+	assert.LessOrEqual(t, recordedSleeps.d[0], baseBackoff)
+	assert.GreaterOrEqual(t, recordedSleeps.d[1], baseBackoff)
+	assert.LessOrEqual(t, recordedSleeps.d[1], 2*baseBackoff)
 }
 
 func TestNoRetryCases(t *testing.T) {
@@ -451,7 +451,7 @@ func TestNoRetryCases(t *testing.T) {
 			t.Parallel()
 			var n atomic.Int32
 			var sawKey atomic.Bool
-			c, sl := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			client, recordedSleeps := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				n.Add(1)
 				if r.Header.Get("Idempotency-Key") != "" {
 					sawKey.Store(true)
@@ -461,9 +461,9 @@ func TestNoRetryCases(t *testing.T) {
 				}
 				problemJSON(w, tc.status, "X", "d")
 			}), tc.opts...)
-			require.Error(t, tc.call(c))
+			require.Error(t, tc.call(client))
 			assert.Equal(t, tc.want, n.Load())
-			assert.Empty(t, sl.d)
+			assert.Empty(t, recordedSleeps.d)
 			assert.False(t, sawKey.Load() && tc.name == "post without key")
 		})
 	}
@@ -518,18 +518,18 @@ func TestContextCancelStopsRetry(t *testing.T) {
 	t.Parallel()
 	var n atomic.Int32
 	ctx, cancel := context.WithCancel(t.Context())
-	c, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n.Add(1)
 		problemJSON(w, 503, "UNAVAILABLE", "x")
 	}), WithSleeper(func(ctx context.Context, _ time.Duration) error {
 		cancel()
 		return ctx.Err()
 	}))
-	_, err := c.GetDomain(ctx, "d")
+	_, err := client.GetDomain(ctx, "d")
 	require.ErrorIs(t, err, context.Canceled)
 	assert.EqualValues(t, 1, n.Load())
 
-	_, err = c.GetDomain(ctx, "d")
+	_, err = client.GetDomain(ctx, "d")
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -575,7 +575,7 @@ func pagedServer(t *testing.T, total, perPage int) (*Client, *[]string) {
 	t.Helper()
 	var mu sync.Mutex
 	var queries []string
-	c, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		queries = append(queries, r.URL.RawQuery)
 		mu.Unlock()
@@ -615,37 +615,37 @@ func pagedServer(t *testing.T, total, perPage int) (*Client, *[]string) {
 			writeJSON(w, 200, Page[Credential]{Data: items, NextCursor: next})
 		}
 	}))
-	return c, &queries
+	return client, &queries
 }
 
 func TestIterators(t *testing.T) {
 	t.Parallel()
-	c, queries := pagedServer(t, 5, 2)
+	client, queries := pagedServer(t, 5, 2)
 	ctx := t.Context()
 
 	var ids []string
-	for d, err := range c.Domains(ctx, &ListOptions{Limit: 2}) {
+	for d, err := range client.Domains(ctx, &ListOptions{Limit: 2}) {
 		require.NoError(t, err)
 		ids = append(ids, d.ID)
 	}
 	assert.Equal(t, []string{"dom_0", "dom_1", "dom_2", "dom_3", "dom_4"}, ids)
 
 	ids = nil
-	for e, err := range c.Events(ctx, "msg_1", nil) {
+	for e, err := range client.Events(ctx, "msg_1", nil) {
 		require.NoError(t, err)
 		ids = append(ids, e.ID)
 	}
 	assert.Len(t, ids, 5)
 
 	ids = nil
-	for s, err := range c.Suppressions(ctx, &SuppressionListOptions{Email: "a@b.com", Stream: "tx"}) {
+	for s, err := range client.Suppressions(ctx, &SuppressionListOptions{Email: "a@b.com", Stream: "tx"}) {
 		require.NoError(t, err)
 		ids = append(ids, s.ID)
 	}
 	assert.Len(t, ids, 5)
 
 	ids = nil
-	for k, err := range c.Credentials(ctx, &CredentialListOptions{IncludeRevoked: true}) {
+	for k, err := range client.Credentials(ctx, &CredentialListOptions{IncludeRevoked: true}) {
 		require.NoError(t, err)
 		ids = append(ids, k.ID)
 	}
@@ -653,7 +653,7 @@ func TestIterators(t *testing.T) {
 
 	// Early break stops fetching.
 	before := len(*queries)
-	for range c.Domains(ctx, nil) {
+	for range client.Domains(ctx, nil) {
 		break
 	}
 	assert.Len(t, *queries, before+1)
@@ -663,7 +663,7 @@ func TestIterators(t *testing.T) {
 	assert.Contains(t, strings.Join(*queries, "|"), "cursor=c2")
 	assert.Contains(t, strings.Join(*queries, "|"), "limit=2")
 
-	page, err := c.ListDomains(ctx, &ListOptions{Limit: 3, Cursor: "c3"})
+	page, err := client.ListDomains(ctx, &ListOptions{Limit: 3, Cursor: "c3"})
 	require.NoError(t, err)
 	assert.Len(t, page.Data, 2)
 	assert.Empty(t, page.NextCursor)

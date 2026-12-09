@@ -111,8 +111,10 @@ jobs:
   # A pull request's code-scanning check reports only alerts on the lines it
   # changes, so findings whose source and sink came in different pull
   # requests reach develop unseen. After every analysis of develop and main,
-  # an open alert of medium severity or above fails the run: fix it, or
-  # dismiss it in the Security tab with the reason written down.
+  # an open code alert (CodeQL, Trivy) of medium severity or above fails the
+  # run: fix it, or dismiss it in the Security tab with the reason written
+  # down. Scorecard alerts rate repository settings, not code, and are
+  # reported by the weekly scorecard job.
   open-alerts:
     if: github.event_name == 'push' || github.event_name == 'schedule'
     needs: [codeql, trivy]
@@ -127,7 +129,7 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           open="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/code-scanning/alerts?state=open&ref=${REF}&per_page=100" \
-            -q '.[] | select((.rule.security_severity_level // .rule.severity) | IN("medium","high","critical","error")) | "#\(.number) \(.rule.id) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"')"
+            -q '.[] | select(.tool.name == "CodeQL" or .tool.name == "Trivy") | select((.rule.security_severity_level // .rule.severity) | IN("medium","high","critical","error")) | "#\(.number) \(.rule.id) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"')"
           if [ -n "$open" ]; then
             echo "::error::Open code-scanning alerts on ${REF}:"
             echo "$open"

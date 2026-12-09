@@ -31,7 +31,7 @@ func TestDispatchAgainstNATSContainer(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        natsImage,
 			Cmd:          []string{"--jetstream", "--store_dir", "/data"},
@@ -41,16 +41,16 @@ func TestDispatchAgainstNATSContainer(t *testing.T) {
 		Started: true,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Terminate(context.WithoutCancel(ctx)) })
-	host, err := c.Host(ctx)
+	t.Cleanup(func() { _ = container.Terminate(context.WithoutCancel(ctx)) })
+	host, err := container.Host(ctx)
 	require.NoError(t, err)
-	port, err := c.MappedPort(ctx, "4222/tcp")
+	port, err := container.MappedPort(ctx, "4222/tcp")
 	require.NoError(t, err)
 
-	nc, err := natsgo.Connect(fmt.Sprintf("nats://%s:%s", host, port.Port()))
+	conn, err := natsgo.Connect(fmt.Sprintf("nats://%s:%s", host, port.Port()))
 	require.NoError(t, err)
-	t.Cleanup(nc.Close)
-	d, err := dispatchnats.New(nc, dispatchnats.Config{Streams: mailq.StreamConfig{Replicas: 1, Storage: mailq.StorageFile}},
+	t.Cleanup(conn.Close)
+	d, err := dispatchnats.New(conn, dispatchnats.Config{Streams: mailq.StreamConfig{Replicas: 1, Storage: mailq.StorageFile}},
 		slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	require.NoError(t, d.Run(ctx))
@@ -58,7 +58,7 @@ func TestDispatchAgainstNATSContainer(t *testing.T) {
 	for range 2 {
 		require.NoError(t, d.Dispatch(ctx, orgID, msgID, model.StreamMarketing))
 	}
-	js, err := jetstream.New(nc)
+	js, err := jetstream.New(conn)
 	require.NoError(t, err)
 	s, err := js.Stream(ctx, mailq.StreamMkt)
 	require.NoError(t, err)

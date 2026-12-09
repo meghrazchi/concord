@@ -35,8 +35,8 @@ func TestNewServiceRequiresDeps(t *testing.T) {
 
 func TestSendMessageAccepted(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	res, err := f.svc.SendMessage(ctxA(t), request())
+	fixture := newFixture(t)
+	res, err := fixture.svc.SendMessage(ctxA(t), request())
 	require.NoError(t, err)
 	require.Len(t, res.Recipients, 3)
 	for _, r := range res.Recipients {
@@ -45,31 +45,31 @@ func TestSendMessageAccepted(t *testing.T) {
 	}
 	assert.Equal(t, []string{"ana@example.org", "carl@example.org", "audit@example.net"},
 		[]string{res.Recipients[0].Email, res.Recipients[1].Email, res.Recipients[2].Email})
-	assert.Equal(t, int32(1), f.notified.Load())
+	assert.Equal(t, int32(1), fixture.notified.Load())
 
-	m, err := f.svc.GetMessage(ctxA(t), string(res.MessageID))
+	stored, err := fixture.svc.GetMessage(ctxA(t), string(res.MessageID))
 	require.NoError(t, err)
-	assert.Equal(t, domA, m.DomainID)
-	assert.Equal(t, credA, m.CredentialID)
-	assert.Equal(t, model.StreamTransactional, m.Stream)
-	assert.Equal(t, model.SourceREST, m.Source)
-	assert.Equal(t, "billing@acme.com", m.From)
-	assert.Equal(t, []string{"receipt"}, m.Tags)
-	assert.Equal(t, message.BlobKey(res.MessageID), m.BlobKey)
-	assert.Equal(t, model.RecipientBcc, m.Recipients[2].Type)
-	assert.Len(t, m.SubjectSHA256, 32)
+	assert.Equal(t, domA, stored.DomainID)
+	assert.Equal(t, credA, stored.CredentialID)
+	assert.Equal(t, model.StreamTransactional, stored.Stream)
+	assert.Equal(t, model.SourceREST, stored.Source)
+	assert.Equal(t, "billing@acme.com", stored.From)
+	assert.Equal(t, []string{"receipt"}, stored.Tags)
+	assert.Equal(t, message.BlobKey(res.MessageID), stored.BlobKey)
+	assert.Equal(t, model.RecipientBcc, stored.Recipients[2].Type)
+	assert.Len(t, stored.SubjectSHA256, 32)
 
-	content := f.blob(t, res.MessageID)
-	assert.Equal(t, int64(len(content)), m.SizeBytes)
+	content := fixture.blob(t, res.MessageID)
+	assert.Equal(t, int64(len(content)), stored.SizeBytes)
 	assert.NotContains(t, content, "audit@example.net", "Bcc never appears in headers")
 	assert.Contains(t, content, "Message-ID: <"+string(res.MessageID)+"@acme.com>")
 
-	events, err := f.svc.ListMessageEvents(ctxA(t), string(res.MessageID), model.PageRequest{})
+	events, err := fixture.svc.ListMessageEvents(ctxA(t), string(res.MessageID), model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, events.Items, 3)
 	assert.Equal(t, model.EventQueued, events.Items[0].Type)
 
-	out := f.outbox(t)
+	out := fixture.outbox(t)
 	require.Len(t, out, 1)
 	assert.Equal(t, res.MessageID, out[0].MessageID)
 	assert.Equal(t, model.StreamTransactional, out[0].Stream)
@@ -258,47 +258,47 @@ func TestDuplicateRecipientsAreMerged(t *testing.T) {
 
 func TestAuthorization(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	_, err := f.svc.SendMessage(t.Context(), request())
+	fixture := newFixture(t)
+	_, err := fixture.svc.SendMessage(t.Context(), request())
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
 
 	readOnly := rpc.WithPrincipal(t.Context(), principal(orgA, credA, model.CredentialLive, model.ScopeSendRead))
-	_, err = f.svc.SendMessage(readOnly, request())
+	_, err = fixture.svc.SendMessage(readOnly, request())
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
 
 	txOnly := rpc.WithPrincipal(t.Context(), principal(orgA, credA, model.CredentialLive, model.ScopeSendTx))
 	req := request()
 	req.Stream = model.StreamMarketing
-	_, err = f.svc.SendMessage(txOnly, req)
+	_, err = fixture.svc.SendMessage(txOnly, req)
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
 
-	_, err = f.svc.GetMessage(txOnly, "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2V")
+	_, err = fixture.svc.GetMessage(txOnly, "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2V")
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	_, err = f.svc.ListMessageEvents(txOnly, "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2V", model.PageRequest{})
+	_, err = fixture.svc.ListMessageEvents(txOnly, "msg_01JE5Z3W3Q8V7K2N4M6P8R0T2V", model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
 }
 
 func TestCrossTenantDenial(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	res, err := f.svc.SendMessage(ctxA(t), request())
+	fixture := newFixture(t)
+	res, err := fixture.svc.SendMessage(ctxA(t), request())
 	require.NoError(t, err)
 
-	_, err = f.svc.GetMessage(ctxB(t), string(res.MessageID))
+	_, err = fixture.svc.GetMessage(ctxB(t), string(res.MessageID))
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = f.svc.ListMessageEvents(ctxB(t), string(res.MessageID), model.PageRequest{})
+	_, err = fixture.svc.ListMessageEvents(ctxB(t), string(res.MessageID), model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrNotFound)
 
-	_, err = f.svc.GetMessage(ctxA(t), "not-an-id")
+	_, err = fixture.svc.GetMessage(ctxA(t), "not-an-id")
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.ListMessageEvents(ctxA(t), "msg_x", model.PageRequest{})
+	_, err = fixture.svc.ListMessageEvents(ctxA(t), "msg_x", model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrInvalid)
 
 	// A sender on another tenant's domain is not aligned.
 	req := request()
 	req.From = "ceo@globex.com"
 	req.IdempotencyKey = "other"
-	_, err = f.svc.SendMessage(ctxA(t), req)
+	_, err = fixture.svc.SendMessage(ctxA(t), req)
 	requireReason(t, err, reason.DomainNotAligned)
 }
 
@@ -310,7 +310,7 @@ func TestPolicyRefusalReleasesKey(t *testing.T) {
 	_, err := f.svc.SendMessage(ctxA(t), req)
 	requireReason(t, err, reason.DomainNotVerified)
 
-	_, err = f.store.UpdateDomainStatus(t.Context(), orgA, domP, model.DomainActive, t0)
+	_, err = f.store.UpdateDomainStatus(t.Context(), orgA, domP, model.DomainActive, epoch)
 	require.NoError(t, err)
 	res, err := f.svc.SendMessage(ctxA(t), req)
 	require.NoError(t, err, "the key was released after the refusal")
@@ -319,23 +319,23 @@ func TestPolicyRefusalReleasesKey(t *testing.T) {
 
 func TestIdempotency(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	first, err := f.svc.SendMessage(ctxA(t), request())
+	fixture := newFixture(t)
+	first, err := fixture.svc.SendMessage(ctxA(t), request())
 	require.NoError(t, err)
-	again, err := f.svc.SendMessage(ctxA(t), request())
+	again, err := fixture.svc.SendMessage(ctxA(t), request())
 	require.NoError(t, err)
 	assert.Equal(t, first, again)
-	assert.Len(t, f.outbox(t), 1, "a replay stores nothing")
+	assert.Len(t, fixture.outbox(t), 1, "a replay stores nothing")
 
 	changed := request()
 	changed.Subject = "Different"
-	_, err = f.svc.SendMessage(ctxA(t), changed)
+	_, err = fixture.svc.SendMessage(ctxA(t), changed)
 	requireReason(t, err, reason.IdempotencyConflict)
 
 	// Keys are scoped by organization.
 	other := request()
 	other.From = "billing@globex.com"
-	_, err = f.svc.SendMessage(ctxB(t), other)
+	_, err = fixture.svc.SendMessage(ctxB(t), other)
 	require.NoError(t, err)
 }
 
@@ -362,24 +362,24 @@ func (b *blockingEvaluator) Evaluate(ctx context.Context, in policy.Input) (poli
 func TestIdempotencyInProgress(t *testing.T) {
 	t.Parallel()
 	base := newFixture(t)
-	be := &blockingEvaluator{inner: base.eval, entered: make(chan struct{}), release: make(chan struct{})}
-	f := newFixture(t, withEvaluator(be))
+	blocker := &blockingEvaluator{inner: base.eval, entered: make(chan struct{}), release: make(chan struct{})}
+	fixture := newFixture(t, withEvaluator(blocker))
 	done := make(chan error, 1)
 	go func() {
-		_, err := f.svc.SendMessage(ctxA(t), request())
+		_, err := fixture.svc.SendMessage(ctxA(t), request())
 		done <- err
 	}()
 	select {
-	case <-be.entered:
+	case <-blocker.entered:
 	case err := <-done:
 		t.Fatalf("the first send finished without reaching the evaluator: %v", err)
 	}
-	_, err := f.svc.SendMessage(ctxA(t), request())
+	_, err := fixture.svc.SendMessage(ctxA(t), request())
 	requireReason(t, err, reason.Unavailable)
 	var rej *model.RejectionError
 	require.ErrorAs(t, err, &rej)
 	assert.Equal(t, "1", rej.Metadata["retry_after"])
-	close(be.release)
+	close(blocker.release)
 	require.NoError(t, <-done)
 }
 
@@ -398,21 +398,21 @@ func TestSizeLimit(t *testing.T) {
 
 func TestSuppressionPartialAcceptance(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	require.NoError(t, f.store.AddSuppression(t.Context(), orgA, model.Suppression{
+	fixture := newFixture(t)
+	require.NoError(t, fixture.store.AddSuppression(t.Context(), orgA, model.Suppression{
 		ID: "sup_01JE5Z3W3Q8V7K2N4M6P8R0T2V", OrgID: orgA, Email: "carl@example.org",
-		Reason: model.SuppressUnsubscribed, Stream: model.StreamAll, CreatedAt: t0,
+		Reason: model.SuppressUnsubscribed, Stream: model.StreamAll, CreatedAt: epoch,
 	}))
-	res, err := f.svc.SendMessage(ctxA(t), request())
+	res, err := fixture.svc.SendMessage(ctxA(t), request())
 	require.NoError(t, err)
 	assert.Equal(t, model.RecipientQueued, res.Recipients[0].Status)
 	assert.Equal(t, model.RecipientSuppressed, res.Recipients[1].Status)
 	assert.Equal(t, reason.Suppressed, res.Recipients[1].Reason)
 
-	m, err := f.svc.GetMessage(ctxA(t), string(res.MessageID))
+	m, err := fixture.svc.GetMessage(ctxA(t), string(res.MessageID))
 	require.NoError(t, err)
 	assert.Equal(t, model.RecipientSuppressed, m.Recipients[1].Status)
-	events, err := f.svc.ListMessageEvents(ctxA(t), string(res.MessageID), model.PageRequest{})
+	events, err := fixture.svc.ListMessageEvents(ctxA(t), string(res.MessageID), model.PageRequest{})
 	require.NoError(t, err)
 	types := map[model.EventType]int{}
 	for _, e := range events.Items {
@@ -426,7 +426,7 @@ func TestAllRecipientsSuppressed(t *testing.T) {
 	f := newFixture(t)
 	require.NoError(t, f.store.AddGlobalSuppression(t.Context(), model.Suppression{
 		ID: "sup_01JE5Z3W3Q8V7K2N4M6P8R0T2V", Email: "ana@example.org", Reason: model.SuppressHardBounce,
-		Stream: model.StreamAll, CreatedAt: t0,
+		Stream: model.StreamAll, CreatedAt: epoch,
 	}))
 	req := request()
 	req.Cc, req.Bcc = nil, nil

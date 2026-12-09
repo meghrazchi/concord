@@ -49,8 +49,8 @@ func TestGetReputation(t *testing.T) {
 	w := do(t, api, reqSpec{method: "GET", path: "/v1/reputation"})
 	require.Equal(t, 200, w.Code, w.Body.String())
 	assert.Equal(t, "GetReputation", f.last().method)
-	m := decode(t, w)
-	breakers, ok := m["breakers"].([]any)
+	body := decode(t, w)
+	breakers, ok := body["breakers"].([]any)
 	require.True(t, ok)
 	require.Len(t, breakers, 2)
 	closed, ok := breakers[0].(map[string]any)
@@ -72,16 +72,16 @@ func TestGetReputation(t *testing.T) {
 	short, ok := open["short_window"].(map[string]any)
 	require.True(t, ok)
 	assert.InDelta(t, 10, short["hard_bounced"], 0)
-	vol, ok := m["volume"].(map[string]any)
+	vol, ok := body["volume"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "volume", vol["scope"])
 	assert.Equal(t, "all", vol["stream"])
-	assert.InDelta(t, 1000, m["volume_limit"], 0)
-	th, ok := m["thresholds"].(map[string]any)
+	assert.InDelta(t, 1000, body["volume_limit"], 0)
+	th, ok := body["thresholds"].(map[string]any)
 	require.True(t, ok)
 	assert.InDelta(t, 300, th["short_window_seconds"], 0)
 	assert.InDelta(t, 0.04, th["bounce_trip_rate"], 1e-12)
-	assert.Equal(t, "2026-12-05T10:00:00Z", m["computed_at"])
+	assert.Equal(t, "2026-12-05T10:00:00Z", body["computed_at"])
 }
 
 func TestGetReputationErrors(t *testing.T) {
@@ -97,8 +97,8 @@ func TestGetReputationErrors(t *testing.T) {
 
 func TestSendingPausedNamesTheBreaker(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
-	f.setFail(reason.NewError(reason.SendingPaused, "paused", map[string]string{
+	api, core := newAPI(t, nil)
+	core.setFail(reason.NewError(reason.SendingPaused, "paused", map[string]string{
 		"retry_after": "600", "breaker_scope": "domain", "breaker_cause": "complaint_rate",
 	}))
 	w := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1"})
@@ -109,7 +109,7 @@ func TestSendingPausedNamesTheBreaker(t *testing.T) {
 	assert.Equal(t, "domain", p["breaker_scope"])
 	assert.Equal(t, "complaint_rate", p["breaker_cause"])
 
-	f.setFail(reason.NewError(reason.SendingPaused, "", map[string]string{"breaker_scope": "<b>x</b>"}))
+	core.setFail(reason.NewError(reason.SendingPaused, "", map[string]string{"breaker_scope": "<b>x</b>"}))
 	w = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1"})
 	assert.NotContains(t, decode(t, w), "breaker_scope", "only code-shaped values are copied")
 }

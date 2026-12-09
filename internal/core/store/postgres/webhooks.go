@@ -67,35 +67,35 @@ func toDelivery(r *storedb.WebhookDelivery) model.WebhookDelivery {
 // advisory lock, held until the transaction ends, makes the count and the
 // insert atomic against concurrent creates. A missing organization fails
 // the foreign key and is reported as not found.
-func (v *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e model.WebhookEndpoint) error {
+func (v *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, endpoint model.WebhookEndpoint) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if err := model.CheckWebhookEndpoint(orgID, &e); err != nil {
+	if err := model.CheckWebhookEndpoint(orgID, &endpoint); err != nil {
 		return err
 	}
-	org, id, err := endpointKey(orgID, e.ID)
+	org, id, err := endpointKey(orgID, endpoint.ID)
 	if err != nil {
 		return model.Invalid("id", "malformed endpoint id")
 	}
-	events := make([]string, len(e.Events))
-	for i, t := range e.Events {
+	events := make([]string, len(endpoint.Events))
+	for i, t := range endpoint.Events {
 		events[i] = string(t)
 	}
-	return v.tenantCall(ctx, "create webhook endpoint", orgID, true, func(q *storedb.Queries) error {
-		if err := q.LockOrgWebhookEndpoints(ctx, "concord.webhook_endpoints:"+org.String()); err != nil {
+	return v.tenantCall(ctx, "create webhook endpoint", orgID, true, func(queries *storedb.Queries) error {
+		if err := queries.LockOrgWebhookEndpoints(ctx, "concord.webhook_endpoints:"+org.String()); err != nil {
 			return fmt.Errorf("lock: %w", err)
 		}
-		n, err := q.CountWebhookEndpoints(ctx, org)
+		n, err := queries.CountWebhookEndpoints(ctx, org)
 		if err != nil {
 			return fmt.Errorf("count: %w", err)
 		}
 		if n >= ports.MaxWebhookEndpoints {
 			return model.TooManyWebhookEndpoints(ports.MaxWebhookEndpoints)
 		}
-		return q.CreateWebhookEndpoint(ctx, storedb.CreateWebhookEndpointParams{
-			ID: id, OrgID: org, Url: e.URL, Events: events, SigningSecretEnc: e.SecretSealed, IsActive: e.Active,
-			DisabledReason: nullString(e.DisabledReason), FailingSince: nullTime(e.FailingSince), CreatedAt: e.CreatedAt,
+		return queries.CreateWebhookEndpoint(ctx, storedb.CreateWebhookEndpointParams{
+			ID: id, OrgID: org, Url: endpoint.URL, Events: events, SigningSecretEnc: endpoint.SecretSealed, IsActive: endpoint.Active,
+			DisabledReason: nullString(endpoint.DisabledReason), FailingSince: nullTime(endpoint.FailingSince), CreatedAt: endpoint.CreatedAt,
 		})
 	})
 }
@@ -200,8 +200,8 @@ func (v *view) DeleteWebhookEndpoint(ctx context.Context, orgID model.OrgID, id 
 
 // RecordWebhookEndpointHealth implements ports.WebhookStore in one
 // statement, so concurrent attempts cannot lose an update.
-func (v *view) RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID, ok bool, at time.Time, disableAfter time.Duration, reason string) (model.WebhookEndpoint, error) {
-	if disableAfter <= 0 || at.IsZero() {
+func (v *view) RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID, ok bool, checkedAt time.Time, disableAfter time.Duration, reason string) (model.WebhookEndpoint, error) {
+	if disableAfter <= 0 || checkedAt.IsZero() {
 		return model.WebhookEndpoint{}, model.Invalid("health", "disable_after must be positive and at set")
 	}
 	org, ep, err := endpointKey(orgID, id)
@@ -211,7 +211,7 @@ func (v *view) RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgI
 	var row storedb.WebhookEndpoint
 	err = v.tenantCall(ctx, "record webhook endpoint health", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.RecordWebhookEndpointHealth(ctx, storedb.RecordWebhookEndpointHealthParams{
-			Reason: reason, OrgID: org, Ok: ok, At: at, ID: ep,
+			Reason: reason, OrgID: org, Ok: ok, At: checkedAt, ID: ep,
 			DisableAfter: pgtype.Interval{Microseconds: disableAfter.Microseconds(), Valid: true},
 		})
 		return err
@@ -242,47 +242,47 @@ func (v *view) EnableWebhookEndpoint(ctx context.Context, orgID model.OrgID, id 
 // EnqueueWebhookDeliveries implements ports.WebhookStore: every endpoint is
 // checked in orgID, then one batch inserts every row (atomic behind the
 // call's transaction or savepoint).
-func (v *view) EnqueueWebhookDeliveries(ctx context.Context, orgID model.OrgID, ds []model.WebhookDelivery) error {
+func (v *view) EnqueueWebhookDeliveries(ctx context.Context, orgID model.OrgID, deliveries []model.WebhookDelivery) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if len(ds) > ports.MaxWebhookDeliveriesPerEnqueue {
+	if len(deliveries) > ports.MaxWebhookDeliveriesPerEnqueue {
 		return model.Invalid("deliveries", fmt.Sprintf("at most %d deliveries per call", ports.MaxWebhookDeliveriesPerEnqueue))
 	}
-	if len(ds) == 0 {
+	if len(deliveries) == 0 {
 		return v.live(ctx)
 	}
 	org, err := orgParam(orgID)
 	if err != nil {
 		return err
 	}
-	params := make([]storedb.InsertWebhookDeliveryParams, len(ds))
+	params := make([]storedb.InsertWebhookDeliveryParams, len(deliveries))
 	seen := map[uuid.UUID]struct{}{}
 	endpoints := make([]uuid.UUID, 0, 1)
-	for i := range ds {
-		d := &ds[i]
-		if err := model.CheckWebhookDelivery(orgID, d, isJSONObject); err != nil {
+	for i := range deliveries {
+		delivery := &deliveries[i]
+		if err := model.CheckWebhookDelivery(orgID, delivery, isJSONObject); err != nil {
 			return err
 		}
-		id, err := fromModel(d.ID.UUID())
+		id, err := fromModel(delivery.ID.UUID())
 		if err != nil {
 			return model.Invalid("id", "malformed delivery id")
 		}
-		ev, err := fromModel(d.EventID.UUID())
+		eventUUID, err := fromModel(delivery.EventID.UUID())
 		if err != nil {
 			return model.Invalid("event_id", "malformed event id")
 		}
-		ep, err := fromModel(d.EndpointID.UUID())
+		endpointUUID, err := fromModel(delivery.EndpointID.UUID())
 		if err != nil {
 			return notFound("webhook endpoint")
 		}
-		if _, ok := seen[ep]; !ok {
-			seen[ep] = struct{}{}
-			endpoints = append(endpoints, ep)
+		if _, ok := seen[endpointUUID]; !ok {
+			seen[endpointUUID] = struct{}{}
+			endpoints = append(endpoints, endpointUUID)
 		}
 		params[i] = storedb.InsertWebhookDeliveryParams{
-			ID: id, OrgID: org, EndpointID: ep, EventID: ev, EventType: string(d.EventType),
-			PayloadJson: d.Payload, NextRetryAt: nullTime(d.NextRetryAt), CreatedAt: d.CreatedAt,
+			ID: id, OrgID: org, EndpointID: endpointUUID, EventID: eventUUID, EventType: string(delivery.EventType),
+			PayloadJson: delivery.Payload, NextRetryAt: nullTime(delivery.NextRetryAt), CreatedAt: delivery.CreatedAt,
 		}
 	}
 	return v.tenantCall(ctx, "enqueue webhook deliveries", orgID, true, func(q *storedb.Queries) error {
@@ -316,7 +316,7 @@ func (v *view) GetWebhookDelivery(ctx context.Context, orgID model.OrgID, id mod
 
 // ListWebhookDeliveries implements ports.WebhookStore.
 func (v *view) ListWebhookDeliveries(ctx context.Context, orgID model.OrgID, endpointID model.WebhookEndpointID, page model.PageRequest) (model.Page[model.WebhookDelivery], error) {
-	org, ep, err := endpointKey(orgID, endpointID)
+	org, endpointUUID, err := endpointKey(orgID, endpointID)
 	if err != nil {
 		return model.Page[model.WebhookDelivery]{}, err
 	}
@@ -326,7 +326,7 @@ func (v *view) ListWebhookDeliveries(ctx context.Context, orgID model.OrgID, end
 	}
 	var rows []storedb.WebhookDelivery
 	err = v.tenantCall(ctx, "list webhook deliveries", orgID, false, func(q *storedb.Queries) error {
-		n, err := q.CountWebhookEndpointsByID(ctx, storedb.CountWebhookEndpointsByIDParams{OrgID: org, Ids: []uuid.UUID{ep}})
+		n, err := q.CountWebhookEndpointsByID(ctx, storedb.CountWebhookEndpointsByIDParams{OrgID: org, Ids: []uuid.UUID{endpointUUID}})
 		if err != nil {
 			return fmt.Errorf("endpoint exists: %w", err)
 		}
@@ -334,7 +334,7 @@ func (v *view) ListWebhookDeliveries(ctx context.Context, orgID model.OrgID, end
 			return notFound("webhook endpoint")
 		}
 		rows, err = q.ListWebhookDeliveries(ctx, storedb.ListWebhookDeliveriesParams{
-			OrgID: org, EndpointID: ep, BeforeCreatedAt: start.at, BeforeID: start.id, RowLimit: pageLimit(page),
+			OrgID: org, EndpointID: endpointUUID, BeforeCreatedAt: start.at, BeforeID: start.id, RowLimit: pageLimit(page),
 		})
 		return err
 	})
@@ -380,7 +380,7 @@ func (v *view) CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, i
 	if err := model.CheckWebhookResult(res); err != nil {
 		return model.WebhookDelivery{}, err
 	}
-	org, d, err := deliveryKey(orgID, id)
+	org, deliveryUUID, err := deliveryKey(orgID, id)
 	if err != nil {
 		return model.WebhookDelivery{}, err
 	}
@@ -391,7 +391,7 @@ func (v *view) CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, i
 	var row storedb.WebhookDelivery
 	err = v.tenantCall(ctx, "complete webhook delivery", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.CompleteWebhookDelivery(ctx, storedb.CompleteWebhookDeliveryParams{
-			Status: string(res.Status), LastHttpCode: nullCode(res.HTTPCode), NextRetryAt: next, OrgID: org, ID: d,
+			Status: string(res.Status), LastHttpCode: nullCode(res.HTTPCode), NextRetryAt: next, OrgID: org, ID: deliveryUUID,
 			Attempts: int64(res.Attempt),
 		})
 		return err

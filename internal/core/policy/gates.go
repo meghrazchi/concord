@@ -26,27 +26,27 @@ type BindingGate struct {
 func (BindingGate) Name() string { return "binding" }
 
 // Check implements Gate.
-func (g BindingGate) Check(ctx context.Context, e *Evaluation) error {
-	p := e.Input.Principal
-	if p.AllowedFrom != "" {
-		allowed, err := model.NormalizeEmail(p.AllowedFrom)
-		if err != nil || !strings.EqualFold(allowed, e.Input.From) ||
-			(e.Input.EnvelopeFrom != "" && !strings.EqualFold(allowed, e.Input.EnvelopeFrom)) {
+func (g BindingGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	principal := evaluation.Input.Principal
+	if principal.AllowedFrom != "" {
+		allowed, err := model.NormalizeEmail(principal.AllowedFrom)
+		if err != nil || !strings.EqualFold(allowed, evaluation.Input.From) ||
+			(evaluation.Input.EnvelopeFrom != "" && !strings.EqualFold(allowed, evaluation.Input.EnvelopeFrom)) {
 			return reject(reason.UnauthorizedScope, "this key may only send from its allowed sender address")
 		}
 	}
-	if p.DomainID == "" {
+	if principal.DomainID == "" {
 		return nil
 	}
-	d, err := g.Domains.GetDomain(ctx, p.OrgID, p.DomainID)
+	domain, err := g.Domains.GetDomain(ctx, principal.OrgID, principal.DomainID)
 	switch {
 	case errors.Is(err, model.ErrNotFound):
 		return reject(reason.UnauthorizedScope, "the domain this key is bound to no longer exists")
 	case err != nil:
 		return unavailable("bound domain", err)
 	}
-	if !aligned(e.Input.From, d.Name) || (e.Input.EnvelopeFrom != "" && !aligned(e.Input.EnvelopeFrom, d.Name)) {
-		return reject(reason.UnauthorizedScope, "this key may only send from "+d.Name)
+	if !aligned(evaluation.Input.From, domain.Name) || (evaluation.Input.EnvelopeFrom != "" && !aligned(evaluation.Input.EnvelopeFrom, domain.Name)) {
+		return reject(reason.UnauthorizedScope, "this key may only send from "+domain.Name)
 	}
 	return nil
 }
@@ -62,22 +62,22 @@ type DomainGate struct {
 func (DomainGate) Name() string { return "domain" }
 
 // Check implements Gate.
-func (g DomainGate) Check(ctx context.Context, e *Evaluation) error {
-	name := model.EmailDomain(e.Input.From)
+func (g DomainGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	name := model.EmailDomain(evaluation.Input.From)
 	for candidate := name; strings.Contains(candidate, "."); {
-		d, err := g.Domains.GetDomainByName(ctx, e.Input.Principal.OrgID, candidate)
+		domain, err := g.Domains.GetDomainByName(ctx, evaluation.Input.Principal.OrgID, candidate)
 		switch {
 		case err == nil:
-			if !d.Status.CanSend() {
-				return reject(reason.DomainNotVerified, "domain "+d.Name+" is "+string(d.Status)+
+			if !domain.Status.CanSend() {
+				return reject(reason.DomainNotVerified, "domain "+domain.Name+" is "+string(domain.Status)+
 					"; publish its DNS records and verify it before sending")
 			}
-			if d.Status == model.DomainDegradedDNS {
-				if err := g.degraded(ctx, e, d); err != nil {
+			if domain.Status == model.DomainDegradedDNS {
+				if err := g.degraded(ctx, evaluation, domain); err != nil {
 					return err
 				}
 			}
-			e.Domain = d
+			evaluation.Domain = domain
 			return nil
 		case !errors.Is(err, model.ErrNotFound):
 			return unavailable("domain lookup", err)
@@ -99,8 +99,8 @@ var blockingPurposes = []model.DNSRecordPurpose{model.DNSDKIM, model.DNSReturnPa
 // wrong. A temporary lookup error (or a check that never ran) says nothing
 // about the record: like the reconciler, which never degrades a domain on
 // one, the gate does not refuse on it.
-func definitiveFailure(s model.DNSCheckStatus) bool {
-	return s == model.DNSCheckMissing || s == model.DNSCheckMismatch
+func definitiveFailure(status model.DNSCheckStatus) bool {
+	return status == model.DNSCheckMissing || status == model.DNSCheckMismatch
 }
 
 // degraded applies gate 2 to a degraded_dns domain from its last stored
@@ -109,30 +109,30 @@ func definitiveFailure(s model.DNSCheckStatus) bool {
 // when the domain last became active, and a resolver hiccup on our side
 // must not turn into a permanent 550). It fails closed when no check of a
 // blocking purpose was ever stored.
-func (g DomainGate) degraded(ctx context.Context, e *Evaluation, d model.Domain) error {
-	checks, err := g.Domains.ListDNSChecks(ctx, e.Input.Principal.OrgID, d.ID)
+func (g DomainGate) degraded(ctx context.Context, evaluation *Evaluation, domain model.Domain) error {
+	checks, err := g.Domains.ListDNSChecks(ctx, evaluation.Input.Principal.OrgID, domain.ID)
 	if err != nil {
 		return unavailable("domain checks", err)
 	}
 	for _, purpose := range blockingPurposes {
 		found := false
 		for i := range checks {
-			c := &checks[i]
-			if c.Record.Purpose != purpose || !c.Record.Required {
+			check := &checks[i]
+			if check.Record.Purpose != purpose || !check.Record.Required {
 				continue
 			}
 			found = true
-			if definitiveFailure(c.Status) {
-				return reject(reason.DomainNotVerified, "domain "+d.Name+" fails its "+string(purpose)+
-					" DNS check ("+string(c.Status)+" at "+c.Record.Name+"); fix the record and verify the domain before sending")
+			if definitiveFailure(check.Status) {
+				return reject(reason.DomainNotVerified, "domain "+domain.Name+" fails its "+string(purpose)+
+					" DNS check ("+string(check.Status)+" at "+check.Record.Name+"); fix the record and verify the domain before sending")
 			}
 		}
 		if !found {
-			return reject(reason.DomainNotVerified, "domain "+d.Name+" has no verified "+string(purpose)+
+			return reject(reason.DomainNotVerified, "domain "+domain.Name+" has no verified "+string(purpose)+
 				" DNS record; verify the domain before sending")
 		}
 	}
-	e.Warn(WarnDomainDNSDegraded)
+	evaluation.Warn(WarnDomainDNSDegraded)
 	return nil
 }
 
@@ -144,12 +144,12 @@ type AlignmentGate struct{}
 func (AlignmentGate) Name() string { return "alignment" }
 
 // Check implements Gate.
-func (AlignmentGate) Check(_ context.Context, e *Evaluation) error {
-	if !aligned(e.Input.From, e.Domain.Name) {
+func (AlignmentGate) Check(_ context.Context, evaluation *Evaluation) error {
+	if !aligned(evaluation.Input.From, evaluation.Domain.Name) {
 		return reject(reason.DomainNotAligned, "the From address is not aligned with the sending domain")
 	}
-	if e.Input.EnvelopeFrom != "" && !aligned(e.Input.EnvelopeFrom, e.Domain.Name) {
-		return reject(reason.DomainNotAligned, "the envelope sender is not aligned with the From domain "+e.Domain.Name)
+	if evaluation.Input.EnvelopeFrom != "" && !aligned(evaluation.Input.EnvelopeFrom, evaluation.Domain.Name) {
+		return reject(reason.DomainNotAligned, "the envelope sender is not aligned with the From domain "+evaluation.Domain.Name)
 	}
 	return nil
 }
@@ -161,9 +161,9 @@ type ScopeGate struct{}
 func (ScopeGate) Name() string { return "scope" }
 
 // Check implements Gate.
-func (ScopeGate) Check(_ context.Context, e *Evaluation) error {
-	if s := model.StreamScope(e.Input.Stream); !e.Input.Principal.HasScope(s) {
-		return reject(reason.UnauthorizedScope, "sending on the "+string(e.Input.Stream)+" stream requires the "+string(s)+" scope")
+func (ScopeGate) Check(_ context.Context, evaluation *Evaluation) error {
+	if s := model.StreamScope(evaluation.Input.Stream); !evaluation.Input.Principal.HasScope(s) {
+		return reject(reason.UnauthorizedScope, "sending on the "+string(evaluation.Input.Stream)+" stream requires the "+string(s)+" scope")
 	}
 	return nil
 }
@@ -189,12 +189,12 @@ type ComplianceGate struct {
 func (ComplianceGate) Name() string { return "compliance" }
 
 // Check implements Gate.
-func (g ComplianceGate) Check(_ context.Context, e *Evaluation) error {
-	if e.Input.Stream != model.StreamMarketing {
+func (g ComplianceGate) Check(_ context.Context, evaluation *Evaluation) error {
+	if evaluation.Input.Stream != model.StreamMarketing {
 		return nil
 	}
-	list := strings.TrimSpace(e.Input.ListUnsubscribe)
-	post := strings.TrimSpace(e.Input.ListUnsubscribePost)
+	list := strings.TrimSpace(evaluation.Input.ListUnsubscribe)
+	post := strings.TrimSpace(evaluation.Input.ListUnsubscribePost)
 	switch {
 	case list != "" && post == OneClickValue:
 		return nil
@@ -215,13 +215,13 @@ type SuppressionGate struct {
 func (SuppressionGate) Name() string { return "suppression" }
 
 // Check implements Gate.
-func (g SuppressionGate) Check(ctx context.Context, e *Evaluation) error {
-	found, err := g.Suppressions.FindSuppressions(ctx, e.Input.Principal.OrgID, e.Accepted(), e.Input.Stream)
+func (g SuppressionGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	found, err := g.Suppressions.FindSuppressions(ctx, evaluation.Input.Principal.OrgID, evaluation.Accepted(), evaluation.Input.Stream)
 	if err != nil {
 		return unavailable("suppression lookup", err)
 	}
 	for email := range found {
-		e.Refuse(email, reason.Suppressed)
+		evaluation.Refuse(email, reason.Suppressed)
 	}
 	return nil
 }
@@ -232,21 +232,21 @@ func (g SuppressionGate) Check(ctx context.Context, e *Evaluation) error {
 // fails, and a limiter call that times out may still have consumed on the
 // server. Both over-count, which fails closed; checking every limit in one
 // call that consumes only if all allow is the follow-up of ADR-031.
-func consume(ctx context.Context, l ports.RateLimiter, key string, limit ports.RateLimit, n int, r reason.Reason, what string) error {
+func consume(ctx context.Context, limiter ports.RateLimiter, key string, limit ports.RateLimit, n int, refusal reason.Reason, what string) error {
 	if limit.Limit <= 0 || n > limit.Limit {
-		return reject(r, "this message has more recipients than the "+what+" allows ("+strconv.Itoa(max(limit.Limit, 0))+")")
+		return reject(refusal, "this message has more recipients than the "+what+" allows ("+strconv.Itoa(max(limit.Limit, 0))+")")
 	}
-	d, err := l.Allow(ctx, key, limit, n)
+	decision, err := limiter.Allow(ctx, key, limit, n)
 	if err != nil {
 		return unavailable("rate limiter", err)
 	}
-	if d.Allowed {
+	if decision.Allowed {
 		return nil
 	}
 	return &model.RejectionError{
-		Reason:   r,
-		Message:  "the " + what + " is exhausted; retry after " + retryAfter(d.RetryAfter) + " seconds",
-		Metadata: map[string]string{"retry_after": retryAfter(d.RetryAfter)},
+		Reason:   refusal,
+		Message:  "the " + what + " is exhausted; retry after " + retryAfter(decision.RetryAfter) + " seconds",
+		Metadata: map[string]string{"retry_after": retryAfter(decision.RetryAfter)},
 	}
 }
 
@@ -263,9 +263,9 @@ type HourlyRateGate struct {
 func (HourlyRateGate) Name() string { return "hourly_rate" }
 
 // Check implements Gate.
-func (g HourlyRateGate) Check(ctx context.Context, e *Evaluation) error {
-	return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":send:hour",
-		ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, len(e.Accepted()), reason.RateLimited, "hourly send rate")
+func (g HourlyRateGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	return consume(ctx, g.Limiter, "org:"+string(evaluation.Organization.ID)+":send:hour",
+		ports.RateLimit{Limit: g.HourlyLimit, Window: time.Hour}, len(evaluation.Accepted()), reason.RateLimited, "hourly send rate")
 }
 
 // DailyQuotaGate enforces the organization's daily quota
@@ -279,9 +279,9 @@ type DailyQuotaGate struct {
 func (DailyQuotaGate) Name() string { return "daily_quota" }
 
 // Check implements Gate.
-func (g DailyQuotaGate) Check(ctx context.Context, e *Evaluation) error {
-	return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":send:day",
-		ports.RateLimit{Limit: e.Organization.DailySendQuota, Window: 24 * time.Hour}, len(e.Accepted()),
+func (g DailyQuotaGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	return consume(ctx, g.Limiter, "org:"+string(evaluation.Organization.ID)+":send:day",
+		ports.RateLimit{Limit: evaluation.Organization.DailySendQuota, Window: 24 * time.Hour}, len(evaluation.Accepted()),
 		reason.QuotaExceeded, "daily send quota")
 }
 
@@ -298,13 +298,13 @@ type MCPBudgetGate struct {
 func (MCPBudgetGate) Name() string { return "mcp_budget" }
 
 // Check implements Gate.
-func (g MCPBudgetGate) Check(ctx context.Context, e *Evaluation) error {
-	p := e.Input.Principal
+func (g MCPBudgetGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	p := evaluation.Input.Principal
 	if p.Kind != model.CredentialMCP {
 		return nil
 	}
 	return consume(ctx, g.Limiter, "org:"+string(p.OrgID)+":cred:"+p.ActorID()+":mcp:hour",
-		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(e.Accepted()), reason.QuotaExceeded, "MCP send budget")
+		ports.RateLimit{Limit: g.Budget, Window: time.Hour}, len(evaluation.Accepted()), reason.QuotaExceeded, "MCP send budget")
 }
 
 // TrustTierGate refuses organizations whose trust tier is suspended. It
@@ -315,8 +315,8 @@ type TrustTierGate struct{}
 func (TrustTierGate) Name() string { return "trust_tier" }
 
 // Check implements Gate.
-func (TrustTierGate) Check(_ context.Context, e *Evaluation) error {
-	if e.Organization.TrustTier == model.TrustSuspended {
+func (TrustTierGate) Check(_ context.Context, evaluation *Evaluation) error {
+	if evaluation.Organization.TrustTier == model.TrustSuspended {
 		return reject(reason.SendingPaused, "sending is suspended for this organization; contact support")
 	}
 	return nil
@@ -335,12 +335,12 @@ type ProbationGate struct {
 func (ProbationGate) Name() string { return "probation" }
 
 // Check implements Gate.
-func (g ProbationGate) Check(ctx context.Context, e *Evaluation) error {
-	if e.Organization.TrustTier != model.TrustProbation {
+func (g ProbationGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	if evaluation.Organization.TrustTier != model.TrustProbation {
 		return nil
 	}
-	return consume(ctx, g.Limiter, "org:"+string(e.Organization.ID)+":probation:day",
-		ports.RateLimit{Limit: g.DailyCap, Window: 24 * time.Hour}, len(e.Accepted()),
+	return consume(ctx, g.Limiter, "org:"+string(evaluation.Organization.ID)+":probation:day",
+		ports.RateLimit{Limit: g.DailyCap, Window: 24 * time.Hour}, len(evaluation.Accepted()),
 		reason.QuotaExceeded, "probation daily cap")
 }
 
@@ -354,8 +354,8 @@ type ScanGate struct {
 func (ScanGate) Name() string { return "scan" }
 
 // Check implements Gate.
-func (g ScanGate) Check(ctx context.Context, e *Evaluation) error {
-	res, err := g.Scanner.Scan(ctx, bytes.NewReader(e.Input.Content))
+func (g ScanGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	res, err := g.Scanner.Scan(ctx, bytes.NewReader(evaluation.Input.Content))
 	if err != nil {
 		return unavailable("scanner", err)
 	}

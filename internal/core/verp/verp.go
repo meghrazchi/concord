@@ -108,22 +108,22 @@ func mac(secret, payload []byte) []byte {
 // LocalPart returns the VERP local part of t. Errors: model.ErrInvalid for
 // a malformed organization or message ID or a recipient position outside
 // [0, MaxRecipients).
-func (c *Codec) LocalPart(t Token) (string, error) {
-	org, err := t.OrgID.UUID()
+func (c *Codec) LocalPart(token Token) (string, error) {
+	org, err := token.OrgID.UUID()
 	if err != nil {
 		return "", err //nolint:wrapcheck // already a model validation error
 	}
-	msg, err := t.MessageID.UUID()
+	msg, err := token.MessageID.UUID()
 	if err != nil {
 		return "", err //nolint:wrapcheck // already a model validation error
 	}
-	if t.Recipient < 0 || t.Recipient >= MaxRecipients {
+	if token.Recipient < 0 || token.Recipient >= MaxRecipients {
 		return "", model.Invalid("recipient", "position out of range")
 	}
 	buf := make([]byte, 0, tokenBytes)
 	buf = append(buf, org[:]...)
 	buf = append(buf, msg[:]...)
-	buf = append(buf, byte(t.Recipient))
+	buf = append(buf, byte(token.Recipient))
 	buf = append(buf, mac(c.secrets[0], buf)...)
 	return Prefix + encoding.EncodeToString(buf), nil
 }

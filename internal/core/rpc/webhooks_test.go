@@ -16,25 +16,25 @@ import (
 
 func TestWebhookRoundTrip(t *testing.T) {
 	t.Parallel()
-	s := newIdentStack(t)
+	stack := newIdentStack(t)
 	ctx := t.Context()
 
-	created, err := s.webhooks.CreateWebhookEndpoint(ctx, identAuthed(s.adminA, &corev1.CreateWebhookEndpointRequest{
+	created, err := stack.webhooks.CreateWebhookEndpoint(ctx, identAuthed(stack.adminA, &corev1.CreateWebhookEndpointRequest{
 		Url: "https://hooks.acme.example/concord", Events: []string{"email.delivered", "domain.verified"}, IdempotencyKey: "w1",
 	}))
 	require.NoError(t, err)
-	ep := created.Msg.GetEndpoint()
+	endpoint := created.Msg.GetEndpoint()
 	assert.Regexp(t, `^whsec_`, created.Msg.GetSigningSecret())
-	assert.Equal(t, []string{"email.delivered", "domain.verified"}, ep.GetEvents())
-	assert.True(t, ep.GetActive())
-	assert.NotNil(t, ep.GetCreateTime())
-	assert.Nil(t, ep.GetFailingSinceTime())
+	assert.Equal(t, []string{"email.delivered", "domain.verified"}, endpoint.GetEvents())
+	assert.True(t, endpoint.GetActive())
+	assert.NotNil(t, endpoint.GetCreateTime())
+	assert.Nil(t, endpoint.GetFailingSinceTime())
 
-	list, err := s.webhooks.ListWebhookEndpoints(ctx, identAuthed(s.adminA, &corev1.ListWebhookEndpointsRequest{Page: &corev1.PageRequest{PageSize: 10}}))
+	list, err := stack.webhooks.ListWebhookEndpoints(ctx, identAuthed(stack.adminA, &corev1.ListWebhookEndpointsRequest{Page: &corev1.PageRequest{PageSize: 10}}))
 	require.NoError(t, err)
 	require.Len(t, list.Msg.GetEndpoints(), 1)
-	assert.Equal(t, ep.GetId(), list.Msg.GetEndpoints()[0].GetId())
-	other, err := s.webhooks.ListWebhookEndpoints(ctx, identAuthed(s.adminB, &corev1.ListWebhookEndpointsRequest{}))
+	assert.Equal(t, endpoint.GetId(), list.Msg.GetEndpoints()[0].GetId())
+	other, err := stack.webhooks.ListWebhookEndpoints(ctx, identAuthed(stack.adminB, &corev1.ListWebhookEndpointsRequest{}))
 	require.NoError(t, err)
 	assert.Empty(t, other.Msg.GetEndpoints())
 
@@ -43,47 +43,47 @@ func TestWebhookRoundTrip(t *testing.T) {
 	ids := idgen.New(clk)
 	u, err := ids.NewUUID()
 	require.NoError(t, err)
-	require.NoError(t, webhook.NewFanout(ids, clk).Publish(ctx, s.store.Stores(), s.orgA, []model.OrgEvent{{
+	require.NoError(t, webhook.NewFanout(ids, clk).Publish(ctx, stack.store.Stores(), stack.orgA, []model.OrgEvent{{
 		ID: model.NewEventID(u), Type: model.WebhookDomainVerified, OccurredAt: identEpoch,
 	}}))
-	dels, err := s.webhooks.ListWebhookDeliveries(ctx, identAuthed(s.adminA, &corev1.ListWebhookDeliveriesRequest{EndpointId: ep.GetId()}))
+	dels, err := stack.webhooks.ListWebhookDeliveries(ctx, identAuthed(stack.adminA, &corev1.ListWebhookDeliveriesRequest{EndpointId: endpoint.GetId()}))
 	require.NoError(t, err)
 	require.Len(t, dels.Msg.GetDeliveries(), 1)
-	d := dels.Msg.GetDeliveries()[0]
-	assert.Equal(t, corev1.WebhookDeliveryStatus_WEBHOOK_DELIVERY_STATUS_PENDING, d.GetStatus())
-	assert.Equal(t, "domain.verified", d.GetEventType())
-	assert.NotNil(t, d.GetNextRetryTime())
+	delivery := dels.Msg.GetDeliveries()[0]
+	assert.Equal(t, corev1.WebhookDeliveryStatus_WEBHOOK_DELIVERY_STATUS_PENDING, delivery.GetStatus())
+	assert.Equal(t, "domain.verified", delivery.GetEventType())
+	assert.NotNil(t, delivery.GetNextRetryTime())
 
-	rep, err := s.webhooks.ReplayWebhookDelivery(ctx, identAuthed(s.adminA, &corev1.ReplayWebhookDeliveryRequest{DeliveryId: d.GetId(), IdempotencyKey: "r1"}))
+	rep, err := stack.webhooks.ReplayWebhookDelivery(ctx, identAuthed(stack.adminA, &corev1.ReplayWebhookDeliveryRequest{DeliveryId: delivery.GetId(), IdempotencyKey: "r1"}))
 	require.NoError(t, err)
-	assert.Equal(t, d.GetEventId(), rep.Msg.GetDelivery().GetEventId())
-	assert.NotEqual(t, d.GetId(), rep.Msg.GetDelivery().GetId())
+	assert.Equal(t, delivery.GetEventId(), rep.Msg.GetDelivery().GetEventId())
+	assert.NotEqual(t, delivery.GetId(), rep.Msg.GetDelivery().GetId())
 
 	// Errors map to stable reasons.
-	_, err = s.webhooks.CreateWebhookEndpoint(ctx, identAuthed(s.adminA, &corev1.CreateWebhookEndpointRequest{
+	_, err = stack.webhooks.CreateWebhookEndpoint(ctx, identAuthed(stack.adminA, &corev1.CreateWebhookEndpointRequest{
 		Url: "https://127.0.0.1/", Events: []string{"email.sent"}, IdempotencyKey: "w2",
 	}))
 	identRequireReason(t, err, reason.InvalidArgument)
-	_, err = s.webhooks.ListWebhookEndpoints(ctx, identAuthed("", &corev1.ListWebhookEndpointsRequest{}))
+	_, err = stack.webhooks.ListWebhookEndpoints(ctx, identAuthed("", &corev1.ListWebhookEndpointsRequest{}))
 	identRequireReason(t, err, reason.Unauthenticated)
-	readOnly, _ := s.createKey(s.adminA, "webhook:read")
-	_, err = s.webhooks.DeleteWebhookEndpoint(ctx, identAuthed(readOnly, &corev1.DeleteWebhookEndpointRequest{EndpointId: ep.GetId()}))
+	readOnly, _ := stack.createKey(stack.adminA, "webhook:read")
+	_, err = stack.webhooks.DeleteWebhookEndpoint(ctx, identAuthed(readOnly, &corev1.DeleteWebhookEndpointRequest{EndpointId: endpoint.GetId()}))
 	identRequireReason(t, err, reason.UnauthorizedScope)
-	_, err = s.webhooks.CreateWebhookEndpoint(ctx, identAuthed(readOnly, &corev1.CreateWebhookEndpointRequest{}))
+	_, err = stack.webhooks.CreateWebhookEndpoint(ctx, identAuthed(readOnly, &corev1.CreateWebhookEndpointRequest{}))
 	identRequireReason(t, err, reason.UnauthorizedScope)
-	_, err = s.webhooks.ReplayWebhookDelivery(ctx, identAuthed(readOnly, &corev1.ReplayWebhookDeliveryRequest{}))
+	_, err = stack.webhooks.ReplayWebhookDelivery(ctx, identAuthed(readOnly, &corev1.ReplayWebhookDeliveryRequest{}))
 	identRequireReason(t, err, reason.UnauthorizedScope)
-	_, err = s.webhooks.ReplayWebhookDelivery(ctx, identAuthed(s.adminB, &corev1.ReplayWebhookDeliveryRequest{DeliveryId: d.GetId(), IdempotencyKey: "r2"}))
+	_, err = stack.webhooks.ReplayWebhookDelivery(ctx, identAuthed(stack.adminB, &corev1.ReplayWebhookDeliveryRequest{DeliveryId: delivery.GetId(), IdempotencyKey: "r2"}))
 	identRequireReason(t, err, reason.NotFound)
-	_, err = s.webhooks.ListWebhookDeliveries(ctx, identAuthed(s.adminA, &corev1.ListWebhookDeliveriesRequest{EndpointId: "bad"}))
+	_, err = stack.webhooks.ListWebhookDeliveries(ctx, identAuthed(stack.adminA, &corev1.ListWebhookDeliveriesRequest{EndpointId: "bad"}))
 	identRequireReason(t, err, reason.InvalidArgument)
-	_, err = s.webhooks.ListWebhookDeliveries(ctx, identAuthed("", &corev1.ListWebhookDeliveriesRequest{}))
+	_, err = stack.webhooks.ListWebhookDeliveries(ctx, identAuthed("", &corev1.ListWebhookDeliveriesRequest{}))
 	identRequireReason(t, err, reason.Unauthenticated)
-	_, err = s.webhooks.ListWebhookEndpoints(ctx, identAuthed(s.adminA, &corev1.ListWebhookEndpointsRequest{Page: &corev1.PageRequest{PageToken: "%%%"}}))
+	_, err = stack.webhooks.ListWebhookEndpoints(ctx, identAuthed(stack.adminA, &corev1.ListWebhookEndpointsRequest{Page: &corev1.PageRequest{PageToken: "%%%"}}))
 	identRequireReason(t, err, reason.InvalidArgument)
 
-	_, err = s.webhooks.DeleteWebhookEndpoint(ctx, identAuthed(s.adminA, &corev1.DeleteWebhookEndpointRequest{EndpointId: ep.GetId()}))
+	_, err = stack.webhooks.DeleteWebhookEndpoint(ctx, identAuthed(stack.adminA, &corev1.DeleteWebhookEndpointRequest{EndpointId: endpoint.GetId()}))
 	require.NoError(t, err)
-	_, err = s.webhooks.DeleteWebhookEndpoint(ctx, identAuthed(s.adminA, &corev1.DeleteWebhookEndpointRequest{EndpointId: ep.GetId()}))
+	_, err = stack.webhooks.DeleteWebhookEndpoint(ctx, identAuthed(stack.adminA, &corev1.DeleteWebhookEndpointRequest{EndpointId: endpoint.GetId()}))
 	identRequireReason(t, err, reason.NotFound)
 }

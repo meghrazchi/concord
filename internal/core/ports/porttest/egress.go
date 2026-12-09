@@ -31,32 +31,32 @@ func RunEgressStoreSuite(t *testing.T, newStore EgressFactory) {
 
 	t.Run("put, update and list", func(t *testing.T) {
 		t.Parallel()
-		s := newStore(t)
+		store := newStore(t)
 		ctx := t.Context()
-		a := ip(t, "203.0.113.20", model.PoolTx, "mta2.concord.test")
-		b := ip(t, "203.0.113.10", model.PoolTx, "mta1.concord.test")
-		c := ip(t, "2001:db8::1", model.PoolMkt, "mta3.concord.test")
-		for _, x := range []*model.EgressIP{&a, &b, &c} {
-			require.NoError(t, s.PutEgressIP(ctx, *x))
+		mta2IP := ip(t, "203.0.113.20", model.PoolTx, "mta2.concord.test")
+		mta1IP := ip(t, "203.0.113.10", model.PoolTx, "mta1.concord.test")
+		mta3IP := ip(t, "2001:db8::1", model.PoolMkt, "mta3.concord.test")
+		for _, x := range []*model.EgressIP{&mta2IP, &mta1IP, &mta3IP} {
+			require.NoError(t, store.PutEgressIP(ctx, *x))
 		}
-		got, err := s.ListEgressIPs(ctx)
+		got, err := store.ListEgressIPs(ctx)
 		require.NoError(t, err)
 		require.Len(t, got, 3)
 		assert.Equal(t, []string{"mta3.concord.test", "mta1.concord.test", "mta2.concord.test"},
 			[]string{got[0].Hostname, got[1].Hostname, got[2].Hostname}, "by pool, then address")
-		assert.Equal(t, c.IP, got[0].IP)
+		assert.Equal(t, mta3IP.IP, got[0].IP)
 		sameTime(t, at(0), got[1].WarmupStartedAt, "warmup start round-trips")
 		sameTime(t, day, got[1].StageDay, "stage day round-trips")
 
-		upd := a
+		upd := mta2IP
 		upd.ID = newUUID(t) // the stored ID wins
 		upd.Status, upd.Pool, upd.WarmupStage = model.EgressPaused, model.PoolProbation, 4
-		require.NoError(t, s.PutEgressIP(ctx, upd))
-		got, err = s.ListEgressIPs(ctx)
+		require.NoError(t, store.PutEgressIP(ctx, upd))
+		got, err = store.ListEgressIPs(ctx)
 		require.NoError(t, err)
 		require.Len(t, got, 3)
-		assert.Equal(t, a.IP, got[1].IP, "mkt, probation, tx")
-		assert.Equal(t, a.ID, got[1].ID)
+		assert.Equal(t, mta2IP.IP, got[1].IP, "mkt, probation, tx")
+		assert.Equal(t, mta2IP.ID, got[1].ID)
 		assert.Equal(t, model.EgressPaused, got[1].Status)
 		assert.Equal(t, model.PoolProbation, got[1].Pool)
 		assert.Equal(t, 4, got[1].WarmupStage)
@@ -80,21 +80,21 @@ func RunEgressStoreSuite(t *testing.T, newStore EgressFactory) {
 
 	t.Run("a day is decided once", func(t *testing.T) {
 		t.Parallel()
-		s := newStore(t)
+		store := newStore(t)
 		ctx := t.Context()
-		x := ip(t, "203.0.113.30", model.PoolMkt, "mta4.concord.test")
-		x.WarmupStage = 2
-		require.NoError(t, s.PutEgressIP(ctx, x))
+		warmingIP := ip(t, "203.0.113.30", model.PoolMkt, "mta4.concord.test")
+		warmingIP.WarmupStage = 2
+		require.NoError(t, store.PutEgressIP(ctx, warmingIP))
 		next := day.AddDate(0, 0, 1)
-		d := model.WarmupDecision{
-			IPID: x.ID, Day: next, FromStage: 2, ToStage: 3, Status: model.EgressWarming,
+		decision := model.WarmupDecision{
+			IPID: warmingIP.ID, Day: next, FromStage: 2, ToStage: 3, Status: model.EgressWarming,
 			Verdict: model.WarmupAdvance, DailyCap: 300, Outcomes: model.OutcomeCounts{Delivered: 200}, DecidedAt: at(60),
 		}
 		var wins atomic.Int32
 		var wg sync.WaitGroup
 		for range 6 {
 			wg.Go(func() {
-				ok, err := s.DecideWarmup(ctx, d)
+				ok, err := store.DecideWarmup(ctx, decision)
 				if err != nil {
 					t.Error(err)
 				}
@@ -106,32 +106,32 @@ func RunEgressStoreSuite(t *testing.T, newStore EgressFactory) {
 		wg.Wait()
 		assert.Equal(t, int32(1), wins.Load())
 
-		got, err := s.ListEgressIPs(ctx)
+		got, err := store.ListEgressIPs(ctx)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, 3, got[0].WarmupStage)
 		sameTime(t, next, got[0].StageDay, "the decided day")
 
-		stale := d
+		stale := decision
 		stale.Day = next.AddDate(0, 0, 1)
-		ok, err := s.DecideWarmup(ctx, stale)
+		ok, err := store.DecideWarmup(ctx, stale)
 		require.NoError(t, err)
 		assert.False(t, ok, "the stage moved since")
 
 		last := model.WarmupDecision{
-			IPID: x.ID, Day: next.AddDate(0, 0, 1), FromStage: 3, ToStage: 4, Status: model.EgressActive,
+			IPID: warmingIP.ID, Day: next.AddDate(0, 0, 1), FromStage: 3, ToStage: 4, Status: model.EgressActive,
 			Verdict: model.WarmupAdvance, DailyCap: 500, DecidedAt: at(120),
 		}
-		ok, err = s.DecideWarmup(ctx, last)
+		ok, err = store.DecideWarmup(ctx, last)
 		require.NoError(t, err)
 		assert.True(t, ok)
-		got, err = s.ListEgressIPs(ctx)
+		got, err = store.ListEgressIPs(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, model.EgressActive, got[0].Status)
 
 		unknown := last
 		unknown.IPID, unknown.Day = newUUID(t), unknown.Day.AddDate(0, 0, 1)
-		ok, err = s.DecideWarmup(ctx, unknown)
+		ok, err = store.DecideWarmup(ctx, unknown)
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})

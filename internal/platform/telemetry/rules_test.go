@@ -99,18 +99,18 @@ func checkHistogram(pos string, call *ast.CallExpr) []violation {
 	var unit string
 	var hasBuckets bool
 	for _, opt := range call.Args[1:] {
-		oc, ok := opt.(*ast.CallExpr)
+		optionCall, ok := opt.(*ast.CallExpr)
 		if !ok {
 			continue
 		}
-		optSel, ok := oc.Fun.(*ast.SelectorExpr)
+		optSel, ok := optionCall.Fun.(*ast.SelectorExpr)
 		if !ok {
 			continue
 		}
 		switch optSel.Sel.Name {
 		case "WithUnit":
-			if len(oc.Args) == 1 {
-				unit, _ = stringLit(oc.Args[0])
+			if len(optionCall.Args) == 1 {
+				unit, _ = stringLit(optionCall.Args[0])
 			}
 		case "WithExplicitBucketBoundaries":
 			hasBuckets = true
@@ -156,14 +156,14 @@ func allowedForSome(key string) bool {
 // call with a literal key, attribute.Key("k").String(…), or a variable or
 // field assigned one of those in the package.
 func attributeKeys(e ast.Expr, index map[string][]string) ([]string, bool) {
-	switch x := e.(type) {
+	switch typedExpr := e.(type) {
 	case *ast.CallExpr:
-		sel, ok := x.Fun.(*ast.SelectorExpr)
+		sel, ok := typedExpr.Fun.(*ast.SelectorExpr)
 		if !ok {
 			return nil, false
 		}
-		if isAttributeConstructor(sel) && len(x.Args) > 0 {
-			k, ok := stringLit(x.Args[0])
+		if isAttributeConstructor(sel) && len(typedExpr.Args) > 0 {
+			k, ok := stringLit(typedExpr.Args[0])
 			return []string{k}, ok
 		}
 		if inner, ok := sel.X.(*ast.CallExpr); ok {
@@ -173,10 +173,10 @@ func attributeKeys(e ast.Expr, index map[string][]string) ([]string, bool) {
 			}
 		}
 	case *ast.Ident:
-		keys, ok := index[x.Name]
+		keys, ok := index[typedExpr.Name]
 		return keys, ok
 	case *ast.SelectorExpr:
-		keys, ok := index[x.Sel.Name]
+		keys, ok := index[typedExpr.Sel.Name]
 		return keys, ok
 	}
 	return nil, false
@@ -198,22 +198,22 @@ func indexAttributeValues(files []*ast.File) map[string][]string {
 	}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
-			switch x := n.(type) {
+			switch typedNode := n.(type) {
 			case *ast.AssignStmt:
-				for i, lhs := range x.Lhs {
-					if i < len(x.Rhs) {
-						add(lastName(lhs), x.Rhs[i])
+				for i, lhs := range typedNode.Lhs {
+					if i < len(typedNode.Rhs) {
+						add(lastName(lhs), typedNode.Rhs[i])
 					}
 				}
 			case *ast.ValueSpec:
-				for i, name := range x.Names {
-					if i < len(x.Values) {
-						add(name.Name, x.Values[i])
+				for i, name := range typedNode.Names {
+					if i < len(typedNode.Values) {
+						add(name.Name, typedNode.Values[i])
 					}
 				}
 			case *ast.KeyValueExpr:
-				if id, ok := x.Key.(*ast.Ident); ok {
-					add(id.Name, x.Value)
+				if id, ok := typedNode.Key.(*ast.Ident); ok {
+					add(id.Name, typedNode.Value)
 				}
 			}
 			return true

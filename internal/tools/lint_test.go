@@ -11,8 +11,8 @@ import (
 
 func TestInvokeMessagesLint(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "messages.lint", `{"from":"App <app@example.com>","subject":"Hi",`+
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "messages.lint", `{"from":"App <app@example.com>","subject":"Hi",`+
 		`"html":"<a href=\"https://bit.ly/x\">x</a>","headers":{"X-B":"2","Reply-To":"r@example.com"}}`)
 	require.False(t, res.IsError, res.Fix)
 	out := asMap(t, res.Content)
@@ -24,9 +24,9 @@ func TestInvokeMessagesLint(t *testing.T) {
 		"summary": "A link goes through a public URL shortener.", "fix": "Link directly to the destination.",
 	}}, out["findings"])
 	assert.NotContains(t, out, "spam")
-	assert.Empty(t, e.fake.Sends(), "linting never sends")
+	assert.Empty(t, testEnv.fake.Sends(), "linting never sends")
 
-	res = e.invoke(t, "messages.lint", `{"from":"app@example.com","to":["a@example.net"],"subject":"spam","text":"hello"}`)
+	res = testEnv.invoke(t, "messages.lint", `{"from":"app@example.com","to":["a@example.net"],"subject":"spam","text":"hello"}`)
 	require.False(t, res.IsError, res.Fix)
 	out = asMap(t, res.Content)
 	assert.Equal(t, "pass", out["verdict"])

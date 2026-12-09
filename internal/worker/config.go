@@ -159,7 +159,7 @@ func (c *Config) validateLimits() []error {
 	if c.OrgMaxAckPending < c.OrgInFlight {
 		errs = append(errs, config.Invalid("WORKER_ORG_MAX_ACK_PENDING", "must be at least CONCORD_WORKER_ORG_INFLIGHT"))
 	}
-	for _, d := range []struct {
+	for _, setting := range []struct {
 		key      string
 		value    time.Duration
 		min, max time.Duration
@@ -171,8 +171,8 @@ func (c *Config) validateLimits() []error {
 		{"WORKER_MKT_DISCOVER_INTERVAL", c.MktDiscoverInterval, 10 * time.Millisecond, time.Minute},
 		{"WORKER_CONSUMER_INACTIVE_THRESHOLD", c.ConsumerInactiveThreshold, time.Minute, 7 * 24 * time.Hour},
 	} {
-		if d.value < d.min || d.value > d.max {
-			errs = append(errs, config.Invalid(d.key, fmt.Sprintf("must be between %s and %s", d.min, d.max)))
+		if setting.value < setting.min || setting.value > setting.max {
+			errs = append(errs, config.Invalid(setting.key, fmt.Sprintf("must be between %s and %s", setting.min, setting.max)))
 		}
 	}
 	if c.BackoffMax < c.BackoffMin {

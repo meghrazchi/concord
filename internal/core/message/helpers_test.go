@@ -38,7 +38,7 @@ const (
 	maxMsg                    = 64 << 10
 )
 
-var t0 = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+var epoch = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 // counterReader yields 0, 1, 2, ... so generated IDs are deterministic.
 type counterReader struct {
@@ -79,47 +79,47 @@ func withDeps(fn func(*message.Deps)) option {
 
 func newFixture(t *testing.T, opts ...option) *fixture {
 	t.Helper()
-	f := &fixture{store: memory.New(), blobs: blobmemory.New(), clock: clock.NewManual(t0), scanner: noop.New()}
+	created := &fixture{store: memory.New(), blobs: blobmemory.New(), clock: clock.NewManual(epoch), scanner: noop.New()}
 	ctx := t.Context()
 	for _, o := range []model.Organization{
-		{ID: orgA, Slug: "acme", Name: "Acme", TrustTier: model.TrustVerified, DailySendQuota: 1000, CreatedAt: t0},
-		{ID: orgB, Slug: "globex", Name: "Globex", TrustTier: model.TrustVerified, DailySendQuota: 1000, CreatedAt: t0},
+		{ID: orgA, Slug: "acme", Name: "Acme", TrustTier: model.TrustVerified, DailySendQuota: 1000, CreatedAt: epoch},
+		{ID: orgB, Slug: "globex", Name: "Globex", TrustTier: model.TrustVerified, DailySendQuota: 1000, CreatedAt: epoch},
 	} {
-		require.NoError(t, f.store.CreateOrganization(ctx, o))
+		require.NoError(t, created.store.CreateOrganization(ctx, o))
 	}
 	domains := []model.Domain{
-		{ID: domA, OrgID: orgA, Name: "acme.com", Status: model.DomainActive, CreatedAt: t0},
-		{ID: domP, OrgID: orgA, Name: "pending.acme.io", Status: model.DomainPending, CreatedAt: t0},
-		{ID: domB, OrgID: orgB, Name: "globex.com", Status: model.DomainActive, CreatedAt: t0},
+		{ID: domA, OrgID: orgA, Name: "acme.com", Status: model.DomainActive, CreatedAt: epoch},
+		{ID: domP, OrgID: orgA, Name: "pending.acme.io", Status: model.DomainPending, CreatedAt: epoch},
+		{ID: domB, OrgID: orgB, Name: "globex.com", Status: model.DomainActive, CreatedAt: epoch},
 	}
 	for i := range domains {
-		require.NoError(t, f.store.CreateDomain(ctx, domains[i].OrgID, domains[i]))
+		require.NoError(t, created.store.CreateDomain(ctx, domains[i].OrgID, domains[i]))
 	}
 	for _, o := range opts {
-		o(f)
+		o(created)
 	}
-	if f.eval == nil {
+	if created.eval == nil {
 		en, err := policy.New(policy.Deps{
-			Organizations: f.store, Domains: f.store, Suppressions: f.store,
-			Limiter: ratememory.New(f.clock), Scanner: f.scanner,
+			Organizations: created.store, Domains: created.store, Suppressions: created.store,
+			Limiter: ratememory.New(created.clock), Scanner: created.scanner,
 			Reputation: policytest.Reputation{}, Warmup: policytest.Warmup{},
-		}, f.policy, f.clock)
+		}, created.policy, created.clock)
 		require.NoError(t, err)
-		f.eval = en
+		created.eval = en
 	}
 	d := message.Deps{
-		Authorize: rpc.RequirePrincipal, Messages: f.store, Idempotency: f.store, Transactor: f.store,
-		Blobs: f.blobs, Policy: f.eval, IDs: idgen.NewWithReader(f.clock, &counterReader{}), Clock: f.clock,
-		Logger: slog.New(slog.DiscardHandler), MaxMessageBytes: maxMsg, Notify: func() { f.notified.Add(1) },
+		Authorize: rpc.RequirePrincipal, Messages: created.store, Idempotency: created.store, Transactor: created.store,
+		Blobs: created.blobs, Policy: created.eval, IDs: idgen.NewWithReader(created.clock, &counterReader{}), Clock: created.clock,
+		Logger: slog.New(slog.DiscardHandler), MaxMessageBytes: maxMsg, Notify: func() { created.notified.Add(1) },
 	}
-	for _, m := range f.mods {
+	for _, m := range created.mods {
 		m(&d)
 	}
-	f.deps = d
-	svc, err := message.NewService(f.deps)
+	created.deps = d
+	svc, err := message.NewService(created.deps)
 	require.NoError(t, err)
-	f.svc = svc
-	return f
+	created.svc = svc
+	return created
 }
 
 func principal(org model.OrgID, cred model.CredentialID, kind model.CredentialKind, scopes ...model.Scope) model.Principal {
@@ -159,7 +159,7 @@ func (f *fixture) blob(t *testing.T, id model.MessageID) string {
 
 func (f *fixture) outbox(t *testing.T) []model.OutboxEntry {
 	t.Helper()
-	entries, err := f.store.Claim(t.Context(), t0.Add(24*time.Hour), time.Minute, 100)
+	entries, err := f.store.Claim(t.Context(), epoch.Add(24*time.Hour), time.Minute, 100)
 	require.NoError(t, err)
 	return entries
 }

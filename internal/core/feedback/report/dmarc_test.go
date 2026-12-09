@@ -69,7 +69,7 @@ type dmarcDoc struct {
 }
 
 func (d dmarcDoc) String() string {
-	or := func(v, def string) string {
+	orDefault := func(v, def string) string {
 		if v == "" {
 			return def
 		}
@@ -78,12 +78,12 @@ func (d dmarcDoc) String() string {
 		}
 		return v
 	}
-	return or(d.prolog, `<?xml version="1.0" encoding="UTF-8"?>`) + "\n<feedback>" +
-		"<report_metadata><org_name>" + or(d.orgName, "google.com") + "</org_name>" +
-		"<report_id>" + or(d.reportID, "r-1") + "</report_id><date_range><begin>" +
-		or(d.begin, "1796515200") + "</begin><end>" + or(d.end, "1796601599") + "</end></date_range></report_metadata>" +
-		"<policy_published><domain>" + or(d.domain, "acme.example") + "</domain><p>" + or(d.policy, "none") + "</p></policy_published>" +
-		or(d.records, record("192.0.2.1", "1", "none", "pass", "pass", "acme.example")) + d.extra + "</feedback>"
+	return orDefault(d.prolog, `<?xml version="1.0" encoding="UTF-8"?>`) + "\n<feedback>" +
+		"<report_metadata><org_name>" + orDefault(d.orgName, "google.com") + "</org_name>" +
+		"<report_id>" + orDefault(d.reportID, "r-1") + "</report_id><date_range><begin>" +
+		orDefault(d.begin, "1796515200") + "</begin><end>" + orDefault(d.end, "1796601599") + "</end></date_range></report_metadata>" +
+		"<policy_published><domain>" + orDefault(d.domain, "acme.example") + "</domain><p>" + orDefault(d.policy, "none") + "</p></policy_published>" +
+		orDefault(d.records, record("192.0.2.1", "1", "none", "pass", "pass", "acme.example")) + d.extra + "</feedback>"
 }
 
 func record(srcIP, count, disp, dkim, spf, from string) string {

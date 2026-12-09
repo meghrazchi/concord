@@ -13,7 +13,7 @@ import (
 
 func TestPrincipalContext(t *testing.T) {
 	t.Parallel()
-	p := model.Principal{OrgID: "org_x", Scopes: []model.Scope{model.ScopeSendTx, model.ScopeDNSRead}}
+	principal := model.Principal{OrgID: "org_x", Scopes: []model.Scope{model.ScopeSendTx, model.ScopeDNSRead}}
 
 	tests := []struct {
 		name    string
@@ -22,10 +22,10 @@ func TestPrincipalContext(t *testing.T) {
 		wantErr error
 	}{
 		{"no principal", t.Context(), nil, model.ErrUnauthenticated},
-		{"principal without organization", rpc.WithPrincipal(t.Context(), model.Principal{Scopes: p.Scopes}), nil, model.ErrUnauthenticated},
-		{"no scopes required", rpc.WithPrincipal(t.Context(), p), nil, nil},
-		{"all scopes held", rpc.WithPrincipal(t.Context(), p), []model.Scope{model.ScopeSendTx, model.ScopeDNSRead}, nil},
-		{"a scope missing", rpc.WithPrincipal(t.Context(), p), []model.Scope{model.ScopeSendTx, model.ScopeSendMkt}, model.ErrPermissionDenied},
+		{"principal without organization", rpc.WithPrincipal(t.Context(), model.Principal{Scopes: principal.Scopes}), nil, model.ErrUnauthenticated},
+		{"no scopes required", rpc.WithPrincipal(t.Context(), principal), nil, nil},
+		{"all scopes held", rpc.WithPrincipal(t.Context(), principal), []model.Scope{model.ScopeSendTx, model.ScopeDNSRead}, nil},
+		{"a scope missing", rpc.WithPrincipal(t.Context(), principal), []model.Scope{model.ScopeSendTx, model.ScopeSendMkt}, model.ErrPermissionDenied},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -37,10 +37,10 @@ func TestPrincipalContext(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, p.OrgID, got.OrgID)
+			assert.Equal(t, principal.OrgID, got.OrgID)
 			from, ok := rpc.PrincipalFrom(tt.ctx)
 			assert.True(t, ok)
-			assert.Equal(t, p.OrgID, from.OrgID)
+			assert.Equal(t, principal.OrgID, from.OrgID)
 		})
 	}
 }

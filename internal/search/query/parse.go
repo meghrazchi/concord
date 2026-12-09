@@ -196,21 +196,21 @@ func (l *lexer) addTerm(t token) error {
 
 // step reads one token (or skips one space).
 func (l *lexer) step() error {
-	s, i := l.s, l.i
-	switch c := s[i]; {
-	case isSpace(c):
+	input, i := l.s, l.i
+	switch char := input[i]; {
+	case isSpace(char):
 		l.i++
-	case c == '(':
+	case char == '(':
 		l.emit(tLParen)
-	case c == ')':
+	case char == ')':
 		l.emit(tRParen)
-	case c == '-':
-		if i+1 >= len(s) || isSpace(s[i+1]) || s[i+1] == ')' {
+	case char == '-':
+		if i+1 >= len(input) || isSpace(input[i+1]) || input[i+1] == ')' {
 			return errorf(CodeSyntax, i, "'-' must be followed by the term it excludes")
 		}
 		l.emit(tMinus)
-	case c == '"':
-		v, n, err := lexQuoted(s, i)
+	case char == '"':
+		v, n, err := lexQuoted(input, i)
 		if err != nil {
 			return err
 		}
@@ -235,9 +235,9 @@ func (l *lexer) word() error {
 		l.toks = append(l.toks, token{kind: kind, pos: start})
 		return nil
 	}
-	t := token{kind: tTerm, pos: start, value: word}
+	term := token{kind: tTerm, pos: start, value: word}
 	if f, rest, ok := splitField(word); ok {
-		t.field, t.value = f, rest
+		term.field, term.value = f, rest
 		if rest == "" {
 			if l.i >= len(l.s) || l.s[l.i] != '"' {
 				return errorf(CodeValue, start, "%s: needs a value", truncate(f))
@@ -246,11 +246,11 @@ func (l *lexer) word() error {
 			if err != nil {
 				return err
 			}
-			t.value, t.quoted = v, true
+			term.value, term.quoted = v, true
 			l.i += n
 		}
 	}
-	return l.addTerm(t)
+	return l.addTerm(term)
 }
 
 // splitField splits "name:rest" when name is one or more ASCII letters or
@@ -272,21 +272,21 @@ func splitField(word string) (field, rest string, ok bool) {
 
 // lexQuoted reads the quoted string starting at s[i] == '"' and returns
 // its value and length.
-func lexQuoted(s string, i int) (string, int, error) {
-	var b strings.Builder
-	for j := i + 1; j < len(s); j++ {
-		switch s[j] {
+func lexQuoted(input string, i int) (string, int, error) {
+	var unquoted strings.Builder
+	for j := i + 1; j < len(input); j++ {
+		switch input[j] {
 		case '"':
-			return b.String(), j - i + 1, nil
+			return unquoted.String(), j - i + 1, nil
 		case '\\':
-			if j+1 < len(s) && (s[j+1] == '"' || s[j+1] == '\\') {
-				b.WriteByte(s[j+1])
+			if j+1 < len(input) && (input[j+1] == '"' || input[j+1] == '\\') {
+				unquoted.WriteByte(input[j+1])
 				j++
 				continue
 			}
 			return "", 0, errorf(CodeSyntax, j, `only \" and \\ may be escaped in quotes`)
 		default:
-			b.WriteByte(s[j])
+			unquoted.WriteByte(input[j])
 		}
 	}
 	return "", 0, errorf(CodeSyntax, i, "unterminated quote")
@@ -363,14 +363,14 @@ func (p *parser) parseUnary(depth int) (Node, error) {
 }
 
 func (p *parser) parsePrimary(depth int) (Node, error) {
-	t := p.next()
-	switch t.kind {
+	current := p.next()
+	switch current.kind {
 	case tLParen:
 		if depth+1 > MaxDepth {
-			return nil, errorf(CodeTooDeep, t.pos, "query is nested deeper than %d levels", MaxDepth)
+			return nil, errorf(CodeTooDeep, current.pos, "query is nested deeper than %d levels", MaxDepth)
 		}
 		if p.peek().kind == tRParen {
-			return nil, errorf(CodeSyntax, t.pos, "empty parentheses")
+			return nil, errorf(CodeSyntax, current.pos, "empty parentheses")
 		}
 		n, err := p.parseOr(depth + 1)
 		if err != nil {
@@ -381,9 +381,9 @@ func (p *parser) parsePrimary(depth int) (Node, error) {
 		}
 		return n, nil
 	case tTerm:
-		return leaf(t)
+		return leaf(current)
 	default:
-		return nil, errorf(CodeSyntax, t.pos, "unexpected %s", t.describe())
+		return nil, errorf(CodeSyntax, current.pos, "unexpected %s", current.describe())
 	}
 }
 
@@ -540,28 +540,28 @@ var folderAliases = map[string]string{
 	"junk": "junk", "spam": "junk", "trash": "trash", "bin": "trash", "archive": "archive",
 }
 
-func textLeaf(t token) (Node, error) {
-	norm := strings.ToLower(t.value)
-	if t.quoted {
+func textLeaf(term token) (Node, error) {
+	norm := strings.ToLower(term.value)
+	if term.quoted {
 		norm = strings.Join(strings.Fields(norm), " ")
 	}
 	switch {
 	case norm == "":
-		return nil, errorf(CodeValue, t.pos, "empty phrase")
+		return nil, errorf(CodeValue, term.pos, "empty phrase")
 	case len(norm) > MaxValueBytes:
-		return nil, errorf(CodeValue, t.pos, "term longer than %d bytes", MaxValueBytes)
+		return nil, errorf(CodeValue, term.pos, "term longer than %d bytes", MaxValueBytes)
 	case len(Terms(norm)) == 0:
-		return nil, errorf(CodeValue, t.pos, "term %s has no letters or digits", truncate(norm))
-	case t.quoted && len(Terms(norm)) > MaxPhraseWords:
-		return nil, errorf(CodeValue, t.pos, "phrase has more than %d words", MaxPhraseWords)
+		return nil, errorf(CodeValue, term.pos, "term %s has no letters or digits", truncate(norm))
+	case term.quoted && len(Terms(norm)) > MaxPhraseWords:
+		return nil, errorf(CodeValue, term.pos, "phrase has more than %d words", MaxPhraseWords)
 	}
 	// Lower-casing may turn a word into something that reads as syntax
 	// (a Kelvin sign becomes 'k', so "K:x" would read as a field):
 	// check the normalised value, not only the input.
-	if !t.quoted && !bareWord(norm) {
-		return nil, errorf(CodeValue, t.pos, "term %s must be quoted", truncate(norm))
+	if !term.quoted && !bareWord(norm) {
+		return nil, errorf(CodeValue, term.pos, "term %s must be quoted", truncate(norm))
 	}
-	return Text{Value: norm, Phrase: t.quoted}, nil
+	return Text{Value: norm, Phrase: term.quoted}, nil
 }
 
 func partyLeaf(t token, role Role) (Node, error) {

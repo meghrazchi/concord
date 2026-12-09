@@ -16,6 +16,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/ports/porttest"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 const goodReply = `{"is_skipped":false,"score":6.5,"required_score":15,"action":"add header",` +
@@ -89,9 +90,7 @@ func TestFailures(t *testing.T) {
 
 func TestUnreachable(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
+	url := testnet.DeadURL(t)
 	_, err := newScorer(t, url, clock.Real{}).Score(t.Context(), []byte("x"))
 	require.ErrorIs(t, err, model.ErrUnavailable)
 }
@@ -111,32 +110,32 @@ func TestCircuit(t *testing.T) {
 		_, _ = io.WriteString(w, goodReply)
 	}))
 	t.Cleanup(srv.Close)
-	s := newScorer(t, srv.URL, clk)
+	scorer := newScorer(t, srv.URL, clk)
 	msg := []byte("x")
 
 	for range 2 {
-		_, err := s.Score(t.Context(), msg)
+		_, err := scorer.Score(t.Context(), msg)
 		require.ErrorIs(t, err, model.ErrUnavailable)
 	}
-	_, err := s.Score(t.Context(), msg)
+	_, err := scorer.Score(t.Context(), msg)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Equal(t, int32(2), calls.Load(), "the open circuit fails fast")
 
 	clk.Advance(time.Minute)
-	_, err = s.Score(t.Context(), msg)
+	_, err = scorer.Score(t.Context(), msg)
 	require.ErrorIs(t, err, model.ErrUnavailable, "half-open probe fails")
-	_, err = s.Score(t.Context(), msg)
+	_, err = scorer.Score(t.Context(), msg)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Equal(t, int32(3), calls.Load(), "one failed probe reopens the circuit")
 
 	clk.Advance(time.Minute)
 	failing.Store(false)
-	_, err = s.Score(t.Context(), msg)
+	_, err = scorer.Score(t.Context(), msg)
 	require.NoError(t, err, "a successful probe closes the circuit")
 	failing.Store(true)
-	_, err = s.Score(t.Context(), msg)
+	_, err = scorer.Score(t.Context(), msg)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = s.Score(t.Context(), msg)
+	_, err = scorer.Score(t.Context(), msg)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Equal(t, int32(6), calls.Load(), "a closed circuit needs the full threshold again")
 }

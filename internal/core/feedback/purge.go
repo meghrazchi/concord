@@ -73,8 +73,8 @@ func (p *Purger) RunOnce(ctx context.Context) (int, error) {
 
 // Run purges every interval until ctx ends.
 func (p *Purger) Run(ctx context.Context) error {
-	t := time.NewTicker(p.interval)
-	defer t.Stop()
+	ticker := time.NewTicker(p.interval)
+	defer ticker.Stop()
 	for {
 		n, err := p.RunOnce(ctx)
 		switch {
@@ -88,7 +88,7 @@ func (p *Purger) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-t.C:
+		case <-ticker.C:
 		}
 	}
 }

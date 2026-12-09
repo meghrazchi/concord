@@ -51,16 +51,16 @@ func TestContract(t *testing.T) {
 	t.Parallel()
 	porttest.RunBlobStoreSuite(t, func(t *testing.T) ports.BlobStore {
 		t.Helper()
-		b, _ := newBlobs(t)
-		return b
+		blobs, _ := newBlobs(t)
+		return blobs
 	})
 }
 
 func TestBlobsAreUnderRowLevelSecurity(t *testing.T) {
 	t.Parallel()
-	b, db := newBlobs(t)
+	blobs, db := newBlobs(t)
 	org := model.NewOrgID(model.UUID{1, 2, 3})
-	_, err := b.Put(t.Context(), org, "mime/raw.eml", bytes.NewReader([]byte("secret body")), 1<<10)
+	_, err := blobs.Put(t.Context(), org, "mime/raw.eml", bytes.NewReader([]byte("secret body")), 1<<10)
 	require.NoError(t, err)
 
 	app := pgtest.Pool(t, server.AppDSN(db))
@@ -71,7 +71,7 @@ func TestBlobsAreUnderRowLevelSecurity(t *testing.T) {
 	require.NoError(t, super.QueryRow(t.Context(), "SELECT count(*) FROM message_blobs").Scan(&n))
 	assert.Equal(t, 1, n)
 
-	_, err = b.Get(t.Context(), "org_malformed", "mime/raw.eml")
+	_, err = blobs.Get(t.Context(), "org_malformed", "mime/raw.eml")
 	require.ErrorIs(t, err, model.ErrNotFound)
-	require.ErrorIs(t, b.Delete(t.Context(), "", "mime/raw.eml"), model.ErrNotFound)
+	require.ErrorIs(t, blobs.Delete(t.Context(), "", "mime/raw.eml"), model.ErrNotFound)
 }

@@ -63,14 +63,14 @@ var tagRules = map[string]Code{
 
 // html analyzes one decoded HTML part.
 func (s *state) html(src []byte) error {
-	z := html.NewTokenizer(bytes.NewReader(src))
-	z.SetMaxBuf(maxTokenBuf)
-	w := &htmlWalker{s: s}
-	defer w.closeAnchor()
+	tokenizer := html.NewTokenizer(bytes.NewReader(src))
+	tokenizer.SetMaxBuf(maxTokenBuf)
+	walker := &htmlWalker{s: s}
+	defer walker.closeAnchor()
 	for {
-		tt := z.Next()
+		tt := tokenizer.Next()
 		if tt == html.ErrorToken {
-			if err := z.Err(); !errors.Is(err, io.EOF) {
+			if err := tokenizer.Err(); !errors.Is(err, io.EOF) {
 				s.hit(ContentTooComplex)
 			}
 			return nil
@@ -87,12 +87,12 @@ func (s *state) html(src []byte) error {
 		}
 		switch tt {
 		case html.TextToken:
-			w.text(z.Text())
+			walker.text(tokenizer.Text())
 		case html.StartTagToken, html.SelfClosingTagToken:
-			w.start(z, tt == html.SelfClosingTagToken)
+			walker.start(tokenizer, tt == html.SelfClosingTagToken)
 		case html.EndTagToken:
-			name, _ := z.TagName()
-			w.end(string(name))
+			name, _ := tokenizer.TagName()
+			walker.end(string(name))
 		case html.ErrorToken, html.CommentToken, html.DoctypeToken:
 		}
 	}
@@ -124,53 +124,53 @@ type attrs struct {
 	hasAlt, hidden, handler                      bool
 }
 
-func readAttrs(z *html.Tokenizer) attrs {
-	var a attrs
+func readAttrs(tokenizer *html.Tokenizer) attrs {
+	var attributes attrs
 	for more := true; more; {
-		var k, v []byte
-		k, v, more = z.TagAttr()
-		switch key := string(k); {
+		var rawKey, rawValue []byte
+		rawKey, rawValue, more = tokenizer.TagAttr()
+		switch key := string(rawKey); {
 		case key == "href":
-			a.href = string(v)
+			attributes.href = string(rawValue)
 		case key == "src":
-			a.src = string(v)
+			attributes.src = string(rawValue)
 		case key == "action" || key == "formaction":
-			a.action = string(v)
+			attributes.action = string(rawValue)
 		case key == "style":
-			a.style = string(v)
+			attributes.style = string(rawValue)
 		case key == "alt":
-			a.alt, a.hasAlt = string(v), true
+			attributes.alt, attributes.hasAlt = string(rawValue), true
 		case key == "width":
-			a.width = string(v)
+			attributes.width = string(rawValue)
 		case key == "height":
-			a.height = string(v)
+			attributes.height = string(rawValue)
 		case key == "hidden":
-			a.hidden = true
+			attributes.hidden = true
 		case len(key) > 2 && strings.HasPrefix(key, "on"):
-			a.handler = true
+			attributes.handler = true
 		}
 	}
-	return a
+	return attributes
 }
 
-func (w *htmlWalker) start(z *html.Tokenizer, selfClosing bool) {
-	raw, hasAttr := z.TagName()
+func (w *htmlWalker) start(tokenizer *html.Tokenizer, selfClosing bool) {
+	raw, hasAttr := tokenizer.TagName()
 	name := string(raw)
-	var a attrs
+	var attributes attrs
 	if hasAttr {
-		a = readAttrs(z)
+		attributes = readAttrs(tokenizer)
 	}
 	if c, ok := tagRules[name]; ok {
 		w.s.hit(c)
 	}
-	if a.handler {
+	if attributes.handler {
 		w.s.hit(HTMLScript)
 	}
-	style := parseStyle(a.style)
-	hidden := w.hidden() || a.hidden || hiddenStyle(style)
-	w.links(name, a, hidden)
+	style := parseStyle(attributes.style)
+	hidden := w.hidden() || attributes.hidden || hiddenStyle(style)
+	w.links(name, attributes, hidden)
 	if name == "img" {
-		w.image(a, style)
+		w.image(attributes, style)
 	}
 	if selfClosing || voidElements[name] {
 		return
@@ -186,14 +186,14 @@ func (w *htmlWalker) start(z *html.Tokenizer, selfClosing bool) {
 }
 
 // links checks the URLs of one element and opens an anchor.
-func (w *htmlWalker) links(name string, a attrs, hidden bool) {
-	w.s.link(a.src, name == "img")
-	w.s.link(a.action, false)
-	if a.href == "" {
+func (w *htmlWalker) links(name string, attributes attrs, hidden bool) {
+	w.s.link(attributes.src, name == "img")
+	w.s.link(attributes.action, false)
+	if attributes.href == "" {
 		return
 	}
-	host := w.s.link(a.href, false)
-	if hidden && (name == "a" || name == "area") && !strings.HasPrefix(strings.TrimSpace(a.href), "#") {
+	host := w.s.link(attributes.href, false)
+	if hidden && (name == "a" || name == "area") && !strings.HasPrefix(strings.TrimSpace(attributes.href), "#") {
 		w.s.hit(HiddenLink)
 	}
 	if name == "a" {
@@ -202,14 +202,14 @@ func (w *htmlWalker) links(name string, a attrs, hidden bool) {
 	}
 }
 
-func (w *htmlWalker) image(a attrs, style map[string]string) {
-	width, height := cmp.Or(style["width"], a.width), cmp.Or(style["height"], a.height)
+func (w *htmlWalker) image(attributes attrs, style map[string]string) {
+	width, height := cmp.Or(style["width"], attributes.width), cmp.Or(style["height"], attributes.height)
 	if tiny(width) && tiny(height) {
 		w.s.pixels++
 		return
 	}
 	w.s.images++
-	if !a.hasAlt {
+	if !attributes.hasAlt {
 		w.s.hit(ImageNoAlt)
 	}
 }
@@ -221,20 +221,20 @@ func tiny(v string) bool {
 }
 
 // length parses a length such as "0", "1px" or "0.5em".
-func length(v string) (float64, bool) {
-	v = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "!important"))
+func length(value string) (float64, bool) {
+	value = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(value), "!important"))
 	end := 0
-	for end < len(v) && (v[end] >= '0' && v[end] <= '9' || v[end] == '.') {
+	for end < len(value) && (value[end] >= '0' && value[end] <= '9' || value[end] == '.') {
 		end++
 	}
 	if end == 0 {
 		return 0, false
 	}
-	n, err := strconv.ParseFloat(v[:end], 64)
+	n, err := strconv.ParseFloat(value[:end], 64)
 	if err != nil {
 		return 0, false
 	}
-	switch unit := strings.TrimSpace(v[end:]); unit {
+	switch unit := strings.TrimSpace(value[end:]); unit {
 	case "", "px", "pt", "em", "rem", "%", "vh", "vw":
 		return n, true
 	}

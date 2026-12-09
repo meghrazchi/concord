@@ -179,22 +179,22 @@ func ttl(at, end time.Time) string { return strconv.FormatInt(max(end.Sub(at).Mi
 func i64(n int64) string { return strconv.FormatInt(n, 10) }
 
 // AddOutcomes implements ports.ReputationStore.
-func (s *Store) AddOutcomes(ctx context.Context, subj model.ReputationSubject, at time.Time, c model.OutcomeCounts) error {
+func (s *Store) AddOutcomes(ctx context.Context, subj model.ReputationSubject, occurredAt time.Time, counts model.OutcomeCounts) error {
 	if err := subj.Validate(); err != nil {
 		return err //nolint:wrapcheck // a validation error
 	}
-	if err := repstore.ValidTime(at); err != nil {
+	if err := repstore.ValidTime(occurredAt); err != nil {
 		return err //nolint:wrapcheck // a validation error
 	}
-	if !c.Valid() {
+	if !counts.Valid() {
 		return model.Invalid("counts", "must not be negative")
 	}
 	key := subj.Key()
-	minute, hour := at.Truncate(time.Minute), at.Truncate(time.Hour)
+	minute, hour := occurredAt.Truncate(time.Minute), occurredAt.Truncate(time.Hour)
 	keys := []string{s.bucketKey(key, time.Minute, minute.Unix()), s.bucketKey(key, time.Hour, hour.Unix())}
 	args := []string{
-		ttl(at, minute.Add(ports.ReputationMinuteRetention)), ttl(at, hour.Add(ports.ReputationHourRetention)),
-		i64(c.Delivered), i64(c.Bounced), i64(c.HardBounced), i64(c.Complained), i64(c.Deferred),
+		ttl(occurredAt, minute.Add(ports.ReputationMinuteRetention)), ttl(occurredAt, hour.Add(ports.ReputationHourRetention)),
+		i64(counts.Delivered), i64(counts.Bounced), i64(counts.HardBounced), i64(counts.Complained), i64(counts.Deferred),
 	}
 	return s.call(ctx, func(ctx context.Context, cl vk.Client) error {
 		return addScript.Exec(ctx, cl, keys, args).Error()
@@ -218,11 +218,11 @@ func (s *Store) Counts(ctx context.Context, subj model.ReputationSubject, now ti
 	for i, st := range starts {
 		keys[i] = s.bucketKey(key, unit, st)
 	}
-	var v []int64
+	var counts []int64
 	err = s.call(ctx, func(ctx context.Context, cl vk.Client) error {
 		var err error
-		v, err = countScript.Exec(ctx, cl, keys, nil).AsIntSlice()
-		if err == nil && len(v) != 5 {
+		counts, err = countScript.Exec(ctx, cl, keys, nil).AsIntSlice()
+		if err == nil && len(counts) != 5 {
 			err = errors.New("unexpected script reply")
 		}
 		return err
@@ -230,7 +230,7 @@ func (s *Store) Counts(ctx context.Context, subj model.ReputationSubject, now ti
 	if err != nil {
 		return model.OutcomeCounts{}, err
 	}
-	return model.OutcomeCounts{Delivered: v[0], Bounced: v[1], HardBounced: v[2], Complained: v[3], Deferred: v[4]}, nil
+	return model.OutcomeCounts{Delivered: counts[0], Bounced: counts[1], HardBounced: counts[2], Complained: counts[3], Deferred: counts[4]}, nil
 }
 
 // breakerJSON is the stored form of a breaker (without its subject and
@@ -265,23 +265,23 @@ func decodeBreaker(subj model.ReputationSubject, raw, version string) (model.Bre
 	if err := json.Unmarshal([]byte(raw), &j); err != nil {
 		return model.Breaker{}, fmt.Errorf("reputation valkey: %w: malformed breaker", model.ErrUnavailable)
 	}
-	v, err := strconv.ParseInt(version, 10, 64)
+	parsedVersion, err := strconv.ParseInt(version, 10, 64)
 	if err != nil {
 		return model.Breaker{}, fmt.Errorf("reputation valkey: %w: malformed breaker version", model.ErrUnavailable)
 	}
-	b := model.Breaker{
+	breaker := model.Breaker{
 		Subject: subj, State: model.BreakerState(j.State), Cause: model.BreakerCause(j.Cause),
 		Since: zeroUTC(j.Since), CooldownUntil: zeroUTC(j.CooldownUntil), Trips: j.Trips,
 		LastTripAt: zeroUTC(j.LastTripAt), ReviewRequired: j.ReviewRequired, ExemptUntil: zeroUTC(j.ExemptUntil),
 		Probe: model.OutcomeCounts{
 			Delivered: j.Probe[0], Bounced: j.Probe[1], HardBounced: j.Probe[2], Complained: j.Probe[3], Deferred: j.Probe[4],
 		},
-		Version: v,
+		Version: parsedVersion,
 	}
-	if !b.State.Valid() {
+	if !breaker.State.Valid() {
 		return model.Breaker{}, fmt.Errorf("reputation valkey: %w: unknown breaker state", model.ErrUnavailable)
 	}
-	return b, nil
+	return breaker, nil
 }
 
 // zeroUTC keeps a zero time zero (JSON round-trips it as year 1 UTC).
@@ -344,19 +344,19 @@ func (s *Store) SwapBreaker(ctx context.Context, next model.Breaker) (model.Brea
 	}
 	keys := []string{s.prefix + "b:" + member, s.prefix + "open", s.prefix + "o:" + string(next.Subject.OrgID)}
 	args := []string{i64(next.Version), raw, member, i64(due), i64(keep)}
-	var nv int64
+	var newVersion int64
 	err = s.call(ctx, func(ctx context.Context, cl vk.Client) error {
 		var err error
-		nv, err = swapScript.Exec(ctx, cl, keys, args).AsInt64()
+		newVersion, err = swapScript.Exec(ctx, cl, keys, args).AsInt64()
 		return err //nolint:wrapcheck // call wraps it
 	})
 	if err != nil {
 		return model.Breaker{}, false, err
 	}
-	if nv < 0 {
+	if newVersion < 0 {
 		return model.Breaker{}, false, nil
 	}
-	next.Version = nv
+	next.Version = newVersion
 	return next, true, nil
 }
 
@@ -432,23 +432,23 @@ func (s *Store) volumeKey(org model.OrgID, hour int64) string {
 }
 
 // AdmitVolume implements ports.ReputationStore.
-func (s *Store) AdmitVolume(ctx context.Context, org model.OrgID, at time.Time, n, limit int64) (bool, int64, error) {
+func (s *Store) AdmitVolume(ctx context.Context, org model.OrgID, sendTime time.Time, n, limit int64) (bool, int64, error) {
 	if _, err := model.ParseOrgID(string(org)); err != nil {
 		return false, 0, err //nolint:wrapcheck // a validation error
 	}
-	if err := repstore.ValidTime(at); err != nil {
+	if err := repstore.ValidTime(sendTime); err != nil {
 		return false, 0, err //nolint:wrapcheck // a validation error
 	}
 	if n <= 0 || limit < 0 {
 		return false, 0, model.Invalid("n", "must be positive (and the limit not negative)")
 	}
-	hour := at.Truncate(time.Hour)
-	var v []int64
+	hour := sendTime.Truncate(time.Hour)
+	var reply []int64
 	err := s.call(ctx, func(ctx context.Context, cl vk.Client) error {
 		var err error
-		v, err = admitScript.Exec(ctx, cl, []string{s.volumeKey(org, hour.Unix())},
-			[]string{i64(n), i64(limit), ttl(at, hour.Add(ports.ReputationVolumeRetention))}).AsIntSlice()
-		if err == nil && len(v) != 2 {
+		reply, err = admitScript.Exec(ctx, cl, []string{s.volumeKey(org, hour.Unix())},
+			[]string{i64(n), i64(limit), ttl(sendTime, hour.Add(ports.ReputationVolumeRetention))}).AsIntSlice()
+		if err == nil && len(reply) != 2 {
 			err = errors.New("unexpected script reply")
 		}
 		return err
@@ -456,7 +456,7 @@ func (s *Store) AdmitVolume(ctx context.Context, org model.OrgID, at time.Time, 
 	if err != nil {
 		return false, 0, err
 	}
-	return v[0] == 1, v[1], nil
+	return reply[0] == 1, reply[1], nil
 }
 
 // HourlyVolumes implements ports.ReputationStore.

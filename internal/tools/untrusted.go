@@ -42,39 +42,39 @@ func WrapUntrusted(notice string, content any) Untrusted {
 // to its text, control characters other than newline and tab are removed,
 // invalid UTF-8 is replaced, runs of blank lines are collapsed, and the
 // result is capped at maxChars characters with a truncation marker.
-func SanitizeText(s string, maxChars int) string {
+func SanitizeText(text string, maxChars int) string {
 	if maxChars <= 0 {
 		maxChars = MaxUntrustedChars
 	}
 	// Bound the work done on hostile input before parsing.
-	if limit := maxChars * 8; len(s) > limit {
-		s = s[:limit]
+	if limit := maxChars * 8; len(text) > limit {
+		text = text[:limit]
 	}
-	s = strings.ToValidUTF8(s, "�")
-	if strings.ContainsAny(s, "<&") {
-		s = StripHTML(s)
+	text = strings.ToValidUTF8(text, "�")
+	if strings.ContainsAny(text, "<&") {
+		text = StripHTML(text)
 	}
-	var b strings.Builder
+	var sanitized strings.Builder
 	newlines := 0
-	for _, r := range s {
+	for _, char := range text {
 		switch {
-		case r == '\r':
+		case char == '\r':
 			continue
-		case r == '\n':
+		case char == '\n':
 			newlines++
 			if newlines > 2 {
 				continue
 			}
-		case r == '\t':
+		case char == '\t':
 			newlines = 0
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+		case unicode.IsControl(char) || unicode.Is(unicode.Cf, char):
 			continue // also drops bidi overrides and zero-width characters
 		default:
 			newlines = 0
 		}
-		b.WriteRune(r)
+		sanitized.WriteRune(char)
 	}
-	out := strings.TrimSpace(b.String())
+	out := strings.TrimSpace(sanitized.String())
 	if utf8.RuneCountInString(out) > maxChars {
 		runes := []rune(out)
 		out = string(runes[:maxChars]) + " [truncated]"
@@ -85,20 +85,20 @@ func SanitizeText(s string, maxChars int) string {
 // StripHTML returns the text of an HTML fragment: tags, comments, scripts
 // and styles are removed, entities decoded, and block elements end a line.
 func StripHTML(s string) string {
-	z := html.NewTokenizer(strings.NewReader(s))
-	var b strings.Builder
+	tokenizer := html.NewTokenizer(strings.NewReader(s))
+	var plain strings.Builder
 	skip := 0
 	for {
-		tt := z.Next()
+		tt := tokenizer.Next()
 		switch tt {
 		case html.ErrorToken:
-			return b.String()
+			return plain.String()
 		case html.TextToken:
 			if skip == 0 {
-				b.Write(z.Text())
+				plain.Write(tokenizer.Text())
 			}
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
-			skip = tag(&b, tagAtom(z), tt, skip)
+			skip = tag(&plain, tagAtom(tokenizer), tt, skip)
 		case html.CommentToken, html.DoctypeToken:
 		}
 	}

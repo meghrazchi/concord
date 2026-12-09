@@ -44,19 +44,19 @@ type zipEntry struct {
 func zipOf(tb testing.TB, entries ...zipEntry) []byte {
 	tb.Helper()
 	var buf bytes.Buffer
-	w := zip.NewWriter(&buf)
+	zipWriter := zip.NewWriter(&buf)
 	for _, e := range entries {
 		h := &zip.FileHeader{Name: e.name, Method: e.method}
 		if e.dir {
 			h.Name += "/"
 		}
-		f, err := w.CreateHeader(h)
+		f, err := zipWriter.CreateHeader(h)
 		require.NoError(tb, err)
 		if !e.dir {
 			_, err = f.Write(e.body)
 			require.NoError(tb, err)
 		}
 	}
-	require.NoError(tb, w.Close())
+	require.NoError(tb, zipWriter.Close())
 	return buf.Bytes()
 }

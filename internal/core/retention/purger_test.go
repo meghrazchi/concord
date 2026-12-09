@@ -124,30 +124,30 @@ func TestConfig(t *testing.T) {
 
 func TestRunOncePurgesDueBodiesOnly(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	due := f.send(t, model.StreamTransactional, 31*day, model.RecipientDelivered)
-	fresh := f.send(t, model.StreamTransactional, 29*day, model.RecipientDelivered)
-	waiting := f.send(t, model.StreamTransactional, 60*day, model.RecipientDeferred)
-	ceiling := f.send(t, model.StreamTransactional, 90*day, model.RecipientQueued)
-	mktFresh := f.send(t, model.StreamMarketing, 60*day, model.RecipientDelivered)
-	mktDue := f.send(t, model.StreamMarketing, 91*day, model.RecipientDelivered)
+	fixture := newFixture(t)
+	due := fixture.send(t, model.StreamTransactional, 31*day, model.RecipientDelivered)
+	fresh := fixture.send(t, model.StreamTransactional, 29*day, model.RecipientDelivered)
+	waiting := fixture.send(t, model.StreamTransactional, 60*day, model.RecipientDeferred)
+	ceiling := fixture.send(t, model.StreamTransactional, 90*day, model.RecipientQueued)
+	mktFresh := fixture.send(t, model.StreamMarketing, 60*day, model.RecipientDelivered)
+	mktDue := fixture.send(t, model.StreamMarketing, 91*day, model.RecipientDelivered)
 
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-	p := f.purger(t, retention.Deps{Meter: meter}, retention.Config{})
-	r, err := p.RunOnce(t.Context())
+	purger := fixture.purger(t, retention.Deps{Meter: meter}, retention.Config{})
+	result, err := purger.RunOnce(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, retention.Result{Listed: 3, Purged: 3}, r)
-	assert.True(t, f.purged(t, due))
-	assert.True(t, f.purged(t, ceiling), "the 90-day ceiling applies to waiting messages")
-	assert.True(t, f.purged(t, mktDue))
-	assert.False(t, f.purged(t, fresh))
-	assert.False(t, f.purged(t, waiting))
-	assert.False(t, f.purged(t, mktFresh))
+	assert.Equal(t, retention.Result{Listed: 3, Purged: 3}, result)
+	assert.True(t, fixture.purged(t, due))
+	assert.True(t, fixture.purged(t, ceiling), "the 90-day ceiling applies to waiting messages")
+	assert.True(t, fixture.purged(t, mktDue))
+	assert.False(t, fixture.purged(t, fresh))
+	assert.False(t, fixture.purged(t, waiting))
+	assert.False(t, fixture.purged(t, mktFresh))
 
-	r, err = p.RunOnce(t.Context())
+	result, err = purger.RunOnce(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, retention.Result{}, r, "a second pass finds nothing")
+	assert.Equal(t, retention.Result{}, result, "a second pass finds nothing")
 
 	sums := collectSums(t, reader)
 	assert.Equal(t, map[string]int64{"transactional": 2, "marketing": 1}, sums["concord_body_purge_total"])
@@ -163,24 +163,24 @@ func collectSums(t *testing.T, reader *sdkmetric.ManualReader) map[string]map[st
 	sums := map[string]map[string]int64{}
 	histograms := 0
 	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			if h, ok := m.Data.(metricdata.Histogram[float64]); ok && m.Name == "concord_body_purge_duration_seconds" {
+		for _, recorded := range sm.Metrics {
+			if h, ok := recorded.Data.(metricdata.Histogram[float64]); ok && recorded.Name == "concord_body_purge_duration_seconds" {
 				for _, dp := range h.DataPoints {
 					histograms += int(dp.Count)
 				}
 			}
-			s, ok := m.Data.(metricdata.Sum[int64])
+			s, ok := recorded.Data.(metricdata.Sum[int64])
 			if !ok {
 				continue
 			}
 			for _, dp := range s.DataPoints {
 				stream, _ := dp.Attributes.Value("stream")
-				if sums[m.Name] == nil {
-					sums[m.Name] = map[string]int64{}
+				if sums[recorded.Name] == nil {
+					sums[recorded.Name] = map[string]int64{}
 				}
-				sums[m.Name][stream.AsString()] += dp.Value
+				sums[recorded.Name][stream.AsString()] += dp.Value
 				for _, kv := range dp.Attributes.ToSlice() {
-					assert.NotEqual(t, "org_id", string(kv.Key), "%s: no organization label", m.Name)
+					assert.NotEqual(t, "org_id", string(kv.Key), "%s: no organization label", recorded.Name)
 				}
 			}
 		}
@@ -222,25 +222,25 @@ func (b *flakyBlobs) Delete(ctx context.Context, orgID model.OrgID, key string) 
 
 func TestOneFailureDoesNotStopTheBatch(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	bad := f.send(t, model.StreamTransactional, 40*day, model.RecipientDelivered)
-	good := f.send(t, model.StreamTransactional, 35*day, model.RecipientDelivered)
-	blobs := &flakyBlobs{BlobStore: f.blobs, fail: map[string]bool{bad.BlobKey: true}}
+	fixture := newFixture(t)
+	bad := fixture.send(t, model.StreamTransactional, 40*day, model.RecipientDelivered)
+	good := fixture.send(t, model.StreamTransactional, 35*day, model.RecipientDelivered)
+	blobs := &flakyBlobs{BlobStore: fixture.blobs, fail: map[string]bool{bad.BlobKey: true}}
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-	p := f.purger(t, retention.Deps{Blobs: blobs, Meter: meter}, retention.Config{})
+	p := fixture.purger(t, retention.Deps{Blobs: blobs, Meter: meter}, retention.Config{})
 	r, err := p.RunOnce(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, retention.Result{Listed: 2, Purged: 1, Failed: 1}, r)
-	assert.False(t, f.purged(t, bad), "a failed delete keeps the message pointing at its body")
-	assert.True(t, f.purged(t, good))
+	assert.False(t, fixture.purged(t, bad), "a failed delete keeps the message pointing at its body")
+	assert.True(t, fixture.purged(t, good))
 	assert.Equal(t, map[string]int64{"": 1}, collectSums(t, reader)["concord_body_purge_failures_total"])
 
 	blobs.fail = nil
 	r, err = p.RunOnce(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, retention.Result{Listed: 1, Purged: 1}, r, "the next pass finishes it")
-	assert.True(t, f.purged(t, bad))
+	assert.True(t, fixture.purged(t, bad))
 }
 
 func TestCrashBetweenDeleteAndMarkIsFinishedNextPass(t *testing.T) {
@@ -274,29 +274,29 @@ func (s failingRetention) MarkBodyPurged(context.Context, model.OrgID, model.Mes
 
 func TestStoreFailures(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	m := f.send(t, model.StreamTransactional, 31*day, model.RecipientDelivered)
+	fixture := newFixture(t)
+	sent := fixture.send(t, model.StreamTransactional, 31*day, model.RecipientDelivered)
 
-	p := f.purger(t, retention.Deps{Retention: failingRetention{RetentionStore: f.store, listErr: model.ErrUnavailable}}, retention.Config{})
-	_, err := p.RunOnce(t.Context())
+	purger := fixture.purger(t, retention.Deps{Retention: failingRetention{RetentionStore: fixture.store, listErr: model.ErrUnavailable}}, retention.Config{})
+	_, err := purger.RunOnce(t.Context())
 	require.ErrorIs(t, err, model.ErrUnavailable)
 
-	p = f.purger(t, retention.Deps{Retention: failingRetention{RetentionStore: f.store, markErr: model.ErrUnavailable}}, retention.Config{})
-	r, err := p.RunOnce(t.Context())
+	purger = fixture.purger(t, retention.Deps{Retention: failingRetention{RetentionStore: fixture.store, markErr: model.ErrUnavailable}}, retention.Config{})
+	result, err := purger.RunOnce(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, retention.Result{Listed: 1, Failed: 1}, r)
-	_, err = f.blobs.Get(t.Context(), f.org, m.BlobKey)
+	assert.Equal(t, retention.Result{Listed: 1, Failed: 1}, result)
+	_, err = fixture.blobs.Get(t.Context(), fixture.org, sent.BlobKey)
 	require.ErrorIs(t, err, model.ErrNotFound, "the body is deleted first")
 
-	p = f.purger(t, retention.Deps{Retention: failingRetention{RetentionStore: f.store, markErr: model.ErrNotFound}}, retention.Config{})
-	r, err = p.RunOnce(t.Context())
+	purger = fixture.purger(t, retention.Deps{Retention: failingRetention{RetentionStore: fixture.store, markErr: model.ErrNotFound}}, retention.Config{})
+	result, err = purger.RunOnce(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, retention.Result{Listed: 1, Purged: 1}, r, "a message deleted meanwhile needs no mark")
+	assert.Equal(t, retention.Result{Listed: 1, Purged: 1}, result, "a message deleted meanwhile needs no mark")
 
-	r, err = f.purger(t, retention.Deps{}, retention.Config{}).RunOnce(t.Context())
+	result, err = fixture.purger(t, retention.Deps{}, retention.Config{}).RunOnce(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, retention.Result{Listed: 1, Purged: 1}, r)
-	assert.True(t, f.purged(t, m))
+	assert.Equal(t, retention.Result{Listed: 1, Purged: 1}, result)
+	assert.True(t, fixture.purged(t, sent))
 }
 
 func TestRunOnceStopsWhenCanceled(t *testing.T) {
@@ -339,12 +339,12 @@ func (c *countingRetention) ListPurgeableBodies(ctx context.Context, now time.Ti
 func TestRunDrainsBacklogThenWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newFixture(t)
+		fixture := newFixture(t)
 		for range 5 {
-			f.send(t, model.StreamTransactional, 40*day, model.RecipientDelivered)
+			fixture.send(t, model.StreamTransactional, 40*day, model.RecipientDelivered)
 		}
-		store := &countingRetention{RetentionStore: f.store}
-		p := f.purger(t, retention.Deps{Retention: store}, retention.Config{Interval: time.Minute, BatchSize: 2})
+		store := &countingRetention{RetentionStore: fixture.store}
+		p := fixture.purger(t, retention.Deps{Retention: store}, retention.Config{Interval: time.Minute, BatchSize: 2})
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- p.Run(ctx) }()
@@ -354,7 +354,7 @@ func TestRunDrainsBacklogThenWaits(t *testing.T) {
 		synctest.Wait()
 		// 5 bodies in batches of 2: full, full, then a short pass.
 		assert.Equal(t, int64(4), store.passes.Load())
-		left, err := f.store.ListPurgeableBodies(t.Context(), now, 10)
+		left, err := fixture.store.ListPurgeableBodies(t.Context(), now, 10)
 		require.NoError(t, err)
 		assert.Empty(t, left)
 		cancel()

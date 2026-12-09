@@ -121,14 +121,14 @@ func Prefix(kind Kind, keyID string) string {
 }
 
 // Generate returns a new random key of kind using crypto/rand.
-func Generate(kind Kind) (Key, error) { return generate(rand.Reader, kind) }
+func Generate(kind Kind) (Key, error) { return generateFrom(rand.Reader, kind) }
 
-func generate(r io.Reader, kind Kind) (Key, error) {
+func generateFrom(random io.Reader, kind Kind) (Key, error) {
 	if !kind.Valid() {
 		return Key{}, ErrInvalidKind
 	}
 	var raw [KeyIDLen + SecretBytes]byte
-	if _, err := io.ReadFull(r, raw[:]); err != nil {
+	if _, err := io.ReadFull(random, raw[:]); err != nil {
 		return Key{}, fmt.Errorf("authn: reading randomness: %w", err)
 	}
 	id := make([]byte, KeyIDLen)

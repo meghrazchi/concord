@@ -364,20 +364,20 @@ rollout:
   pause: 10m
   analysis:
     enabled: true
-    # OpenTelemetry RPC server histogram (otelconnect; milliseconds).
+    # OpenTelemetry RPC server histogram (otelconnect; seconds).
     # Server-side Connect errors only: a client's bad request is not the
     # canary's fault.
-    requestsMetric: rpc_server_duration_milliseconds_count
+    requestsMetric: rpc_server_call_duration_seconds_count
     requestFilter: ""
-    errorMatcher: 'rpc_connect_rpc_error_code=~"unknown|internal|unavailable|data_loss"'
-    latencyMetric: rpc_server_duration_milliseconds_bucket
+    errorMatcher: 'rpc_response_status_code=~"UNKNOWN|INTERNAL|UNAVAILABLE|DATA_LOSS"'
+    latencyMetric: rpc_server_call_duration_seconds_bucket
     # Not the long-running RPCs: the client-streaming upload
     # (MessageService/SubmitMessage) and delivery to and results from
     # KumoMTA (DeliveryService, DeliveryEventService), whose time is the
     # remote MTA's.
-    latencyFilter: 'rpc_service!~"concord\\.core\\.v1\\.(DeliveryService|DeliveryEventService)",rpc_method!="SubmitMessage"'
+    latencyFilter: 'rpc_method!~"concord\\.core\\.v1\\.(DeliveryService|DeliveryEventService)/.*|.*/SubmitMessage"'
     maxErrorRate: 0.01
-    maxP99: 250
+    maxP99: 0.25
 
 # Schema migrations: an Argo CD PreSync hook Job running
 # `concord-core migrate up` as concord_migrator before the rest of the sync

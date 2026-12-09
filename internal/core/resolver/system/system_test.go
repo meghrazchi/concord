@@ -26,14 +26,14 @@ type fakeDNS struct {
 
 func (f *fakeDNS) serve(t *testing.T) string {
 	t.Helper()
-	var lc net.ListenConfig
-	pc, err := lc.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	var listenConfig net.ListenConfig
+	packetConn, err := listenConfig.ListenPacket(t.Context(), "udp", "127.0.0.1:0")
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = pc.Close() })
+	t.Cleanup(func() { _ = packetConn.Close() })
 	go func() {
 		buf := make([]byte, 1500)
 		for {
-			n, addr, err := pc.ReadFrom(buf)
+			n, addr, err := packetConn.ReadFrom(buf)
 			if err != nil {
 				return
 			}
@@ -41,64 +41,64 @@ func (f *fakeDNS) serve(t *testing.T) string {
 			if !ok {
 				continue
 			}
-			_, _ = pc.WriteTo(resp, addr)
+			_, _ = packetConn.WriteTo(resp, addr)
 		}
 	}()
-	return pc.LocalAddr().String()
+	return packetConn.LocalAddr().String()
 }
 
 func (f *fakeDNS) answer(req []byte) ([]byte, bool) {
-	var p dnsmessage.Parser
-	hdr, err := p.Start(req)
+	var parser dnsmessage.Parser
+	hdr, err := parser.Start(req)
 	if err != nil {
 		return nil, false
 	}
-	q, err := p.Question()
+	question, err := parser.Question()
 	if err != nil {
 		return nil, false
 	}
-	name := strings.ToLower(q.Name.String())
+	name := strings.ToLower(question.Name.String())
 	if f.drop[name] {
 		return nil, false
 	}
-	rh := dnsmessage.Header{ID: hdr.ID, Response: true, RecursionAvailable: true, RecursionDesired: hdr.RecursionDesired}
+	responseHeader := dnsmessage.Header{ID: hdr.ID, Response: true, RecursionAvailable: true, RecursionDesired: hdr.RecursionDesired}
 	switch {
 	case f.fail[name]:
-		rh.RCode = dnsmessage.RCodeServerFailure
+		responseHeader.RCode = dnsmessage.RCodeServerFailure
 	case !f.known(name):
-		rh.RCode = dnsmessage.RCodeNameError
+		responseHeader.RCode = dnsmessage.RCodeNameError
 	}
-	b := dnsmessage.NewBuilder(nil, rh)
-	b.EnableCompression()
-	_ = b.StartQuestions()
-	_ = b.Question(q)
-	_ = b.StartAnswers()
-	if rh.RCode == dnsmessage.RCodeSuccess {
-		rr := dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 60}
-		switch q.Type {
+	builder := dnsmessage.NewBuilder(nil, responseHeader)
+	builder.EnableCompression()
+	_ = builder.StartQuestions()
+	_ = builder.Question(question)
+	_ = builder.StartAnswers()
+	if responseHeader.RCode == dnsmessage.RCodeSuccess {
+		resourceHeader := dnsmessage.ResourceHeader{Name: question.Name, Class: dnsmessage.ClassINET, TTL: 60}
+		switch question.Type {
 		case dnsmessage.TypeTXT:
 			for _, v := range f.txt[name] {
-				_ = b.TXTResource(rr, dnsmessage.TXTResource{TXT: []string{v}})
+				_ = builder.TXTResource(resourceHeader, dnsmessage.TXTResource{TXT: []string{v}})
 			}
 		case dnsmessage.TypeMX:
 			for i := range f.mx[name] {
-				_ = b.MXResource(rr, f.mx[name][i])
+				_ = builder.MXResource(resourceHeader, f.mx[name][i])
 			}
 		case dnsmessage.TypeCNAME, dnsmessage.TypeA:
 			if target, ok := f.cname[name]; ok {
-				_ = b.CNAMEResource(rr, dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(target)})
-				if q.Type == dnsmessage.TypeA {
-					tr := rr
+				_ = builder.CNAMEResource(resourceHeader, dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(target)})
+				if question.Type == dnsmessage.TypeA {
+					tr := resourceHeader
 					tr.Name = dnsmessage.MustNewName(target)
-					_ = b.AResource(tr, dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}})
+					_ = builder.AResource(tr, dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}})
 				}
-			} else if q.Type == dnsmessage.TypeA {
-				_ = b.AResource(rr, dnsmessage.AResource{A: [4]byte{192, 0, 2, 2}})
+			} else if question.Type == dnsmessage.TypeA {
+				_ = builder.AResource(resourceHeader, dnsmessage.AResource{A: [4]byte{192, 0, 2, 2}})
 			}
 		default:
 		}
 	}
-	out, err := b.Finish()
+	out, err := builder.Finish()
 	return out, err == nil
 }
 
@@ -111,7 +111,7 @@ func (f *fakeDNS) known(name string) bool {
 
 func newServer(t *testing.T) *system.Resolver {
 	t.Helper()
-	f := &fakeDNS{
+	fake := &fakeDNS{
 		txt: map[string][]string{
 			"acme.test.":       {"v=spf1 include:spf.concord.example ~all", "google-site-verification=x"},
 			"empty.acme.test.": {},
@@ -127,50 +127,50 @@ func newServer(t *testing.T) *system.Resolver {
 		fail:  map[string]bool{"broken.acme.test.": true},
 		drop:  map[string]bool{"slow.acme.test.": true},
 	}
-	return system.New(system.Config{Server: f.serve(t), Timeout: 300 * time.Millisecond})
+	return system.New(system.Config{Server: fake.serve(t), Timeout: 300 * time.Millisecond})
 }
 
 func TestLookups(t *testing.T) {
 	t.Parallel()
-	r := newServer(t)
+	resolver := newServer(t)
 	ctx := t.Context()
 
-	txt, err := r.LookupTXT(ctx, "ACME.test")
+	txt, err := resolver.LookupTXT(ctx, "ACME.test")
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"v=spf1 include:spf.concord.example ~all", "google-site-verification=x"}, txt)
 
-	mx, err := r.LookupMX(ctx, "acme.test.")
+	mx, err := resolver.LookupMX(ctx, "acme.test.")
 	require.NoError(t, err)
 	assert.Equal(t, []model.MX{{Host: "mx1.concord.example", Preference: 10}, {Host: "mx2.concord.example", Preference: 20}}, mx)
 
-	cname, err := r.LookupCNAME(ctx, "bounce.acme.test")
+	cname, err := resolver.LookupCNAME(ctx, "bounce.acme.test")
 	require.NoError(t, err)
 	assert.Equal(t, "bounce.concord.example", cname)
 }
 
 func TestErrors(t *testing.T) {
 	t.Parallel()
-	r := newServer(t)
+	resolver := newServer(t)
 	tests := []struct {
 		name   string
 		lookup func(context.Context, string) error
 		host   string
 		want   error
 	}{
-		{"txt nxdomain", txt(r), "missing.acme.test", model.ErrNotFound},
-		{"txt no records", txt(r), "empty.acme.test", model.ErrNotFound},
-		{"txt servfail", txt(r), "broken.acme.test", model.ErrUnavailable},
-		{"txt timeout", txt(r), "slow.acme.test", model.ErrUnavailable},
-		{"txt invalid name", txt(r), "", model.ErrInvalid},
-		{"txt long name", txt(r), strings.Repeat("a.", 130) + "test", model.ErrInvalid},
-		{"mx nxdomain", mx(r), "missing.acme.test", model.ErrNotFound},
-		{"mx no records", mx(r), "nomx.acme.test", model.ErrNotFound},
-		{"mx servfail", mx(r), "broken.acme.test", model.ErrUnavailable},
-		{"mx invalid", mx(r), "a b", model.ErrInvalid},
-		{"cname none", cname(r), "empty.acme.test", model.ErrNotFound},
-		{"cname nxdomain", cname(r), "missing.acme.test", model.ErrNotFound},
-		{"cname servfail", cname(r), "broken.acme.test", model.ErrUnavailable},
-		{"cname invalid", cname(r), "\x00", model.ErrInvalid},
+		{"txt nxdomain", txt(resolver), "missing.acme.test", model.ErrNotFound},
+		{"txt no records", txt(resolver), "empty.acme.test", model.ErrNotFound},
+		{"txt servfail", txt(resolver), "broken.acme.test", model.ErrUnavailable},
+		{"txt timeout", txt(resolver), "slow.acme.test", model.ErrUnavailable},
+		{"txt invalid name", txt(resolver), "", model.ErrInvalid},
+		{"txt long name", txt(resolver), strings.Repeat("a.", 130) + "test", model.ErrInvalid},
+		{"mx nxdomain", mx(resolver), "missing.acme.test", model.ErrNotFound},
+		{"mx no records", mx(resolver), "nomx.acme.test", model.ErrNotFound},
+		{"mx servfail", mx(resolver), "broken.acme.test", model.ErrUnavailable},
+		{"mx invalid", mx(resolver), "a b", model.ErrInvalid},
+		{"cname none", cname(resolver), "empty.acme.test", model.ErrNotFound},
+		{"cname nxdomain", cname(resolver), "missing.acme.test", model.ErrNotFound},
+		{"cname servfail", cname(resolver), "broken.acme.test", model.ErrUnavailable},
+		{"cname invalid", cname(resolver), "\x00", model.ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

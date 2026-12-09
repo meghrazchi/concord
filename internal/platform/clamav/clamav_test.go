@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"strings"
 	"testing"
 	"time"
@@ -14,26 +13,27 @@ import (
 
 	"github.com/meghrazchi/concord/internal/platform/clamav"
 	"github.com/meghrazchi/concord/internal/platform/clamav/clamavtest"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 func TestScan(t *testing.T) {
 	t.Parallel()
 	srv := clamavtest.New(t)
-	c := &clamav.Client{Addr: srv.Addr, ChunkSize: 7}
+	client := &clamav.Client{Addr: srv.Addr, ChunkSize: 7}
 
-	v, err := c.Scan(t.Context(), strings.NewReader("hello world, a clean message"))
+	verdict, err := client.Scan(t.Context(), strings.NewReader("hello world, a clean message"))
 	require.NoError(t, err)
-	assert.False(t, v.Infected)
+	assert.False(t, verdict.Infected)
 
-	v, err = c.Scan(t.Context(), strings.NewReader("prefix "+clamavtest.EICAR+" suffix"))
+	verdict, err = client.Scan(t.Context(), strings.NewReader("prefix "+clamavtest.EICAR+" suffix"))
 	require.NoError(t, err)
-	assert.True(t, v.Infected)
-	assert.Equal(t, "Eicar-Test-Signature", v.Signature)
+	assert.True(t, verdict.Infected)
+	assert.Equal(t, "Eicar-Test-Signature", verdict.Signature)
 
-	v, err = c.Scan(t.Context(), strings.NewReader(""))
+	verdict, err = client.Scan(t.Context(), strings.NewReader(""))
 	require.NoError(t, err)
-	assert.False(t, v.Infected)
-	require.NoError(t, c.Ping(t.Context()))
+	assert.False(t, verdict.Infected)
+	require.NoError(t, client.Ping(t.Context()))
 	assert.Equal(t, 3, srv.Scans())
 }
 
@@ -56,12 +56,8 @@ func TestScanFailsClosed(t *testing.T) {
 	})
 	t.Run("unreachable", func(t *testing.T) {
 		t.Parallel()
-		ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		addr := ln.Addr().String()
-		require.NoError(t, ln.Close())
-		c := &clamav.Client{Addr: addr}
-		_, err = c.Scan(t.Context(), strings.NewReader("x"))
+		c := &clamav.Client{Addr: testnet.DeadAddr(t)}
+		_, err := c.Scan(t.Context(), strings.NewReader("x"))
 		require.ErrorIs(t, err, clamav.ErrUnavailable)
 		require.ErrorIs(t, c.Ping(t.Context()), clamav.ErrUnavailable)
 	})
@@ -128,8 +124,8 @@ func FuzzParseReply(f *testing.F) {
 	for _, s := range []string{"stream: OK", "stream: X FOUND", "stream: ERROR", "", "stream: \x00 FOUND"} {
 		f.Add(s)
 	}
-	f.Fuzz(func(t *testing.T, s string) {
-		v, err := clamav.ParseReply(s)
+	f.Fuzz(func(t *testing.T, input string) {
+		v, err := clamav.ParseReply(input)
 		if err != nil {
 			if !errors.Is(err, clamav.ErrUnavailable) {
 				t.Fatalf("error %v is not ErrUnavailable", err)
@@ -139,8 +135,8 @@ func FuzzParseReply(f *testing.F) {
 		if v.Infected && (v.Signature == "" || len(v.Signature) > 128) {
 			t.Fatalf("bad signature %q", v.Signature)
 		}
-		if !v.Infected && strings.TrimSpace(s) != "stream: OK" {
-			t.Fatalf("clean verdict for %q", s)
+		if !v.Infected && strings.TrimSpace(input) != "stream: OK" {
+			t.Fatalf("clean verdict for %q", input)
 		}
 	})
 }

@@ -70,7 +70,7 @@ type schemaTool struct {
 // openai formats use API names (dots replaced by underscores) because those
 // APIs do not allow dots in tool names.
 func Export(format Format, tools []Tool) ([]byte, error) {
-	var v any
+	var decoded any
 	switch format {
 	case FormatAnthropic:
 		out := make([]anthropicTool, 0, len(tools))
@@ -78,7 +78,7 @@ func Export(format Format, tools []Tool) ([]byte, error) {
 			t := &tools[i]
 			out = append(out, anthropicTool{Name: t.APIName(), Description: t.Description, InputSchema: t.InputSchema})
 		}
-		v = out
+		decoded = out
 	case FormatOpenAI:
 		out := make([]openAITool, 0, len(tools))
 		for i := range tools {
@@ -87,7 +87,7 @@ func Export(format Format, tools []Tool) ([]byte, error) {
 				Name: t.APIName(), Description: t.Description, Parameters: t.InputSchema,
 			}})
 		}
-		v = out
+		decoded = out
 	case FormatJSONSchema:
 		out := make([]schemaTool, 0, len(tools))
 		for i := range tools {
@@ -97,11 +97,11 @@ func Export(format Format, tools []Tool) ([]byte, error) {
 				Scope: t.Scope, Risk: t.Risk, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema,
 			})
 		}
-		v = out
+		decoded = out
 	default:
 		return nil, ErrUnknownFormat
 	}
-	b, err := json.MarshalIndent(v, "", "  ")
+	b, err := json.MarshalIndent(decoded, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("tools: export: %w", err)
 	}

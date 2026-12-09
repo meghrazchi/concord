@@ -36,25 +36,25 @@ type lineChecker struct {
 }
 
 // check consumes p and reports errBareLineEnd at the first bare CR or LF.
-func (c *lineChecker) check(p []byte) error {
-	for len(p) > 0 {
+func (c *lineChecker) check(chunk []byte) error {
+	for len(chunk) > 0 {
 		if c.prevCR {
-			if p[0] != '\n' {
+			if chunk[0] != '\n' {
 				return errBareLineEnd
 			}
 			c.prevCR = false
-			p = p[1:]
+			chunk = chunk[1:]
 			continue
 		}
-		i := bytes.IndexAny(p, "\r\n")
+		i := bytes.IndexAny(chunk, "\r\n")
 		if i < 0 {
 			return nil
 		}
-		if p[i] == '\n' {
+		if chunk[i] == '\n' {
 			return errBareLineEnd
 		}
 		c.prevCR = true
-		p = p[i+1:]
+		chunk = chunk[i+1:]
 	}
 	return nil
 }
@@ -145,24 +145,24 @@ func parseControls(head []byte, complete bool) (controls, error) {
 	if err != nil {
 		return controls{}, err
 	}
-	f := controlFields{values: map[string]string{}}
+	fields := controlFields{values: map[string]string{}}
 	for line := range bytes.SplitSeq(head[:end], []byte("\r\n")) {
 		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
-			f.fold(line)
+			fields.fold(line)
 			continue
 		}
-		f.flush()
+		fields.flush()
 		k, v, ok := bytes.Cut(line, []byte(":"))
 		if !ok {
 			continue
 		}
-		f.start(strings.ToLower(string(bytes.TrimRight(k, " \t"))), v)
+		fields.start(strings.ToLower(string(bytes.TrimRight(k, " \t"))), v)
 	}
-	f.flush()
-	if f.repeated {
+	fields.flush()
+	if fields.repeated {
 		return controls{}, errBadControl
 	}
-	return controlsFrom(f.values)
+	return controlsFrom(fields.values)
 }
 
 // controlFields collects the control headers (and Message-ID) of a header
@@ -222,14 +222,14 @@ func headerEnd(head []byte, complete bool) (int, error) {
 }
 
 func controlsFrom(fields map[string]string) (controls, error) {
-	var c controls
+	var parsed controls
 	switch strings.ToLower(fields["x-concord-stream"]) {
 	case "":
-		c.stream = corev1.Stream_STREAM_UNSPECIFIED
+		parsed.stream = corev1.Stream_STREAM_UNSPECIFIED
 	case "transactional":
-		c.stream = corev1.Stream_STREAM_TRANSACTIONAL
+		parsed.stream = corev1.Stream_STREAM_TRANSACTIONAL
 	case "marketing":
-		c.stream = corev1.Stream_STREAM_MARKETING
+		parsed.stream = corev1.Stream_STREAM_MARKETING
 	default:
 		return controls{}, errBadControl
 	}
@@ -237,11 +237,11 @@ func controlsFrom(fields map[string]string) (controls, error) {
 		if !validControlValue(key) {
 			return controls{}, errBadControl
 		}
-		c.idempotencyKey = key
+		parsed.idempotencyKey = key
 	} else if id := fields["message-id"]; validControlValue(id) {
-		c.idempotencyKey = id
+		parsed.idempotencyKey = id
 	}
-	return c, nil
+	return parsed, nil
 }
 
 // validControlValue accepts 1-255 visible ASCII characters.
@@ -271,8 +271,8 @@ type MessageSubmitter interface {
 func (s *Server) submit(ctx context.Context, key string, env *corev1.SubmitEnvelope, r io.Reader) (*corev1.SubmitMessageResponse, error) {
 	buf := s.getBuffer()
 	defer s.putBuffer(buf)
-	cr := &checkedReader{r: r}
-	n, eof, err := fill(cr, buf)
+	checked := &checkedReader{r: r}
+	n, eof, err := fill(checked, buf)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +299,7 @@ func (s *Server) submit(ctx context.Context, key string, env *corev1.SubmitEnvel
 		if eof {
 			return closeStream(stream)
 		}
-		if n, eof, err = fill(cr, buf); err != nil {
+		if n, eof, err = fill(checked, buf); err != nil {
 			// Cancel without closing the request: closing would send a clean
 			// end of stream that can race the cancellation. A canceled
 			// request ends in a stream reset, and the transport releases the

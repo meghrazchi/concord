@@ -54,34 +54,34 @@ const replayBatchSize = 64
 // recorded outcome. Each republish carries a Nats-Msg-Id derived from the
 // dead letter's sequence, so running the replay again after an interruption
 // does not enqueue an entry twice.
-func ReplayDLQ(ctx context.Context, js jetstream.JetStream, o ReplayOptions) (ReplayResult, error) {
+func ReplayDLQ(ctx context.Context, jetStream jetstream.JetStream, options ReplayOptions) (ReplayResult, error) {
 	var res ReplayResult
-	if o.Lane != "" && !o.Lane.Valid() {
-		return res, fmt.Errorf("worker: replay: unknown lane %q", o.Lane)
+	if options.Lane != "" && !options.Lane.Valid() {
+		return res, fmt.Errorf("worker: replay: unknown lane %q", options.Lane)
 	}
-	s, err := js.Stream(ctx, mailq.StreamDLQ)
+	stream, err := jetStream.Stream(ctx, mailq.StreamDLQ)
 	if err != nil {
 		return res, fmt.Errorf("worker: replay: %w", err)
 	}
-	state := s.CachedInfo().State
+	state := stream.CachedInfo().State
 	if state.Msgs == 0 {
 		return res, nil
 	}
 	last := state.LastSeq
 	filter := "dlq.*.*"
-	if o.Lane != "" {
-		filter = "dlq." + o.Lane.Short() + ".*"
+	if options.Lane != "" {
+		filter = "dlq." + options.Lane.Short() + ".*"
 	}
-	cons, err := s.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{FilterSubjects: []string{filter}})
+	cons, err := stream.OrderedConsumer(ctx, jetstream.OrderedConsumerConfig{FilterSubjects: []string{filter}})
 	if err != nil {
 		return res, fmt.Errorf("worker: replay: consumer: %w", err)
 	}
-	for o.Limit <= 0 || res.Replayed < o.Limit {
+	for options.Limit <= 0 || res.Replayed < options.Limit {
 		batch, err := cons.FetchNoWait(replayBatchSize)
 		if err != nil {
 			return res, fmt.Errorf("worker: replay: fetch: %w", err)
 		}
-		n, done, err := replayBatch(ctx, js, s, batch, last, &o, &res)
+		n, done, err := replayBatch(ctx, jetStream, stream, batch, last, &options, &res)
 		if err != nil {
 			return res, err
 		}
@@ -95,34 +95,34 @@ func ReplayDLQ(ctx context.Context, js jetstream.JetStream, o ReplayOptions) (Re
 // replayBatch replays one fetched batch. It returns how many messages the
 // batch held and whether the walk is over (past the starting sequence or
 // at the limit).
-func replayBatch(ctx context.Context, js jetstream.JetStream, s jetstream.Stream, batch jetstream.MessageBatch,
-	last uint64, o *ReplayOptions, res *ReplayResult,
+func replayBatch(ctx context.Context, jetStream jetstream.JetStream, stream jetstream.Stream, batch jetstream.MessageBatch,
+	last uint64, options *ReplayOptions, res *ReplayResult,
 ) (int, bool, error) {
 	n, done := 0, false
-	for m := range batch.Messages() {
+	for message := range batch.Messages() {
 		n++
 		if done {
 			continue // drain the batch
 		}
-		md, err := m.Metadata()
+		metadata, err := message.Metadata()
 		if err != nil {
 			return n, true, fmt.Errorf("worker: replay: metadata: %w", err)
 		}
-		seq := md.Sequence.Stream
-		if seq > last || (o.Limit > 0 && res.Replayed >= o.Limit) {
+		seq := metadata.Sequence.Stream
+		if seq > last || (options.Limit > 0 && res.Replayed >= options.Limit) {
 			done = true
 			continue
 		}
-		if err := replayOne(ctx, js, s, m, seq, o); err != nil {
+		if err := replayOne(ctx, jetStream, stream, message, seq, options); err != nil {
 			if errors.Is(err, errSkip) {
 				res.Skipped++
-				done = seq >= last || md.NumPending == 0
+				done = seq >= last || metadata.NumPending == 0
 				continue
 			}
 			return n, true, err
 		}
 		res.Replayed++
-		done = seq >= last || md.NumPending == 0
+		done = seq >= last || metadata.NumPending == 0
 	}
 	if err := batch.Error(); err != nil && !errors.Is(err, jetstream.ErrNoMessages) && !errors.Is(err, nats.ErrTimeout) {
 		return n, true, fmt.Errorf("worker: replay: fetch: %w", err)
@@ -133,28 +133,28 @@ func replayBatch(ctx context.Context, js jetstream.JetStream, s jetstream.Stream
 // errSkip marks a dead letter that is left in place.
 var errSkip = errors.New("skip")
 
-func replayOne(ctx context.Context, js jetstream.JetStream, s jetstream.Stream, m jetstream.Msg, seq uint64, o *ReplayOptions) error {
-	if o.Reason != "" && m.Headers().Get(dlqReasonHeader) != o.Reason {
+func replayOne(ctx context.Context, jetStream jetstream.JetStream, stream jetstream.Stream, message jetstream.Msg, seq uint64, options *ReplayOptions) error {
+	if options.Reason != "" && message.Headers().Get(dlqReasonHeader) != options.Reason {
 		return errSkip
 	}
-	env, err := mailq.Unmarshal(m.Data())
-	if err != nil || mailq.DLQSubject(env.Lane, env.OrgID) != m.Subject() {
+	env, err := mailq.Unmarshal(message.Data())
+	if err != nil || mailq.DLQSubject(env.Lane, env.OrgID) != message.Subject() {
 		return errSkip
 	}
 	subject, err := mailq.Subject(env.Lane, env.OrgID)
 	if err != nil {
 		return errSkip
 	}
-	if o.DryRun {
+	if options.DryRun {
 		return nil
 	}
 	out := nats.NewMsg(subject)
-	out.Data = m.Data()
+	out.Data = message.Data()
 	id := env.MessageID + ".replay." + strconv.FormatUint(seq, 10)
-	if _, err := js.PublishMsg(ctx, out, jetstream.WithMsgID(id), jetstream.WithExpectStream(env.Lane.Stream())); err != nil {
+	if _, err := jetStream.PublishMsg(ctx, out, jetstream.WithMsgID(id), jetstream.WithExpectStream(env.Lane.Stream())); err != nil {
 		return fmt.Errorf("worker: replay: publish: %w", err)
 	}
-	if err := s.DeleteMsg(ctx, seq); err != nil && !errors.Is(err, jetstream.ErrMsgNotFound) {
+	if err := stream.DeleteMsg(ctx, seq); err != nil && !errors.Is(err, jetstream.ErrMsgNotFound) {
 		return fmt.Errorf("worker: replay: remove dead letter: %w", err)
 	}
 	return nil

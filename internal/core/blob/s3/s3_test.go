@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -28,6 +27,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 // testCreds are obviously synthetic static credentials.
@@ -72,7 +72,7 @@ func TestContractOnFakeS3(t *testing.T) {
 
 func TestObjectsAreEncryptedUnderOrgPrefixedHashedKeys(t *testing.T) {
 	t.Parallel()
-	f, srv := newFakeS3(t)
+	fake, srv := newFakeS3(t)
 	s := newStore(t, srv.URL, keyManager(t))
 	org := newOrg(t)
 	content := []byte("Subject: secret plans\r\n\r\nattack at dawn\r\n")
@@ -80,11 +80,11 @@ func TestObjectsAreEncryptedUnderOrgPrefixedHashedKeys(t *testing.T) {
 	require.NoError(t, err)
 
 	obj := blobs3.ObjectKey(org, "mime/msg_1.eml")
-	assert.Equal(t, []string{obj}, f.keys())
+	assert.Equal(t, []string{obj}, fake.keys())
 	assert.True(t, strings.HasPrefix(obj, string(org)+"/"), obj)
 	assert.NotContains(t, obj, "msg_1", "the caller's key is hashed")
 	assert.Len(t, obj, len(org)+1+2+1+64)
-	stored, ok := f.get(obj)
+	stored, ok := fake.get(obj)
 	require.True(t, ok)
 	assert.NotContains(t, string(stored), "secret plans", "content is encrypted before it leaves the process")
 	assert.NotContains(t, string(stored), "attack at dawn")
@@ -94,25 +94,25 @@ func TestObjectsAreEncryptedUnderOrgPrefixedHashedKeys(t *testing.T) {
 // changed, fails authentication instead of being served.
 func TestTamperedOrMovedObjectsFail(t *testing.T) {
 	t.Parallel()
-	f, srv := newFakeS3(t)
-	s := newStore(t, srv.URL, keyManager(t))
+	fake, srv := newFakeS3(t)
+	store := newStore(t, srv.URL, keyManager(t))
 	orgA, orgB := newOrg(t), newOrg(t)
-	_, err := s.Put(t.Context(), orgA, "k", strings.NewReader("tenant A's mail"), 1<<20)
+	_, err := store.Put(t.Context(), orgA, "k", strings.NewReader("tenant A's mail"), 1<<20)
 	require.NoError(t, err)
-	stored, _ := f.get(blobs3.ObjectKey(orgA, "k"))
+	stored, _ := fake.get(blobs3.ObjectKey(orgA, "k"))
 
-	f.set(blobs3.ObjectKey(orgB, "k"), stored)
-	_, err = s.Get(t.Context(), orgB, "k")
+	fake.set(blobs3.ObjectKey(orgB, "k"), stored)
+	_, err = store.Get(t.Context(), orgB, "k")
 	require.ErrorIs(t, err, envelope.ErrCorrupt, "an object copied to another organization does not open")
 
-	f.set(blobs3.ObjectKey(orgA, "other"), stored)
-	_, err = s.Get(t.Context(), orgA, "other")
+	fake.set(blobs3.ObjectKey(orgA, "other"), stored)
+	_, err = store.Get(t.Context(), orgA, "other")
 	require.ErrorIs(t, err, envelope.ErrCorrupt, "an object copied to another key does not open")
 
 	changed := bytes.Clone(stored)
 	changed[len(changed)-1] ^= 1
-	f.set(blobs3.ObjectKey(orgA, "k"), changed)
-	rc, err := s.Get(t.Context(), orgA, "k")
+	fake.set(blobs3.ObjectKey(orgA, "k"), changed)
+	rc, err := store.Get(t.Context(), orgA, "k")
 	require.NoError(t, err, "the header is intact")
 	_, err = io.ReadAll(rc)
 	require.ErrorIs(t, err, envelope.ErrCorrupt)
@@ -124,10 +124,10 @@ func TestTamperedOrMovedObjectsFail(t *testing.T) {
 
 func TestTransientFailuresAreRetried(t *testing.T) {
 	t.Parallel()
-	f, srv := newFakeS3(t)
+	fake, srv := newFakeS3(t)
 	var failures atomic.Int64
 	failures.Store(2)
-	f.inject = func(r *http.Request) int {
+	fake.inject = func(r *http.Request) int {
 		if r.Method == http.MethodPut && failures.Add(-1) >= 0 {
 			return http.StatusServiceUnavailable
 		}
@@ -138,7 +138,7 @@ func TestTransientFailuresAreRetried(t *testing.T) {
 	n, err := s.Put(t.Context(), org, "k", strings.NewReader("hello"), 1<<20)
 	require.NoError(t, err, "two 503s and then success within three attempts")
 	assert.Equal(t, int64(5), n)
-	assert.Equal(t, 3, f.count(http.MethodPut))
+	assert.Equal(t, 3, fake.count(http.MethodPut))
 	rc, err := s.Get(t.Context(), org, "k")
 	require.NoError(t, err)
 	got, err := io.ReadAll(rc)
@@ -149,26 +149,26 @@ func TestTransientFailuresAreRetried(t *testing.T) {
 
 func TestPersistentFailuresAreUnavailable(t *testing.T) {
 	t.Parallel()
-	f, srv := newFakeS3(t)
-	f.inject = func(*http.Request) int { return http.StatusServiceUnavailable }
+	fake, srv := newFakeS3(t)
+	fake.inject = func(*http.Request) int { return http.StatusServiceUnavailable }
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-	s, err := blobs3.New(t.Context(), blobs3.Config{
+	store, err := blobs3.New(t.Context(), blobs3.Config{
 		Endpoint: srv.URL, Bucket: "blobs", PathStyle: true, Credentials: testCreds, MaxAttempts: 2, MaxBackoff: time.Millisecond,
 	}, keyManager(t), meter)
 	require.NoError(t, err)
 	org := newOrg(t)
 
-	_, err = s.Put(t.Context(), org, "k", strings.NewReader("x"), 10)
+	_, err = store.Put(t.Context(), org, "k", strings.NewReader("x"), 10)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Contains(t, err.Error(), "status 503")
 	assert.NotContains(t, err.Error(), srv.URL, "errors do not echo the endpoint")
 	assert.NotContains(t, err.Error(), string(org), "errors do not echo the object key")
-	_, err = s.Get(t.Context(), org, "k")
+	_, err = store.Get(t.Context(), org, "k")
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	require.ErrorIs(t, s.Delete(t.Context(), org, "k"), model.ErrUnavailable)
-	require.ErrorIs(t, s.Ping(t.Context()), model.ErrUnavailable)
-	assert.Equal(t, 2, f.count(http.MethodGet), "MaxAttempts bounds the attempts")
+	require.ErrorIs(t, store.Delete(t.Context(), org, "k"), model.ErrUnavailable)
+	require.ErrorIs(t, store.Ping(t.Context()), model.ErrUnavailable)
+	assert.Equal(t, 2, fake.count(http.MethodGet), "MaxAttempts bounds the attempts")
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(t.Context(), &rm))
@@ -199,12 +199,9 @@ func TestPersistentFailuresAreUnavailable(t *testing.T) {
 
 func TestUnreachableServerIsUnavailable(t *testing.T) {
 	t.Parallel()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
+	addr := testnet.DeadAddr(t)
 	s := newStore(t, "http://"+addr, keyManager(t), func(c *blobs3.Config) { c.MaxAttempts = 1 })
-	_, err = s.Put(t.Context(), newOrg(t), "k", strings.NewReader("x"), 10)
+	_, err := s.Put(t.Context(), newOrg(t), "k", strings.NewReader("x"), 10)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Contains(t, err.Error(), "connection error")
 	assert.NotContains(t, err.Error(), addr)
@@ -226,19 +223,19 @@ func TestConditionalPut(t *testing.T) {
 	t.Parallel()
 	t.Run("the server refuses an existing key", func(t *testing.T) {
 		t.Parallel()
-		f, srv := newFakeS3(t)
+		fake, srv := newFakeS3(t)
 		s := newStore(t, srv.URL, keyManager(t))
 		org := newOrg(t)
 		// The object appears between the HEAD check and the PUT.
-		f.inject = func(r *http.Request) int {
+		fake.inject = func(r *http.Request) int {
 			if r.Method == http.MethodPut {
-				f.set(blobs3.ObjectKey(org, "k"), []byte("other writer"))
+				fake.set(blobs3.ObjectKey(org, "k"), []byte("other writer"))
 			}
 			return 0
 		}
 		_, err := s.Put(t.Context(), org, "k", strings.NewReader("mine"), 10)
 		require.ErrorIs(t, err, model.ErrConflict)
-		got, _ := f.get(blobs3.ObjectKey(org, "k"))
+		got, _ := fake.get(blobs3.ObjectKey(org, "k"))
 		assert.Equal(t, "other writer", string(got), "the first writer's object is kept")
 	})
 	t.Run("a retried PUT whose first attempt succeeded is ours", func(t *testing.T) {
@@ -392,7 +389,7 @@ func TestConfigValidate(t *testing.T) {
 	t.Parallel()
 	ok := blobs3.Config{Bucket: "concord-blobs"}
 	require.NoError(t, ok.Validate())
-	for name, c := range map[string]blobs3.Config{
+	for name, config := range map[string]blobs3.Config{
 		"no bucket":        {},
 		"bad bucket":       {Bucket: "Bad_Bucket"},
 		"endpoint scheme":  {Bucket: "b-1", Endpoint: "ftp://s3"},
@@ -403,10 +400,10 @@ func TestConfigValidate(t *testing.T) {
 		"negative timeout": {Bucket: "b-1", Timeout: -1},
 		"attempts":         {Bucket: "b-1", MaxAttempts: blobs3.MaxAttemptsLimit + 1},
 	} {
-		err := c.Validate()
+		err := config.Validate()
 		require.ErrorIs(t, err, model.ErrInvalid, name)
 		assert.NotContains(t, err.Error(), "pw", name)
-		_, err = blobs3.New(t.Context(), c, keyManager(t), nil)
+		_, err = blobs3.New(t.Context(), config, keyManager(t), nil)
 		require.Error(t, err, name)
 	}
 	_, err := blobs3.New(t.Context(), ok, nil, nil)
@@ -417,7 +414,7 @@ func TestConfigValidate(t *testing.T) {
 // through BlobStore.Delete.
 func TestPurgeDeletesObjects(t *testing.T) {
 	t.Parallel()
-	f, srv := newFakeS3(t)
+	fake, srv := newFakeS3(t)
 	blobs := newStore(t, srv.URL, keyManager(t))
 	now := time.Date(2026, 12, 6, 15, 4, 5, 0, time.UTC)
 	store := memory.New()
@@ -436,13 +433,13 @@ func TestPurgeDeletesObjects(t *testing.T) {
 	_, err = blobs.Put(t.Context(), org, m.BlobKey, strings.NewReader("Subject: hi\r\n\r\nbody\r\n"), 1<<20)
 	require.NoError(t, err)
 	require.NoError(t, store.CreateMessage(t.Context(), org, m))
-	require.Len(t, f.keys(), 1)
+	require.Len(t, fake.keys(), 1)
 
 	p, err := retention.New(retention.Deps{Retention: store, Blobs: blobs, Clock: clock.NewManual(now)}, retention.Config{})
 	require.NoError(t, err)
 	_, err = p.RunOnce(t.Context())
 	require.NoError(t, err)
-	assert.Empty(t, f.keys(), "the object is deleted from the bucket")
+	assert.Empty(t, fake.keys(), "the object is deleted from the bucket")
 	got, err := store.GetMessage(t.Context(), org, id)
 	require.NoError(t, err)
 	assert.Empty(t, got.BlobKey)

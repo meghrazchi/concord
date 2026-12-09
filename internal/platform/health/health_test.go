@@ -44,22 +44,22 @@ func TestLivezAndReadyzWithoutChecks(t *testing.T) {
 
 func TestReadyzChecks(t *testing.T) {
 	t.Parallel()
-	c := health.New(50 * time.Millisecond)
-	require.NoError(t, c.Register("db", func(context.Context) error { return nil }))
-	require.NoError(t, c.Register("core", func(context.Context) error { return errors.New("down: secret-host:5432") }))
-	require.NoError(t, c.Register("slow", func(ctx context.Context) error {
+	checker := health.New(50 * time.Millisecond)
+	require.NoError(t, checker.Register("db", func(context.Context) error { return nil }))
+	require.NoError(t, checker.Register("core", func(context.Context) error { return errors.New("down: secret-host:5432") }))
+	require.NoError(t, checker.Register("slow", func(ctx context.Context) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}))
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
-	require.NoError(t, c.Register("ignores-ctx", func(context.Context) error {
+	require.NoError(t, checker.Register("ignores-ctx", func(context.Context) error {
 		<-block
 		return nil
 	}))
-	require.NoError(t, c.Register("panics", func(context.Context) error { panic("boom") }))
+	require.NoError(t, checker.Register("panics", func(context.Context) error { panic("boom") }))
 
-	code, resp := get(t, c.ReadyzHandler(), "/readyz")
+	code, resp := get(t, checker.ReadyzHandler(), "/readyz")
 	assert.Equal(t, http.StatusServiceUnavailable, code)
 	assert.Equal(t, health.StatusFailing, resp.Status)
 	assert.Equal(t, map[string]string{
@@ -99,17 +99,17 @@ func TestRegisterErrors(t *testing.T) {
 
 func TestDraining(t *testing.T) {
 	t.Parallel()
-	c := health.New(time.Second)
-	require.NoError(t, c.Register("db", func(context.Context) error { return nil }))
-	assert.False(t, c.Draining())
-	c.StartDraining()
-	c.StartDraining()
-	assert.True(t, c.Draining())
+	checker := health.New(time.Second)
+	require.NoError(t, checker.Register("db", func(context.Context) error { return nil }))
+	assert.False(t, checker.Draining())
+	checker.StartDraining()
+	checker.StartDraining()
+	assert.True(t, checker.Draining())
 
-	code, resp := get(t, c.ReadyzHandler(), "/readyz")
+	code, resp := get(t, checker.ReadyzHandler(), "/readyz")
 	assert.Equal(t, http.StatusServiceUnavailable, code)
 	assert.Equal(t, health.StatusDraining, resp.Status)
 
-	code, _ = get(t, c.LivezHandler(), "/livez")
+	code, _ = get(t, checker.LivezHandler(), "/livez")
 	assert.Equal(t, http.StatusOK, code, "liveness is unaffected by draining")
 }

@@ -85,38 +85,38 @@ type Aggregator struct {
 }
 
 // NewAggregator returns an aggregator.
-func NewAggregator(d AggregatorDeps, cfg AggregatorConfig) (*Aggregator, error) {
-	if d.Usage == nil || d.Clock == nil {
+func NewAggregator(deps AggregatorDeps, cfg AggregatorConfig) (*Aggregator, error) {
+	if deps.Usage == nil || deps.Clock == nil {
 		return nil, errors.New("usage: aggregator: Usage and Clock are required")
 	}
 	cfg = cfg.WithDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("usage: aggregator: %w", err)
 	}
-	log := d.Logger
+	log := deps.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("usage")
 	}
-	a := &Aggregator{usage: d.Usage, clock: d.Clock, log: log, cfg: cfg}
+	aggregator := &Aggregator{usage: deps.Usage, clock: deps.Clock, log: log, cfg: cfg}
 	var err error
-	if a.metered, err = meter.Int64Counter("concord_usage_metered_total",
+	if aggregator.metered, err = meter.Int64Counter("concord_usage_metered_total",
 		metric.WithDescription("Ledger rows rolled up into the usage record, by kind (message, event)."),
 		metric.WithUnit("{row}")); err != nil {
 		return nil, fmt.Errorf("usage: metric: %w", err)
 	}
-	if a.failures, err = meter.Int64Counter("concord_usage_meter_failures_total",
+	if aggregator.failures, err = meter.Int64Counter("concord_usage_meter_failures_total",
 		metric.WithDescription("Metering passes that failed."), metric.WithUnit("{pass}")); err != nil {
 		return nil, fmt.Errorf("usage: metric: %w", err)
 	}
-	if a.duration, err = meter.Float64Histogram("concord_usage_meter_duration_seconds",
+	if aggregator.duration, err = meter.Float64Histogram("concord_usage_meter_duration_seconds",
 		metric.WithDescription("Duration of one metering pass."), metric.WithUnit("s")); err != nil {
 		return nil, fmt.Errorf("usage: metric: %w", err)
 	}
-	return a, nil
+	return aggregator, nil
 }
 
 // Config returns the effective configuration.

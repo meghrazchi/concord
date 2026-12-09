@@ -83,15 +83,15 @@ type Service struct {
 }
 
 // New validates deps and returns the service.
-func New(d Deps) (*Service, error) {
-	if d.Webhooks == nil || d.Tx == nil || d.Idempotency == nil || d.Keys == nil || d.Resolver == nil ||
-		d.IDs == nil || d.Clock == nil || d.Audit == nil {
+func New(deps Deps) (*Service, error) {
+	if deps.Webhooks == nil || deps.Tx == nil || deps.Idempotency == nil || deps.Keys == nil || deps.Resolver == nil ||
+		deps.IDs == nil || deps.Clock == nil || deps.Audit == nil {
 		return nil, errors.New("webhook: every dependency except Notify is required")
 	}
-	if d.Notify == nil {
-		d.Notify = func() {}
+	if deps.Notify == nil {
+		deps.Notify = func() {}
 	}
-	return &Service{d: d, once: audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock}, random: rand.Reader}, nil
+	return &Service{d: deps, once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock}, random: rand.Reader}, nil
 }
 
 // SecretAAD is the associated data that binds a sealed signing secret to
@@ -100,11 +100,11 @@ func SecretAAD(orgID model.OrgID, id model.WebhookEndpointID) []byte {
 	return []byte("webhook.secret|" + string(orgID) + "|" + string(id))
 }
 
-func requireScope(p model.Principal, scope model.Scope) error {
-	if p.OrgID == "" {
+func requireScope(principal model.Principal, scope model.Scope) error {
+	if principal.OrgID == "" {
 		return model.ErrUnauthenticated
 	}
-	if !p.HasScope(scope) {
+	if !principal.HasScope(scope) {
 		return model.ErrPermissionDenied
 	}
 	return nil
@@ -132,8 +132,8 @@ type Created struct {
 // The URL is validated and its host resolved before anything is stored.
 // A replay with the same idempotency key, from the same credential, returns
 // the same endpoint and secret.
-func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput) (Created, error) {
-	if err := requireScope(p, model.ScopeWebhookWrite); err != nil {
+func (s *Service) Create(ctx context.Context, principal model.Principal, in CreateInput) (Created, error) {
+	if err := requireScope(principal, model.ScopeWebhookWrite); err != nil {
 		return Created{}, err
 	}
 	rawURL, host, err := s.d.Policy.ParseURL(in.URL)
@@ -147,15 +147,15 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 	if err := s.d.Policy.CheckHost(ctx, s.d.Resolver, host); err != nil {
 		return Created{}, err
 	}
-	fields := []string{p.ActorID(), rawURL}
-	for _, e := range events {
-		fields = append(fields, string(e))
+	fields := []string{principal.ActorID(), rawURL}
+	for _, eventType := range events {
+		fields = append(fields, string(eventType))
 	}
 	var created Created
-	out, err := s.once.Run(ctx, p.OrgID, OperationCreate, in.IdempotencyKey, audit.RequestHash(fields...),
+	out, err := s.once.Run(ctx, principal.OrgID, OperationCreate, in.IdempotencyKey, audit.RequestHash(fields...),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			var err error
-			if created, err = s.create(ctx, tx, p, rawURL, events); err != nil {
+			if created, err = s.createEndpoint(ctx, tx, principal, rawURL, events); err != nil {
 				return "", nil, err
 			}
 			return string(created.Endpoint.ID), nil, nil
@@ -166,11 +166,11 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 	if !out.Replayed {
 		return created, nil
 	}
-	return s.reveal(ctx, p.OrgID, model.WebhookEndpointID(out.ResourceID))
+	return s.reveal(ctx, principal.OrgID, model.WebhookEndpointID(out.ResourceID))
 }
 
-func (s *Service) create(ctx context.Context, tx ports.Stores, p model.Principal, rawURL string, events []model.WebhookEventType) (Created, error) {
-	u, err := s.d.IDs.NewUUID()
+func (s *Service) createEndpoint(ctx context.Context, tx ports.Stores, principal model.Principal, rawURL string, events []model.WebhookEventType) (Created, error) {
+	endpointUUID, err := s.d.IDs.NewUUID()
 	if err != nil {
 		return Created{}, fmt.Errorf("webhook: new id: %w", err)
 	}
@@ -179,44 +179,44 @@ func (s *Service) create(ctx context.Context, tx ports.Stores, p model.Principal
 		return Created{}, fmt.Errorf("webhook: generating the secret: %w", err)
 	}
 	secret := SecretPrefix + base64.RawURLEncoding.EncodeToString(raw[:])
-	e := model.WebhookEndpoint{
-		ID: model.NewWebhookEndpointID(u), OrgID: p.OrgID, URL: rawURL, Events: events, Active: true,
+	endpoint := model.WebhookEndpoint{
+		ID: model.NewWebhookEndpointID(endpointUUID), OrgID: principal.OrgID, URL: rawURL, Events: events, Active: true,
 		CreatedAt: s.d.Clock.Now(),
 	}
-	if e.SecretSealed, err = s.d.Keys.Encrypt(ctx, []byte(secret), SecretAAD(p.OrgID, e.ID)); err != nil {
+	if endpoint.SecretSealed, err = s.d.Keys.Encrypt(ctx, []byte(secret), SecretAAD(principal.OrgID, endpoint.ID)); err != nil {
 		return Created{}, fmt.Errorf("webhook: sealing the secret: %w", err)
 	}
 	// The store enforces ports.MaxWebhookEndpoints atomically with the
 	// insert (a count here could go stale under concurrent creates).
-	if err := tx.Webhooks.CreateWebhookEndpoint(ctx, p.OrgID, e); err != nil {
+	if err := tx.Webhooks.CreateWebhookEndpoint(ctx, principal.OrgID, endpoint); err != nil {
 		return Created{}, fmt.Errorf("webhook: create: %w", err)
 	}
-	if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionCreate}); err != nil {
+	if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionCreate}); err != nil {
 		return Created{}, err //nolint:wrapcheck // audit errors are already wrapped
 	}
-	return Created{Endpoint: e, Secret: secret}, nil
+	return Created{Endpoint: endpoint, Secret: secret}, nil
 }
 
 // reveal returns a stored endpoint with its opened secret (idempotent
 // replays of Create).
 func (s *Service) reveal(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID) (Created, error) {
-	e, err := s.d.Webhooks.GetWebhookEndpoint(ctx, orgID, id)
+	endpoint, err := s.d.Webhooks.GetWebhookEndpoint(ctx, orgID, id)
 	if err != nil {
 		return Created{}, fmt.Errorf("webhook: replay: %w", err)
 	}
-	secret, err := s.d.Keys.Decrypt(ctx, e.SecretSealed, SecretAAD(orgID, id))
+	secret, err := s.d.Keys.Decrypt(ctx, endpoint.SecretSealed, SecretAAD(orgID, id))
 	if err != nil {
 		return Created{}, fmt.Errorf("webhook: opening the secret: %w", err)
 	}
-	return Created{Endpoint: e, Secret: string(secret)}, nil
+	return Created{Endpoint: endpoint, Secret: string(secret)}, nil
 }
 
 // List returns the organization's endpoints, newest first (webhook:read).
-func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRequest) (model.Page[model.WebhookEndpoint], error) {
-	if err := requireScope(p, model.ScopeWebhookRead); err != nil {
+func (s *Service) List(ctx context.Context, principal model.Principal, page model.PageRequest) (model.Page[model.WebhookEndpoint], error) {
+	if err := requireScope(principal, model.ScopeWebhookRead); err != nil {
 		return model.Page[model.WebhookEndpoint]{}, err
 	}
-	out, err := s.d.Webhooks.ListWebhookEndpoints(ctx, p.OrgID, page)
+	out, err := s.d.Webhooks.ListWebhookEndpoints(ctx, principal.OrgID, page)
 	if err != nil {
 		return model.Page[model.WebhookEndpoint]{}, fmt.Errorf("webhook: list: %w", err)
 	}
@@ -225,8 +225,8 @@ func (s *Service) List(ctx context.Context, p model.Principal, page model.PageRe
 
 // Delete deletes an endpoint and its deliveries (webhook:write). The
 // idempotency key is validated only: deleting twice reports not found.
-func (s *Service) Delete(ctx context.Context, p model.Principal, rawID, idempotencyKey string) error {
-	if err := requireScope(p, model.ScopeWebhookWrite); err != nil {
+func (s *Service) Delete(ctx context.Context, principal model.Principal, rawID, idempotencyKey string) error {
+	if err := requireScope(principal, model.ScopeWebhookWrite); err != nil {
 		return err
 	}
 	id, err := model.ParseWebhookEndpointID(rawID)
@@ -238,11 +238,11 @@ func (s *Service) Delete(ctx context.Context, p model.Principal, rawID, idempote
 			return fmt.Errorf("webhook: %w", err)
 		}
 	}
-	return s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
-		if err := tx.Webhooks.DeleteWebhookEndpoint(ctx, p.OrgID, id); err != nil {
+	return s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
+		if err := tx.Webhooks.DeleteWebhookEndpoint(ctx, principal.OrgID, id); err != nil {
 			return fmt.Errorf("webhook: delete: %w", err)
 		}
-		if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionDelete}); err != nil {
+		if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionDelete}); err != nil {
 			return err //nolint:wrapcheck // audit errors are already wrapped
 		}
 		return nil
@@ -251,15 +251,15 @@ func (s *Service) Delete(ctx context.Context, p model.Principal, rawID, idempote
 
 // ListDeliveries returns an endpoint's deliveries, newest first
 // (webhook:read).
-func (s *Service) ListDeliveries(ctx context.Context, p model.Principal, rawEndpointID string, page model.PageRequest) (model.Page[model.WebhookDelivery], error) {
-	if err := requireScope(p, model.ScopeWebhookRead); err != nil {
+func (s *Service) ListDeliveries(ctx context.Context, principal model.Principal, rawEndpointID string, page model.PageRequest) (model.Page[model.WebhookDelivery], error) {
+	if err := requireScope(principal, model.ScopeWebhookRead); err != nil {
 		return model.Page[model.WebhookDelivery]{}, err
 	}
 	id, err := model.ParseWebhookEndpointID(rawEndpointID)
 	if err != nil {
 		return model.Page[model.WebhookDelivery]{}, fmt.Errorf("webhook: %w", err)
 	}
-	out, err := s.d.Webhooks.ListWebhookDeliveries(ctx, p.OrgID, id, page)
+	out, err := s.d.Webhooks.ListWebhookDeliveries(ctx, principal.OrgID, id, page)
 	if err != nil {
 		return model.Page[model.WebhookDelivery]{}, fmt.Errorf("webhook: list deliveries: %w", err)
 	}
@@ -272,8 +272,8 @@ func (s *Service) ListDeliveries(ctx context.Context, p model.Principal, rawEndp
 // the receiver is fixed; docs/API.md §5): without that, the deliveries
 // dead-lettered by the outage that disabled it could never be replayed. The
 // same idempotency key returns the same new delivery.
-func (s *Service) Replay(ctx context.Context, p model.Principal, rawDeliveryID, idempotencyKey string) (model.WebhookDelivery, error) {
-	if err := requireScope(p, model.ScopeWebhookWrite); err != nil {
+func (s *Service) Replay(ctx context.Context, principal model.Principal, rawDeliveryID, idempotencyKey string) (model.WebhookDelivery, error) {
+	if err := requireScope(principal, model.ScopeWebhookWrite); err != nil {
 		return model.WebhookDelivery{}, err
 	}
 	id, err := model.ParseWebhookDeliveryID(rawDeliveryID)
@@ -281,10 +281,10 @@ func (s *Service) Replay(ctx context.Context, p model.Principal, rawDeliveryID, 
 		return model.WebhookDelivery{}, fmt.Errorf("webhook: %w", err)
 	}
 	var replayed model.WebhookDelivery
-	out, err := s.once.Run(ctx, p.OrgID, OperationReplay, idempotencyKey, audit.RequestHash(p.ActorID(), string(id)),
+	out, err := s.once.Run(ctx, principal.OrgID, OperationReplay, idempotencyKey, audit.RequestHash(principal.ActorID(), string(id)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
 			var err error
-			if replayed, err = s.replay(ctx, tx, p, id); err != nil {
+			if replayed, err = s.enqueueReplay(ctx, tx, principal, id); err != nil {
 				return "", nil, err
 			}
 			return string(replayed.ID), nil, nil
@@ -293,47 +293,47 @@ func (s *Service) Replay(ctx context.Context, p model.Principal, rawDeliveryID, 
 		return model.WebhookDelivery{}, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if out.Replayed {
-		d, err := s.d.Webhooks.GetWebhookDelivery(ctx, p.OrgID, model.WebhookDeliveryID(out.ResourceID))
+		delivery, err := s.d.Webhooks.GetWebhookDelivery(ctx, principal.OrgID, model.WebhookDeliveryID(out.ResourceID))
 		if err != nil {
 			return model.WebhookDelivery{}, fmt.Errorf("webhook: replay: %w", err)
 		}
-		return d, nil
+		return delivery, nil
 	}
 	s.d.Notify()
 	return replayed, nil
 }
 
-func (s *Service) replay(ctx context.Context, tx ports.Stores, p model.Principal, id model.WebhookDeliveryID) (model.WebhookDelivery, error) {
-	orig, err := tx.Webhooks.GetWebhookDelivery(ctx, p.OrgID, id)
+func (s *Service) enqueueReplay(ctx context.Context, tx ports.Stores, principal model.Principal, id model.WebhookDeliveryID) (model.WebhookDelivery, error) {
+	original, err := tx.Webhooks.GetWebhookDelivery(ctx, principal.OrgID, id)
 	if err != nil {
 		return model.WebhookDelivery{}, fmt.Errorf("webhook: replay: %w", err)
 	}
-	e, err := tx.Webhooks.GetWebhookEndpoint(ctx, p.OrgID, orig.EndpointID)
+	endpoint, err := tx.Webhooks.GetWebhookEndpoint(ctx, principal.OrgID, original.EndpointID)
 	if err != nil {
 		return model.WebhookDelivery{}, fmt.Errorf("webhook: replay: endpoint: %w", err)
 	}
-	if !e.Active {
-		if _, err := tx.Webhooks.EnableWebhookEndpoint(ctx, p.OrgID, e.ID); err != nil {
+	if !endpoint.Active {
+		if _, err := tx.Webhooks.EnableWebhookEndpoint(ctx, principal.OrgID, endpoint.ID); err != nil {
 			return model.WebhookDelivery{}, fmt.Errorf("webhook: replay: enable the endpoint: %w", err)
 		}
-		if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionEnable}); err != nil {
+		if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionEnable}); err != nil {
 			return model.WebhookDelivery{}, err //nolint:wrapcheck // audit errors are already wrapped
 		}
 	}
-	u, err := s.d.IDs.NewUUID()
+	deliveryUUID, err := s.d.IDs.NewUUID()
 	if err != nil {
 		return model.WebhookDelivery{}, fmt.Errorf("webhook: new id: %w", err)
 	}
 	now := s.d.Clock.Now()
-	d := model.WebhookDelivery{
-		ID: model.NewWebhookDeliveryID(u), OrgID: p.OrgID, EndpointID: orig.EndpointID, EventID: orig.EventID,
-		EventType: orig.EventType, Payload: orig.Payload, Status: model.WebhookPending, CreatedAt: now, NextRetryAt: now,
+	delivery := model.WebhookDelivery{
+		ID: model.NewWebhookDeliveryID(deliveryUUID), OrgID: principal.OrgID, EndpointID: original.EndpointID, EventID: original.EventID,
+		EventType: original.EventType, Payload: original.Payload, Status: model.WebhookPending, CreatedAt: now, NextRetryAt: now,
 	}
-	if err := tx.Webhooks.EnqueueWebhookDeliveries(ctx, p.OrgID, []model.WebhookDelivery{d}); err != nil {
+	if err := tx.Webhooks.EnqueueWebhookDeliveries(ctx, principal.OrgID, []model.WebhookDelivery{delivery}); err != nil {
 		return model.WebhookDelivery{}, fmt.Errorf("webhook: replay: enqueue: %w", err)
 	}
-	if _, err := s.d.Audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionReplay}); err != nil {
+	if _, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionReplay}); err != nil {
 		return model.WebhookDelivery{}, err //nolint:wrapcheck // audit errors are already wrapped
 	}
-	return d, nil
+	return delivery, nil
 }

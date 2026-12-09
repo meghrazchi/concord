@@ -79,18 +79,18 @@ func identPrincipal(p model.Principal) *corev1.Principal {
 	}
 }
 
-func identCredential(c *model.Credential) *corev1.Credential {
+func identCredential(credential *model.Credential) *corev1.Credential {
 	return &corev1.Credential{
-		Id:           string(c.ID),
-		Name:         c.Name,
-		Kind:         identKindToProto(c.Kind),
-		Prefix:       authn.Prefix(authn.Kind(c.Kind), c.KeyID),
-		Scopes:       identScopes(c.Scopes),
-		DomainId:     string(c.DomainID),
-		AllowedFrom:  c.AllowedFrom,
-		CreateTime:   identTimestamp(c.CreatedAt),
-		LastUsedTime: identTimestamp(c.LastUsedAt),
-		RevokeTime:   identTimestamp(c.RevokedAt),
+		Id:           string(credential.ID),
+		Name:         credential.Name,
+		Kind:         identKindToProto(credential.Kind),
+		Prefix:       authn.Prefix(authn.Kind(credential.Kind), credential.KeyID),
+		Scopes:       identScopes(credential.Scopes),
+		DomainId:     string(credential.DomainID),
+		AllowedFrom:  credential.AllowedFrom,
+		CreateTime:   identTimestamp(credential.CreatedAt),
+		LastUsedTime: identTimestamp(credential.LastUsedAt),
+		RevokeTime:   identTimestamp(credential.RevokedAt),
 	}
 }
 

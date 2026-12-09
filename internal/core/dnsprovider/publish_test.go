@@ -18,24 +18,24 @@ import (
 func TestPublishDNS(t *testing.T) {
 	t.Parallel()
 	h := &hookedProviders{}
-	f := newFixture(t, hooked(h))
+	env := newFixture(t, hooked(h))
 	ctx := t.Context()
 
-	require.ErrorIs(t, f.svc.PublishDNS(ctx, f.orgA, f.domA.ID), model.ErrNotFound, "no provider connection")
+	require.ErrorIs(t, env.svc.PublishDNS(ctx, env.orgA, env.domA.ID), model.ErrNotFound, "no provider connection")
 
-	f.connect(f.adminA, f.domA, secretToken)
+	env.connect(env.adminA, env.domA, secretToken)
 	var busy error
 	h.app = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
 		if busy == nil {
-			busy = f.svc.PublishDNS(ctx, f.orgA, f.domA.ID)
+			busy = env.svc.PublishDNS(ctx, env.orgA, env.domA.ID)
 		}
 		return next.AppendRecords(ctx, zone, recs)
 	}
-	require.NoError(t, f.svc.PublishDNS(ctx, f.orgA, f.domA.ID))
+	require.NoError(t, env.svc.PublishDNS(ctx, env.orgA, env.domA.ID))
 	require.ErrorIs(t, busy, model.ErrConflict, "the lease serializes system and customer applies")
-	assert.NotEmpty(t, spfAt(f.zones.Records("acme.com")), "the plan is published")
+	assert.NotEmpty(t, spfAt(env.zones.Records("acme.com")), "the plan is published")
 
-	events, err := f.stores.Audit.ListAudit(ctx, f.orgA, model.PageRequest{})
+	events, err := env.stores.Audit.ListAudit(ctx, env.orgA, model.PageRequest{})
 	require.NoError(t, err)
 	var system int
 	for _, e := range events.Items {
@@ -51,11 +51,11 @@ func TestPublishDNS(t *testing.T) {
 // same name.
 func TestApplyWithdrawsErasedDKIMKeys(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	env := newFixture(t)
 	ctx := t.Context()
 	pub := []byte("erased-public-key")
-	require.NoError(t, f.stores.Domains.PutDKIMKey(ctx, f.orgA, model.DKIMKey{
-		OrgID: f.orgA, DomainID: f.domA.ID, Selector: "c202501", Algorithm: model.DKIMRSASHA256, PublicKey: pub,
+	require.NoError(t, env.stores.Domains.PutDKIMKey(ctx, env.orgA, model.DKIMKey{
+		OrgID: env.orgA, DomainID: env.domA.ID, Selector: "c202501", Algorithm: model.DKIMRSASHA256, PublicKey: pub,
 		Status: model.DKIMKeyRetired, CreatedAt: epoch, RetiredAt: epoch, ErasedAt: epoch,
 	}))
 	const name = "c202501._domainkey.acme.com"
@@ -64,11 +64,11 @@ func TestApplyWithdrawsErasedDKIMKeys(t *testing.T) {
 		{Name: name, Type: model.DNSTypeTXT, Value: "v=DKIM1; k=rsa; p=c29tZW9uZS1lbHNl", TTL: 300},
 		{Name: name, Type: model.DNSTypeTXT, Value: "verification=keep", TTL: 300},
 	}
-	f.zones.AddZone("acme.com", secretToken, append([]model.ZoneRecord{erased}, foreign...)...)
-	f.connect(f.adminA, f.domA, secretToken)
+	env.zones.AddZone("acme.com", secretToken, append([]model.ZoneRecord{erased}, foreign...)...)
+	env.connect(env.adminA, env.domA, secretToken)
 
-	require.NoError(t, f.apply(t))
-	zone := f.zones.Records("acme.com")
+	require.NoError(t, env.apply(t))
+	zone := env.zones.Records("acme.com")
 	assert.NotContains(t, zone, erased, "the erased key's record is withdrawn")
 	for _, r := range foreign {
 		assert.Contains(t, zone, r, "foreign records at the selector are kept")

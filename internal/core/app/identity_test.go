@@ -88,10 +88,10 @@ func TestWireServesIdentity(t *testing.T) {
 	stop := core.Start(t.Context(), logging.New(io.Discard, logging.Options{}))
 	srv := httptest.NewServer(core.Handler)
 	t.Cleanup(srv.Close)
-	c := corev1connect.NewIdentityServiceClient(srv.Client(), srv.URL)
+	client := corev1connect.NewIdentityServiceClient(srv.Client(), srv.URL)
 	req := connect.NewRequest(&corev1.SignUpRequest{Email: "someone@example.com", Password: "correct horse battery"})
 	req.Header().Set("Authorization", "Bearer "+consoleToken)
-	_, err := c.SignUp(t.Context(), req)
+	_, err := client.SignUp(t.Context(), req)
 	require.NoError(t, err)
 	// The verification mail is sent after the answer; stopping the core
 	// waits for it.
@@ -102,7 +102,7 @@ func TestWireServesIdentity(t *testing.T) {
 
 	bad := connect.NewRequest(&corev1.SignUpRequest{})
 	bad.Header().Set("Authorization", "Bearer "+seedKey)
-	_, err = c.SignUp(t.Context(), bad)
+	_, err = client.SignUp(t.Context(), bad)
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "a tenant key is not the console")
 }
 

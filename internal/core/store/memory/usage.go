@@ -50,8 +50,8 @@ func (s *view) MeterUsage(ctx context.Context, now time.Time, limit int) (model.
 	}
 	events := s.pickEvents(limit)
 	for i := range events {
-		e := &events[i]
-		m, ok := s.messages[e.MessageID]
+		event := &events[i]
+		m, ok := s.messages[event.MessageID]
 		if !ok {
 			continue
 		}
@@ -59,9 +59,9 @@ func (s *view) MeterUsage(ctx context.Context, now time.Time, limit int) (model.
 		if s.sandbox(&m) {
 			continue
 		}
-		k := usageKey{org: e.OrgID, day: model.UTCDay(e.OccurredAt), stream: m.Stream}
+		k := usageKey{org: event.OrgID, day: model.UTCDay(event.OccurredAt), stream: m.Stream}
 		c := s.usage[k]
-		c.CountEvent(e.Type)
+		c.CountEvent(event.Type)
 		s.usage[k] = c
 	}
 	return res, nil

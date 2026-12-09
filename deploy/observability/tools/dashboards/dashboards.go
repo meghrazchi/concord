@@ -78,9 +78,9 @@ func All() []Spec {
 			Description: "Mail Core: RPCs, policy, rate limits, outbox relay, webhooks, DNS and DKIM jobs.",
 			Rows: []Row{
 				{Title: "RPCs (rate, errors, duration)", Panels: []Panel{
-					{Title: "RPCs by service", Unit: "reqps", Queries: []Query{q(`sum by (rpc_service) (rate(rpc_server_duration_milliseconds_count{job="concord-core"}[$__rate_interval]))`, "{{rpc_service}}")}},
-					{Title: "RPC errors by code", Unit: "reqps", Queries: []Query{q(`sum by (rpc_connect_rpc_error_code) (rate(rpc_server_duration_milliseconds_count{job="concord-core",rpc_connect_rpc_error_code!=""}[$__rate_interval]))`, "{{rpc_connect_rpc_error_code}}")}},
-					{Title: "SendMessage p99", Unit: "ms", Queries: []Query{q(`histogram_quantile(0.99, sum by (le) (rate(rpc_server_duration_milliseconds_bucket{job="concord-core",rpc_method="SendMessage"}[$__rate_interval])))`, "p99")}},
+					{Title: "RPCs by service", Unit: "reqps", Queries: []Query{q(`sum by (rpc_service) (label_replace(rate(rpc_server_call_duration_seconds_count{job="concord-core"}[$__rate_interval]), "rpc_service", "$1", "rpc_method", "(.*)/.*"))`, "{{rpc_service}}")}},
+					{Title: "RPC errors by code", Unit: "reqps", Queries: []Query{q(`sum by (error_type) (rate(rpc_server_call_duration_seconds_count{job="concord-core",error_type!=""}[$__rate_interval]))`, "{{error_type}}")}},
+					{Title: "SendMessage p99", Unit: "s", Queries: []Query{q(`histogram_quantile(0.99, sum by (le) (rate(rpc_server_call_duration_seconds_bucket{job="concord-core",rpc_method="concord.core.v1.MessageService/SendMessage"}[$__rate_interval])))`, "p99")}},
 					{Title: "Transactional end to end p99", Unit: "s", Queries: []Query{q(p99("concord_tx_e2e_duration_seconds", ""), "p99")}},
 				}},
 				{Title: "Send path", Panels: []Panel{
@@ -165,7 +165,7 @@ func All() []Spec {
 				}},
 				{Title: "Saturation", Panels: []Panel{
 					{Title: "In flight", Unit: "short", Queries: []Query{q("sum by (stream) (concord_worker_inflight)", "{{stream}}")}},
-					{Title: "Core RPC duration p99 (client)", Unit: "ms", Queries: []Query{q(`histogram_quantile(0.99, sum by (le) (rate(rpc_client_duration_milliseconds_bucket{job="concord-worker"}[$__rate_interval])))`, "p99")}},
+					{Title: "Core RPC duration p99 (client)", Unit: "s", Queries: []Query{q(`histogram_quantile(0.99, sum by (le) (rate(rpc_client_call_duration_seconds_bucket{job="concord-worker"}[$__rate_interval])))`, "p99")}},
 				}},
 				runtimeRow("concord-worker"),
 			},

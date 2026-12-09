@@ -226,7 +226,7 @@ func newHarness(t *testing.T, mutate func(*Options)) *harness {
 	core := newFakeCore()
 	url := startCore(t, core)
 	httpClient := NewCoreHTTPClient(url)
-	h := &harness{core: core, clock: clock.NewManual(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)), logs: &syncBuffer{}}
+	harness := &harness{core: core, clock: clock.NewManual(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)), logs: &syncBuffer{}}
 	opts := Options{
 		Hostname:       "smtp.test",
 		SubmissionAddr: "127.0.0.1:0",
@@ -234,8 +234,8 @@ func newHarness(t *testing.T, mutate func(*Options)) *harness {
 		TLSConfig:      testTLSConfig(t),
 		Credentials:    corev1connect.NewCredentialServiceClient(httpClient, url),
 		Messages:       corev1connect.NewMessageServiceClient(httpClient, url),
-		Clock:          h.clock,
-		Logger:         slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Clock:          harness.clock,
+		Logger:         slog.New(slog.NewJSONHandler(harness.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		IdleTimeout:    waitTimeout,
 		DataTimeout:    waitTimeout,
 	}
@@ -245,13 +245,13 @@ func newHarness(t *testing.T, mutate func(*Options)) *harness {
 	srv, err := New(opts)
 	require.NoError(t, err)
 	require.NoError(t, srv.Start(t.Context()))
-	h.srv = srv
+	harness.srv = srv
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), waitTimeout)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	})
-	return h
+	return harness
 }
 
 func (h *harness) addr(name string) string { return h.srv.Addr(name).String() }

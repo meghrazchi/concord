@@ -96,18 +96,18 @@ func optString(s string) *string {
 	return &s
 }
 
-func toBreaker(b *corev1.Breaker) breakerJSON {
+func toBreaker(breaker *corev1.Breaker) breakerJSON {
 	stream := "all"
-	if b.GetStream() != corev1.Stream_STREAM_UNSPECIFIED {
-		stream = streamName(b.GetStream())
+	if breaker.GetStream() != corev1.Stream_STREAM_UNSPECIFIED {
+		stream = streamName(breaker.GetStream())
 	}
 	return breakerJSON{
-		Scope: breakerScopeNames[b.GetScope()], Stream: stream,
-		DomainID: optString(b.GetDomainId()), DomainName: optString(b.GetDomainName()),
-		State: breakerStateNames[b.GetState()], Cause: optString(breakerCauseNames[b.GetCause()]),
-		Since: optTime(b.GetSinceTime()), CooldownUntil: optTime(b.GetCooldownEndTime()),
-		ReviewRequired: b.GetReviewRequired(), Trips: b.GetTrips(),
-		ShortWindow: toOutcomes(b.GetShortWindow()), LongWindow: toOutcomes(b.GetLongWindow()),
+		Scope: breakerScopeNames[breaker.GetScope()], Stream: stream,
+		DomainID: optString(breaker.GetDomainId()), DomainName: optString(breaker.GetDomainName()),
+		State: breakerStateNames[breaker.GetState()], Cause: optString(breakerCauseNames[breaker.GetCause()]),
+		Since: optTime(breaker.GetSinceTime()), CooldownUntil: optTime(breaker.GetCooldownEndTime()),
+		ReviewRequired: breaker.GetReviewRequired(), Trips: breaker.GetTrips(),
+		ShortWindow: toOutcomes(breaker.GetShortWindow()), LongWindow: toOutcomes(breaker.GetLongWindow()),
 	}
 }
 

@@ -43,29 +43,29 @@ func clean() *draft {
 }
 
 func (d *draft) bytes() []byte {
-	var b strings.Builder
-	b.WriteString("From: " + d.from + "\r\nTo: a@example.org\r\nSubject: " + d.subject + "\r\n")
+	var message strings.Builder
+	message.WriteString("From: " + d.from + "\r\nTo: a@example.org\r\nSubject: " + d.subject + "\r\n")
 	if !d.noDate {
-		b.WriteString("Date: " + d.date + "\r\n")
+		message.WriteString("Date: " + d.date + "\r\n")
 	}
 	if !d.noMessageID {
-		b.WriteString("Message-ID: " + d.messageID + "\r\n")
+		message.WriteString("Message-ID: " + d.messageID + "\r\n")
 	}
-	b.WriteString(d.extraHeaders)
-	b.WriteString("MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"outer\"\r\n\r\n")
-	b.WriteString("--outer\r\nContent-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n")
+	message.WriteString(d.extraHeaders)
+	message.WriteString("MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"outer\"\r\n\r\n")
+	message.WriteString("--outer\r\nContent-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n")
 	if !d.noText {
-		b.WriteString("--alt\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + d.text + "\r\n")
+		message.WriteString("--alt\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + d.text + "\r\n")
 	}
 	if !d.noHTML {
-		b.WriteString("--alt\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + d.html + "\r\n")
+		message.WriteString("--alt\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" + d.html + "\r\n")
 	}
-	b.WriteString("--alt--\r\n")
+	message.WriteString("--alt--\r\n")
 	for _, p := range d.parts {
-		b.WriteString("--outer\r\n" + p + "\r\n")
+		message.WriteString("--outer\r\n" + p + "\r\n")
 	}
-	b.WriteString("--outer--\r\n")
-	return []byte(b.String())
+	message.WriteString("--outer--\r\n")
+	return []byte(message.String())
 }
 
 func lint(t *testing.T, raw []byte) contentlint.Report {

@@ -121,38 +121,38 @@ type Handler struct {
 }
 
 // New validates o and returns a Handler.
-func New(o Options) (*Handler, error) {
-	if o.Resolver == nil || o.Ingester == nil || o.Scanner == nil || o.Poster == nil {
+func New(opts Options) (*Handler, error) {
+	if opts.Resolver == nil || opts.Ingester == nil || opts.Scanner == nil || opts.Poster == nil {
 		return nil, errors.New("hook: Resolver, Ingester, Scanner and Poster are required")
 	}
-	if len(o.Secret) < MinSecretBytes {
+	if len(opts.Secret) < MinSecretBytes {
 		return nil, fmt.Errorf("hook: the hook secret must be at least %d bytes", MinSecretBytes)
 	}
-	h := &Handler{o: o, secrets: [][sha256.Size]byte{sha256.Sum256([]byte(o.Secret))}}
-	if o.PreviousSecret != "" {
-		if len(o.PreviousSecret) < MinSecretBytes {
+	handler := &Handler{o: opts, secrets: [][sha256.Size]byte{sha256.Sum256([]byte(opts.Secret))}}
+	if opts.PreviousSecret != "" {
+		if len(opts.PreviousSecret) < MinSecretBytes {
 			return nil, fmt.Errorf("hook: the previous hook secret must be at least %d bytes", MinSecretBytes)
 		}
-		h.secrets = append(h.secrets, sha256.Sum256([]byte(o.PreviousSecret)))
+		handler.secrets = append(handler.secrets, sha256.Sum256([]byte(opts.PreviousSecret)))
 	}
-	switch h.o.VirusAction {
+	switch handler.o.VirusAction {
 	case "":
-		h.o.VirusAction = VirusReject
+		handler.o.VirusAction = VirusReject
 	case VirusReject, VirusQuarantine:
 	default:
-		return nil, fmt.Errorf("hook: unknown virus action %q", o.VirusAction)
+		return nil, fmt.Errorf("hook: unknown virus action %q", opts.VirusAction)
 	}
-	h.o.defaults()
-	meter := o.Meter
+	handler.o.defaults()
+	meter := opts.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("hook")
 	}
 	var err error
-	if h.m, err = newMetrics(meter); err != nil {
+	if handler.m, err = newMetrics(meter); err != nil {
 		return nil, err
 	}
-	h.cache = newCache(h.o.CacheSize, h.o.CacheTTL, h.o.Clock)
-	return h, nil
+	handler.cache = newCache(handler.o.CacheSize, handler.o.CacheTTL, handler.o.Clock)
+	return handler, nil
 }
 
 // defaults fills the optional fields of o.
@@ -278,7 +278,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.badRequest(w, r, "malformed")
 		return
 	}
-	var v verdict
+	var decision verdict
 	stage := req.Context.Stage
 	switch stage {
 	case "rcpt":
@@ -286,21 +286,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.badRequest(w, r, "no_recipient")
 			return
 		}
-		v = h.rcpt(r.Context(), req.Envelope.To[len(req.Envelope.To)-1].Address)
+		decision = h.rcpt(r.Context(), req.Envelope.To[len(req.Envelope.To)-1].Address)
 	case "data":
 		if req.Message == nil || len(req.Envelope.To) == 0 {
 			h.badRequest(w, r, "no_message")
 			return
 		}
-		v = h.data(r.Context(), &req)
+		decision = h.data(r.Context(), &req)
 	default:
-		stage, v = "other", accept("other_stage")
+		stage, decision = "other", accept("other_stage")
 	}
 	h.m.verdicts.Add(r.Context(), 1, metric.WithAttributes(attribute.String("stage", stage),
-		attribute.String("verdict", v.kind()), attribute.String("reason", v.reason)))
+		attribute.String("verdict", decision.kind()), attribute.String("reason", decision.reason)))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(v.resp); err != nil {
+	if err := json.NewEncoder(w).Encode(decision.resp); err != nil {
 		// Stalwart went away mid-answer; it treats that as a hook error.
 		h.o.Logger.DebugContext(r.Context(), "inbox hook answer not written", "error", err)
 	}
@@ -425,17 +425,17 @@ func plainHostname(s string) bool {
 // eventID derives a stable event ID, so a message retried after a
 // temporary failure posts the same event ID again (receivers dedupe).
 func eventID(routeID, recipient, messageID string, raw []byte) string {
-	h := sha256.New()
+	hasher := sha256.New()
 	for _, part := range []string{routeID, strings.ToLower(recipient)} {
-		h.Write([]byte(part))
-		h.Write([]byte{0})
+		hasher.Write([]byte(part))
+		hasher.Write([]byte{0})
 	}
 	if messageID != "" {
-		h.Write([]byte("mid:" + messageID))
+		hasher.Write([]byte("mid:" + messageID))
 	} else {
 		sum := sha256.Sum256(raw)
-		h.Write([]byte("raw:"))
-		h.Write(sum[:])
+		hasher.Write([]byte("raw:"))
+		hasher.Write(sum[:])
 	}
-	return "evt_" + strings.TrimRight(base64.RawURLEncoding.EncodeToString(h.Sum(nil)[:18]), "=")
+	return "evt_" + strings.TrimRight(base64.RawURLEncoding.EncodeToString(hasher.Sum(nil)[:18]), "=")
 }

@@ -81,19 +81,19 @@ func (s *view) GetInboundSettings(ctx context.Context, orgID model.OrgID, domain
 }
 
 // PutInboundSettings implements ports.InboxStore.
-func (s *view) PutInboundSettings(ctx context.Context, orgID model.OrgID, st model.InboundSettings) error {
+func (s *view) PutInboundSettings(ctx context.Context, orgID model.OrgID, settings model.InboundSettings) error {
 	if err := s.begin(ctx, orgID); err != nil {
 		return err
 	}
-	if err := model.CheckInboundSettings(orgID, &st); err != nil {
+	if err := model.CheckInboundSettings(orgID, &settings); err != nil {
 		return fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.ownsDomain(orgID, st.DomainID) {
+	if !s.ownsDomain(orgID, settings.DomainID) {
 		return notFound("domain")
 	}
-	s.inbox.inboundSettings[st.DomainID] = st
+	s.inbox.inboundSettings[settings.DomainID] = settings
 	return nil
 }
 
@@ -148,8 +148,8 @@ func (s *view) listed(st model.InboundSettings, shard string) bool {
 	return st.Enabled && st.Shard == shard && (s.tenant == "" || st.OrgID == s.tenant)
 }
 
-// claim takes a domain's address; must be called with s.mu held.
-func (s *view) claim(orgID model.OrgID, domainID model.DomainID, local string) error {
+// claimAddress takes a domain's address; must be called with s.mu held.
+func (s *view) claimAddress(orgID model.OrgID, domainID model.DomainID, local string) error {
 	if !s.ownsDomain(orgID, domainID) {
 		return notFound("domain")
 	}
@@ -160,23 +160,23 @@ func (s *view) claim(orgID model.OrgID, domainID model.DomainID, local string) e
 }
 
 // CreateMailbox implements ports.InboxStore.
-func (s *view) CreateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) error {
+func (s *view) CreateMailbox(ctx context.Context, orgID model.OrgID, mailbox model.Mailbox) error {
 	if err := s.begin(ctx, orgID); err != nil {
 		return err
 	}
-	if err := model.CheckMailbox(orgID, &m); err != nil {
+	if err := model.CheckMailbox(orgID, &mailbox); err != nil {
 		return fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.claim(orgID, m.DomainID, m.LocalPart); err != nil {
+	if err := s.claimAddress(orgID, mailbox.DomainID, mailbox.LocalPart); err != nil {
 		return err
 	}
-	if _, dup := s.inbox.mailboxes[m.ID]; dup {
+	if _, dup := s.inbox.mailboxes[mailbox.ID]; dup {
 		return conflict("mailbox id")
 	}
-	s.inbox.addresses[addrKey{m.DomainID, m.LocalPart}] = struct{}{}
-	s.inbox.mailboxes[m.ID] = m
+	s.inbox.addresses[addrKey{mailbox.DomainID, mailbox.LocalPart}] = struct{}{}
+	s.inbox.mailboxes[mailbox.ID] = mailbox
 	return nil
 }
 
@@ -234,39 +234,39 @@ func (s *view) ListMailboxes(ctx context.Context, orgID model.OrgID, domainID mo
 }
 
 // UpdateMailbox implements ports.InboxStore.
-func (s *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) (model.Mailbox, error) {
+func (s *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, mailbox model.Mailbox) (model.Mailbox, error) {
 	if err := s.begin(ctx, orgID); err != nil {
 		return model.Mailbox{}, err
 	}
 	switch {
-	case m.QuotaBytes < model.MinMailboxQuota || m.QuotaBytes > model.MaxMailboxQuota:
+	case mailbox.QuotaBytes < model.MinMailboxQuota || mailbox.QuotaBytes > model.MaxMailboxQuota:
 		return model.Mailbox{}, model.Invalid("quota_bytes", "must be between 1 MiB and 1 TiB")
-	case m.UpdatedAt.IsZero():
+	case mailbox.UpdatedAt.IsZero():
 		return model.Mailbox{}, model.Invalid("updated_at", "must be set")
 	}
-	if m.OwnerUserID != "" {
-		if _, err := model.ParseUserID(string(m.OwnerUserID)); err != nil {
+	if mailbox.OwnerUserID != "" {
+		if _, err := model.ParseUserID(string(mailbox.OwnerUserID)); err != nil {
 			return model.Mailbox{}, fmt.Errorf("memory: %w", err)
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cur, err := s.mailbox(orgID, "", m.ID)
+	cur, err := s.mailbox(orgID, "", mailbox.ID)
 	if err != nil {
 		return model.Mailbox{}, err
 	}
-	cur.QuotaBytes, cur.OwnerUserID, cur.Active = m.QuotaBytes, m.OwnerUserID, m.Active
-	cur.Status, cur.StatusReason, cur.UpdatedAt = model.MailboxProvisioning, "", m.UpdatedAt
+	cur.QuotaBytes, cur.OwnerUserID, cur.Active = mailbox.QuotaBytes, mailbox.OwnerUserID, mailbox.Active
+	cur.Status, cur.StatusReason, cur.UpdatedAt = model.MailboxProvisioning, "", mailbox.UpdatedAt
 	s.inbox.mailboxes[cur.ID] = cur
 	return cur, nil
 }
 
 // SetMailboxStatus implements ports.InboxStore.
-func (s *view) SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model.MailboxID, r model.MailboxStatusReport) (bool, error) {
+func (s *view) SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model.MailboxID, report model.MailboxStatusReport) (bool, error) {
 	if err := s.begin(ctx, orgID); err != nil {
 		return false, err
 	}
-	if err := model.CheckMailboxStatusReport(r); err != nil {
+	if err := model.CheckMailboxStatusReport(report); err != nil {
 		return false, fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
@@ -275,10 +275,10 @@ func (s *view) SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model
 	if err != nil {
 		return false, err
 	}
-	if !cur.UpdatedAt.Equal(r.ObservedUpdatedAt) {
+	if !cur.UpdatedAt.Equal(report.ObservedUpdatedAt) {
 		return false, nil
 	}
-	cur.Status, cur.StatusReason = r.Status, r.Reason
+	cur.Status, cur.StatusReason = report.Status, report.Reason
 	s.inbox.mailboxes[id] = cur
 	return true, nil
 }
@@ -303,23 +303,23 @@ func (s *view) DeleteMailbox(ctx context.Context, orgID model.OrgID, domainID mo
 }
 
 // CreateAlias implements ports.InboxStore.
-func (s *view) CreateAlias(ctx context.Context, orgID model.OrgID, a model.Alias) error {
+func (s *view) CreateAlias(ctx context.Context, orgID model.OrgID, alias model.Alias) error {
 	if err := s.begin(ctx, orgID); err != nil {
 		return err
 	}
-	if err := model.CheckAlias(orgID, &a); err != nil {
+	if err := model.CheckAlias(orgID, &alias); err != nil {
 		return fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.claim(orgID, a.DomainID, a.LocalPart); err != nil {
+	if err := s.claimAddress(orgID, alias.DomainID, alias.LocalPart); err != nil {
 		return err
 	}
-	if _, dup := s.inbox.aliases[a.ID]; dup {
+	if _, dup := s.inbox.aliases[alias.ID]; dup {
 		return conflict("alias id")
 	}
-	s.inbox.addresses[addrKey{a.DomainID, a.LocalPart}] = struct{}{}
-	s.inbox.aliases[a.ID] = cloneAlias(a)
+	s.inbox.addresses[addrKey{alias.DomainID, alias.LocalPart}] = struct{}{}
+	s.inbox.aliases[alias.ID] = cloneAlias(alias)
 	return nil
 }
 
@@ -371,27 +371,27 @@ func (s *view) DeleteAlias(ctx context.Context, orgID model.OrgID, domainID mode
 }
 
 // CreateInboundRoute implements ports.InboxStore.
-func (s *view) CreateInboundRoute(ctx context.Context, orgID model.OrgID, r model.InboundRoute) error {
+func (s *view) CreateInboundRoute(ctx context.Context, orgID model.OrgID, route model.InboundRoute) error {
 	if err := s.begin(ctx, orgID); err != nil {
 		return err
 	}
-	if err := model.CheckInboundRoute(orgID, &r); err != nil {
+	if err := model.CheckInboundRoute(orgID, &route); err != nil {
 		return fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.ownsDomain(orgID, r.DomainID) {
+	if !s.ownsDomain(orgID, route.DomainID) {
 		return notFound("domain")
 	}
-	if _, dup := s.inbox.routes[r.ID]; dup {
+	if _, dup := s.inbox.routes[route.ID]; dup {
 		return conflict("inbound route id")
 	}
 	for id := range s.inbox.routes {
-		if o := s.inbox.routes[id]; o.DomainID == r.DomainID && o.Pattern == r.Pattern {
+		if o := s.inbox.routes[id]; o.DomainID == route.DomainID && o.Pattern == route.Pattern {
 			return conflict("inbound route pattern of the domain")
 		}
 	}
-	s.inbox.routes[r.ID] = cloneRoute(r)
+	s.inbox.routes[route.ID] = cloneRoute(route)
 	return nil
 }
 

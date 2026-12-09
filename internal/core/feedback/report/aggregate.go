@@ -68,31 +68,31 @@ func AggregateDMARC(r model.DMARCReport) []model.DMARCRow {
 // normalized names) per policy type and result type: one
 // model.TLSResultSuccess row per policy type with successful sessions, one
 // row per failure result type, and the failed sessions the failure-details
-// do not explain as model.TLSResultOther. Day is the UTC day r begins.
+// do not explain as model.TLSResultOther. Day is the UTC day tlsReport begins.
 // Rows are ordered by policy type, then result type.
-func AggregateTLS(r model.TLSReport, domain string) []model.TLSRow {
+func AggregateTLS(tlsReport model.TLSReport, domain string) []model.TLSRow {
 	type key struct{ policy, result string }
 	sums := map[key]int64{}
-	for i := range r.Policies {
-		p := &r.Policies[i]
-		if p.Domain != domain {
+	for i := range tlsReport.Policies {
+		policy := &tlsReport.Policies[i]
+		if policy.Domain != domain {
 			continue
 		}
-		if p.Successful > 0 {
-			sums[key{p.Type, model.TLSResultSuccess}] += p.Successful
+		if policy.Successful > 0 {
+			sums[key{policy.Type, model.TLSResultSuccess}] += policy.Successful
 		}
 		var explained int64
-		for _, f := range p.Failures {
+		for _, f := range policy.Failures {
 			if f.Sessions > 0 {
-				sums[key{p.Type, f.ResultType}] += f.Sessions
+				sums[key{policy.Type, f.ResultType}] += f.Sessions
 			}
 			explained += f.Sessions
 		}
-		if rest := p.Failed - explained; rest > 0 {
-			sums[key{p.Type, model.TLSResultOther}] += rest
+		if rest := policy.Failed - explained; rest > 0 {
+			sums[key{policy.Type, model.TLSResultOther}] += rest
 		}
 	}
-	day := model.Day(r.Begin)
+	day := model.Day(tlsReport.Begin)
 	out := make([]model.TLSRow, 0, len(sums))
 	for k, n := range sums {
 		out = append(out, model.TLSRow{Day: day, PolicyType: k.policy, ResultType: k.result, Sessions: n})

@@ -64,15 +64,14 @@ type opt func(*Deps)
 
 func newFixture(tb testing.TB, opts ...opt) *fixture {
 	tb.Helper()
-	t := tb
-	m := memory.New()
+	store := memory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
-	km, err := keysmemory.New(nil)
-	require.NoError(t, err)
-	r := static.New()
+	keyManager, err := keysmemory.New(nil)
+	require.NoError(tb, err)
+	resolver := static.New()
 	d := Deps{
-		Domains: m.Stores().Domains, Tx: m, Idempotency: m.Stores().Idempotency, Keys: km, Resolver: r,
+		Domains: store.Stores().Domains, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager, Resolver: resolver,
 		IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Logger: slog.New(slog.DiscardHandler),
 		KeyGen: testKeys,
 	}
@@ -80,8 +79,8 @@ func newFixture(tb testing.TB, opts ...opt) *fixture {
 		o(&d)
 	}
 	svc, err := New(d)
-	require.NoError(t, err)
-	f := &fixture{t: t, mem: m, stores: m.Stores(), clock: clk, ids: ids, keys: km, resolver: r, svc: svc}
+	require.NoError(tb, err)
+	f := &fixture{t: tb, mem: store, stores: store.Stores(), clock: clk, ids: ids, keys: keyManager, resolver: resolver, svc: svc}
 	f.orgA, f.orgB = f.newOrg("acme"), f.newOrg("globex")
 	f.adminA = model.Principal{OrgID: f.orgA, CredentialID: "key_a", Kind: model.CredentialLive, Scopes: model.AllScopes()}
 	f.adminB = model.Principal{OrgID: f.orgB, CredentialID: "key_b", Kind: model.CredentialLive, Scopes: model.AllScopes()}
@@ -107,7 +106,7 @@ func (f *fixture) create(p model.Principal, name string) (model.Domain, []model.
 // publish publishes every record of plan in the static resolver.
 func (f *fixture) publish(plan []model.DNSRecord) {
 	txt := map[string][]string{}
-	var mx []model.MX
+	var mxRecords []model.MX
 	mxName := ""
 	for _, r := range plan {
 		switch r.Type {
@@ -116,14 +115,14 @@ func (f *fixture) publish(plan []model.DNSRecord) {
 		case model.DNSTypeCNAME:
 			f.resolver.SetCNAME(r.Name, r.Value)
 		case model.DNSTypeMX:
-			mx = append(mx, model.MX{Host: r.Value, Preference: r.Priority})
+			mxRecords = append(mxRecords, model.MX{Host: r.Value, Preference: r.Priority})
 			mxName = r.Name
 		}
 	}
 	for name, values := range txt {
 		f.resolver.SetTXT(name, values...)
 	}
-	f.resolver.SetMX(mxName, mx...)
+	f.resolver.SetMX(mxName, mxRecords...)
 	f.resolver.SetTXT("spf.concord.example", "v=spf1 ip4:203.0.113.0/24 -all")
 }
 

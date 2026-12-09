@@ -129,22 +129,22 @@ func TestFinishPage(t *testing.T) {
 
 func TestConversions(t *testing.T) {
 	t.Parallel()
-	u := uuid7(t)
+	fixedUUID := uuid7(t)
 
 	got, err := optionalUUID(model.DomainID(""), model.DomainID.UUID)
 	require.NoError(t, err)
 	assert.Nil(t, got)
-	got, err = optionalUUID(model.NewDomainID(u), model.DomainID.UUID)
+	got, err = optionalUUID(model.NewDomainID(fixedUUID), model.DomainID.UUID)
 	require.NoError(t, err)
-	assert.Equal(t, uuid.UUID(u), *got)
+	assert.Equal(t, uuid.UUID(fixedUUID), *got)
 	_, err = optionalUUID(model.DomainID("dom_bad"), model.DomainID.UUID)
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	assert.Equal(t, model.NewDomainID(u), toOptionalDomainID(got))
+	assert.Equal(t, model.NewDomainID(fixedUUID), toOptionalDomainID(got))
 	assert.Empty(t, toOptionalDomainID(nil))
-	assert.Equal(t, model.NewCredentialID(u), toOptionalCredentialID(got))
+	assert.Equal(t, model.NewCredentialID(fixedUUID), toOptionalCredentialID(got))
 	assert.Empty(t, toOptionalCredentialID(nil))
-	assert.Equal(t, model.NewOrgID(u), toOptionalOrgID(got))
+	assert.Equal(t, model.NewOrgID(fixedUUID), toOptionalOrgID(got))
 	assert.Empty(t, toOptionalOrgID(nil))
 
 	org, err := orgParam("")
@@ -158,9 +158,9 @@ func TestConversions(t *testing.T) {
 	setting, err := tenantSetting("")
 	require.NoError(t, err)
 	assert.Empty(t, setting)
-	setting, err = tenantSetting(model.NewOrgID(u))
+	setting, err = tenantSetting(model.NewOrgID(fixedUUID))
 	require.NoError(t, err)
-	assert.Equal(t, uuid.UUID(u).String(), setting)
+	assert.Equal(t, uuid.UUID(fixedUUID).String(), setting)
 
 	now := time.Now()
 	assert.Nil(t, nullTime(time.Time{}))
@@ -209,7 +209,7 @@ func TestEnumerations(t *testing.T) {
 
 func TestMapErr(t *testing.T) {
 	t.Parallel()
-	pg := func(code string) error {
+	pgError := func(code string) error {
 		return fmt.Errorf("wrapped: %w", &pgconn.PgError{Code: code, ConstraintName: "c", Message: "secret@example.org", Detail: "Key (email)=(secret@example.org)"})
 	}
 	cases := map[string]struct {
@@ -217,19 +217,19 @@ func TestMapErr(t *testing.T) {
 		want error
 	}{
 		"no rows":           {pgx.ErrNoRows, model.ErrNotFound},
-		"unique":            {pg(codeUniqueViolation), model.ErrConflict},
-		"foreign key":       {pg(codeForeignKeyViolation), model.ErrNotFound},
-		"check":             {pg(codeCheckViolation), model.ErrInvalid},
-		"not null":          {pg(codeNotNullViolation), model.ErrInvalid},
-		"text":              {pg(codeInvalidText), model.ErrInvalid},
-		"encoding":          {pg(codeBadEncoding), model.ErrInvalid},
-		"statement timeout": {pg(codeQueryCanceled), model.ErrUnavailable},
-		"serialization":     {pg(codeSerializationFailure), model.ErrUnavailable},
-		"deadlock":          {pg(codeDeadlock), model.ErrUnavailable},
-		"connection class":  {pg("08006"), model.ErrUnavailable},
-		"resources class":   {pg("53300"), model.ErrUnavailable},
-		"shutdown":          {pg("57P01"), model.ErrUnavailable},
-		"privilege":         {pg("42501"), errInternal},
+		"unique":            {pgError(codeUniqueViolation), model.ErrConflict},
+		"foreign key":       {pgError(codeForeignKeyViolation), model.ErrNotFound},
+		"check":             {pgError(codeCheckViolation), model.ErrInvalid},
+		"not null":          {pgError(codeNotNullViolation), model.ErrInvalid},
+		"text":              {pgError(codeInvalidText), model.ErrInvalid},
+		"encoding":          {pgError(codeBadEncoding), model.ErrInvalid},
+		"statement timeout": {pgError(codeQueryCanceled), model.ErrUnavailable},
+		"serialization":     {pgError(codeSerializationFailure), model.ErrUnavailable},
+		"deadlock":          {pgError(codeDeadlock), model.ErrUnavailable},
+		"connection class":  {pgError("08006"), model.ErrUnavailable},
+		"resources class":   {pgError("53300"), model.ErrUnavailable},
+		"shutdown":          {pgError("57P01"), model.ErrUnavailable},
+		"privilege":         {pgError("42501"), errInternal},
 		"canceled":          {fmt.Errorf("x: %w", context.Canceled), context.Canceled},
 		"deadline":          {context.DeadlineExceeded, context.DeadlineExceeded},
 		"eof":               {io.ErrUnexpectedEOF, model.ErrUnavailable},
@@ -252,30 +252,30 @@ func TestMapErr(t *testing.T) {
 
 func TestPoolConfig(t *testing.T) {
 	t.Parallel()
-	pc, err := poolConfig(PoolConfig{URL: "postgres://app@db.internal:5432/concord"})
+	config, err := poolConfig(PoolConfig{URL: "postgres://app@db.internal:5432/concord"})
 	require.NoError(t, err)
-	assert.Equal(t, DefaultMaxConns, pc.MaxConns)
-	assert.Equal(t, int32(0), pc.MinConns)
-	assert.Equal(t, DefaultMaxConnLifetime, pc.MaxConnLifetime)
-	assert.Equal(t, DefaultMaxConnLifetime/10, pc.MaxConnLifetimeJitter)
-	assert.Equal(t, DefaultMaxConnIdleTime, pc.MaxConnIdleTime)
-	assert.Equal(t, DefaultConnectTimeout, pc.ConnConfig.ConnectTimeout)
-	assert.Equal(t, "5000ms", pc.ConnConfig.RuntimeParams["statement_timeout"])
-	assert.Equal(t, "30000ms", pc.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"])
+	assert.Equal(t, DefaultMaxConns, config.MaxConns)
+	assert.Equal(t, int32(0), config.MinConns)
+	assert.Equal(t, DefaultMaxConnLifetime, config.MaxConnLifetime)
+	assert.Equal(t, DefaultMaxConnLifetime/10, config.MaxConnLifetimeJitter)
+	assert.Equal(t, DefaultMaxConnIdleTime, config.MaxConnIdleTime)
+	assert.Equal(t, DefaultConnectTimeout, config.ConnConfig.ConnectTimeout)
+	assert.Equal(t, "5000ms", config.ConnConfig.RuntimeParams["statement_timeout"])
+	assert.Equal(t, "30000ms", config.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"])
 
-	pc, err = poolConfig(PoolConfig{
+	config, err = poolConfig(PoolConfig{
 		URL: "postgres://app@db.internal/concord?connect_timeout=2", MaxConns: 7, MinConns: 50,
 		MaxConnLifetime: time.Hour, MaxConnIdleTime: time.Minute, StatementTimeout: 1500 * time.Millisecond,
 		ConnectTimeout: time.Minute, ApplicationName: "concord-core",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int32(7), pc.MaxConns)
-	assert.Equal(t, int32(7), pc.MinConns, "min is capped at max")
-	assert.Equal(t, time.Hour, pc.MaxConnLifetime)
-	assert.Equal(t, time.Minute, pc.MaxConnIdleTime)
-	assert.Equal(t, 2*time.Second, pc.ConnConfig.ConnectTimeout, "the URL's connect_timeout wins")
-	assert.Equal(t, "1500ms", pc.ConnConfig.RuntimeParams["statement_timeout"])
-	assert.Equal(t, "concord-core", pc.ConnConfig.RuntimeParams["application_name"])
+	assert.Equal(t, int32(7), config.MaxConns)
+	assert.Equal(t, int32(7), config.MinConns, "min is capped at max")
+	assert.Equal(t, time.Hour, config.MaxConnLifetime)
+	assert.Equal(t, time.Minute, config.MaxConnIdleTime)
+	assert.Equal(t, 2*time.Second, config.ConnConfig.ConnectTimeout, "the URL's connect_timeout wins")
+	assert.Equal(t, "1500ms", config.ConnConfig.RuntimeParams["statement_timeout"])
+	assert.Equal(t, "concord-core", config.ConnConfig.RuntimeParams["application_name"])
 
 	for _, bad := range []string{"", "postgres://u:hunter2@[::1", "mysql://x"} {
 		_, err := poolConfig(PoolConfig{URL: bad})
@@ -331,8 +331,8 @@ func offlineStore(t *testing.T) *Store {
 // any query, and that an unreachable server is ErrUnavailable.
 func TestValidationNeedsNoDatabase(t *testing.T) {
 	t.Parallel()
-	s := offlineStore(t)
-	st := s.Stores()
+	store := offlineStore(t)
+	stores := store.Stores()
 	ctx := t.Context()
 	org := model.NewOrgID(uuid7(t))
 	now := time.Now()
@@ -348,133 +348,136 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 
 	invalid := map[string]func() error{
 		"org tier": func() error {
-			return st.Organizations.CreateOrganization(ctx, model.Organization{ID: org, Slug: "s", TrustTier: "gold", CreatedAt: now})
+			return stores.Organizations.CreateOrganization(ctx, model.Organization{ID: org, Slug: "s", TrustTier: "gold", CreatedAt: now})
 		},
 		"org quota": func() error {
-			return st.Organizations.CreateOrganization(ctx, model.Organization{ID: org, Slug: "s", DailySendQuota: -1, CreatedAt: now})
+			return stores.Organizations.CreateOrganization(ctx, model.Organization{ID: org, Slug: "s", DailySendQuota: -1, CreatedAt: now})
 		},
 		"org id": func() error {
-			return st.Organizations.CreateOrganization(ctx, model.Organization{ID: "org_bad", Slug: "s", CreatedAt: now})
+			return stores.Organizations.CreateOrganization(ctx, model.Organization{ID: "org_bad", Slug: "s", CreatedAt: now})
 		},
-		"credential kind": func() error { c := cred; c.Kind = "root"; return st.Credentials.CreateCredential(ctx, org, c) },
+		"credential kind": func() error { c := cred; c.Kind = "root"; return stores.Credentials.CreateCredential(ctx, org, c) },
 		"credential scope": func() error {
 			c := cred
 			c.Scopes = []model.Scope{"god"}
-			return st.Credentials.CreateCredential(ctx, org, c)
+			return stores.Credentials.CreateCredential(ctx, org, c)
 		},
-		"credential id": func() error { c := cred; c.ID = "key_bad"; return st.Credentials.CreateCredential(ctx, org, c) },
+		"credential id": func() error { c := cred; c.ID = "key_bad"; return stores.Credentials.CreateCredential(ctx, org, c) },
 		"credential domain": func() error {
 			c := cred
 			c.DomainID = "dom_bad"
-			return st.Credentials.CreateCredential(ctx, org, c)
+			return stores.Credentials.CreateCredential(ctx, org, c)
 		},
-		"revoke time": func() error { _, err := st.Credentials.RevokeCredential(ctx, org, cred.ID, time.Time{}); return err },
-		"touch time":  func() error { return st.Credentials.TouchCredential(ctx, org, cred.ID, time.Time{}) },
-		"list cursor": func() error {
-			_, err := st.Credentials.ListCredentials(ctx, org, true, model.PageRequest{Cursor: "@"})
+		"revoke time": func() error {
+			_, err := stores.Credentials.RevokeCredential(ctx, org, cred.ID, time.Time{})
 			return err
 		},
-		"list org":      func() error { _, err := st.Domains.ListDomains(ctx, "org_bad", model.PageRequest{}); return err },
-		"domain status": func() error { d := dom; d.Status = "verified"; return st.Domains.CreateDomain(ctx, org, d) },
-		"domain id":     func() error { d := dom; d.ID = "dom_bad"; return st.Domains.CreateDomain(ctx, org, d) },
+		"touch time": func() error { return stores.Credentials.TouchCredential(ctx, org, cred.ID, time.Time{}) },
+		"list cursor": func() error {
+			_, err := stores.Credentials.ListCredentials(ctx, org, true, model.PageRequest{Cursor: "@"})
+			return err
+		},
+		"list org":      func() error { _, err := stores.Domains.ListDomains(ctx, "org_bad", model.PageRequest{}); return err },
+		"domain status": func() error { d := dom; d.Status = "verified"; return stores.Domains.CreateDomain(ctx, org, d) },
+		"domain id":     func() error { d := dom; d.ID = "dom_bad"; return stores.Domains.CreateDomain(ctx, org, d) },
 		"activate without time": func() error {
-			_, err := st.Domains.UpdateDomainStatus(ctx, org, dom.ID, model.DomainActive, time.Time{})
+			_, err := stores.Domains.UpdateDomainStatus(ctx, org, dom.ID, model.DomainActive, time.Time{})
 			return err
 		},
 		"check status": func() error {
-			return st.Domains.PutDNSChecks(ctx, org, dom.ID, []model.DNSCheck{{Status: "great"}})
+			return stores.Domains.PutDNSChecks(ctx, org, dom.ID, []model.DNSCheck{{Status: "great"}})
 		},
 		"too many checks": func() error {
-			return st.Domains.PutDNSChecks(ctx, org, dom.ID, make([]model.DNSCheck, maxDNSChecks+1))
+			return stores.Domains.PutDNSChecks(ctx, org, dom.ID, make([]model.DNSCheck, maxDNSChecks+1))
 		},
-		"domain claim lease": func() error { _, err := st.Domains.ClaimDomainChecks(ctx, now, 0, now, 1); return err },
-		"domain claim limit": func() error { _, err := st.Domains.ClaimDomainChecks(ctx, now, time.Minute, now, 0); return err },
+		"domain claim lease": func() error { _, err := stores.Domains.ClaimDomainChecks(ctx, now, 0, now, 1); return err },
+		"domain claim limit": func() error { _, err := stores.Domains.ClaimDomainChecks(ctx, now, time.Minute, now, 0); return err },
 		"domain claim time": func() error {
-			_, err := st.Domains.ClaimDomainChecks(ctx, time.Time{}, time.Minute, now, 1)
+			_, err := stores.Domains.ClaimDomainChecks(ctx, time.Time{}, time.Minute, now, 1)
 			return err
 		},
 		"schedule time": func() error {
-			return st.Domains.ScheduleDomainCheck(ctx, org, dom.ID, model.DomainCheckSchedule{Claim: now, CheckedAt: now})
+			return stores.Domains.ScheduleDomainCheck(ctx, org, dom.ID, model.DomainCheckSchedule{Claim: now, CheckedAt: now})
 		},
 		"schedule failures": func() error {
-			return st.Domains.ScheduleDomainCheck(ctx, org, dom.ID,
+			return stores.Domains.ScheduleDomainCheck(ctx, org, dom.ID,
 				model.DomainCheckSchedule{Claim: now, CheckedAt: now, NextCheckAt: now, Failures: -1})
 		},
-		"dkim time":          func() error { k := key; k.CreatedAt = time.Time{}; return st.Domains.PutDKIMKey(ctx, org, k) },
-		"suppression id":     func() error { x := sup; x.ID = "sup_bad"; return st.Suppressions.AddSuppression(ctx, org, x) },
-		"suppression stream": func() error { x := sup; x.Stream = "sms"; return st.Suppressions.AddSuppression(ctx, org, x) },
-		"suppression tenant": func() error { _, err := st.Suppressions.FindSuppression(ctx, "org_bad", "a@b.c", ""); return err },
+		"dkim time":          func() error { k := key; k.CreatedAt = time.Time{}; return stores.Domains.PutDKIMKey(ctx, org, k) },
+		"suppression id":     func() error { x := sup; x.ID = "sup_bad"; return stores.Suppressions.AddSuppression(ctx, org, x) },
+		"suppression stream": func() error { x := sup; x.Stream = "sms"; return stores.Suppressions.AddSuppression(ctx, org, x) },
+		"suppression tenant": func() error { _, err := stores.Suppressions.FindSuppression(ctx, "org_bad", "a@b.c", ""); return err },
 		"global stream": func() error {
 			x := sup
 			x.OrgID = ""
 			x.Stream = "marketing"
-			return st.Suppressions.AddGlobalSuppression(ctx, x)
+			return stores.Suppressions.AddGlobalSuppression(ctx, x)
 		},
 		"global id": func() error {
 			x := sup
 			x.OrgID = ""
 			x.ID = "sup_bad"
-			return st.Suppressions.AddGlobalSuppression(ctx, x)
+			return stores.Suppressions.AddGlobalSuppression(ctx, x)
 		},
 		"global reason": func() error {
 			x := sup
 			x.OrgID = ""
 			x.Reason = "x"
-			return st.Suppressions.AddGlobalSuppression(ctx, x)
+			return stores.Suppressions.AddGlobalSuppression(ctx, x)
 		},
 		"batch too large": func() error {
-			_, err := st.Suppressions.FindSuppressions(ctx, org, make([]string, ports.MaxSuppressionLookup+1), "")
+			_, err := stores.Suppressions.FindSuppressions(ctx, org, make([]string, ports.MaxSuppressionLookup+1), "")
 			return err
 		},
 		"message recipients": func() error {
 			m := msg
 			m.Recipients = []model.Recipient{{Email: "a@b.c"}}
-			return st.Messages.CreateMessage(ctx, org, m)
+			return stores.Messages.CreateMessage(ctx, org, m)
 		},
-		"message size":       func() error { m := msg; m.SizeBytes = -1; return st.Messages.CreateMessage(ctx, org, m) },
-		"message id":         func() error { m := msg; m.ID = "msg_bad"; return st.Messages.CreateMessage(ctx, org, m) },
-		"message domain":     func() error { m := msg; m.DomainID = "dom_bad"; return st.Messages.CreateMessage(ctx, org, m) },
-		"message credential": func() error { m := msg; m.CredentialID = "key_bad"; return st.Messages.CreateMessage(ctx, org, m) },
+		"message size":       func() error { m := msg; m.SizeBytes = -1; return stores.Messages.CreateMessage(ctx, org, m) },
+		"message id":         func() error { m := msg; m.ID = "msg_bad"; return stores.Messages.CreateMessage(ctx, org, m) },
+		"message domain":     func() error { m := msg; m.DomainID = "dom_bad"; return stores.Messages.CreateMessage(ctx, org, m) },
+		"message credential": func() error { m := msg; m.CredentialID = "key_bad"; return stores.Messages.CreateMessage(ctx, org, m) },
 		"event type": func() error {
 			e := event
 			e.Type = "exploded"
-			return st.Messages.AppendEvents(ctx, org, []model.Event{e})
+			return stores.Messages.AppendEvents(ctx, org, []model.Event{e})
 		},
 		"event id": func() error {
 			e := event
 			e.ID = "evt_bad"
-			return st.Messages.AppendEvents(ctx, org, []model.Event{e})
+			return stores.Messages.AppendEvents(ctx, org, []model.Event{e})
 		},
-		"too many events": func() error { return st.Messages.AppendEvents(ctx, org, make([]model.Event, maxEventsPerAppend+1)) },
+		"too many events": func() error { return stores.Messages.AppendEvents(ctx, org, make([]model.Event, maxEventsPerAppend+1)) },
 		"events cursor": func() error {
-			_, err := st.Messages.ListMessageEvents(ctx, org, msg.ID, model.PageRequest{Cursor: "@"})
+			_, err := stores.Messages.ListMessageEvents(ctx, org, msg.ID, model.PageRequest{Cursor: "@"})
 			return err
 		},
 		"reserve time": func() error {
-			_, _, err := st.Idempotency.Reserve(ctx, org, "Op", "k", model.RequestHash{}, time.Time{}, time.Minute)
+			_, _, err := stores.Idempotency.Reserve(ctx, org, "Op", "k", model.RequestHash{}, time.Time{}, time.Minute)
 			return err
 		},
 		"reserve org": func() error {
-			_, _, err := st.Idempotency.Reserve(ctx, "", "Op", "k", model.RequestHash{}, now, time.Minute)
+			_, _, err := stores.Idempotency.Reserve(ctx, "", "Op", "k", model.RequestHash{}, now, time.Minute)
 			return err
 		},
-		"complete retention":   func() error { return st.Idempotency.Complete(ctx, org, res, "", nil, now, 0) },
-		"release other tenant": func() error { return st.Idempotency.Release(ctx, model.NewOrgID(uuid7(t)), res) },
-		"audit actor":          func() error { a := audit; a.ActorType = "robot"; return st.Audit.AppendAudit(ctx, org, a) },
-		"audit id":             func() error { a := audit; a.ID = "aud_bad"; return st.Audit.AppendAudit(ctx, org, a) },
-		"audit cursor":         func() error { _, err := st.Audit.ListAudit(ctx, org, model.PageRequest{Cursor: "@"}); return err },
-		"outbox id":            func() error { e := entry; e.MessageID = "msg_bad"; return st.Outbox.Enqueue(ctx, org, e) },
-		"outbox time":          func() error { e := entry; e.CreatedAt = time.Time{}; return st.Outbox.Enqueue(ctx, org, e) },
-		"claim time":           func() error { _, err := st.Outbox.Claim(ctx, time.Time{}, time.Minute, 1); return err },
+		"complete retention":   func() error { return stores.Idempotency.Complete(ctx, org, res, "", nil, now, 0) },
+		"release other tenant": func() error { return stores.Idempotency.Release(ctx, model.NewOrgID(uuid7(t)), res) },
+		"audit actor":          func() error { a := audit; a.ActorType = "robot"; return stores.Audit.AppendAudit(ctx, org, a) },
+		"audit id":             func() error { a := audit; a.ID = "aud_bad"; return stores.Audit.AppendAudit(ctx, org, a) },
+		"audit cursor":         func() error { _, err := stores.Audit.ListAudit(ctx, org, model.PageRequest{Cursor: "@"}); return err },
+		"outbox id":            func() error { e := entry; e.MessageID = "msg_bad"; return stores.Outbox.Enqueue(ctx, org, e) },
+		"outbox time":          func() error { e := entry; e.CreatedAt = time.Time{}; return stores.Outbox.Enqueue(ctx, org, e) },
+		"claim time":           func() error { _, err := stores.Outbox.Claim(ctx, time.Time{}, time.Minute, 1); return err },
 		"suppressions cursor": func() error {
-			_, err := st.Suppressions.ListSuppressions(ctx, org, model.SuppressionFilter{}, model.PageRequest{Cursor: "@"})
+			_, err := stores.Suppressions.ListSuppressions(ctx, org, model.SuppressionFilter{}, model.PageRequest{Cursor: "@"})
 			return err
 		},
 		"tx org": func() error {
-			return s.InTenantTx(ctx, "org_bad", func(context.Context, ports.Stores) error { return nil })
+			return store.InTenantTx(ctx, "org_bad", func(context.Context, ports.Stores) error { return nil })
 		},
 		"tenant tx org": func() error {
-			return TenantTx(ctx, s.pool, "org_bad", 0, func(*storedb.Queries) error { return nil })
+			return TenantTx(ctx, store.pool, "org_bad", 0, func(*storedb.Queries) error { return nil })
 		},
 	}
 	for name, call := range invalid {
@@ -485,24 +488,24 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 	}
 
 	notFound := map[string]func() error{
-		"org id":        func() error { _, err := st.Organizations.GetOrganization(ctx, "org_bad"); return err },
-		"credential id": func() error { _, err := st.Credentials.GetCredential(ctx, org, "key_bad"); return err },
-		"domain id":     func() error { _, err := st.Domains.GetDomain(ctx, org, "dom_bad"); return err },
-		"message id":    func() error { _, err := st.Messages.GetMessage(ctx, org, "msg_bad"); return err },
+		"org id":        func() error { _, err := stores.Organizations.GetOrganization(ctx, "org_bad"); return err },
+		"credential id": func() error { _, err := stores.Credentials.GetCredential(ctx, org, "key_bad"); return err },
+		"domain id":     func() error { _, err := stores.Domains.GetDomain(ctx, org, "dom_bad"); return err },
+		"message id":    func() error { _, err := stores.Messages.GetMessage(ctx, org, "msg_bad"); return err },
 		"event message": func() error {
 			e := event
 			e.MessageID = "msg_bad"
-			return st.Messages.AppendEvents(ctx, org, []model.Event{e})
+			return stores.Messages.AppendEvents(ctx, org, []model.Event{e})
 		},
-		"ack id":         func() error { return st.Outbox.Ack(ctx, org, "msg_bad") },
-		"remove no org":  func() error { return st.Suppressions.RemoveSuppression(ctx, "", "a@b.c", "") },
-		"checks domain":  func() error { _, err := st.Domains.ListDNSChecks(ctx, org, "dom_bad"); return err },
-		"dkim list":      func() error { _, err := st.Domains.ListDKIMKeys(ctx, org, "dom_bad"); return err },
-		"put checks dom": func() error { return st.Domains.PutDNSChecks(ctx, org, "dom_bad", nil) },
+		"ack id":         func() error { return stores.Outbox.Ack(ctx, org, "msg_bad") },
+		"remove no org":  func() error { return stores.Suppressions.RemoveSuppression(ctx, "", "a@b.c", "") },
+		"checks domain":  func() error { _, err := stores.Domains.ListDNSChecks(ctx, org, "dom_bad"); return err },
+		"dkim list":      func() error { _, err := stores.Domains.ListDKIMKeys(ctx, org, "dom_bad"); return err },
+		"put checks dom": func() error { return stores.Domains.PutDNSChecks(ctx, org, "dom_bad", nil) },
 		"dkim domain": func() error {
 			k := key
 			k.DomainID = "dom_bad"
-			return st.Domains.PutDKIMKey(ctx, org, k)
+			return stores.Domains.PutDKIMKey(ctx, org, k)
 		},
 	}
 	for name, call := range notFound {
@@ -513,14 +516,16 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 	}
 
 	unavailable := map[string]func() error{
-		"ping":        func() error { return s.Ping(ctx) },
-		"get org":     func() error { _, err := st.Organizations.GetOrganization(ctx, org); return err },
-		"key lookup":  func() error { _, err := st.Credentials.GetCredentialByKeyID(ctx, "k"); return err },
-		"create cred": func() error { return st.Credentials.CreateCredential(ctx, org, cred) },
-		"claim":       func() error { _, err := st.Outbox.Claim(ctx, now, time.Minute, 1); return err },
-		"tx":          func() error { return s.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil }) },
+		"ping":        func() error { return store.Ping(ctx) },
+		"get org":     func() error { _, err := stores.Organizations.GetOrganization(ctx, org); return err },
+		"key lookup":  func() error { _, err := stores.Credentials.GetCredentialByKeyID(ctx, "k"); return err },
+		"create cred": func() error { return stores.Credentials.CreateCredential(ctx, org, cred) },
+		"claim":       func() error { _, err := stores.Outbox.Claim(ctx, now, time.Minute, 1); return err },
+		"tx": func() error {
+			return store.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil })
+		},
 		"tenant tx": func() error {
-			return TenantTx(ctx, s.pool, org, 0, func(*storedb.Queries) error { return nil })
+			return TenantTx(ctx, store.pool, org, 0, func(*storedb.Queries) error { return nil })
 		},
 	}
 	for name, call := range unavailable {
@@ -535,21 +540,21 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 
 func TestCanceledContext(t *testing.T) {
 	t.Parallel()
-	s := offlineStore(t)
+	store := offlineStore(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	called := false
-	err := s.InTenantTx(ctx, model.NewOrgID(uuid7(t)), func(context.Context, ports.Stores) error { called = true; return nil })
+	err := store.InTenantTx(ctx, model.NewOrgID(uuid7(t)), func(context.Context, ports.Stores) error { called = true; return nil })
 	require.ErrorIs(t, err, context.Canceled)
 	assert.False(t, called)
-	_, err = s.Stores().Credentials.GetCredentialByKeyID(ctx, "k")
+	_, err = store.Stores().Credentials.GetCredentialByKeyID(ctx, "k")
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = s.Stores().Suppressions.FindSuppressions(ctx, "", nil, "")
+	_, err = store.Stores().Suppressions.FindSuppressions(ctx, "", nil, "")
 	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorIs(t, s.Stores().Messages.AppendEvents(ctx, "", nil), context.Canceled)
-	require.ErrorIs(t, s.Stores().Suppressions.RemoveSuppression(ctx, "", "a@b.c", ""), context.Canceled)
-	require.ErrorIs(t, s.Stores().Suppressions.RemoveGlobalSuppression(ctx, "a@b.c"), context.Canceled)
-	require.ErrorIs(t, TenantTx(ctx, s.pool, "", 0, func(*storedb.Queries) error { return nil }), context.Canceled)
+	require.ErrorIs(t, store.Stores().Messages.AppendEvents(ctx, "", nil), context.Canceled)
+	require.ErrorIs(t, store.Stores().Suppressions.RemoveSuppression(ctx, "", "a@b.c", ""), context.Canceled)
+	require.ErrorIs(t, store.Stores().Suppressions.RemoveGlobalSuppression(ctx, "a@b.c"), context.Canceled)
+	require.ErrorIs(t, TenantTx(ctx, store.pool, "", 0, func(*storedb.Queries) error { return nil }), context.Canceled)
 }
 
 func TestInTenantTxArguments(t *testing.T) {

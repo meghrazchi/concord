@@ -153,17 +153,17 @@ func ParseRecipient(addr string) (Recipient, error) {
 		return Recipient{}, model.Invalid("recipient", "must be a report address like dmarc+<token>@host")
 	}
 	local = strings.ToLower(local)
-	var r Recipient
+	var recipient Recipient
 	switch {
 	case strings.HasPrefix(local, DMARCPrefix):
-		r = Recipient{Kind: model.ReportDMARC, Token: strings.TrimPrefix(local, DMARCPrefix)}
+		recipient = Recipient{Kind: model.ReportDMARC, Token: strings.TrimPrefix(local, DMARCPrefix)}
 	case strings.HasPrefix(local, TLSRPTPrefix):
-		r = Recipient{Kind: model.ReportTLSRPT, Token: strings.TrimPrefix(local, TLSRPTPrefix)}
+		recipient = Recipient{Kind: model.ReportTLSRPT, Token: strings.TrimPrefix(local, TLSRPTPrefix)}
 	default:
 		return Recipient{}, model.Invalid("recipient", "must start with dmarc+ or tlsrpt+")
 	}
-	if len(r.Token) != TokenLength {
+	if len(recipient.Token) != TokenLength {
 		return Recipient{}, model.Invalid("recipient", "has a malformed token")
 	}
-	return r, nil
+	return recipient, nil
 }

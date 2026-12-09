@@ -233,36 +233,36 @@ func TestCheckInboundRoute(t *testing.T) {
 
 func TestInboxIDs(t *testing.T) {
 	t.Parallel()
-	u := UUID{0x01, 0x93}
-	mb := NewMailboxID(u)
-	assert.True(t, strings.HasPrefix(string(mb), "mbx_"))
-	got, err := ParseMailboxID(string(mb))
+	uuid := UUID{0x01, 0x93}
+	mailboxID := NewMailboxID(uuid)
+	assert.True(t, strings.HasPrefix(string(mailboxID), "mbx_"))
+	got, err := ParseMailboxID(string(mailboxID))
 	require.NoError(t, err)
 	back, err := got.UUID()
 	require.NoError(t, err)
-	assert.Equal(t, u, back)
+	assert.Equal(t, uuid, back)
 
-	al := NewAliasID(u)
-	assert.True(t, strings.HasPrefix(string(al), "als_"))
-	_, err = ParseAliasID(string(al))
+	aliasID := NewAliasID(uuid)
+	assert.True(t, strings.HasPrefix(string(aliasID), "als_"))
+	_, err = ParseAliasID(string(aliasID))
 	require.NoError(t, err)
-	back, err = al.UUID()
+	back, err = aliasID.UUID()
 	require.NoError(t, err)
-	assert.Equal(t, u, back)
+	assert.Equal(t, uuid, back)
 
-	rt := NewInboundRouteID(u)
+	rt := NewInboundRouteID(uuid)
 	assert.True(t, strings.HasPrefix(string(rt), "rte_"))
 	_, err = ParseInboundRouteID(string(rt))
 	require.NoError(t, err)
 	back, err = rt.UUID()
 	require.NoError(t, err)
-	assert.Equal(t, u, back)
+	assert.Equal(t, uuid, back)
 
-	_, err = ParseMailboxID(string(al))
+	_, err = ParseMailboxID(string(aliasID))
 	require.ErrorIs(t, err, ErrInvalid)
 	_, err = ParseAliasID("als_x")
 	require.ErrorIs(t, err, ErrInvalid)
-	_, err = ParseInboundRouteID(string(mb))
+	_, err = ParseInboundRouteID(string(mailboxID))
 	require.ErrorIs(t, err, ErrInvalid)
 }
 

@@ -24,28 +24,28 @@ func (s *view) dnsConnection(orgID model.OrgID, domainID model.DomainID) (model.
 }
 
 // CreateDNSConnection implements ports.DNSConnectionStore.
-func (s *view) CreateDNSConnection(ctx context.Context, orgID model.OrgID, c model.DNSConnection) error {
+func (s *view) CreateDNSConnection(ctx context.Context, orgID model.OrgID, connection model.DNSConnection) error {
 	if err := s.begin(ctx, orgID); err != nil {
 		return err
 	}
-	if err := model.CheckDNSConnection(orgID, &c); err != nil {
+	if err := model.CheckDNSConnection(orgID, &connection); err != nil {
 		return fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d, ok := s.domains[c.DomainID]; !ok || d.OrgID != orgID {
+	if d, ok := s.domains[connection.DomainID]; !ok || d.OrgID != orgID {
 		return notFound("domain")
 	}
-	if _, dup := s.dnsConns[c.DomainID]; dup {
+	if _, dup := s.dnsConns[connection.DomainID]; dup {
 		return conflict("dns connection of the domain")
 	}
 	for k := range s.dnsConns {
-		if s.dnsConns[k].ID == c.ID {
+		if s.dnsConns[k].ID == connection.ID {
 			return conflict("dns connection id")
 		}
 	}
-	c.UpdatedAt = c.CreatedAt
-	s.dnsConns[c.DomainID] = cloneDNSConnection(c)
+	connection.UpdatedAt = connection.CreatedAt
+	s.dnsConns[connection.DomainID] = cloneDNSConnection(connection)
 	return nil
 }
 
@@ -82,30 +82,30 @@ func (s *view) ListDNSConnections(ctx context.Context, orgID model.OrgID, page m
 }
 
 // UpdateDNSConnectionState implements ports.DNSConnectionStore.
-func (s *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, st model.DNSConnectionState) (model.DNSConnection, error) {
+func (s *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, connectionState model.DNSConnectionState) (model.DNSConnection, error) {
 	if err := s.begin(ctx, orgID); err != nil {
 		return model.DNSConnection{}, err
 	}
-	if err := model.CheckDNSConnectionState(st); err != nil {
+	if err := model.CheckDNSConnectionState(connectionState); err != nil {
 		return model.DNSConnection{}, fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var c model.DNSConnection
+	var connection model.DNSConnection
 	for k := range s.dnsConns {
 		if s.dnsConns[k].ID == id && s.dnsConns[k].OrgID == orgID {
-			c = s.dnsConns[k]
+			connection = s.dnsConns[k]
 		}
 	}
-	if c.ID == "" {
+	if connection.ID == "" {
 		return model.DNSConnection{}, notFound("dns connection")
 	}
-	c.Status, c.LastErrorCode, c.UpdatedAt = st.Status, st.LastErrorCode, st.At
-	if !st.AppliedAt.IsZero() {
-		c.LastAppliedAt = st.AppliedAt
+	connection.Status, connection.LastErrorCode, connection.UpdatedAt = connectionState.Status, connectionState.LastErrorCode, connectionState.At
+	if !connectionState.AppliedAt.IsZero() {
+		connection.LastAppliedAt = connectionState.AppliedAt
 	}
-	s.dnsConns[c.DomainID] = c
-	return cloneDNSConnection(c), nil
+	s.dnsConns[connection.DomainID] = connection
+	return cloneDNSConnection(connection), nil
 }
 
 // DeleteDNSConnection implements ports.DNSConnectionStore.

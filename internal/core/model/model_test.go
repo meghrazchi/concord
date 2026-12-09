@@ -49,28 +49,28 @@ func TestScopes(t *testing.T) {
 
 func TestPrincipal(t *testing.T) {
 	t.Parallel()
-	c := Credential{
+	credential := Credential{
 		ID: "key_1", OrgID: "org_1", Kind: CredentialMCP, Scopes: []Scope{ScopeSendTx, ScopeDNSRead},
 		DomainID: "dom_1", AllowedFrom: "a@b.example",
 	}
-	p := c.Principal()
-	assert.Equal(t, OrgID("org_1"), p.OrgID)
-	assert.Equal(t, CredentialID("key_1"), p.CredentialID)
-	assert.Equal(t, CredentialMCP, p.Kind)
-	assert.Equal(t, DomainID("dom_1"), p.DomainID)
-	assert.Equal(t, "a@b.example", p.AllowedFrom)
-	assert.True(t, p.HasScope(ScopeSendTx))
-	assert.False(t, p.HasScope(ScopeSendMkt))
-	assert.True(t, p.HasAllScopes(ScopeSendTx, ScopeDNSRead))
-	assert.False(t, p.HasAllScopes(ScopeSendTx, ScopeSendMkt))
-	assert.True(t, p.HasAllScopes())
+	principal := credential.Principal()
+	assert.Equal(t, OrgID("org_1"), principal.OrgID)
+	assert.Equal(t, CredentialID("key_1"), principal.CredentialID)
+	assert.Equal(t, CredentialMCP, principal.Kind)
+	assert.Equal(t, DomainID("dom_1"), principal.DomainID)
+	assert.Equal(t, "a@b.example", principal.AllowedFrom)
+	assert.True(t, principal.HasScope(ScopeSendTx))
+	assert.False(t, principal.HasScope(ScopeSendMkt))
+	assert.True(t, principal.HasAllScopes(ScopeSendTx, ScopeDNSRead))
+	assert.False(t, principal.HasAllScopes(ScopeSendTx, ScopeSendMkt))
+	assert.True(t, principal.HasAllScopes())
 
-	p.Scopes[0] = ScopeSendMkt
-	assert.Equal(t, ScopeSendTx, c.Scopes[0], "principal scopes are a copy")
+	principal.Scopes[0] = ScopeSendMkt
+	assert.Equal(t, ScopeSendTx, credential.Scopes[0], "principal scopes are a copy")
 
-	assert.False(t, c.Revoked())
-	c.RevokedAt = time.Unix(1, 0)
-	assert.True(t, c.Revoked())
+	assert.False(t, credential.Revoked())
+	credential.RevokedAt = time.Unix(1, 0)
+	assert.True(t, credential.Revoked())
 }
 
 func TestEnumsValid(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	"connectrpc.com/otelconnect"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/metric"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -41,7 +42,7 @@ type HTTPOptions struct {
 // become _OTHER; and the View drops server.port, client addresses and
 // every other key DeniedAttribute refuses. Health and metrics paths are not
 // measured.
-func (p *Provider) HTTPHandler(h http.Handler, opts HTTPOptions) http.Handler {
+func (p *Provider) HTTPHandler(next http.Handler, opts HTTPOptions) http.Handler {
 	o := []otelhttp.Option{
 		otelhttp.WithServerName(p.serviceName),
 		otelhttp.WithTracerProvider(p.tracerProvider),
@@ -52,7 +53,7 @@ func (p *Provider) HTTPHandler(h http.Handler, opts HTTPOptions) http.Handler {
 	if !opts.TrustTraceContext {
 		o = append(o, otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }))
 	}
-	return otelhttp.NewHandler(h, p.serviceName, o...)
+	return otelhttp.NewHandler(next, p.serviceName, o...)
 }
 
 // SetHTTPRoute records the route template that served the request of ctx,
@@ -80,17 +81,19 @@ func SetHTTPRoute(ctx context.Context, pattern string) {
 }
 
 // ConnectServerInterceptor returns the ConnectRPC server interceptor:
-// spans and the rpc.server.* metrics (rpc.server.duration in milliseconds,
-// exported as rpc_server_duration_milliseconds) by rpc.system, rpc.service,
-// rpc.method and the Connect code. Callers are services inside the mesh,
-// so their trace context is continued; peer addresses are not recorded.
+// spans and the rpc.server.call.duration histogram in seconds (exported as
+// rpc_server_call_duration_seconds) by rpc.system.name, rpc.method
+// ("package.Service/Method"), rpc.response.status_code ("OK" or the upper
+// case Connect code) and error.type. Callers are services inside the mesh,
+// so their trace context is continued; peer addresses are not recorded
+// (otelconnect leaves them out unless asked).
 func (p *Provider) ConnectServerInterceptor() (connect.Interceptor, error) {
 	i, err := otelconnect.NewInterceptor(
 		otelconnect.WithTracerProvider(p.tracerProvider),
 		otelconnect.WithMeterProvider(p.meterProvider),
 		otelconnect.WithPropagator(p.propagator),
 		otelconnect.WithTrustRemote(),
-		otelconnect.WithoutServerPeerAttributes(),
+		rpcDurationBuckets(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: connect server interceptor: %w", err)
@@ -99,16 +102,25 @@ func (p *Provider) ConnectServerInterceptor() (connect.Interceptor, error) {
 }
 
 // ConnectClientInterceptor returns the ConnectRPC client interceptor
-// (spans, trace propagation and the rpc.client.* metrics) of an adapter
-// calling the Mail Core.
+// (spans, trace propagation and the rpc.client.call.duration histogram)
+// of an adapter calling the Mail Core.
 func (p *Provider) ConnectClientInterceptor() (connect.Interceptor, error) {
 	i, err := otelconnect.NewInterceptor(
 		otelconnect.WithTracerProvider(p.tracerProvider),
 		otelconnect.WithMeterProvider(p.meterProvider),
 		otelconnect.WithPropagator(p.propagator),
+		rpcDurationBuckets(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: connect client interceptor: %w", err)
 	}
 	return i, nil
+}
+
+// rpcDurationBuckets gives the RPC duration histograms the central duration
+// buckets. otelconnect passes the semantic-convention boundaries explicitly,
+// which would win over WithCentralBuckets and have no 35 ms boundary for the
+// send latency SLO.
+func rpcDurationBuckets() otelconnect.Option {
+	return otelconnect.WithDurationHistogramOptions(metric.WithExplicitBucketBoundaries(DurationBuckets()...))
 }

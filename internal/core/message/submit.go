@@ -135,13 +135,13 @@ func prepareRaw(raw []byte, hdr rawHeader, id model.MessageID, date time.Time) [
 	if !hdr.hasBcc && hdr.hasMessageID && hdr.hasDate {
 		return raw
 	}
-	var b bytes.Buffer
-	b.Grow(len(raw) + 128)
+	var buffer bytes.Buffer
+	buffer.Grow(len(raw) + 128)
 	if !hdr.hasMessageID {
-		b.WriteString("Message-ID: <" + string(id) + "@" + model.EmailDomain(hdr.from) + ">\r\n")
+		buffer.WriteString("Message-ID: <" + string(id) + "@" + model.EmailDomain(hdr.from) + ">\r\n")
 	}
 	if !hdr.hasDate {
-		b.WriteString("Date: " + date.Format(time.RFC1123Z) + "\r\n")
+		buffer.WriteString("Date: " + date.Format(time.RFC1123Z) + "\r\n")
 	}
 	end := bytes.Index(raw, []byte("\r\n\r\n"))
 	if end < 0 {
@@ -161,11 +161,11 @@ func prepareRaw(raw []byte, hdr rawHeader, id model.MessageID, date time.Time) [
 			skipping = strings.EqualFold(strings.TrimRight(string(name), " \t"), "Bcc")
 		}
 		if !skipping {
-			b.Write(line)
+			buffer.Write(line)
 		}
 	}
-	b.Write(raw[end:])
-	return b.Bytes()
+	buffer.Write(raw[end:])
+	return buffer.Bytes()
 }
 
 type canonicalSubmit struct {
@@ -185,7 +185,7 @@ func (s *Service) SubmitMessage(ctx context.Context, env Envelope, body io.Reade
 	if err != nil {
 		return Result{}, err
 	}
-	p, err := s.d.Authorize(ctx, model.StreamScope(stream))
+	principal, err := s.d.Authorize(ctx, model.StreamScope(stream))
 	if err != nil {
 		return Result{}, err
 	}
@@ -219,10 +219,10 @@ func (s *Service) SubmitMessage(ctx context.Context, env Envelope, body io.Reade
 		return Result{}, err
 	}
 	in := intake{
-		principal: p, source: sourceFor(p, true), stream: stream, key: env.IdempotencyKey, hash: hash,
+		principal: principal, source: sourceFor(principal, true), stream: stream, key: env.IdempotencyKey, hash: hash,
 		from: mailFrom, recipients: rcpts, subject: hdr.subject,
 		policy: policy.Input{
-			Principal: p, Stream: stream, From: hdr.from, EnvelopeFrom: mailFrom,
+			Principal: principal, Stream: stream, From: hdr.from, EnvelopeFrom: mailFrom,
 			ListUnsubscribe: hdr.listUnsubscribe, ListUnsubscribePost: hdr.listUnsubscribePost,
 		},
 		content: func(id model.MessageID, now time.Time) []byte { return prepareRaw(raw, hdr, id, now) },

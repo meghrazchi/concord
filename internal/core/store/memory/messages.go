@@ -16,33 +16,33 @@ func cloneMessage(m model.Message) model.Message {
 }
 
 // CreateMessage implements ports.MessageStore.
-func (s *view) CreateMessage(ctx context.Context, orgID model.OrgID, m model.Message) error {
+func (s *view) CreateMessage(ctx context.Context, orgID model.OrgID, message model.Message) error {
 	if err := s.live(ctx); err != nil {
 		return err
 	}
 	if err := s.scope(orgID); err != nil {
 		return err
 	}
-	if m.ID == "" || !sameTenant(orgID, m.OrgID) {
+	if message.ID == "" || !sameTenant(orgID, message.OrgID) {
 		return model.Invalid("message", "id is required and org_id must match the tenant")
 	}
-	if !m.Stream.Valid() {
+	if !message.Stream.Valid() {
 		return model.Invalid("stream", "unknown stream")
 	}
-	if err := requireTime("created_at", m.CreatedAt); err != nil {
+	if err := requireTime("created_at", message.CreatedAt); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.requireOrg(m.OrgID); err != nil {
+	if err := s.requireOrg(message.OrgID); err != nil {
 		return err
 	}
-	if _, dup := s.messages[m.ID]; dup {
+	if _, dup := s.messages[message.ID]; dup {
 		return conflict("message id")
 	}
-	m.BodyPurgedAt = time.Time{} // set only by MarkBodyPurged
-	s.messages[m.ID] = cloneMessage(m)
-	s.unmeteredMsgs = append(s.unmeteredMsgs, m.ID)
+	message.BodyPurgedAt = time.Time{} // set only by MarkBodyPurged
+	s.messages[message.ID] = cloneMessage(message)
+	s.unmeteredMsgs = append(s.unmeteredMsgs, message.ID)
 	return nil
 }
 
@@ -108,24 +108,24 @@ func (s *view) AppendEvents(ctx context.Context, orgID model.OrgID, events []mod
 }
 
 // applyEvent must be called with s.mu held.
-func (s *view) applyEvent(e *model.Event) {
-	status, changes := e.Type.RecipientStatus()
-	if !changes || e.Recipient == "" {
+func (s *view) applyEvent(event *model.Event) {
+	status, changes := event.Type.RecipientStatus()
+	if !changes || event.Recipient == "" {
 		return
 	}
-	m := s.messages[e.MessageID]
-	for i, r := range m.Recipients {
-		if fold(r.Email) != fold(e.Recipient) || e.OccurredAt.Before(r.LastEventAt) || !status.Replaces(r.Status) {
+	message := s.messages[event.MessageID]
+	for i, r := range message.Recipients {
+		if fold(r.Email) != fold(event.Recipient) || event.OccurredAt.Before(r.LastEventAt) || !status.Replaces(r.Status) {
 			continue
 		}
 		r.Status = status
-		r.LastEventAt = e.OccurredAt
-		if e.SMTPCode != 0 {
-			r.LastSMTPCode = e.SMTPCode
+		r.LastEventAt = event.OccurredAt
+		if event.SMTPCode != 0 {
+			r.LastSMTPCode = event.SMTPCode
 		}
-		m.Recipients[i] = r
+		message.Recipients[i] = r
 	}
-	s.messages[e.MessageID] = m
+	s.messages[event.MessageID] = message
 }
 
 // ListMessageEvents implements ports.MessageStore.

@@ -39,7 +39,7 @@ const (
 	orgB model.OrgID = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2B"
 )
 
-var t0 = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+var fixedNow = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 // syncBuffer is a goroutine-safe log sink.
 type syncBuffer struct {
@@ -91,18 +91,18 @@ func withPrincipal(next http.Handler) http.Handler {
 func newClient(t *testing.T, blobs ports.BlobStore) (corev1connect.MessageServiceClient, *syncBuffer) {
 	t.Helper()
 	store := memory.New()
-	clk := clock.NewManual(t0)
+	clk := clock.NewManual(fixedNow)
 	ctx := t.Context()
 	for _, o := range []model.Organization{
-		{ID: orgA, Slug: "acme", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: t0},
-		{ID: orgB, Slug: "globex", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: t0},
+		{ID: orgA, Slug: "acme", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: fixedNow},
+		{ID: orgB, Slug: "globex", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: fixedNow},
 	} {
 		require.NoError(t, store.CreateOrganization(ctx, o))
 	}
 	require.NoError(t, store.CreateDomain(ctx, orgA, model.Domain{
-		ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2A", OrgID: orgA, Name: "acme.com", Status: model.DomainActive, CreatedAt: t0,
+		ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2A", OrgID: orgA, Name: "acme.com", Status: model.DomainActive, CreatedAt: fixedNow,
 	}))
-	en, err := policy.New(policy.Deps{
+	engine, err := policy.New(policy.Deps{
 		Organizations: store, Domains: store, Suppressions: store, Limiter: ratememory.New(clk), Scanner: noop.New(),
 		Reputation: policytest.Reputation{}, Warmup: policytest.Warmup{},
 	}, policy.Config{}, clk)
@@ -112,8 +112,8 @@ func newClient(t *testing.T, blobs ports.BlobStore) (corev1connect.MessageServic
 	}
 	svc, err := message.NewService(message.Deps{
 		Authorize: rpc.RequirePrincipal, Messages: store, Idempotency: store, Transactor: store, Blobs: blobs,
-		Policy: en, IDs: idgen.New(clk), Clock: clk, MaxMessageBytes: 4 << 20,
-		Logger: slog.New(slog.DiscardHandler), Lint: en,
+		Policy: engine, IDs: idgen.New(clk), Clock: clk, MaxMessageBytes: 4 << 20,
+		Logger: slog.New(slog.DiscardHandler), Lint: engine,
 	})
 	require.NoError(t, err)
 	logs := &syncBuffer{}
@@ -149,16 +149,16 @@ func sendRequest() *corev1.SendMessageRequest {
 
 func TestSendGetAndList(t *testing.T) {
 	t.Parallel()
-	c, _ := newClient(t, nil)
+	client, _ := newClient(t, nil)
 	ctx := t.Context()
-	res, err := c.SendMessage(ctx, authed(sendRequest(), "a"))
+	res, err := client.SendMessage(ctx, authed(sendRequest(), "a"))
 	require.NoError(t, err)
 	id := res.Msg.GetMessageId()
 	require.Len(t, res.Msg.GetRecipients(), 2)
 	assert.Equal(t, corev1.RecipientStatus_RECIPIENT_STATUS_QUEUED, res.Msg.GetRecipients()[0].GetStatus())
 	assert.Empty(t, res.Msg.GetRecipients()[0].GetReason())
 
-	got, err := c.GetMessage(ctx, authed(&corev1.GetMessageRequest{MessageId: id}, "a"))
+	got, err := client.GetMessage(ctx, authed(&corev1.GetMessageRequest{MessageId: id}, "a"))
 	require.NoError(t, err)
 	m := got.Msg.GetMessage()
 	assert.Equal(t, id, m.GetId())
@@ -166,11 +166,11 @@ func TestSendGetAndList(t *testing.T) {
 	assert.Equal(t, "billing@acme.com", m.GetFrom())
 	assert.Equal(t, []string{"receipt"}, m.GetTags())
 	assert.Positive(t, m.GetSizeBytes())
-	assert.Equal(t, t0, m.GetCreateTime().AsTime())
+	assert.Equal(t, fixedNow, m.GetCreateTime().AsTime())
 	assert.Equal(t, corev1.RecipientType_RECIPIENT_TYPE_BCC, m.GetRecipients()[1].GetType())
-	assert.Equal(t, t0, m.GetRecipients()[0].GetLastEventTime().AsTime())
+	assert.Equal(t, fixedNow, m.GetRecipients()[0].GetLastEventTime().AsTime())
 
-	events, err := c.ListMessageEvents(ctx, authed(&corev1.ListMessageEventsRequest{
+	events, err := client.ListMessageEvents(ctx, authed(&corev1.ListMessageEventsRequest{
 		MessageId: id, Page: &corev1.PageRequest{PageSize: 1},
 	}, "a"))
 	require.NoError(t, err)
@@ -178,33 +178,33 @@ func TestSendGetAndList(t *testing.T) {
 	assert.Equal(t, corev1.EventType_EVENT_TYPE_QUEUED, events.Msg.GetEvents()[0].GetType())
 	assert.NotEmpty(t, events.Msg.GetPage().GetNextPageToken())
 
-	_, err = c.GetMessage(ctx, authed(&corev1.GetMessageRequest{MessageId: id}, "b"))
+	_, err = client.GetMessage(ctx, authed(&corev1.GetMessageRequest{MessageId: id}, "b"))
 	requireReason(t, err, reason.NotFound)
-	_, err = c.ListMessageEvents(ctx, authed(&corev1.ListMessageEventsRequest{MessageId: id}, "b"))
+	_, err = client.ListMessageEvents(ctx, authed(&corev1.ListMessageEventsRequest{MessageId: id}, "b"))
 	requireReason(t, err, reason.NotFound)
 }
 
 func TestSendErrors(t *testing.T) {
 	t.Parallel()
-	c, logs := newClient(t, nil)
+	client, logs := newClient(t, nil)
 	ctx := t.Context()
 
-	_, err := c.SendMessage(ctx, connect.NewRequest(sendRequest()))
+	_, err := client.SendMessage(ctx, connect.NewRequest(sendRequest()))
 	requireReason(t, err, reason.Unauthenticated)
 
 	mkt := sendRequest()
 	mkt.Stream = corev1.Stream_STREAM_MARKETING
-	_, err = c.SendMessage(ctx, authed(mkt, "a"))
+	_, err = client.SendMessage(ctx, authed(mkt, "a"))
 	requireReason(t, err, reason.ComplianceMissing)
 
 	bad := sendRequest()
 	bad.Stream = corev1.Stream(42)
-	_, err = c.SendMessage(ctx, authed(bad, "a"))
+	_, err = client.SendMessage(ctx, authed(bad, "a"))
 	requireReason(t, err, reason.InvalidArgument)
 
 	inj := sendRequest()
 	inj.Subject = "x\r\nBcc: victim@example.org"
-	_, err = c.SendMessage(ctx, authed(inj, "a"))
+	_, err = client.SendMessage(ctx, authed(inj, "a"))
 	requireReason(t, err, reason.InvalidArgument)
 	_, meta, _ := reason.FromError(err)
 	assert.Equal(t, "subject", meta["field"])

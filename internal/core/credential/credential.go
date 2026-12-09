@@ -127,36 +127,36 @@ type Service struct {
 
 // New returns the credential service. It computes the dummy hash used to
 // equalize the cost of unknown key ids.
-func New(d Deps) (*Service, error) {
-	if d.Credentials == nil || d.Domains == nil || d.Idempotency == nil || d.Tx == nil ||
-		d.IDs == nil || d.Clock == nil || d.Audit == nil || d.Logger == nil {
+func New(deps Deps) (*Service, error) {
+	if deps.Credentials == nil || deps.Domains == nil || deps.Idempotency == nil || deps.Tx == nil ||
+		deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
 		return nil, errors.New("credential: Credentials, Domains, Idempotency, Tx, IDs, Clock, Audit and Logger are required")
 	}
-	cfg := d.Config.withDefaults()
-	s := &Service{
-		creds:   d.Credentials,
-		domains: d.Domains,
-		tx:      d.Tx,
-		keys:    d.Keys,
-		ids:     d.IDs,
-		clock:   d.Clock,
-		audit:   d.Audit,
-		log:     d.Logger,
-		once:    audit.Idempotent{Store: d.Idempotency, Tx: d.Tx, Clock: d.Clock},
+	cfg := deps.Config.withDefaults()
+	service := &Service{
+		creds:   deps.Credentials,
+		domains: deps.Domains,
+		tx:      deps.Tx,
+		keys:    deps.Keys,
+		ids:     deps.IDs,
+		clock:   deps.Clock,
+		audit:   deps.Audit,
+		log:     deps.Logger,
+		once:    audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
 		h:       argonHasher{params: cfg.Argon2, rand: rand.Reader},
 		cache:   newCache(cfg.CacheTTL, cfg.CacheSize),
 		touches: newToucher(cfg.TouchInterval, cfg.CacheSize),
 		random:  rand.Reader,
 	}
 	var dummy [authn.SecretBytes]byte
-	if _, err := io.ReadFull(s.random, dummy[:]); err != nil {
+	if _, err := io.ReadFull(service.random, dummy[:]); err != nil {
 		return nil, fmt.Errorf("credential: dummy secret: %w", err)
 	}
 	var err error
-	if s.dummy, err = s.h.hash(dummy[:]); err != nil {
+	if service.dummy, err = service.h.hash(dummy[:]); err != nil {
 		return nil, err
 	}
-	return s, nil
+	return service, nil
 }
 
 // Authenticate implements rpc.Authenticator: it resolves a full key
@@ -168,8 +168,8 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (model.Princi
 		return model.Principal{}, model.ErrUnauthenticated
 	}
 	now := s.clock.Now()
-	ck := sha256.Sum256([]byte(secret))
-	if p, ok := s.cache.get(ck, now); ok {
+	cacheKey := sha256.Sum256([]byte(secret))
+	if p, ok := s.cache.get(cacheKey, now); ok {
 		s.touch(ctx, p.OrgID, p.CredentialID, now)
 		return p, nil
 	}
@@ -195,7 +195,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (model.Princi
 		return model.Principal{}, model.ErrUnauthenticated
 	}
 	p := cred.Principal()
-	s.cache.put(ck, p, now, gen)
+	s.cache.put(cacheKey, p, now, gen)
 	s.touch(ctx, cred.OrgID, cred.ID, now)
 	return p, nil
 }
@@ -244,31 +244,31 @@ var errSecretGone = &model.RejectionError{
 // with credential:write may create keys, and never with more power than they
 // hold themselves: scopes must be a subset of the caller's, and a caller bound
 // to a domain or sender address passes the binding on.
-func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput) (Created, error) {
-	if err := requireScope(p, model.ScopeCredentialWrite); err != nil {
+func (s *Service) Create(ctx context.Context, principal model.Principal, in CreateInput) (Created, error) {
+	if err := requireScope(principal, model.ScopeCredentialWrite); err != nil {
 		return Created{}, err
 	}
-	spec, err := s.validateCreate(ctx, p, in)
+	spec, err := s.validateCreate(ctx, principal, in)
 	if err != nil {
 		return Created{}, err
 	}
 	// The caller's credential is part of the hash, so a replay (which returns
 	// the secret) only ever goes to the credential that created the key.
-	hash := audit.RequestHash(append([]string{string(p.CredentialID), spec.name, string(spec.kind), string(spec.domainID), spec.allowedFrom}, scopeStrings(spec.scopes)...)...)
+	hash := audit.RequestHash(append([]string{string(principal.CredentialID), spec.name, string(spec.kind), string(spec.domainID), spec.allowedFrom}, scopeStrings(spec.scopes)...)...)
 	var created Created
-	out, err := s.once.Run(ctx, p.OrgID, OperationCreate, in.IdempotencyKey, hash,
+	out, err := s.once.Run(ctx, principal.OrgID, OperationCreate, in.IdempotencyKey, hash,
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			cred, key, err := s.issue(ctx, tx, p.OrgID, spec, nil)
+			cred, key, err := s.issueFromSpec(ctx, tx, principal.OrgID, spec, nil)
 			if err != nil {
 				return "", nil, err
 			}
-			if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionCreate}); err != nil {
+			if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionCreate}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
 			created = Created{Credential: cred, Secret: key.Reveal()}
 			var sealed []byte
 			if s.keys != nil && in.IdempotencyKey != "" {
-				if sealed, err = s.keys.Encrypt(ctx, []byte(created.Secret), replayAAD(p.OrgID, cred.ID)); err != nil {
+				if sealed, err = s.keys.Encrypt(ctx, []byte(created.Secret), replayAAD(principal.OrgID, cred.ID)); err != nil {
 					return "", nil, fmt.Errorf("credential: seal for replay: %w", err)
 				}
 			}
@@ -280,7 +280,7 @@ func (s *Service) Create(ctx context.Context, p model.Principal, in CreateInput)
 	if !out.Replayed {
 		return created, nil
 	}
-	return s.replay(ctx, p.OrgID, out)
+	return s.replay(ctx, principal.OrgID, out)
 }
 
 func (s *Service) replay(ctx context.Context, orgID model.OrgID, out audit.Outcome) (Created, error) {
@@ -311,7 +311,7 @@ type createSpec struct {
 	allowedFrom string
 }
 
-func (s *Service) validateCreate(ctx context.Context, p model.Principal, in CreateInput) (createSpec, error) {
+func (s *Service) validateCreate(ctx context.Context, principal model.Principal, in CreateInput) (createSpec, error) {
 	name, err := validateName(in.Name)
 	if err != nil {
 		return createSpec{}, err
@@ -319,21 +319,21 @@ func (s *Service) validateCreate(ctx context.Context, p model.Principal, in Crea
 	if !in.Kind.Valid() {
 		return createSpec{}, model.Invalid("kind", "must be live, test, smtp or mcp")
 	}
-	if p.Kind == model.CredentialTest && in.Kind != model.CredentialTest {
+	if principal.Kind == model.CredentialTest && in.Kind != model.CredentialTest {
 		return createSpec{}, fmt.Errorf("a sandbox key may only create sandbox keys: %w", model.ErrPermissionDenied)
 	}
 	scopes, err := model.ParseScopes(in.Scopes)
 	if err != nil {
 		return createSpec{}, fmt.Errorf("credential: %w", err)
 	}
-	if err := checkScopes(p, in.Kind, scopes); err != nil {
+	if err := checkScopes(principal, in.Kind, scopes); err != nil {
 		return createSpec{}, err
 	}
-	domainID, domainName, err := s.resolveBinding(ctx, p, in.DomainID)
+	domainID, domainName, err := s.resolveBinding(ctx, principal, in.DomainID)
 	if err != nil {
 		return createSpec{}, err
 	}
-	allowedFrom, err := s.resolveAllowedFrom(ctx, p, in.AllowedFrom, domainName)
+	allowedFrom, err := s.resolveAllowedFrom(ctx, principal, in.AllowedFrom, domainName)
 	if err != nil {
 		return createSpec{}, err
 	}
@@ -380,12 +380,12 @@ func checkScopes(p model.Principal, kind model.CredentialKind, scopes []model.Sc
 
 // resolveBinding returns the domain binding of the new key and the bound
 // domain's name.
-func (s *Service) resolveBinding(ctx context.Context, p model.Principal, raw string) (model.DomainID, string, error) {
+func (s *Service) resolveBinding(ctx context.Context, principal model.Principal, raw string) (model.DomainID, string, error) {
 	id := model.DomainID(strings.TrimSpace(raw))
 	if id == "" {
-		id = p.DomainID // a bound caller passes its binding on
+		id = principal.DomainID // a bound caller passes its binding on
 	}
-	if p.DomainID != "" && id != p.DomainID {
+	if principal.DomainID != "" && id != principal.DomainID {
 		return "", "", fmt.Errorf("a domain-bound key may only create keys bound to its domain: %w", model.ErrPermissionDenied)
 	}
 	if id == "" {
@@ -394,27 +394,27 @@ func (s *Service) resolveBinding(ctx context.Context, p model.Principal, raw str
 	if _, err := model.ParseDomainID(string(id)); err != nil {
 		return "", "", fmt.Errorf("credential: %w", err)
 	}
-	d, err := s.domains.GetDomain(ctx, p.OrgID, id)
+	d, err := s.domains.GetDomain(ctx, principal.OrgID, id)
 	if err != nil {
 		return "", "", fmt.Errorf("credential: domain_id: %w", err)
 	}
 	return id, d.Name, nil
 }
 
-func (s *Service) resolveAllowedFrom(ctx context.Context, p model.Principal, raw, boundDomain string) (string, error) {
+func (s *Service) resolveAllowedFrom(ctx context.Context, principal model.Principal, raw, boundDomain string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return p.AllowedFrom, nil // a restricted caller passes its restriction on
+		return principal.AllowedFrom, nil // a restricted caller passes its restriction on
 	}
 	addr, err := model.NormalizeEmail(raw)
 	if err != nil {
 		return "", model.Invalid("allowed_from", "must be a bare e-mail address")
 	}
-	if p.AllowedFrom != "" {
-		if !strings.EqualFold(addr, p.AllowedFrom) {
+	if principal.AllowedFrom != "" {
+		if !strings.EqualFold(addr, principal.AllowedFrom) {
 			return "", fmt.Errorf("a sender-restricted key may only create keys with the same restriction: %w", model.ErrPermissionDenied)
 		}
-		return p.AllowedFrom, nil
+		return principal.AllowedFrom, nil
 	}
 	domain := model.EmailDomain(addr)
 	if boundDomain != "" {
@@ -423,7 +423,7 @@ func (s *Service) resolveAllowedFrom(ctx context.Context, p model.Principal, raw
 		}
 		return addr, nil
 	}
-	if _, err := s.domains.GetDomainByName(ctx, p.OrgID, domain); err != nil {
+	if _, err := s.domains.GetDomainByName(ctx, principal.OrgID, domain); err != nil {
 		if errors.Is(err, model.ErrNotFound) {
 			return "", model.Invalid("allowed_from", "must be an address on a domain of the organization")
 		}
@@ -458,7 +458,7 @@ func (s *Service) Issue(ctx context.Context, tx ports.Stores, orgID model.OrgID,
 	if in.Key != nil && string(in.Key.Kind()) != string(in.Kind) {
 		return model.Credential{}, authn.Key{}, model.Invalid("key", "kind does not match")
 	}
-	cred, key, err := s.issue(ctx, tx, orgID, createSpec{name: name, kind: in.Kind, scopes: slices.Clone(in.Scopes)}, in.Key)
+	cred, key, err := s.issueFromSpec(ctx, tx, orgID, createSpec{name: name, kind: in.Kind, scopes: slices.Clone(in.Scopes)}, in.Key)
 	if err != nil {
 		return model.Credential{}, authn.Key{}, err
 	}
@@ -468,7 +468,7 @@ func (s *Service) Issue(ctx context.Context, tx ports.Stores, orgID model.OrgID,
 	return cred, key, nil
 }
 
-func (s *Service) issue(ctx context.Context, tx ports.Stores, orgID model.OrgID, spec createSpec, preset *authn.Key) (model.Credential, authn.Key, error) {
+func (s *Service) issueFromSpec(ctx context.Context, tx ports.Stores, orgID model.OrgID, spec createSpec, preset *authn.Key) (model.Credential, authn.Key, error) {
 	var key authn.Key
 	if preset != nil {
 		key = *preset
@@ -509,8 +509,8 @@ func (s *Service) issue(ctx context.Context, tx ports.Stores, orgID model.OrgID,
 // domain binding, which is reported as not found). Revoking a revoked key
 // returns it unchanged. The in-process authentication cache is invalidated at
 // once; other processes stop accepting the key within the cache TTL.
-func (s *Service) Revoke(ctx context.Context, p model.Principal, rawID, idempotencyKey string) (model.Credential, error) {
-	if err := requireScope(p, model.ScopeCredentialWrite); err != nil {
+func (s *Service) Revoke(ctx context.Context, principal model.Principal, rawID, idempotencyKey string) (model.Credential, error) {
+	if err := requireScope(principal, model.ScopeCredentialWrite); err != nil {
 		return model.Credential{}, err
 	}
 	id, err := model.ParseCredentialID(rawID)
@@ -522,23 +522,23 @@ func (s *Service) Revoke(ctx context.Context, p model.Principal, rawID, idempote
 			return model.Credential{}, fmt.Errorf("credential: %w", err)
 		}
 	}
-	target, err := s.creds.GetCredential(ctx, p.OrgID, id)
+	target, err := s.creds.GetCredential(ctx, principal.OrgID, id)
 	if err != nil {
 		return model.Credential{}, fmt.Errorf("credential: revoke: %w", err)
 	}
-	if p.DomainID != "" && target.DomainID != p.DomainID {
+	if principal.DomainID != "" && target.DomainID != principal.DomainID {
 		return model.Credential{}, fmt.Errorf("credential: revoke: %w", model.ErrNotFound)
 	}
-	if !p.HasAllScopes(target.Scopes...) {
+	if !principal.HasAllScopes(target.Scopes...) {
 		return model.Credential{}, fmt.Errorf("the credential holds scopes the caller lacks: %w", model.ErrPermissionDenied)
 	}
 	var revoked model.Credential
-	err = s.tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
+	err = s.tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		var err error
-		if revoked, err = tx.Credentials.RevokeCredential(ctx, p.OrgID, id, s.clock.Now()); err != nil {
+		if revoked, err = tx.Credentials.RevokeCredential(ctx, principal.OrgID, id, s.clock.Now()); err != nil {
 			return fmt.Errorf("credential: revoke: %w", err)
 		}
-		if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionRevoke}); err != nil {
+		if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionRevoke}); err != nil {
 			return err //nolint:wrapcheck // audit errors are already wrapped
 		}
 		return nil

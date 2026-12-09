@@ -101,13 +101,13 @@ func (c *Config) validateContentScorer() []error {
 // buildContentScorer returns the external spam scorer, or nil when
 // CONCORD_CONTENT_SCORER_DRIVER is empty.
 func buildContentScorer(cfg Config) (ports.ContentScorer, error) {
-	e := cfg.ContentEnv
-	switch e.ContentScorerDriver {
+	contentEnv := cfg.ContentEnv
+	switch contentEnv.ContentScorerDriver {
 	case "":
 		return nil, nil //nolint:nilnil // no scorer configured: the lint runs alone
 	case rspamd.Name:
 		s, err := rspamd.New(rspamd.Config{
-			URL: e.RspamdURL, Timeout: e.RspamdTimeout, MaxBytes: int(cfg.MaxMessageBytes), Clock: clock.Real{},
+			URL: contentEnv.RspamdURL, Timeout: contentEnv.RspamdTimeout, MaxBytes: int(cfg.MaxMessageBytes), Clock: clock.Real{},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("CONCORD_RSPAMD_URL: %w", err)
@@ -116,5 +116,5 @@ func buildContentScorer(cfg Config) (ports.ContentScorer, error) {
 	case contentmemory.Name:
 		return contentmemory.New(0), nil
 	}
-	return nil, fmt.Errorf("CONCORD_CONTENT_SCORER_DRIVER=%q: unknown driver", e.ContentScorerDriver)
+	return nil, fmt.Errorf("CONCORD_CONTENT_SCORER_DRIVER=%q: unknown driver", contentEnv.ContentScorerDriver)
 }

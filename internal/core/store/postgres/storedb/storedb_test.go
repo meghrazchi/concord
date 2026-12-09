@@ -69,14 +69,14 @@ func (fakeBatch) Close() error             { return nil }
 func callAll(t *testing.T, q *storedb.Queries) map[string]error {
 	t.Helper()
 	out := map[string]error{}
-	v := reflect.ValueOf(q)
+	queriesValue := reflect.ValueOf(q)
 	errType := reflect.TypeFor[error]()
-	for i := range v.NumMethod() {
-		m := v.Type().Method(i)
-		if m.Name == "WithTx" {
+	for i := range queriesValue.NumMethod() {
+		method := queriesValue.Type().Method(i)
+		if method.Name == "WithTx" {
 			continue
 		}
-		ft := m.Type
+		ft := method.Type
 		args := []reflect.Value{reflect.ValueOf(t.Context())}
 		for a := 2; a < ft.NumIn(); a++ {
 			in := ft.In(a)
@@ -86,7 +86,7 @@ func callAll(t *testing.T, q *storedb.Queries) map[string]error {
 			}
 			args = append(args, arg)
 		}
-		res := v.Method(i).Call(args)
+		res := queriesValue.Method(i).Call(args)
 		var err error
 		if last := res[len(res)-1]; last.Type() == errType {
 			if !last.IsNil() {
@@ -106,7 +106,7 @@ func callAll(t *testing.T, q *storedb.Queries) map[string]error {
 				err = closeRes[0].Interface().(error)
 			}
 		}
-		out[m.Name] = err
+		out[method.Name] = err
 	}
 	return out
 }

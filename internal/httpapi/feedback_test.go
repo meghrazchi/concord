@@ -97,7 +97,7 @@ func TestGetTLSReportSummary(t *testing.T) {
 
 func TestFeedbackSummaryErrors(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
+	api, core := newAPI(t, nil)
 	for _, path := range []string{"/v1/domains/dom_1/dmarc", "/v1/domains/dom_1/tls-reports"} {
 		for _, days := range []string{"0", "401", "x", "1.5"} {
 			w := do(t, api, reqSpec{method: "GET", path: path + "?days=" + days})
@@ -105,11 +105,11 @@ func TestFeedbackSummaryErrors(t *testing.T) {
 			assert.Equal(t, "INVALID_ARGUMENT", decode(t, w)["reason"])
 		}
 	}
-	assert.Zero(t, f.callCount(), "invalid input never reaches the core")
-	f.setFail(reason.Errorf(reason.UnauthorizedScope, "missing analytics:read"))
+	assert.Zero(t, core.callCount(), "invalid input never reaches the core")
+	core.setFail(reason.Errorf(reason.UnauthorizedScope, "missing analytics:read"))
 	w := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/dmarc"})
 	assert.Equal(t, 403, w.Code)
-	f.setFail(reason.Errorf(reason.NotFound, "no such domain"))
+	core.setFail(reason.Errorf(reason.NotFound, "no such domain"))
 	w = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_2/tls-reports"})
 	assert.Equal(t, 404, w.Code)
 }

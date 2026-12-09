@@ -28,19 +28,19 @@ func obj(data string) attach.Object {
 
 func TestKey(t *testing.T) {
 	t.Parallel()
-	o := obj("x")
-	k, err := attach.Key(o)
+	object := obj("x")
+	k, err := attach.Key(object)
 	require.NoError(t, err)
-	assert.Equal(t, "inbound/"+org+"/"+o.SHA256, k)
+	assert.Equal(t, "inbound/"+org+"/"+object.SHA256, k)
 	for _, bad := range []attach.Object{
-		{OrgID: "org_../../x", SHA256: o.SHA256}, {OrgID: org, SHA256: "../x"}, {OrgID: "", SHA256: o.SHA256},
+		{OrgID: "org_../../x", SHA256: object.SHA256}, {OrgID: org, SHA256: "../x"}, {OrgID: "", SHA256: object.SHA256},
 	} {
 		_, err := attach.Key(bad)
 		require.ErrorIs(t, err, attach.ErrInvalid)
 		_, err = attach.None{}.Put(t.Context(), bad)
 		require.ErrorIs(t, err, attach.ErrInvalid)
 	}
-	ref, err := attach.None{}.Put(t.Context(), o)
+	ref, err := attach.None{}.Put(t.Context(), object)
 	require.NoError(t, err)
 	assert.Empty(t, ref.URL)
 }
@@ -48,19 +48,19 @@ func TestKey(t *testing.T) {
 func TestMemory(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(100, 0)
-	m := &attach.Memory{BaseURL: "https://files.test", Now: func() time.Time { return now }}
+	store := &attach.Memory{BaseURL: "https://files.test", Now: func() time.Time { return now }}
 	o := obj("data")
-	ref, err := m.Put(t.Context(), o)
+	ref, err := store.Put(t.Context(), o)
 	require.NoError(t, err)
 	assert.Equal(t, "https://files.test/inbound/"+org+"/"+o.SHA256, ref.URL)
 	assert.Equal(t, now.Add(attach.URLTTL), ref.ExpiresAt)
-	got, ok := m.Get("inbound/" + org + "/" + o.SHA256)
+	got, ok := store.Get("inbound/" + org + "/" + o.SHA256)
 	require.True(t, ok)
 	assert.Equal(t, "data", string(got))
-	m.Err = errors.New("down")
-	_, err = m.Put(t.Context(), o)
+	store.Err = errors.New("down")
+	_, err = store.Put(t.Context(), o)
 	require.Error(t, err)
-	_, err = m.Put(t.Context(), attach.Object{})
+	_, err = store.Put(t.Context(), attach.Object{})
 	require.ErrorIs(t, err, attach.ErrInvalid)
 }
 
@@ -83,17 +83,17 @@ func TestS3(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
-	s, err := attach.NewS3(t.Context(), attach.S3Config{
+	store, err := attach.NewS3(t.Context(), attach.S3Config{
 		Endpoint: srv.URL, Bucket: "inbound", PathStyle: true,
 		Credentials: credentials.NewStaticCredentialsProvider("AK", "SK", ""),
 	})
 	require.NoError(t, err)
-	o := obj("pdf bytes")
-	ref, err := s.Put(t.Context(), o)
+	object := obj("pdf bytes")
+	ref, err := store.Put(t.Context(), object)
 	require.NoError(t, err)
 	require.Len(t, puts, 1)
 	assert.Equal(t, http.MethodPut, puts[0].Method)
-	assert.Equal(t, "/inbound/inbound/"+org+"/"+o.SHA256, puts[0].URL.Path)
+	assert.Equal(t, "/inbound/inbound/"+org+"/"+object.SHA256, puts[0].URL.Path)
 	assert.Equal(t, "application/octet-stream", puts[0].Header.Get("Content-Type"))
 	assert.Contains(t, puts[0].Header.Get("Content-Disposition"), "attachment")
 	assert.Contains(t, bodies[0], "pdf bytes")
@@ -104,10 +104,10 @@ func TestS3(t *testing.T) {
 	mu.Lock()
 	fail = true
 	mu.Unlock()
-	_, err = s.Put(t.Context(), o)
+	_, err = store.Put(t.Context(), object)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), srv.URL)
-	_, err = s.Put(t.Context(), attach.Object{})
+	_, err = store.Put(t.Context(), attach.Object{})
 	require.ErrorIs(t, err, attach.ErrInvalid)
 
 	_, err = attach.NewS3(t.Context(), attach.S3Config{})

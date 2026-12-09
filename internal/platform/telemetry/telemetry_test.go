@@ -28,28 +28,28 @@ func scrape(t *testing.T, h http.Handler) string {
 
 func TestSetupWithoutEndpointIsNoopTracing(t *testing.T) {
 	t.Parallel()
-	p, err := telemetry.Setup(t.Context(), telemetry.Config{ServiceName: "concord-test", ServiceVersion: "v0", Environment: "dev"})
+	provider, err := telemetry.Setup(t.Context(), telemetry.Config{ServiceName: "concord-test", ServiceVersion: "v0", Environment: "dev"})
 	require.NoError(t, err)
 
-	_, span := p.Tracer("test").Start(t.Context(), "op")
+	_, span := provider.Tracer("test").Start(t.Context(), "op")
 	assert.False(t, span.SpanContext().IsValid(), "no exporter means no recorded spans")
 	span.End()
 
-	counter, err := p.Meter("test").Int64Counter("concord_test_events_total")
+	counter, err := provider.Meter("test").Int64Counter("concord_test_events_total")
 	require.NoError(t, err)
 	counter.Add(t.Context(), 3)
-	body := scrape(t, p.MetricsHandler())
+	body := scrape(t, provider.MetricsHandler())
 	assert.Contains(t, body, "concord_test_events_total")
 	assert.Contains(t, body, "go_goroutines")
 
 	carrier := propagation.MapCarrier{}
-	p.Propagator().Inject(t.Context(), carrier)
-	assert.ElementsMatch(t, []string{"traceparent", "tracestate", "baggage"}, p.Propagator().Fields())
-	assert.NotNil(t, p.MeterProvider())
-	assert.NotNil(t, p.TracerProvider())
+	provider.Propagator().Inject(t.Context(), carrier)
+	assert.ElementsMatch(t, []string{"traceparent", "tracestate", "baggage"}, provider.Propagator().Fields())
+	assert.NotNil(t, provider.MeterProvider())
+	assert.NotNil(t, provider.TracerProvider())
 
-	require.NoError(t, p.Shutdown(t.Context()))
-	require.NoError(t, p.Shutdown(t.Context()), "second shutdown is a no-op")
+	require.NoError(t, provider.Shutdown(t.Context()))
+	require.NoError(t, provider.Shutdown(t.Context()), "second shutdown is a no-op")
 }
 
 func TestSetupRejectsBadConfig(t *testing.T) {
@@ -85,21 +85,21 @@ func TestSetupHTTPExportsToCollector(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	p, err := telemetry.Setup(t.Context(), telemetry.Config{
+	provider, err := telemetry.Setup(t.Context(), telemetry.Config{
 		ServiceName: "concord-test", Endpoint: srv.URL + "/", Protocol: telemetry.ProtocolHTTP,
 		MetricInterval: time.Hour, SampleRatio: 1,
 	})
 	require.NoError(t, err)
-	ctx, span := p.Tracer("test").Start(t.Context(), "op")
+	ctx, span := provider.Tracer("test").Start(t.Context(), "op")
 	assert.True(t, span.SpanContext().IsValid())
 	span.End()
-	c, err := p.Meter("test").Int64Counter("concord_test_total")
+	c, err := provider.Meter("test").Int64Counter("concord_test_total")
 	require.NoError(t, err)
 	c.Add(ctx, 1)
 
 	shutdownCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	require.NoError(t, p.Shutdown(shutdownCtx))
+	require.NoError(t, provider.Shutdown(shutdownCtx))
 	assert.Positive(t, traces.Load(), "spans flushed on shutdown")
 	assert.Positive(t, metrics.Load(), "metrics flushed on shutdown")
 }
@@ -131,7 +131,7 @@ func TestSetupGRPCSecure(t *testing.T) {
 }
 
 func TestInstallGlobals(t *testing.T) { //nolint:paralleltest // mutates OpenTelemetry globals
-	p, err := telemetry.Setup(t.Context(), telemetry.Config{ServiceName: "concord-test"})
+	provider, err := telemetry.Setup(t.Context(), telemetry.Config{ServiceName: "concord-test"})
 	require.NoError(t, err)
 	prevTP, prevMP, prevProp := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator()
 	t.Cleanup(func() {
@@ -139,8 +139,8 @@ func TestInstallGlobals(t *testing.T) { //nolint:paralleltest // mutates OpenTel
 		otel.SetMeterProvider(prevMP)
 		otel.SetTextMapPropagator(prevProp)
 	})
-	p.InstallGlobals()
-	assert.Equal(t, p.TracerProvider(), otel.GetTracerProvider())
-	assert.Equal(t, p.Propagator(), otel.GetTextMapPropagator())
-	require.NoError(t, p.Shutdown(t.Context()))
+	provider.InstallGlobals()
+	assert.Equal(t, provider.TracerProvider(), otel.GetTracerProvider())
+	assert.Equal(t, provider.Propagator(), otel.GetTextMapPropagator())
+	require.NoError(t, provider.Shutdown(t.Context()))
 }

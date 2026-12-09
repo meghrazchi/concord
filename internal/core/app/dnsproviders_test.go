@@ -58,10 +58,10 @@ func TestBuildDNSProviders(t *testing.T) {
 	t.Parallel()
 	cfg := memoryConfig()
 	cfg.DNSProviders, cfg.DNSProviderTimeout = "cloudflare, hetzner", 10*time.Second
-	d, err := app.Build(t.Context(), cfg, nil)
+	drivers, err := app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
-	require.NotNil(t, d.DNSProviders)
-	provs := d.DNSProviders.Providers()
+	require.NotNil(t, drivers.DNSProviders)
+	provs := drivers.DNSProviders.Providers()
 	names := make([]string, 0, len(provs))
 	for _, p := range provs {
 		names = append(names, p.Name)
@@ -75,9 +75,9 @@ func TestBuildDNSProviders(t *testing.T) {
 	_, err = app.Build(t.Context(), cfg, nil)
 	require.ErrorContains(t, err, "unknown provider")
 	cfg.DNSProviders = ""
-	d, err = app.Build(t.Context(), cfg, nil)
+	drivers, err = app.Build(t.Context(), cfg, nil)
 	require.NoError(t, err)
-	assert.Nil(t, d.DNSProviders)
+	assert.Nil(t, drivers.DNSProviders)
 }
 
 // TestWireServesDNSProviders mounts DNSProviderService when providers and

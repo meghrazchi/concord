@@ -175,20 +175,20 @@ func ValidDNSProviderName(name string) bool {
 
 // CheckDNSConnection applies the ports.DNSConnectionStore create rules to c
 // for orgID.
-func CheckDNSConnection(orgID OrgID, c *DNSConnection) error {
+func CheckDNSConnection(orgID OrgID, connection *DNSConnection) error {
 	switch {
-	case c.ID == "" || c.DomainID == "" || orgID == "" || c.OrgID != orgID:
+	case connection.ID == "" || connection.DomainID == "" || orgID == "" || connection.OrgID != orgID:
 		return Invalid("dns_connection", "id and domain_id are required and org_id must match the tenant")
-	case !ValidDNSProviderName(c.Provider):
+	case !ValidDNSProviderName(connection.Provider):
 		return Invalid("provider", "must be 1-32 characters [a-z0-9_]")
-	case c.Zone == "" || len(c.Zone) > 253 || c.Zone != strings.ToLower(c.Zone) || strings.HasSuffix(c.Zone, "."):
+	case connection.Zone == "" || len(connection.Zone) > 253 || connection.Zone != strings.ToLower(connection.Zone) || strings.HasSuffix(connection.Zone, "."):
 		return Invalid("zone", "must be a lower-case domain name without a trailing dot")
-	case len(c.CredentialsSealed) == 0:
+	case len(connection.CredentialsSealed) == 0:
 		return Invalid("credentials", "the sealed credentials are required")
-	case c.CreatedAt.IsZero():
+	case connection.CreatedAt.IsZero():
 		return Invalid("created_at", "must be set")
 	}
-	return CheckDNSConnectionState(DNSConnectionState{Status: c.Status, LastErrorCode: c.LastErrorCode, At: c.CreatedAt})
+	return CheckDNSConnectionState(DNSConnectionState{Status: connection.Status, LastErrorCode: connection.LastErrorCode, At: connection.CreatedAt})
 }
 
 // DNSCredentialsAAD is the associated data that binds sealed provider
@@ -217,18 +217,18 @@ type ZoneRecord struct {
 // Same reports whether r and o are the same record: name and type, the
 // value (CNAME and MX targets and names compared without case and trailing
 // dot) and, for MX, the priority. TTLs are ignored.
-func (r ZoneRecord) Same(o ZoneRecord) bool {
+func (r ZoneRecord) Same(other ZoneRecord) bool {
 	host := func(v string) string { return strings.ToLower(strings.TrimSuffix(v, ".")) }
-	if host(r.Name) != host(o.Name) || r.Type != o.Type {
+	if host(r.Name) != host(other.Name) || r.Type != other.Type {
 		return false
 	}
 	switch r.Type {
 	case DNSTypeCNAME:
-		return host(r.Value) == host(o.Value)
+		return host(r.Value) == host(other.Value)
 	case DNSTypeMX:
-		return host(r.Value) == host(o.Value) && r.Priority == o.Priority
+		return host(r.Value) == host(other.Value) && r.Priority == other.Priority
 	default:
-		return r.Value == o.Value
+		return r.Value == other.Value
 	}
 }
 

@@ -87,84 +87,84 @@ func runOnce(t *testing.T, r *Reconciler, want int) {
 func TestReconcilerActivatesPendingDomainWithBackoff(t *testing.T) {
 	t.Parallel()
 	events := &recordingEvents{}
-	f := newFixture(t, withEvents(events))
-	r := newReconciler(t, f)
-	d, plan := f.create(f.adminA, "acme.test")
+	fixture := newFixture(t, withEvents(events))
+	reconciler := newReconciler(t, fixture)
+	domain, plan := fixture.create(fixture.adminA, "acme.test")
 
-	runOnce(t, r, 1)
-	got := f.domain(d.ID)
+	runOnce(t, reconciler, 1)
+	got := fixture.domain(domain.ID)
 	assert.Equal(t, model.DomainPending, got.Status)
 	assert.Equal(t, 1, got.CheckFailures)
 	assert.Equal(t, epoch, got.LastCheckedAt)
 	assert.Equal(t, epoch.Add(time.Minute), got.NextCheckAt, "first retry after RetryMin")
-	checks, err := f.stores.Domains.ListDNSChecks(t.Context(), f.orgA, d.ID)
+	checks, err := fixture.stores.Domains.ListDNSChecks(t.Context(), fixture.orgA, domain.ID)
 	require.NoError(t, err)
 	assert.Len(t, checks, len(plan), "the scheduled check stores its results")
-	runOnce(t, r, 0)
+	runOnce(t, reconciler, 0)
 
-	f.clock.Advance(time.Minute)
-	runOnce(t, r, 1)
-	got = f.domain(d.ID)
+	fixture.clock.Advance(time.Minute)
+	runOnce(t, reconciler, 1)
+	got = fixture.domain(domain.ID)
 	assert.Equal(t, 2, got.CheckFailures)
-	assert.Equal(t, f.clock.Now().Add(2*time.Minute), got.NextCheckAt, "the wait doubles")
+	assert.Equal(t, fixture.clock.Now().Add(2*time.Minute), got.NextCheckAt, "the wait doubles")
 
-	f.publish(plan)
-	f.clock.Advance(2 * time.Minute)
-	runOnce(t, r, 1)
-	got = f.domain(d.ID)
+	fixture.publish(plan)
+	fixture.clock.Advance(2 * time.Minute)
+	runOnce(t, reconciler, 1)
+	got = fixture.domain(domain.ID)
 	assert.Equal(t, model.DomainActive, got.Status)
-	assert.Equal(t, f.clock.Now(), got.VerifiedAt)
+	assert.Equal(t, fixture.clock.Now(), got.VerifiedAt)
 	assert.Zero(t, got.CheckFailures)
-	assert.Equal(t, f.clock.Now().Add(DefaultReconcileActiveInterval), got.NextCheckAt, "healthy domains are re-checked every 6 h")
+	assert.Equal(t, fixture.clock.Now().Add(DefaultReconcileActiveInterval), got.NextCheckAt, "healthy domains are re-checked every 6 h")
 	assert.Equal(t, [][2]model.DomainStatus{{model.DomainPending, model.DomainActive}}, events.transitions())
-	assert.Equal(t, []string{ActionStatusPrefix + "active"}, f.systemAudits(f.orgA), "the transition is audited with the platform as actor")
+	assert.Equal(t, []string{ActionStatusPrefix + "active"}, fixture.systemAudits(fixture.orgA), "the transition is audited with the platform as actor")
 
-	f.clock.Advance(DefaultReconcileActiveInterval - time.Second)
-	runOnce(t, r, 0)
+	fixture.clock.Advance(DefaultReconcileActiveInterval - time.Second)
+	runOnce(t, reconciler, 0)
 }
 
 func TestReconcilerDetectsDriftAndRecovery(t *testing.T) {
 	t.Parallel()
 	events := &recordingEvents{}
-	f := newFixture(t, withEvents(events))
-	r := newReconciler(t, f)
-	d, plan := f.create(f.adminA, "acme.test")
-	f.publish(plan)
-	runOnce(t, r, 1)
-	require.Equal(t, model.DomainActive, f.domain(d.ID).Status)
+	fixture := newFixture(t, withEvents(events))
+	reconciler := newReconciler(t, fixture)
+	domain, plan := fixture.create(fixture.adminA, "acme.test")
+	fixture.publish(plan)
+	runOnce(t, reconciler, 1)
+	require.Equal(t, model.DomainActive, fixture.domain(domain.ID).Status)
 
 	// A temporary lookup failure keeps the domain active but retries soon.
-	f.resolver.SetError("_dmarc.acme.test", model.ErrUnavailable)
-	f.clock.Advance(DefaultReconcileActiveInterval)
-	runOnce(t, r, 1)
-	got := f.domain(d.ID)
+	fixture.resolver.SetError("_dmarc.acme.test", model.ErrUnavailable)
+	fixture.clock.Advance(DefaultReconcileActiveInterval)
+	runOnce(t, reconciler, 1)
+	got := fixture.domain(domain.ID)
 	assert.Equal(t, model.DomainActive, got.Status)
 	assert.Equal(t, 1, got.CheckFailures)
-	assert.Equal(t, f.clock.Now().Add(time.Minute), got.NextCheckAt)
-	f.resolver.SetError("_dmarc.acme.test", nil)
+	assert.Equal(t, fixture.clock.Now().Add(time.Minute), got.NextCheckAt)
+	fixture.resolver.SetError("_dmarc.acme.test", nil)
 
 	// The return-path CNAME is removed.
-	rp := find(t, plan, model.DNSReturnPath, model.DNSTypeCNAME)
-	f.resolver.SetCNAME(rp.Name, "elsewhere.example")
-	f.clock.Advance(time.Minute)
-	runOnce(t, r, 1)
-	got = f.domain(d.ID)
+	returnPath := find(t, plan, model.DNSReturnPath, model.DNSTypeCNAME)
+	fixture.resolver.SetCNAME(returnPath.Name, "elsewhere.example")
+	fixture.clock.Advance(time.Minute)
+	runOnce(t, reconciler, 1)
+	got = fixture.domain(domain.ID)
 	assert.Equal(t, model.DomainDegradedDNS, got.Status)
 	assert.Equal(t, 2, got.CheckFailures)
-	checks, err := f.stores.Domains.ListDNSChecks(t.Context(), f.orgA, d.ID)
+	checks, err := fixture.stores.Domains.ListDNSChecks(t.Context(), fixture.orgA, domain.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.DNSCheckMismatch, checkOf(t, checks, model.DNSReturnPath, model.DNSTypeCNAME).Status)
 
 	// Still broken: the domain keeps its status and backs off.
-	f.clock.Advance(2 * time.Minute)
-	runOnce(t, r, 1)
-	assert.Equal(t, model.DomainDegradedDNS, f.domain(d.ID).Status)
+	fixture.clock.Advance(2 * time.Minute)
+	runOnce(t, reconciler, 1)
+	assert.Equal(t, model.DomainDegradedDNS, fixture.domain(domain.ID).Status)
 
 	// Fixed.
-	f.resolver.SetCNAME(rp.Name, rp.Value)
-	f.clock.Advance(time.Hour)
-	runOnce(t, r, 1)
-	got = f.domain(d.ID)
+	fixture.resolver.SetCNAME(returnPath.Name, returnPath.Value)
+	fixture.clock.Advance(time.Hour)
+	runOnce(t, reconciler, 1)
+	got = fixture.domain(domain.ID)
 	assert.Equal(t, model.DomainActive, got.Status)
 	assert.Zero(t, got.CheckFailures)
 	assert.Equal(t, [][2]model.DomainStatus{
@@ -174,7 +174,7 @@ func TestReconcilerDetectsDriftAndRecovery(t *testing.T) {
 	}, events.transitions())
 	assert.ElementsMatch(t, []string{
 		ActionStatusPrefix + "active", ActionStatusPrefix + "degraded_dns", ActionStatusPrefix + "active",
-	}, f.systemAudits(f.orgA))
+	}, fixture.systemAudits(fixture.orgA))
 }
 
 func TestReconcilerSkipsExpiredPausedAndForeignDomains(t *testing.T) {
@@ -193,46 +193,46 @@ func TestReconcilerSkipsExpiredPausedAndForeignDomains(t *testing.T) {
 func TestReconcilerEventFailureRollsBack(t *testing.T) {
 	t.Parallel()
 	events := &recordingEvents{err: errors.New("webhook store down")}
-	f := newFixture(t, withEvents(events))
-	r := newReconciler(t, f)
-	d, plan := f.create(f.adminA, "acme.test")
-	f.publish(plan)
+	fixture := newFixture(t, withEvents(events))
+	reconciler := newReconciler(t, fixture)
+	domain, plan := fixture.create(fixture.adminA, "acme.test")
+	fixture.publish(plan)
 
-	runOnce(t, r, 1)
-	got := f.domain(d.ID)
+	runOnce(t, reconciler, 1)
+	got := fixture.domain(domain.ID)
 	assert.Equal(t, model.DomainPending, got.Status, "the transition is rolled back")
 	assert.True(t, got.LastCheckedAt.IsZero(), "and so is the schedule")
-	assert.Empty(t, f.systemAudits(f.orgA))
+	assert.Empty(t, fixture.systemAudits(fixture.orgA))
 
 	events.err = nil
-	f.clock.Advance(DefaultReconcileLease)
-	runOnce(t, r, 1)
-	assert.Equal(t, model.DomainActive, f.domain(d.ID).Status, "retried when the lease ends")
+	fixture.clock.Advance(DefaultReconcileLease)
+	runOnce(t, reconciler, 1)
+	assert.Equal(t, model.DomainActive, fixture.domain(domain.ID).Status, "retried when the lease ends")
 }
 
 func TestReconcilerDiscardsWorkOfALostClaim(t *testing.T) {
 	t.Parallel()
 	events := &recordingEvents{}
-	f := newFixture(t, withEvents(events))
-	r := newReconciler(t, f)
-	d, plan := f.create(f.adminA, "acme.test")
-	f.publish(plan)
+	fixture := newFixture(t, withEvents(events))
+	reconciler := newReconciler(t, fixture)
+	domain, plan := fixture.create(fixture.adminA, "acme.test")
+	fixture.publish(plan)
 
-	claimed, err := f.stores.Domains.ClaimDomainChecks(t.Context(), f.clock.Now(), r.cfg.Lease, epoch, 1)
+	claimed, err := fixture.stores.Domains.ClaimDomainChecks(t.Context(), fixture.clock.Now(), reconciler.cfg.Lease, epoch, 1)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	// Another replica claims the domain after this lease would have ended.
-	_, err = f.stores.Domains.ClaimDomainChecks(t.Context(), claimed[0].NextCheckAt, r.cfg.Lease, epoch, 1)
+	_, err = fixture.stores.Domains.ClaimDomainChecks(t.Context(), claimed[0].NextCheckAt, reconciler.cfg.Lease, epoch, 1)
 	require.NoError(t, err)
 
-	r.reconcile(t.Context(), claimed[0])
-	assert.Equal(t, model.DomainPending, f.domain(d.ID).Status, "nothing is committed")
+	reconciler.reconcile(t.Context(), claimed[0])
+	assert.Equal(t, model.DomainPending, fixture.domain(domain.ID).Status, "nothing is committed")
 	assert.Empty(t, events.transitions())
 
 	// A domain deleted between claim and check is skipped quietly.
 	gone := claimed[0]
 	gone.ID = model.NewDomainID(model.UUID{1})
-	r.reconcile(t.Context(), gone)
+	reconciler.reconcile(t.Context(), gone)
 }
 
 func TestReconcilerStopsAtTheLeaseEnd(t *testing.T) {

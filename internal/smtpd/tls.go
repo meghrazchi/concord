@@ -50,9 +50,9 @@ type fileStamp struct {
 
 // NewCertReloader loads certFile and keyFile and returns a reloader that
 // re-checks them every interval (30 s when non-positive).
-func NewCertReloader(certFile, keyFile string, c clock.Clock, interval time.Duration, log *slog.Logger) (*CertReloader, error) {
-	if c == nil {
-		c = clock.Real{}
+func NewCertReloader(certFile, keyFile string, clk clock.Clock, interval time.Duration, log *slog.Logger) (*CertReloader, error) {
+	if clk == nil {
+		clk = clock.Real{}
 	}
 	if interval <= 0 {
 		interval = 30 * time.Second
@@ -60,7 +60,7 @@ func NewCertReloader(certFile, keyFile string, c clock.Clock, interval time.Dura
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	r := &CertReloader{certFile: certFile, keyFile: keyFile, clock: c, interval: interval, log: log}
+	r := &CertReloader{certFile: certFile, keyFile: keyFile, clock: clk, interval: interval, log: log}
 	stamp, err := r.statFiles()
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func NewCertReloader(certFile, keyFile string, c clock.Clock, interval time.Dura
 	if err := r.load(stamp); err != nil {
 		return nil, err
 	}
-	r.checked = c.Now()
+	r.checked = clk.Now()
 	return r, nil
 }
 

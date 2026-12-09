@@ -96,23 +96,23 @@ func ParseRecoveryCode(s string) ([]byte, error) {
 	var norm [recoveryCodeChars]byte
 	n := 0
 	for i := range len(s) {
-		c := s[i]
+		char := s[i]
 		switch {
-		case c == '-' || c == ' ':
+		case char == '-' || char == ' ':
 			continue
-		case c >= 'a' && c <= 'z':
-			c -= 'a' - 'A'
+		case char >= 'a' && char <= 'z':
+			char -= 'a' - 'A'
 		}
-		switch c {
+		switch char {
 		case 'I', 'L':
-			c = '1'
+			char = '1'
 		case 'O':
-			c = '0'
+			char = '0'
 		}
-		if !strings.ContainsRune(crockford, rune(c)) || n == recoveryCodeChars {
+		if !strings.ContainsRune(crockford, rune(char)) || n == recoveryCodeChars {
 			return nil, model.Invalid("code", "is malformed")
 		}
-		norm[n] = c
+		norm[n] = char
 		n++
 	}
 	if n != recoveryCodeChars {

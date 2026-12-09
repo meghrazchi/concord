@@ -19,21 +19,21 @@ const utf8RuneSelf = 0x80
 // control and format characters (including bidirectional overrides and
 // zero-width characters) are removed, white space is trimmed, and the
 // result is cut to model.MaxReporterLength runes. Empty is an error.
-func reporterName(field, s string) (string, error) {
-	s = strings.ToValidUTF8(s, "")
-	var b strings.Builder
+func reporterName(field, value string) (string, error) {
+	value = strings.ToValidUTF8(value, "")
+	var cleaned strings.Builder
 	n := 0
-	for _, r := range s {
+	for _, r := range value {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
 		if n == model.MaxReporterLength {
 			break
 		}
-		b.WriteRune(r)
+		cleaned.WriteRune(r)
 		n++
 	}
-	out := strings.TrimSpace(b.String())
+	out := strings.TrimSpace(cleaned.String())
 	if out == "" {
 		return "", model.Invalid(field, "is required")
 	}
@@ -42,42 +42,42 @@ func reporterName(field, s string) (string, error) {
 
 // reportID checks a report ID: trimmed, 1 to model.MaxReportIDLength
 // printable ASCII characters.
-func reportID(field, s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
+func reportID(field, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
 		return "", model.Invalid(field, "is required")
 	}
-	if len(s) > model.MaxReportIDLength {
+	if len(value) > model.MaxReportIDLength {
 		return "", model.Invalid(field, "is too long")
 	}
-	for i := range len(s) {
-		if c := s[i]; c < 0x20 || c > 0x7e {
+	for i := range len(value) {
+		if c := value[i]; c < 0x20 || c > 0x7e {
 			return "", model.Invalid(field, "must be printable ASCII")
 		}
 	}
-	return s, nil
+	return value, nil
 }
 
 // domainName normalizes a DNS name (lower case, no trailing dot) and checks
 // that it is an LDH name of at least two labels, at most 253 bytes, with
 // labels of 1 to 63 characters that neither start nor end with a hyphen.
-func domainName(field, s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
+func domainName(field, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
 		return "", model.Invalid(field, "is required")
 	}
 	// Lower-case only after refusing non-ASCII: strings.ToLower maps some
 	// non-ASCII runes (U+212A KELVIN SIGN) to ASCII letters.
-	for i := range len(s) {
-		if s[i] >= utf8RuneSelf {
+	for i := range len(value) {
+		if value[i] >= utf8RuneSelf {
 			return "", model.Invalid(field, "is not a valid domain name")
 		}
 	}
-	s = strings.TrimSuffix(strings.ToLower(s), ".")
-	if s == "" || len(s) > 253 {
+	value = strings.TrimSuffix(strings.ToLower(value), ".")
+	if value == "" || len(value) > 253 {
 		return "", model.Invalid(field, "is not a valid domain name")
 	}
-	labels := strings.Split(s, ".")
+	labels := strings.Split(value, ".")
 	if len(labels) < 2 {
 		return "", model.Invalid(field, "is not a valid domain name")
 	}
@@ -86,7 +86,7 @@ func domainName(field, s string) (string, error) {
 			return "", model.Invalid(field, "is not a valid domain name")
 		}
 	}
-	return s, nil
+	return value, nil
 }
 
 // ldhLabel reports whether l is a lower-case LDH label of 1 to 63

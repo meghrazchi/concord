@@ -28,7 +28,7 @@ var epoch = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 // cheap keeps Argon2id fast enough for -race -count=10.
 var cheap = credential.Params{Memory: 64, Time: 1, Threads: 1}
 
-const pw = "correct horse battery"
+const testPassword = "correct horse battery"
 
 var errBoom = errors.New("boom")
 
@@ -402,15 +402,15 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	clk := clock.NewManual(epoch)
-	m := memory.New()
-	st := &faults{IdentityStore: memory.NewIdentity(m.Stores().Organizations), fail: map[string]error{}}
+	memoryStore := memory.New()
+	faultyStore := &faults{IdentityStore: memory.NewIdentity(memoryStore.Stores().Organizations), fail: map[string]error{}}
 	keys, err := keysmem.New(nil)
 	require.NoError(t, err)
 	ids := idgen.New(clk)
 	mail := &sentMail{}
 	logs := &logBuffer{}
 	d := Deps{
-		Store: st, Tx: m, Audit: audit.NewRecorder(ids, clk),
+		Store: faultyStore, Tx: memoryStore, Audit: audit.NewRecorder(ids, clk),
 		Keys: keys, Limiter: rlmem.New(clk), Mailer: mail, IDs: ids, Clock: clk,
 		Logger: slog.New(slog.NewTextHandler(logs, nil)),
 		// Background steps run before the call returns, so tests see their
@@ -419,7 +419,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	svc, err := New(d, Config{Argon2: cheap, ConsoleURL: "https://console.example.test/"})
 	require.NoError(t, err)
-	return &fixture{logs: logs, svc: svc, deps: d, clk: clk, store: st, mem: m, mail: mail, c: Client{IP: "192.0.2.1", UserAgent: "test", RequestID: "req-1"}}
+	return &fixture{logs: logs, svc: svc, deps: d, clk: clk, store: faultyStore, mem: memoryStore, mail: mail, c: Client{IP: "192.0.2.1", UserAgent: "test", RequestID: "req-1"}}
 }
 
 // with rebuilds the service with changed deps (same store and clock).
@@ -436,9 +436,9 @@ func (f *fixture) with(t *testing.T, change func(*Deps)) *Service {
 func (f *fixture) signup(t *testing.T, email string) (string, model.User) {
 	t.Helper()
 	ctx := t.Context()
-	require.NoError(t, f.svc.SignUp(ctx, f.c, email, pw))
+	require.NoError(t, f.svc.SignUp(ctx, f.c, email, testPassword))
 	require.NoError(t, f.svc.VerifyEmail(ctx, f.c, tokenIn(t, f.mail.last(t, email))))
-	res, err := f.svc.Login(ctx, f.c, email, pw)
+	res, err := f.svc.Login(ctx, f.c, email, testPassword)
 	require.NoError(t, err)
 	require.NotNil(t, res.Session)
 	u, err := f.store.GetUserByEmail(ctx, email)
@@ -451,7 +451,7 @@ func (f *fixture) signup(t *testing.T, email string) (string, model.User) {
 func (f *fixture) enableTOTP(t *testing.T, tok string) ([]byte, []string) {
 	t.Helper()
 	ctx := t.Context()
-	en, err := f.svc.EnrollTOTP(ctx, f.c, tok, pw)
+	en, err := f.svc.EnrollTOTP(ctx, f.c, tok, testPassword)
 	require.NoError(t, err)
 	secret, err := totpEncoding.DecodeString(en.Secret)
 	require.NoError(t, err)

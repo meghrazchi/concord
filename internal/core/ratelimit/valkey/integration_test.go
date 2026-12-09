@@ -37,14 +37,14 @@ var (
 
 func TestMain(m *testing.M) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	c, err := testcontainers.Run(ctx, image,
+	container, err := testcontainers.Run(ctx, image,
 		testcontainers.WithExposedPorts("6379/tcp"),
 		testcontainers.WithCmd("valkey-server", "--requirepass", password, "--databases", "64"),
 		testcontainers.WithWaitStrategy(wait.ForListeningPort("6379/tcp")),
 	)
 	if err == nil {
 		var ep string
-		ep, err = c.PortEndpoint(ctx, "6379/tcp", "")
+		ep, err = container.PortEndpoint(ctx, "6379/tcp", "")
 		addr = ep
 	}
 	cancel()
@@ -53,7 +53,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
-	_ = testcontainers.TerminateContainer(c)
+	_ = testcontainers.TerminateContainer(container)
 	os.Exit(code)
 }
 

@@ -49,7 +49,7 @@ type Options struct {
 // New returns a JSON logger writing to w with redaction and trace correlation.
 func New(w io.Writer, opts Options) *slog.Logger {
 	h := slog.NewJSONHandler(w, &slog.HandlerOptions{Level: opts.Level, AddSource: opts.AddSource})
-	l := slog.New(NewRedactingHandler(h))
+	logger := slog.New(NewRedactingHandler(h))
 	var attrs []any
 	if opts.Service != "" {
 		attrs = append(attrs, slog.String("service", opts.Service))
@@ -61,9 +61,9 @@ func New(w io.Writer, opts Options) *slog.Logger {
 		attrs = append(attrs, slog.String("env", opts.Env))
 	}
 	if len(attrs) > 0 {
-		l = l.With(attrs...)
+		logger = logger.With(attrs...)
 	}
-	return l
+	return logger
 }
 
 // Discard returns a logger that drops every record. Useful in tests.
@@ -105,26 +105,26 @@ func IsSensitiveKey(key string) bool {
 
 // normalizeKey lower-cases key and separates its words with "_".
 func normalizeKey(key string) string {
-	var b strings.Builder
-	b.Grow(len(key) + 4)
+	var normalized strings.Builder
+	normalized.Grow(len(key) + 4)
 	prevLower := false
-	for _, r := range key {
+	for _, char := range key {
 		switch {
-		case unicode.IsUpper(r):
+		case unicode.IsUpper(char):
 			if prevLower {
-				b.WriteByte('_')
+				normalized.WriteByte('_')
 			}
-			b.WriteRune(unicode.ToLower(r))
+			normalized.WriteRune(unicode.ToLower(char))
 			prevLower = false
-		case r == '-' || r == '.' || r == ' ':
-			b.WriteByte('_')
+		case char == '-' || char == '.' || char == ' ':
+			normalized.WriteByte('_')
 			prevLower = false
 		default:
-			b.WriteRune(r)
-			prevLower = unicode.IsLower(r) || unicode.IsDigit(r)
+			normalized.WriteRune(char)
+			prevLower = unicode.IsLower(char) || unicode.IsDigit(char)
 		}
 	}
-	return b.String()
+	return normalized.String()
 }
 
 // RedactingHandler wraps another handler and redacts sensitive attributes,
@@ -174,23 +174,23 @@ func (h *RedactingHandler) WithGroup(name string) slog.Handler {
 	return &RedactingHandler{inner: h.inner.WithGroup(name)}
 }
 
-func redact(a slog.Attr) slog.Attr {
-	if IsSensitiveKey(a.Key) {
-		return slog.String(a.Key, Redacted)
+func redact(attr slog.Attr) slog.Attr {
+	if IsSensitiveKey(attr.Key) {
+		return slog.String(attr.Key, Redacted)
 	}
-	v := a.Value.Resolve()
-	switch v.Kind() {
+	value := attr.Value.Resolve()
+	switch value.Kind() {
 	case slog.KindGroup:
-		group := v.Group()
+		group := value.Group()
 		red := make([]slog.Attr, len(group))
 		for i, g := range group {
 			red[i] = redact(g)
 		}
-		return slog.Attr{Key: a.Key, Value: slog.GroupValue(red...)}
+		return slog.Attr{Key: attr.Key, Value: slog.GroupValue(red...)}
 	case slog.KindAny:
-		return slog.Attr{Key: a.Key, Value: redactAny(v.Any())}
+		return slog.Attr{Key: attr.Key, Value: redactAny(value.Any())}
 	default:
-		return slog.Attr{Key: a.Key, Value: v}
+		return slog.Attr{Key: attr.Key, Value: value}
 	}
 }
 
@@ -204,33 +204,33 @@ func redact(a slog.Attr) slog.Attr {
 //   - structs, maps, slices and pointers are converted to their JSON form and
 //     every sensitive key inside is redacted, at any depth;
 //   - other values (numbers, strings, byte slices, …) are kept.
-func redactAny(x any) slog.Value {
-	switch t := x.(type) {
+func redactAny(raw any) slog.Value {
+	switch typed := raw.(type) {
 	case nil:
 		return slog.AnyValue(nil)
 	case proto.Message:
-		return slog.StringValue(Redacted + " " + string(proto.MessageName(t)))
+		return slog.StringValue(Redacted + " " + string(proto.MessageName(typed)))
 	case http.Header:
-		return slog.AnyValue(redactHeader(t))
+		return slog.AnyValue(redactHeader(typed))
 	case *http.Header:
-		if t == nil {
+		if typed == nil {
 			return slog.AnyValue(nil)
 		}
-		return slog.AnyValue(redactHeader(*t))
+		return slog.AnyValue(redactHeader(*typed))
 	}
-	if _, custom := x.(json.Marshaler); !custom {
-		if err, ok := x.(error); ok {
+	if _, custom := raw.(json.Marshaler); !custom {
+		if err, ok := raw.(error); ok {
 			return slog.AnyValue(err)
 		}
 	}
-	switch reflect.TypeOf(x).Kind() {
+	switch reflect.TypeOf(raw).Kind() {
 	case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Pointer, reflect.Interface:
-		if b, ok := x.([]byte); ok {
+		if b, ok := raw.([]byte); ok {
 			return slog.AnyValue(b)
 		}
-		return redactJSON(x)
+		return redactJSON(raw)
 	default:
-		return slog.AnyValue(x)
+		return slog.AnyValue(raw)
 	}
 }
 
@@ -266,24 +266,24 @@ func redactJSON(x any) slog.Value {
 }
 
 // redactGeneric redacts sensitive keys in a decoded JSON value.
-func redactGeneric(v any) any {
-	switch t := v.(type) {
+func redactGeneric(raw any) any {
+	switch typed := raw.(type) {
 	case map[string]any:
-		for k, val := range t {
+		for k, val := range typed {
 			if IsSensitiveKey(k) {
-				t[k] = Redacted
+				typed[k] = Redacted
 				continue
 			}
-			t[k] = redactGeneric(val)
+			typed[k] = redactGeneric(val)
 		}
-		return t
+		return typed
 	case []any:
-		for i := range t {
-			t[i] = redactGeneric(t[i])
+		for i := range typed {
+			typed[i] = redactGeneric(typed[i])
 		}
-		return t
+		return typed
 	default:
-		return v
+		return raw
 	}
 }
 

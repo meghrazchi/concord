@@ -59,8 +59,8 @@ type Dispatcher struct {
 var _ ports.Dispatcher = (*Dispatcher)(nil)
 
 // New returns a dispatcher over nc. It does no I/O.
-func New(nc *natsgo.Conn, cfg Config, log *slog.Logger) (*Dispatcher, error) {
-	if nc == nil || log == nil {
+func New(conn *natsgo.Conn, cfg Config, log *slog.Logger) (*Dispatcher, error) {
+	if conn == nil || log == nil {
 		return nil, errors.New("dispatch/nats: a connection and a logger are required")
 	}
 	if err := cfg.Streams.Validate(); err != nil {
@@ -69,11 +69,11 @@ func New(nc *natsgo.Conn, cfg Config, log *slog.Logger) (*Dispatcher, error) {
 	if cfg.PublishTimeout <= 0 {
 		cfg.PublishTimeout = DefaultPublishTimeout
 	}
-	js, err := jetstream.New(nc)
+	js, err := jetstream.New(conn)
 	if err != nil {
 		return nil, fmt.Errorf("dispatch/nats: jetstream: %w", err)
 	}
-	return &Dispatcher{nc: nc, js: js, cfg: cfg, log: log}, nil
+	return &Dispatcher{nc: conn, js: js, cfg: cfg, log: log}, nil
 }
 
 // Dispatch implements ports.Dispatcher. Errors: model.ErrInvalid when the

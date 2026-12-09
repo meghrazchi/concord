@@ -146,7 +146,7 @@ func (h *handler) invoke(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, reason.NotFound, "Call POST /v1/tools/{name}:invoke.", "")
 		return
 	}
-	bearer, p, ok := h.authenticate(w, r)
+	bearer, principal, ok := h.authenticate(w, r)
 	if !ok {
 		return
 	}
@@ -167,7 +167,7 @@ func (h *handler) invoke(w http.ResponseWriter, r *http.Request) {
 	res := h.inv.Invoke(r.Context(), tools.Invocation{
 		Tool:   name,
 		Input:  in.Input,
-		Call:   tools.Call{Bearer: bearer, Principal: p, RequestID: tools.RequestID(r.Header)},
+		Call:   tools.Call{Bearer: bearer, Principal: principal, RequestID: tools.RequestID(r.Header)},
 		Action: tools.ActionREST,
 	})
 	if res.RetryAfter > 0 {

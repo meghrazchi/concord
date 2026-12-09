@@ -101,10 +101,10 @@ func inboxServer(t *testing.T) (*Client, *inboxRecorder) {
 
 func TestInboundSettings(t *testing.T) {
 	t.Parallel()
-	c, rec := inboxServer(t)
+	client, rec := inboxServer(t)
 	ctx := t.Context()
 
-	s, err := c.GetInboundSettings(ctx, "dom_1")
+	s, err := client.GetInboundSettings(ctx, "dom_1")
 	require.NoError(t, err)
 	assert.True(t, s.Enabled)
 	require.NotNil(t, s.Shard)
@@ -112,7 +112,7 @@ func TestInboundSettings(t *testing.T) {
 	require.NotNil(t, s.UpdatedAt)
 	assert.Equal(t, "/v1/domains/dom_1/inbound", rec.last(t).path)
 
-	_, err = c.UpdateInboundSettings(ctx, "dom_1", false, IdempotencyKey("k-1"))
+	_, err = client.UpdateInboundSettings(ctx, "dom_1", false, IdempotencyKey("k-1"))
 	require.NoError(t, err)
 	last := rec.last(t)
 	assert.Equal(t, http.MethodPatch, last.method)
@@ -122,36 +122,36 @@ func TestInboundSettings(t *testing.T) {
 
 func TestMailboxMethods(t *testing.T) {
 	t.Parallel()
-	c, rec := inboxServer(t)
+	client, rec := inboxServer(t)
 	ctx := t.Context()
 
-	m, err := c.CreateMailbox(ctx, "dom_1", &CreateMailboxRequest{LocalPart: "ana", QuotaBytes: 1 << 30})
+	mailbox, err := client.CreateMailbox(ctx, "dom_1", &CreateMailboxRequest{LocalPart: "ana", QuotaBytes: 1 << 30})
 	require.NoError(t, err)
-	assert.Equal(t, "ana@example.com", m.Address)
-	assert.Equal(t, "active", m.Status)
-	require.NotNil(t, m.OwnerUserID)
-	assert.Nil(t, m.StatusReason)
+	assert.Equal(t, "ana@example.com", mailbox.Address)
+	assert.Equal(t, "active", mailbox.Status)
+	require.NotNil(t, mailbox.OwnerUserID)
+	assert.Nil(t, mailbox.StatusReason)
 	last := rec.last(t)
 	assert.Equal(t, "/v1/domains/dom_1/mailboxes", last.path)
 	assert.NotEmpty(t, last.idemKey, "POST gets an idempotency key")
 	assert.Equal(t, map[string]any{"local_part": "ana", "quota_bytes": float64(1 << 30)}, last.body, "empty owner is omitted")
 
-	m, err = c.GetMailbox(ctx, "dom_1", "mbx_1")
+	mailbox, err = client.GetMailbox(ctx, "dom_1", "mbx_1")
 	require.NoError(t, err)
-	assert.Equal(t, "mbx_1", m.ID)
+	assert.Equal(t, "mbx_1", mailbox.ID)
 
-	_, err = c.GetMailbox(ctx, "dom_1", "mbx_missing")
+	_, err = client.GetMailbox(ctx, "dom_1", "mbx_missing")
 	var apiErr *Error
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, "NOT_FOUND", apiErr.Reason)
 
-	p, err := c.ListMailboxes(ctx, "dom_1", &ListOptions{Limit: 5, Cursor: "c1"})
+	p, err := client.ListMailboxes(ctx, "dom_1", &ListOptions{Limit: 5, Cursor: "c1"})
 	require.NoError(t, err)
 	require.Len(t, p.Data, 1)
 	assert.Equal(t, "cursor=c1&limit=5", rec.last(t).query)
 
 	n := 0
-	for mb, err := range c.Mailboxes(ctx, "dom_1", nil) {
+	for mb, err := range client.Mailboxes(ctx, "dom_1", nil) {
 		require.NoError(t, err)
 		assert.Equal(t, "mbx_1", mb.ID)
 		n++
@@ -159,13 +159,13 @@ func TestMailboxMethods(t *testing.T) {
 	assert.Equal(t, 1, n)
 
 	inactive := false
-	_, err = c.UpdateMailbox(ctx, "dom_1", "mbx_1", &UpdateMailboxRequest{Active: &inactive})
+	_, err = client.UpdateMailbox(ctx, "dom_1", "mbx_1", &UpdateMailboxRequest{Active: &inactive})
 	require.NoError(t, err)
 	last = rec.last(t)
 	assert.Equal(t, http.MethodPatch, last.method)
 	assert.Equal(t, map[string]any{"active": false}, last.body, "only set fields are sent")
 
-	require.NoError(t, c.DeleteMailbox(ctx, "dom_1", "mbx_1"))
+	require.NoError(t, client.DeleteMailbox(ctx, "dom_1", "mbx_1"))
 	last = rec.last(t)
 	assert.Equal(t, http.MethodDelete, last.method)
 	assert.Equal(t, "/v1/domains/dom_1/mailboxes/mbx_1", last.path)
@@ -173,69 +173,69 @@ func TestMailboxMethods(t *testing.T) {
 
 func TestAliasMethods(t *testing.T) {
 	t.Parallel()
-	c, rec := inboxServer(t)
+	client, rec := inboxServer(t)
 	ctx := t.Context()
 
-	a, err := c.CreateAlias(ctx, "dom_1", &CreateAliasRequest{LocalPart: "*", Targets: []string{"ana@example.com"}}, IdempotencyKey("als-1"))
+	a, err := client.CreateAlias(ctx, "dom_1", &CreateAliasRequest{LocalPart: "*", Targets: []string{"ana@example.com"}}, IdempotencyKey("als-1"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ana@example.com"}, a.Targets)
 	assert.Equal(t, "als-1", rec.last(t).idemKey)
 
-	p, err := c.ListAliases(ctx, "dom_1", nil)
+	p, err := client.ListAliases(ctx, "dom_1", nil)
 	require.NoError(t, err)
 	require.Len(t, p.Data, 1)
 
 	n := 0
-	for al, err := range c.Aliases(ctx, "dom_1", nil) {
+	for al, err := range client.Aliases(ctx, "dom_1", nil) {
 		require.NoError(t, err)
 		assert.Equal(t, "als_1", al.ID)
 		n++
 	}
 	assert.Equal(t, 1, n)
 
-	require.NoError(t, c.DeleteAlias(ctx, "dom_1", "als_1"))
+	require.NoError(t, client.DeleteAlias(ctx, "dom_1", "als_1"))
 	assert.Equal(t, "/v1/domains/dom_1/aliases/als_1", rec.last(t).path)
 }
 
 func TestInboundRouteMethods(t *testing.T) {
 	t.Parallel()
-	c, rec := inboxServer(t)
+	client, rec := inboxServer(t)
 	ctx := t.Context()
 
-	cr, err := c.CreateInboundRoute(ctx, "dom_1", &CreateInboundRouteRequest{
+	route, err := client.CreateInboundRoute(ctx, "dom_1", &CreateInboundRouteRequest{
 		MatchPattern: "reply+*", WebhookURL: "https://hooks.example.net/in", StripReplies: true,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, inboxSecretCanary, cr.SigningSecret)
-	assert.Equal(t, "rte_1", cr.Route.ID)
-	assert.True(t, cr.Route.StripReplies)
+	assert.Equal(t, inboxSecretCanary, route.SigningSecret)
+	assert.Equal(t, "rte_1", route.Route.ID)
+	assert.True(t, route.Route.StripReplies)
 	assert.Equal(t, "/v1/domains/dom_1/inbound-routes", rec.last(t).path)
 
 	// The secret never leaks through formatting or logging.
 	var buf bytes.Buffer
-	slog.New(slog.NewJSONHandler(&buf, nil)).Info("route", "created", cr)
-	for _, s := range []string{cr.String(), fmt.Sprintf("%+v", *cr), fmt.Sprintf("%#v", *cr), buf.String()} {
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("route", "created", route)
+	for _, s := range []string{route.String(), fmt.Sprintf("%+v", *route), fmt.Sprintf("%#v", *route), buf.String()} {
 		assert.NotContains(t, s, inboxSecretCanary)
 		assert.Contains(t, s, "rte_1")
 	}
 
-	r, err := c.GetInboundRoute(ctx, "dom_1", "rte_1")
+	r, err := client.GetInboundRoute(ctx, "dom_1", "rte_1")
 	require.NoError(t, err)
 	assert.Equal(t, "reply+*", r.MatchPattern)
 
-	p, err := c.ListInboundRoutes(ctx, "dom_1", nil)
+	p, err := client.ListInboundRoutes(ctx, "dom_1", nil)
 	require.NoError(t, err)
 	require.Len(t, p.Data, 1)
 
 	n := 0
-	for rt, err := range c.InboundRoutes(ctx, "dom_1", nil) {
+	for rt, err := range client.InboundRoutes(ctx, "dom_1", nil) {
 		require.NoError(t, err)
 		assert.Equal(t, "rte_1", rt.ID)
 		n++
 	}
 	assert.Equal(t, 1, n)
 
-	require.NoError(t, c.DeleteInboundRoute(ctx, "dom_1", "rte_1"))
+	require.NoError(t, client.DeleteInboundRoute(ctx, "dom_1", "rte_1"))
 	assert.Equal(t, http.MethodDelete, rec.last(t).method)
 }
 
@@ -249,83 +249,86 @@ func TestInboxPathEscaping(t *testing.T) {
 
 func TestInboxClientValidation(t *testing.T) {
 	t.Parallel()
-	c, rec := inboxServer(t)
+	client, rec := inboxServer(t)
 	ctx := t.Context()
 	yes := true
 	checks := map[string]func() error{
-		"settings no domain": func() error { _, err := c.GetInboundSettings(ctx, ""); return err },
-		"update no domain":   func() error { _, err := c.UpdateInboundSettings(ctx, "", true); return err },
-		"mailbox nil":        func() error { _, err := c.CreateMailbox(ctx, "dom_1", nil); return err },
+		"settings no domain": func() error { _, err := client.GetInboundSettings(ctx, ""); return err },
+		"update no domain":   func() error { _, err := client.UpdateInboundSettings(ctx, "", true); return err },
+		"mailbox nil":        func() error { _, err := client.CreateMailbox(ctx, "dom_1", nil); return err },
 		"mailbox no domain": func() error {
-			_, err := c.CreateMailbox(ctx, "", &CreateMailboxRequest{LocalPart: "a"})
+			_, err := client.CreateMailbox(ctx, "", &CreateMailboxRequest{LocalPart: "a"})
 			return err
 		},
-		"get mailbox no id":    func() error { _, err := c.GetMailbox(ctx, "dom_1", ""); return err },
-		"get mailbox no dom":   func() error { _, err := c.GetMailbox(ctx, "", "mbx_1"); return err },
-		"list mailboxes no id": func() error { _, err := c.ListMailboxes(ctx, "", nil); return err },
+		"get mailbox no id":    func() error { _, err := client.GetMailbox(ctx, "dom_1", ""); return err },
+		"get mailbox no dom":   func() error { _, err := client.GetMailbox(ctx, "", "mbx_1"); return err },
+		"list mailboxes no id": func() error { _, err := client.ListMailboxes(ctx, "", nil); return err },
 		"update mailbox empty": func() error {
-			_, err := c.UpdateMailbox(ctx, "dom_1", "mbx_1", &UpdateMailboxRequest{})
+			_, err := client.UpdateMailbox(ctx, "dom_1", "mbx_1", &UpdateMailboxRequest{})
 			return err
 		},
 		"update mailbox no id": func() error {
-			_, err := c.UpdateMailbox(ctx, "dom_1", "", &UpdateMailboxRequest{Active: &yes})
+			_, err := client.UpdateMailbox(ctx, "dom_1", "", &UpdateMailboxRequest{Active: &yes})
 			return err
 		},
-		"delete mailbox no id": func() error { return c.DeleteMailbox(ctx, "dom_1", "") },
+		"delete mailbox no id": func() error { return client.DeleteMailbox(ctx, "dom_1", "") },
 		"alias no targets": func() error {
-			_, err := c.CreateAlias(ctx, "dom_1", &CreateAliasRequest{LocalPart: "a"})
+			_, err := client.CreateAlias(ctx, "dom_1", &CreateAliasRequest{LocalPart: "a"})
 			return err
 		},
 		"alias no domain": func() error {
-			_, err := c.CreateAlias(ctx, "", &CreateAliasRequest{LocalPart: "a", Targets: []string{"x@y.z"}})
+			_, err := client.CreateAlias(ctx, "", &CreateAliasRequest{LocalPart: "a", Targets: []string{"x@y.z"}})
 			return err
 		},
-		"list aliases no id": func() error { _, err := c.ListAliases(ctx, "", nil); return err },
-		"delete alias no id": func() error { return c.DeleteAlias(ctx, "dom_1", "") },
-		"route nil":          func() error { _, err := c.CreateInboundRoute(ctx, "dom_1", nil); return err },
+		"list aliases no id": func() error { _, err := client.ListAliases(ctx, "", nil); return err },
+		"delete alias no id": func() error { return client.DeleteAlias(ctx, "dom_1", "") },
+		"route nil":          func() error { _, err := client.CreateInboundRoute(ctx, "dom_1", nil); return err },
 		"route no domain": func() error {
-			_, err := c.CreateInboundRoute(ctx, "", &CreateInboundRouteRequest{MatchPattern: "*", WebhookURL: "https://x"})
+			_, err := client.CreateInboundRoute(ctx, "", &CreateInboundRouteRequest{MatchPattern: "*", WebhookURL: "https://x"})
 			return err
 		},
-		"get route no id":    func() error { _, err := c.GetInboundRoute(ctx, "dom_1", ""); return err },
-		"list routes no id":  func() error { _, err := c.ListInboundRoutes(ctx, "", nil); return err },
-		"delete route no id": func() error { return c.DeleteInboundRoute(ctx, "dom_1", "") },
+		"get route no id":    func() error { _, err := client.GetInboundRoute(ctx, "dom_1", ""); return err },
+		"list routes no id":  func() error { _, err := client.ListInboundRoutes(ctx, "", nil); return err },
+		"delete route no id": func() error { return client.DeleteInboundRoute(ctx, "dom_1", "") },
 	}
 	for name, check := range checks {
 		require.Error(t, check(), name)
 	}
 	assert.Zero(t, rec.count(), "invalid calls never reach the server")
 
-	for _, err := range c.Mailboxes(ctx, "", nil) {
+	for _, err := range client.Mailboxes(ctx, "", nil) {
 		require.Error(t, err, "the iterator yields the validation error")
 	}
 }
 
 func TestInboxServerErrors(t *testing.T) {
 	t.Parallel()
-	c, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		problemJSON(w, 403, "PERMISSION_DENIED", "missing scope inbox:write")
 	}))
 	ctx := t.Context()
 	yes := true
 	calls := []func() error{
-		func() error { _, err := c.GetInboundSettings(ctx, "d"); return err },
-		func() error { _, err := c.UpdateInboundSettings(ctx, "d", true); return err },
-		func() error { _, err := c.CreateMailbox(ctx, "d", &CreateMailboxRequest{LocalPart: "a"}); return err },
-		func() error { _, err := c.GetMailbox(ctx, "d", "m"); return err },
+		func() error { _, err := client.GetInboundSettings(ctx, "d"); return err },
+		func() error { _, err := client.UpdateInboundSettings(ctx, "d", true); return err },
 		func() error {
-			_, err := c.UpdateMailbox(ctx, "d", "m", &UpdateMailboxRequest{Active: &yes})
+			_, err := client.CreateMailbox(ctx, "d", &CreateMailboxRequest{LocalPart: "a"})
+			return err
+		},
+		func() error { _, err := client.GetMailbox(ctx, "d", "m"); return err },
+		func() error {
+			_, err := client.UpdateMailbox(ctx, "d", "m", &UpdateMailboxRequest{Active: &yes})
 			return err
 		},
 		func() error {
-			_, err := c.CreateAlias(ctx, "d", &CreateAliasRequest{LocalPart: "a", Targets: []string{"x@y.z"}})
+			_, err := client.CreateAlias(ctx, "d", &CreateAliasRequest{LocalPart: "a", Targets: []string{"x@y.z"}})
 			return err
 		},
 		func() error {
-			_, err := c.CreateInboundRoute(ctx, "d", &CreateInboundRouteRequest{MatchPattern: "*", WebhookURL: "https://x"})
+			_, err := client.CreateInboundRoute(ctx, "d", &CreateInboundRouteRequest{MatchPattern: "*", WebhookURL: "https://x"})
 			return err
 		},
-		func() error { _, err := c.GetInboundRoute(ctx, "d", "r"); return err },
+		func() error { _, err := client.GetInboundRoute(ctx, "d", "r"); return err },
 	}
 	for i, call := range calls {
 		var apiErr *Error

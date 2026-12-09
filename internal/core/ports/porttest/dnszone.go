@@ -45,18 +45,18 @@ func RunDNSZoneClientSuite(t *testing.T, newZone ZoneFactory) {
 
 	t.Run("AppendKeepsExistingRecords", func(t *testing.T) {
 		t.Parallel()
-		c, zone := newZone(t)
+		client, zone := newZone(t)
 		ctx := t.Context()
-		require.NoError(t, c.AppendRecords(ctx, zone, []model.ZoneRecord{
+		require.NoError(t, client.AppendRecords(ctx, zone, []model.ZoneRecord{
 			{Name: zone, Type: model.DNSTypeTXT, Value: "google-site-verification=abc", TTL: 300},
 		}))
-		require.NoError(t, c.AppendRecords(ctx, zone, []model.ZoneRecord{
+		require.NoError(t, client.AppendRecords(ctx, zone, []model.ZoneRecord{
 			{Name: zone, Type: model.DNSTypeTXT, Value: "v=spf1 include:spf.example ~all", TTL: 300},
 			{Name: "s1._domainkey." + zone, Type: model.DNSTypeTXT, Value: longTXT, TTL: 300},
 			{Name: "bounce." + zone, Type: model.DNSTypeCNAME, Value: "bounce.platform.example", TTL: 300},
 			{Name: zone, Type: model.DNSTypeMX, Value: "mx1.platform.example", Priority: 10, TTL: 300},
 		}))
-		recs, err := c.GetRecords(ctx, zone)
+		recs, err := client.GetRecords(ctx, zone)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"google-site-verification=abc", "v=spf1 include:spf.example ~all"},
 			values(findRecords(recs, zone, model.DNSTypeTXT)))

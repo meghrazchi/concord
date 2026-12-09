@@ -81,18 +81,18 @@ const (
 
 // oauthError is a refusal with an RFC 6749 error code.
 func oauthError(code, desc string, redirect bool) error {
-	r := reason.InvalidArgument
+	reasonCode := reason.InvalidArgument
 	switch code {
 	case ErrInvalidClient:
-		r = reason.Unauthenticated
+		reasonCode = reason.Unauthenticated
 	case ErrAccessDenied, ErrUnauthorizedClient:
-		r = reason.UnauthorizedScope
+		reasonCode = reason.UnauthorizedScope
 	case ErrTemporarilyUnavailable:
-		r = reason.Unavailable
+		reasonCode = reason.Unavailable
 	default:
 	}
 	return &model.RejectionError{
-		Reason: r, Message: desc,
+		Reason: reasonCode, Message: desc,
 		Metadata: map[string]string{MetaError: code, MetaRedirect: strconv.FormatBool(redirect)},
 	}
 }
@@ -266,19 +266,19 @@ type Service struct {
 }
 
 // New returns a Service.
-func New(d Deps, cfg Config) (*Service, error) {
-	if d.Store == nil || d.Members == nil || d.Sessions == nil || d.Tx == nil || d.Audit == nil ||
-		d.Limiter == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
+func New(deps Deps, cfg Config) (*Service, error) {
+	if deps.Store == nil || deps.Members == nil || deps.Sessions == nil || deps.Tx == nil || deps.Audit == nil ||
+		deps.Limiter == nil || deps.IDs == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("oauth: every dependency except Meter and Rand is required")
 	}
 	cfg = cfg.WithDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("oauth: %w", err)
 	}
-	if d.Rand == nil {
-		d.Rand = rand.Reader
+	if deps.Rand == nil {
+		deps.Rand = rand.Reader
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("oauth")
 	}
@@ -292,7 +292,7 @@ func New(d Deps, cfg Config) (*Service, error) {
 		c, _ := CanonicalResource(r)
 		resources = append(resources, c)
 	}
-	return &Service{d: d, cfg: cfg, resources: resources, cache: newCache(cfg.CacheTTL, cfg.CacheSize), events: events}, nil
+	return &Service{d: deps, cfg: cfg, resources: resources, cache: newCache(cfg.CacheTTL, cfg.CacheSize), events: events}, nil
 }
 
 // Resources returns the canonical protected resources tokens are issued
@@ -399,8 +399,8 @@ func (s *Service) bestEffort(ctx context.Context, action string, err error) {
 
 // RegisterClient registers a public client (RFC 7591), rate limited per
 // client address. The registration is recorded in the identity trail.
-func (s *Service) RegisterClient(ctx context.Context, c identity.Client, in Registration) (model.OAuthClient, error) {
-	if err := s.limit(ctx, "register:ip:"+ipKey(c), limitRegisterIP); err != nil {
+func (s *Service) RegisterClient(ctx context.Context, caller identity.Client, in Registration) (model.OAuthClient, error) {
+	if err := s.limit(ctx, "register:ip:"+ipKey(caller), limitRegisterIP); err != nil {
 		return model.OAuthClient{}, err
 	}
 	name, uris, err := ValidateRegistration(in)
@@ -415,7 +415,7 @@ func (s *Service) RegisterClient(ctx context.Context, c identity.Client, in Regi
 	if err := s.d.Store.CreateOAuthClient(ctx, client); err != nil {
 		return model.OAuthClient{}, fmt.Errorf("oauth: register client: %w", err)
 	}
-	s.trail(ctx, c, "", "", ActionClientRegister, audit.ResultOK)
+	s.trail(ctx, caller, "", "", ActionClientRegister, audit.ResultOK)
 	s.count(ctx, "client_registered")
 	return client, nil
 }

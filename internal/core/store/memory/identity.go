@@ -91,25 +91,25 @@ func (s *Identity) lock(ctx context.Context) error {
 }
 
 // CreateUser implements ports.IdentityStore.
-func (s *Identity) CreateUser(ctx context.Context, u model.User) error {
-	if u.ID == "" || u.Email == "" {
+func (s *Identity) CreateUser(ctx context.Context, user model.User) error {
+	if user.ID == "" || user.Email == "" {
 		return model.Invalid("user", "id and email are required")
 	}
-	if err := requireTime("created_at", u.CreatedAt); err != nil {
+	if err := requireTime("created_at", user.CreatedAt); err != nil {
 		return err
 	}
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
-	if _, ok := s.users[u.ID]; ok {
+	if _, ok := s.users[user.ID]; ok {
 		return conflict("user")
 	}
-	if _, ok := s.emails[fold(u.Email)]; ok {
+	if _, ok := s.emails[fold(user.Email)]; ok {
 		return conflict("user email")
 	}
-	s.users[u.ID] = cloneUser(u)
-	s.emails[fold(u.Email)] = u.ID
+	s.users[user.ID] = cloneUser(user)
+	s.emails[fold(user.Email)] = user.ID
 	return nil
 }
 
@@ -167,20 +167,20 @@ func (s *Identity) MarkEmailVerified(ctx context.Context, id model.UserID, at ti
 }
 
 // ChangePassword implements ports.IdentityStore.
-func (s *Identity) ChangePassword(ctx context.Context, id model.UserID, hash string, at time.Time) error {
+func (s *Identity) ChangePassword(ctx context.Context, id model.UserID, hash string, changedAt time.Time) error {
 	if hash == "" {
 		return model.Invalid("password_hash", "is required")
 	}
-	if err := requireTime("at", at); err != nil {
+	if err := requireTime("at", changedAt); err != nil {
 		return err
 	}
 	return s.updateUser(ctx, id, func(u *model.User) error {
-		u.PasswordHash, u.PasswordChangedAt = hash, at
-		s.revokeAllLocked(id, at)
+		u.PasswordHash, u.PasswordChangedAt = hash, changedAt
+		s.revokeAllLocked(id, changedAt)
 		for k := range s.tokens {
 			t := s.tokens[k]
 			if t.UserID == id && t.UsedAt.IsZero() && (t.Purpose == model.TokenPasswordReset || t.Purpose == model.TokenMFALogin) {
-				t.UsedAt = at
+				t.UsedAt = changedAt
 				s.tokens[k] = t
 			}
 		}
@@ -203,8 +203,8 @@ func (s *Identity) PutPendingTOTP(ctx context.Context, id model.UserID, sealed [
 }
 
 // EnableTOTP implements ports.IdentityStore.
-func (s *Identity) EnableTOTP(ctx context.Context, id model.UserID, step int64, at time.Time, codeHashes [][]byte) error {
-	if err := requireTime("at", at); err != nil {
+func (s *Identity) EnableTOTP(ctx context.Context, id model.UserID, step int64, enabledAt time.Time, codeHashes [][]byte) error {
+	if err := requireTime("at", enabledAt); err != nil {
 		return err
 	}
 	for _, h := range codeHashes {
@@ -216,7 +216,7 @@ func (s *Identity) EnableTOTP(ctx context.Context, id model.UserID, step int64, 
 		if len(u.TOTPSealed) == 0 || !u.TOTPEnabledAt.IsZero() {
 			return conflict("totp enrollment")
 		}
-		u.TOTPEnabledAt, u.TOTPLastStep = at, step
+		u.TOTPEnabledAt, u.TOTPLastStep = enabledAt, step
 		codes := make([]recoveryCode, 0, len(codeHashes))
 		for _, h := range codeHashes {
 			codes = append(codes, recoveryCode{hash: bytes.Clone(h)})
@@ -277,11 +277,11 @@ func (s *Identity) CountRecoveryCodes(ctx context.Context, id model.UserID) (int
 }
 
 // CreateSession implements ports.IdentityStore.
-func (s *Identity) CreateSession(ctx context.Context, x model.Session) error {
-	if x.ID == "" || !validHash(x.TokenHash) {
+func (s *Identity) CreateSession(ctx context.Context, session model.Session) error {
+	if session.ID == "" || !validHash(session.TokenHash) {
 		return model.Invalid("session", "id and a 32-byte token hash are required")
 	}
-	for _, t := range []time.Time{x.CreatedAt, x.IdleExpiresAt, x.AbsoluteExpiresAt} {
+	for _, t := range []time.Time{session.CreatedAt, session.IdleExpiresAt, session.AbsoluteExpiresAt} {
 		if err := requireTime("session times", t); err != nil {
 			return err
 		}
@@ -290,20 +290,20 @@ func (s *Identity) CreateSession(ctx context.Context, x model.Session) error {
 		return err
 	}
 	defer s.mu.Unlock()
-	if _, ok := s.users[x.UserID]; !ok {
+	if _, ok := s.users[session.UserID]; !ok {
 		return notFound("user")
 	}
-	if _, ok := s.ses[x.ID]; ok {
+	if _, ok := s.ses[session.ID]; ok {
 		return conflict("session")
 	}
-	if _, ok := s.sesHash[string(x.TokenHash)]; ok {
+	if _, ok := s.sesHash[string(session.TokenHash)]; ok {
 		return conflict("session token")
 	}
-	if x.LastSeenAt.IsZero() {
-		x.LastSeenAt = x.CreatedAt
+	if session.LastSeenAt.IsZero() {
+		session.LastSeenAt = session.CreatedAt
 	}
-	s.ses[x.ID] = cloneSession(x)
-	s.sesHash[string(x.TokenHash)] = x.ID
+	s.ses[session.ID] = cloneSession(session)
+	s.sesHash[string(session.TokenHash)] = session.ID
 	return nil
 }
 
@@ -321,20 +321,20 @@ func (s *Identity) GetSessionByTokenHash(ctx context.Context, hash []byte) (mode
 }
 
 // TouchSession implements ports.IdentityStore.
-func (s *Identity) TouchSession(ctx context.Context, id model.SessionID, at, idleExpires time.Time) error {
+func (s *Identity) TouchSession(ctx context.Context, id model.SessionID, touchedAt, idleExpires time.Time) error {
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
-	x, ok := s.ses[id]
-	if !ok || !x.RevokedAt.IsZero() {
+	session, ok := s.ses[id]
+	if !ok || !session.RevokedAt.IsZero() {
 		return notFound("session")
 	}
-	if idleExpires.After(x.AbsoluteExpiresAt) {
-		idleExpires = x.AbsoluteExpiresAt
+	if idleExpires.After(session.AbsoluteExpiresAt) {
+		idleExpires = session.AbsoluteExpiresAt
 	}
-	x.LastSeenAt, x.IdleExpiresAt = at, idleExpires
-	s.ses[id] = x
+	session.LastSeenAt, session.IdleExpiresAt = touchedAt, idleExpires
+	s.ses[id] = session
 	return nil
 }
 
@@ -398,28 +398,28 @@ func (s *Identity) revokeAllLocked(userID model.UserID, at time.Time) int {
 }
 
 // CreateToken implements ports.IdentityStore.
-func (s *Identity) CreateToken(ctx context.Context, t model.IdentityToken) error {
-	if !t.Purpose.Valid() || !validHash(t.Hash) {
+func (s *Identity) CreateToken(ctx context.Context, token model.IdentityToken) error {
+	if !token.Purpose.Valid() || !validHash(token.Hash) {
 		return model.Invalid("token", "a known purpose and a 32-byte hash are required")
 	}
-	if err := requireTime("created_at", t.CreatedAt); err != nil {
+	if err := requireTime("created_at", token.CreatedAt); err != nil {
 		return err
 	}
-	if err := requireTime("expires_at", t.ExpiresAt); err != nil {
+	if err := requireTime("expires_at", token.ExpiresAt); err != nil {
 		return err
 	}
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
-	if _, ok := s.users[t.UserID]; !ok {
+	if _, ok := s.users[token.UserID]; !ok {
 		return notFound("user")
 	}
-	if _, ok := s.tokens[string(t.Hash)]; ok {
+	if _, ok := s.tokens[string(token.Hash)]; ok {
 		return conflict("token")
 	}
-	t.Hash = bytes.Clone(t.Hash)
-	s.tokens[string(t.Hash)] = t
+	token.Hash = bytes.Clone(token.Hash)
+	s.tokens[string(token.Hash)] = token
 	return nil
 }
 
@@ -493,21 +493,21 @@ func (s *Identity) CreateOrganization(ctx context.Context, org model.Organizatio
 }
 
 // AddMembership implements ports.IdentityStore.
-func (s *Identity) AddMembership(ctx context.Context, m model.Membership) error {
-	if m.OrgID == "" || m.UserID == "" || !m.Role.Valid() {
+func (s *Identity) AddMembership(ctx context.Context, membership model.Membership) error {
+	if membership.OrgID == "" || membership.UserID == "" || !membership.Role.Valid() {
 		return model.Invalid("membership", "org_id, user_id and a known role are required")
 	}
-	if err := requireTime("created_at", m.CreatedAt); err != nil {
+	if err := requireTime("created_at", membership.CreatedAt); err != nil {
 		return err
 	}
-	if err := s.requireOrg(ctx, m.OrgID); err != nil {
+	if err := s.requireOrg(ctx, membership.OrgID); err != nil {
 		return err
 	}
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
-	return s.addMemberLocked(m)
+	return s.addMemberLocked(membership)
 }
 
 func (s *Identity) addMemberLocked(m model.Membership) error {
@@ -614,20 +614,20 @@ func (s *Identity) SetMemberRole(ctx context.Context, orgID model.OrgID, actor, 
 	}
 	defer s.mu.Unlock()
 	k := memberKey{orgID, userID}
-	m, ok := s.members[k]
+	membership, ok := s.members[k]
 	if !ok {
 		return model.Membership{}, notFound("membership")
 	}
 	a, ok := s.members[memberKey{orgID, actor}]
-	if !ok || !a.Role.CanManage(m.Role) || !a.Role.CanManage(role) {
+	if !ok || !a.Role.CanManage(membership.Role) || !a.Role.CanManage(role) {
 		return model.Membership{}, model.ErrPermissionDenied
 	}
-	if m.Role == model.RoleOwner && role != model.RoleOwner && s.ownersLocked(orgID) <= 1 {
+	if membership.Role == model.RoleOwner && role != model.RoleOwner && s.ownersLocked(orgID) <= 1 {
 		return model.Membership{}, conflict("last owner")
 	}
-	m.Role = role
-	s.members[k] = m
-	return s.withEmail(m), nil
+	membership.Role = role
+	s.members[k] = membership
+	return s.withEmail(membership), nil
 }
 
 // RemoveMember implements ports.IdentityStore.
@@ -729,40 +729,40 @@ func (s *Identity) AcceptInvitation(ctx context.Context, tokenHash []byte, userI
 	}
 	defer s.mu.Unlock()
 	for id := range s.invites {
-		x := s.invites[id]
-		if !bytes.Equal(x.TokenHash, tokenHash) {
+		invite := s.invites[id]
+		if !bytes.Equal(invite.TokenHash, tokenHash) {
 			continue
 		}
-		if !x.Pending(now) || fold(x.Email) != fold(email) {
+		if !invite.Pending(now) || fold(invite.Email) != fold(email) {
 			break
 		}
-		m := model.Membership{OrgID: x.OrgID, UserID: userID, Role: x.Role, CreatedAt: now}
+		m := model.Membership{OrgID: invite.OrgID, UserID: userID, Role: invite.Role, CreatedAt: now}
 		if err := s.addMemberLocked(m); err != nil {
 			return model.Membership{}, err
 		}
-		x.AcceptedAt = now
-		s.invites[id] = x
+		invite.AcceptedAt = now
+		s.invites[id] = invite
 		return s.withEmail(m), nil
 	}
 	return model.Membership{}, notFound("invitation")
 }
 
 // AppendIdentityEvent implements ports.IdentityStore.
-func (s *Identity) AppendIdentityEvent(ctx context.Context, e model.IdentityEvent) error {
-	if e.ID == model.NilUUID || e.Action == "" {
+func (s *Identity) AppendIdentityEvent(ctx context.Context, event model.IdentityEvent) error {
+	if event.ID == model.NilUUID || event.Action == "" {
 		return model.Invalid("event", "id and action are required")
 	}
-	if err := requireTime("occurred_at", e.OccurredAt); err != nil {
+	if err := requireTime("occurred_at", event.OccurredAt); err != nil {
 		return err
 	}
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
-	if _, ok := s.events[e.ID]; ok {
+	if _, ok := s.events[event.ID]; ok {
 		return conflict("identity event")
 	}
-	s.events[e.ID] = e
+	s.events[event.ID] = event
 	return nil
 }
 

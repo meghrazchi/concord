@@ -19,18 +19,18 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBE\r\nRi0x\r\n"))
 	lim := mimeparse.Limits{MaxDepth: 4, MaxParts: 20, MaxHeaderBytes: 2048, MaxPartBytes: 4096, MaxTotalBytes: 8192, MaxTextBytes: 1024, MaxAttachments: 5}
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		m := mimeparse.Parse(raw, lim)
-		if len(m.Text) > lim.MaxTextBytes || len(m.HTML) > lim.MaxTextBytes {
-			t.Fatalf("body above the text bound: %d %d", len(m.Text), len(m.HTML))
+		parsed := mimeparse.Parse(raw, lim)
+		if len(parsed.Text) > lim.MaxTextBytes || len(parsed.HTML) > lim.MaxTextBytes {
+			t.Fatalf("body above the text bound: %d %d", len(parsed.Text), len(parsed.HTML))
 		}
-		if !utf8.ValidString(m.Text) || !utf8.ValidString(m.HTML) {
+		if !utf8.ValidString(parsed.Text) || !utf8.ValidString(parsed.HTML) {
 			t.Fatal("body is not valid UTF-8")
 		}
-		if len(m.Attachments) > lim.MaxAttachments {
-			t.Fatalf("%d attachments", len(m.Attachments))
+		if len(parsed.Attachments) > lim.MaxAttachments {
+			t.Fatalf("%d attachments", len(parsed.Attachments))
 		}
 		var total int64
-		for _, a := range m.Attachments {
+		for _, a := range parsed.Attachments {
 			if int64(len(a.Data)) != a.Size || a.Size > lim.MaxPartBytes {
 				t.Fatalf("attachment size %d/%d", len(a.Data), a.Size)
 			}
@@ -42,7 +42,7 @@ func FuzzParse(f *testing.F) {
 		if total > lim.MaxTotalBytes {
 			t.Fatalf("total %d", total)
 		}
-		for k, v := range m.Headers {
+		for k, v := range parsed.Headers {
 			if len(v) > 4096 || !utf8.ValidString(v) {
 				t.Fatalf("header %s unbounded or invalid", k)
 			}
@@ -79,19 +79,19 @@ func FuzzSanitizeHTML(f *testing.F) {
 
 // attrLike reports whether " on" appears inside a tag (an attribute), not
 // in text.
-func attrLike(s string) bool {
+func attrLike(text string) bool {
 	inTag, inQuote := false, false
-	for i := range len(s) {
+	for i := range len(text) {
 		switch {
 		case inQuote:
-			inQuote = s[i] != '"'
-		case s[i] == '"' && inTag:
+			inQuote = text[i] != '"'
+		case text[i] == '"' && inTag:
 			inQuote = true
-		case s[i] == '<':
+		case text[i] == '<':
 			inTag = true
-		case s[i] == '>':
+		case text[i] == '>':
 			inTag = false
-		case s[i] == ' ' && inTag && strings.HasPrefix(s[i:], " on"):
+		case text[i] == ' ' && inTag && strings.HasPrefix(text[i:], " on"):
 			return true
 		}
 	}

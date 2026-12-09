@@ -44,10 +44,10 @@ func asPlatform(t *testing.T, superDSN, stmt string) error {
 // and read audit_logs but never change or remove a row.
 func TestAuditLogsAreAppendOnly(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	org, _, _ := seedTenant(t, s)
+	store, db := newStore(t)
+	org, _, _ := seedTenant(t, store)
 	super := pgtest.Pool(t, server.SuperDSN(db))
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		role, privilege string
 		want            bool
 	}{
@@ -62,13 +62,13 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 	} {
 		var got bool
 		require.NoError(t, super.QueryRow(t.Context(),
-			`SELECT has_table_privilege($1, 'public.audit_logs', $2)`, c.role, c.privilege).Scan(&got))
-		assert.Equal(t, c.want, got, "%s %s on audit_logs", c.role, c.privilege)
+			`SELECT has_table_privilege($1, 'public.audit_logs', $2)`, tc.role, tc.privilege).Scan(&got))
+		assert.Equal(t, tc.want, got, "%s %s on audit_logs", tc.role, tc.privilege)
 		var anyColumn bool
-		if c.privilege == "UPDATE" {
+		if tc.privilege == "UPDATE" {
 			require.NoError(t, super.QueryRow(t.Context(),
-				`SELECT has_any_column_privilege($1, 'public.audit_logs', 'UPDATE')`, c.role).Scan(&anyColumn))
-			assert.False(t, anyColumn, "%s has no column-level UPDATE on audit_logs", c.role)
+				`SELECT has_any_column_privilege($1, 'public.audit_logs', 'UPDATE')`, tc.role).Scan(&anyColumn))
+			assert.False(t, anyColumn, "%s has no column-level UPDATE on audit_logs", tc.role)
 		}
 	}
 
@@ -85,7 +85,7 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 		requireDenied(t, err, "concord_app: %s", stmt)
 		requireDenied(t, asPlatform(t, server.SuperDSN(db), stmt), "concord_platform: %s", stmt)
 	}
-	page, err := s.Stores().Audit.ListAudit(t.Context(), org, model.PageRequest{})
+	page, err := store.Stores().Audit.ListAudit(t.Context(), org, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1, "the seeded audit row is intact")
 }
@@ -95,12 +95,12 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 // role gained nothing beyond metering.
 func TestUsageDailyIsReadOnlyForTenants(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	orgA, _, _ := seedTenant(t, s)
-	orgB, _, _ := seedTenant(t, s)
+	store, db := newStore(t)
+	orgA, _, _ := seedTenant(t, store)
+	orgB, _, _ := seedTenant(t, store)
 	ctx := t.Context()
 	app := pgtest.Pool(t, server.AppDSN(db))
-	a, err := orgUUID(orgA)
+	orgAUUID, err := orgUUID(orgA)
 	require.NoError(t, err)
 
 	for _, stmt := range []string{
@@ -116,7 +116,7 @@ func TestUsageDailyIsReadOnlyForTenants(t *testing.T) {
 	}
 	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
 		var n int
-		require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM usage_daily WHERE org_id = $1", a).Scan(&n))
+		require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM usage_daily WHERE org_id = $1", orgAUUID).Scan(&n))
 		assert.Zero(t, n, "org B reads none of org A's usage")
 		require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM usage_daily").Scan(&n))
 		assert.Equal(t, 1, n, "org B reads its own usage")
@@ -130,7 +130,7 @@ func TestUsageDailyIsReadOnlyForTenants(t *testing.T) {
 	requireDenied(t, asPlatform(t, super, "DELETE FROM usage_daily"), "platform cannot delete usage")
 
 	day := model.UTCDay(time.Now())
-	rows, err := s.Stores().Usage.ListUsage(ctx, orgA, model.UsageFilter{From: day.Add(-24 * time.Hour), To: day.Add(24 * time.Hour)})
+	rows, err := store.Stores().Usage.ListUsage(ctx, orgA, model.UsageFilter{From: day.Add(-24 * time.Hour), To: day.Add(24 * time.Hour)})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, model.UsageCounters{Messages: 1, Sent: 1}, rows[0].Counters)
@@ -140,8 +140,8 @@ func TestUsageDailyIsReadOnlyForTenants(t *testing.T) {
 // rows that existed before 00007 (metered_at NULL) are metered once.
 func TestMeterUsageCountsRowsWrittenBeforeTheMigration(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	org, _, _ := seedTenant(t, s)
+	store, db := newStore(t)
+	org, _, _ := seedTenant(t, store)
 	super := pgtest.Pool(t, server.SuperDSN(db))
 	ctx := t.Context()
 	_, err := super.Exec(ctx, "UPDATE messages SET metered_at = NULL")
@@ -150,14 +150,14 @@ func TestMeterUsageCountsRowsWrittenBeforeTheMigration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = super.Exec(ctx, "DELETE FROM usage_daily")
 	require.NoError(t, err)
-	r, err := s.Stores().Usage.MeterUsage(ctx, time.Now(), 100)
+	r, err := store.Stores().Usage.MeterUsage(ctx, time.Now(), 100)
 	require.NoError(t, err)
 	assert.Equal(t, model.MeterResult{Messages: 1, Events: 1}, r)
-	r, err = s.Stores().Usage.MeterUsage(ctx, time.Now(), 100)
+	r, err = store.Stores().Usage.MeterUsage(ctx, time.Now(), 100)
 	require.NoError(t, err)
 	assert.Equal(t, model.MeterResult{}, r)
 	day := model.UTCDay(time.Now())
-	rows, err := s.Stores().Usage.ListUsage(ctx, org, model.UsageFilter{From: day.Add(-24 * time.Hour), To: day.Add(24 * time.Hour)})
+	rows, err := store.Stores().Usage.ListUsage(ctx, org, model.UsageFilter{From: day.Add(-24 * time.Hour), To: day.Add(24 * time.Hour)})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, model.UsageCounters{Messages: 1, Sent: 1}, rows[0].Counters)

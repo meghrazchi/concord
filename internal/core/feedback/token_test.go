@@ -18,34 +18,34 @@ const (
 
 func TestTokens(t *testing.T) {
 	t.Parallel()
-	tk, err := feedback.NewTokens(secret)
+	tokens, err := feedback.NewTokens(secret)
 	require.NoError(t, err)
-	a := tk.Token(domA)
-	assert.Len(t, a, feedback.TokenLength)
-	assert.Equal(t, strings.ToLower(a), a)
-	assert.Equal(t, a, tk.Token(domA), "deterministic")
-	assert.NotEqual(t, a, tk.Token(domB))
-	assert.True(t, tk.Verify(domA, a))
-	assert.True(t, tk.Verify(domA, strings.ToUpper(a)), "case folded by a mail system")
-	assert.False(t, tk.Verify(domB, a), "another domain's token")
+	token := tokens.Token(domA)
+	assert.Len(t, token, feedback.TokenLength)
+	assert.Equal(t, strings.ToLower(token), token)
+	assert.Equal(t, token, tokens.Token(domA), "deterministic")
+	assert.NotEqual(t, token, tokens.Token(domB))
+	assert.True(t, tokens.Verify(domA, token))
+	assert.True(t, tokens.Verify(domA, strings.ToUpper(token)), "case folded by a mail system")
+	assert.False(t, tokens.Verify(domB, token), "another domain's token")
 
-	forged := []byte(a)
+	forged := []byte(token)
 	forged[0] ^= 1
 	for name, tok := range map[string]string{
 		"flipped":   string(forged),
-		"short":     a[:23],
-		"long":      a + "a",
+		"short":     token[:23],
+		"long":      token + "a",
 		"not b32":   strings.Repeat("1", feedback.TokenLength),
 		"empty":     "",
-		"padding":   a[:22] + "==",
+		"padding":   token[:22] + "==",
 		"all zeros": strings.Repeat("a", feedback.TokenLength),
 	} {
-		assert.False(t, tk.Verify(domA, tok), name)
+		assert.False(t, tokens.Verify(domA, tok), name)
 	}
 
 	other, err := feedback.NewTokens([]byte(strings.Repeat("x", feedback.MinSecretBytes)))
 	require.NoError(t, err)
-	assert.False(t, other.Verify(domA, a), "a token under another secret")
+	assert.False(t, other.Verify(domA, token), "a token under another secret")
 }
 
 func TestTokensRotation(t *testing.T) {

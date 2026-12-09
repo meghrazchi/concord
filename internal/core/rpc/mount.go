@@ -152,64 +152,64 @@ func (s *Services) validate() error {
 // them. The service-only handlers (Delivery, DeliveryEvents) use the service
 // interceptor over s.ServiceAuthenticator instead of the tenant one, and
 // DeliveryService gets its own write deadline (DeliveryWriteTimeout).
-func Mount(mux *http.ServeMux, s Services, opts ...connect.HandlerOption) error {
+func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption) error {
 	if mux == nil {
 		return errors.New("rpc: a mux is required")
 	}
-	if err := s.validate(); err != nil {
+	if err := services.validate(); err != nil {
 		return err
 	}
 	withLimit := func(limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
-		return append(out, connect.WithInterceptors(authInterceptor{auth: s.Authenticator, access: s.AccessTokens}))
+		return append(out, connect.WithInterceptors(authInterceptor{auth: services.Authenticator, access: services.AccessTokens}))
 	}
 	all := withLimit(IdentityReadMaxBytes)
-	mountTenantReads(mux, s, all)
-	if s.DNSProviders != nil {
-		path, h := corev1connect.NewDNSProviderServiceHandler(s.DNSProviders, all...)
+	mountTenantReads(mux, services, all)
+	if services.DNSProviders != nil {
+		path, h := corev1connect.NewDNSProviderServiceHandler(services.DNSProviders, all...)
 		mux.Handle(path, withWriteDeadline(h, DNSProviderWriteTimeout))
 	}
-	if s.Messages != nil {
-		mux.Handle(corev1connect.NewMessageServiceHandler(s.Messages, withLimit(DefaultReadMaxBytes)...))
+	if services.Messages != nil {
+		mux.Handle(corev1connect.NewMessageServiceHandler(services.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
-	mountServiceOnly(mux, &s, opts)
+	mountServiceOnly(mux, &services, opts)
 	return nil
 }
 
 // mountServiceOnly registers the handlers that answer service principals
 // only, each behind the service interceptor over its own authenticator.
-func mountServiceOnly(mux *http.ServeMux, s *Services, opts []connect.HandlerOption) {
+func mountServiceOnly(mux *http.ServeMux, services *Services, opts []connect.HandlerOption) {
 	withServiceAuth := func(auth ServiceAuthenticator, limit int) []connect.HandlerOption {
 		out := make([]connect.HandlerOption, 0, len(opts)+2)
 		out = append(out, connect.WithReadMaxBytes(limit))
 		out = append(out, opts...)
 		return append(out, connect.WithInterceptors(serviceInterceptor{auth: auth}))
 	}
-	withService := func(limit int) []connect.HandlerOption { return withServiceAuth(s.ServiceAuthenticator, limit) }
-	if s.Identity != nil {
-		mux.Handle(corev1connect.NewIdentityServiceHandler(s.Identity, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	withService := func(limit int) []connect.HandlerOption { return withServiceAuth(services.ServiceAuthenticator, limit) }
+	if services.Identity != nil {
+		mux.Handle(corev1connect.NewIdentityServiceHandler(services.Identity, withServiceAuth(services.ConsoleAuthenticator, IdentityReadMaxBytes)...))
 	}
-	if s.OAuth != nil {
-		mux.Handle(corev1connect.NewOAuthServiceHandler(s.OAuth, withServiceAuth(s.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	if services.OAuth != nil {
+		mux.Handle(corev1connect.NewOAuthServiceHandler(services.OAuth, withServiceAuth(services.ConsoleAuthenticator, IdentityReadMaxBytes)...))
 	}
-	if s.Edge != nil {
-		mux.Handle(corev1connect.NewEdgeServiceHandler(s.Edge, withServiceAuth(s.EdgeAuthenticator, IdentityReadMaxBytes)...))
+	if services.Edge != nil {
+		mux.Handle(corev1connect.NewEdgeServiceHandler(services.Edge, withServiceAuth(services.EdgeAuthenticator, IdentityReadMaxBytes)...))
 	}
-	if s.FeedbackIngest != nil {
-		mux.Handle(corev1connect.NewFeedbackIngestServiceHandler(s.FeedbackIngest,
-			withServiceAuth(s.ReportsAuthenticator, FeedbackIngestReadMaxBytes)...))
+	if services.FeedbackIngest != nil {
+		mux.Handle(corev1connect.NewFeedbackIngestServiceHandler(services.FeedbackIngest,
+			withServiceAuth(services.ReportsAuthenticator, FeedbackIngestReadMaxBytes)...))
 	}
-	if s.InboxSync != nil {
-		mux.Handle(corev1connect.NewInboxSyncServiceHandler(s.InboxSync, withServiceAuth(s.InboxAuthenticator, IdentityReadMaxBytes)...))
+	if services.InboxSync != nil {
+		mux.Handle(corev1connect.NewInboxSyncServiceHandler(services.InboxSync, withServiceAuth(services.InboxAuthenticator, IdentityReadMaxBytes)...))
 	}
-	if s.Delivery != nil {
-		path, h := corev1connect.NewDeliveryServiceHandler(s.Delivery, withService(IdentityReadMaxBytes)...)
+	if services.Delivery != nil {
+		path, h := corev1connect.NewDeliveryServiceHandler(services.Delivery, withService(IdentityReadMaxBytes)...)
 		mux.Handle(path, withWriteDeadline(h, DeliveryWriteTimeout))
 	}
-	if s.DeliveryEvents != nil {
-		mux.Handle(corev1connect.NewDeliveryEventServiceHandler(s.DeliveryEvents, withService(DeliveryEventsReadMaxBytes)...))
+	if services.DeliveryEvents != nil {
+		mux.Handle(corev1connect.NewDeliveryEventServiceHandler(services.DeliveryEvents, withService(DeliveryEventsReadMaxBytes)...))
 	}
 }
 
@@ -229,32 +229,32 @@ func withWriteDeadline(h http.Handler, d time.Duration) http.Handler {
 
 // mountTenantReads registers the tenant services that share the default
 // request limit and options all.
-func mountTenantReads(mux *http.ServeMux, s Services, all []connect.HandlerOption) {
-	if s.Credentials != nil {
-		mux.Handle(corev1connect.NewCredentialServiceHandler(s.Credentials, all...))
+func mountTenantReads(mux *http.ServeMux, services Services, all []connect.HandlerOption) {
+	if services.Credentials != nil {
+		mux.Handle(corev1connect.NewCredentialServiceHandler(services.Credentials, all...))
 	}
-	if s.Domains != nil {
-		mux.Handle(corev1connect.NewDomainServiceHandler(s.Domains, all...))
+	if services.Domains != nil {
+		mux.Handle(corev1connect.NewDomainServiceHandler(services.Domains, all...))
 	}
-	if s.Suppressions != nil {
-		mux.Handle(corev1connect.NewSuppressionServiceHandler(s.Suppressions, all...))
+	if services.Suppressions != nil {
+		mux.Handle(corev1connect.NewSuppressionServiceHandler(services.Suppressions, all...))
 	}
-	if s.Audit != nil {
-		mux.Handle(corev1connect.NewAuditServiceHandler(s.Audit, all...))
+	if services.Audit != nil {
+		mux.Handle(corev1connect.NewAuditServiceHandler(services.Audit, all...))
 	}
-	if s.Webhooks != nil {
-		mux.Handle(corev1connect.NewWebhookServiceHandler(s.Webhooks, all...))
+	if services.Webhooks != nil {
+		mux.Handle(corev1connect.NewWebhookServiceHandler(services.Webhooks, all...))
 	}
-	if s.Usage != nil {
-		mux.Handle(corev1connect.NewUsageServiceHandler(s.Usage, all...))
+	if services.Usage != nil {
+		mux.Handle(corev1connect.NewUsageServiceHandler(services.Usage, all...))
 	}
-	if s.Reputation != nil {
-		mux.Handle(corev1connect.NewReputationServiceHandler(s.Reputation, all...))
+	if services.Reputation != nil {
+		mux.Handle(corev1connect.NewReputationServiceHandler(services.Reputation, all...))
 	}
-	if s.Feedback != nil {
-		mux.Handle(corev1connect.NewFeedbackServiceHandler(s.Feedback, all...))
+	if services.Feedback != nil {
+		mux.Handle(corev1connect.NewFeedbackServiceHandler(services.Feedback, all...))
 	}
-	if s.Inbox != nil {
-		mux.Handle(corev1connect.NewInboxServiceHandler(s.Inbox, all...))
+	if services.Inbox != nil {
+		mux.Handle(corev1connect.NewInboxServiceHandler(services.Inbox, all...))
 	}
 }

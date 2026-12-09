@@ -72,7 +72,7 @@ func (s *Service) ListDomainMailboxes(ctx context.Context, rawOrgID, rawDomainID
 	if err != nil {
 		return model.Page[MailboxView]{}, err
 	}
-	return s.listMailboxes(ctx, d, page)
+	return s.fetchMailboxPage(ctx, d, page)
 }
 
 // ListDomainAliases lists every alias of a domain and whether it has
@@ -82,7 +82,7 @@ func (s *Service) ListDomainAliases(ctx context.Context, rawOrgID, rawDomainID s
 	if err != nil {
 		return model.Page[AliasView]{}, false, err
 	}
-	out, err := s.listAliases(ctx, d, page)
+	out, err := s.fetchAliasPage(ctx, d, page)
 	if err != nil {
 		return model.Page[AliasView]{}, false, err
 	}
@@ -95,7 +95,7 @@ func (s *Service) ListDomainAliases(ctx context.Context, rawOrgID, rawDomainID s
 
 // ReportMailboxStatus records a reconcile outcome; applied is false when
 // the mailbox changed since the reconciler read it.
-func (s *Service) ReportMailboxStatus(ctx context.Context, rawOrgID, rawMailboxID string, r model.MailboxStatusReport) (bool, error) {
+func (s *Service) ReportMailboxStatus(ctx context.Context, rawOrgID, rawMailboxID string, report model.MailboxStatusReport) (bool, error) {
 	orgID, err := model.ParseOrgID(strings.TrimSpace(rawOrgID))
 	if err != nil {
 		return false, fmt.Errorf("inbox: %w", err)
@@ -104,10 +104,10 @@ func (s *Service) ReportMailboxStatus(ctx context.Context, rawOrgID, rawMailboxI
 	if err != nil {
 		return false, fmt.Errorf("inbox: %w", err)
 	}
-	if err := model.CheckMailboxStatusReport(r); err != nil {
+	if err := model.CheckMailboxStatusReport(report); err != nil {
 		return false, err //nolint:wrapcheck // a validation error
 	}
-	applied, err := s.d.Inbox.SetMailboxStatus(ctx, orgID, id, r)
+	applied, err := s.d.Inbox.SetMailboxStatus(ctx, orgID, id, report)
 	if errors.Is(err, model.ErrNotFound) {
 		return false, nil // deleted since: nothing to record
 	}
@@ -161,21 +161,21 @@ func (s *Service) ResolveRecipient(ctx context.Context, rawAddress string) (Reso
 	if !ok {
 		return Resolution{}, nil
 	}
-	d, err := s.d.Domains.LookupDomainByName(ctx, dom)
+	domain, err := s.d.Domains.LookupDomainByName(ctx, dom)
 	if errors.Is(err, model.ErrNotFound) {
 		return Resolution{}, nil
 	}
 	if err != nil {
 		return Resolution{}, fmt.Errorf("inbox: resolve: %w", err)
 	}
-	st, err := s.d.Inbox.GetInboundSettings(ctx, d.OrgID, d.ID)
+	st, err := s.d.Inbox.GetInboundSettings(ctx, domain.OrgID, domain.ID)
 	if errors.Is(err, model.ErrNotFound) || (err == nil && !st.Enabled) {
 		return Resolution{}, nil
 	}
 	if err != nil {
 		return Resolution{}, fmt.Errorf("inbox: resolve: %w", err)
 	}
-	return s.resolveLocal(ctx, d, local)
+	return s.resolveLocal(ctx, domain, local)
 }
 
 // parseRecipient canonicalizes an address; ok is false for an address no
@@ -199,14 +199,14 @@ func parseRecipient(raw string) (local, dom string, ok bool) {
 }
 
 // resolveLocal resolves a local part of an inbound-enabled domain.
-func (s *Service) resolveLocal(ctx context.Context, d model.Domain, local string) (Resolution, error) {
-	found := Resolution{OrgID: d.OrgID, DomainID: d.ID}
-	kind, err := s.exact(ctx, d, local)
+func (s *Service) resolveLocal(ctx context.Context, domain model.Domain, local string) (Resolution, error) {
+	found := Resolution{OrgID: domain.OrgID, DomainID: domain.ID}
+	kind, err := s.exact(ctx, domain, local)
 	if err != nil || kind != RecipientUnknown {
 		found.Kind = kind
 		return found, err
 	}
-	route, err := s.route(ctx, d, local)
+	route, err := s.route(ctx, domain, local)
 	if err != nil {
 		return Resolution{}, err
 	}
@@ -215,12 +215,12 @@ func (s *Service) resolveLocal(ctx context.Context, d model.Domain, local string
 		return found, nil
 	}
 	if base, _, sub := strings.Cut(local, "+"); sub && base != "" {
-		if kind, err = s.exact(ctx, d, strings.TrimSuffix(base, ".")); err != nil || kind != RecipientUnknown {
+		if kind, err = s.exact(ctx, domain, strings.TrimSuffix(base, ".")); err != nil || kind != RecipientUnknown {
 			found.Kind = kind
 			return found, err
 		}
 	}
-	_, err = s.d.Inbox.GetAliasByLocalPart(ctx, d.OrgID, d.ID, model.CatchAllLocalPart)
+	_, err = s.d.Inbox.GetAliasByLocalPart(ctx, domain.OrgID, domain.ID, model.CatchAllLocalPart)
 	switch {
 	case err == nil:
 		found.Kind = RecipientAlias
@@ -256,8 +256,8 @@ func (s *Service) exact(ctx context.Context, d model.Domain, local string) (Reci
 
 // route returns the most specific route of the domain matching local, with
 // its opened secret, or nil.
-func (s *Service) route(ctx context.Context, d model.Domain, local string) (*RouteTarget, error) {
-	page, err := s.d.Inbox.ListInboundRoutes(ctx, d.OrgID, d.ID, model.PageRequest{Size: model.MaxRoutesPerDomain})
+func (s *Service) route(ctx context.Context, domain model.Domain, local string) (*RouteTarget, error) {
+	page, err := s.d.Inbox.ListInboundRoutes(ctx, domain.OrgID, domain.ID, model.PageRequest{Size: model.MaxRoutesPerDomain})
 	if err != nil {
 		return nil, fmt.Errorf("inbox: resolve: %w", err)
 	}
@@ -271,7 +271,7 @@ func (s *Service) route(ctx context.Context, d model.Domain, local string) (*Rou
 		}
 		return strings.Compare(b.Pattern, a.Pattern) // deterministic tie-break
 	})
-	secret, err := s.d.Keys.Decrypt(ctx, best.SecretSealed, model.InboundRouteSecretAAD(d.OrgID, best.ID))
+	secret, err := s.d.Keys.Decrypt(ctx, best.SecretSealed, model.InboundRouteSecretAAD(domain.OrgID, best.ID))
 	if err != nil {
 		return nil, fmt.Errorf("inbox: opening the route secret: %w", err)
 	}

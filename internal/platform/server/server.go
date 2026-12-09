@@ -52,7 +52,7 @@ func DefaultConfig() Config {
 // in cfg take the DefaultConfig value. The server speaks HTTP/1.1 and
 // unencrypted HTTP/2 (h2c), which Connect clients use inside the mesh (TLS is
 // terminated by the ambient mesh, ADR-022).
-func New(addr string, h http.Handler, cfg Config) *http.Server {
+func New(addr string, handler http.Handler, cfg Config) *http.Server {
 	def := DefaultConfig()
 	if cfg.ReadHeaderTimeout <= 0 {
 		cfg.ReadHeaderTimeout = def.ReadHeaderTimeout
@@ -74,7 +74,7 @@ func New(addr string, h http.Handler, cfg Config) *http.Server {
 	protocols.SetUnencryptedHTTP2(true)
 	return &http.Server{
 		Addr:              addr,
-		Handler:           h,
+		Handler:           handler,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,

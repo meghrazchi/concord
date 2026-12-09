@@ -110,38 +110,38 @@ func TestCloudflareFailuresAreClassifiedWithoutProviderText(t *testing.T) {
 
 func TestAdapterErrors(t *testing.T) {
 	t.Parallel()
-	p := newFakeProvider()
-	c := openFake(t, p)
+	provider := newFakeProvider()
+	client := openFake(t, provider)
 	ctx := t.Context()
 
-	p.err = errors.New("provider says: token secret-token is bad")
-	_, err := c.GetRecords(ctx, "acme.com")
+	provider.err = errors.New("provider says: token secret-token is bad")
+	_, err := client.GetRecords(ctx, "acme.com")
 	assert.Equal(t, model.DNSErrUnavailable, providerCode(t, err), "no HTTP status: unavailable")
 	assert.NotContains(t, err.Error(), "secret-token")
-	err = c.AppendRecords(ctx, "acme.com", []model.ZoneRecord{{Name: "acme.com", Type: model.DNSTypeTXT, Value: "x"}})
+	err = client.AppendRecords(ctx, "acme.com", []model.ZoneRecord{{Name: "acme.com", Type: model.DNSTypeTXT, Value: "x"}})
 	assert.Equal(t, model.DNSErrUnavailable, providerCode(t, err))
-	err = c.DeleteRecords(ctx, "acme.com", []model.ZoneRecord{{Name: "acme.com", Type: model.DNSTypeTXT, Value: "x"}})
+	err = client.DeleteRecords(ctx, "acme.com", []model.ZoneRecord{{Name: "acme.com", Type: model.DNSTypeTXT, Value: "x"}})
 	assert.Equal(t, model.DNSErrUnavailable, providerCode(t, err))
 
-	p.err = context.DeadlineExceeded
-	_, err = c.GetRecords(ctx, "acme.com")
+	provider.err = context.DeadlineExceeded
+	_, err = client.GetRecords(ctx, "acme.com")
 	assert.Equal(t, model.DNSErrTimeout, providerCode(t, err))
 
-	p.err = nil
-	p.pan = true
-	_, err = c.GetRecords(ctx, "acme.com")
+	provider.err = nil
+	provider.pan = true
+	_, err = client.GetRecords(ctx, "acme.com")
 	assert.Equal(t, model.DNSErrUnavailable, providerCode(t, err), "a provider panic is contained")
-	p.pan = false
+	provider.pan = false
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	p.err = context.Canceled
-	_, err = c.GetRecords(canceled, "acme.com")
+	provider.err = context.Canceled
+	_, err = client.GetRecords(canceled, "acme.com")
 	require.ErrorIs(t, err, context.Canceled)
-	p.err = nil
+	provider.err = nil
 
-	require.NoError(t, c.AppendRecords(ctx, "acme.com", nil))
-	require.NoError(t, c.DeleteRecords(ctx, "acme.com", nil))
+	require.NoError(t, client.AppendRecords(ctx, "acme.com", nil))
+	require.NoError(t, client.DeleteRecords(ctx, "acme.com", nil))
 }
 
 func TestRecordConversion(t *testing.T) {
@@ -261,21 +261,21 @@ func TestByStatus(t *testing.T) {
 
 func TestHetznerClassification(t *testing.T) {
 	t.Parallel()
-	f := libdnszone.Hetzner()
+	factory := libdnszone.Hetzner()
 	for code, want := range map[hcloud.ErrorCode]model.DNSProviderErrorCode{
 		hcloud.ErrorCodeUnauthorized: model.DNSErrAuth, hcloud.ErrorCodeForbidden: model.DNSErrAuth,
 		hcloud.ErrorCodeNotFound: model.DNSErrZoneNotFound, hcloud.ErrorCodeRateLimitExceeded: model.DNSErrRateLimited,
 		hcloud.ErrorCodeTimeout: model.DNSErrTimeout, hcloud.ErrorCodeServerError: model.DNSErrUnavailable,
 		hcloud.ErrorCodeInvalidInput: model.DNSErrRejected,
 	} {
-		got, ok := f.Classify(fmt.Errorf("wrapped: %w", hcloud.Error{Code: code, Message: "m"}))
+		got, ok := factory.Classify(fmt.Errorf("wrapped: %w", hcloud.Error{Code: code, Message: "m"}))
 		assert.True(t, ok)
 		assert.Equal(t, want, got, string(code))
 	}
-	got, ok := f.Classify(errors.New("zone 'acme.com.' not found at Hetzner"))
+	got, ok := factory.Classify(errors.New("zone 'acme.com.' not found at Hetzner"))
 	assert.True(t, ok)
 	assert.Equal(t, model.DNSErrZoneNotFound, got)
-	_, ok = f.Classify(errors.New("dial tcp: refused"))
+	_, ok = factory.Classify(errors.New("dial tcp: refused"))
 	assert.False(t, ok)
 }
 
@@ -341,20 +341,20 @@ func TestDeletesAreVerified(t *testing.T) {
 
 	t.Run("silent libdns provider", func(t *testing.T) {
 		t.Parallel()
-		p := newFakeProvider()
-		c := openFake(t, p)
-		require.NoError(t, c.AppendRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
-		p.ignoreDeletes = true
-		err := c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf})
+		provider := newFakeProvider()
+		client := openFake(t, provider)
+		require.NoError(t, client.AppendRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
+		provider.ignoreDeletes = true
+		err := client.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf})
 		assert.Equal(t, model.DNSErrIncomplete, providerCode(t, err))
 
-		p.ignoreDeletes = false
-		require.NoError(t, c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
-		require.NoError(t, c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}), "a missing record is not an error")
+		provider.ignoreDeletes = false
+		require.NoError(t, client.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
+		require.NoError(t, client.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}), "a missing record is not an error")
 
-		require.NoError(t, c.AppendRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
-		c = openProvider(t, &unreadableAfterDelete{fakeProvider: p})
-		err = c.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf})
+		require.NoError(t, client.AppendRecords(t.Context(), "acme.com", []model.ZoneRecord{spf}))
+		client = openProvider(t, &unreadableAfterDelete{fakeProvider: provider})
+		err = client.DeleteRecords(t.Context(), "acme.com", []model.ZoneRecord{spf})
 		assert.Equal(t, model.DNSErrUnavailable, providerCode(t, err), "an unreadable zone cannot confirm the delete")
 	})
 

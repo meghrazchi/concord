@@ -84,14 +84,14 @@ func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
 }
 
 // Put implements Store.
-func (s *S3) Put(ctx context.Context, o Object) (Ref, error) {
-	key, err := Key(o)
+func (s *S3) Put(ctx context.Context, object Object) (Ref, error) {
+	key, err := Key(object)
 	if err != nil {
 		return Ref{}, err
 	}
 	disposition := "attachment"
-	if o.Filename != "" {
-		disposition = mime.FormatMediaType("attachment", map[string]string{"filename": o.Filename})
+	if object.Filename != "" {
+		disposition = mime.FormatMediaType("attachment", map[string]string{"filename": object.Filename})
 		if disposition == "" {
 			disposition = "attachment"
 		}
@@ -99,8 +99,8 @@ func (s *S3) Put(ctx context.Context, o Object) (Ref, error) {
 	putCtx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
 	defer cancel()
 	_, err = s.client.PutObject(putCtx, &s3.PutObjectInput{
-		Bucket: aws.String(s.cfg.Bucket), Key: aws.String(key), Body: bytes.NewReader(o.Data),
-		ContentLength: aws.Int64(int64(len(o.Data))), ContentType: aws.String("application/octet-stream"),
+		Bucket: aws.String(s.cfg.Bucket), Key: aws.String(key), Body: bytes.NewReader(object.Data),
+		ContentLength: aws.Int64(int64(len(object.Data))), ContentType: aws.String("application/octet-stream"),
 		ContentDisposition: aws.String(disposition),
 	})
 	if err != nil {

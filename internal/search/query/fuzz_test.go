@@ -25,7 +25,7 @@ func FuzzParse(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
-		q, err := query.Parse(in)
+		parsed, err := query.Parse(in)
 		if err != nil {
 			require.ErrorIs(t, err, query.ErrInvalid)
 			var qe *query.Error
@@ -37,17 +37,17 @@ func FuzzParse(f *testing.F) {
 		}
 		canon, err := query.Canonical(in)
 		require.NoError(t, err)
-		require.Equal(t, q.String(), canon)
+		require.Equal(t, parsed.String(), canon)
 		require.LessOrEqual(t, len(canon), query.MaxQueryBytes)
 
 		again, err := query.Parse(canon)
 		require.NoError(t, err, "canonical form %q of %q is refused", canon, in)
-		require.Equal(t, q, again, "canonical form %q parses to another tree", canon)
+		require.Equal(t, parsed, again, "canonical form %q parses to another tree", canon)
 		twice, err := query.Canonical(canon)
 		require.NoError(t, err)
 		require.Equal(t, canon, twice)
 
-		branches, err := query.Expand(q)
+		branches, err := query.Expand(parsed)
 		require.NoError(t, err)
 		require.NotEmpty(t, branches)
 		require.LessOrEqual(t, len(branches), query.MaxBranches)

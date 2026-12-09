@@ -82,14 +82,14 @@ func TestParseKeyring(t *testing.T) {
 func TestRotation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	k1, k2 := randomKey(t), randomKey(t)
-	old, err := local.New("v1:" + k1)
+	firstKey, secondKey := randomKey(t), randomKey(t)
+	old, err := local.New("v1:" + firstKey)
 	require.NoError(t, err)
 	assert.Equal(t, "v1", old.CurrentKeyID())
 	ctOld, err := old.Encrypt(ctx, []byte("secret"), []byte("aad"))
 	require.NoError(t, err)
 
-	rotated, err := local.New("v1:" + k1 + ",v2:" + k2)
+	rotated, err := local.New("v1:" + firstKey + ",v2:" + secondKey)
 	require.NoError(t, err)
 	assert.Equal(t, "v2", rotated.CurrentKeyID())
 	got, err := rotated.Decrypt(ctx, ctOld, []byte("aad"))
@@ -102,7 +102,7 @@ func TestRotation(t *testing.T) {
 	_, err = old.Decrypt(ctx, ctNew, []byte("aad"))
 	require.ErrorIs(t, err, model.ErrInvalid, "a manager without v2 cannot decrypt")
 
-	retired, err := local.New("v2:" + k2)
+	retired, err := local.New("v2:" + secondKey)
 	require.NoError(t, err)
 	_, err = retired.Decrypt(ctx, ctOld, []byte("aad"))
 	require.ErrorIs(t, err, model.ErrInvalid, "dropping v1 makes its ciphertexts unreadable")
@@ -144,20 +144,20 @@ func TestFailures(t *testing.T) {
 
 	k, err = local.New("v1:" + randomKey(t))
 	require.NoError(t, err)
-	ct, err := k.Encrypt(t.Context(), []byte("x"), nil)
+	ciphertext, err := k.Encrypt(t.Context(), []byte("x"), nil)
 	require.NoError(t, err)
 
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err = k.Encrypt(canceled, []byte("x"), nil)
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = k.Decrypt(canceled, ct, nil)
+	_, err = k.Decrypt(canceled, ciphertext, nil)
 	require.ErrorIs(t, err, context.Canceled)
 
 	for _, bad := range [][]byte{
 		{2, 2, 'v', '1'},
-		append([]byte{1, 0}, ct[2:]...),
-		append([]byte{1, 17}, ct[2:]...),
+		append([]byte{1, 0}, ciphertext[2:]...),
+		append([]byte{1, 17}, ciphertext[2:]...),
 	} {
 		_, err = k.Decrypt(t.Context(), bad, nil)
 		require.ErrorIs(t, err, model.ErrInvalid)

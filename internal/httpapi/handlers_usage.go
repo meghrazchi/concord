@@ -54,12 +54,12 @@ func (a *API) getUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	from, to := q.Get("from"), q.Get("to")
-	if from != "" && !dateParamRE.MatchString(from) {
+	fromDate, toDate := q.Get("from"), q.Get("to")
+	if fromDate != "" && !dateParamRE.MatchString(fromDate) {
 		invalid(w, r, "from", "from must be a date such as 2026-12-01.")
 		return
 	}
-	if to != "" && !dateParamRE.MatchString(to) {
+	if toDate != "" && !dateParamRE.MatchString(toDate) {
 		invalid(w, r, "to", "to must be a date such as 2026-12-01.")
 		return
 	}
@@ -67,7 +67,7 @@ func (a *API) getUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, ok := call(a, w, r, &corev1.GetUsageRequest{StartDate: from, EndDate: to, Stream: stream}, a.usage.GetUsage)
+	res, ok := call(a, w, r, &corev1.GetUsageRequest{StartDate: fromDate, EndDate: toDate, Stream: stream}, a.usage.GetUsage)
 	if !ok {
 		return
 	}

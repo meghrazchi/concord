@@ -53,18 +53,18 @@ func (l *Limiter) Allow(ctx context.Context, key string, limit ports.RateLimit, 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sweep(now)
-	w, ok := l.windows[key]
-	if !ok || !now.Before(w.resetAt) {
-		w = window{resetAt: now.Add(limit.Window)}
+	keyWindow, ok := l.windows[key]
+	if !ok || !now.Before(keyWindow.resetAt) {
+		keyWindow = window{resetAt: now.Add(limit.Window)}
 	}
-	if w.used+n > limit.Limit {
+	if keyWindow.used+n > limit.Limit {
 		return ports.RateDecision{
-			Remaining: max(limit.Limit-w.used, 0), RetryAfter: w.resetAt.Sub(now), ResetAt: w.resetAt,
+			Remaining: max(limit.Limit-keyWindow.used, 0), RetryAfter: keyWindow.resetAt.Sub(now), ResetAt: keyWindow.resetAt,
 		}, nil
 	}
-	w.used += n
-	l.windows[key] = w
-	return ports.RateDecision{Allowed: true, Remaining: limit.Limit - w.used, ResetAt: w.resetAt}, nil
+	keyWindow.used += n
+	l.windows[key] = keyWindow
+	return ports.RateDecision{Allowed: true, Remaining: limit.Limit - keyWindow.used, ResetAt: keyWindow.resetAt}, nil
 }
 
 // sweep drops ended windows now and then so idle keys do not accumulate. It

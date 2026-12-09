@@ -112,39 +112,39 @@ type Purger struct {
 }
 
 // New returns a purger.
-func New(d Deps, cfg Config) (*Purger, error) {
-	if d.Retention == nil || d.Blobs == nil || d.Clock == nil {
+func New(deps Deps, cfg Config) (*Purger, error) {
+	if deps.Retention == nil || deps.Blobs == nil || deps.Clock == nil {
 		return nil, errors.New("retention: purger: Retention, Blobs and Clock are required")
 	}
 	cfg = cfg.WithDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("retention: purger: %w", err)
 	}
-	log := d.Logger
+	log := deps.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("retention")
 	}
-	p := &Purger{retention: d.Retention, blobs: d.Blobs, clock: d.Clock, log: log, cfg: cfg}
+	purger := &Purger{retention: deps.Retention, blobs: deps.Blobs, clock: deps.Clock, log: log, cfg: cfg}
 	var err error
-	if p.purged, err = meter.Int64Counter("concord_body_purge_total",
+	if purger.purged, err = meter.Int64Counter("concord_body_purge_total",
 		metric.WithDescription("Message bodies purged after their retention, by stream."),
 		metric.WithUnit("{body}")); err != nil {
 		return nil, fmt.Errorf("retention: metric: %w", err)
 	}
-	if p.failures, err = meter.Int64Counter("concord_body_purge_failures_total",
+	if purger.failures, err = meter.Int64Counter("concord_body_purge_failures_total",
 		metric.WithDescription("Body purges that failed (a listing pass, or one body left for the next pass)."),
 		metric.WithUnit("{failure}")); err != nil {
 		return nil, fmt.Errorf("retention: metric: %w", err)
 	}
-	if p.duration, err = meter.Float64Histogram("concord_body_purge_duration_seconds",
+	if purger.duration, err = meter.Float64Histogram("concord_body_purge_duration_seconds",
 		metric.WithDescription("Duration of one body purge pass."), metric.WithUnit("s")); err != nil {
 		return nil, fmt.Errorf("retention: metric: %w", err)
 	}
-	return p, nil
+	return purger, nil
 }
 
 // Config returns the effective configuration.
@@ -188,29 +188,29 @@ func (p *Purger) RunOnce(ctx context.Context) (Result, error) {
 		p.failures.Add(ctx, 1)
 		return Result{}, fmt.Errorf("retention: list: %w", err)
 	}
-	r := Result{Listed: len(candidates)}
+	result := Result{Listed: len(candidates)}
 	for i := range candidates {
 		if ctx.Err() != nil {
 			break
 		}
 		c := &candidates[i]
 		if err := p.purge(ctx, c, now); err != nil {
-			r.Failed++
+			result.Failed++
 			p.failures.Add(ctx, 1)
 			p.log.WarnContext(ctx, "body purge of one message failed",
 				"org_id", string(c.OrgID), "message_id", string(c.MessageID), "error", err)
 			continue
 		}
-		r.Purged++
+		result.Purged++
 		p.purged.Add(ctx, 1, metric.WithAttributes(attribute.String("stream", string(c.Stream))))
 	}
-	return r, nil
+	return result, nil
 }
 
 // purge deletes one body, then records it. The order matters: see the
 // package documentation.
-func (p *Purger) purge(ctx context.Context, c *model.PurgeCandidate, now time.Time) error {
-	if err := p.blobs.Delete(ctx, c.OrgID, c.BlobKey); err != nil && !errors.Is(err, model.ErrNotFound) {
+func (p *Purger) purge(ctx context.Context, candidate *model.PurgeCandidate, now time.Time) error {
+	if err := p.blobs.Delete(ctx, candidate.OrgID, candidate.BlobKey); err != nil && !errors.Is(err, model.ErrNotFound) {
 		return fmt.Errorf("retention: delete body: %w", err)
 	}
 	// Recording is detached from the caller's cancellation: once the body
@@ -220,7 +220,7 @@ func (p *Purger) purge(ctx context.Context, c *model.PurgeCandidate, now time.Ti
 	defer cancel()
 	// ErrNotFound: the message was deleted meanwhile (its organization was
 	// removed); there is nothing left to mark.
-	if err := p.retention.MarkBodyPurged(mctx, c.OrgID, c.MessageID, c.BlobKey, now); err != nil &&
+	if err := p.retention.MarkBodyPurged(mctx, candidate.OrgID, candidate.MessageID, candidate.BlobKey, now); err != nil &&
 		!errors.Is(err, model.ErrNotFound) {
 		return fmt.Errorf("retention: mark purged: %w", err)
 	}

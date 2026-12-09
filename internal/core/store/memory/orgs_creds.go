@@ -58,32 +58,32 @@ func cloneCredential(c model.Credential) model.Credential {
 }
 
 // CreateCredential implements ports.CredentialStore.
-func (s *view) CreateCredential(ctx context.Context, orgID model.OrgID, c model.Credential) error {
+func (s *view) CreateCredential(ctx context.Context, orgID model.OrgID, credential model.Credential) error {
 	if err := s.live(ctx); err != nil {
 		return err
 	}
 	if err := s.scope(orgID); err != nil {
 		return err
 	}
-	if c.ID == "" || c.KeyID == "" || !sameTenant(orgID, c.OrgID) {
+	if credential.ID == "" || credential.KeyID == "" || !sameTenant(orgID, credential.OrgID) {
 		return model.Invalid("credential", "id and key_id are required and org_id must match the tenant")
 	}
-	if err := requireTime("created_at", c.CreatedAt); err != nil {
+	if err := requireTime("created_at", credential.CreatedAt); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.requireOrg(c.OrgID); err != nil {
+	if err := s.requireOrg(credential.OrgID); err != nil {
 		return err
 	}
-	if _, dup := s.creds[c.ID]; dup {
+	if _, dup := s.creds[credential.ID]; dup {
 		return conflict("credential id")
 	}
-	if _, dup := s.keyIDs[c.KeyID]; dup {
+	if _, dup := s.keyIDs[credential.KeyID]; dup {
 		return conflict("credential key id")
 	}
-	s.creds[c.ID] = cloneCredential(c)
-	s.keyIDs[c.KeyID] = c.ID
+	s.creds[credential.ID] = cloneCredential(credential)
+	s.keyIDs[credential.KeyID] = credential.ID
 	return nil
 }
 
@@ -128,7 +128,7 @@ func (s *view) GetCredential(ctx context.Context, orgID model.OrgID, id model.Cr
 }
 
 // RevokeCredential implements ports.CredentialStore.
-func (s *view) RevokeCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) (model.Credential, error) {
+func (s *view) RevokeCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, revokedAt time.Time) (model.Credential, error) {
 	if err := s.live(ctx); err != nil {
 		return model.Credential{}, err
 	}
@@ -142,14 +142,14 @@ func (s *view) RevokeCredential(ctx context.Context, orgID model.OrgID, id model
 		return model.Credential{}, err
 	}
 	if !c.Revoked() {
-		c.RevokedAt = at
+		c.RevokedAt = revokedAt
 		s.creds[id] = c
 	}
 	return cloneCredential(c), nil
 }
 
 // TouchCredential implements ports.CredentialStore.
-func (s *view) TouchCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) error {
+func (s *view) TouchCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, usedAt time.Time) error {
 	if err := s.live(ctx); err != nil {
 		return err
 	}
@@ -162,8 +162,8 @@ func (s *view) TouchCredential(ctx context.Context, orgID model.OrgID, id model.
 	if err != nil {
 		return err
 	}
-	if at.After(c.LastUsedAt) {
-		c.LastUsedAt = at
+	if usedAt.After(c.LastUsedAt) {
+		c.LastUsedAt = usedAt
 		s.creds[id] = c
 	}
 	return nil

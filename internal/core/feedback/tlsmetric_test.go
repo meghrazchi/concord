@@ -40,25 +40,25 @@ func tlsFailures(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 
 
 func TestStoredTLSReportsCountFailedSessions(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
+	env := newFixture(t, feedback.Config{})
 	reader := sdkmetric.NewManualReader()
 	var err error
-	f.svc, err = feedback.New(feedback.Deps{
-		Tx: f.store, Domains: f.store, Tokens: f.tokens, IDs: idgen.New(f.clk), Clock: f.clk, Signals: f.warn,
+	env.svc, err = feedback.New(feedback.Deps{
+		Tx: env.store, Domains: env.store, Tokens: env.tokens, IDs: idgen.New(env.clk), Clock: env.clk, Signals: env.warn,
 		PlatformIPs: func() []netip.Addr { return []netip.Addr{platform} },
 		Meter:       sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"),
 	}, feedback.Config{})
 	require.NoError(t, err)
-	d := f.domain(t, "acme.example")
-	rcpt := "tlsrpt+" + f.tokens.Token(d.ID) + "@concord.example"
+	d := env.domain(t, "acme.example")
+	rcpt := "tlsrpt+" + env.tokens.Token(d.ID) + "@concord.example"
 
-	res, err := f.svc.Ingest(t.Context(), rcpt, gz(t, tlsJSON("acme.example", "t1")))
+	res, err := env.svc.Ingest(t.Context(), rcpt, gz(t, tlsJSON("acme.example", "t1")))
 	require.NoError(t, err)
 	require.Equal(t, model.IngestStored, res.Outcome)
 	want := map[string]int64{"sts/certificate-expired": 2, "sts/other": 1}
 	assert.Equal(t, want, tlsFailures(t, reader), "3 failed sessions, 2 explained; successes are not failures")
 
-	res, err = f.svc.Ingest(t.Context(), rcpt, gz(t, tlsJSON("acme.example", "t1")))
+	res, err = env.svc.Ingest(t.Context(), rcpt, gz(t, tlsJSON("acme.example", "t1")))
 	require.NoError(t, err)
 	require.Equal(t, model.IngestDuplicate, res.Outcome)
 	assert.Equal(t, want, tlsFailures(t, reader), "a duplicate report is not counted again")

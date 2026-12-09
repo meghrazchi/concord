@@ -29,28 +29,28 @@ type fakeClamd struct {
 	hang   bool
 }
 
-func startClamd(t *testing.T, f *fakeClamd) *fakeClamd {
+func startClamd(t *testing.T, daemon *fakeClamd) *fakeClamd {
 	t.Helper()
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
-	f.addr = l.Addr().String()
+	daemon.addr = l.Addr().String()
 	go func() {
 		for {
 			conn, err := l.Accept()
 			if err != nil {
 				return
 			}
-			go f.handle(conn)
+			go daemon.handle(conn)
 		}
 	}()
-	return f
+	return daemon
 }
 
 func (f *fakeClamd) handle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	r := bufio.NewReader(conn)
-	cmd, err := r.ReadString(0)
+	reader := bufio.NewReader(conn)
+	cmd, err := reader.ReadString(0)
 	if err != nil {
 		return
 	}
@@ -58,7 +58,7 @@ func (f *fakeClamd) handle(conn net.Conn) {
 	reply, hang := f.reply, f.hang
 	f.mu.Unlock()
 	if hang {
-		_, _ = io.Copy(io.Discard, r)
+		_, _ = io.Copy(io.Discard, reader)
 		return
 	}
 	switch cmd {
@@ -71,7 +71,7 @@ func (f *fakeClamd) handle(conn net.Conn) {
 		var content bytes.Buffer
 		for {
 			var hdr [4]byte
-			if _, err := io.ReadFull(r, hdr[:]); err != nil {
+			if _, err := io.ReadFull(reader, hdr[:]); err != nil {
 				return
 			}
 			n := binary.BigEndian.Uint32(hdr[:])
@@ -81,7 +81,7 @@ func (f *fakeClamd) handle(conn net.Conn) {
 			f.mu.Lock()
 			f.chunks = append(f.chunks, int(n))
 			f.mu.Unlock()
-			if _, err := io.CopyN(&content, r, int64(n)); err != nil {
+			if _, err := io.CopyN(&content, reader, int64(n)); err != nil {
 				return
 			}
 		}
@@ -105,21 +105,21 @@ func newScanner(t *testing.T, addr string, maxBytes int64) *clamd.Scanner {
 func TestScanVerdicts(t *testing.T) {
 	t.Parallel()
 	f := startClamd(t, &fakeClamd{})
-	s := newScanner(t, f.addr, 1024)
+	scanner := newScanner(t, f.addr, 1024)
 
-	res, err := s.Scan(t.Context(), strings.NewReader("hello world"))
+	res, err := scanner.Scan(t.Context(), strings.NewReader("hello world"))
 	require.NoError(t, err)
 	assert.True(t, res.Clean)
 	f.mu.Lock()
 	assert.Equal(t, []int{4, 4, 3}, f.chunks)
 	f.mu.Unlock()
 
-	res, err = s.Scan(t.Context(), strings.NewReader("xx EICAR xx"))
+	res, err = scanner.Scan(t.Context(), strings.NewReader("xx EICAR xx"))
 	require.NoError(t, err)
 	assert.False(t, res.Clean)
 	assert.Equal(t, "Eicar-Test-Signature", res.Signature)
 
-	res, err = s.Scan(t.Context(), strings.NewReader(""))
+	res, err = scanner.Scan(t.Context(), strings.NewReader(""))
 	require.NoError(t, err)
 	assert.True(t, res.Clean)
 }

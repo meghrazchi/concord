@@ -51,19 +51,19 @@ func TestDeliveryOutlivesServerWriteTimeout(t *testing.T) {
 	for name, h2c := range map[string]bool{"h2c": true, "http1": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			uc := &slowDeliverer{delay: 600 * time.Millisecond, canceled: make(chan bool, 1), deadline: make(chan time.Duration, 1)}
+			deliverer := &slowDeliverer{delay: 600 * time.Millisecond, canceled: make(chan bool, 1), deadline: make(chan time.Duration, 1)}
 			auth, err := rpc.NewServiceToken(rpc.WorkerService, workerToken)
 			require.NoError(t, err)
 			mux := http.NewServeMux()
 			require.NoError(t, rpc.Mount(mux, rpc.Services{
-				Authenticator: identStubAuth{}, Delivery: rpc.NewDeliveryHandler(uc, nil), ServiceAuthenticator: auth,
+				Authenticator: identStubAuth{}, Delivery: rpc.NewDeliveryHandler(deliverer, nil), ServiceAuthenticator: auth,
 			}))
 			cfg := server.DefaultConfig()
 			cfg.WriteTimeout = 150 * time.Millisecond
 			srv := server.New("", mux, cfg)
-			ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			require.NoError(t, err)
-			go func() { _ = srv.Serve(ln) }()
+			go func() { _ = srv.Serve(listener) }()
 			t.Cleanup(func() { _ = srv.Close() })
 
 			var p http.Protocols
@@ -72,12 +72,12 @@ func TestDeliveryOutlivesServerWriteTimeout(t *testing.T) {
 			} else {
 				p.SetHTTP1(true)
 			}
-			client := corev1connect.NewDeliveryServiceClient(&http.Client{Transport: &http.Transport{Protocols: &p}}, "http://"+ln.Addr().String())
+			client := corev1connect.NewDeliveryServiceClient(&http.Client{Transport: &http.Transport{Protocols: &p}}, "http://"+listener.Addr().String())
 			resp, err := client.DeliverMessage(t.Context(), deliverReq(workerToken, &corev1.DeliverMessageRequest{OrgId: delivOrg, MessageId: delivMsg, Attempt: 1}))
 			require.NoError(t, err)
 			assert.Equal(t, uint32(1), resp.Msg.GetOutcomes().GetSent())
-			assert.False(t, <-uc.canceled, "the delivery ran to completion")
-			left := <-uc.deadline
+			assert.False(t, <-deliverer.canceled, "the delivery ran to completion")
+			left := <-deliverer.deadline
 			assert.Positive(t, left, "the use case always has a deadline")
 			assert.LessOrEqual(t, left, mailq.MaxDeliverCallTimeout)
 		})
