@@ -1,2 +1,0 @@
-- `make launch-check` no longer fails every chart: it counts the minimum of the autoscaler that scales a workload, accepts a declared singleton, and rebuilds the library chart before rendering.
-- `scripts/gitops-bump.sh` and `scripts/verify-images.sh` now act on every service that has a chart. Before, each kept its own list, and image verification skipped `concord-worker`.

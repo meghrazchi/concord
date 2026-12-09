@@ -1,4 +1,0 @@
-- Inbound mail is never accepted unscanned: when ClamAV, the core or the hook itself fails, Stalwart answers `451 4.3.0` and the sender retries. Infected mail is refused (`554 5.7.1`) or quarantined.
-- The MTA hook requires a shared secret of at least 32 bytes, with a previous secret accepted during rotation. Inbound-route webhooks are signed, refuse private and non-HTTPS addresses outside development, and carry HTML with scripts and event handlers removed.
-- The reconciler deletes at most `CONCORD_INBOX_RECONCILE_MAX_DELETES` principals per pass, so an empty or wrong desired state cannot wipe a shard's mailboxes.
-- Logs carry recipient addresses only as a hash of the local part plus the domain, and never message content, tokens or secrets.

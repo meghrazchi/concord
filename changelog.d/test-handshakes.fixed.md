@@ -1,1 +1,0 @@
-- `TestIdempotencyInProgress` could hang CI for ten minutes: its fake signalled with a non-blocking send that was dropped whenever the call arrived before the test waited. The MCP bridge test's stderr sink dropped writes past 64, so its "key never printed" assertion could skip output. A check now refuses non-blocking sends in tests.
