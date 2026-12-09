@@ -23,26 +23,26 @@ const simpleMessage = "From: billing@acme.test\r\nTo: ana@example.org\r\nSubject
 
 func TestAuthRefusedBeforeTLS(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	c, err := smtp.Dial(h.addr(ListenerSubmission))
+	harness := newHarness(t, nil)
+	client, err := smtp.Dial(harness.addr(ListenerSubmission))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Close() })
-	require.NoError(t, c.Hello("client.test"))
+	t.Cleanup(func() { _ = client.Close() })
+	require.NoError(t, client.Hello("client.test"))
 
-	ok, _ := c.Extension("STARTTLS")
+	ok, _ := client.Extension("STARTTLS")
 	assert.True(t, ok, "STARTTLS must be offered on 587")
-	ok, _ = c.Extension("AUTH")
+	ok, _ = client.Extension("AUTH")
 	assert.False(t, ok, "AUTH must not be offered before TLS")
 
-	user, pass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
-	serr := smtpErr(t, c.Auth(sasl.NewPlainClient("", user, pass)))
+	user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	serr := smtpErr(t, client.Auth(sasl.NewPlainClient("", user, pass)))
 	assert.Equal(t, 530, serr.Code)
 	assert.Equal(t, smtp.EnhancedCode{5, 7, 0}, serr.EnhancedCode)
 
 	// No relaying without AUTH (open relay check).
-	serr = smtpErr(t, c.Mail("billing@acme.test", nil))
+	serr = smtpErr(t, client.Mail("billing@acme.test", nil))
 	assert.Equal(t, 530, serr.Code)
-	assert.Zero(t, h.core.authCalls)
+	assert.Zero(t, harness.core.authCalls)
 }
 
 func TestHappyPaths(t *testing.T) {
@@ -59,33 +59,33 @@ func TestHappyPaths(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, nil)
-			user, pass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
-			c := tt.dial(h, t)
-			_, isTLS := c.TLSConnectionState()
+			harness := newHarness(t, nil)
+			user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+			client := tt.dial(harness, t)
+			_, isTLS := client.TLSConnectionState()
 			require.True(t, isTLS)
-			ok, mechs := c.Extension("AUTH")
+			ok, mechs := client.Extension("AUTH")
 			require.True(t, ok)
 			assert.Equal(t, "PLAIN LOGIN", mechs)
-			size, ok := c.MaxMessageSize()
+			size, ok := client.MaxMessageSize()
 			require.True(t, ok)
 			assert.Equal(t, DefaultMaxMessageBytes, size)
-			require.NoError(t, c.Auth(tt.mech(user, pass)))
+			require.NoError(t, client.Auth(tt.mech(user, pass)))
 
-			resp, err := send(t, c, []string{"ana@example.org", "bo@example.org"}, simpleMessage)
+			resp, err := send(t, client, []string{"ana@example.org", "bo@example.org"}, simpleMessage)
 			require.NoError(t, err)
 			assert.Equal(t, "2.0.0 Queued as msg_test1", resp.StatusText)
 
-			sub := h.core.wait(t)
+			sub := harness.core.wait(t)
 			assert.True(t, sub.clean)
 			assert.Equal(t, user+"_"+pass, sub.key, "the rebuilt key is forwarded as bearer")
 			assert.Equal(t, "billing@acme.test", sub.env.GetMailFrom())
 			assert.Equal(t, []string{"ana@example.org", "bo@example.org"}, sub.env.GetRcptTo())
 			assert.Equal(t, corev1.Stream_STREAM_UNSPECIFIED, sub.env.GetStream())
 			assert.Equal(t, simpleMessage, string(sub.data))
-			require.NoError(t, c.Quit())
-			assert.NotContains(t, h.logs.String(), pass, "the secret must never be logged")
-			assert.NotContains(t, h.logs.String(), "ana@example.org", "addresses must never be logged")
+			require.NoError(t, client.Quit())
+			assert.NotContains(t, harness.logs.String(), pass, "the secret must never be logged")
+			assert.NotContains(t, harness.logs.String(), "ana@example.org", "addresses must never be logged")
 		})
 	}
 }
@@ -143,10 +143,10 @@ func TestAuthRefusals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, nil)
-			h.core.setAuthErr(tt.authErr)
-			user, pass := tt.creds(t, h)
-			c := h.dialTLS(t)
+			harness := newHarness(t, nil)
+			harness.core.setAuthErr(tt.authErr)
+			user, pass := tt.creds(t, harness)
+			c := harness.dialTLS(t)
 			var client sasl.Client
 			if identity, u, ok := strings.Cut(user, "\x00"); ok {
 				client = sasl.NewPlainClient(identity, u, pass)
@@ -155,7 +155,7 @@ func TestAuthRefusals(t *testing.T) {
 			}
 			serr := smtpErr(t, c.Auth(client))
 			assert.Equal(t, tt.wantCode, serr.Code)
-			assert.Equal(t, tt.coreCalls, h.core.authCalls)
+			assert.Equal(t, tt.coreCalls, harness.core.authCalls)
 			serr = smtpErr(t, c.Mail("billing@acme.test", nil))
 			assert.Equal(t, 530, serr.Code, "a refused AUTH leaves the session unauthenticated")
 		})
@@ -181,47 +181,47 @@ func TestAuthMechanismAndExchangeErrors(t *testing.T) {
 
 func TestLockout(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	user, pass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	harness := newHarness(t, nil)
+	user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
 	bad := strings.Repeat("a", authn.SecretLen)
 	for range 5 {
-		c := h.dialTLS(t)
+		c := harness.dialTLS(t)
 		assert.Equal(t, 535, smtpErr(t, c.Auth(sasl.NewPlainClient("", user, bad))).Code)
 	}
 	// Locked: even the right password is refused with a temporary reply on a
 	// new connection from the same address.
-	c2 := h.dialTLS(t)
+	c2 := harness.dialTLS(t)
 	serr := smtpErr(t, c2.Auth(sasl.NewPlainClient("", user, pass)))
 	assert.Equal(t, 454, serr.Code)
 	assert.Equal(t, smtp.EnhancedCode{4, 7, 0}, serr.EnhancedCode)
 
-	h.clock.Advance(15*60e9 + 1)
-	c3 := h.dialTLS(t)
+	harness.clock.Advance(15*60e9 + 1)
+	c3 := harness.dialTLS(t)
 	require.NoError(t, c3.Auth(sasl.NewPlainClient("", user, pass)))
 }
 
 func TestEnvelopeChecks(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(o *Options) { o.MaxMessagesPerConn = 1 })
-	c := h.authedClient(t)
+	harness := newHarness(t, func(o *Options) { o.MaxMessagesPerConn = 1 })
+	client := harness.authedClient(t)
 
-	assert.Equal(t, 550, smtpErr(t, c.Mail("", nil)).Code, "null sender")
-	assert.Equal(t, 501, smtpErr(t, c.Mail("no-at-sign", nil)).Code)
-	require.NoError(t, c.Mail("billing@acme.test", nil))
-	assert.Equal(t, 501, smtpErr(t, c.Rcpt("no-at-sign", nil)).Code)
+	assert.Equal(t, 550, smtpErr(t, client.Mail("", nil)).Code, "null sender")
+	assert.Equal(t, 501, smtpErr(t, client.Mail("no-at-sign", nil)).Code)
+	require.NoError(t, client.Mail("billing@acme.test", nil))
+	assert.Equal(t, 501, smtpErr(t, client.Rcpt("no-at-sign", nil)).Code)
 	for i := range DefaultMaxRecipients {
-		require.NoError(t, c.Rcpt(fmt.Sprintf("r%d@example.org", i), nil))
+		require.NoError(t, client.Rcpt(fmt.Sprintf("r%d@example.org", i), nil))
 	}
-	serr := smtpErr(t, c.Rcpt("one-too-many@example.org", nil))
+	serr := smtpErr(t, client.Rcpt("one-too-many@example.org", nil))
 	assert.Equal(t, 452, serr.Code)
-	w, err := c.Data()
+	w, err := client.Data()
 	require.NoError(t, err)
 	_, err = w.Write([]byte(simpleMessage))
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
-	assert.Len(t, h.core.wait(t).env.GetRcptTo(), DefaultMaxRecipients)
+	assert.Len(t, harness.core.wait(t).env.GetRcptTo(), DefaultMaxRecipients)
 
-	serr = smtpErr(t, c.Mail("billing@acme.test", nil))
+	serr = smtpErr(t, client.Mail("billing@acme.test", nil))
 	assert.Equal(t, 421, serr.Code, "messages per connection are capped")
 }
 
@@ -244,25 +244,25 @@ func TestSmugglingVectors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, nil)
-			r := h.startData(t)
+			harness := newHarness(t, nil)
+			client := harness.startData(t)
 			payload := tt.data
 			if !strings.HasSuffix(payload, "\r\n.\r\n") {
 				payload += "\r\n.\r\n"
 			}
-			r.write(t, []byte(payload))
-			code, msg := r.read(t)
+			client.write(t, []byte(payload))
+			code, msg := client.read(t)
 			assert.Equal(t, 550, code)
 			assert.True(t, strings.HasPrefix(msg, "5.6.0"), msg)
 			// Exactly one reply: the smuggled commands were consumed as data,
 			// so the next reply is HELP's own (no 250 of a smuggled MAIL).
-			code, _ = r.cmd(t, "HELP")
+			code, _ = client.cmd(t, "HELP")
 			assert.Equal(t, 502, code)
-			code, _ = r.cmd(t, "QUIT")
+			code, _ = client.cmd(t, "QUIT")
 			assert.Equal(t, 221, code)
-			_, err := r.tp.ReadLine()
+			_, err := client.tp.ReadLine()
 			require.ErrorIs(t, err, io.EOF)
-			assert.Zero(t, h.core.cleanSubmissions(), "nothing may reach the core")
+			assert.Zero(t, harness.core.cleanSubmissions(), "nothing may reach the core")
 		})
 	}
 }
@@ -284,8 +284,8 @@ func TestBareLineEndingAbortsOpenStream(t *testing.T) {
 
 func TestStreamingInChunks(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	c := h.authedClient(t)
+	harness := newHarness(t, nil)
+	c := harness.authedClient(t)
 	line := strings.Repeat("x", 998) + "\r\n"
 	var b strings.Builder
 	b.WriteString("Subject: large\r\nX-Concord-Stream: Marketing\r\nX-Concord-Idempotency-Key: order-1042\r\n\r\n")
@@ -296,7 +296,7 @@ func TestStreamingInChunks(t *testing.T) {
 	body := b.String()
 	_, err := send(t, c, []string{"ana@example.org"}, body)
 	require.NoError(t, err)
-	sub := h.core.wait(t)
+	sub := harness.core.wait(t)
 	require.True(t, sub.clean)
 	assert.Equal(t, body, string(sub.data))
 	require.Len(t, sub.chunks, 3)
@@ -313,8 +313,8 @@ func TestStreamingInChunks(t *testing.T) {
 
 func TestExactChunkMultiple(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	c := h.authedClient(t)
+	harness := newHarness(t, nil)
+	c := harness.authedClient(t)
 	head := "Subject: exact\r\n\r\n"
 	line := strings.Repeat("y", 62) + "\r\n"
 	var b strings.Builder
@@ -326,15 +326,15 @@ func TestExactChunkMultiple(t *testing.T) {
 	require.Equal(t, ChunkSize, b.Len())
 	_, err := send(t, c, []string{"ana@example.org"}, b.String())
 	require.NoError(t, err)
-	sub := h.core.wait(t)
+	sub := harness.core.wait(t)
 	assert.Equal(t, []int{ChunkSize}, sub.chunks)
 }
 
 func TestSizeLimit(t *testing.T) {
 	t.Parallel()
 	const limit = 64 << 10
-	h := newHarness(t, func(o *Options) { o.MaxMessageBytes = limit })
-	c := h.authedClient(t)
+	harness := newHarness(t, func(o *Options) { o.MaxMessageBytes = limit })
+	c := harness.authedClient(t)
 	size, ok := c.MaxMessageSize()
 	require.True(t, ok)
 	assert.Equal(t, limit, size)
@@ -347,7 +347,7 @@ func TestSizeLimit(t *testing.T) {
 	serr = smtpErr(t, err)
 	assert.Equal(t, 552, serr.Code)
 	assert.Equal(t, smtp.EnhancedCode{5, 3, 4}, serr.EnhancedCode)
-	assert.Zero(t, h.core.cleanSubmissions())
+	assert.Zero(t, harness.core.cleanSubmissions())
 }
 
 func TestHeaderSectionTooLarge(t *testing.T) {
@@ -385,8 +385,8 @@ func TestControlHeaders(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t, nil)
-			c := h.authedClient(t)
+			harness := newHarness(t, nil)
+			c := harness.authedClient(t)
 			msg := message(tt.headers, "body\r\n")
 			if tt.noMessage && tt.wantCode == 250 {
 				msg = strings.ReplaceAll(tt.headers, "\n", "\r\n")
@@ -394,11 +394,11 @@ func TestControlHeaders(t *testing.T) {
 			_, err := send(t, c, []string{"ana@example.org"}, msg)
 			if tt.wantCode != 250 {
 				assert.Equal(t, tt.wantCode, smtpErr(t, err).Code)
-				assert.Empty(t, h.core.submissions())
+				assert.Empty(t, harness.core.submissions())
 				return
 			}
 			require.NoError(t, err)
-			sub := h.core.wait(t)
+			sub := harness.core.wait(t)
 			assert.Equal(t, tt.wantKey, sub.env.GetIdempotencyKey())
 			assert.Equal(t, tt.wantStrm, sub.env.GetStream())
 			assert.Equal(t, msg, string(sub.data))
@@ -494,9 +494,9 @@ func TestQueuedWithoutMessageID(t *testing.T) {
 
 func TestBDATIsScanned(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	user, pass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
-	r := h.raw(t)
+	harness := newHarness(t, nil)
+	user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	r := harness.raw(t)
 	r.auth(t, user, pass)
 	code, _ := r.cmd(t, "MAIL FROM:<billing@acme.test>")
 	require.Equal(t, 250, code)
@@ -506,22 +506,22 @@ func TestBDATIsScanned(t *testing.T) {
 	r.write(t, []byte(fmt.Sprintf("BDAT %d LAST\r\n%s", len(chunk), chunk)))
 	code, _ = r.read(t)
 	assert.Equal(t, 550, code)
-	assert.Zero(t, h.core.cleanSubmissions())
+	assert.Zero(t, harness.core.cleanSubmissions())
 }
 
 func TestShutdownDrainsSessions(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, nil)
-	idle := h.raw(t)
-	busy := h.startData(t)
+	harness := newHarness(t, nil)
+	idle := harness.raw(t)
+	busy := harness.startData(t)
 	head := []byte("Subject: drain\r\n\r\n")
 	busy.write(t, head)
 	filler := bytes.Repeat([]byte(strings.Repeat("d", 62)+"\r\n"), ChunkSize/64+1)
 	busy.write(t, filler)
-	<-h.core.firstChunk // the DATA transfer is in progress at the core
+	<-harness.core.firstChunk // the DATA transfer is in progress at the core
 
 	done := make(chan error, 1)
-	go func() { done <- h.srv.Shutdown(context.WithoutCancel(t.Context())) }()
+	go func() { done <- harness.srv.Shutdown(context.WithoutCancel(t.Context())) }()
 
 	code, msg := idle.read(t)
 	assert.Equal(t, 421, code, "idle sessions are told to go away: %s", msg)
@@ -529,13 +529,13 @@ func TestShutdownDrainsSessions(t *testing.T) {
 	busy.write(t, []byte("tail\r\n.\r\n"))
 	code, _ = busy.read(t)
 	assert.Equal(t, 250, code, "the DATA transfer in progress completes")
-	sub := h.core.wait(t)
+	sub := harness.core.wait(t)
 	assert.True(t, sub.clean)
 	assert.Equal(t, string(head)+string(filler)+"tail\r\n", string(sub.data))
 	code, _ = busy.read(t)
 	assert.Equal(t, 421, code, "after DATA the session is closed")
 	require.NoError(t, <-done)
-	require.Error(t, h.srv.Ready(t.Context()))
+	require.Error(t, harness.srv.Ready(t.Context()))
 }
 
 func TestShutdownForcedWhenBudgetEnds(t *testing.T) {

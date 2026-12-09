@@ -45,22 +45,22 @@ func Payload(ev model.OrgEvent) ([]byte, error) {
 // reports false for events without a documented webhook (rejected,
 // suppressed). The event keeps its ID, so a receiver can match a delivery to
 // GET /v1/messages/{id}/events.
-func MessageEvent(e *model.Event) (model.OrgEvent, bool) {
-	t, ok := model.WebhookEventFor(e.Type)
+func MessageEvent(event *model.Event) (model.OrgEvent, bool) {
+	eventType, ok := model.WebhookEventFor(event.Type)
 	if !ok {
 		return model.OrgEvent{}, false
 	}
-	data := map[string]any{"message_id": string(e.MessageID)}
-	if e.Recipient != "" {
-		data["recipient"] = e.Recipient
+	data := map[string]any{"message_id": string(event.MessageID)}
+	if event.Recipient != "" {
+		data["recipient"] = event.Recipient
 	}
-	if e.SMTPCode != 0 {
-		data["smtp_code"] = e.SMTPCode
+	if event.SMTPCode != 0 {
+		data["smtp_code"] = event.SMTPCode
 	}
-	if e.Detail != "" {
-		data["detail"] = e.Detail
+	if event.Detail != "" {
+		data["detail"] = event.Detail
 	}
-	return model.OrgEvent{ID: e.ID, Type: t, OccurredAt: e.OccurredAt, Data: data}, true
+	return model.OrgEvent{ID: event.ID, Type: eventType, OccurredAt: event.OccurredAt, Data: data}, true
 }
 
 // Fanout turns organization events into webhook deliveries, one per
@@ -167,28 +167,28 @@ func eventTypes(events []model.OrgEvent) ([]model.WebhookEventType, error) {
 	return types, nil
 }
 
-// deliveries appends to batch one delivery of ev per endpoint subscribed to
+// deliveries appends to batch one delivery of event per endpoint subscribed to
 // it.
-func (f *Fanout) deliveries(batch []model.WebhookDelivery, orgID model.OrgID, ev *model.OrgEvent, endpoints []model.WebhookEndpoint) ([]model.WebhookDelivery, error) {
+func (f *Fanout) deliveries(batch []model.WebhookDelivery, orgID model.OrgID, event *model.OrgEvent, endpoints []model.WebhookEndpoint) ([]model.WebhookDelivery, error) {
 	now := f.clock.Now()
 	var body []byte
 	for j := range endpoints {
-		if !endpoints[j].Subscribed(ev.Type) {
+		if !endpoints[j].Subscribed(event.Type) {
 			continue
 		}
 		if body == nil {
 			var err error
-			if body, err = Payload(*ev); err != nil {
+			if body, err = Payload(*event); err != nil {
 				return nil, err
 			}
 		}
-		u, err := f.ids.NewUUID()
+		deliveryUUID, err := f.ids.NewUUID()
 		if err != nil {
 			return nil, fmt.Errorf("webhook: delivery id: %w", err)
 		}
 		batch = append(batch, model.WebhookDelivery{
-			ID: model.NewWebhookDeliveryID(u), OrgID: orgID, EndpointID: endpoints[j].ID, EventID: ev.ID,
-			EventType: ev.Type, Payload: body, Status: model.WebhookPending, CreatedAt: now, NextRetryAt: now,
+			ID: model.NewWebhookDeliveryID(deliveryUUID), OrgID: orgID, EndpointID: endpoints[j].ID, EventID: event.ID,
+			EventType: event.Type, Payload: body, Status: model.WebhookPending, CreatedAt: now, NextRetryAt: now,
 		})
 	}
 	return batch, nil

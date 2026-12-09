@@ -118,13 +118,13 @@ func requestID(next http.Handler) http.Handler {
 func accessLog(log *slog.Logger, now func() time.Time, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := now()
-		sw := &statusWriter{ResponseWriter: w}
-		next.ServeHTTP(sw, r)
+		writer := &statusWriter{ResponseWriter: w}
+		next.ServeHTTP(writer, r)
 		route := ""
 		if rh, ok := r.Context().Value(ctxRoute).(*routeHolder); ok {
 			route = rh.pattern
 		}
-		status := sw.status
+		status := writer.status
 		if status == 0 {
 			status = http.StatusOK
 		}
@@ -132,7 +132,7 @@ func accessLog(log *slog.Logger, now func() time.Time, next http.Handler) http.H
 			"method", r.Method,
 			"route", route,
 			"status", status,
-			"bytes", sw.bytes,
+			"bytes", writer.bytes,
 			"duration_ms", now().Sub(start).Milliseconds(),
 			"request_id", requestIDFrom(r.Context()),
 		)
@@ -185,20 +185,20 @@ func rateLimit(cfg RateLimit, now func() time.Time, next http.Handler) http.Hand
 	perIP := newLimiter(RateLimit{Rate: cfg.Rate * ipBurstFactor, Burst: cfg.Burst * ipBurstFactor}, now)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ipDec := perIP.allow("ip:" + remoteHost(r))
-		d := ipDec
+		decision := ipDec
 		if ipDec.allowed {
 			if key, ok := credentialKey(r); ok {
-				d = perKey.allow(key)
+				decision = perKey.allow(key)
 			} else {
-				d = perKey.allow("ip:" + remoteHost(r))
+				decision = perKey.allow("ip:" + remoteHost(r))
 			}
 		}
 		h := w.Header()
-		h.Set("RateLimit-Limit", strconv.Itoa(d.limit))
-		h.Set("RateLimit-Remaining", strconv.Itoa(d.remaining))
-		h.Set("RateLimit-Reset", strconv.Itoa(d.resetSecs))
-		if !d.allowed {
-			writeProblem(w, r, 0, reason.RateLimited, "Too many requests; slow down.", "", d.retryAfter)
+		h.Set("RateLimit-Limit", strconv.Itoa(decision.limit))
+		h.Set("RateLimit-Remaining", strconv.Itoa(decision.remaining))
+		h.Set("RateLimit-Reset", strconv.Itoa(decision.resetSecs))
+		if !decision.allowed {
+			writeProblem(w, r, 0, reason.RateLimited, "Too many requests; slow down.", "", decision.retryAfter)
 			return
 		}
 		next.ServeHTTP(w, r)

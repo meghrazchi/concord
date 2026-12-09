@@ -41,7 +41,7 @@ func (s *Store) InTenantTx(ctx context.Context, orgID model.OrgID, fn func(ctx c
 // clone returns a deep copy of the tables. Values that hold slices are
 // copied too, because some writes (AppendEvents) update them in place.
 func (st *state) clone() *state {
-	c := &state{
+	snapshot := &state{
 		orgs:         maps.Clone(st.orgs),
 		slugs:        maps.Clone(st.slugs),
 		creds:        maps.Clone(st.creds),
@@ -74,36 +74,36 @@ func (st *state) clone() *state {
 		inbox:           st.inbox.clone(),
 	}
 	for k := range st.dnsConns {
-		c.dnsConns[k] = cloneDNSConnection(st.dnsConns[k])
+		snapshot.dnsConns[k] = cloneDNSConnection(st.dnsConns[k])
 	}
 	for k := range st.whEndpoints {
-		c.whEndpoints[k] = cloneEndpoint(st.whEndpoints[k])
+		snapshot.whEndpoints[k] = cloneEndpoint(st.whEndpoints[k])
 	}
 	for k := range st.whDeliveries {
-		c.whDeliveries[k] = cloneDelivery(st.whDeliveries[k])
+		snapshot.whDeliveries[k] = cloneDelivery(st.whDeliveries[k])
 	}
 	for k := range st.creds {
-		c.creds[k] = cloneCredential(st.creds[k])
+		snapshot.creds[k] = cloneCredential(st.creds[k])
 	}
 	for k, v := range st.dnsChecks {
-		c.dnsChecks[k] = cloneChecks(v)
+		snapshot.dnsChecks[k] = cloneChecks(v)
 	}
 	for k, v := range st.dkimKeys {
-		c.dkimKeys[k] = cloneDKIMKeys(v)
+		snapshot.dkimKeys[k] = cloneDKIMKeys(v)
 	}
 	for k := range st.messages {
-		c.messages[k] = cloneMessage(st.messages[k])
+		snapshot.messages[k] = cloneMessage(st.messages[k])
 	}
 	for k, v := range st.events {
-		c.events[k] = slices.Clone(v)
+		snapshot.events[k] = slices.Clone(v)
 	}
 	for k := range st.idem {
 		rec := st.idem[k]
 		rec.Response = slices.Clone(rec.Response)
-		c.idem[k] = rec
+		snapshot.idem[k] = rec
 	}
 	for k, v := range st.auditBy {
-		c.auditBy[k] = slices.Clone(v)
+		snapshot.auditBy[k] = slices.Clone(v)
 	}
-	return c
+	return snapshot
 }

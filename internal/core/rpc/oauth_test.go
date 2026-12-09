@@ -98,9 +98,9 @@ func pkceChallenge(v string) string {
 func (e oauthEnv) tokens(t *testing.T) *corev1.ExchangeTokenResponse {
 	t.Helper()
 	ctx := t.Context()
-	cl := &corev1.ClientInfo{Ip: "192.0.2.1", RequestId: "req-1"}
+	clientInfo := &corev1.ClientInfo{Ip: "192.0.2.1", RequestId: "req-1"}
 	reg, err := e.oauth.RegisterClient(ctx, withToken(&corev1.RegisterClientRequest{
-		Client: cl, ClientName: "Agent", RedirectUris: []string{oauthRedirect}, TokenEndpointAuthMethod: "none",
+		Client: clientInfo, ClientName: "Agent", RedirectUris: []string{oauthRedirect}, TokenEndpointAuthMethod: "none",
 	}, consoleToken))
 	require.NoError(t, err)
 	clientID := reg.Msg.GetClient().GetId()
@@ -108,7 +108,7 @@ func (e oauthEnv) tokens(t *testing.T) *corev1.ExchangeTokenResponse {
 		ClientId: clientID, RedirectUri: "http://127.0.0.1:50000/callback", ResponseType: "code",
 		CodeChallenge: pkceChallenge(oauthVerifier), CodeChallengeMethod: "S256", Scope: "send:tx dns:read", Resource: oauthResource,
 	}
-	start, err := e.oauth.StartAuthorization(ctx, withToken(&corev1.StartAuthorizationRequest{Client: cl, SessionToken: "sess", Request: areq}, consoleToken))
+	start, err := e.oauth.StartAuthorization(ctx, withToken(&corev1.StartAuthorizationRequest{Client: clientInfo, SessionToken: "sess", Request: areq}, consoleToken))
 	require.NoError(t, err)
 	assert.Equal(t, "Agent", start.Msg.GetClient().GetName())
 	assert.Equal(t, "ann@example.test", start.Msg.GetUserEmail())
@@ -117,12 +117,12 @@ func (e oauthEnv) tokens(t *testing.T) *corev1.ExchangeTokenResponse {
 	assert.Equal(t, []string{"send:tx", "dns:read"}, start.Msg.GetOrganizations()[0].GetGrantableScopes())
 
 	auth, err := e.oauth.Authorize(ctx, withToken(&corev1.AuthorizeRequest{
-		Client: cl, SessionToken: "sess", Request: areq, OrgId: string(e.org), Scopes: []string{"send:tx"},
+		Client: clientInfo, SessionToken: "sess", Request: areq, OrgId: string(e.org), Scopes: []string{"send:tx"},
 	}, consoleToken))
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:50000/callback", auth.Msg.GetRedirectUri())
 	tok, err := e.oauth.ExchangeToken(ctx, withToken(&corev1.ExchangeTokenRequest{
-		Client: cl, GrantType: "authorization_code", ClientId: clientID, Code: auth.Msg.GetCode(),
+		Client: clientInfo, GrantType: "authorization_code", ClientId: clientID, Code: auth.Msg.GetCode(),
 		RedirectUri: "http://127.0.0.1:50000/callback", CodeVerifier: oauthVerifier, Resource: oauthResource,
 	}, consoleToken))
 	require.NoError(t, err)
@@ -154,13 +154,13 @@ func (e oauthEnv) authenticate(ctx context.Context, token, resource string) (*co
 
 func TestOAuthServiceFlow(t *testing.T) {
 	t.Parallel()
-	e := newOAuthEnv(t, true)
+	env := newOAuthEnv(t, true)
 	ctx := t.Context()
-	tok := e.tokens(t)
+	tok := env.tokens(t)
 
-	p, err := e.authenticate(ctx, tok.GetAccessToken(), oauthResource)
+	p, err := env.authenticate(ctx, tok.GetAccessToken(), oauthResource)
 	require.NoError(t, err)
-	assert.Equal(t, string(e.org), p.GetOrgId())
+	assert.Equal(t, string(env.org), p.GetOrgId())
 	assert.Empty(t, p.GetCredentialId())
 	assert.NotEmpty(t, p.GetGrantId())
 	assert.Equal(t, "usr_01JE5Z3W3Q8V7K2N4M6P8R0T2A", p.GetUserId())
@@ -168,53 +168,53 @@ func TestOAuthServiceFlow(t *testing.T) {
 	assert.Equal(t, []string{"send:tx"}, p.GetScopes())
 
 	for name, resource := range map[string]string{"no audience": "", "other audience": "https://api.example.test/"} {
-		_, err = e.authenticate(ctx, tok.GetAccessToken(), resource)
+		_, err = env.authenticate(ctx, tok.GetAccessToken(), resource)
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), name)
 	}
-	_, err = e.authenticate(ctx, tok.GetRefreshToken(), oauthResource)
+	_, err = env.authenticate(ctx, tok.GetRefreshToken(), oauthResource)
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "a refresh token is not a bearer token")
 
-	grants, err := e.oauth.ListGrants(ctx, withToken(&corev1.ListGrantsRequest{SessionToken: "sess"}, consoleToken))
+	grants, err := env.oauth.ListGrants(ctx, withToken(&corev1.ListGrantsRequest{SessionToken: "sess"}, consoleToken))
 	require.NoError(t, err)
-	_, err = e.oauth.RevokeToken(ctx, withToken(&corev1.RevokeTokenRequest{ClientId: grants.Msg.GetGrants()[0].GetClientId(), Token: tok.GetAccessToken()}, consoleToken))
+	_, err = env.oauth.RevokeToken(ctx, withToken(&corev1.RevokeTokenRequest{ClientId: grants.Msg.GetGrants()[0].GetClientId(), Token: tok.GetAccessToken()}, consoleToken))
 	require.NoError(t, err)
-	_, err = e.authenticate(ctx, tok.GetAccessToken(), oauthResource)
+	_, err = env.authenticate(ctx, tok.GetAccessToken(), oauthResource)
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
-	_, err = e.oauth.RevokeGrant(ctx, withToken(&corev1.RevokeGrantRequest{SessionToken: "sess", GrantId: grants.Msg.GetGrants()[0].GetId()}, consoleToken))
+	_, err = env.oauth.RevokeGrant(ctx, withToken(&corev1.RevokeGrantRequest{SessionToken: "sess", GrantId: grants.Msg.GetGrants()[0].GetId()}, consoleToken))
 	require.NoError(t, err)
-	_, err = e.oauth.RevokeGrant(ctx, withToken(&corev1.RevokeGrantRequest{SessionToken: "sess", GrantId: "ogr_nope"}, consoleToken))
+	_, err = env.oauth.RevokeGrant(ctx, withToken(&corev1.RevokeGrantRequest{SessionToken: "sess", GrantId: "ogr_nope"}, consoleToken))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }
 
 func TestOAuthServiceErrorsCarryTheOAuthCode(t *testing.T) {
 	t.Parallel()
-	e := newOAuthEnv(t, true)
-	_, err := e.oauth.ExchangeToken(t.Context(), withToken(&corev1.ExchangeTokenRequest{GrantType: "password", ClientId: "ocl_nope"}, consoleToken))
+	env := newOAuthEnv(t, true)
+	_, err := env.oauth.ExchangeToken(t.Context(), withToken(&corev1.ExchangeTokenRequest{GrantType: "password", ClientId: "ocl_nope"}, consoleToken))
 	r, meta, ok := reason.FromError(err)
 	require.True(t, ok)
 	assert.Equal(t, reason.Unauthenticated, r)
 	assert.Equal(t, oauth.ErrInvalidClient, meta[oauth.MetaError])
 	assert.Equal(t, "false", meta[oauth.MetaRedirect])
 
-	_, err = e.oauth.StartAuthorization(t.Context(), withToken(&corev1.StartAuthorizationRequest{SessionToken: "sess", Request: &corev1.AuthorizationRequest{}}, consoleToken))
+	_, err = env.oauth.StartAuthorization(t.Context(), withToken(&corev1.StartAuthorizationRequest{SessionToken: "sess", Request: &corev1.AuthorizationRequest{}}, consoleToken))
 	_, meta, ok = reason.FromError(err)
 	require.True(t, ok)
 	assert.Equal(t, oauth.ErrInvalidRequest, meta[oauth.MetaError])
 	for name, call := range map[string]func() error{
 		"register": func() error {
-			_, err := e.oauth.RegisterClient(t.Context(), withToken(&corev1.RegisterClientRequest{}, consoleToken))
+			_, err := env.oauth.RegisterClient(t.Context(), withToken(&corev1.RegisterClientRequest{}, consoleToken))
 			return err
 		},
 		"authorize": func() error {
-			_, err := e.oauth.Authorize(t.Context(), withToken(&corev1.AuthorizeRequest{}, consoleToken))
+			_, err := env.oauth.Authorize(t.Context(), withToken(&corev1.AuthorizeRequest{}, consoleToken))
 			return err
 		},
 		"revoke": func() error {
-			_, err := e.oauth.RevokeToken(t.Context(), withToken(&corev1.RevokeTokenRequest{}, consoleToken))
+			_, err := env.oauth.RevokeToken(t.Context(), withToken(&corev1.RevokeTokenRequest{}, consoleToken))
 			return err
 		},
 		"list": func() error {
-			_, err := e.oauth.ListGrants(t.Context(), withToken(&corev1.ListGrantsRequest{}, consoleToken))
+			_, err := env.oauth.ListGrants(t.Context(), withToken(&corev1.ListGrantsRequest{}, consoleToken))
 			return err
 		},
 	} {
@@ -232,40 +232,40 @@ func TestOAuthServiceAuthentication(t *testing.T) {
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), name)
 	}
 	ctx := rpc.WithServicePrincipal(t.Context(), rpc.ServicePrincipal{Name: rpc.WorkerService})
-	h := rpc.NewOAuthHandler(nil, nil)
+	handler := rpc.NewOAuthHandler(nil, nil)
 	for name, call := range map[string]func() error{
 		"register": func() error {
-			_, err := h.RegisterClient(ctx, connect.NewRequest(&corev1.RegisterClientRequest{}))
+			_, err := handler.RegisterClient(ctx, connect.NewRequest(&corev1.RegisterClientRequest{}))
 			return err
 		},
 		"start": func() error {
-			_, err := h.StartAuthorization(ctx, connect.NewRequest(&corev1.StartAuthorizationRequest{}))
+			_, err := handler.StartAuthorization(ctx, connect.NewRequest(&corev1.StartAuthorizationRequest{}))
 			return err
 		},
 		"authorize": func() error {
-			_, err := h.Authorize(ctx, connect.NewRequest(&corev1.AuthorizeRequest{}))
+			_, err := handler.Authorize(ctx, connect.NewRequest(&corev1.AuthorizeRequest{}))
 			return err
 		},
 		"token": func() error {
-			_, err := h.ExchangeToken(ctx, connect.NewRequest(&corev1.ExchangeTokenRequest{}))
+			_, err := handler.ExchangeToken(ctx, connect.NewRequest(&corev1.ExchangeTokenRequest{}))
 			return err
 		},
 		"revoke": func() error {
-			_, err := h.RevokeToken(ctx, connect.NewRequest(&corev1.RevokeTokenRequest{}))
+			_, err := handler.RevokeToken(ctx, connect.NewRequest(&corev1.RevokeTokenRequest{}))
 			return err
 		},
 		"list": func() error {
-			_, err := h.ListGrants(ctx, connect.NewRequest(&corev1.ListGrantsRequest{}))
+			_, err := handler.ListGrants(ctx, connect.NewRequest(&corev1.ListGrantsRequest{}))
 			return err
 		},
 		"revoke grant": func() error {
-			_, err := h.RevokeGrant(ctx, connect.NewRequest(&corev1.RevokeGrantRequest{}))
+			_, err := handler.RevokeGrant(ctx, connect.NewRequest(&corev1.RevokeGrantRequest{}))
 			return err
 		},
 	} {
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(call()), name)
 	}
-	require.Error(t, rpc.Mount(http.NewServeMux(), rpc.Services{Authenticator: tenantAuth{}, OAuth: h}))
+	require.Error(t, rpc.Mount(http.NewServeMux(), rpc.Services{Authenticator: tenantAuth{}, OAuth: handler}))
 
 	off := newOAuthEnv(t, false)
 	tok := off.tokens(t)

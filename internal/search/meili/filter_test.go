@@ -96,10 +96,10 @@ func TestScopeFilter(t *testing.T) {
 // filterTokens splits a Meilisearch filter into tokens, decoding string
 // literals the way Meilisearch does (\" and \\). It fails on an
 // unterminated literal.
-func filterTokens(f string) ([]string, error) {
+func filterTokens(filter string) ([]string, error) {
 	var toks []string
-	for i := 0; i < len(f); {
-		c := f[i]
+	for i := 0; i < len(filter); {
+		c := filter[i]
 		switch c {
 		case ' ':
 			i++
@@ -109,23 +109,23 @@ func filterTokens(f string) ([]string, error) {
 		case '"':
 			var b strings.Builder
 			j := i + 1
-			for ; j < len(f) && f[j] != '"'; j++ {
-				if f[j] == '\\' && j+1 < len(f) {
+			for ; j < len(filter) && filter[j] != '"'; j++ {
+				if filter[j] == '\\' && j+1 < len(filter) {
 					j++
 				}
-				b.WriteByte(f[j])
+				b.WriteByte(filter[j])
 			}
-			if j >= len(f) {
+			if j >= len(filter) {
 				return nil, fmt.Errorf("unterminated literal at %d", i)
 			}
 			toks = append(toks, "STR")
 			i = j + 1
 		default:
 			j := i
-			for j < len(f) && !strings.ContainsRune(` ()[],"`, rune(f[j])) {
+			for j < len(filter) && !strings.ContainsRune(` ()[],"`, rune(filter[j])) {
 				j++
 			}
-			toks = append(toks, f[i:j])
+			toks = append(toks, filter[i:j])
 			i = j
 		}
 	}
@@ -138,16 +138,16 @@ var filterWords = append(slices.Clone(search.FilterableAttributes),
 // checkFilter asserts that a compiled filter is the scope, AND-ed with one
 // parenthesised group, and that every token is a known attribute,
 // operator, number or string literal: nothing a user typed became syntax.
-func checkFilter(t *testing.T, scope, f string) {
+func checkFilter(t *testing.T, scope, filter string) {
 	t.Helper()
-	if f == scope {
+	if filter == scope {
 		return
 	}
 	prefix := "(" + scope + ") AND ("
-	require.True(t, strings.HasPrefix(f, prefix), f)
-	require.True(t, strings.HasSuffix(f, ")"), f)
-	toks, err := filterTokens(f[len(prefix) : len(f)-1])
-	require.NoError(t, err, f)
+	require.True(t, strings.HasPrefix(filter, prefix), filter)
+	require.True(t, strings.HasSuffix(filter, ")"), filter)
+	toks, err := filterTokens(filter[len(prefix) : len(filter)-1])
+	require.NoError(t, err, filter)
 	depth := 0
 	for _, tok := range toks {
 		switch {
@@ -155,14 +155,14 @@ func checkFilter(t *testing.T, scope, f string) {
 			depth++
 		case tok == ")":
 			depth--
-			require.GreaterOrEqual(t, depth, 0, "user filter closes the scope group: %s", f)
+			require.GreaterOrEqual(t, depth, 0, "user filter closes the scope group: %s", filter)
 		case tok == "STR", slices.Contains(filterWords, tok):
 		default:
 			_, err := fmt.Sscanf(tok, "%d", new(int64))
-			require.NoError(t, err, "unexpected token %q in %s", tok, f)
+			require.NoError(t, err, "unexpected token %q in %s", tok, filter)
 		}
 	}
-	require.Zero(t, depth, f)
+	require.Zero(t, depth, filter)
 }
 
 // FuzzCompile: for any accepted query, every compiled branch keeps the

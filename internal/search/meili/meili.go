@@ -98,21 +98,21 @@ func New(cfg Config) (*Index, error) {
 	if err != nil {
 		return nil, fmt.Errorf("meili: %w", err)
 	}
-	ix := &Index{
+	index := &Index{
 		base: u, index: cmp.Or(cfg.Index, DefaultIndex), indexKey: cfg.IndexKey, searchKey: []byte(cfg.SearchKey),
 		keyUID: cfg.SearchKeyUID, ttl: cmp.Or(cfg.TokenTTL, DefaultTokenTTL), taskWait: cfg.TaskTimeout,
 		http: cfg.HTTPClient, clock: cfg.Clock,
 	}
-	if ix.taskWait <= 0 {
-		ix.taskWait = DefaultTaskTimeout
+	if index.taskWait <= 0 {
+		index.taskWait = DefaultTaskTimeout
 	}
-	if ix.http == nil {
-		ix.http = &http.Client{Timeout: DefaultHTTPTimeout}
+	if index.http == nil {
+		index.http = &http.Client{Timeout: DefaultHTTPTimeout}
 	}
-	if ix.clock == nil {
-		ix.clock = clock.Real{}
+	if index.clock == nil {
+		index.clock = clock.Real{}
 	}
-	return ix, nil
+	return index, nil
 }
 
 func validBaseURL(raw string) bool {
@@ -312,7 +312,7 @@ func (ix *Index) Search(ctx context.Context, req search.Request) (search.Result,
 	if err != nil {
 		return search.Result{}, err
 	}
-	token, err := tenantToken(ix.searchKey, ix.keyUID, ix.index, scopeFilter, ix.clock.Now().Add(ix.ttl))
+	token, err := signTenantToken(ix.searchKey, ix.keyUID, ix.index, scopeFilter, ix.clock.Now().Add(ix.ttl))
 	if err != nil {
 		return search.Result{}, err
 	}
@@ -394,30 +394,30 @@ func (ix *Index) task(ctx context.Context, method, path string, body any, op str
 }
 
 // wait polls the task until it succeeds, fails, or TaskTimeout passes.
-func (ix *Index) wait(ctx context.Context, t taskRef) error {
+func (ix *Index) wait(ctx context.Context, task taskRef) error {
 	ctx, cancel := context.WithTimeout(ctx, ix.taskWait)
 	defer cancel()
 	delay := 5 * time.Millisecond
-	path := "/tasks/" + strconv.FormatInt(t.TaskUID, 10)
+	path := "/tasks/" + strconv.FormatInt(task.TaskUID, 10)
 	for {
-		var st taskState
-		if err := ix.do(ctx, http.MethodGet, path, nil, &st); err != nil {
+		var state taskState
+		if err := ix.do(ctx, http.MethodGet, path, nil, &state); err != nil {
 			return err
 		}
-		switch st.Status {
+		switch state.Status {
 		case "succeeded":
 			return nil
 		case "failed", "canceled":
-			if st.Error != nil {
-				return classify(0, st.Error)
+			if state.Error != nil {
+				return classify(0, state.Error)
 			}
-			return fmt.Errorf("%w: task %s", search.ErrRejected, st.Status)
+			return fmt.Errorf("%w: task %s", search.ErrRejected, state.Status)
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return fmt.Errorf("%w: task %d not applied in time: %w", search.ErrUnavailable, t.TaskUID, ctx.Err())
+			return fmt.Errorf("%w: task %d not applied in time: %w", search.ErrUnavailable, task.TaskUID, ctx.Err())
 		case <-timer.C:
 		}
 		delay = min(delay*2, 250*time.Millisecond)
@@ -466,19 +466,19 @@ func (ix *Index) do(ctx context.Context, method, path string, body, out any) err
 }
 
 func (ix *Index) doAuth(ctx context.Context, bearer, method, path string, body, out any) error {
-	var rd io.Reader
+	var requestBody io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return fmt.Errorf("encode request: %w", err)
 		}
-		rd = bytes.NewReader(b)
+		requestBody = bytes.NewReader(b)
 	}
 	u := ix.base.JoinPath()
 	p, rawQuery, _ := strings.Cut(path, "?")
 	u.Path = strings.TrimSuffix(u.Path, "/") + p
 	u.RawQuery = rawQuery
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), requestBody)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}

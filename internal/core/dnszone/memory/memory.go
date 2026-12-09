@@ -187,18 +187,18 @@ func (c *client) AppendRecords(ctx context.Context, name string, records []model
 	}
 	c.p.mu.Lock()
 	defer c.p.mu.Unlock()
-	z, err := c.zone(ctx, name, true)
+	hostedZone, err := c.zone(ctx, name, true)
 	if err != nil {
 		return err
 	}
 	for _, r := range records {
-		for _, have := range z.records {
+		for _, have := range hostedZone.records {
 			if norm(have.Name) == norm(r.Name) && (have.Type == model.DNSTypeCNAME || r.Type == model.DNSTypeCNAME) {
 				return &model.DNSProviderError{Code: model.DNSErrRejected}
 			}
 		}
 		r.Name = norm(r.Name)
-		z.records = append(z.records, r)
+		hostedZone.records = append(hostedZone.records, r)
 	}
 	return nil
 }

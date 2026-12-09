@@ -74,19 +74,19 @@ func serve(t *testing.T, extra map[string]string) (public, admin net.Addr) {
 	mux.Handle(corev1connect.NewInboxSyncServiceHandler(emptyCore{}))
 	coreURL := h2cServer(t, mux)
 	stalwartURL := h2cServer(t, http.NotFoundHandler())
-	e := env(map[string]string{
+	environ := env(map[string]string{
 		"CONCORD_CORE_URL": coreURL, "CONCORD_STALWART_URL": stalwartURL,
 		"CONCORD_HTTP_ADDR": "localhost:0", "CONCORD_ADMIN_ADDR": "127.0.0.1:0", "CONCORD_SHUTDOWN_DRAIN_DELAY": "0s",
 	})
 	for k, v := range extra {
 		if v == "" {
-			delete(e, k)
+			delete(environ, k)
 		} else {
-			e[k] = v
+			environ[k] = v
 		}
 	}
 	var cfg inbox.Config
-	require.NoError(t, config.Load(&cfg, config.WithEnvironment(e)))
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(environ)))
 	ctx, cancel := context.WithCancel(t.Context())
 	addrs := make(chan [2]net.Addr, 1)
 	done := make(chan error, 1)

@@ -166,7 +166,7 @@ func (s *Service) orgName(ctx context.Context, org model.OrgID) string {
 // model.ErrUnauthenticated without a live session (the adapter sends the
 // user to sign in); OAuth refusals (Code tells whether to redirect).
 func (s *Service) StartAuthorization(ctx context.Context, _ identity.Client, sessionToken string, req AuthorizationRequest) (Consent, error) {
-	v, err := s.validate(ctx, req)
+	validated, err := s.validate(ctx, req)
 	if err != nil {
 		return Consent{}, err
 	}
@@ -181,9 +181,9 @@ func (s *Service) StartAuthorization(ctx context.Context, _ identity.Client, ses
 	if err != nil {
 		return Consent{}, fmt.Errorf("oauth: memberships: %w", err)
 	}
-	out := Consent{Client: v.client, RedirectURI: v.redirectURI, Resource: v.resource, Scopes: v.scopes, User: cur.User}
+	out := Consent{Client: validated.client, RedirectURI: validated.redirectURI, Resource: validated.resource, Scopes: validated.scopes, User: cur.User}
 	for _, m := range members {
-		if g := grantable(m.Role, v.scopes); len(g) > 0 {
+		if g := grantable(m.Role, validated.scopes); len(g) > 0 {
 			out.Orgs = append(out.Orgs, ConsentOrg{OrgID: m.OrgID, Name: s.orgName(ctx, m.OrgID), Role: m.Role, Grantable: g})
 		}
 	}
@@ -205,8 +205,8 @@ type Decision struct {
 // authorization code bound to the client, redirect URI, PKCE challenge,
 // user, organization, scopes and resource. Every check of
 // StartAuthorization runs again, so a forged form gains nothing.
-func (s *Service) Authorize(ctx context.Context, c identity.Client, sessionToken string, d Decision) (string, error) {
-	v, err := s.validate(ctx, d.Request)
+func (s *Service) Authorize(ctx context.Context, caller identity.Client, sessionToken string, decision Decision) (string, error) {
+	validated, err := s.validate(ctx, decision.Request)
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +217,7 @@ func (s *Service) Authorize(ctx context.Context, c identity.Client, sessionToken
 	if err := s.limit(ctx, "authorize:usr:"+string(cur.User.ID), limitAuthorize); err != nil {
 		return "", err
 	}
-	org, err := model.ParseOrgID(d.OrgID)
+	org, err := model.ParseOrgID(decision.OrgID)
 	if err != nil {
 		return "", oauthError(ErrAccessDenied, "choose an organization", true)
 	}
@@ -227,7 +227,7 @@ func (s *Service) Authorize(ctx context.Context, c identity.Client, sessionToken
 	} else if err != nil {
 		return "", fmt.Errorf("oauth: membership: %w", err)
 	}
-	scopes, err := s.chosenScopes(m.Role, v.scopes, d.Scopes)
+	scopes, err := s.chosenScopes(m.Role, validated.scopes, decision.Scopes)
 	if err != nil {
 		return "", err
 	}
@@ -241,17 +241,17 @@ func (s *Service) Authorize(ctx context.Context, c identity.Client, sessionToken
 	}
 	now := s.d.Clock.Now()
 	grant := model.OAuthGrant{
-		ID: model.NewOAuthGrantID(gid), OrgID: org, UserID: cur.User.ID, ClientID: v.client.ID, Scopes: scopes,
-		Resource: v.resource, CreatedAt: now, ExpiresAt: now.Add(s.cfg.GrantTTL),
+		ID: model.NewOAuthGrantID(gid), OrgID: org, UserID: cur.User.ID, ClientID: validated.client.ID, Scopes: scopes,
+		Resource: validated.resource, CreatedAt: now, ExpiresAt: now.Add(s.cfg.GrantTTL),
 	}
 	if err := s.d.Store.CreateOAuthAuthorization(ctx, grant, model.OAuthCode{
-		Hash: hash, GrantID: grant.ID, OrgID: org, ClientID: v.client.ID, RedirectURI: v.redirectURI,
-		CodeChallenge: v.challenge, CreatedAt: now, ExpiresAt: now.Add(s.cfg.CodeTTL),
+		Hash: hash, GrantID: grant.ID, OrgID: org, ClientID: validated.client.ID, RedirectURI: validated.redirectURI,
+		CodeChallenge: validated.challenge, CreatedAt: now, ExpiresAt: now.Add(s.cfg.CodeTTL),
 	}); err != nil {
 		return "", fmt.Errorf("oauth: authorize: %w", err)
 	}
-	s.trail(ctx, c, cur.User.ID, org, ActionConsentGrant, audit.ResultOK)
-	if err := s.auditUser(ctx, org, cur.User.ID, c, ActionConsentGrant); err != nil {
+	s.trail(ctx, caller, cur.User.ID, org, ActionConsentGrant, audit.ResultOK)
+	if err := s.auditUser(ctx, org, cur.User.ID, caller, ActionConsentGrant); err != nil {
 		return "", err
 	}
 	s.count(ctx, "consent_granted")
@@ -294,7 +294,7 @@ func (s *Service) ListGrants(ctx context.Context, sessionToken string) ([]model.
 // RevokeGrant revokes one of the signed-in user's grants: every token of
 // it stops working at once in this process and within the cache TTL in
 // others. Another user's grant is ErrNotFound.
-func (s *Service) RevokeGrant(ctx context.Context, c identity.Client, sessionToken, rawID string) error {
+func (s *Service) RevokeGrant(ctx context.Context, caller identity.Client, sessionToken, rawID string) error {
 	cur, err := s.d.Sessions.Authenticate(ctx, sessionToken)
 	if err != nil {
 		return err //nolint:wrapcheck // ErrUnauthenticated or unavailable, unchanged.
@@ -308,8 +308,8 @@ func (s *Service) RevokeGrant(ctx context.Context, c identity.Client, sessionTok
 		return fmt.Errorf("oauth: revoke grant: %w", err)
 	}
 	s.cache.invalidateGrant(g.ID)
-	s.trail(ctx, c, cur.User.ID, g.OrgID, ActionConsentRevoke, audit.ResultOK)
-	if err := s.auditUser(ctx, g.OrgID, cur.User.ID, c, ActionConsentRevoke); err != nil {
+	s.trail(ctx, caller, cur.User.ID, g.OrgID, ActionConsentRevoke, audit.ResultOK)
+	if err := s.auditUser(ctx, g.OrgID, cur.User.ID, caller, ActionConsentRevoke); err != nil {
 		return err
 	}
 	s.count(ctx, "consent_revoked")

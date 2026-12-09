@@ -54,18 +54,18 @@ func Instrument(ix MailIndex, mp metric.MeterProvider) *Instrumented {
 	if mp == nil {
 		mp = noop.NewMeterProvider()
 	}
-	m := mp.Meter("github.com/meghrazchi/concord/internal/search")
+	meter := mp.Meter("github.com/meghrazchi/concord/internal/search")
 	in := &Instrumented{MailIndex: ix}
 	var err error
-	if in.duration, err = m.Float64Histogram("concord_search_query_duration_seconds",
+	if in.duration, err = meter.Float64Histogram("concord_search_query_duration_seconds",
 		metric.WithDescription("Search latency at the backend port, by outcome."), metric.WithUnit("s")); err != nil {
 		in.duration = noop.Float64Histogram{}
 	}
-	if in.rejections, err = m.Int64Counter("concord_search_query_rejections_total",
+	if in.rejections, err = meter.Int64Counter("concord_search_query_rejections_total",
 		metric.WithDescription("Queries refused by the query parser, by reason code.")); err != nil {
 		in.rejections = noop.Int64Counter{}
 	}
-	if in.writes, err = m.Int64Counter("concord_search_writes_total",
+	if in.writes, err = meter.Int64Counter("concord_search_writes_total",
 		metric.WithDescription("Index writes and erasures by operation and outcome.")); err != nil {
 		in.writes = noop.Int64Counter{}
 	}

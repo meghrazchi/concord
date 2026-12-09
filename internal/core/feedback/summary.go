@@ -97,29 +97,29 @@ func authorize(p model.Principal) error {
 // DMARCSummary returns the DMARC summary of p's domain domainID over the
 // last days days (analytics:read). Errors: model.ErrNotFound for a domain
 // of another organization; model.ErrInvalid for days outside 1..400.
-func (s *Service) DMARCSummary(ctx context.Context, p model.Principal, domainID model.DomainID, days int) (DMARCSummary, error) {
-	if err := authorize(p); err != nil {
+func (s *Service) DMARCSummary(ctx context.Context, principal model.Principal, domainID model.DomainID, days int) (DMARCSummary, error) {
+	if err := authorize(principal); err != nil {
 		return DMARCSummary{}, err
 	}
-	q, err := s.period(domainID, days)
+	period, err := s.period(domainID, days)
 	if err != nil {
 		return DMARCSummary{}, err
 	}
 	var out DMARCSummary
 	var totals, sources []model.DMARCRow
-	err = s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		d, err := tx.Domains.GetDomain(ctx, p.OrgID, domainID)
+	err = s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		d, err := tx.Domains.GetDomain(ctx, principal.OrgID, domainID)
 		if err != nil {
 			return err //nolint:wrapcheck // wrapped below
 		}
 		out.DomainName = d.Name
-		if out.Reports, out.Reporters, err = tx.Feedback.FeedbackStats(ctx, p.OrgID, model.ReportDMARC, q, MaxReporters); err != nil {
+		if out.Reports, out.Reporters, err = tx.Feedback.FeedbackStats(ctx, principal.OrgID, model.ReportDMARC, period, MaxReporters); err != nil {
 			return err //nolint:wrapcheck // wrapped below
 		}
-		if totals, err = tx.Feedback.DMARCDays(ctx, p.OrgID, q); err != nil {
+		if totals, err = tx.Feedback.DMARCDays(ctx, principal.OrgID, period); err != nil {
 			return err //nolint:wrapcheck // wrapped below
 		}
-		sources, err = tx.Feedback.DMARCSources(ctx, p.OrgID, q, SourcesPerDay)
+		sources, err = tx.Feedback.DMARCSources(ctx, principal.OrgID, period, SourcesPerDay)
 		return err //nolint:wrapcheck // wrapped below
 	})
 	if err != nil {
@@ -143,43 +143,43 @@ func (s *Service) DMARCSummary(ctx context.Context, p model.Principal, domainID 
 
 // TLSSummary returns the TLS report summary of p's domain domainID over
 // the last days days (analytics:read). Errors as DMARCSummary.
-func (s *Service) TLSSummary(ctx context.Context, p model.Principal, domainID model.DomainID, days int) (TLSSummary, error) {
-	if err := authorize(p); err != nil {
+func (s *Service) TLSSummary(ctx context.Context, principal model.Principal, domainID model.DomainID, days int) (TLSSummary, error) {
+	if err := authorize(principal); err != nil {
 		return TLSSummary{}, err
 	}
-	q, err := s.period(domainID, days)
+	period, err := s.period(domainID, days)
 	if err != nil {
 		return TLSSummary{}, err
 	}
 	var out TLSSummary
 	var rows []model.TLSRow
-	err = s.d.Tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		d, err := tx.Domains.GetDomain(ctx, p.OrgID, domainID)
+	err = s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		d, err := tx.Domains.GetDomain(ctx, principal.OrgID, domainID)
 		if err != nil {
 			return err //nolint:wrapcheck // wrapped below
 		}
 		out.DomainName = d.Name
-		if out.Reports, out.Reporters, err = tx.Feedback.FeedbackStats(ctx, p.OrgID, model.ReportTLSRPT, q, MaxReporters); err != nil {
+		if out.Reports, out.Reporters, err = tx.Feedback.FeedbackStats(ctx, principal.OrgID, model.ReportTLSRPT, period, MaxReporters); err != nil {
 			return err //nolint:wrapcheck // wrapped below
 		}
-		rows, err = tx.Feedback.TLSResults(ctx, p.OrgID, q)
+		rows, err = tx.Feedback.TLSResults(ctx, principal.OrgID, period)
 		return err //nolint:wrapcheck // wrapped below
 	})
 	if err != nil {
 		return TLSSummary{}, fmt.Errorf("feedback: tls summary: %w", err)
 	}
-	for _, r := range rows {
-		if n := len(out.Days); n == 0 || !out.Days[n-1].Day.Equal(r.Day) {
-			out.Days = append(out.Days, TLSDay{Day: r.Day})
+	for _, row := range rows {
+		if n := len(out.Days); n == 0 || !out.Days[n-1].Day.Equal(row.Day) {
+			out.Days = append(out.Days, TLSDay{Day: row.Day})
 		}
 		d := &out.Days[len(out.Days)-1]
-		d.Results = append(d.Results, r)
-		if r.ResultType == model.TLSResultSuccess {
-			d.Successful += r.Sessions
-			out.Successful += r.Sessions
+		d.Results = append(d.Results, row)
+		if row.ResultType == model.TLSResultSuccess {
+			d.Successful += row.Sessions
+			out.Successful += row.Sessions
 		} else {
-			d.Failed += r.Sessions
-			out.Failed += r.Sessions
+			d.Failed += row.Sessions
+			out.Failed += row.Sessions
 		}
 	}
 	return out, nil

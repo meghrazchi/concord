@@ -38,23 +38,23 @@ type inboxClients struct {
 
 func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
 	t.Helper()
-	m := memory.New()
+	store := memory.New()
 	clk := clock.NewManual(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC))
 	ids := idgen.New(clk)
-	km, err := keysmemory.New(nil)
+	keyManager, err := keysmemory.New(nil)
 	require.NoError(t, err)
-	r := static.New()
-	r.SetIP("hooks.acme.example", netip.MustParseAddr("93.184.216.34"))
+	resolver := static.New()
+	resolver.SetIP("hooks.acme.example", netip.MustParseAddr("93.184.216.34"))
 	ctx := t.Context()
 	org := model.OrgID(delivOrg)
-	require.NoError(t, m.Stores().Organizations.CreateOrganization(ctx, model.Organization{
+	require.NoError(t, store.Stores().Organizations.CreateOrganization(ctx, model.Organization{
 		ID: org, Slug: "acme", Name: "acme", TrustTier: model.TrustProbation, CreatedAt: clk.Now(),
 	}))
 	dom := model.Domain{ID: model.NewDomainID(model.UUID{9}), OrgID: org, Name: "acme.example", Status: model.DomainActive, CreatedAt: clk.Now()}
-	require.NoError(t, m.Stores().Domains.CreateDomain(ctx, org, dom))
+	require.NoError(t, store.Stores().Domains.CreateDomain(ctx, org, dom))
 	svc, err := inboxuc.New(inboxuc.Deps{
-		Inbox: m.Stores().Inbox, Domains: m.Stores().Domains, Tx: m, Idempotency: m.Stores().Idempotency, Keys: km,
-		Resolver: r, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
+		Inbox: store.Stores().Inbox, Domains: store.Stores().Domains, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager,
+		Resolver: resolver, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
 	})
 	require.NoError(t, err)
 	inboxAuth, err := rpc.NewServiceToken(rpc.InboxService, inboxToken)
@@ -85,113 +85,113 @@ func TestInboxMountRequiresAuthenticator(t *testing.T) {
 
 func TestInboxServiceEndToEnd(t *testing.T) {
 	t.Parallel()
-	c := newInboxServer(t, model.ScopeInboxRead, model.ScopeInboxWrite)
+	clients := newInboxServer(t, model.ScopeInboxRead, model.ScopeInboxWrite)
 	ctx := t.Context()
-	dom := c.domain
+	dom := clients.domain
 
-	st, err := c.tenant.UpdateInboundSettings(ctx, bearer("key", &corev1.UpdateInboundSettingsRequest{DomainId: dom, Enabled: true}))
+	st, err := clients.tenant.UpdateInboundSettings(ctx, bearer("key", &corev1.UpdateInboundSettingsRequest{DomainId: dom, Enabled: true}))
 	require.NoError(t, err)
 	assert.True(t, st.Msg.GetSettings().GetEnabled())
 	assert.Equal(t, "default", st.Msg.GetSettings().GetShard())
-	got, err := c.tenant.GetInboundSettings(ctx, bearer("key", &corev1.GetInboundSettingsRequest{DomainId: dom}))
+	got, err := clients.tenant.GetInboundSettings(ctx, bearer("key", &corev1.GetInboundSettingsRequest{DomainId: dom}))
 	require.NoError(t, err)
 	assert.NotNil(t, got.Msg.GetSettings().GetUpdateTime())
 
-	mb, err := c.tenant.CreateMailbox(ctx, bearer("key", &corev1.CreateMailboxRequest{DomainId: dom, LocalPart: "ana", IdempotencyKey: "m1"}))
+	mb, err := clients.tenant.CreateMailbox(ctx, bearer("key", &corev1.CreateMailboxRequest{DomainId: dom, LocalPart: "ana", IdempotencyKey: "m1"}))
 	require.NoError(t, err)
 	mbx := mb.Msg.GetMailbox()
 	assert.Equal(t, "ana@acme.example", mbx.GetAddress())
 	assert.Equal(t, corev1.MailboxStatus_MAILBOX_STATUS_PROVISIONING, mbx.GetStatus())
-	_, err = c.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
+	_, err = clients.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
 	require.NoError(t, err)
-	list, err := c.tenant.ListMailboxes(ctx, bearer("key", &corev1.ListMailboxesRequest{DomainId: dom}))
+	list, err := clients.tenant.ListMailboxes(ctx, bearer("key", &corev1.ListMailboxesRequest{DomainId: dom}))
 	require.NoError(t, err)
 	assert.Len(t, list.Msg.GetMailboxes(), 1)
-	up, err := c.tenant.UpdateMailbox(ctx, bearer("key", &corev1.UpdateMailboxRequest{DomainId: dom, MailboxId: mbx.GetId(), QuotaBytes: proto.Int64(1 << 30)}))
+	up, err := clients.tenant.UpdateMailbox(ctx, bearer("key", &corev1.UpdateMailboxRequest{DomainId: dom, MailboxId: mbx.GetId(), QuotaBytes: proto.Int64(1 << 30)}))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1<<30), up.Msg.GetMailbox().GetQuotaBytes())
 	assert.True(t, up.Msg.GetMailbox().GetActive(), "unset fields keep their value")
 
-	al, err := c.tenant.CreateAlias(ctx, bearer("key", &corev1.CreateAliasRequest{DomainId: dom, LocalPart: "info", Targets: []string{"ana@acme.example"}}))
+	alias, err := clients.tenant.CreateAlias(ctx, bearer("key", &corev1.CreateAliasRequest{DomainId: dom, LocalPart: "info", Targets: []string{"ana@acme.example"}}))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ana@acme.example"}, al.Msg.GetAlias().GetTargets())
-	als, err := c.tenant.ListAliases(ctx, bearer("key", &corev1.ListAliasesRequest{DomainId: dom}))
+	assert.Equal(t, []string{"ana@acme.example"}, alias.Msg.GetAlias().GetTargets())
+	als, err := clients.tenant.ListAliases(ctx, bearer("key", &corev1.ListAliasesRequest{DomainId: dom}))
 	require.NoError(t, err)
 	assert.Len(t, als.Msg.GetAliases(), 1)
 
-	rt, err := c.tenant.CreateInboundRoute(ctx, bearer("key", &corev1.CreateInboundRouteRequest{
+	createdRoute, err := clients.tenant.CreateInboundRoute(ctx, bearer("key", &corev1.CreateInboundRouteRequest{
 		DomainId: dom, MatchPattern: "reply+*", WebhookUrl: "https://hooks.acme.example/in", StripReplies: true,
 	}))
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(rt.Msg.GetSigningSecret(), "whsec_"))
-	route := rt.Msg.GetRoute()
-	gr, err := c.tenant.GetInboundRoute(ctx, bearer("key", &corev1.GetInboundRouteRequest{DomainId: dom, RouteId: route.GetId()}))
+	assert.True(t, strings.HasPrefix(createdRoute.Msg.GetSigningSecret(), "whsec_"))
+	route := createdRoute.Msg.GetRoute()
+	gr, err := clients.tenant.GetInboundRoute(ctx, bearer("key", &corev1.GetInboundRouteRequest{DomainId: dom, RouteId: route.GetId()}))
 	require.NoError(t, err)
 	assert.Equal(t, "reply+*", gr.Msg.GetRoute().GetMatchPattern())
-	lr, err := c.tenant.ListInboundRoutes(ctx, bearer("key", &corev1.ListInboundRoutesRequest{DomainId: dom}))
+	lr, err := clients.tenant.ListInboundRoutes(ctx, bearer("key", &corev1.ListInboundRoutesRequest{DomainId: dom}))
 	require.NoError(t, err)
 	assert.Len(t, lr.Msg.GetRoutes(), 1)
 
 	// The sync service with the inbox token.
-	doms, err := c.sync.ListInboundDomains(ctx, bearer(inboxToken, &corev1.ListInboundDomainsRequest{}))
+	doms, err := clients.sync.ListInboundDomains(ctx, bearer(inboxToken, &corev1.ListInboundDomainsRequest{}))
 	require.NoError(t, err)
 	require.Len(t, doms.Msg.GetDomains(), 1)
 	assert.Equal(t, delivOrg, doms.Msg.GetDomains()[0].GetOrgId())
-	smb, err := c.sync.ListDomainMailboxes(ctx, bearer(inboxToken, &corev1.ListDomainMailboxesRequest{OrgId: delivOrg, DomainId: dom}))
+	smb, err := clients.sync.ListDomainMailboxes(ctx, bearer(inboxToken, &corev1.ListDomainMailboxesRequest{OrgId: delivOrg, DomainId: dom}))
 	require.NoError(t, err)
 	require.Len(t, smb.Msg.GetMailboxes(), 1)
-	sal, err := c.sync.ListDomainAliases(ctx, bearer(inboxToken, &corev1.ListDomainAliasesRequest{OrgId: delivOrg, DomainId: dom}))
+	sal, err := clients.sync.ListDomainAliases(ctx, bearer(inboxToken, &corev1.ListDomainAliasesRequest{OrgId: delivOrg, DomainId: dom}))
 	require.NoError(t, err)
 	assert.True(t, sal.Msg.GetHasRoutes())
 	assert.Len(t, sal.Msg.GetAliases(), 1)
-	rep, err := c.sync.ReportMailboxStatus(ctx, bearer(inboxToken, &corev1.ReportMailboxStatusRequest{
+	rep, err := clients.sync.ReportMailboxStatus(ctx, bearer(inboxToken, &corev1.ReportMailboxStatusRequest{
 		OrgId: delivOrg, MailboxId: mbx.GetId(), Status: corev1.MailboxStatus_MAILBOX_STATUS_ACTIVE,
 		ObservedUpdateTime: smb.Msg.GetMailboxes()[0].GetUpdateTime(),
 	}))
 	require.NoError(t, err)
 	assert.True(t, rep.Msg.GetApplied())
-	_, err = c.sync.ReportMailboxStatus(ctx, bearer(inboxToken, &corev1.ReportMailboxStatusRequest{
+	_, err = clients.sync.ReportMailboxStatus(ctx, bearer(inboxToken, &corev1.ReportMailboxStatusRequest{
 		OrgId: delivOrg, MailboxId: mbx.GetId(), Status: corev1.MailboxStatus_MAILBOX_STATUS_PROVISIONING,
 		ObservedUpdateTime: timestamppb.Now(),
 	}))
 	requireReason(t, err, reason.InvalidArgument)
-	res, err := c.sync.ResolveRecipient(ctx, bearer(inboxToken, &corev1.ResolveRecipientRequest{Address: "reply+42@acme.example"}))
+	res, err := clients.sync.ResolveRecipient(ctx, bearer(inboxToken, &corev1.ResolveRecipientRequest{Address: "reply+42@acme.example"}))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.RecipientKind_RECIPIENT_KIND_ROUTE, res.Msg.GetKind())
-	assert.Equal(t, rt.Msg.GetSigningSecret(), res.Msg.GetRoute().GetSigningSecret())
-	res, err = c.sync.ResolveRecipient(ctx, bearer(inboxToken, &corev1.ResolveRecipientRequest{Address: "nobody@acme.example"}))
+	assert.Equal(t, createdRoute.Msg.GetSigningSecret(), res.Msg.GetRoute().GetSigningSecret())
+	res, err = clients.sync.ResolveRecipient(ctx, bearer(inboxToken, &corev1.ResolveRecipientRequest{Address: "nobody@acme.example"}))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.RecipientKind_RECIPIENT_KIND_UNKNOWN, res.Msg.GetKind())
 	assert.Nil(t, res.Msg.GetRoute())
 
-	mbGot, err := c.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
+	mbGot, err := clients.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.MailboxStatus_MAILBOX_STATUS_ACTIVE, mbGot.Msg.GetMailbox().GetStatus())
 
-	_, err = c.tenant.DeleteInboundRoute(ctx, bearer("key", &corev1.DeleteInboundRouteRequest{DomainId: dom, RouteId: route.GetId()}))
+	_, err = clients.tenant.DeleteInboundRoute(ctx, bearer("key", &corev1.DeleteInboundRouteRequest{DomainId: dom, RouteId: route.GetId()}))
 	require.NoError(t, err)
-	_, err = c.tenant.DeleteAlias(ctx, bearer("key", &corev1.DeleteAliasRequest{DomainId: dom, AliasId: al.Msg.GetAlias().GetId()}))
+	_, err = clients.tenant.DeleteAlias(ctx, bearer("key", &corev1.DeleteAliasRequest{DomainId: dom, AliasId: alias.Msg.GetAlias().GetId()}))
 	require.NoError(t, err)
-	_, err = c.tenant.DeleteMailbox(ctx, bearer("key", &corev1.DeleteMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
+	_, err = clients.tenant.DeleteMailbox(ctx, bearer("key", &corev1.DeleteMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
 	require.NoError(t, err)
-	_, err = c.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
+	_, err = clients.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: mbx.GetId()}))
 	requireReason(t, err, reason.NotFound)
 }
 
 func TestInboxSyncRefusesOtherCredentials(t *testing.T) {
 	t.Parallel()
-	c := newInboxServer(t, model.AllScopes()...)
+	clients := newInboxServer(t, model.AllScopes()...)
 	ctx := t.Context()
 	for name, token := range map[string]string{"tenant key": "key", "worker token": workerToken, "none": ""} {
-		_, err := c.sync.ListInboundDomains(ctx, bearer(token, &corev1.ListInboundDomainsRequest{}))
+		_, err := clients.sync.ListInboundDomains(ctx, bearer(token, &corev1.ListInboundDomainsRequest{}))
 		requireReason(t, err, reason.Unauthenticated)
-		_, err = c.sync.ResolveRecipient(ctx, bearer(token, &corev1.ResolveRecipientRequest{Address: "a@acme.example"}))
+		_, err = clients.sync.ResolveRecipient(ctx, bearer(token, &corev1.ResolveRecipientRequest{Address: "a@acme.example"}))
 		requireReason(t, err, reason.Unauthenticated)
-		_, err = c.sync.ListDomainMailboxes(ctx, bearer(token, &corev1.ListDomainMailboxesRequest{}))
+		_, err = clients.sync.ListDomainMailboxes(ctx, bearer(token, &corev1.ListDomainMailboxesRequest{}))
 		require.Error(t, err, name)
-		_, err = c.sync.ListDomainAliases(ctx, bearer(token, &corev1.ListDomainAliasesRequest{}))
+		_, err = clients.sync.ListDomainAliases(ctx, bearer(token, &corev1.ListDomainAliasesRequest{}))
 		require.Error(t, err, name)
-		_, err = c.sync.ReportMailboxStatus(ctx, bearer(token, &corev1.ReportMailboxStatusRequest{}))
+		_, err = clients.sync.ReportMailboxStatus(ctx, bearer(token, &corev1.ReportMailboxStatusRequest{}))
 		require.Error(t, err, name)
 	}
 	// Another service principal reaching the handler is refused.
@@ -203,64 +203,64 @@ func TestInboxSyncRefusesOtherCredentials(t *testing.T) {
 
 func TestInboxServiceRequiresScopes(t *testing.T) {
 	t.Parallel()
-	c := newInboxServer(t, model.ScopeSendTx)
+	clients := newInboxServer(t, model.ScopeSendTx)
 	ctx := t.Context()
-	dom := c.domain
+	dom := clients.domain
 	calls := map[string]func() error{
 		"get settings": func() error {
-			_, err := c.tenant.GetInboundSettings(ctx, bearer("key", &corev1.GetInboundSettingsRequest{DomainId: dom}))
+			_, err := clients.tenant.GetInboundSettings(ctx, bearer("key", &corev1.GetInboundSettingsRequest{DomainId: dom}))
 			return err
 		},
 		"update settings": func() error {
-			_, err := c.tenant.UpdateInboundSettings(ctx, bearer("key", &corev1.UpdateInboundSettingsRequest{DomainId: dom}))
+			_, err := clients.tenant.UpdateInboundSettings(ctx, bearer("key", &corev1.UpdateInboundSettingsRequest{DomainId: dom}))
 			return err
 		},
 		"create mailbox": func() error {
-			_, err := c.tenant.CreateMailbox(ctx, bearer("key", &corev1.CreateMailboxRequest{DomainId: dom}))
+			_, err := clients.tenant.CreateMailbox(ctx, bearer("key", &corev1.CreateMailboxRequest{DomainId: dom}))
 			return err
 		},
 		"get mailbox": func() error {
-			_, err := c.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom}))
+			_, err := clients.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom}))
 			return err
 		},
 		"list mailboxes": func() error {
-			_, err := c.tenant.ListMailboxes(ctx, bearer("key", &corev1.ListMailboxesRequest{DomainId: dom}))
+			_, err := clients.tenant.ListMailboxes(ctx, bearer("key", &corev1.ListMailboxesRequest{DomainId: dom}))
 			return err
 		},
 		"update mailbox": func() error {
-			_, err := c.tenant.UpdateMailbox(ctx, bearer("key", &corev1.UpdateMailboxRequest{DomainId: dom}))
+			_, err := clients.tenant.UpdateMailbox(ctx, bearer("key", &corev1.UpdateMailboxRequest{DomainId: dom}))
 			return err
 		},
 		"delete mailbox": func() error {
-			_, err := c.tenant.DeleteMailbox(ctx, bearer("key", &corev1.DeleteMailboxRequest{DomainId: dom}))
+			_, err := clients.tenant.DeleteMailbox(ctx, bearer("key", &corev1.DeleteMailboxRequest{DomainId: dom}))
 			return err
 		},
 		"create alias": func() error {
-			_, err := c.tenant.CreateAlias(ctx, bearer("key", &corev1.CreateAliasRequest{DomainId: dom}))
+			_, err := clients.tenant.CreateAlias(ctx, bearer("key", &corev1.CreateAliasRequest{DomainId: dom}))
 			return err
 		},
 		"list aliases": func() error {
-			_, err := c.tenant.ListAliases(ctx, bearer("key", &corev1.ListAliasesRequest{DomainId: dom}))
+			_, err := clients.tenant.ListAliases(ctx, bearer("key", &corev1.ListAliasesRequest{DomainId: dom}))
 			return err
 		},
 		"delete alias": func() error {
-			_, err := c.tenant.DeleteAlias(ctx, bearer("key", &corev1.DeleteAliasRequest{DomainId: dom}))
+			_, err := clients.tenant.DeleteAlias(ctx, bearer("key", &corev1.DeleteAliasRequest{DomainId: dom}))
 			return err
 		},
 		"create route": func() error {
-			_, err := c.tenant.CreateInboundRoute(ctx, bearer("key", &corev1.CreateInboundRouteRequest{DomainId: dom}))
+			_, err := clients.tenant.CreateInboundRoute(ctx, bearer("key", &corev1.CreateInboundRouteRequest{DomainId: dom}))
 			return err
 		},
 		"get route": func() error {
-			_, err := c.tenant.GetInboundRoute(ctx, bearer("key", &corev1.GetInboundRouteRequest{DomainId: dom}))
+			_, err := clients.tenant.GetInboundRoute(ctx, bearer("key", &corev1.GetInboundRouteRequest{DomainId: dom}))
 			return err
 		},
 		"list routes": func() error {
-			_, err := c.tenant.ListInboundRoutes(ctx, bearer("key", &corev1.ListInboundRoutesRequest{DomainId: dom}))
+			_, err := clients.tenant.ListInboundRoutes(ctx, bearer("key", &corev1.ListInboundRoutesRequest{DomainId: dom}))
 			return err
 		},
 		"delete route": func() error {
-			_, err := c.tenant.DeleteInboundRoute(ctx, bearer("key", &corev1.DeleteInboundRouteRequest{DomainId: dom}))
+			_, err := clients.tenant.DeleteInboundRoute(ctx, bearer("key", &corev1.DeleteInboundRouteRequest{DomainId: dom}))
 			return err
 		},
 	}
@@ -274,44 +274,44 @@ func TestInboxServiceRequiresScopes(t *testing.T) {
 
 func TestInboxServiceErrors(t *testing.T) {
 	t.Parallel()
-	c := newInboxServer(t, model.ScopeInboxRead, model.ScopeInboxWrite)
+	clients := newInboxServer(t, model.ScopeInboxRead, model.ScopeInboxWrite)
 	ctx := t.Context()
-	dom := c.domain
+	dom := clients.domain
 	bad := "dom_bad"
 	errs := make([]error, 0, 17)
-	_, err := c.tenant.GetInboundSettings(ctx, bearer("key", &corev1.GetInboundSettingsRequest{DomainId: bad}))
+	_, err := clients.tenant.GetInboundSettings(ctx, bearer("key", &corev1.GetInboundSettingsRequest{DomainId: bad}))
 	errs = append(errs, err)
-	_, err = c.tenant.UpdateInboundSettings(ctx, bearer("key", &corev1.UpdateInboundSettingsRequest{DomainId: bad}))
+	_, err = clients.tenant.UpdateInboundSettings(ctx, bearer("key", &corev1.UpdateInboundSettingsRequest{DomainId: bad}))
 	errs = append(errs, err)
-	_, err = c.tenant.CreateMailbox(ctx, bearer("key", &corev1.CreateMailboxRequest{DomainId: dom, LocalPart: "a"}))
+	_, err = clients.tenant.CreateMailbox(ctx, bearer("key", &corev1.CreateMailboxRequest{DomainId: dom, LocalPart: "a"}))
 	errs = append(errs, err)
-	_, err = c.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: "x"}))
+	_, err = clients.tenant.GetMailbox(ctx, bearer("key", &corev1.GetMailboxRequest{DomainId: dom, MailboxId: "x"}))
 	errs = append(errs, err)
-	_, err = c.tenant.ListMailboxes(ctx, bearer("key", &corev1.ListMailboxesRequest{DomainId: bad}))
+	_, err = clients.tenant.ListMailboxes(ctx, bearer("key", &corev1.ListMailboxesRequest{DomainId: bad}))
 	errs = append(errs, err)
-	_, err = c.tenant.UpdateMailbox(ctx, bearer("key", &corev1.UpdateMailboxRequest{DomainId: dom, MailboxId: "x"}))
+	_, err = clients.tenant.UpdateMailbox(ctx, bearer("key", &corev1.UpdateMailboxRequest{DomainId: dom, MailboxId: "x"}))
 	errs = append(errs, err)
-	_, err = c.tenant.DeleteMailbox(ctx, bearer("key", &corev1.DeleteMailboxRequest{DomainId: dom, MailboxId: "x"}))
+	_, err = clients.tenant.DeleteMailbox(ctx, bearer("key", &corev1.DeleteMailboxRequest{DomainId: dom, MailboxId: "x"}))
 	errs = append(errs, err)
-	_, err = c.tenant.CreateAlias(ctx, bearer("key", &corev1.CreateAliasRequest{DomainId: dom, LocalPart: "a"}))
+	_, err = clients.tenant.CreateAlias(ctx, bearer("key", &corev1.CreateAliasRequest{DomainId: dom, LocalPart: "a"}))
 	errs = append(errs, err)
-	_, err = c.tenant.ListAliases(ctx, bearer("key", &corev1.ListAliasesRequest{DomainId: bad}))
+	_, err = clients.tenant.ListAliases(ctx, bearer("key", &corev1.ListAliasesRequest{DomainId: bad}))
 	errs = append(errs, err)
-	_, err = c.tenant.DeleteAlias(ctx, bearer("key", &corev1.DeleteAliasRequest{DomainId: dom, AliasId: "x"}))
+	_, err = clients.tenant.DeleteAlias(ctx, bearer("key", &corev1.DeleteAliasRequest{DomainId: dom, AliasId: "x"}))
 	errs = append(errs, err)
-	_, err = c.tenant.CreateInboundRoute(ctx, bearer("key", &corev1.CreateInboundRouteRequest{DomainId: dom, MatchPattern: "**"}))
+	_, err = clients.tenant.CreateInboundRoute(ctx, bearer("key", &corev1.CreateInboundRouteRequest{DomainId: dom, MatchPattern: "**"}))
 	errs = append(errs, err)
-	_, err = c.tenant.GetInboundRoute(ctx, bearer("key", &corev1.GetInboundRouteRequest{DomainId: dom, RouteId: "x"}))
+	_, err = clients.tenant.GetInboundRoute(ctx, bearer("key", &corev1.GetInboundRouteRequest{DomainId: dom, RouteId: "x"}))
 	errs = append(errs, err)
-	_, err = c.tenant.ListInboundRoutes(ctx, bearer("key", &corev1.ListInboundRoutesRequest{DomainId: bad}))
+	_, err = clients.tenant.ListInboundRoutes(ctx, bearer("key", &corev1.ListInboundRoutesRequest{DomainId: bad}))
 	errs = append(errs, err)
-	_, err = c.tenant.DeleteInboundRoute(ctx, bearer("key", &corev1.DeleteInboundRouteRequest{DomainId: dom, RouteId: "x"}))
+	_, err = clients.tenant.DeleteInboundRoute(ctx, bearer("key", &corev1.DeleteInboundRouteRequest{DomainId: dom, RouteId: "x"}))
 	errs = append(errs, err)
-	_, err = c.sync.ListInboundDomains(ctx, bearer(inboxToken, &corev1.ListInboundDomainsRequest{Shard: "BAD"}))
+	_, err = clients.sync.ListInboundDomains(ctx, bearer(inboxToken, &corev1.ListInboundDomainsRequest{Shard: "BAD"}))
 	errs = append(errs, err)
-	_, err = c.sync.ListDomainMailboxes(ctx, bearer(inboxToken, &corev1.ListDomainMailboxesRequest{OrgId: "x"}))
+	_, err = clients.sync.ListDomainMailboxes(ctx, bearer(inboxToken, &corev1.ListDomainMailboxesRequest{OrgId: "x"}))
 	errs = append(errs, err)
-	_, err = c.sync.ListDomainAliases(ctx, bearer(inboxToken, &corev1.ListDomainAliasesRequest{OrgId: "x"}))
+	_, err = clients.sync.ListDomainAliases(ctx, bearer(inboxToken, &corev1.ListDomainAliasesRequest{OrgId: "x"}))
 	errs = append(errs, err)
 	for i, err := range errs {
 		requireReason(t, err, reason.InvalidArgument)

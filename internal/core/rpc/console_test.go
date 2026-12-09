@@ -110,111 +110,111 @@ func TestIdentityServiceAuthentication(t *testing.T) {
 
 func TestIdentityServiceFlow(t *testing.T) {
 	t.Parallel()
-	c, box := consoleClient(t)
+	client, box := consoleClient(t)
 	ctx := t.Context()
-	cl := &corev1.ClientInfo{Ip: "192.0.2.1", UserAgent: "test", RequestId: "req-1"}
-	const pw = "correct horse battery"
+	clientInfo := &corev1.ClientInfo{Ip: "192.0.2.1", UserAgent: "test", RequestId: "req-1"}
+	const password = "correct horse battery"
 	call := func(err error) {
 		t.Helper()
 		require.NoError(t, err)
 	}
 
 	signup := func(email string) string {
-		_, err := c.SignUp(ctx, withToken(&corev1.SignUpRequest{Client: cl, Email: email, Password: pw}, consoleToken))
+		_, err := client.SignUp(ctx, withToken(&corev1.SignUpRequest{Client: clientInfo, Email: email, Password: password}, consoleToken))
 		call(err)
-		_, err = c.ResendVerification(ctx, withToken(&corev1.ResendVerificationRequest{Client: cl, Email: email}, consoleToken))
+		_, err = client.ResendVerification(ctx, withToken(&corev1.ResendVerificationRequest{Client: clientInfo, Email: email}, consoleToken))
 		call(err)
-		_, err = c.VerifyEmail(ctx, withToken(&corev1.VerifyEmailRequest{Client: cl, Token: box.token(t, email)}, consoleToken))
+		_, err = client.VerifyEmail(ctx, withToken(&corev1.VerifyEmailRequest{Client: clientInfo, Token: box.token(t, email)}, consoleToken))
 		call(err)
-		res, err := c.Login(ctx, withToken(&corev1.LoginRequest{Client: cl, Email: email, Password: pw}, consoleToken))
+		res, err := client.Login(ctx, withToken(&corev1.LoginRequest{Client: clientInfo, Email: email, Password: password}, consoleToken))
 		call(err)
 		return res.Msg.GetSession().GetToken()
 	}
 	owner := signup("owner@example.com")
 	dev := signup("dev@example.com")
 
-	_, err := c.Login(ctx, withToken(&corev1.LoginRequest{Client: cl, Email: "owner@example.com", Password: "wrong password!!"}, consoleToken))
+	_, err := client.Login(ctx, withToken(&corev1.LoginRequest{Client: clientInfo, Email: "owner@example.com", Password: "wrong password!!"}, consoleToken))
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 
-	got, err := c.GetSession(ctx, withToken(&corev1.GetSessionRequest{SessionToken: owner}, consoleToken))
+	got, err := client.GetSession(ctx, withToken(&corev1.GetSessionRequest{SessionToken: owner}, consoleToken))
 	call(err)
 	assert.Equal(t, "owner@example.com", got.Msg.GetUser().GetEmail())
 	assert.True(t, got.Msg.GetUser().GetEmailVerified())
 
-	org, err := c.CreateOrganization(ctx, withToken(&corev1.CreateOrganizationRequest{Client: cl, SessionToken: owner, Slug: "acme", Name: "Acme"}, consoleToken))
+	org, err := client.CreateOrganization(ctx, withToken(&corev1.CreateOrganizationRequest{Client: clientInfo, SessionToken: owner, Slug: "acme", Name: "Acme"}, consoleToken))
 	call(err)
 	orgID := org.Msg.GetMembership().GetOrgId()
 	assert.Equal(t, "owner", org.Msg.GetMembership().GetRole())
 
-	inv, err := c.CreateInvitation(ctx, withToken(&corev1.CreateInvitationRequest{Client: cl, SessionToken: owner, OrgId: orgID, Email: "dev@example.com", Role: "developer"}, consoleToken))
+	inv, err := client.CreateInvitation(ctx, withToken(&corev1.CreateInvitationRequest{Client: clientInfo, SessionToken: owner, OrgId: orgID, Email: "dev@example.com", Role: "developer"}, consoleToken))
 	call(err)
-	invs, err := c.ListInvitations(ctx, withToken(&corev1.ListInvitationsRequest{SessionToken: owner, OrgId: orgID}, consoleToken))
+	invs, err := client.ListInvitations(ctx, withToken(&corev1.ListInvitationsRequest{SessionToken: owner, OrgId: orgID}, consoleToken))
 	call(err)
 	require.Len(t, invs.Msg.GetInvitations(), 1)
-	acc, err := c.AcceptInvitation(ctx, withToken(&corev1.AcceptInvitationRequest{Client: cl, SessionToken: dev, Token: box.token(t, "dev@example.com")}, consoleToken))
+	acc, err := client.AcceptInvitation(ctx, withToken(&corev1.AcceptInvitationRequest{Client: clientInfo, SessionToken: dev, Token: box.token(t, "dev@example.com")}, consoleToken))
 	call(err)
 	devID := acc.Msg.GetMembership().GetUserId()
 	assert.Equal(t, orgID, acc.Msg.GetMembership().GetOrgId())
 
-	mem, err := c.ListMembers(ctx, withToken(&corev1.ListMembersRequest{SessionToken: dev, OrgId: orgID}, consoleToken))
+	mem, err := client.ListMembers(ctx, withToken(&corev1.ListMembersRequest{SessionToken: dev, OrgId: orgID}, consoleToken))
 	call(err)
 	assert.Len(t, mem.Msg.GetMembers(), 2)
-	_, err = c.UpdateMemberRole(ctx, withToken(&corev1.UpdateMemberRoleRequest{Client: cl, SessionToken: dev, OrgId: orgID, UserId: devID, Role: "admin"}, consoleToken))
+	_, err = client.UpdateMemberRole(ctx, withToken(&corev1.UpdateMemberRoleRequest{Client: clientInfo, SessionToken: dev, OrgId: orgID, UserId: devID, Role: "admin"}, consoleToken))
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "a developer cannot promote itself")
-	up, err := c.UpdateMemberRole(ctx, withToken(&corev1.UpdateMemberRoleRequest{Client: cl, SessionToken: owner, OrgId: orgID, UserId: devID, Role: "marketer"}, consoleToken))
+	up, err := client.UpdateMemberRole(ctx, withToken(&corev1.UpdateMemberRoleRequest{Client: clientInfo, SessionToken: owner, OrgId: orgID, UserId: devID, Role: "marketer"}, consoleToken))
 	call(err)
 	assert.Equal(t, "marketer", up.Msg.GetMembership().GetRole())
-	ms, err := c.ListMemberships(ctx, withToken(&corev1.ListMembershipsRequest{SessionToken: dev}, consoleToken))
+	ms, err := client.ListMemberships(ctx, withToken(&corev1.ListMembershipsRequest{SessionToken: dev}, consoleToken))
 	call(err)
 	assert.Len(t, ms.Msg.GetMemberships(), 1)
-	_, err = c.RemoveMember(ctx, withToken(&corev1.RemoveMemberRequest{Client: cl, SessionToken: owner, OrgId: orgID, UserId: devID}, consoleToken))
+	_, err = client.RemoveMember(ctx, withToken(&corev1.RemoveMemberRequest{Client: clientInfo, SessionToken: owner, OrgId: orgID, UserId: devID}, consoleToken))
 	call(err)
-	inv2, err := c.CreateInvitation(ctx, withToken(&corev1.CreateInvitationRequest{Client: cl, SessionToken: owner, OrgId: orgID, Email: "x@example.com", Role: "marketer"}, consoleToken))
+	inv2, err := client.CreateInvitation(ctx, withToken(&corev1.CreateInvitationRequest{Client: clientInfo, SessionToken: owner, OrgId: orgID, Email: "x@example.com", Role: "marketer"}, consoleToken))
 	call(err)
 	assert.NotEqual(t, inv.Msg.GetInvitation().GetId(), inv2.Msg.GetInvitation().GetId())
-	_, err = c.RevokeInvitation(ctx, withToken(&corev1.RevokeInvitationRequest{Client: cl, SessionToken: owner, OrgId: orgID, InvitationId: inv2.Msg.GetInvitation().GetId()}, consoleToken))
+	_, err = client.RevokeInvitation(ctx, withToken(&corev1.RevokeInvitationRequest{Client: clientInfo, SessionToken: owner, OrgId: orgID, InvitationId: inv2.Msg.GetInvitation().GetId()}, consoleToken))
 	call(err)
 
 	// Sessions.
-	ss, err := c.ListSessions(ctx, withToken(&corev1.ListSessionsRequest{SessionToken: owner}, consoleToken))
+	ss, err := client.ListSessions(ctx, withToken(&corev1.ListSessionsRequest{SessionToken: owner}, consoleToken))
 	call(err)
 	require.Len(t, ss.Msg.GetSessions(), 1)
 	assert.Equal(t, ss.Msg.GetCurrentSessionId(), ss.Msg.GetSessions()[0].GetId())
-	second, err := c.Login(ctx, withToken(&corev1.LoginRequest{Client: cl, Email: "owner@example.com", Password: pw}, consoleToken))
+	second, err := client.Login(ctx, withToken(&corev1.LoginRequest{Client: clientInfo, Email: "owner@example.com", Password: password}, consoleToken))
 	call(err)
-	_, err = c.RevokeSession(ctx, withToken(&corev1.RevokeSessionRequest{Client: cl, SessionToken: owner, SessionId: second.Msg.GetSession().GetSession().GetId()}, consoleToken))
+	_, err = client.RevokeSession(ctx, withToken(&corev1.RevokeSessionRequest{Client: clientInfo, SessionToken: owner, SessionId: second.Msg.GetSession().GetSession().GetId()}, consoleToken))
 	call(err)
 
 	// Password change rotates the session.
-	cp, err := c.ChangePassword(ctx, withToken(&corev1.ChangePasswordRequest{Client: cl, SessionToken: owner, CurrentPassword: pw, NewPassword: "a brand new password"}, consoleToken))
+	cp, err := client.ChangePassword(ctx, withToken(&corev1.ChangePasswordRequest{Client: clientInfo, SessionToken: owner, CurrentPassword: password, NewPassword: "a brand new password"}, consoleToken))
 	call(err)
 	owner = cp.Msg.GetSession().GetToken()
 
 	// TOTP.
-	en, err := c.EnrollTOTP(ctx, withToken(&corev1.EnrollTOTPRequest{Client: cl, SessionToken: owner, Password: "a brand new password"}, consoleToken))
+	en, err := client.EnrollTOTP(ctx, withToken(&corev1.EnrollTOTPRequest{Client: clientInfo, SessionToken: owner, Password: "a brand new password"}, consoleToken))
 	call(err)
 	assert.True(t, strings.HasPrefix(en.Msg.GetUri(), "otpauth://totp/"))
-	_, err = c.ConfirmTOTP(ctx, withToken(&corev1.ConfirmTOTPRequest{Client: cl, SessionToken: owner, Code: "000000"}, consoleToken))
+	_, err = client.ConfirmTOTP(ctx, withToken(&corev1.ConfirmTOTPRequest{Client: clientInfo, SessionToken: owner, Code: "000000"}, consoleToken))
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 
 	// Password reset, then the reset ends every session.
-	_, err = c.RequestPasswordReset(ctx, withToken(&corev1.RequestPasswordResetRequest{Client: cl, Email: "owner@example.com"}, consoleToken))
+	_, err = client.RequestPasswordReset(ctx, withToken(&corev1.RequestPasswordResetRequest{Client: clientInfo, Email: "owner@example.com"}, consoleToken))
 	call(err)
-	_, err = c.CompletePasswordReset(ctx, withToken(&corev1.CompletePasswordResetRequest{Client: cl, Token: box.token(t, "owner@example.com"), NewPassword: "third password here"}, consoleToken))
+	_, err = client.CompletePasswordReset(ctx, withToken(&corev1.CompletePasswordResetRequest{Client: clientInfo, Token: box.token(t, "owner@example.com"), NewPassword: "third password here"}, consoleToken))
 	call(err)
-	_, err = c.GetSession(ctx, withToken(&corev1.GetSessionRequest{SessionToken: owner}, consoleToken))
+	_, err = client.GetSession(ctx, withToken(&corev1.GetSessionRequest{SessionToken: owner}, consoleToken))
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 
-	_, err = c.Logout(ctx, withToken(&corev1.LogoutRequest{Client: cl, SessionToken: dev}, consoleToken))
+	_, err = client.Logout(ctx, withToken(&corev1.LogoutRequest{Client: clientInfo, SessionToken: dev}, consoleToken))
 	call(err)
-	_, err = c.ListSessions(ctx, withToken(&corev1.ListSessionsRequest{SessionToken: dev}, consoleToken))
+	_, err = client.ListSessions(ctx, withToken(&corev1.ListSessionsRequest{SessionToken: dev}, consoleToken))
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 
 	// Rate limits carry retry_after.
 	for range 10 {
-		_, _ = c.Login(ctx, withToken(&corev1.LoginRequest{Client: cl, Email: "dev@example.com", Password: "nope nope nope"}, consoleToken))
+		_, _ = client.Login(ctx, withToken(&corev1.LoginRequest{Client: clientInfo, Email: "dev@example.com", Password: "nope nope nope"}, consoleToken))
 	}
-	_, err = c.Login(ctx, withToken(&corev1.LoginRequest{Client: cl, Email: "dev@example.com", Password: pw}, consoleToken))
+	_, err = client.Login(ctx, withToken(&corev1.LoginRequest{Client: clientInfo, Email: "dev@example.com", Password: password}, consoleToken))
 	r, md, _ := reason.FromError(err)
 	assert.Equal(t, reason.RateLimited, r)
 	assert.NotEmpty(t, md["retry_after"])
@@ -251,22 +251,22 @@ func (totpUC) ListMemberships(context.Context, string) ([]model.Membership, erro
 
 func TestIdentityServiceSecondStep(t *testing.T) {
 	t.Parallel()
-	h := rpc.NewConsoleHandler(totpUC{}, nil)
+	handler := rpc.NewConsoleHandler(totpUC{}, nil)
 	ctx := rpc.WithServicePrincipal(t.Context(), rpc.ServicePrincipal{Name: rpc.ConsoleService})
-	lr, err := h.Login(ctx, connect.NewRequest(&corev1.LoginRequest{}))
+	lr, err := handler.Login(ctx, connect.NewRequest(&corev1.LoginRequest{}))
 	require.NoError(t, err)
 	assert.Equal(t, "cmfa_x", lr.Msg.GetMfaToken())
 	assert.Nil(t, lr.Msg.GetSession())
-	mr, err := h.LoginMFA(ctx, connect.NewRequest(&corev1.LoginMFARequest{}))
+	mr, err := handler.LoginMFA(ctx, connect.NewRequest(&corev1.LoginMFARequest{}))
 	require.NoError(t, err)
 	assert.True(t, mr.Msg.GetSession().GetSession().GetMfa())
-	cr, err := h.ConfirmTOTP(ctx, connect.NewRequest(&corev1.ConfirmTOTPRequest{}))
+	cr, err := handler.ConfirmTOTP(ctx, connect.NewRequest(&corev1.ConfirmTOTPRequest{}))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"abcde-fghjk"}, cr.Msg.GetRecoveryCodes())
-	dr, err := h.DisableTOTP(ctx, connect.NewRequest(&corev1.DisableTOTPRequest{}))
+	dr, err := handler.DisableTOTP(ctx, connect.NewRequest(&corev1.DisableTOTPRequest{}))
 	require.NoError(t, err)
 	assert.Equal(t, "cses_z", dr.Msg.GetSession().GetToken())
-	_, err = h.GetSession(ctx, connect.NewRequest(&corev1.GetSessionRequest{}))
+	_, err = handler.GetSession(ctx, connect.NewRequest(&corev1.GetSessionRequest{}))
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 }
 
@@ -367,102 +367,102 @@ func (errUC) AcceptInvitation(context.Context, identity.Client, string, string) 
 // without the console principal.
 func TestIdentityServiceErrors(t *testing.T) {
 	t.Parallel()
-	h := rpc.NewConsoleHandler(errUC{}, nil)
+	handler := rpc.NewConsoleHandler(errUC{}, nil)
 	calls := map[string]func(ctx context.Context) error{
 		"SignUp": func(ctx context.Context) error {
-			_, e := h.SignUp(ctx, connect.NewRequest(&corev1.SignUpRequest{}))
+			_, e := handler.SignUp(ctx, connect.NewRequest(&corev1.SignUpRequest{}))
 			return e
 		},
 		"ResendVerification": func(ctx context.Context) error {
-			_, e := h.ResendVerification(ctx, connect.NewRequest(&corev1.ResendVerificationRequest{}))
+			_, e := handler.ResendVerification(ctx, connect.NewRequest(&corev1.ResendVerificationRequest{}))
 			return e
 		},
 		"VerifyEmail": func(ctx context.Context) error {
-			_, e := h.VerifyEmail(ctx, connect.NewRequest(&corev1.VerifyEmailRequest{}))
+			_, e := handler.VerifyEmail(ctx, connect.NewRequest(&corev1.VerifyEmailRequest{}))
 			return e
 		},
 		"Login": func(ctx context.Context) error {
-			_, e := h.Login(ctx, connect.NewRequest(&corev1.LoginRequest{}))
+			_, e := handler.Login(ctx, connect.NewRequest(&corev1.LoginRequest{}))
 			return e
 		},
 		"LoginMFA": func(ctx context.Context) error {
-			_, e := h.LoginMFA(ctx, connect.NewRequest(&corev1.LoginMFARequest{}))
+			_, e := handler.LoginMFA(ctx, connect.NewRequest(&corev1.LoginMFARequest{}))
 			return e
 		},
 		"GetSession": func(ctx context.Context) error {
-			_, e := h.GetSession(ctx, connect.NewRequest(&corev1.GetSessionRequest{}))
+			_, e := handler.GetSession(ctx, connect.NewRequest(&corev1.GetSessionRequest{}))
 			return e
 		},
 		"Logout": func(ctx context.Context) error {
-			_, e := h.Logout(ctx, connect.NewRequest(&corev1.LogoutRequest{}))
+			_, e := handler.Logout(ctx, connect.NewRequest(&corev1.LogoutRequest{}))
 			return e
 		},
 		"ListSessions": func(ctx context.Context) error {
-			_, e := h.ListSessions(ctx, connect.NewRequest(&corev1.ListSessionsRequest{}))
+			_, e := handler.ListSessions(ctx, connect.NewRequest(&corev1.ListSessionsRequest{}))
 			return e
 		},
 		"RevokeSession": func(ctx context.Context) error {
-			_, e := h.RevokeSession(ctx, connect.NewRequest(&corev1.RevokeSessionRequest{}))
+			_, e := handler.RevokeSession(ctx, connect.NewRequest(&corev1.RevokeSessionRequest{}))
 			return e
 		},
 		"ChangePassword": func(ctx context.Context) error {
-			_, e := h.ChangePassword(ctx, connect.NewRequest(&corev1.ChangePasswordRequest{}))
+			_, e := handler.ChangePassword(ctx, connect.NewRequest(&corev1.ChangePasswordRequest{}))
 			return e
 		},
 		"RequestPasswordReset": func(ctx context.Context) error {
-			_, e := h.RequestPasswordReset(ctx, connect.NewRequest(&corev1.RequestPasswordResetRequest{}))
+			_, e := handler.RequestPasswordReset(ctx, connect.NewRequest(&corev1.RequestPasswordResetRequest{}))
 			return e
 		},
 		"CompletePasswordReset": func(ctx context.Context) error {
-			_, e := h.CompletePasswordReset(ctx, connect.NewRequest(&corev1.CompletePasswordResetRequest{}))
+			_, e := handler.CompletePasswordReset(ctx, connect.NewRequest(&corev1.CompletePasswordResetRequest{}))
 			return e
 		},
 		"EnrollTOTP": func(ctx context.Context) error {
-			_, e := h.EnrollTOTP(ctx, connect.NewRequest(&corev1.EnrollTOTPRequest{}))
+			_, e := handler.EnrollTOTP(ctx, connect.NewRequest(&corev1.EnrollTOTPRequest{}))
 			return e
 		},
 		"ConfirmTOTP": func(ctx context.Context) error {
-			_, e := h.ConfirmTOTP(ctx, connect.NewRequest(&corev1.ConfirmTOTPRequest{}))
+			_, e := handler.ConfirmTOTP(ctx, connect.NewRequest(&corev1.ConfirmTOTPRequest{}))
 			return e
 		},
 		"DisableTOTP": func(ctx context.Context) error {
-			_, e := h.DisableTOTP(ctx, connect.NewRequest(&corev1.DisableTOTPRequest{}))
+			_, e := handler.DisableTOTP(ctx, connect.NewRequest(&corev1.DisableTOTPRequest{}))
 			return e
 		},
 		"CreateOrganization": func(ctx context.Context) error {
-			_, e := h.CreateOrganization(ctx, connect.NewRequest(&corev1.CreateOrganizationRequest{}))
+			_, e := handler.CreateOrganization(ctx, connect.NewRequest(&corev1.CreateOrganizationRequest{}))
 			return e
 		},
 		"ListMemberships": func(ctx context.Context) error {
-			_, e := h.ListMemberships(ctx, connect.NewRequest(&corev1.ListMembershipsRequest{}))
+			_, e := handler.ListMemberships(ctx, connect.NewRequest(&corev1.ListMembershipsRequest{}))
 			return e
 		},
 		"ListMembers": func(ctx context.Context) error {
-			_, e := h.ListMembers(ctx, connect.NewRequest(&corev1.ListMembersRequest{}))
+			_, e := handler.ListMembers(ctx, connect.NewRequest(&corev1.ListMembersRequest{}))
 			return e
 		},
 		"UpdateMemberRole": func(ctx context.Context) error {
-			_, e := h.UpdateMemberRole(ctx, connect.NewRequest(&corev1.UpdateMemberRoleRequest{}))
+			_, e := handler.UpdateMemberRole(ctx, connect.NewRequest(&corev1.UpdateMemberRoleRequest{}))
 			return e
 		},
 		"RemoveMember": func(ctx context.Context) error {
-			_, e := h.RemoveMember(ctx, connect.NewRequest(&corev1.RemoveMemberRequest{}))
+			_, e := handler.RemoveMember(ctx, connect.NewRequest(&corev1.RemoveMemberRequest{}))
 			return e
 		},
 		"CreateInvitation": func(ctx context.Context) error {
-			_, e := h.CreateInvitation(ctx, connect.NewRequest(&corev1.CreateInvitationRequest{}))
+			_, e := handler.CreateInvitation(ctx, connect.NewRequest(&corev1.CreateInvitationRequest{}))
 			return e
 		},
 		"ListInvitations": func(ctx context.Context) error {
-			_, e := h.ListInvitations(ctx, connect.NewRequest(&corev1.ListInvitationsRequest{}))
+			_, e := handler.ListInvitations(ctx, connect.NewRequest(&corev1.ListInvitationsRequest{}))
 			return e
 		},
 		"RevokeInvitation": func(ctx context.Context) error {
-			_, e := h.RevokeInvitation(ctx, connect.NewRequest(&corev1.RevokeInvitationRequest{}))
+			_, e := handler.RevokeInvitation(ctx, connect.NewRequest(&corev1.RevokeInvitationRequest{}))
 			return e
 		},
 		"AcceptInvitation": func(ctx context.Context) error {
-			_, e := h.AcceptInvitation(ctx, connect.NewRequest(&corev1.AcceptInvitationRequest{}))
+			_, e := handler.AcceptInvitation(ctx, connect.NewRequest(&corev1.AcceptInvitationRequest{}))
 			return e
 		},
 	}

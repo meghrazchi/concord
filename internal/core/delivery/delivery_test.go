@@ -36,7 +36,7 @@ const (
 	content                     = "From: billing@acme.com\r\nTo: ana@example.org\r\nSubject: hi\r\n\r\nbody\r\n"
 )
 
-var t0 = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+var startTime = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 // fakeTransport returns outcomes by local part: "bounce" 550 5.1.1, "policy"
 // 550 5.7.1, "later" 451, anything else 250.
@@ -94,35 +94,35 @@ type fixture struct {
 func newFixture(t *testing.T, withKey bool) *fixture {
 	t.Helper()
 	ctx := t.Context()
-	f := &fixture{store: memory.New(), blobs: blobmemory.New(), transport: &fakeTransport{}, clock: clock.NewManual(t0)}
-	require.NoError(t, f.store.CreateOrganization(ctx, model.Organization{ID: orgID, Slug: "acme", DailySendQuota: 10, CreatedAt: t0}))
-	require.NoError(t, f.store.CreateDomain(ctx, orgID, model.Domain{ID: domID, OrgID: orgID, Name: "acme.com", Status: model.DomainActive, CreatedAt: t0}))
+	fixture := &fixture{store: memory.New(), blobs: blobmemory.New(), transport: &fakeTransport{}, clock: clock.NewManual(startTime)}
+	require.NoError(t, fixture.store.CreateOrganization(ctx, model.Organization{ID: orgID, Slug: "acme", DailySendQuota: 10, CreatedAt: startTime}))
+	require.NoError(t, fixture.store.CreateDomain(ctx, orgID, model.Domain{ID: domID, OrgID: orgID, Name: "acme.com", Status: model.DomainActive, CreatedAt: startTime}))
 	for id, kind := range map[model.CredentialID]model.CredentialKind{liveCred: model.CredentialLive, testCred: model.CredentialTest} {
-		require.NoError(t, f.store.CreateCredential(ctx, orgID, model.Credential{
-			ID: id, OrgID: orgID, Kind: kind, KeyID: string(id)[len(id)-12:], Name: "k", CreatedAt: t0,
+		require.NoError(t, fixture.store.CreateCredential(ctx, orgID, model.Credential{
+			ID: id, OrgID: orgID, Kind: kind, KeyID: string(id)[len(id)-12:], Name: "k", CreatedAt: startTime,
 		}))
 	}
-	km, err := keysmemory.New(rand.Reader)
+	keyStore, err := keysmemory.New(rand.Reader)
 	require.NoError(t, err)
-	f.km = km
+	fixture.km = keyStore
 	if withKey {
 		_, priv, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		der, err := x509.MarshalPKCS8PrivateKey(priv)
 		require.NoError(t, err)
-		sealed, err := km.Encrypt(ctx, der, model.DKIMKeyAAD(orgID, domID, "s1", model.DKIMEd25519SHA256))
+		sealed, err := keyStore.Encrypt(ctx, der, model.DKIMKeyAAD(orgID, domID, "s1", model.DKIMEd25519SHA256))
 		require.NoError(t, err)
-		require.NoError(t, f.store.PutDKIMKey(ctx, orgID, model.DKIMKey{
+		require.NoError(t, fixture.store.PutDKIMKey(ctx, orgID, model.DKIMKey{
 			OrgID: orgID, DomainID: domID, Selector: "s1", Algorithm: model.DKIMEd25519SHA256,
-			PublicKey: priv.Public().(ed25519.PublicKey), PrivateKeySealed: sealed, Status: model.DKIMKeyActive, CreatedAt: t0,
+			PublicKey: priv.Public().(ed25519.PublicKey), PrivateKeySealed: sealed, Status: model.DKIMKeyActive, CreatedAt: startTime,
 		}))
 	}
-	f.deps = delivery.Deps{
-		Messages: f.store, Domains: f.store, Credentials: f.store, Suppressions: f.store, Blobs: f.blobs,
-		Signer: dkim.NewSigner(f.store, km), Transport: f.transport, IDs: idgen.New(f.clock), Clock: f.clock,
+	fixture.deps = delivery.Deps{
+		Messages: fixture.store, Domains: fixture.store, Credentials: fixture.store, Suppressions: fixture.store, Blobs: fixture.blobs,
+		Signer: dkim.NewSigner(fixture.store, keyStore), Transport: fixture.transport, IDs: idgen.New(fixture.clock), Clock: fixture.clock,
 		Logger: slog.New(slog.DiscardHandler),
 	}
-	return f
+	return fixture
 }
 
 func (f *fixture) dispatcher(t *testing.T) *delivery.Dispatcher {
@@ -136,10 +136,10 @@ func (f *fixture) message(t *testing.T, cred model.CredentialID, rcpts ...string
 	t.Helper()
 	m := model.Message{
 		ID: msgID, OrgID: orgID, DomainID: domID, CredentialID: cred, Stream: model.StreamTransactional,
-		Source: model.SourceREST, From: "billing@acme.com", BlobKey: "mime/" + string(msgID) + ".eml", CreatedAt: t0,
+		Source: model.SourceREST, From: "billing@acme.com", BlobKey: "mime/" + string(msgID) + ".eml", CreatedAt: startTime,
 	}
 	for _, r := range rcpts {
-		m.Recipients = append(m.Recipients, model.Recipient{Email: r, Type: model.RecipientTo, Status: model.RecipientQueued, LastEventAt: t0})
+		m.Recipients = append(m.Recipients, model.Recipient{Email: r, Type: model.RecipientTo, Status: model.RecipientQueued, LastEventAt: startTime})
 	}
 	require.NoError(t, f.store.CreateMessage(t.Context(), orgID, m))
 	_, err := f.blobs.Put(t.Context(), orgID, m.BlobKey, strings.NewReader(content), 1<<20)
@@ -172,35 +172,35 @@ func TestNewRequiresDeps(t *testing.T) {
 
 func TestLiveDelivery(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, true)
-	f.message(t, liveCred, "ana@example.org", "bounce@example.org", "policy@example.org", "later@example.org")
-	d := f.dispatcher(t)
+	fixture := newFixture(t, true)
+	fixture.message(t, liveCred, "ana@example.org", "bounce@example.org", "policy@example.org", "later@example.org")
+	dispatcher := fixture.dispatcher(t)
 
-	err := d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional)
+	err := dispatcher.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional)
 	require.ErrorIs(t, err, delivery.ErrDeferred)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Equal(t, map[string]model.RecipientStatus{
 		"ana@example.org": model.RecipientSent, "bounce@example.org": model.RecipientBounced,
 		"policy@example.org": model.RecipientBounced, "later@example.org": model.RecipientDeferred,
-	}, f.statuses(t))
-	require.Len(t, f.transport.msgs, 1)
-	assert.True(t, bytes.HasPrefix(f.transport.msgs[0], []byte("DKIM-Signature:")))
-	assert.True(t, bytes.HasSuffix(f.transport.msgs[0], []byte(content)))
-	assert.Equal(t, "billing@acme.com", f.transport.calls[0].From)
+	}, fixture.statuses(t))
+	require.Len(t, fixture.transport.msgs, 1)
+	assert.True(t, bytes.HasPrefix(fixture.transport.msgs[0], []byte("DKIM-Signature:")))
+	assert.True(t, bytes.HasSuffix(fixture.transport.msgs[0], []byte(content)))
+	assert.Equal(t, "billing@acme.com", fixture.transport.calls[0].From)
 
 	// Only hard bounces (5.1.x) are suppressed.
-	_, err = f.store.FindSuppression(t.Context(), orgID, "bounce@example.org", model.StreamTransactional)
+	_, err = fixture.store.FindSuppression(t.Context(), orgID, "bounce@example.org", model.StreamTransactional)
 	require.NoError(t, err)
-	_, err = f.store.FindSuppression(t.Context(), orgID, "policy@example.org", model.StreamTransactional)
+	_, err = fixture.store.FindSuppression(t.Context(), orgID, "policy@example.org", model.StreamTransactional)
 	require.ErrorIs(t, err, model.ErrNotFound)
 
 	// The retry only attempts the deferred recipient.
-	f.clock.Advance(time.Minute)
-	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
-	assert.Equal(t, []string{"later@example.org"}, f.transport.calls[1].To)
+	fixture.clock.Advance(time.Minute)
+	require.ErrorIs(t, dispatcher.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
+	assert.Equal(t, []string{"later@example.org"}, fixture.transport.calls[1].To)
 
 	var detail string
-	for _, e := range f.events(t) {
+	for _, e := range fixture.events(t) {
 		if e.Recipient == "bounce@example.org" {
 			detail = e.Detail
 			assert.Equal(t, 550, e.SMTPCode)
@@ -232,24 +232,24 @@ func TestNothingPending(t *testing.T) {
 
 func TestSandbox(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, false) // sandbox works without DKIM keys
-	f.message(t, testCred, "delivered@sandbox.concord.dev", "Bounce@sandbox.concord.dev", "defer@sandbox.concord.dev",
+	fixture := newFixture(t, false) // sandbox works without DKIM keys
+	fixture.message(t, testCred, "delivered@sandbox.concord.dev", "Bounce@sandbox.concord.dev", "defer@sandbox.concord.dev",
 		"complaint@sandbox.concord.dev", "ana@example.org")
-	require.NoError(t, f.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional))
-	assert.Empty(t, f.transport.calls, "sandbox messages never leave the process")
+	require.NoError(t, fixture.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional))
+	assert.Empty(t, fixture.transport.calls, "sandbox messages never leave the process")
 	assert.Equal(t, map[string]model.RecipientStatus{
 		"delivered@sandbox.concord.dev": model.RecipientDelivered, "Bounce@sandbox.concord.dev": model.RecipientBounced,
 		"defer@sandbox.concord.dev": model.RecipientDelivered, "complaint@sandbox.concord.dev": model.RecipientComplained,
 		"ana@example.org": model.RecipientDelivered,
-	}, f.statuses(t))
+	}, fixture.statuses(t))
 	var deferThenDeliver []model.EventType
-	for _, e := range f.events(t) {
+	for _, e := range fixture.events(t) {
 		if e.Recipient == "defer@sandbox.concord.dev" {
 			deferThenDeliver = append(deferThenDeliver, e.Type)
 		}
 	}
 	assert.Equal(t, []model.EventType{model.EventDeferred, model.EventDelivered}, deferThenDeliver)
-	s, err := f.store.FindSuppression(t.Context(), orgID, "Bounce@sandbox.concord.dev", model.StreamMarketing)
+	s, err := fixture.store.FindSuppression(t.Context(), orgID, "Bounce@sandbox.concord.dev", model.StreamMarketing)
 	require.NoError(t, err)
 	assert.Equal(t, "sandbox", s.Detail)
 }
@@ -305,14 +305,14 @@ func TestFailures(t *testing.T) {
 			t.Helper()
 			require.NoError(t, f.store.CreateMessage(t.Context(), orgID, model.Message{
 				ID: msgID, OrgID: orgID, DomainID: domID, CredentialID: liveCred, Stream: model.StreamTransactional,
-				Recipients: []model.Recipient{{Email: "a@b.org", Status: model.RecipientQueued}}, CreatedAt: t0,
+				Recipients: []model.Recipient{{Email: "a@b.org", Status: model.RecipientQueued}}, CreatedAt: startTime,
 			}))
 		}, model.ErrNotFound},
 		{"domain missing", func(t *testing.T, f *fixture) {
 			t.Helper()
 			require.NoError(t, f.store.CreateMessage(t.Context(), orgID, model.Message{
 				ID: msgID, OrgID: orgID, DomainID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2Z", CredentialID: liveCred,
-				Stream: model.StreamTransactional, BlobKey: "k", CreatedAt: t0,
+				Stream: model.StreamTransactional, BlobKey: "k", CreatedAt: startTime,
 				Recipients: []model.Recipient{{Email: "a@b.org", Status: model.RecipientQueued}},
 			}))
 			_, err := f.blobs.Put(t.Context(), orgID, "k", strings.NewReader(content), 1<<20)
@@ -346,7 +346,7 @@ func TestExhaustedEvents(t *testing.T) {
 		{Email: "b@x.org", Status: model.RecipientSent},
 		{Email: "c@x.org", Status: model.RecipientQueued},
 	}}
-	events, err := delivery.ExhaustedEvents(m, idgen.New(clock.NewManual(t0)), t0, 8)
+	events, err := delivery.ExhaustedEvents(m, idgen.New(clock.NewManual(startTime)), startTime, 8)
 	require.NoError(t, err)
 	require.Len(t, events, 2)
 	assert.Equal(t, model.EventBounced, events[0].Type)
@@ -356,23 +356,23 @@ func TestExhaustedEvents(t *testing.T) {
 
 func TestDispatchPassesMessageMetadata(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, true)
-	f.deps.Organizations = f.store
-	f.message(t, liveCred, "a@example.org", "later@example.org", "b@example.org")
-	d := f.dispatcher(t)
+	fixture := newFixture(t, true)
+	fixture.deps.Organizations = fixture.store
+	fixture.message(t, liveCred, "a@example.org", "later@example.org", "b@example.org")
+	d := fixture.dispatcher(t)
 	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
 	// The deferred recipient is retried alone, with its original position.
 	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
-	require.Len(t, f.transport.calls, 2)
-	first := f.transport.calls[0]
+	require.Len(t, fixture.transport.calls, 2)
+	first := fixture.transport.calls[0]
 	assert.Equal(t, orgID, first.OrgID)
 	assert.Equal(t, msgID, first.MessageID)
 	assert.Equal(t, model.StreamTransactional, first.Stream)
 	assert.Equal(t, model.TrustTier(""), first.Tier, "the fixture organization has no tier")
 	assert.Equal(t, []int{0, 1, 2}, first.Positions)
 	assert.Equal(t, "acme.com", first.Domain, "the verified domain names the return-path host")
-	assert.Equal(t, []string{"later@example.org"}, f.transport.calls[1].To)
-	assert.Equal(t, []int{1}, f.transport.calls[1].Positions)
+	assert.Equal(t, []string{"later@example.org"}, fixture.transport.calls[1].To)
+	assert.Equal(t, []int{1}, fixture.transport.calls[1].Positions)
 }
 
 type failingOrgs struct{}
@@ -404,19 +404,19 @@ func mtaEvent(typ model.EventType, rcpt string, n byte, at time.Time) model.Even
 // and MTA results recorded meanwhile.
 func TestMTAResultDuringDispatchIsKept(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, true)
-	f.message(t, liveCred, "ana@example.org", "bo@example.org")
-	f.transport.during = func(transport.Envelope) {
+	fixture := newFixture(t, true)
+	fixture.message(t, liveCred, "ana@example.org", "bo@example.org")
+	fixture.transport.during = func(transport.Envelope) {
 		// KumoMTA delivers ana while bo is still being injected.
-		require.NoError(t, f.store.AppendEvents(context.Background(), orgID, []model.Event{
-			mtaEvent(model.EventDelivered, "ana@example.org", 1, t0.Add(time.Second)),
+		require.NoError(t, fixture.store.AppendEvents(context.Background(), orgID, []model.Event{
+			mtaEvent(model.EventDelivered, "ana@example.org", 1, startTime.Add(time.Second)),
 		}))
-		f.clock.Advance(2 * time.Second)
+		fixture.clock.Advance(2 * time.Second)
 	}
-	require.NoError(t, f.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional))
+	require.NoError(t, fixture.dispatcher(t).Dispatch(t.Context(), orgID, msgID, model.StreamTransactional))
 	assert.Equal(t, map[string]model.RecipientStatus{
 		"ana@example.org": model.RecipientDelivered, "bo@example.org": model.RecipientSent,
-	}, f.statuses(t))
+	}, fixture.statuses(t))
 }
 
 // TestMTADeferralIsNotInjectedAgain guards against a second copy: a
@@ -424,17 +424,17 @@ func TestMTAResultDuringDispatchIsKept(t *testing.T) {
 // for another recipient must not inject it again.
 func TestMTADeferralIsNotInjectedAgain(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, true)
-	f.message(t, liveCred, "later@example.org", "bo@example.org")
-	d := f.dispatcher(t)
+	fixture := newFixture(t, true)
+	fixture.message(t, liveCred, "later@example.org", "bo@example.org")
+	d := fixture.dispatcher(t)
 	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
-	f.clock.Advance(time.Minute)
-	require.NoError(t, f.store.AppendEvents(t.Context(), orgID, []model.Event{
-		mtaEvent(model.EventDeferred, "bo@example.org", 2, f.clock.Now()),
+	fixture.clock.Advance(time.Minute)
+	require.NoError(t, fixture.store.AppendEvents(t.Context(), orgID, []model.Event{
+		mtaEvent(model.EventDeferred, "bo@example.org", 2, fixture.clock.Now()),
 	}))
-	assert.Equal(t, model.RecipientSent, f.statuses(t)["bo@example.org"])
-	f.clock.Advance(time.Minute)
+	assert.Equal(t, model.RecipientSent, fixture.statuses(t)["bo@example.org"])
+	fixture.clock.Advance(time.Minute)
 	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
-	require.Len(t, f.transport.calls, 2)
-	assert.Equal(t, []string{"later@example.org"}, f.transport.calls[1].To, "only the core's own deferral is retried")
+	require.Len(t, fixture.transport.calls, 2)
+	assert.Equal(t, []string{"later@example.org"}, fixture.transport.calls[1].To, "only the core's own deferral is retried")
 }

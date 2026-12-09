@@ -92,13 +92,13 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := t.Context()
 	clk := clock.NewManual(epoch)
-	m := memory.New()
-	ident := memory.NewIdentity(m.Stores().Organizations)
+	memoryStore := memory.New()
+	ident := memory.NewIdentity(memoryStore.Stores().Organizations)
 	store := memory.NewOAuth(ident)
 	ids := idgen.New(clk)
 	logs := &syncBuffer{}
-	f := &fixture{
-		clk: clk, mem: m, ident: ident, store: store, logs: logs,
+	created := &fixture{
+		clk: clk, mem: memoryStore, ident: ident, store: store, logs: logs,
 		sessions: &sessions{all: map[string]identity.Current{}},
 		c:        identity.Client{IP: "192.0.2.1", UserAgent: "test", RequestID: "req-1"},
 	}
@@ -108,7 +108,7 @@ func newFixture(t *testing.T) *fixture {
 			u.EmailVerifiedAt = epoch
 		}
 		require.NoError(t, ident.CreateUser(ctx, u))
-		f.sessions.all["sess-"+email] = identity.Current{User: u}
+		created.sessions.all["sess-"+email] = identity.Current{User: u}
 		return u
 	}
 	org := func(slug string, owner model.User) model.OrgID {
@@ -118,20 +118,20 @@ func newFixture(t *testing.T) *fixture {
 			model.Membership{OrgID: id, UserID: owner.ID, Role: model.RoleOwner, CreatedAt: epoch}))
 		return id
 	}
-	f.ann = user("ann@example.test", true)
-	f.bob = user("bob@example.test", true)
-	f.carol = user("carol@example.test", true)
-	f.dave = user("dave@example.test", false)
-	f.orgA = org("org-a", f.ann)
-	f.orgB = org("org-b", f.carol)
-	require.NoError(t, ident.AddMembership(ctx, model.Membership{OrgID: f.orgA, UserID: f.bob.ID, Role: model.RoleDeveloper, CreatedAt: epoch}))
+	created.ann = user("ann@example.test", true)
+	created.bob = user("bob@example.test", true)
+	created.carol = user("carol@example.test", true)
+	created.dave = user("dave@example.test", false)
+	created.orgA = org("org-a", created.ann)
+	created.orgB = org("org-b", created.carol)
+	require.NoError(t, ident.AddMembership(ctx, model.Membership{OrgID: created.orgA, UserID: created.bob.ID, Role: model.RoleDeveloper, CreatedAt: epoch}))
 
-	f.deps = Deps{
-		Store: store, Members: ident, Sessions: f.sessions, Tx: m, Audit: audit.NewRecorder(ids, clk),
+	created.deps = Deps{
+		Store: store, Members: ident, Sessions: created.sessions, Tx: memoryStore, Audit: audit.NewRecorder(ids, clk),
 		Limiter: rlmem.New(clk), IDs: ids, Clock: clk, Logger: slog.New(slog.NewTextHandler(logs, nil)),
 	}
-	f.svc = f.with(t, nil)
-	return f
+	created.svc = created.with(t, nil)
+	return created
 }
 
 func must[T any](t *testing.T, fn func() (T, error)) T {

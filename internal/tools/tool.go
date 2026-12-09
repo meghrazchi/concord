@@ -104,18 +104,18 @@ func APIName(name string) string { return strings.ReplaceAll(name, ".", "_") }
 
 // validateInput checks input against the resolved input schema.
 func (t Tool) validateInput(input json.RawMessage) error {
-	var v any
+	var decoded any
 	dec := json.NewDecoder(bytes.NewReader(input))
-	if err := dec.Decode(&v); err != nil {
+	if err := dec.Decode(&decoded); err != nil {
 		return NewToolError(ReasonInvalidArgument, "The tool input must be a JSON object.")
 	}
 	if dec.More() {
 		return NewToolError(ReasonInvalidArgument, "The tool input must be a single JSON object.")
 	}
-	if _, ok := v.(map[string]any); !ok {
+	if _, ok := decoded.(map[string]any); !ok {
 		return NewToolError(ReasonInvalidArgument, "The tool input must be a JSON object.")
 	}
-	if err := t.input.Validate(v); err != nil {
+	if err := t.input.Validate(decoded); err != nil {
 		return NewToolError(ReasonInvalidArgument,
 			"The tool input does not match the input schema: "+truncate(err.Error(), maxSchemaErrorLen)+".")
 	}
@@ -137,49 +137,49 @@ type Registry struct {
 // handler is missing, or a schema is not a bounded draft 2020-12 object
 // schema with additionalProperties false.
 func NewRegistry(tools ...Tool) (*Registry, error) {
-	r := &Registry{byName: make(map[string]int, 2*len(tools))}
+	registry := &Registry{byName: make(map[string]int, 2*len(tools))}
 	for i := range tools {
-		t := tools[i]
-		if err := prepare(&t); err != nil {
+		tool := tools[i]
+		if err := prepare(&tool); err != nil {
 			return nil, err
 		}
-		for _, n := range []string{t.Name, t.APIName()} {
-			if _, dup := r.byName[n]; dup {
+		for _, n := range []string{tool.Name, tool.APIName()} {
+			if _, dup := registry.byName[n]; dup {
 				return nil, fmt.Errorf("tools: duplicate tool name %q", n)
 			}
 		}
-		r.tools = append(r.tools, t)
-		r.byName[t.Name] = len(r.tools) - 1
-		r.byName[t.APIName()] = len(r.tools) - 1
+		registry.tools = append(registry.tools, tool)
+		registry.byName[tool.Name] = len(registry.tools) - 1
+		registry.byName[tool.APIName()] = len(registry.tools) - 1
 	}
-	slices.SortFunc(r.tools, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
-	for i := range r.tools {
-		r.byName[r.tools[i].Name], r.byName[r.tools[i].APIName()] = i, i
+	slices.SortFunc(registry.tools, func(a, b Tool) int { return strings.Compare(a.Name, b.Name) })
+	for i := range registry.tools {
+		registry.byName[registry.tools[i].Name], registry.byName[registry.tools[i].APIName()] = i, i
 	}
-	return r, nil
+	return registry, nil
 }
 
-func prepare(t *Tool) error {
+func prepare(tool *Tool) error {
 	switch {
-	case !nameRE.MatchString(t.Name) || len(t.Name) > 64:
-		return fmt.Errorf("tools: invalid tool name %q", t.Name)
-	case strings.TrimSpace(t.Title) == "" || strings.TrimSpace(t.Description) == "":
-		return fmt.Errorf("tools: %s: title and description are required", t.Name)
-	case t.Scope == "":
-		return fmt.Errorf("tools: %s: scope is required", t.Name)
-	case !t.Risk.Valid():
-		return fmt.Errorf("tools: %s: invalid risk %q", t.Name, t.Risk)
-	case t.Handler == nil:
-		return fmt.Errorf("tools: %s: handler is required", t.Name)
+	case !nameRE.MatchString(tool.Name) || len(tool.Name) > 64:
+		return fmt.Errorf("tools: invalid tool name %q", tool.Name)
+	case strings.TrimSpace(tool.Title) == "" || strings.TrimSpace(tool.Description) == "":
+		return fmt.Errorf("tools: %s: title and description are required", tool.Name)
+	case tool.Scope == "":
+		return fmt.Errorf("tools: %s: scope is required", tool.Name)
+	case !tool.Risk.Valid():
+		return fmt.Errorf("tools: %s: invalid risk %q", tool.Name, tool.Risk)
+	case tool.Handler == nil:
+		return fmt.Errorf("tools: %s: handler is required", tool.Name)
 	}
-	in, err := compileSchema(t.InputSchema, true)
+	in, err := compileSchema(tool.InputSchema, true)
 	if err != nil {
-		return fmt.Errorf("tools: %s: input schema: %w", t.Name, err)
+		return fmt.Errorf("tools: %s: input schema: %w", tool.Name, err)
 	}
-	if _, err := compileSchema(t.OutputSchema, false); err != nil {
-		return fmt.Errorf("tools: %s: output schema: %w", t.Name, err)
+	if _, err := compileSchema(tool.OutputSchema, false); err != nil {
+		return fmt.Errorf("tools: %s: output schema: %w", tool.Name, err)
 	}
-	t.input = in
+	tool.input = in
 	return nil
 }
 
@@ -190,25 +190,25 @@ func compileSchema(raw json.RawMessage, input bool) (*jsonschema.Resolved, error
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("%w: missing", ErrSchema)
 	}
-	var s jsonschema.Schema
-	if err := json.Unmarshal(raw, &s); err != nil {
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(raw, &schema); err != nil {
 		return nil, fmt.Errorf("decoding: %w", err)
 	}
-	if s.Schema != "https://json-schema.org/draft/2020-12/schema" {
+	if schema.Schema != "https://json-schema.org/draft/2020-12/schema" {
 		return nil, fmt.Errorf("%w: $schema must be draft 2020-12", ErrSchema)
 	}
-	if s.Type != "object" {
+	if schema.Type != "object" {
 		return nil, fmt.Errorf("%w: type must be object", ErrSchema)
 	}
-	if input && (s.AdditionalProperties == nil || s.AdditionalProperties.Not == nil) {
+	if input && (schema.AdditionalProperties == nil || schema.AdditionalProperties.Not == nil) {
 		return nil, fmt.Errorf("%w: additionalProperties must be false", ErrSchema)
 	}
 	if input {
-		if err := checkBounds(&s, "#"); err != nil {
+		if err := checkBounds(&schema, "#"); err != nil {
 			return nil, err
 		}
 	}
-	res, err := s.Resolve(nil)
+	res, err := schema.Resolve(nil)
 	if err != nil {
 		return nil, fmt.Errorf("resolving: %w", err)
 	}
@@ -217,25 +217,25 @@ func compileSchema(raw json.RawMessage, input bool) (*jsonschema.Resolved, error
 
 // checkBounds requires a description on every property and a bound on every
 // string, number, array and object below the root.
-func checkBounds(s *jsonschema.Schema, path string) error {
-	switch s.Type {
+func checkBounds(schema *jsonschema.Schema, path string) error {
+	switch schema.Type {
 	case "number", "integer":
-		lower := s.Minimum != nil || s.ExclusiveMinimum != nil
-		upper := s.Maximum != nil || s.ExclusiveMaximum != nil
-		if (!lower || !upper) && len(s.Enum) == 0 {
+		lower := schema.Minimum != nil || schema.ExclusiveMinimum != nil
+		upper := schema.Maximum != nil || schema.ExclusiveMaximum != nil
+		if (!lower || !upper) && len(schema.Enum) == 0 {
 			return fmt.Errorf("%w: %s: number without minimum and maximum", ErrSchema, path)
 		}
 	case "string":
-		if s.MaxLength == nil && len(s.Enum) == 0 {
+		if schema.MaxLength == nil && len(schema.Enum) == 0 {
 			return fmt.Errorf("%w: %s: string without maxLength", ErrSchema, path)
 		}
 	case "array":
-		if s.MaxItems == nil || s.Items == nil {
+		if schema.MaxItems == nil || schema.Items == nil {
 			return fmt.Errorf("%w: %s: array without maxItems or items", ErrSchema, path)
 		}
-		return checkBounds(s.Items, path+"/items")
+		return checkBounds(schema.Items, path+"/items")
 	case "object":
-		return checkObjectBounds(s, path)
+		return checkObjectBounds(schema, path)
 	}
 	return nil
 }

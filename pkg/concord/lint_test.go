@@ -16,7 +16,7 @@ import (
 func TestLint(t *testing.T) {
 	t.Parallel()
 	var body map[string]any
-	c, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/v1/messages/lint", r.URL.Path)
 		assert.Equal(t, http.MethodPost, r.Method)
 		b, _ := io.ReadAll(r.Body)
@@ -25,7 +25,7 @@ func TestLint(t *testing.T) {
 			`"findings":[{"rule":"URL_SHORTENER","weight":3,"count":2,"summary":"s","fix":"f"}],`+
 			`"spam":{"verdict":"pass","score":1,"warn_score":3,"reject_score":5,"symbols":["R_X"]}}`)
 	}))
-	res, err := c.Lint(t.Context(), &LintRequest{From: "a@acme.com", Subject: "Hi", HTML: "<a href=\"https://bit.ly/x\">x</a>"})
+	res, err := client.Lint(t.Context(), &LintRequest{From: "a@acme.com", Subject: "Hi", HTML: "<a href=\"https://bit.ly/x\">x</a>"})
 	require.NoError(t, err)
 	assert.Equal(t, "warn", res.Verdict)
 	assert.InDelta(t, 10, res.RejectScore, 0)
@@ -35,7 +35,7 @@ func TestLint(t *testing.T) {
 	assert.Equal(t, "a@acme.com", body["from"])
 	assert.NotContains(t, body, "to", "recipients are optional")
 
-	_, err = c.Lint(t.Context(), nil)
+	_, err = client.Lint(t.Context(), nil)
 	require.Error(t, err)
 }
 

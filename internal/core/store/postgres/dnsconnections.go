@@ -23,26 +23,26 @@ func toDNSConnection(r *storedb.DnsProviderConnection) model.DNSConnection {
 // CreateDNSConnection implements ports.DNSConnectionStore. A domain missing
 // from the tenant fails the composite foreign key and is reported as not
 // found; a second connection of the domain violates its unique key.
-func (v *view) CreateDNSConnection(ctx context.Context, orgID model.OrgID, c model.DNSConnection) error {
+func (v *view) CreateDNSConnection(ctx context.Context, orgID model.OrgID, connection model.DNSConnection) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if err := model.CheckDNSConnection(orgID, &c); err != nil {
+	if err := model.CheckDNSConnection(orgID, &connection); err != nil {
 		return err
 	}
-	org, dom, err := domainKey(orgID, c.DomainID)
+	org, dom, err := domainKey(orgID, connection.DomainID)
 	if err != nil {
 		return model.Invalid("domain_id", "malformed domain id")
 	}
-	id, err := fromModel(c.ID.UUID())
+	id, err := fromModel(connection.ID.UUID())
 	if err != nil {
 		return model.Invalid("id", "malformed connection id")
 	}
 	return v.tenantCall(ctx, "create dns connection", orgID, true, func(q *storedb.Queries) error {
 		return q.CreateDNSConnection(ctx, storedb.CreateDNSConnectionParams{
-			ID: id, OrgID: org, DomainID: dom, Provider: c.Provider, ZoneName: c.Zone, CredentialsEnc: c.CredentialsSealed,
-			Status: string(c.Status), LastErrorCode: nullString(string(c.LastErrorCode)),
-			LastAppliedAt: nullTime(c.LastAppliedAt), CreatedAt: c.CreatedAt,
+			ID: id, OrgID: org, DomainID: dom, Provider: connection.Provider, ZoneName: connection.Zone, CredentialsEnc: connection.CredentialsSealed,
+			Status: string(connection.Status), LastErrorCode: nullString(string(connection.LastErrorCode)),
+			LastAppliedAt: nullTime(connection.LastAppliedAt), CreatedAt: connection.CreatedAt,
 		})
 	})
 }
@@ -90,8 +90,8 @@ func (v *view) ListDNSConnections(ctx context.Context, orgID model.OrgID, page m
 }
 
 // UpdateDNSConnectionState implements ports.DNSConnectionStore.
-func (v *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, s model.DNSConnectionState) (model.DNSConnection, error) {
-	if err := model.CheckDNSConnectionState(s); err != nil {
+func (v *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, id model.DNSConnectionID, state model.DNSConnectionState) (model.DNSConnection, error) {
+	if err := model.CheckDNSConnectionState(state); err != nil {
 		return model.DNSConnection{}, err
 	}
 	org, err := orgParam(orgID)
@@ -105,8 +105,8 @@ func (v *view) UpdateDNSConnectionState(ctx context.Context, orgID model.OrgID, 
 	var row storedb.DnsProviderConnection
 	err = v.tenantCall(ctx, "update dns connection", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.UpdateDNSConnectionState(ctx, storedb.UpdateDNSConnectionStateParams{
-			OrgID: org, ID: conn, Status: string(s.Status), LastErrorCode: nullString(string(s.LastErrorCode)),
-			AppliedAt: nullTime(s.AppliedAt), UpdatedAt: s.At,
+			OrgID: org, ID: conn, Status: string(state.Status), LastErrorCode: nullString(string(state.LastErrorCode)),
+			AppliedAt: nullTime(state.AppliedAt), UpdatedAt: state.At,
 		})
 		return err
 	})

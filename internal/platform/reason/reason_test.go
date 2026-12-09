@@ -146,9 +146,9 @@ func TestFromErrorFallbacks(t *testing.T) {
 	assert.False(t, ok)
 
 	// Connect error without details: derived from the code.
-	r, meta, ok := reason.FromError(connect.NewError(connect.CodeNotFound, errors.New("x")))
+	code, meta, ok := reason.FromError(connect.NewError(connect.CodeNotFound, errors.New("x")))
 	assert.True(t, ok)
-	assert.Equal(t, reason.NotFound, r)
+	assert.Equal(t, reason.NotFound, code)
 	assert.Nil(t, meta)
 
 	// Foreign domain and unknown reasons are ignored.
@@ -164,9 +164,9 @@ func TestFromErrorFallbacks(t *testing.T) {
 	other, err := connect.NewErrorDetail(&errdetails.RetryInfo{})
 	require.NoError(t, err)
 	cerr.AddDetail(other)
-	r, _, ok = reason.FromError(cerr)
+	code, _, ok = reason.FromError(cerr)
 	assert.True(t, ok)
-	assert.Equal(t, reason.UnauthorizedScope, r)
+	assert.Equal(t, reason.UnauthorizedScope, code)
 }
 
 func TestCodeFromConnect(t *testing.T) {

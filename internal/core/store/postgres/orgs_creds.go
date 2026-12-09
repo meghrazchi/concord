@@ -80,48 +80,48 @@ func requireOrganization(ctx context.Context, q *storedb.Queries, org uuid.UUID)
 
 func notFound(what string) error { return fmt.Errorf("postgres: %s: %w", what, model.ErrNotFound) }
 
-func toCredential(c *storedb.Credential) model.Credential {
+func toCredential(row *storedb.Credential) model.Credential {
 	var scopes []model.Scope
-	if len(c.Scopes) > 0 {
-		scopes = make([]model.Scope, len(c.Scopes))
-		for i, s := range c.Scopes {
+	if len(row.Scopes) > 0 {
+		scopes = make([]model.Scope, len(row.Scopes))
+		for i, s := range row.Scopes {
 			scopes[i] = model.Scope(s)
 		}
 	}
 	return model.Credential{
-		ID:          model.NewCredentialID(model.UUID(c.ID)),
-		OrgID:       toOrgID(c.OrgID),
-		Name:        c.Name,
-		Kind:        model.CredentialKind(c.Kind),
-		KeyID:       c.KeyID,
-		SecretHash:  c.SecretHash,
+		ID:          model.NewCredentialID(model.UUID(row.ID)),
+		OrgID:       toOrgID(row.OrgID),
+		Name:        row.Name,
+		Kind:        model.CredentialKind(row.Kind),
+		KeyID:       row.KeyID,
+		SecretHash:  row.SecretHash,
 		Scopes:      scopes,
-		DomainID:    toOptionalDomainID(c.DomainID),
-		AllowedFrom: derefString(c.AllowedFrom),
-		CreatedAt:   utc(c.CreatedAt),
-		LastUsedAt:  optionalTime(c.LastUsedAt),
-		RevokedAt:   optionalTime(c.RevokedAt),
+		DomainID:    toOptionalDomainID(row.DomainID),
+		AllowedFrom: derefString(row.AllowedFrom),
+		CreatedAt:   utc(row.CreatedAt),
+		LastUsedAt:  optionalTime(row.LastUsedAt),
+		RevokedAt:   optionalTime(row.RevokedAt),
 	}
 }
 
-func credentialParams(orgID model.OrgID, c *model.Credential) (storedb.CreateCredentialParams, error) {
-	if c.ID == "" || c.KeyID == "" || orgID == "" || c.OrgID != orgID {
+func credentialParams(orgID model.OrgID, credential *model.Credential) (storedb.CreateCredentialParams, error) {
+	if credential.ID == "" || credential.KeyID == "" || orgID == "" || credential.OrgID != orgID {
 		return storedb.CreateCredentialParams{}, model.Invalid("credential", "id and key_id are required and org_id must match the tenant")
 	}
-	if err := requireTime("created_at", c.CreatedAt); err != nil {
+	if err := requireTime("created_at", credential.CreatedAt); err != nil {
 		return storedb.CreateCredentialParams{}, err
 	}
-	if !c.Kind.Valid() {
+	if !credential.Kind.Valid() {
 		return storedb.CreateCredentialParams{}, model.Invalid("kind", "unknown credential kind")
 	}
-	scopes := make([]string, len(c.Scopes))
-	for i, s := range c.Scopes {
+	scopes := make([]string, len(credential.Scopes))
+	for i, s := range credential.Scopes {
 		if !s.Valid() {
 			return storedb.CreateCredentialParams{}, model.Invalid("scopes", "unknown scope")
 		}
 		scopes[i] = string(s)
 	}
-	id, err := fromModel(c.ID.UUID())
+	id, err := fromModel(credential.ID.UUID())
 	if err != nil {
 		return storedb.CreateCredentialParams{}, err
 	}
@@ -129,13 +129,13 @@ func credentialParams(orgID model.OrgID, c *model.Credential) (storedb.CreateCre
 	if err != nil {
 		return storedb.CreateCredentialParams{}, err
 	}
-	domain, err := optionalUUID(c.DomainID, model.DomainID.UUID)
+	domain, err := optionalUUID(credential.DomainID, model.DomainID.UUID)
 	if err != nil {
 		return storedb.CreateCredentialParams{}, err
 	}
 	return storedb.CreateCredentialParams{
-		ID: id, OrgID: org, Name: c.Name, Kind: string(c.Kind), KeyID: c.KeyID, SecretHash: c.SecretHash,
-		Scopes: scopes, DomainID: domain, AllowedFrom: nullString(c.AllowedFrom), CreatedAt: c.CreatedAt,
+		ID: id, OrgID: org, Name: credential.Name, Kind: string(credential.Kind), KeyID: credential.KeyID, SecretHash: credential.SecretHash,
+		Scopes: scopes, DomainID: domain, AllowedFrom: nullString(credential.AllowedFrom), CreatedAt: credential.CreatedAt,
 	}, nil
 }
 

@@ -30,46 +30,46 @@ func TestStreamConfigValidate(t *testing.T) {
 
 func TestStreamsShape(t *testing.T) {
 	t.Parallel()
-	ss := mailq.StreamConfig{Replicas: 3, Storage: mailq.StorageMemory, MaxBytes: 1 << 20}.Streams()
-	require.Len(t, ss, 3)
-	for _, s := range ss[:2] {
+	streams := mailq.StreamConfig{Replicas: 3, Storage: mailq.StorageMemory, MaxBytes: 1 << 20}.Streams()
+	require.Len(t, streams, 3)
+	for _, s := range streams[:2] {
 		assert.Equal(t, jetstream.WorkQueuePolicy, s.Retention, s.Name)
 		assert.Equal(t, jetstream.DiscardNew, s.Discard, s.Name)
 		assert.Equal(t, mailq.DefaultDuplicateWindow, s.Duplicates, s.Name)
 	}
-	assert.Equal(t, mailq.DefaultTxMaxAge, ss[0].MaxAge)
-	assert.Equal(t, mailq.DefaultMktMaxAge, ss[1].MaxAge)
-	assert.Equal(t, jetstream.LimitsPolicy, ss[2].Retention)
-	assert.Equal(t, jetstream.MemoryStorage, ss[0].Storage)
-	assert.Equal(t, 3, ss[0].Replicas)
+	assert.Equal(t, mailq.DefaultTxMaxAge, streams[0].MaxAge)
+	assert.Equal(t, mailq.DefaultMktMaxAge, streams[1].MaxAge)
+	assert.Equal(t, jetstream.LimitsPolicy, streams[2].Retention)
+	assert.Equal(t, jetstream.MemoryStorage, streams[0].Storage)
+	assert.Equal(t, 3, streams[0].Replicas)
 	assert.Equal(t, int64(-1), mailq.StreamConfig{Replicas: 1, Storage: mailq.StorageFile}.Streams()[0].MaxBytes)
 }
 
 func TestProvision(t *testing.T) {
 	t.Parallel()
 	nc := natstest.Connect(t, natstest.Start(t))
-	js, err := jetstream.New(nc)
+	jetStream, err := jetstream.New(nc)
 	require.NoError(t, err)
 	ctx := t.Context()
 	cfg := mailq.StreamConfig{Replicas: 1, Storage: mailq.StorageFile}
 
-	require.NoError(t, mailq.Provision(ctx, js, cfg))
-	require.NoError(t, mailq.Provision(ctx, js, cfg), "idempotent")
+	require.NoError(t, mailq.Provision(ctx, jetStream, cfg))
+	require.NoError(t, mailq.Provision(ctx, jetStream, cfg), "idempotent")
 	for _, name := range []string{mailq.StreamTx, mailq.StreamMkt, mailq.StreamDLQ} {
-		_, err := js.Stream(ctx, name)
+		_, err := jetStream.Stream(ctx, name)
 		require.NoError(t, err, name)
 	}
 
 	// Limits are updated in place.
 	cfg.TxMaxAge = time.Hour
-	require.NoError(t, mailq.Provision(ctx, js, cfg))
-	s, err := js.Stream(ctx, mailq.StreamTx)
+	require.NoError(t, mailq.Provision(ctx, jetStream, cfg))
+	s, err := jetStream.Stream(ctx, mailq.StreamTx)
 	require.NoError(t, err)
 	assert.Equal(t, time.Hour, s.CachedInfo().Config.MaxAge)
 
 	// Retention and storage cannot change in place.
 	cfg.Storage = mailq.StorageMemory
-	require.ErrorIs(t, mailq.Provision(ctx, js, cfg), mailq.ErrStreamMismatch)
+	require.ErrorIs(t, mailq.Provision(ctx, jetStream, cfg), mailq.ErrStreamMismatch)
 }
 
 // failingJS fails each call of the provisioning API on demand.

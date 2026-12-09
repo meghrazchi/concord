@@ -194,24 +194,24 @@ func validLabel(l string) bool {
 // reversed nibbles of an IPv6 address, followed by the zone.
 func Query(ip netip.Addr, zone string) string {
 	ip = ip.Unmap()
-	var b strings.Builder
+	var name strings.Builder
 	if ip.Is4() {
 		a := ip.As4()
 		for i := 3; i >= 0; i-- {
-			fmt.Fprintf(&b, "%d.", a[i])
+			fmt.Fprintf(&name, "%d.", a[i])
 		}
 	} else {
 		a := ip.As16()
 		const hex = "0123456789abcdef"
 		for i := 15; i >= 0; i-- {
-			b.WriteByte(hex[a[i]&0x0f])
-			b.WriteByte('.')
-			b.WriteByte(hex[a[i]>>4])
-			b.WriteByte('.')
+			name.WriteByte(hex[a[i]&0x0f])
+			name.WriteByte('.')
+			name.WriteByte(hex[a[i]>>4])
+			name.WriteByte('.')
 		}
 	}
-	b.WriteString(zone)
-	return b.String()
+	name.WriteString(zone)
+	return name.String()
 }
 
 // Option configures a Checker.
@@ -296,25 +296,25 @@ func (c *Checker) CheckAll(ctx context.Context, ips []netip.Addr) []Result {
 	return out
 }
 
-func (c *Checker) lookup(ctx context.Context, ip netip.Addr, z Zone) Result {
-	r := Result{IP: ip.Unmap(), Zone: z.Label}
+func (c *Checker) lookup(ctx context.Context, ip netip.Addr, zone Zone) Result {
+	result := Result{IP: ip.Unmap(), Zone: zone.Label}
 	if !ip.IsValid() {
-		r.Status, r.Detail = StatusError, "invalid IP address"
-		return r
+		result.Status, result.Detail = StatusError, "invalid IP address"
+		return result
 	}
 	lctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	answers, err := c.res.LookupHost(lctx, Query(ip, z.Name))
+	answers, err := c.res.LookupHost(lctx, Query(ip, zone.Name))
 	if err != nil {
 		var dnsErr *net.DNSError
 		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
-			r.Status = StatusClean
-			return r
+			result.Status = StatusClean
+			return result
 		}
-		r.Status, r.Detail = StatusError, "lookup failed: "+describe(lctx, err)
-		return r
+		result.Status, result.Detail = StatusError, "lookup failed: "+describe(lctx, err)
+		return result
 	}
-	return classify(r, answers, z.Spamhaus)
+	return classify(result, answers, zone.Spamhaus)
 }
 
 // describe is a lookup error without the query name (which may hold the
@@ -336,7 +336,7 @@ func describe(ctx context.Context, err error) string {
 // classify turns the answers of a listed name into a result. A listing
 // code wins over refusal codes in the same answer (the address is listed);
 // the refusal codes are kept in Codes and named in Detail.
-func classify(r Result, answers []string, spamhaus bool) Result {
+func classify(result Result, answers []string, spamhaus bool) Result {
 	var listed, refused, bogus []netip.Addr
 	for _, a := range answers {
 		addr, err := netip.ParseAddr(strings.TrimSpace(a))
@@ -345,7 +345,7 @@ func classify(r Result, answers []string, spamhaus bool) Result {
 			continue
 		}
 		addr = addr.Unmap()
-		r.Codes = append(r.Codes, addr)
+		result.Codes = append(result.Codes, addr)
 		switch classOf(addr, spamhaus) {
 		case classListed:
 			listed = append(listed, addr)
@@ -355,24 +355,24 @@ func classify(r Result, answers []string, spamhaus bool) Result {
 			bogus = append(bogus, addr)
 		}
 	}
-	slices.SortFunc(r.Codes, func(a, b netip.Addr) int { return a.Compare(b) })
+	slices.SortFunc(result.Codes, func(a, b netip.Addr) int { return a.Compare(b) })
 	switch {
 	case len(listed) > 0:
-		r.Status = StatusListed
-		r.Detail = "listed with code " + joinAddrs(listed)
+		result.Status = StatusListed
+		result.Detail = "listed with code " + joinAddrs(listed)
 		if len(refused)+len(bogus) > 0 {
-			r.Detail += " (the answer also held non-listing codes)"
+			result.Detail += " (the answer also held non-listing codes)"
 		}
 	case len(refused) > 0:
-		r.Status = StatusError
-		r.Detail = refusalDetail(refused)
+		result.Status = StatusError
+		result.Detail = refusalDetail(refused)
 	case len(answers) == 0:
-		r.Status, r.Detail = StatusError, "empty answer"
+		result.Status, result.Detail = StatusError, "empty answer"
 	default:
-		r.Status = StatusError
-		r.Detail = "unexpected answer outside 127.0.0.0/8 (a resolver that rewrites NXDOMAIN?); use a resolver that does not"
+		result.Status = StatusError
+		result.Detail = "unexpected answer outside 127.0.0.0/8 (a resolver that rewrites NXDOMAIN?); use a resolver that does not"
 	}
-	return r
+	return result
 }
 
 type codeClass int

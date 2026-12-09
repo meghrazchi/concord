@@ -12,13 +12,13 @@ import (
 
 func TestDomainEventsPublishesDocumentedTransitions(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	ev := DomainEvents{Fanout: NewFanout(f.ids, f.clock)}
-	sub := f.endpoint(f.adminA, "domain.verified", "domain.dns_degraded")
-	other := f.endpoint(f.adminB, "domain.verified")
-	d := model.Domain{ID: "dom_1", OrgID: f.orgA, Name: "mail.example.org"}
+	env := newFixture(t)
+	domainEvents := DomainEvents{Fanout: NewFanout(env.ids, env.clock)}
+	sub := env.endpoint(env.adminA, "domain.verified", "domain.dns_degraded")
+	other := env.endpoint(env.adminB, "domain.verified")
+	domain := model.Domain{ID: "dom_1", OrgID: env.orgA, Name: "mail.example.org"}
 
-	for _, c := range []struct {
+	for _, tc := range []struct {
 		from, to model.DomainStatus
 		want     string
 	}{
@@ -28,19 +28,19 @@ func TestDomainEventsPublishesDocumentedTransitions(t *testing.T) {
 		{model.DomainActive, model.DomainPaused, ""},
 		{model.DomainActive, model.DomainActive, ""},
 	} {
-		d.Status = c.to
+		domain.Status = tc.to
 		seen := map[model.WebhookDeliveryID]bool{}
-		for _, w := range f.deliveries(f.orgA, sub.Endpoint.ID) {
+		for _, w := range env.deliveries(env.orgA, sub.Endpoint.ID) {
 			seen[w.ID] = true
 		}
 		before := len(seen)
-		require.NoError(t, ev.DomainStatusChanged(t.Context(), f.stores, model.DomainStatusChange{Domain: d, From: c.from, At: epoch}))
-		got := f.deliveries(f.orgA, sub.Endpoint.ID)
-		if c.want == "" {
-			assert.Len(t, got, before, "%s -> %s has no webhook", c.from, c.to)
+		require.NoError(t, domainEvents.DomainStatusChanged(t.Context(), env.stores, model.DomainStatusChange{Domain: domain, From: tc.from, At: epoch}))
+		got := env.deliveries(env.orgA, sub.Endpoint.ID)
+		if tc.want == "" {
+			assert.Len(t, got, before, "%s -> %s has no webhook", tc.from, tc.to)
 			continue
 		}
-		require.Len(t, got, before+1, "%s -> %s", c.from, c.to)
+		require.Len(t, got, before+1, "%s -> %s", tc.from, tc.to)
 		// Deliveries list in ID order, which a fixed clock does not tie to
 		// insertion order: pick the one this transition added.
 		var added []byte
@@ -54,10 +54,10 @@ func TestDomainEventsPublishesDocumentedTransitions(t *testing.T) {
 			Data map[string]string `json:"data"`
 		}
 		require.NoError(t, json.Unmarshal(added, &body))
-		assert.Equal(t, c.want, body.Type)
+		assert.Equal(t, tc.want, body.Type)
 		assert.Equal(t, map[string]string{
-			"domain_id": "dom_1", "domain": "mail.example.org", "status": string(c.to), "previous_status": string(c.from),
+			"domain_id": "dom_1", "domain": "mail.example.org", "status": string(tc.to), "previous_status": string(tc.from),
 		}, body.Data)
 	}
-	assert.Empty(t, f.deliveries(f.orgB, other.Endpoint.ID), "another organization's endpoint gets nothing")
+	assert.Empty(t, env.deliveries(env.orgB, other.Endpoint.ID), "another organization's endpoint gets nothing")
 }

@@ -90,7 +90,7 @@ var DisplayedAttributes = []string{
 
 // Record returns the stored form of a normalised document.
 func (d Document) Record() Record {
-	r := Record{
+	record := Record{
 		ID: d.ID(), OrgID: d.OrgID, MailboxID: d.MailboxID, MessageID: d.MessageID,
 		ThreadID: d.ThreadID, Folder: d.Folder,
 		FromName: d.From.Name, FromAddress: d.From.Address,
@@ -104,22 +104,22 @@ func (d Document) Record() Record {
 		ReceivedAt: d.ReceivedAt.Unix(),
 		ToNames:    []string{}, ToAddresses: []string{}, ToDomains: []string{},
 	}
-	for _, a := range d.To {
-		if a.Name != "" {
-			r.ToNames = append(r.ToNames, a.Name)
+	for _, address := range d.To {
+		if address.Name != "" {
+			record.ToNames = append(record.ToNames, address.Name)
 		}
-		if a.Address != "" && !slices.Contains(r.ToAddresses, a.Address) {
-			r.ToAddresses = append(r.ToAddresses, a.Address)
+		if address.Address != "" && !slices.Contains(record.ToAddresses, address.Address) {
+			record.ToAddresses = append(record.ToAddresses, address.Address)
 		}
-		for _, dom := range Domains(a.Address) {
-			if !slices.Contains(r.ToDomains, dom) {
-				r.ToDomains = append(r.ToDomains, dom)
+		for _, dom := range Domains(address.Address) {
+			if !slices.Contains(record.ToDomains, dom) {
+				record.ToDomains = append(record.ToDomains, dom)
 			}
 		}
-		r.ToTerms = capped(r.ToTerms, PartyTerms(a), MaxToTerms)
+		record.ToTerms = capped(record.ToTerms, PartyTerms(address), MaxToTerms)
 	}
-	r.ToTerms = nonNil(r.ToTerms)
-	return r
+	record.ToTerms = nonNil(record.ToTerms)
+	return record
 }
 
 // Hit returns the hit a record is shown as.

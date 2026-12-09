@@ -50,33 +50,33 @@ func (l *limiter) allow(key string) decision {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	b, ok := l.buckets[key]
+	tokenBucket, ok := l.buckets[key]
 	if !ok {
 		if len(l.buckets) >= maxLimiterKeys {
 			l.sweep(now)
 		}
 		if len(l.buckets) >= maxLimiterKeys {
 			key = overflowKey
-			b, ok = l.buckets[key]
+			tokenBucket, ok = l.buckets[key]
 		}
 		if !ok {
-			b = &bucket{tokens: float64(l.cfg.Burst), last: now}
-			l.buckets[key] = b
+			tokenBucket = &bucket{tokens: float64(l.cfg.Burst), last: now}
+			l.buckets[key] = tokenBucket
 		}
 	}
-	if el := now.Sub(b.last).Seconds(); el > 0 {
-		b.tokens = math.Min(float64(l.cfg.Burst), b.tokens+el*l.cfg.Rate)
-		b.last = now
+	if el := now.Sub(tokenBucket.last).Seconds(); el > 0 {
+		tokenBucket.tokens = math.Min(float64(l.cfg.Burst), tokenBucket.tokens+el*l.cfg.Rate)
+		tokenBucket.last = now
 	}
 	d := decision{limit: l.cfg.Burst}
-	if b.tokens >= 1 {
-		b.tokens--
+	if tokenBucket.tokens >= 1 {
+		tokenBucket.tokens--
 		d.allowed = true
 	} else {
-		d.retryAfter = max(1, int(math.Ceil((1-b.tokens)/l.cfg.Rate)))
+		d.retryAfter = max(1, int(math.Ceil((1-tokenBucket.tokens)/l.cfg.Rate)))
 	}
-	d.remaining = int(math.Floor(b.tokens))
-	d.resetSecs = int(math.Ceil((float64(l.cfg.Burst) - b.tokens) / l.cfg.Rate))
+	d.remaining = int(math.Floor(tokenBucket.tokens))
+	d.resetSecs = int(math.Ceil((float64(l.cfg.Burst) - tokenBucket.tokens) / l.cfg.Rate))
 	return d
 }
 

@@ -136,20 +136,20 @@ func New(cfg Config, inv *tools.Invoker, resolver PrincipalResolver, log *slog.L
 	if cfg.ElicitTimeout <= 0 {
 		cfg.ElicitTimeout = DefaultElicitTimeout
 	}
-	s := &Server{
+	server := &Server{
 		cfg: cfg, inv: inv, auth: resolver, log: log, origins: origins,
 		resourceURL: base + MCPPath,
 		metadataURL: base + ResourceMetadataPath + MCPPath,
 	}
-	s.metadata = auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
-		Resource:               s.resourceURL,
+	server.metadata = auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+		Resource:               server.resourceURL,
 		ScopesSupported:        inv.Registry().Scopes(),
 		BearerMethodsSupported: []string{"header"},
 		AuthorizationServers:   append([]string(nil), cfg.AuthorizationServers...),
 		ResourceName:           "Concord",
 		ResourceDocumentation:  "https://docs.concord.example/mcp",
 	})
-	streamable := mcp.NewStreamableHTTPHandler(s.serverFor, &mcp.StreamableHTTPOptions{
+	streamable := mcp.NewStreamableHTTPHandler(server.serverFor, &mcp.StreamableHTTPOptions{
 		Logger:              log,
 		SessionTimeout:      cfg.SessionTimeout,
 		MaxRequestBodyBytes: cfg.MaxBodyBytes,
@@ -164,9 +164,9 @@ func New(cfg Config, inv *tools.Invoker, resolver PrincipalResolver, log *slog.L
 			return nil, auth.ErrInvalidToken
 		}
 		return &auth.TokenInfo{UserID: p.ActorID(), Scopes: p.Scopes}, nil
-	}, &auth.RequireBearerTokenOptions{ResourceMetadataURL: s.metadataURL, AllowMissingExpiration: true})
-	s.mcp = s.checkOrigin(s.authenticate(bind(streamable)))
-	return s, nil
+	}, &auth.RequireBearerTokenOptions{ResourceMetadataURL: server.metadataURL, AllowMissingExpiration: true})
+	server.mcp = server.checkOrigin(server.authenticate(bind(streamable)))
+	return server, nil
 }
 
 func parsePublicURL(raw string) (string, error) {
@@ -246,7 +246,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			s.unauthorized(w, errors.Is(err, authn.ErrMalformedAuthorization), "Unauthorized: bearer token required")
 			return
 		}
-		p, err := s.auth.Authenticate(r.Context(), bearer)
+		principal, err := s.auth.Authenticate(r.Context(), bearer)
 		switch {
 		case errors.Is(err, tools.ErrUnauthenticated):
 			s.unauthorized(w, true, "Unauthorized: invalid, expired or revoked token")
@@ -256,11 +256,11 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "Service Unavailable: retry later", http.StatusServiceUnavailable)
 			return
-		case !tools.KindAllowed(p.Kind, s.cfg.AllowedKinds):
+		case !tools.KindAllowed(principal.Kind, s.cfg.AllowedKinds):
 			s.unauthorized(w, true, "Unauthorized: use a concord_mcp_ or concord_live_ key")
 			return
 		}
-		ctx := context.WithValue(r.Context(), principalKey{}, authContext{principal: p, bearer: bearer})
+		ctx := context.WithValue(r.Context(), principalKey{}, authContext{principal: principal, bearer: bearer})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -286,20 +286,20 @@ func (s *Server) serverFor(r *http.Request) *mcp.Server {
 }
 
 // MCPTool converts a registry tool to its MCP definition.
-func MCPTool(t *tools.Tool) *mcp.Tool {
-	readOnly := t.Risk == tools.RiskRead
+func MCPTool(tool *tools.Tool) *mcp.Tool {
+	readOnly := tool.Risk == tools.RiskRead
 	return &mcp.Tool{
-		Name:         t.Name,
-		Title:        t.Title,
-		Description:  t.Description,
-		InputSchema:  t.InputSchema,
-		OutputSchema: t.OutputSchema,
+		Name:         tool.Name,
+		Title:        tool.Title,
+		Description:  tool.Description,
+		InputSchema:  tool.InputSchema,
+		OutputSchema: tool.OutputSchema,
 		Annotations: &mcp.ToolAnnotations{
-			Title:           t.Title,
+			Title:           tool.Title,
 			ReadOnlyHint:    readOnly,
 			DestructiveHint: new(false),
-			IdempotentHint:  readOnly || t.Risk == tools.RiskSend, // sends dedupe on idempotency_key
-			OpenWorldHint:   new(t.Risk == tools.RiskSend),
+			IdempotentHint:  readOnly || tool.Risk == tools.RiskSend, // sends dedupe on idempotency_key
+			OpenWorldHint:   new(tool.Risk == tools.RiskSend),
 		},
 	}
 }
@@ -331,8 +331,8 @@ func (s *Server) toolHandler(name string) mcp.ToolHandler {
 
 // caller re-resolves the principal of the HTTP request carrying the call
 // (cached), so a call always runs with the credential that sent it.
-func (s *Server) caller(ctx context.Context, h http.Header) (tools.Call, *tools.ToolError) {
-	bearer, err := authn.BearerToken(h)
+func (s *Server) caller(ctx context.Context, header http.Header) (tools.Call, *tools.ToolError) {
+	bearer, err := authn.BearerToken(header)
 	if err != nil {
 		return tools.Call{}, tools.NewToolError(tools.ReasonUnauthenticated, "")
 	}
@@ -343,7 +343,7 @@ func (s *Server) caller(ctx context.Context, h http.Header) (tools.Call, *tools.
 	case err != nil:
 		return tools.Call{}, tools.NewToolError(tools.ReasonUnavailable, "")
 	}
-	call := tools.Call{Bearer: bearer, Principal: p, RequestID: tools.RequestID(h)}
+	call := tools.Call{Bearer: bearer, Principal: p, RequestID: tools.RequestID(header)}
 	if len(s.cfg.AuthorizationServers) > 0 {
 		// The Mail Core accepts an OAuth access token only for the
 		// resource it was issued for.

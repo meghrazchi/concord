@@ -38,16 +38,16 @@ func lintRequest(html string) *corev1.LintMessageRequest {
 
 func TestLintMessage(t *testing.T) {
 	t.Parallel()
-	c, _ := newClient(t, nil)
+	client, _ := newClient(t, nil)
 	ctx := t.Context()
 
-	res, err := c.LintMessage(ctx, authed(lintRequest(""), "a"))
+	res, err := client.LintMessage(ctx, authed(lintRequest(""), "a"))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.ContentVerdict_CONTENT_VERDICT_PASS, res.Msg.GetVerdict())
 	assert.Empty(t, res.Msg.GetFindings())
 	assert.Nil(t, res.Msg.GetSpam(), "no scorer configured")
 
-	res, err = c.LintMessage(ctx, authed(lintRequest(`<a href="https://bit.ly/x" onclick="go()">Order</a>`), "a"))
+	res, err = client.LintMessage(ctx, authed(lintRequest(`<a href="https://bit.ly/x" onclick="go()">Order</a>`), "a"))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.ContentVerdict_CONTENT_VERDICT_WARN, res.Msg.GetVerdict(), "verified: refused only from 10")
 	assert.InDelta(t, 8, res.Msg.GetScore(), 0)
@@ -64,20 +64,20 @@ func TestLintMessage(t *testing.T) {
 	mkt := lintRequest("")
 	mkt.Stream = corev1.Stream_STREAM_MARKETING
 	mkt.To = []string{"ana@example.org"}
-	_, err = c.LintMessage(ctx, authed(mkt, "b"))
+	_, err = client.LintMessage(ctx, authed(mkt, "b"))
 	requireReason(t, err, reason.UnauthorizedScope)
-	_, err = c.LintMessage(ctx, connect.NewRequest(lintRequest("")))
+	_, err = client.LintMessage(ctx, connect.NewRequest(lintRequest("")))
 	requireReason(t, err, reason.Unauthenticated)
 	bad := lintRequest("")
 	bad.From = "not a mailbox"
-	_, err = c.LintMessage(ctx, authed(bad, "a"))
+	_, err = client.LintMessage(ctx, authed(bad, "a"))
 	requireReason(t, err, reason.InvalidArgument)
 	bad = lintRequest("")
 	bad.Stream = corev1.Stream(99)
-	_, err = c.LintMessage(ctx, authed(bad, "a"))
+	_, err = client.LintMessage(ctx, authed(bad, "a"))
 	requireReason(t, err, reason.InvalidArgument)
 	bad = lintRequest(strings.Repeat("x", 5<<20))
-	_, err = c.LintMessage(ctx, authed(bad, "a"))
+	_, err = client.LintMessage(ctx, authed(bad, "a"))
 	requireReason(t, err, reason.MessageTooLarge)
 }
 
@@ -100,9 +100,9 @@ func TestSendContentRejected(t *testing.T) {
 func newProbationClient(t *testing.T) (corev1connect.MessageServiceClient, *contentmemory.Scorer) {
 	t.Helper()
 	store := memory.New()
-	clk := clock.NewManual(t0)
+	clk := clock.NewManual(fixedNow)
 	require.NoError(t, store.CreateOrganization(t.Context(), model.Organization{
-		ID: orgA, Slug: "acme", TrustTier: model.TrustProbation, DailySendQuota: 100, CreatedAt: t0,
+		ID: orgA, Slug: "acme", TrustTier: model.TrustProbation, DailySendQuota: 100, CreatedAt: fixedNow,
 	}))
 	scorer := contentmemory.New(0)
 	scorer.Set(ports.ContentScore{Score: 4, Symbols: []string{"MISSING_MID"}})
@@ -126,8 +126,8 @@ func newProbationClient(t *testing.T) (corev1connect.MessageServiceClient, *cont
 
 func TestLintMessageSpamScore(t *testing.T) {
 	t.Parallel()
-	c, scorer := newProbationClient(t)
-	res, err := c.LintMessage(t.Context(), authed(lintRequest(`<a href="https://acme.com/x" onclick="x()">x</a>`), "a"))
+	client, scorer := newProbationClient(t)
+	res, err := client.LintMessage(t.Context(), authed(lintRequest(`<a href="https://acme.com/x" onclick="x()">x</a>`), "a"))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.ContentVerdict_CONTENT_VERDICT_REJECT, res.Msg.GetVerdict(), "probation: refused from 5")
 	assert.InDelta(t, policy.DefaultContentRejectScore, res.Msg.GetRejectScore(), 0)
@@ -139,7 +139,7 @@ func TestLintMessageSpamScore(t *testing.T) {
 	assert.Equal(t, []string{"MISSING_MID"}, spam.GetSymbols())
 
 	scorer.Fail(model.ErrUnavailable)
-	res, err = c.LintMessage(t.Context(), authed(lintRequest(""), "a"))
+	res, err = client.LintMessage(t.Context(), authed(lintRequest(""), "a"))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.ContentVerdict_CONTENT_VERDICT_UNAVAILABLE, res.Msg.GetSpam().GetVerdict())
 }
@@ -147,7 +147,7 @@ func TestLintMessageSpamScore(t *testing.T) {
 func TestLintMessageNotConfigured(t *testing.T) {
 	t.Parallel()
 	store := memory.New()
-	clk := clock.NewManual(t0)
+	clk := clock.NewManual(fixedNow)
 	svc, err := message.NewService(message.Deps{
 		Authorize: rpc.RequirePrincipal, Messages: store, Idempotency: store, Transactor: store, Blobs: blobmemory.New(),
 		Policy: unusedPolicy{}, IDs: idgen.New(clk), Clock: clk, Logger: slog.New(slog.DiscardHandler),

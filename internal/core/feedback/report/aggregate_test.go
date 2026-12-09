@@ -14,7 +14,7 @@ import (
 
 func TestAggregateDMARC(t *testing.T) {
 	t.Parallel()
-	r := model.DMARCReport{
+	dmarcReport := model.DMARCReport{
 		Begin: begin.Add(13 * time.Hour), End: begin.Add(37 * time.Hour), Domain: "acme.example",
 		Records: []model.DMARCRecord{
 			{SourceIP: ip("192.0.2.10"), Count: 100, Disposition: "none", DKIMAligned: true, SPFAligned: true, HeaderFrom: "acme.example"},
@@ -27,7 +27,7 @@ func TestAggregateDMARC(t *testing.T) {
 			{SourceIP: ip("198.51.100.2"), Count: 1000, Disposition: "none", DKIMAligned: true, HeaderFrom: "notacme.example"},
 		},
 	}
-	got := report.AggregateDMARC(r)
+	got := report.AggregateDMARC(dmarcReport)
 	assert.Equal(t, []model.DMARCRow{
 		{Day: begin, SourceIP: ip("192.0.2.10"), Messages: 125, DKIMPass: 120, SPFPass: 105, DMARCPass: 125, None: 120, Quarantine: 5},
 		{Day: begin, SourceIP: ip("203.0.113.66"), Messages: 7, Reject: 7},
@@ -59,7 +59,7 @@ func TestAggregateDMARCKeepsTopRows(t *testing.T) {
 
 func TestAggregateTLS(t *testing.T) {
 	t.Parallel()
-	r := model.TLSReport{
+	tlsReport := model.TLSReport{
 		Begin: begin.Add(5 * time.Hour),
 		Policies: []model.TLSPolicyResult{
 			{Type: "sts", Domain: "acme.example", Successful: 100, Failed: 6, Failures: []model.TLSFailure{
@@ -75,14 +75,14 @@ func TestAggregateTLS(t *testing.T) {
 			{Type: "sts", Domain: "mail.acme.example", Successful: 1000, Failed: 1000},
 		},
 	}
-	got := report.AggregateTLS(r, "acme.example")
+	got := report.AggregateTLS(tlsReport, "acme.example")
 	assert.Equal(t, []model.TLSRow{
 		{Day: begin, PolicyType: "sts", ResultType: "certificate-expired", Sessions: 3},
 		{Day: begin, PolicyType: "sts", ResultType: model.TLSResultOther, Sessions: 4},
 		{Day: begin, PolicyType: "sts", ResultType: model.TLSResultSuccess, Sessions: 150},
 		{Day: begin, PolicyType: "tlsa", ResultType: model.TLSResultOther, Sessions: 2},
 	}, got)
-	assert.Empty(t, report.AggregateTLS(r, "other.example"))
+	assert.Empty(t, report.AggregateTLS(tlsReport, "other.example"))
 }
 
 func TestAggregateFixtures(t *testing.T) {

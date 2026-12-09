@@ -571,7 +571,7 @@ func (c *Config) validateReconcile() []error {
 		return nil
 	}
 	var errs []error
-	for _, d := range []struct {
+	for _, setting := range []struct {
 		variable string
 		value    time.Duration
 	}{
@@ -581,8 +581,8 @@ func (c *Config) validateReconcile() []error {
 		{"DNS_RECONCILE_RETRY_MAX", c.DNSReconcileRetryMax},
 		{"DNS_RECONCILE_PENDING_EXPIRY", c.DNSReconcilePendingExpiry},
 	} {
-		if d.value < 0 {
-			errs = append(errs, config.Invalid(d.variable, "must not be negative (0 uses the default)"))
+		if setting.value < 0 {
+			errs = append(errs, config.Invalid(setting.variable, "must not be negative (0 uses the default)"))
 		}
 	}
 	if c.DNSReconcileConcurrency < 0 {
@@ -709,18 +709,18 @@ func (c *Config) Validate() error {
 		{"TRANSPORT_DRIVER", c.TransportDriver, transportDrivers, false, ""},
 	}
 	var errs []error
-	for _, ch := range checks {
+	for _, check := range checks {
 		switch {
-		case ch.optional && ch.value == "":
+		case check.optional && check.value == "":
 			continue
-		case !slices.Contains(ch.names, ch.value):
+		case !slices.Contains(check.names, check.value):
 			prefix := "must be one of "
-			if ch.optional {
+			if check.optional {
 				prefix = "must be empty or one of "
 			}
-			errs = append(errs, config.Invalid(ch.variable, prefix+strings.Join(ch.names, ", ")))
-		case ch.value == memory.Name && c.Env == config.EnvProd:
-			errs = append(errs, config.Invalid(ch.variable, "memory is not allowed when CONCORD_ENV=prod"+ch.prodReason))
+			errs = append(errs, config.Invalid(check.variable, prefix+strings.Join(check.names, ", ")))
+		case check.value == memory.Name && c.Env == config.EnvProd:
+			errs = append(errs, config.Invalid(check.variable, "memory is not allowed when CONCORD_ENV=prod"+check.prodReason))
 		}
 	}
 	errs = append(errs, c.validateDatabase()...)
@@ -985,16 +985,16 @@ type Drivers struct {
 // one pool, opened lazily (an unreachable server fails /readyz, not Build)
 // and closed by Drivers.Close.
 func Build(ctx context.Context, cfg Config, logger *slog.Logger) (Drivers, error) {
-	return build(ctx, cfg, logger, nil)
+	return buildDrivers(ctx, cfg, logger, nil)
 }
 
-// build is Build with the meter of the drivers that record their own
+// buildDrivers is Build with the meter of the drivers that record their own
 // metrics (nil records nothing).
-func build(ctx context.Context, cfg Config, logger *slog.Logger, meter metric.Meter) (d Drivers, err error) {
+func buildDrivers(ctx context.Context, cfg Config, logger *slog.Logger, meter metric.Meter) (drivers Drivers, err error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	d = Drivers{Close: func(context.Context) error { return nil }}
+	drivers = Drivers{Close: func(context.Context) error { return nil }}
 	var pool *pgxpool.Pool
 	if cfg.usesPostgres() {
 		if pool, err = storepg.OpenPool(ctx, cfg.poolConfig()); err != nil {
@@ -1005,7 +1005,7 @@ func build(ctx context.Context, cfg Config, logger *slog.Logger, meter metric.Me
 				pool.Close()
 			}
 		}()
-		d.Close = func(context.Context) error {
+		drivers.Close = func(context.Context) error {
 			pool.Close()
 			return nil
 		}
@@ -1014,38 +1014,38 @@ func build(ctx context.Context, cfg Config, logger *slog.Logger, meter metric.Me
 	if err != nil {
 		return Drivers{}, err
 	}
-	d.Stores, d.Tx, d.StorePinger, d.Egress = stores, tx, pinger, egress
-	if err := d.addIdentity(ctx, cfg); err != nil {
+	drivers.Stores, drivers.Tx, drivers.StorePinger, drivers.Egress = stores, tx, pinger, egress
+	if err := drivers.addIdentity(ctx, cfg); err != nil {
 		return Drivers{}, err
 	}
 	// The valkey limiter holds no connection until its first call, so a
 	// later failure here leaks nothing.
-	if err := buildRateLimiter(cfg, &d); err != nil {
+	if err := buildRateLimiter(cfg, &drivers); err != nil {
 		return Drivers{}, err
 	}
-	if d.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
+	if drivers.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
 		return Drivers{}, err
 	}
-	if err := d.addBlobs(ctx, cfg, pool, meter); err != nil {
+	if err := drivers.addBlobs(ctx, cfg, pool, meter); err != nil {
 		return Drivers{}, err
 	}
-	if d.Resolver, err = buildResolver(cfg); err != nil {
+	if drivers.Resolver, err = buildResolver(cfg); err != nil {
 		return Drivers{}, err
 	}
-	if d.Scanner, err = buildScanner(cfg); err != nil {
+	if drivers.Scanner, err = buildScanner(cfg); err != nil {
 		return Drivers{}, err
 	}
-	if d.ContentScorer, err = buildContentScorer(cfg); err != nil {
+	if drivers.ContentScorer, err = buildContentScorer(cfg); err != nil {
 		return Drivers{}, err
 	}
-	if d.DNSProviders, err = buildDNSProviders(cfg); err != nil {
+	if drivers.DNSProviders, err = buildDNSProviders(cfg); err != nil {
 		return Drivers{}, err
 	}
 	// Last, so no later failure leaks the NATS connection.
-	if err := d.addDispatch(cfg, logger); err != nil {
+	if err := drivers.addDispatch(cfg, logger); err != nil {
 		return Drivers{}, err
 	}
-	return d, nil
+	return drivers, nil
 }
 
 // addDispatch builds the nats Dispatcher. inline dispatch is wired by Wire
@@ -1083,25 +1083,25 @@ func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
 // backend and, for valkey, its pinger and close. The valkey client
 // connects lazily: an unreachable server shows as a degraded /readyz check
 // and refused sends, not a failed Build.
-func buildRateLimiter(cfg Config, d *Drivers) error {
+func buildRateLimiter(cfg Config, drivers *Drivers) error {
 	switch name := cfg.RateLimitDriver; name {
 	case ratememory.Name:
-		d.RateLimiter, d.Reputation = ratememory.New(clock.Real{}), repmemory.New()
+		drivers.RateLimiter, drivers.Reputation = ratememory.New(clock.Real{}), repmemory.New()
 		return nil
 	case ratevalkey.Name:
-		l, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
+		limiter, err := ratevalkey.New(cfg.valkeyConfig(), clock.Real{})
 		if err != nil {
 			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
 		}
-		rep, err := repvalkey.New(l, repvalkey.DefaultPrefix)
+		rep, err := repvalkey.New(limiter, repvalkey.DefaultPrefix)
 		if err != nil {
-			l.Close()
+			limiter.Close()
 			return fmt.Errorf("CONCORD_VALKEY_*: %w", err)
 		}
-		d.RateLimiter, d.RateLimiterPinger, d.Reputation = l, l, rep
-		closeNext := d.Close
-		d.Close = func(ctx context.Context) error {
-			l.Close()
+		drivers.RateLimiter, drivers.RateLimiterPinger, drivers.Reputation = limiter, limiter, rep
+		closeNext := drivers.Close
+		drivers.Close = func(ctx context.Context) error {
+			limiter.Close()
 			return closeNext(ctx)
 		}
 		return nil
@@ -1217,34 +1217,34 @@ func Setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, err
 		}
-		d, err := build(ctx, cfg, deps.Logger, meter)
+		drivers, err := buildDrivers(ctx, cfg, deps.Logger, meter)
 		if err != nil {
 			return nil, err
 		}
 		fail := func(err error) (http.Handler, error) {
-			return nil, errors.Join(err, d.Close(context.WithoutCancel(ctx)))
+			return nil, errors.Join(err, drivers.Close(context.WithoutCancel(ctx)))
 		}
-		d.Meter, d.RPCInterceptors = meter, interceptors
-		if err := deps.Health.Register("store", d.StorePinger.Ping); err != nil {
+		drivers.Meter, drivers.RPCInterceptors = meter, interceptors
+		if err := deps.Health.Register("store", drivers.StorePinger.Ping); err != nil {
 			return fail(fmt.Errorf("app: %w", err))
 		}
-		if d.RateLimiterPinger != nil {
+		if drivers.RateLimiterPinger != nil {
 			// Advisory: only sends need the rate limiter, and they fail closed
 			// on their own. Gating readiness on it would remove every core
 			// pod from the Service during a Valkey outage (ARCHITECTURE §6).
-			if err := deps.Health.RegisterAdvisory("ratelimit", d.RateLimiterPinger.Ping); err != nil {
+			if err := deps.Health.RegisterAdvisory("ratelimit", drivers.RateLimiterPinger.Ping); err != nil {
 				return fail(fmt.Errorf("app: %w", err))
 			}
 		}
-		if d.BlobPinger != nil {
+		if drivers.BlobPinger != nil {
 			// Advisory, like the rate limiter: only sends and deliveries need
 			// the object store, and they fail with retryable errors on their
 			// own; everything else the core serves keeps working.
-			if err := deps.Health.RegisterAdvisory("blobs", d.BlobPinger.Ping); err != nil {
+			if err := deps.Health.RegisterAdvisory("blobs", drivers.BlobPinger.Ping); err != nil {
 				return fail(fmt.Errorf("app: %w", err))
 			}
 		}
-		core, err := Wire(cfg, d, deps.Logger)
+		core, err := Wire(cfg, drivers, deps.Logger)
 		if err != nil {
 			return fail(err)
 		}
@@ -1253,7 +1253,7 @@ func Setup(cfg Config) service.Setup {
 		}
 		stop := core.Start(ctx, deps.Logger)
 		deps.OnShutdown(func(ctx context.Context) error {
-			return errors.Join(stop(ctx), d.Close(ctx))
+			return errors.Join(stop(ctx), drivers.Close(ctx))
 		})
 		deps.Logger.InfoContext(ctx, "drivers ready",
 			"store_driver", cfg.StoreDriver, "ratelimit_driver", cfg.RateLimitDriver,
@@ -1290,24 +1290,24 @@ type Options struct {
 // Main loads the Mail Core configuration and runs concord-core, or the
 // subcommand named by opts.Args. It returns the process exit code.
 func Main(ctx context.Context, opts Options) int {
-	p := opts.Program
-	p.Name = ServiceName
+	program := opts.Program
+	program.Name = ServiceName
 	// Only the mesh reaches the core (ADR-022): continue the adapters'
 	// traces.
-	p.TrustTraceContext = true
+	program.TrustTraceContext = true
 	var cfg Config
 	loadOpts := []config.Option{config.WithDefaults(map[string]string{"SERVICE_NAME": ServiceName})}
-	if p.Environ != nil {
-		loadOpts = append(loadOpts, config.WithEnvironment(p.Environ))
+	if program.Environ != nil {
+		loadOpts = append(loadOpts, config.WithEnvironment(program.Environ))
 	}
 	if len(opts.Args) > 0 && opts.Args[0] == "migrate" {
-		return mainMigrate(ctx, p, loadOpts, opts.Args[1:])
+		return mainMigrate(ctx, program, loadOpts, opts.Args[1:])
 	}
 	if err := config.Load(&cfg, loadOpts...); err != nil {
-		return service.ReportConfigError(p, err)
+		return service.ReportConfigError(program, err)
 	}
 	if len(opts.Args) > 0 {
-		return runCommand(ctx, p, cfg, opts.Args)
+		return runCommand(ctx, program, cfg, opts.Args)
 	}
-	return service.RunProgram(ctx, p, cfg.Base, Setup(cfg))
+	return service.RunProgram(ctx, program, cfg.Base, Setup(cfg))
 }

@@ -136,11 +136,11 @@ type Dispatcher struct {
 }
 
 // NewDispatcher validates deps and returns a dispatcher.
-func NewDispatcher(d DispatcherDeps, cfg DispatcherConfig) (*Dispatcher, error) {
-	if d.Webhooks == nil || d.Keys == nil || d.Poster == nil || d.Clock == nil || d.Logger == nil {
+func NewDispatcher(deps DispatcherDeps, cfg DispatcherConfig) (*Dispatcher, error) {
+	if deps.Webhooks == nil || deps.Keys == nil || deps.Poster == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("webhook: dispatcher: every dependency except Meter is required")
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("webhook")
 	}
@@ -149,7 +149,7 @@ func NewDispatcher(d DispatcherDeps, cfg DispatcherConfig) (*Dispatcher, error) 
 	if err != nil {
 		return nil, fmt.Errorf("webhook: metrics: %w", err)
 	}
-	return &Dispatcher{d: d, cfg: cfg.withDefaults(), wake: make(chan struct{}, 1), outcomes: outcomes}, nil
+	return &Dispatcher{d: deps, cfg: cfg.withDefaults(), wake: make(chan struct{}, 1), outcomes: outcomes}, nil
 }
 
 // Wake asks the dispatcher to claim right away. It never blocks.
@@ -218,52 +218,52 @@ func (r *Dispatcher) prepareBudget() time.Duration { return (r.cfg.Lease - r.cfg
 // prepare loads the delivery's endpoint and opens its signing secret within
 // prepareBudget. It records the outcome and returns ok=false when the
 // delivery must not be posted.
-func (r *Dispatcher) prepare(ctx context.Context, log *slog.Logger, d *model.WebhookDelivery) (model.WebhookEndpoint, []byte, bool) {
-	pctx, cancel := context.WithTimeout(ctx, r.prepareBudget())
+func (r *Dispatcher) prepare(ctx context.Context, log *slog.Logger, delivery *model.WebhookDelivery) (model.WebhookEndpoint, []byte, bool) {
+	lookupCtx, cancel := context.WithTimeout(ctx, r.prepareBudget())
 	defer cancel()
-	e, err := r.d.Webhooks.GetWebhookEndpoint(pctx, d.OrgID, d.EndpointID)
+	endpoint, err := r.d.Webhooks.GetWebhookEndpoint(lookupCtx, delivery.OrgID, delivery.EndpointID)
 	switch {
 	case errors.Is(err, model.ErrNotFound):
 		r.record(ctx, outcomeGone) // deleted with its deliveries
-		return e, nil, false
+		return endpoint, nil, false
 	case err != nil:
 		log.WarnContext(ctx, "webhook endpoint lookup failed; retrying when the lease ends", "error", err)
 		r.record(ctx, outcomeError)
-		return e, nil, false
-	case !e.Active:
-		if r.complete(ctx, log, d, model.WebhookResult{Status: model.WebhookDLQ}) {
+		return endpoint, nil, false
+	case !endpoint.Active:
+		if r.complete(ctx, log, delivery, model.WebhookResult{Status: model.WebhookDLQ}) {
 			r.record(ctx, outcomeDisabled)
 		}
-		return e, nil, false
+		return endpoint, nil, false
 	}
-	secret, err := r.d.Keys.Decrypt(pctx, e.SecretSealed, SecretAAD(d.OrgID, e.ID))
+	secret, err := r.d.Keys.Decrypt(lookupCtx, endpoint.SecretSealed, SecretAAD(delivery.OrgID, endpoint.ID))
 	if err != nil {
 		log.ErrorContext(ctx, "opening the webhook signing secret failed", "error", err)
-		r.complete(ctx, log, d, r.failure(d, 0))
+		r.complete(ctx, log, delivery, r.failure(delivery, 0))
 		r.record(ctx, outcomeError)
-		return e, nil, false
+		return endpoint, nil, false
 	}
-	return e, secret, true
+	return endpoint, secret, true
 }
 
-func (r *Dispatcher) process(ctx context.Context, d *model.WebhookDelivery) {
-	log := r.d.Logger.With("org_id", string(d.OrgID), "endpoint_id", string(d.EndpointID),
-		"delivery_id", string(d.ID), "attempts", d.Attempts)
-	e, secret, ok := r.prepare(ctx, log, d)
+func (r *Dispatcher) process(ctx context.Context, delivery *model.WebhookDelivery) {
+	log := r.d.Logger.With("org_id", string(delivery.OrgID), "endpoint_id", string(delivery.EndpointID),
+		"delivery_id", string(delivery.ID), "attempts", delivery.Attempts)
+	endpoint, secret, ok := r.prepare(ctx, log, delivery)
 	if !ok {
 		return
 	}
-	code, ok := r.post(ctx, log, &e, d, secret)
-	res := model.WebhookResult{Status: model.WebhookDelivered, HTTPCode: code}
+	code, ok := r.post(ctx, log, &endpoint, delivery, secret)
+	result := model.WebhookResult{Status: model.WebhookDelivered, HTTPCode: code}
 	if !ok {
-		res = r.failure(d, code)
+		result = r.failure(delivery, code)
 	}
-	if !r.complete(ctx, log, d, res) {
+	if !r.complete(ctx, log, delivery, result) {
 		// Another dispatcher holds the delivery now (or it is gone): its
 		// result, not this late one, counts for the endpoint's health.
 		return
 	}
-	switch res.Status {
+	switch result.Status {
 	case model.WebhookDelivered:
 		r.record(ctx, outcomeDelivered)
 	case model.WebhookDLQ:
@@ -271,32 +271,32 @@ func (r *Dispatcher) process(ctx context.Context, d *model.WebhookDelivery) {
 	default:
 		r.record(ctx, outcomeRetry)
 	}
-	h, err := r.d.Webhooks.RecordWebhookEndpointHealth(ctx, d.OrgID, e.ID, ok, r.d.Clock.Now(), r.cfg.DisableAfter, DisabledReason)
+	health, err := r.d.Webhooks.RecordWebhookEndpointHealth(ctx, delivery.OrgID, endpoint.ID, ok, r.d.Clock.Now(), r.cfg.DisableAfter, DisabledReason)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "recording webhook endpoint health failed", "error", err)
-	case e.Active && !h.Active:
-		log.WarnContext(ctx, "webhook endpoint disabled after failing", "failing_since", h.FailingSince)
+	case endpoint.Active && !health.Active:
+		log.WarnContext(ctx, "webhook endpoint disabled after failing", "failing_since", health.FailingSince)
 	}
 }
 
 // post signs and sends one delivery and reports the HTTP status (0 when no
 // response arrived) and whether it was a 2xx.
-func (r *Dispatcher) post(ctx context.Context, log *slog.Logger, e *model.WebhookEndpoint, d *model.WebhookDelivery, secret []byte) (int, bool) {
+func (r *Dispatcher) post(ctx context.Context, log *slog.Logger, endpoint *model.WebhookEndpoint, delivery *model.WebhookDelivery, secret []byte) (int, bool) {
 	now := r.d.Clock.Now()
-	pctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
+	postCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
 	defer cancel()
-	resp, err := r.d.Poster.Post(pctx, ports.WebhookRequest{
-		URL: e.URL,
+	resp, err := r.d.Poster.Post(postCtx, ports.WebhookRequest{
+		URL: endpoint.URL,
 		Headers: map[string]string{
 			"Content-Type":      "application/json",
 			"User-Agent":        UserAgent,
-			sig.SignatureHeader: sig.Sign(secret, d.Payload, now),
-			sig.EventIDHeader:   string(d.EventID),
-			EventTypeHeader:     string(d.EventType),
-			DeliveryIDHeader:    string(d.ID),
+			sig.SignatureHeader: sig.Sign(secret, delivery.Payload, now),
+			sig.EventIDHeader:   string(delivery.EventID),
+			EventTypeHeader:     string(delivery.EventType),
+			DeliveryIDHeader:    string(delivery.ID),
 		},
-		Body: d.Payload,
+		Body: delivery.Payload,
 	})
 	if err != nil {
 		log.InfoContext(ctx, "webhook delivery failed", "error", err)
@@ -311,28 +311,28 @@ func (r *Dispatcher) post(ctx context.Context, log *slog.Logger, e *model.Webhoo
 
 // failure schedules the next attempt, or dead-letters a delivery older than
 // MaxAge. The last attempt happens at MaxAge at the latest.
-func (r *Dispatcher) failure(d *model.WebhookDelivery, code int) model.WebhookResult {
+func (r *Dispatcher) failure(delivery *model.WebhookDelivery, code int) model.WebhookResult {
 	now := r.d.Clock.Now()
-	deadline := d.CreatedAt.Add(r.cfg.MaxAge)
+	deadline := delivery.CreatedAt.Add(r.cfg.MaxAge)
 	if !now.Before(deadline) {
 		return model.WebhookResult{Status: model.WebhookDLQ, HTTPCode: code}
 	}
-	next := now.Add(r.Backoff(d.Attempts))
+	next := now.Add(r.Backoff(delivery.Attempts))
 	if next.After(deadline) {
 		next = deadline
 	}
 	return model.WebhookResult{Status: model.WebhookRetrying, HTTPCode: code, NextRetryAt: next}
 }
 
-// complete records res for the claim of d and reports whether it was
+// complete records result for the claim of delivery and reports whether it was
 // applied. A completion refused because the claim was lost (the lease
 // expired and another dispatcher claimed the delivery, or it was deleted)
 // is not an error. When recording fails the lease still ends, so the
 // delivery is attempted again; complete then reports true, because this
 // attempt's outcome is still the latest.
-func (r *Dispatcher) complete(ctx context.Context, log *slog.Logger, d *model.WebhookDelivery, res model.WebhookResult) bool {
-	res.Attempt = d.Attempts
-	_, err := r.d.Webhooks.CompleteWebhookDelivery(ctx, d.OrgID, d.ID, res)
+func (r *Dispatcher) complete(ctx context.Context, log *slog.Logger, delivery *model.WebhookDelivery, result model.WebhookResult) bool {
+	result.Attempt = delivery.Attempts
+	_, err := r.d.Webhooks.CompleteWebhookDelivery(ctx, delivery.OrgID, delivery.ID, result)
 	switch {
 	case errors.Is(err, model.ErrNotFound):
 		log.InfoContext(ctx, "webhook delivery claim lost; its outcome is discarded")

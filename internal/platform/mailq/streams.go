@@ -143,10 +143,10 @@ func Provision(ctx context.Context, js StreamAPI, c StreamConfig) error {
 	return nil
 }
 
-func provisionOne(ctx context.Context, js StreamAPI, want *jetstream.StreamConfig) error {
-	s, err := js.Stream(ctx, want.Name)
+func provisionOne(ctx context.Context, streamAPI StreamAPI, want *jetstream.StreamConfig) error {
+	s, err := streamAPI.Stream(ctx, want.Name)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
-		if _, err := js.CreateStream(ctx, *want); err != nil {
+		if _, err := streamAPI.CreateStream(ctx, *want); err != nil {
 			return fmt.Errorf("mailq: create stream %s: %w", want.Name, err)
 		}
 		return nil
@@ -161,7 +161,7 @@ func provisionOne(ctx context.Context, js StreamAPI, want *jetstream.StreamConfi
 	if sameLimits(&have, want) {
 		return nil
 	}
-	if _, err := js.UpdateStream(ctx, *want); err != nil {
+	if _, err := streamAPI.UpdateStream(ctx, *want); err != nil {
 		return fmt.Errorf("mailq: update stream %s: %w", want.Name, err)
 	}
 	return nil

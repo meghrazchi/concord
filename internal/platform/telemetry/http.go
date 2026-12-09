@@ -41,7 +41,7 @@ type HTTPOptions struct {
 // become _OTHER; and the View drops server.port, client addresses and
 // every other key DeniedAttribute refuses. Health and metrics paths are not
 // measured.
-func (p *Provider) HTTPHandler(h http.Handler, opts HTTPOptions) http.Handler {
+func (p *Provider) HTTPHandler(next http.Handler, opts HTTPOptions) http.Handler {
 	o := []otelhttp.Option{
 		otelhttp.WithServerName(p.serviceName),
 		otelhttp.WithTracerProvider(p.tracerProvider),
@@ -52,7 +52,7 @@ func (p *Provider) HTTPHandler(h http.Handler, opts HTTPOptions) http.Handler {
 	if !opts.TrustTraceContext {
 		o = append(o, otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }))
 	}
-	return otelhttp.NewHandler(h, p.serviceName, o...)
+	return otelhttp.NewHandler(next, p.serviceName, o...)
 }
 
 // SetHTTPRoute records the route template that served the request of ctx,

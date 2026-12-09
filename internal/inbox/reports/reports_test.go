@@ -17,7 +17,7 @@ import (
 
 func TestKind(t *testing.T) {
 	t.Parallel()
-	a := reports.NewAddresses([]string{" Reports.Example. ", ""})
+	addresses := reports.NewAddresses([]string{" Reports.Example. ", ""})
 	cases := map[string]string{
 		"dmarc+tok@reports.example":    reports.KindDMARC,
 		"DMARC+Tok@REPORTS.EXAMPLE.":   reports.KindDMARC,
@@ -31,7 +31,7 @@ func TestKind(t *testing.T) {
 		strings.Repeat("a", 260) + "@": "",
 	}
 	for in, want := range cases {
-		assert.Equal(t, want, a.Kind(in), in)
+		assert.Equal(t, want, addresses.Kind(in), in)
 	}
 }
 

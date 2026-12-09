@@ -250,9 +250,9 @@ func (f *fakeIdentity) AcceptInvitation(_ context.Context, r *connect.Request[co
 
 func newConsoleAPI(t *testing.T, mutate ...func(*httpapi.Options)) (*httpapi.API, *fakeIdentity) {
 	t.Helper()
-	f := &fakeIdentity{live: map[string]bool{}}
+	identity := &fakeIdentity{live: map[string]bool{}}
 	mux := http.NewServeMux()
-	mux.Handle(corev1connect.NewIdentityServiceHandler(f))
+	mux.Handle(corev1connect.NewIdentityServiceHandler(identity))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	opts := httpapi.Options{
@@ -264,7 +264,7 @@ func newConsoleAPI(t *testing.T, mutate ...func(*httpapi.Options)) (*httpapi.API
 	}
 	api, err := httpapi.New(opts)
 	require.NoError(t, err)
-	return api, f
+	return api, identity
 }
 
 // browser sends console requests the way the console does.
@@ -337,9 +337,9 @@ func TestConsoleOptions(t *testing.T) {
 
 func TestConsoleLoginSetsAHardenedCookie(t *testing.T) {
 	t.Parallel()
-	api, f := newConsoleAPI(t)
-	b := &browser{t: t, api: api}
-	rec := b.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`)
+	api, identity := newConsoleAPI(t)
+	client := &browser{t: t, api: api}
+	rec := client.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	c := sessionCookie(t, rec)
 	assert.True(t, strings.HasPrefix(c.Name, "__Host-"))
@@ -353,12 +353,12 @@ func TestConsoleLoginSetsAHardenedCookie(t *testing.T) {
 	assert.Empty(t, rec.Header().Get("Access-Control-Allow-Origin"), "no CORS")
 	assert.NotContains(t, rec.Body.String(), c.Value, "the token is only in the cookie")
 
-	f.mu.Lock()
-	assert.Equal(t, "Bearer "+consoleToken, f.auth[len(f.auth)-1], "the core is called with the console token")
-	assert.Equal(t, "192.0.2.1", f.clients[len(f.clients)-1].GetIp())
-	f.mu.Unlock()
+	identity.mu.Lock()
+	assert.Equal(t, "Bearer "+consoleToken, identity.auth[len(identity.auth)-1], "the core is called with the console token")
+	assert.Equal(t, "192.0.2.1", identity.clients[len(identity.clients)-1].GetIp())
+	identity.mu.Unlock()
 
-	rec = b.do("GET", "/console/v1/session", "")
+	rec = client.do("GET", "/console/v1/session", "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), `"csrf_token"`)
 	assert.Contains(t, rec.Body.String(), `"email":"a@example.com"`)
@@ -367,9 +367,9 @@ func TestConsoleLoginSetsAHardenedCookie(t *testing.T) {
 func TestConsoleLoginFailureIsGeneric(t *testing.T) {
 	t.Parallel()
 	api, _ := newConsoleAPI(t)
-	b := &browser{t: t, api: api}
-	wrong := b.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"wrong password!!"}`)
-	unknown := b.do("POST", "/console/v1/login", `{"email":"nobody@example.com","password":"`+userPassword+`"}`)
+	client := &browser{t: t, api: api}
+	wrong := client.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"wrong password!!"}`)
+	unknown := client.do("POST", "/console/v1/login", `{"email":"nobody@example.com","password":"`+userPassword+`"}`)
 	assert.Equal(t, http.StatusUnauthorized, wrong.Code)
 	var p1, p2 map[string]any
 	require.NoError(t, json.Unmarshal(wrong.Body.Bytes(), &p1))
@@ -384,17 +384,17 @@ func TestConsoleLoginFailureIsGeneric(t *testing.T) {
 		if strings.HasSuffix(path, "signup") {
 			body = `{"email":"nobody@example.com","password":"` + userPassword + `"}`
 		}
-		rec := b.do("POST", path, body)
+		rec := client.do("POST", path, body)
 		assert.Equal(t, http.StatusAccepted, rec.Code, path)
 	}
-	rec := b.do("POST", "/console/v1/signup", `{"email":"x@example.com","password":"short"}`)
+	rec := client.do("POST", "/console/v1/signup", `{"email":"x@example.com","password":"short"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "short\"", "the password is not echoed")
 }
 
 func TestConsoleSessionFixation(t *testing.T) {
 	t.Parallel()
-	api, f := newConsoleAPI(t)
+	api, identity := newConsoleAPI(t)
 	attacker := &browser{t: t, api: api}
 	require.Equal(t, http.StatusOK, attacker.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`).Code)
 	planted := attacker.cookie
@@ -403,9 +403,9 @@ func TestConsoleSessionFixation(t *testing.T) {
 	rec := victim.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.NotEqual(t, planted, victim.cookie, "login issues a new session")
-	f.mu.Lock()
-	assert.Contains(t, f.loggedIn, planted, "the presented session is ended")
-	f.mu.Unlock()
+	identity.mu.Lock()
+	assert.Contains(t, identity.loggedIn, planted, "the presented session is ended")
+	identity.mu.Unlock()
 	attacker.csrf = ""
 	assert.Equal(t, http.StatusUnauthorized, attacker.do("GET", "/console/v1/session", "").Code)
 	// The 401 clears the dead cookie.
@@ -415,54 +415,54 @@ func TestConsoleSessionFixation(t *testing.T) {
 func TestConsoleCSRF(t *testing.T) {
 	t.Parallel()
 	api, _ := newConsoleAPI(t)
-	b := &browser{t: t, api: api}
+	client := &browser{t: t, api: api}
 	login := `{"email":"a@example.com","password":"` + userPassword + `"}`
 
 	// Unsafe requests from another origin, or without any origin signal.
-	rec := b.do("POST", "/console/v1/login", login, func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") })
+	rec := client.do("POST", "/console/v1/login", login, func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") })
 	assert.Equal(t, http.StatusForbidden, rec.Code)
-	rec = b.do("POST", "/console/v1/login", login, func(r *http.Request) { r.Header.Del("Origin") })
+	rec = client.do("POST", "/console/v1/login", login, func(r *http.Request) { r.Header.Del("Origin") })
 	assert.Equal(t, http.StatusForbidden, rec.Code, "no Origin and no Sec-Fetch-Site")
-	rec = b.do("POST", "/console/v1/login", login, func(r *http.Request) {
+	rec = client.do("POST", "/console/v1/login", login, func(r *http.Request) {
 		r.Header.Del("Origin")
 		r.Header.Set("Sec-Fetch-Site", "cross-site")
 	})
 	assert.Equal(t, http.StatusForbidden, rec.Code)
-	rec = b.do("POST", "/console/v1/login", login, func(r *http.Request) {
+	rec = client.do("POST", "/console/v1/login", login, func(r *http.Request) {
 		r.Header.Del("Origin")
 		r.Header.Set("Sec-Fetch-Site", "same-origin")
 	})
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	// Session requests need the CSRF token as well.
-	good := b.csrf
-	b.csrf = ""
-	rec = b.do("POST", "/console/v1/orgs", `{"slug":"acme","name":"Acme"}`)
+	good := client.csrf
+	client.csrf = ""
+	rec = client.do("POST", "/console/v1/orgs", `{"slug":"acme","name":"Acme"}`)
 	assert.Equal(t, http.StatusForbidden, rec.Code, "missing CSRF token")
-	b.csrf = "forged"
-	rec = b.do("POST", "/console/v1/orgs", `{"slug":"acme","name":"Acme"}`)
+	client.csrf = "forged"
+	rec = client.do("POST", "/console/v1/orgs", `{"slug":"acme","name":"Acme"}`)
 	assert.Equal(t, http.StatusForbidden, rec.Code, "wrong CSRF token")
-	b.csrf = good
-	rec = b.do("POST", "/console/v1/orgs", `{"slug":"acme","name":"Acme"}`)
+	client.csrf = good
+	rec = client.do("POST", "/console/v1/orgs", `{"slug":"acme","name":"Acme"}`)
 	assert.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 
 	// The token is the HMAC of the session token.
-	m := hmac.New(sha256.New, []byte(b.cookie))
+	m := hmac.New(sha256.New, []byte(client.cookie))
 	m.Write([]byte("concord-csrf-v1"))
 	assert.Equal(t, base64.RawURLEncoding.EncodeToString(m.Sum(nil)), good)
 
 	// Safe requests need neither (but still the cookie).
-	b.csrf = ""
-	assert.Equal(t, http.StatusOK, b.do("GET", "/console/v1/memberships", "", func(r *http.Request) { r.Header.Del("Origin") }).Code)
-	b.cookie = ""
-	assert.Equal(t, http.StatusUnauthorized, b.do("GET", "/console/v1/memberships", "").Code)
+	client.csrf = ""
+	assert.Equal(t, http.StatusOK, client.do("GET", "/console/v1/memberships", "", func(r *http.Request) { r.Header.Del("Origin") }).Code)
+	client.cookie = ""
+	assert.Equal(t, http.StatusUnauthorized, client.do("GET", "/console/v1/memberships", "").Code)
 }
 
 func TestConsoleEndpoints(t *testing.T) {
 	t.Parallel()
-	api, f := newConsoleAPI(t)
-	b := &browser{t: t, api: api}
-	require.Equal(t, http.StatusOK, b.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`).Code)
+	api, identity := newConsoleAPI(t)
+	client := &browser{t: t, api: api}
+	require.Equal(t, http.StatusOK, client.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`).Code)
 
 	steps := []struct {
 		method, path, body string
@@ -491,25 +491,25 @@ func TestConsoleEndpoints(t *testing.T) {
 		{"POST", "/console/v1/orgs", `{"slug":"acme","nope":1}`, http.StatusBadRequest, ""},
 	}
 	for _, s := range steps {
-		before := b.cookie
-		rec := b.do(s.method, s.path, s.body)
+		before := client.cookie
+		rec := client.do(s.method, s.path, s.body)
 		require.Equal(t, s.want, rec.Code, "%s %s: %s", s.method, s.path, rec.Body.String())
 		if s.contains != "" {
 			assert.Contains(t, rec.Body.String(), s.contains, s.path)
 		}
 		if strings.Contains(s.path, "/totp/confirm") || strings.Contains(s.path, "/password") && !strings.Contains(s.path, "reset") {
-			assert.NotEqual(t, before, b.cookie, "%s rotates the session", s.path)
+			assert.NotEqual(t, before, client.cookie, "%s rotates the session", s.path)
 		}
 		if strings.Contains(s.path, "reset/complete") {
-			assert.Empty(t, b.cookie, "a reset signs this browser out")
-			require.Equal(t, http.StatusOK, b.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`).Code)
+			assert.Empty(t, client.cookie, "a reset signs this browser out")
+			require.Equal(t, http.StatusOK, client.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`).Code)
 		}
 	}
 
 	// MFA login.
-	f.mu.Lock()
-	f.mfa = true
-	f.mu.Unlock()
+	identity.mu.Lock()
+	identity.mfa = true
+	identity.mu.Unlock()
 	m := &browser{t: t, api: api}
 	rec := m.do("POST", "/console/v1/login", `{"email":"a@example.com","password":"`+userPassword+`"}`)
 	require.Equal(t, http.StatusOK, rec.Code)

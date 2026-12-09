@@ -315,26 +315,26 @@ func (f *fakeCore) ReplayWebhookDelivery(_ context.Context, r *connect.Request[c
 // newFakeCore starts the fake core and returns it with its URL.
 func newFakeCore(t *testing.T) (*fakeCore, string) {
 	t.Helper()
-	f := &fakeCore{}
+	core := &fakeCore{}
 	mux := http.NewServeMux()
 	for _, mount := range []func() (string, http.Handler){
-		func() (string, http.Handler) { return corev1connect.NewMessageServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewDomainServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewSuppressionServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(f) },
-		func() (string, http.Handler) { return corev1connect.NewInboxServiceHandler(f) },
+		func() (string, http.Handler) { return corev1connect.NewMessageServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewDomainServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewSuppressionServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewCredentialServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewWebhookServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewUsageServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewReputationServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewDNSProviderServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewInboxServiceHandler(core) },
 	} {
 		p, h := mount()
 		mux.Handle(p, h)
 	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return f, srv.URL
+	return core, srv.URL
 }
 
 // newAPI builds the adapter against a fresh fake core.

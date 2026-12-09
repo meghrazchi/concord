@@ -79,10 +79,10 @@ func (r *Reconciler) fetch(ctx context.Context) ([]domainState, error) {
 	}
 
 	states := make([]domainState, len(domains))
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(r.concurrency)
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(r.concurrency)
 	for i, d := range domains {
-		g.Go(func() error {
+		group.Go(func() error {
 			st, err := r.fetchDomain(gctx, d)
 			if err != nil {
 				return err
@@ -91,47 +91,47 @@ func (r *Reconciler) fetch(ctx context.Context) ([]domainState, error) {
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
+	if err := group.Wait(); err != nil {
 		return nil, fmt.Errorf("read desired state: %w", err)
 	}
 	return states, nil
 }
 
-func (r *Reconciler) fetchDomain(ctx context.Context, d *corev1.InboundDomain) (domainState, error) {
-	st := domainState{domain: d}
+func (r *Reconciler) fetchDomain(ctx context.Context, domain *corev1.InboundDomain) (domainState, error) {
+	state := domainState{domain: domain}
 	token := ""
 	for range maxPages {
 		resp, err := r.sync.ListDomainMailboxes(ctx, connect.NewRequest(&corev1.ListDomainMailboxesRequest{
-			OrgId: d.GetOrgId(), DomainId: d.GetDomainId(), Page: &corev1.PageRequest{PageSize: pageSize, PageToken: token},
+			OrgId: domain.GetOrgId(), DomainId: domain.GetDomainId(), Page: &corev1.PageRequest{PageSize: pageSize, PageToken: token},
 		}))
 		if err != nil {
-			return st, &fetchError{op: "list_mailboxes", err: err}
+			return state, &fetchError{op: "list_mailboxes", err: err}
 		}
-		st.mailboxes = append(st.mailboxes, resp.Msg.GetMailboxes()...)
+		state.mailboxes = append(state.mailboxes, resp.Msg.GetMailboxes()...)
 		if token = resp.Msg.GetPage().GetNextPageToken(); token == "" {
 			break
 		}
 	}
 	if token != "" {
-		return st, &fetchError{op: "list_mailboxes", err: errTooManyPages}
+		return state, &fetchError{op: "list_mailboxes", err: errTooManyPages}
 	}
 	for range maxPages {
 		resp, err := r.sync.ListDomainAliases(ctx, connect.NewRequest(&corev1.ListDomainAliasesRequest{
-			OrgId: d.GetOrgId(), DomainId: d.GetDomainId(), Page: &corev1.PageRequest{PageSize: pageSize, PageToken: token},
+			OrgId: domain.GetOrgId(), DomainId: domain.GetDomainId(), Page: &corev1.PageRequest{PageSize: pageSize, PageToken: token},
 		}))
 		if err != nil {
-			return st, &fetchError{op: "list_aliases", err: err}
+			return state, &fetchError{op: "list_aliases", err: err}
 		}
-		st.aliases = append(st.aliases, resp.Msg.GetAliases()...)
-		st.hasRoutes = st.hasRoutes || resp.Msg.GetHasRoutes()
+		state.aliases = append(state.aliases, resp.Msg.GetAliases()...)
+		state.hasRoutes = state.hasRoutes || resp.Msg.GetHasRoutes()
 		if token = resp.Msg.GetPage().GetNextPageToken(); token == "" {
 			break
 		}
 	}
 	if token != "" {
-		return st, &fetchError{op: "list_aliases", err: errTooManyPages}
+		return state, &fetchError{op: "list_aliases", err: errTooManyPages}
 	}
-	return st, nil
+	return state, nil
 }
 
 // Names of the lists the reconciler manages.
@@ -156,10 +156,10 @@ const (
 func build(states []domainState) desired {
 	out := desired{principals: map[mailstore.Key]mailstore.Principal{}, mailboxes: map[mailstore.Key]mailboxRef{}}
 	active := activeMailboxes(states)
-	for _, st := range states {
-		name := strings.ToLower(st.domain.GetName())
-		out.add(mailstore.Principal{Kind: mailstore.KindDomain, Name: name, Ref: st.domain.GetDomainId()})
-		for _, m := range st.mailboxes {
+	for _, state := range states {
+		name := strings.ToLower(state.domain.GetName())
+		out.add(mailstore.Principal{Kind: mailstore.KindDomain, Name: name, Ref: state.domain.GetDomainId()})
+		for _, m := range state.mailboxes {
 			p := mailstore.Principal{
 				Kind: mailstore.KindAccount, Name: m.GetAddress(), Ref: m.GetId(),
 				QuotaBytes: m.GetQuotaBytes(), Login: m.GetActive(),
@@ -168,17 +168,17 @@ func build(states []domainState) desired {
 				p.Emails = []string{m.GetAddress()}
 			}
 			out.add(p)
-			out.mailboxes[p.Key()] = mailboxRef{orgID: st.domain.GetOrgId(), mbx: m}
+			out.mailboxes[p.Key()] = mailboxRef{orgID: state.domain.GetOrgId(), mbx: m}
 		}
 		catchAll := false
-		for _, a := range st.aliases {
+		for _, a := range state.aliases {
 			p := aliasList(a, name, active)
 			catchAll = catchAll || a.GetLocalPart() == "*"
 			out.add(p)
 		}
-		if st.hasRoutes && !catchAll {
+		if state.hasRoutes && !catchAll {
 			out.add(mailstore.Principal{
-				Kind: mailstore.KindList, Name: routesListPrefix + name, Ref: st.domain.GetDomainId(),
+				Kind: mailstore.KindList, Name: routesListPrefix + name, Ref: state.domain.GetDomainId(),
 				Emails: []string{"@" + name},
 			})
 		}
@@ -207,19 +207,19 @@ func activeMailboxes(states []domainState) map[string]bool {
 
 // aliasList is the list principal of an alias on domain name; only
 // active managed mailboxes are members.
-func aliasList(a *corev1.Alias, name string, active map[string]bool) mailstore.Principal {
-	addr := a.GetAddress()
-	if a.GetLocalPart() == "*" {
+func aliasList(alias *corev1.Alias, name string, active map[string]bool) mailstore.Principal {
+	addr := alias.GetAddress()
+	if alias.GetLocalPart() == "*" {
 		addr = "@" + name
 	}
 	var members []string
-	for _, t := range a.GetTargets() {
+	for _, t := range alias.GetTargets() {
 		if active[strings.ToLower(t)] {
 			members = append(members, t)
 		}
 	}
 	return mailstore.Principal{
-		Kind: mailstore.KindList, Name: aliasListPrefix + a.GetId(), Ref: a.GetId(),
+		Kind: mailstore.KindList, Name: aliasListPrefix + alias.GetId(), Ref: alias.GetId(),
 		Emails: []string{addr}, Members: members,
 	}
 }

@@ -58,18 +58,18 @@ const statusDomains = model.MaxPageSize
 // rolling outcome counts of each stream of the organization and of its
 // sending domains (at most the first statusDomains), and the volume hold.
 // It requires the analytics:read scope.
-func (s *Service) Status(ctx context.Context, p model.Principal) (Report, error) {
-	if p.OrgID == "" {
+func (s *Service) Status(ctx context.Context, principal model.Principal) (Report, error) {
+	if principal.OrgID == "" {
 		return Report{}, model.ErrUnauthenticated
 	}
-	if !p.HasScope(model.ScopeAnalyticsRead) {
+	if !principal.HasScope(model.ScopeAnalyticsRead) {
 		return Report{}, model.ErrPermissionDenied
 	}
 	if s.d.Domains == nil {
 		return Report{}, fmt.Errorf("reputation: status: %w: no domain reader", model.ErrUnavailable)
 	}
 	now := s.d.Clock.Now()
-	org := p.OrgID
+	org := principal.OrgID
 	stored, err := s.d.Store.ListBreakers(ctx, org)
 	if err != nil {
 		return Report{}, fmt.Errorf("reputation: status: %w", err)
@@ -82,7 +82,7 @@ func (s *Service) Status(ctx context.Context, p model.Principal) (Report, error)
 	if err != nil {
 		return Report{}, err
 	}
-	r := Report{At: now, Thresholds: s.thresholds(), Subjects: make([]SubjectStatus, 0, len(items))}
+	report := Report{At: now, Thresholds: s.thresholds(), Subjects: make([]SubjectStatus, 0, len(items))}
 	for _, it := range items {
 		st := SubjectStatus{Breaker: model.ClosedBreaker(it.subj), DomainName: it.name}
 		if b, ok := byKey[it.subj.Key()]; ok {
@@ -94,32 +94,32 @@ func (s *Service) Status(ctx context.Context, p model.Principal) (Report, error)
 		if st.Long, err = s.d.Store.Counts(ctx, it.subj, now, s.cfg.LongWindow); err != nil {
 			return Report{}, fmt.Errorf("reputation: status: %w", err)
 		}
-		r.Subjects = append(r.Subjects, st)
+		report.Subjects = append(report.Subjects, st)
 	}
-	r.Volume = model.ClosedBreaker(model.VolumeSubject(org))
-	if b, ok := byKey[r.Volume.Subject.Key()]; ok {
-		r.Volume = b
+	report.Volume = model.ClosedBreaker(model.VolumeSubject(org))
+	if b, ok := byKey[report.Volume.Subject.Key()]; ok {
+		report.Volume = b
 	}
-	if err := s.volumeStatus(ctx, org, now, &r); err != nil {
+	if err := s.volumeStatus(ctx, org, now, &report); err != nil {
 		return Report{}, err
 	}
-	return r, nil
+	return report, nil
 }
 
 // volumeStatus fills the current hour's volume and the anomaly limit.
-func (s *Service) volumeStatus(ctx context.Context, org model.OrgID, now time.Time, r *Report) error {
+func (s *Service) volumeStatus(ctx context.Context, org model.OrgID, now time.Time, report *Report) error {
 	hour := now.Truncate(time.Hour)
 	vols, err := s.d.Store.HourlyVolumes(ctx, org, hour, hour.Add(time.Hour))
 	if err != nil {
 		return fmt.Errorf("reputation: status: %w", err)
 	}
 	if len(vols) == 1 {
-		r.HourVolume = vols[0]
+		report.HourVolume = vols[0]
 	}
-	if r.Volume.ExemptUntil.After(now) {
+	if report.Volume.ExemptUntil.After(now) {
 		return nil
 	}
-	r.VolumeLimit, err = s.anomalyLimit(ctx, org, now)
+	report.VolumeLimit, err = s.anomalyLimit(ctx, org, now)
 	return err
 }
 

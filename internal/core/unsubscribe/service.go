@@ -57,11 +57,11 @@ type Service struct {
 }
 
 // NewService validates deps and returns the service.
-func NewService(d Deps) (*Service, error) {
-	if d.Tx == nil || d.Codec == nil || d.IDs == nil || d.Clock == nil || d.Audit == nil || d.Logger == nil {
+func NewService(deps Deps) (*Service, error) {
+	if deps.Tx == nil || deps.Codec == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
 		return nil, errors.New("unsubscribe: every dependency except Meter is required")
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("unsubscribe")
 	}
@@ -70,7 +70,7 @@ func NewService(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unsubscribe: metrics: %w", err)
 	}
-	return &Service{d: d, outcomes: c}, nil
+	return &Service{d: deps, outcomes: c}, nil
 }
 
 func (s *Service) count(ctx context.Context, op, outcome string) {
@@ -114,14 +114,14 @@ func (s *Service) Unsubscribe(ctx context.Context, token, requestID string) (alr
 	if requestID != "" && !requestIDRE.MatchString(requestID) {
 		return false, model.Invalid("request_id", "must be 1-128 printable ASCII characters")
 	}
-	t, err := s.open(token)
+	decoded, err := s.open(token)
 	if err != nil {
 		s.count(ctx, "unsubscribe", "unknown")
 		return false, err
 	}
-	err = s.d.Tx.InTenantTx(ctx, t.OrgID, func(ctx context.Context, tx ports.Stores) error {
+	err = s.d.Tx.InTenantTx(ctx, decoded.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		var err error
-		already, err = s.record(ctx, tx, t, requestID)
+		already, err = s.record(ctx, tx, decoded, requestID)
 		return err
 	})
 	switch {
@@ -135,22 +135,22 @@ func (s *Service) Unsubscribe(ctx context.Context, token, requestID string) (alr
 		s.count(ctx, "unsubscribe", "already")
 	default:
 		s.count(ctx, "unsubscribe", "recorded")
-		s.d.Logger.InfoContext(ctx, "recipient unsubscribed", "org_id", string(t.OrgID),
-			"message_id", string(t.MessageID), "stream", string(t.Stream))
+		s.d.Logger.InfoContext(ctx, "recipient unsubscribed", "org_id", string(decoded.OrgID),
+			"message_id", string(decoded.MessageID), "stream", string(decoded.Stream))
 	}
 	return already, nil
 }
 
-func (s *Service) record(ctx context.Context, tx ports.Stores, t Token, requestID string) (bool, error) {
-	m, err := tx.Messages.GetMessage(ctx, t.OrgID, t.MessageID)
+func (s *Service) record(ctx context.Context, tx ports.Stores, token Token, requestID string) (bool, error) {
+	message, err := tx.Messages.GetMessage(ctx, token.OrgID, token.MessageID)
 	if err != nil {
 		return false, err //nolint:wrapcheck // wrapped by Unsubscribe
 	}
-	if t.Recipient >= len(m.Recipients) {
+	if token.Recipient >= len(message.Recipients) {
 		return false, errUnknown
 	}
-	email := m.Recipients[t.Recipient].Email
-	_, err = tx.Suppressions.FindSuppression(ctx, t.OrgID, email, t.Stream)
+	email := message.Recipients[token.Recipient].Email
+	_, err = tx.Suppressions.FindSuppression(ctx, token.OrgID, email, token.Stream)
 	switch {
 	case err == nil:
 		return true, nil
@@ -162,9 +162,9 @@ func (s *Service) record(ctx context.Context, tx ports.Stores, t Token, requestI
 	if err != nil {
 		return false, fmt.Errorf("suppression id: %w", err)
 	}
-	err = tx.Suppressions.AddSuppression(ctx, t.OrgID, model.Suppression{
-		ID: model.NewSuppressionID(sid), OrgID: t.OrgID, Email: email, Reason: model.SuppressUnsubscribed,
-		Stream: t.Stream, Detail: Detail, CreatedAt: now,
+	err = tx.Suppressions.AddSuppression(ctx, token.OrgID, model.Suppression{
+		ID: model.NewSuppressionID(sid), OrgID: token.OrgID, Email: email, Reason: model.SuppressUnsubscribed,
+		Stream: token.Stream, Detail: Detail, CreatedAt: now,
 	})
 	if errors.Is(err, model.ErrConflict) {
 		// A concurrent request for the same recipient won the race.
@@ -177,13 +177,13 @@ func (s *Service) record(ctx context.Context, tx ports.Stores, t Token, requestI
 	if err != nil {
 		return false, fmt.Errorf("event id: %w", err)
 	}
-	if err := tx.Messages.AppendEvents(ctx, t.OrgID, []model.Event{{
-		ID: model.NewEventID(eid), OrgID: t.OrgID, MessageID: m.ID, Type: model.EventUnsubscribed,
+	if err := tx.Messages.AppendEvents(ctx, token.OrgID, []model.Event{{
+		ID: model.NewEventID(eid), OrgID: token.OrgID, MessageID: message.ID, Type: model.EventUnsubscribed,
 		Recipient: email, Detail: Detail, OccurredAt: now,
 	}}); err != nil {
 		return false, err //nolint:wrapcheck // wrapped by Unsubscribe
 	}
-	if _, err := s.d.Audit.RecordSystem(ctx, tx.Audit, t.OrgID, audit.Entry{
+	if _, err := s.d.Audit.RecordSystem(ctx, tx.Audit, token.OrgID, audit.Entry{
 		Action: ActionUnsubscribe, RequestID: requestID,
 	}); err != nil {
 		return false, err //nolint:wrapcheck // wrapped by Unsubscribe

@@ -60,14 +60,14 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 
 	t.Run("CreateRejectsInvalid", func(t *testing.T) {
 		t.Parallel()
-		s := newStores(t)
-		org := newOrg(t, s)
-		other := newOrg(t, s)
-		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
+		stores := newStores(t)
+		org := newOrg(t, stores)
+		other := newOrg(t, stores)
+		domain := storedDNSDomain(t.Context(), t, stores, org.ID, 1)
 		ctx := t.Context()
 		checkTenantArgument(t, org.ID, other.ID, func(tenant model.OrgID) error {
-			dd := storedDNSDomain(ctx, t, s, org.ID, 3)
-			return s.DNSConnections.CreateDNSConnection(ctx, tenant, newDNSConnection(t, dd, 4))
+			dd := storedDNSDomain(ctx, t, stores, org.ID, 3)
+			return stores.DNSConnections.CreateDNSConnection(ctx, tenant, newDNSConnection(t, dd, 4))
 		})
 		for name, mutate := range map[string]func(c *model.DNSConnection){
 			"provider":    func(c *model.DNSConnection) { c.Provider = "Cloud Flare" },
@@ -77,9 +77,9 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 			"status":      func(c *model.DNSConnection) { c.Status = "broken" },
 			"error code":  func(c *model.DNSConnection) { c.Status, c.LastErrorCode = model.DNSConnectionFailing, "nope" },
 		} {
-			c := newDNSConnection(t, d, 2)
+			c := newDNSConnection(t, domain, 2)
 			mutate(&c)
-			require.ErrorIs(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, c), model.ErrInvalid, name)
+			require.ErrorIs(t, stores.DNSConnections.CreateDNSConnection(ctx, org.ID, c), model.ErrInvalid, name)
 		}
 	})
 
@@ -113,14 +113,14 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 
 	t.Run("UpdateState", func(t *testing.T) {
 		t.Parallel()
-		s := newStores(t)
-		org := newOrg(t, s)
-		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
+		stores := newStores(t)
+		org := newOrg(t, stores)
+		domain := storedDNSDomain(t.Context(), t, stores, org.ID, 1)
 		ctx := t.Context()
-		c := newDNSConnection(t, d, 2)
-		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, c))
+		connection := newDNSConnection(t, domain, 2)
+		require.NoError(t, stores.DNSConnections.CreateDNSConnection(ctx, org.ID, connection))
 
-		got, err := s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
+		got, err := stores.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, connection.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, At: at(3),
 		})
 		require.NoError(t, err)
@@ -129,7 +129,7 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		sameTime(t, at(3), got.UpdatedAt)
 		assert.True(t, got.LastAppliedAt.IsZero())
 
-		got, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
+		got, err = stores.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, connection.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionActive, AppliedAt: at(4), At: at(4),
 		})
 		require.NoError(t, err)
@@ -137,24 +137,24 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		assert.Empty(t, got.LastErrorCode)
 		sameTime(t, at(4), got.LastAppliedAt)
 
-		got, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
+		got, err = stores.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, connection.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionActive, At: at(5),
 		})
 		require.NoError(t, err)
 		sameTime(t, at(4), got.LastAppliedAt, "a zero AppliedAt keeps the last apply time")
-		stored, err := s.DNSConnections.GetDNSConnection(ctx, org.ID, d.ID)
+		stored, err := stores.DNSConnections.GetDNSConnection(ctx, org.ID, domain.ID)
 		require.NoError(t, err)
 		sameTime(t, at(5), stored.UpdatedAt)
 
-		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, c.ID, model.DNSConnectionState{
+		_, err = stores.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, connection.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionActive, LastErrorCode: model.DNSErrAuth, At: at(6),
 		})
 		require.ErrorIs(t, err, model.ErrInvalid)
-		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, model.NewDNSConnectionID(newUUID(t)), model.DNSConnectionState{
+		_, err = stores.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, model.NewDNSConnectionID(newUUID(t)), model.DNSConnectionState{
 			Status: model.DNSConnectionActive, At: at(7),
 		})
 		require.ErrorIs(t, err, model.ErrNotFound)
-		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, "dnc_malformed", model.DNSConnectionState{
+		_, err = stores.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, "dnc_malformed", model.DNSConnectionState{
 			Status: model.DNSConnectionActive, At: at(7),
 		})
 		require.ErrorIs(t, err, model.ErrNotFound)
@@ -162,21 +162,21 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 
 	t.Run("UpdateStateOfAReplacedConnection", func(t *testing.T) {
 		t.Parallel()
-		s := newStores(t)
-		org := newOrg(t, s)
-		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
+		stores := newStores(t)
+		org := newOrg(t, stores)
+		domain := storedDNSDomain(t.Context(), t, stores, org.ID, 1)
 		ctx := t.Context()
-		old := newDNSConnection(t, d, 2)
-		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, old))
-		require.NoError(t, s.DNSConnections.DeleteDNSConnection(ctx, org.ID, d.ID))
-		replacement := newDNSConnection(t, d, 3)
-		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, replacement))
+		old := newDNSConnection(t, domain, 2)
+		require.NoError(t, stores.DNSConnections.CreateDNSConnection(ctx, org.ID, old))
+		require.NoError(t, stores.DNSConnections.DeleteDNSConnection(ctx, org.ID, domain.ID))
+		replacement := newDNSConnection(t, domain, 3)
+		require.NoError(t, stores.DNSConnections.CreateDNSConnection(ctx, org.ID, replacement))
 
-		_, err := s.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, old.ID, model.DNSConnectionState{
+		_, err := stores.DNSConnections.UpdateDNSConnectionState(ctx, org.ID, old.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, At: at(4),
 		})
 		require.ErrorIs(t, err, model.ErrNotFound, "the old connection's outcome is not written onto its replacement")
-		got, err := s.DNSConnections.GetDNSConnection(ctx, org.ID, d.ID)
+		got, err := stores.DNSConnections.GetDNSConnection(ctx, org.ID, domain.ID)
 		require.NoError(t, err)
 		assert.Equal(t, replacement.ID, got.ID)
 		assert.Equal(t, model.DNSConnectionActive, got.Status)
@@ -184,26 +184,26 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 
 	t.Run("ListNewestFirstPaged", func(t *testing.T) {
 		t.Parallel()
-		s := newStores(t)
-		org := newOrg(t, s)
-		other := newOrg(t, s)
+		stores := newStores(t)
+		org := newOrg(t, stores)
+		other := newOrg(t, stores)
 		ctx := t.Context()
 		var want []model.DNSConnectionID
 		for i := range 5 {
-			c := newDNSConnection(t, storedDNSDomain(t.Context(), t, s, org.ID, i), 10+i)
-			require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, org.ID, c))
+			c := newDNSConnection(t, storedDNSDomain(t.Context(), t, stores, org.ID, i), 10+i)
+			require.NoError(t, stores.DNSConnections.CreateDNSConnection(ctx, org.ID, c))
 			want = append([]model.DNSConnectionID{c.ID}, want...)
 		}
-		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, other.ID, newDNSConnection(t, storedDNSDomain(t.Context(), t, s, other.ID, 1), 30)))
+		require.NoError(t, stores.DNSConnections.CreateDNSConnection(ctx, other.ID, newDNSConnection(t, storedDNSDomain(t.Context(), t, stores, other.ID, 1), 30)))
 		all := collect(t, 2, func(p model.PageRequest) (model.Page[model.DNSConnection], error) {
-			return s.DNSConnections.ListDNSConnections(ctx, org.ID, p)
+			return stores.DNSConnections.ListDNSConnections(ctx, org.ID, p)
 		})
 		got := make([]model.DNSConnectionID, len(all))
 		for i := range all {
 			got[i] = all[i].ID
 		}
 		assert.Equal(t, want, got)
-		_, err := s.DNSConnections.ListDNSConnections(ctx, org.ID, model.PageRequest{Cursor: "!!"})
+		_, err := stores.DNSConnections.ListDNSConnections(ctx, org.ID, model.PageRequest{Cursor: "!!"})
 		require.ErrorIs(t, err, model.ErrInvalid)
 	})
 
@@ -225,29 +225,29 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 		t.Parallel()
 		s := newStores(t)
 		org := newOrg(t, s)
-		d := storedDNSDomain(t.Context(), t, s, org.ID, 1)
+		domain := storedDNSDomain(t.Context(), t, s, org.ID, 1)
 		other := storedDNSDomain(t.Context(), t, s, org.ID, 2)
-		ctx, c := t.Context(), s.DNSConnections
+		ctx, connection := t.Context(), s.DNSConnections
 		ttl := time.Minute
 
-		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3), ttl), "no connection is needed")
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3).Add(ttl-time.Second), ttl), model.ErrConflict)
-		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, other.ID, "b", at(3), ttl), "leases are per domain")
-		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3).Add(30*time.Second), ttl), "the holder extends its lease")
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3).Add(ttl), ttl), model.ErrConflict, "extended")
+		require.NoError(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "a", at(3), ttl), "no connection is needed")
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "b", at(3).Add(ttl-time.Second), ttl), model.ErrConflict)
+		require.NoError(t, connection.AcquireDNSApplyLease(ctx, org.ID, other.ID, "b", at(3), ttl), "leases are per domain")
+		require.NoError(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "a", at(3).Add(30*time.Second), ttl), "the holder extends its lease")
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "b", at(3).Add(ttl), ttl), model.ErrConflict, "extended")
 
-		require.NoError(t, c.ReleaseDNSApplyLease(ctx, org.ID, d.ID, "b"), "not the holder: no-op")
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3).Add(ttl), ttl), model.ErrConflict)
-		require.NoError(t, c.ReleaseDNSApplyLease(ctx, org.ID, d.ID, "a"))
-		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "b", at(3), ttl), "released")
-		require.NoError(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "c", at(3).Add(ttl), ttl), "an expired lease is taken over")
-		require.NoError(t, c.ReleaseDNSApplyLease(ctx, org.ID, d.ID, "b"), "the old holder's release does not free c's lease")
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3).Add(ttl), ttl), model.ErrConflict)
+		require.NoError(t, connection.ReleaseDNSApplyLease(ctx, org.ID, domain.ID, "b"), "not the holder: no-op")
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "b", at(3).Add(ttl), ttl), model.ErrConflict)
+		require.NoError(t, connection.ReleaseDNSApplyLease(ctx, org.ID, domain.ID, "a"))
+		require.NoError(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "b", at(3), ttl), "released")
+		require.NoError(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "c", at(3).Add(ttl), ttl), "an expired lease is taken over")
+		require.NoError(t, connection.ReleaseDNSApplyLease(ctx, org.ID, domain.ID, "b"), "the old holder's release does not free c's lease")
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "a", at(3).Add(ttl), ttl), model.ErrConflict)
 
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, newDomain(t, org.ID, 9).ID, "a", at(3), ttl), model.ErrNotFound)
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "", at(3), ttl), model.ErrInvalid)
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, strings.Repeat("h", 65), at(3), ttl), model.ErrInvalid)
-		require.ErrorIs(t, c.AcquireDNSApplyLease(ctx, org.ID, d.ID, "a", at(3), 0), model.ErrInvalid)
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, newDomain(t, org.ID, 9).ID, "a", at(3), ttl), model.ErrNotFound)
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "", at(3), ttl), model.ErrInvalid)
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, strings.Repeat("h", 65), at(3), ttl), model.ErrInvalid)
+		require.ErrorIs(t, connection.AcquireDNSApplyLease(ctx, org.ID, domain.ID, "a", at(3), 0), model.ErrInvalid)
 	})
 
 	t.Run("ApplyLeaseConcurrentAcquiresOneWins", func(t *testing.T) {
@@ -276,31 +276,31 @@ func RunDNSConnectionStoreSuite(t *testing.T, newStores Factory) {
 
 	t.Run("TenantIsolation", func(t *testing.T) {
 		t.Parallel()
-		s := newStores(t)
-		a := newOrg(t, s)
-		b := newOrg(t, s)
-		d := storedDNSDomain(t.Context(), t, s, a.ID, 1)
+		stores := newStores(t)
+		orgA := newOrg(t, stores)
+		orgB := newOrg(t, stores)
+		domain := storedDNSDomain(t.Context(), t, stores, orgA.ID, 1)
 		ctx := t.Context()
-		ca := newDNSConnection(t, d, 2)
-		require.NoError(t, s.DNSConnections.CreateDNSConnection(ctx, a.ID, ca))
+		ca := newDNSConnection(t, domain, 2)
+		require.NoError(t, stores.DNSConnections.CreateDNSConnection(ctx, orgA.ID, ca))
 
-		_, err := s.DNSConnections.GetDNSConnection(ctx, b.ID, d.ID)
+		_, err := stores.DNSConnections.GetDNSConnection(ctx, orgB.ID, domain.ID)
 		require.ErrorIs(t, err, model.ErrNotFound)
-		page, err := s.DNSConnections.ListDNSConnections(ctx, b.ID, model.PageRequest{})
+		page, err := stores.DNSConnections.ListDNSConnections(ctx, orgB.ID, model.PageRequest{})
 		require.NoError(t, err)
 		assert.Empty(t, page.Items)
-		_, err = s.DNSConnections.UpdateDNSConnectionState(ctx, b.ID, ca.ID, model.DNSConnectionState{
+		_, err = stores.DNSConnections.UpdateDNSConnectionState(ctx, orgB.ID, ca.ID, model.DNSConnectionState{
 			Status: model.DNSConnectionFailing, LastErrorCode: model.DNSErrAuth, At: at(3),
 		})
 		require.ErrorIs(t, err, model.ErrNotFound)
-		require.ErrorIs(t, s.DNSConnections.DeleteDNSConnection(ctx, b.ID, d.ID), model.ErrNotFound)
+		require.ErrorIs(t, stores.DNSConnections.DeleteDNSConnection(ctx, orgB.ID, domain.ID), model.ErrNotFound)
 
 		// Org B cannot attach a connection to org A's domain.
-		stolen := newDNSConnection(t, d, 4)
-		stolen.OrgID = b.ID
-		require.ErrorIs(t, s.DNSConnections.CreateDNSConnection(ctx, b.ID, stolen), model.ErrNotFound)
+		stolen := newDNSConnection(t, domain, 4)
+		stolen.OrgID = orgB.ID
+		require.ErrorIs(t, stores.DNSConnections.CreateDNSConnection(ctx, orgB.ID, stolen), model.ErrNotFound)
 
-		got, err := s.DNSConnections.GetDNSConnection(ctx, a.ID, d.ID)
+		got, err := stores.DNSConnections.GetDNSConnection(ctx, orgA.ID, domain.ID)
 		require.NoError(t, err)
 		assert.Equal(t, model.DNSConnectionActive, got.Status, "unchanged by org B")
 	})

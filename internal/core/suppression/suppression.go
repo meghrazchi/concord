@@ -92,8 +92,8 @@ func normalize(email string) (string, error) {
 // Check reports whether email may not receive mail from the caller's
 // organization on stream (model.StreamAll: on any stream). Requires
 // suppression:read.
-func (s *Service) Check(ctx context.Context, p model.Principal, email string, stream model.Stream) (model.Suppression, bool, error) {
-	if err := requireScope(p, model.ScopeSuppressionRead); err != nil {
+func (s *Service) Check(ctx context.Context, principal model.Principal, email string, stream model.Stream) (model.Suppression, bool, error) {
+	if err := requireScope(principal, model.ScopeSuppressionRead); err != nil {
 		return model.Suppression{}, false, err
 	}
 	if err := validStream(stream); err != nil {
@@ -103,7 +103,7 @@ func (s *Service) Check(ctx context.Context, p model.Principal, email string, st
 	if err != nil {
 		return model.Suppression{}, false, err
 	}
-	entry, err := s.store.FindSuppression(ctx, p.OrgID, addr, stream)
+	entry, err := s.store.FindSuppression(ctx, principal.OrgID, addr, stream)
 	if errors.Is(err, model.ErrNotFound) {
 		return model.Suppression{}, false, nil
 	}
@@ -133,34 +133,34 @@ type AddInput struct {
 // Add suppresses an address for the caller's organization. Adding an
 // existing (email, stream) entry returns the existing entry. Requires
 // suppression:write.
-func (s *Service) Add(ctx context.Context, p model.Principal, in AddInput) (model.Suppression, error) {
-	if err := requireScope(p, model.ScopeSuppressionWrite); err != nil {
+func (s *Service) Add(ctx context.Context, principal model.Principal, in AddInput) (model.Suppression, error) {
+	if err := requireScope(principal, model.ScopeSuppressionWrite); err != nil {
 		return model.Suppression{}, err
 	}
 	entry, err := s.validateAdd(in)
 	if err != nil {
 		return model.Suppression{}, err
 	}
-	if existing, ok, err := s.findOwn(ctx, s.store, p.OrgID, entry.Email, entry.Stream); err != nil || ok {
+	if existing, ok, err := s.findOwn(ctx, s.store, principal.OrgID, entry.Email, entry.Stream); err != nil || ok {
 		return existing, err
 	}
 	u, err := s.ids.NewUUID()
 	if err != nil {
 		return model.Suppression{}, fmt.Errorf("suppression: new id: %w", err)
 	}
-	entry.ID, entry.OrgID, entry.CreatedAt = model.NewSuppressionID(u), p.OrgID, s.clock.Now()
-	err = s.tx.InTenantTx(ctx, p.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		if err := tx.Suppressions.AddSuppression(ctx, p.OrgID, entry); err != nil {
+	entry.ID, entry.OrgID, entry.CreatedAt = model.NewSuppressionID(u), principal.OrgID, s.clock.Now()
+	err = s.tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		if err := tx.Suppressions.AddSuppression(ctx, principal.OrgID, entry); err != nil {
 			return fmt.Errorf("suppression: add: %w", err)
 		}
-		if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionAdd}); err != nil {
+		if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionAdd}); err != nil {
 			return err //nolint:wrapcheck // audit errors are already wrapped
 		}
 		return nil
 	})
 	if errors.Is(err, model.ErrConflict) {
 		// A concurrent request added the same entry first.
-		if existing, ok, ferr := s.findOwn(ctx, s.store, p.OrgID, entry.Email, entry.Stream); ferr == nil && ok {
+		if existing, ok, ferr := s.findOwn(ctx, s.store, principal.OrgID, entry.Email, entry.Stream); ferr == nil && ok {
 			return existing, nil
 		}
 	}
@@ -179,11 +179,11 @@ func (s *Service) validateAdd(in AddInput) (model.Suppression, error) {
 	if err := validStream(in.Stream); err != nil {
 		return model.Suppression{}, err
 	}
-	r := in.Reason
-	if r == "" {
-		r = model.SuppressManual
+	suppressionReason := in.Reason
+	if suppressionReason == "" {
+		suppressionReason = model.SuppressManual
 	}
-	if !slices.Contains(customerReasons, r) {
+	if !slices.Contains(customerReasons, suppressionReason) {
 		return model.Suppression{}, model.Invalid("reason", "must be manual or unsubscribed")
 	}
 	detail := strings.TrimSpace(in.Detail)
@@ -194,7 +194,7 @@ func (s *Service) validateAdd(in AddInput) (model.Suppression, error) {
 	if err != nil {
 		return model.Suppression{}, err
 	}
-	return model.Suppression{Email: addr, Reason: r, Stream: in.Stream, Detail: detail}, nil
+	return model.Suppression{Email: addr, Reason: suppressionReason, Stream: in.Stream, Detail: detail}, nil
 }
 
 // findOwn returns the organization's own entry for exactly (email, stream).
@@ -232,8 +232,8 @@ var errProtected = &model.RejectionError{
 // Remove deletes the organization's entry for exactly (email, stream).
 // Complaint and virus-sender entries cannot be removed. Requires
 // suppression:write. Errors: model.ErrNotFound.
-func (s *Service) Remove(ctx context.Context, p model.Principal, in RemoveInput) error {
-	if err := requireScope(p, model.ScopeSuppressionWrite); err != nil {
+func (s *Service) Remove(ctx context.Context, principal model.Principal, in RemoveInput) error {
+	if err := requireScope(principal, model.ScopeSuppressionWrite); err != nil {
 		return err
 	}
 	if err := validStream(in.Stream); err != nil {
@@ -244,9 +244,9 @@ func (s *Service) Remove(ctx context.Context, p model.Principal, in RemoveInput)
 		return err
 	}
 	hash := audit.RequestHash(strings.ToLower(addr), string(in.Stream))
-	_, err = s.once.Run(ctx, p.OrgID, OperationRemove, in.IdempotencyKey, hash,
+	_, err = s.once.Run(ctx, principal.OrgID, OperationRemove, in.IdempotencyKey, hash,
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			entry, ok, err := s.findOwn(ctx, tx.Suppressions, p.OrgID, addr, in.Stream)
+			entry, ok, err := s.findOwn(ctx, tx.Suppressions, principal.OrgID, addr, in.Stream)
 			if err != nil {
 				return "", nil, err
 			}
@@ -256,10 +256,10 @@ func (s *Service) Remove(ctx context.Context, p model.Principal, in RemoveInput)
 			if slices.Contains(protectedReasons, entry.Reason) {
 				return "", nil, errProtected
 			}
-			if err := tx.Suppressions.RemoveSuppression(ctx, p.OrgID, addr, in.Stream); err != nil {
+			if err := tx.Suppressions.RemoveSuppression(ctx, principal.OrgID, addr, in.Stream); err != nil {
 				return "", nil, fmt.Errorf("suppression: remove: %w", err)
 			}
-			if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionRemove}); err != nil {
+			if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionRemove}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
 			return string(entry.ID), nil, nil

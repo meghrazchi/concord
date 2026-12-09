@@ -22,12 +22,12 @@ type tokenClaims struct {
 	Exp         int64                 `json:"exp"`
 }
 
-// tenantToken signs a Meilisearch tenant token (a JWT, HS256) with the
+// signTenantToken signs a Meilisearch tenant token (a JWT, HS256) with the
 // search key: Meilisearch accepts it with the key's permissions, and adds
 // filter to every search made with it, combined with AND with the
 // request's own filter. A request can therefore only narrow the rule,
 // never widen it. The key itself never leaves the process.
-func tenantToken(key []byte, keyUID, index, filter string, exp time.Time) (string, error) {
+func signTenantToken(key []byte, keyUID, index, filter string, exp time.Time) (string, error) {
 	payload, err := json.Marshal(tokenClaims{
 		SearchRules: map[string]searchRule{index: {Filter: filter}},
 		APIKeyUID:   keyUID,

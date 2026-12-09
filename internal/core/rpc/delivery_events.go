@@ -57,19 +57,19 @@ func (h *DeliveryEventHandler) RecordDeliveryResults(ctx context.Context, req *c
 		return nil, identFail(ctx, h.log, proc, model.Invalid("results", "at most 500 results per batch"))
 	}
 	out := make([]deliveryresult.Result, len(in))
-	for i, r := range in {
-		code := int(r.GetSmtpCode())
+	for i, result := range in {
+		code := int(result.GetSmtpCode())
 		if code > maxSMTPCode {
 			code = 0
 		}
 		var at time.Time
-		if ts := r.GetOccurTime(); ts != nil && ts.IsValid() {
+		if ts := result.GetOccurTime(); ts != nil && ts.IsValid() {
 			at = ts.AsTime()
 		}
 		out[i] = deliveryresult.Result{
-			EventKey: r.GetEventKey(), Kind: resultKinds[r.GetKind()], ReturnPath: r.GetReturnPath(),
-			Recipient: r.GetRecipient(), SMTPCode: code, Enhanced: r.GetEnhancedStatus(),
-			Diagnostic: r.GetDiagnostic(), FeedbackType: r.GetFeedbackType(), OccurredAt: at,
+			EventKey: result.GetEventKey(), Kind: resultKinds[result.GetKind()], ReturnPath: result.GetReturnPath(),
+			Recipient: result.GetRecipient(), SMTPCode: code, Enhanced: result.GetEnhancedStatus(),
+			Diagnostic: result.GetDiagnostic(), FeedbackType: result.GetFeedbackType(), OccurredAt: at,
 		}
 	}
 	sum, err := h.uc.Record(ctx, out)

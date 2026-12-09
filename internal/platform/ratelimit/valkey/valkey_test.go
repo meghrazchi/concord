@@ -30,80 +30,80 @@ func newLimiter(t *testing.T, addr string, clk clock.Clock, mod ...func(*Config)
 	for _, m := range mod {
 		m(&cfg)
 	}
-	l, err := New(cfg, clk)
+	limiter, err := New(cfg, clk)
 	require.NoError(t, err)
-	t.Cleanup(l.Close)
-	return l
+	t.Cleanup(limiter.Close)
+	return limiter
 }
 
 func TestKeysAreNamespacedAndExpireAtReset(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
+	server := miniredis.RunT(t)
 	clk := clock.NewManual(base)
-	l := newLimiter(t, m.Addr(), clk)
+	limiter := newLimiter(t, server.Addr(), clk)
 	limit := Limit{Limit: 3, Window: time.Minute}
 
-	_, err := l.Allow(t.Context(), "org:a:send:hour", limit, 1)
+	_, err := limiter.Allow(t.Context(), "org:a:send:hour", limit, 1)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"rl:org:a:send:hour"}, m.Keys())
-	assert.Equal(t, time.Minute, m.TTL("rl:org:a:send:hour"))
+	assert.Equal(t, []string{"rl:org:a:send:hour"}, server.Keys())
+	assert.Equal(t, time.Minute, server.TTL("rl:org:a:send:hour"))
 
 	clk.Advance(20 * time.Second)
-	_, err = l.Allow(t.Context(), "org:a:send:hour", limit, 1)
+	_, err = limiter.Allow(t.Context(), "org:a:send:hour", limit, 1)
 	require.NoError(t, err)
-	assert.Equal(t, 40*time.Second, m.TTL("rl:org:a:send:hour"), "the TTL always ends at the reset")
+	assert.Equal(t, 40*time.Second, server.TTL("rl:org:a:send:hour"), "the TTL always ends at the reset")
 
-	d, err := l.Allow(t.Context(), "org:a:send:hour", limit, 2)
+	decision, err := limiter.Allow(t.Context(), "org:a:send:hour", limit, 2)
 	require.NoError(t, err)
-	require.False(t, d.Allowed)
-	assert.Equal(t, 40*time.Second, m.TTL("rl:org:a:send:hour"), "a denied call writes nothing")
+	require.False(t, decision.Allowed)
+	assert.Equal(t, 40*time.Second, server.TTL("rl:org:a:send:hour"), "a denied call writes nothing")
 
-	m.FastForward(40 * time.Second)
-	assert.False(t, m.Exists("rl:org:a:send:hour"), "an ended window disappears")
+	server.FastForward(40 * time.Second)
+	assert.False(t, server.Exists("rl:org:a:send:hour"), "an ended window disappears")
 	clk.Advance(40 * time.Second)
-	d, err = l.Allow(t.Context(), "org:a:send:hour", limit, 3)
+	decision, err = limiter.Allow(t.Context(), "org:a:send:hour", limit, 3)
 	require.NoError(t, err)
-	assert.True(t, d.Allowed)
-	assert.Equal(t, 0, d.Remaining)
-	assert.True(t, base.Add(2*time.Minute).Equal(d.ResetAt))
+	assert.True(t, decision.Allowed)
+	assert.Equal(t, 0, decision.Remaining)
+	assert.True(t, base.Add(2*time.Minute).Equal(decision.ResetAt))
 }
 
 func TestCustomPrefixAndSubMillisecondWindow(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base), func(c *Config) { c.Prefix = "test:" })
-	d, err := l.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Microsecond}, 1)
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base), func(c *Config) { c.Prefix = "test:" })
+	d, err := limiter.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Microsecond}, 1)
 	require.NoError(t, err)
 	assert.True(t, d.Allowed)
 	assert.True(t, base.Add(time.Millisecond).Equal(d.ResetAt), "windows round up to 1ms")
-	assert.True(t, m.Exists("test:k"))
+	assert.True(t, server.Exists("test:k"))
 }
 
 func TestScriptReloadsAfterFlush(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base))
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base))
 	limit := Limit{Limit: 5, Window: time.Minute}
-	_, err := l.Allow(t.Context(), "k", limit, 1)
+	_, err := limiter.Allow(t.Context(), "k", limit, 1)
 	require.NoError(t, err)
-	c := *l.client.Load()
+	c := *limiter.client.Load()
 	require.NoError(t, c.Do(t.Context(), c.B().ScriptFlush().Build()).Error())
-	d, err := l.Allow(t.Context(), "k", limit, 1)
+	d, err := limiter.Allow(t.Context(), "k", limit, 1)
 	require.NoError(t, err, "NOSCRIPT falls back to EVAL")
 	assert.Equal(t, 3, d.Remaining)
 }
 
 func TestConcurrentCallersNeverExceedTheLimit(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.Real{})
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.Real{})
 	limit := Limit{Limit: 100, Window: time.Hour}
 	var granted, failed atomic.Int64
 	var wg sync.WaitGroup
 	for i := range 200 {
 		wg.Go(func() {
 			n := 1 + i%3
-			d, err := l.Allow(context.Background(), "shared", limit, n)
+			d, err := limiter.Allow(context.Background(), "shared", limit, n)
 			if err != nil {
 				failed.Add(1)
 			} else if d.Allowed {
@@ -114,14 +114,14 @@ func TestConcurrentCallersNeverExceedTheLimit(t *testing.T) {
 	wg.Wait()
 	require.Zero(t, failed.Load())
 	assert.LessOrEqual(t, granted.Load(), int64(limit.Limit))
-	assert.Equal(t, "100", m.HGet("rl:shared", "u"), "the units stored are the units granted")
+	assert.Equal(t, "100", server.HGet("rl:shared", "u"), "the units stored are the units granted")
 	assert.Equal(t, int64(100), granted.Load())
 }
 
 func TestInvalidInputAndCanceledContext(t *testing.T) {
 	t.Parallel()
-	l := newLimiter(t, "127.0.0.1:1", clock.NewManual(base))
-	_, err := l.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 2)
+	limiter := newLimiter(t, "127.0.0.1:1", clock.NewManual(base))
+	_, err := limiter.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 2)
 	require.ErrorIs(t, err, ErrInvalid)
 
 	far := newLimiter(t, "127.0.0.1:1", clock.NewManual(time.Unix(0, 0).Add(-time.Hour)))
@@ -130,7 +130,7 @@ func TestInvalidInputAndCanceledContext(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = l.Allow(ctx, "k", Limit{Limit: 1, Window: time.Second}, 1)
+	_, err = limiter.Allow(ctx, "k", Limit{Limit: 1, Window: time.Second}, 1)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NotErrorIs(t, err, ErrUnavailable)
 }
@@ -142,22 +142,22 @@ func TestServerDownIsUnavailableAndConnectsLazily(t *testing.T) {
 	addr := ln.Addr().String()
 	require.NoError(t, ln.Close())
 
-	l := newLimiter(t, addr, clock.NewManual(base))
+	limiter := newLimiter(t, addr, clock.NewManual(base))
 	start := time.Now()
-	_, err = l.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
+	_, err = limiter.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.NotContains(t, err.Error(), addr, "errors do not echo the server")
-	require.ErrorIs(t, l.Ping(t.Context()), ErrUnavailable)
+	require.ErrorIs(t, limiter.Ping(t.Context()), ErrUnavailable)
 	assert.Less(t, time.Since(start), 2*time.Second)
 }
 
 func TestServerErrorIsUnavailable(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base))
-	require.NoError(t, l.Ping(t.Context()))
-	m.SetError("LOADING org:secret is loading")
-	_, err := l.Allow(t.Context(), "org:secret", Limit{Limit: 1, Window: time.Second}, 1)
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base))
+	require.NoError(t, limiter.Ping(t.Context()))
+	server.SetError("LOADING org:secret is loading")
+	_, err := limiter.Allow(t.Context(), "org:secret", Limit{Limit: 1, Window: time.Second}, 1)
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.NotContains(t, err.Error(), "secret", "server replies are not echoed")
 }
@@ -213,17 +213,17 @@ func (p *stallProxy) serve() {
 
 func TestHungServerTimesOutQuickly(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	p := newStallProxy(t, m.Addr())
-	l := newLimiter(t, p.ln.Addr().String(), clock.NewManual(base))
+	server := miniredis.RunT(t)
+	p := newStallProxy(t, server.Addr())
+	limiter := newLimiter(t, p.ln.Addr().String(), clock.NewManual(base))
 	// Warm up (connect, load the script) under newLimiter's generous
 	// timeout: on a loaded runner those round trips can exceed 50ms. Only
 	// the call that must time out runs under the short bound.
-	require.NoError(t, l.Ping(t.Context()))
-	l.cfg.Timeout = 50 * time.Millisecond
+	require.NoError(t, limiter.Ping(t.Context()))
+	limiter.cfg.Timeout = 50 * time.Millisecond
 	p.stalled.Store(true)
 	start := time.Now()
-	_, err := l.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
+	_, err := limiter.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.Contains(t, err.Error(), "timeout")
 	assert.Less(t, time.Since(start), time.Second, "the per-call timeout bounds the wait")
@@ -231,69 +231,69 @@ func TestHungServerTimesOutQuickly(t *testing.T) {
 
 func TestBreakerOpensAndRecovers(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
+	server := miniredis.RunT(t)
 	clk := clock.NewManual(base)
-	l := newLimiter(t, m.Addr(), clk, func(c *Config) {
+	limiter := newLimiter(t, server.Addr(), clk, func(c *Config) {
 		c.BreakerThreshold = 2
 		c.BreakerCooldown = 10 * time.Second
 	})
 	limit := Limit{Limit: 5, Window: time.Minute}
-	require.NoError(t, l.Ping(t.Context()))
+	require.NoError(t, limiter.Ping(t.Context()))
 
-	m.SetError("ERR down")
+	server.SetError("ERR down")
 	for range 2 {
-		_, err := l.Allow(t.Context(), "k", limit, 1)
+		_, err := limiter.Allow(t.Context(), "k", limit, 1)
 		require.ErrorIs(t, err, ErrUnavailable)
 		require.NotErrorIs(t, err, errBreakerOpen)
 	}
-	m.SetError("")
-	_, err := l.Allow(t.Context(), "k", limit, 1)
+	server.SetError("")
+	_, err := limiter.Allow(t.Context(), "k", limit, 1)
 	require.ErrorIs(t, err, ErrUnavailable)
 	require.ErrorIs(t, err, errBreakerOpen, "the open breaker fails at once, even if the server is back")
 
 	clk.Advance(10 * time.Second)
-	m.SetError("ERR still down")
-	_, err = l.Allow(t.Context(), "k", limit, 1)
+	server.SetError("ERR still down")
+	_, err = limiter.Allow(t.Context(), "k", limit, 1)
 	require.NotErrorIs(t, err, errBreakerOpen, "after the cooldown one call probes")
 	require.ErrorIs(t, err, ErrUnavailable)
-	_, err = l.Allow(t.Context(), "k", limit, 1)
+	_, err = limiter.Allow(t.Context(), "k", limit, 1)
 	require.ErrorIs(t, err, errBreakerOpen, "a failed probe reopens the breaker")
 
 	clk.Advance(10 * time.Second)
-	m.SetError("")
-	d, err := l.Allow(t.Context(), "k", limit, 1)
+	server.SetError("")
+	d, err := limiter.Allow(t.Context(), "k", limit, 1)
 	require.NoError(t, err, "a successful probe closes the breaker")
 	assert.True(t, d.Allowed)
-	_, err = l.Allow(t.Context(), "k", limit, 1)
+	_, err = limiter.Allow(t.Context(), "k", limit, 1)
 	require.NoError(t, err)
 }
 
 func TestBreakerAdmitsOneProbeAtATime(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewManual(base)
-	l := newLimiter(t, "127.0.0.1:1", clk, func(c *Config) { c.BreakerThreshold = 1 })
-	l.failures.Store(1)
-	probe, err := l.admit()
+	limiter := newLimiter(t, "127.0.0.1:1", clk, func(c *Config) { c.BreakerThreshold = 1 })
+	limiter.failures.Store(1)
+	probe, err := limiter.admit()
 	require.NoError(t, err)
 	require.True(t, probe)
-	_, err = l.admit()
+	_, err = limiter.admit()
 	require.ErrorIs(t, err, errBreakerOpen, "a second caller does not probe concurrently")
 }
 
 func TestConcurrentCallersShareOneConnect(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base))
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base))
 	release := make(chan struct{})
 	var dials atomic.Int64
-	l.dial = func(opt vk.ClientOption) (vk.Client, error) {
+	limiter.dial = func(opt vk.ClientOption) (vk.Client, error) {
 		dials.Add(1)
 		<-release
 		return vk.NewClient(opt)
 	}
 	errs := make(chan error, 8)
 	for range 8 {
-		go func() { errs <- l.Ping(context.Background()) }()
+		go func() { errs <- limiter.Ping(context.Background()) }()
 	}
 	require.Eventually(t, func() bool { return dials.Load() == 1 }, time.Second, time.Millisecond)
 	close(release)
@@ -305,71 +305,71 @@ func TestConcurrentCallersShareOneConnect(t *testing.T) {
 
 func TestConnectFailureIsRetried(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base))
-	dialReal := l.dial
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base))
+	dialReal := limiter.dial
 	fail := true
-	l.dial = func(opt vk.ClientOption) (vk.Client, error) {
+	limiter.dial = func(opt vk.ClientOption) (vk.Client, error) {
 		if fail {
 			return nil, errors.New("refused")
 		}
 		return dialReal(opt)
 	}
-	err := l.Ping(t.Context())
+	err := limiter.Ping(t.Context())
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.Contains(t, err.Error(), "connection error")
 	fail = false
-	require.NoError(t, l.Ping(t.Context()), "the next call connects again")
+	require.NoError(t, limiter.Ping(t.Context()), "the next call connects again")
 }
 
 func TestSlowConnectIsBoundedByTheCallTimeout(t *testing.T) {
 	t.Parallel()
-	l := newLimiter(t, "127.0.0.1:1", clock.NewManual(base), func(c *Config) { c.Timeout = 20 * time.Millisecond })
+	limiter := newLimiter(t, "127.0.0.1:1", clock.NewManual(base), func(c *Config) { c.Timeout = 20 * time.Millisecond })
 	release := make(chan struct{})
-	l.dial = func(vk.ClientOption) (vk.Client, error) {
+	limiter.dial = func(vk.ClientOption) (vk.Client, error) {
 		<-release
 		return nil, errors.New("refused")
 	}
 	t.Cleanup(func() { close(release) })
-	err := l.Ping(t.Context())
+	err := limiter.Ping(t.Context())
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.Contains(t, err.Error(), "timeout")
 }
 
 func TestClosed(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base))
-	require.NoError(t, l.Ping(t.Context()))
-	l.Close()
-	err := l.Ping(t.Context())
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base))
+	require.NoError(t, limiter.Ping(t.Context()))
+	limiter.Close()
+	err := limiter.Ping(t.Context())
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.Contains(t, err.Error(), "closed")
 
 	// A connect that finishes after Close is discarded.
-	l2 := newLimiter(t, m.Addr(), clock.NewManual(base))
+	lateLimiter := newLimiter(t, server.Addr(), clock.NewManual(base))
 	release := make(chan struct{})
-	dialReal := l2.dial
-	l2.dial = func(opt vk.ClientOption) (vk.Client, error) {
+	dialReal := lateLimiter.dial
+	lateLimiter.dial = func(opt vk.ClientOption) (vk.Client, error) {
 		<-release
 		return dialReal(opt)
 	}
 	done := make(chan error)
-	go func() { done <- l2.Ping(context.Background()) }()
-	require.Eventually(t, func() bool { l2.mu.Lock(); defer l2.mu.Unlock(); return l2.pending != nil }, time.Second, time.Millisecond)
-	l2.Close()
+	go func() { done <- lateLimiter.Ping(context.Background()) }()
+	require.Eventually(t, func() bool { lateLimiter.mu.Lock(); defer lateLimiter.mu.Unlock(); return lateLimiter.pending != nil }, time.Second, time.Millisecond)
+	lateLimiter.Close()
 	close(release)
 	require.ErrorIs(t, <-done, ErrUnavailable)
-	assert.Nil(t, l2.client.Load())
+	assert.Nil(t, lateLimiter.client.Load())
 }
 
 func TestTLSAndAuth(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	m.RequireUserAuth("concord", "s3cret")
-	l := newLimiter(t, m.Addr(), clock.NewManual(base), func(c *Config) { c.URL = "valkey://concord:s3cret@" + m.Addr() })
-	require.NoError(t, l.Ping(t.Context()))
-	bad := newLimiter(t, m.Addr(), clock.NewManual(base), func(c *Config) { c.URL = "valkey://concord:wrong@" + m.Addr() })
+	server := miniredis.RunT(t)
+	server.RequireUserAuth("concord", "s3cret")
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base), func(c *Config) { c.URL = "valkey://concord:s3cret@" + server.Addr() })
+	require.NoError(t, limiter.Ping(t.Context()))
+	bad := newLimiter(t, server.Addr(), clock.NewManual(base), func(c *Config) { c.URL = "valkey://concord:wrong@" + server.Addr() })
 	err := bad.Ping(t.Context())
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.NotContains(t, err.Error(), "wrong")
@@ -428,16 +428,16 @@ func TestParseURLRefusesUnsupportedQueryParameters(t *testing.T) {
 // refused. Ping now runs the script itself.
 func TestPingExercisesTheWritePath(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(base))
-	require.NoError(t, l.Ping(t.Context()))
-	assert.Equal(t, []string{"rl:" + HealthKey}, m.Keys())
-	assert.Equal(t, time.Second, m.TTL("rl:"+HealthKey), "the health window expires")
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(base))
+	require.NoError(t, limiter.Ping(t.Context()))
+	assert.Equal(t, []string{"rl:" + HealthKey}, server.Keys())
+	assert.Equal(t, time.Second, server.TTL("rl:"+HealthKey), "the health window expires")
 
 	// A key of the wrong type makes the script fail where PING would not.
-	m.Del("rl:" + HealthKey)
-	require.NoError(t, m.Set("rl:"+HealthKey, "x"))
-	err := l.Ping(t.Context())
+	server.Del("rl:" + HealthKey)
+	require.NoError(t, server.Set("rl:"+HealthKey, "x"))
+	err := limiter.Ping(t.Context())
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.Contains(t, err.Error(), "server error")
 }
@@ -446,31 +446,31 @@ func TestPingExercisesTheWritePath(t *testing.T) {
 // check reset the failures that sends were seeing.
 func TestPingNeitherFeedsNorClearsTheBreaker(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
+	server := miniredis.RunT(t)
 	clk := clock.NewManual(base)
-	l := newLimiter(t, m.Addr(), clk, func(c *Config) { c.BreakerThreshold = 3 })
+	limiter := newLimiter(t, server.Addr(), clk, func(c *Config) { c.BreakerThreshold = 3 })
 
-	l.failures.Store(2)
-	require.NoError(t, l.Ping(t.Context()))
-	assert.Equal(t, int64(2), l.failures.Load(), "a passing Ping does not clear Allow's failures")
+	limiter.failures.Store(2)
+	require.NoError(t, limiter.Ping(t.Context()))
+	assert.Equal(t, int64(2), limiter.failures.Load(), "a passing Ping does not clear Allow's failures")
 
-	m.SetError("ERR down")
-	require.ErrorIs(t, l.Ping(t.Context()), ErrUnavailable)
-	assert.Equal(t, int64(2), l.failures.Load(), "a failing Ping does not open the breaker")
+	server.SetError("ERR down")
+	require.ErrorIs(t, limiter.Ping(t.Context()), ErrUnavailable)
+	assert.Equal(t, int64(2), limiter.failures.Load(), "a failing Ping does not open the breaker")
 
-	m.SetError("")
-	l.failures.Store(3)
-	l.openUntil.Store(clk.Now().Add(time.Hour).UnixNano())
-	require.NoError(t, l.Ping(t.Context()), "Ping reports the server, not the breaker")
-	_, err := l.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
+	server.SetError("")
+	limiter.failures.Store(3)
+	limiter.openUntil.Store(clk.Now().Add(time.Hour).UnixNano())
+	require.NoError(t, limiter.Ping(t.Context()), "Ping reports the server, not the breaker")
+	_, err := limiter.Allow(t.Context(), "k", Limit{Limit: 1, Window: time.Second}, 1)
 	require.ErrorIs(t, err, errBreakerOpen)
 }
 
 func TestPingClockOutOfRange(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	l := newLimiter(t, m.Addr(), clock.NewManual(time.UnixMilli(maxMillis)))
-	err := l.Ping(t.Context())
+	server := miniredis.RunT(t)
+	limiter := newLimiter(t, server.Addr(), clock.NewManual(time.UnixMilli(maxMillis)))
+	err := limiter.Ping(t.Context())
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.Contains(t, err.Error(), "clock out of range")
 }

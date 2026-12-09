@@ -55,7 +55,7 @@ func New(pool *pgxpool.Pool, clk clock.Clock, statementTimeout time.Duration) *S
 // Put implements ports.BlobStore. The content is read fully (bounded by
 // maxBytes) before anything is written, so a failing reader or an oversized
 // body stores nothing.
-func (s *Store) Put(ctx context.Context, orgID model.OrgID, key string, r io.Reader, maxBytes int64) (int64, error) {
+func (s *Store) Put(ctx context.Context, orgID model.OrgID, key string, content io.Reader, maxBytes int64) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("blob postgres: %w", err)
 	}
@@ -70,7 +70,7 @@ func (s *Store) Put(ctx context.Context, orgID model.OrgID, key string, r io.Rea
 		return 0, err
 	}
 	var buf bytes.Buffer
-	n, err := io.Copy(&buf, io.LimitReader(r, maxBytes+1))
+	n, err := io.Copy(&buf, io.LimitReader(content, maxBytes+1))
 	if err != nil {
 		return 0, fmt.Errorf("blob postgres: read content: %w", err)
 	}

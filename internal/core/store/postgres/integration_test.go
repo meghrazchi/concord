@@ -136,27 +136,27 @@ func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
 }
 
 // seedTenant writes one row of every tenant table for a new organization.
-func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Credential) {
+func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.Credential) {
 	t.Helper()
 	ctx := t.Context()
-	st := s.Stores()
+	stores := store.Stores()
 	org := model.Organization{ID: model.NewOrgID(uuid7(t)), Name: "Org", CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	tag := strings.ToLower(string(org.ID)[len(org.ID)-12:]) // random part of the UUIDv7
 	org.Slug = "org-" + tag
-	require.NoError(t, st.Organizations.CreateOrganization(ctx, org))
+	require.NoError(t, stores.Organizations.CreateOrganization(ctx, org))
 	cred := model.Credential{
 		ID: model.NewCredentialID(uuid7(t)), OrgID: org.ID, Name: "k", Kind: model.CredentialLive,
 		KeyID: tag, SecretHash: "h", Scopes: []model.Scope{model.ScopeSendTx}, CreatedAt: org.CreatedAt,
 	}
-	require.NoError(t, st.Credentials.CreateCredential(ctx, org.ID, cred))
+	require.NoError(t, stores.Credentials.CreateCredential(ctx, org.ID, cred))
 	dom := model.Domain{ID: model.NewDomainID(uuid7(t)), OrgID: org.ID, Name: tag + ".example", Status: model.DomainPending, CreatedAt: org.CreatedAt}
-	require.NoError(t, st.Domains.CreateDomain(ctx, org.ID, dom))
-	require.NoError(t, st.Domains.PutDNSChecks(ctx, org.ID, dom.ID, []model.DNSCheck{{Status: model.DNSCheckPending}}))
-	require.NoError(t, st.Domains.PutDKIMKey(ctx, org.ID, model.DKIMKey{
+	require.NoError(t, stores.Domains.CreateDomain(ctx, org.ID, dom))
+	require.NoError(t, stores.Domains.PutDNSChecks(ctx, org.ID, dom.ID, []model.DNSCheck{{Status: model.DNSCheckPending}}))
+	require.NoError(t, stores.Domains.PutDKIMKey(ctx, org.ID, model.DKIMKey{
 		OrgID: org.ID, DomainID: dom.ID, Selector: "s1",
 		Algorithm: model.DKIMEd25519SHA256, PublicKey: []byte{1}, PrivateKeySealed: []byte{2}, Status: model.DKIMKeyActive, CreatedAt: org.CreatedAt,
 	}))
-	require.NoError(t, st.Suppressions.AddSuppression(ctx, org.ID, model.Suppression{
+	require.NoError(t, stores.Suppressions.AddSuppression(ctx, org.ID, model.Suppression{
 		ID: model.NewSuppressionID(uuid7(t)), OrgID: org.ID,
 		Email: "x@example.org", Reason: model.SuppressManual, CreatedAt: org.CreatedAt,
 	}))
@@ -164,24 +164,24 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		ID: model.NewMessageID(uuid7(t)), OrgID: org.ID, Stream: model.StreamTransactional, Source: model.SourceREST,
 		From: "a@" + dom.Name, Recipients: []model.Recipient{{Email: "r@example.org", Type: model.RecipientTo}}, CreatedAt: org.CreatedAt,
 	}
-	require.NoError(t, st.Messages.CreateMessage(ctx, org.ID, msg))
-	require.NoError(t, st.Messages.AppendEvents(ctx, org.ID, []model.Event{{
+	require.NoError(t, stores.Messages.CreateMessage(ctx, org.ID, msg))
+	require.NoError(t, stores.Messages.AppendEvents(ctx, org.ID, []model.Event{{
 		ID: model.NewEventID(uuid7(t)), OrgID: org.ID,
 		MessageID: msg.ID, Type: model.EventSent, Recipient: "r@example.org", OccurredAt: org.CreatedAt,
 	}}))
-	_, _, err := st.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k", model.RequestHash{1}, org.CreatedAt, time.Hour)
+	_, _, err := stores.Idempotency.Reserve(ctx, org.ID, "SendMessage", "k", model.RequestHash{1}, org.CreatedAt, time.Hour)
 	require.NoError(t, err)
-	require.NoError(t, st.Audit.AppendAudit(ctx, org.ID, model.AuditEvent{
+	require.NoError(t, stores.Audit.AppendAudit(ctx, org.ID, model.AuditEvent{
 		ID: model.NewAuditEventID(uuid7(t)), OrgID: org.ID,
 		ActorType: model.ActorSystem, ActorID: "x", Action: "test", OccurredAt: org.CreatedAt,
 	}))
-	require.NoError(t, st.Outbox.Enqueue(ctx, org.ID, model.OutboxEntry{OrgID: org.ID, MessageID: msg.ID, Stream: msg.Stream, CreatedAt: org.CreatedAt}))
+	require.NoError(t, stores.Outbox.Enqueue(ctx, org.ID, model.OutboxEntry{OrgID: org.ID, MessageID: msg.ID, Stream: msg.Stream, CreatedAt: org.CreatedAt}))
 	day := model.Day(org.CreatedAt)
-	require.NoError(t, st.Feedback.PutDMARCReport(ctx, org.ID, model.FeedbackReport{
+	require.NoError(t, stores.Feedback.PutDMARCReport(ctx, org.ID, model.FeedbackReport{
 		ID: uuid7(t), DomainID: dom.ID, Kind: model.ReportDMARC, ReportID: "r-" + tag, Reporter: "google.com",
 		Begin: day, End: day.Add(24 * time.Hour), ReceivedAt: org.CreatedAt,
 	}, []model.DMARCRow{{Day: day, SourceIP: netip.MustParseAddr("192.0.2.1"), Messages: 2, DMARCPass: 2, None: 2}}))
-	require.NoError(t, st.Feedback.PutTLSReport(ctx, org.ID, model.FeedbackReport{
+	require.NoError(t, stores.Feedback.PutTLSReport(ctx, org.ID, model.FeedbackReport{
 		ID: uuid7(t), DomainID: dom.ID, Kind: model.ReportTLSRPT, ReportID: "t-" + tag, Reporter: "google.com",
 		Begin: day, End: day.Add(24 * time.Hour), ReceivedAt: org.CreatedAt,
 	}, []model.TLSRow{{Day: day, PolicyType: model.TLSPolicySTS, ResultType: model.TLSResultSuccess, Sessions: 9}}))
@@ -189,26 +189,26 @@ func seedTenant(t *testing.T, s *Store) (model.OrgID, model.Message, model.Crede
 		ID: model.NewWebhookEndpointID(uuid7(t)), OrgID: org.ID, URL: "https://hooks.example/" + tag,
 		Events: []model.WebhookEventType{model.WebhookEmailSent}, SecretSealed: []byte{1}, Active: true, CreatedAt: org.CreatedAt,
 	}
-	require.NoError(t, st.Webhooks.CreateWebhookEndpoint(ctx, org.ID, hook))
-	require.NoError(t, st.Webhooks.EnqueueWebhookDeliveries(ctx, org.ID, []model.WebhookDelivery{{
+	require.NoError(t, stores.Webhooks.CreateWebhookEndpoint(ctx, org.ID, hook))
+	require.NoError(t, stores.Webhooks.EnqueueWebhookDeliveries(ctx, org.ID, []model.WebhookDelivery{{
 		ID: model.NewWebhookDeliveryID(uuid7(t)), OrgID: org.ID, EndpointID: hook.ID, EventID: model.NewEventID(uuid7(t)),
 		EventType: model.WebhookEmailSent, Payload: []byte(`{"type":"email.sent"}`), Status: model.WebhookPending,
 		CreatedAt: org.CreatedAt, NextRetryAt: org.CreatedAt,
 	}}))
-	require.NoError(t, st.DNSConnections.CreateDNSConnection(ctx, org.ID, model.DNSConnection{
+	require.NoError(t, stores.DNSConnections.CreateDNSConnection(ctx, org.ID, model.DNSConnection{
 		ID: model.NewDNSConnectionID(uuid7(t)), OrgID: org.ID, DomainID: dom.ID, Provider: "cloudflare", Zone: dom.Name,
 		CredentialsSealed: []byte{1}, Status: model.DNSConnectionActive, CreatedAt: org.CreatedAt,
 	}))
-	require.NoError(t, st.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
-	seedInbox(t, st, org.ID, dom, org.CreatedAt)
+	require.NoError(t, stores.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
+	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
-	require.NoError(t, TenantTx(ctx, s.pool, org.ID, 0, func(q *storedb.Queries) error {
+	require.NoError(t, TenantTx(ctx, store.pool, org.ID, 0, func(q *storedb.Queries) error {
 		_, err := q.PutBlob(ctx, storedb.PutBlobParams{OrgID: ou, BlobKey: "k", Content: []byte("x"), SizeBytes: 1, CreatedAt: org.CreatedAt})
 		return err
 	}))
 	// usage_daily: meter this organization's rows only.
-	require.NoError(t, s.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+	require.NoError(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
 		_, err := tx.Usage.MeterUsage(ctx, org.CreatedAt, 100)
 		return err
 	}))
@@ -277,13 +277,13 @@ func inTenant(t *testing.T, pool *pgxpool.Pool, org model.OrgID, fn func(tx pgx.
 
 func TestRawSQLCannotCrossTenants(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	orgA, msgA, credA := seedTenant(t, s)
-	orgB, _, _ := seedTenant(t, s)
+	store, db := newStore(t)
+	orgA, msgA, credA := seedTenant(t, store)
+	orgB, _, _ := seedTenant(t, store)
 	seedMembers(t, db, orgA)
 	seedMembers(t, db, orgB)
 	app := pgtest.Pool(t, server.AppDSN(db))
-	a, err := orgUUID(orgA)
+	orgAUUID, err := orgUUID(orgA)
 	require.NoError(t, err)
 	credID, err := fromModel(credA.ID.UUID())
 	require.NoError(t, err)
@@ -294,7 +294,7 @@ func TestRawSQLCannotCrossTenants(t *testing.T) {
 		for _, table := range tenantTables {
 			var n int
 			require.NoError(t, tx.QueryRow(t.Context(),
-				"SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", a).Scan(&n))
+				"SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", orgAUUID).Scan(&n))
 			assert.Zero(t, n, "%s: org B reads none of org A's rows, even when asking for them", table)
 		}
 		var n int
@@ -311,7 +311,7 @@ func TestRawSQLCannotCrossTenants(t *testing.T) {
 
 	err = inTenant(t, app, orgB, func(tx pgx.Tx) error {
 		_, err := tx.Exec(t.Context(),
-			"INSERT INTO credentials (id, org_id, name, kind, key_id, secret_hash, created_at) VALUES (gen_random_uuid(), $1, 'x', 'live', 'forged', 'h', now())", a)
+			"INSERT INTO credentials (id, org_id, name, kind, key_id, secret_hash, created_at) VALUES (gen_random_uuid(), $1, 'x', 'live', 'forged', 'h', now())", orgAUUID)
 		return err
 	})
 	var pgErr *pgconn.PgError
@@ -333,7 +333,7 @@ func TestRawSQLCannotCrossTenants(t *testing.T) {
 	require.ErrorAs(t, err, &pgErr)
 	assert.Equal(t, "42501", pgErr.Code, "concord_app cannot write platform-wide suppressions directly")
 
-	got, err := s.Stores().Credentials.GetCredential(t.Context(), orgA, credA.ID)
+	got, err := store.Stores().Credentials.GetCredential(t.Context(), orgA, credA.ID)
 	require.NoError(t, err)
 	assert.False(t, got.Revoked())
 }
@@ -411,15 +411,15 @@ func TestMigrateAsAppRoleFails(t *testing.T) {
 
 func TestTransactionMisuse(t *testing.T) {
 	t.Parallel()
-	s, _ := newStore(t)
-	org, _, cred := seedTenant(t, s)
+	store, _ := newStore(t)
+	org, _, cred := seedTenant(t, store)
 	ctx := t.Context()
 	var leaked ports.Stores
-	err := s.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
+	err := store.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
 		leaked = tx
-		require.ErrorIs(t, s.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid,
+		require.ErrorIs(t, store.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid,
 			"transactions do not nest")
-		_, err := s.Stores().Credentials.GetCredential(ctx, org, cred.ID)
+		_, err := store.Stores().Credentials.GetCredential(ctx, org, cred.ID)
 		require.ErrorIs(t, err, model.ErrInvalid, "the Store's own stores are refused inside a transaction")
 
 		dup := cred
@@ -433,7 +433,7 @@ func TestTransactionMisuse(t *testing.T) {
 	_, err = leaked.Credentials.GetCredential(ctx, org, cred.ID)
 	require.ErrorIs(t, err, model.ErrInvalid, "stores of a finished transaction are refused")
 
-	require.ErrorIs(t, s.InTenantTx(ctx, "org_bad", func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid)
+	require.ErrorIs(t, store.InTenantTx(ctx, "org_bad", func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid)
 }
 
 func TestPingAndUnavailable(t *testing.T) {
@@ -458,9 +458,9 @@ func TestStatementTimeoutIsUnavailable(t *testing.T) {
 
 func TestWebhookTablesAreTenantScoped(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	orgA, _, _ := seedTenant(t, s)
-	orgB, _, _ := seedTenant(t, s)
+	store, db := newStore(t)
+	orgA, _, _ := seedTenant(t, store)
+	orgB, _, _ := seedTenant(t, store)
 	app := pgtest.Pool(t, server.AppDSN(db))
 	a, err := orgUUID(orgA)
 	require.NoError(t, err)
@@ -480,7 +480,7 @@ func TestWebhookTablesAreTenantScoped(t *testing.T) {
 		return nil
 	}))
 	// Without a tenant the dispatcher claims across organizations.
-	claimed, err := s.Stores().Webhooks.ClaimWebhookDeliveries(t.Context(), time.Now().Add(72*time.Hour), time.Minute, 100)
+	claimed, err := store.Stores().Webhooks.ClaimWebhookDeliveries(t.Context(), time.Now().Add(72*time.Hour), time.Minute, 100)
 	require.NoError(t, err)
 	assert.Len(t, claimed, 2)
 }
@@ -521,9 +521,9 @@ func TestDNSConnectionsAreTenantScoped(t *testing.T) {
 // next_check_at, and concord_app still sees one tenant's domains.
 func TestDomainClaimRoleIsNarrow(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	orgA, _, _ := seedTenant(t, s)
-	seedTenant(t, s)
+	store, db := newStore(t)
+	orgA, _, _ := seedTenant(t, store)
+	seedTenant(t, store)
 	ctx := t.Context()
 	super := pgtest.Pool(t, server.SuperDSN(db))
 
@@ -543,31 +543,31 @@ func TestDomainClaimRoleIsNarrow(t *testing.T) {
 	require.NoError(t, app.QueryRow(ctx, `SELECT count(*) FROM domains`).Scan(&n))
 	assert.Zero(t, n, "concord_app without a tenant sees no domains")
 
-	claimed, err := s.Stores().Domains.ClaimDomainChecks(ctx, time.Now(), time.Minute, time.Now().Add(-time.Hour), 10)
+	claimed, err := store.Stores().Domains.ClaimDomainChecks(ctx, time.Now(), time.Minute, time.Now().Add(-time.Hour), 10)
 	require.NoError(t, err)
 	assert.Len(t, claimed, 2, "the claim function spans tenants")
-	_, err = s.Stores().Domains.GetDomain(ctx, orgA, claimed[0].ID)
+	_, err = store.Stores().Domains.GetDomain(ctx, orgA, claimed[0].ID)
 	if claimed[0].OrgID != orgA {
 		require.ErrorIs(t, err, model.ErrNotFound)
 	}
 }
 
 // seedInbox writes one row of every inbox table (00022) for dom.
-func seedInbox(t *testing.T, st ports.Stores, org model.OrgID, dom model.Domain, now time.Time) {
+func seedInbox(t *testing.T, stores ports.Stores, org model.OrgID, dom model.Domain, now time.Time) {
 	t.Helper()
 	ctx := t.Context()
-	require.NoError(t, st.Inbox.PutInboundSettings(ctx, org, model.InboundSettings{
+	require.NoError(t, stores.Inbox.PutInboundSettings(ctx, org, model.InboundSettings{
 		OrgID: org, DomainID: dom.ID, Enabled: true, Shard: model.DefaultShard, UpdatedAt: now,
 	}))
-	require.NoError(t, st.Inbox.CreateMailbox(ctx, org, model.Mailbox{
+	require.NoError(t, stores.Inbox.CreateMailbox(ctx, org, model.Mailbox{
 		ID: model.NewMailboxID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "ana", QuotaBytes: model.DefaultMailboxQuota,
 		Active: true, Status: model.MailboxProvisioning, CreatedAt: now, UpdatedAt: now,
 	}))
-	require.NoError(t, st.Inbox.CreateAlias(ctx, org, model.Alias{
+	require.NoError(t, stores.Inbox.CreateAlias(ctx, org, model.Alias{
 		ID: model.NewAliasID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "sales",
 		Targets: []string{"ana@" + dom.Name}, CreatedAt: now,
 	}))
-	require.NoError(t, st.Inbox.CreateInboundRoute(ctx, org, model.InboundRoute{
+	require.NoError(t, stores.Inbox.CreateInboundRoute(ctx, org, model.InboundRoute{
 		ID: model.NewInboundRouteID(uuid7(t)), OrgID: org, DomainID: dom.ID, Pattern: "reply+*",
 		WebhookURL: "https://hooks.example/inbound", SecretSealed: []byte{1}, CreatedAt: now,
 	}))
@@ -581,33 +581,33 @@ func seedInbox(t *testing.T, st ports.Stores, org model.OrgID, dom model.Domain,
 // that tenant only.
 func TestInboxTablesAreTenantScoped(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	orgA, _, _ := seedTenant(t, s)
-	orgB, _, _ := seedTenant(t, s)
+	store, db := newStore(t)
+	orgA, _, _ := seedTenant(t, store)
+	orgB, _, _ := seedTenant(t, store)
 	ctx := t.Context()
 	app := pgtest.Pool(t, server.AppDSN(db))
-	a, err := orgUUID(orgA)
+	orgAUUID, err := orgUUID(orgA)
 	require.NoError(t, err)
 	var domA [16]byte
 	super := pgtest.Pool(t, server.SuperDSN(db))
-	require.NoError(t, super.QueryRow(ctx, "SELECT domain_id FROM inbound_settings WHERE org_id = $1", a).Scan(&domA))
+	require.NoError(t, super.QueryRow(ctx, "SELECT domain_id FROM inbound_settings WHERE org_id = $1", orgAUUID).Scan(&domA))
 
 	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
 		for _, table := range []string{"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes"} {
 			var n int
-			require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", a).Scan(&n))
+			require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", orgAUUID).Scan(&n))
 			assert.Zero(t, n, "%s: org B reads none of org A's rows", table)
 		}
-		tag, err := tx.Exec(ctx, "UPDATE mailboxes SET quota_bytes = 1048576 WHERE org_id = $1", a)
+		tag, err := tx.Exec(ctx, "UPDATE mailboxes SET quota_bytes = 1048576 WHERE org_id = $1", orgAUUID)
 		require.NoError(t, err)
 		assert.Zero(t, tag.RowsAffected(), "org B cannot change org A's mailbox")
-		tag, err = tx.Exec(ctx, "UPDATE inbound_settings SET enabled = false WHERE org_id = $1", a)
+		tag, err = tx.Exec(ctx, "UPDATE inbound_settings SET enabled = false WHERE org_id = $1", orgAUUID)
 		require.NoError(t, err)
 		assert.Zero(t, tag.RowsAffected(), "org B cannot disable org A's domain")
-		tag, err = tx.Exec(ctx, "DELETE FROM inbound_routes WHERE org_id = $1", a)
+		tag, err = tx.Exec(ctx, "DELETE FROM inbound_routes WHERE org_id = $1", orgAUUID)
 		require.NoError(t, err)
 		assert.Zero(t, tag.RowsAffected(), "org B cannot delete org A's routes")
-		tag, err = tx.Exec(ctx, "DELETE FROM inbox_addresses WHERE org_id = $1", a)
+		tag, err = tx.Exec(ctx, "DELETE FROM inbox_addresses WHERE org_id = $1", orgAUUID)
 		require.NoError(t, err)
 		assert.Zero(t, tag.RowsAffected(), "org B cannot free org A's addresses")
 		rows, err := tx.Query(ctx, "SELECT org_id FROM concord_inbound_domains('default', '00000000-0000-0000-0000-000000000000', 1000)")
@@ -615,14 +615,14 @@ func TestInboxTablesAreTenantScoped(t *testing.T) {
 		orgs, err := pgx.CollectRows(rows, pgx.RowTo[[16]byte])
 		require.NoError(t, err)
 		require.Len(t, orgs, 1, "the domain list inside a tenant transaction sees that tenant only")
-		assert.NotEqual(t, [16]byte(a), orgs[0])
+		assert.NotEqual(t, [16]byte(orgAUUID), orgs[0])
 		return nil
 	}))
 
 	// org B claiming an address on org A's domain fails the tenant-pinning
 	// foreign key (or the WITH CHECK of its own org_id).
 	err = inTenant(t, app, orgB, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "INSERT INTO inbox_addresses (org_id, domain_id, local_part, owner_kind, owner_id) VALUES ($1, $2, 'eve', 'alias', gen_random_uuid())", a, domA)
+		_, err := tx.Exec(ctx, "INSERT INTO inbox_addresses (org_id, domain_id, local_part, owner_kind, owner_id) VALUES ($1, $2, 'eve', 'alias', gen_random_uuid())", orgAUUID, domA)
 		return err
 	})
 	var pgErr *pgconn.PgError
@@ -630,7 +630,7 @@ func TestInboxTablesAreTenantScoped(t *testing.T) {
 	assert.Equal(t, "42501", pgErr.Code, "WITH CHECK rejects a row of another tenant")
 
 	// Without a tenant the reconciler's list spans organizations.
-	all, err := s.Stores().Inbox.ListInboundDomains(ctx, model.DefaultShard, "", 1000)
+	all, err := store.Stores().Inbox.ListInboundDomains(ctx, model.DefaultShard, "", 1000)
 	require.NoError(t, err)
 	assert.Len(t, all, 2)
 

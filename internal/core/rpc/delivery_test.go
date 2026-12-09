@@ -80,8 +80,8 @@ func TestDeliverMessage(t *testing.T) {
 
 func TestDeliverMessageAuthentication(t *testing.T) {
 	t.Parallel()
-	uc := &fakeDeliverer{}
-	c := newDeliveryServer(t, uc)
+	deliverer := &fakeDeliverer{}
+	c := newDeliveryServer(t, deliverer)
 	key, err := authn.Generate(authn.KindLive)
 	require.NoError(t, err)
 	for name, token := range map[string]string{
@@ -92,7 +92,7 @@ func TestDeliverMessageAuthentication(t *testing.T) {
 	} {
 		_, err := c.DeliverMessage(t.Context(), deliverReq(token, &corev1.DeliverMessageRequest{OrgId: delivOrg, MessageId: delivMsg}))
 		requireReason(t, err, reason.Unauthenticated)
-		assert.Empty(t, uc.got, name)
+		assert.Empty(t, deliverer.got, name)
 	}
 }
 

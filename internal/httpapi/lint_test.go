@@ -29,36 +29,36 @@ func (f *fakeCore) LintMessage(_ context.Context, r *connect.Request[corev1.Lint
 
 func TestLintMessage(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
-	w := do(t, api, reqSpec{
+	api, core := newAPI(t, nil)
+	recorder := do(t, api, reqSpec{
 		method: "POST", path: "/v1/messages/lint",
 		body: `{"from":"Acme <a@example.com>","subject":"hi","html":"<a href=\"https://bit.ly/x\">x</a>","headers":{"X-B":"2","X-A":"1"}}`,
 	})
-	require.Equal(t, 200, w.Code, w.Body.String())
-	m := decode(t, w)
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	m := decode(t, recorder)
 	assert.InDelta(t, 3, m["score"], 0)
 	assert.Equal(t, "warn", m["verdict"])
 	assert.InDelta(t, 10, m["reject_score"], 0)
 	assert.Equal(t, []any{map[string]any{"rule": "URL_SHORTENER", "weight": 3.0, "count": 2.0, "summary": "s", "fix": "f"}}, m["findings"])
 	assert.NotContains(t, m, "spam")
-	req := f.last().msg.(*corev1.LintMessageRequest)
+	req := core.last().msg.(*corev1.LintMessageRequest)
 	assert.Equal(t, corev1.Stream_STREAM_TRANSACTIONAL, req.GetStream())
 	assert.Empty(t, req.GetTo(), "the core adds the placeholder recipient")
 	require.Len(t, req.GetHeaders(), 2)
 	assert.Equal(t, "X-A", req.GetHeaders()[0].GetName())
-	assert.Empty(t, w.Header().Get("Idempotency-Key"))
+	assert.Empty(t, recorder.Header().Get("Idempotency-Key"))
 
-	w = do(t, api, reqSpec{method: "POST", path: "/v1/messages/lint", body: `{"from":"a@example.com","to":["b@example.org"],"text":"t","stream":"marketing"}`})
-	require.Equal(t, 200, w.Code, w.Body.String())
-	spam := decode(t, w)["spam"].(map[string]any)
+	recorder = do(t, api, reqSpec{method: "POST", path: "/v1/messages/lint", body: `{"from":"a@example.com","to":["b@example.org"],"text":"t","stream":"marketing"}`})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	spam := decode(t, recorder)["spam"].(map[string]any)
 	assert.Equal(t, "unavailable", spam["verdict"])
 	assert.Equal(t, []any{}, spam["symbols"])
-	assert.Equal(t, corev1.Stream_STREAM_MARKETING, f.last().msg.(*corev1.LintMessageRequest).GetStream())
+	assert.Equal(t, corev1.Stream_STREAM_MARKETING, core.last().msg.(*corev1.LintMessageRequest).GetStream())
 }
 
 func TestLintMessageInvalid(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
+	api, core := newAPI(t, nil)
 	cases := map[string]struct{ body, field string }{
 		"no from":        {`{"text":"t"}`, "from"},
 		"bad stream":     {`{"from":"a@example.com","text":"t","stream":"bulk"}`, "stream"},
@@ -78,21 +78,21 @@ func TestLintMessageInvalid(t *testing.T) {
 			}
 		})
 	}
-	assert.Zero(t, f.callCount())
+	assert.Zero(t, core.callCount())
 }
 
 func TestContentRejectedNamesTheRules(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
-	f.setFail(reason.NewError(reason.ContentRejected, "the content breaks the content rules HTML_SCRIPT", map[string]string{
+	api, core := newAPI(t, nil)
+	core.setFail(reason.NewError(reason.ContentRejected, "the content breaks the content rules HTML_SCRIPT", map[string]string{
 		"content_rules": "HTML_SCRIPT,URL_SHORTENER,<b>x</b>", "content_score": "8",
 	}))
-	w := do(t, api, reqSpec{
+	recorder := do(t, api, reqSpec{
 		method: "POST", path: "/v1/send/transactional", headers: idem,
 		body: `{"from":"a@example.com","to":["b@example.org"],"text":"t"}`,
 	})
-	require.Equal(t, 422, w.Code)
-	p := decode(t, w)
+	require.Equal(t, 422, recorder.Code)
+	p := decode(t, recorder)
 	assert.Equal(t, "CONTENT_REJECTED", p["reason"])
 	assert.Equal(t, []any{"HTML_SCRIPT", "URL_SHORTENER"}, p["content_rules"], "only code-shaped values are copied")
 
@@ -100,17 +100,17 @@ func TestContentRejectedNamesTheRules(t *testing.T) {
 	for i := range many {
 		many[i] = "RULE_" + string(rune('A'+i%26)) + string(rune('A'+i/26))
 	}
-	f.setFail(reason.NewError(reason.ContentRejected, "x", map[string]string{"content_rules": strings.Join(many, ",")}))
-	w = do(t, api, reqSpec{
+	core.setFail(reason.NewError(reason.ContentRejected, "x", map[string]string{"content_rules": strings.Join(many, ",")}))
+	recorder = do(t, api, reqSpec{
 		method: "POST", path: "/v1/send/transactional", headers: idem,
 		body: `{"from":"a@example.com","to":["b@example.org"],"text":"t"}`,
 	})
-	assert.Len(t, decode(t, w)["content_rules"], 32)
+	assert.Len(t, decode(t, recorder)["content_rules"], 32)
 
-	f.setFail(reason.NewError(reason.ContentRejected, "x", nil))
-	w = do(t, api, reqSpec{
+	core.setFail(reason.NewError(reason.ContentRejected, "x", nil))
+	recorder = do(t, api, reqSpec{
 		method: "POST", path: "/v1/send/transactional", headers: idem,
 		body: `{"from":"a@example.com","to":["b@example.org"],"text":"t"}`,
 	})
-	assert.NotContains(t, decode(t, w), "content_rules")
+	assert.NotContains(t, decode(t, recorder), "content_rules")
 }

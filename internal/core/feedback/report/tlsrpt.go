@@ -59,15 +59,15 @@ func ParseTLSRPT(data []byte, now time.Time) (model.TLSReport, error) {
 // scanJSON checks that data is one JSON object within the depth and token
 // limits, with nothing after it.
 func scanJSON(data []byte) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	tok, err := d.Token()
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	tok, err := decoder.Token()
 	if err != nil || tok != json.Delim('{') {
 		return model.Invalid("report", "must be a JSON object")
 	}
 	depth, tokens := 1, 1
 	for depth > 0 {
-		tok, err := d.Token()
+		tok, err := decoder.Token()
 		if err != nil {
 			return model.Invalid("report", "is not valid JSON")
 		}
@@ -85,7 +85,7 @@ func scanJSON(data []byte) error {
 			depth--
 		}
 	}
-	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return model.Invalid("report", "has data after the JSON object")
 	}
 	return nil
@@ -118,13 +118,13 @@ type jsonPolicy struct {
 
 func (doc *jsonReport) validate(now time.Time) (model.TLSReport, error) {
 	var (
-		r   model.TLSReport
-		err error
+		parsed model.TLSReport
+		err    error
 	)
-	if r.Reporter, err = reporterName("organization-name", doc.OrgName); err != nil {
+	if parsed.Reporter, err = reporterName("organization-name", doc.OrgName); err != nil {
 		return model.TLSReport{}, err
 	}
-	if r.ReportID, err = reportID("report-id", doc.ReportID); err != nil {
+	if parsed.ReportID, err = reportID("report-id", doc.ReportID); err != nil {
 		return model.TLSReport{}, err
 	}
 	begin, err := rfc3339("date-range.start-datetime", doc.DateRange.Start)
@@ -135,7 +135,7 @@ func (doc *jsonReport) validate(now time.Time) (model.TLSReport, error) {
 	if err != nil {
 		return model.TLSReport{}, err
 	}
-	if r.Begin, r.End, err = period(begin, end, now); err != nil {
+	if parsed.Begin, parsed.End, err = period(begin, end, now); err != nil {
 		return model.TLSReport{}, err
 	}
 	if len(doc.Policies) == 0 {
@@ -145,7 +145,7 @@ func (doc *jsonReport) validate(now time.Time) (model.TLSReport, error) {
 		return model.TLSReport{}, model.Invalid("policies", "too many policies")
 	}
 	details := 0
-	r.Policies = make([]model.TLSPolicyResult, 0, len(doc.Policies))
+	parsed.Policies = make([]model.TLSPolicyResult, 0, len(doc.Policies))
 	for i := range doc.Policies {
 		p := &doc.Policies[i]
 		if details += len(p.Failures); details > MaxTLSFailureDetails {
@@ -155,9 +155,9 @@ func (doc *jsonReport) validate(now time.Time) (model.TLSReport, error) {
 		if err != nil {
 			return model.TLSReport{}, err
 		}
-		r.Policies = append(r.Policies, res)
+		parsed.Policies = append(parsed.Policies, res)
 	}
-	return r, nil
+	return parsed, nil
 }
 
 func (p *jsonPolicy) validate() (model.TLSPolicyResult, error) {

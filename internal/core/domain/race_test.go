@@ -61,23 +61,23 @@ func newRacingFixture(t *testing.T, events *recordingEvents) (*fixture, *racingR
 func TestReconcilerDoesNotUndoAFresherVerify(t *testing.T) {
 	t.Parallel()
 	events := &recordingEvents{}
-	f, rr := newRacingFixture(t, events)
-	r := newReconciler(t, f)
-	d, plan := f.create(f.adminA, "acme.test")
-	f.publish(plan)
+	fixture, rr := newRacingFixture(t, events)
+	r := newReconciler(t, fixture)
+	domain, plan := fixture.create(fixture.adminA, "acme.test")
+	fixture.publish(plan)
 	rr.hook = func(ctx context.Context) {
-		f.clock.Advance(time.Second)
-		got, _, err := f.svc.Verify(ctx, f.adminA, string(d.ID), "")
+		fixture.clock.Advance(time.Second)
+		got, _, err := fixture.svc.Verify(ctx, fixture.adminA, string(domain.ID), "")
 		require.NoError(t, err)
 		require.Equal(t, model.DomainActive, got.Status)
 	}
 
 	runOnce(t, r, 1)
-	got := f.domain(d.ID)
+	got := fixture.domain(domain.ID)
 	assert.Equal(t, model.DomainActive, got.Status, "the stale check does not undo the verification")
 	assert.Zero(t, got.CheckFailures)
-	assert.Equal(t, f.clock.Now().Add(DefaultReconcileActiveInterval), got.NextCheckAt, "scheduled from the fresher result")
-	checks, err := f.stores.Domains.ListDNSChecks(t.Context(), f.orgA, d.ID)
+	assert.Equal(t, fixture.clock.Now().Add(DefaultReconcileActiveInterval), got.NextCheckAt, "scheduled from the fresher result")
+	checks, err := fixture.stores.Domains.ListDNSChecks(t.Context(), fixture.orgA, domain.ID)
 	require.NoError(t, err)
 	require.Len(t, checks, len(plan))
 	for _, c := range checks {
@@ -85,7 +85,7 @@ func TestReconcilerDoesNotUndoAFresherVerify(t *testing.T) {
 		assert.Equal(t, epoch.Add(time.Second), c.CheckedAt, "the verification's results are kept")
 	}
 	assert.Equal(t, [][2]model.DomainStatus{{model.DomainPending, model.DomainActive}}, events.transitions())
-	assert.Empty(t, f.systemAudits(f.orgA), "no spurious reconciler transition")
+	assert.Empty(t, fixture.systemAudits(fixture.orgA), "no spurious reconciler transition")
 }
 
 // The reverse: a scheduled check commits while a Verify's lookups are in
@@ -93,18 +93,18 @@ func TestReconcilerDoesNotUndoAFresherVerify(t *testing.T) {
 func TestVerifyDoesNotUndoAFresherScheduledCheck(t *testing.T) {
 	t.Parallel()
 	events := &recordingEvents{}
-	f, rr := newRacingFixture(t, events)
-	r := newReconciler(t, f)
-	d, plan := f.create(f.adminA, "acme.test")
-	f.publish(plan)
+	fixture, rr := newRacingFixture(t, events)
+	r := newReconciler(t, fixture)
+	domain, plan := fixture.create(fixture.adminA, "acme.test")
+	fixture.publish(plan)
 	rr.hook = func(ctx context.Context) {
-		f.clock.Advance(time.Second)
+		fixture.clock.Advance(time.Second)
 		n, err := r.RunOnce(ctx)
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
 	}
 
-	got, checks, err := f.svc.Verify(t.Context(), f.adminA, string(d.ID), "")
+	got, checks, err := fixture.svc.Verify(t.Context(), fixture.adminA, string(domain.ID), "")
 	require.NoError(t, err)
 	assert.Equal(t, model.DomainActive, got.Status, "Verify reports the committed status")
 	require.Len(t, checks, len(plan))
@@ -112,8 +112,8 @@ func TestVerifyDoesNotUndoAFresherScheduledCheck(t *testing.T) {
 		assert.Equal(t, model.DNSCheckVerified, c.Status, c.Record.Name)
 		assert.Equal(t, epoch.Add(time.Second), c.CheckedAt)
 	}
-	assert.Equal(t, model.DomainActive, f.domain(d.ID).Status)
-	stored, err := f.stores.Domains.ListDNSChecks(t.Context(), f.orgA, d.ID)
+	assert.Equal(t, model.DomainActive, fixture.domain(domain.ID).Status)
+	stored, err := fixture.stores.Domains.ListDNSChecks(t.Context(), fixture.orgA, domain.ID)
 	require.NoError(t, err)
 	assert.Equal(t, checks, stored)
 	assert.Equal(t, [][2]model.DomainStatus{{model.DomainPending, model.DomainActive}}, events.transitions())

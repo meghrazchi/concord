@@ -105,29 +105,29 @@ func (s *view) Release(ctx context.Context, orgID model.OrgID, reservation model
 }
 
 // AppendAudit implements ports.AuditStore.
-func (s *view) AppendAudit(ctx context.Context, orgID model.OrgID, e model.AuditEvent) error {
+func (s *view) AppendAudit(ctx context.Context, orgID model.OrgID, event model.AuditEvent) error {
 	if err := s.live(ctx); err != nil {
 		return err
 	}
 	if err := s.scope(orgID); err != nil {
 		return err
 	}
-	if e.ID == "" || !sameTenant(orgID, e.OrgID) {
+	if event.ID == "" || !sameTenant(orgID, event.OrgID) {
 		return model.Invalid("audit_event", "id is required and org_id must match the tenant")
 	}
-	if err := requireTime("occurred_at", e.OccurredAt); err != nil {
+	if err := requireTime("occurred_at", event.OccurredAt); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.requireOrg(e.OrgID); err != nil {
+	if err := s.requireOrg(event.OrgID); err != nil {
 		return err
 	}
-	if _, dup := s.audit[e.ID]; dup {
+	if _, dup := s.audit[event.ID]; dup {
 		return conflict("audit event id")
 	}
-	s.audit[e.ID] = e
-	s.auditBy[e.OrgID] = append(s.auditBy[e.OrgID], e.ID)
+	s.audit[event.ID] = event
+	s.auditBy[event.OrgID] = append(s.auditBy[event.OrgID], event.ID)
 	return nil
 }
 

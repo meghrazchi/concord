@@ -48,28 +48,28 @@ type opt func(*Deps)
 
 func newFixture(t *testing.T, opts ...opt) *fixture {
 	t.Helper()
-	m := memory.New()
+	memStore := memory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
-	km, err := keysmemory.New(nil)
+	keys, err := keysmemory.New(nil)
 	require.NoError(t, err)
-	r := static.New()
-	r.SetIP(hookHost, publicIP)
-	f := &fixture{t: t, mem: m, stores: m.Stores(), clock: clk, ids: ids, keys: km, resolver: r}
-	d := Deps{
-		Webhooks: m.Stores().Webhooks, Tx: m, Idempotency: m.Stores().Idempotency, Keys: km, Resolver: r,
-		IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Notify: func() { f.notified.Add(1) },
+	resolver := static.New()
+	resolver.SetIP(hookHost, publicIP)
+	env := &fixture{t: t, mem: memStore, stores: memStore.Stores(), clock: clk, ids: ids, keys: keys, resolver: resolver}
+	deps := Deps{
+		Webhooks: memStore.Stores().Webhooks, Tx: memStore, Idempotency: memStore.Stores().Idempotency, Keys: keys, Resolver: resolver,
+		IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Notify: func() { env.notified.Add(1) },
 	}
-	for _, o := range opts {
-		o(&d)
+	for _, option := range opts {
+		option(&deps)
 	}
-	svc, err := New(d)
+	svc, err := New(deps)
 	require.NoError(t, err)
-	f.svc = svc
-	f.orgA, f.orgB = f.newOrg("acme"), f.newOrg("globex")
-	f.adminA = model.Principal{OrgID: f.orgA, CredentialID: "key_a", Kind: model.CredentialLive, Scopes: model.AllScopes()}
-	f.adminB = model.Principal{OrgID: f.orgB, CredentialID: "key_b", Kind: model.CredentialLive, Scopes: model.AllScopes()}
-	return f
+	env.svc = svc
+	env.orgA, env.orgB = env.newOrg("acme"), env.newOrg("globex")
+	env.adminA = model.Principal{OrgID: env.orgA, CredentialID: "key_a", Kind: model.CredentialLive, Scopes: model.AllScopes()}
+	env.adminB = model.Principal{OrgID: env.orgB, CredentialID: "key_b", Kind: model.CredentialLive, Scopes: model.AllScopes()}
+	return env
 }
 
 func (f *fixture) newOrg(slug string) model.OrgID {

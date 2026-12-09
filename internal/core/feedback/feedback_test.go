@@ -130,45 +130,45 @@ func gz(t *testing.T, b []byte) []byte {
 
 func TestIngestDMARCAndSummarize(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
+	env := newFixture(t, feedback.Config{})
 	ctx := t.Context()
-	d := f.domain(t, "acme.example")
-	rcpt := "dmarc+" + f.tokens.Token(d.ID) + "@dmarc.concord.example"
+	domain := env.domain(t, "acme.example")
+	rcpt := "dmarc+" + env.tokens.Token(domain.ID) + "@dmarc.concord.example"
 	raw := gz(t, dmarcXML("acme.example", "r1",
 		record("192.0.2.10", 100, "pass", "pass", "acme.example"),
 		record("198.51.100.7", 10, "fail", "fail", "acme.example"),
 		record("198.51.100.7", 5, "fail", "pass", "news.acme.example"),
 		record("203.0.113.9", 50, "fail", "fail", "other.example"), // not this domain: ignored
 	))
-	res, err := f.svc.Ingest(ctx, rcpt, raw)
+	res, err := env.svc.Ingest(ctx, rcpt, raw)
 	require.NoError(t, err)
 	assert.Equal(t, feedback.Result{Outcome: model.IngestStored, Kind: model.ReportDMARC}, res)
 
 	// Idempotent per reporter and report ID.
-	res, err = f.svc.Ingest(ctx, strings.ToUpper(rcpt[:6])+rcpt[6:], raw)
+	res, err = env.svc.Ingest(ctx, strings.ToUpper(rcpt[:6])+rcpt[6:], raw)
 	require.NoError(t, err)
 	assert.Equal(t, model.IngestDuplicate, res.Outcome)
 
-	s, err := f.svc.DMARCSummary(ctx, principal(d, model.ScopeAnalyticsRead), d.ID, 0)
+	summary, err := env.svc.DMARCSummary(ctx, principal(domain, model.ScopeAnalyticsRead), domain.ID, 0)
 	require.NoError(t, err)
-	assert.Equal(t, "acme.example", s.DomainName)
-	assert.Equal(t, int64(1), s.Reports)
-	assert.Equal(t, []string{"google.com"}, s.Reporters)
-	assert.Equal(t, int64(115), s.Total.Messages)
-	assert.Equal(t, int64(105), s.Total.DMARCPass)
-	assert.Equal(t, int64(10), s.Total.Failed())
-	assert.Equal(t, int64(105), s.Total.SPFPass)
-	assert.Equal(t, int64(100), s.Total.DKIMPass)
-	require.Len(t, s.Days, 1)
-	assert.Equal(t, reportAt, s.Days[0].Day)
-	require.Len(t, s.Days[0].Sources, 2)
-	assert.Equal(t, platform, s.Days[0].Sources[0].Row.SourceIP)
-	assert.True(t, s.Days[0].Sources[0].Platform)
-	assert.False(t, s.Days[0].Sources[1].Platform)
-	assert.Empty(t, f.warn.calls, "the platform IP passed")
+	assert.Equal(t, "acme.example", summary.DomainName)
+	assert.Equal(t, int64(1), summary.Reports)
+	assert.Equal(t, []string{"google.com"}, summary.Reporters)
+	assert.Equal(t, int64(115), summary.Total.Messages)
+	assert.Equal(t, int64(105), summary.Total.DMARCPass)
+	assert.Equal(t, int64(10), summary.Total.Failed())
+	assert.Equal(t, int64(105), summary.Total.SPFPass)
+	assert.Equal(t, int64(100), summary.Total.DKIMPass)
+	require.Len(t, summary.Days, 1)
+	assert.Equal(t, reportAt, summary.Days[0].Day)
+	require.Len(t, summary.Days[0].Sources, 2)
+	assert.Equal(t, platform, summary.Days[0].Sources[0].Row.SourceIP)
+	assert.True(t, summary.Days[0].Sources[0].Platform)
+	assert.False(t, summary.Days[0].Sources[1].Platform)
+	assert.Empty(t, env.warn.calls, "the platform IP passed")
 
 	// One audit event per stored report.
-	page, err := f.store.ListAudit(ctx, d.OrgID, model.PageRequest{})
+	page, err := env.store.ListAudit(ctx, domain.OrgID, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, "feedback_report.dmarc.ingest", page.Items[0].Action)
@@ -193,10 +193,10 @@ func TestIngestTLSAndSummarize(t *testing.T) {
 
 func TestIngestDropsForgedOrMismatchedTokens(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
+	env := newFixture(t, feedback.Config{})
 	ctx := t.Context()
-	victim := f.domain(t, "victim.example")
-	attacker := f.domain(t, "attacker.example")
+	victim := env.domain(t, "victim.example")
+	attacker := env.domain(t, "attacker.example")
 	other, err := feedback.NewTokens([]byte("another-secret-entirely-0123456789abcdef"))
 	require.NoError(t, err)
 	cases := map[string]struct {
@@ -204,29 +204,29 @@ func TestIngestDropsForgedOrMismatchedTokens(t *testing.T) {
 		raw  []byte
 	}{
 		// The attacker's own valid address, with a report claiming the victim's domain.
-		"token of another domain":    {"dmarc+" + f.tokens.Token(attacker.ID) + "@x", dmarcXML("victim.example", "a", record("192.0.2.10", 500, "fail", "fail", "victim.example"))},
+		"token of another domain":    {"dmarc+" + env.tokens.Token(attacker.ID) + "@x", dmarcXML("victim.example", "a", record("192.0.2.10", 500, "fail", "fail", "victim.example"))},
 		"token under another secret": {"dmarc+" + other.Token(victim.ID) + "@x", dmarcXML("victim.example", "b", record("192.0.2.10", 1, "pass", "pass", "victim.example"))},
-		"unknown domain":             {"dmarc+" + f.tokens.Token(victim.ID) + "@x", dmarcXML("nobody.example", "c", record("192.0.2.10", 1, "pass", "pass", "nobody.example"))},
-		"tls for another domain":     {"tlsrpt+" + f.tokens.Token(attacker.ID) + "@x", tlsJSON("victim.example", "d")},
+		"unknown domain":             {"dmarc+" + env.tokens.Token(victim.ID) + "@x", dmarcXML("nobody.example", "c", record("192.0.2.10", 1, "pass", "pass", "nobody.example"))},
+		"tls for another domain":     {"tlsrpt+" + env.tokens.Token(attacker.ID) + "@x", tlsJSON("victim.example", "d")},
 	}
 	for name, tc := range cases {
-		res, err := f.svc.Ingest(ctx, tc.rcpt, tc.raw)
+		res, err := env.svc.Ingest(ctx, tc.rcpt, tc.raw)
 		require.NoError(t, err, name)
 		assert.Equal(t, model.IngestDropped, res.Outcome, name)
 	}
 	for _, d := range []model.Domain{victim, attacker} {
-		s, err := f.svc.DMARCSummary(ctx, principal(d, model.ScopeAnalyticsRead), d.ID, 30)
+		s, err := env.svc.DMARCSummary(ctx, principal(d, model.ScopeAnalyticsRead), d.ID, 30)
 		require.NoError(t, err)
 		assert.Zero(t, s.Reports, d.Name)
 	}
-	assert.Empty(t, f.warn.calls)
+	assert.Empty(t, env.warn.calls)
 }
 
 func TestIngestRejectsInvalid(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
-	d := f.domain(t, "acme.example")
-	tok := f.tokens.Token(d.ID)
+	env := newFixture(t, feedback.Config{})
+	d := env.domain(t, "acme.example")
+	tok := env.tokens.Token(d.ID)
 	cases := map[string]struct {
 		rcpt string
 		raw  []byte
@@ -244,7 +244,7 @@ func TestIngestRejectsInvalid(t *testing.T) {
 		"garbage binary": {"dmarc+" + tok + "@x", []byte{0x1f, 0x8b, 0, 1, 2}},
 	}
 	for name, tc := range cases {
-		_, err := f.svc.Ingest(t.Context(), tc.rcpt, tc.raw)
+		_, err := env.svc.Ingest(t.Context(), tc.rcpt, tc.raw)
 		require.ErrorIs(t, err, model.ErrInvalid, name)
 	}
 }
@@ -281,19 +281,19 @@ func TestDMARCFailuresFromPlatformIPsWarn(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, feedback.Config{})
-			d := f.domain(t, "acme.example")
-			res, err := f.svc.Ingest(t.Context(), "dmarc+"+f.tokens.Token(d.ID)+"@x", dmarcXML("acme.example", "w", tc.records...))
+			env := newFixture(t, feedback.Config{})
+			d := env.domain(t, "acme.example")
+			res, err := env.svc.Ingest(t.Context(), "dmarc+"+env.tokens.Token(d.ID)+"@x", dmarcXML("acme.example", "w", tc.records...))
 			require.NoError(t, err)
 			require.Equal(t, model.IngestStored, res.Outcome)
 			if !tc.warn {
-				assert.Empty(t, f.warn.calls)
+				assert.Empty(t, env.warn.calls)
 				return
 			}
 			assert.ElementsMatch(t, []model.ReputationSubject{
 				model.DomainSubject(d.OrgID, d.ID, model.StreamTransactional),
 				model.DomainSubject(d.OrgID, d.ID, model.StreamMarketing),
-			}, f.warn.calls)
+			}, env.warn.calls)
 		})
 	}
 }
@@ -311,31 +311,31 @@ func TestWarnFailureDoesNotFailIngest(t *testing.T) {
 
 func TestSummaryAuthorizationAndIsolation(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
+	env := newFixture(t, feedback.Config{})
 	ctx := t.Context()
-	a := f.domain(t, "a.example")
-	b := f.domain(t, "b.example")
-	_, err := f.svc.Ingest(ctx, "dmarc+"+f.tokens.Token(a.ID)+"@x", dmarcXML("a.example", "r", record("198.51.100.1", 3, "pass", "pass", "a.example")))
+	domainA := env.domain(t, "a.example")
+	b := env.domain(t, "b.example")
+	_, err := env.svc.Ingest(ctx, "dmarc+"+env.tokens.Token(domainA.ID)+"@x", dmarcXML("a.example", "r", record("198.51.100.1", 3, "pass", "pass", "a.example")))
 	require.NoError(t, err)
 
-	_, err = f.svc.DMARCSummary(ctx, principal(b, model.ScopeAnalyticsRead), a.ID, 30)
+	_, err = env.svc.DMARCSummary(ctx, principal(b, model.ScopeAnalyticsRead), domainA.ID, 30)
 	require.ErrorIs(t, err, model.ErrNotFound, "B cannot read A's domain")
-	_, err = f.svc.TLSSummary(ctx, principal(b, model.ScopeAnalyticsRead), a.ID, 30)
+	_, err = env.svc.TLSSummary(ctx, principal(b, model.ScopeAnalyticsRead), domainA.ID, 30)
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = f.svc.DMARCSummary(ctx, principal(a, model.ScopeSendTx), a.ID, 30)
+	_, err = env.svc.DMARCSummary(ctx, principal(domainA, model.ScopeSendTx), domainA.ID, 30)
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	_, err = f.svc.TLSSummary(ctx, model.Principal{}, a.ID, 30)
+	_, err = env.svc.TLSSummary(ctx, model.Principal{}, domainA.ID, 30)
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
 	for _, days := range []int{-1, 401} {
-		_, err = f.svc.DMARCSummary(ctx, principal(a, model.ScopeAnalyticsRead), a.ID, days)
+		_, err = env.svc.DMARCSummary(ctx, principal(domainA, model.ScopeAnalyticsRead), domainA.ID, days)
 		require.ErrorIs(t, err, model.ErrInvalid)
 	}
-	_, err = f.svc.DMARCSummary(ctx, principal(a, model.ScopeAnalyticsRead), "dom_bad", 30)
+	_, err = env.svc.DMARCSummary(ctx, principal(domainA, model.ScopeAnalyticsRead), "dom_bad", 30)
 	require.ErrorIs(t, err, model.ErrInvalid)
 
 	// The period excludes older days.
-	f.clk.Advance(10 * 24 * time.Hour)
-	s, err := f.svc.DMARCSummary(ctx, principal(a, model.ScopeAnalyticsRead), a.ID, 7)
+	env.clk.Advance(10 * 24 * time.Hour)
+	s, err := env.svc.DMARCSummary(ctx, principal(domainA, model.ScopeAnalyticsRead), domainA.ID, 7)
 	require.NoError(t, err)
 	assert.Empty(t, s.Days)
 	assert.Zero(t, s.Reports)
@@ -370,29 +370,29 @@ func (failingStore) PurgeFeedbackReports(context.Context, time.Time, int) (int, 
 
 func TestPurger(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
+	env := newFixture(t, feedback.Config{})
 	ctx := t.Context()
-	d := f.domain(t, "acme.example")
-	_, err := f.svc.Ingest(ctx, "dmarc+"+f.tokens.Token(d.ID)+"@x", dmarcXML("acme.example", "old", record("198.51.100.1", 1, "pass", "pass", "acme.example")))
+	d := env.domain(t, "acme.example")
+	_, err := env.svc.Ingest(ctx, "dmarc+"+env.tokens.Token(d.ID)+"@x", dmarcXML("acme.example", "old", record("198.51.100.1", 1, "pass", "pass", "acme.example")))
 	require.NoError(t, err)
-	p, err := feedback.NewPurger(f.store, f.clk, nil, 0, 1)
+	p, err := feedback.NewPurger(env.store, env.clk, nil, 0, 1)
 	require.NoError(t, err)
 	n, err := p.RunOnce(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, n, "inside the 13 months")
 
-	f.clk.Advance(model.ReportRetention + 48*time.Hour)
-	assert.Equal(t, model.Day(f.clk.Now().Add(-model.ReportRetention)), feedback.Cutoff(f.clk.Now()))
+	env.clk.Advance(model.ReportRetention + 48*time.Hour)
+	assert.Equal(t, model.Day(env.clk.Now().Add(-model.ReportRetention)), feedback.Cutoff(env.clk.Now()))
 	n, err = p.RunOnce(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 
-	_, err = feedback.NewPurger(nil, f.clk, nil, 0, 0)
+	_, err = feedback.NewPurger(nil, env.clk, nil, 0, 0)
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = feedback.NewPurger(f.store, f.clk, nil, time.Millisecond, 0)
+	_, err = feedback.NewPurger(env.store, env.clk, nil, time.Millisecond, 0)
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	bad, err := feedback.NewPurger(failingStore{}, f.clk, nil, time.Second, 0)
+	bad, err := feedback.NewPurger(failingStore{}, env.clk, nil, time.Second, 0)
 	require.NoError(t, err)
 	_, err = bad.RunOnce(ctx)
 	require.ErrorIs(t, err, model.ErrUnavailable)
@@ -454,8 +454,8 @@ func TestIngestWithoutPlatformIPsNeverWarns(t *testing.T) {
 
 func TestIngestTLSManyPolicyDomains(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
-	d := f.domain(t, "acme.example")
+	env := newFixture(t, feedback.Config{})
+	domain := env.domain(t, "acme.example")
 	policies := make([]string, 0, 10)
 	for i := range 9 {
 		policies = append(policies, fmt.Sprintf(`{"policy":{"policy-type":"sts","policy-domain":"d%d.example"},`+
@@ -466,7 +466,7 @@ func TestIngestTLSManyPolicyDomains(t *testing.T) {
 	doc := `{"organization-name":"Google Inc.","date-range":{"start-datetime":"2026-12-06T00:00:00Z",` +
 		`"end-datetime":"2026-12-06T23:59:59Z"},"contact-info":"x@google.com","report-id":"many",` +
 		`"policies":[` + strings.Join(policies, ",") + `]}`
-	res, err := f.svc.Ingest(t.Context(), "tlsrpt+"+f.tokens.Token(d.ID)+"@x", []byte(doc))
+	res, err := env.svc.Ingest(t.Context(), "tlsrpt+"+env.tokens.Token(domain.ID)+"@x", []byte(doc))
 	require.NoError(t, err)
 	assert.Equal(t, model.IngestDropped, res.Outcome, "only the first eight domains are candidates")
 }
@@ -480,20 +480,20 @@ func TestPurgerRun(t *testing.T) {
 			dmarcXML("acme.example", "r", record("198.51.100.1", 1, "pass", "pass", "acme.example")))
 		require.NoError(t, err)
 		f.clk.Advance(model.ReportRetention + 48*time.Hour)
-		p, err := feedback.NewPurger(f.store, f.clk, nil, time.Hour, 0)
+		purger, err := feedback.NewPurger(f.store, f.clk, nil, time.Hour, 0)
 		require.NoError(t, err)
 		bad, err := feedback.NewPurger(failingStore{}, f.clk, nil, time.Hour, 0)
 		require.NoError(t, err)
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 2)
-		go func() { done <- p.Run(ctx) }()
+		go func() { done <- purger.Run(ctx) }()
 		go func() { done <- bad.Run(ctx) }()
 		time.Sleep(90 * time.Minute)
 		synctest.Wait()
 		cancel()
 		require.NoError(t, <-done)
 		require.NoError(t, <-done)
-		n, err := p.RunOnce(t.Context())
+		n, err := purger.RunOnce(t.Context())
 		require.NoError(t, err)
 		assert.Zero(t, n, "the loop purged it")
 	})
@@ -551,28 +551,28 @@ func (f failingReads) InTenantTx(ctx context.Context, org model.OrgID, fn func(c
 // store's error (retryable) instead of returning a partial summary.
 func TestSummaryStoreErrors(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, feedback.Config{})
-	d := f.domain(t, "acme.example")
-	p := principal(d, model.ScopeAnalyticsRead)
+	env := newFixture(t, feedback.Config{})
+	domain := env.domain(t, "acme.example")
+	reader := principal(domain, model.ScopeAnalyticsRead)
 	for _, fail := range []string{"stats", "days", "sources", "tls"} {
 		svc, err := feedback.New(feedback.Deps{
-			Tx: failingReads{st: f.store, fail: fail}, Domains: f.store, Tokens: f.tokens, IDs: idgen.New(f.clk), Clock: f.clk,
+			Tx: failingReads{st: env.store, fail: fail}, Domains: env.store, Tokens: env.tokens, IDs: idgen.New(env.clk), Clock: env.clk,
 		}, feedback.Config{})
 		require.NoError(t, err)
 		if fail == "tls" || fail == "stats" {
-			s, err := svc.TLSSummary(t.Context(), p, d.ID, 7)
+			s, err := svc.TLSSummary(t.Context(), reader, domain.ID, 7)
 			require.ErrorIs(t, err, model.ErrUnavailable, fail)
 			assert.Empty(t, s.DomainName, "no partial summary")
 		}
 		if fail != "tls" {
-			s, err := svc.DMARCSummary(t.Context(), p, d.ID, 7)
+			s, err := svc.DMARCSummary(t.Context(), reader, domain.ID, 7)
 			require.ErrorIs(t, err, model.ErrUnavailable, fail)
 			assert.Empty(t, s.DomainName, "no partial summary")
 		}
 	}
 	// An unknown domain of the caller's own organization.
-	_, err := f.svc.TLSSummary(t.Context(), p, "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2Z", 7)
+	_, err := env.svc.TLSSummary(t.Context(), reader, "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2Z", 7)
 	require.ErrorIs(t, err, model.ErrNotFound)
-	_, err = f.svc.TLSSummary(t.Context(), p, d.ID, 401)
+	_, err = env.svc.TLSSummary(t.Context(), reader, domain.ID, 401)
 	require.ErrorIs(t, err, model.ErrInvalid)
 }

@@ -59,20 +59,20 @@ func validSuppression(s *model.Suppression) error {
 }
 
 // AddSuppression implements ports.SuppressionStore.
-func (v *view) AddSuppression(ctx context.Context, orgID model.OrgID, s model.Suppression) error {
+func (v *view) AddSuppression(ctx context.Context, orgID model.OrgID, suppression model.Suppression) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if orgID == "" || s.OrgID != orgID {
+	if orgID == "" || suppression.OrgID != orgID {
 		return model.Invalid("suppression", "org_id must match the tenant")
 	}
-	if s.Stream != model.StreamAll && !s.Stream.Valid() {
+	if suppression.Stream != model.StreamAll && !suppression.Stream.Valid() {
 		return model.Invalid("stream", "unknown stream")
 	}
-	if err := validSuppression(&s); err != nil {
+	if err := validSuppression(&suppression); err != nil {
 		return err
 	}
-	id, err := fromModel(s.ID.UUID())
+	id, err := fromModel(suppression.ID.UUID())
 	if err != nil {
 		return err
 	}
@@ -82,8 +82,8 @@ func (v *view) AddSuppression(ctx context.Context, orgID model.OrgID, s model.Su
 	}
 	return v.tenantCall(ctx, "add suppression", orgID, true, func(q *storedb.Queries) error {
 		return q.AddSuppression(ctx, storedb.AddSuppressionParams{
-			ID: id, OrgID: org, Email: s.Email, Reason: string(s.Reason), Stream: streamColumn(s.Stream),
-			SourceDetail: nullString(s.Detail), CreatedAt: s.CreatedAt,
+			ID: id, OrgID: org, Email: suppression.Email, Reason: string(suppression.Reason), Stream: streamColumn(suppression.Stream),
+			SourceDetail: nullString(suppression.Detail), CreatedAt: suppression.CreatedAt,
 		})
 	})
 }
@@ -184,26 +184,26 @@ func (v *view) ListSuppressions(ctx context.Context, orgID model.OrgID, filter m
 // AddGlobalSuppression implements ports.SuppressionStore through the
 // SECURITY DEFINER concord_add_global_suppression, which refuses to run
 // inside a tenant transaction.
-func (v *view) AddGlobalSuppression(ctx context.Context, s model.Suppression) error {
+func (v *view) AddGlobalSuppression(ctx context.Context, suppression model.Suppression) error {
 	if err := v.live(ctx); err != nil {
 		return err
 	}
 	if v.tx != nil {
 		return notFound("organization")
 	}
-	if s.OrgID != "" || s.Stream != model.StreamAll {
+	if suppression.OrgID != "" || suppression.Stream != model.StreamAll {
 		return model.Invalid("suppression", "platform-wide entries have no org_id and cover every stream")
 	}
-	if err := validSuppression(&s); err != nil {
+	if err := validSuppression(&suppression); err != nil {
 		return err
 	}
-	id, err := fromModel(s.ID.UUID())
+	id, err := fromModel(suppression.ID.UUID())
 	if err != nil {
 		return err
 	}
 	return v.platformCall(ctx, "add global suppression", true, func(q *storedb.Queries) error {
 		n, err := q.AddGlobalSuppression(ctx, storedb.AddGlobalSuppressionParams{
-			ID: id, Email: s.Email, Reason: string(s.Reason), SourceDetail: nullString(s.Detail), CreatedAt: s.CreatedAt,
+			ID: id, Email: suppression.Email, Reason: string(suppression.Reason), SourceDetail: nullString(suppression.Detail), CreatedAt: suppression.CreatedAt,
 		})
 		if err == nil && n == 0 {
 			return notFound("organization")

@@ -12,20 +12,20 @@ import (
 func TestLimiterBoundedKeys(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	l := newLimiter(RateLimit{Rate: 1, Burst: 2}, func() time.Time { return now })
+	keyLimiter := newLimiter(RateLimit{Rate: 1, Burst: 2}, func() time.Time { return now })
 	for i := range maxLimiterKeys {
-		require.True(t, l.allow("k"+strconv.Itoa(i)).allowed)
+		require.True(t, keyLimiter.allow("k"+strconv.Itoa(i)).allowed)
 	}
 	// Table full of partially drained buckets: new keys share the overflow bucket.
-	require.True(t, l.allow("extra-1").allowed)
-	require.True(t, l.allow("extra-2").allowed)
-	assert.False(t, l.allow("extra-3").allowed)
-	assert.Len(t, l.buckets, maxLimiterKeys+1) // plus the overflow bucket
+	require.True(t, keyLimiter.allow("extra-1").allowed)
+	require.True(t, keyLimiter.allow("extra-2").allowed)
+	assert.False(t, keyLimiter.allow("extra-3").allowed)
+	assert.Len(t, keyLimiter.buckets, maxLimiterKeys+1) // plus the overflow bucket
 
 	// After everything refilled, a sweep reclaims the table.
 	now = now.Add(time.Hour)
-	assert.True(t, l.allow("fresh").allowed)
-	assert.Len(t, l.buckets, 1)
+	assert.True(t, keyLimiter.allow("fresh").allowed)
+	assert.Len(t, keyLimiter.buckets, 1)
 }
 
 func TestEnumName(t *testing.T) {

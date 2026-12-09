@@ -53,10 +53,10 @@ func ParseDMARC(data []byte, now time.Time) (model.DMARCReport, error) {
 // newXMLDecoder is a strict decoder that knows only the predefined entities
 // and accepts only UTF-8 (or its ASCII subset).
 func newXMLDecoder(data []byte) *xml.Decoder {
-	d := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, utf8BOM)))
-	d.Strict = true
-	d.Entity = nil
-	d.CharsetReader = func(charset string, r io.Reader) (io.Reader, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, utf8BOM)))
+	decoder.Strict = true
+	decoder.Entity = nil
+	decoder.CharsetReader = func(charset string, r io.Reader) (io.Reader, error) {
 		switch strings.ToLower(charset) {
 		case "us-ascii", "ascii":
 			return r, nil
@@ -64,7 +64,7 @@ func newXMLDecoder(data []byte) *xml.Decoder {
 			return nil, errors.New("unsupported charset")
 		}
 	}
-	return d
+	return decoder
 }
 
 // xmlScan holds the counters of scanXML.
@@ -76,7 +76,7 @@ type xmlScan struct {
 // structural rules before any of it is decoded into values.
 func scanXML(data []byte) error {
 	d := newXMLDecoder(data)
-	var s xmlScan
+	var scan xmlScan
 	for first := true; ; first = false {
 		tok, err := d.Token()
 		if errors.Is(err, io.EOF) {
@@ -85,11 +85,11 @@ func scanXML(data []byte) error {
 		if err != nil {
 			return model.Invalid("feedback", "is not well-formed XML")
 		}
-		if err := s.token(tok, first); err != nil {
+		if err := scan.token(tok, first); err != nil {
 			return err
 		}
 	}
-	if s.roots != 1 {
+	if scan.roots != 1 {
 		return model.Invalid("feedback", "is required")
 	}
 	return nil
@@ -97,22 +97,22 @@ func scanXML(data []byte) error {
 
 // token checks one token.
 func (s *xmlScan) token(tok xml.Token, first bool) error {
-	switch t := tok.(type) {
+	switch element := tok.(type) {
 	case xml.StartElement:
-		return s.start(t)
+		return s.start(element)
 	case xml.EndElement:
 		s.depth--
 	case xml.CharData:
-		if len(t) > MaxXMLText {
+		if len(element) > MaxXMLText {
 			return model.Invalid("feedback", "has a text that is too long")
 		}
-		if s.depth == 0 && len(bytes.TrimSpace(t)) > 0 {
+		if s.depth == 0 && len(bytes.TrimSpace(element)) > 0 {
 			return model.Invalid("feedback", "has text outside the root element")
 		}
 	case xml.Directive:
 		return model.Invalid("feedback", "must not contain a DOCTYPE or other directive")
 	case xml.ProcInst:
-		if !first || t.Target != "xml" {
+		if !first || element.Target != "xml" {
 			return model.Invalid("feedback", "must not contain processing instructions")
 		}
 	case xml.Comment:
@@ -121,14 +121,14 @@ func (s *xmlScan) token(tok xml.Token, first bool) error {
 }
 
 // start checks a start element.
-func (s *xmlScan) start(t xml.StartElement) error {
+func (s *xmlScan) start(element xml.StartElement) error {
 	if s.depth == 0 {
 		s.roots++
-		if s.roots > 1 || t.Name.Local != "feedback" {
+		if s.roots > 1 || element.Name.Local != "feedback" {
 			return model.Invalid("feedback", "must be the only root element")
 		}
 	}
-	if s.depth == 1 && t.Name.Local == "record" {
+	if s.depth == 1 && element.Name.Local == "record" {
 		s.records++
 		if s.records > MaxRecords {
 			return model.Invalid("record", "too many records")
@@ -141,10 +141,10 @@ func (s *xmlScan) start(t xml.StartElement) error {
 		return model.Invalid("feedback", "is nested too deeply")
 	case s.elements > MaxXMLElements:
 		return model.Invalid("feedback", "has too many elements")
-	case len(t.Attr) > MaxXMLAttributes:
+	case len(element.Attr) > MaxXMLAttributes:
 		return model.Invalid("feedback", "has an element with too many attributes")
 	}
-	for _, a := range t.Attr {
+	for _, a := range element.Attr {
 		if len(a.Value) > MaxXMLText {
 			return model.Invalid("feedback", "has an attribute value that is too long")
 		}
@@ -186,45 +186,45 @@ type xmlRecord struct {
 
 func (doc *xmlFeedback) validate(now time.Time) (model.DMARCReport, error) {
 	var (
-		r   model.DMARCReport
-		err error
+		parsed model.DMARCReport
+		err    error
 	)
-	m := &doc.Metadata
-	if r.Reporter, err = reporterName("org_name", m.OrgName); err != nil {
+	metadata := &doc.Metadata
+	if parsed.Reporter, err = reporterName("org_name", metadata.OrgName); err != nil {
 		return model.DMARCReport{}, err
 	}
-	if r.ReportID, err = reportID("report_id", m.ReportID); err != nil {
+	if parsed.ReportID, err = reportID("report_id", metadata.ReportID); err != nil {
 		return model.DMARCReport{}, err
 	}
-	begin, err := unixSeconds("date_range.begin", m.DateRange.Begin)
+	begin, err := unixSeconds("date_range.begin", metadata.DateRange.Begin)
 	if err != nil {
 		return model.DMARCReport{}, err
 	}
-	end, err := unixSeconds("date_range.end", m.DateRange.End)
+	end, err := unixSeconds("date_range.end", metadata.DateRange.End)
 	if err != nil {
 		return model.DMARCReport{}, err
 	}
-	if r.Begin, r.End, err = period(begin, end, now); err != nil {
+	if parsed.Begin, parsed.End, err = period(begin, end, now); err != nil {
 		return model.DMARCReport{}, err
 	}
-	if r.Domain, err = domainName("policy_published.domain", doc.Policy.Domain); err != nil {
+	if parsed.Domain, err = domainName("policy_published.domain", doc.Policy.Domain); err != nil {
 		return model.DMARCReport{}, err
 	}
-	if r.Policy, err = disposition("policy_published.p", doc.Policy.P); err != nil {
+	if parsed.Policy, err = disposition("policy_published.p", doc.Policy.P); err != nil {
 		return model.DMARCReport{}, err
 	}
 	if len(doc.Records) > MaxRecords {
 		return model.DMARCReport{}, model.Invalid("record", "too many records")
 	}
-	r.Records = make([]model.DMARCRecord, 0, len(doc.Records))
+	parsed.Records = make([]model.DMARCRecord, 0, len(doc.Records))
 	for i := range doc.Records {
 		rec, err := doc.Records[i].validate()
 		if err != nil {
 			return model.DMARCReport{}, err
 		}
-		r.Records = append(r.Records, rec)
+		parsed.Records = append(parsed.Records, rec)
 	}
-	return r, nil
+	return parsed, nil
 }
 
 func (x *xmlRecord) validate() (model.DMARCRecord, error) {

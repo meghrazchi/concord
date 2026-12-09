@@ -111,7 +111,7 @@ func (s *Signer) signOne(ctx context.Context, orgID model.OrgID, domainName stri
 	if err != nil {
 		return "", err
 	}
-	ds, err := dkim.NewSigner(&dkim.SignOptions{
+	dkimSigner, err := dkim.NewSigner(&dkim.SignOptions{
 		Domain:                 domainName,
 		Selector:               k.Selector,
 		Signer:                 signer,
@@ -123,13 +123,13 @@ func (s *Signer) signOne(ctx context.Context, orgID model.OrgID, domainName stri
 	if err != nil {
 		return "", fmt.Errorf("dkim: signer: %w", err)
 	}
-	if _, err := ds.Write(msg); err != nil {
+	if _, err := dkimSigner.Write(msg); err != nil {
 		return "", fmt.Errorf("dkim: hashing message: %w", err)
 	}
-	if err := ds.Close(); err != nil {
+	if err := dkimSigner.Close(); err != nil {
 		return "", fmt.Errorf("dkim: signing: %w", err)
 	}
-	return ds.Signature(), nil
+	return dkimSigner.Signature(), nil
 }
 
 var errKeyType = errors.New("dkim: private key does not match its algorithm")

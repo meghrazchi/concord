@@ -37,22 +37,22 @@ const readyTimeout = 2 * time.Second
 // with prior knowledge (h2c) for http:// URLs, negotiated for https://.
 // Deadlines come from contexts.
 func NewCoreHTTPClient(coreURL string) *http.Client {
-	tr := &http.Transport{
+	transport := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
 		MaxIdleConns:        100,
 	}
-	var p http.Protocols
+	var protocols http.Protocols
 	if strings.HasPrefix(coreURL, "http://") {
-		p.SetUnencryptedHTTP2(true)
+		protocols.SetUnencryptedHTTP2(true)
 	} else {
-		p.SetHTTP1(true)
-		p.SetHTTP2(true)
+		protocols.SetHTTP1(true)
+		protocols.SetHTTP2(true)
 	}
-	tr.Protocols = &p
-	return &http.Client{Transport: tr}
+	transport.Protocols = &protocols
+	return &http.Client{Transport: transport}
 }
 
 // bearer returns a client interceptor that presents a service token.
@@ -78,22 +78,22 @@ type Clients struct {
 
 // NewClients builds the core clients; opts are added to both (telemetry).
 func NewClients(cfg *Config, opts ...connect.ClientOption) Clients {
-	hc := NewCoreHTTPClient(cfg.CoreURL)
+	httpClient := NewCoreHTTPClient(cfg.CoreURL)
 	syncOpts := append([]connect.ClientOption{connect.WithInterceptors(bearer(cfg.InboxToken))}, opts...)
 	ingestOpts := append([]connect.ClientOption{connect.WithInterceptors(bearer(cfg.ReportsToken))}, opts...)
 	return Clients{
-		Sync:   corev1connect.NewInboxSyncServiceClient(hc, cfg.CoreURL, syncOpts...),
-		Ingest: corev1connect.NewFeedbackIngestServiceClient(hc, cfg.CoreURL, ingestOpts...),
+		Sync:   corev1connect.NewInboxSyncServiceClient(httpClient, cfg.CoreURL, syncOpts...),
+		Ingest: corev1connect.NewFeedbackIngestServiceClient(httpClient, cfg.CoreURL, ingestOpts...),
 	}
 }
 
 // coreReady reports whether the core answers InboxSyncService with the
 // configured token (one page of one domain).
-func coreReady(c corev1connect.InboxSyncServiceClient, shard string) func(context.Context) error {
+func coreReady(syncClient corev1connect.InboxSyncServiceClient, shard string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, readyTimeout)
 		defer cancel()
-		_, err := c.ListInboundDomains(ctx, connect.NewRequest(&corev1.ListInboundDomainsRequest{
+		_, err := syncClient.ListInboundDomains(ctx, connect.NewRequest(&corev1.ListInboundDomainsRequest{
 			Shard: shard, Page: &corev1.PageRequest{PageSize: 1},
 		}))
 		if err != nil {
@@ -108,13 +108,13 @@ func attachments(ctx context.Context, cfg *Config) (attach.Store, error) {
 	if cfg.Attachments != attach.DriverS3 {
 		return attach.None{}, nil
 	}
-	s, err := attach.NewS3(ctx, attach.S3Config{
+	store, err := attach.NewS3(ctx, attach.S3Config{
 		Endpoint: cfg.S3Endpoint, Region: cfg.S3Region, Bucket: cfg.S3Bucket, PathStyle: cfg.S3PathStyle,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("CONCORD_INBOX_ATTACHMENTS: %w", err)
 	}
-	return s, nil
+	return store, nil
 }
 
 // Parts are the components Setup wires; Build returns them so tests can
@@ -131,11 +131,11 @@ type Parts struct {
 // Build constructs the components of cfg's role from cfg, the core
 // clients and a mail store (unused, and may be nil, for the hook role).
 // It opens no connection.
-func Build(ctx context.Context, cfg *Config, c Clients, store mailstore.Store, d service.Deps) (Parts, error) {
-	meter := d.Telemetry.Meter(instrumentation)
+func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.Store, deps service.Deps) (Parts, error) {
+	meter := deps.Telemetry.Meter(instrumentation)
 	var parts Parts
 	if cfg.Hooks() {
-		att, err := attachments(ctx, cfg)
+		attachmentStore, err := attachments(ctx, cfg)
 		if err != nil {
 			return Parts{}, err
 		}
@@ -144,24 +144,24 @@ func Build(ctx context.Context, cfg *Config, c Clients, store mailstore.Store, d
 			Policy: netguard.Policy{AllowPrivate: cfg.RouteAllowPrivate}, AllowHTTP: cfg.RouteAllowPrivate, Timeout: cfg.RouteTimeout,
 		})
 		parts.Hook, err = hook.New(hook.Options{
-			Resolver: c.Sync, Ingester: c.Ingest, Scanner: parts.Scanner, Poster: poster, Attachments: att,
+			Resolver: clients.Sync, Ingester: clients.Ingest, Scanner: parts.Scanner, Poster: poster, Attachments: attachmentStore,
 			Secret: cfg.HookSecret, PreviousSecret: cfg.HookSecretPrevious,
 			ReportAddresses: reports.NewAddresses(cfg.ReportDomains), MaxMessageBytes: cfg.MaxMessageBytes,
-			VirusAction: cfg.VirusAction, Logger: d.Logger, Meter: meter,
+			VirusAction: cfg.VirusAction, Logger: deps.Logger, Meter: meter,
 		})
 		if err != nil {
 			return Parts{}, fmt.Errorf("inbox: %w", err)
 		}
 	}
 	if cfg.Reconciles() {
-		r, err := reconcile.New(reconcile.Options{
-			Sync: c.Sync, Store: store, Shard: cfg.Shard, Interval: cfg.ReconcileInterval,
-			Concurrency: cfg.ReconcileConcurrency, MaxDeletes: cfg.ReconcileMaxDeletes, Logger: d.Logger, Meter: meter,
+		reconciler, err := reconcile.New(reconcile.Options{
+			Sync: clients.Sync, Store: store, Shard: cfg.Shard, Interval: cfg.ReconcileInterval,
+			Concurrency: cfg.ReconcileConcurrency, MaxDeletes: cfg.ReconcileMaxDeletes, Logger: deps.Logger, Meter: meter,
 		})
 		if err != nil {
 			return Parts{}, fmt.Errorf("inbox: %w", err)
 		}
-		parts.Reconciler = r
+		parts.Reconciler = reconciler
 	}
 	return parts, nil
 }
@@ -173,8 +173,8 @@ func Build(ctx context.Context, cfg *Config, c Clients, store mailstore.Store, d
 // the MTA hook on the public listener at hook.Path, which otherwise
 // answers 404 to everything.
 func Setup(cfg Config) service.Setup {
-	return func(ctx context.Context, d service.Deps) (http.Handler, error) {
-		otel, err := d.Telemetry.ConnectClientInterceptor()
+	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
+		otel, err := deps.Telemetry.ConnectClientInterceptor()
 		if err != nil {
 			return nil, fmt.Errorf("inbox: %w", err)
 		}
@@ -186,24 +186,24 @@ func Setup(cfg Config) service.Setup {
 				return nil, fmt.Errorf("CONCORD_STALWART_URL: %w", err)
 			}
 		}
-		parts, err := Build(ctx, &cfg, clients, store, d)
+		parts, err := Build(ctx, &cfg, clients, store, deps)
 		if err != nil {
 			return nil, err
 		}
-		if err := d.Health.Register("core", coreReady(clients.Sync, cfg.Shard)); err != nil {
+		if err := deps.Health.Register("core", coreReady(clients.Sync, cfg.Shard)); err != nil {
 			return nil, fmt.Errorf("inbox: register readiness: %w", err)
 		}
 		mux := http.NewServeMux()
 		if parts.Hook != nil {
-			if err := d.Health.RegisterAdvisory("clamd", parts.Scanner.Ping); err != nil {
+			if err := deps.Health.RegisterAdvisory("clamd", parts.Scanner.Ping); err != nil {
 				return nil, fmt.Errorf("inbox: register readiness: %w", err)
 			}
 			mux.Handle("POST "+hook.Path, parts.Hook)
 		}
 		if parts.Reconciler != nil {
-			d.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Reconciler.Run))
+			deps.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Reconciler.Run))
 		}
-		d.Logger.InfoContext(ctx, "inbox ready", "role", cfg.Role, "shard", cfg.Shard)
+		deps.Logger.InfoContext(ctx, "inbox ready", "role", cfg.Role, "shard", cfg.Shard)
 		return mux, nil
 	}
 }
@@ -214,15 +214,15 @@ func startLoop(ctx context.Context, loop func(context.Context)) func(context.Con
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { loop(ctx) })
-	return func(sctx context.Context) error {
+	return func(shutdownCtx context.Context) error {
 		cancel()
 		done := make(chan struct{})
 		go func() { wg.Wait(); close(done) }()
 		select {
 		case <-done:
 			return nil
-		case <-sctx.Done():
-			return fmt.Errorf("inbox: reconciler did not stop: %w", sctx.Err())
+		case <-shutdownCtx.Done():
+			return fmt.Errorf("inbox: reconciler did not stop: %w", shutdownCtx.Err())
 		}
 	}
 }

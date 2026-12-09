@@ -101,20 +101,20 @@ type Policy struct {
 }
 
 // Check returns nil when p allows a, otherwise a *BlockedError.
-func (p Policy) Check(a netip.Addr) error {
-	if !a.IsValid() {
-		return &BlockedError{Addr: a, Range: "invalid address"}
+func (p Policy) Check(addr netip.Addr) error {
+	if !addr.IsValid() {
+		return &BlockedError{Addr: addr, Range: "invalid address"}
 	}
-	a = a.WithZone("")
-	if a.Is4In6() {
-		a = a.Unmap()
+	addr = addr.WithZone("")
+	if addr.Is4In6() {
+		addr = addr.Unmap()
 	}
 	for _, b := range blocked {
-		if b.prefix.Contains(a) {
+		if b.prefix.Contains(addr) {
 			if p.AllowPrivate && b.dev {
 				return nil
 			}
-			return &BlockedError{Addr: a, Range: b.name}
+			return &BlockedError{Addr: addr, Range: b.name}
 		}
 	}
 	return nil

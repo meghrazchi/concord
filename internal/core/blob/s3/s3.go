@@ -307,7 +307,7 @@ func ObjectKey(orgID model.OrgID, key string) string {
 }
 
 // Put implements ports.BlobStore.
-func (s *Store) Put(ctx context.Context, orgID model.OrgID, key string, r io.Reader, maxBytes int64) (n int64, err error) {
+func (s *Store) Put(ctx context.Context, orgID model.OrgID, key string, content io.Reader, maxBytes int64) (n int64, err error) {
 	defer func(start time.Time) { s.observe(ctx, "put", start, err) }(s.now())
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("blob s3: %w", err)
@@ -324,7 +324,7 @@ func (s *Store) Put(ctx context.Context, orgID model.OrgID, key string, r io.Rea
 	if err := blobmemory.ValidateKey(key); err != nil {
 		return 0, err //nolint:wrapcheck // a *model.ValidationError
 	}
-	sealed, n, err := envelope.Seal(ctx, s.keys, orgID, key, r, maxBytes)
+	sealed, n, err := envelope.Seal(ctx, s.keys, orgID, key, content, maxBytes)
 	if err != nil {
 		return 0, err //nolint:wrapcheck // the envelope's errors are already classified
 	}
@@ -495,19 +495,19 @@ func status(err error) int {
 
 // mapErr classifies an SDK error after its retries. ctx is the caller's
 // context. The SDK's own text (URLs, bucket, key, request IDs) is dropped.
-func (s *Store) mapErr(ctx context.Context, op string, err error) error {
+func (s *Store) mapErr(ctx context.Context, operation string, err error) error {
 	if ctx.Err() != nil {
-		return fmt.Errorf("blob s3: %s: %w", op, ctx.Err())
+		return fmt.Errorf("blob s3: %s: %w", operation, ctx.Err())
 	}
 	switch st := status(err); {
 	case st == http.StatusNotFound:
-		return fmt.Errorf("blob s3: %s: %w", op, model.ErrNotFound)
+		return fmt.Errorf("blob s3: %s: %w", operation, model.ErrNotFound)
 	case st == 0, st == http.StatusRequestTimeout, st == http.StatusTooManyRequests, st >= 500:
-		return fmt.Errorf("blob s3: %s: %w: %s", op, model.ErrUnavailable, describe(err))
+		return fmt.Errorf("blob s3: %s: %w: %s", operation, model.ErrUnavailable, describe(err))
 	default:
 		// 400/403 and the like: misconfiguration (credentials, bucket
 		// policy, SSE settings), not a transient failure.
-		return fmt.Errorf("blob s3: %s: %s", op, describe(err))
+		return fmt.Errorf("blob s3: %s: %s", operation, describe(err))
 	}
 }
 

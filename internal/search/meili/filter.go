@@ -52,75 +52,75 @@ func ScopeFilter(s search.Scope) string {
 // every value is a typed, validated value of the tree, quoted by quote or
 // printed as a number.
 func compileFilter(n query.Node) (string, error) {
-	switch x := n.(type) {
+	switch typedNode := n.(type) {
 	case query.And:
-		return compileGroup(x.Nodes, " AND ")
+		return compileGroup(typedNode.Nodes, " AND ")
 	case query.Or:
-		return compileGroup(x.Nodes, " OR ")
+		return compileGroup(typedNode.Nodes, " OR ")
 	case query.Not:
-		inner, err := compileFilter(x.Node)
+		inner, err := compileFilter(typedNode.Node)
 		if err != nil {
 			return "", err
 		}
 		return "NOT (" + inner + ")", nil
 	case query.Party:
-		return compileParty(x)
+		return compileParty(typedNode)
 	case query.Subject:
-		words := x.Words()
+		words := typedNode.Words()
 		if len(words) == 0 {
 			return "", errUncompilable
 		}
 		return allOf(search.AttrSubjectTerms, words), nil
 	case query.Attachment:
-		if x.Type == "" {
+		if typedNode.Type == "" {
 			return search.AttrHasAttachment + " = true", nil
 		}
-		return search.AttrAttachmentTypes + " = " + quote(x.Type), nil
+		return search.AttrAttachmentTypes + " = " + quote(typedNode.Type), nil
 	case query.Folder:
-		return search.AttrFolder + " = " + quote(x.Name), nil
+		return search.AttrFolder + " = " + quote(typedNode.Name), nil
 	case query.Tag:
-		return search.AttrTags + " = " + quote(x.Name), nil
+		return search.AttrTags + " = " + quote(typedNode.Name), nil
 	default:
 		return compileComparison(n)
 	}
 }
 
-func compileParty(x query.Party) (string, error) {
+func compileParty(party query.Party) (string, error) {
 	addresses, domains, terms := search.AttrFromAddress, search.AttrFromDomains, search.AttrFromTerms
-	if x.Role == query.To {
+	if party.Role == query.To {
 		addresses, domains, terms = search.AttrToAddresses, search.AttrToDomains, search.AttrToTerms
 	}
-	if x.Exact() {
-		return addresses + " = " + quote(x.Value), nil
+	if party.Exact() {
+		return addresses + " = " + quote(party.Value), nil
 	}
-	words := x.Words()
+	words := party.Words()
 	if len(words) == 0 {
 		return "", errUncompilable
 	}
-	return "(" + domains + " = " + quote(x.Value) + " OR " + allOf(terms, words) + ")", nil
+	return "(" + domains + " = " + quote(party.Value) + " OR " + allOf(terms, words) + ")", nil
 }
 
 // compileComparison compiles flags, dates and sizes: booleans and numbers.
 func compileComparison(n query.Node) (string, error) {
-	switch x := n.(type) {
+	switch typedNode := n.(type) {
 	case query.Flag:
 		attr := search.AttrUnread
-		if x.Kind == query.Starred {
+		if typedNode.Kind == query.Starred {
 			attr = search.AttrStarred
 		}
-		return attr + " = " + strconv.FormatBool(x.Value), nil
+		return attr + " = " + strconv.FormatBool(typedNode.Value), nil
 	case query.Date:
 		op := " >= "
-		if x.Before {
+		if typedNode.Before {
 			op = " < "
 		}
-		return search.AttrReceivedAt + op + strconv.FormatInt(x.Day.Unix(), 10), nil
+		return search.AttrReceivedAt + op + strconv.FormatInt(typedNode.Day.Unix(), 10), nil
 	case query.Size:
 		op := " < "
-		if x.Larger {
+		if typedNode.Larger {
 			op = " > "
 		}
-		return search.AttrSizeBytes + op + strconv.FormatInt(x.Bytes, 10), nil
+		return search.AttrSizeBytes + op + strconv.FormatInt(typedNode.Bytes, 10), nil
 	default:
 		return "", fmt.Errorf("%w: %T", errUncompilable, n)
 	}

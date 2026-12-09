@@ -44,27 +44,27 @@ func (h *ReputationHandler) GetReputation(ctx context.Context,
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	r, err := h.uc.Status(ctx, p)
+	status, err := h.uc.Status(ctx, p)
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	th := r.Thresholds
+	thresholds := status.Thresholds
 	out := &corev1.GetReputationResponse{
-		Breakers:    make([]*corev1.Breaker, len(r.Subjects)),
-		Volume:      breakerToProto(r.Volume, "", model.OutcomeCounts{}, model.OutcomeCounts{}),
-		HourVolume:  r.HourVolume,
-		VolumeLimit: r.VolumeLimit,
+		Breakers:    make([]*corev1.Breaker, len(status.Subjects)),
+		Volume:      breakerToProto(status.Volume, "", model.OutcomeCounts{}, model.OutcomeCounts{}),
+		HourVolume:  status.HourVolume,
+		VolumeLimit: status.VolumeLimit,
 		Thresholds: &corev1.ReputationThresholds{
-			ShortWindow: durationpb.New(th.ShortWindow), LongWindow: durationpb.New(th.LongWindow),
-			BounceWarnRate: th.BounceWarn, BounceTripRate: th.BounceTrip,
-			ComplaintWarnRate: th.ComplaintWarn, ComplaintTripRate: th.ComplaintTrip,
-			MinAttempts: th.MinAttempts, MinDelivered: th.MinDelivered,
-			HalfOpenHourlyLimit: int32(min(th.HalfOpenHourlyLimit, 1<<30)), //nolint:gosec // bounded above
+			ShortWindow: durationpb.New(thresholds.ShortWindow), LongWindow: durationpb.New(thresholds.LongWindow),
+			BounceWarnRate: thresholds.BounceWarn, BounceTripRate: thresholds.BounceTrip,
+			ComplaintWarnRate: thresholds.ComplaintWarn, ComplaintTripRate: thresholds.ComplaintTrip,
+			MinAttempts: thresholds.MinAttempts, MinDelivered: thresholds.MinDelivered,
+			HalfOpenHourlyLimit: int32(min(thresholds.HalfOpenHourlyLimit, 1<<30)), //nolint:gosec // bounded above
 		},
-		ComputeTime: timestamppb.New(r.At),
+		ComputeTime: timestamppb.New(status.At),
 	}
-	for i := range r.Subjects {
-		st := &r.Subjects[i]
+	for i := range status.Subjects {
+		st := &status.Subjects[i]
 		out.Breakers[i] = breakerToProto(st.Breaker, st.DomainName, st.Short, st.Long)
 	}
 	return connect.NewResponse(out), nil

@@ -105,12 +105,12 @@ func New(secrets ...[]byte) (*Codec, error) {
 	if len(secrets) == 0 {
 		return nil, model.Invalid("unsubscribe_secrets", "at least one secret is required")
 	}
-	c := &Codec{keys: make([]key, 0, len(secrets))}
-	for _, s := range secrets {
-		if len(s) < MinSecretBytes {
+	codec := &Codec{keys: make([]key, 0, len(secrets))}
+	for _, secret := range secrets {
+		if len(secret) < MinSecretBytes {
 			return nil, model.Invalid("unsubscribe_secrets", "every secret must be at least 32 bytes")
 		}
-		block, err := aes.NewCipher(derive(s, "enc"))
+		block, err := aes.NewCipher(derive(secret, "enc"))
 		if err != nil {
 			return nil, fmt.Errorf("unsubscribe: cipher: %w", err)
 		}
@@ -118,9 +118,9 @@ func New(secrets ...[]byte) (*Codec, error) {
 		if err != nil {
 			return nil, fmt.Errorf("unsubscribe: gcm: %w", err)
 		}
-		c.keys = append(c.keys, key{aead: aead, iv: derive(s, "iv")})
+		codec.keys = append(codec.keys, key{aead: aead, iv: derive(secret, "iv")})
 	}
-	return c, nil
+	return codec, nil
 }
 
 // ParseSecrets splits a comma-separated keyring
@@ -151,26 +151,26 @@ func additionalData() []byte { return append([]byte{version}, label...) }
 // Encode returns the token of t. Errors: model.ErrInvalid for a malformed
 // organization or message ID, a recipient position outside [0,
 // MaxRecipients) or a stream that is not transactional or marketing.
-func (c *Codec) Encode(t Token) (string, error) {
-	org, err := t.OrgID.UUID()
+func (c *Codec) Encode(token Token) (string, error) {
+	org, err := token.OrgID.UUID()
 	if err != nil {
 		return "", err //nolint:wrapcheck // already a model validation error
 	}
-	msg, err := t.MessageID.UUID()
+	msg, err := token.MessageID.UUID()
 	if err != nil {
 		return "", err //nolint:wrapcheck // already a model validation error
 	}
-	if t.Recipient < 0 || t.Recipient >= MaxRecipients {
+	if token.Recipient < 0 || token.Recipient >= MaxRecipients {
 		return "", model.Invalid("recipient", "position out of range")
 	}
-	sc, ok := streamCode(t.Stream)
+	sc, ok := streamCode(token.Stream)
 	if !ok {
 		return "", model.Invalid("stream", "must be transactional or marketing")
 	}
 	payload := make([]byte, 0, payloadBytes)
 	payload = append(payload, org[:]...)
 	payload = append(payload, msg[:]...)
-	payload = append(payload, byte(t.Recipient), sc)
+	payload = append(payload, byte(token.Recipient), sc)
 
 	k := c.keys[0]
 	h := hmac.New(sha256.New, k.iv)

@@ -143,15 +143,15 @@ type Dispatcher struct {
 var _ ports.Dispatcher = (*Dispatcher)(nil)
 
 // New validates deps and returns the dispatcher.
-func New(d Deps) (*Dispatcher, error) {
-	if d.Messages == nil || d.Domains == nil || d.Credentials == nil || d.Suppressions == nil ||
-		d.Blobs == nil || d.Signer == nil || d.Transport == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
+func New(deps Deps) (*Dispatcher, error) {
+	if deps.Messages == nil || deps.Domains == nil || deps.Credentials == nil || deps.Suppressions == nil ||
+		deps.Blobs == nil || deps.Signer == nil || deps.Transport == nil || deps.IDs == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("delivery: every dependency is required")
 	}
-	if d.MaxMessageBytes <= 0 {
-		d.MaxMessageBytes = 26214400
+	if deps.MaxMessageBytes <= 0 {
+		deps.MaxMessageBytes = 26214400
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("delivery")
 	}
@@ -162,7 +162,7 @@ func New(d Deps) (*Dispatcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("delivery: metrics: %w", err)
 	}
-	return &Dispatcher{d: d, e2e: e2e}, nil
+	return &Dispatcher{d: deps, e2e: e2e}, nil
 }
 
 // pending returns the recipients still waiting for delivery.
@@ -203,33 +203,33 @@ func (d *Dispatcher) Dispatch(ctx context.Context, orgID model.OrgID, id model.M
 // event per outcome; it returns the recorded events (none when nothing was
 // pending).
 func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.MessageID) ([]model.Event, error) {
-	m, err := d.d.Messages.GetMessage(ctx, orgID, id)
+	message, err := d.d.Messages.GetMessage(ctx, orgID, id)
 	if err != nil {
 		return nil, fmt.Errorf("delivery: loading message: %w", err)
 	}
-	to := pending(&m)
-	if len(to) == 0 {
+	recipients := pending(&message)
+	if len(recipients) == 0 {
 		return nil, nil
 	}
 	// A message submitted without a credential (an OAuth access token, or
 	// the platform's identity mail) is live: only sandbox keys make
 	// sandbox messages.
 	cred := model.Credential{Kind: model.CredentialLive}
-	if m.CredentialID != "" {
-		if cred, err = d.d.Credentials.GetCredential(ctx, orgID, m.CredentialID); err != nil {
+	if message.CredentialID != "" {
+		if cred, err = d.d.Credentials.GetCredential(ctx, orgID, message.CredentialID); err != nil {
 			return nil, fmt.Errorf("delivery: loading credential: %w", err)
 		}
 	}
-	content, err := d.load(ctx, &m)
+	content, err := d.load(ctx, &message)
 	if err != nil {
 		return nil, err
 	}
-	domain, err := d.d.Domains.GetDomain(ctx, m.OrgID, m.DomainID)
+	domain, err := d.d.Domains.GetDomain(ctx, message.OrgID, message.DomainID)
 	if err != nil {
 		return nil, fmt.Errorf("delivery: loading domain: %w", err)
 	}
 	sandbox := cred.Kind == model.CredentialTest
-	events, err := d.send(ctx, &m, domain, content, to, sandbox)
+	events, err := d.send(ctx, &message, domain, content, recipients, sandbox)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +239,7 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 		return nil, fmt.Errorf("delivery: appending events: %w", err)
 	}
 	if !sandbox {
-		d.observeHandoff(ctx, &m, events)
+		d.observeHandoff(ctx, &message, events)
 	}
 	return events, nil
 }
@@ -249,18 +249,18 @@ func (d *Dispatcher) attempt(ctx context.Context, orgID model.OrgID, id model.Me
 // the transactional end-to-end SLO, SECURITY_AND_OBSERVABILITY.md Part IV).
 // A message any recipient of which a receiving server deferred before is
 // not measured: its time is the remote retry schedule, not Concord's.
-func (d *Dispatcher) observeHandoff(ctx context.Context, m *model.Message, events []model.Event) {
-	if m.Stream != model.StreamTransactional || m.CreatedAt.IsZero() {
+func (d *Dispatcher) observeHandoff(ctx context.Context, message *model.Message, events []model.Event) {
+	if message.Stream != model.StreamTransactional || message.CreatedAt.IsZero() {
 		return
 	}
-	for _, r := range m.Recipients {
+	for _, r := range message.Recipients {
 		if r.Status == model.RecipientDeferred {
 			return
 		}
 	}
 	for i := range events {
 		if events[i].Type == model.EventSent || events[i].Type == model.EventDelivered {
-			d.e2e.Record(ctx, max(d.d.Clock.Now().Sub(m.CreatedAt), 0).Seconds())
+			d.e2e.Record(ctx, max(d.d.Clock.Now().Sub(message.CreatedAt), 0).Seconds())
 			return
 		}
 	}
@@ -270,26 +270,26 @@ func (d *Dispatcher) observeHandoff(ctx context.Context, m *model.Message, event
 // event per outcome. Marketing mail without its own List-Unsubscribe is
 // sent per recipient, each copy with its own one-click headers; sandbox
 // mail is only signed and simulated.
-func (d *Dispatcher) send(ctx context.Context, m *model.Message, domain model.Domain, content []byte,
-	to []string, sandbox bool,
+func (d *Dispatcher) send(ctx context.Context, message *model.Message, domain model.Domain, content []byte,
+	recipients []string, sandbox bool,
 ) ([]model.Event, error) {
 	switch {
-	case !sandbox && m.Stream == model.StreamMarketing && !unsubscribe.HasListUnsubscribe(content):
+	case !sandbox && message.Stream == model.StreamMarketing && !unsubscribe.HasListUnsubscribe(content):
 		if d.d.Unsubscribe == nil {
 			return nil, ErrNoUnsubscribe
 		}
-		return d.liveEach(ctx, m, domain, content)
+		return d.liveEach(ctx, message, domain, content)
 	case sandbox:
-		if _, err := d.sign(ctx, m, domain, content, true); err != nil {
+		if _, err := d.sign(ctx, message, domain, content, true); err != nil {
 			return nil, err
 		}
-		return d.sandbox(ctx, m, to)
+		return d.sandbox(ctx, message, recipients)
 	default:
-		signed, err := d.sign(ctx, m, domain, content, false)
+		signed, err := d.sign(ctx, message, domain, content, false)
 		if err != nil {
 			return nil, err
 		}
-		return d.live(ctx, m, domain.Name, signed)
+		return d.live(ctx, message, domain.Name, signed)
 	}
 }
 
@@ -348,7 +348,7 @@ func (d *Dispatcher) load(ctx context.Context, m *model.Message) ([]byte, error)
 		}
 		return nil, fmt.Errorf("delivery: message has no content: %w", model.ErrNotFound)
 	}
-	rc, err := d.d.Blobs.Get(ctx, m.OrgID, m.BlobKey)
+	blob, err := d.d.Blobs.Get(ctx, m.OrgID, m.BlobKey)
 	if errors.Is(err, model.ErrNotFound) {
 		return nil, ErrContentExpired
 	}
@@ -356,11 +356,11 @@ func (d *Dispatcher) load(ctx context.Context, m *model.Message) ([]byte, error)
 		return nil, fmt.Errorf("delivery: opening content: %w", err)
 	}
 	defer func() {
-		if cerr := rc.Close(); cerr != nil {
+		if cerr := blob.Close(); cerr != nil {
 			d.d.Logger.DebugContext(ctx, "closing message content failed", "error", cerr)
 		}
 	}()
-	b, err := io.ReadAll(io.LimitReader(rc, d.d.MaxMessageBytes+1))
+	b, err := io.ReadAll(io.LimitReader(blob, d.d.MaxMessageBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("delivery: reading content: %w: %w", model.ErrUnavailable, err)
 	}
@@ -418,8 +418,8 @@ func (d *Dispatcher) envelope(ctx context.Context, m *model.Message, domain stri
 	return env, nil
 }
 
-func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, msg []byte) ([]model.Event, error) {
-	env, err := d.envelope(ctx, m, domain)
+func (d *Dispatcher) live(ctx context.Context, message *model.Message, domain string, msg []byte) ([]model.Event, error) {
+	env, err := d.envelope(ctx, message, domain)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +429,7 @@ func (d *Dispatcher) live(ctx context.Context, m *model.Message, domain string, 
 	if err != nil {
 		return nil, fmt.Errorf("delivery: transport: %w", err)
 	}
-	return d.record(ctx, m, results)
+	return d.record(ctx, message, results)
 }
 
 // transportDeferredDetail is the detail of the deferral recorded for the
@@ -443,8 +443,8 @@ const transportDeferredDetail = "transport unavailable; retrying"
 // transport or signing failure before the first send fails the attempt
 // like live; after it, the recipients already sent are recorded and the
 // rest are deferred, so a retry never sends a copy twice.
-func (d *Dispatcher) liveEach(ctx context.Context, m *model.Message, domain model.Domain, content []byte) ([]model.Event, error) {
-	env, err := d.envelope(ctx, m, domain.Name)
+func (d *Dispatcher) liveEach(ctx context.Context, message *model.Message, domain model.Domain, content []byte) ([]model.Event, error) {
+	env, err := d.envelope(ctx, message, domain.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -453,12 +453,12 @@ func (d *Dispatcher) liveEach(ctx context.Context, m *model.Message, domain mode
 	results := make([]transport.Result, 0, len(env.To))
 	for i := range env.To {
 		msg, err := d.d.Unsubscribe.Prepend(content, unsubscribe.Token{
-			OrgID: m.OrgID, MessageID: m.ID, Recipient: env.Positions[i], Stream: m.Stream,
+			OrgID: message.OrgID, MessageID: message.ID, Recipient: env.Positions[i], Stream: message.Stream,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("delivery: unsubscribe headers: %w", err)
 		}
-		signed, err := d.sign(ctx, m, domain, msg, false)
+		signed, err := d.sign(ctx, message, domain, msg, false)
 		if err == nil {
 			one := env
 			one.To, one.Positions = env.To[i:i+1], env.Positions[i:i+1]
@@ -473,30 +473,30 @@ func (d *Dispatcher) liveEach(ctx context.Context, m *model.Message, domain mode
 			return nil, err
 		}
 		d.d.Logger.WarnContext(ctx, "per-recipient delivery interrupted; deferring the rest",
-			"message_id", string(m.ID), "sent", i, "error", err)
+			"message_id", string(message.ID), "sent", i, "error", err)
 		for _, rest := range env.To[i:] {
 			results = append(results, transport.Result{Recipient: rest, Outcome: transport.OutcomeDeferred, Detail: transportDeferredDetail})
 		}
 		break
 	}
-	return d.record(ctx, m, results)
+	return d.record(ctx, message, results)
 }
 
 // record turns transport results into events and suppresses hard bounces.
-func (d *Dispatcher) record(ctx context.Context, m *model.Message, results []transport.Result) ([]model.Event, error) {
+func (d *Dispatcher) record(ctx context.Context, message *model.Message, results []transport.Result) ([]model.Event, error) {
 	ctx, cancel := recordContext(ctx)
 	defer cancel()
 	now := d.d.Clock.Now()
 	events := make([]model.Event, 0, len(results))
 	for _, r := range results {
 		detail := strings.TrimSpace(r.Enhanced + " " + r.Detail)
-		e, err := d.event(m, outcomeEvent[r.Outcome], r.Recipient, r.Code, detail, now)
+		e, err := d.event(message, outcomeEvent[r.Outcome], r.Recipient, r.Code, detail, now)
 		if err != nil {
 			return nil, err
 		}
 		events = append(events, e)
 		if r.HardBounce() {
-			d.suppress(ctx, m.OrgID, r.Recipient, "hard bounce "+r.Enhanced, now)
+			d.suppress(ctx, message.OrgID, r.Recipient, "hard bounce "+r.Enhanced, now)
 		}
 	}
 	return events, nil
@@ -533,7 +533,7 @@ var sandboxScript = map[string][]sandboxStep{
 
 var sandboxDelivered = []sandboxStep{{model.EventDelivered, 250, "2.0.0 sandbox: delivered"}}
 
-func (d *Dispatcher) sandbox(ctx context.Context, m *model.Message, to []string) ([]model.Event, error) {
+func (d *Dispatcher) sandbox(ctx context.Context, message *model.Message, to []string) ([]model.Event, error) {
 	now := d.d.Clock.Now()
 	var events []model.Event
 	for _, rcpt := range to {
@@ -545,14 +545,14 @@ func (d *Dispatcher) sandbox(ctx context.Context, m *model.Message, to []string)
 			}
 		}
 		for i, st := range steps {
-			e, err := d.event(m, st.typ, rcpt, st.code, st.detail, now.Add(time.Duration(i)*time.Millisecond))
+			e, err := d.event(message, st.typ, rcpt, st.code, st.detail, now.Add(time.Duration(i)*time.Millisecond))
 			if err != nil {
 				return nil, err
 			}
 			events = append(events, e)
 		}
 		if domain == SandboxDomain && local == "bounce" {
-			d.suppress(ctx, m.OrgID, rcpt, "sandbox", now)
+			d.suppress(ctx, message.OrgID, rcpt, "sandbox", now)
 		}
 	}
 	return events, nil

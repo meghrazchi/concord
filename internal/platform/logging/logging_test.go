@@ -61,11 +61,11 @@ func TestRedaction(t *testing.T) {
 	var buf bytes.Buffer
 	l := logging.New(&buf, logging.Options{Level: slog.LevelDebug})
 	// Attributes are built explicitly to exercise groups and LogValuers.
-	h := l.Handler().
+	handler := l.Handler().
 		WithAttrs([]slog.Attr{slog.String("api_key", "concord_live_x"), slog.String("org_id", "org_1")}).
 		WithGroup("req")
-	r := slog.NewRecord(time.Now(), slog.LevelInfo, "call", 0)
-	r.AddAttrs(
+	record := slog.NewRecord(time.Now(), slog.LevelInfo, "call", 0)
+	record.AddAttrs(
 		slog.String("authorization", "Bearer abc"),
 		slog.String("password", "p"),
 		slog.String("secret", "s"),
@@ -85,7 +85,7 @@ func TestRedaction(t *testing.T) {
 		slog.Int("count", 3),
 		slog.Duration("elapsed", time.Second),
 	)
-	require.NoError(t, h.Handle(t.Context(), r))
+	require.NoError(t, handler.Handle(t.Context(), record))
 
 	out := buf.String()
 	for _, leaked := range []string{"concord_live_x", "Bearer abc", "hunter2", "<p>", "c=1", `"Hi"`} {
@@ -146,20 +146,20 @@ func TestIsSensitiveKey(t *testing.T) {
 func TestTraceCorrelation(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	l := logging.New(&buf, logging.Options{Level: slog.LevelInfo})
+	logger := logging.New(&buf, logging.Options{Level: slog.LevelInfo})
 	tid, err := trace.TraceIDFromHex("0102030405060708090a0b0c0d0e0f10")
 	require.NoError(t, err)
 	sid, err := trace.SpanIDFromHex("0102030405060708")
 	require.NoError(t, err)
 	sc := trace.NewSpanContext(trace.SpanContextConfig{TraceID: tid, SpanID: sid, TraceFlags: trace.FlagsSampled})
 	ctx := trace.ContextWithSpanContext(context.Background(), sc)
-	l.InfoContext(ctx, "traced")
+	logger.InfoContext(ctx, "traced")
 	m := decode(t, &buf)
 	assert.Equal(t, "0102030405060708090a0b0c0d0e0f10", m["trace_id"])
 	assert.Equal(t, "0102030405060708", m["span_id"])
 
 	buf.Reset()
-	l.InfoContext(t.Context(), "untraced")
+	logger.InfoContext(t.Context(), "untraced")
 	assert.NotContains(t, decode(t, &buf), "trace_id")
 }
 
@@ -235,12 +235,12 @@ type unmarshalable struct {
 
 func TestRedactionOfAnyValues(t *testing.T) {
 	t.Parallel()
-	h := http.Header{}
-	h.Set("Authorization", "Bearer "+secretMarker)
-	h.Set("Cookie", "sid="+secretMarker)
-	h.Set("X-Api-Key", secretMarker)
-	h.Set("Content-Type", "application/json")
-	ph := http.Header{"Proxy-Authorization": {"Basic " + secretMarker}, "Accept": {"*/*"}}
+	header := http.Header{}
+	header.Set("Authorization", "Bearer "+secretMarker)
+	header.Set("Cookie", "sid="+secretMarker)
+	header.Set("X-Api-Key", secretMarker)
+	header.Set("Content-Type", "application/json")
+	proxyHeader := http.Header{"Proxy-Authorization": {"Basic " + secretMarker}, "Accept": {"*/*"}}
 	var nilHeader *http.Header
 	var nilProto *corev1.SendMessageRequest
 
@@ -250,11 +250,11 @@ func TestRedactionOfAnyValues(t *testing.T) {
 		value any
 		want  any // decoded with json.Decoder.UseNumber
 	}{
-		{"http.Header", h, map[string]any{
+		{"http.Header", header, map[string]any{
 			"Authorization": []any{logging.Redacted}, "Cookie": []any{logging.Redacted},
 			"X-Api-Key": []any{logging.Redacted}, "Content-Type": []any{"application/json"},
 		}},
-		{"*http.Header", &ph, map[string]any{"Proxy-Authorization": []any{logging.Redacted}, "Accept": []any{"*/*"}}},
+		{"*http.Header", &proxyHeader, map[string]any{"Proxy-Authorization": []any{logging.Redacted}, "Accept": []any{"*/*"}}},
 		{"nil *http.Header", nilHeader, nil},
 		{"proto message", &corev1.SendMessageRequest{
 			From: "Sender <" + addrMarker + ">", To: []string{addrMarker},

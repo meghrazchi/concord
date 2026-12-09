@@ -65,13 +65,13 @@ type Header struct {
 // ignored for forward compatibility. It returns ErrMalformedHeader (wrapped
 // with detail) for anything else, and never panics.
 func ParseHeader(header string) (Header, error) {
-	var h Header
+	var parsed Header
 	header = strings.TrimSpace(header)
 	if header == "" {
-		return h, ErrMissingHeader
+		return parsed, ErrMissingHeader
 	}
 	if len(header) > maxHeaderLen {
-		return h, wrapMalformed("header too long")
+		return parsed, wrapMalformed("header too long")
 	}
 	haveT := false
 	for part := range strings.SplitSeq(header, ",") {
@@ -79,17 +79,17 @@ func ParseHeader(header string) (Header, error) {
 		if !ok {
 			return Header{}, wrapMalformed("element without '='")
 		}
-		if err := h.add(key, val, &haveT); err != nil {
+		if err := parsed.add(key, val, &haveT); err != nil {
 			return Header{}, err
 		}
 	}
 	if !haveT {
 		return Header{}, wrapMalformed("missing timestamp")
 	}
-	if len(h.Signatures) == 0 {
+	if len(parsed.Signatures) == 0 {
 		return Header{}, wrapMalformed("missing v1 signature")
 	}
-	return h, nil
+	return parsed, nil
 }
 
 // add records one key=value element of the header.
@@ -153,24 +153,24 @@ func Verify(secret []byte, header string, body []byte, now time.Time, tolerance 
 	if len(secret) == 0 {
 		return ErrNoSecret
 	}
-	h, err := ParseHeader(header)
+	parsed, err := ParseHeader(header)
 	if err != nil {
 		return err
 	}
 	if tolerance <= 0 {
 		tolerance = DefaultTolerance
 	}
-	signed := time.Unix(h.Timestamp, 0)
+	signed := time.Unix(parsed.Timestamp, 0)
 	switch {
 	case now.Sub(signed) > tolerance:
 		return ErrTimestampExpired
 	case signed.Sub(now) > tolerance:
 		return ErrTimestampFuture
 	}
-	want := mac(secret, h.Timestamp, body)
+	want := mac(secret, parsed.Timestamp, body)
 	match := 0
 	// Check every candidate so timing does not reveal which one matched.
-	for _, sig := range h.Signatures {
+	for _, sig := range parsed.Signatures {
 		if hmac.Equal(sig, want) {
 			match = 1
 		}

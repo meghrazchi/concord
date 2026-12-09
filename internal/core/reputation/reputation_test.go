@@ -22,7 +22,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clock"
 )
 
-var t0 = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+var startTime = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 const (
 	orgID model.OrgID    = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2V"
@@ -67,19 +67,19 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{
-		clk: clock.NewManual(t0), rep: repmemory.New(), db: memory.New(), events: &recEvents{},
+	fixture := &fixture{
+		clk: clock.NewManual(startTime), rep: repmemory.New(), db: memory.New(), events: &recEvents{},
 		reader: sdkmetric.NewManualReader(),
 	}
 	ctx := t.Context()
-	require.NoError(t, f.db.CreateOrganization(ctx, model.Organization{
-		ID: orgID, Slug: "acme", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: t0,
+	require.NoError(t, fixture.db.CreateOrganization(ctx, model.Organization{
+		ID: orgID, Slug: "acme", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: startTime,
 	}))
-	require.NoError(t, f.db.CreateDomain(ctx, orgID, model.Domain{
-		ID: domID, OrgID: orgID, Name: "acme.com", Status: model.DomainActive, CreatedAt: t0,
+	require.NoError(t, fixture.db.CreateDomain(ctx, orgID, model.Domain{
+		ID: domID, OrgID: orgID, Name: "acme.com", Status: model.DomainActive, CreatedAt: startTime,
 	}))
-	f.svc = f.service(t)
-	return f
+	fixture.svc = fixture.service(t)
+	return fixture
 }
 
 func (f *fixture) service(t *testing.T) *reputation.Service {
@@ -206,22 +206,22 @@ func TestJudgeThresholds(t *testing.T) {
 
 func TestTripAuditsMetersAndPublishes(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.observe(t, bounces(200, 10))
-	b := f.breaker(t, orgSubj())
-	assert.Equal(t, model.BreakerOpen, b.State)
-	assert.Equal(t, t0.Add(time.Hour), b.CooldownUntil)
-	assert.Equal(t, 1, b.Trips)
-	assert.False(t, b.ReviewRequired)
-	assert.True(t, b.Paused(t0))
+	fixture := newFixture(t)
+	fixture.observe(t, bounces(200, 10))
+	breaker := fixture.breaker(t, orgSubj())
+	assert.Equal(t, model.BreakerOpen, breaker.State)
+	assert.Equal(t, startTime.Add(time.Hour), breaker.CooldownUntil)
+	assert.Equal(t, 1, breaker.Trips)
+	assert.False(t, breaker.ReviewRequired)
+	assert.True(t, breaker.Paused(startTime))
 	assert.ElementsMatch(t, []string{
 		"circuit_breaker.organization.tripped/SENDING_PAUSED", "circuit_breaker.domain.tripped/SENDING_PAUSED",
-	}, f.actions(t))
-	require.Len(t, f.events.changes, 2)
-	assert.Equal(t, model.BreakerClosed, f.events.changes[0].From)
+	}, fixture.actions(t))
+	require.Len(t, fixture.events.changes, 2)
+	assert.Equal(t, model.BreakerClosed, fixture.events.changes[0].From)
 
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, f.reader.Collect(t.Context(), &rm))
+	require.NoError(t, fixture.reader.Collect(t.Context(), &rm))
 	seen := map[string]bool{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
@@ -240,8 +240,8 @@ func TestTripAuditsMetersAndPublishes(t *testing.T) {
 	assert.True(t, seen["concord_reputation_outcomes_total"])
 
 	// Results of mail sent before the trip do not move an open breaker.
-	f.observe(t, bounces(200, 100))
-	assert.Equal(t, b.Version, f.breaker(t, orgSubj()).Version)
+	fixture.observe(t, bounces(200, 100))
+	assert.Equal(t, breaker.Version, fixture.breaker(t, orgSubj()).Version)
 }
 
 // histogram returns the data points of the float histogram name.
@@ -263,25 +263,25 @@ func (f *fixture) histogram(t *testing.T, name string) []metricdata.HistogramDat
 
 func TestDomainRatesAreRecordedWithoutTenantLabels(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.observe(t, model.OutcomeCounts{Delivered: 50, Bounced: 1, HardBounced: 1})
-	assert.Empty(t, f.histogram(t, "concord_domain_hard_bounce_ratio_24h"), "below the minimum attempts nothing is recorded")
+	fixture := newFixture(t)
+	fixture.observe(t, model.OutcomeCounts{Delivered: 50, Bounced: 1, HardBounced: 1})
+	assert.Empty(t, fixture.histogram(t, "concord_domain_hard_bounce_ratio_24h"), "below the minimum attempts nothing is recorded")
 
-	f.observe(t, bounces(149, 1)) // 200 attempts, 2 hard bounces in 24 h
-	bounce := f.histogram(t, "concord_domain_hard_bounce_ratio_24h")
+	fixture.observe(t, bounces(149, 1)) // 200 attempts, 2 hard bounces in 24 h
+	bounce := fixture.histogram(t, "concord_domain_hard_bounce_ratio_24h")
 	require.Len(t, bounce, 1)
 	assert.Equal(t, uint64(1), bounce[0].Count, "one judgment of the domain stream (the organization's is not a domain)")
 	assert.InDelta(t, 0.01, bounce[0].Sum, 1e-9)
 	assert.Equal(t, []attribute.KeyValue{attribute.String("stream", "transactional")}, bounce[0].Attributes.ToSlice())
 	assert.Contains(t, bounce[0].Bounds, 0.04, "the 4% trip threshold has a bucket")
-	assert.Empty(t, f.histogram(t, "concord_domain_complaint_ratio_24h"), "below the minimum deliveries")
+	assert.Empty(t, fixture.histogram(t, "concord_domain_complaint_ratio_24h"), "below the minimum deliveries")
 
-	f.observe(t, model.OutcomeCounts{Delivered: 2000, Complained: 1})
-	complaint := f.histogram(t, "concord_domain_complaint_ratio_24h")
+	fixture.observe(t, model.OutcomeCounts{Delivered: 2000, Complained: 1})
+	complaint := fixture.histogram(t, "concord_domain_complaint_ratio_24h")
 	require.Len(t, complaint, 1)
 	assert.InDelta(t, 1.0/2198, complaint[0].Sum, 1e-9)
 	assert.Contains(t, complaint[0].Bounds, 0.0008, "the 0.08% trip threshold has a bucket")
-	assert.Equal(t, uint64(2), f.histogram(t, "concord_domain_hard_bounce_ratio_24h")[0].Count, "judged again")
+	assert.Equal(t, uint64(2), fixture.histogram(t, "concord_domain_hard_bounce_ratio_24h")[0].Count, "judged again")
 }
 
 func TestWarningClears(t *testing.T) {
@@ -299,31 +299,31 @@ func TestWarningClears(t *testing.T) {
 
 func TestHalfOpenRecovers(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.observe(t, bounces(200, 10))
+	fixture := newFixture(t)
+	fixture.observe(t, bounces(200, 10))
 	ctx := t.Context()
 
-	n, err := f.svc.Sweep(ctx, 10)
+	n, err := fixture.svc.Sweep(ctx, 10)
 	require.NoError(t, err)
 	assert.Zero(t, n, "nothing is due during the cool-down")
 
-	f.clk.Advance(time.Hour)
-	n, err = f.svc.Sweep(ctx, 10)
+	fixture.clk.Advance(time.Hour)
+	n, err = fixture.svc.Sweep(ctx, 10)
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
-	b := f.breaker(t, orgSubj())
+	b := fixture.breaker(t, orgSubj())
 	assert.Equal(t, model.BreakerHalfOpen, b.State)
-	assert.True(t, b.Throttled(f.clk.Now()))
+	assert.True(t, b.Throttled(fixture.clk.Now()))
 
-	f.observe(t, bounces(100, 1))
-	assert.Equal(t, model.BreakerHalfOpen, f.breaker(t, orgSubj()).State, "probe still collecting")
-	assert.Equal(t, int64(100), f.breaker(t, orgSubj()).Probe.Attempts())
-	f.observe(t, bounces(100, 1))
-	b = f.breaker(t, orgSubj())
+	fixture.observe(t, bounces(100, 1))
+	assert.Equal(t, model.BreakerHalfOpen, fixture.breaker(t, orgSubj()).State, "probe still collecting")
+	assert.Equal(t, int64(100), fixture.breaker(t, orgSubj()).Probe.Attempts())
+	fixture.observe(t, bounces(100, 1))
+	b = fixture.breaker(t, orgSubj())
 	assert.Equal(t, model.BreakerClosed, b.State)
 	assert.Equal(t, 1, b.Trips, "the trip history stays")
-	assert.Contains(t, f.actions(t), "circuit_breaker.organization.half_open/OK")
-	assert.Contains(t, f.actions(t), "circuit_breaker.organization.closed/OK")
+	assert.Contains(t, fixture.actions(t), "circuit_breaker.organization.half_open/OK")
+	assert.Contains(t, fixture.actions(t), "circuit_breaker.organization.closed/OK")
 }
 
 func TestHalfOpenClosesAfterMaxDuration(t *testing.T) {
@@ -340,73 +340,73 @@ func TestHalfOpenClosesAfterMaxDuration(t *testing.T) {
 
 func TestRetripsDoubleCooldownThenRequireReview(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	f.observe(t, bounces(200, 10))
+	fixture.observe(t, bounces(200, 10))
 	for trip, cool := range []time.Duration{2 * time.Hour, 4 * time.Hour} {
-		f.clk.Advance(f.breaker(t, orgSubj()).CooldownUntil.Sub(f.clk.Now()))
-		_, err := f.svc.Sweep(ctx, 10)
+		fixture.clk.Advance(fixture.breaker(t, orgSubj()).CooldownUntil.Sub(fixture.clk.Now()))
+		_, err := fixture.svc.Sweep(ctx, 10)
 		require.NoError(t, err)
-		require.Equal(t, model.BreakerHalfOpen, f.breaker(t, orgSubj()).State)
-		f.observe(t, bounces(30, 5))
-		b := f.breaker(t, orgSubj())
+		require.Equal(t, model.BreakerHalfOpen, fixture.breaker(t, orgSubj()).State)
+		fixture.observe(t, bounces(30, 5))
+		b := fixture.breaker(t, orgSubj())
 		require.Equal(t, model.BreakerOpen, b.State)
 		assert.Equal(t, trip+2, b.Trips)
-		assert.Equal(t, f.clk.Now().Add(cool), b.CooldownUntil)
+		assert.Equal(t, fixture.clk.Now().Add(cool), b.CooldownUntil)
 		assert.Equal(t, trip == 1, b.ReviewRequired)
 	}
-	f.clk.Advance(48 * time.Hour)
-	n, err := f.svc.Sweep(ctx, 10)
+	fixture.clk.Advance(48 * time.Hour)
+	n, err := fixture.svc.Sweep(ctx, 10)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a breaker held for review is never swept")
-	assert.True(t, f.breaker(t, orgSubj()).Paused(f.clk.Now()))
+	assert.True(t, fixture.breaker(t, orgSubj()).Paused(fixture.clk.Now()))
 
-	b, err := f.svc.Reset(ctx, orgSubj(), 0)
+	b, err := fixture.svc.Reset(ctx, orgSubj(), 0)
 	require.NoError(t, err)
 	assert.Equal(t, model.BreakerClosed, b.State)
 	assert.Equal(t, model.CauseOperator, b.Cause)
 	assert.Zero(t, b.Trips)
-	assert.Contains(t, f.actions(t), "circuit_breaker.organization.reset/OK")
+	assert.Contains(t, fixture.actions(t), "circuit_breaker.organization.reset/OK")
 }
 
 func TestTripMemoryDecays(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.observe(t, bounces(200, 10))
-	f.clk.Advance(time.Hour)
-	_, err := f.svc.Sweep(t.Context(), 10)
+	fixture := newFixture(t)
+	fixture.observe(t, bounces(200, 10))
+	fixture.clk.Advance(time.Hour)
+	_, err := fixture.svc.Sweep(t.Context(), 10)
 	require.NoError(t, err)
-	f.clk.Advance(8 * 24 * time.Hour)
-	require.NoError(t, f.svc.Evaluate(t.Context(), orgSubj(), model.OutcomeCounts{}))
-	require.Equal(t, model.BreakerClosed, f.breaker(t, orgSubj()).State)
-	f.observe(t, bounces(200, 10))
-	b := f.breaker(t, orgSubj())
+	fixture.clk.Advance(8 * 24 * time.Hour)
+	require.NoError(t, fixture.svc.Evaluate(t.Context(), orgSubj(), model.OutcomeCounts{}))
+	require.Equal(t, model.BreakerClosed, fixture.breaker(t, orgSubj()).State)
+	fixture.observe(t, bounces(200, 10))
+	b := fixture.breaker(t, orgSubj())
 	assert.Equal(t, 1, b.Trips)
-	assert.Equal(t, f.clk.Now().Add(time.Hour), b.CooldownUntil)
+	assert.Equal(t, fixture.clk.Now().Add(time.Hour), b.CooldownUntil)
 }
 
 func TestTwoReplicasShareState(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	a, b := f.svc, f.serviceOver(t, f.rep)
+	fixture := newFixture(t)
+	firstReplica, secondReplica := fixture.svc, fixture.serviceOver(t, fixture.rep)
 	ctx := t.Context()
 
-	got, err := b.Breaker(ctx, orgSubj())
+	got, err := secondReplica.Breaker(ctx, orgSubj())
 	require.NoError(t, err)
 	assert.Equal(t, model.BreakerClosed, got.State)
 
-	f.observe(t, bounces(200, 10)) // replica a trips
-	got, err = b.Breaker(ctx, orgSubj())
+	fixture.observe(t, bounces(200, 10)) // replica a trips
+	got, err = secondReplica.Breaker(ctx, orgSubj())
 	require.NoError(t, err)
 	assert.Equal(t, model.BreakerClosed, got.State, "b trusts its cache for CacheTTL")
-	f.clk.Advance(reputation.DefaultCacheTTL)
-	got, err = b.Breaker(ctx, orgSubj())
+	fixture.clk.Advance(reputation.DefaultCacheTTL)
+	got, err = secondReplica.Breaker(ctx, orgSubj())
 	require.NoError(t, err)
 	assert.Equal(t, model.BreakerOpen, got.State)
 
-	f.clk.Advance(time.Hour)
+	fixture.clk.Advance(time.Hour)
 	var wg sync.WaitGroup
-	for _, s := range []*reputation.Service{a, b, a, b} {
+	for _, s := range []*reputation.Service{firstReplica, secondReplica, firstReplica, secondReplica} {
 		wg.Go(func() {
 			_, err := s.Sweep(ctx, 10)
 			assert.NoError(t, err)
@@ -414,7 +414,7 @@ func TestTwoReplicasShareState(t *testing.T) {
 	}
 	wg.Wait()
 	halfOpen := 0
-	for _, act := range f.actions(t) {
+	for _, act := range fixture.actions(t) {
 		if act == "circuit_breaker.organization.half_open/OK" {
 			halfOpen++
 		}
@@ -424,20 +424,20 @@ func TestTwoReplicasShareState(t *testing.T) {
 
 func TestFailsClosed(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.rep.SetUnavailable(true)
+	fixture := newFixture(t)
+	fixture.rep.SetUnavailable(true)
 	ctx := t.Context()
-	_, err := f.svc.Breaker(ctx, orgSubj())
+	_, err := fixture.svc.Breaker(ctx, orgSubj())
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = f.svc.AdmitVolume(ctx, orgID, 1)
+	_, err = fixture.svc.AdmitVolume(ctx, orgID, 1)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	err = f.svc.Observe(ctx, []reputation.Observation{{OrgID: orgID, DomainID: domID, Stream: tx, Counts: bounces(10, 1)}})
+	err = fixture.svc.Observe(ctx, []reputation.Observation{{OrgID: orgID, DomainID: domID, Stream: tx, Counts: bounces(10, 1)}})
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = f.svc.Sweep(ctx, 10)
+	_, err = fixture.svc.Sweep(ctx, 10)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = f.svc.Reset(ctx, orgSubj(), 0)
+	_, err = fixture.svc.Reset(ctx, orgSubj(), 0)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	_, err = f.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}})
+	_, err = fixture.svc.Status(ctx, model.Principal{OrgID: orgID, Scopes: []model.Scope{model.ScopeAnalyticsRead}})
 	require.ErrorIs(t, err, model.ErrUnavailable)
 }
 
@@ -485,10 +485,10 @@ func TestObserveSkipsEmpty(t *testing.T) {
 		{OrgID: orgID, Stream: tx, Counts: model.OutcomeCounts{}},
 		{OrgID: orgID, Stream: tx, Counts: bounces(10, 1)},
 	}))
-	c, err := f.rep.Counts(t.Context(), orgSubj(), t0, time.Hour)
+	c, err := f.rep.Counts(t.Context(), orgSubj(), startTime, time.Hour)
 	require.NoError(t, err)
 	assert.Equal(t, int64(10), c.Attempts())
-	c, err = f.rep.Counts(t.Context(), model.PoolSubject(model.PoolTx), t0, time.Hour)
+	c, err = f.rep.Counts(t.Context(), model.PoolSubject(model.PoolTx), startTime, time.Hour)
 	require.NoError(t, err)
 	assert.True(t, c.IsZero(), "no pool, no pool counters")
 }

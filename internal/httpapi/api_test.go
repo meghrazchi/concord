@@ -25,7 +25,7 @@ type reqSpec struct {
 	noAuth             bool
 }
 
-func do(t *testing.T, h http.Handler, s reqSpec) *httptest.ResponseRecorder {
+func do(t *testing.T, handler http.Handler, s reqSpec) *httptest.ResponseRecorder {
 	t.Helper()
 	var body io.Reader
 	if s.body != "" {
@@ -39,7 +39,7 @@ func do(t *testing.T, h http.Handler, s reqSpec) *httptest.ResponseRecorder {
 		r.Header.Set(k, v)
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
+	handler.ServeHTTP(w, r)
 	return w
 }
 
@@ -180,13 +180,13 @@ func TestHappyPaths(t *testing.T) {
 		{
 			name: "rotate dkim", status: 202, method: "RotateDKIM",
 			spec: reqSpec{method: "POST", path: "/v1/domains/dom_1/dkim/rotate", headers: idem},
-			check: func(t *testing.T, m map[string]any, f *fakeCore) {
+			check: func(t *testing.T, body map[string]any, f *fakeCore) {
 				t.Helper()
 				req := f.last().msg.(*corev1.RotateDKIMRequest)
 				assert.Equal(t, "dom_1", req.GetDomainId())
 				assert.Equal(t, "k-1", req.GetIdempotencyKey())
-				assert.Equal(t, "dom_1", m["domain"].(map[string]any)["id"])
-				keys := m["dkim_keys"].([]any)
+				assert.Equal(t, "dom_1", body["domain"].(map[string]any)["id"])
+				keys := body["dkim_keys"].([]any)
 				require.Len(t, keys, 2)
 				active, pending := keys[0].(map[string]any), keys[1].(map[string]any)
 				assert.Equal(t, "active", active["status"])
@@ -196,8 +196,8 @@ func TestHappyPaths(t *testing.T) {
 				assert.Equal(t, "pending", pending["status"])
 				assert.Nil(t, pending["activated_at"])
 				assert.Nil(t, pending["retired_at"])
-				assert.Len(t, m["records"], 1)
-				assert.NotContains(t, m, "private_key", "no key material")
+				assert.Len(t, body["records"], 1)
+				assert.NotContains(t, body, "private_key", "no key material")
 			},
 		},
 		{
@@ -368,28 +368,28 @@ func TestHappyPaths(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			api, f := newAPI(t, nil)
-			f.next = "tok2"
+			api, core := newAPI(t, nil)
+			core.next = "tok2"
 			if tt.name == "list domains" {
-				f.next = "tok2"
+				core.next = "tok2"
 			} else if tt.method != "ListDomains" {
-				f.next = ""
+				core.next = ""
 			}
-			w := do(t, api, tt.spec)
-			require.Equal(t, tt.status, w.Code, w.Body.String())
-			assert.Equal(t, tt.method, f.last().method)
-			assert.NotEmpty(t, w.Header().Get("X-Request-Id"))
-			assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
-			assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+			recorder := do(t, api, tt.spec)
+			require.Equal(t, tt.status, recorder.Code, recorder.Body.String())
+			assert.Equal(t, tt.method, core.last().method)
+			assert.NotEmpty(t, recorder.Header().Get("X-Request-Id"))
+			assert.Equal(t, "nosniff", recorder.Header().Get("X-Content-Type-Options"))
+			assert.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
 			if tt.status != 204 {
-				assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
+				assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 			}
 			if tt.check != nil {
 				var m map[string]any
-				if w.Body.Len() > 0 {
-					m = decode(t, w)
+				if recorder.Body.Len() > 0 {
+					m = decode(t, recorder)
 				}
-				tt.check(t, m, f)
+				tt.check(t, m, core)
 			}
 		})
 	}
@@ -426,7 +426,7 @@ func TestAuthorizationForwarding(t *testing.T) {
 
 func TestMissingAuthorizationNeverCallsCore(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
+	api, core := newAPI(t, nil)
 	for _, r := range api.Routes() {
 		method, path, _ := strings.Cut(r, " ")
 		if path == "/v1/openapi.json" {
@@ -439,7 +439,7 @@ func TestMissingAuthorizationNeverCallsCore(t *testing.T) {
 		assert.Equal(t, "UNAUTHENTICATED", p["reason"], r)
 		assert.Equal(t, `Bearer realm="concord"`, w.Header().Get("WWW-Authenticate"))
 	}
-	assert.Zero(t, f.callCount())
+	assert.Zero(t, core.callCount())
 }
 
 func TestRequestIDGeneratedWhenInvalid(t *testing.T) {
@@ -465,21 +465,21 @@ func TestMissingIdempotencyKey(t *testing.T) {
 		{method: "POST", path: "/v1/webhooks", body: `{"url":"https://hooks.example.com","events":["email.sent"]}`},
 		{method: "POST", path: "/v1/webhooks/deliveries/whd_1/replay"},
 	}
-	for _, s := range posts {
-		t.Run(s.path, func(t *testing.T) {
+	for _, spec := range posts {
+		t.Run(spec.path, func(t *testing.T) {
 			t.Parallel()
 			api, f := newAPI(t, nil)
-			w := do(t, api, s)
+			w := do(t, api, spec)
 			require.Equal(t, 400, w.Code)
 			p := decode(t, w)
 			assert.Equal(t, "INVALID_ARGUMENT", p["reason"])
 			assert.Equal(t, "Idempotency-Key", p["field"])
 			assert.Zero(t, f.callCount())
 
-			s.headers = map[string]string{"Idempotency-Key": "bad key"}
-			assert.Equal(t, 400, do(t, api, s).Code)
-			s.headers = map[string]string{"Idempotency-Key": strings.Repeat("a", 256)}
-			assert.Equal(t, 400, do(t, api, s).Code)
+			spec.headers = map[string]string{"Idempotency-Key": "bad key"}
+			assert.Equal(t, 400, do(t, api, spec).Code)
+			spec.headers = map[string]string{"Idempotency-Key": strings.Repeat("a", 256)}
+			assert.Equal(t, 400, do(t, api, spec).Code)
 		})
 	}
 }
@@ -550,7 +550,7 @@ func TestValidationErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			api, f := newAPI(t, nil)
+			api, core := newAPI(t, nil)
 			w := do(t, api, tt.spec)
 			require.Equal(t, 400, w.Code, w.Body.String())
 			assert.Equal(t, "application/problem+json", w.Header().Get("Content-Type"))
@@ -561,7 +561,7 @@ func TestValidationErrors(t *testing.T) {
 			if tt.field != "" {
 				assert.Equal(t, tt.field, p["field"])
 			}
-			assert.Zero(t, f.callCount())
+			assert.Zero(t, core.callCount())
 		})
 	}
 }
@@ -596,18 +596,18 @@ func TestErrorMappingPerReason(t *testing.T) {
 			t.Parallel()
 			api, f := newAPI(t, nil)
 			f.setFail(reason.NewError(info.Reason, "specific detail", map[string]string{"field": "to", "retry_after": "17"}))
-			w := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1"})
-			require.Equal(t, info.HTTPStatus, w.Code)
-			assert.Equal(t, "application/problem+json", w.Header().Get("Content-Type"))
-			p := decode(t, w)
+			recorder := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1"})
+			require.Equal(t, info.HTTPStatus, recorder.Code)
+			assert.Equal(t, "application/problem+json", recorder.Header().Get("Content-Type"))
+			p := decode(t, recorder)
 			assert.Equal(t, string(info.Reason), p["reason"])
 			assert.Equal(t, "specific detail", p["detail"])
 			assert.Equal(t, "to", p["field"])
 			assert.NotEmpty(t, p["title"])
 			if info.HTTPStatus == 429 || info.HTTPStatus == 503 {
-				assert.Equal(t, "17", w.Header().Get("Retry-After"))
+				assert.Equal(t, "17", recorder.Header().Get("Retry-After"))
 			} else {
-				assert.Empty(t, w.Header().Get("Retry-After"))
+				assert.Empty(t, recorder.Header().Get("Retry-After"))
 			}
 		})
 	}
@@ -669,28 +669,28 @@ func TestRateLimitHeadersAndRefill(t *testing.T) {
 		o.RateLimit = httpapi.RateLimit{Rate: 1, Burst: 2}
 		o.Now = clk.Now
 	})
-	r := reqSpec{method: "GET", path: "/v1/domains/dom_1"}
-	w := do(t, api, r)
-	assert.Equal(t, 200, w.Code)
-	assert.Equal(t, "2", w.Header().Get("RateLimit-Limit"))
-	assert.Equal(t, "1", w.Header().Get("RateLimit-Remaining"))
-	assert.Equal(t, "1", w.Header().Get("RateLimit-Reset"))
-	w = do(t, api, r)
-	assert.Equal(t, "0", w.Header().Get("RateLimit-Remaining"))
+	spec := reqSpec{method: "GET", path: "/v1/domains/dom_1"}
+	recorder := do(t, api, spec)
+	assert.Equal(t, 200, recorder.Code)
+	assert.Equal(t, "2", recorder.Header().Get("RateLimit-Limit"))
+	assert.Equal(t, "1", recorder.Header().Get("RateLimit-Remaining"))
+	assert.Equal(t, "1", recorder.Header().Get("RateLimit-Reset"))
+	recorder = do(t, api, spec)
+	assert.Equal(t, "0", recorder.Header().Get("RateLimit-Remaining"))
 
-	w = do(t, api, r)
-	require.Equal(t, 429, w.Code)
-	assert.Equal(t, "RATE_LIMITED", decode(t, w)["reason"])
-	assert.Equal(t, "1", w.Header().Get("Retry-After"))
-	assert.Equal(t, "0", w.Header().Get("RateLimit-Remaining"))
+	recorder = do(t, api, spec)
+	require.Equal(t, 429, recorder.Code)
+	assert.Equal(t, "RATE_LIMITED", decode(t, recorder)["reason"])
+	assert.Equal(t, "1", recorder.Header().Get("Retry-After"))
+	assert.Equal(t, "0", recorder.Header().Get("RateLimit-Remaining"))
 
 	// A different key has its own bucket; the secret part is irrelevant.
 	other := "concord_live_zzzzzzzzzzzz_abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx"
-	w = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1", headers: map[string]string{"Authorization": "Bearer " + other}})
-	assert.Equal(t, 200, w.Code)
+	recorder = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1", headers: map[string]string{"Authorization": "Bearer " + other}})
+	assert.Equal(t, 200, recorder.Code)
 
 	clk.advance(2)
-	assert.Equal(t, 200, do(t, api, r).Code)
+	assert.Equal(t, 200, do(t, api, spec).Code)
 }
 
 func TestRateLimitForgedSecretDoesNotUseVictimBucket(t *testing.T) {
@@ -742,7 +742,7 @@ func TestExtraMount(t *testing.T) {
 		seen = append(seen, r.Header.Get("X-Request-Id"))
 		_, _ = io.WriteString(w, "tools:"+r.URL.Path)
 	})
-	api, f := newAPI(t, func(o *httpapi.Options) { o.Extra = map[string]http.Handler{httpapi.ToolsPrefix: tools} })
+	api, core := newAPI(t, func(o *httpapi.Options) { o.Extra = map[string]http.Handler{httpapi.ToolsPrefix: tools} })
 	for path, want := range map[string]string{"/v1/tools": "tools:/v1/tools", "/v1/tools/send:invoke": "tools:/v1/tools/send:invoke"} {
 		w := do(t, api, reqSpec{method: "GET", path: path})
 		assert.Equal(t, want, w.Body.String())
@@ -756,7 +756,7 @@ func TestExtraMount(t *testing.T) {
 	require.Len(t, seen, 1)
 	assert.True(t, strings.HasPrefix(seen[0], "req_"), seen[0])
 	assert.Equal(t, w.Header().Get("X-Request-Id"), seen[0])
-	assert.Zero(t, f.callCount())
+	assert.Zero(t, core.callCount())
 
 	api, _ = newAPI(t, nil)
 	assert.Equal(t, 404, do(t, api, reqSpec{method: "GET", path: "/v1/tools"}).Code)
@@ -845,9 +845,9 @@ func TestOpenAPIRefsResolve(t *testing.T) {
 	require.NoError(t, json.Unmarshal(httpapi.OpenAPI(), &root))
 	var walk func(v any)
 	walk = func(v any) {
-		switch x := v.(type) {
+		switch node := v.(type) {
 		case map[string]any:
-			if ref, ok := x["$ref"].(string); ok {
+			if ref, ok := node["$ref"].(string); ok {
 				cur := root
 				for _, part := range strings.Split(strings.TrimPrefix(ref, "#/"), "/") {
 					m, ok := cur.(map[string]any)
@@ -856,11 +856,11 @@ func TestOpenAPIRefsResolve(t *testing.T) {
 					require.True(t, ok, "unresolved %s", ref)
 				}
 			}
-			for _, c := range x {
+			for _, c := range node {
 				walk(c)
 			}
 		case []any:
-			for _, c := range x {
+			for _, c := range node {
 				walk(c)
 			}
 		}

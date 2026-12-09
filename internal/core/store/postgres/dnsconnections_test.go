@@ -31,35 +31,35 @@ func dnsConnectionCalls(ctx context.Context, st ports.Stores, f *fixture, errs m
 
 func TestDNSConnectionValidationNeedsNoDatabase(t *testing.T) {
 	t.Parallel()
-	st := offlineStore(t).Stores().DNSConnections
-	f := newFixture(t)
+	connections := offlineStore(t).Stores().DNSConnections
+	fixture := newFixture(t)
 	ctx := t.Context()
 
-	bad := f.dnc
+	bad := fixture.dnc
 	bad.Provider = "Bad Name"
-	require.ErrorIs(t, st.CreateDNSConnection(ctx, f.org, bad), model.ErrInvalid)
-	bad = f.dnc
+	require.ErrorIs(t, connections.CreateDNSConnection(ctx, fixture.org, bad), model.ErrInvalid)
+	bad = fixture.dnc
 	bad.DomainID = "dom_bad"
-	require.ErrorIs(t, st.CreateDNSConnection(ctx, f.org, bad), model.ErrInvalid)
-	bad = f.dnc
+	require.ErrorIs(t, connections.CreateDNSConnection(ctx, fixture.org, bad), model.ErrInvalid)
+	bad = fixture.dnc
 	bad.ID = "dnc_bad"
-	require.ErrorIs(t, st.CreateDNSConnection(ctx, f.org, bad), model.ErrInvalid)
+	require.ErrorIs(t, connections.CreateDNSConnection(ctx, fixture.org, bad), model.ErrInvalid)
 
-	_, err := st.GetDNSConnection(ctx, f.org, "dom_bad")
+	_, err := connections.GetDNSConnection(ctx, fixture.org, "dom_bad")
 	require.ErrorIs(t, err, model.ErrNotFound, "a malformed id matches nothing")
-	_, err = st.UpdateDNSConnectionState(ctx, f.org, f.dnc.ID, model.DNSConnectionState{Status: "x", At: f.now})
+	_, err = connections.UpdateDNSConnectionState(ctx, fixture.org, fixture.dnc.ID, model.DNSConnectionState{Status: "x", At: fixture.now})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.UpdateDNSConnectionState(ctx, f.org, "dnc_bad", model.DNSConnectionState{Status: model.DNSConnectionActive, At: f.now})
+	_, err = connections.UpdateDNSConnectionState(ctx, fixture.org, "dnc_bad", model.DNSConnectionState{Status: model.DNSConnectionActive, At: fixture.now})
 	require.ErrorIs(t, err, model.ErrNotFound)
-	require.ErrorIs(t, st.DeleteDNSConnection(ctx, f.org, "dom_bad"), model.ErrNotFound)
-	require.ErrorIs(t, st.AcquireDNSApplyLease(ctx, f.org, f.dom.ID, "", f.now, time.Minute), model.ErrInvalid)
-	require.ErrorIs(t, st.AcquireDNSApplyLease(ctx, f.org, f.dom.ID, "h", f.now, 0), model.ErrInvalid)
-	require.ErrorIs(t, st.AcquireDNSApplyLease(ctx, f.org, "dom_bad", "h", f.now, time.Minute), model.ErrNotFound)
-	require.NoError(t, st.ReleaseDNSApplyLease(ctx, f.org, "dom_bad", "h"), "a malformed id holds no lease")
-	require.Error(t, st.ReleaseDNSApplyLease(ctx, "org_bad", f.dom.ID, "h"))
-	_, err = st.ListDNSConnections(ctx, "org_bad", model.PageRequest{})
+	require.ErrorIs(t, connections.DeleteDNSConnection(ctx, fixture.org, "dom_bad"), model.ErrNotFound)
+	require.ErrorIs(t, connections.AcquireDNSApplyLease(ctx, fixture.org, fixture.dom.ID, "", fixture.now, time.Minute), model.ErrInvalid)
+	require.ErrorIs(t, connections.AcquireDNSApplyLease(ctx, fixture.org, fixture.dom.ID, "h", fixture.now, 0), model.ErrInvalid)
+	require.ErrorIs(t, connections.AcquireDNSApplyLease(ctx, fixture.org, "dom_bad", "h", fixture.now, time.Minute), model.ErrNotFound)
+	require.NoError(t, connections.ReleaseDNSApplyLease(ctx, fixture.org, "dom_bad", "h"), "a malformed id holds no lease")
+	require.Error(t, connections.ReleaseDNSApplyLease(ctx, "org_bad", fixture.dom.ID, "h"))
+	_, err = connections.ListDNSConnections(ctx, "org_bad", model.PageRequest{})
 	require.Error(t, err)
-	_, err = st.ListDNSConnections(ctx, f.org, model.PageRequest{Cursor: "!!"})
+	_, err = connections.ListDNSConnections(ctx, fixture.org, model.PageRequest{Cursor: "!!"})
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 

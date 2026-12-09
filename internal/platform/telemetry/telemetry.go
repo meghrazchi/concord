@@ -102,15 +102,15 @@ func Setup(ctx context.Context, cfg Config) (*Provider, error) {
 		semconv.DeploymentEnvironmentNameKey.String(cfg.Environment),
 	)
 
-	p := &Provider{
+	provider := &Provider{
 		serviceName:    cfg.ServiceName,
 		tracerProvider: noop.NewTracerProvider(),
 		propagator:     propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}),
 		registry:       prometheus.NewRegistry(),
 	}
-	p.registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	provider.registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 
-	promReader, err := otelprom.New(otelprom.WithRegisterer(p.registry), otelprom.WithoutScopeInfo())
+	promReader, err := otelprom.New(otelprom.WithRegisterer(provider.registry), otelprom.WithoutScopeInfo())
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: prometheus exporter: %w", err)
 	}
@@ -132,8 +132,8 @@ func Setup(ctx context.Context, cfg Config) (*Provider, error) {
 			sdktrace.WithBatcher(traceExp),
 			sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))),
 		)
-		p.tracerProvider = tp
-		p.shutdowns = append(p.shutdowns, tp.Shutdown)
+		provider.tracerProvider = tp
+		provider.shutdowns = append(provider.shutdowns, tp.Shutdown)
 
 		interval := cfg.MetricInterval
 		if interval <= 0 {
@@ -143,10 +143,10 @@ func Setup(ctx context.Context, cfg Config) (*Provider, error) {
 			sdkmetric.NewPeriodicReader(metricExp, sdkmetric.WithInterval(interval))))
 	}
 
-	p.sdkMeters = sdkmetric.NewMeterProvider(metricOpts...)
-	p.meterProvider = WithCentralBuckets(p.sdkMeters)
-	p.shutdowns = append(p.shutdowns, p.sdkMeters.Shutdown)
-	return p, nil
+	provider.sdkMeters = sdkmetric.NewMeterProvider(metricOpts...)
+	provider.meterProvider = WithCentralBuckets(provider.sdkMeters)
+	provider.shutdowns = append(provider.shutdowns, provider.sdkMeters.Shutdown)
+	return provider, nil
 }
 
 func newExporters(ctx context.Context, cfg Config) (sdktrace.SpanExporter, sdkmetric.Exporter, error) {

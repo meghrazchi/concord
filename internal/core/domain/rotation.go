@@ -195,10 +195,10 @@ func (r *Rotator) Run(ctx context.Context) error {
 // RunOnce runs one pass over every domain with rotation work and returns
 // the number of domains it looked at.
 func (r *Rotator) RunOnce(ctx context.Context) (int, error) {
-	s := r.svc
-	start := s.clock.Now()
-	defer func() { s.metrics.rotationDuration.Record(ctx, s.clock.Now().Sub(start).Seconds()) }()
-	q := model.DKIMRotationQuery{
+	svc := r.svc
+	start := svc.clock.Now()
+	defer func() { svc.metrics.rotationDuration.Record(ctx, svc.clock.Now().Sub(start).Seconds()) }()
+	query := model.DKIMRotationQuery{
 		ActiveBefore: start.Add(-r.cfg.After), RetiredBefore: start.Add(-r.cfg.RetireAfter), Limit: rotationBatch,
 	}
 	seen := 0
@@ -206,7 +206,7 @@ func (r *Rotator) RunOnce(ctx context.Context) (int, error) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for {
-		refs, err := s.domains.ListDKIMRotationDue(ctx, q)
+		refs, err := svc.domains.ListDKIMRotationDue(ctx, query)
 		if err != nil {
 			r.failed(ctx, stepList)
 			return seen, fmt.Errorf("domain: dkim rotation due: %w", err)
@@ -223,10 +223,10 @@ func (r *Rotator) RunOnce(ctx context.Context) (int, error) {
 				r.advance(ctx, ref, start)
 			})
 		}
-		if len(refs) < q.Limit {
+		if len(refs) < query.Limit {
 			return seen, nil
 		}
-		q.After = refs[len(refs)-1].DomainID
+		query.After = refs[len(refs)-1].DomainID
 	}
 }
 
@@ -239,7 +239,7 @@ func (r *Rotator) failed(ctx context.Context, step string) {
 func (r *Rotator) advance(ctx context.Context, ref model.DKIMRotationRef, now time.Time) {
 	s := r.svc
 	log := s.log.With("org_id", string(ref.OrgID), "domain_id", string(ref.DomainID))
-	d, keys, err := s.loadKeys(ctx, ref.OrgID, ref.DomainID)
+	domain, keys, err := s.loadKeys(ctx, ref.OrgID, ref.DomainID)
 	if err != nil {
 		if !errors.Is(err, model.ErrNotFound) { // a deleted domain needs nothing
 			r.failed(ctx, stepLoad)
@@ -247,21 +247,21 @@ func (r *Rotator) advance(ctx context.Context, ref model.DKIMRotationRef, now ti
 		}
 		return
 	}
-	publish := len(expired(keys, now.Add(-r.cfg.RetireAfter))) > 0 && r.eraseExpired(ctx, log, d, now)
+	publish := len(expired(keys, now.Add(-r.cfg.RetireAfter))) > 0 && r.eraseExpired(ctx, log, domain, now)
 	pending := withStatus(keys, model.DKIMKeyPending)
 	started := false
-	if len(pending) == 0 && d.Status == model.DomainActive && dueForRotation(keys, now.Add(-r.cfg.After)) {
-		started = r.startDue(ctx, log, d, now)
+	if len(pending) == 0 && domain.Status == model.DomainActive && dueForRotation(keys, now.Add(-r.cfg.After)) {
+		started = r.startDue(ctx, log, domain, now)
 		publish = publish || started
 	}
 	if len(pending) > 0 && pending[0].PendingVerifiedAt.IsZero() {
 		publish = true // until the records are seen, keep offering them to the provider
 	}
 	if publish && r.pub != nil {
-		r.publish(ctx, log, d)
+		r.publish(ctx, log, domain)
 	}
 	if len(pending) > 0 && !started {
-		r.checkPending(ctx, log, d, pending, now)
+		r.checkPending(ctx, log, domain, pending, now)
 	}
 }
 
@@ -287,19 +287,19 @@ func (r *Rotator) eraseExpired(ctx context.Context, log *slog.Logger, d model.Do
 // startDue starts the scheduled rotation of an active domain whose keys
 // are due and reports whether it started one.
 func (r *Rotator) startDue(ctx context.Context, log *slog.Logger, d model.Domain, now time.Time) bool {
-	s := r.svc
-	n, err := s.commitRotation(ctx, d, func(ctx context.Context, tx ports.Stores, cur model.Domain, keys []model.DKIMKey) (int, error) {
+	svc := r.svc
+	n, err := svc.commitRotation(ctx, d, func(ctx context.Context, tx ports.Stores, cur model.Domain, keys []model.DKIMKey) (int, error) {
 		if cur.Status != model.DomainActive || !dueForRotation(keys, now.Add(-r.cfg.After)) {
 			return 0, nil // another replica (or the customer) got there first
 		}
-		set, err := s.start(ctx, tx, cur, keys, now)
+		set, err := svc.start(ctx, tx, cur, keys, now)
 		if errors.Is(err, errRotationPending) {
 			return 0, nil
 		}
 		if err != nil {
 			return 0, err
 		}
-		if _, err := s.audit.RecordSystem(ctx, tx.Audit, cur.OrgID, audit.Entry{Action: ActionRotationStart}); err != nil {
+		if _, err := svc.audit.RecordSystem(ctx, tx.Audit, cur.OrgID, audit.Entry{Action: ActionRotationStart}); err != nil {
 			return 0, fmt.Errorf("domain: audit dkim rotation: %w", err)
 		}
 		return len(set), nil
@@ -340,9 +340,9 @@ func (r *Rotator) publish(ctx context.Context, log *slog.Logger, d model.Domain)
 // answers mean: the first good check is recorded, a check SwitchDelay
 // after it switches, and a definitive failure starts the wait again.
 // Temporary lookup errors change nothing.
-func (r *Rotator) checkPending(ctx context.Context, log *slog.Logger, d model.Domain, pending []model.DKIMKey, now time.Time) {
-	s := r.svc
-	published, known, err := s.pendingPublished(ctx, d, pending)
+func (r *Rotator) checkPending(ctx context.Context, log *slog.Logger, domain model.Domain, pending []model.DKIMKey, now time.Time) {
+	svc := r.svc
+	published, known, err := svc.pendingPublished(ctx, domain, pending)
 	if err != nil {
 		r.failed(ctx, stepCheck)
 		log.WarnContext(ctx, "dkim rotation check did not finish", "error", err)
@@ -353,9 +353,9 @@ func (r *Rotator) checkPending(ctx context.Context, log *slog.Logger, d model.Do
 	}
 	base := baseSelector(&pending[0])
 	var switched bool
-	_, err = s.commitRotation(ctx, d, func(ctx context.Context, tx ports.Stores, cur model.Domain, keys []model.DKIMKey) (int, error) {
+	_, err = svc.commitRotation(ctx, domain, func(ctx context.Context, tx ports.Stores, cur model.Domain, keys []model.DKIMKey) (int, error) {
 		var err error
-		switched, err = s.advancePending(ctx, tx, cur, keys, base, published, now)
+		switched, err = svc.advancePending(ctx, tx, cur, keys, base, published, now)
 		return 0, err
 	})
 	switch {
@@ -444,7 +444,7 @@ func (s *Service) start(ctx context.Context, tx ports.Stores, d model.Domain, ke
 
 // advancePending commits a check of the pending key set with base selector
 // base (when it is still the pending set) and reports whether it switched.
-func (s *Service) advancePending(ctx context.Context, tx ports.Stores, d model.Domain, keys []model.DKIMKey, base string,
+func (s *Service) advancePending(ctx context.Context, tx ports.Stores, domain model.Domain, keys []model.DKIMKey, base string,
 	published bool, now time.Time,
 ) (bool, error) {
 	pending := withStatus(keys, model.DKIMKeyPending)
@@ -457,9 +457,9 @@ func (s *Service) advancePending(ctx context.Context, tx ports.Stores, d model.D
 		return false, nil
 	case !published:
 		// The records disappeared: start the wait again.
-		return false, s.putKeys(ctx, tx, d.OrgID, pending, func(k *model.DKIMKey) { k.PendingVerifiedAt = time.Time{} })
+		return false, s.putKeys(ctx, tx, domain.OrgID, pending, func(k *model.DKIMKey) { k.PendingVerifiedAt = time.Time{} })
 	case first.IsZero():
-		return false, s.putKeys(ctx, tx, d.OrgID, pending, func(k *model.DKIMKey) { k.PendingVerifiedAt = now })
+		return false, s.putKeys(ctx, tx, domain.OrgID, pending, func(k *model.DKIMKey) { k.PendingVerifiedAt = now })
 	case now.Sub(first) < s.SwitchDelay():
 		return false, nil
 	}
@@ -470,17 +470,17 @@ func (s *Service) advancePending(ctx context.Context, tx ports.Stores, d model.D
 		}
 	}
 	// Retire first: one active key per algorithm at every point.
-	if err := s.putKeys(ctx, tx, d.OrgID, active, func(k *model.DKIMKey) {
+	if err := s.putKeys(ctx, tx, domain.OrgID, active, func(k *model.DKIMKey) {
 		k.Status, k.RetiredAt = model.DKIMKeyRetired, now
 	}); err != nil {
 		return false, err
 	}
-	if err := s.putKeys(ctx, tx, d.OrgID, pending, func(k *model.DKIMKey) {
+	if err := s.putKeys(ctx, tx, domain.OrgID, pending, func(k *model.DKIMKey) {
 		k.Status, k.ActivatedAt = model.DKIMKeyActive, now
 	}); err != nil {
 		return false, err
 	}
-	if _, err := s.audit.RecordSystem(ctx, tx.Audit, d.OrgID, audit.Entry{Action: ActionRotationSwitch}); err != nil {
+	if _, err := s.audit.RecordSystem(ctx, tx.Audit, domain.OrgID, audit.Entry{Action: ActionRotationSwitch}); err != nil {
 		return false, err //nolint:wrapcheck // audit errors are already wrapped
 	}
 	return true, nil
@@ -598,8 +598,8 @@ func nextSelector(now time.Time, keys []model.DKIMKey) string {
 // twice, SwitchDelay apart. Errors: ALREADY_EXISTS (a rejection) while a
 // rotation is pending; DOMAIN_NOT_VERIFIED for a pending or suspended
 // domain; ErrUnavailable when this process runs no rotator; ErrNotFound.
-func (s *Service) RotateDKIM(ctx context.Context, p model.Principal, rawID, idempotencyKey string) (model.Domain, []model.DKIMKey, []model.DNSRecord, error) {
-	if err := requireScope(p, model.ScopeDNSWrite); err != nil {
+func (s *Service) RotateDKIM(ctx context.Context, principal model.Principal, rawID, idempotencyKey string) (model.Domain, []model.DKIMKey, []model.DNSRecord, error) {
+	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.Domain{}, nil, nil, err
 	}
 	if idempotencyKey != "" {
@@ -607,7 +607,7 @@ func (s *Service) RotateDKIM(ctx context.Context, p model.Principal, rawID, idem
 			return model.Domain{}, nil, nil, fmt.Errorf("domain: %w", err)
 		}
 	}
-	d, err := s.get(ctx, p, rawID)
+	domain, err := s.getForPrincipal(ctx, principal, rawID)
 	if err != nil {
 		return model.Domain{}, nil, nil, err
 	}
@@ -615,29 +615,29 @@ func (s *Service) RotateDKIM(ctx context.Context, p model.Principal, rawID, idem
 		return model.Domain{}, nil, nil, fmt.Errorf("domain: dkim rotation is not running (CONCORD_DKIM_ROTATION): %w", model.ErrUnavailable)
 	}
 	var started bool
-	_, err = s.once.Run(ctx, p.OrgID, OperationRotateDKIM, idempotencyKey, audit.RequestHash(string(d.ID)),
+	_, err = s.once.Run(ctx, principal.OrgID, OperationRotateDKIM, idempotencyKey, audit.RequestHash(string(domain.ID)),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
-			if err := s.startManual(ctx, tx, p, d.ID); err != nil {
+			if err := s.startManual(ctx, tx, principal, domain.ID); err != nil {
 				return "", nil, err
 			}
 			started = true
-			return string(d.ID), nil, nil
+			return string(domain.ID), nil, nil
 		})
 	if err != nil {
 		return model.Domain{}, nil, nil, err //nolint:wrapcheck // use-case errors are returned unchanged
 	}
 	if started {
 		s.metrics.rotations.Add(ctx, 1, metric.WithAttributes(attribute.String("step", stepStarted)))
-		s.log.InfoContext(ctx, "dkim rotation started", "org_id", string(p.OrgID), "domain_id", string(d.ID),
+		s.log.InfoContext(ctx, "dkim rotation started", "org_id", string(principal.OrgID), "domain_id", string(domain.ID),
 			"trigger", triggerManual)
 	}
-	return s.DKIMKeys(ctx, p.OrgID, d.ID)
+	return s.DKIMKeys(ctx, principal.OrgID, domain.ID)
 }
 
 // startManual starts a rotation that p asked for, inside tx: the domain
 // must be verified and have no pending key set.
-func (s *Service) startManual(ctx context.Context, tx ports.Stores, p model.Principal, id model.DomainID) error {
-	cur, err := current(ctx, tx, p.OrgID, id)
+func (s *Service) startManual(ctx context.Context, tx ports.Stores, principal model.Principal, id model.DomainID) error {
+	cur, err := current(ctx, tx, principal.OrgID, id)
 	if err != nil {
 		return err
 	}
@@ -645,7 +645,7 @@ func (s *Service) startManual(ctx context.Context, tx ports.Stores, p model.Prin
 		return model.Reject(reason.DomainNotVerified, //nolint:wrapcheck // a rejection is returned as is
 			"The domain is "+string(cur.Status)+"; only a verified domain's DKIM keys can be rotated.")
 	}
-	keys, err := tx.Domains.ListDKIMKeys(ctx, p.OrgID, id)
+	keys, err := tx.Domains.ListDKIMKeys(ctx, principal.OrgID, id)
 	if err != nil {
 		return fmt.Errorf("domain: dkim keys: %w", err)
 	}
@@ -656,7 +656,7 @@ func (s *Service) startManual(ctx context.Context, tx ports.Stores, p model.Prin
 		}
 		return err
 	}
-	if _, err := s.audit.Record(ctx, tx.Audit, p, audit.Entry{Action: ActionRotationStart}); err != nil {
+	if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionRotationStart}); err != nil {
 		return fmt.Errorf("domain: audit dkim rotation: %w", err)
 	}
 	return nil
@@ -666,11 +666,11 @@ func (s *Service) startManual(ctx context.Context, tx ports.Stores, p model.Prin
 // private keys) and its DNS plan. It is a platform operation (no scope
 // check).
 func (s *Service) DKIMKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) (model.Domain, []model.DKIMKey, []model.DNSRecord, error) {
-	d, keys, err := s.loadKeys(ctx, orgID, id)
+	domain, keys, err := s.loadKeys(ctx, orgID, id)
 	if err != nil {
 		return model.Domain{}, nil, nil, err
 	}
-	plan := s.cfg.Plan(d, keys, s.clock.Now())
+	plan := s.cfg.Plan(domain, keys, s.clock.Now())
 	out := make([]model.DKIMKey, 0, len(keys))
 	for i := range keys {
 		if k := keys[i]; !k.Erased() {
@@ -678,5 +678,5 @@ func (s *Service) DKIMKeys(ctx context.Context, orgID model.OrgID, id model.Doma
 			out = append(out, k)
 		}
 	}
-	return d, out, plan, nil
+	return domain, out, plan, nil
 }

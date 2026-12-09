@@ -242,9 +242,9 @@ func (c *coreServer) RecordDeliveryResults(_ context.Context, req *connect.Reque
 
 func TestSetupRelaysToTheCoreWithTheWorkerToken(t *testing.T) {
 	t.Parallel()
-	cs := &coreServer{auth: make(chan string, 1)}
+	eventService := &coreServer{auth: make(chan string, 1)}
 	mux := http.NewServeMux()
-	mux.Handle(corev1connect.NewDeliveryEventServiceHandler(cs))
+	mux.Handle(corev1connect.NewDeliveryEventServiceHandler(eventService))
 	core := httptest.NewServer(mux)
 	t.Cleanup(core.Close)
 
@@ -254,7 +254,7 @@ func TestSetupRelaysToTheCoreWithTheWorkerToken(t *testing.T) {
 	t.Cleanup(srv.Close)
 	resp, body := post(t, srv, secret, "application/json", bounce)
 	require.Equal(t, http.StatusOK, resp.StatusCode, body)
-	assert.Equal(t, "Bearer "+token, <-cs.auth)
+	assert.Equal(t, "Bearer "+token, <-eventService.auth)
 
 	_, err = kumoevents.Setup(kumoevents.Config{HookSecret: "short"}, core.Client(), nil)
 	require.Error(t, err)

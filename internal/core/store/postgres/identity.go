@@ -119,21 +119,21 @@ func one(n int64, err error) error {
 func conflict(what string) error { return fmt.Errorf("postgres: %s: %w", what, model.ErrConflict) }
 
 // CreateUser implements ports.IdentityStore.
-func (s *IdentityStore) CreateUser(ctx context.Context, u model.User) error {
-	if u.ID == "" || u.Email == "" {
+func (s *IdentityStore) CreateUser(ctx context.Context, user model.User) error {
+	if user.ID == "" || user.Email == "" {
 		return model.Invalid("user", "id and email are required")
 	}
-	if err := requireTime("created_at", u.CreatedAt); err != nil {
+	if err := requireTime("created_at", user.CreatedAt); err != nil {
 		return err
 	}
-	id, err := userUUID(u.ID)
+	id, err := userUUID(user.ID)
 	if err != nil {
 		return err
 	}
 	return s.run(ctx, "create user", func(q *storedb.Queries) error {
 		return q.CreateUser(ctx, storedb.CreateUserParams{
-			ID: id, Email: u.Email, PasswordHash: nullString(u.PasswordHash),
-			EmailVerifiedAt: nullTime(u.EmailVerifiedAt), CreatedAt: u.CreatedAt,
+			ID: id, Email: user.Email, PasswordHash: nullString(user.PasswordHash),
+			EmailVerifiedAt: nullTime(user.EmailVerifiedAt), CreatedAt: user.CreatedAt,
 		})
 	})
 }
@@ -190,25 +190,25 @@ func (s *IdentityStore) MarkEmailVerified(ctx context.Context, id model.UserID, 
 }
 
 // ChangePassword implements ports.IdentityStore.
-func (s *IdentityStore) ChangePassword(ctx context.Context, id model.UserID, hash string, at time.Time) error {
+func (s *IdentityStore) ChangePassword(ctx context.Context, id model.UserID, hash string, changedAt time.Time) error {
 	if hash == "" {
 		return model.Invalid("password_hash", "is required")
 	}
-	if err := requireTime("at", at); err != nil {
+	if err := requireTime("at", changedAt); err != nil {
 		return err
 	}
-	u, err := lookupUUID(id, parseUser, "user")
+	userUUID, err := lookupUUID(id, parseUser, "user")
 	if err != nil {
 		return err
 	}
 	return s.run(ctx, "change password", func(q *storedb.Queries) error {
-		if err := one(q.SetPassword(ctx, storedb.SetPasswordParams{ID: u, PasswordHash: &hash, At: &at})); err != nil {
+		if err := one(q.SetPassword(ctx, storedb.SetPasswordParams{ID: userUUID, PasswordHash: &hash, At: &changedAt})); err != nil {
 			return err
 		}
-		if _, err := q.RevokeUserSessions(ctx, storedb.RevokeUserSessionsParams{UserID: u, At: &at}); err != nil {
+		if _, err := q.RevokeUserSessions(ctx, storedb.RevokeUserSessionsParams{UserID: userUUID, At: &changedAt}); err != nil {
 			return err
 		}
-		return q.ConsumeCredentialTokens(ctx, storedb.ConsumeCredentialTokensParams{UserID: u, At: &at})
+		return q.ConsumeCredentialTokens(ctx, storedb.ConsumeCredentialTokensParams{UserID: userUUID, At: &changedAt})
 	})
 }
 
@@ -244,8 +244,8 @@ func userConflict(ctx context.Context, q *storedb.Queries, u uuid.UUID, what str
 }
 
 // EnableTOTP implements ports.IdentityStore.
-func (s *IdentityStore) EnableTOTP(ctx context.Context, id model.UserID, step int64, at time.Time, codeHashes [][]byte) error {
-	if err := requireTime("at", at); err != nil {
+func (s *IdentityStore) EnableTOTP(ctx context.Context, id model.UserID, step int64, enabledAt time.Time, codeHashes [][]byte) error {
+	if err := requireTime("at", enabledAt); err != nil {
 		return err
 	}
 	for _, h := range codeHashes {
@@ -253,23 +253,23 @@ func (s *IdentityStore) EnableTOTP(ctx context.Context, id model.UserID, step in
 			return model.Invalid("recovery_codes", "every hash must be 32 bytes")
 		}
 	}
-	u, err := lookupUUID(id, parseUser, "user")
+	userUUID, err := lookupUUID(id, parseUser, "user")
 	if err != nil {
 		return err
 	}
-	return s.run(ctx, "enable totp", func(q *storedb.Queries) error {
-		n, err := q.EnableTOTP(ctx, storedb.EnableTOTPParams{ID: u, At: &at, Step: step})
+	return s.run(ctx, "enable totp", func(queries *storedb.Queries) error {
+		n, err := queries.EnableTOTP(ctx, storedb.EnableTOTPParams{ID: userUUID, At: &enabledAt, Step: step})
 		if err != nil {
 			return err
 		}
 		if n == 0 {
-			return userConflict(ctx, q, u, "totp enrollment")
+			return userConflict(ctx, queries, userUUID, "totp enrollment")
 		}
-		if err := q.DeleteRecoveryCodes(ctx, u); err != nil {
+		if err := queries.DeleteRecoveryCodes(ctx, userUUID); err != nil {
 			return err
 		}
 		for _, h := range codeHashes {
-			if err := q.InsertRecoveryCode(ctx, storedb.InsertRecoveryCodeParams{UserID: u, CodeHash: h, CreatedAt: at}); err != nil {
+			if err := queries.InsertRecoveryCode(ctx, storedb.InsertRecoveryCodeParams{UserID: userUUID, CodeHash: h, CreatedAt: enabledAt}); err != nil {
 				return err
 			}
 		}
@@ -333,36 +333,36 @@ func (s *IdentityStore) CountRecoveryCodes(ctx context.Context, id model.UserID)
 }
 
 // CreateSession implements ports.IdentityStore.
-func (s *IdentityStore) CreateSession(ctx context.Context, x model.Session) error {
-	if x.ID == "" || !validHash(x.TokenHash) {
+func (s *IdentityStore) CreateSession(ctx context.Context, session model.Session) error {
+	if session.ID == "" || !validHash(session.TokenHash) {
 		return model.Invalid("session", "id and a 32-byte token hash are required")
 	}
-	for _, t := range []time.Time{x.CreatedAt, x.IdleExpiresAt, x.AbsoluteExpiresAt} {
+	for _, t := range []time.Time{session.CreatedAt, session.IdleExpiresAt, session.AbsoluteExpiresAt} {
 		if err := requireTime("session times", t); err != nil {
 			return err
 		}
 	}
-	id, err := fromModel(x.ID.UUID())
+	id, err := fromModel(session.ID.UUID())
 	if err != nil {
 		return err
 	}
-	uid, err := userUUID(x.UserID)
+	uid, err := userUUID(session.UserID)
 	if err != nil {
 		return notFound("user")
 	}
-	ip, err := ipParam(x.IP)
+	ip, err := ipParam(session.IP)
 	if err != nil {
 		return err
 	}
-	seen := x.LastSeenAt
+	seen := session.LastSeenAt
 	if seen.IsZero() {
-		seen = x.CreatedAt
+		seen = session.CreatedAt
 	}
 	return s.run(ctx, "create session", func(q *storedb.Queries) error {
 		return q.CreateSession(ctx, storedb.CreateSessionParams{
-			ID: id, UserID: uid, TokenHash: x.TokenHash, MfaAt: nullTime(x.MFAAt), IpAddress: ip,
-			UserAgent: x.UserAgent, CreatedAt: x.CreatedAt, LastSeenAt: seen,
-			ExpiresAt: x.IdleExpiresAt, AbsoluteExpiresAt: x.AbsoluteExpiresAt,
+			ID: id, UserID: uid, TokenHash: session.TokenHash, MfaAt: nullTime(session.MFAAt), IpAddress: ip,
+			UserAgent: session.UserAgent, CreatedAt: session.CreatedAt, LastSeenAt: seen,
+			ExpiresAt: session.IdleExpiresAt, AbsoluteExpiresAt: session.AbsoluteExpiresAt,
 		})
 	})
 }
@@ -454,23 +454,23 @@ func (s *IdentityStore) RevokeUserSessions(ctx context.Context, userID model.Use
 }
 
 // CreateToken implements ports.IdentityStore.
-func (s *IdentityStore) CreateToken(ctx context.Context, t model.IdentityToken) error {
-	if !t.Purpose.Valid() || !validHash(t.Hash) {
+func (s *IdentityStore) CreateToken(ctx context.Context, token model.IdentityToken) error {
+	if !token.Purpose.Valid() || !validHash(token.Hash) {
 		return model.Invalid("token", "a known purpose and a 32-byte hash are required")
 	}
-	if err := requireTime("created_at", t.CreatedAt); err != nil {
+	if err := requireTime("created_at", token.CreatedAt); err != nil {
 		return err
 	}
-	if err := requireTime("expires_at", t.ExpiresAt); err != nil {
+	if err := requireTime("expires_at", token.ExpiresAt); err != nil {
 		return err
 	}
-	uid, err := userUUID(t.UserID)
+	uid, err := userUUID(token.UserID)
 	if err != nil {
 		return notFound("user")
 	}
 	return s.run(ctx, "create token", func(q *storedb.Queries) error {
 		return q.CreateToken(ctx, storedb.CreateTokenParams{
-			TokenHash: t.Hash, UserID: uid, Purpose: string(t.Purpose), CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
+			TokenHash: token.Hash, UserID: uid, Purpose: string(token.Purpose), CreatedAt: token.CreatedAt, ExpiresAt: token.ExpiresAt,
 		})
 	})
 }
@@ -560,23 +560,23 @@ func (s *IdentityStore) CreateOrganization(ctx context.Context, org model.Organi
 }
 
 // AddMembership implements ports.IdentityStore.
-func (s *IdentityStore) AddMembership(ctx context.Context, m model.Membership) error {
-	if m.OrgID == "" || m.UserID == "" || !m.Role.Valid() {
+func (s *IdentityStore) AddMembership(ctx context.Context, membership model.Membership) error {
+	if membership.OrgID == "" || membership.UserID == "" || !membership.Role.Valid() {
 		return model.Invalid("membership", "org_id, user_id and a known role are required")
 	}
-	if err := requireTime("created_at", m.CreatedAt); err != nil {
+	if err := requireTime("created_at", membership.CreatedAt); err != nil {
 		return err
 	}
-	org, err := lookupUUID(m.OrgID, parseOrg, "organization")
+	org, err := lookupUUID(membership.OrgID, parseOrg, "organization")
 	if err != nil {
 		return err
 	}
-	uid, err := lookupUUID(m.UserID, parseUser, "user")
+	uid, err := lookupUUID(membership.UserID, parseUser, "user")
 	if err != nil {
 		return err
 	}
 	return s.run(ctx, "add membership", func(q *storedb.Queries) error {
-		return q.AddMembership(ctx, storedb.AddMembershipParams{OrgID: org, UserID: uid, Role: string(m.Role), CreatedAt: m.CreatedAt})
+		return q.AddMembership(ctx, storedb.AddMembershipParams{OrgID: org, UserID: uid, Role: string(membership.Role), CreatedAt: membership.CreatedAt})
 	})
 }
 
@@ -659,8 +659,8 @@ func (s *IdentityStore) ListMembers(ctx context.Context, orgID model.OrgID, page
 // changes lock in one order). It returns the member's and the actor's
 // roles (the actor's is empty when the actor is not a member) and whether
 // the member is the only owner.
-func lockForChange(ctx context.Context, q *storedb.Queries, org, actor, user uuid.UUID) (target, actorRole model.Role, lastOwner bool, err error) {
-	owners, err := q.LockOwners(ctx, org)
+func lockForChange(ctx context.Context, queries *storedb.Queries, org, actor, user uuid.UUID) (target, actorRole model.Role, lastOwner bool, err error) {
+	owners, err := queries.LockOwners(ctx, org)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -673,7 +673,7 @@ func lockForChange(ctx context.Context, q *storedb.Queries, org, actor, user uui
 	}
 	roles := make(map[uuid.UUID]string, len(ids))
 	for _, id := range ids {
-		role, err := q.LockMemberRole(ctx, storedb.LockMemberRoleParams{OrgID: org, UserID: id})
+		role, err := queries.LockMemberRole(ctx, storedb.LockMemberRoleParams{OrgID: org, UserID: id})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows) && id == actor && actor != user:
 			// Not a member: refused below.
@@ -705,8 +705,8 @@ func (s *IdentityStore) SetMemberRole(ctx context.Context, orgID model.OrgID, ac
 		return model.Membership{}, model.ErrPermissionDenied
 	}
 	var out model.Membership
-	err = s.run(ctx, "set member role", func(q *storedb.Queries) error {
-		target, by, last, err := lockForChange(ctx, q, org, aid, uid)
+	err = s.run(ctx, "set member role", func(queries *storedb.Queries) error {
+		target, by, last, err := lockForChange(ctx, queries, org, aid, uid)
 		if err != nil {
 			return err
 		}
@@ -716,10 +716,10 @@ func (s *IdentityStore) SetMemberRole(ctx context.Context, orgID model.OrgID, ac
 		if last && role != model.RoleOwner {
 			return conflict("last owner")
 		}
-		if err := q.SetMemberRole(ctx, storedb.SetMemberRoleParams{OrgID: org, UserID: uid, Role: string(role)}); err != nil {
+		if err := queries.SetMemberRole(ctx, storedb.SetMemberRoleParams{OrgID: org, UserID: uid, Role: string(role)}); err != nil {
 			return err
 		}
-		r, err := q.GetMembership(ctx, storedb.GetMembershipParams{OrgID: org, UserID: uid})
+		r, err := queries.GetMembership(ctx, storedb.GetMembershipParams{OrgID: org, UserID: uid})
 		out = toMembership(r.OrgID, r.UserID, r.Email, r.Role, r.CreatedAt)
 		return err
 	})
@@ -743,8 +743,8 @@ func (s *IdentityStore) RemoveMember(ctx context.Context, orgID model.OrgID, act
 	if !ok {
 		return model.ErrPermissionDenied
 	}
-	return s.run(ctx, "remove member", func(q *storedb.Queries) error {
-		target, by, last, err := lockForChange(ctx, q, org, aid, uid)
+	return s.run(ctx, "remove member", func(queries *storedb.Queries) error {
+		target, by, last, err := lockForChange(ctx, queries, org, aid, uid)
 		if err != nil {
 			return err
 		}
@@ -754,7 +754,7 @@ func (s *IdentityStore) RemoveMember(ctx context.Context, orgID model.OrgID, act
 		if last {
 			return conflict("last owner")
 		}
-		return q.RemoveMember(ctx, storedb.RemoveMemberParams{OrgID: org, UserID: uid})
+		return queries.RemoveMember(ctx, storedb.RemoveMemberParams{OrgID: org, UserID: uid})
 	})
 }
 
@@ -858,33 +858,33 @@ func (s *IdentityStore) AcceptInvitation(ctx context.Context, tokenHash []byte, 
 }
 
 // AppendIdentityEvent implements ports.IdentityStore.
-func (s *IdentityStore) AppendIdentityEvent(ctx context.Context, e model.IdentityEvent) error {
-	if e.ID == model.NilUUID || e.Action == "" {
+func (s *IdentityStore) AppendIdentityEvent(ctx context.Context, event model.IdentityEvent) error {
+	if event.ID == model.NilUUID || event.Action == "" {
 		return model.Invalid("event", "id and action are required")
 	}
-	if err := requireTime("occurred_at", e.OccurredAt); err != nil {
+	if err := requireTime("occurred_at", event.OccurredAt); err != nil {
 		return err
 	}
-	user, err := optionalUUID(e.UserID, parseUser)
+	user, err := optionalUUID(event.UserID, parseUser)
 	if err != nil {
 		return err
 	}
-	org, err := optionalUUID(e.OrgID, parseOrg)
+	org, err := optionalUUID(event.OrgID, parseOrg)
 	if err != nil {
 		return err
 	}
-	ip, err := ipParam(e.IP)
+	ip, err := ipParam(event.IP)
 	if err != nil {
 		return err
 	}
-	result := e.Result
+	result := event.Result
 	if result == "" {
 		result = "OK"
 	}
 	return s.run(ctx, "append identity event", func(q *storedb.Queries) error {
 		return q.AppendIdentityEvent(ctx, storedb.AppendIdentityEventParams{
-			ID: uuid.UUID(e.ID), UserID: user, OrgID: org, Action: e.Action, Result: result,
-			IpAddress: ip, RequestID: e.RequestID, OccurredAt: e.OccurredAt,
+			ID: uuid.UUID(event.ID), UserID: user, OrgID: org, Action: event.Action, Result: result,
+			IpAddress: ip, RequestID: event.RequestID, OccurredAt: event.OccurredAt,
 		})
 	})
 }

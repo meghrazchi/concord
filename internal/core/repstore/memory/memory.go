@@ -100,14 +100,14 @@ func (s *Store) sweep(now time.Time) {
 }
 
 // AddOutcomes implements ports.ReputationStore.
-func (s *Store) AddOutcomes(ctx context.Context, subj model.ReputationSubject, at time.Time, c model.OutcomeCounts) error {
+func (s *Store) AddOutcomes(ctx context.Context, subj model.ReputationSubject, observedAt time.Time, outcomes model.OutcomeCounts) error {
 	if err := subj.Validate(); err != nil {
 		return err //nolint:wrapcheck // a validation error
 	}
-	if err := repstore.ValidTime(at); err != nil {
+	if err := repstore.ValidTime(observedAt); err != nil {
 		return err //nolint:wrapcheck // a validation error
 	}
-	if !c.Valid() {
+	if !outcomes.Valid() {
 		return model.Invalid("counts", "must not be negative")
 	}
 	s.mu.Lock()
@@ -115,16 +115,16 @@ func (s *Store) AddOutcomes(ctx context.Context, subj model.ReputationSubject, a
 	if err := s.enter(ctx); err != nil {
 		return err
 	}
-	s.sweep(at)
+	s.sweep(observedAt)
 	key := subj.Key()
 	for _, unit := range []time.Duration{time.Minute, time.Hour} {
-		start := at.Truncate(unit)
+		start := observedAt.Truncate(unit)
 		k := bucketKey{subject: key, unit: unit, start: start.Unix()}
 		b, ok := s.buckets[k]
-		if !ok || !at.Before(b.expires) {
+		if !ok || !observedAt.Before(b.expires) {
 			b = bucket{}
 		}
-		b.counts = b.counts.Add(c)
+		b.counts = b.counts.Add(outcomes)
 		b.expires = start.Add(retention(unit))
 		s.buckets[k] = b
 	}
@@ -260,11 +260,11 @@ func (s *Store) DueBreakers(ctx context.Context, now time.Time, limit int) ([]mo
 }
 
 // AdmitVolume implements ports.ReputationStore.
-func (s *Store) AdmitVolume(ctx context.Context, org model.OrgID, at time.Time, n, limit int64) (bool, int64, error) {
+func (s *Store) AdmitVolume(ctx context.Context, org model.OrgID, admittedAt time.Time, n, limit int64) (bool, int64, error) {
 	if _, err := model.ParseOrgID(string(org)); err != nil {
 		return false, 0, err //nolint:wrapcheck // a validation error
 	}
-	if err := repstore.ValidTime(at); err != nil {
+	if err := repstore.ValidTime(admittedAt); err != nil {
 		return false, 0, err //nolint:wrapcheck // a validation error
 	}
 	if n <= 0 || limit < 0 {
@@ -275,11 +275,11 @@ func (s *Store) AdmitVolume(ctx context.Context, org model.OrgID, at time.Time, 
 	if err := s.enter(ctx); err != nil {
 		return false, 0, err
 	}
-	s.sweep(at)
-	hour := at.Truncate(time.Hour)
+	s.sweep(admittedAt)
+	hour := admittedAt.Truncate(time.Hour)
 	k := volumeKey{org: org, hour: hour.Unix()}
 	v, ok := s.volumes[k]
-	if !ok || !at.Before(v.expires) {
+	if !ok || !admittedAt.Before(v.expires) {
 		v = volume{}
 	}
 	if limit > 0 && v.n+n > limit {
@@ -292,8 +292,8 @@ func (s *Store) AdmitVolume(ctx context.Context, org model.OrgID, at time.Time, 
 }
 
 // HourlyVolumes implements ports.ReputationStore.
-func (s *Store) HourlyVolumes(ctx context.Context, org model.OrgID, from, to time.Time) ([]int64, error) {
-	hours, err := repstore.VolumeHours(org, from, to)
+func (s *Store) HourlyVolumes(ctx context.Context, org model.OrgID, from, until time.Time) ([]int64, error) {
+	hours, err := repstore.VolumeHours(org, from, until)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // a validation error
 	}
@@ -304,7 +304,7 @@ func (s *Store) HourlyVolumes(ctx context.Context, org model.OrgID, from, to tim
 	}
 	out := make([]int64, len(hours))
 	for i, h := range hours {
-		if v, ok := s.volumes[volumeKey{org: org, hour: h}]; ok && to.Before(v.expires) {
+		if v, ok := s.volumes[volumeKey{org: org, hour: h}]; ok && until.Before(v.expires) {
 			out[i] = v.n
 		}
 	}

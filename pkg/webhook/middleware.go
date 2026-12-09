@@ -43,27 +43,27 @@ func WithRejectHook(f func(r *http.Request, err error)) MiddlewareOption {
 // restored for reading. Failures answer 413 for oversized bodies, 400 for
 // other body read errors and a missing or malformed header and 401 otherwise, with no detail in the body.
 func Middleware(secrets [][]byte, opts ...MiddlewareOption) func(http.Handler) http.Handler {
-	m := &middleware{secrets: secrets, tolerance: DefaultTolerance, maxBody: DefaultMaxBodyBytes, now: time.Now}
+	verifier := &middleware{secrets: secrets, tolerance: DefaultTolerance, maxBody: DefaultMaxBodyBytes, now: time.Now}
 	for _, o := range opts {
-		o(m)
+		o(verifier)
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, m.maxBody))
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, verifier.maxBody))
 			if err != nil {
 				status := http.StatusBadRequest
 				if errors.As(err, new(*http.MaxBytesError)) {
 					status = http.StatusRequestEntityTooLarge
 				}
-				m.reject(w, r, status, err)
+				verifier.reject(w, r, status, err)
 				return
 			}
-			if verr := m.verify(r.Header.Get(SignatureHeader), body); verr != nil {
+			if verr := verifier.verify(r.Header.Get(SignatureHeader), body); verr != nil {
 				status := http.StatusUnauthorized
 				if errors.Is(verr, ErrMissingHeader) || errors.Is(verr, ErrMalformedHeader) {
 					status = http.StatusBadRequest
 				}
-				m.reject(w, r, status, verr)
+				verifier.reject(w, r, status, verr)
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))

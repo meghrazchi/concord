@@ -13,77 +13,77 @@ import (
 
 func TestInboundSettingsEndpoints(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
+	api, core := newAPI(t, nil)
 
-	w := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/inbound"})
-	require.Equal(t, 200, w.Code, w.Body.String())
-	m := decode(t, w)
-	assert.Equal(t, "dom_1", m["domain_id"])
-	assert.Equal(t, false, m["enabled"])
-	assert.Nil(t, m["shard"])
-	assert.Nil(t, m["updated_at"])
+	recorder := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/inbound"})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	body := decode(t, recorder)
+	assert.Equal(t, "dom_1", body["domain_id"])
+	assert.Equal(t, false, body["enabled"])
+	assert.Nil(t, body["shard"])
+	assert.Nil(t, body["updated_at"])
 
-	w = do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1/inbound", headers: idem, body: `{"enabled":true}`})
-	require.Equal(t, 200, w.Code, w.Body.String())
-	req := f.last().msg.(*corev1.UpdateInboundSettingsRequest)
+	recorder = do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1/inbound", headers: idem, body: `{"enabled":true}`})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	req := core.last().msg.(*corev1.UpdateInboundSettingsRequest)
 	assert.True(t, req.GetEnabled())
 	assert.Equal(t, "k-1", req.GetIdempotencyKey())
-	m = decode(t, w)
-	assert.Equal(t, true, m["enabled"])
-	assert.Equal(t, "default", m["shard"])
-	assert.Equal(t, "2026-01-02T03:04:05Z", m["updated_at"])
+	body = decode(t, recorder)
+	assert.Equal(t, true, body["enabled"])
+	assert.Equal(t, "default", body["shard"])
+	assert.Equal(t, "2026-01-02T03:04:05Z", body["updated_at"])
 
-	w = do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1/inbound", body: `{"enabled":false}`})
-	require.Equal(t, 200, w.Code, "the idempotency key is optional")
-	assert.False(t, f.last().msg.(*corev1.UpdateInboundSettingsRequest).GetEnabled())
+	recorder = do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1/inbound", body: `{"enabled":false}`})
+	require.Equal(t, 200, recorder.Code, "the idempotency key is optional")
+	assert.False(t, core.last().msg.(*corev1.UpdateInboundSettingsRequest).GetEnabled())
 }
 
 func TestMailboxEndpoints(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
+	api, core := newAPI(t, nil)
 
-	w := do(t, api, reqSpec{
+	recorder := do(t, api, reqSpec{
 		method: "POST", path: "/v1/domains/dom_1/mailboxes", headers: idem,
 		body: `{"local_part":"Ana","quota_bytes":1073741824,"owner_user_id":"usr_1"}`,
 	})
-	require.Equal(t, 201, w.Code, w.Body.String())
-	cr := f.last().msg.(*corev1.CreateMailboxRequest)
+	require.Equal(t, 201, recorder.Code, recorder.Body.String())
+	cr := core.last().msg.(*corev1.CreateMailboxRequest)
 	assert.Equal(t, "dom_1", cr.GetDomainId())
 	assert.Equal(t, "Ana", cr.GetLocalPart(), "the core canonicalizes")
 	assert.Equal(t, int64(1<<30), cr.GetQuotaBytes())
 	assert.Equal(t, "usr_1", cr.GetOwnerUserId())
 	assert.Equal(t, "k-1", cr.GetIdempotencyKey())
-	m := decode(t, w)
-	assert.Equal(t, "mbx_1", m["id"])
-	assert.Equal(t, "ana@example.com", m["address"])
-	assert.Equal(t, "provisioning", m["status"])
-	assert.Nil(t, m["status_reason"])
-	assert.Nil(t, m["owner_user_id"])
-	assert.Equal(t, true, m["active"])
+	body := decode(t, recorder)
+	assert.Equal(t, "mbx_1", body["id"])
+	assert.Equal(t, "ana@example.com", body["address"])
+	assert.Equal(t, "provisioning", body["status"])
+	assert.Nil(t, body["status_reason"])
+	assert.Nil(t, body["owner_user_id"])
+	assert.Equal(t, true, body["active"])
 
-	w = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/mailboxes/mbx_1"})
-	require.Equal(t, 200, w.Code)
-	gr := f.last().msg.(*corev1.GetMailboxRequest)
+	recorder = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/mailboxes/mbx_1"})
+	require.Equal(t, 200, recorder.Code)
+	gr := core.last().msg.(*corev1.GetMailboxRequest)
 	assert.Equal(t, "mbx_1", gr.GetMailboxId())
-	m = decode(t, w)
-	assert.Equal(t, "failed", m["status"])
-	assert.Equal(t, "rejected", m["status_reason"])
-	assert.Equal(t, "usr_1", m["owner_user_id"])
+	body = decode(t, recorder)
+	assert.Equal(t, "failed", body["status"])
+	assert.Equal(t, "rejected", body["status_reason"])
+	assert.Equal(t, "usr_1", body["owner_user_id"])
 
-	f.next = "c2"
-	w = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/mailboxes?limit=7&cursor=c1"})
-	require.Equal(t, 200, w.Code)
-	lr := f.last().msg.(*corev1.ListMailboxesRequest)
+	core.next = "c2"
+	recorder = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/mailboxes?limit=7&cursor=c1"})
+	require.Equal(t, 200, recorder.Code)
+	lr := core.last().msg.(*corev1.ListMailboxesRequest)
 	assert.Equal(t, int32(7), lr.GetPage().GetPageSize())
 	assert.Equal(t, "c1", lr.GetPage().GetPageToken())
 	assert.Equal(t, "dom_1", lr.GetDomainId())
-	m = decode(t, w)
-	assert.Equal(t, "c2", m["next_cursor"])
-	assert.Len(t, m["data"], 1)
+	body = decode(t, recorder)
+	assert.Equal(t, "c2", body["next_cursor"])
+	assert.Len(t, body["data"], 1)
 
-	w = do(t, api, reqSpec{method: "DELETE", path: "/v1/domains/dom_1/mailboxes/mbx_1", headers: idem})
-	require.Equal(t, 204, w.Code)
-	dr := f.last().msg.(*corev1.DeleteMailboxRequest)
+	recorder = do(t, api, reqSpec{method: "DELETE", path: "/v1/domains/dom_1/mailboxes/mbx_1", headers: idem})
+	require.Equal(t, 204, recorder.Code)
+	dr := core.last().msg.(*corev1.DeleteMailboxRequest)
 	assert.Equal(t, "mbx_1", dr.GetMailboxId())
 	assert.Equal(t, "k-1", dr.GetIdempotencyKey())
 }
@@ -126,62 +126,62 @@ func TestUpdateMailboxForwardsOnlySetFields(t *testing.T) {
 
 func TestAliasEndpoints(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
+	api, core := newAPI(t, nil)
 
-	w := do(t, api, reqSpec{
+	recorder := do(t, api, reqSpec{
 		method: "POST", path: "/v1/domains/dom_1/aliases", headers: idem,
 		body: `{"local_part":"*","targets":["ana@example.com","bo@example.com"]}`,
 	})
-	require.Equal(t, 201, w.Code, w.Body.String())
-	cr := f.last().msg.(*corev1.CreateAliasRequest)
+	require.Equal(t, 201, recorder.Code, recorder.Body.String())
+	cr := core.last().msg.(*corev1.CreateAliasRequest)
 	assert.Equal(t, "*", cr.GetLocalPart())
 	assert.Equal(t, []string{"ana@example.com", "bo@example.com"}, cr.GetTargets())
-	m := decode(t, w)
+	m := decode(t, recorder)
 	assert.Equal(t, "als_1", m["id"])
 	assert.Equal(t, []any{"ana@example.com"}, m["targets"])
 
-	w = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/aliases"})
-	require.Equal(t, 200, w.Code)
-	data := decode(t, w)["data"].([]any)
+	recorder = do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1/aliases"})
+	require.Equal(t, 200, recorder.Code)
+	data := decode(t, recorder)["data"].([]any)
 	require.Len(t, data, 2)
 	assert.Equal(t, []any{}, data[1].(map[string]any)["targets"], "targets is never null")
-	assert.Equal(t, int32(50), f.last().msg.(*corev1.ListAliasesRequest).GetPage().GetPageSize())
+	assert.Equal(t, int32(50), core.last().msg.(*corev1.ListAliasesRequest).GetPage().GetPageSize())
 
-	w = do(t, api, reqSpec{method: "DELETE", path: "/v1/domains/dom_1/aliases/als_1"})
-	require.Equal(t, 204, w.Code)
-	assert.Equal(t, "als_1", f.last().msg.(*corev1.DeleteAliasRequest).GetAliasId())
+	recorder = do(t, api, reqSpec{method: "DELETE", path: "/v1/domains/dom_1/aliases/als_1"})
+	require.Equal(t, 204, recorder.Code)
+	assert.Equal(t, "als_1", core.last().msg.(*corev1.DeleteAliasRequest).GetAliasId())
 }
 
 func TestInboundRouteEndpoints(t *testing.T) {
 	t.Parallel()
-	api, f := newAPI(t, nil)
+	api, core := newAPI(t, nil)
 
-	w := do(t, api, reqSpec{
+	recorder := do(t, api, reqSpec{
 		method: "POST", path: "/v1/domains/dom_1/inbound-routes", headers: idem,
 		body: `{"match_pattern":"reply+*","webhook_url":"https://app.example.com/hooks/mail","strip_replies":true}`,
 	})
-	require.Equal(t, 201, w.Code, w.Body.String())
-	cr := f.last().msg.(*corev1.CreateInboundRouteRequest)
+	require.Equal(t, 201, recorder.Code, recorder.Body.String())
+	cr := core.last().msg.(*corev1.CreateInboundRouteRequest)
 	assert.Equal(t, "reply+*", cr.GetMatchPattern())
 	assert.Equal(t, "https://app.example.com/hooks/mail", cr.GetWebhookUrl())
 	assert.True(t, cr.GetStripReplies())
-	m := decode(t, w)
+	m := decode(t, recorder)
 	assert.Equal(t, routeSecretCanary, m["signing_secret"])
 	route := m["route"].(map[string]any)
 	assert.Equal(t, "rte_1", route["id"])
 	assert.Equal(t, true, route["strip_replies"])
 
 	for _, path := range []string{"/v1/domains/dom_1/inbound-routes/rte_1", "/v1/domains/dom_1/inbound-routes"} {
-		w = do(t, api, reqSpec{method: "GET", path: path})
-		require.Equal(t, 200, w.Code, path)
-		assert.NotContains(t, w.Body.String(), routeSecretCanary, "the secret is only in the create response")
-		assert.NotContains(t, w.Body.String(), "signing_secret")
+		recorder = do(t, api, reqSpec{method: "GET", path: path})
+		require.Equal(t, 200, recorder.Code, path)
+		assert.NotContains(t, recorder.Body.String(), routeSecretCanary, "the secret is only in the create response")
+		assert.NotContains(t, recorder.Body.String(), "signing_secret")
 	}
-	assert.Equal(t, "rte_1", f.calls[1].msg.(*corev1.GetInboundRouteRequest).GetRouteId())
+	assert.Equal(t, "rte_1", core.calls[1].msg.(*corev1.GetInboundRouteRequest).GetRouteId())
 
-	w = do(t, api, reqSpec{method: "DELETE", path: "/v1/domains/dom_1/inbound-routes/rte_1"})
-	require.Equal(t, 204, w.Code)
-	assert.Equal(t, "rte_1", f.last().msg.(*corev1.DeleteInboundRouteRequest).GetRouteId())
+	recorder = do(t, api, reqSpec{method: "DELETE", path: "/v1/domains/dom_1/inbound-routes/rte_1"})
+	require.Equal(t, 204, recorder.Code)
+	assert.Equal(t, "rte_1", core.last().msg.(*corev1.DeleteInboundRouteRequest).GetRouteId())
 }
 
 func TestInboxValidation(t *testing.T) {

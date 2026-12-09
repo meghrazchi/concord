@@ -197,7 +197,7 @@ func (h *ConsoleHandler) GetSession(ctx context.Context, req *connect.Request[co
 	if err != nil {
 		return nil, h.fail(ctx, proc, err)
 	}
-	ms, err := h.uc.ListMemberships(ctx, req.Msg.GetSessionToken())
+	memberships, err := h.uc.ListMemberships(ctx, req.Msg.GetSessionToken())
 	if err != nil {
 		return nil, h.fail(ctx, proc, err)
 	}
@@ -208,7 +208,7 @@ func (h *ConsoleHandler) GetSession(ctx context.Context, req *connect.Request[co
 			CreateTime: identTimestamp(u.CreatedAt),
 		},
 		Session:     consoleSession(&cur.Session),
-		Memberships: consoleMemberships(ms),
+		Memberships: consoleMemberships(memberships),
 	}), nil
 }
 

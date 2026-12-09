@@ -14,23 +14,23 @@ import (
 // store in a temporary directory; it is shut down when the test ends.
 func Start(tb testing.TB) *server.Server {
 	tb.Helper()
-	s, err := server.NewServer(&server.Options{
+	natsServer, err := server.NewServer(&server.Options{
 		Host: "127.0.0.1", Port: server.RANDOM_PORT, JetStream: true, StoreDir: tb.TempDir(),
 		NoLog: true, NoSigs: true,
 	})
 	if err != nil {
 		tb.Fatalf("natstest: new server: %v", err)
 	}
-	go s.Start()
-	if !s.ReadyForConnections(10 * time.Second) {
-		s.Shutdown()
+	go natsServer.Start()
+	if !natsServer.ReadyForConnections(10 * time.Second) {
+		natsServer.Shutdown()
 		tb.Fatal("natstest: server not ready")
 	}
 	tb.Cleanup(func() {
-		s.Shutdown()
-		s.WaitForShutdown()
+		natsServer.Shutdown()
+		natsServer.WaitForShutdown()
 	})
-	return s
+	return natsServer
 }
 
 // Connect opens a client connection to s, closed when the test ends.

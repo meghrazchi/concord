@@ -82,13 +82,13 @@ func AssociatedData(orgID model.OrgID, key string) []byte {
 // "content" when r holds more than maxBytes; r's error (wrapped); the
 // KeyManager's error (model.ErrUnavailable when it cannot be reached); the
 // context's error.
-func Seal(ctx context.Context, km ports.KeyManager, orgID model.OrgID, key string, r io.Reader, maxBytes int64) ([]byte, int64, error) {
+func Seal(ctx context.Context, keyManager ports.KeyManager, orgID model.OrgID, key string, plaintext io.Reader, maxBytes int64) ([]byte, int64, error) {
 	dek := make([]byte, keySize)
 	if _, err := rand.Read(dek); err != nil {
 		return nil, 0, fmt.Errorf("blob envelope: data key: %w", err)
 	}
 	defer clear(dek)
-	wrapped, err := km.Encrypt(ctx, dek, AssociatedData(orgID, key))
+	wrapped, err := keyManager.Encrypt(ctx, dek, AssociatedData(orgID, key))
 	if err != nil {
 		return nil, 0, fmt.Errorf("blob envelope: wrap data key: %w", err)
 	}
@@ -104,7 +104,7 @@ func Seal(ctx context.Context, km ports.KeyManager, orgID model.OrgID, key strin
 	var out bytes.Buffer
 	out.Grow(len(hdr) + ChunkSize + tagSize)
 	out.Write(hdr)
-	br := bufio.NewReaderSize(io.LimitReader(r, maxBytes+1), ChunkSize)
+	br := bufio.NewReaderSize(io.LimitReader(plaintext, maxBytes+1), ChunkSize)
 	buf := make([]byte, ChunkSize)
 	var total int64
 	for i := uint64(0); ; i++ {
@@ -151,7 +151,7 @@ func readChunk(br *bufio.Reader, buf []byte) (int, bool, error) {
 // fails; src's own read errors are returned as they are. Errors of Open:
 // ErrCorrupt for a malformed header or a DEK that does not open for orgID
 // and key; model.ErrUnavailable from the KeyManager; src's read error.
-func Open(ctx context.Context, km ports.KeyManager, orgID model.OrgID, key string, src io.Reader) (io.Reader, error) {
+func Open(ctx context.Context, keyManager ports.KeyManager, orgID model.OrgID, key string, src io.Reader) (io.Reader, error) {
 	var prefix [prefixLen]byte
 	if _, err := io.ReadFull(src, prefix[:]); err != nil {
 		return nil, readErr(err)
@@ -165,7 +165,7 @@ func Open(ctx context.Context, km ports.KeyManager, orgID model.OrgID, key strin
 	if _, err := io.ReadFull(src, wrapped); err != nil {
 		return nil, readErr(err)
 	}
-	dek, err := km.Decrypt(ctx, wrapped, AssociatedData(orgID, key))
+	dek, err := keyManager.Decrypt(ctx, wrapped, AssociatedData(orgID, key))
 	if err != nil {
 		if errors.Is(err, model.ErrUnavailable) || ctx.Err() != nil {
 			return nil, fmt.Errorf("blob envelope: unwrap data key: %w", err)

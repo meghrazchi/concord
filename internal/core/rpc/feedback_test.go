@@ -96,10 +96,10 @@ func bearer[T any](token string, m *T) *connect.Request[T] {
 
 func TestFeedbackSummaries(t *testing.T) {
 	t.Parallel()
-	uc := &fakeFeedback{}
-	c := newFeedbackServer(t, uc, model.ScopeAnalyticsRead)
+	feedbackService := &fakeFeedback{}
+	client := newFeedbackServer(t, feedbackService, model.ScopeAnalyticsRead)
 	ctx := t.Context()
-	d, err := c.read.GetDMARCSummary(ctx, bearer("key", &corev1.GetDMARCSummaryRequest{DomainId: fbDomain, Days: 7}))
+	d, err := client.read.GetDMARCSummary(ctx, bearer("key", &corev1.GetDMARCSummaryRequest{DomainId: fbDomain, Days: 7}))
 	require.NoError(t, err)
 	m := d.Msg
 	assert.Equal(t, "acme.example", m.GetDomainName())
@@ -113,13 +113,13 @@ func TestFeedbackSummaries(t *testing.T) {
 	assert.Equal(t, int64(10), src.GetCounts().GetDispositionNone())
 	assert.Equal(t, time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC), m.GetDays()[0].GetDay().AsTime())
 
-	tl, err := c.read.GetTLSReportSummary(ctx, bearer("key", &corev1.GetTLSReportSummaryRequest{DomainId: fbDomain}))
+	tl, err := client.read.GetTLSReportSummary(ctx, bearer("key", &corev1.GetTLSReportSummaryRequest{DomainId: fbDomain}))
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), tl.Msg.GetFailedSessions())
 	require.Len(t, tl.Msg.GetDays(), 1)
 	assert.Equal(t, "certificate-expired", tl.Msg.GetDays()[0].GetResults()[0].GetResultType())
-	assert.Equal(t, []int{7, 0}, uc.days)
-	for _, p := range uc.principals {
+	assert.Equal(t, []int{7, 0}, feedbackService.days)
+	for _, p := range feedbackService.principals {
 		assert.Equal(t, model.OrgID(delivOrg), p.OrgID, "the organization comes from the credential")
 	}
 }
@@ -127,18 +127,18 @@ func TestFeedbackSummaries(t *testing.T) {
 func TestFeedbackSummariesRequireAnalyticsRead(t *testing.T) {
 	t.Parallel()
 	uc := &fakeFeedback{}
-	c := newFeedbackServer(t, uc, model.ScopeSendTx)
-	_, err := c.read.GetDMARCSummary(t.Context(), bearer("key", &corev1.GetDMARCSummaryRequest{DomainId: fbDomain}))
+	client := newFeedbackServer(t, uc, model.ScopeSendTx)
+	_, err := client.read.GetDMARCSummary(t.Context(), bearer("key", &corev1.GetDMARCSummaryRequest{DomainId: fbDomain}))
 	requireReason(t, err, reason.UnauthorizedScope)
-	_, err = c.read.GetTLSReportSummary(t.Context(), bearer("key", &corev1.GetTLSReportSummaryRequest{DomainId: fbDomain}))
+	_, err = client.read.GetTLSReportSummary(t.Context(), bearer("key", &corev1.GetTLSReportSummaryRequest{DomainId: fbDomain}))
 	requireReason(t, err, reason.UnauthorizedScope)
 	assert.Empty(t, uc.principals)
 
 	uc.err = model.ErrNotFound
-	c = newFeedbackServer(t, uc, model.ScopeAnalyticsRead)
-	_, err = c.read.GetDMARCSummary(t.Context(), bearer("key", &corev1.GetDMARCSummaryRequest{DomainId: fbDomain}))
+	client = newFeedbackServer(t, uc, model.ScopeAnalyticsRead)
+	_, err = client.read.GetDMARCSummary(t.Context(), bearer("key", &corev1.GetDMARCSummaryRequest{DomainId: fbDomain}))
 	requireReason(t, err, reason.NotFound)
-	_, err = c.read.GetTLSReportSummary(t.Context(), bearer("key", &corev1.GetTLSReportSummaryRequest{DomainId: fbDomain}))
+	_, err = client.read.GetTLSReportSummary(t.Context(), bearer("key", &corev1.GetTLSReportSummaryRequest{DomainId: fbDomain}))
 	requireReason(t, err, reason.NotFound)
 }
 
@@ -165,8 +165,8 @@ func TestIngestReport(t *testing.T) {
 
 func TestIngestReportAuthentication(t *testing.T) {
 	t.Parallel()
-	uc := &fakeFeedback{}
-	c := newFeedbackServer(t, uc, model.AllScopes()...)
+	feedbackService := &fakeFeedback{}
+	c := newFeedbackServer(t, feedbackService, model.AllScopes()...)
 	key, err := authn.Generate(authn.KindLive)
 	require.NoError(t, err)
 	for name, token := range map[string]string{
@@ -177,7 +177,7 @@ func TestIngestReportAuthentication(t *testing.T) {
 	} {
 		_, err := c.ingest.IngestReport(t.Context(), bearer(token, &corev1.IngestReportRequest{Recipient: "dmarc+x@y"}))
 		requireReason(t, err, reason.Unauthenticated)
-		assert.Empty(t, uc.ingested, name)
+		assert.Empty(t, feedbackService.ingested, name)
 	}
 }
 

@@ -119,7 +119,7 @@ func New(apiKey string, opts ...Option) (*Client, error) {
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, errors.New("concord: empty API key")
 	}
-	c := &Client{
+	client := &Client{
 		apiKey:    ptr(secret(apiKey)),
 		baseURL:   DefaultBaseURL,
 		retries:   defaultRetries,
@@ -128,22 +128,22 @@ func New(apiKey string, opts ...Option) (*Client, error) {
 		sleep:     sleepCtx,
 	}
 	for _, o := range opts {
-		o(c)
+		o(client)
 	}
-	if c.http == nil {
-		c.http = &http.Client{Timeout: defaultTimeout}
+	if client.http == nil {
+		client.http = &http.Client{Timeout: defaultTimeout}
 	}
-	if c.retries < 0 {
-		c.retries = 0
+	if client.retries < 0 {
+		client.retries = 0
 	}
-	u, err := url.Parse(c.baseURL)
+	u, err := url.Parse(client.baseURL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, errors.New("concord: invalid base URL")
 	}
-	if u.Scheme == "http" && !c.insecure && !isLoopback(u.Hostname()) {
+	if u.Scheme == "http" && !client.insecure && !isLoopback(u.Hostname()) {
 		return nil, errors.New("concord: refusing to send the API key over http; use https or WithAllowInsecureHTTP")
 	}
-	return c, nil
+	return client, nil
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -203,12 +203,12 @@ func backoff(attempt int) time.Duration {
 	return time.Duration(half + n.Int64())
 }
 
-func parseRetryAfter(v string, now time.Time) time.Duration {
-	v = strings.TrimSpace(v)
-	if v == "" {
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
+	if secs, err := strconv.Atoi(value); err == nil {
 		if secs < 0 {
 			return 0
 		}
@@ -219,7 +219,7 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 		}
 		return time.Duration(secs) * time.Second
 	}
-	if t, err := http.ParseTime(v); err == nil {
+	if t, err := http.ParseTime(value); err == nil {
 		if d := t.Sub(now); d > 0 {
 			return d
 		}
@@ -229,9 +229,9 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 
 // prepare resolves call options, encodes the body and fixes the idempotency key.
 func (c *Client) prepare(method string, in any, opts []CallOption) ([]byte, string, error) {
-	var cc callConfig
+	var config callConfig
 	for _, o := range opts {
-		o(&cc)
+		o(&config)
 	}
 	var payload []byte
 	if in != nil {
@@ -243,14 +243,14 @@ func (c *Client) prepare(method string, in any, opts []CallOption) ([]byte, stri
 			return nil, "", errors.New("concord: request body too large")
 		}
 	}
-	if method == http.MethodPost && cc.idemKey == "" && c.autoKey {
+	if method == http.MethodPost && config.idemKey == "" && c.autoKey {
 		k, err := newUUIDv4()
 		if err != nil {
 			return nil, "", err
 		}
-		cc.idemKey = k
+		config.idemKey = k
 	}
-	return payload, cc.idemKey, nil
+	return payload, config.idemKey, nil
 }
 
 // do performs one logical API call with retries.
@@ -370,7 +370,7 @@ type problem struct {
 }
 
 func decodeProblem(resp *http.Response) *Error {
-	e := &Error{
+	apiError := &Error{
 		Status:     resp.StatusCode,
 		RequestID:  resp.Header.Get("X-Request-Id"),
 		RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
@@ -378,13 +378,13 @@ func decodeProblem(resp *http.Response) *Error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxProblemBytes)) //nolint:errcheck,gosec // best effort: a short read just yields a less detailed error
 	var p problem
 	if json.Unmarshal(raw, &p) == nil {
-		e.Reason, e.Title, e.Detail, e.Field, e.ContentRules = p.Reason, p.Title, p.Detail, p.Field, p.ContentRules
+		apiError.Reason, apiError.Title, apiError.Detail, apiError.Field, apiError.ContentRules = p.Reason, p.Title, p.Detail, p.Field, p.ContentRules
 		if p.RequestID != "" {
-			e.RequestID = p.RequestID
+			apiError.RequestID = p.RequestID
 		}
 	}
-	if e.Title == "" {
-		e.Title = http.StatusText(resp.StatusCode)
+	if apiError.Title == "" {
+		apiError.Title = http.StatusText(resp.StatusCode)
 	}
-	return e
+	return apiError
 }

@@ -31,10 +31,10 @@ func counts(t *testing.T, reader *sdkmetric.ManualReader) (map[string]int64, uin
 	got := map[string]int64{}
 	var observations uint64
 	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			switch m.Name {
+		for _, metric := range sm.Metrics {
+			switch metric.Name {
 			case "concord_ratelimit_decisions_total":
-				for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				for _, dp := range metric.Data.(metricdata.Sum[int64]).DataPoints {
 					assert.Equal(t, 2, dp.Attributes.Len(), "only driver and decision: never a key or tenant")
 					driver, _ := dp.Attributes.Value(attribute.Key("driver"))
 					assert.Equal(t, "memory", driver.AsString())
@@ -42,7 +42,7 @@ func counts(t *testing.T, reader *sdkmetric.ManualReader) (map[string]int64, uin
 					got[decision.AsString()] += dp.Value
 				}
 			case "concord_ratelimit_check_duration_seconds":
-				for _, dp := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+				for _, dp := range metric.Data.(metricdata.Histogram[float64]).DataPoints {
 					observations += dp.Count
 				}
 			}

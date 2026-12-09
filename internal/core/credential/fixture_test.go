@@ -70,16 +70,16 @@ func withConfig(c Config) fixtureOpt { return func(d *Deps) { d.Config = c } }
 
 func newFixture(t *testing.T, opts ...fixtureOpt) *fixture {
 	t.Helper()
-	m := memory.New()
+	memoryStore := memory.New()
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
 	keys, err := keysmemory.New(nil)
 	require.NoError(t, err)
-	d := Deps{
-		Credentials: m.Stores().Credentials,
-		Domains:     m.Stores().Domains,
-		Idempotency: m.Stores().Idempotency,
-		Tx:          m,
+	deps := Deps{
+		Credentials: memoryStore.Stores().Credentials,
+		Domains:     memoryStore.Stores().Domains,
+		Idempotency: memoryStore.Stores().Idempotency,
+		Tx:          memoryStore,
 		Keys:        keys,
 		IDs:         ids,
 		Clock:       clk,
@@ -88,13 +88,13 @@ func newFixture(t *testing.T, opts ...fixtureOpt) *fixture {
 		Config:      Config{Argon2: cheap},
 	}
 	for _, o := range opts {
-		o(&d)
+		o(&deps)
 	}
-	svc, err := New(d)
+	svc, err := New(deps)
 	require.NoError(t, err)
 	ch := &countingHasher{hasher: svc.h}
 	svc.h = ch
-	f := &fixture{t: t, mem: m, stores: m.Stores(), clock: clk, ids: ids, svc: svc, hasher: ch}
+	f := &fixture{t: t, mem: memoryStore, stores: memoryStore.Stores(), clock: clk, ids: ids, svc: svc, hasher: ch}
 	f.orgA = f.newOrg("acme")
 	f.orgB = f.newOrg("globex")
 	f.domA = f.newDomain(f.orgA, "acme.test")

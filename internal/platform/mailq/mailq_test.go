@@ -106,19 +106,19 @@ func FuzzUnmarshal(f *testing.F) {
 	f.Add([]byte(`{"org_id":"o.x","message_id":"m","stream":"marketing"}`))
 	f.Add([]byte(`[]`))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		e, err := mailq.Unmarshal(b)
+		envelope, err := mailq.Unmarshal(b)
 		if err != nil {
 			require.ErrorIs(t, err, mailq.ErrInvalid)
 			return
 		}
 		// Every accepted envelope forms valid subjects and round-trips.
-		require.NoError(t, e.Validate())
-		_, err = mailq.Subject(e.Lane, e.OrgID)
+		require.NoError(t, envelope.Validate())
+		_, err = mailq.Subject(envelope.Lane, envelope.OrgID)
 		require.NoError(t, err)
-		again, err := e.Marshal()
+		again, err := envelope.Marshal()
 		require.NoError(t, err)
 		back, err := mailq.Unmarshal(again)
 		require.NoError(t, err)
-		require.Equal(t, e, back)
+		require.Equal(t, envelope, back)
 	})
 }

@@ -46,9 +46,9 @@ func (v *view) Reserve(ctx context.Context, orgID model.OrgID, operation, key st
 		row      storedb.IdempotencyKey
 		reserved bool
 	)
-	err = v.tenantCall(ctx, "reserve idempotency key", orgID, true, func(q *storedb.Queries) error {
+	err = v.tenantCall(ctx, "reserve idempotency key", orgID, true, func(queries *storedb.Queries) error {
 		for range reserveAttempts {
-			row, err = q.ReserveIdempotencyKey(ctx, storedb.ReserveIdempotencyKeyParams{
+			row, err = queries.ReserveIdempotencyKey(ctx, storedb.ReserveIdempotencyKeyParams{
 				OrgID: org, Operation: operation, IdemKey: key, RequestHash: hash[:], ReservedAt: now, ExpiresAt: now.Add(lease),
 			})
 			if err == nil {
@@ -58,7 +58,7 @@ func (v *view) Reserve(ctx context.Context, orgID model.OrgID, operation, key st
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
-			row, err = q.GetIdempotencyKey(ctx, storedb.GetIdempotencyKeyParams{OrgID: org, Operation: operation, IdemKey: key})
+			row, err = queries.GetIdempotencyKey(ctx, storedb.GetIdempotencyKeyParams{OrgID: org, Operation: operation, IdemKey: key})
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -171,20 +171,20 @@ func validActor(a model.ActorType) bool {
 
 // AppendAudit implements ports.AuditStore. audit_logs has no foreign key
 // (rows outlive the organization), so the organization is checked here.
-func (v *view) AppendAudit(ctx context.Context, orgID model.OrgID, e model.AuditEvent) error {
+func (v *view) AppendAudit(ctx context.Context, orgID model.OrgID, event model.AuditEvent) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if e.ID == "" || orgID == "" || e.OrgID != orgID {
+	if event.ID == "" || orgID == "" || event.OrgID != orgID {
 		return model.Invalid("audit_event", "id is required and org_id must match the tenant")
 	}
-	if err := requireTime("occurred_at", e.OccurredAt); err != nil {
+	if err := requireTime("occurred_at", event.OccurredAt); err != nil {
 		return err
 	}
-	if !validActor(e.ActorType) {
+	if !validActor(event.ActorType) {
 		return model.Invalid("actor_type", "unknown actor type")
 	}
-	id, err := fromModel(e.ID.UUID())
+	id, err := fromModel(event.ID.UUID())
 	if err != nil {
 		return err
 	}
@@ -197,9 +197,9 @@ func (v *view) AppendAudit(ctx context.Context, orgID model.OrgID, e model.Audit
 			return err
 		}
 		return q.AppendAudit(ctx, storedb.AppendAuditParams{
-			ID: id, OrgID: org, ActorType: string(e.ActorType), ActorID: e.ActorID, Action: e.Action,
-			ToolName: e.ToolName, ArgsSha256: e.ArgsSHA256, ResultReason: e.ResultReason,
-			DurationNs: int64(e.Duration), RequestID: e.RequestID, OccurredAt: e.OccurredAt,
+			ID: id, OrgID: org, ActorType: string(event.ActorType), ActorID: event.ActorID, Action: event.Action,
+			ToolName: event.ToolName, ArgsSha256: event.ArgsSHA256, ResultReason: event.ResultReason,
+			DurationNs: int64(event.Duration), RequestID: event.RequestID, OccurredAt: event.OccurredAt,
 		})
 	})
 }
@@ -247,20 +247,20 @@ func natsSubject(s model.Stream, org model.OrgID) string {
 // Enqueue implements ports.OutboxStore. The composite foreign key to
 // messages (org_id, id) reports a message missing from the tenant as not
 // found.
-func (v *view) Enqueue(ctx context.Context, orgID model.OrgID, e model.OutboxEntry) error {
+func (v *view) Enqueue(ctx context.Context, orgID model.OrgID, entry model.OutboxEntry) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if e.MessageID == "" || orgID == "" || e.OrgID != orgID {
+	if entry.MessageID == "" || orgID == "" || entry.OrgID != orgID {
 		return model.Invalid("outbox_entry", "message_id is required and org_id must match the tenant")
 	}
-	if !e.Stream.Valid() {
+	if !entry.Stream.Valid() {
 		return model.Invalid("stream", "unknown stream")
 	}
-	if err := requireTime("created_at", e.CreatedAt); err != nil {
+	if err := requireTime("created_at", entry.CreatedAt); err != nil {
 		return err
 	}
-	msg, err := fromModel(e.MessageID.UUID())
+	msg, err := fromModel(entry.MessageID.UUID())
 	if err != nil {
 		return err
 	}
@@ -270,8 +270,8 @@ func (v *view) Enqueue(ctx context.Context, orgID model.OrgID, e model.OutboxEnt
 	}
 	return v.tenantCall(ctx, "enqueue outbox", orgID, true, func(q *storedb.Queries) error {
 		return q.EnqueueOutbox(ctx, storedb.EnqueueOutboxParams{
-			MessageID: msg, OrgID: org, Stream: string(e.Stream), NatsSubject: natsSubject(e.Stream, orgID),
-			NatsMsgID: string(e.MessageID), CreatedAt: e.CreatedAt,
+			MessageID: msg, OrgID: org, Stream: string(entry.Stream), NatsSubject: natsSubject(entry.Stream, orgID),
+			NatsMsgID: string(entry.MessageID), CreatedAt: entry.CreatedAt,
 		})
 	})
 }

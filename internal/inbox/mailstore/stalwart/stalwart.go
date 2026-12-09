@@ -75,8 +75,8 @@ var _ mailstore.Store = (*Store)(nil)
 
 // New validates cfg and returns the driver. It makes no request.
 func New(cfg Config) (*Store, error) {
-	u, err := url.Parse(cfg.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+	baseURL, err := url.Parse(cfg.URL)
+	if err != nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" || baseURL.User != nil {
 		return nil, errors.New("stalwart: the URL must be an http(s) URL without credentials")
 	}
 	if cfg.Secret == "" {
@@ -92,7 +92,7 @@ func New(cfg Config) (*Store, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}
-	return &Store{cfg: cfg, base: u, hc: hc}, nil
+	return &Store{cfg: cfg, base: baseURL, hc: hc}, nil
 }
 
 // principalJSON is the API's principal.
@@ -126,21 +126,21 @@ func kindOf(t string) (mailstore.Kind, bool) {
 // a count, which the reconciler does not use.
 type stringOrList []string
 
-func (s *stringOrList) UnmarshalJSON(b []byte) error {
-	if len(b) > 0 && b[0] != '"' && b[0] != '[' {
+func (s *stringOrList) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] != '"' && data[0] != '[' {
 		*s = nil
 		return nil
 	}
-	if len(b) > 0 && b[0] == '"' {
+	if len(data) > 0 && data[0] == '"' {
 		var one string
-		if err := json.Unmarshal(b, &one); err != nil {
+		if err := json.Unmarshal(data, &one); err != nil {
 			return err //nolint:wrapcheck // decoding error of a field
 		}
 		*s = []string{one}
 		return nil
 	}
 	var many []string
-	if err := json.Unmarshal(b, &many); err != nil {
+	if err := json.Unmarshal(data, &many); err != nil {
 		return err //nolint:wrapcheck // decoding error of a field
 	}
 	*s = many
@@ -175,19 +175,19 @@ func (l *listedPrincipal) toModel() (mailstore.Principal, bool) {
 	return p, true
 }
 
-func toJSON(p *mailstore.Principal) principalJSON {
+func toJSON(principal *mailstore.Principal) principalJSON {
 	out := principalJSON{
-		Type: kindTypes[p.Kind], Name: p.Name, Description: mailstore.Marker + p.Ref,
-		Emails: nonNil(p.Emails), Members: []string{}, Roles: []string{},
+		Type: kindTypes[principal.Kind], Name: principal.Name, Description: mailstore.Marker + principal.Ref,
+		Emails: nonNil(principal.Emails), Members: []string{}, Roles: []string{},
 	}
-	switch p.Kind {
+	switch principal.Kind {
 	case mailstore.KindAccount:
-		out.Quota = p.QuotaBytes
-		if p.Login {
+		out.Quota = principal.QuotaBytes
+		if principal.Login {
 			out.Roles = []string{userRole}
 		}
 	case mailstore.KindList:
-		out.Members = nonNil(p.Members)
+		out.Members = nonNil(principal.Members)
 	case mailstore.KindDomain:
 	}
 	return out
@@ -243,21 +243,21 @@ type patch struct {
 }
 
 // Update implements mailstore.Store.
-func (s *Store) Update(ctx context.Context, p mailstore.Principal) error {
-	if _, ok := kindTypes[p.Kind]; !ok || p.Name == "" {
+func (s *Store) Update(ctx context.Context, principal mailstore.Principal) error {
+	if _, ok := kindTypes[principal.Kind]; !ok || principal.Name == "" {
 		return mailstore.ErrRejected
 	}
-	p.Normalize()
-	j := toJSON(&p)
+	principal.Normalize()
+	j := toJSON(&principal)
 	ops := []patch{{"set", "description", j.Description}, {"set", "emails", j.Emails}}
-	switch p.Kind {
+	switch principal.Kind {
 	case mailstore.KindAccount:
 		ops = append(ops, patch{"set", "quota", j.Quota}, patch{"set", "roles", j.Roles})
 	case mailstore.KindList:
 		ops = append(ops, patch{"set", "members", j.Members})
 	case mailstore.KindDomain:
 	}
-	return s.do(ctx, http.MethodPatch, "/api/principal/"+url.PathEscape(p.Name), ops, nil)
+	return s.do(ctx, http.MethodPatch, "/api/principal/"+url.PathEscape(principal.Name), ops, nil)
 }
 
 // Delete implements mailstore.Store.

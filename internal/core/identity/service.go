@@ -159,37 +159,37 @@ type Service struct {
 
 // New returns a Service. It hashes a random password once, so a login for
 // an unknown address costs the same Argon2id work as a wrong password.
-func New(d Deps, cfg Config) (*Service, error) {
-	if d.Store == nil || d.Tx == nil || d.Audit == nil || d.Keys == nil ||
-		d.Limiter == nil || d.Mailer == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
+func New(deps Deps, cfg Config) (*Service, error) {
+	if deps.Store == nil || deps.Tx == nil || deps.Audit == nil || deps.Keys == nil ||
+		deps.Limiter == nil || deps.Mailer == nil || deps.IDs == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("identity: every dependency except Rand is required")
 	}
-	if d.Rand == nil {
-		d.Rand = rand.Reader
+	if deps.Rand == nil {
+		deps.Rand = rand.Reader
 	}
 	cfg = cfg.withDefaults()
 	var pw [32]byte
-	if _, err := io.ReadFull(d.Rand, pw[:]); err != nil {
+	if _, err := io.ReadFull(deps.Rand, pw[:]); err != nil {
 		return nil, fmt.Errorf("identity: randomness: %w", err)
 	}
 	h, err := credential.HashSecret(pw[:], cfg.Argon2)
 	if err != nil {
 		return nil, fmt.Errorf("identity: dummy hash: %w", err)
 	}
-	return &Service{d: d, cfg: cfg, dummyHash: h, slots: make(chan struct{}, maxBackground)}, nil
+	return &Service{d: deps, cfg: cfg, dummyHash: h, slots: make(chan struct{}, maxBackground)}, nil
 }
 
 // later runs step after the caller has been answered, detached from the
 // request's cancellation. Work that only happens for an existing account
 // (issuing a token, sending mail) runs here, so the answer takes as long
 // for an unknown address as for a known one. A failure is logged.
-func (s *Service) later(ctx context.Context, op string, step func(ctx context.Context) error) {
+func (s *Service) later(ctx context.Context, operation string, step func(ctx context.Context) error) {
 	detached := context.WithoutCancel(ctx)
 	run := func() {
 		ctx, cancel := context.WithTimeout(detached, backgroundTimeout)
 		defer cancel()
 		if err := step(ctx); err != nil {
-			s.d.Logger.WarnContext(ctx, "identity background step failed", "op", op, "error", err)
+			s.d.Logger.WarnContext(ctx, "identity background step failed", "op", operation, "error", err)
 		}
 	}
 	if s.d.Spawn != nil {
@@ -199,7 +199,7 @@ func (s *Service) later(ctx context.Context, op string, step func(ctx context.Co
 	select {
 	case s.slots <- struct{}{}:
 	default:
-		s.d.Logger.WarnContext(ctx, "identity background step dropped", "op", op, "reason", "busy")
+		s.d.Logger.WarnContext(ctx, "identity background step dropped", "op", operation, "reason", "busy")
 		return
 	}
 	s.bg.Go(func() {
@@ -398,7 +398,7 @@ func (s *Service) issueToken(ctx context.Context, kind Kind, purpose model.Token
 // earlier registrant cannot keep the account (account pre-hijacking), and
 // a later one cannot plant a password the mailbox owner then confirms by
 // following any verification link.
-func (s *Service) SignUp(ctx context.Context, c Client, email, password string) error {
+func (s *Service) SignUp(ctx context.Context, client Client, email, password string) error {
 	email, err := normalizeEmail(email)
 	if err != nil {
 		return err
@@ -406,8 +406,8 @@ func (s *Service) SignUp(ctx context.Context, c Client, email, password string) 
 	if err := validatePassword(password, email); err != nil {
 		return err
 	}
-	if err := s.limit(ctx, "signup:ip:"+c.IP, limitSignupIP); err != nil {
-		return s.failed(ctx, c, "", "identity.signup", err)
+	if err := s.limit(ctx, "signup:ip:"+client.IP, limitSignupIP); err != nil {
+		return s.failed(ctx, client, "", "identity.signup", err)
 	}
 	hash, err := credential.HashSecret([]byte(password), s.cfg.Argon2)
 	if err != nil {
@@ -420,13 +420,13 @@ func (s *Service) SignUp(ctx context.Context, c Client, email, password string) 
 	user := model.User{ID: model.NewUserID(u), Email: email, PasswordHash: hash, CreatedAt: s.d.Clock.Now()}
 	switch err := s.d.Store.CreateUser(ctx, user); {
 	case errors.Is(err, model.ErrConflict):
-		s.later(ctx, "signup", func(ctx context.Context) error { return s.signUpTaken(ctx, c, email) })
+		s.later(ctx, "signup", func(ctx context.Context) error { return s.signUpTaken(ctx, client, email) })
 		return nil
 	case err != nil:
 		return fmt.Errorf("identity: create user: %w", err)
 	}
 	s.later(ctx, "signup", func(ctx context.Context) error {
-		if err := s.event(ctx, c, user.ID, "", "identity.signup", audit.ResultOK); err != nil {
+		if err := s.event(ctx, client, user.ID, "", "identity.signup", audit.ResultOK); err != nil {
 			return err
 		}
 		return s.sendVerification(ctx, user)
@@ -437,7 +437,7 @@ func (s *Service) SignUp(ctx context.Context, c Client, email, password string) 
 // signUpTaken handles a sign-up for an address that has an account: a
 // verified owner gets a notice; an unverified account gets a password
 // nobody knows and the address a link to choose one.
-func (s *Service) signUpTaken(ctx context.Context, c Client, email string) error {
+func (s *Service) signUpTaken(ctx context.Context, client Client, email string) error {
 	existing, err := s.d.Store.GetUserByEmail(ctx, email)
 	if err != nil {
 		return fmt.Errorf("identity: lookup: %w", err)
@@ -450,7 +450,7 @@ func (s *Service) signUpTaken(ctx context.Context, c Client, email string) error
 		if err := s.resetUnverified(ctx, existing, unusable); err != nil {
 			return err
 		}
-		if err := s.event(ctx, c, existing.ID, "", "identity.signup", "PASSWORD_CLEARED"); err != nil {
+		if err := s.event(ctx, client, existing.ID, "", "identity.signup", "PASSWORD_CLEARED"); err != nil {
 			return err
 		}
 		return s.sendFinishSignUp(ctx, existing)
@@ -568,38 +568,38 @@ func (s *Service) ResendVerification(ctx context.Context, c Client, email string
 // session ends and any TOTP secret or recovery code is cleared, before the
 // address is marked verified and once more after (a login racing the
 // verification ends too).
-func (s *Service) VerifyEmail(ctx context.Context, c Client, token string) error {
+func (s *Service) VerifyEmail(ctx context.Context, client Client, token string) error {
 	hash, err := ParseToken(KindVerifyEmail, token)
 	if err != nil {
 		return model.ErrUnauthenticated
 	}
-	if err := s.limit(ctx, "token:ip:"+c.IP, limitTokenIP); err != nil {
+	if err := s.limit(ctx, "token:ip:"+client.IP, limitTokenIP); err != nil {
 		return err
 	}
 	now := s.d.Clock.Now()
 	t, err := s.d.Store.ConsumeToken(ctx, model.TokenEmailVerify, hash, now)
 	if errors.Is(err, model.ErrNotFound) {
-		return s.failed(ctx, c, "", "identity.verify_email", model.ErrUnauthenticated)
+		return s.failed(ctx, client, "", "identity.verify_email", model.ErrUnauthenticated)
 	} else if err != nil {
 		return fmt.Errorf("identity: consume token: %w", err)
 	}
-	u, err := s.d.Store.GetUser(ctx, t.UserID)
+	user, err := s.d.Store.GetUser(ctx, t.UserID)
 	if err != nil {
 		return fmt.Errorf("identity: user: %w", err)
 	}
-	if u.EmailVerified() {
-		return s.event(ctx, c, u.ID, "", "identity.verify_email", audit.ResultOK)
+	if user.EmailVerified() {
+		return s.event(ctx, client, user.ID, "", "identity.verify_email", audit.ResultOK)
 	}
-	if err := s.resetUnverified(ctx, u, ""); err != nil {
+	if err := s.resetUnverified(ctx, user, ""); err != nil {
 		return err
 	}
-	if err := s.d.Store.MarkEmailVerified(ctx, u.ID, now); err != nil {
+	if err := s.d.Store.MarkEmailVerified(ctx, user.ID, now); err != nil {
 		return fmt.Errorf("identity: verify: %w", err)
 	}
-	if _, err := s.d.Store.RevokeUserSessions(ctx, u.ID, s.d.Clock.Now()); err != nil {
+	if _, err := s.d.Store.RevokeUserSessions(ctx, user.ID, s.d.Clock.Now()); err != nil {
 		return fmt.Errorf("identity: revoke sessions: %w", err)
 	}
-	return s.event(ctx, c, u.ID, "", "identity.verify_email", audit.ResultOK)
+	return s.event(ctx, client, user.ID, "", "identity.verify_email", audit.ResultOK)
 }
 
 // NewSession is a freshly issued session and its token (shown once, set as
@@ -654,37 +654,37 @@ func (s *Service) loginUser(ctx context.Context, c Client, email string) (model.
 // wrong password, malformed input) is the same ErrUnauthenticated and costs
 // the same Argon2id work; attempts are limited per client address and per
 // account, failures included, and every attempt is audited.
-func (s *Service) Login(ctx context.Context, c Client, email, password string) (LoginResult, error) {
-	u, err := s.loginUser(ctx, c, email)
+func (s *Service) Login(ctx context.Context, client Client, email, password string) (LoginResult, error) {
+	user, err := s.loginUser(ctx, client, email)
 	if errors.Is(err, model.ErrNotFound) || len(password) > MaxPasswordLen {
 		s.burnHash(password)
-		return LoginResult{}, s.failed(ctx, c, "", "identity.login", model.ErrUnauthenticated)
+		return LoginResult{}, s.failed(ctx, client, "", "identity.login", model.ErrUnauthenticated)
 	} else if err != nil {
 		return LoginResult{}, err
 	}
-	encoded := u.PasswordHash
+	encoded := user.PasswordHash
 	if encoded == "" {
 		encoded = s.dummyHash
 	}
 	ok, verr := credential.VerifySecret(encoded, []byte(password))
-	if verr != nil || !ok || u.PasswordHash == "" {
-		return LoginResult{}, s.failed(ctx, c, u.ID, "identity.login", model.ErrUnauthenticated)
+	if verr != nil || !ok || user.PasswordHash == "" {
+		return LoginResult{}, s.failed(ctx, client, user.ID, "identity.login", model.ErrUnauthenticated)
 	}
-	if u.TOTPEnabled() {
-		tok, _, err := s.issueToken(ctx, KindMFALogin, model.TokenMFALogin, u.ID, s.cfg.MFATTL)
+	if user.TOTPEnabled() {
+		tok, _, err := s.issueToken(ctx, KindMFALogin, model.TokenMFALogin, user.ID, s.cfg.MFATTL)
 		if err != nil {
 			return LoginResult{}, err
 		}
-		if err := s.event(ctx, c, u.ID, "", "identity.login", "MFA_REQUIRED"); err != nil {
+		if err := s.event(ctx, client, user.ID, "", "identity.login", "MFA_REQUIRED"); err != nil {
 			return LoginResult{}, err
 		}
 		return LoginResult{MFAToken: tok}, nil
 	}
-	ns, err := s.newSession(ctx, c, u.ID, time.Time{})
+	ns, err := s.newSession(ctx, client, user.ID, time.Time{})
 	if err != nil {
 		return LoginResult{}, err
 	}
-	if err := s.event(ctx, c, u.ID, "", "identity.login", audit.ResultOK); err != nil {
+	if err := s.event(ctx, client, user.ID, "", "identity.login", audit.ResultOK); err != nil {
 		return LoginResult{}, err
 	}
 	return LoginResult{Session: &ns}, nil
@@ -692,72 +692,72 @@ func (s *Service) Login(ctx context.Context, c Client, email, password string) (
 
 // LoginMFA completes a login with a TOTP code or, when code is empty, a
 // recovery code. Failures are ErrUnauthenticated, limited per user.
-func (s *Service) LoginMFA(ctx context.Context, c Client, mfaToken, code, recoveryCode string) (NewSession, error) {
+func (s *Service) LoginMFA(ctx context.Context, client Client, mfaToken, code, recoveryCode string) (NewSession, error) {
 	hash, err := ParseToken(KindMFALogin, mfaToken)
 	if err != nil {
 		return NewSession{}, model.ErrUnauthenticated
 	}
-	if err := s.limit(ctx, "token:ip:"+c.IP, limitTokenIP); err != nil {
+	if err := s.limit(ctx, "token:ip:"+client.IP, limitTokenIP); err != nil {
 		return NewSession{}, err
 	}
 	now := s.d.Clock.Now()
-	t, err := s.d.Store.GetToken(ctx, model.TokenMFALogin, hash, now)
+	loginToken, err := s.d.Store.GetToken(ctx, model.TokenMFALogin, hash, now)
 	if errors.Is(err, model.ErrNotFound) {
-		return NewSession{}, s.failed(ctx, c, "", "identity.login_mfa", model.ErrUnauthenticated)
+		return NewSession{}, s.failed(ctx, client, "", "identity.login_mfa", model.ErrUnauthenticated)
 	} else if err != nil {
 		return NewSession{}, fmt.Errorf("identity: token: %w", err)
 	}
-	if err := s.secondFactor(ctx, c, t.UserID, code, recoveryCode, "identity.login_mfa"); err != nil {
+	if err := s.secondFactor(ctx, client, loginToken.UserID, code, recoveryCode, "identity.login_mfa"); err != nil {
 		return NewSession{}, err
 	}
 	if _, err := s.d.Store.ConsumeToken(ctx, model.TokenMFALogin, hash, now); errors.Is(err, model.ErrNotFound) {
-		return NewSession{}, s.failed(ctx, c, t.UserID, "identity.login_mfa", model.ErrUnauthenticated)
+		return NewSession{}, s.failed(ctx, client, loginToken.UserID, "identity.login_mfa", model.ErrUnauthenticated)
 	} else if err != nil {
 		return NewSession{}, fmt.Errorf("identity: consume token: %w", err)
 	}
-	ns, err := s.newSession(ctx, c, t.UserID, now)
+	ns, err := s.newSession(ctx, client, loginToken.UserID, now)
 	if err != nil {
 		return NewSession{}, err
 	}
-	return ns, s.event(ctx, c, t.UserID, "", "identity.login_mfa", audit.ResultOK)
+	return ns, s.event(ctx, client, loginToken.UserID, "", "identity.login_mfa", audit.ResultOK)
 }
 
 // secondFactor checks a TOTP code (advancing the replay step) or consumes a
 // recovery code, under the per-user second-factor limit.
-func (s *Service) secondFactor(ctx context.Context, c Client, user model.UserID, code, recoveryCode, action string) error {
+func (s *Service) secondFactor(ctx context.Context, client Client, user model.UserID, code, recoveryCode, action string) error {
 	if err := s.limit(ctx, "mfa:usr:"+string(user), limitMFA); err != nil {
-		return s.failed(ctx, c, user, action, err)
+		return s.failed(ctx, client, user, action, err)
 	}
-	u, err := s.d.Store.GetUser(ctx, user)
+	account, err := s.d.Store.GetUser(ctx, user)
 	if err != nil {
 		return fmt.Errorf("identity: user: %w", err)
 	}
-	if !u.TOTPEnabled() {
-		return s.failed(ctx, c, user, action, model.ErrUnauthenticated)
+	if !account.TOTPEnabled() {
+		return s.failed(ctx, client, user, action, model.ErrUnauthenticated)
 	}
 	now := s.d.Clock.Now()
 	if code == "" {
 		h, perr := ParseRecoveryCode(recoveryCode)
 		if perr != nil {
-			return s.failed(ctx, c, user, action, model.ErrUnauthenticated)
+			return s.failed(ctx, client, user, action, model.ErrUnauthenticated)
 		}
 		if err := s.d.Store.UseRecoveryCode(ctx, user, h, now); errors.Is(err, model.ErrNotFound) {
-			return s.failed(ctx, c, user, action, model.ErrUnauthenticated)
+			return s.failed(ctx, client, user, action, model.ErrUnauthenticated)
 		} else if err != nil {
 			return fmt.Errorf("identity: recovery code: %w", err)
 		}
-		return s.event(ctx, c, user, "", "identity.recovery_code_used", audit.ResultOK)
+		return s.event(ctx, client, user, "", "identity.recovery_code_used", audit.ResultOK)
 	}
-	secret, err := s.openTOTP(ctx, u)
+	secret, err := s.openTOTP(ctx, account)
 	if err != nil {
 		return err
 	}
-	step, ok := verifyTOTP(secret, code, now, u.TOTPLastStep)
+	step, ok := verifyTOTP(secret, code, now, account.TOTPLastStep)
 	if !ok {
-		return s.failed(ctx, c, user, action, model.ErrUnauthenticated)
+		return s.failed(ctx, client, user, action, model.ErrUnauthenticated)
 	}
 	if err := s.d.Store.AdvanceTOTPStep(ctx, user, step); errors.Is(err, model.ErrConflict) {
-		return s.failed(ctx, c, user, action, model.ErrUnauthenticated)
+		return s.failed(ctx, client, user, action, model.ErrUnauthenticated)
 	} else if err != nil {
 		return fmt.Errorf("identity: totp step: %w", err)
 	}
@@ -776,7 +776,7 @@ func (s *Service) openTOTP(ctx context.Context, u model.User) ([]byte, error) {
 
 // newSession issues a session for user; mfaAt is when a second factor was
 // presented (zero for password only).
-func (s *Service) newSession(ctx context.Context, c Client, user model.UserID, mfaAt time.Time) (NewSession, error) {
+func (s *Service) newSession(ctx context.Context, client Client, user model.UserID, mfaAt time.Time) (NewSession, error) {
 	tok, hash, err := NewToken(KindSession, s.d.Rand)
 	if err != nil {
 		return NewSession{}, err
@@ -786,12 +786,12 @@ func (s *Service) newSession(ctx context.Context, c Client, user model.UserID, m
 		return NewSession{}, err
 	}
 	now := s.d.Clock.Now()
-	ua := c.UserAgent
+	ua := client.UserAgent
 	if len(ua) > maxUserAgent {
 		ua = strings.ToValidUTF8(ua[:maxUserAgent], "")
 	}
 	sess := model.Session{
-		ID: model.NewSessionID(u), UserID: user, TokenHash: hash, MFAAt: mfaAt, IP: c.IP, UserAgent: ua,
+		ID: model.NewSessionID(u), UserID: user, TokenHash: hash, MFAAt: mfaAt, IP: client.IP, UserAgent: ua,
 		CreatedAt: now, LastSeenAt: now, IdleExpiresAt: now.Add(s.cfg.SessionIdle),
 		AbsoluteExpiresAt: now.Add(s.cfg.SessionAbsolute),
 	}
@@ -830,7 +830,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Current, erro
 	if !sess.Live(now) {
 		return Current{}, model.ErrUnauthenticated
 	}
-	u, err := s.d.Store.GetUser(ctx, sess.UserID)
+	user, err := s.d.Store.GetUser(ctx, sess.UserID)
 	if errors.Is(err, model.ErrNotFound) {
 		return Current{}, model.ErrUnauthenticated
 	} else if err != nil {
@@ -848,7 +848,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Current, erro
 		}
 		sess.LastSeenAt, sess.IdleExpiresAt = now, idle
 	}
-	return Current{Session: sess, User: u}, nil
+	return Current{Session: sess, User: user}, nil
 }
 
 // Logout revokes the session of token. An already unusable token is not an
@@ -912,7 +912,7 @@ func (s *Service) reauth(ctx context.Context, c Client, u model.User, password, 
 
 // ChangePassword sets a new password after checking the current one. Every
 // session of the user ends; the caller gets a new one.
-func (s *Service) ChangePassword(ctx context.Context, c Client, token, current, next string) (NewSession, error) {
+func (s *Service) ChangePassword(ctx context.Context, client Client, token, current, next string) (NewSession, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return NewSession{}, err
@@ -920,36 +920,36 @@ func (s *Service) ChangePassword(ctx context.Context, c Client, token, current, 
 	if err := validatePassword(next, cur.User.Email); err != nil {
 		return NewSession{}, err
 	}
-	if err := s.reauth(ctx, c, cur.User, current, "identity.password_change"); err != nil {
+	if err := s.reauth(ctx, client, cur.User, current, "identity.password_change"); err != nil {
 		return NewSession{}, err
 	}
 	if err := s.setPassword(ctx, cur.User, next); err != nil {
 		return NewSession{}, err
 	}
-	ns, err := s.newSession(ctx, c, cur.User.ID, cur.Session.MFAAt)
+	ns, err := s.newSession(ctx, client, cur.User.ID, cur.Session.MFAAt)
 	if err != nil {
 		return NewSession{}, err
 	}
-	return ns, s.event(ctx, c, cur.User.ID, "", "identity.password_change", audit.ResultOK)
+	return ns, s.event(ctx, client, cur.User.ID, "", "identity.password_change", audit.ResultOK)
 }
 
 // setPassword hashes and stores next (revoking every session and pending
 // reset or login token) and notifies the user.
-func (s *Service) setPassword(ctx context.Context, u model.User, next string) error {
+func (s *Service) setPassword(ctx context.Context, user model.User, next string) error {
 	hash, err := credential.HashSecret([]byte(next), s.cfg.Argon2)
 	if err != nil {
 		return fmt.Errorf("identity: hash password: %w", err)
 	}
 	now := s.d.Clock.Now()
-	if err := s.d.Store.ChangePassword(ctx, u.ID, hash, now); err != nil {
+	if err := s.d.Store.ChangePassword(ctx, user.ID, hash, now); err != nil {
 		return fmt.Errorf("identity: change password: %w", err)
 	}
 	s.mail(ctx, Mail{
-		To:      u.Email,
+		To:      user.Email,
 		Subject: "Your Concord password was changed",
 		Text: "The password of your Concord account was changed and every session was signed out.\n\n" +
 			"If you did not do this, reset your password at " + s.cfg.ConsoleURL + "/reset-password now.\n",
-		IdempotencyKey: "identity-password-changed-" + string(u.ID) + "-" + strconv.FormatInt(now.UnixNano(), 10),
+		IdempotencyKey: "identity-password-changed-" + string(user.ID) + "-" + strconv.FormatInt(now.UnixNano(), 10),
 	})
 	return nil
 }
@@ -957,12 +957,12 @@ func (s *Service) setPassword(ctx context.Context, u model.User, next string) er
 // RequestPasswordReset e-mails a reset link when the address has an
 // account; the answer is the same in every case, and so is the time it
 // takes: the token and the mail are made in the background.
-func (s *Service) RequestPasswordReset(ctx context.Context, c Client, email string) error {
+func (s *Service) RequestPasswordReset(ctx context.Context, client Client, email string) error {
 	email, err := normalizeEmail(email)
 	if err != nil {
 		return err
 	}
-	if err := s.limit(ctx, "reset:ip:"+c.IP, limitResetIP); err != nil {
+	if err := s.limit(ctx, "reset:ip:"+client.IP, limitResetIP); err != nil {
 		return err
 	}
 	u, err := s.d.Store.GetUserByEmail(ctx, email)
@@ -972,24 +972,24 @@ func (s *Service) RequestPasswordReset(ctx context.Context, c Client, email stri
 	case err != nil:
 		return fmt.Errorf("identity: lookup: %w", err)
 	}
-	s.later(ctx, "password_reset_request", func(ctx context.Context) error { return s.sendReset(ctx, c, u) })
+	s.later(ctx, "password_reset_request", func(ctx context.Context) error { return s.sendReset(ctx, client, u) })
 	return nil
 }
 
-func (s *Service) sendReset(ctx context.Context, c Client, u model.User) error {
-	tok, hash, err := s.issueToken(ctx, KindResetPass, model.TokenPasswordReset, u.ID, s.cfg.ResetTTL)
+func (s *Service) sendReset(ctx context.Context, client Client, user model.User) error {
+	tok, hash, err := s.issueToken(ctx, KindResetPass, model.TokenPasswordReset, user.ID, s.cfg.ResetTTL)
 	if err != nil {
 		return err
 	}
 	s.mail(ctx, Mail{
-		To:      u.Email,
+		To:      user.Email,
 		Subject: "Reset your Concord password",
 		Text: "Choose a new password for your Concord account:\n\n" + s.link("/reset-password", tok) +
 			"\n\nThe link expires in " + s.cfg.ResetTTL.String() + " and works once. " +
 			"If you did not ask for this, ignore this message; your password is unchanged.\n",
 		IdempotencyKey: mailKey("reset", hash),
 	})
-	return s.event(ctx, c, u.ID, "", "identity.password_reset_request", audit.ResultOK)
+	return s.event(ctx, client, user.ID, "", "identity.password_reset_request", audit.ResultOK)
 }
 
 // CompletePasswordReset consumes a reset token and sets a new password,
@@ -997,45 +997,45 @@ func (s *Service) sendReset(ctx context.Context, c Client, u model.User) error {
 // control of the mailbox); for an unverified account that is the first
 // proof, so, as in VerifyEmail, any TOTP secret set up before it is
 // cleared. A bad token is ErrUnauthenticated.
-func (s *Service) CompletePasswordReset(ctx context.Context, c Client, token, next string) error {
+func (s *Service) CompletePasswordReset(ctx context.Context, client Client, token, next string) error {
 	hash, err := ParseToken(KindResetPass, token)
 	if err != nil {
 		return model.ErrUnauthenticated
 	}
-	if err := s.limit(ctx, "token:ip:"+c.IP, limitTokenIP); err != nil {
+	if err := s.limit(ctx, "token:ip:"+client.IP, limitTokenIP); err != nil {
 		return err
 	}
 	now := s.d.Clock.Now()
 	t, err := s.d.Store.GetToken(ctx, model.TokenPasswordReset, hash, now)
 	if errors.Is(err, model.ErrNotFound) {
-		return s.failed(ctx, c, "", "identity.password_reset", model.ErrUnauthenticated)
+		return s.failed(ctx, client, "", "identity.password_reset", model.ErrUnauthenticated)
 	} else if err != nil {
 		return fmt.Errorf("identity: token: %w", err)
 	}
-	u, err := s.d.Store.GetUser(ctx, t.UserID)
+	user, err := s.d.Store.GetUser(ctx, t.UserID)
 	if err != nil {
 		return fmt.Errorf("identity: user: %w", err)
 	}
-	if err := validatePassword(next, u.Email); err != nil {
+	if err := validatePassword(next, user.Email); err != nil {
 		return err
 	}
 	if _, err := s.d.Store.ConsumeToken(ctx, model.TokenPasswordReset, hash, now); errors.Is(err, model.ErrNotFound) {
-		return s.failed(ctx, c, u.ID, "identity.password_reset", model.ErrUnauthenticated)
+		return s.failed(ctx, client, user.ID, "identity.password_reset", model.ErrUnauthenticated)
 	} else if err != nil {
 		return fmt.Errorf("identity: consume token: %w", err)
 	}
-	if err := s.setPassword(ctx, u, next); err != nil {
+	if err := s.setPassword(ctx, user, next); err != nil {
 		return err
 	}
-	if !u.EmailVerified() {
-		if err := s.resetUnverified(ctx, u, ""); err != nil {
+	if !user.EmailVerified() {
+		if err := s.resetUnverified(ctx, user, ""); err != nil {
 			return err
 		}
-		if err := s.d.Store.MarkEmailVerified(ctx, u.ID, now); err != nil {
+		if err := s.d.Store.MarkEmailVerified(ctx, user.ID, now); err != nil {
 			return fmt.Errorf("identity: verify: %w", err)
 		}
 	}
-	return s.event(ctx, c, u.ID, "", "identity.password_reset", audit.ResultOK)
+	return s.event(ctx, client, user.ID, "", "identity.password_reset", audit.ResultOK)
 }
 
 // Enrollment is a pending TOTP enrollment to show the user once.
@@ -1050,7 +1050,7 @@ type Enrollment struct {
 // replaces any pending enrollment; an active one is ErrConflict. The
 // address must be verified: an unverified registrant may not be the
 // mailbox's owner and must not leave a second factor behind.
-func (s *Service) EnrollTOTP(ctx context.Context, c Client, token, password string) (Enrollment, error) {
+func (s *Service) EnrollTOTP(ctx context.Context, client Client, token, password string) (Enrollment, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return Enrollment{}, err
@@ -1061,7 +1061,7 @@ func (s *Service) EnrollTOTP(ctx context.Context, c Client, token, password stri
 	if cur.User.TOTPEnabled() {
 		return Enrollment{}, reject(reason.AlreadyExists, "two-factor authentication is already on; disable it first")
 	}
-	if err := s.reauth(ctx, c, cur.User, password, "identity.totp_enroll"); err != nil {
+	if err := s.reauth(ctx, client, cur.User, password, "identity.totp_enroll"); err != nil {
 		return Enrollment{}, err
 	}
 	secret, err := newTOTPSecret(s.d.Rand)
@@ -1084,29 +1084,29 @@ func (s *Service) EnrollTOTP(ctx context.Context, c Client, token, password stri
 // ConfirmTOTP turns a pending enrollment on with a current code, returns
 // the recovery codes (shown once) and rotates the session: every session of
 // the user ends and the caller gets a new one.
-func (s *Service) ConfirmTOTP(ctx context.Context, c Client, token, code string) ([]string, NewSession, error) {
+func (s *Service) ConfirmTOTP(ctx context.Context, client Client, token, code string) ([]string, NewSession, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return nil, NewSession{}, err
 	}
-	u := cur.User
-	if err := requireVerified(u); err != nil {
+	user := cur.User
+	if err := requireVerified(user); err != nil {
 		return nil, NewSession{}, err
 	}
-	if u.TOTPEnabled() || len(u.TOTPSealed) == 0 {
+	if user.TOTPEnabled() || len(user.TOTPSealed) == 0 {
 		return nil, NewSession{}, reject(reason.InvalidArgument, "there is no pending two-factor enrollment")
 	}
-	if err := s.limit(ctx, "mfa:usr:"+string(u.ID), limitMFA); err != nil {
-		return nil, NewSession{}, s.failed(ctx, c, u.ID, "identity.totp_enable", err)
+	if err := s.limit(ctx, "mfa:usr:"+string(user.ID), limitMFA); err != nil {
+		return nil, NewSession{}, s.failed(ctx, client, user.ID, "identity.totp_enable", err)
 	}
-	secret, err := s.openTOTP(ctx, u)
+	secret, err := s.openTOTP(ctx, user)
 	if err != nil {
 		return nil, NewSession{}, err
 	}
 	now := s.d.Clock.Now()
 	step, ok := verifyTOTP(secret, code, now, 0)
 	if !ok {
-		return nil, NewSession{}, s.failed(ctx, c, u.ID, "identity.totp_enable", model.Invalid("code", "is not the current code"))
+		return nil, NewSession{}, s.failed(ctx, client, user.ID, "identity.totp_enable", model.Invalid("code", "is not the current code"))
 	}
 	codes := make([]string, 0, RecoveryCodeCount)
 	hashes := make([][]byte, 0, RecoveryCodeCount)
@@ -1117,19 +1117,19 @@ func (s *Service) ConfirmTOTP(ctx context.Context, c Client, token, code string)
 		}
 		codes, hashes = append(codes, code), append(hashes, h)
 	}
-	if err := s.d.Store.EnableTOTP(ctx, u.ID, step, now, hashes); err != nil {
+	if err := s.d.Store.EnableTOTP(ctx, user.ID, step, now, hashes); err != nil {
 		return nil, NewSession{}, fmt.Errorf("identity: enable totp: %w", err)
 	}
-	ns, err := s.rotate(ctx, c, u.ID, now)
+	ns, err := s.rotate(ctx, client, user.ID, now)
 	if err != nil {
 		return nil, NewSession{}, err
 	}
-	return codes, ns, s.event(ctx, c, u.ID, "", "identity.totp_enable", audit.ResultOK)
+	return codes, ns, s.event(ctx, client, user.ID, "", "identity.totp_enable", audit.ResultOK)
 }
 
 // DisableTOTP turns TOTP off after checking the password and a TOTP or
 // recovery code, and rotates the session like ConfirmTOTP.
-func (s *Service) DisableTOTP(ctx context.Context, c Client, token, password, code, recoveryCode string) (NewSession, error) {
+func (s *Service) DisableTOTP(ctx context.Context, client Client, token, password, code, recoveryCode string) (NewSession, error) {
 	cur, err := s.Authenticate(ctx, token)
 	if err != nil {
 		return NewSession{}, err
@@ -1137,20 +1137,20 @@ func (s *Service) DisableTOTP(ctx context.Context, c Client, token, password, co
 	if !cur.User.TOTPEnabled() {
 		return NewSession{}, reject(reason.InvalidArgument, "two-factor authentication is not on")
 	}
-	if err := s.reauth(ctx, c, cur.User, password, "identity.totp_disable"); err != nil {
+	if err := s.reauth(ctx, client, cur.User, password, "identity.totp_disable"); err != nil {
 		return NewSession{}, err
 	}
-	if err := s.secondFactor(ctx, c, cur.User.ID, code, recoveryCode, "identity.totp_disable"); err != nil {
+	if err := s.secondFactor(ctx, client, cur.User.ID, code, recoveryCode, "identity.totp_disable"); err != nil {
 		return NewSession{}, err
 	}
 	if err := s.d.Store.DisableTOTP(ctx, cur.User.ID); err != nil {
 		return NewSession{}, fmt.Errorf("identity: disable totp: %w", err)
 	}
-	ns, err := s.rotate(ctx, c, cur.User.ID, time.Time{})
+	ns, err := s.rotate(ctx, client, cur.User.ID, time.Time{})
 	if err != nil {
 		return NewSession{}, err
 	}
-	return ns, s.event(ctx, c, cur.User.ID, "", "identity.totp_disable", audit.ResultOK)
+	return ns, s.event(ctx, client, cur.User.ID, "", "identity.totp_disable", audit.ResultOK)
 }
 
 // rotate ends every session of user and issues a new one.

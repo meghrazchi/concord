@@ -143,67 +143,67 @@ func TestConnectReplayAfterDelete(t *testing.T) {
 func TestApplyDomainFailures(t *testing.T) {
 	t.Parallel()
 	doms := &hookedDomains{}
-	f := newFixture(t, func(d *Deps) { doms.Domains = d.Domains; d.Domains = doms })
-	f.connect(f.adminA, f.domA, secretToken)
+	env := newFixture(t, func(d *Deps) { doms.Domains = d.Domains; d.Domains = doms })
+	env.connect(env.adminA, env.domA, secretToken)
 
 	doms.planErr = model.ErrUnavailable
-	_, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	_, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	doms.planErr = nil
 
 	doms.verifyErr = model.ErrUnavailable
-	res, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	res, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	require.NoError(t, err, "the records are written; verification failing is not an apply failure")
 	assert.Empty(t, res.Checks)
 	assert.False(t, res.Connection.LastAppliedAt.IsZero())
-	assert.Contains(t, f.logs.String(), "verification after apply failed")
+	assert.Contains(t, env.logs.String(), "verification after apply failed")
 }
 
 func TestApplyProviderEdgeCases(t *testing.T) {
 	t.Parallel()
-	h := &hookedProviders{}
-	f := newFixture(t, hooked(h))
-	f.zones.AddZone("acme.com", secretToken, model.ZoneRecord{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300})
-	f.connect(f.adminA, f.domA, secretToken)
+	hooks := &hookedProviders{}
+	env := newFixture(t, hooked(hooks))
+	env.zones.AddZone("acme.com", secretToken, model.ZoneRecord{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300})
+	env.connect(env.adminA, env.domA, secretToken)
 	apply := func() error {
-		_, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+		_, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 		return err
 	}
 
-	h.openErr = model.ErrUnavailable
+	hooks.openErr = model.ErrUnavailable
 	require.ErrorIs(t, apply(), model.ErrUnavailable)
-	h.openErr = nil
+	hooks.openErr = nil
 
-	h.del = func(context.Context, ports.DNSZoneClient, string, []model.ZoneRecord) error {
+	hooks.del = func(context.Context, ports.DNSZoneClient, string, []model.ZoneRecord) error {
 		return &model.DNSProviderError{Code: model.DNSErrTimeout}
 	}
 	assert.Equal(t, string(model.DNSErrTimeout), rejection(t, apply()).Metadata[MetadataErrorCode])
-	h.del = nil
+	hooks.del = nil
 
 	// An error without a provider code is not stored as a status.
-	h.get = func(context.Context, ports.DNSZoneClient, string) ([]model.ZoneRecord, error) {
+	hooks.get = func(context.Context, ports.DNSZoneClient, string) ([]model.ZoneRecord, error) {
 		return nil, errors.New("unclassified")
 	}
 	require.ErrorIs(t, apply(), model.ErrUnavailable)
-	c, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	c, err := env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
 	assert.Equal(t, model.DNSErrTimeout, c.LastErrorCode, "the earlier code is kept")
 
 	// The connection is deleted while the provider call runs: the failure
 	// cannot be recorded and is only logged.
-	h.get = func(ctx context.Context, _ ports.DNSZoneClient, _ string) ([]model.ZoneRecord, error) {
-		require.NoError(t, f.stores.DNSConnections.DeleteDNSConnection(ctx, f.orgA, f.domA.ID))
+	hooks.get = func(ctx context.Context, _ ports.DNSZoneClient, _ string) ([]model.ZoneRecord, error) {
+		require.NoError(t, env.stores.DNSConnections.DeleteDNSConnection(ctx, env.orgA, env.domA.ID))
 		return nil, &model.DNSProviderError{Code: model.DNSErrUnavailable}
 	}
 	require.Error(t, apply())
-	assert.Contains(t, f.logs.String(), "recording the connection state failed")
-	h.get = nil
+	assert.Contains(t, env.logs.String(), "recording the connection state failed")
+	hooks.get = nil
 
 	// Deleted during the write: the applied state cannot be stored.
-	f.connect(f.adminA, f.domA, secretToken)
+	env.connect(env.adminA, env.domA, secretToken)
 	var deleteOnce sync.Once
-	h.app = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
-		deleteOnce.Do(func() { require.NoError(t, f.stores.DNSConnections.DeleteDNSConnection(ctx, f.orgA, f.domA.ID)) })
+	hooks.app = func(ctx context.Context, next ports.DNSZoneClient, zone string, recs []model.ZoneRecord) error {
+		deleteOnce.Do(func() { require.NoError(t, env.stores.DNSConnections.DeleteDNSConnection(ctx, env.orgA, env.domA.ID)) })
 		return next.AppendRecords(ctx, zone, recs)
 	}
 	require.ErrorIs(t, apply(), model.ErrNotFound)
@@ -224,23 +224,23 @@ func TestProviderFailureWithCanceledContext(t *testing.T) {
 func TestApplyOutcomeIsNotWrittenOntoAReplacementConnection(t *testing.T) {
 	t.Parallel()
 	h := &hookedProviders{}
-	f := newFixture(t, hooked(h))
-	f.connect(f.adminA, f.domA, secretToken)
+	env := newFixture(t, hooked(h))
+	env.connect(env.adminA, env.domA, secretToken)
 	var replacement model.DNSConnection
 	var once sync.Once
 	h.app = func(ctx context.Context, _ ports.DNSZoneClient, _ string, _ []model.ZoneRecord) error {
 		once.Do(func() {
-			require.NoError(t, f.svc.Delete(ctx, f.adminA, string(f.domA.ID), ""))
+			require.NoError(t, env.svc.Delete(ctx, env.adminA, string(env.domA.ID), ""))
 			var err error
-			replacement, err = f.svc.Connect(ctx, f.adminA, ConnectInput{
-				DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
+			replacement, err = env.svc.Connect(ctx, env.adminA, ConnectInput{
+				DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
 			})
 			require.NoError(t, err)
 		})
 		return &model.DNSProviderError{Code: model.DNSErrAuth}
 	}
-	require.Error(t, f.apply(t))
-	got, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	require.Error(t, env.apply(t))
+	got, err := env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
 	assert.Equal(t, replacement.ID, got.ID)
 	assert.Equal(t, model.DNSConnectionActive, got.Status, "the old connection's failure is not recorded on the new one")

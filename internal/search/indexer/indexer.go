@@ -127,40 +127,40 @@ func New(w search.Writer, opts Options) (*Indexer, error) {
 	if err := opts.defaults(); err != nil {
 		return nil, err
 	}
-	ix := &Indexer{
+	indexer := &Indexer{
 		w: w, opts: opts,
 		in:       make(chan *op, opts.QueueSize),
 		stopping: make(chan struct{}),
 		finished: make(chan struct{}),
 	}
-	m := opts.MeterProvider.Meter("github.com/meghrazchi/concord/internal/search/indexer")
+	meter := opts.MeterProvider.Meter("github.com/meghrazchi/concord/internal/search/indexer")
 	var err error
-	if ix.batchSize, err = m.Int64Histogram("concord_search_index_batch_operations",
+	if indexer.batchSize, err = meter.Int64Histogram("concord_search_index_batch_operations",
 		metric.WithDescription("Operations (upserts and deletions) per flushed batch."),
 		metric.WithExplicitBucketBoundaries(1, 5, 10, 50, 100, 250, 500, 1000, 2500, 5000, 10000)); err != nil {
-		ix.batchSize = noop.Int64Histogram{}
+		indexer.batchSize = noop.Int64Histogram{}
 	}
-	if ix.duration, err = m.Float64Histogram("concord_search_index_flush_duration_seconds",
+	if indexer.duration, err = meter.Float64Histogram("concord_search_index_flush_duration_seconds",
 		metric.WithDescription("Time to apply one batch, retries included."), metric.WithUnit("s")); err != nil {
-		ix.duration = noop.Float64Histogram{}
+		indexer.duration = noop.Float64Histogram{}
 	}
-	if ix.flushes, err = m.Int64Counter("concord_search_index_flushes_total",
+	if indexer.flushes, err = meter.Int64Counter("concord_search_index_flushes_total",
 		metric.WithDescription("Flushed batches by operation and outcome (ok, failed).")); err != nil {
-		ix.flushes = noop.Int64Counter{}
+		indexer.flushes = noop.Int64Counter{}
 	}
-	if ix.retries, err = m.Int64Counter("concord_search_index_retries_total",
+	if indexer.retries, err = meter.Int64Counter("concord_search_index_retries_total",
 		metric.WithDescription("Retries of a batch after a transient backend error.")); err != nil {
-		ix.retries = noop.Int64Counter{}
+		indexer.retries = noop.Int64Counter{}
 	}
-	if _, err = m.Int64ObservableGauge("concord_search_index_queue_depth",
+	if _, err = meter.Int64ObservableGauge("concord_search_index_queue_depth",
 		metric.WithDescription("Operations submitted and not yet applied."),
 		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
-			o.Observe(ix.queued.Load())
+			o.Observe(indexer.queued.Load())
 			return nil
 		})); err != nil {
 		opts.Logger.Warn("search indexer queue gauge unavailable", "error", err)
 	}
-	return ix, nil
+	return indexer, nil
 }
 
 // Upsert indexes a document and returns once it is applied. An invalid
@@ -181,14 +181,14 @@ func (ix *Indexer) Delete(ctx context.Context, r search.Ref) error {
 	return ix.submit(ctx, &op{id: r.ID(), ref: r, delete: true, result: make(chan error, 1)})
 }
 
-func (ix *Indexer) submit(ctx context.Context, o *op) error {
+func (ix *Indexer) submit(ctx context.Context, operation *op) error {
 	select {
 	case <-ix.stopping:
 		return ErrClosed
 	default:
 	}
 	select {
-	case ix.in <- o:
+	case ix.in <- operation:
 		ix.queued.Add(1)
 	case <-ix.stopping:
 		return ErrClosed
@@ -196,11 +196,11 @@ func (ix *Indexer) submit(ctx context.Context, o *op) error {
 		return fmt.Errorf("indexer: queue full: %w", ctx.Err())
 	}
 	select {
-	case err := <-o.result:
+	case err := <-operation.result:
 		return err
 	case <-ix.finished:
 		select {
-		case err := <-o.result:
+		case err := <-operation.result:
 			return err
 		default:
 			return ErrClosed
@@ -245,7 +245,7 @@ func (ix *Indexer) Run(ctx context.Context) error {
 		return errors.New("indexer: Run called twice")
 	}
 	defer close(ix.finished)
-	b := newBatch()
+	pending := newBatch()
 	var timer *time.Timer
 	var deadline <-chan time.Time
 	stopTimer := func() {
@@ -256,24 +256,24 @@ func (ix *Indexer) Run(ctx context.Context) error {
 	}
 	flush := func() {
 		stopTimer()
-		if len(b.order) > 0 {
-			ix.flush(ctx, b)
-			b = newBatch()
+		if len(pending.order) > 0 {
+			ix.flush(ctx, pending)
+			pending = newBatch()
 		}
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			stopTimer()
-			ix.drain(ctx, b)
+			ix.drain(ctx, pending)
 			return nil
 		case o := <-ix.in:
-			b.add(o)
+			pending.add(o)
 			if timer == nil {
 				timer = time.NewTimer(ix.opts.MaxLatency)
 				deadline = timer.C
 			}
-			if len(b.order) >= ix.opts.MaxBatch {
+			if len(pending.order) >= ix.opts.MaxBatch {
 				flush()
 			}
 		case <-deadline:
@@ -299,13 +299,13 @@ func (ix *Indexer) drain(ctx context.Context, b *batch) {
 }
 
 // flush applies a batch and answers every waiter.
-func (ix *Indexer) flush(ctx context.Context, b *batch) {
+func (ix *Indexer) flush(ctx context.Context, pending *batch) {
 	start := time.Now()
 	var docs []search.Document
 	var docIDs, refIDs []string
 	var refs []search.Ref
-	for _, id := range b.order {
-		o := b.ops[id]
+	for _, id := range pending.order {
+		o := pending.ops[id]
 		if o.delete {
 			refs = append(refs, o.ref)
 			refIDs = append(refIDs, id)
@@ -314,7 +314,7 @@ func (ix *Indexer) flush(ctx context.Context, b *batch) {
 			docIDs = append(docIDs, id)
 		}
 	}
-	ix.batchSize.Record(ctx, int64(len(b.order)))
+	ix.batchSize.Record(ctx, int64(len(pending.order)))
 	results := map[string]error{}
 	if len(docs) > 0 {
 		for id, err := range ix.applyUpserts(ctx, docs, docIDs) {
@@ -328,8 +328,8 @@ func (ix *Indexer) flush(ctx context.Context, b *batch) {
 		}
 	}
 	ix.duration.Record(ctx, time.Since(start).Seconds())
-	ix.queued.Add(-int64(b.waiting()))
-	for id, ws := range b.waiters {
+	ix.queued.Add(-int64(pending.waiting()))
+	for id, ws := range pending.waiters {
 		for _, w := range ws {
 			w.result <- results[id]
 		}

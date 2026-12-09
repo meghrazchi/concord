@@ -44,48 +44,48 @@ func (f *fixture) user(t *testing.T, email string) model.User {
 // The two sign-ups use different passwords.
 func TestPreHijackedAccountIsReclaimed(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 	const victim, attackerPW, victimPW = "victim@corp.example", "attacker chosen password", "victim chosen password"
 
-	require.NoError(t, f.svc.SignUp(ctx, f.c, victim, attackerPW))
-	attackersLink := tokenIn(t, f.mail.last(t, victim))
-	res, err := f.svc.Login(ctx, f.c, victim, attackerPW)
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, victim, attackerPW))
+	attackersLink := tokenIn(t, fixture.mail.last(t, victim))
+	res, err := fixture.svc.Login(ctx, fixture.c, victim, attackerPW)
 	require.NoError(t, err, "an unverified account can sign in")
 	attacker := res.Session.Token
-	_, err = f.svc.EnrollTOTP(ctx, f.c, attacker, attackerPW)
+	_, err = fixture.svc.EnrollTOTP(ctx, fixture.c, attacker, attackerPW)
 	requireReason(t, err, reason.UnauthorizedScope)
-	_, _, err = f.svc.ConfirmTOTP(ctx, f.c, attacker, "123456")
+	_, _, err = fixture.svc.ConfirmTOTP(ctx, fixture.c, attacker, "123456")
 	requireReason(t, err, reason.UnauthorizedScope)
-	f.legacyTOTP(t, f.user(t, victim).ID)
+	fixture.legacyTOTP(t, fixture.user(t, victim).ID)
 
 	// The victim signs up with their own password and gets the generic answer.
-	require.NoError(t, f.svc.SignUp(ctx, f.c, victim, victimPW))
-	_, err = f.svc.Authenticate(ctx, attacker)
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, victim, victimPW))
+	_, err = fixture.svc.Authenticate(ctx, attacker)
 	require.ErrorIs(t, err, model.ErrUnauthenticated, "the attacker's session ended")
-	u := f.user(t, victim)
+	u := fixture.user(t, victim)
 	assert.False(t, u.TOTPEnabled(), "the attacker's second factor is gone")
 	assert.Empty(t, u.TOTPSealed)
 	for _, p := range []string{attackerPW, victimPW} {
-		_, err = f.svc.Login(ctx, f.c, victim, p)
+		_, err = fixture.svc.Login(ctx, fixture.c, victim, p)
 		require.ErrorIs(t, err, model.ErrUnauthenticated, "no password chosen at sign-up is kept")
 	}
 
 	// Following the attacker's verification link confirms an account whose
 	// password nobody knows.
-	require.NoError(t, f.svc.VerifyEmail(ctx, f.c, attackersLink))
-	_, err = f.svc.Login(ctx, f.c, victim, attackerPW)
+	require.NoError(t, fixture.svc.VerifyEmail(ctx, fixture.c, attackersLink))
+	_, err = fixture.svc.Login(ctx, fixture.c, victim, attackerPW)
 	require.ErrorIs(t, err, model.ErrUnauthenticated, "the attacker's password still does not work")
 
 	// The mail the victim's sign-up sent lets the mailbox owner choose it.
-	finish := f.mail.last(t, victim)
+	finish := fixture.mail.last(t, victim)
 	assert.Contains(t, finish.Subject, "Finish setting up")
-	require.NoError(t, f.svc.CompletePasswordReset(ctx, f.c, tokenIn(t, finish), victimPW))
-	res, err = f.svc.Login(ctx, f.c, victim, victimPW)
+	require.NoError(t, fixture.svc.CompletePasswordReset(ctx, fixture.c, tokenIn(t, finish), victimPW))
+	res, err = fixture.svc.Login(ctx, fixture.c, victim, victimPW)
 	require.NoError(t, err)
 	require.NotNil(t, res.Session, "no second step the victim never set up")
 	assert.Empty(t, res.MFAToken)
-	_, _, err = f.svc.CreateOrganization(ctx, f.c, res.Session.Token, "victim-org", "Victim")
+	_, _, err = fixture.svc.CreateOrganization(ctx, fixture.c, res.Session.Token, "victim-org", "Victim")
 	require.NoError(t, err)
 }
 
@@ -94,23 +94,23 @@ func TestPreHijackedAccountIsReclaimed(t *testing.T) {
 // confirms by following a verification link.
 func TestLaterSignUpCannotPlantPassword(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 	const victim, attackerPW, victimPW = "victim@corp.example", "attacker chosen password", "victim chosen password"
 
-	require.NoError(t, f.svc.SignUp(ctx, f.c, victim, victimPW))
-	require.NoError(t, f.svc.SignUp(ctx, f.c, victim, attackerPW))
-	require.NoError(t, f.svc.ResendVerification(ctx, f.c, victim))
-	require.NoError(t, f.svc.VerifyEmail(ctx, f.c, tokenIn(t, f.mail.last(t, victim))))
-	assert.True(t, f.user(t, victim).EmailVerified())
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, victim, victimPW))
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, victim, attackerPW))
+	require.NoError(t, fixture.svc.ResendVerification(ctx, fixture.c, victim))
+	require.NoError(t, fixture.svc.VerifyEmail(ctx, fixture.c, tokenIn(t, fixture.mail.last(t, victim))))
+	assert.True(t, fixture.user(t, victim).EmailVerified())
 	for _, p := range []string{attackerPW, victimPW} {
-		_, err := f.svc.Login(ctx, f.c, victim, p)
+		_, err := fixture.svc.Login(ctx, fixture.c, victim, p)
 		require.ErrorIs(t, err, model.ErrUnauthenticated, "no password chosen at sign-up is kept")
 	}
 	// The mailbox owner sets the password through a reset.
-	require.NoError(t, f.svc.RequestPasswordReset(ctx, f.c, victim))
-	require.NoError(t, f.svc.CompletePasswordReset(ctx, f.c, tokenIn(t, f.mail.last(t, victim)), victimPW))
-	_, err := f.svc.Login(ctx, f.c, victim, victimPW)
+	require.NoError(t, fixture.svc.RequestPasswordReset(ctx, fixture.c, victim))
+	require.NoError(t, fixture.svc.CompletePasswordReset(ctx, fixture.c, tokenIn(t, fixture.mail.last(t, victim)), victimPW))
+	_, err := fixture.svc.Login(ctx, fixture.c, victim, victimPW)
 	require.NoError(t, err)
 }
 
@@ -119,27 +119,27 @@ func TestLaterSignUpCannotPlantPassword(t *testing.T) {
 // nothing for a verified account.
 func TestVerifyEmailEndsEarlierSetup(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw))
-	first := tokenIn(t, f.mail.last(t, "a@example.com"))
-	require.NoError(t, f.svc.ResendVerification(ctx, f.c, "a@example.com"))
-	second := tokenIn(t, f.mail.last(t, "a@example.com"))
-	res, err := f.svc.Login(ctx, f.c, "a@example.com", pw)
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "a@example.com", testPassword))
+	first := tokenIn(t, fixture.mail.last(t, "a@example.com"))
+	require.NoError(t, fixture.svc.ResendVerification(ctx, fixture.c, "a@example.com"))
+	second := tokenIn(t, fixture.mail.last(t, "a@example.com"))
+	res, err := fixture.svc.Login(ctx, fixture.c, "a@example.com", testPassword)
 	require.NoError(t, err)
-	f.legacyTOTP(t, f.user(t, "a@example.com").ID)
+	fixture.legacyTOTP(t, fixture.user(t, "a@example.com").ID)
 
-	require.NoError(t, f.svc.VerifyEmail(ctx, f.c, first))
-	_, err = f.svc.Authenticate(ctx, res.Session.Token)
+	require.NoError(t, fixture.svc.VerifyEmail(ctx, fixture.c, first))
+	_, err = fixture.svc.Authenticate(ctx, res.Session.Token)
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
-	u := f.user(t, "a@example.com")
+	u := fixture.user(t, "a@example.com")
 	assert.True(t, u.EmailVerified())
 	assert.False(t, u.TOTPEnabled())
 
-	res, err = f.svc.Login(ctx, f.c, "a@example.com", pw)
+	res, err = fixture.svc.Login(ctx, fixture.c, "a@example.com", testPassword)
 	require.NoError(t, err)
-	require.NoError(t, f.svc.VerifyEmail(ctx, f.c, second))
-	_, err = f.svc.Authenticate(ctx, res.Session.Token)
+	require.NoError(t, fixture.svc.VerifyEmail(ctx, fixture.c, second))
+	_, err = fixture.svc.Authenticate(ctx, res.Session.Token)
 	require.NoError(t, err, "verifying a verified account again ends nothing")
 }
 
@@ -147,70 +147,70 @@ func TestVerifyEmailEndsEarlierSetup(t *testing.T) {
 // clears a second factor set up before it.
 func TestPasswordResetOfUnverifiedAccountClearsTOTP(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw))
-	f.legacyTOTP(t, f.user(t, "a@example.com").ID)
-	require.NoError(t, f.svc.RequestPasswordReset(ctx, f.c, "a@example.com"))
-	tok := tokenIn(t, f.mail.last(t, "a@example.com"))
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "a@example.com", testPassword))
+	fixture.legacyTOTP(t, fixture.user(t, "a@example.com").ID)
+	require.NoError(t, fixture.svc.RequestPasswordReset(ctx, fixture.c, "a@example.com"))
+	tok := tokenIn(t, fixture.mail.last(t, "a@example.com"))
 
-	f.store.set("DisableTOTP", errBoom)
-	require.ErrorIs(t, f.svc.CompletePasswordReset(ctx, f.c, tok, "a brand new password"), errBoom)
-	f.store.set("DisableTOTP", nil)
-	require.NoError(t, f.svc.RequestPasswordReset(ctx, f.c, "a@example.com"))
-	tok = tokenIn(t, f.mail.last(t, "a@example.com"))
+	fixture.store.set("DisableTOTP", errBoom)
+	require.ErrorIs(t, fixture.svc.CompletePasswordReset(ctx, fixture.c, tok, "a brand new password"), errBoom)
+	fixture.store.set("DisableTOTP", nil)
+	require.NoError(t, fixture.svc.RequestPasswordReset(ctx, fixture.c, "a@example.com"))
+	tok = tokenIn(t, fixture.mail.last(t, "a@example.com"))
 
-	require.NoError(t, f.svc.CompletePasswordReset(ctx, f.c, tok, "a brand new password"))
-	u := f.user(t, "a@example.com")
+	require.NoError(t, fixture.svc.CompletePasswordReset(ctx, fixture.c, tok, "a brand new password"))
+	u := fixture.user(t, "a@example.com")
 	assert.True(t, u.EmailVerified())
 	assert.False(t, u.TOTPEnabled())
-	res, err := f.svc.Login(ctx, f.c, "a@example.com", "a brand new password")
+	res, err := fixture.svc.Login(ctx, fixture.c, "a@example.com", "a brand new password")
 	require.NoError(t, err)
 	assert.NotNil(t, res.Session)
 }
 
 func TestReclaimAndVerifyFailures(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw))
-	f.legacyTOTP(t, f.user(t, "a@example.com").ID)
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "a@example.com", testPassword))
+	fixture.legacyTOTP(t, fixture.user(t, "a@example.com").ID)
 
 	// Sign-up over an unverified account: a failing step is logged and no
 	// verification link goes out.
 	for _, method := range []string{"ChangePassword", "DisableTOTP", "AppendIdentityEvent", "CreateToken"} {
-		f.store.set(method, errBoom)
-		before := len(f.mail.all())
-		require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw), method)
-		assert.Len(t, f.mail.all(), before, method)
-		f.store.set(method, nil)
+		fixture.store.set(method, errBoom)
+		before := len(fixture.mail.all())
+		require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "a@example.com", testPassword), method)
+		assert.Len(t, fixture.mail.all(), before, method)
+		fixture.store.set(method, nil)
 	}
 
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw))
-	f.legacyTOTP(t, f.user(t, "a@example.com").ID)
-	f.clk.Advance(time.Hour) // a fresh per-address mail allowance
-	require.NoError(t, f.svc.ResendVerification(ctx, f.c, "a@example.com"))
-	tok := tokenIn(t, f.mail.last(t, "a@example.com"))
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "a@example.com", testPassword))
+	fixture.legacyTOTP(t, fixture.user(t, "a@example.com").ID)
+	fixture.clk.Advance(time.Hour) // a fresh per-address mail allowance
+	require.NoError(t, fixture.svc.ResendVerification(ctx, fixture.c, "a@example.com"))
+	tok := tokenIn(t, fixture.mail.last(t, "a@example.com"))
 	for _, method := range []string{"GetUser", "RevokeUserSessions", "DisableTOTP", "MarkEmailVerified"} {
-		f.store.set(method, errBoom)
-		require.ErrorIs(t, f.svc.VerifyEmail(ctx, f.c, tok), errBoom, method)
-		f.store.set(method, nil)
-		f.clk.Advance(time.Hour) // a fresh per-address mail allowance
-		require.NoError(t, f.svc.ResendVerification(ctx, f.c, "a@example.com"))
-		tok = tokenIn(t, f.mail.last(t, "a@example.com"))
+		fixture.store.set(method, errBoom)
+		require.ErrorIs(t, fixture.svc.VerifyEmail(ctx, fixture.c, tok), errBoom, method)
+		fixture.store.set(method, nil)
+		fixture.clk.Advance(time.Hour) // a fresh per-address mail allowance
+		require.NoError(t, fixture.svc.ResendVerification(ctx, fixture.c, "a@example.com"))
+		tok = tokenIn(t, fixture.mail.last(t, "a@example.com"))
 	}
 	// The second revocation, after the address is marked verified.
 	var mu sync.Mutex
 	calls := 0
-	f.store.before("RevokeUserSessions", func() {
+	fixture.store.before("RevokeUserSessions", func() {
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
 		if calls == 2 {
-			f.store.set("RevokeUserSessions", errBoom)
+			fixture.store.set("RevokeUserSessions", errBoom)
 		}
 	})
-	require.ErrorIs(t, f.svc.VerifyEmail(ctx, f.c, tok), errBoom)
+	require.ErrorIs(t, fixture.svc.VerifyEmail(ctx, fixture.c, tok), errBoom)
 }
 
 // Regression (account enumeration by timing): for an unknown address and a
@@ -218,15 +218,15 @@ func TestReclaimAndVerifyFailures(t *testing.T) {
 // answer; the token, the mail and the audit event come later.
 func TestAnswersDoTheSameWorkForEveryAddress(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "known@example.com", pw))
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "verified@example.com", pw))
-	require.NoError(t, f.svc.VerifyEmail(ctx, f.c, tokenIn(t, f.mail.last(t, "verified@example.com"))))
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "known@example.com", testPassword))
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "verified@example.com", testPassword))
+	require.NoError(t, fixture.svc.VerifyEmail(ctx, fixture.c, tokenIn(t, fixture.mail.last(t, "verified@example.com"))))
 
 	var mu sync.Mutex
 	var queued []func()
-	svc := f.with(t, func(d *Deps) {
+	svc := fixture.with(t, func(d *Deps) {
 		d.Spawn = func(step func()) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -235,14 +235,14 @@ func TestAnswersDoTheSameWorkForEveryAddress(t *testing.T) {
 	})
 	sameWork := func(name string, call func(email string) error, known, unknown string) {
 		t.Helper()
-		mails := len(f.mail.all())
-		calls := f.store.record()
+		mails := len(fixture.mail.all())
+		calls := fixture.store.record()
 		require.NoError(t, call(known), name)
 		knownCalls := calls()
-		calls = f.store.record()
+		calls = fixture.store.record()
 		require.NoError(t, call(unknown), name)
 		assert.Equal(t, knownCalls, calls(), name+": same store calls before the answer")
-		assert.Len(t, f.mail.all(), mails, name+": no mail before the answer")
+		assert.Len(t, fixture.mail.all(), mails, name+": no mail before the answer")
 	}
 	sameWork("reset", func(e string) error { return svc.RequestPasswordReset(ctx, Client{IP: "198.51.100.1"}, e) },
 		"known@example.com", "nobody@example.com")
@@ -256,7 +256,7 @@ func TestAnswersDoTheSameWorkForEveryAddress(t *testing.T) {
 		if e == "" {
 			e = "new" + string(rune('a'+n)) + "@example.com"
 		}
-		return svc.SignUp(ctx, Client{IP: "198.51.100.4"}, e, pw)
+		return svc.SignUp(ctx, Client{IP: "198.51.100.4"}, e, testPassword)
 	}, "verified@example.com", "")
 
 	mu.Lock()
@@ -266,8 +266,8 @@ func TestAnswersDoTheSameWorkForEveryAddress(t *testing.T) {
 	for _, step := range steps {
 		step()
 	}
-	assert.Contains(t, f.mail.last(t, "known@example.com").Subject, "Confirm your e-mail")
-	assert.Contains(t, f.mail.last(t, "verified@example.com").Subject, "Sign-up attempt")
+	assert.Contains(t, fixture.mail.last(t, "known@example.com").Subject, "Confirm your e-mail")
+	assert.Contains(t, fixture.mail.last(t, "verified@example.com").Subject, "Sign-up attempt")
 }
 
 // blockingMailer holds every Send until release is closed.
@@ -285,14 +285,14 @@ func (m *blockingMailer) Send(ctx context.Context, x Mail) error {
 
 func TestBackgroundSteps(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw))
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "a@example.com", testPassword))
 	mailer := &blockingMailer{release: make(chan struct{}), started: make(chan struct{}, 1)}
-	svc := f.with(t, func(d *Deps) { d.Spawn, d.Mailer = nil, mailer })
+	svc := fixture.with(t, func(d *Deps) { d.Spawn, d.Mailer = nil, mailer })
 
 	reqCtx, cancel := context.WithCancel(ctx)
-	require.NoError(t, svc.RequestPasswordReset(reqCtx, f.c, "a@example.com"), "answers while the mail is still being sent")
+	require.NoError(t, svc.RequestPasswordReset(reqCtx, fixture.c, "a@example.com"), "answers while the mail is still being sent")
 	cancel()
 	<-mailer.started
 	short, stop := context.WithTimeout(ctx, 10*time.Millisecond)
@@ -310,16 +310,16 @@ func TestBackgroundSteps(t *testing.T) {
 	ran := false
 	svc.later(ctx, "test", func(context.Context) error { ran = true; return nil })
 	assert.False(t, ran)
-	assert.Contains(t, f.logs.String(), "identity background step dropped")
+	assert.Contains(t, fixture.logs.String(), "identity background step dropped")
 }
 
 // Regression: token endpoints are limited per client address before a
 // failure is written to the identity trail.
 func TestTokenAttemptsAreLimitedPerAddress(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	c := Client{IP: "203.0.113.9"}
+	client := Client{IP: "203.0.113.9"}
 	random := func(k Kind) string {
 		tok, _, err := NewToken(k, rand.Reader)
 		require.NoError(t, err)
@@ -329,21 +329,21 @@ func TestTokenAttemptsAreLimitedPerAddress(t *testing.T) {
 		var err error
 		switch i % 3 {
 		case 0:
-			err = f.svc.VerifyEmail(ctx, c, random(KindVerifyEmail))
+			err = fixture.svc.VerifyEmail(ctx, client, random(KindVerifyEmail))
 		case 1:
-			_, err = f.svc.LoginMFA(ctx, c, random(KindMFALogin), "123456", "")
+			_, err = fixture.svc.LoginMFA(ctx, client, random(KindMFALogin), "123456", "")
 		default:
-			err = f.svc.CompletePasswordReset(ctx, c, random(KindResetPass), "a brand new password")
+			err = fixture.svc.CompletePasswordReset(ctx, client, random(KindResetPass), "a brand new password")
 		}
 		require.ErrorIs(t, err, model.ErrUnauthenticated)
 	}
-	events := len(f.events(t))
-	requireReason(t, f.svc.VerifyEmail(ctx, c, random(KindVerifyEmail)), reason.RateLimited)
-	_, err := f.svc.LoginMFA(ctx, c, random(KindMFALogin), "123456", "")
+	events := len(fixture.events(t))
+	requireReason(t, fixture.svc.VerifyEmail(ctx, client, random(KindVerifyEmail)), reason.RateLimited)
+	_, err := fixture.svc.LoginMFA(ctx, client, random(KindMFALogin), "123456", "")
 	requireReason(t, err, reason.RateLimited)
-	requireReason(t, f.svc.CompletePasswordReset(ctx, c, random(KindResetPass), "a brand new password"), reason.RateLimited)
-	assert.Len(t, f.events(t), events, "a refused attempt writes nothing")
-	require.ErrorIs(t, f.svc.VerifyEmail(ctx, Client{IP: "203.0.113.10"}, random(KindVerifyEmail)), model.ErrUnauthenticated,
+	requireReason(t, fixture.svc.CompletePasswordReset(ctx, client, random(KindResetPass), "a brand new password"), reason.RateLimited)
+	assert.Len(t, fixture.events(t), events, "a refused attempt writes nothing")
+	require.ErrorIs(t, fixture.svc.VerifyEmail(ctx, Client{IP: "203.0.113.10"}, random(KindVerifyEmail)), model.ErrUnauthenticated,
 		"another address has its own allowance")
 }
 
@@ -368,18 +368,18 @@ func (f *fixture) events(t *testing.T) []model.IdentityEvent {
 // organizations they create.
 func TestInvitationLimitPerInviter(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	owner, _ := f.signup(t, "owner@example.com")
-	orgs := []model.OrgID{f.org(t, owner, "acme"), f.org(t, owner, "acme-two")}
+	owner, _ := fixture.signup(t, "owner@example.com")
+	orgs := []model.OrgID{fixture.org(t, owner, "acme"), fixture.org(t, owner, "acme-two")}
 	for i := range limitInviteUser.Limit {
 		org := orgs[i%2]
-		inv, err := f.svc.CreateInvitation(ctx, f.c, owner, org, "p"+strconv.Itoa(i)+"@example.com", model.RoleMarketer)
+		inv, err := fixture.svc.CreateInvitation(ctx, fixture.c, owner, org, "p"+strconv.Itoa(i)+"@example.com", model.RoleMarketer)
 		require.NoError(t, err)
-		require.NoError(t, f.svc.RevokeInvitation(ctx, f.c, owner, org, inv.ID))
+		require.NoError(t, fixture.svc.RevokeInvitation(ctx, fixture.c, owner, org, inv.ID))
 	}
-	third := f.org(t, owner, "acme-three")
-	_, err := f.svc.CreateInvitation(ctx, f.c, owner, third, "over@example.com", model.RoleMarketer)
+	third := fixture.org(t, owner, "acme-three")
+	_, err := fixture.svc.CreateInvitation(ctx, fixture.c, owner, third, "over@example.com", model.RoleMarketer)
 	requireReason(t, err, reason.RateLimited)
 }
 
@@ -387,37 +387,37 @@ func TestInvitationLimitPerInviter(t *testing.T) {
 // store write is judged again on the locked rows.
 func TestMemberChangesUseLockedRoles(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
-	owner, ownerU := f.signup(t, "owner@example.com")
-	org := f.org(t, owner, "acme")
-	admin, _ := f.join(t, owner, org, "admin@example.com", model.RoleAdmin)
-	_, devU := f.join(t, owner, org, "dev@example.com", model.RoleDeveloper)
+	owner, ownerU := fixture.signup(t, "owner@example.com")
+	org := fixture.org(t, owner, "acme")
+	admin, _ := fixture.join(t, owner, org, "admin@example.com", model.RoleAdmin)
+	_, devU := fixture.join(t, owner, org, "dev@example.com", model.RoleDeveloper)
 
 	// An owner promotes the developer while the admin's demotion is in
 	// flight: the admin may no longer touch them.
 	promote := func() {
-		_, err := f.store.IdentityStore.SetMemberRole(ctx, org, ownerU.ID, devU.ID, model.RoleOwner)
+		_, err := fixture.store.IdentityStore.SetMemberRole(ctx, org, ownerU.ID, devU.ID, model.RoleOwner)
 		require.NoError(t, err)
 	}
-	f.store.before("SetMemberRole", promote)
-	_, err := f.svc.UpdateMemberRole(ctx, f.c, admin, org, devU.ID, model.RoleMarketer)
+	fixture.store.before("SetMemberRole", promote)
+	_, err := fixture.svc.UpdateMemberRole(ctx, fixture.c, admin, org, devU.ID, model.RoleMarketer)
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	f.store.before("SetMemberRole", nil)
-	m, err := f.store.GetMembership(ctx, org, devU.ID)
+	fixture.store.before("SetMemberRole", nil)
+	m, err := fixture.store.GetMembership(ctx, org, devU.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.RoleOwner, m.Role, "the owner stays an owner")
 
 	// The admin is demoted while its removal of a member is in flight.
-	_, err = f.store.IdentityStore.SetMemberRole(ctx, org, ownerU.ID, devU.ID, model.RoleDeveloper)
+	_, err = fixture.store.IdentityStore.SetMemberRole(ctx, org, ownerU.ID, devU.ID, model.RoleDeveloper)
 	require.NoError(t, err)
-	adminU := f.user(t, "admin@example.com")
-	f.store.before("RemoveMember", func() {
-		_, err := f.store.IdentityStore.SetMemberRole(ctx, org, ownerU.ID, adminU.ID, model.RoleDeveloper)
+	adminU := fixture.user(t, "admin@example.com")
+	fixture.store.before("RemoveMember", func() {
+		_, err := fixture.store.IdentityStore.SetMemberRole(ctx, org, ownerU.ID, adminU.ID, model.RoleDeveloper)
 		require.NoError(t, err)
 	})
-	require.ErrorIs(t, f.svc.RemoveMember(ctx, f.c, admin, org, devU.ID), model.ErrPermissionDenied)
-	_, err = f.store.GetMembership(ctx, org, devU.ID)
+	require.ErrorIs(t, fixture.svc.RemoveMember(ctx, fixture.c, admin, org, devU.ID), model.ErrPermissionDenied)
+	_, err = fixture.store.GetMembership(ctx, org, devU.ID)
 	require.NoError(t, err, "the member was not removed")
 }
 
@@ -425,7 +425,7 @@ func TestContestedSignUpNeedsRandomness(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := t.Context()
-	require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", pw))
+	require.NoError(t, f.svc.SignUp(ctx, f.c, "a@example.com", testPassword))
 	hash := f.user(t, "a@example.com").PasswordHash
 	before := len(f.mail.all())
 	f.svc.d.Rand = emptyRand{}

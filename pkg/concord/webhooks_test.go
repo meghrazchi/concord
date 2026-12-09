@@ -105,45 +105,45 @@ func TestWebhookClient(t *testing.T) {
 			problemJSON(w, 404, "NOT_FOUND", "nope")
 		}
 	})
-	c, _ := newClient(t, mux)
+	client, _ := newClient(t, mux)
 	ctx := t.Context()
 
-	created, err := c.CreateWebhook(ctx, &CreateWebhookRequest{URL: "https://hooks.example.com", Events: []string{"email.delivered"}})
+	created, err := client.CreateWebhook(ctx, &CreateWebhookRequest{URL: "https://hooks.example.com", Events: []string{"email.delivered"}})
 	require.NoError(t, err)
 	assert.Equal(t, "whsec_s3cret", created.SigningSecret)
 	assert.NotContains(t, fmt.Sprintf("%v %s %#v", *created, *created, *created), "s3cret")
 	var buf bytes.Buffer
 	slog.New(slog.NewJSONHandler(&buf, nil)).Info("created", "hook", *created)
 	assert.NotContains(t, buf.String(), "s3cret")
-	_, err = c.CreateWebhook(ctx, &CreateWebhookRequest{URL: "https://x"})
+	_, err = client.CreateWebhook(ctx, &CreateWebhookRequest{URL: "https://x"})
 	require.Error(t, err)
-	_, err = c.CreateWebhook(ctx, nil)
+	_, err = client.CreateWebhook(ctx, nil)
 	require.Error(t, err)
 
 	var ids []string
-	for e, err := range c.Webhooks(ctx, &ListOptions{Limit: 1}) {
+	for e, err := range client.Webhooks(ctx, &ListOptions{Limit: 1}) {
 		require.NoError(t, err)
 		ids = append(ids, e.ID)
 	}
 	assert.Equal(t, []string{"whk_1", "whk_2"}, ids)
-	for _, err := range c.Webhooks(ctx, nil) {
+	for _, err := range client.Webhooks(ctx, nil) {
 		require.NoError(t, err)
 		break
 	}
 
-	require.NoError(t, c.DeleteWebhook(ctx, "whk_1"))
-	require.Error(t, c.DeleteWebhook(ctx, ""))
-	dels, err := c.ListWebhookDeliveries(ctx, "whk_1", nil)
+	require.NoError(t, client.DeleteWebhook(ctx, "whk_1"))
+	require.Error(t, client.DeleteWebhook(ctx, ""))
+	dels, err := client.ListWebhookDeliveries(ctx, "whk_1", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "dlq", dels.Data[0].Status)
-	_, err = c.ListWebhookDeliveries(ctx, "", nil)
+	_, err = client.ListWebhookDeliveries(ctx, "", nil)
 	require.Error(t, err)
-	rep, err := c.ReplayWebhookDelivery(ctx, "whd_1", IdempotencyKey("replay-1"))
+	rep, err := client.ReplayWebhookDelivery(ctx, "whd_1", IdempotencyKey("replay-1"))
 	require.NoError(t, err)
 	assert.Equal(t, "whd_2", rep.ID)
-	_, err = c.ReplayWebhookDelivery(ctx, "")
+	_, err = client.ReplayWebhookDelivery(ctx, "")
 	require.Error(t, err)
-	err = c.DeleteWebhook(ctx, "missing")
+	err = client.DeleteWebhook(ctx, "missing")
 	require.ErrorIs(t, err, ErrNotFound)
 
 	mu.Lock()

@@ -63,66 +63,66 @@ func fallbackCount(t *testing.T, reader *sdkmetric.ManualReader) map[string]int6
 // gone while Valkey answers.
 func TestEdgeRateLimitIsSharedAcrossReplicas(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
+	server := miniredis.RunT(t)
 	start := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	clk := clock.NewManual(start)
 	replica := func() *edgeEnv {
 		return newEdgeEnv(t, func(o *httpapi.EdgeOptions) {
 			o.RateLimit = httpapi.RateLimit{Rate: 1, Burst: 3}
-			o.SharedLimiter = sharedLimiter(t, m.Addr(), clk)
+			o.SharedLimiter = sharedLimiter(t, server.Addr(), clk)
 			o.Now = clk.Now
 		})
 	}
-	a, b := replica(), replica()
+	replicaA, replicaB := replica(), replica()
 
-	assert.Equal(t, http.StatusOK, policyFrom(t, a, "198.51.100.7").Code)
-	assert.Equal(t, http.StatusOK, policyFrom(t, b, "198.51.100.7").Code)
-	w := policyFrom(t, a, "198.51.100.7")
+	assert.Equal(t, http.StatusOK, policyFrom(t, replicaA, "198.51.100.7").Code)
+	assert.Equal(t, http.StatusOK, policyFrom(t, replicaB, "198.51.100.7").Code)
+	w := policyFrom(t, replicaA, "198.51.100.7")
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "3", w.Header().Get("RateLimit-Limit"))
 	assert.Equal(t, "0", w.Header().Get("RateLimit-Remaining"))
 	assert.Equal(t, "3", w.Header().Get("RateLimit-Reset"), "3 requests per 3 seconds")
 
-	w = policyFrom(t, b, "198.51.100.7")
+	w = policyFrom(t, replicaB, "198.51.100.7")
 	assert.Equal(t, http.StatusTooManyRequests, w.Code, "the other replica sees the same counter")
 	assert.Equal(t, "3", w.Header().Get("Retry-After"))
-	assert.Equal(t, http.StatusOK, policyFrom(t, b, "198.51.100.8").Code, "another client has its own window")
+	assert.Equal(t, http.StatusOK, policyFrom(t, replicaB, "198.51.100.8").Code, "another client has its own window")
 
-	for _, k := range m.Keys() {
+	for _, k := range server.Keys() {
 		assert.True(t, strings.HasPrefix(k, "rl:edge:ip:"), k)
 		assert.NotContains(t, k, "198.51.100", "client addresses are hashed")
 	}
 
 	clk.Advance(3 * time.Second)
-	m.FastForward(3 * time.Second)
-	assert.Equal(t, http.StatusOK, policyFrom(t, a, "198.51.100.7").Code, "the window ends")
+	server.FastForward(3 * time.Second)
+	assert.Equal(t, http.StatusOK, policyFrom(t, replicaA, "198.51.100.7").Code, "the window ends")
 }
 
 // When Valkey fails the replica's own limiter decides: the edge neither
 // fails open nor fails requests, and the fallback is counted.
 func TestEdgeRateLimitFallsBackPerReplica(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
+	server := miniredis.RunT(t)
 	reader := sdkmetric.NewManualReader()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-	e := newEdgeEnv(t, func(o *httpapi.EdgeOptions) {
+	env := newEdgeEnv(t, func(o *httpapi.EdgeOptions) {
 		o.RateLimit = httpapi.RateLimit{Rate: 1, Burst: 2}
-		o.SharedLimiter = sharedLimiter(t, m.Addr(), clock.Real{})
+		o.SharedLimiter = sharedLimiter(t, server.Addr(), clock.Real{})
 		o.Meter = meter
 	})
-	assert.Equal(t, http.StatusOK, policyFrom(t, e, "198.51.100.7").Code)
+	assert.Equal(t, http.StatusOK, policyFrom(t, env, "198.51.100.7").Code)
 	assert.Empty(t, fallbackCount(t, reader))
 
-	m.SetError("ERR down")
-	assert.Equal(t, http.StatusOK, policyFrom(t, e, "198.51.100.7").Code, "Valkey down does not take the edge down")
-	assert.Equal(t, http.StatusOK, policyFrom(t, e, "198.51.100.7").Code)
-	w := policyFrom(t, e, "198.51.100.7")
+	server.SetError("ERR down")
+	assert.Equal(t, http.StatusOK, policyFrom(t, env, "198.51.100.7").Code, "Valkey down does not take the edge down")
+	assert.Equal(t, http.StatusOK, policyFrom(t, env, "198.51.100.7").Code)
+	w := policyFrom(t, env, "198.51.100.7")
 	assert.Equal(t, http.StatusTooManyRequests, w.Code, "the per-replica bucket still limits: no fail-open")
 	assert.Equal(t, "2", w.Header().Get("RateLimit-Limit"))
 	assert.Equal(t, map[string]int64{"unavailable": 3}, fallbackCount(t, reader))
 
-	m.SetError("")
-	assert.Equal(t, http.StatusOK, policyFrom(t, e, "198.51.100.7").Code, "the shared limiter decides again")
+	server.SetError("")
+	assert.Equal(t, http.StatusOK, policyFrom(t, env, "198.51.100.7").Code, "the shared limiter decides again")
 	assert.Equal(t, map[string]int64{"unavailable": 3}, fallbackCount(t, reader))
 }
 

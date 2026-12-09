@@ -99,35 +99,35 @@ func New(opts Options) (*Worker, error) {
 	if tracer == nil {
 		tracer = tracenoop.NewTracerProvider().Tracer("worker")
 	}
-	js, err := jetstream.New(opts.Conn)
+	jetStream, err := jetstream.New(opts.Conn)
 	if err != nil {
 		return nil, fmt.Errorf("worker: jetstream: %w", err)
 	}
-	m, err := newMetrics(meter)
+	instruments, err := newMetrics(meter)
 	if err != nil {
 		return nil, err
 	}
 	cfg := opts.Config
-	w := &Worker{nc: opts.Conn, log: opts.Logger}
+	worker := &Worker{nc: opts.Conn, log: opts.Logger}
 	var tx *lane
 	for _, l := range cfg.lanes() {
-		h := &handler{lane: l, core: opts.Core, js: js, cfg: cfg, log: opts.Logger, tracer: tracer, outcomes: m.outcomes, duration: m.duration}
+		h := &handler{lane: l, core: opts.Core, js: jetStream, cfg: cfg, log: opts.Logger, tracer: tracer, outcomes: instruments.outcomes, duration: instruments.duration}
 		slots, every := cfg.TxConcurrency, cfg.TxDiscoverInterval
 		if l == mailq.LaneMkt {
 			slots, every = cfg.MktConcurrency, cfg.MktDiscoverInterval
 		}
-		ln := newLane(l, js, h, cfg, opts.Logger, slots, every, m.inflight)
+		ln := newLane(l, jetStream, h, cfg, opts.Logger, slots, every, instruments.inflight)
 		if l == mailq.LaneTx {
 			tx = ln
 		} else if tx != nil {
 			ln.yield = tx.Saturated
 		}
-		w.lanes = append(w.lanes, ln)
+		worker.lanes = append(worker.lanes, ln)
 	}
-	if len(w.lanes) == 0 {
+	if len(worker.lanes) == 0 {
 		return nil, errors.New("worker: no lane selected")
 	}
-	return w, nil
+	return worker, nil
 }
 
 // metrics are the worker's instruments.
@@ -138,18 +138,18 @@ type metrics struct {
 }
 
 func newMetrics(meter metric.Meter) (metrics, error) {
-	var m metrics
+	var instruments metrics
 	var errs [3]error
-	m.outcomes, errs[0] = meter.Int64Counter("concord_worker_deliveries_total",
+	instruments.outcomes, errs[0] = meter.Int64Counter("concord_worker_deliveries_total",
 		metric.WithDescription("Queue entries processed, by stream and outcome."))
-	m.duration, errs[1] = meter.Float64Histogram("concord_worker_delivery_duration_seconds",
+	instruments.duration, errs[1] = meter.Float64Histogram("concord_worker_delivery_duration_seconds",
 		metric.WithDescription("Time to process one queue entry, by stream."), metric.WithUnit("s"))
-	m.inflight, errs[2] = meter.Int64UpDownCounter("concord_worker_inflight",
+	instruments.inflight, errs[2] = meter.Int64UpDownCounter("concord_worker_inflight",
 		metric.WithDescription("Deliveries in flight, by stream."))
 	if err := errors.Join(errs[:]...); err != nil {
 		return metrics{}, fmt.Errorf("worker: metrics: %w", err)
 	}
-	return m, nil
+	return instruments, nil
 }
 
 // Start subscribes the transactional doorbell and starts the lanes. It

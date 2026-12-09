@@ -124,19 +124,19 @@ func edKey(t *testing.T) ed25519.PrivateKey {
 
 func TestDualSignature(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	f.add(t, "old-ed", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), now)
-	f.add(t, "rsa1", model.DKIMRSASHA256, model.DKIMKeyActive, rsaKey(), now)
-	f.add(t, "ed1", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), now.Add(time.Hour))
-	f.add(t, "pending", model.DKIMEd25519SHA256, model.DKIMKeyPending, edKey(t), now.Add(2*time.Hour))
+	fixture.add(t, "old-ed", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), now)
+	fixture.add(t, "rsa1", model.DKIMRSASHA256, model.DKIMKeyActive, rsaKey(), now)
+	fixture.add(t, "ed1", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), now.Add(time.Hour))
+	fixture.add(t, "pending", model.DKIMEd25519SHA256, model.DKIMKeyPending, edKey(t), now.Add(2*time.Hour))
 
-	signed, err := dkim.NewSigner(f.keys, f.km).Sign(t.Context(), orgID, domain, []byte(message))
+	signed, err := dkim.NewSigner(fixture.keys, fixture.km).Sign(t.Context(), orgID, domain, []byte(message))
 	require.NoError(t, err)
 	require.True(t, bytes.HasSuffix(signed, []byte(message)), "the original message is unchanged")
 	assert.Equal(t, 2, strings.Count(string(signed), "DKIM-Signature:"))
 
-	vs := f.verify(t, signed)
+	vs := fixture.verify(t, signed)
 	require.Len(t, vs, 2)
 	selectors := map[string]bool{}
 	for _, v := range vs {
@@ -158,20 +158,20 @@ func TestDualSignature(t *testing.T) {
 // published never sign, even when they are newer than the active set.
 func TestOnlyActiveKeysSign(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	f.add(t, "c202609e", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), now)
-	f.add(t, "c202609", model.DKIMRSASHA256, model.DKIMKeyActive, rsaKey(), now)
+	fixture.add(t, "c202609e", model.DKIMEd25519SHA256, model.DKIMKeyActive, edKey(t), now)
+	fixture.add(t, "c202609", model.DKIMRSASHA256, model.DKIMKeyActive, rsaKey(), now)
 	for i, status := range []model.DKIMKeyStatus{model.DKIMKeyRetired, model.DKIMKeyPending} {
 		sel := []string{"c202612", "c202703"}[i]
 		at := now.Add(time.Duration(i+1) * time.Hour)
-		f.add(t, sel+"e", model.DKIMEd25519SHA256, status, edKey(t), at)
-		f.add(t, sel, model.DKIMRSASHA256, status, rsaKey(), at)
+		fixture.add(t, sel+"e", model.DKIMEd25519SHA256, status, edKey(t), at)
+		fixture.add(t, sel, model.DKIMRSASHA256, status, rsaKey(), at)
 	}
 
-	signed, err := dkim.NewSigner(f.keys, f.km).Sign(t.Context(), orgID, domain, []byte(message))
+	signed, err := dkim.NewSigner(fixture.keys, fixture.km).Sign(t.Context(), orgID, domain, []byte(message))
 	require.NoError(t, err)
-	vs := f.verify(t, signed)
+	vs := fixture.verify(t, signed)
 	require.Len(t, vs, 2)
 	for _, v := range vs {
 		require.NoError(t, v.Err)

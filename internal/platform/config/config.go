@@ -109,24 +109,24 @@ func environMap(kv []string) map[string]string {
 
 // validate calls Validate on v and on every nested struct field, depth first,
 // and joins the errors.
-func validate(v reflect.Value) error {
-	if v.Kind() == reflect.Pointer {
-		if v.IsNil() {
+func validate(value reflect.Value) error {
+	if value.Kind() == reflect.Pointer {
+		if value.IsNil() {
 			return nil
 		}
-		v = v.Elem()
+		value = value.Elem()
 	}
-	if v.Kind() != reflect.Struct {
+	if value.Kind() != reflect.Struct {
 		return nil
 	}
 	var errs []error
-	for i := range v.NumField() {
-		if v.Type().Field(i).IsExported() && isStruct(v.Field(i).Type()) {
-			errs = append(errs, validate(v.Field(i)))
+	for i := range value.NumField() {
+		if value.Type().Field(i).IsExported() && isStruct(value.Field(i).Type()) {
+			errs = append(errs, validate(value.Field(i)))
 		}
 	}
-	if v.CanAddr() {
-		if val, ok := v.Addr().Interface().(Validator); ok {
+	if value.CanAddr() {
+		if val, ok := value.Addr().Interface().(Validator); ok {
 			if err := val.Validate(); err != nil {
 				errs = append(errs, err)
 			}

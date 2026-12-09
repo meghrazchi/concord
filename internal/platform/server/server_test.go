@@ -20,23 +20,23 @@ import (
 
 func TestNewAppliesDefaults(t *testing.T) {
 	t.Parallel()
-	s := server.New(":1", http.NotFoundHandler(), server.Config{})
+	httpServer := server.New(":1", http.NotFoundHandler(), server.Config{})
 	def := server.DefaultConfig()
-	assert.Equal(t, def.ReadHeaderTimeout, s.ReadHeaderTimeout)
-	assert.Equal(t, def.ReadTimeout, s.ReadTimeout)
-	assert.Equal(t, def.WriteTimeout, s.WriteTimeout)
-	assert.Equal(t, def.IdleTimeout, s.IdleTimeout)
-	assert.Equal(t, def.MaxHeaderBytes, s.MaxHeaderBytes)
-	assert.True(t, s.Protocols.HTTP1())
-	assert.True(t, s.Protocols.UnencryptedHTTP2())
+	assert.Equal(t, def.ReadHeaderTimeout, httpServer.ReadHeaderTimeout)
+	assert.Equal(t, def.ReadTimeout, httpServer.ReadTimeout)
+	assert.Equal(t, def.WriteTimeout, httpServer.WriteTimeout)
+	assert.Equal(t, def.IdleTimeout, httpServer.IdleTimeout)
+	assert.Equal(t, def.MaxHeaderBytes, httpServer.MaxHeaderBytes)
+	assert.True(t, httpServer.Protocols.HTTP1())
+	assert.True(t, httpServer.Protocols.UnencryptedHTTP2())
 
 	custom := server.Config{ReadHeaderTimeout: time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 4 * time.Second, MaxHeaderBytes: 5}
-	s = server.New(":1", http.NotFoundHandler(), custom)
-	assert.Equal(t, time.Second, s.ReadHeaderTimeout)
-	assert.Equal(t, 2*time.Second, s.ReadTimeout)
-	assert.Equal(t, 3*time.Second, s.WriteTimeout)
-	assert.Equal(t, 4*time.Second, s.IdleTimeout)
-	assert.Equal(t, 5, s.MaxHeaderBytes)
+	httpServer = server.New(":1", http.NotFoundHandler(), custom)
+	assert.Equal(t, time.Second, httpServer.ReadHeaderTimeout)
+	assert.Equal(t, 2*time.Second, httpServer.ReadTimeout)
+	assert.Equal(t, 3*time.Second, httpServer.WriteTimeout)
+	assert.Equal(t, 4*time.Second, httpServer.IdleTimeout)
+	assert.Equal(t, 5, httpServer.MaxHeaderBytes)
 }
 
 func httpGet(t *testing.T, c *http.Client, url string) (int, string) {

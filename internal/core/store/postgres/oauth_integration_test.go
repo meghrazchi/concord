@@ -19,9 +19,9 @@ import (
 
 // newOAuthStore returns the OAuthStore and IdentityStore (both
 // concord_identity) over one database, and the database name.
-func newOAuthStore(t *testing.T) (*OAuthStore, *IdentityStore, string) {
+func openOAuthStore(t *testing.T) (*OAuthStore, *IdentityStore, string) {
 	t.Helper()
-	id, _, db := newIdentityStore(t)
+	id, _, db := openIdentityStore(t)
 	pool, err := OpenPool(t.Context(), PoolConfig{URL: server.IdentityDSN(db), MaxConns: 40, ApplicationName: "concord-oauth-test"})
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
@@ -32,7 +32,7 @@ func TestOAuthContract(t *testing.T) {
 	t.Parallel()
 	porttest.RunOAuthStoreSuite(t, func(t *testing.T) (ports.OAuthStore, ports.IdentityStore) {
 		t.Helper()
-		o, id, _ := newOAuthStore(t)
+		o, id, _ := openOAuthStore(t)
 		return o, id
 	})
 }
@@ -48,7 +48,7 @@ func oauthHash(s string) []byte {
 func TestOAuthTenantIsolation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	store, id, db := newOAuthStore(t)
+	store, id, db := openOAuthStore(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	user := model.User{ID: model.NewUserID(model.UUID{7, 1}), Email: "oauth-owner@example.org", CreatedAt: now}
@@ -62,18 +62,18 @@ func TestOAuthTenantIsolation(t *testing.T) {
 	client := model.OAuthClient{ID: model.NewOAuthClientID(model.UUID{7, 9}), Name: "Agent", RedirectURIs: []string{"https://a.example/cb"}, CreatedAt: now}
 	require.NoError(t, store.CreateOAuthClient(ctx, client))
 	for i, slug := range []string{"oauth-a", "oauth-b"} {
-		g := model.OAuthGrant{
+		grant := model.OAuthGrant{
 			ID: model.NewOAuthGrantID(model.UUID{7, byte(20 + i)}), OrgID: orgs[slug], UserID: user.ID, ClientID: client.ID,
 			Scopes: []model.Scope{model.ScopeDNSRead}, Resource: "https://mcp.example/mcp", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 		}
 		code := model.OAuthCode{
-			Hash: oauthHash(slug), GrantID: g.ID, OrgID: g.OrgID, ClientID: client.ID, RedirectURI: "https://a.example/cb",
+			Hash: oauthHash(slug), GrantID: grant.ID, OrgID: grant.OrgID, ClientID: client.ID, RedirectURI: "https://a.example/cb",
 			CodeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", CreatedAt: now, ExpiresAt: now.Add(time.Minute),
 		}
-		require.NoError(t, store.CreateOAuthAuthorization(ctx, g, code))
-		require.NoError(t, store.IssueOAuthTokens(ctx, g.ID, []model.OAuthToken{{
-			Hash: oauthHash(slug + "-at"), Kind: model.OAuthAccessToken, GrantID: g.ID, OrgID: g.OrgID,
-			Scopes: g.Scopes, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		require.NoError(t, store.CreateOAuthAuthorization(ctx, grant, code))
+		require.NoError(t, store.IssueOAuthTokens(ctx, grant.ID, []model.OAuthToken{{
+			Hash: oauthHash(slug + "-at"), Kind: model.OAuthAccessToken, GrantID: grant.ID, OrgID: grant.OrgID,
+			Scopes: grant.Scopes, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 		}}, now))
 	}
 

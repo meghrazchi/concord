@@ -290,24 +290,24 @@ func CheckInboundSettings(orgID OrgID, s *InboundSettings) error {
 }
 
 // CheckMailbox validates m for orgID.
-func CheckMailbox(orgID OrgID, m *Mailbox) error {
-	if orgID == "" || m.OrgID != orgID || m.ID == "" || m.DomainID == "" {
+func CheckMailbox(orgID OrgID, mailbox *Mailbox) error {
+	if orgID == "" || mailbox.OrgID != orgID || mailbox.ID == "" || mailbox.DomainID == "" {
 		return Invalid("mailbox", "id and domain_id are required and org_id must match the tenant")
 	}
-	if lp, err := CanonicalLocalPart(m.LocalPart); err != nil || lp != m.LocalPart {
+	if lp, err := CanonicalLocalPart(mailbox.LocalPart); err != nil || lp != mailbox.LocalPart {
 		return Invalid("local_part", "must be a canonical local part")
 	}
 	switch {
-	case m.QuotaBytes < MinMailboxQuota || m.QuotaBytes > MaxMailboxQuota:
+	case mailbox.QuotaBytes < MinMailboxQuota || mailbox.QuotaBytes > MaxMailboxQuota:
 		return Invalid("quota_bytes", "must be between 1 MiB and 1 TiB")
-	case m.CreatedAt.IsZero() || m.UpdatedAt.IsZero():
+	case mailbox.CreatedAt.IsZero() || mailbox.UpdatedAt.IsZero():
 		return Invalid("created_at", "created_at and updated_at must be set")
 	}
-	if err := checkMailboxStatus(m.Status, m.StatusReason); err != nil {
+	if err := checkMailboxStatus(mailbox.Status, mailbox.StatusReason); err != nil {
 		return err
 	}
-	if m.OwnerUserID != "" {
-		if _, err := ParseUserID(string(m.OwnerUserID)); err != nil {
+	if mailbox.OwnerUserID != "" {
+		if _, err := ParseUserID(string(mailbox.OwnerUserID)); err != nil {
 			return err
 		}
 	}
@@ -348,39 +348,39 @@ func checkAliasTargets(targets []string) error {
 }
 
 // CheckAlias validates a for orgID.
-func CheckAlias(orgID OrgID, a *Alias) error {
-	if orgID == "" || a.OrgID != orgID || a.ID == "" || a.DomainID == "" {
+func CheckAlias(orgID OrgID, alias *Alias) error {
+	if orgID == "" || alias.OrgID != orgID || alias.ID == "" || alias.DomainID == "" {
 		return Invalid("alias", "id and domain_id are required and org_id must match the tenant")
 	}
-	if a.LocalPart != CatchAllLocalPart {
-		if lp, err := CanonicalLocalPart(a.LocalPart); err != nil || lp != a.LocalPart {
+	if alias.LocalPart != CatchAllLocalPart {
+		if lp, err := CanonicalLocalPart(alias.LocalPart); err != nil || lp != alias.LocalPart {
 			return Invalid("local_part", "must be a canonical local part or *")
 		}
 	}
-	if err := checkAliasTargets(a.Targets); err != nil {
+	if err := checkAliasTargets(alias.Targets); err != nil {
 		return err
 	}
-	if a.CreatedAt.IsZero() {
+	if alias.CreatedAt.IsZero() {
 		return Invalid("created_at", "must be set")
 	}
 	return nil
 }
 
 // CheckInboundRoute validates r for orgID.
-func CheckInboundRoute(orgID OrgID, r *InboundRoute) error {
-	if orgID == "" || r.OrgID != orgID || r.ID == "" || r.DomainID == "" {
+func CheckInboundRoute(orgID OrgID, route *InboundRoute) error {
+	if orgID == "" || route.OrgID != orgID || route.ID == "" || route.DomainID == "" {
 		return Invalid("inbound_route", "id and domain_id are required and org_id must match the tenant")
 	}
-	if p, err := CanonicalRoutePattern(r.Pattern); err != nil || p != r.Pattern {
+	if p, err := CanonicalRoutePattern(route.Pattern); err != nil || p != route.Pattern {
 		return Invalid("match_pattern", "must be a canonical pattern")
 	}
-	u, err := url.Parse(r.WebhookURL)
+	u, err := url.Parse(route.WebhookURL)
 	switch {
-	case err != nil || u.Scheme != "https" || u.Host == "" || len(r.WebhookURL) > MaxRouteURLLen:
+	case err != nil || u.Scheme != "https" || u.Host == "" || len(route.WebhookURL) > MaxRouteURLLen:
 		return Invalid("webhook_url", "must be an https URL of at most 2048 bytes")
-	case len(r.SecretSealed) == 0:
+	case len(route.SecretSealed) == 0:
 		return Invalid("signing_secret", "the sealed secret is required")
-	case r.CreatedAt.IsZero():
+	case route.CreatedAt.IsZero():
 		return Invalid("created_at", "must be set")
 	}
 	return nil

@@ -65,11 +65,11 @@ func ageMessage(t *testing.T, db string, m model.Message, days int) {
 // platform but one tenant inside a tenant transaction.
 func TestBodyPurgeFunction(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
+	store, db := newStore(t)
 	ctx := t.Context()
-	orgA, msgA, _ := seedTenant(t, s) // msgA: one recipient, "sent"
-	orgB, msgB, _ := seedTenant(t, s)
-	st := s.Stores()
+	orgA, msgA, _ := seedTenant(t, store) // msgA: one recipient, "sent"
+	orgB, msgB, _ := seedTenant(t, store)
+	stores := store.Stores()
 	for _, m := range []model.Message{msgA, msgB} {
 		id, err := fromModel(m.ID.UUID())
 		require.NoError(t, err)
@@ -78,9 +78,9 @@ func TestBodyPurgeFunction(t *testing.T) {
 		require.NoError(t, err)
 	}
 	now := time.Now().UTC()
-	cs, err := st.Retention.ListPurgeableBodies(ctx, now, 10)
+	purgeable, err := stores.Retention.ListPurgeableBodies(ctx, now, 10)
 	require.NoError(t, err)
-	assert.Empty(t, cs, "new messages keep their bodies")
+	assert.Empty(t, purgeable, "new messages keep their bodies")
 
 	ageMessage(t, db, msgA, 31)
 	ageMessage(t, db, msgB, 31)
@@ -89,20 +89,20 @@ func TestBodyPurgeFunction(t *testing.T) {
 	require.NoError(t, err)
 	_, err = pgtest.Pool(t, server.SuperDSN(db)).Exec(ctx, "UPDATE message_recipients SET status = 'queued' WHERE message_id = $1", b)
 	require.NoError(t, err)
-	cs, err = st.Retention.ListPurgeableBodies(ctx, now, 10)
+	purgeable, err = stores.Retention.ListPurgeableBodies(ctx, now, 10)
 	require.NoError(t, err)
-	require.Len(t, cs, 1, "a queued message is not purged before the ceiling")
+	require.Len(t, purgeable, 1, "a queued message is not purged before the ceiling")
 	assert.Equal(t, model.PurgeCandidate{
 		OrgID: orgA, MessageID: msgA.ID, Stream: model.StreamTransactional, BlobKey: "mime/" + b2s(t, msgA) + ".eml",
-	}, cs[0])
+	}, purgeable[0])
 
 	ageMessage(t, db, msgB, 59) // 90 days old
-	cs, err = st.Retention.ListPurgeableBodies(ctx, now, 10)
+	purgeable, err = stores.Retention.ListPurgeableBodies(ctx, now, 10)
 	require.NoError(t, err)
-	require.Len(t, cs, 2, "the 90-day ceiling applies to waiting messages")
-	assert.Equal(t, msgB.ID, cs[0].MessageID, "oldest first")
+	require.Len(t, purgeable, 2, "the 90-day ceiling applies to waiting messages")
+	assert.Equal(t, msgB.ID, purgeable[0].MessageID, "oldest first")
 
-	require.NoError(t, s.InTenantTx(ctx, orgA, func(ctx context.Context, tx ports.Stores) error {
+	require.NoError(t, store.InTenantTx(ctx, orgA, func(ctx context.Context, tx ports.Stores) error {
 		cs, err := tx.Retention.ListPurgeableBodies(ctx, now, 10)
 		require.NoError(t, err)
 		require.Len(t, cs, 1, "a tenant transaction lists its own organization only")
@@ -110,7 +110,7 @@ func TestBodyPurgeFunction(t *testing.T) {
 		require.ErrorIs(t, tx.Retention.MarkBodyPurged(ctx, orgB, msgB.ID, cs[0].BlobKey, now), model.ErrNotFound)
 		return tx.Retention.MarkBodyPurged(ctx, orgA, msgA.ID, cs[0].BlobKey, now)
 	}))
-	got, err := st.Messages.GetMessage(ctx, orgA, msgA.ID)
+	got, err := stores.Messages.GetMessage(ctx, orgA, msgA.ID)
 	require.NoError(t, err)
 	assert.Empty(t, got.BlobKey)
 	assert.WithinDuration(t, now, got.BodyPurgedAt, time.Millisecond) // timing: compares stored timestamps, not elapsed time
@@ -141,9 +141,9 @@ func b2s(t *testing.T, m model.Message) string {
 // concord_app still cannot reach another tenant's messages directly.
 func TestBodyPurgeRoleIsNarrow(t *testing.T) {
 	t.Parallel()
-	s, db := newStore(t)
-	orgA, _, _ := seedTenant(t, s)
-	orgB, msgB, _ := seedTenant(t, s)
+	store, db := newStore(t)
+	orgA, _, _ := seedTenant(t, store)
+	orgB, msgB, _ := seedTenant(t, store)
 	ctx := t.Context()
 	super := server.SuperDSN(db)
 	for _, stmt := range []string{
@@ -186,8 +186,8 @@ func TestBodyPurgeRoleIsNarrow(t *testing.T) {
 		assert.Equal(t, 1, n, "org A sees only its own retention")
 		return nil
 	}))
-	require.ErrorIs(t, s.Stores().Retention.MarkBodyPurged(ctx, orgA, msgB.ID, "k", time.Now()), model.ErrNotFound)
-	got, err := s.Stores().Messages.GetMessage(ctx, orgB, msgB.ID)
+	require.ErrorIs(t, store.Stores().Retention.MarkBodyPurged(ctx, orgA, msgB.ID, "k", time.Now()), model.ErrNotFound)
+	got, err := store.Stores().Messages.GetMessage(ctx, orgB, msgB.ID)
 	require.NoError(t, err)
 	assert.True(t, got.BodyPurgedAt.IsZero())
 }

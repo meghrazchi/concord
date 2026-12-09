@@ -134,11 +134,11 @@ type Service struct {
 }
 
 // New validates deps and returns the service.
-func New(d Deps) (*Service, error) {
-	if d.Tx == nil || d.Suppressions == nil || d.Codec == nil || d.Clock == nil || d.Logger == nil {
+func New(deps Deps) (*Service, error) {
+	if deps.Tx == nil || deps.Suppressions == nil || deps.Codec == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("deliveryresult: every dependency is required")
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("deliveryresult")
 	}
@@ -160,7 +160,7 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("deliveryresult: metrics: %w", err)
 	}
-	return &Service{d: d, results: results, bounces: bounces, isp: isp}, nil
+	return &Service{d: deps, results: results, bounces: bounces, isp: isp}, nil
 }
 
 // attributed is a result tied to its message by the VERP token.
@@ -180,28 +180,28 @@ func (s *Service) Record(ctx context.Context, results []Result) (Summary, error)
 	byOrg := map[model.OrgID][]attributed{}
 	var orgs []model.OrgID
 	for i := range results {
-		r := &results[i]
-		switch outcome := s.triage(r); outcome {
+		result := &results[i]
+		switch outcome := s.triage(result); outcome {
 		case "ignored":
 			sum.Ignored++
-			s.count(ctx, r.Kind, outcome)
+			s.count(ctx, result.Kind, outcome)
 			continue
 		case "rejected":
 			sum.Rejected++
-			s.count(ctx, r.Kind, outcome)
+			s.count(ctx, result.Kind, outcome)
 			continue
 		}
-		tok, err := s.d.Codec.Decode(r.ReturnPath)
+		tok, err := s.d.Codec.Decode(result.ReturnPath)
 		if err != nil {
 			sum.Rejected++
-			s.count(ctx, r.Kind, "rejected")
-			s.d.Logger.WarnContext(ctx, "delivery result with an invalid VERP return path rejected", "kind", string(r.Kind))
+			s.count(ctx, result.Kind, "rejected")
+			s.d.Logger.WarnContext(ctx, "delivery result with an invalid VERP return path rejected", "kind", string(result.Kind))
 			continue
 		}
 		if _, seen := byOrg[tok.OrgID]; !seen {
 			orgs = append(orgs, tok.OrgID)
 		}
-		byOrg[tok.OrgID] = append(byOrg[tok.OrgID], attributed{r: r, tok: tok})
+		byOrg[tok.OrgID] = append(byOrg[tok.OrgID], attributed{r: result, tok: tok})
 	}
 	var globals []model.Suppression
 	var observed []reputation.Observation
@@ -229,24 +229,24 @@ func (s *Service) Record(ctx context.Context, results []Result) (Summary, error)
 
 // triage returns "ignored" or "rejected" for results that are not recorded
 // before decoding, and "" otherwise.
-func (s *Service) triage(r *Result) string {
-	switch r.Kind {
+func (s *Service) triage(result *Result) string {
+	switch result.Kind {
 	case KindDelivered, KindTransientFailure, KindBounce, KindExpiration:
 	case KindFeedback:
-		if !complaint(r.FeedbackType) {
+		if !complaint(result.FeedbackType) {
 			return "ignored"
 		}
 	default:
 		return "ignored"
 	}
-	local := r.ReturnPath
+	local := result.ReturnPath
 	if at := strings.LastIndexByte(local, '@'); at >= 0 {
 		local = local[:at]
 	}
 	if len(local) != verp.LocalPartLen {
 		return "ignored" // not a VERP sender: not mail of the core
 	}
-	if r.EventKey == "" || len(r.EventKey) > MaxEventKey {
+	if result.EventKey == "" || len(result.EventKey) > MaxEventKey {
 		return "rejected"
 	}
 	return ""
@@ -287,29 +287,29 @@ type obsKey struct {
 }
 
 // outcome counts one new result for the reputation windows.
-func (o *orgOutcome) outcome(m *model.Message, k Kind, class *bounce.Classification) {
-	var c model.OutcomeCounts
+func (o *orgOutcome) outcome(message *model.Message, k Kind, class *bounce.Classification) {
+	var counts model.OutcomeCounts
 	switch k {
 	case KindDelivered:
-		c.Delivered = 1
+		counts.Delivered = 1
 	case KindTransientFailure:
-		c.Deferred = 1
+		counts.Deferred = 1
 	case KindFeedback:
-		c.Complained = 1
+		counts.Complained = 1
 	case KindBounce, KindExpiration:
-		c.Bounced = 1
+		counts.Bounced = 1
 		if k == KindBounce && class != nil && class.Class == bounce.ClassHard {
-			c.HardBounced = 1
+			counts.HardBounced = 1
 		}
 	}
-	key := obsKey{domain: m.DomainID, stream: m.Stream}
+	key := obsKey{domain: message.DomainID, stream: message.Stream}
 	if o.outcomes == nil {
 		o.outcomes = map[obsKey]model.OutcomeCounts{}
 	}
 	if _, ok := o.outcomes[key]; !ok {
 		o.order = append(o.order, key)
 	}
-	o.outcomes[key] = o.outcomes[key].Add(c)
+	o.outcomes[key] = o.outcomes[key].Add(counts)
 }
 
 // observations returns the organization's new outcomes.
@@ -364,19 +364,19 @@ func (s *Service) recordOrg(ctx context.Context, org model.OrgID, items []attrib
 	if err != nil {
 		return orgOutcome{}, fmt.Errorf("deliveryresult: recording: %w", err)
 	}
-	for _, t := range out.tallies {
-		s.count(ctx, t.kind, t.outcome)
-		if t.class != "" {
+	for _, tally := range out.tallies {
+		s.count(ctx, tally.kind, tally.outcome)
+		if tally.class != "" {
 			s.bounces.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("class", string(t.class)), attribute.String("kind", string(t.kind))))
+				attribute.String("class", string(tally.class)), attribute.String("kind", string(tally.kind))))
 		}
-		if t.isp != "" {
-			pool := out.poolClass[t.stream]
+		if tally.isp != "" {
+			pool := out.poolClass[tally.stream]
 			if pool == "" {
 				pool = "unknown"
 			}
-			s.isp.Add(ctx, 1, metric.WithAttributes(attribute.String("isp", string(t.isp)),
-				attribute.String("pool", pool), attribute.String("outcome", ispOutcome(t.kind))))
+			s.isp.Add(ctx, 1, metric.WithAttributes(attribute.String("isp", string(tally.isp)),
+				attribute.String("pool", pool), attribute.String("outcome", ispOutcome(tally.kind))))
 		}
 	}
 	return out, nil
@@ -423,7 +423,7 @@ func (w *writer) load(ctx context.Context, id model.MessageID) (*message, error)
 		}
 		return m, nil
 	}
-	m, err := w.tx.Messages.GetMessage(ctx, w.org, id)
+	stored, err := w.tx.Messages.GetMessage(ctx, w.org, id)
 	if errors.Is(err, model.ErrNotFound) {
 		w.msgs[id] = nil
 		return nil, errNoMessage
@@ -446,7 +446,7 @@ func (w *writer) load(ctx context.Context, id model.MessageID) (*message, error)
 		}
 		page.Cursor = p.NextCursor
 	}
-	w.msgs[id] = &message{m: m, known: known}
+	w.msgs[id] = &message{m: stored, known: known}
 	return w.msgs[id], nil
 }
 
@@ -455,82 +455,82 @@ func (w *writer) reject(k Kind) {
 	w.out.tallies = append(w.out.tallies, tally{kind: k, outcome: "rejected"})
 }
 
-func (w *writer) add(ctx context.Context, it attributed) error {
-	r := it.r
-	msg, err := w.load(ctx, it.tok.MessageID)
+func (w *writer) add(ctx context.Context, attributedResult attributed) error {
+	result := attributedResult.r
+	msg, err := w.load(ctx, attributedResult.tok.MessageID)
 	if errors.Is(err, errNoMessage) {
-		w.reject(r.Kind)
+		w.reject(result.Kind)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if it.tok.Recipient >= len(msg.m.Recipients) {
-		w.reject(r.Kind)
+	if attributedResult.tok.Recipient >= len(msg.m.Recipients) {
+		w.reject(result.Kind)
 		return nil
 	}
-	rcpt := msg.m.Recipients[it.tok.Recipient].Email
-	if r.Recipient != "" && !strings.EqualFold(strings.TrimSpace(r.Recipient), rcpt) {
-		w.reject(r.Kind)
+	rcpt := msg.m.Recipients[attributedResult.tok.Recipient].Email
+	if result.Recipient != "" && !strings.EqualFold(strings.TrimSpace(result.Recipient), rcpt) {
+		w.reject(result.Kind)
 		return nil
 	}
-	id := derivedID(w.org, r.EventKey, "event")
+	id := derivedID(w.org, result.EventKey, "event")
 	evID := model.NewEventID(id)
-	at := r.OccurredAt.UTC()
-	if r.OccurredAt.IsZero() {
-		at = w.s.d.Clock.Now()
+	occurredAt := result.OccurredAt.UTC()
+	if result.OccurredAt.IsZero() {
+		occurredAt = w.s.d.Clock.Now()
 	}
-	ev, class := w.event(r, &msg.m, rcpt, at)
-	ev.ID = evID
+	event, class := w.event(result, &msg.m, rcpt, occurredAt)
+	event.ID = evID
 	w.out.recorded++
 	if msg.known[evID] {
-		w.out.tallies = append(w.out.tallies, tally{kind: r.Kind, outcome: "duplicate"})
+		w.out.tallies = append(w.out.tallies, tally{kind: result.Kind, outcome: "duplicate"})
 		// The tenant suppression committed with the event, but the
 		// platform-wide one is written after the commit and may be missing
 		// (a failed write or a crash in between): queue it again. Its
 		// derived ID makes the retry idempotent.
-		w.globalOnly(r, rcpt, class, at)
+		w.globalOnly(result, rcpt, class, occurredAt)
 		return nil
 	}
 	msg.known[evID] = true
-	w.events = append(w.events, ev)
-	w.out.outcome(&msg.m, r.Kind, class)
-	t := tally{kind: r.Kind, outcome: "recorded"}
+	w.events = append(w.events, event)
+	w.out.outcome(&msg.m, result.Kind, class)
+	t := tally{kind: result.Kind, outcome: "recorded"}
 	if class != nil {
 		t.class = class.Class
 	}
-	if r.Kind != KindFeedback {
+	if result.Kind != KindFeedback {
 		t.isp, t.stream = model.ISPFamilyOf(rcpt), msg.m.Stream
 	}
 	w.out.tallies = append(w.out.tallies, t)
-	w.suppress(r, &msg.m, rcpt, class, at)
+	w.suppress(result, &msg.m, rcpt, class, occurredAt)
 	return nil
 }
 
 // event maps a result to a message event; class is set for failures.
-func (w *writer) event(r *Result, m *model.Message, rcpt string, at time.Time) (model.Event, *bounce.Classification) {
-	ev := model.Event{OrgID: w.org, MessageID: m.ID, Recipient: rcpt, SMTPCode: r.SMTPCode, OccurredAt: at}
-	switch r.Kind {
+func (w *writer) event(result *Result, m *model.Message, rcpt string, at time.Time) (model.Event, *bounce.Classification) {
+	event := model.Event{OrgID: w.org, MessageID: m.ID, Recipient: rcpt, SMTPCode: result.SMTPCode, OccurredAt: at}
+	switch result.Kind {
 	case KindDelivered:
-		ev.Type = model.EventDelivered
-		ev.Detail = detail("delivered", r.Enhanced, r.Diagnostic)
-		return ev, nil
+		event.Type = model.EventDelivered
+		event.Detail = detail("delivered", result.Enhanced, result.Diagnostic)
+		return event, nil
 	case KindFeedback:
-		ev.Type, ev.SMTPCode = model.EventComplained, 0
-		ev.Detail = detail("complaint", strings.ToLower(strings.TrimSpace(r.FeedbackType)))
-		return ev, nil
+		event.Type, event.SMTPCode = model.EventComplained, 0
+		event.Detail = detail("complaint", strings.ToLower(strings.TrimSpace(result.FeedbackType)))
+		return event, nil
 	case KindTransientFailure:
 		// The timeline shows the deferral, but the recipient stays "sent"
 		// (model.RecipientStatus.Replaces): the MTA owns its retries, and
 		// the outbox must not inject the recipient again.
-		ev.Type = model.EventDeferred
-		return failure(ev, r, "")
+		event.Type = model.EventDeferred
+		return failure(event, result, "")
 	case KindExpiration:
-		ev.Type = model.EventBounced
-		return failure(ev, r, "expired")
+		event.Type = model.EventBounced
+		return failure(event, result, "expired")
 	default: // KindBounce (triage admits no other kind)
-		ev.Type = model.EventBounced
-		return failure(ev, r, "")
+		event.Type = model.EventBounced
+		return failure(event, result, "")
 	}
 }
 
@@ -560,20 +560,20 @@ func detail(parts ...string) string {
 // §4.4): a hard bounce suppresses the recipient for the tenant on every
 // stream, and platform-wide for an invalid address; a complaint suppresses
 // the recipient for the tenant on the message's stream.
-func (w *writer) suppress(r *Result, m *model.Message, rcpt string, class *bounce.Classification, at time.Time) {
+func (w *writer) suppress(result *Result, m *model.Message, rcpt string, class *bounce.Classification, at time.Time) {
 	base := model.Suppression{OrgID: w.org, Email: rcpt, CreatedAt: at}
 	switch {
-	case r.Kind == KindFeedback:
+	case result.Kind == KindFeedback:
 		base.Reason, base.Stream = model.SuppressComplaint, m.Stream
-		base.Detail = detail("feedback loop complaint", strings.ToLower(strings.TrimSpace(r.FeedbackType)))
+		base.Detail = detail("feedback loop complaint", strings.ToLower(strings.TrimSpace(result.FeedbackType)))
 	case class != nil && class.Scope != bounce.ScopeNone:
 		base.Reason, base.Stream = model.SuppressHardBounce, model.StreamAll
 		base.Detail = detail("hard bounce", class.Enhanced)
-		w.globalOnly(r, rcpt, class, at)
+		w.globalOnly(result, rcpt, class, at)
 	default:
 		return
 	}
-	base.ID = model.NewSuppressionID(derivedID(w.org, r.EventKey, "suppression"))
+	base.ID = model.NewSuppressionID(derivedID(w.org, result.EventKey, "suppression"))
 	w.sups = append(w.sups, base)
 }
 

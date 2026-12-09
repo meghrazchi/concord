@@ -95,7 +95,7 @@ func main() {
 }
 
 func setup(cfg Config) service.Setup {
-	return func(_ context.Context, d service.Deps) (http.Handler, error) {
+	return func(_ context.Context, deps service.Deps) (http.Handler, error) {
 		httpClient := &http.Client{Timeout: 30 * time.Second}
 		core := tools.NewCore(httpClient, cfg.CoreURL)
 		reg, err := tools.NewDefaultRegistry(core)
@@ -116,7 +116,7 @@ func setup(cfg Config) service.Setup {
 			authServers = []string{strings.TrimSuffix(cfg.AuthorizationServer, "/")}
 		}
 		inv := tools.NewInvoker(reg, core.Audit, tools.InvokerOptions{
-			Logger: d.Logger, MeterProvider: d.Telemetry.MeterProvider(),
+			Logger: deps.Logger, MeterProvider: deps.Telemetry.MeterProvider(),
 		})
 		origins := make([]string, 0, len(cfg.AllowedOrigins))
 		for _, o := range cfg.AllowedOrigins {
@@ -129,7 +129,7 @@ func setup(cfg Config) service.Setup {
 			AllowedOrigins:       origins,
 			AllowedKinds:         []authn.Kind{authn.KindMCP, authn.KindLive},
 			AuthorizationServers: authServers,
-		}, inv, mcpResolver, d.Logger)
+		}, inv, mcpResolver, deps.Logger)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +137,7 @@ func setup(cfg Config) service.Setup {
 		mcpSrv.Mount(mux)
 		rest := toolsrest.NewHandler(inv, resolver, toolsrest.Config{
 			AllowedKinds: []authn.Kind{authn.KindMCP, authn.KindLive, authn.KindTest},
-		}, d.Logger)
+		}, deps.Logger)
 		mux.Handle("/v1/tools", rest)
 		mux.Handle("/v1/tools/", rest)
 		return mux, nil

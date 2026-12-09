@@ -67,16 +67,16 @@ func TestWithInclude(t *testing.T) {
 
 func TestSPFCount(t *testing.T) {
 	t.Parallel()
-	r := static.New()
-	r.SetTXT("one.test", "v=spf1 ip4:192.0.2.1 -all")
-	r.SetTXT("three.test", "v=spf1 a mx include:one.test -all")
-	r.SetTXT("loop-a.test", "v=spf1 include:loop-b.test -all")
-	r.SetTXT("loop-b.test", "v=spf1 include:loop-a.test -all")
-	r.SetTXT("none.test", "not spf")
-	r.SetTXT("dup.test", "v=spf1 -all", "v=spf1 ~all")
-	r.SetTXT("bad.test", "v=spf1 bogus")
-	r.SetError("temp.test", model.ErrUnavailable)
-	r.SetTXT("redir.test", "v=spf1 redirect=three.test")
+	resolver := static.New()
+	resolver.SetTXT("one.test", "v=spf1 ip4:192.0.2.1 -all")
+	resolver.SetTXT("three.test", "v=spf1 a mx include:one.test -all")
+	resolver.SetTXT("loop-a.test", "v=spf1 include:loop-b.test -all")
+	resolver.SetTXT("loop-b.test", "v=spf1 include:loop-a.test -all")
+	resolver.SetTXT("none.test", "not spf")
+	resolver.SetTXT("dup.test", "v=spf1 -all", "v=spf1 ~all")
+	resolver.SetTXT("bad.test", "v=spf1 bogus")
+	resolver.SetError("temp.test", model.ErrUnavailable)
+	resolver.SetTXT("redir.test", "v=spf1 redirect=three.test")
 	nine := make([]string, 0, 9)
 	for range 9 {
 		nine = append(nine, "a")
@@ -106,7 +106,7 @@ func TestSPFCount(t *testing.T) {
 			t.Parallel()
 			rec, err := parseSPF(tt.rec)
 			require.NoError(t, err)
-			c := &spfCounter{r: r}
+			c := &spfCounter{r: resolver}
 			err = c.count(t.Context(), rec)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -128,7 +128,7 @@ func FuzzParseSPF(f *testing.F) {
 			require.ErrorIs(t, err, errSPFSyntax)
 			return
 		}
-		require.True(t, isSPF(in))
+		require.True(t, hasSPFVersion(in))
 		require.LessOrEqual(t, len(rec.terms), maxSPFTerms)
 		for _, term := range rec.terms {
 			if term.modifier {

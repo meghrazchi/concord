@@ -100,17 +100,17 @@ func TestEdgeOneClickEndToEnd(t *testing.T) {
 		return n
 	}
 
-	w := call(http.MethodGet, "unsub.localhost:8080", "/u/"+token, "")
-	require.Equal(t, http.StatusOK, w.Code)
+	response := call(http.MethodGet, "unsub.localhost:8080", "/u/"+token, "")
+	require.Equal(t, http.StatusOK, response.Code)
 	assert.False(t, suppressed(), "GET never unsubscribes")
 
-	w = call(http.MethodPost, "unsub.localhost:8080", "/u/"+token, "List-Unsubscribe=One-Click")
-	require.Equal(t, http.StatusOK, w.Code)
+	response = call(http.MethodPost, "unsub.localhost:8080", "/u/"+token, "List-Unsubscribe=One-Click")
+	require.Equal(t, http.StatusOK, response.Code)
 	assert.True(t, suppressed())
 	assert.Equal(t, 1, unsubscribedEvents())
 
-	w = call(http.MethodPost, "unsub.localhost:8080", "/u/"+token, "List-Unsubscribe=One-Click")
-	require.Equal(t, http.StatusOK, w.Code, "a repeat is idempotent")
+	response = call(http.MethodPost, "unsub.localhost:8080", "/u/"+token, "List-Unsubscribe=One-Click")
+	require.Equal(t, http.StatusOK, response.Code, "a repeat is idempotent")
 	assert.Equal(t, 1, unsubscribedEvents(), "the event is recorded once")
 
 	tx, err := sup.CheckSuppression(t.Context(), bearer(&corev1.CheckSuppressionRequest{
@@ -122,9 +122,9 @@ func TestEdgeOneClickEndToEnd(t *testing.T) {
 	forged := token[:len(token)-2] + map[bool]string{true: "AA", false: "BB"}[!strings.HasSuffix(token, "AA")]
 	assert.Equal(t, http.StatusNotFound, call(http.MethodPost, "unsub.localhost", "/u/"+forged, "List-Unsubscribe=One-Click").Code)
 
-	w = call(http.MethodGet, "mta-sts.acme.test", "/.well-known/mta-sts.txt", "")
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.True(t, strings.HasPrefix(w.Body.String(), "version: STSv1\r\nmode: testing\r\n"), w.Body.String())
+	response = call(http.MethodGet, "mta-sts.acme.test", "/.well-known/mta-sts.txt", "")
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.True(t, strings.HasPrefix(response.Body.String(), "version: STSv1\r\nmode: testing\r\n"), response.Body.String())
 	assert.Equal(t, http.StatusNotFound, call(http.MethodGet, "mta-sts.other.test", "/.well-known/mta-sts.txt", "").Code)
 }
 

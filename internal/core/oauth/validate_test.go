@@ -115,24 +115,24 @@ func TestCanonicalResource(t *testing.T) {
 func TestPKCE(t *testing.T) {
 	t.Parallel()
 	// RFC 7636 Appendix B.
-	const v, c = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-	assert.True(t, ValidChallenge(c))
-	assert.True(t, VerifyPKCE(v, c))
+	const verifier, expectedChallenge = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+	assert.True(t, ValidChallenge(expectedChallenge))
+	assert.True(t, VerifyPKCE(verifier, expectedChallenge))
 	assert.True(t, VerifyPKCE(strings.Repeat("~", 128), challenge(strings.Repeat("~", 128))))
 	for name, tc := range map[string][2]string{
-		"wrong verifier":    {v + "x", c},
-		"short verifier":    {v[:42], challenge(v[:42])},
+		"wrong verifier":    {verifier + "x", expectedChallenge},
+		"short verifier":    {verifier[:42], challenge(verifier[:42])},
 		"long verifier":     {strings.Repeat("a", 129), challenge(strings.Repeat("a", 129))},
-		"bad charset":       {v[:42] + "+", challenge(v[:42] + "+")},
-		"verifier as plain": {c, c},
-		"padded challenge":  {v, c + "="},
-		"bad challenge":     {v, strings.Repeat("!", 43)},
-		"non-canonical b64": {v, c[:42] + "N"},
+		"bad charset":       {verifier[:42] + "+", challenge(verifier[:42] + "+")},
+		"verifier as plain": {expectedChallenge, expectedChallenge},
+		"padded challenge":  {verifier, expectedChallenge + "="},
+		"bad challenge":     {verifier, strings.Repeat("!", 43)},
+		"non-canonical b64": {verifier, expectedChallenge[:42] + "N"},
 		"empty":             {"", ""},
 	} {
 		assert.False(t, VerifyPKCE(tc[0], tc[1]), name)
 	}
-	assert.False(t, ValidChallenge(c[:42]))
+	assert.False(t, ValidChallenge(expectedChallenge[:42]))
 }
 
 func TestParseAndFormatScope(t *testing.T) {

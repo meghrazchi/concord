@@ -41,18 +41,18 @@ type usageFixture struct {
 	tx, mkt model.Message
 }
 
-func newUsageFixture(t *testing.T, s ports.Stores) usageFixture {
+func newUsageFixture(t *testing.T, stores ports.Stores) usageFixture {
 	t.Helper()
 	ctx := t.Context()
-	org := newOrg(t, s)
+	org := newOrg(t, stores)
 	tx := newMessage(t, org.ID)
 	mkt := newMessage(t, org.ID)
 	mkt.Stream, mkt.SizeBytes, mkt.CreatedAt = model.StreamMarketing, 100, at(5)
-	require.NoError(t, s.Messages.CreateMessage(ctx, org.ID, tx))
-	require.NoError(t, s.Messages.CreateMessage(ctx, org.ID, mkt))
+	require.NoError(t, stores.Messages.CreateMessage(ctx, org.ID, tx))
+	require.NoError(t, stores.Messages.CreateMessage(ctx, org.ID, mkt))
 	nextDay := newEvent(t, tx, model.EventDelivered, "bob@example.org", 0)
 	nextDay.OccurredAt = base.Add(24 * time.Hour)
-	require.NoError(t, s.Messages.AppendEvents(ctx, org.ID, []model.Event{
+	require.NoError(t, stores.Messages.AppendEvents(ctx, org.ID, []model.Event{
 		newEvent(t, tx, model.EventQueued, "ana@example.org", 1),
 		newEvent(t, tx, model.EventQueued, "bob@example.org", 1),
 		newEvent(t, tx, model.EventRejected, "eve@example.org", 1),
@@ -165,11 +165,11 @@ func usageMeterCases(t *testing.T, newStores Factory) {
 	t.Run("ConcurrentMeteringCountsOnce", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		s := newStores(t)
-		f := newUsageFixture(t, s)
+		stores := newStores(t)
+		fixture := newUsageFixture(t, stores)
 		results := race(raceCount, func(int) error {
 			for range 20 {
-				r, err := s.Usage.MeterUsage(ctx, at(100), 1)
+				r, err := stores.Usage.MeterUsage(ctx, at(100), 1)
 				if err != nil || r == (model.MeterResult{}) {
 					return wrap("meter", err)
 				}
@@ -177,51 +177,51 @@ func usageMeterCases(t *testing.T, newStores Factory) {
 			return nil
 		})
 		require.NoError(t, errors.Join(results...))
-		meterAll(ctx, t, s.Usage, 1000)
-		rows, err := s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+		meterAll(ctx, t, stores.Usage, 1000)
+		rows, err := stores.Usage.ListUsage(ctx, fixture.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
 		require.NoError(t, err)
-		assertUsage(t, f.wantUsage(), rows)
+		assertUsage(t, fixture.wantUsage(), rows)
 	})
 
 	t.Run("SandboxTrafficIsNotMetered", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		s := newStores(t)
-		f := newUsageFixture(t, s)
-		cred := newCredential(t, f.org.ID, 0)
+		stores := newStores(t)
+		fixture := newUsageFixture(t, stores)
+		cred := newCredential(t, fixture.org.ID, 0)
 		cred.Kind = model.CredentialTest
-		require.NoError(t, s.Credentials.CreateCredential(ctx, f.org.ID, cred))
-		sb := newMessage(t, f.org.ID)
+		require.NoError(t, stores.Credentials.CreateCredential(ctx, fixture.org.ID, cred))
+		sb := newMessage(t, fixture.org.ID)
 		sb.CredentialID = cred.ID
-		require.NoError(t, s.Messages.CreateMessage(ctx, f.org.ID, sb))
-		require.NoError(t, s.Messages.AppendEvents(ctx, f.org.ID, []model.Event{
+		require.NoError(t, stores.Messages.CreateMessage(ctx, fixture.org.ID, sb))
+		require.NoError(t, stores.Messages.AppendEvents(ctx, fixture.org.ID, []model.Event{
 			newEvent(t, sb, model.EventQueued, "bounce@sandbox.concord.dev", 1),
 			newEvent(t, sb, model.EventBounced, "bounce@sandbox.concord.dev", 2),
 			newEvent(t, sb, model.EventComplained, "complaint@sandbox.concord.dev", 3),
 		}))
-		got := meterAll(ctx, t, s.Usage, 1000)
+		got := meterAll(ctx, t, stores.Usage, 1000)
 		assert.Equal(t, model.MeterResult{Messages: 3, Events: fixtureEvents + 3}, got,
 			"sandbox rows are metered (stamped) like every other row")
-		assert.Equal(t, model.MeterResult{}, meterAll(ctx, t, s.Usage, 1000), "a second pass meters nothing")
-		rows, err := s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+		assert.Equal(t, model.MeterResult{}, meterAll(ctx, t, stores.Usage, 1000), "a second pass meters nothing")
+		rows, err := stores.Usage.ListUsage(ctx, fixture.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
 		require.NoError(t, err)
-		assertUsage(t, f.wantUsage(), rows)
+		assertUsage(t, fixture.wantUsage(), rows)
 	})
 
 	t.Run("ConcurrentMeteringAcrossTenants", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		s := newStores(t)
+		stores := newStores(t)
 		fixtures := make([]usageFixture, 4)
 		for i := range fixtures {
-			fixtures[i] = newUsageFixture(t, s)
+			fixtures[i] = newUsageFixture(t, stores)
 		}
 		// Small batches from many callers overlap on usage keys of several
 		// tenants in different orders: no pass may fail (deadlock) and none
 		// may count a row twice.
 		results := race(raceCount, func(int) error {
 			for range 20 {
-				r, err := s.Usage.MeterUsage(ctx, at(100), 3)
+				r, err := stores.Usage.MeterUsage(ctx, at(100), 3)
 				if err != nil || r == (model.MeterResult{}) {
 					return wrap("meter", err)
 				}
@@ -229,10 +229,10 @@ func usageMeterCases(t *testing.T, newStores Factory) {
 			return nil
 		})
 		require.NoError(t, errors.Join(results...))
-		meterAll(ctx, t, s.Usage, 1000)
+		meterAll(ctx, t, stores.Usage, 1000)
 		for i := range fixtures {
 			f := &fixtures[i]
-			rows, err := s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+			rows, err := stores.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
 			require.NoError(t, err)
 			assertUsage(t, f.wantUsage(), rows)
 		}
@@ -256,20 +256,20 @@ func usageListCases(t *testing.T, newStores Factory) {
 	t.Run("ListFilters", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		s := newStores(t)
-		f := newUsageFixture(t, s)
-		meterAll(ctx, t, s.Usage, 1000)
-		want := f.wantUsage()
+		stores := newStores(t)
+		fixture := newUsageFixture(t, stores)
+		meterAll(ctx, t, stores.Usage, 1000)
+		want := fixture.wantUsage()
 
-		rows, err := s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0, model.StreamAll))
+		rows, err := stores.Usage.ListUsage(ctx, fixture.org.ID, usageRange(day0, day0, model.StreamAll))
 		require.NoError(t, err)
 		assertUsage(t, want[:2], rows)
 
-		rows, err = s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamTransactional))
+		rows, err = stores.Usage.ListUsage(ctx, fixture.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamTransactional))
 		require.NoError(t, err)
 		assertUsage(t, []model.UsageDay{want[1], want[2]}, rows)
 
-		rows, err = s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0.Add(48*time.Hour), day0.Add(72*time.Hour), model.StreamAll))
+		rows, err = stores.Usage.ListUsage(ctx, fixture.org.ID, usageRange(day0.Add(48*time.Hour), day0.Add(72*time.Hour), model.StreamAll))
 		require.NoError(t, err)
 		assert.NotNil(t, rows, "an empty result is an empty slice")
 		assert.Empty(t, rows)
@@ -278,26 +278,26 @@ func usageListCases(t *testing.T, newStores Factory) {
 	t.Run("ListIsTenantScoped", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		s := newStores(t)
-		a := newUsageFixture(t, s)
-		b := newUsageFixture(t, s)
-		meterAll(ctx, t, s.Usage, 1000)
+		stores := newStores(t)
+		a := newUsageFixture(t, stores)
+		b := newUsageFixture(t, stores)
+		meterAll(ctx, t, stores.Usage, 1000)
 		all := usageRange(day0, day0.Add(24*time.Hour), model.StreamAll)
-		rows, err := s.Usage.ListUsage(ctx, a.org.ID, all)
+		rows, err := stores.Usage.ListUsage(ctx, a.org.ID, all)
 		require.NoError(t, err)
 		assertUsage(t, a.wantUsage(), rows)
-		rows, err = s.Usage.ListUsage(ctx, b.org.ID, all)
+		rows, err = stores.Usage.ListUsage(ctx, b.org.ID, all)
 		require.NoError(t, err)
 		assertUsage(t, b.wantUsage(), rows)
-		rows, err = s.Usage.ListUsage(ctx, missingOrg(t), all)
+		rows, err = stores.Usage.ListUsage(ctx, missingOrg(t), all)
 		require.NoError(t, err)
 		assert.Empty(t, rows)
 	})
 
 	t.Run("ListArguments", func(t *testing.T) {
 		t.Parallel()
-		s := newStores(t)
-		org := newOrg(t, s)
+		stores := newStores(t)
+		org := newOrg(t, stores)
 		for name, f := range map[string]model.UsageFilter{
 			"zero from":      usageRange(time.Time{}, day0, model.StreamAll),
 			"not midnight":   usageRange(day0.Add(time.Hour), day0.Add(48*time.Hour), model.StreamAll),
@@ -306,10 +306,10 @@ func usageListCases(t *testing.T, newStores Factory) {
 			"too long":       usageRange(day0, day0.Add(model.MaxUsageDays*24*time.Hour), model.StreamAll),
 			"unknown stream": usageRange(day0, day0, model.Stream("inbound")),
 		} {
-			_, err := s.Usage.ListUsage(t.Context(), org.ID, f)
+			_, err := stores.Usage.ListUsage(t.Context(), org.ID, f)
 			require.ErrorIs(t, err, model.ErrInvalid, name)
 		}
-		_, err := s.Usage.ListUsage(t.Context(), org.ID, usageRange(day0, day0.Add((model.MaxUsageDays-1)*24*time.Hour), model.StreamAll))
+		_, err := stores.Usage.ListUsage(t.Context(), org.ID, usageRange(day0, day0.Add((model.MaxUsageDays-1)*24*time.Hour), model.StreamAll))
 		require.NoError(t, err, "the longest range")
 	})
 }
@@ -319,9 +319,9 @@ func usageTxCases(t *testing.T, newDriver TxFactory) {
 	t.Run("MeterInTenantTxMetersOneTenant", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		s, tx := newDriver(t)
-		a := newUsageFixture(t, s)
-		b := newUsageFixture(t, s)
+		stores, tx := newDriver(t)
+		a := newUsageFixture(t, stores)
+		b := newUsageFixture(t, stores)
 		var got model.MeterResult
 		require.NoError(t, tx.InTenantTx(ctx, a.org.ID, func(ctx context.Context, tx ports.Stores) error {
 			var err error
@@ -329,31 +329,31 @@ func usageTxCases(t *testing.T, newDriver TxFactory) {
 			return wrap("meter", err)
 		}))
 		assert.Equal(t, model.MeterResult{Messages: 2, Events: fixtureEvents}, got)
-		rows, err := s.Usage.ListUsage(ctx, b.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+		rows, err := stores.Usage.ListUsage(ctx, b.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
 		require.NoError(t, err)
 		assert.Empty(t, rows, "the other tenant is not metered")
-		assert.Equal(t, model.MeterResult{Messages: 2, Events: fixtureEvents}, meterAll(ctx, t, s.Usage, 1000))
+		assert.Equal(t, model.MeterResult{Messages: 2, Events: fixtureEvents}, meterAll(ctx, t, stores.Usage, 1000))
 	})
 
 	t.Run("RolledBackMeteringIsRedone", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		s, tx := newDriver(t)
-		f := newUsageFixture(t, s)
-		err := tx.InTenantTx(ctx, f.org.ID, func(ctx context.Context, tx ports.Stores) error {
+		stores, tx := newDriver(t)
+		fixture := newUsageFixture(t, stores)
+		err := tx.InTenantTx(ctx, fixture.org.ID, func(ctx context.Context, tx ports.Stores) error {
 			if _, err := tx.Usage.MeterUsage(ctx, at(100), 1000); err != nil {
 				return wrap("meter", err)
 			}
 			return errAbort
 		})
 		require.ErrorIs(t, err, errAbort)
-		rows, err := s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+		rows, err := stores.Usage.ListUsage(ctx, fixture.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
 		require.NoError(t, err)
 		assert.Empty(t, rows, "nothing was counted")
-		assert.Equal(t, model.MeterResult{Messages: 2, Events: fixtureEvents}, meterAll(ctx, t, s.Usage, 1000))
-		rows, err = s.Usage.ListUsage(ctx, f.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
+		assert.Equal(t, model.MeterResult{Messages: 2, Events: fixtureEvents}, meterAll(ctx, t, stores.Usage, 1000))
+		rows, err = stores.Usage.ListUsage(ctx, fixture.org.ID, usageRange(day0, day0.Add(24*time.Hour), model.StreamAll))
 		require.NoError(t, err)
-		assertUsage(t, f.wantUsage(), rows)
+		assertUsage(t, fixture.wantUsage(), rows)
 	})
 
 	t.Run("ListInTenantTxOfAnotherTenant", func(t *testing.T) {

@@ -50,30 +50,30 @@ func newMetrics(meter metric.Meter) (*metrics, error) {
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("domain")
 	}
-	var m metrics
+	var instruments metrics
 	var errs [8]error
-	m.checks, errs[0] = meter.Int64Counter("concord_domain_dns_checks_total",
+	instruments.checks, errs[0] = meter.Int64Counter("concord_domain_dns_checks_total",
 		metric.WithDescription("Domain DNS verifications, by trigger (manual, scheduled) and outcome (verified, failing, unresolved)."))
-	m.failures, errs[1] = meter.Int64Counter("concord_domain_dns_record_failures_total",
+	instruments.failures, errs[1] = meter.Int64Counter("concord_domain_dns_record_failures_total",
 		metric.WithDescription("Required DNS records found not verified, by purpose and check status."))
-	m.transitions, errs[2] = meter.Int64Counter("concord_domain_status_transitions_total",
+	instruments.transitions, errs[2] = meter.Int64Counter("concord_domain_status_transitions_total",
 		metric.WithDescription("Domain status transitions, by from, to and trigger."))
-	m.duration, errs[3] = meter.Float64Histogram("concord_domain_dns_check_duration_seconds",
+	instruments.duration, errs[3] = meter.Float64Histogram("concord_domain_dns_check_duration_seconds",
 		metric.WithDescription("Duration of the DNS lookups of one domain verification, by trigger."), metric.WithUnit("s"))
-	m.reconcile, errs[4] = meter.Int64Counter("concord_domain_reconcile_errors_total",
+	instruments.reconcile, errs[4] = meter.Int64Counter("concord_domain_reconcile_errors_total",
 		metric.WithDescription("DNS reconciler errors, by stage (claim, check, commit, claim_lost)."))
-	m.rotations, errs[5] = meter.Int64Counter("concord_dkim_rotations_total",
+	instruments.rotations, errs[5] = meter.Int64Counter("concord_dkim_rotations_total",
 		metric.WithDescription("DKIM rotation steps completed, by step (started, switched, retired)."))
-	m.rotationFailures, errs[6] = meter.Int64Counter("concord_dkim_rotation_failures_total",
+	instruments.rotationFailures, errs[6] = meter.Int64Counter("concord_dkim_rotation_failures_total",
 		metric.WithDescription("DKIM rotation steps that failed, by step (list, load, started, publish, check, switched, retired)."))
-	m.rotationDuration, errs[7] = meter.Float64Histogram("concord_dkim_rotation_duration_seconds",
+	instruments.rotationDuration, errs[7] = meter.Float64Histogram("concord_dkim_rotation_duration_seconds",
 		metric.WithDescription("Duration of one DKIM rotation pass."), metric.WithUnit("s"))
 	for _, err := range errs {
 		if err != nil {
 			return nil, fmt.Errorf("domain: metrics: %w", err)
 		}
 	}
-	return &m, nil
+	return &instruments, nil
 }
 
 // check verifies every record of plan (bounded by VerifyTimeout) and
@@ -159,27 +159,27 @@ func checkedAt(checks []model.DNSCheck) time.Time {
 // apply moves d (read inside tx) to the status the checks call for. A
 // transition is audited through record and reported to the DomainEvents
 // hook; the change is returned (nil when the status stays).
-func (s *Service) apply(ctx context.Context, tx ports.Stores, d model.Domain, checks []model.DNSCheck,
+func (s *Service) apply(ctx context.Context, tx ports.Stores, domain model.Domain, checks []model.DNSCheck,
 	record func(context.Context, audit.Entry) error,
 ) (model.Domain, *model.DomainStatusChange, error) {
-	prev := d.Status
+	prev := domain.Status
 	next := nextStatus(prev, checks)
 	if next == prev {
-		return d, nil, nil
+		return domain, nil, nil
 	}
 	now := s.clock.Now()
-	d, err := tx.Domains.UpdateDomainStatus(ctx, d.OrgID, d.ID, next, now)
+	domain, err := tx.Domains.UpdateDomainStatus(ctx, domain.OrgID, domain.ID, next, now)
 	if err != nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: set status: %w", err)
 	}
 	if err := record(ctx, audit.Entry{Action: ActionStatusPrefix + string(next)}); err != nil {
 		return model.Domain{}, nil, err
 	}
-	change := model.DomainStatusChange{Domain: d, From: prev, At: now}
+	change := model.DomainStatusChange{Domain: domain, From: prev, At: now}
 	if err := s.events.DomainStatusChanged(ctx, tx, change); err != nil {
 		return model.Domain{}, nil, fmt.Errorf("domain: status event: %w", err)
 	}
-	return d, &change, nil
+	return domain, &change, nil
 }
 
 // committed records and logs a transition once its transaction committed.

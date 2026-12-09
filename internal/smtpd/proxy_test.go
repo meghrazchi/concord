@@ -162,8 +162,8 @@ func TestParseProxyHeader(t *testing.T) {
 			if tt.want == "" {
 				rest = "" // a truncated header must not be completed by what follows
 			}
-			br := bufio.NewReaderSize(bytes.NewReader(append(append([]byte(nil), tt.in...), rest...)), proxyReadBuffer)
-			addr, result, err := parseProxyHeader(br, socketAddr)
+			reader := bufio.NewReaderSize(bytes.NewReader(append(append([]byte(nil), tt.in...), rest...)), proxyReadBuffer)
+			addr, result, err := parseProxyHeader(reader, socketAddr)
 			assert.Equal(t, tt.result, result)
 			if tt.want == "" {
 				require.ErrorIs(t, err, errProxyHeader)
@@ -176,7 +176,7 @@ func TestParseProxyHeader(t *testing.T) {
 			} else {
 				assert.Equal(t, tt.want, addr.String())
 			}
-			after, err := io.ReadAll(br)
+			after, err := io.ReadAll(reader)
 			require.NoError(t, err)
 			assert.Equal(t, rest, string(after), "the bytes after the header are untouched")
 		})
@@ -214,18 +214,18 @@ func TestReadProxyHeader(t *testing.T) {
 		t.Parallel()
 		server, client := pipePair(t)
 		go func() { _, _ = client.Write([]byte(v1Header(clientA) + "hello")) }()
-		pc, result, err := readProxyHeader(server, time.Second)
+		proxied, result, err := readProxyHeader(server, time.Second)
 		require.NoError(t, err)
 		assert.Equal(t, proxyResultProxied, result)
-		assert.Equal(t, clientA+":40000", pc.RemoteAddr().String())
-		assert.Equal(t, server.LocalAddr(), pc.LocalAddr())
+		assert.Equal(t, clientA+":40000", proxied.RemoteAddr().String())
+		assert.Equal(t, server.LocalAddr(), proxied.LocalAddr())
 		buf := make([]byte, 3)
-		n, err := pc.Read(buf)
+		n, err := proxied.Read(buf)
 		require.NoError(t, err)
 		assert.Equal(t, "hel", string(buf[:n]))
 		go func() { _, _ = client.Write([]byte("!")) }()
 		rest := make([]byte, 8)
-		n, err = io.ReadAtLeast(pc, rest, 3)
+		n, err = io.ReadAtLeast(proxied, rest, 3)
 		require.NoError(t, err)
 		assert.Equal(t, "lo!", string(rest[:n]))
 	})
@@ -338,23 +338,23 @@ func assertClosed(t *testing.T, c net.Conn) {
 
 func TestProxyListenerTrusted(t *testing.T) {
 	t.Parallel()
-	p, res := newTestProxyListener(t, "127.0.0.0/8", 8, waitTimeout)
-	c := dial(t, p.Addr().String())
+	listener, res := newTestProxyListener(t, "127.0.0.0/8", 8, waitTimeout)
+	c := dial(t, listener.Addr().String())
 	_, err := c.Write([]byte(v1Header(clientA)))
 	require.NoError(t, err)
-	sc := accept(t, p)
-	assert.Equal(t, clientA+":40000", sc.RemoteAddr().String())
+	serverConn := accept(t, listener)
+	assert.Equal(t, clientA+":40000", serverConn.RemoteAddr().String())
 
 	// No header from a trusted peer: closed, and the next one is accepted.
-	bad := dial(t, p.Addr().String())
+	bad := dial(t, listener.Addr().String())
 	_, err = bad.Write([]byte("EHLO client.test\r\n"))
 	require.NoError(t, err)
 	assertClosed(t, bad)
-	good := dial(t, p.Addr().String())
+	good := dial(t, listener.Addr().String())
 	_, err = good.Write(v2Header(t, proxyproto.LOCAL, proxyproto.UNSPEC, nil, nil))
 	require.NoError(t, err)
-	sc = accept(t, p)
-	assert.Equal(t, good.LocalAddr().String(), sc.RemoteAddr().String(), "LOCAL keeps the socket address")
+	serverConn = accept(t, listener)
+	assert.Equal(t, good.LocalAddr().String(), serverConn.RemoteAddr().String(), "LOCAL keeps the socket address")
 	assert.ElementsMatch(t, []string{proxyResultProxied, proxyResultMissing, proxyResultLocal}, res.list())
 }
 
@@ -394,24 +394,24 @@ func TestProxyListenerTimeoutAndOverload(t *testing.T) {
 
 func TestProxyListenerClose(t *testing.T) {
 	t.Parallel()
-	p, _ := newTestProxyListener(t, "127.0.0.0/8", 8, waitTimeout)
-	pending := dial(t, p.Addr().String()) // header never sent
-	ready := dial(t, p.Addr().String())   // header read, never accepted
+	listener, _ := newTestProxyListener(t, "127.0.0.0/8", 8, waitTimeout)
+	pending := dial(t, listener.Addr().String()) // header never sent
+	ready := dial(t, listener.Addr().String())   // header read, never accepted
 	_, err := ready.Write([]byte(v1Header(clientA)))
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return len(p.reading) == 1
+		listener.mu.Lock()
+		defer listener.mu.Unlock()
+		return len(listener.reading) == 1
 	}, waitTimeout, time.Millisecond)
 
-	require.NoError(t, p.Close())
+	require.NoError(t, listener.Close())
 	assertClosed(t, pending)
 	assertClosed(t, ready)
-	_, err = p.Accept()
+	_, err = listener.Accept()
 	require.ErrorIs(t, err, net.ErrClosed)
-	require.Error(t, p.Close(), "the socket is already closed")
-	assert.False(t, p.track(nil), "nothing is tracked after Close")
+	require.Error(t, listener.Close(), "the socket is already closed")
+	assert.False(t, listener.track(nil), "nothing is tracked after Close")
 }
 
 func TestProxyListenerUntrustedClosedBeforeAccept(t *testing.T) {
@@ -499,19 +499,19 @@ func (h *harness) proxiedSMTPS(t *testing.T, src string) *smtp.Client {
 
 func TestProxyProtocolPerIPCap(t *testing.T) {
 	t.Parallel()
-	h := proxyHarness(t, "127.0.0.0/8", func(o *Options) { o.MaxConnsPerIP = 1 })
+	harness := proxyHarness(t, "127.0.0.0/8", func(o *Options) { o.MaxConnsPerIP = 1 })
 
 	// Two clients behind the same load balancer are counted apart.
-	a := textproto.NewConn(h.dialProxied(t, ListenerSubmission, []byte(v1Header(clientA))))
+	a := textproto.NewConn(harness.dialProxied(t, ListenerSubmission, []byte(v1Header(clientA))))
 	code, _, err := a.ReadResponse(220)
 	require.NoError(t, err, code)
-	b := textproto.NewConn(h.dialProxied(t, ListenerSubmission, v2Header(t, proxyproto.PROXY, proxyproto.TCPv4,
+	b := textproto.NewConn(harness.dialProxied(t, ListenerSubmission, v2Header(t, proxyproto.PROXY, proxyproto.TCPv4,
 		tcpAddr(clientB+":1"), tcpAddr("198.51.100.1:587"))))
 	_, _, err = b.ReadResponse(220)
 	require.NoError(t, err)
 
 	// A second connection of the first client is over its cap.
-	again := textproto.NewConn(h.dialProxied(t, ListenerSubmission, []byte(v1Header(clientA))))
+	again := textproto.NewConn(harness.dialProxied(t, ListenerSubmission, []byte(v1Header(clientA))))
 	code, msg, err := again.ReadResponse(0)
 	require.NoError(t, err)
 	assert.Equal(t, 421, code)
@@ -520,38 +520,38 @@ func TestProxyProtocolPerIPCap(t *testing.T) {
 
 func TestProxyProtocolLockoutUsesClientAddress(t *testing.T) {
 	t.Parallel()
-	h := proxyHarness(t, "127.0.0.0/8", nil)
-	user, pass := h.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
+	harness := proxyHarness(t, "127.0.0.0/8", nil)
+	user, pass := harness.core.addKey(t, authn.KindSMTP, corev1.CredentialKind_CREDENTIAL_KIND_SMTP)
 	bad := strings.Repeat("a", authn.SecretLen)
 	for range 5 {
-		c := h.proxiedSMTPS(t, clientA)
+		c := harness.proxiedSMTPS(t, clientA)
 		assert.Equal(t, 535, smtpErr(t, c.Auth(sasl.NewPlainClient("", user, bad))).Code)
 	}
-	assert.True(t, h.srv.lockout.Locked(clientA))
-	assert.False(t, h.srv.lockout.Locked("127.0.0.1"), "the load balancer is never locked out")
+	assert.True(t, harness.srv.lockout.Locked(clientA))
+	assert.False(t, harness.srv.lockout.Locked("127.0.0.1"), "the load balancer is never locked out")
 
 	// The locked client is refused; another client of the same balancer is not.
-	locked := h.proxiedSMTPS(t, clientA)
+	locked := harness.proxiedSMTPS(t, clientA)
 	assert.Equal(t, 454, smtpErr(t, locked.Auth(sasl.NewPlainClient("", user, pass))).Code)
-	other := h.proxiedSMTPS(t, clientB)
+	other := harness.proxiedSMTPS(t, clientB)
 	require.NoError(t, other.Auth(sasl.NewPlainClient("", user, pass)))
 	_, err := send(t, other, []string{"ana@example.org"}, message("From: billing@acme.test\nSubject: x\n", "hi\r\n"))
 	require.NoError(t, err)
 
 	// Logs carry neither address.
-	assert.NotContains(t, h.logs.String(), clientA)
-	assert.NotContains(t, h.logs.String(), clientB)
+	assert.NotContains(t, harness.logs.String(), clientA)
+	assert.NotContains(t, harness.logs.String(), clientB)
 }
 
 func TestProxyProtocolRejectsTrustedPeerWithoutHeader(t *testing.T) {
 	t.Parallel()
-	h := proxyHarness(t, "127.0.0.0/8", func(o *Options) { o.ProxyHeaderTimeout = 200 * time.Millisecond })
+	harness := proxyHarness(t, "127.0.0.0/8", func(o *Options) { o.ProxyHeaderTimeout = 200 * time.Millisecond })
 	for name, first := range map[string][]byte{
 		"smtp":      []byte("EHLO client.test\r\n"),
 		"malformed": []byte("PROXY TCP4 nope\r\n"),
 		"silent":    nil,
 	} {
-		c := dial(t, h.addr(ListenerSubmission))
+		c := dial(t, harness.addr(ListenerSubmission))
 		if first != nil {
 			_, err := c.Write(first)
 			require.NoError(t, err, name)
@@ -559,12 +559,12 @@ func TestProxyProtocolRejectsTrustedPeerWithoutHeader(t *testing.T) {
 		assertClosed(t, c)
 	}
 	require.Eventually(t, func() bool {
-		return strings.Count(h.logs.String(), "smtp proxy header rejected") == 3
+		return strings.Count(harness.logs.String(), "smtp proxy header rejected") == 3
 	}, waitTimeout, time.Millisecond)
 	for _, r := range []string{proxyResultMissing, proxyResultInvalid, proxyResultTimeout} {
-		assert.Contains(t, h.logs.String(), `"result":"`+r+`"`)
+		assert.Contains(t, harness.logs.String(), `"result":"`+r+`"`)
 	}
-	for _, line := range strings.Split(h.logs.String(), "\n") {
+	for _, line := range strings.Split(harness.logs.String(), "\n") {
 		if strings.Contains(line, "proxy header") {
 			assert.NotContains(t, line, "127.0.0.1", "rejections log no address")
 		}
@@ -585,8 +585,8 @@ func TestProxyProtocolLocalHealthCheck(t *testing.T) {
 func TestProxyProtocolUntrustedPeerCannotSpoof(t *testing.T) {
 	t.Parallel()
 	// Only 10.0.0.0/8 may send headers; the test client is 127.0.0.1.
-	h := proxyHarness(t, "10.0.0.0/8", func(o *Options) { o.MaxConnsPerIP = 1 })
-	c := textproto.NewConn(dial(t, h.addr(ListenerSubmission)))
+	harness := proxyHarness(t, "10.0.0.0/8", func(o *Options) { o.MaxConnsPerIP = 1 })
+	c := textproto.NewConn(dial(t, harness.addr(ListenerSubmission)))
 	_, _, err := c.ReadResponse(220)
 	require.NoError(t, err, "an untrusted peer is greeted without a header")
 	require.NoError(t, c.PrintfLine("%s", strings.TrimSuffix(v1Header(clientA), "\r\n")))
@@ -599,7 +599,7 @@ func TestProxyProtocolUntrustedPeerCannotSpoof(t *testing.T) {
 
 	// The connection still counts as 127.0.0.1: a "different" client is
 	// over the per-IP cap of the real address.
-	again := textproto.NewConn(h.dialProxied(t, ListenerSubmission, []byte(v1Header(clientB))))
+	again := textproto.NewConn(harness.dialProxied(t, ListenerSubmission, []byte(v1Header(clientB))))
 	code, msg, err := again.ReadResponse(0)
 	require.NoError(t, err)
 	assert.Equal(t, 421, code)
@@ -608,7 +608,7 @@ func TestProxyProtocolUntrustedPeerCannotSpoof(t *testing.T) {
 
 func TestNewRejectsBadProxyPrefixes(t *testing.T) {
 	t.Parallel()
-	for _, p := range []netip.Prefix{
+	for _, prefix := range []netip.Prefix{
 		{},
 		netip.MustParsePrefix("0.0.0.0/0"),
 		netip.MustParsePrefix("10.1.2.3/8"),
@@ -618,8 +618,8 @@ func TestNewRejectsBadProxyPrefixes(t *testing.T) {
 			Hostname: "smtp.test", SubmissionAddr: ":0", TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 			Credentials:       corev1connect.NewCredentialServiceClient(http.DefaultClient, "http://core.test"),
 			Messages:          corev1connect.NewMessageServiceClient(http.DefaultClient, "http://core.test"),
-			ProxyTrustedCIDRs: []netip.Prefix{p},
+			ProxyTrustedCIDRs: []netip.Prefix{prefix},
 		})
-		require.ErrorIs(t, err, ErrConfig, p.String())
+		require.ErrorIs(t, err, ErrConfig, prefix.String())
 	}
 }

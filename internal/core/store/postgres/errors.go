@@ -43,7 +43,7 @@ var modelSentinels = []error{
 // boundary. The result never contains the server's message or detail, which
 // can echo row values (addresses, keys): only the operation, the SQLSTATE
 // and the constraint name.
-func mapErr(op string, err error) error {
+func mapErr(operation string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -53,19 +53,19 @@ func mapErr(op string, err error) error {
 		}
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("postgres: %s: %w", op, model.ErrNotFound)
+		return fmt.Errorf("postgres: %s: %w", operation, model.ErrNotFound)
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("postgres: %s: %w", op, contextCause(err))
+		return fmt.Errorf("postgres: %s: %w", operation, contextCause(err))
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return fmt.Errorf("postgres: %s: %s: %w", op, describe(pgErr), sentinelFor(pgErr.Code))
+		return fmt.Errorf("postgres: %s: %s: %w", operation, describe(pgErr), sentinelFor(pgErr.Code))
 	}
 	if isConnectionError(err) {
-		return fmt.Errorf("postgres: %s: connection failed: %w", op, model.ErrUnavailable)
+		return fmt.Errorf("postgres: %s: connection failed: %w", operation, model.ErrUnavailable)
 	}
-	return fmt.Errorf("postgres: %s: %w", op, err)
+	return fmt.Errorf("postgres: %s: %w", operation, err)
 }
 
 // errInternal marks a server error the ports do not model (for example a

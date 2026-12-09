@@ -12,8 +12,8 @@ import (
 
 func TestInvokeApplyDNSDryRunByDefault(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "domains.apply_dns", `{"domain":"example.org"}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "domains.apply_dns", `{"domain":"example.org"}`)
 	require.False(t, res.IsError, res.Fix)
 	out := asMap(t, res.Content)
 	assert.Equal(t, true, out["dry_run"])
@@ -36,7 +36,7 @@ func TestInvokeApplyDNSDryRunByDefault(t *testing.T) {
 	assert.Equal(t, "optional_not_applied", changes[1].(map[string]any)["reason"])
 	assert.Empty(t, out["checks"])
 
-	applies := e.fake.ApplyDNSPlans()
+	applies := testEnv.fake.ApplyDNSPlans()
 	require.Len(t, applies, 1)
 	assert.True(t, applies[0].GetDryRun())
 	assert.Equal(t, "dom_b", applies[0].GetDomainId())
@@ -45,21 +45,21 @@ func TestInvokeApplyDNSDryRunByDefault(t *testing.T) {
 
 func TestInvokeApplyDNSNeedsConfirmationToWrite(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, nil)
-	res := e.invoke(t, "domains.apply_dns", `{"domain":"example.org","dry_run":false}`)
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "domains.apply_dns", `{"domain":"example.org","dry_run":false}`)
 	require.True(t, res.IsError)
 	assert.Equal(t, reason.InvalidArgument, res.Reason)
 	assert.Contains(t, res.Fix, "CONFIRMATION_REQUIRED")
-	assert.Empty(t, e.fake.ApplyDNSPlans(), "nothing is written without confirmation")
+	assert.Empty(t, testEnv.fake.ApplyDNSPlans(), "nothing is written without confirmation")
 
-	res = e.invoke(t, "domains.apply_dns", `{"domain":"dom_b","dry_run":false,"confirm":true}`)
+	res = testEnv.invoke(t, "domains.apply_dns", `{"domain":"dom_b","dry_run":false,"confirm":true}`)
 	require.False(t, res.IsError, res.Fix)
 	out := asMap(t, res.Content)
 	assert.Equal(t, false, out["dry_run"])
 	checks := out["checks"].([]any)
 	require.Len(t, checks, 1)
 	assert.Equal(t, tools.DNSNotice, checks[0].(map[string]any)["observed"].(map[string]any)["notice"])
-	applies := e.fake.ApplyDNSPlans()
+	applies := testEnv.fake.ApplyDNSPlans()
 	require.Len(t, applies, 1)
 	assert.False(t, applies[0].GetDryRun())
 }

@@ -104,11 +104,11 @@ const testValkeyPassword = "edge-valkey-test-only" // gitleaks:allow
 
 func TestSetupEdgeWithSharedLimiter(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
+	redisServer := miniredis.RunT(t)
 	checker := health.New(time.Second)
 	var hooks []server.Hook
 	cfg := edgeConfig{
-		CoreURL: "http://core:8080", EdgeToken: testEdgeToken, ValkeyURL: "valkey://" + m.Addr(),
+		CoreURL: "http://core:8080", EdgeToken: testEdgeToken, ValkeyURL: "valkey://" + redisServer.Addr(),
 		ValkeyPoolSize: 1, ValkeyTimeout: 5 * time.Second, ValkeyDialTimeout: 5 * time.Second,
 	}
 	h, err := setupEdge(cfg)(context.Background(), service.Deps{
@@ -120,7 +120,7 @@ func TestSetupEdgeWithSharedLimiter(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	assert.Equal(t, http.StatusNotFound, w.Code)
-	assert.NotEmpty(t, m.Keys(), "the request was counted in Valkey")
+	assert.NotEmpty(t, redisServer.Keys(), "the request was counted in Valkey")
 	require.Len(t, hooks, 1)
 	require.NoError(t, hooks[0](t.Context()))
 

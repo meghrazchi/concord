@@ -64,22 +64,22 @@ func (c Config) MTASTSPolicy(d model.Domain, now time.Time) MTASTSPolicy {
 	if after <= 0 {
 		after = DefaultMTASTSEnforceAfter
 	}
-	p := MTASTSPolicy{Mode: MTASTSModeTesting, MaxAge: MTASTSTestingMaxAge}
+	policy := MTASTSPolicy{Mode: MTASTSModeTesting, MaxAge: MTASTSTestingMaxAge}
 	if !d.VerifiedAt.IsZero() && !now.Before(d.VerifiedAt.Add(after)) {
-		p.Mode, p.MaxAge = MTASTSModeEnforce, MTASTSEnforceMaxAge
+		policy.Mode, policy.MaxAge = MTASTSModeEnforce, MTASTSEnforceMaxAge
 	}
 	var b strings.Builder
-	b.WriteString("version: STSv1\r\nmode: " + p.Mode + "\r\n")
+	b.WriteString("version: STSv1\r\nmode: " + policy.Mode + "\r\n")
 	for _, host := range c.MXHosts {
 		h := strings.ToLower(strings.TrimSuffix(host, "."))
-		p.MX = append(p.MX, h)
+		policy.MX = append(policy.MX, h)
 		b.WriteString("mx: " + h + "\r\n")
 	}
-	b.WriteString("max_age: " + strconv.Itoa(p.MaxAge) + "\r\n")
-	p.Text = b.String()
-	sum := sha256.Sum256([]byte(p.Text))
-	p.ID = hex.EncodeToString(sum[:])[:mtastsIDHex]
-	return p
+	b.WriteString("max_age: " + strconv.Itoa(policy.MaxAge) + "\r\n")
+	policy.Text = b.String()
+	sum := sha256.Sum256([]byte(policy.Text))
+	policy.ID = hex.EncodeToString(sum[:])[:mtastsIDHex]
+	return policy
 }
 
 // mtastsTXT is the value of the _mta-sts TXT record of a policy id.

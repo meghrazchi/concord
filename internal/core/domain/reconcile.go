@@ -75,7 +75,7 @@ func (c ReconcileConfig) WithDefaults() ReconcileConfig {
 // field.
 func (c ReconcileConfig) Validate() error {
 	var errs []error
-	for _, d := range []struct {
+	for _, setting := range []struct {
 		field string
 		v     time.Duration
 	}{
@@ -85,8 +85,8 @@ func (c ReconcileConfig) Validate() error {
 		{"retry_max", c.RetryMax},
 		{"pending_expiry", c.PendingExpiry},
 	} {
-		if d.v <= 0 {
-			errs = append(errs, model.Invalid(d.field, "must be positive"))
+		if setting.v <= 0 {
+			errs = append(errs, model.Invalid(setting.field, "must be positive"))
 		}
 	}
 	if c.Lease < 2*VerifyTimeout {
@@ -200,16 +200,16 @@ func (r *Reconciler) failed(ctx context.Context, stage string) {
 	r.svc.metrics.reconcile.Add(ctx, 1, metric.WithAttributes(attribute.String("stage", stage)))
 }
 
-// reconcile checks one claimed domain and commits the result. d.NextCheckAt
+// reconcile checks one claimed domain and commits the result. domain.NextCheckAt
 // is the claim.
-func (r *Reconciler) reconcile(ctx context.Context, d model.Domain) {
-	s := r.svc
-	log := s.log.With("org_id", string(d.OrgID), "domain_id", string(d.ID))
+func (r *Reconciler) reconcile(ctx context.Context, domain model.Domain) {
+	svc := r.svc
+	log := svc.log.With("org_id", string(domain.OrgID), "domain_id", string(domain.ID))
 	// Stop at the end of the lease, after which another replica may claim
 	// the domain.
-	ctx, cancel := context.WithTimeout(ctx, d.NextCheckAt.Sub(s.clock.Now()))
+	ctx, cancel := context.WithTimeout(ctx, domain.NextCheckAt.Sub(svc.clock.Now()))
 	defer cancel()
-	_, plan, err := s.planOf(ctx, d.OrgID, d.ID)
+	_, plan, err := svc.planOf(ctx, domain.OrgID, domain.ID)
 	if err != nil {
 		if !errors.Is(err, model.ErrNotFound) { // a deleted domain needs nothing
 			r.failed(ctx, "check")
@@ -217,17 +217,17 @@ func (r *Reconciler) reconcile(ctx context.Context, d model.Domain) {
 		}
 		return
 	}
-	checks, err := s.check(ctx, plan, triggerScheduled)
+	checks, err := svc.check(ctx, plan, triggerScheduled)
 	if err != nil {
 		r.failed(ctx, "check")
 		log.WarnContext(ctx, "dns reconciler check did not finish", "error", err)
 		return
 	}
-	now := s.clock.Now()
+	now := svc.clock.Now()
 	var change *model.DomainStatusChange
-	err = s.tx.InTenantTx(ctx, d.OrgID, func(ctx context.Context, tx ports.Stores) error {
+	err = svc.tx.InTenantTx(ctx, domain.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		var err error
-		change, err = r.store(ctx, tx, d, checks, now)
+		change, err = r.store(ctx, tx, domain, checks, now)
 		return err
 	})
 	switch {
@@ -238,17 +238,17 @@ func (r *Reconciler) reconcile(ctx context.Context, d model.Domain) {
 		r.failed(ctx, "commit")
 		log.WarnContext(ctx, "dns reconciler could not store the check", "error", err)
 	default:
-		s.committed(ctx, change, triggerScheduled)
+		svc.committed(ctx, change, triggerScheduled)
 	}
 }
 
-// store commits the result of a scheduled check of claimed domain d inside
+// store commits the result of a scheduled check of the claimed domain inside
 // tx and returns the transition (nil when the status stays).
-func (r *Reconciler) store(ctx context.Context, tx ports.Stores, d model.Domain, checks []model.DNSCheck, now time.Time) (*model.DomainStatusChange, error) {
-	s := r.svc
+func (r *Reconciler) store(ctx context.Context, tx ports.Stores, domain model.Domain, checks []model.DNSCheck, now time.Time) (*model.DomainStatusChange, error) {
+	svc := r.svc
 	// Locks the domain first: no other check or status write commits
 	// until this transaction ends.
-	cur, err := current(ctx, tx, d.OrgID, d.ID)
+	cur, err := current(ctx, tx, domain.OrgID, domain.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -262,27 +262,27 @@ func (r *Reconciler) store(ctx context.Context, tx ports.Stores, d model.Domain,
 		// from it.
 		checks = stored
 	}
-	sched := model.DomainCheckSchedule{Claim: d.NextCheckAt, CheckedAt: now}
+	sched := model.DomainCheckSchedule{Claim: domain.NextCheckAt, CheckedAt: now}
 	if nextStatus(cur.Status, checks) == model.DomainActive && allVerified(checks) {
 		sched.NextCheckAt = now.Add(r.cfg.ActiveInterval)
 	} else {
-		sched.Failures = d.CheckFailures + 1
+		sched.Failures = domain.CheckFailures + 1
 		sched.NextCheckAt = now.Add(r.Backoff(sched.Failures))
 	}
 	// Fenced by the claim: when another replica took the domain over,
 	// this fails with ErrConflict before anything else is written or
 	// reported.
-	if err := tx.Domains.ScheduleDomainCheck(ctx, d.OrgID, d.ID, sched); err != nil {
+	if err := tx.Domains.ScheduleDomainCheck(ctx, domain.OrgID, domain.ID, sched); err != nil {
 		return nil, fmt.Errorf("domain: schedule check: %w", err)
 	}
 	if stale {
 		return nil, nil //nolint:nilnil // no transition: the fresher check already applied its own
 	}
-	if err := tx.Domains.PutDNSChecks(ctx, d.OrgID, d.ID, checks); err != nil {
+	if err := tx.Domains.PutDNSChecks(ctx, domain.OrgID, domain.ID, checks); err != nil {
 		return nil, fmt.Errorf("domain: store checks: %w", err)
 	}
-	_, change, err := s.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
-		_, err := s.audit.RecordSystem(ctx, tx.Audit, d.OrgID, e)
+	_, change, err := svc.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
+		_, err := svc.audit.RecordSystem(ctx, tx.Audit, domain.OrgID, e)
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
 	return change, err

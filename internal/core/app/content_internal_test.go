@@ -14,19 +14,19 @@ import (
 
 func TestBuildContentScorer(t *testing.T) {
 	t.Parallel()
-	s, err := buildContentScorer(Config{})
+	scorer, err := buildContentScorer(Config{})
 	require.NoError(t, err)
-	assert.Nil(t, s, "no scorer by default: the lint runs alone")
+	assert.Nil(t, scorer, "no scorer by default: the lint runs alone")
 
-	s, err = buildContentScorer(Config{ContentEnv: ContentEnv{ContentScorerDriver: contentmemory.Name}})
+	scorer, err = buildContentScorer(Config{ContentEnv: ContentEnv{ContentScorerDriver: contentmemory.Name}})
 	require.NoError(t, err)
-	assert.IsType(t, &contentmemory.Scorer{}, s)
+	assert.IsType(t, &contentmemory.Scorer{}, scorer)
 
-	s, err = buildContentScorer(Config{MaxMessageBytes: 1 << 20, ContentEnv: ContentEnv{
+	scorer, err = buildContentScorer(Config{MaxMessageBytes: 1 << 20, ContentEnv: ContentEnv{
 		ContentScorerDriver: rspamd.Name, RspamdURL: "http://rspamd:11333", RspamdTimeout: time.Second,
 	}})
 	require.NoError(t, err)
-	assert.IsType(t, &rspamd.Scorer{}, s)
+	assert.IsType(t, &rspamd.Scorer{}, scorer)
 
 	_, err = buildContentScorer(Config{ContentEnv: ContentEnv{ContentScorerDriver: rspamd.Name, RspamdURL: "rspamd"}})
 	require.ErrorContains(t, err, "CONCORD_RSPAMD_URL")

@@ -36,12 +36,12 @@ func (a authInterceptor) authenticate(ctx context.Context, h http.Header) (conte
 	if err != nil {
 		return nil, ToConnect(model.ErrUnauthenticated)
 	}
-	var p model.Principal
+	var principal model.Principal
 	switch {
 	case !authn.IsOAuthToken(token):
-		p, err = a.auth.Authenticate(ctx, token)
+		principal, err = a.auth.Authenticate(ctx, token)
 	case authn.IsOAuthAccessToken(token) && a.access != nil:
-		p, err = a.access.AuthenticateAccessToken(ctx, token, h.Get(authn.ResourceHeader))
+		principal, err = a.access.AuthenticateAccessToken(ctx, token, h.Get(authn.ResourceHeader))
 	default: // refresh tokens and codes are never bearers; OAuth may be off
 		err = model.ErrUnauthenticated
 	}
@@ -51,10 +51,10 @@ func (a authInterceptor) authenticate(ctx context.Context, h http.Header) (conte
 		}
 		return nil, ToConnect(err)
 	}
-	if p.OrgID == "" {
+	if principal.OrgID == "" {
 		return nil, ToConnect(model.ErrUnauthenticated)
 	}
-	return WithPrincipal(ctx, p), nil
+	return WithPrincipal(ctx, principal), nil
 }
 
 // WrapUnary implements connect.Interceptor.

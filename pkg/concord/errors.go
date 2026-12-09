@@ -33,27 +33,27 @@ type Error struct {
 
 // Error implements error. It never contains credentials or request bodies.
 func (e *Error) Error() string {
-	var b strings.Builder
-	b.WriteString("concord: ")
-	b.WriteString(strconv.Itoa(e.Status))
+	var message strings.Builder
+	message.WriteString("concord: ")
+	message.WriteString(strconv.Itoa(e.Status))
 	if e.Reason != "" {
-		b.WriteString(" ")
-		b.WriteString(e.Reason)
+		message.WriteString(" ")
+		message.WriteString(e.Reason)
 	}
 	if e.Detail != "" {
-		b.WriteString(": ")
-		b.WriteString(e.Detail)
+		message.WriteString(": ")
+		message.WriteString(e.Detail)
 	} else if e.Title != "" {
-		b.WriteString(": ")
-		b.WriteString(e.Title)
+		message.WriteString(": ")
+		message.WriteString(e.Title)
 	}
 	if e.Field != "" {
-		fmt.Fprintf(&b, " (field %s)", e.Field)
+		fmt.Fprintf(&message, " (field %s)", e.Field)
 	}
 	if e.RequestID != "" {
-		fmt.Fprintf(&b, " [request_id=%s]", e.RequestID)
+		fmt.Fprintf(&message, " [request_id=%s]", e.RequestID)
 	}
-	return b.String()
+	return message.String()
 }
 
 // Is makes errors.Is(err, concord.ErrSuppressed) match on Reason. A target

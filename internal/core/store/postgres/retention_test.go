@@ -16,23 +16,23 @@ import (
 
 func TestRetentionValidationNeedsNoDatabase(t *testing.T) {
 	t.Parallel()
-	st := offlineStore(t).Stores()
+	stores := offlineStore(t).Stores()
 	ctx := t.Context()
 	org := model.NewOrgID(uuid7(t))
 	msg := model.NewMessageID(uuid7(t))
 
-	_, err := st.Retention.ListPurgeableBodies(ctx, time.Now(), 0)
+	_, err := stores.Retention.ListPurgeableBodies(ctx, time.Now(), 0)
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = st.Retention.ListPurgeableBodies(ctx, time.Time{}, 10)
+	_, err = stores.Retention.ListPurgeableBodies(ctx, time.Time{}, 10)
 	require.ErrorIs(t, err, model.ErrInvalid)
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, org, msg, "", time.Now()), model.ErrInvalid)
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Time{}), model.ErrInvalid)
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, "org_bad", msg, "k", time.Now()), model.ErrInvalid)
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, org, "msg_bad", "k", time.Now()), model.ErrNotFound)
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, org, msg, "", time.Now()), model.ErrInvalid)
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Time{}), model.ErrInvalid)
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, "org_bad", msg, "k", time.Now()), model.ErrInvalid)
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, org, "msg_bad", "k", time.Now()), model.ErrNotFound)
 
-	_, err = st.Retention.ListPurgeableBodies(ctx, time.Now(), 10)
+	_, err = stores.Retention.ListPurgeableBodies(ctx, time.Now(), 10)
 	require.ErrorIs(t, err, model.ErrUnavailable)
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), model.ErrUnavailable)
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), model.ErrUnavailable)
 }
 
 func TestRetentionInTransactionView(t *testing.T) {
@@ -42,30 +42,30 @@ func TestRetentionInTransactionView(t *testing.T) {
 	msg := model.NewMessageID(uuid7(t))
 
 	tx := newFakeTx()
-	st := txView(t, org, tx)
-	cs, err := st.Retention.ListPurgeableBodies(ctx, time.Now(), 10)
+	stores := txView(t, org, tx)
+	cs, err := stores.Retention.ListPurgeableBodies(ctx, time.Now(), 10)
 	require.NoError(t, err)
 	assert.Empty(t, cs)
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, model.NewOrgID(uuid7(t)), msg, "k", time.Now()), model.ErrNotFound,
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, model.NewOrgID(uuid7(t)), msg, "k", time.Now()), model.ErrNotFound,
 		"another tenant inside the transaction")
 
 	tx.rows = 1
-	require.NoError(t, st.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), "one row marked")
+	require.NoError(t, stores.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), "one row marked")
 
 	tx.rows, tx.rowErr = 0, pgx.ErrNoRows
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), model.ErrNotFound,
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), model.ErrNotFound,
 		"the existence check fails")
 
 	tx = newFakeTx()
 	tx.rowErr = nil // MessageExists scans nothing: false
-	st = txView(t, org, tx)
-	require.ErrorIs(t, st.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), model.ErrNotFound,
+	stores = txView(t, org, tx)
+	require.ErrorIs(t, stores.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()), model.ErrNotFound,
 		"no row matched and the message does not exist")
 
 	tx = newFakeTx()
 	tx.execErr = errors.New("boom")
-	st = txView(t, org, tx)
-	require.Error(t, st.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()))
+	stores = txView(t, org, tx)
+	require.Error(t, stores.Retention.MarkBodyPurged(ctx, org, msg, "k", time.Now()))
 }
 
 // TestPurgeFunctionIsReadOnly guards the latest definition of

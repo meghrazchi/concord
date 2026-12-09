@@ -95,19 +95,19 @@ func (v *view) platformCall(ctx context.Context, op string, write bool, fn func(
 	return v.s.run(ctx, op, "", fn)
 }
 
-func (v *view) inTx(ctx context.Context, op string, write bool, fn func(q *storedb.Queries) error) error {
+func (v *view) inTx(ctx context.Context, operation string, write bool, fn func(q *storedb.Queries) error) error {
 	if !write {
-		return mapErr(op, fn(storedb.New(v.tx)))
+		return mapErr(operation, fn(storedb.New(v.tx)))
 	}
 	sp, err := v.tx.Begin(ctx)
 	if err != nil {
-		return mapErr(op, err)
+		return mapErr(operation, err)
 	}
 	if err := fn(storedb.New(sp)); err != nil {
 		rollback(ctx, sp)
-		return mapErr(op, err)
+		return mapErr(operation, err)
 	}
-	return mapErr(op, sp.Commit(ctx))
+	return mapErr(operation, sp.Commit(ctx))
 }
 
 func (s *Store) run(ctx context.Context, op string, orgID model.OrgID, fn func(q *storedb.Queries) error) error {
@@ -195,10 +195,10 @@ func (s *Store) InTenantTx(ctx context.Context, orgID model.OrgID, fn func(ctx c
 	if err != nil {
 		return mapErr("begin", err)
 	}
-	v := &view{s: s, tx: tx, tenant: orgID, done: new(atomic.Bool)}
+	scoped := &view{s: s, tx: tx, tenant: orgID, done: new(atomic.Bool)}
 	committed := false
 	defer func() {
-		v.done.Store(true)
+		scoped.done.Store(true)
 		if !committed {
 			rollback(ctx, tx)
 		}
@@ -206,7 +206,7 @@ func (s *Store) InTenantTx(ctx context.Context, orgID model.OrgID, fn func(ctx c
 	if err := storedb.New(tx).SetTenant(ctx, storedb.SetTenantParams{OrgID: tenant, StatementTimeout: s.timeout}); err != nil {
 		return mapErr("set tenant", err)
 	}
-	if err := fn(context.WithValue(ctx, txKey{}, s), v.stores()); err != nil {
+	if err := fn(context.WithValue(ctx, txKey{}, s), scoped.stores()); err != nil {
 		return err // fn's own error, unchanged
 	}
 	if err := tx.Commit(ctx); err != nil {

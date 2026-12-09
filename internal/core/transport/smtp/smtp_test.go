@@ -126,23 +126,23 @@ type relayServer struct {
 
 func start(t *testing.T, mode smtp.TLSMode, serverTLS *tls.Config, user string) *relayServer {
 	t.Helper()
-	be := &backend{user: user}
-	s := gosmtp.NewServer(be)
-	s.Domain = "relay.test"
-	s.AllowInsecureAuth = true
-	s.ReadTimeout, s.WriteTimeout = 10*time.Second, 10*time.Second
-	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	mailBackend := &backend{user: user}
+	server := gosmtp.NewServer(mailBackend)
+	server.Domain = "relay.test"
+	server.AllowInsecureAuth = true
+	server.ReadTimeout, server.WriteTimeout = 10*time.Second, 10*time.Second
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	switch mode {
 	case smtp.TLSImplicit:
-		l = tls.NewListener(l, serverTLS)
+		listener = tls.NewListener(listener, serverTLS)
 	case smtp.TLSStartTLS:
-		s.TLSConfig = serverTLS
+		server.TLSConfig = serverTLS
 	case smtp.TLSNone:
 	}
-	go func() { _ = s.Serve(l) }()
-	t.Cleanup(func() { _ = s.Close() })
-	return &relayServer{addr: l.Addr().String(), be: be}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	return &relayServer{addr: listener.Addr().String(), be: mailBackend}
 }
 
 const msg = "From: a@acme.com\r\nTo: b@example.org\r\nSubject: hi\r\n\r\nbody\r\n"
@@ -220,31 +220,31 @@ func newRelay(t *testing.T, addr string) *smtp.Relay {
 func TestEnvelopeAndDataFailures(t *testing.T) {
 	t.Parallel()
 	srv := start(t, smtp.TLSNone, nil, "")
-	r := newRelay(t, srv.addr)
-	to := []string{"b@example.org", "c@example.org"}
+	relay := newRelay(t, srv.addr)
+	recipients := []string{"b@example.org", "c@example.org"}
 
-	res, err := r.Send(t.Context(), transport.Envelope{From: "blocked@acme.com", To: to}, []byte(msg))
+	res, err := relay.Send(t.Context(), transport.Envelope{From: "blocked@acme.com", To: recipients}, []byte(msg))
 	require.NoError(t, err)
 	require.Len(t, res, 2)
 	for i, x := range res {
-		assert.Equal(t, to[i], x.Recipient)
+		assert.Equal(t, recipients[i], x.Recipient)
 		assert.Equal(t, transport.OutcomeBounced, x.Outcome)
 		assert.Equal(t, "5.7.1", x.Enhanced)
 		assert.False(t, x.HardBounce())
 	}
 
-	res, err = r.Send(t.Context(), transport.Envelope{From: "tempfail@acme.com", To: to}, []byte(msg))
+	res, err = relay.Send(t.Context(), transport.Envelope{From: "tempfail@acme.com", To: recipients}, []byte(msg))
 	require.NoError(t, err)
 	assert.Equal(t, transport.OutcomeDeferred, res[1].Outcome)
 
-	res, err = r.Send(t.Context(), transport.Envelope{From: "a@acme.com", To: []string{"reject@example.org"}}, []byte(msg))
+	res, err = relay.Send(t.Context(), transport.Envelope{From: "a@acme.com", To: []string{"reject@example.org"}}, []byte(msg))
 	require.NoError(t, err)
 	assert.Equal(t, transport.OutcomeBounced, res[0].Outcome)
 
 	srv.be.mu.Lock()
 	srv.be.failData = &gosmtp.SMTPError{Code: 554, EnhancedCode: gosmtp.EnhancedCode{5, 6, 0}, Message: "content refused"}
 	srv.be.mu.Unlock()
-	res, err = r.Send(t.Context(), transport.Envelope{From: "a@acme.com", To: to}, []byte(msg))
+	res, err = relay.Send(t.Context(), transport.Envelope{From: "a@acme.com", To: recipients}, []byte(msg))
 	require.NoError(t, err)
 	assert.Equal(t, transport.OutcomeBounced, res[0].Outcome)
 	assert.Equal(t, 554, res[1].Code)

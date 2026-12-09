@@ -88,9 +88,9 @@ func (f *dogFixture) metricKeys(t *testing.T) map[string][]string {
 	require.NoError(t, f.reader.Collect(t.Context(), &rm))
 	out := map[string][]string{}
 	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
+		for _, recorded := range sm.Metrics {
 			var sets []string
-			switch d := m.Data.(type) {
+			switch d := recorded.Data.(type) {
 			case metricdata.Sum[int64]:
 				for _, p := range d.DataPoints {
 					for _, kv := range p.Attributes.ToSlice() {
@@ -104,7 +104,7 @@ func (f *dogFixture) metricKeys(t *testing.T) map[string][]string {
 					}
 				}
 			}
-			out[m.Name] = sets
+			out[recorded.Name] = sets
 		}
 	}
 	return out
@@ -112,25 +112,25 @@ func (f *dogFixture) metricKeys(t *testing.T) map[string][]string {
 
 func TestWatchdogQuarantinesListedSendingIPs(t *testing.T) {
 	t.Parallel()
-	f := newDog(t)
+	fixture := newDog(t)
 	ctx := t.Context()
-	f.lists.set(map[netip.Addr]bool{ipTx1: true, ipProb: true}, map[netip.Addr]bool{ipMkt: true})
-	pass, err := f.dog.RunOnce(ctx)
+	fixture.lists.set(map[netip.Addr]bool{ipTx1: true, ipProb: true}, map[netip.Addr]bool{ipMkt: true})
+	pass, err := fixture.dog.RunOnce(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 4, pass.Checked)
 	assert.Len(t, pass.Listed, 2)
 	assert.Len(t, pass.Failed, 1)
 	assert.Equal(t, []netip.Addr{ipTx1}, pass.Quarantined, "a paused IP is listed but not sending")
 
-	assert.Equal(t, model.EgressQuarantined, f.status(t, ipTx1))
-	assert.Equal(t, model.EgressWarming, f.status(t, ipTx2))
-	assert.Equal(t, model.EgressActive, f.status(t, ipMkt), "a failed lookup never quarantines")
-	assert.Equal(t, model.EgressPaused, f.status(t, ipProb))
-	c, limited := f.dailyCap(t, model.PoolTx)
+	assert.Equal(t, model.EgressQuarantined, fixture.status(t, ipTx1))
+	assert.Equal(t, model.EgressWarming, fixture.status(t, ipTx2))
+	assert.Equal(t, model.EgressActive, fixture.status(t, ipMkt), "a failed lookup never quarantines")
+	assert.Equal(t, model.EgressPaused, fixture.status(t, ipProb))
+	c, limited := fixture.dailyCap(t, model.PoolTx)
 	assert.True(t, limited)
 	assert.Equal(t, 10, c, "the warmup no longer counts the quarantined IP")
 
-	keys := f.metricKeys(t)
+	keys := fixture.metricKeys(t)
 	assert.Contains(t, keys, "concord_ip_dnsbl_listed")
 	assert.Contains(t, keys, "concord_dnsbl_checks_total")
 	assert.Contains(t, keys, "concord_dnsbl_quarantines_total")
@@ -141,51 +141,51 @@ func TestWatchdogQuarantinesListedSendingIPs(t *testing.T) {
 	}
 
 	// Idempotent: the next pass does not quarantine again.
-	pass, err = f.dog.RunOnce(ctx)
+	pass, err = fixture.dog.RunOnce(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, pass.Quarantined)
 
 	// A restart that declares the IP warming again keeps it quarantined.
 	ips, _, err := reputation.ParseInventory(strings.NewReader(inventoryJSON))
 	require.NoError(t, err)
-	require.NoError(t, f.w.Sync(ctx, ips))
-	assert.Equal(t, model.EgressQuarantined, f.status(t, ipTx1))
+	require.NoError(t, fixture.w.Sync(ctx, ips))
+	assert.Equal(t, model.EgressQuarantined, fixture.status(t, ipTx1))
 	// Declaring it paused takes it further out.
 	for i := range ips {
 		if ips[i].IP == ipTx1 {
 			ips[i].Status = model.EgressPaused
 		}
 	}
-	require.NoError(t, f.w.Sync(ctx, ips))
-	assert.Equal(t, model.EgressPaused, f.status(t, ipTx1))
+	require.NoError(t, fixture.w.Sync(ctx, ips))
+	assert.Equal(t, model.EgressPaused, fixture.status(t, ipTx1))
 }
 
 func TestWatchdogRelease(t *testing.T) {
 	t.Parallel()
-	f := newDog(t)
+	fixture := newDog(t)
 	ctx := t.Context()
-	f.lists.set(map[netip.Addr]bool{ipTx1: true}, nil)
-	_, err := f.dog.RunOnce(ctx)
+	fixture.lists.set(map[netip.Addr]bool{ipTx1: true}, nil)
+	_, err := fixture.dog.RunOnce(ctx)
 	require.NoError(t, err)
 
-	_, err = f.dog.Release(ctx, ipTx2)
+	_, err = fixture.dog.Release(ctx, ipTx2)
 	require.ErrorIs(t, err, model.ErrConflict, "not quarantined")
-	_, err = f.dog.Release(ctx, netip.MustParseAddr("198.51.100.1"))
+	_, err = fixture.dog.Release(ctx, netip.MustParseAddr("198.51.100.1"))
 	require.ErrorIs(t, err, model.ErrNotFound)
-	res, err := f.dog.Release(ctx, ipTx1)
+	res, err := fixture.dog.Release(ctx, ipTx1)
 	require.ErrorIs(t, err, model.ErrConflict, "still listed")
 	require.Len(t, res, 1)
-	f.lists.set(nil, map[netip.Addr]bool{ipTx1: true})
-	_, err = f.dog.Release(ctx, ipTx1)
+	fixture.lists.set(nil, map[netip.Addr]bool{ipTx1: true})
+	_, err = fixture.dog.Release(ctx, ipTx1)
 	require.ErrorIs(t, err, model.ErrConflict, "a failed lookup does not release")
-	assert.Equal(t, model.EgressQuarantined, f.status(t, ipTx1))
+	assert.Equal(t, model.EgressQuarantined, fixture.status(t, ipTx1))
 
-	f.lists.set(nil, nil)
-	f.clk.Advance(48 * time.Hour)
-	_, err = f.dog.Release(ctx, netip.AddrFrom16(ipTx1.As16())) // v4-mapped form
+	fixture.lists.set(nil, nil)
+	fixture.clk.Advance(48 * time.Hour)
+	_, err = fixture.dog.Release(ctx, netip.AddrFrom16(ipTx1.As16())) // v4-mapped form
 	require.NoError(t, err)
-	assert.Equal(t, model.EgressWarming, f.status(t, ipTx1))
-	assert.Equal(t, model.Day(f.clk.Now()), f.ip(t, "192.0.2.10").StageDay)
+	assert.Equal(t, model.EgressWarming, fixture.status(t, ipTx1))
+	assert.Equal(t, model.Day(fixture.clk.Now()), fixture.ip(t, "192.0.2.10").StageDay)
 }
 
 // failingEgress fails every egress call.
@@ -202,14 +202,14 @@ func (readOnlyEgress) PutEgressIP(context.Context, model.EgressIP) error { retur
 
 func TestWatchdogErrors(t *testing.T) {
 	t.Parallel()
-	f := newDog(t)
+	fixture := newDog(t)
 	ctx := t.Context()
-	_, err := reputation.NewWatchdog(nil, nil, f.lists, f.clk, nil, nil, 0)
+	_, err := reputation.NewWatchdog(nil, nil, fixture.lists, fixture.clk, nil, nil, 0)
 	require.Error(t, err)
-	_, err = reputation.NewWatchdog(f.db, nil, f.lists, f.clk, nil, nil, time.Second)
+	_, err = reputation.NewWatchdog(fixture.db, nil, fixture.lists, fixture.clk, nil, nil, time.Second)
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	broken, err := reputation.NewWatchdog(failingEgress{}, nil, f.lists, f.clk, nil, nil, time.Minute)
+	broken, err := reputation.NewWatchdog(failingEgress{}, nil, fixture.lists, fixture.clk, nil, nil, time.Minute)
 	require.NoError(t, err)
 	_, err = broken.RunOnce(ctx)
 	require.ErrorIs(t, err, model.ErrUnavailable)
@@ -219,20 +219,20 @@ func TestWatchdogErrors(t *testing.T) {
 	cancel()
 	require.NoError(t, broken.Run(cctx))
 
-	f.lists.set(map[netip.Addr]bool{ipTx1: true}, nil)
-	ro, err := reputation.NewWatchdog(readOnlyEgress{f.db}, nil, f.lists, f.clk, nil, nil, time.Minute)
+	fixture.lists.set(map[netip.Addr]bool{ipTx1: true}, nil)
+	ro, err := reputation.NewWatchdog(readOnlyEgress{fixture.db}, nil, fixture.lists, fixture.clk, nil, nil, time.Minute)
 	require.NoError(t, err)
 	_, err = ro.RunOnce(ctx)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 
 	// Nothing to check: no lookups.
-	empty, err := reputation.NewWatchdog(emptyEgress{}, nil, f.lists, f.clk, nil, nil, time.Minute)
+	empty, err := reputation.NewWatchdog(emptyEgress{}, nil, fixture.lists, fixture.clk, nil, nil, time.Minute)
 	require.NoError(t, err)
-	before := f.lists.calls
+	before := fixture.lists.calls
 	pass, err := empty.RunOnce(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, pass.Checked)
-	assert.Equal(t, before, f.lists.calls)
+	assert.Equal(t, before, fixture.lists.calls)
 }
 
 type emptyEgress struct{ ports.EgressStore }
@@ -250,49 +250,49 @@ func TestWatchdogRunStopsWithContext(t *testing.T) {
 
 func TestWarnIsStickyUntilExpiry(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 	subj := model.DomainSubject(orgID, domID, tx)
-	until := f.clk.Now().Add(72 * time.Hour)
+	until := fixture.clk.Now().Add(72 * time.Hour)
 
-	require.ErrorIs(t, f.svc.Warn(ctx, model.ReputationSubject{}, model.CauseDMARCFailures, until), model.ErrInvalid)
-	require.NoError(t, f.svc.Warn(ctx, subj, model.CauseDMARCFailures, f.clk.Now()), "an expired warning is ignored")
-	assert.Equal(t, model.BreakerClosed, f.breaker(t, subj).State)
+	require.ErrorIs(t, fixture.svc.Warn(ctx, model.ReputationSubject{}, model.CauseDMARCFailures, until), model.ErrInvalid)
+	require.NoError(t, fixture.svc.Warn(ctx, subj, model.CauseDMARCFailures, fixture.clk.Now()), "an expired warning is ignored")
+	assert.Equal(t, model.BreakerClosed, fixture.breaker(t, subj).State)
 
-	require.NoError(t, f.svc.Warn(ctx, subj, model.CauseDMARCFailures, until))
-	b := f.breaker(t, subj)
+	require.NoError(t, fixture.svc.Warn(ctx, subj, model.CauseDMARCFailures, until))
+	b := fixture.breaker(t, subj)
 	assert.Equal(t, model.BreakerWarning, b.State)
 	assert.Equal(t, model.CauseDMARCFailures, b.Cause)
 	assert.Equal(t, until, b.CooldownUntil)
-	assert.False(t, b.Paused(f.clk.Now()), "a warning never pauses")
+	assert.False(t, b.Paused(fixture.clk.Now()), "a warning never pauses")
 
 	// A later warning extends; an earlier one does not shorten.
-	require.NoError(t, f.svc.Warn(ctx, subj, model.CauseDMARCFailures, until.Add(time.Hour)))
-	require.NoError(t, f.svc.Warn(ctx, subj, model.CauseDMARCFailures, until.Add(-time.Hour)))
-	assert.Equal(t, until.Add(time.Hour), f.breaker(t, subj).CooldownUntil)
+	require.NoError(t, fixture.svc.Warn(ctx, subj, model.CauseDMARCFailures, until.Add(time.Hour)))
+	require.NoError(t, fixture.svc.Warn(ctx, subj, model.CauseDMARCFailures, until.Add(-time.Hour)))
+	assert.Equal(t, until.Add(time.Hour), fixture.breaker(t, subj).CooldownUntil)
 
 	// Clean delivery outcomes do not clear it before it expires.
-	f.clk.Advance(10 * time.Minute)
-	f.observe(t, bounces(1000, 0))
-	assert.Equal(t, model.BreakerWarning, f.breaker(t, subj).State)
+	fixture.clk.Advance(10 * time.Minute)
+	fixture.observe(t, bounces(1000, 0))
+	assert.Equal(t, model.BreakerWarning, fixture.breaker(t, subj).State)
 
-	f.clk.Advance(73 * time.Hour)
-	f.observe(t, bounces(1000, 0))
-	assert.Equal(t, model.BreakerClosed, f.breaker(t, subj).State)
+	fixture.clk.Advance(73 * time.Hour)
+	fixture.observe(t, bounces(1000, 0))
+	assert.Equal(t, model.BreakerClosed, fixture.breaker(t, subj).State)
 }
 
 func TestWarnLeavesOtherStates(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	ctx := t.Context()
 	subj := model.DomainSubject(orgID, domID, tx)
-	f.observe(t, bounces(200, 6)) // a bounce warning
-	require.Equal(t, model.BreakerWarning, f.breaker(t, subj).State)
-	require.NoError(t, f.svc.Warn(ctx, subj, model.CauseDMARCFailures, f.clk.Now().Add(time.Hour)))
-	assert.NotEqual(t, model.CauseDMARCFailures, f.breaker(t, subj).Cause)
+	fixture.observe(t, bounces(200, 6)) // a bounce warning
+	require.Equal(t, model.BreakerWarning, fixture.breaker(t, subj).State)
+	require.NoError(t, fixture.svc.Warn(ctx, subj, model.CauseDMARCFailures, fixture.clk.Now().Add(time.Hour)))
+	assert.NotEqual(t, model.CauseDMARCFailures, fixture.breaker(t, subj).Cause)
 
-	f.observe(t, bounces(200, 100)) // open
-	require.Equal(t, model.BreakerOpen, f.breaker(t, subj).State)
-	require.NoError(t, f.svc.Warn(ctx, subj, model.CauseDMARCFailures, f.clk.Now().Add(time.Hour)))
-	assert.Equal(t, model.BreakerOpen, f.breaker(t, subj).State, "a warning never changes an open breaker")
+	fixture.observe(t, bounces(200, 100)) // open
+	require.Equal(t, model.BreakerOpen, fixture.breaker(t, subj).State)
+	require.NoError(t, fixture.svc.Warn(ctx, subj, model.CauseDMARCFailures, fixture.clk.Now().Add(time.Hour)))
+	assert.Equal(t, model.BreakerOpen, fixture.breaker(t, subj).State, "a warning never changes an open breaker")
 }

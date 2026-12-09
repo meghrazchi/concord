@@ -203,8 +203,8 @@ func hasZeroWidth(s string) bool {
 	}
 	prev := rune(0)
 	runes := []rune(s)
-	for i, r := range runes {
-		switch r {
+	for i, char := range runes {
+		switch char {
 		case '\u200b', '\u2060', '\u180e':
 			return true
 		case '\ufeff':
@@ -216,7 +216,7 @@ func hasZeroWidth(s string) bool {
 				return true
 			}
 		}
-		prev = r
+		prev = char
 	}
 	return false
 }

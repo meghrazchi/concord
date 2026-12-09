@@ -68,21 +68,21 @@ func cloneToken(t model.OAuthToken) model.OAuthToken {
 }
 
 // CreateOAuthClient implements ports.OAuthStore.
-func (s *OAuth) CreateOAuthClient(ctx context.Context, c model.OAuthClient) error {
-	if c.ID == "" || c.Name == "" || len(c.RedirectURIs) == 0 {
+func (s *OAuth) CreateOAuthClient(ctx context.Context, client model.OAuthClient) error {
+	if client.ID == "" || client.Name == "" || len(client.RedirectURIs) == 0 {
 		return model.Invalid("client", "id, name and redirect_uris are required")
 	}
-	if err := requireTime("created_at", c.CreatedAt); err != nil {
+	if err := requireTime("created_at", client.CreatedAt); err != nil {
 		return err
 	}
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
-	if _, ok := s.clients[c.ID]; ok {
+	if _, ok := s.clients[client.ID]; ok {
 		return conflict("oauth client")
 	}
-	s.clients[c.ID] = cloneClient(c)
+	s.clients[client.ID] = cloneClient(client)
 	return nil
 }
 
@@ -120,32 +120,32 @@ func validCode(c model.OAuthCode, g model.OAuthGrant) error {
 }
 
 // CreateOAuthAuthorization implements ports.OAuthStore.
-func (s *OAuth) CreateOAuthAuthorization(ctx context.Context, g model.OAuthGrant, code model.OAuthCode) error {
-	if err := validGrant(g); err != nil {
+func (s *OAuth) CreateOAuthAuthorization(ctx context.Context, grant model.OAuthGrant, code model.OAuthCode) error {
+	if err := validGrant(grant); err != nil {
 		return err
 	}
-	if err := validCode(code, g); err != nil {
+	if err := validCode(code, grant); err != nil {
 		return err
 	}
-	if _, err := s.users.GetUser(ctx, g.UserID); err != nil {
+	if _, err := s.users.GetUser(ctx, grant.UserID); err != nil {
 		return err //nolint:wrapcheck // the identity store's error is already a domain error
 	}
 	if err := s.lock(ctx); err != nil {
 		return err
 	}
 	defer s.mu.Unlock()
-	if _, ok := s.clients[g.ClientID]; !ok {
+	if _, ok := s.clients[grant.ClientID]; !ok {
 		return notFound("oauth client")
 	}
-	if _, ok := s.grants[g.ID]; ok {
+	if _, ok := s.grants[grant.ID]; ok {
 		return conflict("oauth grant")
 	}
 	if _, ok := s.codes[string(code.Hash)]; ok {
 		return conflict("oauth code")
 	}
-	g.ClientName, g.LastUsedAt, g.RevokedAt, g.RevokeReason = "", time.Time{}, time.Time{}, ""
+	grant.ClientName, grant.LastUsedAt, grant.RevokedAt, grant.RevokeReason = "", time.Time{}, time.Time{}, ""
 	code.UsedAt = time.Time{}
-	s.grants[g.ID] = cloneGrant(g)
+	s.grants[grant.ID] = cloneGrant(grant)
 	s.codes[string(code.Hash)] = cloneCode(code)
 	return nil
 }
@@ -178,23 +178,23 @@ func (s *OAuth) ConsumeOAuthCode(ctx context.Context, hash []byte, now time.Time
 		return model.OAuthCode{}, model.OAuthGrant{}, err
 	}
 	defer s.mu.Unlock()
-	c, ok := s.codes[string(hash)]
+	authCode, ok := s.codes[string(hash)]
 	if !ok {
 		return model.OAuthCode{}, model.OAuthGrant{}, notFound("oauth code")
 	}
-	g, ok := s.grant(c.GrantID)
+	grant, ok := s.grant(authCode.GrantID)
 	if !ok {
 		return model.OAuthCode{}, model.OAuthGrant{}, notFound("oauth code")
 	}
-	if !c.UsedAt.IsZero() {
-		return model.OAuthCode{}, s.revoke(g.ID, now, model.OAuthCodeReuse), conflict("oauth code reused")
+	if !authCode.UsedAt.IsZero() {
+		return model.OAuthCode{}, s.revoke(grant.ID, now, model.OAuthCodeReuse), conflict("oauth code reused")
 	}
-	if !now.Before(c.ExpiresAt) || !g.Live(now) {
+	if !now.Before(authCode.ExpiresAt) || !grant.Live(now) {
 		return model.OAuthCode{}, model.OAuthGrant{}, notFound("oauth code")
 	}
-	c.UsedAt = now
-	s.codes[string(hash)] = c
-	return cloneCode(c), g, nil
+	authCode.UsedAt = now
+	s.codes[string(hash)] = authCode
+	return cloneCode(authCode), grant, nil
 }
 
 func validToken(t model.OAuthToken) error {
@@ -205,7 +205,7 @@ func validToken(t model.OAuthToken) error {
 }
 
 // store stores tokens under the live grant g; s.mu must be held.
-func (s *OAuth) store(g model.OAuthGrant, tokens []model.OAuthToken, now time.Time) error {
+func (s *OAuth) store(grant model.OAuthGrant, tokens []model.OAuthToken, now time.Time) error {
 	for i := range tokens {
 		if _, ok := s.tokens[string(tokens[i].Hash)]; ok {
 			return conflict("oauth token")
@@ -213,15 +213,15 @@ func (s *OAuth) store(g model.OAuthGrant, tokens []model.OAuthToken, now time.Ti
 	}
 	for i := range tokens {
 		t := tokens[i]
-		t.GrantID, t.OrgID, t.UsedAt, t.RevokedAt = g.ID, g.OrgID, time.Time{}, time.Time{}
+		t.GrantID, t.OrgID, t.UsedAt, t.RevokedAt = grant.ID, grant.OrgID, time.Time{}, time.Time{}
 		s.tokens[string(t.Hash)] = cloneToken(t)
 	}
-	stored := s.grants[g.ID]
+	stored := s.grants[grant.ID]
 	stored.LastUsedAt = now
-	s.grants[g.ID] = stored
-	c := s.clients[g.ClientID]
+	s.grants[grant.ID] = stored
+	c := s.clients[grant.ClientID]
 	c.LastUsedAt = now
-	s.clients[g.ClientID] = c
+	s.clients[grant.ClientID] = c
 	return nil
 }
 
@@ -254,21 +254,21 @@ func (s *OAuth) RotateOAuthRefreshToken(ctx context.Context, hash []byte, client
 		return model.OAuthGrant{}, err
 	}
 	defer s.mu.Unlock()
-	t, ok := s.tokens[string(hash)]
-	if !ok || t.Kind != model.OAuthRefreshToken {
+	token, ok := s.tokens[string(hash)]
+	if !ok || token.Kind != model.OAuthRefreshToken {
 		return model.OAuthGrant{}, notFound("oauth refresh token")
 	}
-	g, ok := s.grant(t.GrantID)
-	if !ok || g.ClientID != clientID {
+	grant, ok := s.grant(token.GrantID)
+	if !ok || grant.ClientID != clientID {
 		return model.OAuthGrant{}, notFound("oauth refresh token")
 	}
-	if !t.UsedAt.IsZero() {
-		return s.revoke(g.ID, now, model.OAuthRefreshReuse), conflict("oauth refresh token reused")
+	if !token.UsedAt.IsZero() {
+		return s.revoke(grant.ID, now, model.OAuthRefreshReuse), conflict("oauth refresh token reused")
 	}
-	if !t.RevokedAt.IsZero() || !now.Before(t.ExpiresAt) || !g.Live(now) {
+	if !token.RevokedAt.IsZero() || !now.Before(token.ExpiresAt) || !grant.Live(now) {
 		return model.OAuthGrant{}, notFound("oauth refresh token")
 	}
-	tokens, err := next(cloneGrant(g))
+	tokens, err := next(cloneGrant(grant))
 	if err != nil {
 		return model.OAuthGrant{}, err
 	}
@@ -277,12 +277,12 @@ func (s *OAuth) RotateOAuthRefreshToken(ctx context.Context, hash []byte, client
 			return model.OAuthGrant{}, err
 		}
 	}
-	if err := s.store(g, tokens, now); err != nil {
+	if err := s.store(grant, tokens, now); err != nil {
 		return model.OAuthGrant{}, err
 	}
-	t.UsedAt = now
-	s.tokens[string(hash)] = t
-	out, _ := s.grant(g.ID)
+	token.UsedAt = now
+	s.tokens[string(hash)] = token
+	out, _ := s.grant(grant.ID)
 	return out, nil
 }
 
@@ -309,22 +309,22 @@ func (s *OAuth) RevokeOAuthToken(ctx context.Context, hash []byte, clientID mode
 		return model.OAuthGrant{}, err
 	}
 	defer s.mu.Unlock()
-	t, ok := s.tokens[string(hash)]
+	token, ok := s.tokens[string(hash)]
 	if !ok {
 		return model.OAuthGrant{}, notFound("oauth token")
 	}
-	g, ok := s.grant(t.GrantID)
-	if !ok || g.ClientID != clientID {
+	grant, ok := s.grant(token.GrantID)
+	if !ok || grant.ClientID != clientID {
 		return model.OAuthGrant{}, notFound("oauth token")
 	}
-	if t.Kind == model.OAuthRefreshToken {
-		return s.revoke(g.ID, now, model.OAuthRevokedByClient), nil
+	if token.Kind == model.OAuthRefreshToken {
+		return s.revoke(grant.ID, now, model.OAuthRevokedByClient), nil
 	}
-	if t.RevokedAt.IsZero() {
-		t.RevokedAt = now
-		s.tokens[string(hash)] = t
+	if token.RevokedAt.IsZero() {
+		token.RevokedAt = now
+		s.tokens[string(hash)] = token
 	}
-	return g, nil
+	return grant, nil
 }
 
 // ListOAuthGrants implements ports.OAuthStore.
@@ -380,8 +380,8 @@ func (s *OAuth) RevokeOAuthGrant(ctx context.Context, userID model.UserID, id mo
 }
 
 // PurgeOAuth implements ports.OAuthStore.
-func (s *OAuth) PurgeOAuth(ctx context.Context, p ports.OAuthPurge) (ports.OAuthPurged, error) {
-	if p.Limit <= 0 {
+func (s *OAuth) PurgeOAuth(ctx context.Context, purge ports.OAuthPurge) (ports.OAuthPurged, error) {
+	if purge.Limit <= 0 {
 		return ports.OAuthPurged{}, errors.New("memory: purge limit must be positive")
 	}
 	if err := s.lock(ctx); err != nil {
@@ -389,10 +389,10 @@ func (s *OAuth) PurgeOAuth(ctx context.Context, p ports.OAuthPurge) (ports.OAuth
 	}
 	defer s.mu.Unlock()
 	var n ports.OAuthPurged
-	n.Clients = s.purgeClients(p)
-	n.Grants = s.purgeGrants(p)
-	n.Codes = s.purgeCodes(p)
-	n.Tokens = s.purgeTokens(p)
+	n.Clients = s.purgeClients(purge)
+	n.Grants = s.purgeGrants(purge)
+	n.Codes = s.purgeCodes(purge)
+	n.Tokens = s.purgeTokens(purge)
 	return n, nil
 }
 

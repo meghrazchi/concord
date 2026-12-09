@@ -138,21 +138,21 @@ func (s *state) check() error {
 // when ctx ends before the analysis finishes; malformed content is a
 // finding, never an error.
 func Lint(ctx context.Context, raw []byte, opts Options) (Report, error) {
-	s := &state{ctx: ctx, lim: opts.Limits.withDefaults(), hits: map[Code]int{}}
-	if err := s.check(); err != nil {
+	analysis := &state{ctx: ctx, lim: opts.Limits.withDefaults(), hits: map[Code]int{}}
+	if err := analysis.check(); err != nil {
 		return Report{}, err
 	}
 	msg, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
-		s.hit(MIMEMalformed)
-		return s.report(), nil //nolint:nilerr // malformed content is a finding, never an error
+		analysis.hit(MIMEMalformed)
+		return analysis.report(), nil //nolint:nilerr // malformed content is a finding, never an error
 	}
-	s.headers(msg.Header, opts.Now)
-	if err := s.walk(textproto.MIMEHeader(msg.Header), msg.Body, 0); err != nil {
+	analysis.headers(msg.Header, opts.Now)
+	if err := analysis.walk(textproto.MIMEHeader(msg.Header), msg.Body, 0); err != nil {
 		return Report{}, err
 	}
-	s.finish()
-	return s.report(), nil
+	analysis.finish()
+	return analysis.report(), nil
 }
 
 // finish applies the rules that need the whole message.
@@ -181,25 +181,25 @@ const (
 )
 
 func (s *state) report() Report {
-	r := Report{Findings: make([]Finding, 0, len(s.hits))}
-	for c, n := range s.hits {
-		rule := ruleIndex[c]
-		r.Findings = append(r.Findings, Finding{Code: c, Weight: rule.Weight, Count: n})
+	result := Report{Findings: make([]Finding, 0, len(s.hits))}
+	for code, n := range s.hits {
+		rule := ruleIndex[code]
+		result.Findings = append(result.Findings, Finding{Code: code, Weight: rule.Weight, Count: n})
 	}
-	slices.SortFunc(r.Findings, func(a, b Finding) int {
+	slices.SortFunc(result.Findings, func(a, b Finding) int {
 		if c := cmp.Compare(b.Weight, a.Weight); c != 0 {
 			return c
 		}
 		return strings.Compare(string(a.Code), string(b.Code))
 	})
-	for _, f := range r.Findings {
-		r.Score += f.Weight
+	for _, finding := range result.Findings {
+		result.Score += finding.Weight
 	}
-	return r
+	return result
 }
 
 // walk analyzes one MIME entity.
-func (s *state) walk(h textproto.MIMEHeader, body io.Reader, depth int) error {
+func (s *state) walk(header textproto.MIMEHeader, body io.Reader, depth int) error {
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -208,14 +208,14 @@ func (s *state) walk(h textproto.MIMEHeader, body io.Reader, depth int) error {
 		s.hit(ContentTooComplex)
 		return nil
 	}
-	mediaType, params, err := mime.ParseMediaType(h.Get("Content-Type"))
+	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
 	if err != nil {
-		if strings.TrimSpace(h.Get("Content-Type")) != "" {
+		if strings.TrimSpace(header.Get("Content-Type")) != "" {
 			s.hit(MIMEMalformed)
 		}
 		mediaType, params = "text/plain", nil
 	}
-	if s.attachment(h, mediaType, params) {
+	if s.attachment(header, mediaType, params) {
 		return nil
 	}
 	switch {
@@ -223,10 +223,10 @@ func (s *state) walk(h textproto.MIMEHeader, body io.Reader, depth int) error {
 		return s.multipart(body, params["boundary"], depth)
 	case mediaType == "text/html":
 		s.hasHTML = true
-		return s.htmlPart(decode(h, body))
+		return s.htmlPart(decode(header, body))
 	case mediaType == "text/plain":
 		s.hasText = true
-		return s.textPart(decode(h, body))
+		return s.textPart(decode(header, body))
 	}
 	return nil
 }

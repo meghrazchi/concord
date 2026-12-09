@@ -127,7 +127,7 @@ func (c *Core) taken(domainID, local string) bool {
 func (c *Core) CreateMailbox(_ context.Context, req *connect.Request[corev1.CreateMailboxRequest]) (*connect.Response[corev1.CreateMailboxResponse], error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d, err := c.inboxDomain(req, "inbox:write", req.Msg.GetDomainId(), true)
+	domain, err := c.inboxDomain(req, "inbox:write", req.Msg.GetDomainId(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (c *Core) CreateMailbox(_ context.Context, req *connect.Request[corev1.Crea
 		return nil, reason.Errorf(reason.InvalidArgument, "idempotency_key is required")
 	}
 	local := strings.ToLower(req.Msg.GetLocalPart())
-	if c.taken(d.GetId(), local) {
+	if c.taken(domain.GetId(), local) {
 		return nil, reason.Errorf(reason.AlreadyExists, "the address is taken")
 	}
 	c.inboxWrites = append(c.inboxWrites, proto.CloneOf(req.Msg))
@@ -145,10 +145,10 @@ func (c *Core) CreateMailbox(_ context.Context, req *connect.Request[corev1.Crea
 	}
 	ts := timestamppb.New(mustTime())
 	m := &corev1.Mailbox{
-		Id: "mbx_" + strconv.Itoa(len(c.inboxWrites)+10), DomainId: d.GetId(), LocalPart: local, Address: local + "@" + d.GetName(),
+		Id: "mbx_" + strconv.Itoa(len(c.inboxWrites)+10), DomainId: domain.GetId(), LocalPart: local, Address: local + "@" + domain.GetName(),
 		QuotaBytes: quota, Active: true, Status: corev1.MailboxStatus_MAILBOX_STATUS_PROVISIONING, CreateTime: ts, UpdateTime: ts,
 	}
-	c.Mailboxes[d.GetId()] = append([]*corev1.Mailbox{m}, c.Mailboxes[d.GetId()]...)
+	c.Mailboxes[domain.GetId()] = append([]*corev1.Mailbox{m}, c.Mailboxes[domain.GetId()]...)
 	return connect.NewResponse(&corev1.CreateMailboxResponse{Mailbox: proto.CloneOf(m)}), nil
 }
 
@@ -156,7 +156,7 @@ func (c *Core) CreateMailbox(_ context.Context, req *connect.Request[corev1.Crea
 func (c *Core) CreateAlias(_ context.Context, req *connect.Request[corev1.CreateAliasRequest]) (*connect.Response[corev1.CreateAliasResponse], error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	d, err := c.inboxDomain(req, "inbox:write", req.Msg.GetDomainId(), true)
+	domain, err := c.inboxDomain(req, "inbox:write", req.Msg.GetDomainId(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -164,14 +164,14 @@ func (c *Core) CreateAlias(_ context.Context, req *connect.Request[corev1.Create
 		return nil, reason.Errorf(reason.InvalidArgument, "idempotency_key is required")
 	}
 	local := strings.ToLower(req.Msg.GetLocalPart())
-	if c.taken(d.GetId(), local) {
+	if c.taken(domain.GetId(), local) {
 		return nil, reason.Errorf(reason.AlreadyExists, "the address is taken")
 	}
 	c.inboxWrites = append(c.inboxWrites, proto.CloneOf(req.Msg))
 	a := &corev1.Alias{
-		Id: "als_" + strconv.Itoa(len(c.inboxWrites)+10), DomainId: d.GetId(), LocalPart: local, Address: local + "@" + d.GetName(),
+		Id: "als_" + strconv.Itoa(len(c.inboxWrites)+10), DomainId: domain.GetId(), LocalPart: local, Address: local + "@" + domain.GetName(),
 		Targets: append([]string{}, req.Msg.GetTargets()...), CreateTime: timestamppb.New(mustTime()),
 	}
-	c.Aliases[d.GetId()] = append([]*corev1.Alias{a}, c.Aliases[d.GetId()]...)
+	c.Aliases[domain.GetId()] = append([]*corev1.Alias{a}, c.Aliases[domain.GetId()]...)
 	return connect.NewResponse(&corev1.CreateAliasResponse{Alias: proto.CloneOf(a)}), nil
 }

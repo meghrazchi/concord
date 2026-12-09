@@ -58,33 +58,33 @@ type FeedbackEnv struct {
 
 // validateFeedback checks the feedback variables.
 func (c *Config) validateFeedback() []error {
-	f := c.FeedbackEnv
+	feedbackEnv := c.FeedbackEnv
 	var errs []error
-	if strings.TrimSpace(f.ReportTokenSecrets) != "" {
-		if _, err := feedback.ParseSecrets(f.ReportTokenSecrets); err != nil {
+	if strings.TrimSpace(feedbackEnv.ReportTokenSecrets) != "" {
+		if _, err := feedback.ParseSecrets(feedbackEnv.ReportTokenSecrets); err != nil {
 			errs = append(errs, config.Invalid("REPORT_TOKEN_SECRETS", "must be comma-separated secrets of at least 32 bytes each"))
 		}
 	}
-	if f.ReportsToken != "" {
+	if feedbackEnv.ReportsToken != "" {
 		switch {
-		case len(f.ReportsToken) < rpc.MinServiceTokenBytes:
+		case len(feedbackEnv.ReportsToken) < rpc.MinServiceTokenBytes:
 			errs = append(errs, config.Invalid("REPORTS_TOKEN", "must be at least 32 bytes"))
-		case f.ReportsToken == c.WorkerToken || f.ReportsToken == c.ConsoleToken || f.ReportsToken == c.EdgeToken:
+		case feedbackEnv.ReportsToken == c.WorkerToken || feedbackEnv.ReportsToken == c.ConsoleToken || feedbackEnv.ReportsToken == c.EdgeToken:
 			errs = append(errs, config.Invalid("REPORTS_TOKEN",
 				"must differ from CONCORD_WORKER_TOKEN, CONCORD_CONSOLE_TOKEN and CONCORD_EDGE_TOKEN"))
-		case strings.TrimSpace(f.ReportTokenSecrets) == "":
+		case strings.TrimSpace(feedbackEnv.ReportTokenSecrets) == "":
 			errs = append(errs, config.Invalid("REPORTS_TOKEN", "requires CONCORD_REPORT_TOKEN_SECRETS"))
 		}
 	}
-	if f.FeedbackDailyQuota < 0 {
+	if feedbackEnv.FeedbackDailyQuota < 0 {
 		errs = append(errs, config.Invalid("FEEDBACK_DAILY_QUOTA", "must not be negative (0 uses the default, 200)"))
 	}
-	if strings.TrimSpace(f.DNSBLZones) != "" {
-		if _, err := dnsbl.ParseZones(f.DNSBLZones, f.SpamhausDQSKey); err != nil {
+	if strings.TrimSpace(feedbackEnv.DNSBLZones) != "" {
+		if _, err := dnsbl.ParseZones(feedbackEnv.DNSBLZones, feedbackEnv.SpamhausDQSKey); err != nil {
 			errs = append(errs, config.Invalid("DNSBL_ZONES", "must be spamhaus, barracuda, spamcop or zone names (and CONCORD_SPAMHAUS_DQS_KEY one DNS label)"))
 		}
 	}
-	if f.DNSBLInterval != 0 && f.DNSBLInterval < time.Minute {
+	if feedbackEnv.DNSBLInterval != 0 && feedbackEnv.DNSBLInterval < time.Minute {
 		errs = append(errs, config.Invalid("DNSBL_INTERVAL", "must be at least 1m (0 uses the default, 15m)"))
 	}
 	return errs
@@ -120,7 +120,7 @@ func egressAddrs(w *reputation.Warmup) func() []netip.Addr {
 // CONCORD_REPORT_TOKEN_SECRETS and CONCORD_REPORTS_TOKEN), the retention
 // purge (CONCORD_FEEDBACK_PURGE) and the DNS blocklist watchdog
 // (CONCORD_DNSBL_ZONES).
-func (c *Core) addFeedback(cfg Config, d Drivers, services *rpc.Services, tokens *feedback.Tokens, ids ports.IDGenerator,
+func (c *Core) addFeedback(cfg Config, drivers Drivers, services *rpc.Services, tokens *feedback.Tokens, ids ports.IDGenerator,
 	clk clock.Clock, log *slog.Logger,
 ) error {
 	if tokens != nil && cfg.ReportsToken != "" {
@@ -131,8 +131,8 @@ func (c *Core) addFeedback(cfg Config, d Drivers, services *rpc.Services, tokens
 		services.ReportsAuthenticator = auth
 	}
 	svc, err := feedback.New(feedback.Deps{
-		Tx: d.Tx, Domains: d.Stores.Domains, Tokens: tokens, IDs: ids, Clock: clk, Signals: c.Reputation,
-		PlatformIPs: egressAddrs(c.Warmup), Logger: log, Meter: d.Meter,
+		Tx: drivers.Tx, Domains: drivers.Stores.Domains, Tokens: tokens, IDs: ids, Clock: clk, Signals: c.Reputation,
+		PlatformIPs: egressAddrs(c.Warmup), Logger: log, Meter: drivers.Meter,
 	}, feedback.Config{DailyQuota: cfg.FeedbackDailyQuota})
 	if err != nil {
 		return fmt.Errorf("app: feedback: %w", err)
@@ -144,11 +144,11 @@ func (c *Core) addFeedback(cfg Config, d Drivers, services *rpc.Services, tokens
 		services.FeedbackIngest = h
 	}
 	if cfg.FeedbackPurge {
-		if c.FeedbackPurger, err = feedback.NewPurger(d.Stores.Feedback, clk, log, 0, 0); err != nil {
+		if c.FeedbackPurger, err = feedback.NewPurger(drivers.Stores.Feedback, clk, log, 0, 0); err != nil {
 			return fmt.Errorf("app: feedback purge: %w", err)
 		}
 	}
-	return c.addWatchdog(cfg, d, clk, log)
+	return c.addWatchdog(cfg, drivers, clk, log)
 }
 
 // blocklists adapts a dnsbl.Checker to ports.BlocklistChecker.
@@ -169,7 +169,7 @@ func (b blocklists) CheckBlocklists(ctx context.Context, ips []netip.Addr) []por
 // addWatchdog wires the DNS blocklist watchdog when CONCORD_DNSBL_ZONES is
 // set. It resolves through the system resolver (in the cluster: the
 // node-local resolver, which Spamhaus accepts with a DQS key).
-func (c *Core) addWatchdog(cfg Config, d Drivers, clk clock.Clock, log *slog.Logger) error {
+func (c *Core) addWatchdog(cfg Config, drivers Drivers, clk clock.Clock, log *slog.Logger) error {
 	if strings.TrimSpace(cfg.DNSBLZones) == "" {
 		return nil
 	}
@@ -181,7 +181,7 @@ func (c *Core) addWatchdog(cfg Config, d Drivers, clk clock.Clock, log *slog.Log
 	if err != nil {
 		return fmt.Errorf("app: dnsbl: %w", err)
 	}
-	c.Watchdog, err = reputation.NewWatchdog(d.Egress, c.Warmup, blocklists{checker}, clk, log, d.Meter, cfg.DNSBLInterval)
+	c.Watchdog, err = reputation.NewWatchdog(drivers.Egress, c.Warmup, blocklists{checker}, clk, log, drivers.Meter, cfg.DNSBLInterval)
 	if err != nil {
 		return fmt.Errorf("app: dnsbl watchdog: %w", err)
 	}

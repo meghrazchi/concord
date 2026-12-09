@@ -29,7 +29,7 @@ const (
 	cred  model.CredentialID = "key_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
 )
 
-var t0 = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+var baseTime = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 type fixture struct {
 	store *memory.Store
@@ -44,8 +44,8 @@ func newFixture(t *testing.T) *fixture {
 	ctx := t.Context()
 	codec, err := verp.New(bytes.Repeat([]byte("k"), 32))
 	require.NoError(t, err)
-	f := &fixture{store: memory.New(), codec: codec, clock: clock.NewManual(t0), logs: &bytes.Buffer{}}
-	for _, o := range []struct {
+	fixture := &fixture{store: memory.New(), codec: codec, clock: clock.NewManual(baseTime), logs: &bytes.Buffer{}}
+	for _, seed := range []struct {
 		org model.OrgID
 		dom model.DomainID
 		msg model.MessageID
@@ -55,21 +55,21 @@ func newFixture(t *testing.T) *fixture {
 		{orgA, domA, msgA, []string{"ana@example.org", "bo@example.org"}, model.StreamMarketing},
 		{orgB, domB, msgB, []string{"cy@example.org"}, model.StreamTransactional},
 	} {
-		require.NoError(t, f.store.CreateOrganization(ctx, model.Organization{ID: o.org, Slug: string(o.org)[20:], CreatedAt: t0}))
-		require.NoError(t, f.store.CreateDomain(ctx, o.org, model.Domain{ID: o.dom, OrgID: o.org, Name: string(o.dom)[20:] + ".test", Status: model.DomainActive, CreatedAt: t0}))
-		m := model.Message{ID: o.msg, OrgID: o.org, DomainID: o.dom, CredentialID: cred, Stream: o.st, Source: model.SourceREST, From: "a@x.test", CreatedAt: t0}
-		for _, r := range o.rc {
-			m.Recipients = append(m.Recipients, model.Recipient{Email: r, Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: t0})
+		require.NoError(t, fixture.store.CreateOrganization(ctx, model.Organization{ID: seed.org, Slug: string(seed.org)[20:], CreatedAt: baseTime}))
+		require.NoError(t, fixture.store.CreateDomain(ctx, seed.org, model.Domain{ID: seed.dom, OrgID: seed.org, Name: string(seed.dom)[20:] + ".test", Status: model.DomainActive, CreatedAt: baseTime}))
+		m := model.Message{ID: seed.msg, OrgID: seed.org, DomainID: seed.dom, CredentialID: cred, Stream: seed.st, Source: model.SourceREST, From: "a@x.test", CreatedAt: baseTime}
+		for _, r := range seed.rc {
+			m.Recipients = append(m.Recipients, model.Recipient{Email: r, Type: model.RecipientTo, Status: model.RecipientSent, LastEventAt: baseTime})
 		}
-		require.NoError(t, f.store.CreateMessage(ctx, o.org, m))
+		require.NoError(t, fixture.store.CreateMessage(ctx, seed.org, m))
 	}
 	svc, err := deliveryresult.New(deliveryresult.Deps{
-		Tx: f.store, Suppressions: f.store, Codec: codec, Clock: f.clock,
-		Logger: slog.New(slog.NewTextHandler(f.logs, nil)),
+		Tx: fixture.store, Suppressions: fixture.store, Codec: codec, Clock: fixture.clock,
+		Logger: slog.New(slog.NewTextHandler(fixture.logs, nil)),
 	})
 	require.NoError(t, err)
-	f.svc = svc
-	return f
+	fixture.svc = svc
+	return fixture
 }
 
 func (f *fixture) rp(t *testing.T, org model.OrgID, msg model.MessageID, idx int) string {
@@ -95,16 +95,16 @@ func (f *fixture) status(t *testing.T, org model.OrgID, msg model.MessageID, idx
 
 func TestRecordMapsKindsToEvents(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	at := t0.Add(time.Minute)
-	sum, err := f.svc.Record(t.Context(), []deliveryresult.Result{
-		{EventKey: "k1", Kind: deliveryresult.KindTransientFailure, ReturnPath: f.rp(t, orgA, msgA, 0), Recipient: "ANA@example.org", SMTPCode: 451, Diagnostic: "4.2.1 try later", OccurredAt: at},
-		{EventKey: "k2", Kind: deliveryresult.KindDelivered, ReturnPath: f.rp(t, orgA, msgA, 0), SMTPCode: 250, Diagnostic: "ok", OccurredAt: at.Add(time.Second)},
-		{EventKey: "k3", Kind: deliveryresult.KindExpiration, ReturnPath: f.rp(t, orgA, msgA, 1), Diagnostic: "5.4.7 expired", OccurredAt: at},
+	fixture := newFixture(t)
+	at := baseTime.Add(time.Minute)
+	sum, err := fixture.svc.Record(t.Context(), []deliveryresult.Result{
+		{EventKey: "k1", Kind: deliveryresult.KindTransientFailure, ReturnPath: fixture.rp(t, orgA, msgA, 0), Recipient: "ANA@example.org", SMTPCode: 451, Diagnostic: "4.2.1 try later", OccurredAt: at},
+		{EventKey: "k2", Kind: deliveryresult.KindDelivered, ReturnPath: fixture.rp(t, orgA, msgA, 0), SMTPCode: 250, Diagnostic: "ok", OccurredAt: at.Add(time.Second)},
+		{EventKey: "k3", Kind: deliveryresult.KindExpiration, ReturnPath: fixture.rp(t, orgA, msgA, 1), Diagnostic: "5.4.7 expired", OccurredAt: at},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, deliveryresult.Summary{Recorded: 3}, sum)
-	evs := f.events(t, orgA, msgA)
+	evs := fixture.events(t, orgA, msgA)
 	require.Len(t, evs, 3)
 	byType := map[model.EventType]model.Event{}
 	for _, e := range evs {
@@ -117,97 +117,97 @@ func TestRecordMapsKindsToEvents(t *testing.T) {
 	assert.Equal(t, 250, byType[model.EventDelivered].SMTPCode)
 	assert.Equal(t, "bo@example.org", byType[model.EventBounced].Recipient)
 	assert.Contains(t, byType[model.EventBounced].Detail, "expired")
-	assert.Equal(t, model.RecipientDelivered, f.status(t, orgA, msgA, 0))
-	assert.Equal(t, model.RecipientBounced, f.status(t, orgA, msgA, 1))
-	_, err = f.store.FindSuppression(t.Context(), orgA, "bo@example.org", model.StreamAll)
+	assert.Equal(t, model.RecipientDelivered, fixture.status(t, orgA, msgA, 0))
+	assert.Equal(t, model.RecipientBounced, fixture.status(t, orgA, msgA, 1))
+	_, err = fixture.store.FindSuppression(t.Context(), orgA, "bo@example.org", model.StreamAll)
 	require.ErrorIs(t, err, model.ErrNotFound, "an expiration never suppresses")
 }
 
 func TestRecordHardBounceSuppressesTenantAndPlatform(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	res := []deliveryresult.Result{{
-		EventKey: "hb", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 1),
+		EventKey: "hb", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 1),
 		Recipient: "bo@example.org", SMTPCode: 550, Enhanced: "5.1.1", Diagnostic: "user unknown",
 	}}
-	sum, err := f.svc.Record(t.Context(), res)
+	sum, err := fixture.svc.Record(t.Context(), res)
 	require.NoError(t, err)
 	assert.Equal(t, 1, sum.Recorded)
-	evs := f.events(t, orgA, msgA)
+	evs := fixture.events(t, orgA, msgA)
 	require.Len(t, evs, 1)
 	assert.Equal(t, model.EventBounced, evs[0].Type)
-	assert.Equal(t, t0, evs[0].OccurredAt, "a zero time is the clock's now")
+	assert.Equal(t, baseTime, evs[0].OccurredAt, "a zero time is the clock's now")
 	assert.Equal(t, "hard 5.1.1 user unknown", evs[0].Detail)
 
-	tenant, err := f.store.FindSuppression(t.Context(), orgA, "bo@example.org", model.StreamTransactional)
+	tenant, err := fixture.store.FindSuppression(t.Context(), orgA, "bo@example.org", model.StreamTransactional)
 	require.NoError(t, err)
 	assert.Equal(t, orgA, tenant.OrgID)
 	assert.Equal(t, model.SuppressHardBounce, tenant.Reason)
 	assert.Equal(t, model.StreamAll, tenant.Stream)
-	global, err := f.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
+	global, err := fixture.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
 	require.NoError(t, err, "an invalid mailbox is suppressed for every tenant")
 	assert.Empty(t, global.OrgID)
 
 	// Redelivery is harmless: no new event, no error.
-	sum, err = f.svc.Record(t.Context(), res)
+	sum, err = fixture.svc.Record(t.Context(), res)
 	require.NoError(t, err)
 	assert.Equal(t, 1, sum.Recorded)
-	assert.Len(t, f.events(t, orgA, msgA), 1)
+	assert.Len(t, fixture.events(t, orgA, msgA), 1)
 }
 
 func TestRecordNonAddressFailuresDoNotSuppress(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	sum, err := f.svc.Record(t.Context(), []deliveryresult.Result{
-		{EventKey: "b1", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 0), SMTPCode: 554, Enhanced: "5.7.1", Diagnostic: "blocked using spamhaus"},
-		{EventKey: "b2", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 1), SMTPCode: 550, Enhanced: "5.2.1", Diagnostic: "mailbox disabled"},
+	fixture := newFixture(t)
+	sum, err := fixture.svc.Record(t.Context(), []deliveryresult.Result{
+		{EventKey: "b1", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 0), SMTPCode: 554, Enhanced: "5.7.1", Diagnostic: "blocked using spamhaus"},
+		{EventKey: "b2", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 1), SMTPCode: 550, Enhanced: "5.2.1", Diagnostic: "mailbox disabled"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, sum.Recorded)
-	_, err = f.store.FindSuppression(t.Context(), orgA, "ana@example.org", model.StreamAll)
+	_, err = fixture.store.FindSuppression(t.Context(), orgA, "ana@example.org", model.StreamAll)
 	require.ErrorIs(t, err, model.ErrNotFound, "a reputation block is not the recipient's fault")
-	s, err := f.store.FindSuppression(t.Context(), orgA, "bo@example.org", model.StreamAll)
+	s, err := fixture.store.FindSuppression(t.Context(), orgA, "bo@example.org", model.StreamAll)
 	require.NoError(t, err, "a disabled mailbox is suppressed for the tenant")
 	assert.Equal(t, orgA, s.OrgID)
-	_, err = f.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamAll)
+	_, err = fixture.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamAll)
 	require.ErrorIs(t, err, model.ErrNotFound, "but not platform-wide")
 }
 
 func TestRecordComplaint(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	sum, err := f.svc.Record(t.Context(), []deliveryresult.Result{
-		{EventKey: "c1", Kind: deliveryresult.KindFeedback, ReturnPath: f.rp(t, orgA, msgA, 0), FeedbackType: "Abuse"},
-		{EventKey: "c2", Kind: deliveryresult.KindFeedback, ReturnPath: f.rp(t, orgA, msgA, 1), FeedbackType: "not-spam"},
+	fixture := newFixture(t)
+	sum, err := fixture.svc.Record(t.Context(), []deliveryresult.Result{
+		{EventKey: "c1", Kind: deliveryresult.KindFeedback, ReturnPath: fixture.rp(t, orgA, msgA, 0), FeedbackType: "Abuse"},
+		{EventKey: "c2", Kind: deliveryresult.KindFeedback, ReturnPath: fixture.rp(t, orgA, msgA, 1), FeedbackType: "not-spam"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, deliveryresult.Summary{Recorded: 1, Ignored: 1}, sum)
-	evs := f.events(t, orgA, msgA)
+	evs := fixture.events(t, orgA, msgA)
 	require.Len(t, evs, 1)
 	assert.Equal(t, model.EventComplained, evs[0].Type)
 	assert.Equal(t, "complaint abuse", evs[0].Detail)
-	s, err := f.store.FindSuppression(t.Context(), orgA, "ana@example.org", model.StreamMarketing)
+	s, err := fixture.store.FindSuppression(t.Context(), orgA, "ana@example.org", model.StreamMarketing)
 	require.NoError(t, err)
 	assert.Equal(t, model.SuppressComplaint, s.Reason)
 	assert.Equal(t, model.StreamMarketing, s.Stream, "a complaint suppresses the message's stream")
-	_, err = f.store.FindSuppression(t.Context(), orgA, "ana@example.org", model.StreamTransactional)
+	_, err = fixture.store.FindSuppression(t.Context(), orgA, "ana@example.org", model.StreamTransactional)
 	require.ErrorIs(t, err, model.ErrNotFound)
 }
 
 func TestRecordRejectsUnattributable(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	other, err := verp.New(bytes.Repeat([]byte("z"), 32))
 	require.NoError(t, err)
 	forged, err := other.Address(verp.Token{OrgID: orgA, MessageID: msgA, Recipient: 0}, "bounce.x.test")
 	require.NoError(t, err)
-	good := f.rp(t, orgA, msgA, 0)
-	sum, err := f.svc.Record(t.Context(), []deliveryresult.Result{
+	good := fixture.rp(t, orgA, msgA, 0)
+	sum, err := fixture.svc.Record(t.Context(), []deliveryresult.Result{
 		{EventKey: "r1", Kind: deliveryresult.KindBounce, ReturnPath: forged, SMTPCode: 550, Enhanced: "5.1.1"},
 		{EventKey: "r2", Kind: deliveryresult.KindBounce, ReturnPath: good, Recipient: "someone-else@example.org", SMTPCode: 550, Enhanced: "5.1.1"},
-		{EventKey: "r3", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, ghost, 0), SMTPCode: 550},
-		{EventKey: "r4", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 9), SMTPCode: 550},
-		{EventKey: "r5", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgB, msgA, 0), SMTPCode: 550},
+		{EventKey: "r3", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, ghost, 0), SMTPCode: 550},
+		{EventKey: "r4", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 9), SMTPCode: 550},
+		{EventKey: "r5", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgB, msgA, 0), SMTPCode: 550},
 		{EventKey: "", Kind: deliveryresult.KindBounce, ReturnPath: good, SMTPCode: 550},
 		{EventKey: string(bytes.Repeat([]byte("k"), 201)), Kind: deliveryresult.KindDelivered, ReturnPath: good},
 		{EventKey: "i1", Kind: deliveryresult.KindDelivered, ReturnPath: "noreply@x.test"},
@@ -216,11 +216,11 @@ func TestRecordRejectsUnattributable(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, deliveryresult.Summary{Rejected: 7, Ignored: 3}, sum)
-	assert.Empty(t, f.events(t, orgA, msgA))
-	assert.Empty(t, f.events(t, orgB, msgB), "a token naming another tenant's message changes nothing there")
-	_, err = f.store.FindSuppression(t.Context(), orgA, "someone-else@example.org", model.StreamAll)
+	assert.Empty(t, fixture.events(t, orgA, msgA))
+	assert.Empty(t, fixture.events(t, orgB, msgB), "a token naming another tenant's message changes nothing there")
+	_, err = fixture.store.FindSuppression(t.Context(), orgA, "someone-else@example.org", model.StreamAll)
 	require.ErrorIs(t, err, model.ErrNotFound)
-	assert.NotContains(t, f.logs.String(), "example.org", "logs carry no addresses")
+	assert.NotContains(t, fixture.logs.String(), "example.org", "logs carry no addresses")
 }
 
 func TestRecordSeveralOrganizations(t *testing.T) {
@@ -309,18 +309,18 @@ func TestRecordStoreFailures(t *testing.T) {
 	for _, failOn := range []string{"get", "list", "append", "add", "global"} {
 		t.Run(failOn, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t)
+			fixture := newFixture(t)
 			svc, err := deliveryresult.New(deliveryresult.Deps{
-				Tx: failingTx{inner: f.store, failOn: failOn}, Suppressions: failingSups{SuppressionStore: f.store, failOn: failOn},
-				Codec: f.codec, Clock: f.clock, Logger: slog.New(slog.DiscardHandler),
+				Tx: failingTx{inner: fixture.store, failOn: failOn}, Suppressions: failingSups{SuppressionStore: fixture.store, failOn: failOn},
+				Codec: fixture.codec, Clock: fixture.clock, Logger: slog.New(slog.DiscardHandler),
 			})
 			require.NoError(t, err)
 			_, err = svc.Record(t.Context(), []deliveryresult.Result{{
-				EventKey: "x", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 0), SMTPCode: 550, Enhanced: "5.1.1",
+				EventKey: "x", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 0), SMTPCode: 550, Enhanced: "5.1.1",
 			}})
 			require.ErrorIs(t, err, model.ErrUnavailable)
 			if failOn != "global" {
-				assert.Empty(t, f.events(t, orgA, msgA), "nothing is stored when the transaction fails")
+				assert.Empty(t, fixture.events(t, orgA, msgA), "nothing is stored when the transaction fails")
 			}
 		})
 	}
@@ -338,27 +338,27 @@ func TestNewRequiresDeps(t *testing.T) {
 // a duplicate in the timeline, must still write the global entry.
 func TestRecordReplayRestoresLostGlobalSuppression(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	fixture := newFixture(t)
 	res := []deliveryresult.Result{{
-		EventKey: "hb-lost", Kind: deliveryresult.KindBounce, ReturnPath: f.rp(t, orgA, msgA, 1),
+		EventKey: "hb-lost", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 1),
 		Recipient: "bo@example.org", SMTPCode: 550, Enhanced: "5.1.1", Diagnostic: "user unknown",
 	}}
 	broken, err := deliveryresult.New(deliveryresult.Deps{
-		Tx: f.store, Suppressions: failingSups{SuppressionStore: f.store, failOn: "global"},
-		Codec: f.codec, Clock: f.clock, Logger: slog.New(slog.DiscardHandler),
+		Tx: fixture.store, Suppressions: failingSups{SuppressionStore: fixture.store, failOn: "global"},
+		Codec: fixture.codec, Clock: fixture.clock, Logger: slog.New(slog.DiscardHandler),
 	})
 	require.NoError(t, err)
 	_, err = broken.Record(t.Context(), res)
 	require.ErrorIs(t, err, model.ErrUnavailable, "the MTA must redeliver")
-	require.Len(t, f.events(t, orgA, msgA), 1, "the tenant transaction committed")
-	_, err = f.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
+	require.Len(t, fixture.events(t, orgA, msgA), 1, "the tenant transaction committed")
+	_, err = fixture.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
 	require.ErrorIs(t, err, model.ErrNotFound)
 
-	sum, err := f.svc.Record(t.Context(), res)
+	sum, err := fixture.svc.Record(t.Context(), res)
 	require.NoError(t, err)
 	assert.Equal(t, deliveryresult.Summary{Recorded: 1}, sum)
-	assert.Len(t, f.events(t, orgA, msgA), 1, "the replay adds no event")
-	global, err := f.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
+	assert.Len(t, fixture.events(t, orgA, msgA), 1, "the replay adds no event")
+	global, err := fixture.store.FindSuppression(t.Context(), orgB, "bo@example.org", model.StreamTransactional)
 	require.NoError(t, err, "the replay writes the platform-wide suppression")
 	assert.Empty(t, global.OrgID)
 	assert.Equal(t, model.SuppressHardBounce, global.Reason)

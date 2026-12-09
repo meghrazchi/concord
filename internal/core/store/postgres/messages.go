@@ -31,20 +31,20 @@ func validEventType(t model.EventType) bool {
 	return t == model.EventUnsubscribed || t == model.EventOpened || t == model.EventClicked
 }
 
-func messageParams(orgID model.OrgID, m *model.Message) (storedb.CreateMessageParams, []storedb.InsertRecipientParams, error) {
-	if m.ID == "" || orgID == "" || m.OrgID != orgID {
+func messageParams(orgID model.OrgID, message *model.Message) (storedb.CreateMessageParams, []storedb.InsertRecipientParams, error) {
+	if message.ID == "" || orgID == "" || message.OrgID != orgID {
 		return storedb.CreateMessageParams{}, nil, model.Invalid("message", "id is required and org_id must match the tenant")
 	}
-	if !m.Stream.Valid() {
+	if !message.Stream.Valid() {
 		return storedb.CreateMessageParams{}, nil, model.Invalid("stream", "unknown stream")
 	}
-	if err := requireTime("created_at", m.CreatedAt); err != nil {
+	if err := requireTime("created_at", message.CreatedAt); err != nil {
 		return storedb.CreateMessageParams{}, nil, err
 	}
-	if m.SizeBytes < 0 {
+	if message.SizeBytes < 0 {
 		return storedb.CreateMessageParams{}, nil, model.Invalid("size_bytes", "must not be negative")
 	}
-	id, err := fromModel(m.ID.UUID())
+	id, err := fromModel(message.ID.UUID())
 	if err != nil {
 		return storedb.CreateMessageParams{}, nil, err
 	}
@@ -52,27 +52,27 @@ func messageParams(orgID model.OrgID, m *model.Message) (storedb.CreateMessagePa
 	if err != nil {
 		return storedb.CreateMessageParams{}, nil, err
 	}
-	domain, err := optionalUUID(m.DomainID, model.DomainID.UUID)
+	domain, err := optionalUUID(message.DomainID, model.DomainID.UUID)
 	if err != nil {
 		return storedb.CreateMessageParams{}, nil, err
 	}
-	cred, err := optionalUUID(m.CredentialID, model.CredentialID.UUID)
+	cred, err := optionalUUID(message.CredentialID, model.CredentialID.UUID)
 	if err != nil {
 		return storedb.CreateMessageParams{}, nil, err
 	}
-	rcpts, err := recipientParams(org, id, m.Recipients)
+	rcpts, err := recipientParams(org, id, message.Recipients)
 	if err != nil {
 		return storedb.CreateMessageParams{}, nil, err
 	}
-	tags := slices.Clone(m.Tags)
+	tags := slices.Clone(message.Tags)
 	if tags == nil {
 		tags = []string{}
 	}
 	return storedb.CreateMessageParams{
-		ID: id, OrgID: org, DomainID: domain, CredentialID: cred, Stream: string(m.Stream),
-		Source: nullString(string(m.Source)), IdempotencyKey: nullString(m.IdempotencyKey), FromAddress: m.From,
-		SubjectSha256: m.SubjectSHA256, Tags: tags, SizeBytes: m.SizeBytes, BlobKey: nullString(m.BlobKey),
-		CreatedAt: m.CreatedAt,
+		ID: id, OrgID: org, DomainID: domain, CredentialID: cred, Stream: string(message.Stream),
+		Source: nullString(string(message.Source)), IdempotencyKey: nullString(message.IdempotencyKey), FromAddress: message.From,
+		SubjectSha256: message.SubjectSHA256, Tags: tags, SizeBytes: message.SizeBytes, BlobKey: nullString(message.BlobKey),
+		CreatedAt: message.CreatedAt,
 	}, rcpts, nil
 }
 
@@ -147,7 +147,7 @@ func (v *view) GetMessage(ctx context.Context, orgID model.OrgID, id model.Messa
 	if err != nil {
 		return model.Message{}, err
 	}
-	m := model.Message{
+	message := model.Message{
 		ID: model.NewMessageID(model.UUID(row.ID)), OrgID: toOrgID(row.OrgID),
 		DomainID: toOptionalDomainID(row.DomainID), CredentialID: toOptionalCredentialID(row.CredentialID),
 		Stream: model.Stream(row.Stream), Source: model.MessageSource(derefString(row.Source)),
@@ -156,19 +156,19 @@ func (v *view) GetMessage(ctx context.Context, orgID model.OrgID, id model.Messa
 		BodyPurgedAt: optionalTime(row.BodyPurgedAt),
 	}
 	if len(row.Tags) > 0 {
-		m.Tags = row.Tags
+		message.Tags = row.Tags
 	}
 	if len(rcpts) > 0 {
-		m.Recipients = make([]model.Recipient, len(rcpts))
+		message.Recipients = make([]model.Recipient, len(rcpts))
 		for i := range rcpts {
 			r := &rcpts[i]
-			m.Recipients[i] = model.Recipient{
+			message.Recipients[i] = model.Recipient{
 				Email: r.Email, Type: model.RecipientType(r.RecipientType), Status: model.RecipientStatus(r.Status),
 				LastSMTPCode: derefCode(r.LastSmtpCode), LastEventAt: optionalTime(r.LastEventAt),
 			}
 		}
 	}
-	return m, nil
+	return message, nil
 }
 
 // AppendEvents implements ports.MessageStore: one statement per event (in a
@@ -211,21 +211,21 @@ func eventParams(orgID model.OrgID, org uuid.UUID, events []model.Event) ([]stor
 	seen := make(map[uuid.UUID]struct{})
 	messages := make([]uuid.UUID, 0, 1)
 	for i := range events {
-		e := &events[i]
-		if e.ID == "" || orgID == "" || e.OrgID != orgID {
+		event := &events[i]
+		if event.ID == "" || orgID == "" || event.OrgID != orgID {
 			return nil, nil, model.Invalid("event", "id is required and org_id must match the tenant")
 		}
-		if err := requireTime("occurred_at", e.OccurredAt); err != nil {
+		if err := requireTime("occurred_at", event.OccurredAt); err != nil {
 			return nil, nil, err
 		}
-		if !validEventType(e.Type) {
+		if !validEventType(event.Type) {
 			return nil, nil, model.Invalid("type", "unknown event type")
 		}
-		id, err := fromModel(e.ID.UUID())
+		id, err := fromModel(event.ID.UUID())
 		if err != nil {
 			return nil, nil, err
 		}
-		msg, err := fromModel(e.MessageID.UUID())
+		msg, err := fromModel(event.MessageID.UUID())
 		if err != nil {
 			return nil, nil, notFound("message")
 		}
@@ -233,11 +233,11 @@ func eventParams(orgID model.OrgID, org uuid.UUID, events []model.Event) ([]stor
 			seen[msg] = struct{}{}
 			messages = append(messages, msg)
 		}
-		status, changes := e.Type.RecipientStatus()
+		status, changes := event.Type.RecipientStatus()
 		params[i] = storedb.AppendEventParams{
-			NewStatus: string(status), KeptStatuses: keptStatuses(status), SmtpCode: nullCode(e.SMTPCode), ChangesStatus: changes,
-			OrgID: org, ID: id, MessageID: msg, EventType: string(e.Type), Recipient: e.Recipient,
-			Detail: e.Detail, OccurredAt: e.OccurredAt,
+			NewStatus: string(status), KeptStatuses: keptStatuses(status), SmtpCode: nullCode(event.SMTPCode), ChangesStatus: changes,
+			OrgID: org, ID: id, MessageID: msg, EventType: string(event.Type), Recipient: event.Recipient,
+			Detail: event.Detail, OccurredAt: event.OccurredAt,
 		}
 	}
 	return params, messages, nil

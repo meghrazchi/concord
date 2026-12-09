@@ -68,35 +68,35 @@ func edgeClient(t *testing.T, unsub rpc.UnsubscribeUseCases, mta rpc.MTASTSUseCa
 
 func TestEdgeService(t *testing.T) {
 	t.Parallel()
-	u, m := &fakeUnsub{already: true}, &fakeMTASTS{}
-	c := edgeClient(t, u, m)
+	unsubscriber, mtaSTS := &fakeUnsub{already: true}, &fakeMTASTS{}
+	client := edgeClient(t, unsubscriber, mtaSTS)
 	ctx := t.Context()
 
-	_, err := c.CheckUnsubscribeToken(ctx, withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "tok"}, edgeToken))
+	_, err := client.CheckUnsubscribeToken(ctx, withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "tok"}, edgeToken))
 	require.NoError(t, err)
-	assert.Equal(t, "tok", u.token)
+	assert.Equal(t, "tok", unsubscriber.token)
 
-	res, err := c.Unsubscribe(ctx, withToken(&corev1.UnsubscribeRequest{Token: "tok2", RequestId: "req_1"}, edgeToken))
+	res, err := client.Unsubscribe(ctx, withToken(&corev1.UnsubscribeRequest{Token: "tok2", RequestId: "req_1"}, edgeToken))
 	require.NoError(t, err)
 	assert.True(t, res.Msg.GetAlreadyUnsubscribed())
-	assert.Equal(t, "req_1", u.requestID)
+	assert.Equal(t, "req_1", unsubscriber.requestID)
 
-	pol, err := c.GetMTASTSPolicy(ctx, withToken(&corev1.GetMTASTSPolicyRequest{Domain: "acme.test"}, edgeToken))
+	pol, err := client.GetMTASTSPolicy(ctx, withToken(&corev1.GetMTASTSPolicyRequest{Domain: "acme.test"}, edgeToken))
 	require.NoError(t, err)
-	assert.Equal(t, "acme.test", m.name)
+	assert.Equal(t, "acme.test", mtaSTS.name)
 	assert.Equal(t, "version: STSv1\r\n", pol.Msg.GetPolicy())
 	assert.Equal(t, "abc", pol.Msg.GetId())
 	assert.Equal(t, uint32(86400), pol.Msg.GetMaxAgeSeconds())
 
-	u.err, m.err = model.ErrNotFound, model.ErrNotFound
-	_, err = c.Unsubscribe(ctx, withToken(&corev1.UnsubscribeRequest{Token: "x"}, edgeToken))
+	unsubscriber.err, mtaSTS.err = model.ErrNotFound, model.ErrNotFound
+	_, err = client.Unsubscribe(ctx, withToken(&corev1.UnsubscribeRequest{Token: "x"}, edgeToken))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
-	_, err = c.CheckUnsubscribeToken(ctx, withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "x"}, edgeToken))
+	_, err = client.CheckUnsubscribeToken(ctx, withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "x"}, edgeToken))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
-	_, err = c.GetMTASTSPolicy(ctx, withToken(&corev1.GetMTASTSPolicyRequest{Domain: "x"}, edgeToken))
+	_, err = client.GetMTASTSPolicy(ctx, withToken(&corev1.GetMTASTSPolicyRequest{Domain: "x"}, edgeToken))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
-	u.err = model.ErrUnavailable
-	_, err = c.Unsubscribe(ctx, withToken(&corev1.UnsubscribeRequest{Token: "x"}, edgeToken))
+	unsubscriber.err = model.ErrUnavailable
+	_, err = client.Unsubscribe(ctx, withToken(&corev1.UnsubscribeRequest{Token: "x"}, edgeToken))
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 }
 
@@ -105,8 +105,8 @@ func TestEdgeService(t *testing.T) {
 // token reaches no other service-only RPC.
 func TestEdgeServiceAuthentication(t *testing.T) {
 	t.Parallel()
-	u := &fakeUnsub{}
-	c := edgeClient(t, u, &fakeMTASTS{})
+	unsubscriber := &fakeUnsub{}
+	c := edgeClient(t, unsubscriber, &fakeMTASTS{})
 	for name, tok := range map[string]string{
 		"none": "", "tenant key": "concord_live_abc_def", "worker token": svcToken, "wrong": strings.Repeat("x", 32),
 	} {
@@ -117,7 +117,7 @@ func TestEdgeServiceAuthentication(t *testing.T) {
 		_, err = c.CheckUnsubscribeToken(t.Context(), withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "t"}, tok))
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), name)
 	}
-	assert.Empty(t, u.token, "no unauthenticated call reached the use case")
+	assert.Empty(t, unsubscriber.token, "no unauthenticated call reached the use case")
 }
 
 func TestEdgeHandlerRequiresTheEdgePrincipal(t *testing.T) {

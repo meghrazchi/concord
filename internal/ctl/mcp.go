@@ -97,14 +97,14 @@ func bridgeConfig(lookup func(string) (string, bool)) (endpoint, key string, err
 	if raw == "" {
 		return "", "", errors.New(EnvMCPURL + " is not set")
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
 		return "", "", errors.New(EnvMCPURL + " must be an absolute https URL")
 	}
-	switch u.Scheme {
+	switch parsed.Scheme {
 	case "https":
 	case "http":
-		if !isLoopback(u.Hostname()) {
+		if !isLoopback(parsed.Hostname()) {
 			return "", "", errors.New(EnvMCPURL + " must use https (http is allowed only for localhost)")
 		}
 	default:
@@ -117,7 +117,7 @@ func bridgeConfig(lookup func(string) (string, bool)) (endpoint, key string, err
 	if err != nil || (k.Kind() != authn.KindMCP && k.Kind() != authn.KindLive) {
 		return "", "", errors.New(EnvMCPKey + " must be a concord_mcp_ or concord_live_ key")
 	}
-	return u.String(), key, nil
+	return parsed.String(), key, nil
 }
 
 func isLoopback(host string) bool {
@@ -196,13 +196,13 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 			return res, nil
 		},
 	})
-	rs, err := remote.Connect(ctx, &mcp.StreamableClientTransport{
+	remoteSession, err := remote.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: endpoint, HTTPClient: newBridgeClient(sio, endpoint, key), DisableStandaloneSSE: true,
 	}, nil)
 	if err != nil {
 		return fmt.Errorf("connecting to %s: %w", endpoint, err)
 	}
-	defer closeQuietly(rs)
+	defer closeQuietly(remoteSession)
 
 	server := mcp.NewServer(impl, &mcp.ServerOptions{
 		Logger: log, Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
@@ -213,7 +213,7 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 		SupportedProtocolVersions: legacyProtocolVersions,
 	})
 	n := 0
-	for t, err := range rs.Tools(ctx, nil) {
+	for t, err := range remoteSession.Tools(ctx, nil) {
 		if err != nil {
 			return fmt.Errorf("listing remote tools: %w", err)
 		}
@@ -221,21 +221,21 @@ func bridge(ctx context.Context, endpoint, key string, sio IO, log *slog.Logger)
 		if n > maxBridgeTools {
 			break
 		}
-		server.AddTool(t, forward(rs, t.Name))
+		server.AddTool(t, forward(remoteSession, t.Name))
 	}
 
-	ss, err := server.Connect(ctx, &mcp.IOTransport{Reader: io.NopCloser(sio.Stdin), Writer: nopWriteCloser{sio.Stdout}}, nil)
+	serverSession, err := server.Connect(ctx, &mcp.IOTransport{Reader: io.NopCloser(sio.Stdin), Writer: nopWriteCloser{sio.Stdout}}, nil)
 	if err != nil {
 		return fmt.Errorf("serving stdio: %w", err)
 	}
-	local.Store(ss)
+	local.Store(serverSession)
 	done := make(chan error, 1)
-	go func() { done <- ss.Wait() }()
+	go func() { done <- serverSession.Wait() }()
 	select {
 	case err := <-done:
 		return ignoreClosed(err)
 	case <-ctx.Done():
-		closeQuietly(ss)
+		closeQuietly(serverSession)
 		return ignoreClosed(<-done)
 	}
 }

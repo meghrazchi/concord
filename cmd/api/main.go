@@ -152,7 +152,7 @@ const coreTimeout = 30 * time.Second
 // setup builds the public handler: the REST API, with the tool-calling
 // endpoints (internal/tools/toolsrest) mounted at /v1/tools.
 func setup(cfg apiConfig) service.Setup {
-	return func(_ context.Context, d service.Deps) (http.Handler, error) {
+	return func(_ context.Context, deps service.Deps) (http.Handler, error) {
 		proxies, err := httpapi.ParseTrustedProxies(cfg.TrustedProxies)
 		if err != nil {
 			return nil, config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes")
@@ -162,16 +162,16 @@ func setup(cfg apiConfig) service.Setup {
 		if err != nil {
 			return nil, err
 		}
-		invOpts := tools.InvokerOptions{Logger: d.Logger}
-		if d.Telemetry != nil {
-			invOpts.MeterProvider = d.Telemetry.MeterProvider()
+		invOpts := tools.InvokerOptions{Logger: deps.Logger}
+		if deps.Telemetry != nil {
+			invOpts.MeterProvider = deps.Telemetry.MeterProvider()
 		}
 		inv := tools.NewInvoker(reg, core.Audit, invOpts)
 		toolsHandler := toolsrest.NewHandler(inv, tools.NewAuthenticator(core.Credentials, clock.Real{}), toolsrest.Config{
 			AllowedKinds: []authn.Kind{authn.KindMCP, authn.KindLive, authn.KindTest},
-		}, d.Logger)
+		}, deps.Logger)
 		api, err := httpapi.New(httpapi.Options{
-			CoreURL: cfg.CoreURL, Logger: d.Logger,
+			CoreURL: cfg.CoreURL, Logger: deps.Logger,
 			Extra:        map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
 			ConsoleToken: cfg.ConsoleToken, ConsoleOrigin: cfg.ConsoleOrigin, OAuth: cfg.OAuthEnabled,
 			TrustedProxies: proxies,

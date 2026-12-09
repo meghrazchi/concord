@@ -232,8 +232,8 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 //
 // For BDAT, go-smtp calls Data on its own goroutine, so the session state is
 // copied under the lock first and never touched again here.
-func (s *session) Data(r io.Reader) error {
-	_, bdat := r.(*io.PipeReader)
+func (s *session) Data(body io.Reader) error {
+	_, bdat := body.(*io.PipeReader)
 	s.mu.Lock()
 	if bdat && s.key != "" && (s.from == "" || len(s.rcpts) == 0) {
 		// go-smtp starts this goroutine only after MAIL and RCPT, so an empty
@@ -272,7 +272,7 @@ func (s *session) Data(r io.Reader) error {
 	ctx, span := s.srv.tracer.Start(ctx, "smtp.DATA")
 	defer span.End()
 
-	in := &deadlineReader{r: r, conn: s.conn.Conn(), timeout: s.srv.opts.DataTimeout, until: until}
+	in := &deadlineReader{r: body, conn: s.conn.Conn(), timeout: s.srv.opts.DataTimeout, until: until}
 	if bdat {
 		defer func() {
 			s.mu.Lock()
@@ -341,15 +341,15 @@ func dataReply(resp *corev1.SubmitMessageResponse) (*smtp.SMTPError, string) {
 	accepted := 0
 	var lines []string
 	var first *smtp.SMTPError
-	for _, rr := range resp.GetRecipients() {
-		if rr.GetStatus() == corev1.RecipientStatus_RECIPIENT_STATUS_QUEUED {
+	for _, recipient := range resp.GetRecipients() {
+		if recipient.GetStatus() == corev1.RecipientStatus_RECIPIENT_STATUS_QUEUED {
 			accepted++
 			continue
 		}
-		r, ok := reason.Parse(rr.GetReason())
+		r, ok := reason.Parse(recipient.GetReason())
 		if !ok {
 			r = reason.InvalidRecipient
-			if rr.GetStatus() == corev1.RecipientStatus_RECIPIENT_STATUS_SUPPRESSED {
+			if recipient.GetStatus() == corev1.RecipientStatus_RECIPIENT_STATUS_SUPPRESSED {
 				r = reason.Suppressed
 			}
 		}
@@ -357,7 +357,7 @@ func dataReply(resp *corev1.SubmitMessageResponse) (*smtp.SMTPError, string) {
 		if first == nil {
 			first = reply
 		}
-		lines = append(lines, "<"+safeText(rr.GetEmail(), maxAddressLen)+"> not accepted: "+reply.Message)
+		lines = append(lines, "<"+safeText(recipient.GetEmail(), maxAddressLen)+"> not accepted: "+reply.Message)
 	}
 	if accepted == 0 && first != nil {
 		return multiline(first.Code, first.EnhancedCode, append([]string{first.Message}, lines...)), id

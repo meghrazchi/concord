@@ -87,8 +87,8 @@ func natsConfig(url string) app.Config {
 // the worker's token only.
 func TestWireNATSDispatch(t *testing.T) {
 	t.Parallel()
-	s := natstest.Start(t)
-	cfg := natsConfig(s.ClientURL())
+	natsServer := natstest.Start(t)
+	cfg := natsConfig(natsServer.ClientURL())
 	core, logs := wired(t, cfg)
 	require.NotNil(t, core.Relay)
 	require.NoError(t, core.Seed(t.Context(), cfg, logging.New(logs, logging.Options{})))
@@ -105,7 +105,7 @@ func TestWireNATSDispatch(t *testing.T) {
 	require.NoError(t, err)
 	id := sent.Msg.GetMessageId()
 
-	nc := natstest.Connect(t, s)
+	nc := natstest.Connect(t, natsServer)
 	js, err := jetstream.New(nc)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {

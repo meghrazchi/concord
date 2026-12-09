@@ -72,11 +72,11 @@ func TestCheckWebhookEntities(t *testing.T) {
 	require.ErrorIs(t, CheckWebhookEndpoint("", &ok), ErrInvalid)
 
 	isObj := func(b []byte) bool { return bytes.HasPrefix(b, []byte("{")) }
-	d := WebhookDelivery{
+	delivery := WebhookDelivery{
 		ID: "whd_x", OrgID: org, EndpointID: "whk_x", EventID: "evt_x", EventType: WebhookEmailSent,
 		Payload: []byte("{}"), Status: WebhookPending, CreatedAt: now, NextRetryAt: now,
 	}
-	require.NoError(t, CheckWebhookDelivery(org, &d, isObj))
+	require.NoError(t, CheckWebhookDelivery(org, &delivery, isObj))
 	for _, mutate := range []func(*WebhookDelivery){
 		func(d *WebhookDelivery) { d.EventID = "" },
 		func(d *WebhookDelivery) { d.EventType = "x" },
@@ -84,7 +84,7 @@ func TestCheckWebhookEntities(t *testing.T) {
 		func(d *WebhookDelivery) { d.Payload = []byte("[]") },
 		func(d *WebhookDelivery) { d.NextRetryAt = time.Time{} },
 	} {
-		c := d
+		c := delivery
 		mutate(&c)
 		require.ErrorIs(t, CheckWebhookDelivery(org, &c, isObj), ErrInvalid)
 	}

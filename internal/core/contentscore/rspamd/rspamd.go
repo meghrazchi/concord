@@ -79,8 +79,8 @@ var _ ports.ContentScorer = (*Scorer)(nil)
 
 // New validates cfg and returns a scorer.
 func New(cfg Config) (*Scorer, error) {
-	u, err := url.Parse(cfg.URL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+	parsedURL, err := url.Parse(cfg.URL)
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" || parsedURL.User != nil {
 		return nil, model.Invalid("rspamd_url", "must be an http(s) URL without credentials, such as http://rspamd:11333")
 	}
 	if cfg.Clock == nil {
@@ -102,7 +102,7 @@ func New(cfg Config) (*Scorer, error) {
 	if client == nil {
 		client = &http.Client{Timeout: cfg.Timeout}
 	}
-	return &Scorer{cfg: cfg, endpoint: u.JoinPath("checkv2").String(), client: client}, nil
+	return &Scorer{cfg: cfg, endpoint: parsedURL.JoinPath("checkv2").String(), client: client}, nil
 }
 
 func unavailable(op string, err error) error {
@@ -180,19 +180,19 @@ func (s *Scorer) check(ctx context.Context, content []byte) (ports.ContentScore,
 	if resp.StatusCode != http.StatusOK {
 		return ports.ContentScore{}, unavailable("check", fmt.Errorf("status %d", resp.StatusCode))
 	}
-	var r reply
+	var rspamdReply reply
 	dec := json.NewDecoder(io.LimitReader(resp.Body, maxReplyBytes))
-	if err := dec.Decode(&r); err != nil {
+	if err := dec.Decode(&rspamdReply); err != nil {
 		return ports.ContentScore{}, unavailable("reply", err)
 	}
 	switch {
-	case r.IsSkipped:
+	case rspamdReply.IsSkipped:
 		return ports.ContentScore{}, unavailable("reply", errors.New("message skipped by rspamd"))
-	case r.Score == nil || math.IsNaN(*r.Score) || math.IsInf(*r.Score, 0):
+	case rspamdReply.Score == nil || math.IsNaN(*rspamdReply.Score) || math.IsInf(*rspamdReply.Score, 0):
 		return ports.ContentScore{}, unavailable("reply", errors.New("no score in the reply"))
 	}
-	syms := make([]string, 0, min(len(r.Symbols), model.MaxContentSymbols))
-	for _, name := range slices.Sorted(maps.Keys(r.Symbols)) {
+	syms := make([]string, 0, min(len(rspamdReply.Symbols), model.MaxContentSymbols))
+	for _, name := range slices.Sorted(maps.Keys(rspamdReply.Symbols)) {
 		if len(syms) == model.MaxContentSymbols {
 			break
 		}
@@ -200,5 +200,5 @@ func (s *Scorer) check(ctx context.Context, content []byte) (ports.ContentScore,
 			syms = append(syms, name)
 		}
 	}
-	return ports.ContentScore{Score: *r.Score, Symbols: syms}, nil
+	return ports.ContentScore{Score: *rspamdReply.Score, Symbols: syms}, nil
 }

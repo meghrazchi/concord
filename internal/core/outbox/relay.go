@@ -140,11 +140,11 @@ type Relay struct {
 }
 
 // New validates deps and returns a relay.
-func New(d Deps, cfg Config) (*Relay, error) {
-	if d.Outbox == nil || d.Transactor == nil || d.Dispatcher == nil || d.IDs == nil || d.Clock == nil || d.Logger == nil {
+func New(deps Deps, cfg Config) (*Relay, error) {
+	if deps.Outbox == nil || deps.Transactor == nil || deps.Dispatcher == nil || deps.IDs == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("outbox: every dependency is required")
 	}
-	meter := d.Meter
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("outbox")
 	}
@@ -153,7 +153,7 @@ func New(d Deps, cfg Config) (*Relay, error) {
 	if err != nil {
 		return nil, fmt.Errorf("outbox: metrics: %w", err)
 	}
-	return &Relay{d: d, cfg: cfg.withDefaults(), wake: make(chan struct{}, 1), outcomes: outcomes}, nil
+	return &Relay{d: deps, cfg: cfg.withDefaults(), wake: make(chan struct{}, 1), outcomes: outcomes}, nil
 }
 
 // Wake asks the relay to claim right away (for example after an intake
@@ -220,14 +220,14 @@ func (r *Relay) RunOnce(ctx context.Context) (int, error) {
 	return len(entries), nil
 }
 
-func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
-	log := r.d.Logger.With("org_id", string(e.OrgID), "message_id", string(e.MessageID),
-		"attempts", e.Attempts)
+func (r *Relay) process(ctx context.Context, entry model.OutboxEntry) {
+	log := r.d.Logger.With("org_id", string(entry.OrgID), "message_id", string(entry.MessageID),
+		"attempts", entry.Attempts)
 	// Stop before the lease ends so no other relay can claim the entry
 	// while this dispatch is still running.
 	deadline := r.d.Clock.Now().Add(r.cfg.DispatchTimeout)
-	if !e.LeaseUntil.IsZero() && e.LeaseUntil.Before(deadline) {
-		deadline = e.LeaseUntil
+	if !entry.LeaseUntil.IsZero() && entry.LeaseUntil.Before(deadline) {
+		deadline = entry.LeaseUntil
 	}
 	timeout := deadline.Sub(r.d.Clock.Now())
 	if timeout <= 0 {
@@ -236,23 +236,23 @@ func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, timeout)
-	err := r.d.Dispatcher.Dispatch(dctx, e.OrgID, e.MessageID, e.Stream)
+	err := r.d.Dispatcher.Dispatch(dctx, entry.OrgID, entry.MessageID, entry.Stream)
 	cancel()
 	if err == nil {
 		r.record(ctx, outcomeSent)
-		if aerr := r.d.Outbox.Ack(ctx, e.OrgID, e.MessageID); aerr != nil && !errors.Is(aerr, model.ErrNotFound) {
+		if aerr := r.d.Outbox.Ack(ctx, entry.OrgID, entry.MessageID); aerr != nil && !errors.Is(aerr, model.ErrNotFound) {
 			log.WarnContext(ctx, "outbox ack failed", "error", aerr)
 		}
 		return
 	}
-	if permanent(err) || e.Attempts >= r.cfg.MaxAttempts {
+	if permanent(err) || entry.Attempts >= r.cfg.MaxAttempts {
 		log.WarnContext(ctx, "outbox dispatch abandoned", "error", err)
 		if permanent(err) {
 			r.record(ctx, outcomePermanent)
 		} else {
 			r.record(ctx, outcomeExhausted)
 		}
-		if gerr := r.giveUp(ctx, e, delivery.GiveUpDetail(err, e.Attempts)); gerr != nil {
+		if gerr := r.giveUp(ctx, entry, delivery.GiveUpDetail(err, entry.Attempts)); gerr != nil {
 			log.ErrorContext(ctx, "outbox give-up failed", "error", gerr)
 		}
 		return
@@ -263,7 +263,7 @@ func (r *Relay) process(ctx context.Context, e model.OutboxEntry) {
 	if !ok {
 		return // retried when the claim lease ends; Claim keeps counting attempts
 	}
-	if rerr := rs.Reschedule(ctx, e.OrgID, e.MessageID, r.d.Clock.Now().Add(r.Backoff(e.Attempts))); rerr != nil {
+	if rerr := rs.Reschedule(ctx, entry.OrgID, entry.MessageID, r.d.Clock.Now().Add(r.Backoff(entry.Attempts))); rerr != nil {
 		// The lease still expires, so the entry is retried anyway.
 		log.WarnContext(ctx, "outbox reschedule failed", "error", rerr)
 	}
@@ -285,9 +285,9 @@ func permanent(err error) bool {
 
 // giveUp bounces every recipient still pending with detail and
 // acknowledges the entry.
-func (r *Relay) giveUp(ctx context.Context, e model.OutboxEntry, detail string) error {
-	err := r.d.Transactor.InTenantTx(ctx, e.OrgID, func(ctx context.Context, tx ports.Stores) error {
-		m, err := tx.Messages.GetMessage(ctx, e.OrgID, e.MessageID)
+func (r *Relay) giveUp(ctx context.Context, entry model.OutboxEntry, detail string) error {
+	err := r.d.Transactor.InTenantTx(ctx, entry.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		m, err := tx.Messages.GetMessage(ctx, entry.OrgID, entry.MessageID)
 		switch {
 		case errors.Is(err, model.ErrNotFound): // nothing left to bounce
 		case err != nil:
@@ -297,11 +297,11 @@ func (r *Relay) giveUp(ctx context.Context, e model.OutboxEntry, detail string) 
 			if err != nil {
 				return fmt.Errorf("build events: %w", err)
 			}
-			if err := tx.Messages.AppendEvents(ctx, e.OrgID, events); err != nil {
+			if err := tx.Messages.AppendEvents(ctx, entry.OrgID, events); err != nil {
 				return fmt.Errorf("append events: %w", err)
 			}
 		}
-		if err := tx.Outbox.Ack(ctx, e.OrgID, e.MessageID); err != nil {
+		if err := tx.Outbox.Ack(ctx, entry.OrgID, entry.MessageID); err != nil {
 			return fmt.Errorf("ack: %w", err)
 		}
 		return nil

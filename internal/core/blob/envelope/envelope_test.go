@@ -63,20 +63,20 @@ func headerLen(sealed []byte) int { return 10 + int(binary.BigEndian.Uint16(seal
 
 func TestRoundTrip(t *testing.T) {
 	t.Parallel()
-	km := keys(t)
+	keyManager := keys(t)
 	for _, size := range []int{0, 1, envelope.ChunkSize - 1, envelope.ChunkSize, envelope.ChunkSize + 1, 3*envelope.ChunkSize + 17} {
 		plain := random(t, size)
-		sealed := seal(t, km, plain)
+		sealed := seal(t, keyManager, plain)
 		chunks := max(1, (size+envelope.ChunkSize-1)/envelope.ChunkSize)
 		assert.Len(t, sealed, headerLen(sealed)+size+chunks*tag, "size %d", size)
 		if size > 64 {
 			assert.NotContains(t, string(sealed), string(plain[:64]), "the content is not stored in the clear")
 		}
-		got, err := open(t, km, orgA, key, sealed)
+		got, err := open(t, keyManager, orgA, key, sealed)
 		require.NoError(t, err, "size %d", size)
 		assert.Equal(t, plain, got, "size %d", size)
 
-		r, err := envelope.Open(t.Context(), km, orgA, key, iotest.OneByteReader(bytes.NewReader(sealed)))
+		r, err := envelope.Open(t.Context(), keyManager, orgA, key, iotest.OneByteReader(bytes.NewReader(sealed)))
 		require.NoError(t, err)
 		got, err = io.ReadAll(iotest.OneByteReader(r))
 		require.NoError(t, err, "size %d, one byte at a time", size)
@@ -94,19 +94,19 @@ func TestSealingTwiceDiffers(t *testing.T) {
 
 func TestSizeLimit(t *testing.T) {
 	t.Parallel()
-	km := keys(t)
+	keyManager := keys(t)
 	plain := random(t, 2*envelope.ChunkSize)
-	_, n, err := envelope.Seal(t.Context(), km, orgA, key, bytes.NewReader(plain), int64(len(plain)))
+	_, n, err := envelope.Seal(t.Context(), keyManager, orgA, key, bytes.NewReader(plain), int64(len(plain)))
 	require.NoError(t, err, "exactly at the limit")
 	assert.Equal(t, int64(len(plain)), n)
 	for _, limit := range []int64{int64(len(plain)) - 1, 10, envelope.ChunkSize} {
-		_, _, err = envelope.Seal(t.Context(), km, orgA, key, bytes.NewReader(plain), limit)
+		_, _, err = envelope.Seal(t.Context(), keyManager, orgA, key, bytes.NewReader(plain), limit)
 		var ve *model.ValidationError
 		require.ErrorAs(t, err, &ve, "limit %d", limit)
 		assert.Equal(t, "content", ve.Field)
 	}
 	// The input is not read far beyond the limit.
-	_, _, err = envelope.Seal(t.Context(), km, orgA, key, endless{}, 1024)
+	_, _, err = envelope.Seal(t.Context(), keyManager, orgA, key, endless{}, 1024)
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 
@@ -116,7 +116,7 @@ func (endless) Read(p []byte) (int, error) { return len(p), nil }
 
 func TestSealErrors(t *testing.T) {
 	t.Parallel()
-	km := keys(t)
+	keyManager := keys(t)
 	boom := errors.New("boom")
 	for name, r := range map[string]io.Reader{
 		"first chunk":      iotest.ErrReader(boom),
@@ -124,13 +124,13 @@ func TestSealErrors(t *testing.T) {
 		"inside a chunk":   io.MultiReader(bytes.NewReader(random(t, 10)), iotest.ErrReader(boom)),
 		"after two chunks": io.MultiReader(bytes.NewReader(random(t, 2*envelope.ChunkSize)), iotest.ErrReader(boom)),
 	} {
-		_, _, err := envelope.Seal(t.Context(), km, orgA, key, r, 1<<30)
+		_, _, err := envelope.Seal(t.Context(), keyManager, orgA, key, r, 1<<30)
 		require.ErrorIs(t, err, boom, name)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err := envelope.Seal(ctx, km, orgA, key, bytes.NewReader(nil), 10)
+	_, _, err := envelope.Seal(ctx, keyManager, orgA, key, bytes.NewReader(nil), 10)
 	require.Error(t, err)
 
 	_, _, err = envelope.Seal(t.Context(), fakeKeys{encErr: model.ErrUnavailable}, orgA, key, bytes.NewReader(nil), 10)
@@ -178,39 +178,41 @@ func TestBoundToOrganizationAndKey(t *testing.T) {
 
 func TestTamperingIsDetected(t *testing.T) {
 	t.Parallel()
-	km := keys(t)
+	keyManager := keys(t)
 	plain := random(t, 2*envelope.ChunkSize+100)
-	sealed := seal(t, km, plain)
-	h := headerLen(sealed)
-	c := envelope.ChunkSize + tag
-	chunk := func(i int) []byte { return sealed[h+i*c : min(len(sealed), h+(i+1)*c)] }
+	sealed := seal(t, keyManager, plain)
+	headerLength := headerLen(sealed)
+	sealedChunkLength := envelope.ChunkSize + tag
+	chunk := func(i int) []byte {
+		return sealed[headerLength+i*sealedChunkLength : min(len(sealed), headerLength+(i+1)*sealedChunkLength)]
+	}
 	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
 	flip := func(at int) []byte {
 		b := bytes.Clone(sealed)
 		b[at] ^= 1
 		return b
 	}
-	for name, b := range map[string][]byte{
+	for name, tampered := range map[string][]byte{
 		"magic":                    flip(0),
 		"chunk size too small":     cat([]byte("CBE1\x00\x00\x00\x01"), sealed[8:]),
 		"chunk size changed":       flip(5),
 		"wrapped length zero":      cat(sealed[:8], []byte{0, 0}, sealed[10:]),
 		"wrapped key":              flip(12),
-		"first chunk":              flip(h + 3),
+		"first chunk":              flip(headerLength + 3),
 		"last chunk":               flip(len(sealed) - 1),
-		"truncated at a boundary":  sealed[:h+2*c],
+		"truncated at a boundary":  sealed[:headerLength+2*sealedChunkLength],
 		"truncated inside a chunk": sealed[:len(sealed)-5],
-		"chunk shorter than a tag": sealed[:h+2*c+tag-1],
-		"chunks swapped":           cat(sealed[:h], chunk(1), chunk(0), chunk(2)),
-		"chunk duplicated":         cat(sealed[:h], chunk(0), chunk(0), chunk(1), chunk(2)),
+		"chunk shorter than a tag": sealed[:headerLength+2*sealedChunkLength+tag-1],
+		"chunks swapped":           cat(sealed[:headerLength], chunk(1), chunk(0), chunk(2)),
+		"chunk duplicated":         cat(sealed[:headerLength], chunk(0), chunk(0), chunk(1), chunk(2)),
 		"data appended":            cat(sealed, []byte("x")),
 		"chunk appended":           cat(sealed, chunk(0)),
-		"header only":              sealed[:h],
-		"truncated header":         sealed[:h-1],
+		"header only":              sealed[:headerLength],
+		"truncated header":         sealed[:headerLength-1],
 		"truncated prefix":         sealed[:5],
 		"empty":                    nil,
 	} {
-		_, err := open(t, km, orgA, key, b)
+		_, err := open(t, keyManager, orgA, key, tampered)
 		require.ErrorIs(t, err, envelope.ErrCorrupt, name)
 	}
 }
@@ -231,21 +233,21 @@ func TestCorruptReaderStaysFailed(t *testing.T) {
 
 func TestOpenErrors(t *testing.T) {
 	t.Parallel()
-	km := keys(t)
-	sealed := seal(t, km, random(t, envelope.ChunkSize+5))
-	h := headerLen(sealed)
+	keyManager := keys(t)
+	sealed := seal(t, keyManager, random(t, envelope.ChunkSize+5))
+	headerLength := headerLen(sealed)
 	boom := errors.New("network")
 
 	for name, src := range map[string]io.Reader{
 		"prefix":  iotest.ErrReader(boom),
 		"wrapped": io.MultiReader(bytes.NewReader(sealed[:12]), iotest.ErrReader(boom)),
 	} {
-		_, err := envelope.Open(t.Context(), km, orgA, key, src)
+		_, err := envelope.Open(t.Context(), keyManager, orgA, key, src)
 		require.ErrorIs(t, err, boom, name)
 		require.NotErrorIs(t, err, envelope.ErrCorrupt, name)
 	}
-	for name, at := range map[string]int{"in a chunk": h + 10, "at a boundary": h + envelope.ChunkSize + tag} {
-		r, err := envelope.Open(t.Context(), km, orgA, key, io.MultiReader(bytes.NewReader(sealed[:at]), iotest.ErrReader(boom)))
+	for name, at := range map[string]int{"in a chunk": headerLength + 10, "at a boundary": headerLength + envelope.ChunkSize + tag} {
+		r, err := envelope.Open(t.Context(), keyManager, orgA, key, io.MultiReader(bytes.NewReader(sealed[:at]), iotest.ErrReader(boom)))
 		require.NoError(t, err)
 		_, err = io.ReadAll(r)
 		require.ErrorIs(t, err, boom, name)

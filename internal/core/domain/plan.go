@@ -73,27 +73,27 @@ func DefaultConfig() Config {
 
 // withDefaults fills empty fields from DefaultConfig.
 func (c Config) withDefaults() Config {
-	d := DefaultConfig()
+	defaults := DefaultConfig()
 	if c.SPFInclude == "" {
-		c.SPFInclude = d.SPFInclude
+		c.SPFInclude = defaults.SPFInclude
 	}
 	if c.ReturnPathHost == "" {
-		c.ReturnPathHost = d.ReturnPathHost
+		c.ReturnPathHost = defaults.ReturnPathHost
 	}
 	if c.DMARCRUA == "" {
-		c.DMARCRUA = d.DMARCRUA
+		c.DMARCRUA = defaults.DMARCRUA
 	}
 	if len(c.MXHosts) == 0 {
-		c.MXHosts = d.MXHosts
+		c.MXHosts = defaults.MXHosts
 	}
 	if c.MTASTSHost == "" {
-		c.MTASTSHost = d.MTASTSHost
+		c.MTASTSHost = defaults.MTASTSHost
 	}
 	if c.TLSRPTRUA == "" {
-		c.TLSRPTRUA = d.TLSRPTRUA
+		c.TLSRPTRUA = defaults.TLSRPTRUA
 	}
 	if c.TTL == 0 {
-		c.TTL = d.TTL
+		c.TTL = defaults.TTL
 	}
 	c.SPFInclude = strings.ToLower(strings.TrimSuffix(c.SPFInclude, "."))
 	c.ReturnPathHost = strings.ToLower(strings.TrimSuffix(c.ReturnPathHost, "."))
@@ -113,7 +113,7 @@ const (
 	verifyPrefix    = "concord-verify="
 )
 
-// Plan returns the records a customer publishes for d at now, in a stable
+// Plan returns the records a customer publishes for domain at now, in a stable
 // order: ownership, SPF, DKIM (one per key that is not erased, in key
 // order), return-path, DMARC, then the optional inbound records (MX,
 // MTA-STS, TLS-RPT). Only active DKIM keys are required: a pending key is
@@ -122,33 +122,33 @@ const (
 // rotator erases it; neither decides the domain's status. The _mta-sts TXT
 // id is the id of the policy the edge serves at now (MTASTSPolicy), so it
 // changes when the policy does (the switch from testing to enforce).
-func (c Config) Plan(d model.Domain, keys []model.DKIMKey, now time.Time) []model.DNSRecord {
+func (c Config) Plan(domain model.Domain, keys []model.DKIMKey, now time.Time) []model.DNSRecord {
 	rec := func(purpose model.DNSRecordPurpose, typ model.DNSRecordType, name, value string, required bool) model.DNSRecord {
 		return model.DNSRecord{Purpose: purpose, Type: typ, Name: name, Value: value, TTL: c.TTL, Required: required}
 	}
 	out := make([]model.DNSRecord, 0, 8+len(keys)+len(c.MXHosts))
 	out = append(out,
-		rec(model.DNSOwnership, model.DNSTypeTXT, ownershipLabel+"."+d.Name, verifyPrefix+d.VerifyToken, true),
-		rec(model.DNSSPF, model.DNSTypeTXT, d.Name, "v=spf1 include:"+c.SPFInclude+" ~all", true),
+		rec(model.DNSOwnership, model.DNSTypeTXT, ownershipLabel+"."+domain.Name, verifyPrefix+domain.VerifyToken, true),
+		rec(model.DNSSPF, model.DNSTypeTXT, domain.Name, "v=spf1 include:"+c.SPFInclude+" ~all", true),
 	)
 	for i := range keys {
 		if k := &keys[i]; !k.Erased() {
-			out = append(out, c.dkimRecord(d, k))
+			out = append(out, c.dkimRecord(domain, k))
 		}
 	}
 	out = append(out,
-		rec(model.DNSReturnPath, model.DNSTypeCNAME, returnPathLabel+"."+d.Name, c.ReturnPathHost, true),
-		rec(model.DNSDMARC, model.DNSTypeTXT, dmarcLabel+"."+d.Name, "v=DMARC1; p=none; rua="+c.reportURI(c.DMARCRUA, d), true),
+		rec(model.DNSReturnPath, model.DNSTypeCNAME, returnPathLabel+"."+domain.Name, c.ReturnPathHost, true),
+		rec(model.DNSDMARC, model.DNSTypeTXT, dmarcLabel+"."+domain.Name, "v=DMARC1; p=none; rua="+c.reportURI(c.DMARCRUA, domain), true),
 	)
 	for i, host := range c.MXHosts {
-		mx := rec(model.DNSMX, model.DNSTypeMX, d.Name, strings.ToLower(strings.TrimSuffix(host, ".")), false)
+		mx := rec(model.DNSMX, model.DNSTypeMX, domain.Name, strings.ToLower(strings.TrimSuffix(host, ".")), false)
 		mx.Priority = uint16(10 * (i + 1))
 		out = append(out, mx)
 	}
 	out = append(out,
-		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+d.Name, mtastsTXT(c.MTASTSPolicy(d, now).ID), false),
-		rec(model.DNSMTASTS, model.DNSTypeCNAME, mtaSTSLabel+"."+d.Name, c.MTASTSHost, false),
-		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+d.Name, "v=TLSRPTv1; rua="+c.reportURI(c.TLSRPTRUA, d), false),
+		rec(model.DNSMTASTS, model.DNSTypeTXT, mtaSTSTXTLabel+"."+domain.Name, mtastsTXT(c.MTASTSPolicy(domain, now).ID), false),
+		rec(model.DNSMTASTS, model.DNSTypeCNAME, mtaSTSLabel+"."+domain.Name, c.MTASTSHost, false),
+		rec(model.DNSTLSRPT, model.DNSTypeTXT, tlsRPTLabel+"."+domain.Name, "v=TLSRPTv1; rua="+c.reportURI(c.TLSRPTRUA, domain), false),
 	)
 	return out
 }

@@ -54,17 +54,17 @@ func (s *identStack) createKey(admin string, scopes ...string) (key, id string) 
 
 func TestIdentRoundTrip(t *testing.T) {
 	t.Parallel()
-	s := newIdentStack(t)
+	stack := newIdentStack(t)
 	ctx := t.Context()
 
-	who, err := s.credentials.Authenticate(ctx, identAuthed(s.adminA, &corev1.AuthenticateRequest{}))
+	who, err := stack.credentials.Authenticate(ctx, identAuthed(stack.adminA, &corev1.AuthenticateRequest{}))
 	require.NoError(t, err)
-	assert.Equal(t, string(s.orgA), who.Msg.GetPrincipal().GetOrgId())
+	assert.Equal(t, string(stack.orgA), who.Msg.GetPrincipal().GetOrgId())
 	assert.Equal(t, corev1.CredentialKind_CREDENTIAL_KIND_LIVE, who.Msg.GetPrincipal().GetKind())
 	assert.Len(t, who.Msg.GetPrincipal().GetScopes(), len(model.AllScopes()))
 
 	// Domains.
-	created, err := s.domains.CreateDomain(ctx, identAuthed(s.adminA, &corev1.CreateDomainRequest{Name: "Acme.test", IdempotencyKey: "d1"}))
+	created, err := stack.domains.CreateDomain(ctx, identAuthed(stack.adminA, &corev1.CreateDomainRequest{Name: "Acme.test", IdempotencyKey: "d1"}))
 	require.NoError(t, err)
 	dom := created.Msg.GetDomain()
 	assert.Equal(t, "acme.test", dom.GetName())
@@ -73,29 +73,29 @@ func TestIdentRoundTrip(t *testing.T) {
 	assert.Nil(t, dom.GetVerifyTime())
 	require.NotEmpty(t, created.Msg.GetRecords())
 
-	got, err := s.domains.GetDomain(ctx, identAuthed(s.adminA, &corev1.GetDomainRequest{DomainId: dom.GetId()}))
+	got, err := stack.domains.GetDomain(ctx, identAuthed(stack.adminA, &corev1.GetDomainRequest{DomainId: dom.GetId()}))
 	require.NoError(t, err)
 	assert.Equal(t, dom.GetId(), got.Msg.GetDomain().GetId())
-	list, err := s.domains.ListDomains(ctx, identAuthed(s.adminA, &corev1.ListDomainsRequest{Page: &corev1.PageRequest{PageSize: 10}}))
+	list, err := stack.domains.ListDomains(ctx, identAuthed(stack.adminA, &corev1.ListDomainsRequest{Page: &corev1.PageRequest{PageSize: 10}}))
 	require.NoError(t, err)
 	assert.Len(t, list.Msg.GetDomains(), 1)
 	assert.Empty(t, list.Msg.GetPage().GetNextPageToken())
-	plan, err := s.domains.GetDNSPlan(ctx, identAuthed(s.adminA, &corev1.GetDNSPlanRequest{DomainId: dom.GetId()}))
+	plan, err := stack.domains.GetDNSPlan(ctx, identAuthed(stack.adminA, &corev1.GetDNSPlanRequest{DomainId: dom.GetId()}))
 	require.NoError(t, err)
 	assert.Len(t, plan.Msg.GetRecords(), len(created.Msg.GetRecords()))
 	for _, r := range plan.Msg.GetRecords() {
 		switch r.GetType() {
 		case corev1.DNSRecordType_DNS_RECORD_TYPE_TXT:
-			s.resolver.SetTXT(r.GetName(), append(identLookupTXT(s, r.GetName()), r.GetValue())...)
+			stack.resolver.SetTXT(r.GetName(), append(identLookupTXT(stack, r.GetName()), r.GetValue())...)
 		case corev1.DNSRecordType_DNS_RECORD_TYPE_CNAME:
-			s.resolver.SetCNAME(r.GetName(), r.GetValue())
+			stack.resolver.SetCNAME(r.GetName(), r.GetValue())
 		case corev1.DNSRecordType_DNS_RECORD_TYPE_MX:
-			s.resolver.SetMX(r.GetName(), append(identLookupMX(s, r.GetName()), model.MX{Host: r.GetValue(), Preference: uint16(r.GetPriority())})...)
+			stack.resolver.SetMX(r.GetName(), append(identLookupMX(stack, r.GetName()), model.MX{Host: r.GetValue(), Preference: uint16(r.GetPriority())})...)
 		default:
 		}
 	}
-	s.resolver.SetTXT("spf.concord.example", "v=spf1 -all")
-	verified, err := s.domains.VerifyDomain(ctx, identAuthed(s.adminA, &corev1.VerifyDomainRequest{DomainId: dom.GetId()}))
+	stack.resolver.SetTXT("spf.concord.example", "v=spf1 -all")
+	verified, err := stack.domains.VerifyDomain(ctx, identAuthed(stack.adminA, &corev1.VerifyDomainRequest{DomainId: dom.GetId()}))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.DomainStatus_DOMAIN_STATUS_ACTIVE, verified.Msg.GetDomain().GetStatus())
 	assert.NotNil(t, verified.Msg.GetDomain().GetVerifyTime())
@@ -105,47 +105,47 @@ func TestIdentRoundTrip(t *testing.T) {
 	}
 
 	// Credentials.
-	cc, err := s.credentials.CreateCredential(ctx, identAuthed(s.adminA, &corev1.CreateCredentialRequest{
+	createdCredential, err := stack.credentials.CreateCredential(ctx, identAuthed(stack.adminA, &corev1.CreateCredentialRequest{
 		Name: "smtp", Kind: corev1.CredentialKind_CREDENTIAL_KIND_SMTP, Scopes: []string{"send:tx"},
 		DomainId: dom.GetId(), AllowedFrom: "billing@acme.test", IdempotencyKey: "c1",
 	}))
 	require.NoError(t, err)
-	cred := cc.Msg.GetCredential()
-	assert.True(t, strings.HasPrefix(cc.Msg.GetSecret(), cred.GetPrefix()+"_"))
+	cred := createdCredential.Msg.GetCredential()
+	assert.True(t, strings.HasPrefix(createdCredential.Msg.GetSecret(), cred.GetPrefix()+"_"))
 	assert.True(t, strings.HasPrefix(cred.GetPrefix(), "concord_smtp_"))
 	assert.Equal(t, corev1.CredentialKind_CREDENTIAL_KIND_SMTP, cred.GetKind())
 	assert.Equal(t, dom.GetId(), cred.GetDomainId())
-	replay, err := s.credentials.CreateCredential(ctx, identAuthed(s.adminA, &corev1.CreateCredentialRequest{
+	replay, err := stack.credentials.CreateCredential(ctx, identAuthed(stack.adminA, &corev1.CreateCredentialRequest{
 		Name: "smtp", Kind: corev1.CredentialKind_CREDENTIAL_KIND_SMTP, Scopes: []string{"send:tx"},
 		DomainId: dom.GetId(), AllowedFrom: "billing@acme.test", IdempotencyKey: "c1",
 	}))
 	require.NoError(t, err)
-	assert.Equal(t, cc.Msg.GetSecret(), replay.Msg.GetSecret())
+	assert.Equal(t, createdCredential.Msg.GetSecret(), replay.Msg.GetSecret())
 
-	smtpWho, err := s.credentials.Authenticate(ctx, identAuthed(cc.Msg.GetSecret(), &corev1.AuthenticateRequest{}))
+	smtpWho, err := stack.credentials.Authenticate(ctx, identAuthed(createdCredential.Msg.GetSecret(), &corev1.AuthenticateRequest{}))
 	require.NoError(t, err)
 	assert.Equal(t, "billing@acme.test", smtpWho.Msg.GetPrincipal().GetAllowedFrom())
 	assert.Equal(t, dom.GetId(), smtpWho.Msg.GetPrincipal().GetDomainId())
 
-	creds, err := s.credentials.ListCredentials(ctx, identAuthed(s.adminA, &corev1.ListCredentialsRequest{}))
+	creds, err := stack.credentials.ListCredentials(ctx, identAuthed(stack.adminA, &corev1.ListCredentialsRequest{}))
 	require.NoError(t, err)
 	assert.Len(t, creds.Msg.GetCredentials(), 2)
-	rev, err := s.credentials.RevokeCredential(ctx, identAuthed(s.adminA, &corev1.RevokeCredentialRequest{CredentialId: cred.GetId()}))
+	rev, err := stack.credentials.RevokeCredential(ctx, identAuthed(stack.adminA, &corev1.RevokeCredentialRequest{CredentialId: cred.GetId()}))
 	require.NoError(t, err)
 	assert.NotNil(t, rev.Msg.GetCredential().GetRevokeTime())
-	_, err = s.credentials.Authenticate(ctx, identAuthed(cc.Msg.GetSecret(), &corev1.AuthenticateRequest{}))
+	_, err = stack.credentials.Authenticate(ctx, identAuthed(createdCredential.Msg.GetSecret(), &corev1.AuthenticateRequest{}))
 	identRequireReason(t, err, reason.Unauthenticated)
-	all, err := s.credentials.ListCredentials(ctx, identAuthed(s.adminA, &corev1.ListCredentialsRequest{IncludeRevoked: true}))
+	all, err := stack.credentials.ListCredentials(ctx, identAuthed(stack.adminA, &corev1.ListCredentialsRequest{IncludeRevoked: true}))
 	require.NoError(t, err)
 	assert.Len(t, all.Msg.GetCredentials(), 2)
 	for _, c := range all.Msg.GetCredentials() {
-		if c.GetId() == string(s.mustPrincipal(s.adminA).CredentialID) {
+		if c.GetId() == string(stack.mustPrincipal(stack.adminA).CredentialID) {
 			assert.NotNil(t, c.GetLastUsedTime(), "the admin key was used")
 		}
 	}
 
 	// Suppressions.
-	added, err := s.suppressions.AddSuppression(ctx, identAuthed(s.adminA, &corev1.AddSuppressionRequest{
+	added, err := stack.suppressions.AddSuppression(ctx, identAuthed(stack.adminA, &corev1.AddSuppressionRequest{
 		Email: "bob@example.com", Reason: corev1.SuppressionReason_SUPPRESSION_REASON_UNSUBSCRIBED,
 		Stream: corev1.Stream_STREAM_MARKETING, Detail: "list unsubscribe",
 	}))
@@ -153,37 +153,37 @@ func TestIdentRoundTrip(t *testing.T) {
 	sup := added.Msg.GetSuppression()
 	assert.Equal(t, corev1.SuppressionReason_SUPPRESSION_REASON_UNSUBSCRIBED, sup.GetReason())
 	assert.Equal(t, corev1.Stream_STREAM_MARKETING, sup.GetStream())
-	chk, err := s.suppressions.CheckSuppression(ctx, identAuthed(s.adminA, &corev1.CheckSuppressionRequest{Email: "bob@example.com", Stream: corev1.Stream_STREAM_MARKETING}))
+	chk, err := stack.suppressions.CheckSuppression(ctx, identAuthed(stack.adminA, &corev1.CheckSuppressionRequest{Email: "bob@example.com", Stream: corev1.Stream_STREAM_MARKETING}))
 	require.NoError(t, err)
 	assert.True(t, chk.Msg.GetSuppressed())
 	assert.Equal(t, sup.GetId(), chk.Msg.GetSuppression().GetId())
-	chk, err = s.suppressions.CheckSuppression(ctx, identAuthed(s.adminA, &corev1.CheckSuppressionRequest{Email: "bob@example.com", Stream: corev1.Stream_STREAM_TRANSACTIONAL}))
+	chk, err = stack.suppressions.CheckSuppression(ctx, identAuthed(stack.adminA, &corev1.CheckSuppressionRequest{Email: "bob@example.com", Stream: corev1.Stream_STREAM_TRANSACTIONAL}))
 	require.NoError(t, err)
 	assert.False(t, chk.Msg.GetSuppressed())
 	assert.Nil(t, chk.Msg.GetSuppression())
-	sl, err := s.suppressions.ListSuppressions(ctx, identAuthed(s.adminA, &corev1.ListSuppressionsRequest{Reason: corev1.SuppressionReason_SUPPRESSION_REASON_UNSUBSCRIBED}))
+	sl, err := stack.suppressions.ListSuppressions(ctx, identAuthed(stack.adminA, &corev1.ListSuppressionsRequest{Reason: corev1.SuppressionReason_SUPPRESSION_REASON_UNSUBSCRIBED}))
 	require.NoError(t, err)
 	assert.Len(t, sl.Msg.GetSuppressions(), 1)
-	_, err = s.suppressions.RemoveSuppression(ctx, identAuthed(s.adminA, &corev1.RemoveSuppressionRequest{Email: "bob@example.com", Stream: corev1.Stream_STREAM_MARKETING}))
+	_, err = stack.suppressions.RemoveSuppression(ctx, identAuthed(stack.adminA, &corev1.RemoveSuppressionRequest{Email: "bob@example.com", Stream: corev1.Stream_STREAM_MARKETING}))
 	require.NoError(t, err)
 
 	// Audit.
-	ev, err := s.audit.RecordEvent(ctx, identAuthed(s.adminA, &corev1.RecordEventRequest{
+	ev, err := stack.audit.RecordEvent(ctx, identAuthed(stack.adminA, &corev1.RecordEventRequest{
 		Action: "mcp.tool_call", ToolName: "send.transactional", ArgsSha256: strings.Repeat("0", 64),
 		ResultReason: "OK", Duration: durationpb.New(150 * time.Millisecond), RequestId: "req-1", IdempotencyKey: "a1",
 	}))
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(ev.Msg.GetEventId(), "aud_"))
-	_, err = s.audit.RecordEvent(ctx, identAuthed(s.adminA, &corev1.RecordEventRequest{Action: "x", Duration: &durationpb.Duration{Seconds: 1, Nanos: -1}}))
+	_, err = stack.audit.RecordEvent(ctx, identAuthed(stack.adminA, &corev1.RecordEventRequest{Action: "x", Duration: &durationpb.Duration{Seconds: 1, Nanos: -1}}))
 	identRequireReason(t, err, reason.InvalidArgument)
 
 	// Streaming RPCs are authenticated too.
-	stream := s.messages.SubmitMessage(ctx)
-	stream.RequestHeader().Set("Authorization", "Bearer "+s.adminA)
+	stream := stack.messages.SubmitMessage(ctx)
+	stream.RequestHeader().Set("Authorization", "Bearer "+stack.adminA)
 	require.NoError(t, stream.Send(&corev1.SubmitMessageRequest{Frame: &corev1.SubmitMessageRequest_Chunk{Chunk: []byte("x")}}))
 	resp, err := stream.CloseAndReceive()
 	require.NoError(t, err)
-	assert.Equal(t, string(s.orgA), resp.Msg.GetMessageId())
+	assert.Equal(t, string(stack.orgA), resp.Msg.GetMessageId())
 }
 
 func identLookupTXT(s *identStack, name string) []string {
@@ -234,7 +234,7 @@ type identRPCCall struct {
 	call  func(ctx context.Context, key string) error
 }
 
-func (s *identStack) calls(a identFixtureA) []identRPCCall {
+func (s *identStack) calls(fixture identFixtureA) []identRPCCall {
 	return []identRPCCall{
 		{"Authenticate", "", func(ctx context.Context, k string) error {
 			_, err := s.credentials.Authenticate(ctx, identAuthed(k, &corev1.AuthenticateRequest{}))
@@ -242,12 +242,12 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 		}},
 		{"CreateCredential", "credential:write", func(ctx context.Context, k string) error {
 			_, err := s.credentials.CreateCredential(ctx, identAuthed(k, &corev1.CreateCredentialRequest{
-				Name: "x", Kind: corev1.CredentialKind_CREDENTIAL_KIND_LIVE, Scopes: []string{"send:tx"}, DomainId: a.domainID,
+				Name: "x", Kind: corev1.CredentialKind_CREDENTIAL_KIND_LIVE, Scopes: []string{"send:tx"}, DomainId: fixture.domainID,
 			}))
 			return err
 		}},
 		{"RevokeCredential", "credential:write", func(ctx context.Context, k string) error {
-			_, err := s.credentials.RevokeCredential(ctx, identAuthed(k, &corev1.RevokeCredentialRequest{CredentialId: a.credID}))
+			_, err := s.credentials.RevokeCredential(ctx, identAuthed(k, &corev1.RevokeCredentialRequest{CredentialId: fixture.credID}))
 			return err
 		}},
 		{"ListCredentials", "credential:write", func(ctx context.Context, k string) error {
@@ -259,7 +259,7 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 			return err
 		}},
 		{"GetDomain", "dns:read", func(ctx context.Context, k string) error {
-			_, err := s.domains.GetDomain(ctx, identAuthed(k, &corev1.GetDomainRequest{DomainId: a.domainID}))
+			_, err := s.domains.GetDomain(ctx, identAuthed(k, &corev1.GetDomainRequest{DomainId: fixture.domainID}))
 			return err
 		}},
 		{"ListDomains", "dns:read", func(ctx context.Context, k string) error {
@@ -267,19 +267,19 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 			return err
 		}},
 		{"GetDNSPlan", "dns:read", func(ctx context.Context, k string) error {
-			_, err := s.domains.GetDNSPlan(ctx, identAuthed(k, &corev1.GetDNSPlanRequest{DomainId: a.domainID}))
+			_, err := s.domains.GetDNSPlan(ctx, identAuthed(k, &corev1.GetDNSPlanRequest{DomainId: fixture.domainID}))
 			return err
 		}},
 		{"VerifyDomain", "dns:write", func(ctx context.Context, k string) error {
-			_, err := s.domains.VerifyDomain(ctx, identAuthed(k, &corev1.VerifyDomainRequest{DomainId: a.domainID}))
+			_, err := s.domains.VerifyDomain(ctx, identAuthed(k, &corev1.VerifyDomainRequest{DomainId: fixture.domainID}))
 			return err
 		}},
 		{"RotateDKIM", "dns:write", func(ctx context.Context, k string) error {
-			_, err := s.domains.RotateDKIM(ctx, identAuthed(k, &corev1.RotateDKIMRequest{DomainId: a.domainID}))
+			_, err := s.domains.RotateDKIM(ctx, identAuthed(k, &corev1.RotateDKIMRequest{DomainId: fixture.domainID}))
 			return err
 		}},
 		{"CheckSuppression", "suppression:read", func(ctx context.Context, k string) error {
-			_, err := s.suppressions.CheckSuppression(ctx, identAuthed(k, &corev1.CheckSuppressionRequest{Email: a.email}))
+			_, err := s.suppressions.CheckSuppression(ctx, identAuthed(k, &corev1.CheckSuppressionRequest{Email: fixture.email}))
 			return err
 		}},
 		{"AddSuppression", "suppression:write", func(ctx context.Context, k string) error {
@@ -287,7 +287,7 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 			return err
 		}},
 		{"RemoveSuppression", "suppression:write", func(ctx context.Context, k string) error {
-			_, err := s.suppressions.RemoveSuppression(ctx, identAuthed(k, &corev1.RemoveSuppressionRequest{Email: a.email}))
+			_, err := s.suppressions.RemoveSuppression(ctx, identAuthed(k, &corev1.RemoveSuppressionRequest{Email: fixture.email}))
 			return err
 		}},
 		{"ListSuppressions", "suppression:read", func(ctx context.Context, k string) error {
@@ -323,10 +323,10 @@ func (s *identStack) calls(a identFixtureA) []identRPCCall {
 
 func TestIdentUnauthenticated(t *testing.T) {
 	t.Parallel()
-	s := newIdentStack(t)
-	a := s.seedA()
-	revoked, revokedID := s.createKey(s.adminA, "send:tx", "dns:read")
-	_, err := s.credentials.RevokeCredential(t.Context(), identAuthed(s.adminA, &corev1.RevokeCredentialRequest{CredentialId: revokedID}))
+	stack := newIdentStack(t)
+	a := stack.seedA()
+	revoked, revokedID := stack.createKey(stack.adminA, "send:tx", "dns:read")
+	_, err := stack.credentials.RevokeCredential(t.Context(), identAuthed(stack.adminA, &corev1.RevokeCredentialRequest{CredentialId: revokedID}))
 	require.NoError(t, err)
 	keys := map[string]string{
 		"missing":   "",
@@ -334,7 +334,7 @@ func TestIdentUnauthenticated(t *testing.T) {
 		"unknown":   "concord_live_aaaaaaaaaaaa_" + strings.Repeat("a", 52),
 		"revoked":   revoked,
 	}
-	for _, c := range s.calls(a) {
+	for _, c := range stack.calls(a) {
 		for name, key := range keys {
 			t.Run(c.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
@@ -348,23 +348,23 @@ func TestIdentUnauthenticated(t *testing.T) {
 
 func TestIdentScopeDenied(t *testing.T) {
 	t.Parallel()
-	s := newIdentStack(t)
-	a := s.seedA()
-	for _, c := range s.calls(a) {
-		if c.scope == "" {
+	stack := newIdentStack(t)
+	a := stack.seedA()
+	for _, call := range stack.calls(a) {
+		if call.scope == "" {
 			continue // Authenticate, RecordEvent and the message fake need no scope
 		}
 		// A key with every scope except the one the RPC requires.
 		var scopes []string
 		for _, sc := range model.AllScopes() {
-			if string(sc) != c.scope {
+			if string(sc) != call.scope {
 				scopes = append(scopes, string(sc))
 			}
 		}
-		key, _ := s.createKey(s.adminA, scopes...)
-		t.Run(c.name, func(t *testing.T) {
+		key, _ := stack.createKey(stack.adminA, scopes...)
+		t.Run(call.name, func(t *testing.T) {
 			t.Parallel()
-			err := c.call(t.Context(), key)
+			err := call.call(t.Context(), key)
 			identRequireReason(t, err, reason.UnauthorizedScope)
 			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 		})
@@ -373,19 +373,19 @@ func TestIdentScopeDenied(t *testing.T) {
 
 func TestIdentCrossTenant(t *testing.T) {
 	t.Parallel()
-	s := newIdentStack(t)
-	a := s.seedA()
+	stack := newIdentStack(t)
+	fixture := stack.seedA()
 	notFound := map[string]bool{
 		"CreateCredential": true, "RevokeCredential": true, "GetDomain": true, "GetDNSPlan": true,
 		"VerifyDomain": true, "RotateDKIM": true, "RemoveSuppression": true,
 	}
-	for _, c := range s.calls(a) {
+	for _, c := range stack.calls(fixture) {
 		if !notFound[c.name] {
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			err := c.call(t.Context(), s.adminB)
+			err := c.call(t.Context(), stack.adminB)
 			identRequireReason(t, err, reason.NotFound)
 			assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 		})
@@ -393,35 +393,35 @@ func TestIdentCrossTenant(t *testing.T) {
 
 	ctx := t.Context()
 	// Lists and checks only ever show the caller's organization.
-	creds, err := s.credentials.ListCredentials(ctx, identAuthed(s.adminB, &corev1.ListCredentialsRequest{IncludeRevoked: true}))
+	creds, err := stack.credentials.ListCredentials(ctx, identAuthed(stack.adminB, &corev1.ListCredentialsRequest{IncludeRevoked: true}))
 	require.NoError(t, err)
 	require.Len(t, creds.Msg.GetCredentials(), 1)
-	assert.Equal(t, string(s.mustPrincipal(s.adminB).CredentialID), creds.Msg.GetCredentials()[0].GetId())
-	doms, err := s.domains.ListDomains(ctx, identAuthed(s.adminB, &corev1.ListDomainsRequest{}))
+	assert.Equal(t, string(stack.mustPrincipal(stack.adminB).CredentialID), creds.Msg.GetCredentials()[0].GetId())
+	doms, err := stack.domains.ListDomains(ctx, identAuthed(stack.adminB, &corev1.ListDomainsRequest{}))
 	require.NoError(t, err)
 	assert.Empty(t, doms.Msg.GetDomains())
-	sups, err := s.suppressions.ListSuppressions(ctx, identAuthed(s.adminB, &corev1.ListSuppressionsRequest{}))
+	sups, err := stack.suppressions.ListSuppressions(ctx, identAuthed(stack.adminB, &corev1.ListSuppressionsRequest{}))
 	require.NoError(t, err)
 	assert.Empty(t, sups.Msg.GetSuppressions())
-	chk, err := s.suppressions.CheckSuppression(ctx, identAuthed(s.adminB, &corev1.CheckSuppressionRequest{Email: a.email}))
+	chk, err := stack.suppressions.CheckSuppression(ctx, identAuthed(stack.adminB, &corev1.CheckSuppressionRequest{Email: fixture.email}))
 	require.NoError(t, err)
 	assert.False(t, chk.Msg.GetSuppressed())
 
 	// Nothing of organization A changed.
-	got, err := s.domains.GetDomain(ctx, identAuthed(s.adminA, &corev1.GetDomainRequest{DomainId: a.domainID}))
+	got, err := stack.domains.GetDomain(ctx, identAuthed(stack.adminA, &corev1.GetDomainRequest{DomainId: fixture.domainID}))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.DomainStatus_DOMAIN_STATUS_PENDING, got.Msg.GetDomain().GetStatus())
-	chk, err = s.suppressions.CheckSuppression(ctx, identAuthed(s.adminA, &corev1.CheckSuppressionRequest{Email: a.email}))
+	chk, err = stack.suppressions.CheckSuppression(ctx, identAuthed(stack.adminA, &corev1.CheckSuppressionRequest{Email: fixture.email}))
 	require.NoError(t, err)
 	assert.True(t, chk.Msg.GetSuppressed())
-	list, err := s.credentials.ListCredentials(ctx, identAuthed(s.adminA, &corev1.ListCredentialsRequest{}))
+	list, err := stack.credentials.ListCredentials(ctx, identAuthed(stack.adminA, &corev1.ListCredentialsRequest{}))
 	require.NoError(t, err)
 	assert.Len(t, list.Msg.GetCredentials(), 2, "the target key is still active")
 
 	// The actor of an audit event is always the caller's own organization.
-	_, err = s.audit.RecordEvent(ctx, identAuthed(s.adminB, &corev1.RecordEventRequest{Action: "test.call"}))
+	_, err = stack.audit.RecordEvent(ctx, identAuthed(stack.adminB, &corev1.RecordEventRequest{Action: "test.call"}))
 	require.NoError(t, err)
-	evA, err := s.store.Stores().Audit.ListAudit(ctx, s.orgA, model.PageRequest{Size: 100})
+	evA, err := stack.store.Stores().Audit.ListAudit(ctx, stack.orgA, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	for i := range evA.Items {
 		assert.NotEqual(t, "test.call", evA.Items[i].Action)
@@ -430,31 +430,31 @@ func TestIdentCrossTenant(t *testing.T) {
 
 func TestIdentNoPrivilegeEscalation(t *testing.T) {
 	t.Parallel()
-	s := newIdentStack(t)
+	stack := newIdentStack(t)
 	ctx := t.Context()
-	limited, _ := s.createKey(s.adminA, "credential:write", "send:tx")
-	_, err := s.credentials.CreateCredential(ctx, identAuthed(limited, &corev1.CreateCredentialRequest{
+	limited, _ := stack.createKey(stack.adminA, "credential:write", "send:tx")
+	_, err := stack.credentials.CreateCredential(ctx, identAuthed(limited, &corev1.CreateCredentialRequest{
 		Name: "escalate", Kind: corev1.CredentialKind_CREDENTIAL_KIND_LIVE, Scopes: []string{"send:tx", "dns:write"},
 	}))
 	identRequireReason(t, err, reason.UnauthorizedScope)
 
-	_, err = s.credentials.CreateCredential(ctx, identAuthed(limited, &corev1.CreateCredentialRequest{
+	_, err = stack.credentials.CreateCredential(ctx, identAuthed(limited, &corev1.CreateCredentialRequest{
 		Name: "same", Kind: corev1.CredentialKind_CREDENTIAL_KIND_LIVE, Scopes: []string{"send:tx"},
 	}))
 	require.NoError(t, err, "a subset of the caller's scopes is allowed")
 
-	_, err = s.credentials.CreateCredential(ctx, identAuthed(s.adminA, &corev1.CreateCredentialRequest{
+	_, err = stack.credentials.CreateCredential(ctx, identAuthed(stack.adminA, &corev1.CreateCredentialRequest{
 		Name: "mcp", Kind: corev1.CredentialKind_CREDENTIAL_KIND_MCP, Scopes: []string{"credential:write"},
 	}))
 	identRequireReason(t, err, reason.InvalidArgument)
-	_, err = s.credentials.CreateCredential(ctx, identAuthed(s.adminA, &corev1.CreateCredentialRequest{
+	_, err = stack.credentials.CreateCredential(ctx, identAuthed(stack.adminA, &corev1.CreateCredentialRequest{
 		Name: "nokind", Scopes: []string{"send:tx"},
 	}))
 	identRequireReason(t, err, reason.InvalidArgument)
 
 	// The weaker key cannot revoke the admin key.
-	_, err = s.credentials.RevokeCredential(ctx, identAuthed(limited, &corev1.RevokeCredentialRequest{
-		CredentialId: string(s.mustPrincipal(s.adminA).CredentialID),
+	_, err = stack.credentials.RevokeCredential(ctx, identAuthed(limited, &corev1.RevokeCredentialRequest{
+		CredentialId: string(stack.mustPrincipal(stack.adminA).CredentialID),
 	}))
 	identRequireReason(t, err, reason.UnauthorizedScope)
 }
@@ -510,11 +510,11 @@ func TestIdentReadLimit(t *testing.T) {
 
 func TestIdentRotateDKIM(t *testing.T) {
 	t.Parallel()
-	s := newIdentStack(t)
-	a := s.seedA()
+	stack := newIdentStack(t)
+	a := stack.seedA()
 	ctx := t.Context()
 	rotate := func(key string) (*connect.Response[corev1.RotateDKIMResponse], error) {
-		return s.domains.RotateDKIM(ctx, identAuthed(s.adminA, &corev1.RotateDKIMRequest{DomainId: a.domainID, IdempotencyKey: key}))
+		return stack.domains.RotateDKIM(ctx, identAuthed(stack.adminA, &corev1.RotateDKIMRequest{DomainId: a.domainID, IdempotencyKey: key}))
 	}
 	_, err := rotate("r0")
 	identRequireReason(t, err, reason.DomainNotVerified)
@@ -522,7 +522,7 @@ func TestIdentRotateDKIM(t *testing.T) {
 
 	id, err := model.ParseDomainID(a.domainID)
 	require.NoError(t, err)
-	_, err = s.store.Stores().Domains.UpdateDomainStatus(ctx, s.orgA, id, model.DomainActive, identEpoch)
+	_, err = stack.store.Stores().Domains.UpdateDomainStatus(ctx, stack.orgA, id, model.DomainActive, identEpoch)
 	require.NoError(t, err)
 	res, err := rotate("r1")
 	require.NoError(t, err)

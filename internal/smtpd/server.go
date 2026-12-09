@@ -154,25 +154,25 @@ func New(opts Options) (*Server, error) {
 	if err := opts.normalize(); err != nil {
 		return nil, err
 	}
-	s := &Server{
+	server := &Server{
 		opts: opts, creds: opts.Credentials, messages: opts.Messages, lockout: opts.Lockout,
 		clock: opts.Clock, log: opts.Logger, tracer: opts.Tracer, metrics: newMetrics(opts.Meter),
 		keyConns: newConnCounts(opts.MaxConnsPerKey), data: newActivity(),
 		addrs: map[string]net.Addr{},
 	}
-	s.baseCtx, s.cancelCalls = context.WithCancel(context.Background())
-	s.tracker = newConnTracker(trackerLimits{
+	server.baseCtx, server.cancelCalls = context.WithCancel(context.Background())
+	server.tracker = newConnTracker(trackerLimits{
 		maxConns:           opts.MaxConnections,
 		maxPerIP:           opts.MaxConnsPerIP,
 		authDeadline:       opts.AuthDeadline,
 		maxPreAuthCommands: int64(opts.MaxPreAuthCommands),
-	}, s.metrics.session, s.metrics.rejected)
+	}, server.metrics.session, server.metrics.rejected)
 	// Up to MaxConnections headers may be pending at once.
-	s.proxy = proxySettings{
+	server.proxy = proxySettings{
 		trust: proxyTrust(opts.ProxyTrustedCIDRs), timeout: opts.ProxyHeaderTimeout,
-		maxPending: opts.MaxConnections, result: s.proxyResult,
+		maxPending: opts.MaxConnections, result: server.proxyResult,
 	}
-	return s, nil
+	return server, nil
 }
 
 func (o *Options) normalize() error {
@@ -273,19 +273,19 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	binds := []bind{{ListenerSubmission, s.opts.SubmissionAddr, nil}, {ListenerSMTPS, s.opts.SMTPSAddr, s.opts.TLSConfig}}
 	listeners := make([]net.Listener, 0, len(binds))
-	for _, b := range binds {
-		if b.addr == "" {
+	for _, binding := range binds {
+		if binding.addr == "" {
 			continue
 		}
-		l, err := s.tracker.listen(ctx, b.addr, b.tls, s.proxy)
+		l, err := s.tracker.listen(ctx, binding.addr, binding.tls, s.proxy)
 		if err != nil {
 			for _, open := range listeners {
 				err = errors.Join(err, open.Close())
 			}
-			return fmt.Errorf("smtpd: listen %s %s: %w", b.name, b.addr, err)
+			return fmt.Errorf("smtpd: listen %s %s: %w", binding.name, binding.addr, err)
 		}
 		listeners = append(listeners, l)
-		s.addrs[b.name] = l.Addr()
+		s.addrs[binding.name] = l.Addr()
 	}
 	s.started = true
 	s.listeners = listeners

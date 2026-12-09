@@ -44,12 +44,12 @@ func meteredFixture(t *testing.T) (*fixture, *sdkmetric.ManualReader) {
 
 func TestTransactionalEndToEndIsMeasuredOnFirstHandoff(t *testing.T) {
 	t.Parallel()
-	f, reader := meteredFixture(t)
-	f.message(t, liveCred, "ana@example.org", "later@example.org")
-	d := f.dispatcher(t)
+	fixture, reader := meteredFixture(t)
+	fixture.message(t, liveCred, "ana@example.org", "later@example.org")
+	dispatcher := fixture.dispatcher(t)
 
-	f.clock.Advance(300 * time.Millisecond)
-	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
+	fixture.clock.Advance(300 * time.Millisecond)
+	require.ErrorIs(t, dispatcher.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
 	dp, ok := e2e(t, reader)
 	require.True(t, ok, "ana was handed over on the first attempt")
 	assert.Equal(t, uint64(1), dp.Count)
@@ -57,8 +57,8 @@ func TestTransactionalEndToEndIsMeasuredOnFirstHandoff(t *testing.T) {
 
 	// The retry of the remotely deferred recipient is the receiver's
 	// schedule, not Concord's: not measured.
-	f.clock.Advance(time.Hour)
-	require.ErrorIs(t, d.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
+	fixture.clock.Advance(time.Hour)
+	require.ErrorIs(t, dispatcher.Dispatch(t.Context(), orgID, msgID, model.StreamTransactional), delivery.ErrDeferred)
 	dp, _ = e2e(t, reader)
 	assert.Equal(t, uint64(1), dp.Count)
 }

@@ -47,15 +47,15 @@ func FuzzServeHTTP(f *testing.F) {
 		default:
 			t.Fatalf("status %d", rec.Code)
 		}
-		var a answer
-		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+		var decoded answer
+		if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
 			t.Fatalf("answer is not JSON: %v", err)
 		}
-		if !slices.Contains(actions, a.Action) {
-			t.Fatalf("unknown action %q", a.Action)
+		if !slices.Contains(actions, decoded.Action) {
+			t.Fatalf("unknown action %q", decoded.Action)
 		}
-		if a.Response != nil && (a.Response.Status < 400 || a.Response.Status > 599) {
-			t.Fatalf("SMTP reply %d is not a 4xx/5xx code", a.Response.Status)
+		if decoded.Response != nil && (decoded.Response.Status < 400 || decoded.Response.Status > 599) {
+			t.Fatalf("SMTP reply %d is not a 4xx/5xx code", decoded.Response.Status)
 		}
 		var in struct {
 			Envelope struct {
@@ -65,7 +65,7 @@ func FuzzServeHTTP(f *testing.F) {
 			} `json:"envelope"`
 		}
 		_ = json.Unmarshal(body, &in) // the handler accepted it; a lenient re-read suffices
-		for _, m := range a.Modifications {
+		for _, m := range decoded.Modifications {
 			if !slices.Contains(mods, m.Type) {
 				t.Fatalf("unknown modification %q", m.Type)
 			}

@@ -51,9 +51,9 @@ func TestUnknownVersionAndCanceledContext(t *testing.T) {
 	t.Parallel()
 	k, err := memory.New(nil)
 	require.NoError(t, err)
-	ct, err := k.Encrypt(t.Context(), []byte("x"), nil)
+	ciphertext, err := k.Encrypt(t.Context(), []byte("x"), nil)
 	require.NoError(t, err)
-	v2 := bytes.Clone(ct)
+	v2 := bytes.Clone(ciphertext)
 	v2[0] = 2
 	_, err = k.Decrypt(t.Context(), v2, nil)
 	require.ErrorIs(t, err, model.ErrInvalid)
@@ -62,6 +62,6 @@ func TestUnknownVersionAndCanceledContext(t *testing.T) {
 	cancel()
 	_, err = k.Encrypt(ctx, []byte("x"), nil)
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = k.Decrypt(ctx, ct, nil)
+	_, err = k.Decrypt(ctx, ciphertext, nil)
 	require.ErrorIs(t, err, context.Canceled)
 }

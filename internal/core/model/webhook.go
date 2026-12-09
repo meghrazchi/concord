@@ -187,19 +187,19 @@ func TooManyWebhookEndpoints(maxEndpoints int) error {
 
 // CheckWebhookEndpoint applies the ports.WebhookStore write rules to e for
 // orgID: every store driver calls it before CreateWebhookEndpoint.
-func CheckWebhookEndpoint(orgID OrgID, e *WebhookEndpoint) error {
+func CheckWebhookEndpoint(orgID OrgID, endpoint *WebhookEndpoint) error {
 	switch {
-	case e.ID == "" || e.URL == "" || orgID == "" || e.OrgID != orgID:
+	case endpoint.ID == "" || endpoint.URL == "" || orgID == "" || endpoint.OrgID != orgID:
 		return Invalid("webhook_endpoint", "id and url are required and org_id must match the tenant")
-	case len(e.Events) == 0:
+	case len(endpoint.Events) == 0:
 		return Invalid("events", "at least one event type is required")
-	case len(e.SecretSealed) == 0:
+	case len(endpoint.SecretSealed) == 0:
 		return Invalid("signing_secret", "the sealed secret is required")
-	case e.CreatedAt.IsZero():
+	case endpoint.CreatedAt.IsZero():
 		return Invalid("created_at", "must be set")
 	}
-	for i, t := range e.Events {
-		if !t.Valid() || slices.Contains(e.Events[:i], t) {
+	for i, t := range endpoint.Events {
+		if !t.Valid() || slices.Contains(endpoint.Events[:i], t) {
 			return Invalid("events", "unknown or duplicate event type")
 		}
 	}

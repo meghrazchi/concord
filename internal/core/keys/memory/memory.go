@@ -47,21 +47,21 @@ type KeyManager struct {
 
 var _ ports.KeyManager = (*KeyManager)(nil)
 
-// New returns a key manager with a key encryption key read from r
-// (crypto/rand.Reader when nil). r also supplies data keys and nonces.
-func New(r io.Reader) (*KeyManager, error) {
-	if r == nil {
-		r = rand.Reader
+// New returns a key manager with a key encryption key read from random
+// (crypto/rand.Reader when nil). random also supplies data keys and nonces.
+func New(random io.Reader) (*KeyManager, error) {
+	if random == nil {
+		random = rand.Reader
 	}
 	key := make([]byte, keySize)
-	if _, err := io.ReadFull(r, key); err != nil {
+	if _, err := io.ReadFull(random, key); err != nil {
 		return nil, fmt.Errorf("keys memory: generate key encryption key: %w", err)
 	}
 	kek, err := newGCM(key)
 	if err != nil {
 		return nil, err
 	}
-	return &KeyManager{kek: kek, rand: r}, nil
+	return &KeyManager{kek: kek, rand: random}, nil
 }
 
 func newGCM(key []byte) (cipher.AEAD, error) {

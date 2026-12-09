@@ -69,20 +69,20 @@ func (v *view) GetInboundSettings(ctx context.Context, orgID model.OrgID, domain
 
 // PutInboundSettings implements ports.InboxStore. A domain missing from
 // the tenant fails the composite foreign key (not found).
-func (v *view) PutInboundSettings(ctx context.Context, orgID model.OrgID, s model.InboundSettings) error {
+func (v *view) PutInboundSettings(ctx context.Context, orgID model.OrgID, settings model.InboundSettings) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if err := model.CheckInboundSettings(orgID, &s); err != nil {
+	if err := model.CheckInboundSettings(orgID, &settings); err != nil {
 		return err
 	}
-	org, dom, err := domainKey(orgID, s.DomainID)
+	org, dom, err := domainKey(orgID, settings.DomainID)
 	if err != nil {
 		return err
 	}
 	return v.tenantCall(ctx, "put inbound settings", orgID, true, func(q *storedb.Queries) error {
 		return q.PutInboundSettings(ctx, storedb.PutInboundSettingsParams{
-			OrgID: org, DomainID: dom, Enabled: s.Enabled, Shard: s.Shard, UpdatedAt: s.UpdatedAt,
+			OrgID: org, DomainID: dom, Enabled: settings.Enabled, Shard: settings.Shard, UpdatedAt: settings.UpdatedAt,
 		})
 	})
 }
@@ -124,35 +124,35 @@ func (v *view) ListInboundDomains(ctx context.Context, shard string, after model
 // mailbox are inserted together, so a taken address (by a mailbox or an
 // alias) is a unique violation and the domain's tenant is pinned by the
 // claim's foreign key.
-func (v *view) CreateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) error {
+func (v *view) CreateMailbox(ctx context.Context, orgID model.OrgID, mailbox model.Mailbox) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if err := model.CheckMailbox(orgID, &m); err != nil {
+	if err := model.CheckMailbox(orgID, &mailbox); err != nil {
 		return err
 	}
-	org, dom, err := domainKey(orgID, m.DomainID)
+	org, dom, err := domainKey(orgID, mailbox.DomainID)
 	if err != nil {
 		return err
 	}
-	id, err := fromModel(m.ID.UUID())
+	id, err := fromModel(mailbox.ID.UUID())
 	if err != nil {
 		return model.Invalid("id", "malformed mailbox id")
 	}
-	owner, err := optionalUUID(m.OwnerUserID, model.UserID.UUID)
+	owner, err := optionalUUID(mailbox.OwnerUserID, model.UserID.UUID)
 	if err != nil {
 		return model.Invalid("owner_user_id", "malformed user id")
 	}
 	return v.tenantCall(ctx, "create mailbox", orgID, true, func(q *storedb.Queries) error {
 		if err := q.ClaimInboxAddress(ctx, storedb.ClaimInboxAddressParams{
-			OrgID: org, DomainID: dom, LocalPart: m.LocalPart, OwnerKind: ownerMailbox, OwnerID: id,
+			OrgID: org, DomainID: dom, LocalPart: mailbox.LocalPart, OwnerKind: ownerMailbox, OwnerID: id,
 		}); err != nil {
 			return err
 		}
 		return q.CreateMailbox(ctx, storedb.CreateMailboxParams{
-			ID: id, OrgID: org, DomainID: dom, LocalPart: m.LocalPart, QuotaBytes: m.QuotaBytes, OwnerUserID: owner,
-			Active: m.Active, Status: string(m.Status), StatusReason: nullString(m.StatusReason),
-			CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+			ID: id, OrgID: org, DomainID: dom, LocalPart: mailbox.LocalPart, QuotaBytes: mailbox.QuotaBytes, OwnerUserID: owner,
+			Active: mailbox.Active, Status: string(mailbox.Status), StatusReason: nullString(mailbox.StatusReason),
+			CreatedAt: mailbox.CreatedAt, UpdatedAt: mailbox.UpdatedAt,
 		})
 	})
 }
@@ -245,26 +245,26 @@ func checkMailboxUpdate(m *model.Mailbox) error {
 }
 
 // UpdateMailbox implements ports.InboxStore.
-func (v *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, m model.Mailbox) (model.Mailbox, error) {
-	if err := checkMailboxUpdate(&m); err != nil {
+func (v *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, mailbox model.Mailbox) (model.Mailbox, error) {
+	if err := checkMailboxUpdate(&mailbox); err != nil {
 		return model.Mailbox{}, err
 	}
 	org, err := orgParam(orgID)
 	if err != nil {
 		return model.Mailbox{}, err
 	}
-	id, err := fromModel(m.ID.UUID())
+	id, err := fromModel(mailbox.ID.UUID())
 	if err != nil {
 		return model.Mailbox{}, notFound("mailbox")
 	}
-	owner, err := optionalUUID(m.OwnerUserID, model.UserID.UUID)
+	owner, err := optionalUUID(mailbox.OwnerUserID, model.UserID.UUID)
 	if err != nil {
 		return model.Mailbox{}, model.Invalid("owner_user_id", "malformed user id")
 	}
 	var row storedb.Mailbox
 	err = v.tenantCall(ctx, "update mailbox", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.UpdateMailbox(ctx, storedb.UpdateMailboxParams{
-			OrgID: org, ID: id, QuotaBytes: m.QuotaBytes, OwnerUserID: owner, Active: m.Active, UpdatedAt: m.UpdatedAt,
+			OrgID: org, ID: id, QuotaBytes: mailbox.QuotaBytes, OwnerUserID: owner, Active: mailbox.Active, UpdatedAt: mailbox.UpdatedAt,
 		})
 		return err
 	})
@@ -275,8 +275,8 @@ func (v *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, m model.Mai
 }
 
 // SetMailboxStatus implements ports.InboxStore.
-func (v *view) SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model.MailboxID, r model.MailboxStatusReport) (bool, error) {
-	if err := model.CheckMailboxStatusReport(r); err != nil {
+func (v *view) SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model.MailboxID, report model.MailboxStatusReport) (bool, error) {
+	if err := model.CheckMailboxStatusReport(report); err != nil {
 		return false, err
 	}
 	org, err := orgParam(orgID)
@@ -288,9 +288,9 @@ func (v *view) SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model
 		return false, notFound("mailbox")
 	}
 	applied := false
-	err = v.tenantCall(ctx, "set mailbox status", orgID, true, func(q *storedb.Queries) error {
-		n, err := q.SetMailboxStatus(ctx, storedb.SetMailboxStatusParams{
-			OrgID: org, ID: mbx, Status: string(r.Status), StatusReason: nullString(r.Reason), ObservedUpdatedAt: r.ObservedUpdatedAt,
+	err = v.tenantCall(ctx, "set mailbox status", orgID, true, func(queries *storedb.Queries) error {
+		n, err := queries.SetMailboxStatus(ctx, storedb.SetMailboxStatusParams{
+			OrgID: org, ID: mbx, Status: string(report.Status), StatusReason: nullString(report.Reason), ObservedUpdatedAt: report.ObservedUpdatedAt,
 		})
 		if err != nil {
 			return err
@@ -299,7 +299,7 @@ func (v *view) SetMailboxStatus(ctx context.Context, orgID model.OrgID, id model
 			applied = true
 			return nil
 		}
-		exists, err := q.MailboxExists(ctx, storedb.MailboxExistsParams{OrgID: org, ID: mbx})
+		exists, err := queries.MailboxExists(ctx, storedb.MailboxExistsParams{OrgID: org, ID: mbx})
 		if err == nil && !exists {
 			return notFound("mailbox")
 		}
@@ -330,29 +330,29 @@ func (v *view) DeleteMailbox(ctx context.Context, orgID model.OrgID, domainID mo
 }
 
 // CreateAlias implements ports.InboxStore, like CreateMailbox.
-func (v *view) CreateAlias(ctx context.Context, orgID model.OrgID, a model.Alias) error {
+func (v *view) CreateAlias(ctx context.Context, orgID model.OrgID, alias model.Alias) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if err := model.CheckAlias(orgID, &a); err != nil {
+	if err := model.CheckAlias(orgID, &alias); err != nil {
 		return err
 	}
-	org, dom, err := domainKey(orgID, a.DomainID)
+	org, dom, err := domainKey(orgID, alias.DomainID)
 	if err != nil {
 		return err
 	}
-	id, err := fromModel(a.ID.UUID())
+	id, err := fromModel(alias.ID.UUID())
 	if err != nil {
 		return model.Invalid("id", "malformed alias id")
 	}
 	return v.tenantCall(ctx, "create alias", orgID, true, func(q *storedb.Queries) error {
 		if err := q.ClaimInboxAddress(ctx, storedb.ClaimInboxAddressParams{
-			OrgID: org, DomainID: dom, LocalPart: a.LocalPart, OwnerKind: ownerAlias, OwnerID: id,
+			OrgID: org, DomainID: dom, LocalPart: alias.LocalPart, OwnerKind: ownerAlias, OwnerID: id,
 		}); err != nil {
 			return err
 		}
 		return q.CreateAlias(ctx, storedb.CreateAliasParams{
-			ID: id, OrgID: org, DomainID: dom, LocalPart: a.LocalPart, Targets: a.Targets, CreatedAt: a.CreatedAt,
+			ID: id, OrgID: org, DomainID: dom, LocalPart: alias.LocalPart, Targets: alias.Targets, CreatedAt: alias.CreatedAt,
 		})
 	})
 }
@@ -422,25 +422,25 @@ func (v *view) DeleteAlias(ctx context.Context, orgID model.OrgID, domainID mode
 }
 
 // CreateInboundRoute implements ports.InboxStore.
-func (v *view) CreateInboundRoute(ctx context.Context, orgID model.OrgID, r model.InboundRoute) error {
+func (v *view) CreateInboundRoute(ctx context.Context, orgID model.OrgID, route model.InboundRoute) error {
 	if err := v.scope(orgID); err != nil {
 		return err
 	}
-	if err := model.CheckInboundRoute(orgID, &r); err != nil {
+	if err := model.CheckInboundRoute(orgID, &route); err != nil {
 		return err
 	}
-	org, dom, err := domainKey(orgID, r.DomainID)
+	org, dom, err := domainKey(orgID, route.DomainID)
 	if err != nil {
 		return err
 	}
-	id, err := fromModel(r.ID.UUID())
+	id, err := fromModel(route.ID.UUID())
 	if err != nil {
 		return model.Invalid("id", "malformed route id")
 	}
 	return v.tenantCall(ctx, "create inbound route", orgID, true, func(q *storedb.Queries) error {
 		return q.CreateInboundRoute(ctx, storedb.CreateInboundRouteParams{
-			ID: id, OrgID: org, DomainID: dom, Pattern: r.Pattern, WebhookUrl: r.WebhookURL, StripReplies: r.StripReplies,
-			SecretEnc: r.SecretSealed, CreatedAt: r.CreatedAt,
+			ID: id, OrgID: org, DomainID: dom, Pattern: route.Pattern, WebhookUrl: route.WebhookURL, StripReplies: route.StripReplies,
+			SecretEnc: route.SecretSealed, CreatedAt: route.CreatedAt,
 		})
 	})
 }

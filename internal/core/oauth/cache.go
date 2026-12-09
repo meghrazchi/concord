@@ -60,7 +60,7 @@ func (c *cache) get(hash []byte, now time.Time) (model.Principal, string, bool) 
 	return e.p, e.resource, true
 }
 
-func (c *cache) put(hash []byte, p model.Principal, resource string, now, expires time.Time, gen uint64) {
+func (c *cache) put(hash []byte, principal model.Principal, resource string, now, expires time.Time, gen uint64) {
 	if !c.enabled() {
 		return
 	}
@@ -75,7 +75,7 @@ func (c *cache) put(hash []byte, p model.Principal, resource string, now, expire
 	if len(c.entries) >= c.size {
 		return
 	}
-	c.entries[string(hash)] = cacheEntry{p: p, resource: resource, expires: expires}
+	c.entries[string(hash)] = cacheEntry{p: principal, resource: resource, expires: expires}
 }
 
 // evict drops expired entries and, if the cache is still full, half of the

@@ -177,26 +177,26 @@ type content struct {
 }
 
 func newContent(meter metric.Meter, cfg ContentConfig, scorer ports.ContentScorer) (*content, error) {
-	c := &content{cfg: cfg.withDefaults(), scorer: scorer}
+	contentCheck := &content{cfg: cfg.withDefaults(), scorer: scorer}
 	var err error
-	if c.findings, err = meter.Int64Counter("concord_content_lint_findings_total",
+	if contentCheck.findings, err = meter.Int64Counter("concord_content_lint_findings_total",
 		metric.WithDescription("Content lint rules broken by messages at the content_lint gate, by rule.")); err != nil {
 		return nil, fmt.Errorf("policy: metrics: %w", err)
 	}
-	if c.verdicts, err = meter.Int64Counter("concord_content_lint_verdicts_total",
+	if contentCheck.verdicts, err = meter.Int64Counter("concord_content_lint_verdicts_total",
 		metric.WithDescription("Content lint verdicts at the content_lint gate, by verdict and trust tier.")); err != nil {
 		return nil, fmt.Errorf("policy: metrics: %w", err)
 	}
-	if c.spam, err = meter.Int64Counter("concord_content_spam_verdicts_total",
+	if contentCheck.spam, err = meter.Int64Counter("concord_content_spam_verdicts_total",
 		metric.WithDescription("External spam score verdicts at the spam_score gate, by verdict and trust tier.")); err != nil {
 		return nil, fmt.Errorf("policy: metrics: %w", err)
 	}
-	if c.latency, err = meter.Float64Histogram("concord_content_lint_duration_seconds",
+	if contentCheck.latency, err = meter.Float64Histogram("concord_content_lint_duration_seconds",
 		metric.WithDescription("Time to lint one message at the content_lint gate."), metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25)); err != nil {
 		return nil, fmt.Errorf("policy: metrics: %w", err)
 	}
-	return c, nil
+	return contentCheck, nil
 }
 
 // lint scores raw for tier.
@@ -270,20 +270,20 @@ type ContentLintGate struct {
 func (ContentLintGate) Name() string { return "content_lint" }
 
 // Check implements Gate.
-func (g ContentLintGate) Check(ctx context.Context, e *Evaluation) error {
-	tier := e.Organization.TrustTier
+func (g ContentLintGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	tier := evaluation.Organization.TrustTier
 	start := time.Now()
-	rep, err := g.c.lint(ctx, tier, e.Input.Content, e.Now)
+	rep, err := g.c.lint(ctx, tier, evaluation.Input.Content, evaluation.Now)
 	if err != nil {
 		return unavailable("content lint", err)
 	}
 	g.c.latency.Record(ctx, time.Since(start).Seconds())
-	for _, f := range rep.Findings {
-		g.c.findings.Add(ctx, 1, metric.WithAttributes(attribute.String("rule", string(f.Code))))
+	for _, finding := range rep.Findings {
+		g.c.findings.Add(ctx, 1, metric.WithAttributes(attribute.String("rule", string(finding.Code))))
 	}
 	g.c.verdicts.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("verdict", string(rep.Verdict)), attribute.String("tier", string(tier))))
-	e.contentRules = rep.Codes()
+	evaluation.contentRules = rep.Codes()
 	switch rep.Verdict {
 	case VerdictReject:
 		codes := strings.Join(rep.Codes(), ",")
@@ -295,7 +295,7 @@ func (g ContentLintGate) Check(ctx context.Context, e *Evaluation) error {
 			Metadata: map[string]string{"content_rules": codes, "content_score": formatScore(rep.Score)},
 		}
 	case VerdictWarn:
-		e.Warn(WarnContentLint)
+		evaluation.Warn(WarnContentLint)
 	case VerdictPass, VerdictUnavailable:
 	}
 	return nil
@@ -317,17 +317,17 @@ type SpamScoreGate struct {
 func (SpamScoreGate) Name() string { return "spam_score" }
 
 // Check implements Gate.
-func (g SpamScoreGate) Check(ctx context.Context, e *Evaluation) error {
-	tier := e.Organization.TrustTier
+func (g SpamScoreGate) Check(ctx context.Context, evaluation *Evaluation) error {
+	tier := evaluation.Organization.TrustTier
 	if !g.c.spamApplies(tier) {
 		return nil
 	}
-	res, err := g.c.score(ctx, tier, e.Input.Content)
+	res, err := g.c.score(ctx, tier, evaluation.Input.Content)
 	g.c.spam.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("verdict", string(res.Verdict)), attribute.String("tier", string(tier))))
 	switch {
 	case err != nil && established(tier):
-		e.Warn(WarnSpamScoreUnavailable)
+		evaluation.Warn(WarnSpamScoreUnavailable)
 		return nil
 	case errors.Is(err, model.ErrInvalid):
 		return reject(reason.MessageTooLarge, "messages of organizations on probation are spam-scored, "+
@@ -344,7 +344,7 @@ func (g SpamScoreGate) Check(ctx context.Context, e *Evaluation) error {
 			Metadata: map[string]string{"spam_score": formatScore(res.Score)},
 		}
 	case VerdictWarn:
-		e.Warn(WarnSpamScore)
+		evaluation.Warn(WarnSpamScore)
 	case VerdictPass, VerdictUnavailable:
 	}
 	return nil
@@ -358,19 +358,19 @@ func (g SpamScoreGate) Check(ctx context.Context, e *Evaluation) error {
 // organization; UNAVAILABLE when the organization cannot be read or ctx
 // ends.
 func (en *Engine) LintContent(ctx context.Context, org model.OrgID, raw []byte) (ContentReport, error) {
-	o, err := en.orgs.GetOrganization(ctx, org)
+	organization, err := en.orgs.GetOrganization(ctx, org)
 	switch {
 	case errors.Is(err, model.ErrNotFound):
 		return ContentReport{}, model.ErrUnauthenticated
 	case err != nil:
 		return ContentReport{}, unavailable("organization", err)
 	}
-	rep, err := en.content.lint(ctx, o.TrustTier, raw, en.clock.Now())
+	rep, err := en.content.lint(ctx, organization.TrustTier, raw, en.clock.Now())
 	if err != nil {
 		return ContentReport{}, unavailable("content lint", err)
 	}
-	if en.content.spamApplies(o.TrustTier) {
-		spam, err := en.content.score(ctx, o.TrustTier, raw)
+	if en.content.spamApplies(organization.TrustTier) {
+		spam, err := en.content.score(ctx, organization.TrustTier, raw)
 		if err != nil {
 			spam.Verdict = VerdictUnavailable // reported in the verdict, not returned
 		}

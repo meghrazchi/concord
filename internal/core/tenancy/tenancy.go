@@ -132,28 +132,28 @@ func ValidateSlug(slug string) error {
 // created. The organization is stored before the seed transaction (the
 // ports offer no compensating delete); with a preset key, a retry with the
 // same key and slug adopts an organization a failed seed left behind.
-func Bootstrap(ctx context.Context, d Deps, in BootstrapInput) (BootstrapResult, error) {
-	if d.Organizations == nil || d.Credentials == nil || d.Domains == nil || d.Tx == nil || d.IDs == nil ||
-		d.Clock == nil || d.Issuer == nil || d.Audit == nil {
+func Bootstrap(ctx context.Context, deps Deps, in BootstrapInput) (BootstrapResult, error) {
+	if deps.Organizations == nil || deps.Credentials == nil || deps.Domains == nil || deps.Tx == nil || deps.IDs == nil ||
+		deps.Clock == nil || deps.Issuer == nil || deps.Audit == nil {
 		return BootstrapResult{}, errors.New("tenancy: Organizations, Credentials, Domains, Tx, IDs, Clock, Issuer and Audit are required")
 	}
-	in, err := validate(d, in)
+	in, err := validate(deps, in)
 	if err != nil {
 		return BootstrapResult{}, err
 	}
 	if in.Key != nil {
-		existing, found, err := reuse(ctx, d, in)
+		existing, found, err := reuse(ctx, deps, in)
 		if err != nil || found {
 			return existing, err
 		}
 	}
-	org, err := createOrganization(ctx, d, in)
+	org, err := createOrganization(ctx, deps, in)
 	if err != nil {
 		return BootstrapResult{}, err
 	}
 	res := BootstrapResult{Organization: org}
-	err = d.Tx.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
-		return seed(ctx, d, tx, in, &res)
+	err = deps.Tx.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		return seed(ctx, deps, tx, in, &res)
 	})
 	if err != nil {
 		return BootstrapResult{}, err //nolint:wrapcheck // errors are wrapped inside the transaction
@@ -163,9 +163,9 @@ func Bootstrap(ctx context.Context, d Deps, in BootstrapInput) (BootstrapResult,
 
 // seed writes the admin credential, the optional domain and the audit event
 // of a new organization through tx.
-func seed(ctx context.Context, d Deps, tx ports.Stores, in BootstrapInput, res *BootstrapResult) error {
+func seed(ctx context.Context, deps Deps, tx ports.Stores, in BootstrapInput, res *BootstrapResult) error {
 	orgID := res.Organization.ID
-	cred, key, err := d.Issuer.Issue(ctx, tx, orgID, credential.IssueInput{
+	cred, key, err := deps.Issuer.Issue(ctx, tx, orgID, credential.IssueInput{
 		Name: "bootstrap admin", Kind: model.CredentialLive, Scopes: model.AllScopes(), Key: in.Key,
 	})
 	if err != nil {
@@ -173,19 +173,19 @@ func seed(ctx context.Context, d Deps, tx ports.Stores, in BootstrapInput, res *
 	}
 	res.Credential, res.Secret = cred, key.Reveal()
 	if in.ActiveDomain != "" {
-		dom, err := d.Provisioner.Provision(ctx, tx, orgID, in.ActiveDomain, model.DomainActive)
+		dom, err := deps.Provisioner.Provision(ctx, tx, orgID, in.ActiveDomain, model.DomainActive)
 		if err != nil {
 			return fmt.Errorf("tenancy: seed domain: %w", err)
 		}
 		res.Domain = &dom
 	}
-	if _, err := d.Audit.RecordSystem(ctx, tx.Audit, orgID, audit.Entry{Action: ActionBootstrap}); err != nil {
+	if _, err := deps.Audit.RecordSystem(ctx, tx.Audit, orgID, audit.Entry{Action: ActionBootstrap}); err != nil {
 		return fmt.Errorf("tenancy: %w", err)
 	}
 	return nil
 }
 
-func validate(d Deps, in BootstrapInput) (BootstrapInput, error) {
+func validate(deps Deps, in BootstrapInput) (BootstrapInput, error) {
 	if err := ValidateSlug(in.Slug); err != nil {
 		return BootstrapInput{}, err
 	}
@@ -206,10 +206,10 @@ func validate(d Deps, in BootstrapInput) (BootstrapInput, error) {
 		in.DailySendQuota = DefaultDailySendQuota
 	}
 	if in.ActiveDomain != "" {
-		if d.Provisioner == nil {
+		if deps.Provisioner == nil {
 			return BootstrapInput{}, errors.New("tenancy: a DomainProvisioner is required for an active domain")
 		}
-		name, err := d.Provisioner.CheckProvision(in.ActiveDomain)
+		name, err := deps.Provisioner.CheckProvision(in.ActiveDomain)
 		if err != nil {
 			return BootstrapInput{}, fmt.Errorf("tenancy: active domain: %w", err)
 		}
@@ -224,13 +224,13 @@ func validate(d Deps, in BootstrapInput) (BootstrapInput, error) {
 // seed domain is owned by another organization) can be retried: the retry
 // adopts the organization when it still has the same slug and no
 // credentials at all.
-func createOrganization(ctx context.Context, d Deps, in BootstrapInput) (model.Organization, error) {
+func createOrganization(ctx context.Context, deps Deps, in BootstrapInput) (model.Organization, error) {
 	var u model.UUID
 	if in.Key != nil {
 		u = seedOrgUUID(in.Key.KeyID())
 	} else {
 		var err error
-		if u, err = d.IDs.NewUUID(); err != nil {
+		if u, err = deps.IDs.NewUUID(); err != nil {
 			return model.Organization{}, fmt.Errorf("tenancy: new id: %w", err)
 		}
 	}
@@ -240,14 +240,14 @@ func createOrganization(ctx context.Context, d Deps, in BootstrapInput) (model.O
 		Name:           in.Name,
 		TrustTier:      model.TrustProbation,
 		DailySendQuota: in.DailySendQuota,
-		CreatedAt:      d.Clock.Now(),
+		CreatedAt:      deps.Clock.Now(),
 	}
-	err := d.Organizations.CreateOrganization(ctx, org)
+	err := deps.Organizations.CreateOrganization(ctx, org)
 	if err == nil {
 		return org, nil
 	}
 	if in.Key != nil && errors.Is(err, model.ErrConflict) {
-		if adopted, ok, aerr := adopt(ctx, d, org.ID, in.Slug); aerr != nil {
+		if adopted, ok, aerr := adopt(ctx, deps, org.ID, in.Slug); aerr != nil {
 			return model.Organization{}, aerr
 		} else if ok {
 			return adopted, nil
@@ -258,8 +258,8 @@ func createOrganization(ctx context.Context, d Deps, in BootstrapInput) (model.O
 
 // adopt returns the organization a failed seed with the same preset key left
 // behind: same derived ID, same slug and no credential, revoked or not.
-func adopt(ctx context.Context, d Deps, id model.OrgID, slug string) (model.Organization, bool, error) {
-	org, err := d.Organizations.GetOrganization(ctx, id)
+func adopt(ctx context.Context, deps Deps, id model.OrgID, slug string) (model.Organization, bool, error) {
+	org, err := deps.Organizations.GetOrganization(ctx, id)
 	if errors.Is(err, model.ErrNotFound) {
 		return model.Organization{}, false, nil
 	}
@@ -269,7 +269,7 @@ func adopt(ctx context.Context, d Deps, id model.OrgID, slug string) (model.Orga
 	if org.Slug != slug {
 		return model.Organization{}, false, nil
 	}
-	creds, err := d.Credentials.ListCredentials(ctx, id, true, model.PageRequest{Size: 1})
+	creds, err := deps.Credentials.ListCredentials(ctx, id, true, model.PageRequest{Size: 1})
 	if err != nil {
 		return model.Organization{}, false, fmt.Errorf("tenancy: seed organization credentials: %w", err)
 	}
@@ -288,24 +288,24 @@ func seedOrgUUID(keyID string) model.UUID {
 
 // reuse returns the existing seed when the preset key is already stored. The
 // key must authenticate and belong to an organization with the same slug.
-func reuse(ctx context.Context, d Deps, in BootstrapInput) (BootstrapResult, bool, error) {
-	if _, err := d.Credentials.GetCredentialByKeyID(ctx, in.Key.KeyID()); errors.Is(err, model.ErrNotFound) {
+func reuse(ctx context.Context, deps Deps, in BootstrapInput) (BootstrapResult, bool, error) {
+	if _, err := deps.Credentials.GetCredentialByKeyID(ctx, in.Key.KeyID()); errors.Is(err, model.ErrNotFound) {
 		return BootstrapResult{}, false, nil
 	} else if err != nil {
 		return BootstrapResult{}, false, fmt.Errorf("tenancy: find seed key: %w", err)
 	}
-	p, err := d.Issuer.Authenticate(ctx, in.Key.Reveal())
+	principal, err := deps.Issuer.Authenticate(ctx, in.Key.Reveal())
 	if err != nil {
 		return BootstrapResult{}, false, fmt.Errorf("tenancy: the seed key id is taken by another or revoked key: %w", model.ErrConflict)
 	}
-	org, err := d.Organizations.GetOrganization(ctx, p.OrgID)
+	org, err := deps.Organizations.GetOrganization(ctx, principal.OrgID)
 	if err != nil {
 		return BootstrapResult{}, false, fmt.Errorf("tenancy: seed organization: %w", err)
 	}
 	if org.Slug != in.Slug {
 		return BootstrapResult{}, false, fmt.Errorf("tenancy: the seed key belongs to organization %q: %w", org.Slug, model.ErrConflict)
 	}
-	cred, err := d.Credentials.GetCredential(ctx, org.ID, p.CredentialID)
+	cred, err := deps.Credentials.GetCredential(ctx, org.ID, principal.CredentialID)
 	if err != nil {
 		return BootstrapResult{}, false, fmt.Errorf("tenancy: seed credential: %w", err)
 	}
@@ -313,7 +313,7 @@ func reuse(ctx context.Context, d Deps, in BootstrapInput) (BootstrapResult, boo
 	if in.ActiveDomain == "" {
 		return res, true, nil
 	}
-	dom, err := d.Domains.GetDomainByName(ctx, org.ID, in.ActiveDomain)
+	dom, err := deps.Domains.GetDomainByName(ctx, org.ID, in.ActiveDomain)
 	if err == nil {
 		res.Domain = &dom
 		return res, true, nil
@@ -321,8 +321,8 @@ func reuse(ctx context.Context, d Deps, in BootstrapInput) (BootstrapResult, boo
 	if !errors.Is(err, model.ErrNotFound) {
 		return BootstrapResult{}, false, fmt.Errorf("tenancy: seed domain: %w", err)
 	}
-	err = d.Tx.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
-		dom, err := d.Provisioner.Provision(ctx, tx, org.ID, in.ActiveDomain, model.DomainActive)
+	err = deps.Tx.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+		dom, err := deps.Provisioner.Provision(ctx, tx, org.ID, in.ActiveDomain, model.DomainActive)
 		if err != nil {
 			return fmt.Errorf("tenancy: seed domain: %w", err)
 		}

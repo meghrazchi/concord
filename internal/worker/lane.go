@@ -209,7 +209,7 @@ func (ln *lane) pull(runCtx, callCtx context.Context, org string, cons jetstream
 	start, got, failed := time.Now(), 0, false
 	defer func() { ln.endPull(runCtx, org, want, got, failed, time.Since(start)) }()
 	if cons == nil {
-		c, err := ln.consumer(runCtx, org)
+		consumer, err := ln.consumer(runCtx, org)
 		if err != nil {
 			failed = true
 			if runCtx.Err() == nil {
@@ -218,9 +218,9 @@ func (ln *lane) pull(runCtx, callCtx context.Context, org string, cons jetstream
 			return
 		}
 		ln.mu.Lock()
-		ln.cons[org] = c
+		ln.cons[org] = consumer
 		ln.mu.Unlock()
-		cons = c
+		cons = consumer
 	}
 	batch, err := cons.FetchNoWait(want)
 	if err != nil {
@@ -258,18 +258,18 @@ const slowEmptyPull = 250 * time.Millisecond
 func (ln *lane) endPull(ctx context.Context, org string, want, got int, failed bool, took time.Duration) {
 	ln.release(org, want-got)
 	ln.mu.Lock()
-	if st, ok := ln.orgs[org]; ok {
-		st.fetching = false
+	if state, ok := ln.orgs[org]; ok {
+		state.fetching = false
 		switch {
 		case got > 0:
-			st.idle = 0
+			state.idle = 0
 		case !failed && took >= slowEmptyPull:
 			// At its ack-pending cap: skip it for a while, but keep it
 			// active (its entries come back after their delay).
-			st.hold = time.Now().Add(ln.holdOff())
+			state.hold = time.Now().Add(ln.holdOff())
 		default:
-			st.idle++
-			if st.idle >= idleRounds && st.inflight == 0 {
+			state.idle++
+			if state.idle >= idleRounds && state.inflight == 0 {
 				ln.drop(org)
 			}
 		}

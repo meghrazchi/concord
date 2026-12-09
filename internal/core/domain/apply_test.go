@@ -66,24 +66,24 @@ func FuzzMergeSPF(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		txt := strings.Split(raw, "\n")
-		m := MergeSPF(txt, inc)
-		switch m.Action {
+		merged := MergeSPF(txt, inc)
+		switch merged.Action {
 		case model.DNSApplyConflict:
-			if m.Value != "" || m.Reason == "" {
-				t.Fatalf("a conflict writes nothing and has a reason: %+v", m)
+			if merged.Value != "" || merged.Reason == "" {
+				t.Fatalf("a conflict writes nothing and has a reason: %+v", merged)
 			}
 			return
 		case model.DNSApplyUnchanged:
-			if m.Value != m.Previous {
-				t.Fatalf("unchanged keeps the record: %+v", m)
+			if merged.Value != merged.Previous {
+				t.Fatalf("unchanged keeps the record: %+v", merged)
 			}
 		case model.DNSApplyCreate, model.DNSApplyUpdate:
 		default:
-			t.Fatalf("unknown action %q", m.Action)
+			t.Fatalf("unknown action %q", merged.Action)
 		}
-		p, err := parseSPF(m.Value)
+		p, err := parseSPF(merged.Value)
 		if err != nil || !p.includes(inc) || p.passAll() {
-			t.Fatalf("result %q must parse, include the platform and not pass all", m.Value)
+			t.Fatalf("result %q must parse, include the platform and not pass all", merged.Value)
 		}
 		n := 0
 		for _, term := range p.terms {
@@ -91,15 +91,15 @@ func FuzzMergeSPF(f *testing.F) {
 				n++
 			}
 		}
-		if m.Action != model.DNSApplyUnchanged && n != 1 {
-			t.Fatalf("the include is added exactly once: %q", m.Value)
+		if merged.Action != model.DNSApplyUnchanged && n != 1 {
+			t.Fatalf("the include is added exactly once: %q", merged.Value)
 		}
-		if m.Action == model.DNSApplyUpdate {
-			got := strings.Fields(m.Value)
-			want := strings.Fields(m.Previous)
+		if merged.Action == model.DNSApplyUpdate {
+			got := strings.Fields(merged.Value)
+			want := strings.Fields(merged.Previous)
 			got = removeOnce(got, "include:"+inc)
 			if strings.Join(got, " ") != strings.Join(want, " ") {
-				t.Fatalf("the merge changed other terms: %q -> %q", m.Previous, m.Value)
+				t.Fatalf("the merge changed other terms: %q -> %q", merged.Previous, merged.Value)
 			}
 		}
 	})
@@ -116,31 +116,31 @@ func removeOnce(fields []string, f string) []string {
 
 func TestServiceMergeSPFCountsLookups(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.resolver.SetTXT(inc, "v=spf1 ip4:192.0.2.0/24 -all")
-	m := f.svc.MergeSPF(t.Context(), []string{"v=spf1 mx -all"})
-	require.Equal(t, model.DNSApplyUpdate, m.Action)
+	fixture := newFixture(t)
+	fixture.resolver.SetTXT(inc, "v=spf1 ip4:192.0.2.0/24 -all")
+	merged := fixture.svc.MergeSPF(t.Context(), []string{"v=spf1 mx -all"})
+	require.Equal(t, model.DNSApplyUpdate, merged.Action)
 
 	many := make([]string, 0, 10)
 	for i := range 10 {
 		many = append(many, "a:h"+string(rune('a'+i))+".example")
 	}
-	m = f.svc.MergeSPF(t.Context(), []string{"v=spf1 " + strings.Join(many, " ") + " -all"})
-	assert.Equal(t, model.DNSApplyConflict, m.Action)
-	assert.Equal(t, ReasonSPFTooMany, m.Reason)
+	merged = fixture.svc.MergeSPF(t.Context(), []string{"v=spf1 " + strings.Join(many, " ") + " -all"})
+	assert.Equal(t, model.DNSApplyConflict, merged.Action)
+	assert.Equal(t, ReasonSPFTooMany, merged.Reason)
 
-	f.resolver.SetTXT("broken.example", "v=spf1 -all")
-	f.resolver.SetError("broken.example", model.ErrUnavailable)
-	m = f.svc.MergeSPF(t.Context(), []string{"v=spf1 include:broken.example -all"})
-	assert.Equal(t, model.DNSApplyConflict, m.Action)
-	assert.Equal(t, ReasonSPFUnverifiable, m.Reason)
+	fixture.resolver.SetTXT("broken.example", "v=spf1 -all")
+	fixture.resolver.SetError("broken.example", model.ErrUnavailable)
+	merged = fixture.svc.MergeSPF(t.Context(), []string{"v=spf1 include:broken.example -all"})
+	assert.Equal(t, model.DNSApplyConflict, merged.Action)
+	assert.Equal(t, ReasonSPFUnverifiable, merged.Reason)
 
-	m = f.svc.MergeSPF(t.Context(), []string{"v=spf1 +all"})
-	assert.Equal(t, ReasonSPFPassAll, m.Reason, "conflicts are returned before counting")
+	merged = fixture.svc.MergeSPF(t.Context(), []string{"v=spf1 +all"})
+	assert.Equal(t, ReasonSPFPassAll, merged.Reason, "conflicts are returned before counting")
 
 	noResolver := newFixture(t, func(d *Deps) { d.Resolver = nil })
-	m = noResolver.svc.MergeSPF(t.Context(), nil)
-	assert.Equal(t, ReasonSPFUnverifiable, m.Reason, "without a resolver nothing is written")
+	merged = noResolver.svc.MergeSPF(t.Context(), nil)
+	assert.Equal(t, ReasonSPFUnverifiable, merged.Reason, "without a resolver nothing is written")
 }
 
 // zrec is a zone record helper.
@@ -164,10 +164,10 @@ func TestDiffEmptyZoneCreatesRequiredRecordsOnly(t *testing.T) {
 	f := newFixture(t)
 	f.resolver.SetTXT(inc, "v=spf1 -all")
 	_, plan := f.create(f.adminA, "acme.com")
-	d := f.svc.Diff(t.Context(), plan, nil, nil)
-	require.Len(t, d.Changes, len(plan))
-	assert.Empty(t, d.Delete)
-	for i, c := range d.Changes {
+	zoneDiff := f.svc.Diff(t.Context(), plan, nil, nil)
+	require.Len(t, zoneDiff.Changes, len(plan))
+	assert.Empty(t, zoneDiff.Delete)
+	for i, c := range zoneDiff.Changes {
 		assert.Equal(t, plan[i].Name, c.Record.Name, "plan order")
 		switch c.Record.Purpose {
 		case model.DNSMX, model.DNSMTASTS, model.DNSTLSRPT:
@@ -177,17 +177,17 @@ func TestDiffEmptyZoneCreatesRequiredRecordsOnly(t *testing.T) {
 			assert.Equal(t, model.DNSApplyCreate, c.Action, c.Record.Name)
 		}
 	}
-	for _, r := range d.Append {
+	for _, r := range zoneDiff.Append {
 		assert.Contains(t, []model.DNSRecordType{model.DNSTypeTXT, model.DNSTypeCNAME}, r.Type, "no MX is ever published")
 	}
 }
 
 func TestDiffAgainstExistingZone(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.resolver.SetTXT(inc, "v=spf1 -all")
-	f.resolver.SetTXT("_spf.google.com", "v=spf1 ip4:198.51.100.0/24 ~all")
-	dom, plan := f.create(f.adminA, "acme.com")
+	fixture := newFixture(t)
+	fixture.resolver.SetTXT(inc, "v=spf1 -all")
+	fixture.resolver.SetTXT("_spf.google.com", "v=spf1 ip4:198.51.100.0/24 ~all")
+	dom, plan := fixture.create(fixture.adminA, "acme.com")
 	var dkim []model.DNSRecord
 	for _, r := range plan {
 		if r.Purpose == model.DNSDKIM {
@@ -207,22 +207,22 @@ func TestDiffAgainstExistingZone(t *testing.T) {
 		zrec("BOUNCE.acme.com.", model.DNSTypeCNAME, "old-esp.example"),
 		zrec("_dmarc.acme.com", model.DNSTypeTXT, "v=DMARC1; p=reject; rua=mailto:x@acme.com"),
 	}
-	d := f.svc.Diff(t.Context(), plan, nil, zone)
+	zoneDiff := fixture.svc.Diff(t.Context(), plan, nil, zone)
 
-	spf := changeFor(t, d, model.DNSSPF, model.DNSTypeTXT)
+	spf := changeFor(t, zoneDiff, model.DNSSPF, model.DNSTypeTXT)
 	assert.Equal(t, model.DNSApplyUpdate, spf.Action)
 	assert.Equal(t, "v=spf1 include:_spf.google.com include:"+inc+" -all", spf.Record.Value)
 	assert.ElementsMatch(t, []string{"google-site-verification=keep", "v=spf1 include:_spf.google.com -all"}, spf.Previous)
 
-	own := changeFor(t, d, model.DNSOwnership, model.DNSTypeTXT)
+	own := changeFor(t, zoneDiff, model.DNSOwnership, model.DNSTypeTXT)
 	assert.Equal(t, model.DNSApplyUpdate, own.Action)
 	assert.Equal(t, "concord-verify="+dom.VerifyToken, own.Record.Value)
 
-	dmarc := changeFor(t, d, model.DNSDMARC, model.DNSTypeTXT)
+	dmarc := changeFor(t, zoneDiff, model.DNSDMARC, model.DNSTypeTXT)
 	assert.Equal(t, model.DNSApplyUnchanged, dmarc.Action, "a stricter customer policy is kept")
 	assert.Contains(t, dmarc.Record.Value, "p=reject")
 
-	rp := changeFor(t, d, model.DNSReturnPath, model.DNSTypeCNAME)
+	rp := changeFor(t, zoneDiff, model.DNSReturnPath, model.DNSTypeCNAME)
 	assert.Equal(t, model.DNSApplyUpdate, rp.Action)
 
 	assert.ElementsMatch(t, []model.ZoneRecord{
@@ -230,19 +230,19 @@ func TestDiffAgainstExistingZone(t *testing.T) {
 		zrec("_concord.acme.com", model.DNSTypeTXT, "concord-verify=stale"),
 		zrec(dkim[1].Name, model.DNSTypeTXT, "v=DKIM1; k=ed25519; p=old"),
 		zrec("BOUNCE.acme.com.", model.DNSTypeCNAME, "old-esp.example"),
-	}, d.Delete, "only Concord-owned values and the merged SPF record are deleted")
-	for _, r := range d.Append {
+	}, zoneDiff.Delete, "only Concord-owned values and the merged SPF record are deleted")
+	for _, r := range zoneDiff.Append {
 		assert.NotEqual(t, model.DNSTypeMX, r.Type)
 		assert.Equal(t, uint32(300), r.TTL, "appends reuse the TTL of the existing set when there is one")
 	}
-	assert.Len(t, d.Append, 4, "SPF, ownership, one DKIM key, return path")
+	assert.Len(t, zoneDiff.Append, 4, "SPF, ownership, one DKIM key, return path")
 }
 
 func TestDiffConflicts(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.resolver.SetTXT(inc, "v=spf1 -all")
-	_, plan := f.create(f.adminA, "acme.com")
+	fixture := newFixture(t)
+	fixture.resolver.SetTXT(inc, "v=spf1 -all")
+	_, plan := fixture.create(fixture.adminA, "acme.com")
 	cases := []struct {
 		name    string
 		zone    []model.ZoneRecord
@@ -258,9 +258,9 @@ func TestDiffConflicts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := f.svc.Diff(t.Context(), plan, nil, tc.zone)
+			zoneDiff := fixture.svc.Diff(t.Context(), plan, nil, tc.zone)
 			var found bool
-			for _, c := range d.Changes {
+			for _, c := range zoneDiff.Changes {
 				if c.Record.Purpose == tc.purpose {
 					found = true
 					assert.Equal(t, model.DNSApplyConflict, c.Action)
@@ -269,7 +269,7 @@ func TestDiffConflicts(t *testing.T) {
 				}
 			}
 			assert.True(t, found)
-			assert.Empty(t, d.Delete, "a conflict never deletes")
+			assert.Empty(t, zoneDiff.Delete, "a conflict never deletes")
 		})
 	}
 }
@@ -290,18 +290,18 @@ func TestDiffIsIdempotent(t *testing.T) {
 	}
 }
 
-func applyDiff(zone []model.ZoneRecord, d ZoneDiff) []model.ZoneRecord {
+func applyDiff(zone []model.ZoneRecord, zoneDiff ZoneDiff) []model.ZoneRecord {
 	var out []model.ZoneRecord
 	for _, r := range zone {
 		deleted := false
-		for _, del := range d.Delete {
+		for _, del := range zoneDiff.Delete {
 			deleted = deleted || r == del
 		}
 		if !deleted {
 			out = append(out, r)
 		}
 	}
-	return append(out, d.Append...)
+	return append(out, zoneDiff.Append...)
 }
 
 // FuzzDiffNeverDeletesForeignRecords builds arbitrary zones around a real
@@ -310,9 +310,9 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 	f.Add("acme.com|TXT|v=spf1 -all\n_concord.acme.com|TXT|concord-verify=x\nbounce.acme.com|CNAME|e.example")
 	f.Add("acme.com|TXT|v=spf1 include:a.example ~all\nacme.com|TXT|keep\n_dmarc.acme.com|TXT|v=DMARC1; p=none")
 	f.Add("x.acme.com|A|192.0.2.1\nacme.com|MX|mx.example")
-	fx := newFixture(f)
-	fx.resolver.SetTXT(inc, "v=spf1 -all")
-	_, plan := fx.create(fx.adminA, "acme.com")
+	fixture := newFixture(f)
+	fixture.resolver.SetTXT(inc, "v=spf1 -all")
+	_, plan := fixture.create(fixture.adminA, "acme.com")
 	selectors := map[string]bool{}
 	for _, r := range plan {
 		if r.Purpose == model.DNSDKIM {
@@ -335,15 +335,15 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 			}
 			zone = append(zone, zrec(parts[0], model.DNSRecordType(strings.ToUpper(parts[1])), parts[2]))
 		}
-		d := fx.svc.Diff(t.Context(), plan, withdraw, zone)
-		if len(d.Changes) != len(plan) {
+		zoneDiff := fixture.svc.Diff(t.Context(), plan, withdraw, zone)
+		if len(zoneDiff.Changes) != len(plan) {
 			t.Fatalf("one change per plan record")
 		}
 		spfDeletes := 0
-		for _, del := range d.Delete {
+		for _, del := range zoneDiff.Delete {
 			name := strings.ToLower(strings.TrimSuffix(del.Name, "."))
 			switch {
-			case name == "acme.com" && del.Type == model.DNSTypeTXT && isSPF(del.Value):
+			case name == "acme.com" && del.Type == model.DNSTypeTXT && hasSPFVersion(del.Value):
 				spfDeletes++
 			case name == "_concord.acme.com" && del.Type == model.DNSTypeTXT && strings.HasPrefix(strings.ToLower(strings.TrimSpace(del.Value)), verifyPrefix):
 			case selectors[name] && del.Type == model.DNSTypeTXT:
@@ -362,7 +362,7 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 		if spfDeletes > 1 {
 			t.Fatalf("deleted %d SPF records", spfDeletes)
 		}
-		for _, a := range d.Append {
+		for _, a := range zoneDiff.Append {
 			if a.Type == model.DNSTypeMX {
 				t.Fatalf("appended an MX record")
 			}
@@ -372,9 +372,9 @@ func FuzzDiffNeverDeletesForeignRecords(f *testing.F) {
 
 func TestDiffWithdrawsOnlyErasedKeyRecords(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.resolver.SetTXT(inc, "v=spf1 -all")
-	_, plan := f.create(f.adminA, "acme.com")
+	fixture := newFixture(t)
+	fixture.resolver.SetTXT(inc, "v=spf1 -all")
+	_, plan := fixture.create(fixture.adminA, "acme.com")
 	var live model.DNSRecord
 	for _, r := range plan {
 		if r.Purpose == model.DNSDKIM {
@@ -406,7 +406,7 @@ func TestDiffWithdrawsOnlyErasedKeyRecords(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := f.svc.Diff(t.Context(), plan, tc.withdraw, zone)
+			d := fixture.svc.Diff(t.Context(), plan, tc.withdraw, zone)
 			assert.Len(t, d.Changes, len(plan), "withdrawn records add no change rows")
 			assert.ElementsMatch(t, tc.want, d.Delete)
 		})

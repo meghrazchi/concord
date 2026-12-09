@@ -81,10 +81,10 @@ func (s *Server) serve() {
 	}
 }
 
-func (s *Server) handle(c net.Conn) {
-	defer func() { _ = c.Close() }() //nolint:gosec // test server: the client sees any failure
-	r := bufio.NewReader(c)
-	cmd, err := r.ReadString(0)
+func (s *Server) handle(conn net.Conn) {
+	defer func() { _ = conn.Close() }() //nolint:gosec // test server: the client sees any failure
+	reader := bufio.NewReader(conn)
+	cmd, err := reader.ReadString(0)
 	if err != nil {
 		return
 	}
@@ -93,19 +93,19 @@ func (s *Server) handle(c net.Conn) {
 	s.mu.Unlock()
 	switch cmd {
 	case "zPING\x00":
-		reply(c, "PONG\x00")
+		reply(conn, "PONG\x00")
 	case "zINSTREAM\x00":
 		var content bytes.Buffer
 		for {
 			var hdr [4]byte
-			if _, err := io.ReadFull(r, hdr[:]); err != nil {
+			if _, err := io.ReadFull(reader, hdr[:]); err != nil {
 				return
 			}
 			n := binary.BigEndian.Uint32(hdr[:])
 			if n == 0 {
 				break
 			}
-			if _, err := io.CopyN(&content, r, int64(n)); err != nil {
+			if _, err := io.CopyN(&content, reader, int64(n)); err != nil {
 				return
 			}
 		}
@@ -114,13 +114,13 @@ func (s *Server) handle(c net.Conn) {
 		s.mu.Unlock()
 		switch {
 		case mode == Hang:
-			_, _ = io.Copy(io.Discard, r) //nolint:errcheck,gosec // hangs until the client gives up
+			_, _ = io.Copy(io.Discard, reader) //nolint:errcheck,gosec // hangs until the client gives up
 		case mode == Error:
-			reply(c, "INSTREAM size limit exceeded. ERROR\x00")
+			reply(conn, "INSTREAM size limit exceeded. ERROR\x00")
 		case bytes.Contains(content.Bytes(), []byte(EICAR)):
-			reply(c, "stream: Eicar-Test-Signature FOUND\x00")
+			reply(conn, "stream: Eicar-Test-Signature FOUND\x00")
 		default:
-			reply(c, "stream: OK\x00")
+			reply(conn, "stream: OK\x00")
 		}
 	}
 }

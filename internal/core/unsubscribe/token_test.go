@@ -36,18 +36,18 @@ func codec(tb testing.TB, secrets ...[]byte) *unsubscribe.Codec {
 
 func TestRoundTrip(t *testing.T) {
 	t.Parallel()
-	c := codec(t, secretA)
+	tokenCodec := codec(t, secretA)
 	org, msg := ids(t, 3)
 	for _, tc := range []unsubscribe.Token{
 		{OrgID: org, MessageID: msg, Recipient: 0, Stream: model.StreamMarketing},
 		{OrgID: org, MessageID: msg, Recipient: 255, Stream: model.StreamTransactional},
 		{OrgID: org, MessageID: msg, Recipient: 49, Stream: model.StreamMarketing},
 	} {
-		tok, err := c.Encode(tc)
+		tok, err := tokenCodec.Encode(tc)
 		require.NoError(t, err)
 		assert.Len(t, tok, unsubscribe.TokenLen)
 		assert.NotContains(t, tok, "=")
-		got, err := c.Decode(tok)
+		got, err := tokenCodec.Decode(tok)
 		require.NoError(t, err)
 		assert.Equal(t, tc, got)
 	}
@@ -58,26 +58,26 @@ func TestTokenIsDeterministicAndOpaque(t *testing.T) {
 	c := codec(t, secretA)
 	org, msg := ids(t, 9)
 	tok := unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: 1, Stream: model.StreamMarketing}
-	a, err := c.Encode(tok)
+	first, err := c.Encode(tok)
 	require.NoError(t, err)
-	b, err := c.Encode(tok)
+	second, err := c.Encode(tok)
 	require.NoError(t, err)
-	assert.Equal(t, a, b, "the same recipient always gets the same token")
+	assert.Equal(t, first, second, "the same recipient always gets the same token")
 
 	tok.Recipient = 2
 	other, err := c.Encode(tok)
 	require.NoError(t, err)
-	assert.NotEqual(t, a, other)
+	assert.NotEqual(t, first, other)
 
 	// The IDs are encrypted: neither the organization nor the message
 	// appears in the token in any common encoding.
 	orgU, _ := org.UUID()
 	msgU, _ := msg.UUID()
 	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.RawStdEncoding} {
-		assert.NotContains(t, a, enc.EncodeToString(orgU[:8]))
-		assert.NotContains(t, a, enc.EncodeToString(msgU[:8]))
+		assert.NotContains(t, first, enc.EncodeToString(orgU[:8]))
+		assert.NotContains(t, first, enc.EncodeToString(msgU[:8]))
 	}
-	assert.NotContains(t, a, strings.TrimPrefix(string(org), "org_"))
+	assert.NotContains(t, first, strings.TrimPrefix(string(org), "org_"))
 }
 
 func TestRotation(t *testing.T) {
@@ -105,9 +105,9 @@ func TestRotation(t *testing.T) {
 
 func TestTamperedTokensAreRejected(t *testing.T) {
 	t.Parallel()
-	c := codec(t, secretA)
+	tokenCodec := codec(t, secretA)
 	org, msg := ids(t, 7)
-	tok, err := c.Encode(unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: 3, Stream: model.StreamMarketing})
+	tok, err := tokenCodec.Encode(unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: 3, Stream: model.StreamMarketing})
 	require.NoError(t, err)
 	raw, err := base64.RawURLEncoding.DecodeString(tok)
 	require.NoError(t, err)
@@ -115,7 +115,7 @@ func TestTamperedTokensAreRejected(t *testing.T) {
 		for _, bit := range []byte{0x01, 0x80} {
 			mut := append([]byte(nil), raw...)
 			mut[i] ^= bit
-			_, err := c.Decode(base64.RawURLEncoding.EncodeToString(mut))
+			_, err := tokenCodec.Decode(base64.RawURLEncoding.EncodeToString(mut))
 			require.ErrorIs(t, err, unsubscribe.ErrInvalid, "byte %d bit %#x", i, bit)
 			require.ErrorIs(t, err, model.ErrInvalid)
 		}
@@ -128,14 +128,14 @@ func TestTamperedTokensAreRejected(t *testing.T) {
 		"alphabet":  tok[:len(tok)-1] + "+",
 		"random":    base64.RawURLEncoding.EncodeToString(randomBytes(t, 63)),
 	} {
-		_, err := c.Decode(s)
+		_, err := tokenCodec.Decode(s)
 		require.ErrorIs(t, err, unsubscribe.ErrInvalid, name)
 	}
 	// Non-canonical trailing bits decode to the same bytes in lax decoders;
 	// the strict decoder refuses them, so every token has one spelling.
 	last := tok[len(tok)-1]
 	alt := strings.IndexByte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", last) ^ 1
-	_, err = c.Decode(tok[:len(tok)-1] + string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[alt]))
+	_, err = tokenCodec.Decode(tok[:len(tok)-1] + string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[alt]))
 	require.ErrorIs(t, err, unsubscribe.ErrInvalid)
 }
 
@@ -182,9 +182,9 @@ func TestNewValidation(t *testing.T) {
 }
 
 func FuzzDecode(f *testing.F) {
-	c := codec(f, secretA, secretB)
+	tokenCodec := codec(f, secretA, secretB)
 	org, msg := ids(f, 5)
-	good, err := c.Encode(unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: 7, Stream: model.StreamMarketing})
+	good, err := tokenCodec.Encode(unsubscribe.Token{OrgID: org, MessageID: msg, Recipient: 7, Stream: model.StreamMarketing})
 	require.NoError(f, err)
 	f.Add(good, []byte{}, byte(0), true)
 	f.Add(good[:10], []byte{1, 2}, byte(9), false)
@@ -193,8 +193,8 @@ func FuzzDecode(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in string, seed []byte, idx byte, mkt bool) {
 		// Invariant 1: whatever decodes re-encodes to the same token (one
 		// spelling per token, nothing accepted that the codec did not seal).
-		if tok, err := c.Decode(in); err == nil {
-			again, err := c.Encode(tok)
+		if tok, err := tokenCodec.Decode(in); err == nil {
+			again, err := tokenCodec.Encode(tok)
 			require.NoError(t, err)
 			require.Equal(t, in, again)
 		} else {
@@ -209,9 +209,9 @@ func FuzzDecode(f *testing.F) {
 			stream = model.StreamMarketing
 		}
 		want := unsubscribe.Token{OrgID: model.NewOrgID(o), MessageID: model.NewMessageID(m), Recipient: int(idx), Stream: stream}
-		s, err := c.Encode(want)
+		s, err := tokenCodec.Encode(want)
 		require.NoError(t, err)
-		got, err := c.Decode(s)
+		got, err := tokenCodec.Decode(s)
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	})

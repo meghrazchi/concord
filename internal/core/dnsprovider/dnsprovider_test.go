@@ -40,32 +40,32 @@ func TestProviders(t *testing.T) {
 
 func TestConnectGetListDelete(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	c := f.connect(f.adminA, f.domA, secretToken)
+	env := newFixture(t)
+	c := env.connect(env.adminA, env.domA, secretToken)
 	assert.Equal(t, "acme.com", c.Zone)
 	assert.Equal(t, memory.Name, c.Provider)
 	assert.Equal(t, model.DNSConnectionActive, c.Status)
 	assert.NotContains(t, string(c.CredentialsSealed), secretToken, "credentials are sealed")
 
-	got, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	got, err := env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
 	assert.Equal(t, c.ID, got.ID)
 
-	page, err := f.svc.List(t.Context(), f.adminA, model.PageRequest{})
+	page, err := env.svc.List(t.Context(), env.adminA, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 
-	_, err = f.svc.Connect(t.Context(), f.adminA, ConnectInput{
-		DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
+	_, err = env.svc.Connect(t.Context(), env.adminA, ConnectInput{
+		DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
 	})
 	require.ErrorIs(t, err, model.ErrConflict, "one connection per domain")
 
-	require.NoError(t, f.svc.Delete(t.Context(), f.adminA, string(f.domA.ID), "del-1"))
-	_, err = f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	require.NoError(t, env.svc.Delete(t.Context(), env.adminA, string(env.domA.ID), "del-1"))
+	_, err = env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.ErrorIs(t, err, model.ErrNotFound)
-	require.ErrorIs(t, f.svc.Delete(t.Context(), f.adminA, string(f.domA.ID), ""), model.ErrNotFound)
+	require.ErrorIs(t, env.svc.Delete(t.Context(), env.adminA, string(env.domA.ID), ""), model.ErrNotFound)
 
-	events, err := f.stores.Audit.ListAudit(t.Context(), f.orgA, model.PageRequest{})
+	events, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.PageRequest{})
 	require.NoError(t, err)
 	actions := make([]string, 0, len(events.Items))
 	for _, e := range events.Items {
@@ -77,29 +77,29 @@ func TestConnectGetListDelete(t *testing.T) {
 
 func TestConnectZone(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	sub := f.createDomain(f.adminA, "mail.acme.com")
-	c, err := f.svc.Connect(t.Context(), f.adminA, ConnectInput{
+	env := newFixture(t)
+	sub := env.createDomain(env.adminA, "mail.acme.com")
+	connection, err := env.svc.Connect(t.Context(), env.adminA, ConnectInput{
 		DomainID: string(sub.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "acme.com", c.Zone, "the default zone is the registrable domain")
+	assert.Equal(t, "acme.com", connection.Zone, "the default zone is the registrable domain")
 
-	f.zones.AddZone("mail.acme.com", secretToken)
-	other := f.createDomain(f.adminA, "news.acme.com")
-	_, err = f.svc.Connect(t.Context(), f.adminA, ConnectInput{
+	env.zones.AddZone("mail.acme.com", secretToken)
+	other := env.createDomain(env.adminA, "news.acme.com")
+	_, err = env.svc.Connect(t.Context(), env.adminA, ConnectInput{
 		DomainID: string(other.ID), Provider: memory.Name, Zone: "mail.acme.com", Credentials: map[string]string{"api_token": secretToken},
 	})
 	require.ErrorIs(t, err, model.ErrInvalid, "the zone must contain the domain")
-	_, err = f.svc.Connect(t.Context(), f.adminA, ConnectInput{
+	_, err = env.svc.Connect(t.Context(), env.adminA, ConnectInput{
 		DomainID: string(other.ID), Provider: memory.Name, Zone: "com", Credentials: map[string]string{"api_token": secretToken},
 	})
 	require.ErrorIs(t, err, model.ErrInvalid, "a public suffix is never a zone")
-	c, err = f.svc.Connect(t.Context(), f.adminA, ConnectInput{
+	connection, err = env.svc.Connect(t.Context(), env.adminA, ConnectInput{
 		DomainID: string(other.ID), Provider: memory.Name, Zone: " ACME.com. ", Credentials: map[string]string{"api_token": secretToken},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "acme.com", c.Zone)
+	assert.Equal(t, "acme.com", connection.Zone)
 
 	assert.Equal(t, "localhost", must(zoneFor("localhost", "")), "names without a public suffix are their own zone")
 }
@@ -113,7 +113,7 @@ func must(s string, err error) string {
 
 func TestConnectRefusals(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	env := newFixture(t)
 	good := map[string]string{"api_token": secretToken}
 	cases := []struct {
 		name string
@@ -121,24 +121,24 @@ func TestConnectRefusals(t *testing.T) {
 		in   ConnectInput
 		want error
 	}{
-		{"no principal", model.Principal{}, ConnectInput{DomainID: string(f.domA.ID)}, model.ErrUnauthenticated},
-		{"read scope only", model.Principal{OrgID: f.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}, ConnectInput{DomainID: string(f.domA.ID)}, model.ErrPermissionDenied},
-		{"bad domain id", f.adminA, ConnectInput{DomainID: "nope", Provider: memory.Name, Credentials: good}, model.ErrInvalid},
-		{"other tenant's domain", f.adminB, ConnectInput{DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: good}, model.ErrNotFound},
-		{"bound to another domain", model.Principal{OrgID: f.orgA, DomainID: f.domB.ID, Scopes: model.AllScopes()}, ConnectInput{DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: good}, model.ErrNotFound},
-		{"bad key", f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: good, IdempotencyKey: "\x00"}, model.ErrInvalid},
-		{"bad provider name", f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: "Cloud Flare", Credentials: good}, model.ErrInvalid},
-		{"unknown provider", f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: "route53", Credentials: good}, model.ErrInvalid},
-		{"missing token", f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: memory.Name}, model.ErrInvalid},
+		{"no principal", model.Principal{}, ConnectInput{DomainID: string(env.domA.ID)}, model.ErrUnauthenticated},
+		{"read scope only", model.Principal{OrgID: env.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}, ConnectInput{DomainID: string(env.domA.ID)}, model.ErrPermissionDenied},
+		{"bad domain id", env.adminA, ConnectInput{DomainID: "nope", Provider: memory.Name, Credentials: good}, model.ErrInvalid},
+		{"other tenant's domain", env.adminB, ConnectInput{DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: good}, model.ErrNotFound},
+		{"bound to another domain", model.Principal{OrgID: env.orgA, DomainID: env.domB.ID, Scopes: model.AllScopes()}, ConnectInput{DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: good}, model.ErrNotFound},
+		{"bad key", env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: good, IdempotencyKey: "\x00"}, model.ErrInvalid},
+		{"bad provider name", env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: "Cloud Flare", Credentials: good}, model.ErrInvalid},
+		{"unknown provider", env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: "route53", Credentials: good}, model.ErrInvalid},
+		{"missing token", env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: memory.Name}, model.ErrInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := f.svc.Connect(t.Context(), tc.p, tc.in)
+			_, err := env.svc.Connect(t.Context(), tc.p, tc.in)
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
-	page, err := f.svc.List(t.Context(), f.adminA, model.PageRequest{})
+	page, err := env.svc.List(t.Context(), env.adminA, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, page.Items, "nothing was stored")
 }
@@ -152,95 +152,95 @@ func rejection(t *testing.T, err error) *model.RejectionError {
 
 func TestConnectChecksCredentialsWithTheProvider(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	_, err := f.svc.Connect(t.Context(), f.adminA, ConnectInput{
-		DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": "wrong-" + secretToken},
+	env := newFixture(t)
+	_, err := env.svc.Connect(t.Context(), env.adminA, ConnectInput{
+		DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": "wrong-" + secretToken},
 	})
 	rej := rejection(t, err)
 	assert.Equal(t, reason.InvalidArgument, rej.Reason)
 	assert.Equal(t, string(model.DNSErrAuth), rej.Metadata[MetadataErrorCode])
 
-	f.zones.Fail(model.DNSErrRateLimited)
-	_, err = f.svc.Connect(t.Context(), f.adminA, ConnectInput{
-		DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
+	env.zones.Fail(model.DNSErrRateLimited)
+	_, err = env.svc.Connect(t.Context(), env.adminA, ConnectInput{
+		DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
 	})
 	rej = rejection(t, err)
 	assert.Equal(t, reason.RateLimited, rej.Reason)
 	assert.Equal(t, "60", rej.Metadata["retry_after"])
-	f.zones.Fail("")
+	env.zones.Fail("")
 
-	other := f.createDomain(f.adminA, "acme.org")
-	_, err = f.svc.Connect(t.Context(), f.adminA, ConnectInput{
+	other := env.createDomain(env.adminA, "acme.org")
+	_, err = env.svc.Connect(t.Context(), env.adminA, ConnectInput{
 		DomainID: string(other.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
 	})
 	assert.Equal(t, string(model.DNSErrZoneNotFound), rejection(t, err).Metadata[MetadataErrorCode])
 
-	page, err := f.svc.List(t.Context(), f.adminA, model.PageRequest{})
+	page, err := env.svc.List(t.Context(), env.adminA, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)
 }
 
 func TestConnectIsIdempotent(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	env := newFixture(t)
 	in := ConnectInput{
-		DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
+		DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken},
 		IdempotencyKey: "connect-1",
 	}
-	first, err := f.svc.Connect(t.Context(), f.adminA, in)
+	first, err := env.svc.Connect(t.Context(), env.adminA, in)
 	require.NoError(t, err)
-	again, err := f.svc.Connect(t.Context(), f.adminA, in)
+	again, err := env.svc.Connect(t.Context(), env.adminA, in)
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, again.ID)
 
 	in.Credentials = map[string]string{"api_token": secretToken + "x"}
-	f.zones.AddZone("acme.com", secretToken+"x")
-	_, err = f.svc.Connect(t.Context(), f.adminA, in)
+	env.zones.AddZone("acme.com", secretToken+"x")
+	_, err = env.svc.Connect(t.Context(), env.adminA, in)
 	require.ErrorIs(t, err, model.ErrIdempotencyConflict, "other credentials are another request")
 
 	// A replay after the connection was replaced does not return the new one.
-	require.NoError(t, f.svc.Delete(t.Context(), f.adminA, string(f.domA.ID), ""))
-	f.zones.AddZone("acme.com", secretToken)
-	f.connect(f.adminA, f.domA, secretToken)
+	require.NoError(t, env.svc.Delete(t.Context(), env.adminA, string(env.domA.ID), ""))
+	env.zones.AddZone("acme.com", secretToken)
+	env.connect(env.adminA, env.domA, secretToken)
 	in.Credentials = map[string]string{"api_token": secretToken}
-	_, err = f.svc.Connect(t.Context(), f.adminA, in)
+	_, err = env.svc.Connect(t.Context(), env.adminA, in)
 	require.ErrorIs(t, err, model.ErrNotFound)
 }
 
 func TestGetListScopesAndIsolation(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.connect(f.adminA, f.domA, secretToken)
-	f.connect(f.adminB, f.domB, secretToken+"-b")
+	env := newFixture(t)
+	env.connect(env.adminA, env.domA, secretToken)
+	env.connect(env.adminB, env.domB, secretToken+"-b")
 
-	_, err := f.svc.Get(t.Context(), f.adminB, string(f.domA.ID))
+	_, err := env.svc.Get(t.Context(), env.adminB, string(env.domA.ID))
 	require.ErrorIs(t, err, model.ErrNotFound)
-	require.ErrorIs(t, f.svc.Delete(t.Context(), f.adminB, string(f.domA.ID), ""), model.ErrNotFound)
-	_, err = f.svc.Apply(t.Context(), f.adminB, ApplyInput{DomainID: string(f.domA.ID)})
+	require.ErrorIs(t, env.svc.Delete(t.Context(), env.adminB, string(env.domA.ID), ""), model.ErrNotFound)
+	_, err = env.svc.Apply(t.Context(), env.adminB, ApplyInput{DomainID: string(env.domA.ID)})
 	require.ErrorIs(t, err, model.ErrNotFound)
-	pageB, err := f.svc.List(t.Context(), f.adminB, model.PageRequest{})
+	pageB, err := env.svc.List(t.Context(), env.adminB, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, pageB.Items, 1)
-	assert.Equal(t, f.domB.ID, pageB.Items[0].DomainID)
+	assert.Equal(t, env.domB.ID, pageB.Items[0].DomainID)
 
-	_, err = f.svc.Get(t.Context(), model.Principal{OrgID: f.orgA}, string(f.domA.ID))
+	_, err = env.svc.Get(t.Context(), model.Principal{OrgID: env.orgA}, string(env.domA.ID))
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	_, err = f.svc.Get(t.Context(), f.adminA, "bad")
+	_, err = env.svc.Get(t.Context(), env.adminA, "bad")
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.List(t.Context(), model.Principal{}, model.PageRequest{})
+	_, err = env.svc.List(t.Context(), model.Principal{}, model.PageRequest{})
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
-	require.ErrorIs(t, f.svc.Delete(t.Context(), model.Principal{OrgID: f.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}, string(f.domA.ID), ""), model.ErrPermissionDenied)
-	require.ErrorIs(t, f.svc.Delete(t.Context(), f.adminA, "bad", ""), model.ErrInvalid)
-	require.ErrorIs(t, f.svc.Delete(t.Context(), f.adminA, string(f.domA.ID), "\x00"), model.ErrInvalid)
+	require.ErrorIs(t, env.svc.Delete(t.Context(), model.Principal{OrgID: env.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}, string(env.domA.ID), ""), model.ErrPermissionDenied)
+	require.ErrorIs(t, env.svc.Delete(t.Context(), env.adminA, "bad", ""), model.ErrInvalid)
+	require.ErrorIs(t, env.svc.Delete(t.Context(), env.adminA, string(env.domA.ID), "\x00"), model.ErrInvalid)
 
-	bound := model.Principal{OrgID: f.orgA, DomainID: f.domA.ID, Scopes: model.AllScopes()}
-	page, err := f.svc.List(t.Context(), bound, model.PageRequest{})
+	bound := model.Principal{OrgID: env.orgA, DomainID: env.domA.ID, Scopes: model.AllScopes()}
+	page, err := env.svc.List(t.Context(), bound, model.PageRequest{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
-	_, err = f.svc.List(t.Context(), bound, model.PageRequest{Cursor: "x"})
+	_, err = env.svc.List(t.Context(), bound, model.PageRequest{Cursor: "x"})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	other := f.createDomain(f.adminA, "acme.net")
-	page, err = f.svc.List(t.Context(), model.Principal{OrgID: f.orgA, DomainID: other.ID, Scopes: model.AllScopes()}, model.PageRequest{})
+	other := env.createDomain(env.adminA, "acme.net")
+	page, err = env.svc.List(t.Context(), model.Principal{OrgID: env.orgA, DomainID: other.ID, Scopes: model.AllScopes()}, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)
 }
@@ -269,23 +269,23 @@ func TestApplyDryRunWritesNothing(t *testing.T) {
 
 func TestApplyPublishesAndIsIdempotent(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	env := newFixture(t)
 	keep := []model.ZoneRecord{
 		{Name: "acme.com", Type: model.DNSTypeTXT, Value: "google-site-verification=keep", TTL: 300},
 		{Name: "acme.com", Type: model.DNSTypeMX, Value: "mx.google.example", Priority: 10, TTL: 300},
 		{Name: "www.acme.com", Type: model.DNSTypeCNAME, Value: "acme.example", TTL: 300},
 	}
-	f.zones.AddZone("acme.com", secretToken, slices.Concat(keep, []model.ZoneRecord{{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300}})...)
-	f.connect(f.adminA, f.domA, secretToken)
-	f.clock.Advance(time.Minute)
+	env.zones.AddZone("acme.com", secretToken, slices.Concat(keep, []model.ZoneRecord{{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300}})...)
+	env.connect(env.adminA, env.domA, secretToken)
+	env.clock.Advance(time.Minute)
 
-	res, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID), IdempotencyKey: "apply-1"})
+	res, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID), IdempotencyKey: "apply-1"})
 	require.NoError(t, err)
 	assert.False(t, res.DryRun)
-	assert.Equal(t, f.clock.Now(), res.Connection.LastAppliedAt)
+	assert.Equal(t, env.clock.Now(), res.Connection.LastAppliedAt)
 	assert.NotEmpty(t, res.Checks, "a real apply verifies")
 
-	zone := f.zones.Records("acme.com")
+	zone := env.zones.Records("acme.com")
 	for _, k := range keep {
 		assert.Contains(t, zone, k, "records outside the plan are kept")
 	}
@@ -298,31 +298,31 @@ func TestApplyPublishesAndIsIdempotent(t *testing.T) {
 	}
 	assert.Equal(t, []string{"v=spf1 mx include:spf.concord.example -all"}, spf)
 
-	again, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	again, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	require.NoError(t, err)
 	for _, c := range again.Changes {
 		assert.Contains(t, []model.DNSApplyAction{model.DNSApplyUnchanged, model.DNSApplySkip}, c.Action, c.Record.Name)
 	}
-	assert.Equal(t, zone, f.zones.Records("acme.com"))
+	assert.Equal(t, zone, env.zones.Records("acme.com"))
 }
 
 func TestApplyConflictsAreNotForced(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	env := newFixture(t)
 	two := []model.ZoneRecord{
 		{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 -all", TTL: 300},
 		{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300},
 	}
-	f.zones.AddZone("acme.com", secretToken, two...)
-	f.connect(f.adminA, f.domA, secretToken)
-	res, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	env.zones.AddZone("acme.com", secretToken, two...)
+	env.connect(env.adminA, env.domA, secretToken)
+	res, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	require.NoError(t, err)
 	for _, c := range res.Changes {
 		if c.Record.Purpose == model.DNSSPF {
 			assert.Equal(t, model.DNSApplyConflict, c.Action)
 		}
 	}
-	zone := f.zones.Records("acme.com")
+	zone := env.zones.Records("acme.com")
 	for _, r := range two {
 		assert.Contains(t, zone, r)
 	}
@@ -330,68 +330,68 @@ func TestApplyConflictsAreNotForced(t *testing.T) {
 
 func TestApplyFailuresAreRecordedByCode(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.connect(f.adminA, f.domA, secretToken)
+	env := newFixture(t)
+	env.connect(env.adminA, env.domA, secretToken)
 
-	f.zones.Fail(model.DNSErrUnavailable)
-	_, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID), DryRun: true})
+	env.zones.Fail(model.DNSErrUnavailable)
+	_, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID), DryRun: true})
 	assert.Equal(t, reason.Unavailable, rejection(t, err).Reason)
-	c, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	connection, err := env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
-	assert.Equal(t, model.DNSConnectionFailing, c.Status)
-	assert.Equal(t, model.DNSErrUnavailable, c.LastErrorCode)
+	assert.Equal(t, model.DNSConnectionFailing, connection.Status)
+	assert.Equal(t, model.DNSErrUnavailable, connection.LastErrorCode)
 
-	f.zones.Fail("")
-	res, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID), DryRun: true})
+	env.zones.Fail("")
+	res, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID), DryRun: true})
 	require.NoError(t, err)
 	assert.Equal(t, model.DNSConnectionActive, res.Connection.Status, "a successful dry run heals the status")
 
-	f.zones.FailWrites(model.DNSErrRejected)
-	_, err = f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	env.zones.FailWrites(model.DNSErrRejected)
+	_, err = env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	assert.Equal(t, string(model.DNSErrRejected), rejection(t, err).Metadata[MetadataErrorCode])
-	c, err = f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	connection, err = env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
-	assert.Equal(t, model.DNSErrRejected, c.LastErrorCode)
-	assert.True(t, c.LastAppliedAt.IsZero())
+	assert.Equal(t, model.DNSErrRejected, connection.LastErrorCode)
+	assert.True(t, connection.LastAppliedAt.IsZero())
 }
 
 func TestApplyRestoresDeletedRecordsWhenAppendFails(t *testing.T) {
 	t.Parallel()
 	wrapped := &failingAppends{code: model.DNSErrUnavailable, fails: 1}
-	f := newFixture(t, func(d *Deps) { wrapped.DNSProviders = d.Providers; d.Providers = wrapped })
+	env := newFixture(t, func(d *Deps) { wrapped.DNSProviders = d.Providers; d.Providers = wrapped })
 	orig := model.ZoneRecord{Name: "acme.com", Type: model.DNSTypeTXT, Value: "v=spf1 include:_spf.acme.example -all", TTL: 300}
-	f.resolver.SetTXT("_spf.acme.example", "v=spf1 ip4:198.51.100.0/24 -all")
-	f.zones.AddZone("acme.com", secretToken, orig)
-	f.connect(f.adminA, f.domA, secretToken)
-	_, err := f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	env.resolver.SetTXT("_spf.acme.example", "v=spf1 ip4:198.51.100.0/24 -all")
+	env.zones.AddZone("acme.com", secretToken, orig)
+	env.connect(env.adminA, env.domA, secretToken)
+	_, err := env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	require.Error(t, err)
-	assert.Equal(t, []model.ZoneRecord{orig}, f.zones.Records("acme.com"), "the customer's SPF record is put back")
+	assert.Equal(t, []model.ZoneRecord{orig}, env.zones.Records("acme.com"), "the customer's SPF record is put back")
 
 	wrapped.fails = 2
-	_, err = f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	_, err = env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	assert.Equal(t, string(model.DNSErrPartial), rejection(t, err).Metadata[MetadataErrorCode])
-	assert.Contains(t, f.logs.String(), "undoing a partial change failed")
-	assert.Empty(t, f.zones.Records("acme.com"), "the failed restore is reported, not hidden")
+	assert.Contains(t, env.logs.String(), "undoing a partial change failed")
+	assert.Empty(t, env.zones.Records("acme.com"), "the failed restore is reported, not hidden")
 }
 
 func TestApplyRefusals(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	_, err := f.svc.Apply(t.Context(), model.Principal{OrgID: f.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}, ApplyInput{DomainID: string(f.domA.ID)})
+	env := newFixture(t)
+	_, err := env.svc.Apply(t.Context(), model.Principal{OrgID: env.orgA, Scopes: []model.Scope{model.ScopeDNSRead}}, ApplyInput{DomainID: string(env.domA.ID)})
 	require.ErrorIs(t, err, model.ErrPermissionDenied)
-	_, err = f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: "x"})
+	_, err = env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: "x"})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID), IdempotencyKey: "\x00"})
+	_, err = env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID), IdempotencyKey: "\x00"})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	_, err = f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	_, err = env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	require.ErrorIs(t, err, model.ErrNotFound, "no connection")
 
-	f.connect(f.adminA, f.domA, secretToken)
+	env.connect(env.adminA, env.domA, secretToken)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = f.svc.Apply(ctx, f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	_, err = env.svc.Apply(ctx, env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	require.ErrorIs(t, err, context.Canceled)
-	c, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	c, err := env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
 	assert.Equal(t, model.DNSConnectionActive, c.Status, "the caller's cancellation is not a provider failure")
 }
@@ -405,27 +405,27 @@ func (disabledProviders) Open(string, map[string]string) (ports.DNSZoneClient, e
 
 func TestApplyWithStoredCredentialsThatNoLongerOpen(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.connect(f.adminA, f.domA, secretToken)
+	env := newFixture(t)
+	env.connect(env.adminA, env.domA, secretToken)
 	disabled, err := New(Deps{
-		Connections: f.stores.DNSConnections, Domains: f.domains, Providers: disabledProviders{f.zones}, Tx: f.svc.d.Tx,
-		Idempotency: f.stores.Idempotency, Keys: f.keys, IDs: f.ids, Clock: f.clock, Audit: f.svc.d.Audit,
+		Connections: env.stores.DNSConnections, Domains: env.domains, Providers: disabledProviders{env.zones}, Tx: env.svc.d.Tx,
+		Idempotency: env.stores.Idempotency, Keys: env.keys, IDs: env.ids, Clock: env.clock, Audit: env.svc.d.Audit,
 	})
 	require.NoError(t, err)
-	_, err = disabled.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)})
+	_, err = disabled.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)})
 	assert.Equal(t, reason.InvalidArgument, rejection(t, err).Reason)
 
 	// Sealed credentials moved to another connection do not open.
-	c, err := f.svc.Get(t.Context(), f.adminA, string(f.domA.ID))
+	c, err := env.svc.Get(t.Context(), env.adminA, string(env.domA.ID))
 	require.NoError(t, err)
-	c.ID = model.NewDNSConnectionID(must2(f.ids.NewUUID()))
-	_, err = f.svc.open(t.Context(), c)
+	c.ID = model.NewDNSConnectionID(must2(env.ids.NewUUID()))
+	_, err = env.svc.open(t.Context(), c)
 	require.ErrorIs(t, err, model.ErrInvalid)
 
-	sealed, err := f.keys.Encrypt(t.Context(), []byte("not json"), model.DNSCredentialsAAD(c.OrgID, c.ID, c.Provider))
+	sealed, err := env.keys.Encrypt(t.Context(), []byte("not json"), model.DNSCredentialsAAD(c.OrgID, c.ID, c.Provider))
 	require.NoError(t, err)
 	c.CredentialsSealed = sealed
-	_, err = f.svc.open(t.Context(), c)
+	_, err = env.svc.open(t.Context(), c)
 	require.Error(t, err)
 }
 
@@ -438,23 +438,23 @@ func must2(u model.UUID, err error) model.UUID {
 
 func TestProviderFailureMapping(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	env := newFixture(t)
 	for _, code := range []model.DNSProviderErrorCode{
 		model.DNSErrAuth, model.DNSErrZoneNotFound, model.DNSErrRejected, model.DNSErrRateLimited, model.DNSErrTimeout, model.DNSErrUnavailable,
 		model.DNSErrIncomplete, model.DNSErrPartial,
 	} {
 		require.True(t, code.Valid(), code)
 		require.Contains(t, providerMessages, code, "every code has a caller message")
-		err := f.svc.providerFailure(t.Context(), f.orgA, f.domA.ID, "test", fmt.Errorf("wrapped: %w", &model.DNSProviderError{Code: code}))
+		err := env.svc.providerFailure(t.Context(), env.orgA, env.domA.ID, "test", fmt.Errorf("wrapped: %w", &model.DNSProviderError{Code: code}))
 		rej := rejection(t, err)
 		assert.Equal(t, string(code), rej.Metadata[MetadataErrorCode])
 		assert.Equal(t, code.Temporary(), rej.Reason.Info().Retryable, code)
 	}
 	assert.Equal(t, providerMessages[model.DNSErrUnavailable].msg, providerRejection("weird").Message)
-	err := f.svc.providerFailure(t.Context(), f.orgA, f.domA.ID, "test", errors.New("raw provider text "+secretToken))
+	err := env.svc.providerFailure(t.Context(), env.orgA, env.domA.ID, "test", errors.New("raw provider text "+secretToken))
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.NotContains(t, err.Error(), secretToken)
-	err = f.svc.providerFailure(t.Context(), f.orgA, f.domA.ID, "test", model.Invalid("records", "outside the zone"))
+	err = env.svc.providerFailure(t.Context(), env.orgA, env.domA.ID, "test", model.Invalid("records", "outside the zone"))
 	require.ErrorIs(t, err, model.ErrInvalid)
 }
 
@@ -462,7 +462,7 @@ func TestProviderFailureMapping(t *testing.T) {
 // checks that the token never reaches logs, errors or results.
 func TestCredentialsNeverLeak(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
+	env := newFixture(t)
 	var seen []string
 	note := func(v any, err error) {
 		seen = append(seen, fmt.Sprintf("%+v", v))
@@ -471,25 +471,25 @@ func TestCredentialsNeverLeak(t *testing.T) {
 		}
 	}
 	creds := map[string]string{"api_token": secretToken}
-	note(f.svc.Connect(t.Context(), f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken + "-wrong"}}))
-	note(f.svc.Connect(t.Context(), f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken, "extra_" + secretToken: secretToken}}))
-	note(f.svc.Connect(t.Context(), f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: "nope", Credentials: creds}))
-	note(f.svc.Connect(t.Context(), f.adminA, ConnectInput{DomainID: string(f.domA.ID), Provider: memory.Name, Credentials: creds}))
-	note(f.svc.Get(t.Context(), f.adminA, string(f.domA.ID)))
-	note(f.svc.List(t.Context(), f.adminA, model.PageRequest{}))
-	note(f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID), DryRun: true}))
-	note(f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)}))
-	f.zones.Fail(model.DNSErrAuth)
-	note(f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)}))
-	f.zones.Fail("")
-	f.zones.FailWrites(model.DNSErrRejected)
-	f.zones.AddZone("acme.com", secretToken)
-	note(f.svc.Apply(t.Context(), f.adminA, ApplyInput{DomainID: string(f.domA.ID)}))
+	note(env.svc.Connect(t.Context(), env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken + "-wrong"}}))
+	note(env.svc.Connect(t.Context(), env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: map[string]string{"api_token": secretToken, "extra_" + secretToken: secretToken}}))
+	note(env.svc.Connect(t.Context(), env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: "nope", Credentials: creds}))
+	note(env.svc.Connect(t.Context(), env.adminA, ConnectInput{DomainID: string(env.domA.ID), Provider: memory.Name, Credentials: creds}))
+	note(env.svc.Get(t.Context(), env.adminA, string(env.domA.ID)))
+	note(env.svc.List(t.Context(), env.adminA, model.PageRequest{}))
+	note(env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID), DryRun: true}))
+	note(env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)}))
+	env.zones.Fail(model.DNSErrAuth)
+	note(env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)}))
+	env.zones.Fail("")
+	env.zones.FailWrites(model.DNSErrRejected)
+	env.zones.AddZone("acme.com", secretToken)
+	note(env.svc.Apply(t.Context(), env.adminA, ApplyInput{DomainID: string(env.domA.ID)}))
 
-	events, err := f.stores.Audit.ListAudit(t.Context(), f.orgA, model.PageRequest{})
+	events, err := env.stores.Audit.ListAudit(t.Context(), env.orgA, model.PageRequest{})
 	note(events, err)
-	seen = append(seen, f.logs.String())
-	require.NotEmpty(t, f.logs.String(), "failures were logged")
+	seen = append(seen, env.logs.String())
+	require.NotEmpty(t, env.logs.String(), "failures were logged")
 	for _, s := range seen {
 		assert.NotContains(t, s, secretToken)
 	}

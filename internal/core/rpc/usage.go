@@ -40,18 +40,18 @@ func (h *UsageHandler) GetUsage(ctx context.Context, req *connect.Request[corev1
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	m := req.Msg
-	r, err := h.uc.Get(ctx, p, usage.Query{
+	report, err := h.uc.Get(ctx, p, usage.Query{
 		StartDate: m.GetStartDate(), EndDate: m.GetEndDate(), Stream: identStreamFromProto(m.GetStream()),
 	})
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	out := &corev1.GetUsageResponse{
-		StartDate: usage.FormatDay(r.From), EndDate: usage.FormatDay(r.To),
-		Days: make([]*corev1.UsageDay, len(r.Days)), Totals: usageCounters(r.Totals),
+		StartDate: usage.FormatDay(report.From), EndDate: usage.FormatDay(report.To),
+		Days: make([]*corev1.UsageDay, len(report.Days)), Totals: usageCounters(report.Totals),
 	}
-	for i := range r.Days {
-		d := &r.Days[i]
+	for i := range report.Days {
+		d := &report.Days[i]
 		out.Days[i] = &corev1.UsageDay{
 			Date: usage.FormatDay(d.Day), Stream: identStreamToProto(d.Stream), Counters: usageCounters(d.Counters),
 		}

@@ -31,16 +31,16 @@ func offline(t *testing.T, timeout time.Duration) *blobpg.Store {
 
 func orgID(t *testing.T) model.OrgID {
 	t.Helper()
-	u, err := model.NewUUIDv7(time.Now(), rand.Reader)
+	uuid, err := model.NewUUIDv7(time.Now(), rand.Reader)
 	require.NoError(t, err)
-	return model.NewOrgID(u)
+	return model.NewOrgID(uuid)
 }
 
 // TestValidationNeedsNoDatabase checks that invalid arguments are refused
 // before any query.
 func TestValidationNeedsNoDatabase(t *testing.T) {
 	t.Parallel()
-	s := offline(t, 0)
+	store := offline(t, 0)
 	org := orgID(t)
 	ctx := t.Context()
 
@@ -62,7 +62,7 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 	for name, tc := range putCases {
 		t.Run("put "+name, func(t *testing.T) {
 			t.Parallel()
-			n, err := s.Put(ctx, tc.org, tc.key, strings.NewReader(tc.body), tc.maxBytes)
+			n, err := store.Put(ctx, tc.org, tc.key, strings.NewReader(tc.body), tc.maxBytes)
 			require.ErrorIs(t, err, tc.want)
 			assert.Zero(t, n)
 			assert.NotContains(t, err.Error(), "secret-pw")
@@ -70,7 +70,7 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 	}
 
 	boom := errors.New("boom")
-	_, err := s.Put(ctx, org, "k", iotest.ErrReader(boom), 10)
+	_, err := store.Put(ctx, org, "k", iotest.ErrReader(boom), 10)
 	require.ErrorIs(t, err, boom, "a failing reader stores nothing")
 
 	lookupCases := map[string]struct {
@@ -86,23 +86,23 @@ func TestValidationNeedsNoDatabase(t *testing.T) {
 	for name, tc := range lookupCases {
 		t.Run("lookup "+name, func(t *testing.T) {
 			t.Parallel()
-			rc, err := s.Get(ctx, tc.org, tc.key)
+			rc, err := store.Get(ctx, tc.org, tc.key)
 			require.ErrorIs(t, err, tc.want)
 			assert.Nil(t, rc)
-			require.ErrorIs(t, s.Delete(ctx, tc.org, tc.key), tc.want)
+			require.ErrorIs(t, store.Delete(ctx, tc.org, tc.key), tc.want)
 		})
 	}
 }
 
 func TestCanceledContext(t *testing.T) {
 	t.Parallel()
-	s := offline(t, time.Second)
+	store := offline(t, time.Second)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	org := orgID(t)
-	_, err := s.Put(ctx, org, "k", strings.NewReader("x"), 10)
+	_, err := store.Put(ctx, org, "k", strings.NewReader("x"), 10)
 	require.ErrorIs(t, err, context.Canceled)
-	_, err = s.Get(ctx, org, "k")
+	_, err = store.Get(ctx, org, "k")
 	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorIs(t, s.Delete(ctx, org, "k"), context.Canceled)
+	require.ErrorIs(t, store.Delete(ctx, org, "k"), context.Canceled)
 }

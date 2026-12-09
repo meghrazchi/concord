@@ -239,32 +239,32 @@ func TestParseEnhanced(t *testing.T) {
 func TestLockoutUnit(t *testing.T) {
 	t.Parallel()
 	clk := clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	l := NewLockout(clk, 2, time.Minute, 2)
+	lockout := NewLockout(clk, 2, time.Minute, 2)
 
-	assert.False(t, l.Locked("a"))
-	assert.False(t, l.Fail("a"))
-	assert.True(t, l.Fail("a"))
-	assert.True(t, l.Fail("a"), "extra failures keep it locked")
-	assert.True(t, l.Locked("a"))
+	assert.False(t, lockout.Locked("a"))
+	assert.False(t, lockout.Fail("a"))
+	assert.True(t, lockout.Fail("a"))
+	assert.True(t, lockout.Fail("a"), "extra failures keep it locked")
+	assert.True(t, lockout.Locked("a"))
 
-	l.Fail("b")
-	l.Fail("c") // capacity 2: the least recently failing client ("a") is evicted
-	assert.Equal(t, 2, l.Len())
-	assert.False(t, l.Locked("a"))
+	lockout.Fail("b")
+	lockout.Fail("c") // capacity 2: the least recently failing client ("a") is evicted
+	assert.Equal(t, 2, lockout.Len())
+	assert.False(t, lockout.Locked("a"))
 
-	l.Fail("b") // b becomes most recent; c is now the tail
-	l.Fail("d") // evicts c
-	assert.Equal(t, 2, l.Len())
-	assert.True(t, l.Locked("b"))
+	lockout.Fail("b") // b becomes most recent; c is now the tail
+	lockout.Fail("d") // evicts c
+	assert.Equal(t, 2, lockout.Len())
+	assert.True(t, lockout.Locked("b"))
 
 	clk.Advance(time.Minute)
-	assert.False(t, l.Locked("b"), "failures expire after the window")
-	assert.Equal(t, 1, l.Len())
+	assert.False(t, lockout.Locked("b"), "failures expire after the window")
+	assert.Equal(t, 1, lockout.Len())
 	clk.Advance(time.Minute)
-	l.Fail("e")
-	assert.Equal(t, 2, l.Len(), "expired entries are dropped on access only")
-	assert.False(t, l.Locked("d"))
-	assert.Equal(t, 1, l.Len())
+	lockout.Fail("e")
+	assert.Equal(t, 2, lockout.Len(), "expired entries are dropped on access only")
+	assert.False(t, lockout.Locked("d"))
+	assert.Equal(t, 1, lockout.Len())
 
 	def := NewLockout(nil, 0, 0, 0)
 	for range 4 {
@@ -275,28 +275,28 @@ func TestLockoutUnit(t *testing.T) {
 
 func TestLockoutReserve(t *testing.T) {
 	t.Parallel()
-	l := NewLockout(clock.NewManual(time.Unix(0, 0)), 5, time.Hour, 10)
+	lockout := NewLockout(clock.NewManual(time.Unix(0, 0)), 5, time.Hour, 10)
 	// A burst of parallel attempts never exceeds the limit.
 	var allowed atomic.Int64
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			if l.Reserve("ip") {
+			if lockout.Reserve("ip") {
 				allowed.Add(1)
 			}
 		})
 	}
 	wg.Wait()
 	assert.Equal(t, int64(5), allowed.Load())
-	assert.True(t, l.Locked("ip"))
+	assert.True(t, lockout.Locked("ip"))
 
 	// Release takes an attempt back; releasing the last one forgets the key.
-	l.Release("ip")
-	assert.False(t, l.Locked("ip"))
-	assert.True(t, l.Reserve("other"))
-	l.Release("other")
-	l.Release("other")
-	assert.Equal(t, 1, l.Len())
+	lockout.Release("ip")
+	assert.False(t, lockout.Locked("ip"))
+	assert.True(t, lockout.Reserve("other"))
+	lockout.Release("other")
+	lockout.Release("other")
+	assert.Equal(t, 1, lockout.Len())
 }
 
 func TestLockoutUnlinkMiddle(t *testing.T) {
@@ -402,21 +402,21 @@ func TestSessionGuards(t *testing.T) {
 func TestLoginServer(t *testing.T) {
 	t.Parallel()
 	var gotUser, gotPass string
-	l := &loginServer{authenticate: func(u, p string) error { gotUser, gotPass = u, p; return nil }}
-	ch, done, err := l.Next(nil)
+	login := &loginServer{authenticate: func(u, p string) error { gotUser, gotPass = u, p; return nil }}
+	challenge, done, err := login.Next(nil)
 	require.NoError(t, err)
 	assert.False(t, done)
-	assert.Equal(t, "Username:", string(ch))
-	ch, done, err = l.Next([]byte("user"))
+	assert.Equal(t, "Username:", string(challenge))
+	challenge, done, err = login.Next([]byte("user"))
 	require.NoError(t, err)
 	assert.False(t, done)
-	assert.Equal(t, "Password:", string(ch))
-	_, done, err = l.Next([]byte("pass"))
+	assert.Equal(t, "Password:", string(challenge))
+	_, done, err = login.Next([]byte("pass"))
 	require.NoError(t, err)
 	assert.True(t, done)
 	assert.Equal(t, "user", gotUser)
 	assert.Equal(t, "pass", gotPass)
-	_, _, err = l.Next([]byte("more"))
+	_, _, err = login.Next([]byte("more"))
 	require.ErrorIs(t, err, errAuthSyntax)
 }
 
@@ -460,28 +460,28 @@ func TestLimitListener(t *testing.T) {
 			inner, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 			require.NoError(t, err)
 			var open, rejected atomic.Int64
-			tr := newConnTracker(testLimits(tt.maxConns, tt.perIP), func(d int64) { open.Add(d) }, func() { rejected.Add(1) })
-			l := newLimitListener(inner, tr, tt.implicitTLS)
-			t.Cleanup(func() { _ = l.Close() })
+			tracker := newConnTracker(testLimits(tt.maxConns, tt.perIP), func(d int64) { open.Add(d) }, func() { rejected.Add(1) })
+			listener := newLimitListener(inner, tracker, tt.implicitTLS)
+			t.Cleanup(func() { _ = listener.Close() })
 
-			var d net.Dialer
-			c1, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
+			var dialer net.Dialer
+			clientConn, err := dialer.DialContext(t.Context(), "tcp", inner.Addr().String())
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = c1.Close() })
-			s1, err := l.Accept()
+			t.Cleanup(func() { _ = clientConn.Close() })
+			serverConn, err := listener.Accept()
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), open.Load())
-			assert.NotNil(t, trackedOf(s1))
-			assert.Nil(t, trackedOf(c1), "untracked connections are not tracked")
+			assert.NotNil(t, trackedOf(serverConn))
+			assert.Nil(t, trackedOf(clientConn), "untracked connections are not tracked")
 
 			// Over the limit: answered and closed, and Accept moves on to
 			// the next connection, which fits once s1 is gone.
-			c2, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
+			c2, err := dialer.DialContext(t.Context(), "tcp", inner.Addr().String())
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = c2.Close() })
 			accepted := make(chan net.Conn, 1)
 			go func() {
-				c, err := l.Accept()
+				c, err := listener.Accept()
 				assert.NoError(t, err)
 				accepted <- c
 			}()
@@ -491,11 +491,11 @@ func TestLimitListener(t *testing.T) {
 			assert.Equal(t, tt.wantReply, string(got))
 			assert.Equal(t, int64(1), rejected.Load())
 
-			require.NoError(t, s1.Close())
-			_ = s1.Close() // closing twice frees the slot once
-			assert.Empty(t, tr.sem)
-			assert.Zero(t, tr.perIP.len())
-			c3, err := d.DialContext(t.Context(), "tcp", inner.Addr().String())
+			require.NoError(t, serverConn.Close())
+			_ = serverConn.Close() // closing twice frees the slot once
+			assert.Empty(t, tracker.sem)
+			assert.Zero(t, tracker.perIP.len())
+			c3, err := dialer.DialContext(t.Context(), "tcp", inner.Addr().String())
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = c3.Close() })
 			s3 := <-accepted
@@ -504,10 +504,10 @@ func TestLimitListener(t *testing.T) {
 			assert.Zero(t, open.Load())
 
 			// A closed inner listener fails Accept.
-			require.NoError(t, l.Close())
-			_, err = l.Accept()
+			require.NoError(t, listener.Close())
+			_, err = listener.Accept()
 			require.Error(t, err)
-			assert.Empty(t, tr.sem)
+			assert.Empty(t, tracker.sem)
 		})
 	}
 }
@@ -522,32 +522,32 @@ func TestHostOf(t *testing.T) {
 func TestTrackedConnDeadlines(t *testing.T) {
 	t.Parallel()
 	rec := &deadlineRecorder{}
-	tr := newConnTracker(trackerLimits{maxConns: 1, maxPerIP: 1, authDeadline: time.Minute, maxPreAuthCommands: 2}, func(int64) {}, func() {})
+	tracker := newConnTracker(trackerLimits{maxConns: 1, maxPerIP: 1, authDeadline: time.Minute, maxPreAuthCommands: 2}, func(int64) {}, func() {})
 	accepted := time.Now().Round(0)
-	c := &trackedConn{Conn: rec, t: tr, acceptedAt: accepted}
+	conn := &trackedConn{Conn: rec, t: tracker, acceptedAt: accepted}
 	far := accepted.Add(time.Hour)
 
-	require.NoError(t, c.SetReadDeadline(far))
+	require.NoError(t, conn.SetReadDeadline(far))
 	assert.Equal(t, accepted.Add(time.Minute), rec.last, "before AUTH the auth deadline caps reads")
-	require.NoError(t, c.SetReadDeadline(far))
-	require.NoError(t, c.SetReadDeadline(far))
+	require.NoError(t, conn.SetReadDeadline(far))
+	require.NoError(t, conn.SetReadDeadline(far))
 	assert.Equal(t, pastDeadline, rec.last, "the pre-AUTH command budget is spent")
 
-	c.setAuthenticated(true)
-	require.NoError(t, c.SetReadDeadline(far))
+	conn.setAuthenticated(true)
+	require.NoError(t, conn.SetReadDeadline(far))
 	assert.Equal(t, far, rec.last, "after AUTH the caller's deadline applies")
 
 	until := accepted.Add(10 * time.Minute)
-	c.beginData(until)
-	require.NoError(t, c.SetReadDeadline(far))
+	conn.beginData(until)
+	require.NoError(t, conn.SetReadDeadline(far))
 	assert.Equal(t, until, rec.last, "DATA never runs past its absolute deadline")
-	c.kick()
+	conn.kick()
 	assert.Equal(t, until, rec.last, "a DATA transfer is not kicked")
-	tr.draining.Store(true)
-	require.NoError(t, c.SetReadDeadline(far))
+	tracker.draining.Store(true)
+	require.NoError(t, conn.SetReadDeadline(far))
 	assert.Equal(t, until, rec.last, "nor expired while draining")
-	c.endData(until)
-	require.NoError(t, c.SetReadDeadline(far))
+	conn.endData(until)
+	require.NoError(t, conn.SetReadDeadline(far))
 	assert.Equal(t, pastDeadline, rec.last, "idle connections expire while draining")
 }
 
@@ -630,40 +630,40 @@ func TestCertReloader(t *testing.T) {
 	dir := t.TempDir()
 	certFile, keyFile := writeCert(t, dir, "one.test")
 	clk := clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	r, err := NewCertReloader(certFile, keyFile, clk, time.Minute, nil)
+	reloader, err := NewCertReloader(certFile, keyFile, clk, time.Minute, nil)
 	require.NoError(t, err)
-	c, err := r.GetCertificate(nil)
+	cert, err := reloader.GetCertificate(nil)
 	require.NoError(t, err)
-	assert.Equal(t, "one.test", leafName(t, c))
+	assert.Equal(t, "one.test", leafName(t, cert))
 
 	// Renewed files are picked up after the interval.
 	writeCert(t, dir, "two.test")
 	future := time.Now().Add(time.Hour)
 	require.NoError(t, os.Chtimes(certFile, future, future))
-	c, err = r.GetCertificate(nil)
+	cert, err = reloader.GetCertificate(nil)
 	require.NoError(t, err)
-	assert.Equal(t, "one.test", leafName(t, c), "not before the interval")
+	assert.Equal(t, "one.test", leafName(t, cert), "not before the interval")
 	clk.Advance(time.Minute)
-	c, err = r.GetCertificate(nil)
+	cert, err = reloader.GetCertificate(nil)
 	require.NoError(t, err)
-	assert.Equal(t, "two.test", leafName(t, c))
+	assert.Equal(t, "two.test", leafName(t, cert))
 
 	// A broken renewal keeps the previous certificate.
 	require.NoError(t, os.WriteFile(certFile, []byte("not pem"), 0o600))
 	clk.Advance(time.Minute)
-	c, err = r.GetCertificate(nil)
+	cert, err = reloader.GetCertificate(nil)
 	require.NoError(t, err)
-	assert.Equal(t, "two.test", leafName(t, c))
+	assert.Equal(t, "two.test", leafName(t, cert))
 
 	// So does a missing file.
 	require.NoError(t, os.Remove(keyFile))
 	clk.Advance(time.Minute)
-	c, err = r.GetCertificate(nil)
+	cert, err = reloader.GetCertificate(nil)
 	require.NoError(t, err)
-	assert.Equal(t, "two.test", leafName(t, c))
+	assert.Equal(t, "two.test", leafName(t, cert))
 	require.NoError(t, os.Remove(certFile))
 	clk.Advance(time.Minute)
-	_, err = r.GetCertificate(nil)
+	_, err = reloader.GetCertificate(nil)
 	require.NoError(t, err)
 }
 
@@ -745,30 +745,30 @@ func TestConfigValidate(t *testing.T) {
 
 func TestConfigLoadDefaults(t *testing.T) {
 	t.Parallel()
-	var c Config
-	require.NoError(t, config.Load(&c, config.WithEnvironment(map[string]string{
+	var cfg Config
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(map[string]string{
 		"CONCORD_SERVICE_NAME": ServiceName, "CONCORD_CORE_URL": "http://core:8080",
 	})))
-	assert.Equal(t, ":587", c.SubmissionAddr)
-	assert.Equal(t, ":465", c.SMTPSAddr)
-	assert.Equal(t, int64(26214400), c.MaxMessageBytes)
-	assert.Equal(t, time.Minute, c.IdleTimeout)
-	assert.Equal(t, 20, c.MaxConnsPerIP)
-	assert.Equal(t, 20, c.MaxConnsPerKey)
-	assert.Equal(t, time.Minute, c.AuthDeadline)
-	assert.Empty(t, c.ProxyTrustedCIDRs, "the PROXY protocol is off by default")
-	assert.Equal(t, 5*time.Second, c.ProxyHeaderTimeout)
+	assert.Equal(t, ":587", cfg.SubmissionAddr)
+	assert.Equal(t, ":465", cfg.SMTPSAddr)
+	assert.Equal(t, int64(26214400), cfg.MaxMessageBytes)
+	assert.Equal(t, time.Minute, cfg.IdleTimeout)
+	assert.Equal(t, 20, cfg.MaxConnsPerIP)
+	assert.Equal(t, 20, cfg.MaxConnsPerKey)
+	assert.Equal(t, time.Minute, cfg.AuthDeadline)
+	assert.Empty(t, cfg.ProxyTrustedCIDRs, "the PROXY protocol is off by default")
+	assert.Equal(t, 5*time.Second, cfg.ProxyHeaderTimeout)
 
-	require.NoError(t, config.Load(&c, config.WithEnvironment(map[string]string{
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(map[string]string{
 		"CONCORD_SERVICE_NAME": ServiceName, "CONCORD_CORE_URL": "http://core:8080",
 		"CONCORD_SMTP_PROXY_TRUSTED_CIDRS": "10.0.0.0/16, 10.1.0.7",
 	})))
-	assert.Equal(t, []string{"10.0.0.0/16", " 10.1.0.7"}, c.ProxyTrustedCIDRs)
-	require.NoError(t, config.Load(&c, config.WithEnvironment(map[string]string{
+	assert.Equal(t, []string{"10.0.0.0/16", " 10.1.0.7"}, cfg.ProxyTrustedCIDRs)
+	require.NoError(t, config.Load(&cfg, config.WithEnvironment(map[string]string{
 		"CONCORD_SERVICE_NAME": ServiceName, "CONCORD_CORE_URL": "http://core:8080",
 		"CONCORD_SMTP_PROXY_TRUSTED_CIDRS": "",
 	})), "set but empty leaves it off")
-	err := config.Load(&c, config.WithEnvironment(map[string]string{
+	err := config.Load(&cfg, config.WithEnvironment(map[string]string{
 		"CONCORD_SERVICE_NAME": ServiceName, "CONCORD_CORE_URL": "http://core:8080",
 		"CONCORD_SMTP_PROXY_TRUSTED_CIDRS": "::/0",
 	}))
@@ -777,32 +777,32 @@ func TestConfigLoadDefaults(t *testing.T) {
 
 func TestConfigTLS(t *testing.T) {
 	t.Parallel()
-	c := validConfig()
-	cfg, err := c.TLSConfig(nil, slog.New(slog.DiscardHandler))
+	smtpConfig := validConfig()
+	cfg, err := smtpConfig.TLSConfig(nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	assert.Equal(t, uint16(tls.VersionTLS12), cfg.MinVersion)
 	cert, err := cfg.GetCertificate(nil)
 	require.NoError(t, err)
 	assert.Equal(t, "smtp.test", leafName(t, cert))
 
-	c.Hostname = ""
-	_, err = c.TLSConfig(nil, nil)
+	smtpConfig.Hostname = ""
+	_, err = smtpConfig.TLSConfig(nil, nil)
 	require.Error(t, err)
 
-	c = validConfig()
-	c.Env = config.EnvProd
-	_, err = c.TLSConfig(nil, nil)
+	smtpConfig = validConfig()
+	smtpConfig.Env = config.EnvProd
+	_, err = smtpConfig.TLSConfig(nil, nil)
 	require.Error(t, err)
 
-	c.TLSCertFile, c.TLSKeyFile = writeCert(t, t.TempDir(), "files.test")
-	cfg, err = c.TLSConfig(clock.Real{}, nil)
+	smtpConfig.TLSCertFile, smtpConfig.TLSKeyFile = writeCert(t, t.TempDir(), "files.test")
+	cfg, err = smtpConfig.TLSConfig(clock.Real{}, nil)
 	require.NoError(t, err)
 	cert, err = cfg.GetCertificate(nil)
 	require.NoError(t, err)
 	assert.Equal(t, "files.test", leafName(t, cert))
 
-	c.TLSKeyFile = c.TLSCertFile
-	_, err = c.TLSConfig(clock.Real{}, nil)
+	smtpConfig.TLSKeyFile = smtpConfig.TLSCertFile
+	_, err = smtpConfig.TLSConfig(clock.Real{}, nil)
 	require.Error(t, err)
 }
 

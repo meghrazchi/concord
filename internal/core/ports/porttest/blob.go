@@ -113,20 +113,20 @@ func RunBlobStoreSuite(t *testing.T, newBlobs BlobStoreFactory) {
 	})
 
 	t.Run("invalid arguments", func(t *testing.T) {
-		b := newBlobs(t)
+		blobs := newBlobs(t)
 		badKeys := []string{"", "/abs", "a b", "../x", "a/../b", "k\x00", strings.Repeat("k", ports.MaxBlobKeyLength+1)}
 		for _, key := range badKeys {
-			_, err := b.Put(t.Context(), orgA, key, bytes.NewReader(content), limit)
+			_, err := blobs.Put(t.Context(), orgA, key, bytes.NewReader(content), limit)
 			require.ErrorIs(t, err, model.ErrInvalid, "put %q", key)
-			_, err = b.Get(t.Context(), orgA, key)
+			_, err = blobs.Get(t.Context(), orgA, key)
 			require.ErrorIs(t, err, model.ErrInvalid, "get %q", key)
-			require.ErrorIs(t, b.Delete(t.Context(), orgA, key), model.ErrInvalid, "delete %q", key)
+			require.ErrorIs(t, blobs.Delete(t.Context(), orgA, key), model.ErrInvalid, "delete %q", key)
 		}
-		_, err := b.Put(t.Context(), orgA, strings.Repeat("k", ports.MaxBlobKeyLength), bytes.NewReader(content), limit)
+		_, err := blobs.Put(t.Context(), orgA, strings.Repeat("k", ports.MaxBlobKeyLength), bytes.NewReader(content), limit)
 		require.NoError(t, err, "a key of the maximum length")
-		_, err = b.Put(t.Context(), "", "k", bytes.NewReader(content), limit)
+		_, err = blobs.Put(t.Context(), "", "k", bytes.NewReader(content), limit)
 		require.ErrorIs(t, err, model.ErrInvalid, "empty organization")
-		_, err = b.Put(t.Context(), orgA, "k", bytes.NewReader(content), 0)
+		_, err = blobs.Put(t.Context(), orgA, "k", bytes.NewReader(content), 0)
 		require.ErrorIs(t, err, model.ErrInvalid, "maxBytes 0")
 	})
 
