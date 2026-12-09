@@ -175,7 +175,7 @@ func (c *Client) Scan(ctx context.Context, r io.Reader) (Verdict, error) {
 }
 
 // stream writes r as INSTREAM chunks, without the terminating chunk.
-func (c *Client) stream(w io.Writer, r io.Reader) error {
+func (c *Client) stream(w *bufio.Writer, r io.Reader) error {
 	buf := make([]byte, c.chunkSize())
 	var total int64
 	var hdr [4]byte

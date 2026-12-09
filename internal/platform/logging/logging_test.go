@@ -332,3 +332,9 @@ func TestNewKeepsUntrustedValuesOnOneLine(t *testing.T) {
 	assert.NotContains(t, m, "admin")
 	assert.Equal(t, "received", m["msg"])
 }
+
+func TestLine(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "a.test{x}", logging.Line("a.test\r\n{x}\n"))
+	assert.Equal(t, "plain", logging.Line("plain"))
+}
