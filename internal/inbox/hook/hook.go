@@ -43,6 +43,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/clamav"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/logging"
 )
 
 // Path is where the hook is served on the public listener.
@@ -397,7 +398,7 @@ func Redact(addr string) string {
 	if !plainHostname(domain) {
 		return digest(addr[:at]) + "@" + digest(domain)
 	}
-	return digest(addr[:at]) + "@" + domain
+	return digest(addr[:at]) + "@" + logging.Line(domain)
 }
 
 // digest is the first four bytes of the SHA-256 of s, lower-cased, in hex.

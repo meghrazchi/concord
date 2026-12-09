@@ -302,3 +302,12 @@ func RedactEmail(addr string) string {
 	}
 	return prefix + "@" + norm[at+1:]
 }
+
+// Line returns s with carriage returns and line feeds removed, for a log
+// attribute that holds outside input (a header, an envelope address, a
+// scanner reply). The JSON handler of New already escapes them; Line keeps
+// the value on one line under any handler and marks the value as checked
+// for code scanning.
+func Line(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
+}

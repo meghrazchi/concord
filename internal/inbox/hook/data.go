@@ -14,6 +14,7 @@ import (
 	"github.com/meghrazchi/concord/internal/inbox/mimeparse"
 	"github.com/meghrazchi/concord/internal/inbox/reports"
 	"github.com/meghrazchi/concord/internal/inbox/route"
+	"github.com/meghrazchi/concord/internal/platform/logging"
 )
 
 // rawMessage rebuilds the message from the hook request: the header
@@ -69,7 +70,7 @@ func (h *Handler) data(ctx context.Context, req *request) verdict {
 	}
 	infected := v.Infected
 	if infected && h.o.VirusAction == VirusReject {
-		h.o.Logger.InfoContext(ctx, "inbox message refused: malware", "signature", v.Signature)
+		h.o.Logger.InfoContext(ctx, "inbox message refused: malware", "signature", logging.Line(v.Signature))
 		return reject(554, "5.7.1", "Message refused: malware detected", "infected")
 	}
 
@@ -95,7 +96,7 @@ func (h *Handler) data(ctx context.Context, req *request) verdict {
 		return verdict{resp: response{Action: "discard"}, reason: discardReason(infected)}
 	}
 	if infected {
-		h.o.Logger.InfoContext(ctx, "inbox message quarantined: malware", "signature", v.Signature)
+		h.o.Logger.InfoContext(ctx, "inbox message quarantined: malware", "signature", logging.Line(v.Signature))
 		return verdict{resp: response{Action: "quarantine", Modifications: mods}, reason: "infected"}
 	}
 	mods = append(mods, modification{Type: "addHeader", Name: "X-Concord-Inbox", Value: "scanned"})
