@@ -36,6 +36,7 @@ This directory records every significant architecture and tooling decision behin
 | [ADR-006](./ADR-006-fulltext-search-meilisearch-and-ast-filters.md) | Meilisearch + Validated Filter AST | Accepted | Sub-50 ms tenant-scoped search. |
 | [ADR-010](./ADR-010-high-availability-performance-and-resilience.md) | Hot Path, Outbox & HA Resilience | Accepted (amended by 031) | L1/L2 caching, NATS R=3 + Postgres outbox, PgBouncer, COPY batching. |
 | [ADR-031](./ADR-031-fixed-window-rate-limits-one-script-per-gate.md) | Fixed-Window Rate Limits, One Script per Gate | Accepted | Valkey rate limits are atomic fixed windows checked gate by gate; the combined sliding-window gate is a follow-up. |
+| [ADR-032](./ADR-032-domain-driven-design-bounded-contexts.md) | Domain-Driven Design: Bounded Contexts | Accepted | The Mail Core is organized by bounded context (access, domains, sending, reputation, inbox, webhooks, governance, shared kernel), each owning its model, ports, use cases and adapters. |
 
 ### Deliverability, DNS & anti-spam
 
