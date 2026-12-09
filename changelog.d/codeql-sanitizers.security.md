@@ -1,1 +1,0 @@
-- Log attributes that hold outside input (tool names, request IDs, scanner signatures, envelope domains) are reduced to one line by `logging.Line` under any log handler, not only the JSON one.

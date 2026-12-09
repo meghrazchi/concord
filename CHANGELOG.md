@@ -40,6 +40,7 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ### Security
 
+- Log attributes that hold outside input (tool names, request IDs, scanner signatures, envelope domains) are reduced to one line by `logging.Line` under any log handler, not only the JSON one.
 - The tools endpoint used the client's raw `X-Request-Id` in audit records, logs and error responses; it now uses the validated ID the API returns (a new one when the header is not a plain token of up to 64 characters).
 - Inbox hook logs carry an envelope domain only when it is a plain hostname; any other domain is logged as a digest, like the local part.
 - The Node webhook example logs the event ID only when it is a plain token.
