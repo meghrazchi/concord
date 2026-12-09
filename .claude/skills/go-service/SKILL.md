@@ -22,6 +22,7 @@ The dependency rules and driver pattern are in the [`architecture` skill](../arc
 
 ## Go style
 
+- Names follow the [`naming` skill](../naming/SKILL.md): meaningful words for anything that lives beyond a few lines, verbs for functions, `is`/`has`/`can` for booleans (`varnamelen`, `revive`, `predeclared` enforce it).
 - Go 1.26+, `gofumpt` + `gci` formatting, golangci-lint v2 clean, no `//nolint` without a specific linter and reason.
 - `context.Context` is the first parameter. Never store it in structs. Every I/O call gets a deadline.
 - Errors: wrap with `fmt.Errorf("op: %w", err)`, compare with `errors.Is/As`, use sentinel `var ErrX = errors.New(...)` for domain cases. No panics outside `main` init.

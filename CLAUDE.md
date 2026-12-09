@@ -5,7 +5,7 @@ Concord is a multi-tenant email platform. The Go **Mail Core** (`concord-core`) 
 ## Before changing code
 
 - Read the relevant ADR in `docs/adr/` and the guide in `docs/`. Operations and DR are in `docs/OPERATIONS.md`; privacy, retention, and abuse handling are in `docs/COMPLIANCE.md`.
-- Use the project skills in `.claude/skills/`: `go-service` and `architecture` (always for Go), `testing` (before calling any change done), `api-design` (endpoints, proto, webhooks, SDK), `mcp-tools` (anything an agent can call), `data-access` (SQL, migrations, stores), `security`, `scalability`, `observability`, `deliverability` (any send path, DNS, or template change), `git-flow` (branches, commits, releases), `failure-prevention` (whenever anything fails and is fixed: guard the whole class so it cannot recur).
+- Use the project skills in `.claude/skills/`: `go-service` and `architecture` (always for Go), `testing` (before calling any change done), `api-design` (endpoints, proto, webhooks, SDK), `mcp-tools` (anything an agent can call), `data-access` (SQL, migrations, stores), `security`, `scalability`, `observability`, `deliverability` (any send path, DNS, or template change), `git-flow` (branches, commits, releases), `failure-prevention` (whenever anything fails and is fixed: guard the whole class so it cannot recur), `naming` (always: meaningful names, readable and modular code).
 
 ## Hard rules
 
