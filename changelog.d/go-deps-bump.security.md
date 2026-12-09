@@ -1,0 +1,1 @@
+- Dependencies: golang.org/x/crypto v0.60.0, otelhttp v0.73.0, hcloud-go v2.54.0 and go.yaml.in/yaml/v3 v3.0.6. Hetzner "token readonly" errors are classified as authentication errors through the "forbidden" code they now share.
