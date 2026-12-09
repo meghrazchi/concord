@@ -524,7 +524,7 @@
                 "properties": {
                   "purpose": {
                     "type": "string",
-                    "description": "ownership, spf, dkim, return_path, dmarc, mx, mta_sts or tls_rpt."
+                    "description": "ownership, spf, dkim, return_path, dmarc, mx, mta_sts, tls_rpt or client_config."
                   },
                   "type": {
                     "type": "string",
@@ -661,7 +661,7 @@
             "properties": {
               "purpose": {
                 "type": "string",
-                "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts or tls_rpt."
+                "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt or client_config."
               },
               "type": {
                 "type": "string",
@@ -788,7 +788,7 @@
             "properties": {
               "purpose": {
                 "type": "string",
-                "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts or tls_rpt."
+                "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt or client_config."
               },
               "type": {
                 "type": "string",

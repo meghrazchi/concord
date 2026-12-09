@@ -5,7 +5,7 @@ package concord.core.v1;
 // EdgeService backs the public, unauthenticated endpoints of the edge role of
 // concord-api (concord-api --role=edge, docs/API.md "Public edge
 // endpoints"): RFC 8058 one-click unsubscribe and MTA-STS policy hosting
-// (RFC 8461). It is a platform RPC: only the edge service principal
+// (RFC 8461) and mail-client autoconfig. It is a platform RPC: only the edge service principal
 // (authenticated with the service token CONCORD_EDGE_TOKEN) may call it;
 // tenant credentials, the worker token and the console token are refused.
 //
@@ -39,6 +39,16 @@ service EdgeService {
   // unknown domain, or one that is not verified or is suspended;
   // UNAUTHENTICATED without the edge token.
   rpc GetMTASTSPolicy(GetMTASTSPolicyRequest) returns (GetMTASTSPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // GetMailClientConfig returns the server settings mail clients need for a
+  // domain that receives mail through Concord (Thunderbird autoconfig and
+  // Outlook autodiscover, docs/DNS.md "Mail-client autoconfig"). Errors:
+  // NOT_FOUND for a malformed name, an unknown domain, one that is not
+  // verified or is suspended, and one without inbound mail (the same answer
+  // for each, so the call is no oracle for which domains exist);
+  // UNAUTHENTICATED without the edge token.
+  rpc GetMailClientConfig(GetMailClientConfigRequest) returns (GetMailClientConfigResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 }
@@ -89,4 +99,52 @@ message GetMTASTSPolicyResponse {
   // The policy's max_age in seconds (also in the policy text), so the edge
   // can bound its HTTP cache lifetime.
   uint32 max_age_seconds = 3;
+}
+
+// GetMailClientConfigRequest names the mailbox domain.
+message GetMailClientConfigRequest {
+  // The mailbox domain (the part after "@", without an "autoconfig." or
+  // "autodiscover." label), lower-case A-label form.
+  string domain = 1;
+}
+
+// MailClientProtocol is a mail protocol a client connects with.
+enum MailClientProtocol {
+  // Not set.
+  MAIL_CLIENT_PROTOCOL_UNSPECIFIED = 0;
+  // IMAP, for reading mail.
+  MAIL_CLIENT_PROTOCOL_IMAP = 1;
+  // POP3, for downloading mail.
+  MAIL_CLIENT_PROTOCOL_POP3 = 2;
+  // SMTP submission, for sending mail.
+  MAIL_CLIENT_PROTOCOL_SMTP = 3;
+}
+
+// MailClientSecurity is how a client secures the connection.
+enum MailClientSecurity {
+  // Not set.
+  MAIL_CLIENT_SECURITY_UNSPECIFIED = 0;
+  // TLS from the first byte (implicit TLS).
+  MAIL_CLIENT_SECURITY_TLS = 1;
+  // Plain connection upgraded with STARTTLS before any credential is sent.
+  MAIL_CLIENT_SECURITY_STARTTLS = 2;
+}
+
+// MailClientServer is one server a mail client may use.
+message MailClientServer {
+  // The protocol served.
+  MailClientProtocol protocol = 1;
+  // Host name.
+  string host = 2;
+  // TCP port.
+  uint32 port = 3;
+  // How the connection is secured.
+  MailClientSecurity security = 4;
+}
+
+// GetMailClientConfigResponse lists the servers of a domain, most preferred
+// first within each protocol.
+message GetMailClientConfigResponse {
+  // The servers (IMAP, POP3 and SMTP submission).
+  repeated MailClientServer servers = 1;
 }

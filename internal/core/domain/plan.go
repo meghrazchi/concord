@@ -27,6 +27,14 @@ type Config struct {
 	MTASTSHost string
 	// TLSRPTRUA is the TLS-RPT report address (optional).
 	TLSRPTRUA string
+	// AutoconfigHost is the target of the autoconfig.<domain> and
+	// autodiscover.<domain> CNAMEs of inbox domains
+	// (CONCORD_DNS_AUTOCONFIG_HOST).
+	AutoconfigHost string
+	// IMAPHost, POP3Host and SubmissionHost are the servers mail clients
+	// are told to use (CONCORD_DNS_IMAP_HOST, CONCORD_DNS_POP3_HOST,
+	// CONCORD_DNS_SMTP_HOST).
+	IMAPHost, POP3Host, SubmissionHost string
 	// TTL is the suggested TTL of every record in seconds.
 	TTL uint32
 	// ReportAddresses, when set, gives every domain its own report
@@ -67,6 +75,10 @@ func DefaultConfig() Config {
 		MXHosts:        []string{"mx1.concord.example", "mx2.concord.example"},
 		MTASTSHost:     "mta-sts.concord.example",
 		TLSRPTRUA:      "mailto:tlsrpt@concord.example",
+		AutoconfigHost: "autoconfig.concord.example",
+		IMAPHost:       "imap.concord.example",
+		POP3Host:       "pop.concord.example",
+		SubmissionHost: "smtp.concord.example",
 		TTL:            3600,
 	}
 }
@@ -95,22 +107,37 @@ func (c Config) withDefaults() Config {
 	if c.TTL == 0 {
 		c.TTL = defaults.TTL
 	}
+	c.AutoconfigHost = hostOrDefault(c.AutoconfigHost, defaults.AutoconfigHost)
+	c.IMAPHost = hostOrDefault(c.IMAPHost, defaults.IMAPHost)
+	c.POP3Host = hostOrDefault(c.POP3Host, defaults.POP3Host)
+	c.SubmissionHost = hostOrDefault(c.SubmissionHost, defaults.SubmissionHost)
 	c.SPFInclude = strings.ToLower(strings.TrimSuffix(c.SPFInclude, "."))
 	c.ReturnPathHost = strings.ToLower(strings.TrimSuffix(c.ReturnPathHost, "."))
 	c.MTASTSHost = strings.ToLower(strings.TrimSuffix(c.MTASTSHost, "."))
 	return c
 }
 
+// hostOrDefault returns host in lower case without a trailing dot, or
+// fallback when host is empty.
+func hostOrDefault(host, fallback string) string {
+	if host == "" {
+		host = fallback
+	}
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}
+
 // Record names below a customer domain.
 const (
-	ownershipLabel  = "_concord"
-	returnPathLabel = "bounce"
-	dmarcLabel      = "_dmarc"
-	mtaSTSLabel     = "mta-sts"
-	mtaSTSTXTLabel  = "_mta-sts"
-	tlsRPTLabel     = "_smtp._tls"
-	dkimLabel       = "_domainkey"
-	verifyPrefix    = "concord-verify="
+	ownershipLabel    = "_concord"
+	returnPathLabel   = "bounce"
+	dmarcLabel        = "_dmarc"
+	mtaSTSLabel       = "mta-sts"
+	mtaSTSTXTLabel    = "_mta-sts"
+	tlsRPTLabel       = "_smtp._tls"
+	dkimLabel         = "_domainkey"
+	autoconfigLabel   = "autoconfig"
+	autodiscoverLabel = "autodiscover"
+	verifyPrefix      = "concord-verify="
 )
 
 // Plan returns the records a customer publishes for domain at now, in a stable

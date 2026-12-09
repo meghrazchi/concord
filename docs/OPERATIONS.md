@@ -219,9 +219,10 @@ cert-manager issues one Certificate per edge host (`edge.ingress.certificate.ena
 
 1. The unsubscribe host is `hosts.unsubscribe` in `deploy/gitops/envs/<env>/apps.yaml`, issued once per environment.
 2. For a customer domain that publishes MTA-STS through Concord, first check that `mta-sts.<domain>` is a CNAME to the platform's MTA-STS host (`concordctl deliverability audit-dns --zone <domain>`, or the domain's DNS plan), then add `mta-sts.<domain>` to `edge.hosts.mtaSTS` in `deploy/gitops/envs/<env>/concord-api.values.yaml` through a pull request. Argo CD renders the Certificate and the Ingress rule; issuance follows within minutes.
-3. Remove the host the same way when the domain is deleted or its CNAME goes away, so renewals do not fail. A failed issuance or renewal alerts through `cert-expiry.md`.
+3. For a domain with inbound mail, do the same for mail-client autoconfig: check that `autoconfig.<domain>` and `autodiscover.<domain>` are CNAMEs to the platform's autoconfig host, then add both to `edge.hosts.clientConfig`. The platform's own `autoconfig.<zone>` host is listed there too.
+4. Remove a host the same way when the domain is deleted or its CNAME goes away, so renewals do not fail. A failed issuance or renewal alerts through `cert-expiry.md`.
 
-Until a host's certificate is issued, senders cannot fetch that domain's policy. RFC 8461 treats that as no policy (mail is still delivered), so a missing certificate never blocks a customer's inbound mail.
+Until a host's certificate is issued, mail clients fall back to asking for the servers, and senders cannot fetch that domain's policy. RFC 8461 treats that as no policy (mail is still delivered), so a missing certificate never blocks a customer's inbound mail.
 
 Signals:
 

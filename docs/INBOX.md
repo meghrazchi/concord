@@ -57,7 +57,7 @@ A domain needs MX records before it can receive ([DNS.md](./DNS.md)). Moving a d
 | SMTP submission | `smtp.concord.example` | 465 (or 587) | TLS (STARTTLS) |
 | JMAP | `api.concord.example` | 443 | TLS |
 
-With the autoconfig and SRV records published, Thunderbird, Apple Mail, and Outlook find these settings from the email address alone. Plain-text ports (143, 110) are not open.
+With the autoconfig records published ([DNS.md](./DNS.md#mail-client-autoconfig-as-built)), Thunderbird and Outlook find these settings from the email address alone; they answer only for domains with inbound mail. SRV records for other clients (Apple Mail) are not built yet. Plain-text ports (143, 110) are not open.
 
 ## 4. Inbound pipeline
 
@@ -100,7 +100,7 @@ Parsing is bounded (nesting depth, part count, header and decoded sizes); a mess
 - Secrets in OpenBao: `concord/shared/service-tokens` keys `inbox` (both roles and the core) and `reports` (the hook), `concord/shared/stalwart` keys `hook_secret` (the hook and Stalwart) and `admin_secret` (the reconciler and Stalwart). The hook accepts calls only from the mail nodes' subnet, where Stalwart runs with hostNetwork; the reconciler reaches Stalwart's management API there on 8443.
 - The chart is in the app-of-apps but not enabled in any environment until Stalwart is deployed, since the reconciler has nothing to reconcile without it. ClamAV (`deploy/charts/clamav`) is enabled everywhere, for the core's attachment scanning too.
 - Attachments: the cluster runs with `CONCORD_INBOX_ATTACHMENTS=none`, so route events carry attachment metadata without download URLs. The URLs are pre-signed for `CONCORD_INBOX_S3_ENDPOINT`, and the receivers are on the internet, so prod refuses an endpoint inside the cluster or a private network; s3 attachments need a public download host first.
-- Not built yet: the Stalwart deployment, a public attachment download host, webmail, search reindex and deletion, autoconfig, app passwords, shared mailboxes, import, per-mailbox retention and the deletion grace period.
+- Not built yet: the Stalwart deployment, a public attachment download host, webmail, search reindex and deletion, SRV discovery records, an Apple `.mobileconfig` profile, app passwords, shared mailboxes, import, per-mailbox retention and the deletion grace period.
 
 ## 6. Webmail
 

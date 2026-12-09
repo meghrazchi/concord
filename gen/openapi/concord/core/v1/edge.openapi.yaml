@@ -84,6 +84,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.GetMTASTSPolicyResponse'
+  /concord.core.v1.EdgeService/GetMailClientConfig:
+    post:
+      tags:
+        - concord.core.v1.EdgeService
+      summary: GetMailClientConfig
+      description: |-
+        GetMailClientConfig returns the server settings mail clients need for a
+         domain that receives mail through Concord (Thunderbird autoconfig and
+         Outlook autodiscover, docs/DNS.md "Mail-client autoconfig"). Errors:
+         NOT_FOUND for a malformed name, an unknown domain, one that is not
+         verified or is suspended, and one without inbound mail (the same answer
+         for each, so the call is no oracle for which domains exist);
+         UNAUTHENTICATED without the edge token.
+      operationId: concord.core.v1.EdgeService.GetMailClientConfig
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetMailClientConfigRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetMailClientConfigResponse'
   /concord.core.v1.EdgeService/Unsubscribe:
     post:
       tags:
@@ -186,6 +229,71 @@ components:
       title: GetMTASTSPolicyResponse
       additionalProperties: false
       description: GetMTASTSPolicyResponse is the policy and its identifier.
+    concord.core.v1.GetMailClientConfigRequest:
+      type: object
+      properties:
+        domain:
+          type: string
+          title: domain
+          description: |-
+            The mailbox domain (the part after "@", without an "autoconfig." or
+             "autodiscover." label), lower-case A-label form.
+      title: GetMailClientConfigRequest
+      additionalProperties: false
+      description: GetMailClientConfigRequest names the mailbox domain.
+    concord.core.v1.GetMailClientConfigResponse:
+      type: object
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailClientServer'
+          title: servers
+          description: The servers (IMAP, POP3 and SMTP submission).
+      title: GetMailClientConfigResponse
+      additionalProperties: false
+      description: |-
+        GetMailClientConfigResponse lists the servers of a domain, most preferred
+         first within each protocol.
+    concord.core.v1.MailClientProtocol:
+      type: string
+      title: MailClientProtocol
+      enum:
+        - MAIL_CLIENT_PROTOCOL_UNSPECIFIED
+        - MAIL_CLIENT_PROTOCOL_IMAP
+        - MAIL_CLIENT_PROTOCOL_POP3
+        - MAIL_CLIENT_PROTOCOL_SMTP
+      description: MailClientProtocol is a mail protocol a client connects with.
+    concord.core.v1.MailClientSecurity:
+      type: string
+      title: MailClientSecurity
+      enum:
+        - MAIL_CLIENT_SECURITY_UNSPECIFIED
+        - MAIL_CLIENT_SECURITY_TLS
+        - MAIL_CLIENT_SECURITY_STARTTLS
+      description: MailClientSecurity is how a client secures the connection.
+    concord.core.v1.MailClientServer:
+      type: object
+      properties:
+        protocol:
+          title: protocol
+          description: The protocol served.
+          $ref: '#/components/schemas/concord.core.v1.MailClientProtocol'
+        host:
+          type: string
+          title: host
+          description: Host name.
+        port:
+          type: integer
+          title: port
+          description: TCP port.
+        security:
+          title: security
+          description: How the connection is secured.
+          $ref: '#/components/schemas/concord.core.v1.MailClientSecurity'
+      title: MailClientServer
+      additionalProperties: false
+      description: MailClientServer is one server a mail client may use.
     concord.core.v1.UnsubscribeRequest:
       type: object
       properties:
@@ -304,7 +412,7 @@ tags:
       EdgeService backs the public, unauthenticated endpoints of the edge role of
        concord-api (concord-api --role=edge, docs/API.md "Public edge
        endpoints"): RFC 8058 one-click unsubscribe and MTA-STS policy hosting
-       (RFC 8461). It is a platform RPC: only the edge service principal
+       (RFC 8461) and mail-client autoconfig. It is a platform RPC: only the edge service principal
        (authenticated with the service token CONCORD_EDGE_TOKEN) may call it;
        tenant credentials, the worker token and the console token are refused.
 

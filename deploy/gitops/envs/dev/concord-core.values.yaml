@@ -8,6 +8,10 @@ image:
 env:
   CONCORD_DNS_MX_HOSTS: mx1.dev.concord.example,mx2.dev.concord.example
   CONCORD_DNS_RETURN_PATH_HOST: bounces.dev.concord.example
+  CONCORD_DNS_AUTOCONFIG_HOST: autoconfig.dev.concord.example
+  CONCORD_DNS_IMAP_HOST: imap.dev.concord.example
+  CONCORD_DNS_POP3_HOST: pop.dev.concord.example
+  CONCORD_DNS_SMTP_HOST: smtp.dev.concord.example
   CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.dev.concord.example
   CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.dev.concord.example
   CONCORD_IDENTITY_MAIL_FROM: no-reply@dev.concord.example

@@ -30,5 +30,9 @@ edge:
     mtaSTS:
       - mta-sts.acme.example
       - mta-sts.concord.example
+    clientConfig:
+      - autoconfig.acme.example
+      - autodiscover.acme.example
+      - autoconfig.concord.example
   ingress:
     enabled: true

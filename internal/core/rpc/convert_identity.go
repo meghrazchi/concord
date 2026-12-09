@@ -113,14 +113,15 @@ func identDomain(d *model.Domain) *corev1.Domain {
 }
 
 var recordPurposes = map[model.DNSRecordPurpose]corev1.DNSRecordPurpose{
-	model.DNSOwnership:  corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_OWNERSHIP,
-	model.DNSSPF:        corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_SPF,
-	model.DNSDKIM:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM,
-	model.DNSDMARC:      corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DMARC,
-	model.DNSReturnPath: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_RETURN_PATH,
-	model.DNSMX:         corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MX,
-	model.DNSMTASTS:     corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS,
-	model.DNSTLSRPT:     corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT,
+	model.DNSOwnership:    corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_OWNERSHIP,
+	model.DNSSPF:          corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_SPF,
+	model.DNSDKIM:         corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM,
+	model.DNSDMARC:        corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DMARC,
+	model.DNSReturnPath:   corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_RETURN_PATH,
+	model.DNSMX:           corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MX,
+	model.DNSMTASTS:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS,
+	model.DNSTLSRPT:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT,
+	model.DNSClientConfig: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG,
 }
 
 var recordTypes = map[model.DNSRecordType]corev1.DNSRecordType{

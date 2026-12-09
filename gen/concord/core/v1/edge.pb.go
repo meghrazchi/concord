@@ -21,6 +21,116 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// MailClientProtocol is a mail protocol a client connects with.
+type MailClientProtocol int32
+
+const (
+	// Not set.
+	MailClientProtocol_MAIL_CLIENT_PROTOCOL_UNSPECIFIED MailClientProtocol = 0
+	// IMAP, for reading mail.
+	MailClientProtocol_MAIL_CLIENT_PROTOCOL_IMAP MailClientProtocol = 1
+	// POP3, for downloading mail.
+	MailClientProtocol_MAIL_CLIENT_PROTOCOL_POP3 MailClientProtocol = 2
+	// SMTP submission, for sending mail.
+	MailClientProtocol_MAIL_CLIENT_PROTOCOL_SMTP MailClientProtocol = 3
+)
+
+// Enum value maps for MailClientProtocol.
+var (
+	MailClientProtocol_name = map[int32]string{
+		0: "MAIL_CLIENT_PROTOCOL_UNSPECIFIED",
+		1: "MAIL_CLIENT_PROTOCOL_IMAP",
+		2: "MAIL_CLIENT_PROTOCOL_POP3",
+		3: "MAIL_CLIENT_PROTOCOL_SMTP",
+	}
+	MailClientProtocol_value = map[string]int32{
+		"MAIL_CLIENT_PROTOCOL_UNSPECIFIED": 0,
+		"MAIL_CLIENT_PROTOCOL_IMAP":        1,
+		"MAIL_CLIENT_PROTOCOL_POP3":        2,
+		"MAIL_CLIENT_PROTOCOL_SMTP":        3,
+	}
+)
+
+func (x MailClientProtocol) Enum() *MailClientProtocol {
+	p := new(MailClientProtocol)
+	*p = x
+	return p
+}
+
+func (x MailClientProtocol) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MailClientProtocol) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_edge_proto_enumTypes[0].Descriptor()
+}
+
+func (MailClientProtocol) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_edge_proto_enumTypes[0]
+}
+
+func (x MailClientProtocol) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MailClientProtocol.Descriptor instead.
+func (MailClientProtocol) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{0}
+}
+
+// MailClientSecurity is how a client secures the connection.
+type MailClientSecurity int32
+
+const (
+	// Not set.
+	MailClientSecurity_MAIL_CLIENT_SECURITY_UNSPECIFIED MailClientSecurity = 0
+	// TLS from the first byte (implicit TLS).
+	MailClientSecurity_MAIL_CLIENT_SECURITY_TLS MailClientSecurity = 1
+	// Plain connection upgraded with STARTTLS before any credential is sent.
+	MailClientSecurity_MAIL_CLIENT_SECURITY_STARTTLS MailClientSecurity = 2
+)
+
+// Enum value maps for MailClientSecurity.
+var (
+	MailClientSecurity_name = map[int32]string{
+		0: "MAIL_CLIENT_SECURITY_UNSPECIFIED",
+		1: "MAIL_CLIENT_SECURITY_TLS",
+		2: "MAIL_CLIENT_SECURITY_STARTTLS",
+	}
+	MailClientSecurity_value = map[string]int32{
+		"MAIL_CLIENT_SECURITY_UNSPECIFIED": 0,
+		"MAIL_CLIENT_SECURITY_TLS":         1,
+		"MAIL_CLIENT_SECURITY_STARTTLS":    2,
+	}
+)
+
+func (x MailClientSecurity) Enum() *MailClientSecurity {
+	p := new(MailClientSecurity)
+	*p = x
+	return p
+}
+
+func (x MailClientSecurity) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MailClientSecurity) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_edge_proto_enumTypes[1].Descriptor()
+}
+
+func (MailClientSecurity) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_edge_proto_enumTypes[1]
+}
+
+func (x MailClientSecurity) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MailClientSecurity.Descriptor instead.
+func (MailClientSecurity) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{1}
+}
+
 // CheckUnsubscribeTokenRequest carries the token of an unsubscribe URL.
 type CheckUnsubscribeTokenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -324,6 +434,173 @@ func (x *GetMTASTSPolicyResponse) GetMaxAgeSeconds() uint32 {
 	return 0
 }
 
+// GetMailClientConfigRequest names the mailbox domain.
+type GetMailClientConfigRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The mailbox domain (the part after "@", without an "autoconfig." or
+	// "autodiscover." label), lower-case A-label form.
+	Domain        string `protobuf:"bytes,1,opt,name=domain,proto3" json:"domain,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMailClientConfigRequest) Reset() {
+	*x = GetMailClientConfigRequest{}
+	mi := &file_concord_core_v1_edge_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMailClientConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMailClientConfigRequest) ProtoMessage() {}
+
+func (x *GetMailClientConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_edge_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMailClientConfigRequest.ProtoReflect.Descriptor instead.
+func (*GetMailClientConfigRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GetMailClientConfigRequest) GetDomain() string {
+	if x != nil {
+		return x.Domain
+	}
+	return ""
+}
+
+// MailClientServer is one server a mail client may use.
+type MailClientServer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The protocol served.
+	Protocol MailClientProtocol `protobuf:"varint,1,opt,name=protocol,proto3,enum=concord.core.v1.MailClientProtocol" json:"protocol,omitempty"`
+	// Host name.
+	Host string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
+	// TCP port.
+	Port uint32 `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
+	// How the connection is secured.
+	Security      MailClientSecurity `protobuf:"varint,4,opt,name=security,proto3,enum=concord.core.v1.MailClientSecurity" json:"security,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailClientServer) Reset() {
+	*x = MailClientServer{}
+	mi := &file_concord_core_v1_edge_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailClientServer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailClientServer) ProtoMessage() {}
+
+func (x *MailClientServer) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_edge_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailClientServer.ProtoReflect.Descriptor instead.
+func (*MailClientServer) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *MailClientServer) GetProtocol() MailClientProtocol {
+	if x != nil {
+		return x.Protocol
+	}
+	return MailClientProtocol_MAIL_CLIENT_PROTOCOL_UNSPECIFIED
+}
+
+func (x *MailClientServer) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *MailClientServer) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *MailClientServer) GetSecurity() MailClientSecurity {
+	if x != nil {
+		return x.Security
+	}
+	return MailClientSecurity_MAIL_CLIENT_SECURITY_UNSPECIFIED
+}
+
+// GetMailClientConfigResponse lists the servers of a domain, most preferred
+// first within each protocol.
+type GetMailClientConfigResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The servers (IMAP, POP3 and SMTP submission).
+	Servers       []*MailClientServer `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMailClientConfigResponse) Reset() {
+	*x = GetMailClientConfigResponse{}
+	mi := &file_concord_core_v1_edge_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMailClientConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMailClientConfigResponse) ProtoMessage() {}
+
+func (x *GetMailClientConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_edge_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMailClientConfigResponse.ProtoReflect.Descriptor instead.
+func (*GetMailClientConfigResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_edge_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GetMailClientConfigResponse) GetServers() []*MailClientServer {
+	if x != nil {
+		return x.Servers
+	}
+	return nil
+}
+
 var File_concord_core_v1_edge_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_edge_proto_rawDesc = "" +
@@ -343,11 +620,30 @@ const file_concord_core_v1_edge_proto_rawDesc = "" +
 	"\x17GetMTASTSPolicyResponse\x12\x16\n" +
 	"\x06policy\x18\x01 \x01(\tR\x06policy\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12&\n" +
-	"\x0fmax_age_seconds\x18\x03 \x01(\rR\rmaxAgeSeconds2\xd4\x02\n" +
+	"\x0fmax_age_seconds\x18\x03 \x01(\rR\rmaxAgeSeconds\"4\n" +
+	"\x1aGetMailClientConfigRequest\x12\x16\n" +
+	"\x06domain\x18\x01 \x01(\tR\x06domain\"\xbc\x01\n" +
+	"\x10MailClientServer\x12?\n" +
+	"\bprotocol\x18\x01 \x01(\x0e2#.concord.core.v1.MailClientProtocolR\bprotocol\x12\x12\n" +
+	"\x04host\x18\x02 \x01(\tR\x04host\x12\x12\n" +
+	"\x04port\x18\x03 \x01(\rR\x04port\x12?\n" +
+	"\bsecurity\x18\x04 \x01(\x0e2#.concord.core.v1.MailClientSecurityR\bsecurity\"Z\n" +
+	"\x1bGetMailClientConfigResponse\x12;\n" +
+	"\aservers\x18\x01 \x03(\v2!.concord.core.v1.MailClientServerR\aservers*\x97\x01\n" +
+	"\x12MailClientProtocol\x12$\n" +
+	" MAIL_CLIENT_PROTOCOL_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19MAIL_CLIENT_PROTOCOL_IMAP\x10\x01\x12\x1d\n" +
+	"\x19MAIL_CLIENT_PROTOCOL_POP3\x10\x02\x12\x1d\n" +
+	"\x19MAIL_CLIENT_PROTOCOL_SMTP\x10\x03*{\n" +
+	"\x12MailClientSecurity\x12$\n" +
+	" MAIL_CLIENT_SECURITY_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18MAIL_CLIENT_SECURITY_TLS\x10\x01\x12!\n" +
+	"\x1dMAIL_CLIENT_SECURITY_STARTTLS\x10\x022\xcb\x03\n" +
 	"\vEdgeService\x12{\n" +
 	"\x15CheckUnsubscribeToken\x12-.concord.core.v1.CheckUnsubscribeTokenRequest\x1a..concord.core.v1.CheckUnsubscribeTokenResponse\"\x03\x90\x02\x01\x12]\n" +
 	"\vUnsubscribe\x12#.concord.core.v1.UnsubscribeRequest\x1a$.concord.core.v1.UnsubscribeResponse\"\x03\x90\x02\x02\x12i\n" +
-	"\x0fGetMTASTSPolicy\x12'.concord.core.v1.GetMTASTSPolicyRequest\x1a(.concord.core.v1.GetMTASTSPolicyResponse\"\x03\x90\x02\x01B\xb8\x01\n" +
+	"\x0fGetMTASTSPolicy\x12'.concord.core.v1.GetMTASTSPolicyRequest\x1a(.concord.core.v1.GetMTASTSPolicyResponse\"\x03\x90\x02\x01\x12u\n" +
+	"\x13GetMailClientConfig\x12+.concord.core.v1.GetMailClientConfigRequest\x1a,.concord.core.v1.GetMailClientConfigResponse\"\x03\x90\x02\x01B\xb8\x01\n" +
 	"\x13com.concord.core.v1B\tEdgeProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
 var (
@@ -362,27 +658,38 @@ func file_concord_core_v1_edge_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_edge_proto_rawDescData
 }
 
-var file_concord_core_v1_edge_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_concord_core_v1_edge_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_concord_core_v1_edge_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_concord_core_v1_edge_proto_goTypes = []any{
-	(*CheckUnsubscribeTokenRequest)(nil),  // 0: concord.core.v1.CheckUnsubscribeTokenRequest
-	(*CheckUnsubscribeTokenResponse)(nil), // 1: concord.core.v1.CheckUnsubscribeTokenResponse
-	(*UnsubscribeRequest)(nil),            // 2: concord.core.v1.UnsubscribeRequest
-	(*UnsubscribeResponse)(nil),           // 3: concord.core.v1.UnsubscribeResponse
-	(*GetMTASTSPolicyRequest)(nil),        // 4: concord.core.v1.GetMTASTSPolicyRequest
-	(*GetMTASTSPolicyResponse)(nil),       // 5: concord.core.v1.GetMTASTSPolicyResponse
+	(MailClientProtocol)(0),               // 0: concord.core.v1.MailClientProtocol
+	(MailClientSecurity)(0),               // 1: concord.core.v1.MailClientSecurity
+	(*CheckUnsubscribeTokenRequest)(nil),  // 2: concord.core.v1.CheckUnsubscribeTokenRequest
+	(*CheckUnsubscribeTokenResponse)(nil), // 3: concord.core.v1.CheckUnsubscribeTokenResponse
+	(*UnsubscribeRequest)(nil),            // 4: concord.core.v1.UnsubscribeRequest
+	(*UnsubscribeResponse)(nil),           // 5: concord.core.v1.UnsubscribeResponse
+	(*GetMTASTSPolicyRequest)(nil),        // 6: concord.core.v1.GetMTASTSPolicyRequest
+	(*GetMTASTSPolicyResponse)(nil),       // 7: concord.core.v1.GetMTASTSPolicyResponse
+	(*GetMailClientConfigRequest)(nil),    // 8: concord.core.v1.GetMailClientConfigRequest
+	(*MailClientServer)(nil),              // 9: concord.core.v1.MailClientServer
+	(*GetMailClientConfigResponse)(nil),   // 10: concord.core.v1.GetMailClientConfigResponse
 }
 var file_concord_core_v1_edge_proto_depIdxs = []int32{
-	0, // 0: concord.core.v1.EdgeService.CheckUnsubscribeToken:input_type -> concord.core.v1.CheckUnsubscribeTokenRequest
-	2, // 1: concord.core.v1.EdgeService.Unsubscribe:input_type -> concord.core.v1.UnsubscribeRequest
-	4, // 2: concord.core.v1.EdgeService.GetMTASTSPolicy:input_type -> concord.core.v1.GetMTASTSPolicyRequest
-	1, // 3: concord.core.v1.EdgeService.CheckUnsubscribeToken:output_type -> concord.core.v1.CheckUnsubscribeTokenResponse
-	3, // 4: concord.core.v1.EdgeService.Unsubscribe:output_type -> concord.core.v1.UnsubscribeResponse
-	5, // 5: concord.core.v1.EdgeService.GetMTASTSPolicy:output_type -> concord.core.v1.GetMTASTSPolicyResponse
-	3, // [3:6] is the sub-list for method output_type
-	0, // [0:3] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0,  // 0: concord.core.v1.MailClientServer.protocol:type_name -> concord.core.v1.MailClientProtocol
+	1,  // 1: concord.core.v1.MailClientServer.security:type_name -> concord.core.v1.MailClientSecurity
+	9,  // 2: concord.core.v1.GetMailClientConfigResponse.servers:type_name -> concord.core.v1.MailClientServer
+	2,  // 3: concord.core.v1.EdgeService.CheckUnsubscribeToken:input_type -> concord.core.v1.CheckUnsubscribeTokenRequest
+	4,  // 4: concord.core.v1.EdgeService.Unsubscribe:input_type -> concord.core.v1.UnsubscribeRequest
+	6,  // 5: concord.core.v1.EdgeService.GetMTASTSPolicy:input_type -> concord.core.v1.GetMTASTSPolicyRequest
+	8,  // 6: concord.core.v1.EdgeService.GetMailClientConfig:input_type -> concord.core.v1.GetMailClientConfigRequest
+	3,  // 7: concord.core.v1.EdgeService.CheckUnsubscribeToken:output_type -> concord.core.v1.CheckUnsubscribeTokenResponse
+	5,  // 8: concord.core.v1.EdgeService.Unsubscribe:output_type -> concord.core.v1.UnsubscribeResponse
+	7,  // 9: concord.core.v1.EdgeService.GetMTASTSPolicy:output_type -> concord.core.v1.GetMTASTSPolicyResponse
+	10, // 10: concord.core.v1.EdgeService.GetMailClientConfig:output_type -> concord.core.v1.GetMailClientConfigResponse
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_edge_proto_init() }
@@ -395,13 +702,14 @@ func file_concord_core_v1_edge_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_edge_proto_rawDesc), len(file_concord_core_v1_edge_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   6,
+			NumEnums:      2,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_concord_core_v1_edge_proto_goTypes,
 		DependencyIndexes: file_concord_core_v1_edge_proto_depIdxs,
+		EnumInfos:         file_concord_core_v1_edge_proto_enumTypes,
 		MessageInfos:      file_concord_core_v1_edge_proto_msgTypes,
 	}.Build()
 	File_concord_core_v1_edge_proto = out.File

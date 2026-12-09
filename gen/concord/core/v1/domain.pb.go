@@ -167,6 +167,9 @@ const (
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS DNSRecordPurpose = 7
 	// SMTP TLS reporting record.
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT DNSRecordPurpose = 8
+	// Autoconfig and autodiscover CNAMEs that let mail clients configure
+	// themselves (inbox domains only).
+	DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG DNSRecordPurpose = 9
 )
 
 // Enum value maps for DNSRecordPurpose.
@@ -181,17 +184,19 @@ var (
 		6: "DNS_RECORD_PURPOSE_MX",
 		7: "DNS_RECORD_PURPOSE_MTA_STS",
 		8: "DNS_RECORD_PURPOSE_TLS_RPT",
+		9: "DNS_RECORD_PURPOSE_CLIENT_CONFIG",
 	}
 	DNSRecordPurpose_value = map[string]int32{
-		"DNS_RECORD_PURPOSE_UNSPECIFIED": 0,
-		"DNS_RECORD_PURPOSE_OWNERSHIP":   1,
-		"DNS_RECORD_PURPOSE_SPF":         2,
-		"DNS_RECORD_PURPOSE_DKIM":        3,
-		"DNS_RECORD_PURPOSE_DMARC":       4,
-		"DNS_RECORD_PURPOSE_RETURN_PATH": 5,
-		"DNS_RECORD_PURPOSE_MX":          6,
-		"DNS_RECORD_PURPOSE_MTA_STS":     7,
-		"DNS_RECORD_PURPOSE_TLS_RPT":     8,
+		"DNS_RECORD_PURPOSE_UNSPECIFIED":   0,
+		"DNS_RECORD_PURPOSE_OWNERSHIP":     1,
+		"DNS_RECORD_PURPOSE_SPF":           2,
+		"DNS_RECORD_PURPOSE_DKIM":          3,
+		"DNS_RECORD_PURPOSE_DMARC":         4,
+		"DNS_RECORD_PURPOSE_RETURN_PATH":   5,
+		"DNS_RECORD_PURPOSE_MX":            6,
+		"DNS_RECORD_PURPOSE_MTA_STS":       7,
+		"DNS_RECORD_PURPOSE_TLS_RPT":       8,
+		"DNS_RECORD_PURPOSE_CLIENT_CONFIG": 9,
 	}
 )
 
@@ -1414,7 +1419,7 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\x14DOMAIN_STATUS_ACTIVE\x10\x02\x12\x1e\n" +
 	"\x1aDOMAIN_STATUS_DEGRADED_DNS\x10\x03\x12\x18\n" +
 	"\x14DOMAIN_STATUS_PAUSED\x10\x04\x12\x1b\n" +
-	"\x17DOMAIN_STATUS_SUSPENDED\x10\x05*\xae\x02\n" +
+	"\x17DOMAIN_STATUS_SUSPENDED\x10\x05*\xd4\x02\n" +
 	"\x10DNSRecordPurpose\x12\"\n" +
 	"\x1eDNS_RECORD_PURPOSE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cDNS_RECORD_PURPOSE_OWNERSHIP\x10\x01\x12\x1a\n" +
@@ -1424,7 +1429,8 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\x1eDNS_RECORD_PURPOSE_RETURN_PATH\x10\x05\x12\x19\n" +
 	"\x15DNS_RECORD_PURPOSE_MX\x10\x06\x12\x1e\n" +
 	"\x1aDNS_RECORD_PURPOSE_MTA_STS\x10\a\x12\x1e\n" +
-	"\x1aDNS_RECORD_PURPOSE_TLS_RPT\x10\b*|\n" +
+	"\x1aDNS_RECORD_PURPOSE_TLS_RPT\x10\b\x12$\n" +
+	" DNS_RECORD_PURPOSE_CLIENT_CONFIG\x10\t*|\n" +
 	"\rDNSRecordType\x12\x1f\n" +
 	"\x1bDNS_RECORD_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13DNS_RECORD_TYPE_TXT\x10\x01\x12\x19\n" +

@@ -693,13 +693,15 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 	domCfg := domain.Config{
 		SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA,
 		TLSRPTRUA: cfg.DNSTLSRPTRUA, MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
+		AutoconfigHost: strings.TrimSpace(cfg.DNSAutoconfigHost), IMAPHost: strings.TrimSpace(cfg.DNSIMAPHost),
+		POP3Host: strings.TrimSpace(cfg.DNSPOP3Host), SubmissionHost: strings.TrimSpace(cfg.DNSSubmissionHost),
 	}
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens
 	}
 	stores := drivers.Stores
 	doms, err = domain.New(domain.Deps{
-		Domains: stores.Domains, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
+		Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.

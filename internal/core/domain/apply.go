@@ -130,7 +130,11 @@ func (s *Service) ApplyPlan(ctx context.Context, orgID model.OrgID, id model.Dom
 	if err != nil {
 		return model.Domain{}, nil, nil, err
 	}
-	return d, s.cfg.Plan(d, keys, s.clock.Now()), s.cfg.Withdrawn(d, keys), nil
+	plan, err = s.planFor(ctx, d, keys)
+	if err != nil {
+		return model.Domain{}, nil, nil, err
+	}
+	return d, plan, s.cfg.Withdrawn(d, keys), nil
 }
 
 // ZoneDiff is what applying a DNS plan to a zone does: one change per plan
@@ -145,7 +149,7 @@ type ZoneDiff struct {
 	Append []model.ZoneRecord
 }
 
-// Applied purposes. MX, MTA-STS and TLS-RPT change how the customer
+// Applied purposes. MX, MTA-STS, TLS-RPT and the mail-client records change how the customer
 // receives mail and are never published automatically.
 func applied(p model.DNSRecordPurpose) bool {
 	switch p {

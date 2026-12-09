@@ -270,6 +270,17 @@ type Config struct {
 	// plan and the mx patterns of the MTA-STS policies; empty uses the
 	// defaults.
 	DNSMXHosts string `env:"DNS_MX_HOSTS"`
+	// DNSAutoconfigHost is the target of the autoconfig.<domain> and
+	// autodiscover.<domain> CNAMEs of inbox domains
+	// (CONCORD_DNS_AUTOCONFIG_HOST); empty uses the default.
+	DNSAutoconfigHost string `env:"DNS_AUTOCONFIG_HOST"`
+	// DNSIMAPHost, DNSPOP3Host and DNSSubmissionHost are the servers that
+	// mail-client autoconfig names (CONCORD_DNS_IMAP_HOST,
+	// CONCORD_DNS_POP3_HOST, CONCORD_DNS_SMTP_HOST); empty uses the
+	// defaults.
+	DNSIMAPHost       string `env:"DNS_IMAP_HOST"`
+	DNSPOP3Host       string `env:"DNS_POP3_HOST"`
+	DNSSubmissionHost string `env:"DNS_SMTP_HOST"`
 
 	// MaxMessageBytes caps an assembled message (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
