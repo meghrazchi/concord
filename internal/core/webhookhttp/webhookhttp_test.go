@@ -19,6 +19,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/webhookhttp"
 	"github.com/meghrazchi/concord/internal/platform/netguard"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 func pool(srv *httptest.Server) *x509.CertPool {
@@ -116,9 +117,7 @@ func TestPostErrorsNeverNameTheHost(t *testing.T) {
 	t.Parallel()
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(tlsSrv.Close)
-	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	closedURL := closed.URL
-	closed.Close()
+	closedURL := "http://" + testnet.UnreachableAddr
 	dev := netguard.Policy{AllowPrivate: true}
 	for name, tc := range map[string]struct {
 		cfg      webhookhttp.Config

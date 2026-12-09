@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -28,6 +27,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/retention"
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 // testCreds are obviously synthetic static credentials.
@@ -199,12 +199,9 @@ func TestPersistentFailuresAreUnavailable(t *testing.T) {
 
 func TestUnreachableServerIsUnavailable(t *testing.T) {
 	t.Parallel()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
+	addr := testnet.DeadAddr(t)
 	s := newStore(t, "http://"+addr, keyManager(t), func(c *blobs3.Config) { c.MaxAttempts = 1 })
-	_, err = s.Put(t.Context(), newOrg(t), "k", strings.NewReader("x"), 10)
+	_, err := s.Put(t.Context(), newOrg(t), "k", strings.NewReader("x"), 10)
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	assert.Contains(t, err.Error(), "connection error")
 	assert.NotContains(t, err.Error(), addr)

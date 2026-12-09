@@ -17,6 +17,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/httpapi"
 	"github.com/meghrazchi/concord/internal/platform/reason"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 type reqSpec struct {
@@ -637,9 +638,7 @@ func TestForeignErrorsDoNotLeak(t *testing.T) {
 
 func TestCoreDownIsUnavailable(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
+	url := testnet.DeadURL(t)
 	api, err := httpapi.New(httpapi.Options{CoreURL: url})
 	require.NoError(t, err)
 	w := do(t, api, reqSpec{method: "GET", path: "/v1/domains/dom_1"})

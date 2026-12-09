@@ -19,6 +19,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	"github.com/meghrazchi/concord/internal/core/verp"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 const (
@@ -243,11 +244,9 @@ func TestSendPerRecipientOutcomes(t *testing.T) {
 
 func TestSendConnectionRefusedIsRetriedThenUnavailable(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	url := srv.URL
-	srv.Close()
+	url := "http://kumomta.invalid:8000"
 	var waits atomic.Int32
-	inj, err := kumomta.New(kumomta.Config{URL: url, Codec: codec(t), Backoff: func(int) time.Duration {
+	inj, err := kumomta.New(kumomta.Config{URL: url, Codec: codec(t), Client: testnet.RefusingHTTPClient(), Backoff: func(int) time.Duration {
 		waits.Add(1)
 		return time.Millisecond
 	}})

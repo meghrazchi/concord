@@ -18,6 +18,7 @@ import (
 	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
 	"github.com/meghrazchi/concord/internal/core/repstore/valkey"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 var now = time.Date(2026, 3, 1, 10, 30, 0, 0, time.UTC)
@@ -111,9 +112,7 @@ func TestMalformedStateFailsClosed(t *testing.T) {
 
 func TestServerDownIsUnavailable(t *testing.T) {
 	t.Parallel()
-	m := miniredis.RunT(t)
-	store := newStore(t, m.Addr())
-	m.Close()
+	store := newStore(t, testnet.DeadAddr(t))
 	ctx := t.Context()
 	org := model.NewOrgID(model.UUID{1})
 	subj := model.OrgSubject(org, model.StreamTransactional)
