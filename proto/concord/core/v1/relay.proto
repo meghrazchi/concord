@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/message.proto";
+
+// MailboxRelayService accepts the outbound mail of mailbox users (webmail and
+// IMAP clients) that Stalwart relays to concord-smtp on the in-cluster
+// mailbox relay port (docs/SMTP.md §9). Only the relay service principal
+// (the service token CONCORD_RELAY_TOKEN) may call it: tenant credentials and
+// the other service tokens are refused. The caller does not name a tenant:
+// the core resolves the envelope sender to an active mailbox and attributes
+// the message to that mailbox's organization, then runs the same policy
+// gates as every other send.
+service MailboxRelayService {
+  // RelayMessage accepts a raw RFC 5322 message as a client stream, like
+  // MessageService.SubmitMessage. The first frame must be the envelope;
+  // every following frame is a chunk of the message bytes, in order, with
+  // CRLF line endings. The envelope sender must be an active mailbox and the
+  // From header that mailbox or an alias that targets it; the organization
+  // must not be suspended.
+  // Errors: NOT_FOUND (unknown or inactive mailbox), DOMAIN_NOT_ALIGNED
+  // (From not allowed for the mailbox), SENDING_PAUSED (suspended
+  // organization or paused sending), and every policy reason of SubmitMessage.
+  rpc RelayMessage(stream RelayMessageRequest) returns (RelayMessageResponse) {}
+}
+
+// RelayEnvelope is the first frame of RelayMessage.
+message RelayEnvelope {
+  // Envelope sender (SMTP MAIL FROM); must be an active mailbox.
+  string mail_from = 1;
+  // Envelope recipients (SMTP RCPT TO), 1-50 addresses.
+  repeated string rcpt_to = 2;
+  // Idempotency key (X-Concord-Idempotency-Key, or the Message-ID header).
+  string idempotency_key = 3;
+}
+
+// RelayMessageRequest is one frame of a RelayMessage stream.
+message RelayMessageRequest {
+  // Frame content.
+  oneof frame {
+    // First frame only: the SMTP envelope.
+    RelayEnvelope envelope = 1;
+    // Every later frame: the next chunk of the raw message (at most 1 MiB
+    // per frame).
+    bytes chunk = 2;
+  }
+}
+
+// RelayMessageResponse reports the intake result of a relayed message.
+message RelayMessageResponse {
+  // Message ID ("msg_...").
+  string message_id = 1;
+  // One result per envelope recipient, in envelope order.
+  repeated RecipientResult recipients = 2;
+}

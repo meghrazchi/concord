@@ -189,6 +189,20 @@ func (s *Service) SubmitMessage(ctx context.Context, env Envelope, body io.Reade
 	if err != nil {
 		return Result{}, err
 	}
+	return s.submitRaw(ctx, principal, env, body, nil)
+}
+
+// fromCheck refuses a message whose From header address the sender may not
+// use.
+type fromCheck func(ctx context.Context, from string) error
+
+// submitRaw validates and accepts a raw message for principal. checkFrom,
+// when set, runs on the From header address before the policy gates.
+func (s *Service) submitRaw(ctx context.Context, principal model.Principal, env Envelope, body io.Reader, checkFrom fromCheck) (Result, error) {
+	stream, err := normalizeStream(env.Stream)
+	if err != nil {
+		return Result{}, err
+	}
 	if err := model.ValidateIdempotencyKey(env.IdempotencyKey); err != nil {
 		return Result{}, fmt.Errorf("message: %w", err)
 	}
@@ -208,6 +222,11 @@ func (s *Service) SubmitMessage(ctx context.Context, env Envelope, body io.Reade
 	hdr, err := parseRawHeader(raw)
 	if err != nil {
 		return Result{}, err
+	}
+	if checkFrom != nil {
+		if err := checkFrom(ctx, hdr.from); err != nil {
+			return Result{}, err
+		}
 	}
 	sum := sha256.Sum256(raw)
 	addrs := make([]string, len(rcpts))

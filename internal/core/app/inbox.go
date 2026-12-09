@@ -10,6 +10,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/feedback"
 	"github.com/meghrazchi/concord/internal/core/inbox"
+	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/webhook"
@@ -31,19 +32,34 @@ type InboxEnv struct {
 	// only searches, so with the meilisearch driver it needs the search
 	// key (CONCORD_SEARCH_SEARCH_KEY), never the indexing key.
 	Search backend.Config
+	// RelayToken is the service token concord-smtp presents to
+	// MailboxRelayService, the in-cluster relay for mailbox users' outbound
+	// mail (CONCORD_RELAY_TOKEN, at least 32 bytes, different from every
+	// other service token). Unset, MailboxRelayService is not served and the
+	// relay port of concord-smtp cannot deliver.
+	RelayToken string `env:"RELAY_TOKEN"`
 }
 
 // validateInbox checks the inbox variables.
 func (c *Config) validateInbox() []error {
 	errs := c.validateSearch()
-	t := c.InboxToken
-	switch {
-	case t == "":
-	case len(t) < rpc.MinServiceTokenBytes:
-		errs = append(errs, config.Invalid("INBOX_TOKEN", "must be at least 32 bytes"))
-	case t == c.WorkerToken || t == c.ConsoleToken || t == c.EdgeToken || t == c.ReportsToken:
-		errs = append(errs, config.Invalid("INBOX_TOKEN",
-			"must differ from CONCORD_WORKER_TOKEN, CONCORD_CONSOLE_TOKEN, CONCORD_EDGE_TOKEN and CONCORD_REPORTS_TOKEN"))
+	if t := c.InboxToken; t != "" {
+		switch {
+		case len(t) < rpc.MinServiceTokenBytes:
+			errs = append(errs, config.Invalid("INBOX_TOKEN", "must be at least 32 bytes"))
+		case t == c.WorkerToken || t == c.ConsoleToken || t == c.EdgeToken || t == c.ReportsToken:
+			errs = append(errs, config.Invalid("INBOX_TOKEN",
+				"must differ from CONCORD_WORKER_TOKEN, CONCORD_CONSOLE_TOKEN, CONCORD_EDGE_TOKEN and CONCORD_REPORTS_TOKEN"))
+		}
+	}
+	if t := c.RelayToken; t != "" {
+		switch {
+		case len(t) < rpc.MinServiceTokenBytes:
+			errs = append(errs, config.Invalid("RELAY_TOKEN", "must be at least 32 bytes"))
+		case t == c.WorkerToken || t == c.ConsoleToken || t == c.EdgeToken || t == c.ReportsToken || t == c.InboxToken:
+			errs = append(errs, config.Invalid("RELAY_TOKEN",
+				"must differ from CONCORD_WORKER_TOKEN, CONCORD_CONSOLE_TOKEN, CONCORD_EDGE_TOKEN, CONCORD_REPORTS_TOKEN and CONCORD_INBOX_TOKEN"))
+		}
 	}
 	return errs
 }
@@ -59,30 +75,34 @@ func (c *Config) validateSearch() []error {
 
 // addInbound wires what serves inbound mail: report ingestion
 // (FeedbackIngestService) and the inbox services.
-func (c *Core) addInbound(cfg Config, d Drivers, services *rpc.Services, tokens *feedback.Tokens,
+func (c *Core) addInbound(cfg Config, d Drivers, services *rpc.Services, msgs *message.Service, tokens *feedback.Tokens,
 	hosts ports.HostResolver, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if err := c.addFeedback(cfg, d, services, tokens, ids, clk, log); err != nil {
 		return err
 	}
-	return addInbox(cfg, d, services, hosts, ids, clk, rec, log)
+	return addInbox(cfg, d, services, msgs, hosts, ids, clk, rec, log)
 }
 
 // addInbox wires the inbox use cases: the tenant InboxService whenever
 // keys and a host resolver exist (route secrets are sealed and route hosts
-// resolved), and InboxSyncService with CONCORD_INBOX_TOKEN.
-func addInbox(cfg Config, drivers Drivers, services *rpc.Services, hosts ports.HostResolver, ids ports.IDGenerator,
+// resolved), InboxSyncService with CONCORD_INBOX_TOKEN and
+// MailboxRelayService with CONCORD_RELAY_TOKEN.
+func addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message.Service, hosts ports.HostResolver, ids ports.IDGenerator,
 	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if drivers.Keys == nil || hosts == nil {
 		if cfg.InboxToken != "" {
 			return errors.New("CONCORD_INBOX_TOKEN: requires CONCORD_KEYS_DRIVER and a DNS resolver (route secrets are sealed)")
 		}
+		if cfg.RelayToken != "" {
+			return errors.New("CONCORD_RELAY_TOKEN: requires CONCORD_KEYS_DRIVER and a DNS resolver (the relay resolves mailboxes with the inbox service)")
+		}
 		return nil
 	}
-	s := drivers.Stores
+	stores := drivers.Stores
 	svc, err := inbox.New(inbox.Deps{
-		Inbox: s.Inbox, Domains: s.Domains, Tx: drivers.Tx, Idempotency: s.Idempotency, Keys: drivers.Keys, Resolver: hosts,
+		Inbox: stores.Inbox, Domains: stores.Domains, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: hosts,
 		IDs: ids, Clock: clk, Audit: rec, Policy: webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure},
 		Search: drivers.Search,
 	})
@@ -98,6 +118,15 @@ func addInbox(cfg Config, drivers Drivers, services *rpc.Services, hosts ports.H
 		}
 		services.InboxAuthenticator = auth
 		services.InboxSync = h
+	}
+	if cfg.RelayToken != "" {
+		auth, err := rpc.NewServiceToken(rpc.RelayService, cfg.RelayToken)
+		if err != nil {
+			return fmt.Errorf("CONCORD_RELAY_TOKEN: %w", err)
+		}
+		msgs.EnableRelay(svc, stores.Organizations)
+		services.RelayAuthenticator = auth
+		services.Relay = rpc.NewRelayHandler(msgs, log)
 	}
 	return nil
 }

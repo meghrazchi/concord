@@ -164,3 +164,73 @@ func TestSearchConfigFromEnvironment(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CONCORD_SEARCH_SEARCH_KEY")
 }
+
+const testRelayToken = "relay-service-token-0123456789abcdef"
+
+func relayCall(t *testing.T, srv *httptest.Server, token string) error {
+	t.Helper()
+	stream := corev1connect.NewMailboxRelayServiceClient(srv.Client(), srv.URL).RelayMessage(t.Context())
+	stream.RequestHeader().Set("Authorization", "Bearer "+token)
+	// The send may fail when the server has already refused the stream; the
+	// refusal is read from the response either way.
+	_ = stream.Send(&corev1.RelayMessageRequest{Frame: &corev1.RelayMessageRequest_Envelope{Envelope: &corev1.RelayEnvelope{
+		MailFrom: "nobody@unknown.example", RcptTo: []string{"bob@example.org"}, IdempotencyKey: "<1@unknown.example>",
+	}}})
+	_, err := stream.CloseAndReceive()
+	return err
+}
+
+// TestRelayWired: with CONCORD_RELAY_TOKEN the relay service answers the relay
+// token only (an unknown sender reaches the use case and is refused there),
+// and no other token or tenant key opens it.
+func TestRelayWired(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.InboxToken, cfg.RelayToken = testInboxToken, testRelayToken
+	core, _ := wired(t, cfg)
+	require.NoError(t, core.Seed(t.Context(), cfg, logging.New(io.Discard, logging.Options{})))
+	srv := httptest.NewServer(core.Handler)
+	t.Cleanup(srv.Close)
+
+	err := relayCall(t, srv, testRelayToken)
+	require.Error(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "the relay token reached the use case, which refused the sender")
+	for name, token := range map[string]string{"tenant key": seedKey, "inbox token": testInboxToken} {
+		err := relayCall(t, srv, token)
+		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), name)
+	}
+	sync := corev1connect.NewInboxSyncServiceClient(srv.Client(), srv.URL)
+	req := connect.NewRequest(&corev1.ListInboundDomainsRequest{})
+	req.Header().Set("Authorization", "Bearer "+testRelayToken)
+	_, err = sync.ListInboundDomains(t.Context(), req)
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "the relay token opens nothing else")
+}
+
+func TestRelayOffWithoutToken(t *testing.T) {
+	t.Parallel()
+	core, _ := wired(t, memoryConfig())
+	srv := httptest.NewServer(core.Handler)
+	t.Cleanup(srv.Close)
+	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(relayCall(t, srv, testRelayToken)))
+}
+
+func TestRelayConfigValidation(t *testing.T) {
+	t.Parallel()
+	for name, mod := range map[string]func(*app.Config){
+		"short":         func(c *app.Config) { c.RelayToken = "short" },
+		"worker shared": func(c *app.Config) { c.RelayToken, c.WorkerToken = testRelayToken, testRelayToken },
+		"inbox shared":  func(c *app.Config) { c.RelayToken, c.InboxToken = testRelayToken, testRelayToken },
+	} {
+		cfg := memoryConfig()
+		cfg.TransportDriver = "smtp"
+		mod(&cfg)
+		err := cfg.Validate()
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "CONCORD_RELAY_TOKEN", name)
+		assert.NotContains(t, err.Error(), testRelayToken, name)
+	}
+	cfg := memoryConfig()
+	cfg.TransportDriver = "smtp"
+	cfg.RelayToken = testRelayToken
+	require.NoError(t, cfg.Validate())
+}

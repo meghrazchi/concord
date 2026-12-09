@@ -142,10 +142,31 @@ func (h *messageHandler) SendMessage(ctx context.Context, req *connect.Request[c
 	}), nil
 }
 
-// chunkReader adapts the SubmitMessage frames after the envelope to an
-// io.Reader.
+// frameStream is a client stream of message frames (SubmitMessage and
+// RelayMessage share the framing).
+type frameStream interface {
+	// Receive advances to the next frame and reports whether there is one.
+	Receive() bool
+	// Err returns the error that ended the stream, nil at its clean end.
+	Err() error
+	// Chunk returns the message bytes of the current frame, and whether the
+	// frame is an envelope (only the first frame may be).
+	Chunk() (chunk []byte, isEnvelope bool)
+}
+
+// submitFrames adapts a SubmitMessage stream to frameStream.
+type submitFrames struct {
+	*connect.ClientStream[corev1.SubmitMessageRequest]
+}
+
+func (f submitFrames) Chunk() ([]byte, bool) {
+	frame := f.Msg()
+	return frame.GetChunk(), frame.GetEnvelope() != nil
+}
+
+// chunkReader adapts the frames after the envelope to an io.Reader.
 type chunkReader struct {
-	stream *connect.ClientStream[corev1.SubmitMessageRequest]
+	stream frameStream
 	buf    []byte
 	err    error
 }
@@ -164,16 +185,16 @@ func (r *chunkReader) Read(buffer []byte) (int, error) {
 			}
 			continue
 		}
-		frame := r.stream.Msg()
-		if frame.GetEnvelope() != nil {
+		chunk, isEnvelope := r.stream.Chunk()
+		if isEnvelope {
 			r.err = model.Invalid("frame", "only the first frame may carry the envelope")
 			continue
 		}
-		if len(frame.GetChunk()) > MaxSubmitChunk {
+		if len(chunk) > MaxSubmitChunk {
 			r.err = model.Invalid("chunk", errChunkTooLarge.Error())
 			continue
 		}
-		r.buf = frame.GetChunk()
+		r.buf = chunk
 	}
 	n := copy(buffer, r.buf)
 	r.buf = r.buf[n:]
@@ -199,7 +220,7 @@ func (h *messageHandler) SubmitMessage(ctx context.Context, stream *connect.Clie
 	}
 	res, err := h.svc.SubmitMessage(ctx, message.Envelope{
 		MailFrom: env.GetMailFrom(), RcptTo: env.GetRcptTo(), Stream: s, IdempotencyKey: env.GetIdempotencyKey(),
-	}, &chunkReader{stream: stream})
+	}, &chunkReader{stream: submitFrames{stream}})
 	if err != nil {
 		return nil, h.fail(ctx, "SubmitMessage", err)
 	}
