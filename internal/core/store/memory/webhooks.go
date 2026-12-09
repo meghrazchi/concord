@@ -47,11 +47,11 @@ func (s *view) begin(ctx context.Context, orgID model.OrgID) error {
 }
 
 // CreateWebhookEndpoint implements ports.WebhookStore.
-func (s *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e model.WebhookEndpoint) error {
+func (s *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, endpoint model.WebhookEndpoint) error {
 	if err := s.begin(ctx, orgID); err != nil {
 		return err
 	}
-	if err := model.CheckWebhookEndpoint(orgID, &e); err != nil {
+	if err := model.CheckWebhookEndpoint(orgID, &endpoint); err != nil {
 		return fmt.Errorf("memory: %w", err)
 	}
 	s.mu.Lock()
@@ -59,13 +59,13 @@ func (s *view) CreateWebhookEndpoint(ctx context.Context, orgID model.OrgID, e m
 	if err := s.requireOrg(orgID); err != nil {
 		return err
 	}
-	if _, dup := s.whEndpoints[e.ID]; dup {
+	if _, dup := s.whEndpoints[endpoint.ID]; dup {
 		return conflict("webhook endpoint id")
 	}
 	if len(s.orgEndpoints(orgID)) >= ports.MaxWebhookEndpoints {
 		return fmt.Errorf("memory: %w", model.TooManyWebhookEndpoints(ports.MaxWebhookEndpoints))
 	}
-	s.whEndpoints[e.ID] = cloneEndpoint(e)
+	s.whEndpoints[endpoint.ID] = cloneEndpoint(endpoint)
 	return nil
 }
 
@@ -155,30 +155,30 @@ func (s *view) DeleteWebhookEndpoint(ctx context.Context, orgID model.OrgID, id 
 }
 
 // RecordWebhookEndpointHealth implements ports.WebhookStore.
-func (s *view) RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID, ok bool, at time.Time, disableAfter time.Duration, reason string) (model.WebhookEndpoint, error) {
+func (s *view) RecordWebhookEndpointHealth(ctx context.Context, orgID model.OrgID, id model.WebhookEndpointID, ok bool, checkedAt time.Time, disableAfter time.Duration, reason string) (model.WebhookEndpoint, error) {
 	if err := s.begin(ctx, orgID); err != nil {
 		return model.WebhookEndpoint{}, err
 	}
-	if disableAfter <= 0 || at.IsZero() {
+	if disableAfter <= 0 || checkedAt.IsZero() {
 		return model.WebhookEndpoint{}, model.Invalid("health", "disable_after must be positive and at set")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, err := s.endpoint(orgID, id)
+	endpoint, err := s.endpoint(orgID, id)
 	if err != nil {
 		return model.WebhookEndpoint{}, err
 	}
 	switch {
 	case ok:
-		e.FailingSince = time.Time{}
-	case e.FailingSince.IsZero():
-		e.FailingSince = at
+		endpoint.FailingSince = time.Time{}
+	case endpoint.FailingSince.IsZero():
+		endpoint.FailingSince = checkedAt
 	}
-	if !ok && e.Active && at.Sub(e.FailingSince) >= disableAfter {
-		e.Active, e.DisabledReason = false, reason
+	if !ok && endpoint.Active && checkedAt.Sub(endpoint.FailingSince) >= disableAfter {
+		endpoint.Active, endpoint.DisabledReason = false, reason
 	}
-	s.whEndpoints[id] = e
-	return cloneEndpoint(e), nil
+	s.whEndpoints[id] = endpoint
+	return cloneEndpoint(endpoint), nil
 }
 
 // EnableWebhookEndpoint implements ports.WebhookStore.
@@ -198,34 +198,34 @@ func (s *view) EnableWebhookEndpoint(ctx context.Context, orgID model.OrgID, id 
 }
 
 // EnqueueWebhookDeliveries implements ports.WebhookStore.
-func (s *view) EnqueueWebhookDeliveries(ctx context.Context, orgID model.OrgID, ds []model.WebhookDelivery) error {
+func (s *view) EnqueueWebhookDeliveries(ctx context.Context, orgID model.OrgID, deliveries []model.WebhookDelivery) error {
 	if err := s.begin(ctx, orgID); err != nil {
 		return err
 	}
-	if len(ds) > ports.MaxWebhookDeliveriesPerEnqueue {
+	if len(deliveries) > ports.MaxWebhookDeliveriesPerEnqueue {
 		return model.Invalid("deliveries", "too many deliveries in one call")
 	}
-	for i := range ds {
-		if err := model.CheckWebhookDelivery(orgID, &ds[i], isJSONObject); err != nil {
+	for i := range deliveries {
+		if err := model.CheckWebhookDelivery(orgID, &deliveries[i], isJSONObject); err != nil {
 			return fmt.Errorf("memory: %w", err)
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen := make(map[model.WebhookDeliveryID]struct{}, len(ds))
-	for i := range ds {
-		if _, err := s.endpoint(orgID, ds[i].EndpointID); err != nil {
+	seen := make(map[model.WebhookDeliveryID]struct{}, len(deliveries))
+	for i := range deliveries {
+		if _, err := s.endpoint(orgID, deliveries[i].EndpointID); err != nil {
 			return err
 		}
-		_, dup := s.whDeliveries[ds[i].ID]
-		_, again := seen[ds[i].ID]
+		_, dup := s.whDeliveries[deliveries[i].ID]
+		_, again := seen[deliveries[i].ID]
 		if dup || again {
 			return conflict("webhook delivery id")
 		}
-		seen[ds[i].ID] = struct{}{}
+		seen[deliveries[i].ID] = struct{}{}
 	}
-	for i := range ds {
-		d := cloneDelivery(ds[i])
+	for i := range deliveries {
+		d := cloneDelivery(deliveries[i])
 		d.Attempts, d.LastHTTPCode = 0, 0
 		s.whDeliveries[d.ID] = d
 	}
@@ -307,17 +307,17 @@ func (s *view) CompleteWebhookDelivery(ctx context.Context, orgID model.OrgID, i
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d, ok := s.whDeliveries[id]
-	if !ok || d.OrgID != orgID {
+	delivery, ok := s.whDeliveries[id]
+	if !ok || delivery.OrgID != orgID {
 		return model.WebhookDelivery{}, notFound("webhook delivery")
 	}
-	if d.Attempts != res.Attempt || !d.Status.Due() {
+	if delivery.Attempts != res.Attempt || !delivery.Status.Due() {
 		return model.WebhookDelivery{}, notFound("webhook delivery claim")
 	}
-	d.Status, d.LastHTTPCode, d.NextRetryAt = res.Status, res.HTTPCode, time.Time{}
+	delivery.Status, delivery.LastHTTPCode, delivery.NextRetryAt = res.Status, res.HTTPCode, time.Time{}
 	if res.Status == model.WebhookRetrying {
-		d.NextRetryAt = res.NextRetryAt
+		delivery.NextRetryAt = res.NextRetryAt
 	}
-	s.whDeliveries[id] = d
-	return cloneDelivery(d), nil
+	s.whDeliveries[id] = delivery
+	return cloneDelivery(delivery), nil
 }

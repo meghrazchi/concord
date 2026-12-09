@@ -35,33 +35,33 @@ func TestRetentionStorePerOrganization(t *testing.T) {
 func TestSetTxBodyPurgeDays(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s := memory.New()
+	store := memory.New()
 	org := model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}
-	require.NoError(t, s.CreateOrganization(ctx, org))
+	require.NoError(t, store.CreateOrganization(ctx, org))
 	now := time.Unix(1, 0).Add(10 * 24 * time.Hour)
 	msg := model.Message{
 		ID: "msg_a", OrgID: org.ID, Stream: model.StreamTransactional, BlobKey: "mime/a.eml", CreatedAt: time.Unix(1, 0),
 	}
-	require.NoError(t, s.CreateMessage(ctx, org.ID, msg))
+	require.NoError(t, store.CreateMessage(ctx, org.ID, msg))
 	listed := func() int {
-		cs, err := s.ListPurgeableBodies(ctx, now, 10)
+		cs, err := store.ListPurgeableBodies(ctx, now, 10)
 		require.NoError(t, err)
 		return len(cs)
 	}
 	assert.Zero(t, listed(), "the default retention is 30 days")
 
-	require.ErrorIs(t, s.SetTxBodyPurgeDays(ctx, "org_missing", 5), model.ErrNotFound)
-	require.ErrorIs(t, s.SetTxBodyPurgeDays(ctx, org.ID, -1), model.ErrInvalid)
-	require.ErrorIs(t, s.SetTxBodyPurgeDays(ctx, org.ID, model.MaxBodyRetentionDays+1), model.ErrInvalid)
+	require.ErrorIs(t, store.SetTxBodyPurgeDays(ctx, "org_missing", 5), model.ErrNotFound)
+	require.ErrorIs(t, store.SetTxBodyPurgeDays(ctx, org.ID, -1), model.ErrInvalid)
+	require.ErrorIs(t, store.SetTxBodyPurgeDays(ctx, org.ID, model.MaxBodyRetentionDays+1), model.ErrInvalid)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	require.ErrorIs(t, s.SetTxBodyPurgeDays(canceled, org.ID, 5), context.Canceled)
-	_, err := s.ListPurgeableBodies(canceled, now, 10)
+	require.ErrorIs(t, store.SetTxBodyPurgeDays(canceled, org.ID, 5), context.Canceled)
+	_, err := store.ListPurgeableBodies(canceled, now, 10)
 	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorIs(t, s.MarkBodyPurged(canceled, org.ID, msg.ID, msg.BlobKey, now), context.Canceled)
+	require.ErrorIs(t, store.MarkBodyPurged(canceled, org.ID, msg.ID, msg.BlobKey, now), context.Canceled)
 
 	errRollback := errors.New("rollback")
-	require.ErrorIs(t, s.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
+	require.ErrorIs(t, store.InTenantTx(ctx, org.ID, func(ctx context.Context, tx ports.Stores) error {
 		r, ok := tx.Retention.(retentionSetter)
 		require.True(t, ok)
 		require.NoError(t, r.SetTxBodyPurgeDays(ctx, org.ID, 5))
@@ -69,6 +69,6 @@ func TestSetTxBodyPurgeDays(t *testing.T) {
 	}), errRollback)
 	assert.Zero(t, listed(), "a rolled-back transaction keeps the retention")
 
-	require.NoError(t, s.SetTxBodyPurgeDays(ctx, org.ID, 5))
+	require.NoError(t, store.SetTxBodyPurgeDays(ctx, org.ID, 5))
 	assert.Equal(t, 1, listed())
 }

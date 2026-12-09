@@ -58,11 +58,11 @@ func (s *view) PutTLSReport(ctx context.Context, orgID model.OrgID, r model.Feed
 	return s.putReport(ctx, orgID, r, len(rows), func(e *feedbackEntry) { e.tls = slices.Clone(rows) })
 }
 
-func (s *view) putReport(ctx context.Context, orgID model.OrgID, r model.FeedbackReport, n int, fill func(*feedbackEntry)) error {
+func (s *view) putReport(ctx context.Context, orgID model.OrgID, report model.FeedbackReport, n int, fill func(*feedbackEntry)) error {
 	if err := s.live(ctx); err != nil {
 		return err
 	}
-	if err := r.Validate(); err != nil {
+	if err := report.Validate(); err != nil {
 		return fmt.Errorf("memory: feedback report: %w", err)
 	}
 	if n > model.MaxReportRows {
@@ -73,21 +73,21 @@ func (s *view) putReport(ctx context.Context, orgID model.OrgID, r model.Feedbac
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if d, ok := s.domains[r.DomainID]; !ok || !sameTenant(orgID, d.OrgID) {
+	if d, ok := s.domains[report.DomainID]; !ok || !sameTenant(orgID, d.OrgID) {
 		return notFound("domain")
 	}
-	if _, ok := s.feedback[r.ID]; ok {
+	if _, ok := s.feedback[report.ID]; ok {
 		return conflict("report")
 	}
-	k := keyOf(orgID, &r)
+	k := keyOf(orgID, &report)
 	if _, ok := s.feedbackKeys[k]; ok {
 		return conflict("report")
 	}
-	r.Begin, r.End, r.ReceivedAt = r.Begin.UTC(), r.End.UTC(), r.ReceivedAt.UTC()
-	e := &feedbackEntry{org: orgID, report: r}
+	report.Begin, report.End, report.ReceivedAt = report.Begin.UTC(), report.End.UTC(), report.ReceivedAt.UTC()
+	e := &feedbackEntry{org: orgID, report: report}
 	fill(e)
-	s.feedback[r.ID] = e
-	s.feedbackKeys[k] = r.ID
+	s.feedback[report.ID] = e
+	s.feedbackKeys[k] = report.ID
 	return nil
 }
 
@@ -155,14 +155,14 @@ func (s *view) FeedbackStats(ctx context.Context, orgID model.OrgID, kind model.
 }
 
 // DMARCDays implements ports.FeedbackStore.
-func (s *view) DMARCDays(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery) ([]model.DMARCRow, error) {
-	if err := s.feedbackQuery(ctx, orgID, &q); err != nil {
+func (s *view) DMARCDays(ctx context.Context, orgID model.OrgID, query model.FeedbackQuery) ([]model.DMARCRow, error) {
+	if err := s.feedbackQuery(ctx, orgID, &query); err != nil {
 		return nil, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	days := map[time.Time]model.DMARCRow{}
-	for _, e := range s.matching(orgID, model.ReportDMARC, &q) {
+	for _, e := range s.matching(orgID, model.ReportDMARC, &query) {
 		for _, r := range e.dmarc {
 			d := days[r.Day]
 			d.Day = r.Day
@@ -175,12 +175,12 @@ func (s *view) DMARCDays(ctx context.Context, orgID model.OrgID, q model.Feedbac
 		out = append(out, d)
 	}
 	slices.SortFunc(out, func(a, b model.DMARCRow) int { return a.Day.Compare(b.Day) })
-	return out[:min(len(out), q.Limit)], nil
+	return out[:min(len(out), query.Limit)], nil
 }
 
 // DMARCSources implements ports.FeedbackStore.
-func (s *view) DMARCSources(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery, perDay int) ([]model.DMARCRow, error) {
-	if err := s.feedbackQuery(ctx, orgID, &q); err != nil {
+func (s *view) DMARCSources(ctx context.Context, orgID model.OrgID, query model.FeedbackQuery, perDay int) ([]model.DMARCRow, error) {
+	if err := s.feedbackQuery(ctx, orgID, &query); err != nil {
 		return nil, err
 	}
 	if perDay < 1 {
@@ -193,7 +193,7 @@ func (s *view) DMARCSources(ctx context.Context, orgID model.OrgID, q model.Feed
 		ip  string
 	}
 	sums := map[key]model.DMARCRow{}
-	for _, e := range s.matching(orgID, model.ReportDMARC, &q) {
+	for _, e := range s.matching(orgID, model.ReportDMARC, &query) {
 		for _, r := range e.dmarc {
 			k := key{r.Day, r.SourceIP.String()}
 			d := sums[k]
@@ -215,7 +215,7 @@ func (s *view) DMARCSources(ctx context.Context, orgID model.OrgID, q model.Feed
 		}
 		return a.SourceIP.Compare(b.SourceIP)
 	})
-	out := make([]model.DMARCRow, 0, min(len(all), q.Limit))
+	out := make([]model.DMARCRow, 0, min(len(all), query.Limit))
 	n := 0
 	for i := range all {
 		if i > 0 && !all[i].Day.Equal(all[i-1].Day) {
@@ -225,7 +225,7 @@ func (s *view) DMARCSources(ctx context.Context, orgID model.OrgID, q model.Feed
 		if n > perDay {
 			continue
 		}
-		if len(out) == q.Limit {
+		if len(out) == query.Limit {
 			break
 		}
 		out = append(out, all[i])
@@ -234,8 +234,8 @@ func (s *view) DMARCSources(ctx context.Context, orgID model.OrgID, q model.Feed
 }
 
 // TLSResults implements ports.FeedbackStore.
-func (s *view) TLSResults(ctx context.Context, orgID model.OrgID, q model.FeedbackQuery) ([]model.TLSRow, error) {
-	if err := s.feedbackQuery(ctx, orgID, &q); err != nil {
+func (s *view) TLSResults(ctx context.Context, orgID model.OrgID, query model.FeedbackQuery) ([]model.TLSRow, error) {
+	if err := s.feedbackQuery(ctx, orgID, &query); err != nil {
 		return nil, err
 	}
 	s.mu.RLock()
@@ -245,7 +245,7 @@ func (s *view) TLSResults(ctx context.Context, orgID model.OrgID, q model.Feedba
 		policy, result string
 	}
 	sums := map[key]model.TLSRow{}
-	for _, e := range s.matching(orgID, model.ReportTLSRPT, &q) {
+	for _, e := range s.matching(orgID, model.ReportTLSRPT, &query) {
 		for _, r := range e.tls {
 			k := key{r.Day, r.PolicyType, r.ResultType}
 			d := sums[k]
@@ -267,7 +267,7 @@ func (s *view) TLSResults(ctx context.Context, orgID model.OrgID, q model.Feedba
 		}
 		return cmp.Compare(a.ResultType, b.ResultType)
 	})
-	return out[:min(len(out), q.Limit)], nil
+	return out[:min(len(out), query.Limit)], nil
 }
 
 // PurgeFeedbackReports implements ports.FeedbackStore.

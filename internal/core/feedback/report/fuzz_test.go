@@ -60,33 +60,33 @@ func FuzzParseDMARC(f *testing.F) {
 	f.Add([]byte(dmarcDoc{extra: "<!DOCTYPE x>"}.String()))
 	f.Add([]byte(dmarcDoc{records: record("::ffff:192.0.2.1", "3", "reject", "fail", "pass", "sub.acme.example")}.String()))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r, err := report.ParseDMARC(data, now)
+		parsed, err := report.ParseDMARC(data, now)
 		if err != nil {
 			require.ErrorIs(t, err, model.ErrInvalid)
 			return
 		}
-		checkHeader(t, r.Reporter, r.ReportID)
-		require.True(t, r.Begin.Before(r.End))
-		require.LessOrEqual(t, r.End.Sub(r.Begin), model.MaxReportSpan)
-		require.LessOrEqual(t, len(r.Records), report.MaxRecords)
-		require.Contains(t, []string{"none", "quarantine", "reject"}, r.Policy)
+		checkHeader(t, parsed.Reporter, parsed.ReportID)
+		require.True(t, parsed.Begin.Before(parsed.End))
+		require.LessOrEqual(t, parsed.End.Sub(parsed.Begin), model.MaxReportSpan)
+		require.LessOrEqual(t, len(parsed.Records), report.MaxRecords)
+		require.Contains(t, []string{"none", "quarantine", "reject"}, parsed.Policy)
 		var want int64
-		for _, rec := range r.Records {
+		for _, rec := range parsed.Records {
 			require.GreaterOrEqual(t, rec.Count, int64(1))
 			require.LessOrEqual(t, rec.Count, int64(report.MaxRecordCount))
 			require.True(t, rec.SourceIP.IsValid())
 			require.False(t, rec.SourceIP.Is4In6())
 			require.Equal(t, strings.ToLower(rec.HeaderFrom), rec.HeaderFrom)
-			if rec.HeaderFrom == r.Domain || strings.HasSuffix(rec.HeaderFrom, "."+r.Domain) {
+			if rec.HeaderFrom == parsed.Domain || strings.HasSuffix(rec.HeaderFrom, "."+parsed.Domain) {
 				want += rec.Count
 			}
 		}
 		var got int64
-		for _, row := range report.AggregateDMARC(r) {
+		for _, row := range report.AggregateDMARC(parsed) {
 			require.Equal(t, row.Messages, row.None+row.Quarantine+row.Reject)
 			require.LessOrEqual(t, row.DMARCPass, row.Messages)
 			require.LessOrEqual(t, max(row.DKIMPass, row.SPFPass), row.DMARCPass)
-			require.Equal(t, model.Day(r.Begin), row.Day)
+			require.Equal(t, model.Day(parsed.Begin), row.Day)
 			got += row.Messages
 		}
 		require.Equal(t, want, got)
@@ -98,17 +98,17 @@ func FuzzParseTLSRPT(f *testing.F) {
 	f.Add(fixture(f, "microsoft-tlsrpt.json"))
 	f.Add([]byte(`{"x":[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r, err := report.ParseTLSRPT(data, now)
+		parsed, err := report.ParseTLSRPT(data, now)
 		if err != nil {
 			require.ErrorIs(t, err, model.ErrInvalid)
 			return
 		}
-		checkHeader(t, r.Reporter, r.ReportID)
-		require.True(t, r.Begin.Before(r.End))
-		require.NotEmpty(t, r.Policies)
-		require.LessOrEqual(t, len(r.Policies), report.MaxTLSPolicies)
+		checkHeader(t, parsed.Reporter, parsed.ReportID)
+		require.True(t, parsed.Begin.Before(parsed.End))
+		require.NotEmpty(t, parsed.Policies)
+		require.LessOrEqual(t, len(parsed.Policies), report.MaxTLSPolicies)
 		domains := map[string]bool{}
-		for _, p := range r.Policies {
+		for _, p := range parsed.Policies {
 			require.GreaterOrEqual(t, p.Successful, int64(0))
 			var sum int64
 			for _, fl := range p.Failures {
@@ -120,14 +120,14 @@ func FuzzParseTLSRPT(f *testing.F) {
 		}
 		for d := range domains {
 			var success, failed int64
-			for _, p := range r.Policies {
+			for _, p := range parsed.Policies {
 				if p.Domain == d {
 					success += p.Successful
 					failed += p.Failed
 				}
 			}
 			var gotS, gotF int64
-			for _, row := range report.AggregateTLS(r, d) {
+			for _, row := range report.AggregateTLS(parsed, d) {
 				require.Positive(t, row.Sessions)
 				if row.ResultType == model.TLSResultSuccess {
 					gotS += row.Sessions

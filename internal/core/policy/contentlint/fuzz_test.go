@@ -15,11 +15,11 @@ import (
 // a deterministic result.
 func checkInvariants(t *testing.T, raw []byte) {
 	t.Helper()
-	r, err := contentlint.Lint(t.Context(), raw, contentlint.Options{Now: now})
+	report, err := contentlint.Lint(t.Context(), raw, contentlint.Options{Now: now})
 	require.NoError(t, err)
 	sum := 0.0
 	seen := map[contentlint.Code]bool{}
-	for _, f := range r.Findings {
+	for _, f := range report.Findings {
 		rule, ok := contentlint.Lookup(f.Code)
 		require.True(t, ok, "unknown code %s", f.Code)
 		assert.InDelta(t, rule.Weight, f.Weight, 0)
@@ -28,10 +28,10 @@ func checkInvariants(t *testing.T, raw []byte) {
 		seen[f.Code] = true
 		sum += f.Weight
 	}
-	assert.InDelta(t, sum, r.Score, 1e-9)
+	assert.InDelta(t, sum, report.Score, 1e-9)
 	again, err := contentlint.Lint(t.Context(), raw, contentlint.Options{Now: now})
 	require.NoError(t, err)
-	assert.Equal(t, r, again, "lint is deterministic")
+	assert.Equal(t, report, again, "lint is deterministic")
 }
 
 func FuzzLint(f *testing.F) {

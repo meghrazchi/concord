@@ -114,19 +114,19 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodHead, http.MethodGet:
 		f.mu.Lock()
-		o, ok := f.objects[key]
+		object, ok := f.objects[key]
 		f.mu.Unlock()
 		if !ok {
 			s3Error(w, r, http.StatusNotFound, "NoSuchKey")
 			return
 		}
-		for k, v := range o.meta {
+		for k, v := range object.meta {
 			w.Header().Set("X-Amz-Meta-"+k, v)
 		}
-		w.Header().Set("Content-Length", strconv.Itoa(len(o.data)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(object.data)))
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
-			_, _ = w.Write(o.data)
+			_, _ = w.Write(object.data)
 		}
 	case http.MethodPut:
 		data, err := io.ReadAll(r.Body)

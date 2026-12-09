@@ -89,21 +89,21 @@ func readBounded(r io.Reader) ([]byte, error) {
 
 // gunzip decodes exactly one gzip member with nothing after it.
 func gunzip(raw []byte) ([]byte, error) {
-	br := bytes.NewReader(raw)
-	zr, err := gzip.NewReader(br)
+	compressed := bytes.NewReader(raw)
+	gzipReader, err := gzip.NewReader(compressed)
 	if err != nil {
 		return nil, model.Invalid("data", "is not a valid gzip stream")
 	}
-	zr.Multistream(false)
+	gzipReader.Multistream(false)
 	// readBounded read the member to io.EOF, which verifies its CRC-32
 	// and size; Close then only reports that same, nil, state.
-	out, err := readBounded(zr)
+	out, err := readBounded(gzipReader)
 	if err != nil {
 		return nil, err
 	}
 	// bytes.Reader is an io.ByteReader, so gzip read from it directly:
 	// what is left is what followed the member.
-	if br.Len() > 0 {
+	if compressed.Len() > 0 {
 		return nil, model.Invalid("data", "has data after the gzip stream")
 	}
 	return out, nil
@@ -111,25 +111,25 @@ func gunzip(raw []byte) ([]byte, error) {
 
 // unzip decodes a zip archive of exactly one regular file.
 func unzip(raw []byte) ([]byte, error) {
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, model.Invalid("data", "is not a valid zip archive")
 	}
-	if len(zr.File) != 1 {
+	if len(archive.File) != 1 {
 		return nil, model.Invalid("data", "must be a zip archive of exactly one file")
 	}
-	f := zr.File[0]
+	file := archive.File[0]
 	switch {
-	case !f.Mode().IsRegular():
+	case !file.Mode().IsRegular():
 		return nil, model.Invalid("data", "must be a zip archive of one regular file")
-	case f.Flags&0x1 != 0:
+	case file.Flags&0x1 != 0:
 		return nil, model.Invalid("data", "is an encrypted zip archive")
-	case f.Method != zip.Store && f.Method != zip.Deflate:
+	case file.Method != zip.Store && file.Method != zip.Deflate:
 		return nil, model.Invalid("data", "uses an unsupported zip compression method")
-	case f.UncompressedSize64 > MaxDecodedBytes:
+	case file.UncompressedSize64 > MaxDecodedBytes:
 		return nil, model.Invalid("data", "decompresses to more than 32 MiB")
 	}
-	rc, err := f.Open()
+	rc, err := file.Open()
 	if err != nil {
 		return nil, model.Invalid("data", "is not a valid zip archive")
 	}

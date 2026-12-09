@@ -54,20 +54,20 @@ func FuzzStrip(f *testing.F) {
 		if len(out) > len(in) {
 			t.Fatalf("output longer than input: %q -> %q", in, out)
 		}
-		lines := strings.Split(in, "\n")
+		inputLines := strings.Split(in, "\n")
 		j := 0
-		for _, l := range strings.Split(out, "\n") {
+		for _, line := range strings.Split(out, "\n") {
 			if out == "" {
 				break
 			}
-			if strings.HasPrefix(strings.TrimLeft(strings.TrimRight(l, "\r"), " \t"), ">") {
-				t.Fatalf("quoted line kept: %q", l)
+			if strings.HasPrefix(strings.TrimLeft(strings.TrimRight(line, "\r"), " \t"), ">") {
+				t.Fatalf("quoted line kept: %q", line)
 			}
-			for j < len(lines) && strings.TrimRight(lines[j], "\r") != l {
+			for j < len(inputLines) && strings.TrimRight(inputLines[j], "\r") != line {
 				j++
 			}
-			if j == len(lines) {
-				t.Fatalf("output line %q is not an input line in order", l)
+			if j == len(inputLines) {
+				t.Fatalf("output line %q is not an input line in order", line)
 			}
 			j++
 		}

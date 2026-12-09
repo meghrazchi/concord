@@ -354,35 +354,35 @@ func (en *Engine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 	case err != nil:
 		return Decision{}, unavailable("organization", err)
 	}
-	e := &Evaluation{Input: in, Organization: org, Now: en.clock.Now(), refused: map[string]reason.Reason{}}
-	for _, g := range en.gates {
-		if len(e.Accepted()) == 0 {
+	evaluation := &Evaluation{Input: in, Organization: org, Now: en.clock.Now(), refused: map[string]reason.Reason{}}
+	for _, gate := range en.gates {
+		if len(evaluation.Accepted()) == 0 {
 			break
 		}
-		if err := g.Check(ctx, e); err != nil {
-			r := reason.Unavailable
+		if err := gate.Check(ctx, evaluation); err != nil {
+			refusal := reason.Unavailable
 			if rej, ok := errors.AsType[*model.RejectionError](err); ok {
-				r = rej.Reason
+				refusal = rej.Reason
 			}
 			en.rejected.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("gate", g.Name()), attribute.String("reason", string(r))))
-			return Decision{}, fmt.Errorf("policy: %s gate: %w", g.Name(), err)
+				attribute.String("gate", gate.Name()), attribute.String("reason", string(refusal))))
+			return Decision{}, fmt.Errorf("policy: %s gate: %w", gate.Name(), err)
 		}
 	}
-	d := Decision{
-		Organization: org, Domain: e.Domain, Recipients: make([]RecipientDecision, len(in.Recipients)),
-		Warnings: e.Warnings, ContentRules: e.contentRules,
+	decision := Decision{
+		Organization: org, Domain: evaluation.Domain, Recipients: make([]RecipientDecision, len(in.Recipients)),
+		Warnings: evaluation.Warnings, ContentRules: evaluation.contentRules,
 	}
-	for _, w := range e.Warnings {
-		en.warnings.Add(ctx, 1, metric.WithAttributes(attribute.String("warning", string(w))))
+	for _, warning := range evaluation.Warnings {
+		en.warnings.Add(ctx, 1, metric.WithAttributes(attribute.String("warning", string(warning))))
 	}
-	for i, r := range in.Recipients {
-		d.Recipients[i] = RecipientDecision{Email: r, Reason: e.refused[r]}
-		if !d.Recipients[i].Accepted() {
-			en.recipient.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", string(e.refused[r]))))
+	for i, recipient := range in.Recipients {
+		decision.Recipients[i] = RecipientDecision{Email: recipient, Reason: evaluation.refused[recipient]}
+		if !decision.Recipients[i].Accepted() {
+			en.recipient.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", string(evaluation.refused[recipient]))))
 		}
 	}
-	return d, nil
+	return decision, nil
 }
 
 // reject builds a message-level refusal.

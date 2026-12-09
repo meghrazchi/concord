@@ -38,25 +38,25 @@ func TestMessageEvent(t *testing.T) {
 
 func TestPublishValidatesAndFiltersBySubscription(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	fan := NewFanout(f.ids, f.clock)
-	require.NoError(t, fan.Publish(t.Context(), f.stores, f.orgA, nil))
-	ok := model.OrgEvent{ID: model.NewEventID(f.newID()), Type: model.WebhookSendingPaused, OccurredAt: epoch}
-	require.NoError(t, fan.Publish(t.Context(), f.stores, f.orgA, []model.OrgEvent{ok}), "no endpoints: nothing to do")
+	env := newFixture(t)
+	fan := NewFanout(env.ids, env.clock)
+	require.NoError(t, fan.Publish(t.Context(), env.stores, env.orgA, nil))
+	ok := model.OrgEvent{ID: model.NewEventID(env.newID()), Type: model.WebhookSendingPaused, OccurredAt: epoch}
+	require.NoError(t, fan.Publish(t.Context(), env.stores, env.orgA, []model.OrgEvent{ok}), "no endpoints: nothing to do")
 
-	delivered := f.endpoint(f.adminA, "email.delivered")
-	both := f.endpoint(f.adminA, "email.delivered", "sending.paused")
-	f.endpoint(f.adminB, "sending.paused")
+	delivered := env.endpoint(env.adminA, "email.delivered")
+	both := env.endpoint(env.adminA, "email.delivered", "sending.paused")
+	env.endpoint(env.adminB, "sending.paused")
 	for _, bad := range []model.OrgEvent{
 		{ID: "nope", Type: model.WebhookSendingPaused, OccurredAt: epoch},
 		{ID: ok.ID, Type: "sending.unknown", OccurredAt: epoch},
 		{ID: ok.ID, Type: model.WebhookSendingPaused},
 	} {
-		require.ErrorIs(t, fan.Publish(t.Context(), f.stores, f.orgA, []model.OrgEvent{bad}), model.ErrInvalid)
+		require.ErrorIs(t, fan.Publish(t.Context(), env.stores, env.orgA, []model.OrgEvent{bad}), model.ErrInvalid)
 	}
-	require.NoError(t, fan.Publish(t.Context(), f.stores, f.orgA, []model.OrgEvent{ok, ok}))
-	assert.Empty(t, f.deliveries(f.orgA, delivered.Endpoint.ID))
-	got := f.deliveries(f.orgA, both.Endpoint.ID)
+	require.NoError(t, fan.Publish(t.Context(), env.stores, env.orgA, []model.OrgEvent{ok, ok}))
+	assert.Empty(t, env.deliveries(env.orgA, delivered.Endpoint.ID))
+	got := env.deliveries(env.orgA, both.Endpoint.ID)
 	require.Len(t, got, 2)
 	assert.Equal(t, ok.ID, got[0].EventID)
 	assert.Equal(t, model.WebhookPending, got[0].Status)
@@ -72,14 +72,14 @@ func wrapped(f *fixture) (ports.Stores, ports.Transactor) {
 
 func TestWrapFansOutOutsideTransactions(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	c := f.endpoint(f.adminA, "email.delivered", "email.queued")
-	stores, _ := wrapped(f)
-	m := f.message(f.orgA)
-	require.NoError(t, stores.Messages.AppendEvents(t.Context(), f.orgA, nil))
-	events := []model.Event{f.event(m, model.EventDelivered), f.event(m, model.EventRejected), f.event(m, model.EventSent)}
-	require.NoError(t, stores.Messages.AppendEvents(t.Context(), f.orgA, events))
-	got := f.deliveries(f.orgA, c.Endpoint.ID)
+	env := newFixture(t)
+	registered := env.endpoint(env.adminA, "email.delivered", "email.queued")
+	stores, _ := wrapped(env)
+	message := env.message(env.orgA)
+	require.NoError(t, stores.Messages.AppendEvents(t.Context(), env.orgA, nil))
+	events := []model.Event{env.event(message, model.EventDelivered), env.event(message, model.EventRejected), env.event(message, model.EventSent)}
+	require.NoError(t, stores.Messages.AppendEvents(t.Context(), env.orgA, events))
+	got := env.deliveries(env.orgA, registered.Endpoint.ID)
 	require.Len(t, got, 1, "only subscribed, documented events fan out")
 	assert.Equal(t, events[0].ID, got[0].EventID)
 	var body struct {
@@ -90,43 +90,43 @@ func TestWrapFansOutOutsideTransactions(t *testing.T) {
 	require.NoError(t, json.Unmarshal(got[0].Payload, &body))
 	assert.Equal(t, string(events[0].ID), body.ID)
 	assert.Equal(t, "email.delivered", body.Type)
-	assert.Equal(t, string(m.ID), body.Data["message_id"])
+	assert.Equal(t, string(message.ID), body.Data["message_id"])
 
 	// A failed append stores neither the events nor deliveries.
-	bad := f.event(m, model.EventQueued)
-	bad.MessageID = model.NewMessageID(f.newID())
-	require.Error(t, stores.Messages.AppendEvents(t.Context(), f.orgA, []model.Event{f.event(m, model.EventQueued), bad}))
-	assert.Len(t, f.deliveries(f.orgA, c.Endpoint.ID), 1)
+	bad := env.event(message, model.EventQueued)
+	bad.MessageID = model.NewMessageID(env.newID())
+	require.Error(t, stores.Messages.AppendEvents(t.Context(), env.orgA, []model.Event{env.event(message, model.EventQueued), bad}))
+	assert.Len(t, env.deliveries(env.orgA, registered.Endpoint.ID), 1)
 }
 
 func TestWrapFansOutInsideTheTransaction(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	c := f.endpoint(f.adminA, "email.sent")
-	_, tx := wrapped(f)
-	m := f.message(f.orgA)
+	env := newFixture(t)
+	registered := env.endpoint(env.adminA, "email.sent")
+	_, tx := wrapped(env)
+	message := env.message(env.orgA)
 	boom := errors.New("boom")
-	err := tx.InTenantTx(t.Context(), f.orgA, func(ctx context.Context, s ports.Stores) error {
-		require.NoError(t, s.Messages.AppendEvents(ctx, f.orgA, []model.Event{f.event(m, model.EventSent)}))
+	err := tx.InTenantTx(t.Context(), env.orgA, func(ctx context.Context, s ports.Stores) error {
+		require.NoError(t, s.Messages.AppendEvents(ctx, env.orgA, []model.Event{env.event(message, model.EventSent)}))
 		return boom
 	})
 	require.ErrorIs(t, err, boom)
-	assert.Empty(t, f.deliveries(f.orgA, c.Endpoint.ID), "the deliveries roll back with the event")
-	page, err := f.stores.Messages.ListMessageEvents(t.Context(), f.orgA, m.ID, model.PageRequest{})
+	assert.Empty(t, env.deliveries(env.orgA, registered.Endpoint.ID), "the deliveries roll back with the event")
+	page, err := env.stores.Messages.ListMessageEvents(t.Context(), env.orgA, message.ID, model.PageRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, page.Items)
 
-	require.NoError(t, tx.InTenantTx(t.Context(), f.orgA, func(ctx context.Context, s ports.Stores) error {
-		return s.Messages.AppendEvents(ctx, f.orgA, []model.Event{f.event(m, model.EventSent)})
+	require.NoError(t, tx.InTenantTx(t.Context(), env.orgA, func(ctx context.Context, s ports.Stores) error {
+		return s.Messages.AppendEvents(ctx, env.orgA, []model.Event{env.event(message, model.EventSent)})
 	}))
-	assert.Len(t, f.deliveries(f.orgA, c.Endpoint.ID), 1)
+	assert.Len(t, env.deliveries(env.orgA, registered.Endpoint.ID), 1)
 
 	// A failed append inside the transaction is returned unchanged.
-	err = tx.InTenantTx(t.Context(), f.orgA, func(ctx context.Context, s ports.Stores) error {
-		return s.Messages.AppendEvents(ctx, f.orgA, []model.Event{{ID: "evt_x"}})
+	err = tx.InTenantTx(t.Context(), env.orgA, func(ctx context.Context, s ports.Stores) error {
+		return s.Messages.AppendEvents(ctx, env.orgA, []model.Event{{ID: "evt_x"}})
 	})
 	require.ErrorIs(t, err, model.ErrInvalid)
-	require.Error(t, tx.InTenantTx(t.Context(), f.orgA, nil), "a nil fn is the inner transactor's error")
+	require.Error(t, tx.InTenantTx(t.Context(), env.orgA, nil), "a nil fn is the inner transactor's error")
 }
 
 // vanishingStore deletes the endpoint gone right after the first
@@ -165,18 +165,18 @@ func (s *vanishingStore) EnqueueWebhookDeliveries(ctx context.Context, org model
 // ErrNotFound here made the outbox relay bounce delivered mail).
 func TestPublishSkipsAnEndpointDeletedDuringTheFanOut(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	gone := f.endpoint(f.adminA, "email.sent")
-	kept := f.endpoint(f.adminA, "email.sent")
-	stores := f.stores
-	stores.Webhooks = &vanishingStore{WebhookStore: f.stores.Webhooks, org: f.orgA, gone: gone.Endpoint.ID}
-	ev := model.OrgEvent{ID: model.NewEventID(f.newID()), Type: model.WebhookEmailSent, OccurredAt: epoch}
+	env := newFixture(t)
+	gone := env.endpoint(env.adminA, "email.sent")
+	kept := env.endpoint(env.adminA, "email.sent")
+	stores := env.stores
+	stores.Webhooks = &vanishingStore{WebhookStore: env.stores.Webhooks, org: env.orgA, gone: gone.Endpoint.ID}
+	event := model.OrgEvent{ID: model.NewEventID(env.newID()), Type: model.WebhookEmailSent, OccurredAt: epoch}
 
-	require.NoError(t, NewFanout(f.ids, f.clock).Publish(t.Context(), stores, f.orgA, []model.OrgEvent{ev}))
-	got := f.deliveries(f.orgA, kept.Endpoint.ID)
+	require.NoError(t, NewFanout(env.ids, env.clock).Publish(t.Context(), stores, env.orgA, []model.OrgEvent{event}))
+	got := env.deliveries(env.orgA, kept.Endpoint.ID)
 	require.Len(t, got, 1, "the remaining endpoint still gets the event")
-	assert.Equal(t, ev.ID, got[0].EventID)
-	_, err := f.stores.Webhooks.GetWebhookEndpoint(t.Context(), f.orgA, gone.Endpoint.ID)
+	assert.Equal(t, event.ID, got[0].EventID)
+	_, err := env.stores.Webhooks.GetWebhookEndpoint(t.Context(), env.orgA, gone.Endpoint.ID)
 	require.ErrorIs(t, err, model.ErrNotFound)
 
 	// The only endpoint vanishing leaves nothing to deliver.
@@ -184,7 +184,7 @@ func TestPublishSkipsAnEndpointDeletedDuringTheFanOut(t *testing.T) {
 	only := f2.endpoint(f2.adminA, "email.sent")
 	stores2 := f2.stores
 	stores2.Webhooks = &vanishingStore{WebhookStore: f2.stores.Webhooks, org: f2.orgA, gone: only.Endpoint.ID}
-	require.NoError(t, NewFanout(f2.ids, f2.clock).Publish(t.Context(), stores2, f2.orgA, []model.OrgEvent{ev}))
+	require.NoError(t, NewFanout(f2.ids, f2.clock).Publish(t.Context(), stores2, f2.orgA, []model.OrgEvent{event}))
 }
 
 // TestPublishStoreFailuresAreNeverPermanent checks that no fan-out store
@@ -233,18 +233,18 @@ func (t failingTx) InTenantTx(ctx context.Context, org model.OrgID, fn func(cont
 
 func TestWrapReportsFanOutFailuresAsUnavailable(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.endpoint(f.adminA, "email.sent")
-	m := f.message(f.orgA)
-	stores, tx := NewFanout(f.ids, f.clock).Wrap(f.stores, failingTx{f.mem})
+	env := newFixture(t)
+	env.endpoint(env.adminA, "email.sent")
+	m := env.message(env.orgA)
+	stores, tx := NewFanout(env.ids, env.clock).Wrap(env.stores, failingTx{env.mem})
 	for name, run := range map[string]func() error{
 		"inside a transaction": func() error {
-			return tx.InTenantTx(t.Context(), f.orgA, func(ctx context.Context, s ports.Stores) error {
-				return s.Messages.AppendEvents(ctx, f.orgA, []model.Event{f.event(m, model.EventSent)})
+			return tx.InTenantTx(t.Context(), env.orgA, func(ctx context.Context, s ports.Stores) error {
+				return s.Messages.AppendEvents(ctx, env.orgA, []model.Event{env.event(m, model.EventSent)})
 			})
 		},
 		"outside a transaction": func() error {
-			return stores.Messages.AppendEvents(t.Context(), f.orgA, []model.Event{f.event(m, model.EventSent)})
+			return stores.Messages.AppendEvents(t.Context(), env.orgA, []model.Event{env.event(m, model.EventSent)})
 		},
 	} {
 		err := run()

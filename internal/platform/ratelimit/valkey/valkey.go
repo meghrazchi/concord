@@ -532,22 +532,22 @@ func (l *Limiter) connect(ctx context.Context) (vk.Client, error) {
 	}
 }
 
-// dialOnce runs the connect attempt d.
-func (l *Limiter) dialOnce(d *dialing) {
-	c, err := l.dial(l.opt)
+// dialOnce runs the connect attempt.
+func (l *Limiter) dialOnce(attempt *dialing) {
+	client, err := l.dial(l.opt)
 	l.mu.Lock()
 	switch {
 	case err != nil:
-		d.err = fmt.Errorf("connect: %w", err)
+		attempt.err = fmt.Errorf("connect: %w", err)
 	case l.closed:
-		c.Close()
-		d.err = errClosed
+		client.Close()
+		attempt.err = errClosed
 	default:
-		l.client.Store(&c)
+		l.client.Store(&client)
 	}
 	l.pending = nil
 	l.mu.Unlock()
-	close(d.done)
+	close(attempt.done)
 }
 
 // describe summarizes err without echoing server replies verbatim (they

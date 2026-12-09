@@ -40,14 +40,14 @@ var (
 
 func TestMain(m *testing.M) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	c, err := testcontainers.Run(ctx, seaweedImage,
+	container, err := testcontainers.Run(ctx, seaweedImage,
 		testcontainers.WithExposedPorts("8333/tcp"),
 		testcontainers.WithCmd("server", "-s3", "-s3.port=8333", "-dir=/data", "-volume.max=0", "-master.volumeSizeLimitMB=64"),
 		testcontainers.WithWaitStrategy(wait.ForListeningPort("8333/tcp").WithStartupTimeout(2*time.Minute)),
 	)
 	if err == nil {
 		var ep string
-		ep, err = c.PortEndpoint(ctx, "8333/tcp", "http")
+		ep, err = container.PortEndpoint(ctx, "8333/tcp", "http")
 		endpoint = ep
 	}
 	cancel()
@@ -56,7 +56,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	code := m.Run()
-	_ = testcontainers.TerminateContainer(c)
+	_ = testcontainers.TerminateContainer(container)
 	os.Exit(code)
 }
 
@@ -132,9 +132,9 @@ func TestSeaweedFSHonorsConditionalPut(t *testing.T) {
 func TestSeaweedFSMovedObjectDoesNotOpen(t *testing.T) {
 	t.Parallel()
 	bucket := newBucket(t)
-	s := seaweedStore(t, keyManager(t), bucket)
+	store := seaweedStore(t, keyManager(t), bucket)
 	orgA, orgB := newOrg(t), newOrg(t)
-	_, err := s.Put(t.Context(), orgA, "k", strings.NewReader("tenant A's mail"), 1<<10)
+	_, err := store.Put(t.Context(), orgA, "k", strings.NewReader("tenant A's mail"), 1<<10)
 	require.NoError(t, err)
 	c := rawClient(t)
 	_, err = c.CopyObject(t.Context(), &awss3.CopyObjectInput{
@@ -142,8 +142,8 @@ func TestSeaweedFSMovedObjectDoesNotOpen(t *testing.T) {
 		CopySource: aws.String(bucket + "/" + blobs3.ObjectKey(orgA, "k")),
 	})
 	require.NoError(t, err)
-	_, err = s.Get(t.Context(), orgB, "k")
+	_, err = store.Get(t.Context(), orgB, "k")
 	require.ErrorIs(t, err, envelope.ErrCorrupt)
-	_, err = s.Get(t.Context(), orgA, "missing")
+	_, err = store.Get(t.Context(), orgA, "missing")
 	require.ErrorIs(t, err, model.ErrNotFound)
 }

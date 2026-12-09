@@ -76,29 +76,29 @@ func (s *Store) PutEgressIP(ctx context.Context, ip model.EgressIP) error {
 }
 
 // DecideWarmup implements ports.EgressStore.
-func (s *Store) DecideWarmup(ctx context.Context, d model.WarmupDecision) (bool, error) {
+func (s *Store) DecideWarmup(ctx context.Context, decision model.WarmupDecision) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, fmt.Errorf("memory: %w", err)
 	}
-	if err := d.Validate(); err != nil {
+	if err := decision.Validate(); err != nil {
 		return false, err //nolint:wrapcheck // a validation error
 	}
 	s.egress.mu.Lock()
 	defer s.egress.mu.Unlock()
 	for addr := range s.egress.ips {
 		ip := s.egress.ips[addr]
-		if ip.ID != d.IPID {
+		if ip.ID != decision.IPID {
 			continue
 		}
-		if ip.WarmupStage != d.FromStage || !ip.StageDay.Before(d.Day) {
+		if ip.WarmupStage != decision.FromStage || !ip.StageDay.Before(decision.Day) {
 			return false, nil
 		}
-		ip.WarmupStage, ip.Status, ip.StageDay, ip.UpdatedAt = d.ToStage, d.Status, d.Day, d.DecidedAt.UTC()
+		ip.WarmupStage, ip.Status, ip.StageDay, ip.UpdatedAt = decision.ToStage, decision.Status, decision.Day, decision.DecidedAt.UTC()
 		s.egress.ips[addr] = ip
 		if s.egress.history == nil {
 			s.egress.history = map[egressDay]model.WarmupDecision{}
 		}
-		s.egress.history[egressDay{id: d.IPID, day: d.Day.Unix()}] = d
+		s.egress.history[egressDay{id: decision.IPID, day: decision.Day.Unix()}] = decision
 		return true, nil
 	}
 	return false, nil

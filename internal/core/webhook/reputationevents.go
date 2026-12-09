@@ -34,31 +34,31 @@ func BreakerEventType(from, to model.BreakerState) (model.WebhookEventType, bool
 }
 
 // BreakerChanged implements ports.ReputationEvents.
-func (e ReputationEvents) BreakerChanged(ctx context.Context, tx ports.Stores, c model.BreakerChange) error {
-	b := c.Breaker
-	t, ok := BreakerEventType(c.From, b.State)
-	if !ok || b.Subject.OrgID == "" {
+func (e ReputationEvents) BreakerChanged(ctx context.Context, tx ports.Stores, change model.BreakerChange) error {
+	breaker := change.Breaker
+	eventType, ok := BreakerEventType(change.From, breaker.State)
+	if !ok || breaker.Subject.OrgID == "" {
 		return nil
 	}
-	u, err := e.Fanout.ids.NewUUID()
+	eventUUID, err := e.Fanout.ids.NewUUID()
 	if err != nil {
 		return fmt.Errorf("webhook: breaker event id: %w", err)
 	}
 	data := map[string]any{
-		"scope": string(b.Subject.Scope), "state": string(b.State), "previous_state": string(c.From),
-		"cause": string(b.Cause), "review_required": b.ReviewRequired,
+		"scope": string(breaker.Subject.Scope), "state": string(breaker.State), "previous_state": string(change.From),
+		"cause": string(breaker.Cause), "review_required": breaker.ReviewRequired,
 	}
-	if b.Subject.Stream != model.StreamAll {
-		data["stream"] = string(b.Subject.Stream)
+	if breaker.Subject.Stream != model.StreamAll {
+		data["stream"] = string(breaker.Subject.Stream)
 	}
-	if b.Subject.DomainID != "" {
-		data["domain_id"] = string(b.Subject.DomainID)
+	if breaker.Subject.DomainID != "" {
+		data["domain_id"] = string(breaker.Subject.DomainID)
 	}
-	if b.State == model.BreakerOpen && !b.ReviewRequired && !b.CooldownUntil.IsZero() {
-		data["cooldown_until"] = b.CooldownUntil.UTC().Format(time.RFC3339)
+	if breaker.State == model.BreakerOpen && !breaker.ReviewRequired && !breaker.CooldownUntil.IsZero() {
+		data["cooldown_until"] = breaker.CooldownUntil.UTC().Format(time.RFC3339)
 	}
-	ev := model.OrgEvent{ID: model.NewEventID(u), Type: t, OccurredAt: c.At, Data: data}
-	return e.Fanout.Publish(ctx, tx, b.Subject.OrgID, []model.OrgEvent{ev})
+	event := model.OrgEvent{ID: model.NewEventID(eventUUID), Type: eventType, OccurredAt: change.At, Data: data}
+	return e.Fanout.Publish(ctx, tx, breaker.Subject.OrgID, []model.OrgEvent{event})
 }
 
 // NoReputationEvents is the ports.ReputationEvents used when webhooks are

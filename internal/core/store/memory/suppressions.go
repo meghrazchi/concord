@@ -45,14 +45,14 @@ func (s *view) FindSuppression(ctx context.Context, orgID model.OrgID, email str
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if sup, ok := s.findSuppression(orgID, email, stream); ok {
+	if sup, ok := s.lookupSuppression(orgID, email, stream); ok {
 		return sup, nil
 	}
 	return model.Suppression{}, notFound("suppression")
 }
 
-// findSuppression must be called with s.mu held.
-func (s *view) findSuppression(orgID model.OrgID, email string, stream model.Stream) (model.Suppression, bool) {
+// lookupSuppression must be called with s.mu held.
+func (s *view) lookupSuppression(orgID model.OrgID, email string, stream model.Stream) (model.Suppression, bool) {
 	candidates := []supKey{
 		{org: orgID, email: fold(email), stream: stream},
 		{org: orgID, email: fold(email), stream: model.StreamAll},
@@ -86,7 +86,7 @@ func (s *view) FindSuppressions(ctx context.Context, orgID model.OrgID, emails [
 	defer s.mu.RUnlock()
 	out := make(map[string]model.Suppression)
 	for _, email := range emails {
-		if sup, ok := s.findSuppression(orgID, email, stream); ok {
+		if sup, ok := s.lookupSuppression(orgID, email, stream); ok {
 			out[email] = sup
 		}
 	}

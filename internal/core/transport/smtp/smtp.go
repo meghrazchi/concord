@@ -133,22 +133,22 @@ func (r *Relay) Send(ctx context.Context, env transport.Envelope, msg []byte) ([
 	if len(env.To) == 0 {
 		return nil, model.Invalid("to", "at least one recipient is required")
 	}
-	c, err := r.connect(ctx)
+	client, err := r.connect(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer quietly(c.Close)
+	defer quietly(client.Close)
 	// Abort the session when ctx ends; the connection deadline bounds it too.
-	stop := context.AfterFunc(ctx, func() { quietly(c.Close) })
+	stop := context.AfterFunc(ctx, func() { quietly(client.Close) })
 	defer stop()
 
-	if err := c.Mail(env.From, nil); err != nil {
+	if err := client.Mail(env.From, nil); err != nil {
 		return envelopeFailure(env.To, err)
 	}
 	results := make([]transport.Result, len(env.To))
 	accepted := make([]int, 0, len(env.To))
 	for i, rcpt := range env.To {
-		if err := c.Rcpt(rcpt, nil); err != nil {
+		if err := client.Rcpt(rcpt, nil); err != nil {
 			res, ferr := recipientFailure(rcpt, err)
 			if ferr != nil {
 				return nil, ferr
@@ -159,15 +159,15 @@ func (r *Relay) Send(ctx context.Context, env transport.Envelope, msg []byte) ([
 		accepted = append(accepted, i)
 	}
 	if len(accepted) == 0 {
-		quietly(c.Quit)
+		quietly(client.Quit)
 		return results, nil
 	}
-	final := r.data(c, msg)
+	final := r.data(client, msg)
 	for _, i := range accepted {
 		final.Recipient = env.To[i]
 		results[i] = final
 	}
-	quietly(c.Quit)
+	quietly(client.Quit)
 	return results, nil
 }
 
@@ -203,21 +203,21 @@ func (r *Relay) connect(ctx context.Context) (*gosmtp.Client, error) {
 			return nil, fmt.Errorf("%w: deadline: %w", ErrUnreachable, err)
 		}
 	}
-	c, err := r.secure(ctx, conn)
+	client, err := r.secure(ctx, conn)
 	if err != nil {
 		quietly(conn.Close)
 		return nil, fmt.Errorf("%w: tls: %w", ErrUnreachable, err)
 	}
-	c.CommandTimeout, c.SubmissionTimeout = r.cfg.CommandTimeout, r.cfg.SubmissionTimeout
-	err = c.Hello(r.cfg.HelloName)
+	client.CommandTimeout, client.SubmissionTimeout = r.cfg.CommandTimeout, r.cfg.SubmissionTimeout
+	err = client.Hello(r.cfg.HelloName)
 	if err == nil && r.cfg.Username != "" {
-		err = c.Auth(sasl.NewPlainClient("", r.cfg.Username, r.cfg.Password))
+		err = client.Auth(sasl.NewPlainClient("", r.cfg.Username, r.cfg.Password))
 	}
 	if err != nil {
-		quietly(c.Close)
+		quietly(client.Close)
 		return nil, fmt.Errorf("%w: session setup: %w", ErrUnreachable, err)
 	}
-	return c, nil
+	return client, nil
 }
 
 // secure wraps conn according to the TLS mode. For STARTTLS the pre-TLS EHLO

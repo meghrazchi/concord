@@ -44,66 +44,66 @@ func TestPing(t *testing.T) {
 
 func TestCanceledContext(t *testing.T) {
 	t.Parallel()
-	s := memory.New()
+	store := memory.New()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	now := time.Now()
 	org := model.OrgID("org_x")
 	errs := make([]error, 0, 32)
 	errs = append(errs,
-		s.CreateOrganization(ctx, model.Organization{}),
-		s.CreateCredential(ctx, org, model.Credential{}),
-		s.TouchCredential(ctx, org, "", now),
-		s.CreateDomain(ctx, org, model.Domain{}),
-		s.PutDNSChecks(ctx, org, "", nil),
-		s.AddSuppression(ctx, org, model.Suppression{}),
-		s.AddGlobalSuppression(ctx, model.Suppression{}),
-		s.RemoveGlobalSuppression(ctx, ""),
-		s.RemoveSuppression(ctx, org, "", ""),
-		s.CreateMessage(ctx, org, model.Message{}),
-		s.AppendEvents(ctx, org, nil),
-		s.Complete(ctx, org, model.IdempotencyRecord{}, "", nil, now, time.Hour),
-		s.Release(ctx, org, model.IdempotencyRecord{}),
-		s.AppendAudit(ctx, org, model.AuditEvent{}),
-		s.Enqueue(ctx, org, model.OutboxEntry{}),
-		s.Ack(ctx, org, ""),
-		s.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil }),
+		store.CreateOrganization(ctx, model.Organization{}),
+		store.CreateCredential(ctx, org, model.Credential{}),
+		store.TouchCredential(ctx, org, "", now),
+		store.CreateDomain(ctx, org, model.Domain{}),
+		store.PutDNSChecks(ctx, org, "", nil),
+		store.AddSuppression(ctx, org, model.Suppression{}),
+		store.AddGlobalSuppression(ctx, model.Suppression{}),
+		store.RemoveGlobalSuppression(ctx, ""),
+		store.RemoveSuppression(ctx, org, "", ""),
+		store.CreateMessage(ctx, org, model.Message{}),
+		store.AppendEvents(ctx, org, nil),
+		store.Complete(ctx, org, model.IdempotencyRecord{}, "", nil, now, time.Hour),
+		store.Release(ctx, org, model.IdempotencyRecord{}),
+		store.AppendAudit(ctx, org, model.AuditEvent{}),
+		store.Enqueue(ctx, org, model.OutboxEntry{}),
+		store.Ack(ctx, org, ""),
+		store.InTenantTx(ctx, org, func(context.Context, ports.Stores) error { return nil }),
 	)
-	_, err := s.GetOrganization(ctx, org)
+	_, err := store.GetOrganization(ctx, org)
 	errs = append(errs, err)
-	_, err = s.GetCredentialByKeyID(ctx, "")
+	_, err = store.GetCredentialByKeyID(ctx, "")
 	errs = append(errs, err)
-	_, err = s.GetCredential(ctx, org, "")
+	_, err = store.GetCredential(ctx, org, "")
 	errs = append(errs, err)
-	_, err = s.RevokeCredential(ctx, org, "", now)
+	_, err = store.RevokeCredential(ctx, org, "", now)
 	errs = append(errs, err)
-	_, err = s.ListCredentials(ctx, org, true, model.PageRequest{})
+	_, err = store.ListCredentials(ctx, org, true, model.PageRequest{})
 	errs = append(errs, err)
-	_, err = s.GetDomain(ctx, org, "")
+	_, err = store.GetDomain(ctx, org, "")
 	errs = append(errs, err)
-	_, err = s.GetDomainByName(ctx, org, "")
+	_, err = store.GetDomainByName(ctx, org, "")
 	errs = append(errs, err)
-	_, err = s.ListDomains(ctx, org, model.PageRequest{})
+	_, err = store.ListDomains(ctx, org, model.PageRequest{})
 	errs = append(errs, err)
-	_, err = s.UpdateDomainStatus(ctx, org, "", model.DomainActive, now)
+	_, err = store.UpdateDomainStatus(ctx, org, "", model.DomainActive, now)
 	errs = append(errs, err)
-	_, err = s.ListDNSChecks(ctx, org, "")
+	_, err = store.ListDNSChecks(ctx, org, "")
 	errs = append(errs, err)
-	_, err = s.FindSuppression(ctx, org, "", "")
+	_, err = store.FindSuppression(ctx, org, "", "")
 	errs = append(errs, err)
-	_, err = s.FindSuppressions(ctx, org, nil, "")
+	_, err = store.FindSuppressions(ctx, org, nil, "")
 	errs = append(errs, err)
-	_, err = s.ListSuppressions(ctx, org, model.SuppressionFilter{}, model.PageRequest{})
+	_, err = store.ListSuppressions(ctx, org, model.SuppressionFilter{}, model.PageRequest{})
 	errs = append(errs, err)
-	_, err = s.GetMessage(ctx, org, "")
+	_, err = store.GetMessage(ctx, org, "")
 	errs = append(errs, err)
-	_, err = s.ListMessageEvents(ctx, org, "", model.PageRequest{})
+	_, err = store.ListMessageEvents(ctx, org, "", model.PageRequest{})
 	errs = append(errs, err)
-	_, _, err = s.Reserve(ctx, org, "op", "k", model.RequestHash{}, now, time.Minute)
+	_, _, err = store.Reserve(ctx, org, "op", "k", model.RequestHash{}, now, time.Minute)
 	errs = append(errs, err)
-	_, err = s.ListAudit(ctx, org, model.PageRequest{})
+	_, err = store.ListAudit(ctx, org, model.PageRequest{})
 	errs = append(errs, err)
-	_, err = s.Claim(ctx, now, time.Minute, 1)
+	_, err = store.Claim(ctx, now, time.Minute, 1)
 	errs = append(errs, err)
 	for i, err := range errs {
 		require.ErrorIs(t, err, context.Canceled, "call %d", i)
@@ -112,19 +112,19 @@ func TestCanceledContext(t *testing.T) {
 
 func TestReturnedValuesAreCopies(t *testing.T) {
 	t.Parallel()
-	s := memory.New()
+	store := memory.New()
 	ctx := t.Context()
 	now := time.Unix(1, 0).UTC()
 	org := model.Organization{ID: "org_a", Slug: "a", CreatedAt: now}
-	require.NoError(t, s.CreateOrganization(ctx, org))
+	require.NoError(t, store.CreateOrganization(ctx, org))
 	c := model.Credential{ID: "key_a", OrgID: org.ID, KeyID: "kid", Scopes: []model.Scope{model.ScopeSendTx}, CreatedAt: now}
-	require.NoError(t, s.CreateCredential(ctx, c.OrgID, c))
+	require.NoError(t, store.CreateCredential(ctx, c.OrgID, c))
 	c.Scopes[0] = model.ScopeSendMkt
-	got, err := s.GetCredential(ctx, org.ID, "key_a")
+	got, err := store.GetCredential(ctx, org.ID, "key_a")
 	require.NoError(t, err)
 	assert.Equal(t, model.ScopeSendTx, got.Scopes[0], "input slice not retained")
 	got.Scopes[0] = model.ScopeSendMkt
-	again, err := s.GetCredential(ctx, org.ID, "key_a")
+	again, err := store.GetCredential(ctx, org.ID, "key_a")
 	require.NoError(t, err)
 	assert.Equal(t, model.ScopeSendTx, again.Scopes[0], "output slice not shared")
 
@@ -132,11 +132,11 @@ func TestReturnedValuesAreCopies(t *testing.T) {
 		ID: "msg_a", OrgID: org.ID, Stream: model.StreamTransactional, CreatedAt: now,
 		Recipients: []model.Recipient{{Email: "x@example.org"}},
 	}
-	require.NoError(t, s.CreateMessage(ctx, m.OrgID, m))
-	gm, err := s.GetMessage(ctx, org.ID, "msg_a")
+	require.NoError(t, store.CreateMessage(ctx, m.OrgID, m))
+	gm, err := store.GetMessage(ctx, org.ID, "msg_a")
 	require.NoError(t, err)
 	gm.Recipients[0].Email = "mutated"
-	gm2, err := s.GetMessage(ctx, org.ID, "msg_a")
+	gm2, err := store.GetMessage(ctx, org.ID, "msg_a")
 	require.NoError(t, err)
 	assert.Equal(t, "x@example.org", gm2.Recipients[0].Email)
 }
@@ -145,35 +145,35 @@ func TestReturnedValuesAreCopies(t *testing.T) {
 // uniqueness rules and reservations is checked by the contract suites.
 func TestConcurrentAccess(t *testing.T) {
 	t.Parallel()
-	s := memory.New()
+	store := memory.New()
 	ctx := t.Context()
-	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
+	require.NoError(t, store.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
 	var wg sync.WaitGroup
 	for i := range 64 {
 		wg.Go(func() {
-			_ = s.CreateCredential(ctx, "org_a", model.Credential{ID: model.CredentialID(fmt.Sprintf("key_%d", i)), OrgID: "org_a", KeyID: fmt.Sprintf("k%d", i), CreatedAt: time.Unix(int64(i), 0)})
-			_, _ = s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 5})
-			_, _, _ = s.Reserve(ctx, "org_a", "SendMessage", fmt.Sprintf("k%d", i%8), model.RequestHash{1}, time.Unix(0, 0), time.Hour)
+			_ = store.CreateCredential(ctx, "org_a", model.Credential{ID: model.CredentialID(fmt.Sprintf("key_%d", i)), OrgID: "org_a", KeyID: fmt.Sprintf("k%d", i), CreatedAt: time.Unix(int64(i), 0)})
+			_, _ = store.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 5})
+			_, _, _ = store.Reserve(ctx, "org_a", "SendMessage", fmt.Sprintf("k%d", i%8), model.RequestHash{1}, time.Unix(0, 0), time.Hour)
 		})
 	}
 	wg.Wait()
-	page, err := s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 100})
+	page, err := store.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 64)
 }
 
 func TestTransactionMisuse(t *testing.T) {
 	t.Parallel()
-	s := memory.New()
+	store := memory.New()
 	ctx := t.Context()
-	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
+	require.NoError(t, store.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
 
 	var leaked ports.Stores
-	err := s.InTenantTx(ctx, "org_a", func(ctx context.Context, tx ports.Stores) error {
+	err := store.InTenantTx(ctx, "org_a", func(ctx context.Context, tx ports.Stores) error {
 		leaked = tx
-		_, err := s.GetOrganization(ctx, "org_a")
+		_, err := store.GetOrganization(ctx, "org_a")
 		require.ErrorIs(t, err, model.ErrInvalid, "the store's own methods are refused instead of deadlocking")
-		require.ErrorIs(t, s.InTenantTx(ctx, "org_a", func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid,
+		require.ErrorIs(t, store.InTenantTx(ctx, "org_a", func(context.Context, ports.Stores) error { return nil }), model.ErrInvalid,
 			"transactions do not nest")
 		other := memory.New()
 		require.NoError(t, other.Ping(ctx), "another store is not affected by this transaction")
@@ -182,20 +182,20 @@ func TestTransactionMisuse(t *testing.T) {
 	require.NoError(t, err)
 	_, err = leaked.Organizations.GetOrganization(ctx, "org_a")
 	require.ErrorIs(t, err, model.ErrInvalid, "stores of a finished transaction cannot be used")
-	got, err := s.GetOrganization(ctx, "org_a")
+	got, err := store.GetOrganization(ctx, "org_a")
 	require.NoError(t, err)
 	assert.Equal(t, model.OrgID("org_a"), got.ID)
 }
 
 func TestTransactionsAreSerialized(t *testing.T) {
 	t.Parallel()
-	s := memory.New()
+	store := memory.New()
 	ctx := t.Context()
-	require.NoError(t, s.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
+	require.NoError(t, store.CreateOrganization(ctx, model.Organization{ID: "org_a", Slug: "a", CreatedAt: time.Unix(1, 0)}))
 	var wg sync.WaitGroup
 	for i := range 16 {
 		wg.Go(func() {
-			_ = s.InTenantTx(ctx, "org_a", func(ctx context.Context, tx ports.Stores) error {
+			_ = store.InTenantTx(ctx, "org_a", func(ctx context.Context, tx ports.Stores) error {
 				id := model.CredentialID(fmt.Sprintf("key_%d", i))
 				if err := tx.Credentials.CreateCredential(ctx, "org_a", model.Credential{ID: id, OrgID: "org_a", KeyID: string(id), CreatedAt: time.Unix(int64(i)+1, 0)}); err != nil {
 					return err
@@ -205,11 +205,11 @@ func TestTransactionsAreSerialized(t *testing.T) {
 				}
 				return nil
 			})
-			_, _ = s.ListCredentials(ctx, "org_a", true, model.PageRequest{})
+			_, _ = store.ListCredentials(ctx, "org_a", true, model.PageRequest{})
 		})
 	}
 	wg.Wait()
-	page, err := s.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 100})
+	page, err := store.ListCredentials(ctx, "org_a", true, model.PageRequest{Size: 100})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 8, "only the committed half is stored")
 }

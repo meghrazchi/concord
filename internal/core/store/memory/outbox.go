@@ -9,31 +9,31 @@ import (
 )
 
 // Enqueue implements ports.OutboxStore.
-func (s *view) Enqueue(ctx context.Context, orgID model.OrgID, e model.OutboxEntry) error {
+func (s *view) Enqueue(ctx context.Context, orgID model.OrgID, entry model.OutboxEntry) error {
 	if err := s.live(ctx); err != nil {
 		return err
 	}
 	if err := s.scope(orgID); err != nil {
 		return err
 	}
-	if e.MessageID == "" || !sameTenant(orgID, e.OrgID) {
+	if entry.MessageID == "" || !sameTenant(orgID, entry.OrgID) {
 		return model.Invalid("outbox_entry", "message_id is required and org_id must match the tenant")
 	}
-	if !e.Stream.Valid() {
+	if !entry.Stream.Valid() {
 		return model.Invalid("stream", "unknown stream")
 	}
-	if err := requireTime("created_at", e.CreatedAt); err != nil {
+	if err := requireTime("created_at", entry.CreatedAt); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.message(orgID, e.MessageID); err != nil {
+	if _, err := s.message(orgID, entry.MessageID); err != nil {
 		return err
 	}
-	if _, dup := s.outbox[e.MessageID]; dup {
+	if _, dup := s.outbox[entry.MessageID]; dup {
 		return conflict("outbox entry")
 	}
-	s.outbox[e.MessageID] = e
+	s.outbox[entry.MessageID] = entry
 	return nil
 }
 

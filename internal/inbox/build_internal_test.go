@@ -44,10 +44,10 @@ func TestBuildWiresTheParts(t *testing.T) {
 
 func TestBuildOnlyTheRoleParts(t *testing.T) {
 	t.Parallel()
-	d := testDeps(t)
+	deps := testDeps(t)
 	cfg := buildConfig()
 	cfg.Role = RoleHook
-	parts, err := Build(t.Context(), &cfg, NewClients(&cfg), nil, d)
+	parts, err := Build(t.Context(), &cfg, NewClients(&cfg), nil, deps)
 	require.NoError(t, err)
 	assert.NotNil(t, parts.Hook)
 	assert.Nil(t, parts.Reconciler)
@@ -55,7 +55,7 @@ func TestBuildOnlyTheRoleParts(t *testing.T) {
 	cfg = buildConfig()
 	cfg.Role = RoleReconcile
 	cfg.VirusAction = "" // hook settings are not read
-	parts, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), d)
+	parts, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
 	require.NoError(t, err)
 	assert.Nil(t, parts.Hook)
 	assert.Nil(t, parts.Scanner)
@@ -64,15 +64,15 @@ func TestBuildOnlyTheRoleParts(t *testing.T) {
 
 func TestBuildRefusesBadParts(t *testing.T) {
 	t.Parallel()
-	d := testDeps(t)
+	deps := testDeps(t)
 
 	cfg := buildConfig()
 	cfg.VirusAction = "deliver"
-	_, err := Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), d)
+	_, err := Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
 	require.ErrorContains(t, err, "virus action")
 
 	cfg = buildConfig()
-	_, err = Build(t.Context(), &cfg, NewClients(&cfg), nil, d)
+	_, err = Build(t.Context(), &cfg, NewClients(&cfg), nil, deps)
 	require.ErrorContains(t, err, "Sync and Store are required")
 }
 

@@ -56,13 +56,13 @@ func TestGenerateErrors(t *testing.T) {
 	t.Parallel()
 	_, err := Generate("prod")
 	require.ErrorIs(t, err, ErrInvalidKind)
-	_, err = generate(iotest.ErrReader(errors.New("no entropy")), KindLive)
+	_, err = generateFrom(iotest.ErrReader(errors.New("no entropy")), KindLive)
 	require.ErrorContains(t, err, "no entropy")
 }
 
 func TestGenerateDeterministicWithReader(t *testing.T) {
 	t.Parallel()
-	k, err := generate(bytes.NewReader(make([]byte, 64)), KindTest)
+	k, err := generateFrom(bytes.NewReader(make([]byte, 64)), KindTest)
 	require.NoError(t, err)
 	assert.Equal(t, "concord_test_aaaaaaaaaaaa_"+strings.Repeat("a", SecretLen), k.Reveal())
 }
@@ -88,7 +88,7 @@ func TestSecretIsNeverPrinted(t *testing.T) {
 
 func TestParseRejectsMalformed(t *testing.T) {
 	t.Parallel()
-	k, err := generate(bytes.NewReader(bytes.Repeat([]byte{7}, 64)), KindLive)
+	k, err := generateFrom(bytes.NewReader(bytes.Repeat([]byte{7}, 64)), KindLive)
 	require.NoError(t, err)
 	good := k.Reveal()
 	secret := strings.TrimPrefix(good, k.Prefix()+"_")

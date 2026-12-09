@@ -15,21 +15,21 @@ import (
 // newsletter returns a typical HTML newsletter of about size bytes: tables,
 // inline styles, linked images and many links (with its text part).
 func newsletter(size int) []byte {
-	var h strings.Builder
-	h.WriteString(`<!doctype html><html><head><style>td{font-family:Arial}</style></head><body>` +
+	var document strings.Builder
+	document.WriteString(`<!doctype html><html><head><style>td{font-family:Arial}</style></head><body>` +
 		`<div style="display:none;max-height:0;overflow:hidden">This week at Acme</div><table width="600">`)
-	for i := 0; h.Len() < size; i++ {
+	for i := 0; document.Len() < size; i++ {
 		n := strconv.Itoa(i)
-		h.WriteString(`<tr><td style="padding:16px;color:#333;font-size:15px;line-height:22px">` +
+		document.WriteString(`<tr><td style="padding:16px;color:#333;font-size:15px;line-height:22px">` +
 			`<img src="https://cdn.example.com/img/` + n + `.jpg" alt="Story ` + n + `" width="560" height="200">` +
 			`<h2 style="margin:0 0 8px">Story number ` + n + ` of this week</h2>` +
 			`<p>We shipped improvements to reporting, faster exports and a cleaner dashboard. Read how teams use it to ` +
 			`save hours every week, and what comes next on our roadmap.</p>` +
 			`<a href="https://links.example.com/c/` + n + `?u=abc" style="color:#06c">Read the full story</a></td></tr>`)
 	}
-	h.WriteString(`</table><img src="https://links.example.com/o/1.gif" width="1" height="1" alt=""></body></html>`)
+	document.WriteString(`</table><img src="https://links.example.com/o/1.gif" width="1" height="1" alt=""></body></html>`)
 	d := clean()
-	d.html = h.String()
+	d.html = document.String()
 	d.text = strings.Repeat(cleanText+"\n", size/len(cleanText)/4)
 	return d.bytes()
 }

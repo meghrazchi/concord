@@ -100,28 +100,28 @@ func TestValidBearer(t *testing.T) {
 }
 
 func FuzzParseOAuthToken(f *testing.F) {
-	tok, _, err := NewOAuthToken(OAuthAccess, bytes.NewReader(bytes.Repeat([]byte{9}, 32)))
+	validToken, _, err := NewOAuthToken(OAuthAccess, bytes.NewReader(bytes.Repeat([]byte{9}, 32)))
 	if err != nil {
 		f.Fatal(err)
 	}
-	for _, s := range []string{tok, "", "concord_oat_", tok + "=", "concord_ort_" + tok[12:]} {
-		f.Add(s)
+	for _, seed := range []string{validToken, "", "concord_oat_", validToken + "=", "concord_ort_" + validToken[12:]} {
+		f.Add(seed)
 	}
-	f.Fuzz(func(t *testing.T, s string) {
-		h, err := ParseOAuthToken(OAuthAccess, s)
+	f.Fuzz(func(t *testing.T, token string) {
+		hash, err := ParseOAuthToken(OAuthAccess, token)
 		if err != nil {
-			if h != nil {
+			if hash != nil {
 				t.Fatal("hash returned with an error")
 			}
 			return
 		}
-		if len(h) != OAuthHashLen || !strings.HasPrefix(s, string(OAuthAccess)) || len(s) != len(OAuthAccess)+oauthEncodedLen {
-			t.Fatalf("accepted a malformed token %q", s)
+		if len(hash) != OAuthHashLen || !strings.HasPrefix(token, string(OAuthAccess)) || len(token) != len(OAuthAccess)+oauthEncodedLen {
+			t.Fatalf("accepted a malformed token %q", token)
 		}
 		// Canonical: re-encoding the decoded bytes gives the same string.
-		raw, derr := oauthEncoding.DecodeString(s[len(OAuthAccess):])
-		if derr != nil || string(OAuthAccess)+oauthEncoding.EncodeToString(raw) != s {
-			t.Fatalf("accepted a non-canonical token %q", s)
+		raw, decodeErr := oauthEncoding.DecodeString(token[len(OAuthAccess):])
+		if decodeErr != nil || string(OAuthAccess)+oauthEncoding.EncodeToString(raw) != token {
+			t.Fatalf("accepted a non-canonical token %q", token)
 		}
 	})
 }

@@ -44,46 +44,46 @@ func (p URLPolicy) ParseURL(raw string) (canonical, host string, err error) {
 	if strings.ContainsFunc(raw, func(r rune) bool { return r < 0x21 || r == 0x7f }) {
 		return "", "", badURL("must not contain spaces or control characters")
 	}
-	u, err := url.Parse(raw)
-	if err != nil || !u.IsAbs() || u.Opaque != "" {
+	parsed, err := url.Parse(raw)
+	if err != nil || !parsed.IsAbs() || parsed.Opaque != "" {
 		return "", "", badURL("must be an absolute https URL")
 	}
-	if err := p.checkParts(u, raw); err != nil {
+	if err := p.checkParts(parsed, raw); err != nil {
 		return "", "", err
 	}
-	host = u.Hostname()
+	host = parsed.Hostname()
 	if _, err := netip.ParseAddr(host); err == nil {
-		return u.String(), host, nil
+		return parsed.String(), host, nil
 	}
 	if p.AllowInsecure && strings.EqualFold(host, "localhost") {
-		return u.String(), "localhost", nil
+		return parsed.String(), "localhost", nil
 	}
 	name, err := model.NormalizeDomain(host)
 	if err != nil {
 		return "", "", badURL("must have a valid host name")
 	}
-	return u.String(), name, nil
+	return parsed.String(), name, nil
 }
 
 // checkParts checks the scheme, user information, fragment, host presence
 // and port of a parsed absolute URL.
-func (p URLPolicy) checkParts(u *url.URL, raw string) error {
+func (p URLPolicy) checkParts(parsed *url.URL, raw string) error {
 	switch {
-	case u.Scheme == "https":
-	case u.Scheme == "http" && p.AllowInsecure:
+	case parsed.Scheme == "https":
+	case parsed.Scheme == "http" && p.AllowInsecure:
 	default:
 		return badURL("must use https")
 	}
-	if u.User != nil {
+	if parsed.User != nil {
 		return badURL("must not contain credentials; authenticate with the signature")
 	}
-	if u.Fragment != "" || strings.Contains(raw, "#") {
+	if parsed.Fragment != "" || strings.Contains(raw, "#") {
 		return badURL("must not contain a fragment")
 	}
-	if u.Hostname() == "" {
+	if parsed.Hostname() == "" {
 		return badURL("must have a host")
 	}
-	if port := u.Port(); port != "" {
+	if port := parsed.Port(); port != "" {
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 			return badURL("has an invalid port")
 		}

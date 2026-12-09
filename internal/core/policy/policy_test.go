@@ -23,8 +23,8 @@ import (
 )
 
 var (
-	errBoom = errors.New("backend down")
-	t0      = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	errBoom  = errors.New("backend down")
+	fixedNow = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 )
 
 const (
@@ -102,9 +102,9 @@ func (f *fakeSuppressions) FindSuppressions(_ context.Context, _ model.OrgID, em
 		return nil, f.err
 	}
 	out := map[string]model.Suppression{}
-	for _, e := range emails {
-		if f.list[e] {
-			out[e] = model.Suppression{Email: e, Reason: model.SuppressHardBounce}
+	for _, email := range emails {
+		if f.list[email] {
+			out[email] = model.Suppression{Email: email, Reason: model.SuppressHardBounce}
 		}
 	}
 	return out, nil
@@ -143,7 +143,7 @@ type env struct {
 }
 
 func newEnv() *env {
-	clk := clock.NewManual(t0)
+	clk := clock.NewManual(fixedNow)
 	return &env{
 		orgs: &fakeOrgs{org: model.Organization{ID: orgID, TrustTier: model.TrustVerified, DailySendQuota: 1000}},
 		domains: &fakeDomains{byID: map[model.DomainID]model.Domain{
@@ -197,7 +197,7 @@ func requireReason(t *testing.T, err error, want reason.Reason) *model.Rejection
 
 func TestNewRequiresDeps(t *testing.T) {
 	t.Parallel()
-	_, err := policy.New(policy.Deps{}, policy.Config{}, clock.NewManual(t0))
+	_, err := policy.New(policy.Deps{}, policy.Config{}, clock.NewManual(fixedNow))
 	require.Error(t, err)
 }
 
@@ -212,15 +212,15 @@ func TestGateOrder(t *testing.T) {
 
 func TestAccepts(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	d, err := e.engine(t).Evaluate(t.Context(), input())
+	fixture := newEnv()
+	decision, err := fixture.engine(t).Evaluate(t.Context(), input())
 	require.NoError(t, err)
-	assert.Equal(t, domID, d.Domain.ID)
-	assert.Equal(t, orgID, d.Organization.ID)
-	assert.Equal(t, 2, d.AcceptedCount())
-	assert.True(t, d.Recipients[0].Accepted())
-	assert.Equal(t, 1, e.scanner.calls)
-	assert.Equal(t, "MIME", e.scanner.got)
+	assert.Equal(t, domID, decision.Domain.ID)
+	assert.Equal(t, orgID, decision.Organization.ID)
+	assert.Equal(t, 2, decision.AcceptedCount())
+	assert.True(t, decision.Recipients[0].Accepted())
+	assert.Equal(t, 1, fixture.scanner.calls)
+	assert.Equal(t, "MIME", fixture.scanner.got)
 }
 
 func TestInvalidInput(t *testing.T) {
@@ -244,14 +244,14 @@ func TestInvalidInput(t *testing.T) {
 
 func TestOrganizationLookup(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.orgs.org.ID = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2X"
-	_, err := e.engine(t).Evaluate(t.Context(), input())
+	fixture := newEnv()
+	fixture.orgs.org.ID = "org_01JE5Z3W3Q8V7K2N4M6P8R0T2X"
+	_, err := fixture.engine(t).Evaluate(t.Context(), input())
 	require.ErrorIs(t, err, model.ErrUnauthenticated)
 
-	e = newEnv()
-	e.orgs.err = errBoom
-	_, err = e.engine(t).Evaluate(t.Context(), input())
+	fixture = newEnv()
+	fixture.orgs.err = errBoom
+	_, err = fixture.engine(t).Evaluate(t.Context(), input())
 	requireReason(t, err, reason.Unavailable)
 	require.ErrorIs(t, err, errBoom)
 }
@@ -304,9 +304,9 @@ func TestMessageGates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e, in := newEnv(), input()
-			tc.setup(e, &in)
-			_, err := e.engine(t).Evaluate(t.Context(), in)
+			fixture, in := newEnv(), input()
+			tc.setup(fixture, &in)
+			_, err := fixture.engine(t).Evaluate(t.Context(), in)
 			requireReason(t, err, tc.reason)
 			if tc.cause {
 				require.ErrorIs(t, err, errBoom)
@@ -317,17 +317,17 @@ func TestMessageGates(t *testing.T) {
 
 func TestPassingBindingsAndSubdomain(t *testing.T) {
 	t.Parallel()
-	e, in := newEnv(), input()
+	fixture, in := newEnv(), input()
 	in.From = "news@mail.eu.acme.com"
 	in.EnvelopeFrom = "bounce@acme.com"
 	in.Principal.DomainID = domID
-	d, err := e.engine(t).Evaluate(t.Context(), in)
+	decision, err := fixture.engine(t).Evaluate(t.Context(), in)
 	require.NoError(t, err)
-	assert.Equal(t, "acme.com", d.Domain.Name)
+	assert.Equal(t, "acme.com", decision.Domain.Name)
 
-	e, in = newEnv(), input()
+	fixture, in = newEnv(), input()
 	in.Principal.AllowedFrom = "Billing@acme.com"
-	_, err = e.engine(t).Evaluate(t.Context(), in)
+	_, err = fixture.engine(t).Evaluate(t.Context(), in)
 	require.NoError(t, err)
 }
 
@@ -343,78 +343,78 @@ func TestMarketingCompliant(t *testing.T) {
 
 func TestSuppressionPartial(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.sups.list["bob@example.net"] = true
-	d, err := e.engine(t).Evaluate(t.Context(), input())
+	fixture := newEnv()
+	fixture.sups.list["bob@example.net"] = true
+	decision, err := fixture.engine(t).Evaluate(t.Context(), input())
 	require.NoError(t, err)
-	assert.Equal(t, 1, d.AcceptedCount())
-	assert.True(t, d.Recipients[0].Accepted())
-	assert.Equal(t, reason.Suppressed, d.Recipients[1].Reason)
+	assert.Equal(t, 1, decision.AcceptedCount())
+	assert.True(t, decision.Recipients[0].Accepted())
+	assert.Equal(t, reason.Suppressed, decision.Recipients[1].Reason)
 }
 
 func TestAllSuppressedSkipsRemainingGates(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.sups.list["ana@example.org"] = true
-	e.sups.list["bob@example.net"] = true
-	e.limiter = errLimiter{} // would fail closed if reached
-	d, err := e.engine(t).Evaluate(t.Context(), input())
+	fixture := newEnv()
+	fixture.sups.list["ana@example.org"] = true
+	fixture.sups.list["bob@example.net"] = true
+	fixture.limiter = errLimiter{} // would fail closed if reached
+	decision, err := fixture.engine(t).Evaluate(t.Context(), input())
 	require.NoError(t, err)
-	assert.Zero(t, d.AcceptedCount())
-	assert.Zero(t, e.scanner.calls)
+	assert.Zero(t, decision.AcceptedCount())
+	assert.Zero(t, fixture.scanner.calls)
 }
 
 func TestHourlyRate(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.cfg.OrgHourlyLimit = 3
-	en := e.engine(t)
-	_, err := en.Evaluate(t.Context(), input())
+	fixture := newEnv()
+	fixture.cfg.OrgHourlyLimit = 3
+	engine := fixture.engine(t)
+	_, err := engine.Evaluate(t.Context(), input())
 	require.NoError(t, err)
-	_, err = en.Evaluate(t.Context(), input())
+	_, err = engine.Evaluate(t.Context(), input())
 	rej := requireReason(t, err, reason.RateLimited)
 	assert.Equal(t, "3600", rej.Metadata["retry_after"])
 
-	e.clock.Advance(time.Hour)
-	_, err = en.Evaluate(t.Context(), input())
+	fixture.clock.Advance(time.Hour)
+	_, err = engine.Evaluate(t.Context(), input())
 	require.NoError(t, err)
 
 	in := input()
 	in.Recipients = []string{"a@x.org", "b@x.org", "c@x.org", "d@x.org"}
-	_, err = en.Evaluate(t.Context(), in)
+	_, err = engine.Evaluate(t.Context(), in)
 	rej = requireReason(t, err, reason.RateLimited)
 	assert.Empty(t, rej.Metadata)
 }
 
 func TestDailyQuota(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.orgs.org.DailySendQuota = 2
-	en := e.engine(t)
-	_, err := en.Evaluate(t.Context(), input())
+	fixture := newEnv()
+	fixture.orgs.org.DailySendQuota = 2
+	engine := fixture.engine(t)
+	_, err := engine.Evaluate(t.Context(), input())
 	require.NoError(t, err)
-	e.clock.Advance(30 * time.Minute)
-	_, err = en.Evaluate(t.Context(), input())
+	fixture.clock.Advance(30 * time.Minute)
+	_, err = engine.Evaluate(t.Context(), input())
 	rej := requireReason(t, err, reason.QuotaExceeded)
 	assert.Equal(t, "84600", rej.Metadata["retry_after"])
 }
 
 func TestMCPBudget(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.cfg.MCPHourlyBudget = 3
-	en := e.engine(t)
+	fixture := newEnv()
+	fixture.cfg.MCPHourlyBudget = 3
+	engine := fixture.engine(t)
 	in := input()
 	in.Principal.Kind = model.CredentialMCP
-	_, err := en.Evaluate(t.Context(), in)
+	_, err := engine.Evaluate(t.Context(), in)
 	require.NoError(t, err)
-	_, err = en.Evaluate(t.Context(), in)
+	_, err = engine.Evaluate(t.Context(), in)
 	rej := requireReason(t, err, reason.QuotaExceeded)
 	assert.Contains(t, rej.Message, "MCP")
 	assert.NotEmpty(t, rej.Metadata["retry_after"])
 
 	// Live keys of the same organization are not limited by the budget.
-	_, err = en.Evaluate(t.Context(), input())
+	_, err = engine.Evaluate(t.Context(), input())
 	require.NoError(t, err)
 }
 
@@ -423,95 +423,95 @@ func TestMCPBudget(t *testing.T) {
 // user's or another client's) has its own.
 func TestMCPBudgetPerOAuthGrant(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.cfg.MCPHourlyBudget = 3
-	en := e.engine(t)
+	fixture := newEnv()
+	fixture.cfg.MCPHourlyBudget = 3
+	engine := fixture.engine(t)
 	in := input()
 	in.Principal.Kind = model.CredentialMCP
 	in.Principal.CredentialID = ""
 	in.Principal.GrantID = "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
 	in.Principal.UserID = "usr_01JE5Z3W3Q8V7K2N4M6P8R0T2A"
-	_, err := en.Evaluate(t.Context(), in)
+	_, err := engine.Evaluate(t.Context(), in)
 	require.NoError(t, err)
-	_, err = en.Evaluate(t.Context(), in)
+	_, err = engine.Evaluate(t.Context(), in)
 	requireReason(t, err, reason.QuotaExceeded)
 
 	other := in
 	other.Principal.GrantID = "ogr_01JE5Z3W3Q8V7K2N4M6P8R0T2B"
-	_, err = en.Evaluate(t.Context(), other)
+	_, err = engine.Evaluate(t.Context(), other)
 	require.NoError(t, err, "another grant has its own budget")
 }
 
 func TestMCPBudgetDefault(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.orgs.org.DailySendQuota = 10000
-	en := e.engine(t)
+	fixture := newEnv()
+	fixture.orgs.org.DailySendQuota = 10000
+	engine := fixture.engine(t)
 	in := input()
 	in.Principal.Kind = model.CredentialMCP
 	for range 50 {
-		_, err := en.Evaluate(t.Context(), in)
+		_, err := engine.Evaluate(t.Context(), in)
 		require.NoError(t, err)
 	}
-	_, err := en.Evaluate(t.Context(), in)
+	_, err := engine.Evaluate(t.Context(), in)
 	requireReason(t, err, reason.QuotaExceeded)
 }
 
 func TestProbationCap(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.orgs.org.TrustTier = model.TrustProbation
-	e.cfg.ProbationDailyCap = 2
-	en := e.engine(t)
-	_, err := en.Evaluate(t.Context(), input())
+	fixture := newEnv()
+	fixture.orgs.org.TrustTier = model.TrustProbation
+	fixture.cfg.ProbationDailyCap = 2
+	engine := fixture.engine(t)
+	_, err := engine.Evaluate(t.Context(), input())
 	require.NoError(t, err)
-	_, err = en.Evaluate(t.Context(), input())
+	_, err = engine.Evaluate(t.Context(), input())
 	requireReason(t, err, reason.QuotaExceeded)
 }
 
 func TestProbationDefaultCap(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.orgs.org.TrustTier = model.TrustProbation
-	en := e.engine(t)
+	fixture := newEnv()
+	fixture.orgs.org.TrustTier = model.TrustProbation
+	engine := fixture.engine(t)
 	for range policy.DefaultProbationDailyCap / 2 {
-		_, err := en.Evaluate(t.Context(), input())
+		_, err := engine.Evaluate(t.Context(), input())
 		require.NoError(t, err)
 	}
-	_, err := en.Evaluate(t.Context(), input())
+	_, err := engine.Evaluate(t.Context(), input())
 	requireReason(t, err, reason.QuotaExceeded)
 }
 
 func TestPrecedence(t *testing.T) {
 	t.Parallel()
 	// Every gate would fail; the first one in order wins.
-	e, in := newEnv(), input()
+	fixture, in := newEnv(), input()
 	in.Principal.AllowedFrom = "x@acme.com"
 	in.From = "a@pending.io"
 	in.Stream = model.StreamMarketing
-	e.scanner.res = ports.ScanResult{Signature: "x"}
-	_, err := e.engine(t).Evaluate(t.Context(), in)
+	fixture.scanner.res = ports.ScanResult{Signature: "x"}
+	_, err := fixture.engine(t).Evaluate(t.Context(), in)
 	requireReason(t, err, reason.UnauthorizedScope)
 
-	e, in = newEnv(), input()
+	fixture, in = newEnv(), input()
 	in.From = "a@pending.io"
 	in.Stream = model.StreamMarketing
-	_, err = e.engine(t).Evaluate(t.Context(), in)
+	_, err = fixture.engine(t).Evaluate(t.Context(), in)
 	requireReason(t, err, reason.DomainNotVerified)
 
-	e, in = newEnv(), input()
+	fixture, in = newEnv(), input()
 	in.Stream = model.StreamMarketing
-	e.scanner.res = ports.ScanResult{Signature: "x"}
-	_, err = e.engine(t).Evaluate(t.Context(), in)
+	fixture.scanner.res = ports.ScanResult{Signature: "x"}
+	_, err = fixture.engine(t).Evaluate(t.Context(), in)
 	requireReason(t, err, reason.ComplianceMissing)
-	assert.Zero(t, e.scanner.calls)
+	assert.Zero(t, fixture.scanner.calls)
 }
 
 func TestErrorMessagesContainNoLocalPart(t *testing.T) {
 	t.Parallel()
-	e, in := newEnv(), input()
+	fixture, in := newEnv(), input()
 	in.From = "secret.person@unknown.org"
-	_, err := e.engine(t).Evaluate(t.Context(), in)
+	_, err := fixture.engine(t).Evaluate(t.Context(), in)
 	rej := requireReason(t, err, reason.DomainNotAligned)
 	assert.NotContains(t, rej.Message, "secret.person")
 }
@@ -522,12 +522,12 @@ type recordingLimiter struct {
 	used map[string]int
 }
 
-func (r *recordingLimiter) Allow(ctx context.Context, key string, l ports.RateLimit, n int) (ports.RateDecision, error) {
-	d, err := r.RateLimiter.Allow(ctx, key, l, n)
-	if err == nil && d.Allowed {
+func (r *recordingLimiter) Allow(ctx context.Context, key string, limit ports.RateLimit, n int) (ports.RateDecision, error) {
+	decision, err := r.RateLimiter.Allow(ctx, key, limit, n)
+	if err == nil && decision.Allowed {
 		r.used[key] += n
 	}
-	return d, err
+	return decision, err
 }
 
 func (r *recordingLimiter) org() int {
@@ -562,13 +562,13 @@ func TestRefusalsSpendNoOrgQuota(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e, in := newEnv(), input()
-			rec := &recordingLimiter{RateLimiter: e.limiter, used: map[string]int{}}
-			e.limiter = rec
-			tc.setup(e, &in)
-			en := e.engine(t)
+			fixture, in := newEnv(), input()
+			rec := &recordingLimiter{RateLimiter: fixture.limiter, used: map[string]int{}}
+			fixture.limiter = rec
+			tc.setup(fixture, &in)
+			engine := fixture.engine(t)
 			for range 5 {
-				_, err := en.Evaluate(t.Context(), in)
+				_, err := engine.Evaluate(t.Context(), in)
 				requireReason(t, err, tc.reason)
 			}
 			assert.Zero(t, rec.org(), "the organization's rate and quota are untouched")
@@ -578,12 +578,12 @@ func TestRefusalsSpendNoOrgQuota(t *testing.T) {
 
 func TestDailyRefusalKeepsNarrowerCounters(t *testing.T) {
 	t.Parallel()
-	e, in := newEnv(), input()
-	rec := &recordingLimiter{RateLimiter: e.limiter, used: map[string]int{}}
-	e.limiter = rec
-	e.orgs.org.DailySendQuota = 1
+	fixture, in := newEnv(), input()
+	rec := &recordingLimiter{RateLimiter: fixture.limiter, used: map[string]int{}}
+	fixture.limiter = rec
+	fixture.orgs.org.DailySendQuota = 1
 	in.Principal.Kind = model.CredentialMCP
-	_, err := e.engine(t).Evaluate(t.Context(), in)
+	_, err := fixture.engine(t).Evaluate(t.Context(), in)
 	requireReason(t, err, reason.QuotaExceeded)
 	for k, v := range rec.used {
 		assert.NotContains(t, k, ":send:day", "the daily quota was refused, so nothing was taken from it")
@@ -594,16 +594,16 @@ func TestDailyRefusalKeepsNarrowerCounters(t *testing.T) {
 func TestGateMetrics(t *testing.T) {
 	t.Parallel()
 	reader := sdkmetric.NewManualReader()
-	e := newEnv()
+	fixture := newEnv()
 	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-	e.sups.list["bob@example.net"] = true
-	deps := e.deps()
+	fixture.sups.list["bob@example.net"] = true
+	deps := fixture.deps()
 	deps.Meter = meter
-	en, err := policy.New(deps, e.cfg, e.clock)
+	en, err := policy.New(deps, fixture.cfg, fixture.clock)
 	require.NoError(t, err)
 	_, err = en.Evaluate(t.Context(), input())
 	require.NoError(t, err)
-	e.scanner.err = errBoom
+	fixture.scanner.err = errBoom
 	_, err = en.Evaluate(t.Context(), input())
 	requireReason(t, err, reason.Unavailable)
 
@@ -674,14 +674,14 @@ func TestDegradedDomain(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			reader := sdkmetric.NewManualReader()
-			e := newEnv()
-			d := e.domains.byID[domID]
+			fixture := newEnv()
+			d := fixture.domains.byID[domID]
 			d.Status = model.DomainDegradedDNS
-			e.domains.byID[domID] = d
-			e.domains.checks = map[model.DomainID][]model.DNSCheck{domID: tc.checks}
-			deps := e.deps()
+			fixture.domains.byID[domID] = d
+			fixture.domains.checks = map[model.DomainID][]model.DNSCheck{domID: tc.checks}
+			deps := fixture.deps()
 			deps.Meter = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
-			en, err := policy.New(deps, e.cfg, e.clock)
+			en, err := policy.New(deps, fixture.cfg, fixture.clock)
 			require.NoError(t, err)
 			dec, err := en.Evaluate(t.Context(), input())
 			if tc.block != "" {
@@ -714,20 +714,20 @@ func TestDegradedDomain(t *testing.T) {
 
 func TestDegradedDomainChecksUnavailable(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	d := e.domains.byID[domID]
+	fixture := newEnv()
+	d := fixture.domains.byID[domID]
 	d.Status = model.DomainDegradedDNS
-	e.domains.byID[domID] = d
-	e.domains.checksErr = errBoom
-	_, err := e.engine(t).Evaluate(t.Context(), input())
+	fixture.domains.byID[domID] = d
+	fixture.domains.checksErr = errBoom
+	_, err := fixture.engine(t).Evaluate(t.Context(), input())
 	requireReason(t, err, reason.Unavailable)
 }
 
 func TestActiveDomainHasNoWarnings(t *testing.T) {
 	t.Parallel()
-	e := newEnv()
-	e.domains.checksErr = errBoom // never read for an active domain
-	dec, err := e.engine(t).Evaluate(t.Context(), input())
+	fixture := newEnv()
+	fixture.domains.checksErr = errBoom // never read for an active domain
+	dec, err := fixture.engine(t).Evaluate(t.Context(), input())
 	require.NoError(t, err)
 	assert.Empty(t, dec.Warnings)
 }
@@ -746,7 +746,7 @@ func TestWarnOnce(t *testing.T) {
 // and without the platform's headers the gate refuses as before.
 func TestComplianceGatePlatformUnsubscribe(t *testing.T) {
 	t.Parallel()
-	g := policy.ComplianceGate{PlatformUnsubscribe: true}
+	gate := policy.ComplianceGate{PlatformUnsubscribe: true}
 	off := policy.ComplianceGate{}
 	for _, tc := range []struct {
 		name       string
@@ -762,20 +762,20 @@ func TestComplianceGatePlatformUnsubscribe(t *testing.T) {
 		{"marketing with wrong post", model.StreamMarketing, "<https://u.acme.com/x>", "yes", false, false},
 		{"marketing with blank list", model.StreamMarketing, "   ", "", true, false},
 	} {
-		e := &policy.Evaluation{Input: policy.Input{Stream: tc.stream, ListUnsubscribe: tc.list, ListUnsubscribePost: tc.post}}
-		err := g.Check(t.Context(), e)
+		evaluation := &policy.Evaluation{Input: policy.Input{Stream: tc.stream, ListUnsubscribe: tc.list, ListUnsubscribePost: tc.post}}
+		err := gate.Check(t.Context(), evaluation)
 		if tc.on {
 			require.NoError(t, err, tc.name)
 		} else {
 			requireReason(t, err, reason.ComplianceMissing)
 		}
-		err = off.Check(t.Context(), e)
+		err = off.Check(t.Context(), evaluation)
 		if tc.offOK {
 			require.NoError(t, err, tc.name)
 		} else {
 			requireReason(t, err, reason.ComplianceMissing)
 		}
-		assert.Empty(t, e.Warnings, tc.name)
+		assert.Empty(t, evaluation.Warnings, tc.name)
 	}
 }
 
@@ -786,7 +786,7 @@ func TestComplianceGatePlatformUnsubscribe(t *testing.T) {
 func TestEngineWiresPlatformUnsubscribe(t *testing.T) {
 	t.Parallel()
 	newEngine := func(e *env) *policy.Engine {
-		en, err := policy.New(e.deps(), policy.Config{PlatformUnsubscribe: true}, clock.NewManual(t0))
+		en, err := policy.New(e.deps(), policy.Config{PlatformUnsubscribe: true}, clock.NewManual(fixedNow))
 		require.NoError(t, err)
 		return en
 	}
@@ -796,20 +796,20 @@ func TestEngineWiresPlatformUnsubscribe(t *testing.T) {
 		return in
 	}
 
-	e := newEnv()
-	d, err := newEngine(e).Evaluate(t.Context(), marketing())
+	fixture := newEnv()
+	decision, err := newEngine(fixture).Evaluate(t.Context(), marketing())
 	require.NoError(t, err)
-	assert.Equal(t, 2, d.AcceptedCount())
-	assert.Equal(t, 1, e.rep.admitCall, "the anomaly gate counted the message")
-	assert.NotEmpty(t, e.warmup.pools, "the warmup gate saw the message")
+	assert.Equal(t, 2, decision.AcceptedCount())
+	assert.Equal(t, 1, fixture.rep.admitCall, "the anomaly gate counted the message")
+	assert.NotEmpty(t, fixture.warmup.pools, "the warmup gate saw the message")
 
-	e = newEnv()
-	e.rep.breakers[model.OrgSubject(orgID, model.StreamMarketing).Key()] = openBreaker(model.OrgSubject(orgID, model.StreamMarketing), model.CauseComplaintRate, t0.Add(time.Hour), false)
-	_, err = newEngine(e).Evaluate(t.Context(), marketing())
+	fixture = newEnv()
+	fixture.rep.breakers[model.OrgSubject(orgID, model.StreamMarketing).Key()] = openBreaker(model.OrgSubject(orgID, model.StreamMarketing), model.CauseComplaintRate, fixedNow.Add(time.Hour), false)
+	_, err = newEngine(fixture).Evaluate(t.Context(), marketing())
 	requireReason(t, err, reason.SendingPaused)
 
-	e = newEnv()
-	e.warmup.limited = true
-	_, err = newEngine(e).Evaluate(t.Context(), marketing())
+	fixture = newEnv()
+	fixture.warmup.limited = true
+	_, err = newEngine(fixture).Evaluate(t.Context(), marketing())
 	requireReason(t, err, reason.RateLimited)
 }
