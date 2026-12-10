@@ -19,3 +19,42 @@ spec:
       path: /metrics
       interval: 30s
       scrapeTimeout: 10s
+---
+# Stalwart's own Prometheus endpoint (/metrics/prometheus), on its metrics
+# listener: HTTPS on the mail node's private address, Basic auth with the
+# secret stalwart-metrics (ExternalSecret in the environment's observability
+# overlay), the certificate of the internal CA for the Service name. Each
+# node serves only its own metrics, so every pod is a target. job is
+# "stalwart" (the alerts select on it). Absent where Stalwart is not
+# deployed: no pod matches.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: stalwart
+  namespace: monitoring
+spec:
+  jobLabel: app.kubernetes.io/name
+  namespaceSelector:
+    matchNames: [concord-mail]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stalwart
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics/prometheus
+      scheme: https
+      interval: 30s
+      scrapeTimeout: 10s
+      basicAuth:
+        username:
+          name: stalwart-metrics
+          key: username
+        password:
+          name: stalwart-metrics
+          key: password
+      tlsConfig:
+        serverName: stalwart.concord-mail.svc
+        ca:
+          configMap:
+            name: concord-internal-ca
+            key: ca.crt
