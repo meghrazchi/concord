@@ -15,11 +15,11 @@
 //     mailbox X continues with After set to X;
 //   - the rate of reading is bounded (Options.PerSecond).
 //
-// A mailbox's documents are replaced only when asked to (Options.Replace):
-// the ID of a stored message is derived from the stored bytes, and the mail
-// server adds headers to a message after the hook indexed it, so a message
-// the hook indexed can be indexed again under another ID. Replace erases the
-// mailbox first, so the index holds each message once.
+// The ID of a message does not depend on the headers the mail server adds
+// after the hook indexed it (searchindex.MessageID), so a rebuild never
+// duplicates what the hook indexed. A mailbox's documents are replaced only
+// when asked to (Options.Replace), to also drop documents of messages the
+// server no longer holds.
 //
 // Nothing logged or returned here carries an address, a subject or text.
 package reindex

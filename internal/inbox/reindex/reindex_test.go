@@ -173,6 +173,32 @@ func TestRunIsIdempotentAndSharesIDsWithLiveIndexing(t *testing.T) {
 	assert.Equal(t, 4, stack.index.Len(), "a live write of the same message replaces the rebuilt document")
 }
 
+// TestRunDoesNotDuplicateWhatTheHookIndexed: the stored message carries
+// headers the server added after the hook indexed it, and has the same ID.
+func TestRunDoesNotDuplicateWhatTheHookIndexed(t *testing.T) {
+	t.Parallel()
+	stack := newFixture(t, nil)
+	for _, subject := range []string{"a1", "a2"} {
+		withoutID := rawMessage(subject)
+		live := search.Document{
+			Ref:     search.Ref{OrgID: "org_a", MailboxID: "mbx_1", MessageID: searchindex.MessageID(withoutID)},
+			Subject: subject, ReceivedAt: earlier,
+		}
+		require.NoError(t, stack.index.Upsert(t.Context(), []search.Document{live}))
+	}
+	stored := mailread.NewMemory()
+	for _, subject := range []string{"a1", "a2"} {
+		raw := append([]byte("Received: from mx by stalwart\r\nX-Concord-Inbox: scanned\r\nReturn-Path: <bob@sender.test>\r\n"), rawMessage(subject)...)
+		stored.Add("ana@a.test", mailread.Message{Raw: raw, ReceivedAt: earlier})
+	}
+	stack.reader = stored
+	run, err := reindex.New(reindex.Options{Directory: directory{}, Reader: stored, Index: stack.index, PerSecond: 1_000_000})
+	require.NoError(t, err)
+	_, err = run.Run(t.Context(), reindex.Scope{OrgID: "org_a", MailboxID: "mbx_1"})
+	require.NoError(t, err)
+	assert.Equal(t, 2, stack.index.Len(), "no --replace needed: the IDs match")
+}
+
 func TestRunKeepsTheFolderAndFlagsOfTheStoredMessage(t *testing.T) {
 	t.Parallel()
 	stack := newFixture(t, nil)

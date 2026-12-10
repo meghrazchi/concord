@@ -1,8 +1,6 @@
 package searchindex
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/mail"
 	"path"
 	"strings"
@@ -19,14 +17,6 @@ const DefaultFolder = "inbox"
 // maxListedRecipients bounds the To and Cc addresses read from headers;
 // search.NormalizeDocument keeps at most search.MaxRecipients of them.
 const maxListedRecipients = search.MaxRecipients
-
-// MessageID is the ID a message is indexed under inside its mailbox: a
-// digest of the raw message, so a retried hook call indexes the same
-// document again instead of adding one.
-func MessageID(raw []byte) string {
-	sum := sha256.Sum256(raw)
-	return "h" + hex.EncodeToString(sum[:16])
-}
 
 // NewDocument builds the document of a message delivered to a mailbox: the
 // sender, the To and Cc recipients, the subject, the plain text of the body
