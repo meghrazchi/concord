@@ -8,7 +8,7 @@ Treat a suspected compromise as real. Rotate first, investigate second. This is 
 
 ### Customer API, SMTP, or MCP key
 
-1. Revoke: `concordctl ops credential revoke <key_prefix>` (or the tenant does it in the console). Revocation reaches every pod in under a second.
+1. Revoke: `concordctl ops credential revoke <key_prefix>` (or the tenant does it in the console). Revocation reaches every core pod within milliseconds over NATS (30 s at most if a message is lost; see [credential-invalidation.md](./credential-invalidation.md)).
 2. Keys with the `concord_` prefixes found by GitHub secret scanning are revoked automatically; confirm in the audit log.
 3. Review what the key sent since first suspicious use; handle any abuse with [tenant-abuse.md](./tenant-abuse.md). Notify the tenant.
 

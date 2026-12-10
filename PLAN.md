@@ -686,6 +686,7 @@ CREATE POLICY tenant_isolation ON org_members USING (org_id = current_app_org_id
 | `CONCORD_MKT` | `mkt.batch.<org_id>.<campaign_id>` | WorkQueue, file-backed | `concord-worker-mkt` fair-share round-robin per `org_id` |
 | `CONCORD_INDEX` | `search.index.<org_id>` | WorkQueue | `concord-worker-ops` micro-batched (`100 docs` or `250ms`) to Meilisearch |
 | `CONCORD_EVENTS` | `events.<type>.<org_id>` | Limits (`7d`) | Writes partitioned `email_events`, updates Valkey circuit counters & customer webhooks |
+| *(core NATS, no stream)* | `core.credential.invalidate` | None (fire and forget; the 30 s cache TTL is the backstop) | Every `concord-core` replica evicts the credential or organization named in the message from its authentication cache |
 
 ### Valkey Key Namespaces
 
@@ -813,7 +814,7 @@ gantt
 
 - [ ] `proto/concord/core/v1` contracts (all services in ARCHITECTURE §2.1) + Buf CI.
 - [ ] PostgreSQL schema via goose migrations (§3), RLS, roles `concord_app` / `concord_migrator` / `concord_system_worker`; squawk clean.
-- [ ] `internal/core/tenancy`: orgs, users, RBAC, `WithTenantTx`; `credential`: Argon2id keys with prefixes (`concord_live_`, `concord_test_`, `concord_smtp_`, `concord_mcp_`), `Authenticate` RPC with L1 cache + NATS invalidation.
+- [ ] `internal/core/tenancy`: orgs, users, RBAC, `WithTenantTx`; `credential`: Argon2id keys with prefixes (`concord_live_`, `concord_test_`, `concord_smtp_`, `concord_mcp_`), `Authenticate` RPC with L1 cache + NATS invalidation (built: revocation is published on `core.credential.invalidate` and evicted on every replica; see the status below for what it covers).
 - [ ] Envelope encryption (`internal/platform/crypto`) with KMS/OpenBao Transit KEK.
 - [ ] `concord-api` adapter: auth middleware → `CredentialService.Authenticate`; org/credential/domain CRUD.
 - [ ] Istio `AuthorizationPolicy` + in-core SPIFFE allow-list; `depguard` boundary rules.
@@ -822,7 +823,7 @@ gantt
 - [ ] PostgreSQL roles `concord_identity` (platform tables) alongside the tenant roles; `pg_partman` partition maintenance.
 - **Exit:** cross-tenant isolation suite passes (SQL, RPC, REST) with 100% denial; `internal/core/tenancy` coverage ≥ 95%; core p99 `Authenticate` < 2 ms (cached) under k6.
 
-**Status (2026-12-08): mostly built.** Done: 17 core contracts with Buf CI, 23 goose migrations with RLS, Argon2id credentials with an in-process cache, the audit writer and usage aggregator, console identity (email verification, password reset, TOTP, server-side sessions with CSRF, login rate limits), the Istio AuthorizationPolicy and the depguard boundary. Missing: the Template, Contact, Privacy and Admin services; the `concord_system_worker` role (`concord_platform` is used instead); NATS invalidation of the credential cache; a KMS or OpenBao Transit KEK driver (KEKs come from configuration); the in-core SPIFFE allow-list (service tokens are used); passkeys; `pg_partman`; org and domain update and delete endpoints. Exit not met (no combined SQL, RPC and REST isolation suite; no load test of `Authenticate`).
+**Status (2026-12-08): mostly built.** Done: 17 core contracts with Buf CI, 23 goose migrations with RLS, Argon2id credentials with an in-process cache that revocations invalidate on every core replica over NATS (core NATS subject `core.credential.invalidate`, opaque IDs only; a replica that loses its subscription serves cached keys for 5 s at most, a lost message is bounded by the 30 s TTL; metrics, two alerts and a [runbook](./docs/runbooks/credential-invalidation.md); the two-replica test against a real NATS container is an `integration` test, not run in every environment). Only credential revocation changes a cached authentication today: organization suspension, scope changes and key rotation have no endpoints yet and will call `InvalidateOrg` and `InvalidateCredential` when they land, and mailbox app passwords and mailbox deletion are not cached (every SMTP login reads the store), so they need no invalidation; OAuth access tokens keep their own 30 s cache without an invalidation bus, the audit writer and usage aggregator, console identity (email verification, password reset, TOTP, server-side sessions with CSRF, login rate limits), the Istio AuthorizationPolicy and the depguard boundary. Missing: the Template, Contact, Privacy and Admin services; the `concord_system_worker` role (`concord_platform` is used instead); a KMS or OpenBao Transit KEK driver (KEKs come from configuration); the in-core SPIFFE allow-list (service tokens are used); passkeys; `pg_partman`; org and domain update and delete endpoints. Exit not met (no combined SQL, RPC and REST isolation suite; no load test of `Authenticate`).
 
 ### Phase 2 — Transactional Sending & SMTP Submission (weeks 7–10)
 
