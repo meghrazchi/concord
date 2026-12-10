@@ -12,7 +12,7 @@ import (
 
 func TestCacheBoundsAndInvalidation(t *testing.T) {
 	t.Parallel()
-	principalCache := newCache(time.Minute, 2)
+	principalCache := newCache(time.Minute, time.Second, 2)
 	k := func(s string) [sha256.Size]byte { return sha256.Sum256([]byte(s)) }
 	principalFor := func(id string) model.Principal {
 		return model.Principal{OrgID: "org", CredentialID: model.CredentialID(id)}
@@ -34,7 +34,7 @@ func TestCacheBoundsAndInvalidation(t *testing.T) {
 	assert.False(t, ok)
 	principalCache.invalidate("missing")
 
-	principalCache = newCache(time.Minute, 2)
+	principalCache = newCache(time.Minute, time.Second, 2)
 	principalCache.put(k("a"), principalFor("a"), epoch, principalCache.generation())
 	principalCache.put(k("b"), principalFor("b"), epoch.Add(2*time.Minute), principalCache.generation())
 	principalCache.put(k("x"), principalFor("x"), epoch.Add(2*time.Minute), principalCache.generation())
@@ -43,7 +43,7 @@ func TestCacheBoundsAndInvalidation(t *testing.T) {
 	_, ok = principalCache.get(k("x"), epoch.Add(3*time.Minute))
 	assert.False(t, ok, "entries expire")
 
-	off := newCache(0, 10)
+	off := newCache(0, time.Second, 10)
 	off.put(k("a"), principalFor("a"), epoch, off.generation())
 	_, ok = off.get(k("a"), epoch)
 	assert.False(t, ok)
@@ -63,7 +63,7 @@ func TestToucherBound(t *testing.T) {
 // principal after the revocation invalidated the cache.
 func TestCacheRefusesLoadsThatRacedARevocation(t *testing.T) {
 	t.Parallel()
-	principalCache := newCache(time.Minute, 10)
+	principalCache := newCache(time.Minute, time.Second, 10)
 	k := sha256.Sum256([]byte("key"))
 	p := model.Principal{OrgID: "org", CredentialID: "cred"}
 

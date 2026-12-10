@@ -19,7 +19,7 @@ Authorization: Bearer concord_live_8f92a1…
 | `concord_oat_` | OAuth 2.1 access token of an MCP client, for `/mcp` only ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)); 1 h, bound to the MCP resource | Yes, within its grant's budget |
 
 - A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, `inbox:credential`, …), an optional domain binding, and an optional `allowed_from` address.
-- The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect in under a second.
+- The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect at once on the replica that handled it and, through the NATS invalidation bus, within milliseconds on the others (at most 30 s if a message is lost; [runbook](./runbooks/credential-invalidation.md)).
 - The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
 - `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
 

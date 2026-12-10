@@ -130,6 +130,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	creds, err := credential.New(credential.Deps{
 		Credentials: stores.Credentials, Domains: stores.Domains, Idempotency: stores.Idempotency,
 		Tx: drivers.Tx, Keys: drivers.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
+		Invalidations: drivers.Invalidations, Meter: drivers.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
@@ -604,6 +605,9 @@ type loop struct {
 // loops lists the background loops that are wired, in start order.
 func (c *Core) loops() []loop {
 	var wired []loop
+	if c.Credentials != nil {
+		wired = append(wired, loop{"credential invalidation", c.Credentials.RunInvalidation})
+	}
 	if c.queue != nil {
 		wired = append(wired, loop{"queue provisioning", c.queue.Run})
 	}

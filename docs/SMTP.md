@@ -26,7 +26,7 @@ swaks --server smtp.concord.example --port 465 --tlsc \
 
 ## 2. What the server does with a message
 
-1. Authenticates the key through the core (cached for 60 s; revocation is pushed immediately).
+1. Authenticates the key through the core (each core replica caches a success for 30 s; a revocation is pushed to every replica over NATS, and a replica that lost its subscription serves a cached key for 5 s at most).
 2. Checks that `MAIL FROM` **and** the `From:` header are on a verified domain of the key's organization (and match `allowed_from` if set).
 3. Streams `DATA` to the core without buffering the whole message in memory. Bare `LF` or `CR` line endings are rejected (SMTP smuggling defence).
 4. The core removes caller-supplied `DKIM-Signature`, `Received`, `Return-Path`, and `Authentication-Results` headers, adds `Message-ID` and `Date` if missing, scans attachments, applies the policy gates, and queues the message.

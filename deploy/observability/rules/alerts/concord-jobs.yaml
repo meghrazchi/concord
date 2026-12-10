@@ -81,3 +81,22 @@ spec:
           annotations:
             summary: Usage metering passes are failing; billing usage is behind.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
+        - alert: ConcordCredentialInvalidationDown
+          # A replica that cannot hear revocations serves cached keys for at
+          # most 5 s (degraded cache), so this is a degradation, not an outage.
+          expr: min(concord_credential_invalidation_subscribed) < 1
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: A core replica is not subscribed to credential cache invalidations; revoked keys can work for up to 30 s elsewhere.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+        - alert: ConcordCredentialInvalidationPublishFailing
+          expr: sum(increase(concord_credential_invalidations_published_total{result="error"}[15m])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Credential revocations could not be published to the other core replicas; they rely on the 30 s cache TTL.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
