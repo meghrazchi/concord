@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -39,8 +40,19 @@ type fakeMailboxCore struct {
 
 	mu        sync.Mutex
 	passwords map[string]string // address -> app password
+	shared    map[string][]*corev1.SharedMailboxAccess
 	calls     int
 	fail      error
+}
+
+// grant makes the core name shared mailboxes for address at its next sign-in.
+func (f *fakeMailboxCore) grant(address string, grants ...*corev1.SharedMailboxAccess) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.shared == nil {
+		f.shared = map[string][]*corev1.SharedMailboxAccess{}
+	}
+	f.shared[address] = grants
 }
 
 func (f *fakeMailboxCore) AuthenticateMailbox(_ context.Context, r *connect.Request[corev1.AuthenticateMailboxRequest]) (*connect.Response[corev1.AuthenticateMailboxResponse], error) {
@@ -61,7 +73,7 @@ func (f *fakeMailboxCore) AuthenticateMailbox(_ context.Context, r *connect.Requ
 	org := "org_" + address[strings.Index(address, "@")+1:]
 	return connect.NewResponse(&corev1.AuthenticateMailboxResponse{Principal: &corev1.Principal{
 		OrgId: org, Kind: corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX, MailboxId: "mbx_" + address, DeviceCredentialId: "apw_1",
-	}}), nil
+	}, SharedAccess: f.shared[address]}), nil
 }
 
 func (f *fakeMailboxCore) callCount() int {
@@ -84,6 +96,32 @@ type fakeStalwart struct {
 	logins  []string
 	posted  [][]byte
 	session int
+	// blobs are the uploaded blobs by ID; sieveScripts is how many scripts
+	// the mailbox already keeps.
+	blobs        map[string][]byte
+	uploads      int
+	sieveScripts int
+}
+
+func (s *fakeStalwart) putBlob(id, content string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.blobs == nil {
+		s.blobs = map[string][]byte{}
+	}
+	s.blobs[id] = []byte(content)
+}
+
+func (s *fakeStalwart) setSieveScripts(count int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sieveScripts = count
+}
+
+func (s *fakeStalwart) uploadCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.uploads
 }
 
 func accountOf(address string) string {
@@ -133,8 +171,30 @@ func (s *fakeStalwart) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		s.posted = append(s.posted, body)
 		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(body), "SieveScript/query") {
+			_, _ = io.WriteString(w, `{"methodResponses":[["SieveScript/query",{"total":`+strconv.Itoa(s.sieveScripts)+`,"ids":[]},"count"]]}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"methodResponses":[["Core/echo",{},"c1"]],"sessionState":"state-1"}`)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/jmap/upload/"):
+		content, _ := io.ReadAll(r.Body)
+		s.uploads++
+		id := "blob-" + strconv.Itoa(s.uploads)
+		if s.blobs == nil {
+			s.blobs = map[string][]byte{}
+		}
+		s.blobs[id] = content
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"accountId":"`+strings.Split(r.URL.Path, "/")[3]+`","blobId":"`+id+`","type":"`+r.Header.Get("Content-Type")+`","size":`+strconv.Itoa(len(content))+`}`)
 	case strings.HasPrefix(r.URL.Path, "/jmap/download/"):
+		if blob, known := s.blobs[strings.Split(r.URL.Path, "/")[4]]; known {
+			_, _ = w.Write(blob)
+			return
+		}
+		if strings.HasPrefix(strings.Split(r.URL.Path, "/")[4], "missing") {
+			http.NotFound(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, "<script>alert(1)</script>")
 	default:
@@ -239,13 +299,12 @@ func TestWebmailSessionIsRewrittenForTheMailbox(t *testing.T) {
 	body := w.Body.String()
 	assert.NotContains(t, body, "stalwart.internal", "Stalwart's address stays private")
 	assert.NotContains(t, body, "acc-shared", "accounts other than the mailbox's are hidden")
-	assert.NotContains(t, body, "sieve")
 	var session map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &session))
 	assert.Equal(t, "ana@acme.test", session["username"])
 	assert.Equal(t, webmailPublicURL+"/jmap/api", session["apiUrl"])
 	assert.Equal(t, "state-1", session["state"])
-	assert.Equal(t, map[string]any{"urn:ietf:params:jmap:mail": "acc-ana"}, session["primaryAccounts"])
+	assert.Equal(t, map[string]any{"urn:ietf:params:jmap:mail": "acc-ana", "urn:ietf:params:jmap:sieve": "acc-ana"}, session["primaryAccounts"])
 	core := session["capabilities"].(map[string]any)["urn:ietf:params:jmap:core"].(map[string]any)
 	assert.EqualValues(t, 4096, core["maxSizeRequest"], "limits are lowered to the proxy's")
 	assert.EqualValues(t, 3, core["maxCallsInRequest"])
@@ -354,8 +413,8 @@ func TestWebmailLimitsAndAllowedMethods(t *testing.T) {
 		"too large":             {`{"using":[],"methodCalls":[],"pad":"` + strings.Repeat("x", 5000) + `"}`, http.StatusRequestEntityTooLarge},
 		"not json":              {`not json`, http.StatusBadRequest},
 		"no calls":              {`{"using":["urn:ietf:params:jmap:mail"],"methodCalls":[]}`, http.StatusBadRequest},
-		"sieve capability":      {`{"using":["urn:ietf:params:jmap:sieve"],"methodCalls":[["Mailbox/get",{"accountId":"acc-ana"},"c"]]}`, http.StatusBadRequest},
-		"sieve method":          {`{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["SieveScript/set",{"accountId":"acc-ana"},"c"]]}`, http.StatusBadRequest},
+		"unknown capability":    {`{"using":["urn:ietf:params:jmap:contacts"],"methodCalls":[["Mailbox/get",{"accountId":"acc-ana"},"c"]]}`, http.StatusBadRequest},
+		"unknown method":        {`{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Principal/get",{"accountId":"acc-ana"},"c"]]}`, http.StatusBadRequest},
 		"identity creation":     {`{"using":["urn:ietf:params:jmap:submission"],"methodCalls":[["Identity/set",{"accountId":"acc-ana","create":{"i":{"email":"ceo@rival.test"}}},"c"]]}`, http.StatusBadRequest},
 		"malformed call":        {`{"using":[],"methodCalls":[["Mailbox/get"]]}`, http.StatusBadRequest},
 	}
@@ -432,11 +491,10 @@ func TestWebmailDownloadIsAlwaysAnAttachment(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-func TestWebmailUploadAndEventSourceAreNotBuilt(t *testing.T) {
+func TestWebmailEventSourceIsNotBuilt(t *testing.T) {
 	t.Parallel()
 	env := newWebmailEnv(t, nil)
 	for _, spec := range []webmailRequest{
-		{method: "POST", path: "/jmap/upload/acc-ana", body: "x"},
 		{method: "GET", path: "/jmap/eventsource"},
 	} {
 		assert.Equal(t, http.StatusNotImplemented, env.do(t, spec).Code, spec.path)

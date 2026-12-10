@@ -34,7 +34,7 @@ spec:
           # A webmail client never builds a request for another account or an
           # unavailable method, so a sustained rate means a client being
           # probed or a client bug worth reading about.
-          expr: sum by (kind) (rate(concord_webmail_rejections_total{kind=~"wrong_account|foreign_sender"}[15m])) > 0.02
+          expr: sum by (kind) (rate(concord_webmail_rejections_total{kind=~"wrong_account|foreign_sender|read_only_account|own_account_only"}[15m])) > 0.02
           for: 30m
           labels:
             severity: warning

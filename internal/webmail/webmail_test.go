@@ -39,7 +39,7 @@ func TestValidateRequestAccepts(t *testing.T) {
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			forward, err := webmail.ValidateRequest([]byte(body), accountID, address, webmail.Limits{})
+			forward, err := validate([]byte(body), webmail.Limits{})
 			require.NoError(t, err)
 			assert.True(t, json.Valid(forward))
 		})
@@ -61,9 +61,8 @@ func TestValidateRequestRefuses(t *testing.T) {
 		"arguments array":     {request(mailCapability, `["Email/get",[],"c"]`), webmail.RejectNotRequest},
 		"call id not text":    {request(mailCapability, `["Email/get",{"accountId":"acc-ana"},1]`), webmail.RejectNotRequest},
 		"unknown method":      {request(mailCapability, call("Principal/get", `{"accountId":"acc-ana"}`)), webmail.RejectUnknownMethod},
-		"sieve":               {request(mailCapability, call("SieveScript/set", `{"accountId":"acc-ana"}`)), webmail.RejectUnknownMethod},
 		"identity set":        {request(mailCapability, call("Identity/set", `{"accountId":"acc-ana"}`)), webmail.RejectUnknownMethod},
-		"unknown capability":  {request(`"urn:ietf:params:jmap:sieve"`, call("Email/get", `{"accountId":"acc-ana"}`)), webmail.RejectUnknownCapability},
+		"unknown capability":  {request(`"urn:ietf:params:jmap:contacts"`, call("Email/get", `{"accountId":"acc-ana"}`)), webmail.RejectUnknownCapability},
 		"other account":       {request(mailCapability, call("Email/get", `{"accountId":"acc-bob"}`)), webmail.RejectWrongAccount},
 		"account of a number": {request(mailCapability, call("Email/get", `{"accountId":1}`)), webmail.RejectWrongAccount},
 		"other source":        {request(mailCapability, call("Email/copy", `{"accountId":"acc-ana","fromAccountId":"acc-bob"}`)), webmail.RejectWrongAccount},
@@ -83,7 +82,7 @@ func TestValidateRequestRefuses(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			forward, err := webmail.ValidateRequest([]byte(tc.body), accountID, address, webmail.Limits{})
+			forward, err := validate([]byte(tc.body), webmail.Limits{})
 			require.Error(t, err)
 			assert.Nil(t, forward)
 			rejection, ok := webmail.AsRejection(err)
@@ -99,14 +98,14 @@ func TestValidateRequestLimits(t *testing.T) {
 	limits := webmail.Limits{MaxRequestBytes: 300, MaxMethodCalls: 2}
 	one := call("Mailbox/get", `{"accountId":"acc-ana"}`)
 
-	_, err := webmail.ValidateRequest([]byte(request(mailCapability, one, one)), accountID, address, limits)
+	_, err := validate([]byte(request(mailCapability, one, one)), limits)
 	require.NoError(t, err, "at the call limit")
-	_, err = webmail.ValidateRequest([]byte(request(mailCapability, one, one, one)), accountID, address, limits)
+	_, err = validate([]byte(request(mailCapability, one, one, one)), limits)
 	rejection, _ := webmail.AsRejection(err)
 	require.NotNil(t, rejection)
 	assert.Equal(t, webmail.RejectTooManyCalls, rejection.Kind)
 
-	_, err = webmail.ValidateRequest([]byte(request(mailCapability, one)+strings.Repeat(" ", 300)), accountID, address, limits)
+	_, err = validate([]byte(request(mailCapability, one)+strings.Repeat(" ", 300)), limits)
 	rejection, _ = webmail.AsRejection(err)
 	require.NotNil(t, rejection)
 	assert.Equal(t, webmail.RejectTooLarge, rejection.Kind)
@@ -121,14 +120,14 @@ func TestValidateRequestLimits(t *testing.T) {
 func TestValidateRequestForwardsOneReadingOfRepeatedKeys(t *testing.T) {
 	t.Parallel()
 	body := request(mailCapability, call("Email/get", `{"accountId":"acc-bob","accountId":"acc-ana"}`))
-	forward, err := webmail.ValidateRequest([]byte(body), accountID, address, webmail.Limits{})
+	forward, err := validate([]byte(body), webmail.Limits{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(forward), "accountId"))
 	assert.Contains(t, string(forward), "acc-ana")
 
 	body = request(`"urn:ietf:params:jmap:submission"`, call("EmailSubmission/set",
 		`{"accountId":"acc-ana","create":{"s":{"envelope":{"mailFrom":{"email":"ceo@acme.test","email":"ana@acme.test"}},"emailId":"a","emailId":"b"}}}`))
-	forward, err = webmail.ValidateRequest([]byte(body), accountID, address, webmail.Limits{})
+	forward, err = validate([]byte(body), webmail.Limits{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(forward), "emailId"))
 	assert.Equal(t, 1, strings.Count(string(forward), `"email"`))
@@ -156,7 +155,7 @@ const upstreamSession = `{
 
 func TestRewriteSession(t *testing.T) {
 	t.Parallel()
-	session, err := webmail.RewriteSession([]byte(upstreamSession), address, "https://api.example.test/jmap", webmail.Limits{MaxRequestBytes: 1000, MaxMethodCalls: 8})
+	session, err := webmail.RewriteSession([]byte(upstreamSession), address, "https://api.example.test/jmap", webmail.Limits{MaxRequestBytes: 1000, MaxMethodCalls: 8}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "acc-ana", session.AccountID)
 	assert.Equal(t, "http://stalwart:8080/jmap/", session.APIURL)
@@ -172,17 +171,21 @@ func TestRewriteSession(t *testing.T) {
 	assert.NotContains(t, rewritten, "extra")
 	assert.NotContains(t, string(session.Body), "stalwart")
 	assert.NotContains(t, string(session.Body), "acc-other")
-	assert.NotContains(t, string(session.Body), "sieve")
-	assert.Equal(t, map[string]any{"urn:ietf:params:jmap:mail": "acc-ana"}, rewritten["primaryAccounts"])
+	assert.Equal(t, map[string]any{"urn:ietf:params:jmap:mail": "acc-ana", "urn:ietf:params:jmap:sieve": "acc-ana"}, rewritten["primaryAccounts"])
 
 	core := rewritten["capabilities"].(map[string]any)[webmail.CapabilityCore].(map[string]any)
 	assert.EqualValues(t, 50, core["maxSizeRequest"], "a lower upstream limit is kept")
 	assert.EqualValues(t, 4, core["maxCallsInRequest"])
 	assert.EqualValues(t, 500, core["maxObjectsInGet"])
 	account := rewritten["accounts"].(map[string]any)["acc-ana"].(map[string]any)
-	assert.Equal(t, map[string]any{"urn:ietf:params:jmap:mail": map[string]any{"x": float64(1)}}, account["accountCapabilities"])
+	accountCapabilities := account["accountCapabilities"].(map[string]any)
+	assert.Equal(t, map[string]any{"x": float64(1)}, accountCapabilities["urn:ietf:params:jmap:mail"])
+	sieve := accountCapabilities["urn:ietf:params:jmap:sieve"].(map[string]any)
+	assert.EqualValues(t, 0, sieve["maxNumberRedirects"], "redirect is refused by the proxy, so it is not advertised")
+	assert.EqualValues(t, webmail.MaxSieveScripts, sieve["maxNumberScripts"])
+	assert.EqualValues(t, webmail.MaxSieveScriptBytes, sieve["maxSizeScript"])
 
-	session, err = webmail.RewriteSession([]byte(upstreamSession), address, "https://x/jmap", webmail.Limits{MaxRequestBytes: 10, MaxMethodCalls: 2})
+	session, err = webmail.RewriteSession([]byte(upstreamSession), address, "https://x/jmap", webmail.Limits{MaxRequestBytes: 10, MaxMethodCalls: 2}, nil)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(session.Body, &rewritten))
 	core = rewritten["capabilities"].(map[string]any)[webmail.CapabilityCore].(map[string]any)
@@ -204,7 +207,7 @@ func TestRewriteSessionRefusesASessionWithoutAMailAccount(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := webmail.RewriteSession([]byte(body), address, "https://x/jmap", webmail.Limits{})
+			_, err := webmail.RewriteSession([]byte(body), address, "https://x/jmap", webmail.Limits{}, nil)
 			require.ErrorIs(t, err, webmail.ErrNoMailAccount)
 		})
 	}
@@ -240,7 +243,7 @@ func FuzzValidateRequest(f *testing.F) {
 	f.Add([]byte(request(`"urn:ietf:params:jmap:submission"`, call("EmailSubmission/set", `{"accountId":"acc-ana","create":{"s":{"envelope":{"mailFrom":{"email":"ana@acme.test"}}}}}`))))
 	f.Add([]byte(`{"methodCalls":[["Email/get",{"accountId":"acc-bob","accountId":"acc-ana"},"c"]]}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
-		forward, err := webmail.ValidateRequest(body, accountID, address, webmail.Limits{})
+		forward, err := validate(body, webmail.Limits{})
 		if err != nil {
 			require.Nil(t, forward)
 			return
@@ -270,7 +273,7 @@ func FuzzValidateRequest(f *testing.F) {
 func FuzzRewriteSession(f *testing.F) {
 	f.Add([]byte(upstreamSession))
 	f.Fuzz(func(t *testing.T, body []byte) {
-		session, err := webmail.RewriteSession(body, address, "https://api.example.test/jmap", webmail.Limits{})
+		session, err := webmail.RewriteSession(body, address, "https://api.example.test/jmap", webmail.Limits{}, nil)
 		if err != nil {
 			return
 		}
@@ -299,4 +302,14 @@ func FuzzSafeFileName(f *testing.F) {
 		}
 		require.Equal(t, safe, webmail.SafeFileName(safe), "idempotent")
 	})
+}
+
+// validate checks a request for the mailbox with no shared accounts and
+// returns the body to forward, nil when it is refused.
+func validate(body []byte, limits webmail.Limits) ([]byte, error) {
+	checked, err := webmail.ValidateRequest(body, webmail.Access{AccountID: accountID}, address, limits)
+	if err != nil {
+		return nil, err
+	}
+	return checked.Body, nil
 }
