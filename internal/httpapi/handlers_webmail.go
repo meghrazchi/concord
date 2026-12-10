@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -154,7 +155,7 @@ type webmailProxy struct {
 	perMailbox   *limiter
 	logins       *expiringCache[webmailMailbox]
 	sessions     *expiringCache[webmail.Session]
-	salt         [16]byte
+	loginKeyMAC  [32]byte
 	metrics      webmailMetrics
 }
 
@@ -198,8 +199,8 @@ func (a *API) newWebmailProxy(opts WebmailOptions, log *slog.Logger, now func() 
 	}
 	proxy.logins = newExpiringCache[webmailMailbox](ttl, webmailCacheEntries, now)
 	proxy.sessions = newExpiringCache[webmail.Session](ttl, webmailCacheEntries, now)
-	if _, err := rand.Read(proxy.salt[:]); err != nil {
-		return nil, fmt.Errorf("httpapi: webmail salt: %w", err)
+	if _, err := rand.Read(proxy.loginKeyMAC[:]); err != nil {
+		return nil, fmt.Errorf("httpapi: webmail sign-in cache key: %w", err)
 	}
 	if proxy.metrics, err = newWebmailMetrics(opts.Meter); err != nil {
 		return nil, err
@@ -411,10 +412,11 @@ func (p *webmailProxy) authenticate(w http.ResponseWriter, r *http.Request, endp
 }
 
 // loginKey identifies one verified sign-in in the cache without keeping the
-// app password: a salted digest that exists only in this process.
+// app password: an HMAC under a random key that exists only in this process,
+// so the cache holds nothing that can be checked against a guessed password
+// outside it.
 func (p *webmailProxy) loginKey(address, secret string) string {
-	digest := sha256.New()
-	digest.Write(p.salt[:])
+	digest := hmac.New(sha256.New, p.loginKeyMAC[:])
 	digest.Write([]byte(address))
 	digest.Write([]byte{0})
 	digest.Write([]byte(secret))
