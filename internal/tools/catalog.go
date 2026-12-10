@@ -145,8 +145,13 @@ func sendTransactional(client corev1connect.MessageServiceClient) Tool {
 // MaxSendRecipients bounds to, cc and bcc together on one send.
 const MaxSendRecipients = 50
 
-// sendValidate enforces the rules the schema cannot express: a body, and at
-// most MaxSendRecipients recipients in total.
+// recipientHeaders are header names that would add recipients outside the
+// explicit to, cc and bcc arguments.
+var recipientHeaders = []string{"To", "Cc", "Bcc"}
+
+// sendValidate enforces the rules the schema cannot express: a body, at
+// most MaxSendRecipients recipients in total, and recipients only through the
+// to, cc and bcc arguments (never through headers).
 func sendValidate(input json.RawMessage) error {
 	var in sendInput
 	if err := decodeInput(input, &in); err != nil {
@@ -158,6 +163,12 @@ func sendValidate(input json.RawMessage) error {
 	if n := len(in.To) + len(in.Cc) + len(in.Bcc); n > MaxSendRecipients {
 		return NewToolError(ReasonInvalidArgument, fmt.Sprintf(
 			"to, cc and bcc together list %d recipients; at most %d are allowed. Split the send.", n, MaxSendRecipients))
+	}
+	for name := range in.Headers {
+		if slices.ContainsFunc(recipientHeaders, func(h string) bool { return strings.EqualFold(h, name) }) {
+			return NewToolError(ReasonInvalidArgument,
+				"Recipients go in the to, cc and bcc arguments only; remove the "+name+" header.")
+		}
 	}
 	return nil
 }
