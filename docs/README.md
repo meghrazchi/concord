@@ -23,6 +23,7 @@ Start with the [project README](../README.md) for what Concord is, then use this
 | [SMTP.md](./SMTP.md) | SMTP submission settings, headers, reply codes |
 | [MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md) | Connecting AI agents, the tool catalog, the safety model |
 | [INBOX.md](./INBOX.md) | Mailboxes, inbound pipeline, webmail, search, migration |
+| [MAILBOX_IMPORT.md](./MAILBOX_IMPORT.md) | Moving a mailbox from Gmail, Microsoft 365 or any IMAP server with `concordctl mailbox import` |
 | [DNS.md](./DNS.md) | Records for platform and customer domains, DKIM rotation |
 | [DELIVERABILITY.md](./DELIVERABILITY.md) | How mail stays out of spam, in all three directions |
 

@@ -1,10 +1,11 @@
 // Package ctl implements the concordctl command line. Commands use the
 // standard flag package; each subcommand has its own FlagSet.
 //
-// Subcommands: version, mcp (stdio bridge to the remote MCP server) and
+// Subcommands: version, mcp (stdio bridge to the remote MCP server),
 // deliverability (platform deliverability checks: DNSBL, FCrDNS, DNS
-// audit, certificate expiry, seed-inbox test, report import). Planned (later
-// work): migrate, tenant, warmup, send.
+// audit, certificate expiry, seed-inbox test, report import) and mailbox
+// (import a mailbox from another IMAP server). Planned (later work):
+// migrate, tenant, warmup, send.
 package ctl
 
 import (
@@ -32,6 +33,7 @@ Commands:
   version         Print the build version
   mcp             Serve MCP over stdio, bridged to CONCORD_MCP_URL
   deliverability  Platform deliverability checks and report import
+  mailbox         Mailbox tools (import from another IMAP server)
   help            Show this help
 `
 
@@ -55,6 +57,8 @@ func RunIO(ctx context.Context, args []string, sio IO) int {
 		return runMCP(ctx, args[1:], sio)
 	case "deliverability":
 		return runDeliverability(ctx, args[1:], sio)
+	case "mailbox":
+		return runMailbox(ctx, args[1:], sio)
 	case "help", "-h", "-help", "--help":
 		return printUsage(stdout, ExitOK)
 	default:
