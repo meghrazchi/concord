@@ -50,6 +50,9 @@ type Deps struct {
 	Domains ports.DomainStore
 	// Tx runs writes atomically with their audit events.
 	Tx ports.Transactor
+	// Credentials ends the cached authentications of the credentials a
+	// domain delete revoked (credential.Service).
+	Credentials CredentialInvalidator
 	// Idempotency reserves idempotency keys of Create.
 	Idempotency ports.IdempotencyStore
 	// Keys seals DKIM private keys. When nil, Create fails with
@@ -91,22 +94,23 @@ func (NoEvents) DomainStatusChanged(context.Context, ports.Stores, model.DomainS
 
 // Service is the domain use case. It is safe for concurrent use.
 type Service struct {
-	domains  ports.DomainStore
-	inbox    ports.InboxStore
-	tx       ports.Transactor
-	keys     ports.KeyManager
-	resolver ports.Resolver
-	ids      ports.IDGenerator
-	clock    ports.Clock
-	audit    *audit.Recorder
-	log      *slog.Logger
-	cfg      Config
-	keyGen   KeyGenerator
-	once     audit.Idempotent
-	random   io.Reader
-	platform []string
-	events   ports.DomainEvents
-	metrics  *metrics
+	domains     ports.DomainStore
+	credentials CredentialInvalidator
+	inbox       ports.InboxStore
+	tx          ports.Transactor
+	keys        ports.KeyManager
+	resolver    ports.Resolver
+	ids         ports.IDGenerator
+	clock       ports.Clock
+	audit       *audit.Recorder
+	log         *slog.Logger
+	cfg         Config
+	keyGen      KeyGenerator
+	once        audit.Idempotent
+	random      io.Reader
+	platform    []string
+	events      ports.DomainEvents
+	metrics     *metrics
 	// rotating is set once a DKIM rotator exists (NewRotator): manual
 	// rotations need one to ever switch.
 	rotating atomic.Bool
@@ -114,8 +118,8 @@ type Service struct {
 
 // New returns the domain service.
 func New(deps Deps) (*Service, error) {
-	if deps.Domains == nil || deps.Tx == nil || deps.Idempotency == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
-		return nil, errors.New("domain: Domains, Tx, Idempotency, IDs, Clock, Audit and Logger are required")
+	if deps.Domains == nil || deps.Credentials == nil || deps.Tx == nil || deps.Idempotency == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
+		return nil, errors.New("domain: Domains, Credentials, Tx, Idempotency, IDs, Clock, Audit and Logger are required")
 	}
 	cfg := deps.Config.withDefaults()
 	if deps.KeyGen == nil {
@@ -130,7 +134,7 @@ func New(deps Deps) (*Service, error) {
 	}
 	s := &Service{
 		events: deps.Events, metrics: m,
-		domains: deps.Domains, inbox: deps.Inbox, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
+		domains: deps.Domains, credentials: deps.Credentials, inbox: deps.Inbox, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
 		audit: deps.Audit, log: deps.Logger, cfg: cfg, keyGen: deps.KeyGen, random: rand.Reader,
 		once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
 	}

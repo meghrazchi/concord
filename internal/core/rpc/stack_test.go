@@ -98,7 +98,8 @@ func newIdentStack(t *testing.T) *identStack {
 	require.NoError(t, err)
 	resolver := static.New()
 	doms, err := domain.New(domain.Deps{
-		Domains: stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: keyManager, Resolver: resolver, IDs: ids, Clock: clk,
+		Credentials: creds,
+		Domains:     stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: keyManager, Resolver: resolver, IDs: ids, Clock: clk,
 		Audit: rec, Logger: log, KeyGen: identTestKeys,
 	})
 	require.NoError(t, err)

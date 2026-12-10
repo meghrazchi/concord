@@ -58,7 +58,7 @@ func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
 	require.NoError(t, store.Stores().Domains.CreateDomain(ctx, org, dom))
 	index := searchmemory.New()
 	svc, err := inboxuc.New(inboxuc.Deps{
-		Inbox: store.Stores().Inbox, Domains: store.Stores().Domains, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager,
+		Inbox: store.Stores().Inbox, Domains: store.Stores().Domains, Organizations: store.Stores().Organizations, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager,
 		Resolver: resolver, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Search: index,
 	})
 	require.NoError(t, err)

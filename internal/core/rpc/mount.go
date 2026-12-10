@@ -89,6 +89,17 @@ type Services struct {
 	// OAuth serves the console-only OAuthService (behind
 	// ConsoleAuthenticator, like Identity).
 	OAuth corev1connect.OAuthServiceHandler
+	// Organization serves the console-only OrganizationService (behind
+	// ConsoleAuthenticator, like Identity).
+	Organization corev1connect.OrganizationServiceHandler
+
+	// AdminAuthenticator authenticates platform staff tooling
+	// (CONCORD_ADMIN_TOKEN); required when Admin is set. Separate, like the
+	// edge's, so no other token reaches AdminService and the admin token
+	// reaches nothing else.
+	AdminAuthenticator ServiceAuthenticator
+	// Admin serves the staff-only AdminService.
+	Admin corev1connect.AdminServiceHandler
 
 	// EdgeAuthenticator authenticates the edge role of concord-api
 	// (CONCORD_EDGE_TOKEN); required when Edge is set. Like the console's,
@@ -140,8 +151,11 @@ func (s *Services) validate() error {
 	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
 		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
 	}
-	if (s.Identity != nil || s.OAuth != nil) && s.ConsoleAuthenticator == nil {
-		return errors.New("rpc: IdentityService and OAuthService require a ConsoleAuthenticator")
+	if (s.Identity != nil || s.OAuth != nil || s.Organization != nil) && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: IdentityService, OAuthService and OrganizationService require a ConsoleAuthenticator")
+	}
+	if s.Admin != nil && s.AdminAuthenticator == nil {
+		return errors.New("rpc: AdminService requires an AdminAuthenticator")
 	}
 	if s.Edge != nil && s.EdgeAuthenticator == nil {
 		return errors.New("rpc: EdgeService requires an EdgeAuthenticator")
@@ -215,6 +229,12 @@ func mountServiceOnly(mux *http.ServeMux, services *Services, opts []connect.Han
 	}
 	if services.OAuth != nil {
 		mux.Handle(corev1connect.NewOAuthServiceHandler(services.OAuth, withServiceAuth(services.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if services.Organization != nil {
+		mux.Handle(corev1connect.NewOrganizationServiceHandler(services.Organization, withServiceAuth(services.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if services.Admin != nil {
+		mux.Handle(corev1connect.NewAdminServiceHandler(services.Admin, withServiceAuth(services.AdminAuthenticator, IdentityReadMaxBytes)...))
 	}
 	if services.Edge != nil {
 		mux.Handle(corev1connect.NewEdgeServiceHandler(services.Edge, withServiceAuth(services.EdgeAuthenticator, IdentityReadMaxBytes)...))

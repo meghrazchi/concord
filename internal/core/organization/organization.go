@@ -101,11 +101,18 @@ func (s *Service) Update(ctx context.Context, org model.OrgID, actor model.UserI
 
 // RequestDeletion starts the deletion of the organization: it locks at once
 // and its data is purged model.DeletionGracePeriod later. Asking again keeps
-// the first time.
-func (s *Service) RequestDeletion(ctx context.Context, org model.OrgID, actor model.UserID, requestID string) (model.Organization, error) {
+// the first time. The caller confirms by repeating the organization's slug
+// (model.ErrInvalid otherwise).
+func (s *Service) RequestDeletion(ctx context.Context, org model.OrgID, actor model.UserID, confirmSlug, requestID string) (model.Organization, error) {
 	var marked model.Organization
 	err := s.d.Tx.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
-		var err error
+		current, err := tx.Organizations.GetOrganization(ctx, org)
+		if err != nil {
+			return err //nolint:wrapcheck // wrapped below.
+		}
+		if confirmSlug != current.Slug {
+			return model.Invalid("confirm_slug", "must be the organization's slug")
+		}
 		if marked, err = tx.Organizations.MarkOrganizationDeleted(ctx, org, s.d.Clock.Now()); err != nil {
 			return err //nolint:wrapcheck // wrapped below.
 		}

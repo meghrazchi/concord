@@ -26,6 +26,10 @@ type DomainUseCases interface {
 	GetDNSPlan(ctx context.Context, p model.Principal, id string) (model.Domain, []model.DNSRecord, error)
 	// Verify checks a domain's records.
 	Verify(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DNSCheck, error)
+	// Update pauses or resumes a domain.
+	Update(ctx context.Context, p model.Principal, id string, update domain.Update) (model.Domain, error)
+	// Delete deletes a domain.
+	Delete(ctx context.Context, p model.Principal, id string) error
 	// RotateDKIM starts a DKIM key rotation.
 	RotateDKIM(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DKIMKey, []model.DNSRecord, error)
 }
@@ -69,6 +73,33 @@ func (h *DomainHandler) GetDomain(ctx context.Context, req *connect.Request[core
 		return nil, identFail(ctx, h.log, proc, err)
 	}
 	return connect.NewResponse(&corev1.GetDomainResponse{Domain: identDomain(&d)}), nil
+}
+
+// UpdateDomain pauses or resumes sending from a domain.
+func (h *DomainHandler) UpdateDomain(ctx context.Context, req *connect.Request[corev1.UpdateDomainRequest]) (*connect.Response[corev1.UpdateDomainResponse], error) {
+	const proc = corev1connect.DomainServiceUpdateDomainProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	d, err := h.uc.Update(ctx, p, req.Msg.GetDomainId(), domain.Update{Paused: req.Msg.Paused})
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.UpdateDomainResponse{Domain: identDomain(&d)}), nil
+}
+
+// DeleteDomain deletes a domain and revokes its credentials.
+func (h *DomainHandler) DeleteDomain(ctx context.Context, req *connect.Request[corev1.DeleteDomainRequest]) (*connect.Response[corev1.DeleteDomainResponse], error) {
+	const proc = corev1connect.DomainServiceDeleteDomainProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	if err := h.uc.Delete(ctx, p, req.Msg.GetDomainId()); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.DeleteDomainResponse{}), nil
 }
 
 // ListDomains lists the organization's domains.

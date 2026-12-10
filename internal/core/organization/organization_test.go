@@ -157,7 +157,7 @@ func TestUpdateOfAMissingOrDeletedOrganizationIsNotFound(t *testing.T) {
 	_, err := fix.svc.Update(t.Context(), model.NewOrgID(uuid7(t)), fix.owner, model.OrganizationUpdate{Name: &name}, "")
 	require.ErrorIs(t, err, model.ErrNotFound)
 
-	_, err = fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err = fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 	_, err = fix.svc.Update(t.Context(), fix.org, fix.owner, model.OrganizationUpdate{Name: &name}, "")
 	require.ErrorIs(t, err, model.ErrNotFound, "a deletion-pending organization cannot be edited")
@@ -166,7 +166,7 @@ func TestUpdateOfAMissingOrDeletedOrganizationIsNotFound(t *testing.T) {
 func TestRequestDeletionLocksAtOnceAndEndsAuthentications(t *testing.T) {
 	t.Parallel()
 	fix := newFixture(t)
-	got, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "req-2")
+	got, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "req-2")
 	require.NoError(t, err)
 	assert.True(t, got.Deleted())
 	assert.True(t, got.Locked())
@@ -175,7 +175,7 @@ func TestRequestDeletionLocksAtOnceAndEndsAuthentications(t *testing.T) {
 	assert.Equal(t, []string{organization.ActionDeleteRequest}, fix.actions(t, fix.org))
 
 	fix.clock.Advance(day)
-	again, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	again, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 	assert.Equal(t, got.DeletedAt, again.DeletedAt, "asking again never extends the grace period")
 
@@ -226,7 +226,7 @@ func TestSuspensionAndDeletionHoldTheLockIndependently(t *testing.T) {
 	fix := newFixture(t)
 	_, err := fix.svc.Suspend(t.Context(), fix.org, "admin", model.SuspendLegal, "")
 	require.NoError(t, err)
-	_, err = fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err = fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 
 	got, err := fix.svc.Resume(t.Context(), fix.org, "admin", "")
@@ -242,7 +242,7 @@ func TestSuspensionAndDeletionHoldTheLockIndependently(t *testing.T) {
 func TestRestoreIsRefusedAfterTheGracePeriod(t *testing.T) {
 	t.Parallel()
 	fix := newFixture(t)
-	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 
 	fix.clock.Advance(model.DeletionGracePeriod - time.Second)
@@ -250,7 +250,7 @@ func TestRestoreIsRefusedAfterTheGracePeriod(t *testing.T) {
 	require.NoError(t, err, "restoring just before the end of the grace period works")
 	assert.False(t, got.Deleted())
 
-	_, err = fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err = fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 	fix.clock.Advance(model.DeletionGracePeriod)
 	_, err = fix.svc.Restore(t.Context(), fix.org, "admin", "")
@@ -290,7 +290,7 @@ func TestEveryInvalidatingChangeInvalidates(t *testing.T) {
 		},
 		"ResumeOrganization": func() error { _, err := fix.svc.Resume(t.Context(), fix.org, "admin", ""); return err },
 		"MarkOrganizationDeleted": func() error {
-			_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+			_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 			return err
 		},
 		"RestoreOrganization": func() error { _, err := fix.svc.Restore(t.Context(), fix.org, "admin", ""); return err },

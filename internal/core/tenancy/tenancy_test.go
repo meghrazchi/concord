@@ -65,7 +65,8 @@ func newFixture(t *testing.T) fixture {
 	})
 	require.NoError(t, err)
 	doms, err := domain.New(domain.Deps{
-		Domains: stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: km, IDs: ids, Clock: clk,
+		Credentials: domain.NoInvalidation{},
+		Domains:     stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: km, IDs: ids, Clock: clk,
 		Audit: rec, Logger: log, KeyGen: testKeys,
 	})
 	require.NoError(t, err)
@@ -303,7 +304,8 @@ func TestBootstrapFailsBeforeCreatingOrganization(t *testing.T) {
 	t.Parallel()
 	fixture := newFixture(t)
 	noKeys, err := domain.New(domain.Deps{
-		Domains: fixture.mem.Stores().Domains, Tx: fixture.mem, Idempotency: fixture.mem.Stores().Idempotency, IDs: fixture.deps.IDs,
+		Credentials: domain.NoInvalidation{},
+		Domains:     fixture.mem.Stores().Domains, Tx: fixture.mem, Idempotency: fixture.mem.Stores().Idempotency, IDs: fixture.deps.IDs,
 		Clock: fixture.deps.Clock, Audit: fixture.deps.Audit, Logger: slog.New(slog.DiscardHandler), KeyGen: testKeys,
 	})
 	require.NoError(t, err)

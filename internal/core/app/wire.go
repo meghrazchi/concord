@@ -25,6 +25,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/oauth"
+	"github.com/meghrazchi/concord/internal/core/organization"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -106,6 +107,9 @@ type Core struct {
 	// OAuth is the OAuth authorization server; nil when OAuth is off.
 	// Start runs its purge job.
 	OAuth *oauth.Service
+	// OrgPurger removes organizations after their deletion grace period; nil
+	// when CONCORD_ORG_PURGE is off. Start runs it.
+	OrgPurger *organization.Purger
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
@@ -135,7 +139,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	doms, sups, tokens, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents)
+	doms, sups, tokens, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +192,9 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		return nil, err
 	}
 	if err := core.addConsoleServices(cfg, drivers, &services, msgs, limiter, ids, clk, rec, log); err != nil {
+		return nil, err
+	}
+	if err := core.addOrganization(cfg, drivers, &services, creds, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if err := addEdgeService(cfg, &services, drivers, doms, unsubCodec, ids, clk, rec, log); err != nil {
@@ -638,6 +645,9 @@ func (c *Core) loops() []loop {
 	if c.FeedbackPurger != nil {
 		wired = append(wired, loop{"feedback purge", c.FeedbackPurger.Run})
 	}
+	if c.OrgPurger != nil {
+		wired = append(wired, loop{"organization purge", c.OrgPurger.Run})
+	}
 	if c.Watchdog != nil {
 		wired = append(wired, loop{"dnsbl watchdog", c.Watchdog.Run})
 	}
@@ -689,7 +699,7 @@ func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenanc
 // domain's own report addresses when CONCORD_REPORT_TOKEN_SECRETS is set)
 // and the suppression service. tokens is nil without secrets.
 func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
-	events ports.DomainEvents,
+	events ports.DomainEvents, creds domain.CredentialInvalidator,
 ) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, err error) {
 	if tokens, err = cfg.reportTokens(); err != nil {
 		return nil, nil, nil, err
@@ -705,7 +715,7 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 	}
 	stores := drivers.Stores
 	doms, err = domain.New(domain.Deps{
-		Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
+		Credentials: creds, Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.

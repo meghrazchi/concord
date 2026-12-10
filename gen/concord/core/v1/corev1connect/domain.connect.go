@@ -47,6 +47,12 @@ const (
 	// DomainServiceVerifyDomainProcedure is the fully-qualified name of the DomainService's
 	// VerifyDomain RPC.
 	DomainServiceVerifyDomainProcedure = "/concord.core.v1.DomainService/VerifyDomain"
+	// DomainServiceUpdateDomainProcedure is the fully-qualified name of the DomainService's
+	// UpdateDomain RPC.
+	DomainServiceUpdateDomainProcedure = "/concord.core.v1.DomainService/UpdateDomain"
+	// DomainServiceDeleteDomainProcedure is the fully-qualified name of the DomainService's
+	// DeleteDomain RPC.
+	DomainServiceDeleteDomainProcedure = "/concord.core.v1.DomainService/DeleteDomain"
 	// DomainServiceRotateDKIMProcedure is the fully-qualified name of the DomainService's RotateDKIM
 	// RPC.
 	DomainServiceRotateDKIMProcedure = "/concord.core.v1.DomainService/RotateDKIM"
@@ -68,6 +74,19 @@ type DomainServiceClient interface {
 	// returns per-record results with fix instructions. The domain becomes
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
+	// UpdateDomain pauses or resumes sending from a domain (dns:write).
+	// Pausing stops sending and the scheduled DNS checks; records, keys,
+	// mailboxes and credentials stay. Resuming sets the domain PENDING and
+	// checks it at once, so it is ACTIVE again when its records are still
+	// published. Both are idempotent. Errors: NOT_FOUND; INVALID_ARGUMENT for
+	// an empty update; PERMISSION_DENIED for a domain the platform suspended.
+	UpdateDomain(context.Context, *connect.Request[v1.UpdateDomainRequest]) (*connect.Response[v1.UpdateDomainResponse], error)
+	// DeleteDomain deletes a domain with its DNS checks, DKIM keys, DNS
+	// provider connection and inbound settings, and revokes the credentials
+	// bound to it (dns:write). The records published in the customer's DNS
+	// zone stay there. Errors: NOT_FOUND; FAILED_PRECONDITION (DOMAIN_IN_USE)
+	// while the domain has mailboxes, aliases or inbound routes.
+	DeleteDomain(context.Context, *connect.Request[v1.DeleteDomainRequest]) (*connect.Response[v1.DeleteDomainResponse], error)
 	// RotateDKIM starts a DKIM key rotation now (for example after a
 	// suspected key compromise): a new key set is added in status PENDING with
 	// a new selector, and the DNS plan lists its records. The domain keeps
@@ -121,6 +140,18 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(domainServiceMethods.ByName("VerifyDomain")),
 			connect.WithClientOptions(opts...),
 		),
+		updateDomain: connect.NewClient[v1.UpdateDomainRequest, v1.UpdateDomainResponse](
+			httpClient,
+			baseURL+DomainServiceUpdateDomainProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("UpdateDomain")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteDomain: connect.NewClient[v1.DeleteDomainRequest, v1.DeleteDomainResponse](
+			httpClient,
+			baseURL+DomainServiceDeleteDomainProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("DeleteDomain")),
+			connect.WithClientOptions(opts...),
+		),
 		rotateDKIM: connect.NewClient[v1.RotateDKIMRequest, v1.RotateDKIMResponse](
 			httpClient,
 			baseURL+DomainServiceRotateDKIMProcedure,
@@ -137,6 +168,8 @@ type domainServiceClient struct {
 	listDomains  *connect.Client[v1.ListDomainsRequest, v1.ListDomainsResponse]
 	getDNSPlan   *connect.Client[v1.GetDNSPlanRequest, v1.GetDNSPlanResponse]
 	verifyDomain *connect.Client[v1.VerifyDomainRequest, v1.VerifyDomainResponse]
+	updateDomain *connect.Client[v1.UpdateDomainRequest, v1.UpdateDomainResponse]
+	deleteDomain *connect.Client[v1.DeleteDomainRequest, v1.DeleteDomainResponse]
 	rotateDKIM   *connect.Client[v1.RotateDKIMRequest, v1.RotateDKIMResponse]
 }
 
@@ -165,6 +198,16 @@ func (c *domainServiceClient) VerifyDomain(ctx context.Context, req *connect.Req
 	return c.verifyDomain.CallUnary(ctx, req)
 }
 
+// UpdateDomain calls concord.core.v1.DomainService.UpdateDomain.
+func (c *domainServiceClient) UpdateDomain(ctx context.Context, req *connect.Request[v1.UpdateDomainRequest]) (*connect.Response[v1.UpdateDomainResponse], error) {
+	return c.updateDomain.CallUnary(ctx, req)
+}
+
+// DeleteDomain calls concord.core.v1.DomainService.DeleteDomain.
+func (c *domainServiceClient) DeleteDomain(ctx context.Context, req *connect.Request[v1.DeleteDomainRequest]) (*connect.Response[v1.DeleteDomainResponse], error) {
+	return c.deleteDomain.CallUnary(ctx, req)
+}
+
 // RotateDKIM calls concord.core.v1.DomainService.RotateDKIM.
 func (c *domainServiceClient) RotateDKIM(ctx context.Context, req *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error) {
 	return c.rotateDKIM.CallUnary(ctx, req)
@@ -186,6 +229,19 @@ type DomainServiceHandler interface {
 	// returns per-record results with fix instructions. The domain becomes
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
+	// UpdateDomain pauses or resumes sending from a domain (dns:write).
+	// Pausing stops sending and the scheduled DNS checks; records, keys,
+	// mailboxes and credentials stay. Resuming sets the domain PENDING and
+	// checks it at once, so it is ACTIVE again when its records are still
+	// published. Both are idempotent. Errors: NOT_FOUND; INVALID_ARGUMENT for
+	// an empty update; PERMISSION_DENIED for a domain the platform suspended.
+	UpdateDomain(context.Context, *connect.Request[v1.UpdateDomainRequest]) (*connect.Response[v1.UpdateDomainResponse], error)
+	// DeleteDomain deletes a domain with its DNS checks, DKIM keys, DNS
+	// provider connection and inbound settings, and revokes the credentials
+	// bound to it (dns:write). The records published in the customer's DNS
+	// zone stay there. Errors: NOT_FOUND; FAILED_PRECONDITION (DOMAIN_IN_USE)
+	// while the domain has mailboxes, aliases or inbound routes.
+	DeleteDomain(context.Context, *connect.Request[v1.DeleteDomainRequest]) (*connect.Response[v1.DeleteDomainResponse], error)
 	// RotateDKIM starts a DKIM key rotation now (for example after a
 	// suspected key compromise): a new key set is added in status PENDING with
 	// a new selector, and the DNS plan lists its records. The domain keeps
@@ -235,6 +291,18 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(domainServiceMethods.ByName("VerifyDomain")),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServiceUpdateDomainHandler := connect.NewUnaryHandler(
+		DomainServiceUpdateDomainProcedure,
+		svc.UpdateDomain,
+		connect.WithSchema(domainServiceMethods.ByName("UpdateDomain")),
+		connect.WithHandlerOptions(opts...),
+	)
+	domainServiceDeleteDomainHandler := connect.NewUnaryHandler(
+		DomainServiceDeleteDomainProcedure,
+		svc.DeleteDomain,
+		connect.WithSchema(domainServiceMethods.ByName("DeleteDomain")),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceRotateDKIMHandler := connect.NewUnaryHandler(
 		DomainServiceRotateDKIMProcedure,
 		svc.RotateDKIM,
@@ -253,6 +321,10 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceGetDNSPlanHandler.ServeHTTP(w, r)
 		case DomainServiceVerifyDomainProcedure:
 			domainServiceVerifyDomainHandler.ServeHTTP(w, r)
+		case DomainServiceUpdateDomainProcedure:
+			domainServiceUpdateDomainHandler.ServeHTTP(w, r)
+		case DomainServiceDeleteDomainProcedure:
+			domainServiceDeleteDomainHandler.ServeHTTP(w, r)
 		case DomainServiceRotateDKIMProcedure:
 			domainServiceRotateDKIMHandler.ServeHTTP(w, r)
 		default:
@@ -282,6 +354,14 @@ func (UnimplementedDomainServiceHandler) GetDNSPlan(context.Context, *connect.Re
 
 func (UnimplementedDomainServiceHandler) VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.DomainService.VerifyDomain is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) UpdateDomain(context.Context, *connect.Request[v1.UpdateDomainRequest]) (*connect.Response[v1.UpdateDomainResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.DomainService.UpdateDomain is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) DeleteDomain(context.Context, *connect.Request[v1.DeleteDomainRequest]) (*connect.Response[v1.DeleteDomainResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.DomainService.DeleteDomain is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) RotateDKIM(context.Context, *connect.Request[v1.RotateDKIMRequest]) (*connect.Response[v1.RotateDKIMResponse], error) {

@@ -66,7 +66,7 @@ func TestPurgerRemovesOnlyOrganizationsPastTheGracePeriod(t *testing.T) {
 	fix := newFixture(t)
 	msg := fix.message(t, fix.org)
 	bystander := fix.message(t, fix.other)
-	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 	purger := fix.purger(t, fix.blobs)
 
@@ -99,7 +99,7 @@ func TestPurgerRemovesOnlyOrganizationsPastTheGracePeriod(t *testing.T) {
 func TestPurgerLeavesARestoredOrganizationAlone(t *testing.T) {
 	t.Parallel()
 	fix := newFixture(t)
-	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 	fix.clock.Advance(day)
 	_, err = fix.svc.Restore(t.Context(), fix.org, "admin", "")
@@ -123,7 +123,7 @@ func TestPurgerKeepsTheOrganizationWhenABodyCannotBeDeleted(t *testing.T) {
 	t.Parallel()
 	fix := newFixture(t)
 	fix.message(t, fix.org)
-	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 	fix.clock.Advance(model.DeletionGracePeriod)
 
@@ -141,7 +141,7 @@ func TestPurgerKeepsTheOrganizationWhenABodyCannotBeDeleted(t *testing.T) {
 func TestPurgerRecordsThePurgeBeforeTheRowsGo(t *testing.T) {
 	t.Parallel()
 	fix := newFixture(t)
-	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "")
+	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
 	require.NoError(t, err)
 	fix.clock.Advance(model.DeletionGracePeriod)
 	_, err = fix.purger(t, fix.blobs).RunOnce(t.Context())
