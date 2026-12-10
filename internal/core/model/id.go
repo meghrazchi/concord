@@ -138,6 +138,7 @@ const (
 	PrefixMailbox     = "mbx"
 	PrefixAlias       = "als"
 	PrefixRoute       = "rte"
+	PrefixAppPassword = "apw"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -437,3 +438,19 @@ func ParseInboundRouteID(s string) (InboundRouteID, error) {
 
 // UUID returns the underlying UUID.
 func (id InboundRouteID) UUID() (UUID, error) { return parseID(PrefixRoute, "route_id", string(id)) }
+
+// AppPasswordID identifies a mailbox app password ("apw_...").
+type AppPasswordID string
+
+// NewAppPasswordID formats u as an AppPasswordID.
+func NewAppPasswordID(u UUID) AppPasswordID { return AppPasswordID(formatID(PrefixAppPassword, u)) }
+
+// ParseAppPasswordID validates s and returns it as an AppPasswordID.
+func ParseAppPasswordID(s string) (AppPasswordID, error) {
+	return parseTyped[AppPasswordID](PrefixAppPassword, "app_password_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id AppPasswordID) UUID() (UUID, error) {
+	return parseID(PrefixAppPassword, "app_password_id", string(id))
+}

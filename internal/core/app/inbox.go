@@ -103,21 +103,24 @@ func addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message
 	stores := drivers.Stores
 	svc, err := inbox.New(inbox.Deps{
 		Inbox: stores.Inbox, Domains: stores.Domains, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: hosts,
-		IDs: ids, Clock: clk, Audit: rec, Policy: webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure},
+		IDs: ids, Clock: clk, Audit: rec, Policy: webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure}, Logger: log,
 		Search: drivers.Search,
 	})
 	if err != nil {
 		return fmt.Errorf("app: inbox: %w", err)
 	}
-	h := rpc.NewInboxHandler(svc, log)
-	services.Inbox = h
+	inboxHandler := rpc.NewInboxHandler(svc, log)
+	services.Inbox = inboxHandler
+	// A mail client's SMTP session authenticates with a mailbox address and
+	// an app password (concord-smtp forwards them as a mailbox bearer token).
+	services.Authenticator = rpc.NewMailboxAuthenticator(services.Authenticator, svc)
 	if cfg.InboxToken != "" {
 		auth, err := rpc.NewServiceToken(rpc.InboxService, cfg.InboxToken)
 		if err != nil {
 			return fmt.Errorf("CONCORD_INBOX_TOKEN: %w", err)
 		}
 		services.InboxAuthenticator = auth
-		services.InboxSync = h
+		services.InboxSync = inboxHandler
 	}
 	if cfg.RelayToken != "" {
 		auth, err := rpc.NewServiceToken(rpc.RelayService, cfg.RelayToken)

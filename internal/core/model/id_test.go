@@ -103,6 +103,7 @@ func TestTypedIDs(t *testing.T) {
 		{"aud", string(NewAuditEventID(uuid)), "aud_", func(s string) (string, error) { v, e := ParseAuditEventID(s); return string(v), e }, func(s string) (UUID, error) { return AuditEventID(s).UUID() }},
 		{"whk", string(NewWebhookEndpointID(uuid)), "whk_", func(s string) (string, error) { v, e := ParseWebhookEndpointID(s); return string(v), e }, func(s string) (UUID, error) { return WebhookEndpointID(s).UUID() }},
 		{"whd", string(NewWebhookDeliveryID(uuid)), "whd_", func(s string) (string, error) { v, e := ParseWebhookDeliveryID(s); return string(v), e }, func(s string) (UUID, error) { return WebhookDeliveryID(s).UUID() }},
+		{"apw", string(NewAppPasswordID(uuid)), "apw_", func(s string) (string, error) { v, e := ParseAppPasswordID(s); return string(v), e }, func(s string) (UUID, error) { return AppPasswordID(s).UUID() }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

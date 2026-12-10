@@ -45,6 +45,7 @@ type Querier interface {
 	ConsumeCredentialTokens(ctx context.Context, arg ConsumeCredentialTokensParams) error
 	ConsumeOAuthCode(ctx context.Context, arg ConsumeOAuthCodeParams) (OauthCode, error)
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
+	CountActiveAppPasswords(ctx context.Context, arg CountActiveAppPasswordsParams) (int64, error)
 	CountFeedbackReports(ctx context.Context, arg CountFeedbackReportsParams) (int64, error)
 	CountFeedbackReportsInRange(ctx context.Context, arg CountFeedbackReportsInRangeParams) (int64, error)
 	CountInboundRoutes(ctx context.Context, arg CountInboundRoutesParams) (int64, error)
@@ -53,6 +54,9 @@ type Querier interface {
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
 	CreateAlias(ctx context.Context, arg CreateAliasParams) error
+	// Inserts only when the mailbox belongs to the tenant (a foreign-key check
+	// bypasses row-level security); zero rows means the mailbox is not found.
+	CreateAppPassword(ctx context.Context, arg CreateAppPasswordParams) (int64, error)
 	CreateCredential(ctx context.Context, arg CreateCredentialParams) error
 	CreateDNSConnection(ctx context.Context, arg CreateDNSConnectionParams) error
 	CreateDomain(ctx context.Context, arg CreateDomainParams) error
@@ -95,6 +99,8 @@ type Querier interface {
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
 	GetAliasByLocalPart(ctx context.Context, arg GetAliasByLocalPartParams) (Alias, error)
+	GetAppPassword(ctx context.Context, arg GetAppPasswordParams) (AppPassword, error)
+	GetAppPasswordByKeyID(ctx context.Context, arg GetAppPasswordByKeyIDParams) (AppPassword, error)
 	GetBlob(ctx context.Context, arg GetBlobParams) ([]byte, error)
 	GetCredential(ctx context.Context, arg GetCredentialParams) (Credential, error)
 	// Cross-tenant through the SECURITY DEFINER function (authentication).
@@ -132,7 +138,9 @@ type Querier interface {
 	InsertRecoveryCode(ctx context.Context, arg InsertRecoveryCodeParams) error
 	InsertTLSRows(ctx context.Context, arg InsertTLSRowsParams) error
 	InsertWebhookDelivery(ctx context.Context, arg []InsertWebhookDeliveryParams) *InsertWebhookDeliveryBatchResults
+	ListActiveAppPasswords(ctx context.Context, arg ListActiveAppPasswordsParams) ([]AppPassword, error)
 	ListAliases(ctx context.Context, arg ListAliasesParams) ([]Alias, error)
+	ListAppPasswords(ctx context.Context, arg ListAppPasswordsParams) ([]AppPassword, error)
 	ListAudit(ctx context.Context, arg ListAuditParams) ([]AuditLog, error)
 	ListCredentials(ctx context.Context, arg ListCredentialsParams) ([]Credential, error)
 	ListDKIMKeys(ctx context.Context, arg ListDKIMKeysParams) ([]DkimKey, error)
@@ -177,6 +185,10 @@ type Querier interface {
 	// but not with the FOR KEY SHARE that dns_checks and dkim_keys inserts take.
 	LockDomain(ctx context.Context, arg LockDomainParams) (Domain, error)
 	LockLiveOAuthGrant(ctx context.Context, arg LockLiveOAuthGrantParams) (LockLiveOAuthGrantRow, error)
+	// Serializes the creates of one mailbox's app passwords until the
+	// transaction ends (NO KEY UPDATE does not block inserts that reference the
+	// mailbox elsewhere).
+	LockMailboxForAppPasswords(ctx context.Context, arg LockMailboxForAppPasswordsParams) (uuid.UUID, error)
 	LockMemberRole(ctx context.Context, arg LockMemberRoleParams) (string, error)
 	// Serializes endpoint creates of one organization until the transaction
 	// ends, so the count before an insert cannot go stale (the limit of
@@ -221,6 +233,8 @@ type Querier interface {
 	// Inserts a reservation or takes over an expired record atomically; no row
 	// means a live record holds the key.
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)
+	// The first revocation time is kept.
+	RevokeAppPassword(ctx context.Context, arg RevokeAppPasswordParams) (AppPassword, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeOAuthAccessToken(ctx context.Context, arg RevokeOAuthAccessTokenParams) error
@@ -237,6 +251,9 @@ type Querier interface {
 	// true), so nothing leaks to the next user of the pooled connection. An
 	// empty org_id leaves current_app_org_id() NULL: no tenant row is visible.
 	SetTenant(ctx context.Context, arg SetTenantParams) error
+	// Only moves last_used_at forward; zero rows means the app password is not
+	// found (an older time still matches and changes nothing).
+	TouchAppPassword(ctx context.Context, arg TouchAppPasswordParams) (int64, error)
 	TouchCredential(ctx context.Context, arg TouchCredentialParams) (int64, error)
 	TouchOAuthClient(ctx context.Context, arg TouchOAuthClientParams) error
 	TouchOAuthGrant(ctx context.Context, arg TouchOAuthGrantParams) error

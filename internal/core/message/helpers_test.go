@@ -100,7 +100,7 @@ func newFixture(t *testing.T, opts ...option) *fixture {
 	}
 	if created.eval == nil {
 		en, err := policy.New(policy.Deps{
-			Organizations: created.store, Domains: created.store, Suppressions: created.store,
+			Organizations: created.store, Domains: created.store, Suppressions: created.store, Aliases: created.store,
 			Limiter: ratememory.New(created.clock), Scanner: created.scanner,
 			Reputation: policytest.Reputation{}, Warmup: policytest.Warmup{},
 		}, created.policy, created.clock)

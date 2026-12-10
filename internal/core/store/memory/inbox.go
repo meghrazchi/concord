@@ -27,6 +27,7 @@ type inboxTables struct {
 	mailboxes       map[model.MailboxID]model.Mailbox
 	aliases         map[model.AliasID]model.Alias
 	routes          map[model.InboundRouteID]model.InboundRoute
+	appPasswords    map[model.AppPasswordID]model.AppPassword
 	addresses       map[addrKey]struct{}
 }
 
@@ -36,6 +37,7 @@ func newInboxTables() inboxTables {
 		mailboxes:       map[model.MailboxID]model.Mailbox{},
 		aliases:         map[model.AliasID]model.Alias{},
 		routes:          map[model.InboundRouteID]model.InboundRoute{},
+		appPasswords:    map[model.AppPasswordID]model.AppPassword{},
 		addresses:       map[addrKey]struct{}{},
 	}
 }
@@ -46,6 +48,7 @@ func (t *inboxTables) clone() inboxTables {
 		mailboxes:       maps.Clone(t.mailboxes),
 		aliases:         maps.Clone(t.aliases),
 		routes:          maps.Clone(t.routes),
+		appPasswords:    maps.Clone(t.appPasswords),
 		addresses:       maps.Clone(t.addresses),
 	}
 }
@@ -298,6 +301,11 @@ func (s *view) DeleteMailbox(ctx context.Context, orgID model.OrgID, domainID mo
 		return err
 	}
 	delete(s.inbox.mailboxes, id)
+	for apID := range s.inbox.appPasswords { // ON DELETE CASCADE
+		if s.inbox.appPasswords[apID].MailboxID == id {
+			delete(s.inbox.appPasswords, apID)
+		}
+	}
 	delete(s.inbox.addresses, addrKey{m.DomainID, m.LocalPart})
 	return nil
 }

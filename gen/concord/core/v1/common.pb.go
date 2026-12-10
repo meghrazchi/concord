@@ -54,6 +54,11 @@ const (
 	CredentialKind_CREDENTIAL_KIND_SMTP CredentialKind = 3
 	// MCP and tool calling only (concord_mcp_), subject to a send budget.
 	CredentialKind_CREDENTIAL_KIND_MCP CredentialKind = 4
+	// A mail client logged in to SMTP submission with a mailbox address and
+	// an app password. Never a stored key: it exists only as a Principal
+	// from AuthenticateMailbox, and the core accepts it only for SMTP
+	// submission (AuthenticateMailbox and SubmitMessage).
+	CredentialKind_CREDENTIAL_KIND_MAILBOX CredentialKind = 5
 )
 
 // Enum value maps for CredentialKind.
@@ -64,6 +69,7 @@ var (
 		2: "CREDENTIAL_KIND_TEST",
 		3: "CREDENTIAL_KIND_SMTP",
 		4: "CREDENTIAL_KIND_MCP",
+		5: "CREDENTIAL_KIND_MAILBOX",
 	}
 	CredentialKind_value = map[string]int32{
 		"CREDENTIAL_KIND_UNSPECIFIED": 0,
@@ -71,6 +77,7 @@ var (
 		"CREDENTIAL_KIND_TEST":        2,
 		"CREDENTIAL_KIND_SMTP":        3,
 		"CREDENTIAL_KIND_MCP":         4,
+		"CREDENTIAL_KIND_MAILBOX":     5,
 	}
 )
 
@@ -279,7 +286,14 @@ type Principal struct {
 	// the call: the grant ("ogr_...") the token was issued under.
 	GrantId string `protobuf:"bytes,7,opt,name=grant_id,json=grantId,proto3" json:"grant_id,omitempty"`
 	// The user who consented to the OAuth grant ("usr_..."; OAuth only).
-	UserId        string `protobuf:"bytes,8,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	UserId string `protobuf:"bytes,8,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// Set instead of credential_id when a mailbox app password authenticated
+	// the call (SMTP submission by a mail client): the app password
+	// ("apw_...").
+	DeviceCredentialId string `protobuf:"bytes,9,opt,name=device_credential_id,json=deviceCredentialId,proto3" json:"device_credential_id,omitempty"`
+	// The mailbox ("mbx_...") of an app password principal, which may only
+	// send as that mailbox or an alias that delivers to it.
+	MailboxId     string `protobuf:"bytes,10,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -370,6 +384,20 @@ func (x *Principal) GetUserId() string {
 	return ""
 }
 
+func (x *Principal) GetDeviceCredentialId() string {
+	if x != nil {
+		return x.DeviceCredentialId
+	}
+	return ""
+}
+
+func (x *Principal) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
 var File_concord_core_v1_common_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_common_proto_rawDesc = "" +
@@ -380,7 +408,7 @@ const file_concord_core_v1_common_proto_rawDesc = "" +
 	"\n" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\"6\n" +
 	"\fPageResponse\x12&\n" +
-	"\x0fnext_page_token\x18\x01 \x01(\tR\rnextPageToken\"\x88\x02\n" +
+	"\x0fnext_page_token\x18\x01 \x01(\tR\rnextPageToken\"\xd9\x02\n" +
 	"\tPrincipal\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12#\n" +
 	"\rcredential_id\x18\x02 \x01(\tR\fcredentialId\x123\n" +
@@ -389,13 +417,18 @@ const file_concord_core_v1_common_proto_rawDesc = "" +
 	"\tdomain_id\x18\x05 \x01(\tR\bdomainId\x12!\n" +
 	"\fallowed_from\x18\x06 \x01(\tR\vallowedFrom\x12\x19\n" +
 	"\bgrant_id\x18\a \x01(\tR\agrantId\x12\x17\n" +
-	"\auser_id\x18\b \x01(\tR\x06userId*\x98\x01\n" +
+	"\auser_id\x18\b \x01(\tR\x06userId\x120\n" +
+	"\x14device_credential_id\x18\t \x01(\tR\x12deviceCredentialId\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\n" +
+	" \x01(\tR\tmailboxId*\xb5\x01\n" +
 	"\x0eCredentialKind\x12\x1f\n" +
 	"\x1bCREDENTIAL_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14CREDENTIAL_KIND_LIVE\x10\x01\x12\x18\n" +
 	"\x14CREDENTIAL_KIND_TEST\x10\x02\x12\x18\n" +
 	"\x14CREDENTIAL_KIND_SMTP\x10\x03\x12\x17\n" +
-	"\x13CREDENTIAL_KIND_MCP\x10\x04*P\n" +
+	"\x13CREDENTIAL_KIND_MCP\x10\x04\x12\x1b\n" +
+	"\x17CREDENTIAL_KIND_MAILBOX\x10\x05*P\n" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14STREAM_TRANSACTIONAL\x10\x01\x12\x14\n" +

@@ -21,6 +21,18 @@ type Alias struct {
 	CreatedAt time.Time
 }
 
+type AppPassword struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	MailboxID  uuid.UUID
+	Label      string
+	KeyID      string
+	SecretHash string
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
+}
+
 type AuditLog struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID

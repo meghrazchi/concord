@@ -78,6 +78,8 @@ Your client must queue and retry on `4xx`. Most libraries and MTAs do.
 
 A mailbox user's mail client submits to the same host and ports with the mailbox address and an app password. Webmail sends through Stalwart, which relays to `concord-smtp:2525` ([§9](#9-mailbox-relay-port-2525)). Both paths run the same policy; the `From:` address must be the mailbox or an alias the user may send as.
 
+App passwords are created with `POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` ([INBOX.md §3](./INBOX.md#app-passwords)). `concord-smtp` recognizes the login by the `@` in the AUTH user name, checks the password shape locally (36 characters, `a-z` and `2-7`) and asks the core, which verifies the Argon2id hash. It has the scope `send:tx` only, and the core accepts it for SMTP submission only (the principal kind is `mailbox`; any other API answers `401`). A wrong or revoked password gives the same `535 5.7.8` as a wrong key and counts toward the lockout. The core refuses a message whose header or envelope `From:` is neither the mailbox nor an alias of the same organization targeting it (`550 5.7.1`, reason `UNAUTHORIZED_SCOPE`). The mailbox's connection slot is the app password, so each device has its own.
+
 ## 7. Relaying from your own MTA
 
 To route an existing Postfix through Concord:
@@ -136,7 +138,7 @@ The relay reuses the session limits of the public ports: message size, recipient
 
 1. resolves the envelope sender to an **active mailbox** (otherwise `550 5.7.1`); the message is attributed to that mailbox's organization, as transactional mail with the `send:tx` scope, never to anything the client names;
 2. refuses a **suspended** organization (`452 4.7.1`, like every send path);
-3. checks that the `From:` header is the mailbox itself or an **alias that targets it** (otherwise `550 5.7.1`, `DOMAIN_NOT_ALIGNED`); the catch-all alias is never a sending identity, and an alias of another organization never matches;
+3. checks that the `From:` header is the mailbox itself or an **alias that targets it** (otherwise `550 5.7.1`, `UNAUTHORIZED_SCOPE`, decided by the same policy gate as an app password login); the catch-all alias is never a sending identity, and an alias of another organization never matches;
 4. runs the same intake as `SubmitMessage`, including every policy gate (domain verification, suppression, quotas, content, malware): a policy refusal comes back as the usual reply.
 
 The reply codes are those of §4.

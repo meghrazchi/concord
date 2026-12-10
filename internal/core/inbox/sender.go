@@ -2,10 +2,7 @@ package inbox
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 )
@@ -50,37 +47,4 @@ func (s *Service) ResolveSender(ctx context.Context, rawAddress string) (Sender,
 		return Sender{}, fmt.Errorf("inbox: sender: %w", model.ErrNotFound)
 	}
 	return Sender{OrgID: domain.OrgID, MailboxID: mailbox.ID, Address: mailbox.LocalPart + "@" + dom}, nil
-}
-
-// CanSendAs reports whether sender may use rawFrom as its From address: the
-// mailbox's own address, or an alias of the same organization that targets
-// the mailbox. The catch-all alias is never a sending identity (it would
-// allow any local part of the domain). A malformed address or one of
-// another organization is false, not an error.
-func (s *Service) CanSendAs(ctx context.Context, sender Sender, rawFrom string) (bool, error) {
-	local, dom, ok := parseRecipient(rawFrom)
-	if !ok || local == model.CatchAllLocalPart {
-		return false, nil
-	}
-	if local+"@"+dom == sender.Address {
-		return true, nil
-	}
-	domain, err := s.d.Domains.LookupDomainByName(ctx, dom)
-	if errors.Is(err, model.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("inbox: from domain: %w", err)
-	}
-	if domain.OrgID != sender.OrgID {
-		return false, nil
-	}
-	alias, err := s.d.Inbox.GetAliasByLocalPart(ctx, domain.OrgID, domain.ID, local)
-	if errors.Is(err, model.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("inbox: from alias: %w", err)
-	}
-	return slices.ContainsFunc(alias.Targets, func(target string) bool { return strings.EqualFold(target, sender.Address) }), nil
 }

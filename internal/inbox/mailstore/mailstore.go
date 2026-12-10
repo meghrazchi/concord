@@ -5,13 +5,15 @@
 // local development) and the Stalwart management API (package stalwart).
 //
 // Concord marks every principal it manages with a description starting
-// with Marker. List returns only marked principals, and the reconciler
+// with Marker (and carrying the digest of the account's secrets). List returns only marked principals, and the reconciler
 // never touches anything else on the server (an operator's own accounts,
 // the administrator).
 package mailstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -83,6 +85,18 @@ type Principal struct {
 	Members []string
 	// Login reports whether an account may log in.
 	Login bool
+	// Secrets are the password verifiers of an account, in the form the
+	// server stores them: "$app$<app password id>$<Argon2id PHC hash>" for
+	// each active app password (the server verifies a login against each).
+	// They are secrets: never logged. A server does not list them back, so
+	// a listed principal has no Secrets, only SecretsDigest.
+	Secrets []string
+	// SecretsDigest identifies the set of Secrets (a digest of the sorted
+	// verifiers), so the reconciler can tell that the server holds the
+	// current set without reading the verifiers back. Normalize derives it
+	// from Secrets; a driver stores it with the principal and returns it
+	// from List.
+	SecretsDigest string
 }
 
 // Key identifies a principal across kinds.
@@ -95,11 +109,26 @@ type Key struct {
 func (p *Principal) Key() Key { return Key{Kind: p.Kind, Name: p.Name} }
 
 // Normalize sorts and de-duplicates the sets of p and lower-cases names,
-// so two principals compare with Equal regardless of order.
+// so two principals compare with Equal regardless of order. It derives
+// SecretsDigest from Secrets (a principal without Secrets keeps the digest
+// it has, which is how a listed principal carries it).
 func (p *Principal) Normalize() {
 	p.Name = strings.ToLower(p.Name)
 	p.Emails = normSet(p.Emails)
 	p.Members = normSet(p.Members)
+	if len(p.Secrets) > 0 {
+		p.Secrets = slices.Compact(slices.Sorted(slices.Values(p.Secrets)))
+		p.SecretsDigest = secretsDigest(p.Secrets)
+	}
+}
+
+// digestLen is the number of hex characters kept of a secrets digest.
+const digestLen = 24
+
+// secretsDigest returns the digest of a sorted set of secrets.
+func secretsDigest(sorted []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
+	return hex.EncodeToString(sum[:])[:digestLen]
 }
 
 func normSet(in []string) []string {
@@ -114,7 +143,8 @@ func normSet(in []string) []string {
 // Equal reports whether p and o are the same state (both normalized).
 func (p *Principal) Equal(o *Principal) bool {
 	return p.Kind == o.Kind && p.Name == o.Name && p.Ref == o.Ref && slices.Equal(p.Emails, o.Emails) &&
-		p.QuotaBytes == o.QuotaBytes && slices.Equal(p.Members, o.Members) && p.Login == o.Login
+		p.QuotaBytes == o.QuotaBytes && slices.Equal(p.Members, o.Members) && p.Login == o.Login &&
+		p.SecretsDigest == o.SecretsDigest
 }
 
 // Store is the mail server port.
