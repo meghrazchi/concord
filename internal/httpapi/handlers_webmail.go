@@ -138,6 +138,8 @@ func isOrigin(u *url.URL) bool {
 type webmailMailbox struct {
 	address string
 	id      string
+	// shared are the shared mailboxes the core granted this mailbox.
+	shared []webmail.SharedAccount
 }
 
 type webmailProxy struct {
@@ -214,7 +216,7 @@ func (p *webmailProxy) routes() []route {
 		{"GET", WebmailPrefix + webmail.SessionPath, p.session},
 		{"POST", WebmailPrefix + webmail.APIPath, p.api},
 		{"GET", WebmailPrefix + webmail.DownloadPath + "/{account_id}/{blob_id}/{name}", p.download},
-		{"POST", WebmailPrefix + webmail.UploadPath + "/{account_id}", p.notBuilt},
+		{"POST", WebmailPrefix + webmail.UploadPath + "/{account_id}", p.upload},
 		{"GET", WebmailPrefix + webmail.EventSourcePath, p.notBuilt},
 	}
 }
@@ -224,6 +226,7 @@ const (
 	endpointSession = "session"
 	endpointAPI     = "api"
 	endpointBlob    = "download"
+	endpointUpload  = "upload"
 	endpointOther   = "other"
 )
 
@@ -242,11 +245,11 @@ func (p *webmailProxy) wellKnown(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, p.publicBase+webmail.SessionPath, http.StatusTemporaryRedirect)
 }
 
-// notBuilt answers the JMAP upload and event source URLs, which the proxy
-// does not serve yet.
+// notBuilt answers the JMAP event source URL, which the proxy does not serve
+// yet.
 func (p *webmailProxy) notBuilt(w http.ResponseWriter, r *http.Request) {
 	p.metrics.request(r.Context(), endpointOther, outcomeRejected)
-	writeProblem(w, r, http.StatusNotImplemented, reason.InvalidArgument, "Upload and event source are not available through webmail yet.", "", 0)
+	writeProblem(w, r, http.StatusNotImplemented, reason.InvalidArgument, "The event source is not available through webmail yet.", "", 0)
 }
 
 func (p *webmailProxy) session(w http.ResponseWriter, r *http.Request) {
@@ -283,14 +286,17 @@ func (p *webmailProxy) api(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	forward, err := webmail.ValidateRequest(body, session.AccountID, mailbox.address, p.limits)
+	checked, err := webmail.ValidateRequest(body, session.Access(), mailbox.address, p.limits)
 	if rejection, isRejection := webmail.AsRejection(err); isRejection {
 		p.metrics.request(r.Context(), endpointAPI, outcomeRejected)
 		p.metrics.rejection(r.Context(), rejection.Kind)
 		writeRejection(w, r, rejection)
 		return
 	}
-	response, ok := p.fetch(w, r, endpointAPI, mailbox, http.MethodPost, p.joinPath(session.APIURL), bytes.NewReader(forward))
+	if !p.checkSieveScripts(w, r, mailbox, session, checked) {
+		return
+	}
+	response, ok := p.fetch(w, r, endpointAPI, mailbox, http.MethodPost, p.joinPath(session.APIURL), bytes.NewReader(checked.Body))
 	if !ok {
 		return
 	}
@@ -314,10 +320,10 @@ func (p *webmailProxy) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accountID, blobID, name := r.PathValue("account_id"), r.PathValue("blob_id"), r.PathValue("name")
-	if accountID != session.AccountID {
+	if _, shared := session.Shared[accountID]; accountID != session.AccountID && !shared {
 		p.metrics.request(r.Context(), endpointBlob, outcomeRejected)
 		p.metrics.rejection(r.Context(), webmail.RejectWrongAccount)
-		writeProblem(w, r, 0, reason.UnauthorizedScope, "That account is not the signed-in mailbox.", "", 0)
+		writeProblem(w, r, 0, reason.UnauthorizedScope, "That account is not the signed-in mailbox or one shared with it.", "", 0)
 		return
 	}
 	if !webmail.ValidBlobID(blobID) {
@@ -327,7 +333,7 @@ func (p *webmailProxy) download(w http.ResponseWriter, r *http.Request) {
 	}
 	fileName := webmail.SafeFileName(name)
 	target := strings.NewReplacer(
-		"{accountId}", url.PathEscape(session.AccountID), "{blobId}", url.PathEscape(blobID),
+		"{accountId}", url.PathEscape(accountID), "{blobId}", url.PathEscape(blobID),
 		"{type}", url.QueryEscape("application/octet-stream"), "{name}", url.PathEscape(fileName),
 	).Replace(session.DownloadURL)
 	response, ok := p.fetch(w, r, endpointBlob, mailbox, http.MethodGet, p.joinPath(target), nil)
@@ -439,13 +445,20 @@ func (p *webmailProxy) askCore(ctx context.Context, address, secret string) (web
 	if principal.GetKind() != corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX || principal.GetOrgId() == "" || principal.GetMailboxId() == "" {
 		return webmailMailbox{}, connect.NewError(connect.CodeUnauthenticated, errors.New("not a mailbox principal"))
 	}
-	return webmailMailbox{address: address, id: principal.GetMailboxId()}, nil
+	shared := make([]webmail.SharedAccount, 0, len(res.Msg.GetSharedAccess()))
+	for _, grant := range res.Msg.GetSharedAccess() {
+		shared = append(shared, webmail.SharedAccount{Address: grant.GetAddress(), Write: grant.GetWrite()})
+	}
+	return webmailMailbox{address: address, id: principal.GetMailboxId(), shared: shared}, nil
 }
 
 // sessionOf returns the mailbox's rewritten JMAP session, from the cache or
 // from Stalwart. On failure it has written the problem.
 func (p *webmailProxy) sessionOf(w http.ResponseWriter, r *http.Request, mailbox webmailMailbox, endpoint string) (webmail.Session, bool) {
-	if cached, found := p.sessions.get(mailbox.address); found {
+	// The key includes the grants, so a grant the core revoked (or added)
+	// reaches the next request as soon as the sign-in cache entry expires.
+	cacheKey := mailbox.address + "|" + webmail.Fingerprint(mailbox.shared)
+	if cached, found := p.sessions.get(cacheKey); found {
 		return cached, true
 	}
 	response, ok := p.fetch(w, r, endpoint, mailbox, http.MethodGet, p.upstream.JoinPath(".well-known", "jmap").String(), nil)
@@ -458,43 +471,62 @@ func (p *webmailProxy) sessionOf(w http.ResponseWriter, r *http.Request, mailbox
 		p.upstreamFailed(w, r, endpoint, "unreadable_session")
 		return webmail.Session{}, false
 	}
-	session, err := webmail.RewriteSession(payload, mailbox.address, p.publicBase, p.limits)
+	session, err := webmail.RewriteSession(payload, mailbox.address, p.publicBase, p.limits, mailbox.shared)
 	if err != nil {
 		p.upstreamFailed(w, r, endpoint, "no_mail_account")
 		return webmail.Session{}, false
 	}
-	p.sessions.put(mailbox.address, session)
+	p.sessions.put(cacheKey, session)
 	return session, true
 }
 
 // fetch makes one request to Stalwart as the mailbox. On a 2xx answer the
 // caller closes the body; otherwise it has written the problem.
 func (p *webmailProxy) fetch(w http.ResponseWriter, r *http.Request, endpoint string, mailbox webmailMailbox, method, target string, body io.Reader) (*http.Response, bool) {
-	ctx, cancel := context.WithTimeout(r.Context(), p.timeout)
+	return p.fetchTyped(w, r, endpoint, mailbox, method, target, body, "application/json")
+}
+
+// fetchTyped is fetch with the content type of the body it sends.
+func (p *webmailProxy) fetchTyped(w http.ResponseWriter, r *http.Request, endpoint string, mailbox webmailMailbox, method, target string, body io.Reader, contentType string) (*http.Response, bool) {
+	response, status, ok := p.send(r.Context(), mailbox, method, target, body, contentType)
+	if !ok {
+		cause := "transport" // never the error text: it names the URL
+		if status != 0 {
+			cause = fmt.Sprintf("status_%d", status)
+		}
+		p.upstreamFailed(w, r, endpoint, cause)
+		return nil, false
+	}
+	return response, true
+}
+
+// send makes one request to Stalwart as the mailbox. On a 2xx answer the
+// caller closes the body; otherwise status is Stalwart's status, or zero when
+// it could not be reached.
+func (p *webmailProxy) send(ctx context.Context, mailbox webmailMailbox, method, target string, body io.Reader, contentType string) (response *http.Response, status int, ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		cancel()
-		p.upstreamFailed(w, r, endpoint, "request")
-		return nil, false
+		return nil, 0, false
 	}
 	req.SetBasicAuth(mailbox.address+"%"+p.masterUser, p.masterSecret)
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
-	response, err := p.client.Do(req)
+	response, err = p.client.Do(req)
 	if err != nil {
 		cancel()
-		p.upstreamFailed(w, r, endpoint, "transport") // never the error text: it names the URL
-		return nil, false
+		return nil, 0, false
 	}
 	if response.StatusCode/100 != 2 {
+		status = response.StatusCode
 		closeQuietly(response.Body)
 		cancel()
-		p.upstreamFailed(w, r, endpoint, fmt.Sprintf("status_%d", response.StatusCode))
-		return nil, false
+		return nil, status, false
 	}
 	response.Body = &cancelOnClose{ReadCloser: response.Body, cancel: cancel}
-	return response, true
+	return response, response.StatusCode, true
 }
 
 // upstreamFailed answers a request Stalwart could not serve. cause is a
@@ -523,7 +555,7 @@ func writeRejection(w http.ResponseWriter, r *http.Request, rejection *webmail.R
 	switch rejection.Kind {
 	case webmail.RejectTooLarge:
 		writeProblem(w, r, 0, reason.MessageTooLarge, rejection.Detail, "", 0)
-	case webmail.RejectWrongAccount, webmail.RejectForeignSender:
+	case webmail.RejectWrongAccount, webmail.RejectForeignSender, webmail.RejectReadOnlyAccount, webmail.RejectOwnAccountOnly:
 		writeProblem(w, r, 0, reason.UnauthorizedScope, rejection.Detail, "", 0)
 	default:
 		writeProblem(w, r, 0, reason.InvalidArgument, rejection.Detail, "", 0)

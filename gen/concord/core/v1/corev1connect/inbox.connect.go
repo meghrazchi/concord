@@ -87,6 +87,15 @@ const (
 	// InboxServiceRevokeAppPasswordProcedure is the fully-qualified name of the InboxService's
 	// RevokeAppPassword RPC.
 	InboxServiceRevokeAppPasswordProcedure = "/concord.core.v1.InboxService/RevokeAppPassword"
+	// InboxServicePutMailboxShareProcedure is the fully-qualified name of the InboxService's
+	// PutMailboxShare RPC.
+	InboxServicePutMailboxShareProcedure = "/concord.core.v1.InboxService/PutMailboxShare"
+	// InboxServiceDeleteMailboxShareProcedure is the fully-qualified name of the InboxService's
+	// DeleteMailboxShare RPC.
+	InboxServiceDeleteMailboxShareProcedure = "/concord.core.v1.InboxService/DeleteMailboxShare"
+	// InboxServiceListMailboxSharesProcedure is the fully-qualified name of the InboxService's
+	// ListMailboxShares RPC.
+	InboxServiceListMailboxSharesProcedure = "/concord.core.v1.InboxService/ListMailboxShares"
 	// InboxServiceCreateMailboxDataRequestProcedure is the fully-qualified name of the InboxService's
 	// CreateMailboxDataRequest RPC.
 	InboxServiceCreateMailboxDataRequestProcedure = "/concord.core.v1.InboxService/CreateMailboxDataRequest"
@@ -186,6 +195,20 @@ type InboxServiceClient interface {
 	// accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
 	// inbox:credential scope.
 	RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error)
+	// PutMailboxShare lets a mailbox open another mailbox of the same domain
+	// (a shared mailbox), for reading or for reading and changing its mail,
+	// or changes the rights of an existing grant. The same grant again
+	// succeeds and changes nothing. Both mailboxes must be the organization's
+	// and on the named domain (NOT_FOUND otherwise); a shared mailbox has at
+	// most 50 grants and a mailbox holds at most 50 (QUOTA_EXCEEDED). The
+	// mail server applies it at the next reconcile and the webmail proxy
+	// honors it within 30 seconds. Needs inbox:write.
+	PutMailboxShare(context.Context, *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error)
+	// DeleteMailboxShare revokes a grant. NOT_FOUND when the pair has none.
+	// Needs inbox:write.
+	DeleteMailboxShare(context.Context, *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error)
+	// ListMailboxShares lists the grants of a shared mailbox, oldest first.
+	ListMailboxShares(context.Context, *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error)
 	// CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
 	// export (GDPR export) the mail of a mailbox. The call returns at once
 	// with a pending request; poll GetMailboxDataRequest. An erase deletes
@@ -329,6 +352,25 @@ func NewInboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(inboxServiceMethods.ByName("RevokeAppPassword")),
 			connect.WithClientOptions(opts...),
 		),
+		putMailboxShare: connect.NewClient[v1.PutMailboxShareRequest, v1.PutMailboxShareResponse](
+			httpClient,
+			baseURL+InboxServicePutMailboxShareProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("PutMailboxShare")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteMailboxShare: connect.NewClient[v1.DeleteMailboxShareRequest, v1.DeleteMailboxShareResponse](
+			httpClient,
+			baseURL+InboxServiceDeleteMailboxShareProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("DeleteMailboxShare")),
+			connect.WithClientOptions(opts...),
+		),
+		listMailboxShares: connect.NewClient[v1.ListMailboxSharesRequest, v1.ListMailboxSharesResponse](
+			httpClient,
+			baseURL+InboxServiceListMailboxSharesProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("ListMailboxShares")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		createMailboxDataRequest: connect.NewClient[v1.CreateMailboxDataRequestRequest, v1.CreateMailboxDataRequestResponse](
 			httpClient,
 			baseURL+InboxServiceCreateMailboxDataRequestProcedure,
@@ -372,6 +414,9 @@ type inboxServiceClient struct {
 	createAppPassword        *connect.Client[v1.CreateAppPasswordRequest, v1.CreateAppPasswordResponse]
 	listAppPasswords         *connect.Client[v1.ListAppPasswordsRequest, v1.ListAppPasswordsResponse]
 	revokeAppPassword        *connect.Client[v1.RevokeAppPasswordRequest, v1.RevokeAppPasswordResponse]
+	putMailboxShare          *connect.Client[v1.PutMailboxShareRequest, v1.PutMailboxShareResponse]
+	deleteMailboxShare       *connect.Client[v1.DeleteMailboxShareRequest, v1.DeleteMailboxShareResponse]
+	listMailboxShares        *connect.Client[v1.ListMailboxSharesRequest, v1.ListMailboxSharesResponse]
 	createMailboxDataRequest *connect.Client[v1.CreateMailboxDataRequestRequest, v1.CreateMailboxDataRequestResponse]
 	getMailboxDataRequest    *connect.Client[v1.GetMailboxDataRequestRequest, v1.GetMailboxDataRequestResponse]
 	listMailboxDataRequests  *connect.Client[v1.ListMailboxDataRequestsRequest, v1.ListMailboxDataRequestsResponse]
@@ -467,6 +512,21 @@ func (c *inboxServiceClient) RevokeAppPassword(ctx context.Context, req *connect
 	return c.revokeAppPassword.CallUnary(ctx, req)
 }
 
+// PutMailboxShare calls concord.core.v1.InboxService.PutMailboxShare.
+func (c *inboxServiceClient) PutMailboxShare(ctx context.Context, req *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error) {
+	return c.putMailboxShare.CallUnary(ctx, req)
+}
+
+// DeleteMailboxShare calls concord.core.v1.InboxService.DeleteMailboxShare.
+func (c *inboxServiceClient) DeleteMailboxShare(ctx context.Context, req *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error) {
+	return c.deleteMailboxShare.CallUnary(ctx, req)
+}
+
+// ListMailboxShares calls concord.core.v1.InboxService.ListMailboxShares.
+func (c *inboxServiceClient) ListMailboxShares(ctx context.Context, req *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error) {
+	return c.listMailboxShares.CallUnary(ctx, req)
+}
+
 // CreateMailboxDataRequest calls concord.core.v1.InboxService.CreateMailboxDataRequest.
 func (c *inboxServiceClient) CreateMailboxDataRequest(ctx context.Context, req *connect.Request[v1.CreateMailboxDataRequestRequest]) (*connect.Response[v1.CreateMailboxDataRequestResponse], error) {
 	return c.createMailboxDataRequest.CallUnary(ctx, req)
@@ -549,6 +609,20 @@ type InboxServiceHandler interface {
 	// accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
 	// inbox:credential scope.
 	RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error)
+	// PutMailboxShare lets a mailbox open another mailbox of the same domain
+	// (a shared mailbox), for reading or for reading and changing its mail,
+	// or changes the rights of an existing grant. The same grant again
+	// succeeds and changes nothing. Both mailboxes must be the organization's
+	// and on the named domain (NOT_FOUND otherwise); a shared mailbox has at
+	// most 50 grants and a mailbox holds at most 50 (QUOTA_EXCEEDED). The
+	// mail server applies it at the next reconcile and the webmail proxy
+	// honors it within 30 seconds. Needs inbox:write.
+	PutMailboxShare(context.Context, *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error)
+	// DeleteMailboxShare revokes a grant. NOT_FOUND when the pair has none.
+	// Needs inbox:write.
+	DeleteMailboxShare(context.Context, *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error)
+	// ListMailboxShares lists the grants of a shared mailbox, oldest first.
+	ListMailboxShares(context.Context, *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error)
 	// CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
 	// export (GDPR export) the mail of a mailbox. The call returns at once
 	// with a pending request; poll GetMailboxDataRequest. An erase deletes
@@ -688,6 +762,25 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(inboxServiceMethods.ByName("RevokeAppPassword")),
 		connect.WithHandlerOptions(opts...),
 	)
+	inboxServicePutMailboxShareHandler := connect.NewUnaryHandler(
+		InboxServicePutMailboxShareProcedure,
+		svc.PutMailboxShare,
+		connect.WithSchema(inboxServiceMethods.ByName("PutMailboxShare")),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceDeleteMailboxShareHandler := connect.NewUnaryHandler(
+		InboxServiceDeleteMailboxShareProcedure,
+		svc.DeleteMailboxShare,
+		connect.WithSchema(inboxServiceMethods.ByName("DeleteMailboxShare")),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceListMailboxSharesHandler := connect.NewUnaryHandler(
+		InboxServiceListMailboxSharesProcedure,
+		svc.ListMailboxShares,
+		connect.WithSchema(inboxServiceMethods.ByName("ListMailboxShares")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	inboxServiceCreateMailboxDataRequestHandler := connect.NewUnaryHandler(
 		InboxServiceCreateMailboxDataRequestProcedure,
 		svc.CreateMailboxDataRequest,
@@ -746,6 +839,12 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 			inboxServiceListAppPasswordsHandler.ServeHTTP(w, r)
 		case InboxServiceRevokeAppPasswordProcedure:
 			inboxServiceRevokeAppPasswordHandler.ServeHTTP(w, r)
+		case InboxServicePutMailboxShareProcedure:
+			inboxServicePutMailboxShareHandler.ServeHTTP(w, r)
+		case InboxServiceDeleteMailboxShareProcedure:
+			inboxServiceDeleteMailboxShareHandler.ServeHTTP(w, r)
+		case InboxServiceListMailboxSharesProcedure:
+			inboxServiceListMailboxSharesHandler.ServeHTTP(w, r)
 		case InboxServiceCreateMailboxDataRequestProcedure:
 			inboxServiceCreateMailboxDataRequestHandler.ServeHTTP(w, r)
 		case InboxServiceGetMailboxDataRequestProcedure:
@@ -831,6 +930,18 @@ func (UnimplementedInboxServiceHandler) ListAppPasswords(context.Context, *conne
 
 func (UnimplementedInboxServiceHandler) RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.RevokeAppPassword is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) PutMailboxShare(context.Context, *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.PutMailboxShare is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) DeleteMailboxShare(context.Context, *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.DeleteMailboxShare is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) ListMailboxShares(context.Context, *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.ListMailboxShares is not implemented"))
 }
 
 func (UnimplementedInboxServiceHandler) CreateMailboxDataRequest(context.Context, *connect.Request[v1.CreateMailboxDataRequestRequest]) (*connect.Response[v1.CreateMailboxDataRequestResponse], error) {

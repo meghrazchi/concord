@@ -250,6 +250,12 @@ reconciler:
     # CONCORD_INBOX_EXPORTS: s3
     # CONCORD_INBOX_EXPORT_S3_BUCKET: concord-mailbox-exports
     # CONCORD_INBOX_EXPORT_MAX_BYTES: "2147483648"
+    # Shared mailboxes (docs/INBOX.md section 6.3): sync the grants the core
+    # holds into Stalwart's folder sharing. Off until set; needs the master
+    # user like the lifecycle. Untested against a live Stalwart 0.11.8 yet.
+    # CONCORD_INBOX_SHARED_MAILBOXES: "true"
+    # How often shares are re-applied so folders created later are shared too.
+    # CONCORD_INBOX_SHARE_REFRESH: 1h
     CONCORD_SHUTDOWN_DRAIN_DELAY: 0s
     CONCORD_SHUTDOWN_TIMEOUT: 30s
   secretEnv:

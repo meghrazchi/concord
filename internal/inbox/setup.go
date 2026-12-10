@@ -195,6 +195,13 @@ func buildReconcileParts(ctx context.Context, cfg *Config, clients Clients, stor
 	if index != nil {
 		options.Search = index // a deleted mailbox's documents are erased before its account
 	}
+	if cfg.SharedMailboxes {
+		sharer, err := stalwart.NewSharer(stalwart.SharerConfig{URL: cfg.StalwartURL, MasterUser: cfg.StalwartMasterUser, MasterSecret: cfg.StalwartMasterSecret})
+		if err != nil {
+			return fmt.Errorf("inbox: CONCORD_INBOX_SHARED_MAILBOXES: %w", err)
+		}
+		options.Sharer, options.ShareRefresh = sharer, cfg.ShareRefresh
+	}
 	reconciler, err := reconcile.New(options)
 	if err != nil {
 		return fmt.Errorf("inbox: %w", err)

@@ -7,7 +7,7 @@
 ## Symptoms
 
 - `ConcordWebmailUpstreamFailing`: more than 20% of webmail requests ended `upstream_error` (Stalwart unreachable, refused the master user, or answered something that is not a JMAP session or response) or `core_error` (the core could not verify the sign-in), for 15 minutes.
-- `ConcordWebmailRefusedRequests`: `concord_webmail_rejections_total` with `kind` `wrong_account` or `foreign_sender` keeps growing. Webmail clients never build such requests.
+- `ConcordWebmailRefusedRequests`: `concord_webmail_rejections_total` with `kind` `wrong_account`, `foreign_sender`, `read_only_account` or `own_account_only` keeps growing. Webmail clients never build such requests (the session marks a read-only account and offers no folders, sending or filters on a shared one). `sieve_script` is not in the alert: a person writing a script with `redirect` is refused by design.
 - Users report the webmail does not load mail or cannot sign in; `concord_webmail_requests_total{outcome="rate_limited"}` grows for one client.
 - Access logs show `webmail upstream failed` with a `cause` (`transport`, `status_<code>`, `unreadable_session`, `unreadable_response`, `no_mail_account`, `blob_size`, `request`).
 
@@ -26,7 +26,7 @@ Webmail users cannot read or manage mail; IMAP, POP3, SMTP submission and inboun
 ## Diagnosis
 
 - `sum by (endpoint, outcome) (rate(concord_webmail_requests_total[10m]))` shows which endpoint fails and how. `unauthenticated` and `rate_limited` are clients; `upstream_error` and `core_error` are ours.
-- `sum by (kind) (rate(concord_webmail_rejections_total[10m]))`: `too_many_calls` and `too_large` mean a client above the limits (16 calls, 256 KiB per request; the session advertises them, so a conforming client stays below); `unknown_method` and `unknown_capability` mean a client using Sieve, contacts, `Identity/set` or an extension the webmail does not offer; `wrong_account` and `foreign_sender` mean a request for another account or an envelope sender that is not the mailbox.
+- `sum by (kind) (rate(concord_webmail_rejections_total[10m]))`: `too_many_calls` and `too_large` mean a client above the limits (16 calls, 256 KiB per request; the session advertises them, so a conforming client stays below); `unknown_method` and `unknown_capability` mean a client using contacts, `Identity/set` or an extension the webmail does not offer; `wrong_account` and `foreign_sender` mean a request for another account (including a shared mailbox the core did not grant) or an envelope sender that is not the mailbox; `read_only_account` and `own_account_only` mean a write on a read-only shared mailbox or a folder, send or filter call on a shared one; `sieve_script` means a script refused (a forbidden command such as `redirect`, too large, or too many scripts) and is normal user feedback.
 - Compare with the Stalwart JMAP and master user logins in Stalwart's logs: every proxy request logs in as `<mailbox>%<master user>`.
 - `no_mail_account`: the mailbox exists in the core but not yet in Stalwart (status `provisioning`, [inbox-reconcile.md](./inbox-reconcile.md)).
 

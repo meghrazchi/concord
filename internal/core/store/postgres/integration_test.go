@@ -75,7 +75,7 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
-	"mailbox_data_requests",
+	"mailbox_data_requests", "mailbox_shares",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -574,6 +574,14 @@ func seedInbox(t *testing.T, stores ports.Stores, org model.OrgID, dom model.Dom
 		Kind: model.DataRequestExport, Status: model.DataRequestPending, RequestedBy: "key_seed", RequestedAt: now,
 	})
 	require.NoError(t, err)
+	shared := model.Mailbox{
+		ID: model.NewMailboxID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "support", QuotaBytes: model.DefaultMailboxQuota,
+		Active: true, Status: model.MailboxProvisioning, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, stores.Inbox.CreateMailbox(ctx, org, shared))
+	require.NoError(t, stores.Inbox.PutMailboxShare(ctx, org, model.MailboxShare{
+		OrgID: org, DomainID: dom.ID, MailboxID: shared.ID, GranteeMailboxID: mailbox.ID, Rights: model.ShareRead, CreatedAt: now,
+	}))
 	require.NoError(t, stores.Inbox.CreateAlias(ctx, org, model.Alias{
 		ID: model.NewAliasID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "sales",
 		Targets: []string{"ana@" + dom.Name}, CreatedAt: now,
@@ -604,7 +612,7 @@ func TestInboxTablesAreTenantScoped(t *testing.T) {
 	require.NoError(t, super.QueryRow(ctx, "SELECT domain_id FROM inbound_settings WHERE org_id = $1", orgAUUID).Scan(&domA))
 
 	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
-		for _, table := range []string{"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords", "mailbox_data_requests"} {
+		for _, table := range []string{"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords", "mailbox_data_requests", "mailbox_shares"} {
 			var n int
 			require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", orgAUUID).Scan(&n))
 			assert.Zero(t, n, "%s: org B reads none of org A's rows", table)

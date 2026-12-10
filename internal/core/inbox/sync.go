@@ -95,6 +95,26 @@ func (s *Service) ListMailboxAppPasswords(ctx context.Context, rawOrgID string, 
 	return out, nil
 }
 
+// ListSharesOfMailboxes returns the grants of mailboxes of an organization
+// (at most 1000 mailboxes), keyed by shared mailbox: what concord-inbox
+// gives the mail server as folder access. Only the inbox service principal
+// reaches it (checked by the RPC layer); the store reads within the
+// organization, so a mailbox of another one yields nothing.
+func (s *Service) ListSharesOfMailboxes(ctx context.Context, rawOrgID string, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.MailboxShare, error) {
+	orgID, err := model.ParseOrgID(strings.TrimSpace(rawOrgID))
+	if err != nil {
+		return nil, fmt.Errorf("inbox: %w", err)
+	}
+	if len(mailboxIDs) > maxSyncDomainsPerPage {
+		return nil, model.Invalid("mailbox_ids", "at most 1000 mailboxes per call")
+	}
+	out, err := s.d.Inbox.ListSharesOfMailboxes(ctx, orgID, mailboxIDs)
+	if err != nil {
+		return nil, fmt.Errorf("inbox: list shares: %w", err)
+	}
+	return out, nil
+}
+
 // ListDomainAliases lists every alias of a domain and whether it has
 // inbound routes.
 func (s *Service) ListDomainAliases(ctx context.Context, rawOrgID, rawDomainID string, page model.PageRequest) (model.Page[AliasView], bool, error) {

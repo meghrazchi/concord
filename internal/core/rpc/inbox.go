@@ -21,6 +21,7 @@ const InboxService = "concord-inbox"
 // *inbox.Service).
 type InboxUseCases interface {
 	AppPasswordUseCases
+	MailboxShareUseCases
 	MailboxDataUseCases
 	GetSettings(ctx context.Context, p model.Principal, domainID string) (model.InboundSettings, error)
 	UpdateSettings(ctx context.Context, p model.Principal, domainID string, enabled bool, key string) (model.InboundSettings, error)
@@ -400,8 +401,13 @@ func (h *InboxHandler) ListDomainMailboxes(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
+	shares, err := h.uc.ListSharesOfMailboxes(ctx, req.Msg.GetOrgId(), ids)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
 	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{
 		Mailboxes: toMailboxes(page.Items), Page: identPageResponse(page.NextCursor), AppPasswords: toAppPasswordHashes(page.Items, hashes),
+		MailboxShares: toMailboxShareGrants(page.Items, shares),
 	}), nil
 }
 

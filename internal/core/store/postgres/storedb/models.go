@@ -268,6 +268,15 @@ type MailboxDataRequest struct {
 	FailureCode  *string
 }
 
+type MailboxShare struct {
+	OrgID            uuid.UUID
+	DomainID         uuid.UUID
+	MailboxID        uuid.UUID
+	GranteeMailboxID uuid.UUID
+	Rights           string
+	CreatedAt        time.Time
+}
+
 type Message struct {
 	ID             uuid.UUID
 	OrgID          uuid.UUID

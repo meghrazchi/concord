@@ -26,6 +26,7 @@ Mail for existing mailboxes keeps flowing: Stalwart serves what it already has. 
 - `concord-inbox` logs carry the principal kind and error class, never addresses or secrets.
 - `conflict` on create: a principal with that name exists in Stalwart but was not created by the reconciler (made by hand). Remove it in Stalwart; the next pass recreates it.
 - `rejected`: Stalwart refused the request shape. Compare the Stalwart version with the pinned one (0.11.x); the management API changed between minor versions.
+- Shared mailboxes (`CONCORD_INBOX_SHARED_MAILBOXES=true`): a failing grant shows as errors of `op` `update` or `share_refresh` on the shared mailbox; the digest of its shares is recorded only after the apply succeeded, so the next pass retries. `unavailable` with `auth` behind it means the master user is wrong or lacks the right to act as the mailbox (the same login the lifecycle uses). `rejected` means Stalwart refused a `Mailbox/set` `shareWith` update: compare with the pinned version, since the JMAP sharing properties are what this reconciler assumes and has not yet been run against a live 0.11.8. To switch the feature off, unset the variable; grants already in Stalwart then stay until a mailbox is deleted, so revoke them in the core first and let a pass run.
 
 ## Fix
 

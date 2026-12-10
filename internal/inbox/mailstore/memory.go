@@ -78,7 +78,7 @@ func (m *Memory) List(ctx context.Context) ([]Principal, error) {
 	out := make([]Principal, 0, len(m.managed))
 	for key := range m.managed {
 		listed := clone(m.managed[key])
-		listed.Secrets = nil // like the server: only the digest comes back
+		listed.Secrets, listed.Shares = nil, nil // like the server: only the digests come back
 		out = append(out, listed)
 	}
 	slices.SortFunc(out, func(a, b Principal) int { return strings.Compare(string(a.Kind)+a.Name, string(b.Kind)+b.Name) })
@@ -86,7 +86,7 @@ func (m *Memory) List(ctx context.Context) ([]Principal, error) {
 }
 
 func clone(p Principal) Principal {
-	p.Emails, p.Members, p.Secrets = slices.Clone(p.Emails), slices.Clone(p.Members), slices.Clone(p.Secrets)
+	p.Emails, p.Members, p.Secrets, p.Shares = slices.Clone(p.Emails), slices.Clone(p.Members), slices.Clone(p.Secrets), slices.Clone(p.Shares)
 	return p
 }
 

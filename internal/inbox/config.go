@@ -88,6 +88,18 @@ type Config struct {
 	StalwartMasterUser   string `env:"STALWART_MASTER_USER"`
 	StalwartMasterSecret string `env:"STALWART_MASTER_SECRET"`
 
+	// SharedMailboxes makes the reconcile role apply the core's shared
+	// mailbox grants to Stalwart as folder access
+	// (CONCORD_INBOX_SHARED_MAILBOXES). It logs in as each shared mailbox
+	// through the master user above, so it needs it. Off, grants have no
+	// effect on the mail server (and so none in webmail, which opens only
+	// what the server shows).
+	SharedMailboxes bool `env:"INBOX_SHARED_MAILBOXES" envDefault:"false"`
+	// ShareRefresh is how often an account's shares are applied again
+	// although nothing changed (CONCORD_INBOX_SHARE_REFRESH), so folders the
+	// owner created since are shared too.
+	ShareRefresh time.Duration `env:"INBOX_SHARE_REFRESH" envDefault:"1h"`
+
 	// Lifecycle turns on the mailbox lifecycle loop of the reconcile role
 	// (CONCORD_INBOX_LIFECYCLE): the retention purge, erase requests and
 	// exports (docs/COMPLIANCE.md). It destroys mail, so it is off until
@@ -212,6 +224,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, c.validateStalwart()...)
 		if c.Lifecycle {
 			errs = append(errs, c.validateLifecycle()...)
+		}
+		if c.SharedMailboxes && (c.StalwartMasterUser == "" || c.StalwartMasterSecret == "") {
+			errs = append(errs, config.Invalid("STALWART_MASTER_USER", "and STALWART_MASTER_SECRET must be set when CONCORD_INBOX_SHARED_MAILBOXES is true"))
 		}
 	}
 	if c.Hooks() {
@@ -362,6 +377,7 @@ func (c *Config) validateRanges() []error {
 	}{
 		{"INBOX_RECONCILE_INTERVAL", c.ReconcileInterval, time.Second, time.Hour},
 		{"INBOX_LIFECYCLE_INTERVAL", c.LifecycleInterval, time.Minute, 24 * time.Hour},
+		{"INBOX_SHARE_REFRESH", c.ShareRefresh, time.Minute, 24 * time.Hour},
 		{"CLAMD_TIMEOUT", c.ClamdTimeout, time.Second, 5 * time.Minute},
 		{"INBOX_ROUTE_TIMEOUT", c.RouteTimeout, time.Second, time.Minute},
 		{"INBOX_INDEX_TIMEOUT", c.IndexTimeout, time.Second, 5 * time.Minute},

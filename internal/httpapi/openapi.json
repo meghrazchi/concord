@@ -280,6 +280,38 @@
         }
       }
     },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/shares": {
+      "get": {
+        "operationId": "listMailboxShares", "summary": "List who may open a shared mailbox (inbox:read)",
+        "description": "The grants of the mailbox, oldest first (at most 50): the other mailboxes of the same domain that may open it.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }],
+        "responses": {
+          "200": { "description": "The grants", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxSharePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}": {
+      "put": {
+        "operationId": "putMailboxShare", "summary": "Let a mailbox open another mailbox (inbox:write)",
+        "description": "Shares the mailbox `mailbox_id` with the mailbox `grantee_mailbox_id`, or changes the rights of an existing grant; the same grant again succeeds and changes nothing. Both mailboxes must be the organization's and on this domain (404 `NOT_FOUND` otherwise, so a grant never crosses an organization or a domain). A mailbox has at most 50 grants and holds at most 50 (429 `QUOTA_EXCEEDED`). `read` lets the grantee read the mail; `read_write` also lets it mark, move, copy in and delete mail, never create, rename or delete folders, and never send as the shared mailbox. Concord applies it to the mail server at the next reconcile, and the webmail proxy lets the grantee open the mailbox within 30 seconds. Each change is audited.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/GranteeMailboxId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PutMailboxShareRequest" } } } },
+        "responses": {
+          "200": { "description": "The grant", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxShare" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMailboxShare", "summary": "Revoke a mailbox's access to a shared mailbox (inbox:write)",
+        "description": "404 `NOT_FOUND` when the pair has no grant. The webmail proxy stops opening the mailbox within 30 seconds and the mail server at the next reconcile.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/GranteeMailboxId" }],
+        "responses": {
+          "204": { "description": "Revoked" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests": {
       "post": {
         "operationId": "createMailboxDataRequest", "summary": "Erase or export a mailbox's mail (inbox:write)",
@@ -618,6 +650,7 @@
       "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 255 } },
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "GranteeMailboxId": { "name": "grantee_mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The mailbox that may open the shared mailbox (mbx_...)." },
       "MailboxId": { "name": "mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox ID (mbx_...)." },
       "DataRequestId": { "name": "request_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox data request ID (mdr_...)." },
       "AppPasswordId": { "name": "app_password_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "App password ID (apw_...)." },
@@ -1037,6 +1070,23 @@
           "next_cursor": { "type": ["string", "null"] },
           "estimated_total": { "type": "integer", "format": "int32", "description": "The engine's estimate of all matches (at most 1000)." }
         }
+      },
+      "MailboxShare": {
+        "type": "object", "required": ["mailbox_id", "grantee_mailbox_id", "rights"],
+        "properties": {
+          "mailbox_id": { "type": "string", "description": "The shared mailbox (mbx_...)." },
+          "grantee_mailbox_id": { "type": "string", "description": "The mailbox that may open it (mbx_...)." },
+          "rights": { "type": "string", "enum": ["read", "read_write"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time", "description": "When the grant was made or last changed." }
+        }
+      },
+      "MailboxSharePage": {
+        "type": "object", "required": ["data"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/MailboxShare" } } }
+      },
+      "PutMailboxShareRequest": {
+        "type": "object", "required": ["rights"], "additionalProperties": false,
+        "properties": { "rights": { "type": "string", "enum": ["read", "read_write"], "description": "`read`: read the mail. `read_write`: also mark, move, copy in and delete mail. Sending as the shared mailbox is never granted." } }
       },
       "AppPassword": {
         "type": "object", "required": ["id", "mailbox_id", "label"],

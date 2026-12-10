@@ -279,6 +279,8 @@ Mail search (`internal/search`, [INBOX.md §7](./INBOX.md#7-search)) is configur
 | `CONCORD_SEARCH_TOKEN_TTL` | `1m` | Tenant token lifetime (1s to 1h) |
 | `CONCORD_SEARCH_TIMEOUT`, `CONCORD_SEARCH_TASK_TIMEOUT` | `5s`, `30s` | Bound on one request, and on the wait for an indexing task (a write that outlasts it is retried; writes are idempotent) |
 | `CONCORD_SEARCH_BATCH_SIZE`, `CONCORD_SEARCH_BATCH_LATENCY`, `CONCORD_SEARCH_QUEUE_SIZE` | `500`, `250ms`, `4096` | Indexer micro-batches: flushed at this many operations or this long after the first; submissions block beyond the queue size |
+| `CONCORD_INBOX_SHARED_MAILBOXES` | `false` | `concord-inbox` (reconcile role): sync the core's shared-mailbox grants into Stalwart's folder sharing over JMAP as the master user. Needs `CONCORD_STALWART_MASTER_USER` and `CONCORD_STALWART_MASTER_SECRET` ([INBOX.md](./INBOX.md#shared-mailboxes)) |
+| `CONCORD_INBOX_SHARE_REFRESH` | `1h` | `concord-inbox`: how often every shared mailbox's shares are applied again, so folders created later are shared (1m to 24h) |
 | `CONCORD_INBOX_INDEX_QUEUE_SIZE` | `1024` | `concord-inbox`: delivered messages waiting for the indexer. A full queue drops the message from the index (counted in `concord_inbox_search_documents_total{outcome="dropped"}`), never from delivery |
 | `CONCORD_INBOX_INDEX_WORKERS` | `4` | `concord-inbox`: concurrent submissions to the indexer (1 to 256) |
 | `CONCORD_INBOX_INDEX_TIMEOUT` | `30s` | `concord-inbox`: bound on indexing one message, the indexer's retries included (1s to 5m) |

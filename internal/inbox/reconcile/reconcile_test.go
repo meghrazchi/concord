@@ -33,18 +33,20 @@ type fakeSync struct {
 	routes    map[string]bool
 	// appPasswords are the active app password hashes by domain and mailbox.
 	appPasswords map[string]map[string][]*corev1.AppPasswordHash
-	reports      []*corev1.ReportMailboxStatusRequest
-	failOn       map[string]error
-	inflight     atomic.Int32
-	maxFlight    atomic.Int32
-	delay        time.Duration
-	endless      bool
+	// shares are the grants of shared mailboxes by domain and mailbox.
+	shares    map[string]map[string][]*corev1.MailboxShareGrant
+	reports   []*corev1.ReportMailboxStatusRequest
+	failOn    map[string]error
+	inflight  atomic.Int32
+	maxFlight atomic.Int32
+	delay     time.Duration
+	endless   bool
 }
 
 func newSync() *fakeSync {
 	return &fakeSync{
 		mailboxes: map[string][]*corev1.Mailbox{}, aliases: map[string][]*corev1.Alias{}, routes: map[string]bool{}, failOn: map[string]error{},
-		appPasswords: map[string]map[string][]*corev1.AppPasswordHash{},
+		appPasswords: map[string]map[string][]*corev1.AppPasswordHash{}, shares: map[string]map[string][]*corev1.MailboxShareGrant{},
 	}
 }
 
@@ -109,8 +111,14 @@ func (f *fakeSync) ListDomainMailboxes(_ context.Context, request *connect.Reque
 			hashes = append(hashes, &corev1.MailboxAppPasswordHashes{MailboxId: m.GetId(), Hashes: h})
 		}
 	}
+	var grants []*corev1.MailboxShareGrants
+	for _, m := range items {
+		if g := f.shares[request.Msg.GetDomainId()][m.GetId()]; len(g) > 0 {
+			grants = append(grants, &corev1.MailboxShareGrants{MailboxId: m.GetId(), Grants: g})
+		}
+	}
 	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{
-		Mailboxes: items, Page: &corev1.PageResponse{NextPageToken: next}, AppPasswords: hashes,
+		Mailboxes: items, Page: &corev1.PageResponse{NextPageToken: next}, AppPasswords: hashes, MailboxShares: grants,
 	}), nil
 }
 

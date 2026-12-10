@@ -52,8 +52,10 @@ type Querier interface {
 	CountFeedbackReports(ctx context.Context, arg CountFeedbackReportsParams) (int64, error)
 	CountFeedbackReportsInRange(ctx context.Context, arg CountFeedbackReportsInRangeParams) (int64, error)
 	CountInboundRoutes(ctx context.Context, arg CountInboundRoutesParams) (int64, error)
+	CountMailboxShares(ctx context.Context, arg CountMailboxSharesParams) (int64, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
+	CountSharesGrantedTo(ctx context.Context, arg CountSharesGrantedToParams) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
 	CountWebhookEndpointsByID(ctx context.Context, arg CountWebhookEndpointsByIDParams) (int64, error)
 	CreateAlias(ctx context.Context, arg CreateAliasParams) error
@@ -96,6 +98,7 @@ type Querier interface {
 	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
 	DeleteInboundRoute(ctx context.Context, arg DeleteInboundRouteParams) (int64, error)
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) (string, error)
+	DeleteMailboxShare(ctx context.Context, arg DeleteMailboxShareParams) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
@@ -180,6 +183,7 @@ type Querier interface {
 	ListInboundRoutes(ctx context.Context, arg ListInboundRoutesParams) ([]InboundRoute, error)
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
 	ListMailboxDataRequests(ctx context.Context, arg ListMailboxDataRequestsParams) ([]MailboxDataRequest, error)
+	ListMailboxShares(ctx context.Context, arg ListMailboxSharesParams) ([]MailboxShare, error)
 	ListMailboxes(ctx context.Context, arg ListMailboxesParams) ([]Mailbox, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
@@ -188,6 +192,8 @@ type Querier interface {
 	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
+	ListSharesGrantedTo(ctx context.Context, arg ListSharesGrantedToParams) ([]MailboxShare, error)
+	ListSharesOfMailboxes(ctx context.Context, arg ListSharesOfMailboxesParams) ([]MailboxShare, error)
 	// FOR KEY SHARE: a concurrent DELETE of a listed endpoint waits until the
 	// fan-out's transaction ends, so its deliveries cannot lose their endpoint
 	// between this list and the insert (health updates are not blocked).
@@ -237,6 +243,10 @@ type Querier interface {
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
 	PutEgressIP(ctx context.Context, arg PutEgressIPParams) error
 	PutInboundSettings(ctx context.Context, arg PutInboundSettingsParams) error
+	// Stores the grant only when both mailboxes belong to the tenant and to the
+	// domain (a foreign-key check bypasses row-level security); zero rows means
+	// one of them is not found. A second grant of the pair changes its rights.
+	PutMailboxShare(ctx context.Context, arg PutMailboxShareParams) (int64, error)
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.

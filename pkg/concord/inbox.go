@@ -436,6 +436,87 @@ func (c *Client) RevokeAppPassword(ctx context.Context, domainID, mailboxID, app
 	return c.do(ctx, http.MethodDelete, base+"/"+esc(appPasswordID), nil, nil, nil, opts)
 }
 
+// Rights of a MailboxShare.
+const (
+	// ShareRead lets the grantee read the shared mailbox's mail.
+	ShareRead = "read"
+	// ShareReadWrite lets the grantee also mark, move, copy in and delete
+	// mail. It never lets it create, rename or delete folders, or send as
+	// the shared mailbox.
+	ShareReadWrite = "read_write"
+)
+
+// MailboxShare lets one mailbox open another mailbox of the same domain.
+type MailboxShare struct {
+	// MailboxID is the shared mailbox.
+	MailboxID string `json:"mailbox_id"`
+	// GranteeMailboxID is the mailbox that may open it.
+	GranteeMailboxID string `json:"grantee_mailbox_id"`
+	// Rights is ShareRead or ShareReadWrite.
+	Rights    string  `json:"rights"`
+	CreatedAt *string `json:"created_at"`
+}
+
+// mailboxSharesPath is /v1/domains/{id}/mailboxes/{mailbox_id}/shares.
+func mailboxSharesPath(domainID, mailboxID string) (string, error) {
+	base, err := domainSubPath(domainID, "mailboxes", "mailbox id", mailboxID)
+	if err != nil {
+		return "", err
+	}
+	return base + "/shares", nil
+}
+
+// PutMailboxShare lets the grantee mailbox open the shared mailbox, or
+// changes the rights of the existing grant
+// (PUT /v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}).
+// Both mailboxes must be on the domain. The grant is idempotent. Requires
+// the inbox:write scope.
+func (c *Client) PutMailboxShare(ctx context.Context, domainID, mailboxID, granteeMailboxID, rights string, opts ...CallOption) (*MailboxShare, error) {
+	base, err := mailboxSharesPath(domainID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireID("grantee mailbox id", granteeMailboxID); err != nil {
+		return nil, err
+	}
+	if rights != ShareRead && rights != ShareReadWrite {
+		return nil, errors.New("concord: share rights must be read or read_write")
+	}
+	var out MailboxShare
+	if err := c.do(ctx, http.MethodPut, base+"/"+esc(granteeMailboxID), nil, map[string]string{"rights": rights}, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListMailboxShares returns the grants of a shared mailbox (at most 50),
+// oldest first. Requires the inbox:read scope.
+func (c *Client) ListMailboxShares(ctx context.Context, domainID, mailboxID string) ([]MailboxShare, error) {
+	path, err := mailboxSharesPath(domainID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := getPage[MailboxShare](ctx, c, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return p.Data, nil
+}
+
+// DeleteMailboxShare revokes a grant
+// (DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}).
+// Requires the inbox:write scope.
+func (c *Client) DeleteMailboxShare(ctx context.Context, domainID, mailboxID, granteeMailboxID string, opts ...CallOption) error {
+	base, err := mailboxSharesPath(domainID, mailboxID)
+	if err != nil {
+		return err
+	}
+	if err := requireID("grantee mailbox id", granteeMailboxID); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, base+"/"+esc(granteeMailboxID), nil, nil, nil, opts)
+}
+
 // Kinds of MailboxDataRequest.
 const (
 	// DataRequestErase deletes every message of a mailbox.

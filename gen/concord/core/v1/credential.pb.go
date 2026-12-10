@@ -276,7 +276,12 @@ func (*AuthenticateMailboxRequest) Descriptor() ([]byte, []int) {
 type AuthenticateMailboxResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The authenticated principal (kind MAILBOX).
-	Principal     *Principal `protobuf:"bytes,1,opt,name=principal,proto3" json:"principal,omitempty"`
+	Principal *Principal `protobuf:"bytes,1,opt,name=principal,proto3" json:"principal,omitempty"`
+	// The other mailboxes the principal's mailbox may open (shared
+	// mailboxes), with the rights of each; mailboxes that are inactive are
+	// left out. Only the Mail Core decides this: the webmail proxy opens
+	// exactly these accounts and no others.
+	SharedAccess  []*SharedMailboxAccess `protobuf:"bytes,2,rep,name=shared_access,json=sharedAccess,proto3" json:"shared_access,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -318,6 +323,69 @@ func (x *AuthenticateMailboxResponse) GetPrincipal() *Principal {
 	return nil
 }
 
+func (x *AuthenticateMailboxResponse) GetSharedAccess() []*SharedMailboxAccess {
+	if x != nil {
+		return x.SharedAccess
+	}
+	return nil
+}
+
+// SharedMailboxAccess is a shared mailbox the authenticated mailbox may open.
+type SharedMailboxAccess struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The shared mailbox's address.
+	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	// True when the mailbox may also change mail (read_write); false for read
+	// only.
+	Write         bool `protobuf:"varint,2,opt,name=write,proto3" json:"write,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SharedMailboxAccess) Reset() {
+	*x = SharedMailboxAccess{}
+	mi := &file_concord_core_v1_credential_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SharedMailboxAccess) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SharedMailboxAccess) ProtoMessage() {}
+
+func (x *SharedMailboxAccess) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_credential_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SharedMailboxAccess.ProtoReflect.Descriptor instead.
+func (*SharedMailboxAccess) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *SharedMailboxAccess) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *SharedMailboxAccess) GetWrite() bool {
+	if x != nil {
+		return x.Write
+	}
+	return false
+}
+
 // CreateCredentialRequest describes the key to create.
 type CreateCredentialRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -340,7 +408,7 @@ type CreateCredentialRequest struct {
 
 func (x *CreateCredentialRequest) Reset() {
 	*x = CreateCredentialRequest{}
-	mi := &file_concord_core_v1_credential_proto_msgTypes[5]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -352,7 +420,7 @@ func (x *CreateCredentialRequest) String() string {
 func (*CreateCredentialRequest) ProtoMessage() {}
 
 func (x *CreateCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_credential_proto_msgTypes[5]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,7 +433,7 @@ func (x *CreateCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCredentialRequest.ProtoReflect.Descriptor instead.
 func (*CreateCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{5}
+	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateCredentialRequest) GetName() string {
@@ -424,7 +492,7 @@ type CreateCredentialResponse struct {
 
 func (x *CreateCredentialResponse) Reset() {
 	*x = CreateCredentialResponse{}
-	mi := &file_concord_core_v1_credential_proto_msgTypes[6]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -436,7 +504,7 @@ func (x *CreateCredentialResponse) String() string {
 func (*CreateCredentialResponse) ProtoMessage() {}
 
 func (x *CreateCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_credential_proto_msgTypes[6]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -449,7 +517,7 @@ func (x *CreateCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCredentialResponse.ProtoReflect.Descriptor instead.
 func (*CreateCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{6}
+	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CreateCredentialResponse) GetCredential() *Credential {
@@ -479,7 +547,7 @@ type RevokeCredentialRequest struct {
 
 func (x *RevokeCredentialRequest) Reset() {
 	*x = RevokeCredentialRequest{}
-	mi := &file_concord_core_v1_credential_proto_msgTypes[7]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +559,7 @@ func (x *RevokeCredentialRequest) String() string {
 func (*RevokeCredentialRequest) ProtoMessage() {}
 
 func (x *RevokeCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_credential_proto_msgTypes[7]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +572,7 @@ func (x *RevokeCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeCredentialRequest.ProtoReflect.Descriptor instead.
 func (*RevokeCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{7}
+	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RevokeCredentialRequest) GetCredentialId() string {
@@ -532,7 +600,7 @@ type RevokeCredentialResponse struct {
 
 func (x *RevokeCredentialResponse) Reset() {
 	*x = RevokeCredentialResponse{}
-	mi := &file_concord_core_v1_credential_proto_msgTypes[8]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -544,7 +612,7 @@ func (x *RevokeCredentialResponse) String() string {
 func (*RevokeCredentialResponse) ProtoMessage() {}
 
 func (x *RevokeCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_credential_proto_msgTypes[8]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -557,7 +625,7 @@ func (x *RevokeCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeCredentialResponse.ProtoReflect.Descriptor instead.
 func (*RevokeCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{8}
+	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RevokeCredentialResponse) GetCredential() *Credential {
@@ -580,7 +648,7 @@ type ListCredentialsRequest struct {
 
 func (x *ListCredentialsRequest) Reset() {
 	*x = ListCredentialsRequest{}
-	mi := &file_concord_core_v1_credential_proto_msgTypes[9]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -592,7 +660,7 @@ func (x *ListCredentialsRequest) String() string {
 func (*ListCredentialsRequest) ProtoMessage() {}
 
 func (x *ListCredentialsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_credential_proto_msgTypes[9]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -605,7 +673,7 @@ func (x *ListCredentialsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCredentialsRequest.ProtoReflect.Descriptor instead.
 func (*ListCredentialsRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{9}
+	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListCredentialsRequest) GetPage() *PageRequest {
@@ -635,7 +703,7 @@ type ListCredentialsResponse struct {
 
 func (x *ListCredentialsResponse) Reset() {
 	*x = ListCredentialsResponse{}
-	mi := &file_concord_core_v1_credential_proto_msgTypes[10]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -647,7 +715,7 @@ func (x *ListCredentialsResponse) String() string {
 func (*ListCredentialsResponse) ProtoMessage() {}
 
 func (x *ListCredentialsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_credential_proto_msgTypes[10]
+	mi := &file_concord_core_v1_credential_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -660,7 +728,7 @@ func (x *ListCredentialsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCredentialsResponse.ProtoReflect.Descriptor instead.
 func (*ListCredentialsResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{10}
+	return file_concord_core_v1_credential_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListCredentialsResponse) GetCredentials() []*Credential {
@@ -700,9 +768,13 @@ const file_concord_core_v1_credential_proto_rawDesc = "" +
 	"\x13AuthenticateRequest\"P\n" +
 	"\x14AuthenticateResponse\x128\n" +
 	"\tprincipal\x18\x01 \x01(\v2\x1a.concord.core.v1.PrincipalR\tprincipal\"\x1c\n" +
-	"\x1aAuthenticateMailboxRequest\"W\n" +
+	"\x1aAuthenticateMailboxRequest\"\xa2\x01\n" +
 	"\x1bAuthenticateMailboxResponse\x128\n" +
-	"\tprincipal\x18\x01 \x01(\v2\x1a.concord.core.v1.PrincipalR\tprincipal\"\xe3\x01\n" +
+	"\tprincipal\x18\x01 \x01(\v2\x1a.concord.core.v1.PrincipalR\tprincipal\x12I\n" +
+	"\rshared_access\x18\x02 \x03(\v2$.concord.core.v1.SharedMailboxAccessR\fsharedAccess\"E\n" +
+	"\x13SharedMailboxAccess\x12\x18\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x14\n" +
+	"\x05write\x18\x02 \x01(\bR\x05write\"\xe3\x01\n" +
 	"\x17CreateCredentialRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x123\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1f.concord.core.v1.CredentialKindR\x04kind\x12\x16\n" +
@@ -748,53 +820,55 @@ func file_concord_core_v1_credential_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_credential_proto_rawDescData
 }
 
-var file_concord_core_v1_credential_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_concord_core_v1_credential_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_concord_core_v1_credential_proto_goTypes = []any{
 	(*Credential)(nil),                  // 0: concord.core.v1.Credential
 	(*AuthenticateRequest)(nil),         // 1: concord.core.v1.AuthenticateRequest
 	(*AuthenticateResponse)(nil),        // 2: concord.core.v1.AuthenticateResponse
 	(*AuthenticateMailboxRequest)(nil),  // 3: concord.core.v1.AuthenticateMailboxRequest
 	(*AuthenticateMailboxResponse)(nil), // 4: concord.core.v1.AuthenticateMailboxResponse
-	(*CreateCredentialRequest)(nil),     // 5: concord.core.v1.CreateCredentialRequest
-	(*CreateCredentialResponse)(nil),    // 6: concord.core.v1.CreateCredentialResponse
-	(*RevokeCredentialRequest)(nil),     // 7: concord.core.v1.RevokeCredentialRequest
-	(*RevokeCredentialResponse)(nil),    // 8: concord.core.v1.RevokeCredentialResponse
-	(*ListCredentialsRequest)(nil),      // 9: concord.core.v1.ListCredentialsRequest
-	(*ListCredentialsResponse)(nil),     // 10: concord.core.v1.ListCredentialsResponse
-	(CredentialKind)(0),                 // 11: concord.core.v1.CredentialKind
-	(*timestamppb.Timestamp)(nil),       // 12: google.protobuf.Timestamp
-	(*Principal)(nil),                   // 13: concord.core.v1.Principal
-	(*PageRequest)(nil),                 // 14: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                // 15: concord.core.v1.PageResponse
+	(*SharedMailboxAccess)(nil),         // 5: concord.core.v1.SharedMailboxAccess
+	(*CreateCredentialRequest)(nil),     // 6: concord.core.v1.CreateCredentialRequest
+	(*CreateCredentialResponse)(nil),    // 7: concord.core.v1.CreateCredentialResponse
+	(*RevokeCredentialRequest)(nil),     // 8: concord.core.v1.RevokeCredentialRequest
+	(*RevokeCredentialResponse)(nil),    // 9: concord.core.v1.RevokeCredentialResponse
+	(*ListCredentialsRequest)(nil),      // 10: concord.core.v1.ListCredentialsRequest
+	(*ListCredentialsResponse)(nil),     // 11: concord.core.v1.ListCredentialsResponse
+	(CredentialKind)(0),                 // 12: concord.core.v1.CredentialKind
+	(*timestamppb.Timestamp)(nil),       // 13: google.protobuf.Timestamp
+	(*Principal)(nil),                   // 14: concord.core.v1.Principal
+	(*PageRequest)(nil),                 // 15: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                // 16: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_credential_proto_depIdxs = []int32{
-	11, // 0: concord.core.v1.Credential.kind:type_name -> concord.core.v1.CredentialKind
-	12, // 1: concord.core.v1.Credential.create_time:type_name -> google.protobuf.Timestamp
-	12, // 2: concord.core.v1.Credential.last_used_time:type_name -> google.protobuf.Timestamp
-	12, // 3: concord.core.v1.Credential.revoke_time:type_name -> google.protobuf.Timestamp
-	13, // 4: concord.core.v1.AuthenticateResponse.principal:type_name -> concord.core.v1.Principal
-	13, // 5: concord.core.v1.AuthenticateMailboxResponse.principal:type_name -> concord.core.v1.Principal
-	11, // 6: concord.core.v1.CreateCredentialRequest.kind:type_name -> concord.core.v1.CredentialKind
-	0,  // 7: concord.core.v1.CreateCredentialResponse.credential:type_name -> concord.core.v1.Credential
-	0,  // 8: concord.core.v1.RevokeCredentialResponse.credential:type_name -> concord.core.v1.Credential
-	14, // 9: concord.core.v1.ListCredentialsRequest.page:type_name -> concord.core.v1.PageRequest
-	0,  // 10: concord.core.v1.ListCredentialsResponse.credentials:type_name -> concord.core.v1.Credential
-	15, // 11: concord.core.v1.ListCredentialsResponse.page:type_name -> concord.core.v1.PageResponse
-	1,  // 12: concord.core.v1.CredentialService.Authenticate:input_type -> concord.core.v1.AuthenticateRequest
-	3,  // 13: concord.core.v1.CredentialService.AuthenticateMailbox:input_type -> concord.core.v1.AuthenticateMailboxRequest
-	5,  // 14: concord.core.v1.CredentialService.CreateCredential:input_type -> concord.core.v1.CreateCredentialRequest
-	7,  // 15: concord.core.v1.CredentialService.RevokeCredential:input_type -> concord.core.v1.RevokeCredentialRequest
-	9,  // 16: concord.core.v1.CredentialService.ListCredentials:input_type -> concord.core.v1.ListCredentialsRequest
-	2,  // 17: concord.core.v1.CredentialService.Authenticate:output_type -> concord.core.v1.AuthenticateResponse
-	4,  // 18: concord.core.v1.CredentialService.AuthenticateMailbox:output_type -> concord.core.v1.AuthenticateMailboxResponse
-	6,  // 19: concord.core.v1.CredentialService.CreateCredential:output_type -> concord.core.v1.CreateCredentialResponse
-	8,  // 20: concord.core.v1.CredentialService.RevokeCredential:output_type -> concord.core.v1.RevokeCredentialResponse
-	10, // 21: concord.core.v1.CredentialService.ListCredentials:output_type -> concord.core.v1.ListCredentialsResponse
-	17, // [17:22] is the sub-list for method output_type
-	12, // [12:17] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	12, // 0: concord.core.v1.Credential.kind:type_name -> concord.core.v1.CredentialKind
+	13, // 1: concord.core.v1.Credential.create_time:type_name -> google.protobuf.Timestamp
+	13, // 2: concord.core.v1.Credential.last_used_time:type_name -> google.protobuf.Timestamp
+	13, // 3: concord.core.v1.Credential.revoke_time:type_name -> google.protobuf.Timestamp
+	14, // 4: concord.core.v1.AuthenticateResponse.principal:type_name -> concord.core.v1.Principal
+	14, // 5: concord.core.v1.AuthenticateMailboxResponse.principal:type_name -> concord.core.v1.Principal
+	5,  // 6: concord.core.v1.AuthenticateMailboxResponse.shared_access:type_name -> concord.core.v1.SharedMailboxAccess
+	12, // 7: concord.core.v1.CreateCredentialRequest.kind:type_name -> concord.core.v1.CredentialKind
+	0,  // 8: concord.core.v1.CreateCredentialResponse.credential:type_name -> concord.core.v1.Credential
+	0,  // 9: concord.core.v1.RevokeCredentialResponse.credential:type_name -> concord.core.v1.Credential
+	15, // 10: concord.core.v1.ListCredentialsRequest.page:type_name -> concord.core.v1.PageRequest
+	0,  // 11: concord.core.v1.ListCredentialsResponse.credentials:type_name -> concord.core.v1.Credential
+	16, // 12: concord.core.v1.ListCredentialsResponse.page:type_name -> concord.core.v1.PageResponse
+	1,  // 13: concord.core.v1.CredentialService.Authenticate:input_type -> concord.core.v1.AuthenticateRequest
+	3,  // 14: concord.core.v1.CredentialService.AuthenticateMailbox:input_type -> concord.core.v1.AuthenticateMailboxRequest
+	6,  // 15: concord.core.v1.CredentialService.CreateCredential:input_type -> concord.core.v1.CreateCredentialRequest
+	8,  // 16: concord.core.v1.CredentialService.RevokeCredential:input_type -> concord.core.v1.RevokeCredentialRequest
+	10, // 17: concord.core.v1.CredentialService.ListCredentials:input_type -> concord.core.v1.ListCredentialsRequest
+	2,  // 18: concord.core.v1.CredentialService.Authenticate:output_type -> concord.core.v1.AuthenticateResponse
+	4,  // 19: concord.core.v1.CredentialService.AuthenticateMailbox:output_type -> concord.core.v1.AuthenticateMailboxResponse
+	7,  // 20: concord.core.v1.CredentialService.CreateCredential:output_type -> concord.core.v1.CreateCredentialResponse
+	9,  // 21: concord.core.v1.CredentialService.RevokeCredential:output_type -> concord.core.v1.RevokeCredentialResponse
+	11, // 22: concord.core.v1.CredentialService.ListCredentials:output_type -> concord.core.v1.ListCredentialsResponse
+	18, // [18:23] is the sub-list for method output_type
+	13, // [13:18] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_credential_proto_init() }
@@ -809,7 +883,7 @@ func file_concord_core_v1_credential_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_credential_proto_rawDesc), len(file_concord_core_v1_credential_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
