@@ -447,6 +447,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListMailboxesResponse'
+  /concord.core.v1.InboxService/SearchMail:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: SearchMail
+      description: |-
+        SearchMail searches the mail delivered to the caller's mailboxes
+         (docs/INBOX.md section 7). The query is parsed and validated here;
+         INVALID_ARGUMENT names the problem and its position. The search covers
+         the caller's organization only, and only the active mailboxes the
+         credential may read: a domain-bound credential reads its domain's, an
+         OAuth user reads the mailboxes they own. Results are newest first (or by
+         relevance for free text) and never include message bodies.
+         UNAVAILABLE when the search backend is down (retry later).
+      operationId: concord.core.v1.InboxService.SearchMail
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SearchMailRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SearchMailResponse'
   /concord.core.v1.InboxService/UpdateInboundSettings:
     post:
       tags:
@@ -1271,6 +1315,56 @@ components:
       title: ListMailboxesResponse
       additionalProperties: false
       description: ListMailboxesResponse is one page of mailboxes.
+    concord.core.v1.MailHit:
+      type: object
+      properties:
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: The mailbox ("mbx_...") and the message's ID within it.
+        messageId:
+          type: string
+          title: message_id
+        threadId:
+          type: string
+          title: thread_id
+          description: The conversation, when known.
+        folder:
+          type: string
+          title: folder
+          description: The folder role ("inbox", "sent", ...); empty without a role.
+        fromName:
+          type: string
+          title: from_name
+        fromAddress:
+          type: string
+          title: from_address
+        subject:
+          type: string
+          title: subject
+        receiveTime:
+          title: receive_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        unread:
+          type: boolean
+          title: unread
+        starred:
+          type: boolean
+          title: starred
+        hasAttachment:
+          type: boolean
+          title: has_attachment
+        sizeBytes:
+          type:
+            - integer
+            - string
+          title: size_bytes
+          format: int64
+      title: MailHit
+      additionalProperties: false
+      description: |-
+        MailHit is a matching message: its reference and what a result list
+         shows. The body is never returned.
     concord.core.v1.Mailbox:
       type: object
       properties:
@@ -1442,6 +1536,13 @@ components:
           title: route
           description: Set for ROUTE.
           $ref: '#/components/schemas/concord.core.v1.RouteTarget'
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: |-
+            The mailbox the mail is delivered to ("mbx_..."), set for
+             RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
+             indexes the message for search under it.
       title: ResolveRecipientResponse
       additionalProperties: false
       description: ResolveRecipientResponse says where the address delivers to.
@@ -1467,6 +1568,46 @@ components:
       title: RouteTarget
       additionalProperties: false
       description: RouteTarget is what concord-inbox needs to post to a route.
+    concord.core.v1.SearchMailRequest:
+      type: object
+      properties:
+        query:
+          type: string
+          title: query
+          description: |-
+            The query in the mail search language (at most 1024 bytes); empty
+             matches every readable message.
+        page:
+          title: page
+          description: |-
+            Page size (default 25, at most 100) and the cursor of the previous page.
+             Paging reaches at most the first 1000 results; refine the query to go
+             deeper. A cursor is only valid for the same query.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: SearchMailRequest
+      additionalProperties: false
+      description: SearchMailRequest is one mail search.
+    concord.core.v1.SearchMailResponse:
+      type: object
+      properties:
+        hits:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailHit'
+          title: hits
+          description: Matching messages.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+        estimatedTotal:
+          type: integer
+          title: estimated_total
+          format: int32
+          description: The search engine's estimate of all matches (at most 1000).
+      title: SearchMailResponse
+      additionalProperties: false
+      description: SearchMailResponse is one page of hits.
     concord.core.v1.UpdateInboundSettingsRequest:
       type: object
       properties:
@@ -1736,8 +1877,8 @@ tags:
        otherwise). Addresses are unique per domain across mailboxes, aliases
        and the catch-all (ALREADY_EXISTS).
 
-       Scopes: inbox:read for Get and List RPCs, inbox:write for the others.
-       A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
+       Scopes: inbox:read for Get and List RPCs, mail:search for SearchMail,
+       inbox:write for the others. A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
   - name: concord.core.v1.InboxSyncService
     description: |-
       InboxSyncService is the platform side of the inbox: concord-inbox reads

@@ -2774,7 +2774,11 @@ type ResolveRecipientResponse struct {
 	// Domain ID; empty for UNKNOWN.
 	DomainId string `protobuf:"bytes,3,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
 	// Set for ROUTE.
-	Route         *RouteTarget `protobuf:"bytes,4,opt,name=route,proto3" json:"route,omitempty"`
+	Route *RouteTarget `protobuf:"bytes,4,opt,name=route,proto3" json:"route,omitempty"`
+	// The mailbox the mail is delivered to ("mbx_..."), set for
+	// RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
+	// indexes the message for search under it.
+	MailboxId     string `protobuf:"bytes,5,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2835,6 +2839,272 @@ func (x *ResolveRecipientResponse) GetRoute() *RouteTarget {
 		return x.Route
 	}
 	return nil
+}
+
+func (x *ResolveRecipientResponse) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
+// SearchMailRequest is one mail search.
+type SearchMailRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The query in the mail search language (at most 1024 bytes); empty
+	// matches every readable message.
+	Query string `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	// Page size (default 25, at most 100) and the cursor of the previous page.
+	// Paging reaches at most the first 1000 results; refine the query to go
+	// deeper. A cursor is only valid for the same query.
+	Page          *PageRequest `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchMailRequest) Reset() {
+	*x = SearchMailRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchMailRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchMailRequest) ProtoMessage() {}
+
+func (x *SearchMailRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchMailRequest.ProtoReflect.Descriptor instead.
+func (*SearchMailRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *SearchMailRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *SearchMailRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+// SearchMailResponse is one page of hits.
+type SearchMailResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Matching messages.
+	Hits []*MailHit `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`
+	// Where the next page starts.
+	Page *PageResponse `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	// The search engine's estimate of all matches (at most 1000).
+	EstimatedTotal int32 `protobuf:"varint,3,opt,name=estimated_total,json=estimatedTotal,proto3" json:"estimated_total,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SearchMailResponse) Reset() {
+	*x = SearchMailResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchMailResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchMailResponse) ProtoMessage() {}
+
+func (x *SearchMailResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchMailResponse.ProtoReflect.Descriptor instead.
+func (*SearchMailResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *SearchMailResponse) GetHits() []*MailHit {
+	if x != nil {
+		return x.Hits
+	}
+	return nil
+}
+
+func (x *SearchMailResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+func (x *SearchMailResponse) GetEstimatedTotal() int32 {
+	if x != nil {
+		return x.EstimatedTotal
+	}
+	return 0
+}
+
+// MailHit is a matching message: its reference and what a result list
+// shows. The body is never returned.
+type MailHit struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The mailbox ("mbx_...") and the message's ID within it.
+	MailboxId string `protobuf:"bytes,1,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
+	MessageId string `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	// The conversation, when known.
+	ThreadId string `protobuf:"bytes,3,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	// The folder role ("inbox", "sent", ...); empty without a role.
+	Folder        string                 `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
+	FromName      string                 `protobuf:"bytes,5,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	FromAddress   string                 `protobuf:"bytes,6,opt,name=from_address,json=fromAddress,proto3" json:"from_address,omitempty"`
+	Subject       string                 `protobuf:"bytes,7,opt,name=subject,proto3" json:"subject,omitempty"`
+	ReceiveTime   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=receive_time,json=receiveTime,proto3" json:"receive_time,omitempty"`
+	Unread        bool                   `protobuf:"varint,9,opt,name=unread,proto3" json:"unread,omitempty"`
+	Starred       bool                   `protobuf:"varint,10,opt,name=starred,proto3" json:"starred,omitempty"`
+	HasAttachment bool                   `protobuf:"varint,11,opt,name=has_attachment,json=hasAttachment,proto3" json:"has_attachment,omitempty"`
+	SizeBytes     int64                  `protobuf:"varint,12,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailHit) Reset() {
+	*x = MailHit{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailHit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailHit) ProtoMessage() {}
+
+func (x *MailHit) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailHit.ProtoReflect.Descriptor instead.
+func (*MailHit) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *MailHit) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
+func (x *MailHit) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *MailHit) GetThreadId() string {
+	if x != nil {
+		return x.ThreadId
+	}
+	return ""
+}
+
+func (x *MailHit) GetFolder() string {
+	if x != nil {
+		return x.Folder
+	}
+	return ""
+}
+
+func (x *MailHit) GetFromName() string {
+	if x != nil {
+		return x.FromName
+	}
+	return ""
+}
+
+func (x *MailHit) GetFromAddress() string {
+	if x != nil {
+		return x.FromAddress
+	}
+	return ""
+}
+
+func (x *MailHit) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *MailHit) GetReceiveTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReceiveTime
+	}
+	return nil
+}
+
+func (x *MailHit) GetUnread() bool {
+	if x != nil {
+		return x.Unread
+	}
+	return false
+}
+
+func (x *MailHit) GetStarred() bool {
+	if x != nil {
+		return x.Starred
+	}
+	return false
+}
+
+func (x *MailHit) GetHasAttachment() bool {
+	if x != nil {
+		return x.HasAttachment
+	}
+	return false
+}
+
+func (x *MailHit) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
 }
 
 var File_concord_core_v1_inbox_proto protoreflect.FileDescriptor
@@ -3022,12 +3292,38 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x0esigning_secret\x18\x03 \x01(\tR\rsigningSecret\x12#\n" +
 	"\rstrip_replies\x18\x04 \x01(\bR\fstripReplies\"3\n" +
 	"\x17ResolveRecipientRequest\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xb6\x01\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xd5\x01\n" +
 	"\x18ResolveRecipientResponse\x122\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1e.concord.core.v1.RecipientKindR\x04kind\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x1b\n" +
 	"\tdomain_id\x18\x03 \x01(\tR\bdomainId\x122\n" +
-	"\x05route\x18\x04 \x01(\v2\x1c.concord.core.v1.RouteTargetR\x05route*\x86\x01\n" +
+	"\x05route\x18\x04 \x01(\v2\x1c.concord.core.v1.RouteTargetR\x05route\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\x05 \x01(\tR\tmailboxId\"[\n" +
+	"\x11SearchMailRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x120\n" +
+	"\x04page\x18\x02 \x01(\v2\x1c.concord.core.v1.PageRequestR\x04page\"\x9e\x01\n" +
+	"\x12SearchMailResponse\x12,\n" +
+	"\x04hits\x18\x01 \x03(\v2\x18.concord.core.v1.MailHitR\x04hits\x121\n" +
+	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page\x12'\n" +
+	"\x0festimated_total\x18\x03 \x01(\x05R\x0eestimatedTotal\"\x8d\x03\n" +
+	"\aMailHit\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\x01 \x01(\tR\tmailboxId\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x1b\n" +
+	"\tthread_id\x18\x03 \x01(\tR\bthreadId\x12\x16\n" +
+	"\x06folder\x18\x04 \x01(\tR\x06folder\x12\x1b\n" +
+	"\tfrom_name\x18\x05 \x01(\tR\bfromName\x12!\n" +
+	"\ffrom_address\x18\x06 \x01(\tR\vfromAddress\x12\x18\n" +
+	"\asubject\x18\a \x01(\tR\asubject\x12=\n" +
+	"\freceive_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\vreceiveTime\x12\x16\n" +
+	"\x06unread\x18\t \x01(\bR\x06unread\x12\x18\n" +
+	"\astarred\x18\n" +
+	" \x01(\bR\astarred\x12%\n" +
+	"\x0ehas_attachment\x18\v \x01(\bR\rhasAttachment\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\f \x01(\x03R\tsizeBytes*\x86\x01\n" +
 	"\rMailboxStatus\x12\x1e\n" +
 	"\x1aMAILBOX_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bMAILBOX_STATUS_PROVISIONING\x10\x01\x12\x19\n" +
@@ -3038,7 +3334,7 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x16RECIPIENT_KIND_UNKNOWN\x10\x01\x12\x1a\n" +
 	"\x16RECIPIENT_KIND_MAILBOX\x10\x02\x12\x18\n" +
 	"\x14RECIPIENT_KIND_ALIAS\x10\x03\x12\x18\n" +
-	"\x14RECIPIENT_KIND_ROUTE\x10\x042\xb8\v\n" +
+	"\x14RECIPIENT_KIND_ROUTE\x10\x042\x94\f\n" +
 	"\fInboxService\x12r\n" +
 	"\x12GetInboundSettings\x12*.concord.core.v1.GetInboundSettingsRequest\x1a+.concord.core.v1.GetInboundSettingsResponse\"\x03\x90\x02\x01\x12x\n" +
 	"\x15UpdateInboundSettings\x12-.concord.core.v1.UpdateInboundSettingsRequest\x1a..concord.core.v1.UpdateInboundSettingsResponse\"\x00\x12`\n" +
@@ -3054,7 +3350,9 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x12CreateInboundRoute\x12*.concord.core.v1.CreateInboundRouteRequest\x1a+.concord.core.v1.CreateInboundRouteResponse\"\x00\x12i\n" +
 	"\x0fGetInboundRoute\x12'.concord.core.v1.GetInboundRouteRequest\x1a(.concord.core.v1.GetInboundRouteResponse\"\x03\x90\x02\x01\x12o\n" +
 	"\x11ListInboundRoutes\x12).concord.core.v1.ListInboundRoutesRequest\x1a*.concord.core.v1.ListInboundRoutesResponse\"\x03\x90\x02\x01\x12o\n" +
-	"\x12DeleteInboundRoute\x12*.concord.core.v1.DeleteInboundRouteRequest\x1a+.concord.core.v1.DeleteInboundRouteResponse\"\x002\xd3\x04\n" +
+	"\x12DeleteInboundRoute\x12*.concord.core.v1.DeleteInboundRouteRequest\x1a+.concord.core.v1.DeleteInboundRouteResponse\"\x00\x12Z\n" +
+	"\n" +
+	"SearchMail\x12\".concord.core.v1.SearchMailRequest\x1a#.concord.core.v1.SearchMailResponse\"\x03\x90\x02\x012\xd3\x04\n" +
 	"\x10InboxSyncService\x12r\n" +
 	"\x12ListInboundDomains\x12*.concord.core.v1.ListInboundDomainsRequest\x1a+.concord.core.v1.ListInboundDomainsResponse\"\x03\x90\x02\x01\x12u\n" +
 	"\x13ListDomainMailboxes\x12+.concord.core.v1.ListDomainMailboxesRequest\x1a,.concord.core.v1.ListDomainMailboxesResponse\"\x03\x90\x02\x01\x12o\n" +
@@ -3077,7 +3375,7 @@ func file_concord_core_v1_inbox_proto_rawDescGZIP() []byte {
 }
 
 var file_concord_core_v1_inbox_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_concord_core_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_concord_core_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 47)
 var file_concord_core_v1_inbox_proto_goTypes = []any{
 	(MailboxStatus)(0),                    // 0: concord.core.v1.MailboxStatus
 	(RecipientKind)(0),                    // 1: concord.core.v1.RecipientKind
@@ -3125,90 +3423,99 @@ var file_concord_core_v1_inbox_proto_goTypes = []any{
 	(*RouteTarget)(nil),                   // 43: concord.core.v1.RouteTarget
 	(*ResolveRecipientRequest)(nil),       // 44: concord.core.v1.ResolveRecipientRequest
 	(*ResolveRecipientResponse)(nil),      // 45: concord.core.v1.ResolveRecipientResponse
-	(*timestamppb.Timestamp)(nil),         // 46: google.protobuf.Timestamp
-	(*PageRequest)(nil),                   // 47: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                  // 48: concord.core.v1.PageResponse
+	(*SearchMailRequest)(nil),             // 46: concord.core.v1.SearchMailRequest
+	(*SearchMailResponse)(nil),            // 47: concord.core.v1.SearchMailResponse
+	(*MailHit)(nil),                       // 48: concord.core.v1.MailHit
+	(*timestamppb.Timestamp)(nil),         // 49: google.protobuf.Timestamp
+	(*PageRequest)(nil),                   // 50: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                  // 51: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_inbox_proto_depIdxs = []int32{
-	46, // 0: concord.core.v1.InboundSettings.update_time:type_name -> google.protobuf.Timestamp
+	49, // 0: concord.core.v1.InboundSettings.update_time:type_name -> google.protobuf.Timestamp
 	0,  // 1: concord.core.v1.Mailbox.status:type_name -> concord.core.v1.MailboxStatus
-	46, // 2: concord.core.v1.Mailbox.create_time:type_name -> google.protobuf.Timestamp
-	46, // 3: concord.core.v1.Mailbox.update_time:type_name -> google.protobuf.Timestamp
-	46, // 4: concord.core.v1.Alias.create_time:type_name -> google.protobuf.Timestamp
-	46, // 5: concord.core.v1.InboundRoute.create_time:type_name -> google.protobuf.Timestamp
+	49, // 2: concord.core.v1.Mailbox.create_time:type_name -> google.protobuf.Timestamp
+	49, // 3: concord.core.v1.Mailbox.update_time:type_name -> google.protobuf.Timestamp
+	49, // 4: concord.core.v1.Alias.create_time:type_name -> google.protobuf.Timestamp
+	49, // 5: concord.core.v1.InboundRoute.create_time:type_name -> google.protobuf.Timestamp
 	2,  // 6: concord.core.v1.GetInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
 	2,  // 7: concord.core.v1.UpdateInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
 	3,  // 8: concord.core.v1.CreateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
 	3,  // 9: concord.core.v1.GetMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
-	47, // 10: concord.core.v1.ListMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
+	50, // 10: concord.core.v1.ListMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
 	3,  // 11: concord.core.v1.ListMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
-	48, // 12: concord.core.v1.ListMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
+	51, // 12: concord.core.v1.ListMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
 	3,  // 13: concord.core.v1.UpdateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
 	4,  // 14: concord.core.v1.CreateAliasResponse.alias:type_name -> concord.core.v1.Alias
-	47, // 15: concord.core.v1.ListAliasesRequest.page:type_name -> concord.core.v1.PageRequest
+	50, // 15: concord.core.v1.ListAliasesRequest.page:type_name -> concord.core.v1.PageRequest
 	4,  // 16: concord.core.v1.ListAliasesResponse.aliases:type_name -> concord.core.v1.Alias
-	48, // 17: concord.core.v1.ListAliasesResponse.page:type_name -> concord.core.v1.PageResponse
+	51, // 17: concord.core.v1.ListAliasesResponse.page:type_name -> concord.core.v1.PageResponse
 	5,  // 18: concord.core.v1.CreateInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
 	5,  // 19: concord.core.v1.GetInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
-	47, // 20: concord.core.v1.ListInboundRoutesRequest.page:type_name -> concord.core.v1.PageRequest
+	50, // 20: concord.core.v1.ListInboundRoutesRequest.page:type_name -> concord.core.v1.PageRequest
 	5,  // 21: concord.core.v1.ListInboundRoutesResponse.routes:type_name -> concord.core.v1.InboundRoute
-	48, // 22: concord.core.v1.ListInboundRoutesResponse.page:type_name -> concord.core.v1.PageResponse
-	47, // 23: concord.core.v1.ListInboundDomainsRequest.page:type_name -> concord.core.v1.PageRequest
+	51, // 22: concord.core.v1.ListInboundRoutesResponse.page:type_name -> concord.core.v1.PageResponse
+	50, // 23: concord.core.v1.ListInboundDomainsRequest.page:type_name -> concord.core.v1.PageRequest
 	34, // 24: concord.core.v1.ListInboundDomainsResponse.domains:type_name -> concord.core.v1.InboundDomain
-	48, // 25: concord.core.v1.ListInboundDomainsResponse.page:type_name -> concord.core.v1.PageResponse
-	47, // 26: concord.core.v1.ListDomainMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
+	51, // 25: concord.core.v1.ListInboundDomainsResponse.page:type_name -> concord.core.v1.PageResponse
+	50, // 26: concord.core.v1.ListDomainMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
 	3,  // 27: concord.core.v1.ListDomainMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
-	48, // 28: concord.core.v1.ListDomainMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
-	47, // 29: concord.core.v1.ListDomainAliasesRequest.page:type_name -> concord.core.v1.PageRequest
+	51, // 28: concord.core.v1.ListDomainMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
+	50, // 29: concord.core.v1.ListDomainAliasesRequest.page:type_name -> concord.core.v1.PageRequest
 	4,  // 30: concord.core.v1.ListDomainAliasesResponse.aliases:type_name -> concord.core.v1.Alias
-	48, // 31: concord.core.v1.ListDomainAliasesResponse.page:type_name -> concord.core.v1.PageResponse
+	51, // 31: concord.core.v1.ListDomainAliasesResponse.page:type_name -> concord.core.v1.PageResponse
 	0,  // 32: concord.core.v1.ReportMailboxStatusRequest.status:type_name -> concord.core.v1.MailboxStatus
-	46, // 33: concord.core.v1.ReportMailboxStatusRequest.observed_update_time:type_name -> google.protobuf.Timestamp
+	49, // 33: concord.core.v1.ReportMailboxStatusRequest.observed_update_time:type_name -> google.protobuf.Timestamp
 	1,  // 34: concord.core.v1.ResolveRecipientResponse.kind:type_name -> concord.core.v1.RecipientKind
 	43, // 35: concord.core.v1.ResolveRecipientResponse.route:type_name -> concord.core.v1.RouteTarget
-	6,  // 36: concord.core.v1.InboxService.GetInboundSettings:input_type -> concord.core.v1.GetInboundSettingsRequest
-	8,  // 37: concord.core.v1.InboxService.UpdateInboundSettings:input_type -> concord.core.v1.UpdateInboundSettingsRequest
-	10, // 38: concord.core.v1.InboxService.CreateMailbox:input_type -> concord.core.v1.CreateMailboxRequest
-	12, // 39: concord.core.v1.InboxService.GetMailbox:input_type -> concord.core.v1.GetMailboxRequest
-	14, // 40: concord.core.v1.InboxService.ListMailboxes:input_type -> concord.core.v1.ListMailboxesRequest
-	16, // 41: concord.core.v1.InboxService.UpdateMailbox:input_type -> concord.core.v1.UpdateMailboxRequest
-	18, // 42: concord.core.v1.InboxService.DeleteMailbox:input_type -> concord.core.v1.DeleteMailboxRequest
-	20, // 43: concord.core.v1.InboxService.CreateAlias:input_type -> concord.core.v1.CreateAliasRequest
-	22, // 44: concord.core.v1.InboxService.ListAliases:input_type -> concord.core.v1.ListAliasesRequest
-	24, // 45: concord.core.v1.InboxService.DeleteAlias:input_type -> concord.core.v1.DeleteAliasRequest
-	26, // 46: concord.core.v1.InboxService.CreateInboundRoute:input_type -> concord.core.v1.CreateInboundRouteRequest
-	28, // 47: concord.core.v1.InboxService.GetInboundRoute:input_type -> concord.core.v1.GetInboundRouteRequest
-	30, // 48: concord.core.v1.InboxService.ListInboundRoutes:input_type -> concord.core.v1.ListInboundRoutesRequest
-	32, // 49: concord.core.v1.InboxService.DeleteInboundRoute:input_type -> concord.core.v1.DeleteInboundRouteRequest
-	35, // 50: concord.core.v1.InboxSyncService.ListInboundDomains:input_type -> concord.core.v1.ListInboundDomainsRequest
-	37, // 51: concord.core.v1.InboxSyncService.ListDomainMailboxes:input_type -> concord.core.v1.ListDomainMailboxesRequest
-	39, // 52: concord.core.v1.InboxSyncService.ListDomainAliases:input_type -> concord.core.v1.ListDomainAliasesRequest
-	41, // 53: concord.core.v1.InboxSyncService.ReportMailboxStatus:input_type -> concord.core.v1.ReportMailboxStatusRequest
-	44, // 54: concord.core.v1.InboxSyncService.ResolveRecipient:input_type -> concord.core.v1.ResolveRecipientRequest
-	7,  // 55: concord.core.v1.InboxService.GetInboundSettings:output_type -> concord.core.v1.GetInboundSettingsResponse
-	9,  // 56: concord.core.v1.InboxService.UpdateInboundSettings:output_type -> concord.core.v1.UpdateInboundSettingsResponse
-	11, // 57: concord.core.v1.InboxService.CreateMailbox:output_type -> concord.core.v1.CreateMailboxResponse
-	13, // 58: concord.core.v1.InboxService.GetMailbox:output_type -> concord.core.v1.GetMailboxResponse
-	15, // 59: concord.core.v1.InboxService.ListMailboxes:output_type -> concord.core.v1.ListMailboxesResponse
-	17, // 60: concord.core.v1.InboxService.UpdateMailbox:output_type -> concord.core.v1.UpdateMailboxResponse
-	19, // 61: concord.core.v1.InboxService.DeleteMailbox:output_type -> concord.core.v1.DeleteMailboxResponse
-	21, // 62: concord.core.v1.InboxService.CreateAlias:output_type -> concord.core.v1.CreateAliasResponse
-	23, // 63: concord.core.v1.InboxService.ListAliases:output_type -> concord.core.v1.ListAliasesResponse
-	25, // 64: concord.core.v1.InboxService.DeleteAlias:output_type -> concord.core.v1.DeleteAliasResponse
-	27, // 65: concord.core.v1.InboxService.CreateInboundRoute:output_type -> concord.core.v1.CreateInboundRouteResponse
-	29, // 66: concord.core.v1.InboxService.GetInboundRoute:output_type -> concord.core.v1.GetInboundRouteResponse
-	31, // 67: concord.core.v1.InboxService.ListInboundRoutes:output_type -> concord.core.v1.ListInboundRoutesResponse
-	33, // 68: concord.core.v1.InboxService.DeleteInboundRoute:output_type -> concord.core.v1.DeleteInboundRouteResponse
-	36, // 69: concord.core.v1.InboxSyncService.ListInboundDomains:output_type -> concord.core.v1.ListInboundDomainsResponse
-	38, // 70: concord.core.v1.InboxSyncService.ListDomainMailboxes:output_type -> concord.core.v1.ListDomainMailboxesResponse
-	40, // 71: concord.core.v1.InboxSyncService.ListDomainAliases:output_type -> concord.core.v1.ListDomainAliasesResponse
-	42, // 72: concord.core.v1.InboxSyncService.ReportMailboxStatus:output_type -> concord.core.v1.ReportMailboxStatusResponse
-	45, // 73: concord.core.v1.InboxSyncService.ResolveRecipient:output_type -> concord.core.v1.ResolveRecipientResponse
-	55, // [55:74] is the sub-list for method output_type
-	36, // [36:55] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	50, // 36: concord.core.v1.SearchMailRequest.page:type_name -> concord.core.v1.PageRequest
+	48, // 37: concord.core.v1.SearchMailResponse.hits:type_name -> concord.core.v1.MailHit
+	51, // 38: concord.core.v1.SearchMailResponse.page:type_name -> concord.core.v1.PageResponse
+	49, // 39: concord.core.v1.MailHit.receive_time:type_name -> google.protobuf.Timestamp
+	6,  // 40: concord.core.v1.InboxService.GetInboundSettings:input_type -> concord.core.v1.GetInboundSettingsRequest
+	8,  // 41: concord.core.v1.InboxService.UpdateInboundSettings:input_type -> concord.core.v1.UpdateInboundSettingsRequest
+	10, // 42: concord.core.v1.InboxService.CreateMailbox:input_type -> concord.core.v1.CreateMailboxRequest
+	12, // 43: concord.core.v1.InboxService.GetMailbox:input_type -> concord.core.v1.GetMailboxRequest
+	14, // 44: concord.core.v1.InboxService.ListMailboxes:input_type -> concord.core.v1.ListMailboxesRequest
+	16, // 45: concord.core.v1.InboxService.UpdateMailbox:input_type -> concord.core.v1.UpdateMailboxRequest
+	18, // 46: concord.core.v1.InboxService.DeleteMailbox:input_type -> concord.core.v1.DeleteMailboxRequest
+	20, // 47: concord.core.v1.InboxService.CreateAlias:input_type -> concord.core.v1.CreateAliasRequest
+	22, // 48: concord.core.v1.InboxService.ListAliases:input_type -> concord.core.v1.ListAliasesRequest
+	24, // 49: concord.core.v1.InboxService.DeleteAlias:input_type -> concord.core.v1.DeleteAliasRequest
+	26, // 50: concord.core.v1.InboxService.CreateInboundRoute:input_type -> concord.core.v1.CreateInboundRouteRequest
+	28, // 51: concord.core.v1.InboxService.GetInboundRoute:input_type -> concord.core.v1.GetInboundRouteRequest
+	30, // 52: concord.core.v1.InboxService.ListInboundRoutes:input_type -> concord.core.v1.ListInboundRoutesRequest
+	32, // 53: concord.core.v1.InboxService.DeleteInboundRoute:input_type -> concord.core.v1.DeleteInboundRouteRequest
+	46, // 54: concord.core.v1.InboxService.SearchMail:input_type -> concord.core.v1.SearchMailRequest
+	35, // 55: concord.core.v1.InboxSyncService.ListInboundDomains:input_type -> concord.core.v1.ListInboundDomainsRequest
+	37, // 56: concord.core.v1.InboxSyncService.ListDomainMailboxes:input_type -> concord.core.v1.ListDomainMailboxesRequest
+	39, // 57: concord.core.v1.InboxSyncService.ListDomainAliases:input_type -> concord.core.v1.ListDomainAliasesRequest
+	41, // 58: concord.core.v1.InboxSyncService.ReportMailboxStatus:input_type -> concord.core.v1.ReportMailboxStatusRequest
+	44, // 59: concord.core.v1.InboxSyncService.ResolveRecipient:input_type -> concord.core.v1.ResolveRecipientRequest
+	7,  // 60: concord.core.v1.InboxService.GetInboundSettings:output_type -> concord.core.v1.GetInboundSettingsResponse
+	9,  // 61: concord.core.v1.InboxService.UpdateInboundSettings:output_type -> concord.core.v1.UpdateInboundSettingsResponse
+	11, // 62: concord.core.v1.InboxService.CreateMailbox:output_type -> concord.core.v1.CreateMailboxResponse
+	13, // 63: concord.core.v1.InboxService.GetMailbox:output_type -> concord.core.v1.GetMailboxResponse
+	15, // 64: concord.core.v1.InboxService.ListMailboxes:output_type -> concord.core.v1.ListMailboxesResponse
+	17, // 65: concord.core.v1.InboxService.UpdateMailbox:output_type -> concord.core.v1.UpdateMailboxResponse
+	19, // 66: concord.core.v1.InboxService.DeleteMailbox:output_type -> concord.core.v1.DeleteMailboxResponse
+	21, // 67: concord.core.v1.InboxService.CreateAlias:output_type -> concord.core.v1.CreateAliasResponse
+	23, // 68: concord.core.v1.InboxService.ListAliases:output_type -> concord.core.v1.ListAliasesResponse
+	25, // 69: concord.core.v1.InboxService.DeleteAlias:output_type -> concord.core.v1.DeleteAliasResponse
+	27, // 70: concord.core.v1.InboxService.CreateInboundRoute:output_type -> concord.core.v1.CreateInboundRouteResponse
+	29, // 71: concord.core.v1.InboxService.GetInboundRoute:output_type -> concord.core.v1.GetInboundRouteResponse
+	31, // 72: concord.core.v1.InboxService.ListInboundRoutes:output_type -> concord.core.v1.ListInboundRoutesResponse
+	33, // 73: concord.core.v1.InboxService.DeleteInboundRoute:output_type -> concord.core.v1.DeleteInboundRouteResponse
+	47, // 74: concord.core.v1.InboxService.SearchMail:output_type -> concord.core.v1.SearchMailResponse
+	36, // 75: concord.core.v1.InboxSyncService.ListInboundDomains:output_type -> concord.core.v1.ListInboundDomainsResponse
+	38, // 76: concord.core.v1.InboxSyncService.ListDomainMailboxes:output_type -> concord.core.v1.ListDomainMailboxesResponse
+	40, // 77: concord.core.v1.InboxSyncService.ListDomainAliases:output_type -> concord.core.v1.ListDomainAliasesResponse
+	42, // 78: concord.core.v1.InboxSyncService.ReportMailboxStatus:output_type -> concord.core.v1.ReportMailboxStatusResponse
+	45, // 79: concord.core.v1.InboxSyncService.ResolveRecipient:output_type -> concord.core.v1.ResolveRecipientResponse
+	60, // [60:80] is the sub-list for method output_type
+	40, // [40:60] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_inbox_proto_init() }
@@ -3224,7 +3531,7 @@ func file_concord_core_v1_inbox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_inbox_proto_rawDesc), len(file_concord_core_v1_inbox_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   44,
+			NumMessages:   47,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

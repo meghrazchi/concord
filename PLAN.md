@@ -857,14 +857,14 @@ gantt
 
 - [ ] Stalwart config (PostgreSQL + SeaweedFS backends, spam filter, ARC, outbound relay → `concord-smtp:2525`).
 - [x] `concord-inbox`: reconcile mailbox/alias desired state from core into Stalwart; inbound hook consumer; ClamAV verdict enforcement; parse routes → JSON webhooks; reply stripping.
-- [ ] Search: Go filter AST parser (fuzzed), Meilisearch indexer (micro-batched), tenant tokens.
+- [x] Search: Go filter AST parser (fuzzed), Meilisearch indexer (micro-batched), tenant tokens; wired into `concord-inbox` (best-effort indexing of mailbox deliveries) and served by the core (`SearchMail`), `GET /v1/mail/search` and the `emails.search` tool. Reindex, erase on deletion and alias deliveries remain.
 - [ ] JMAP proxy in `concord-api` for webmail; shared mailboxes, Sieve, retention purge, GDPR erase and export.
 - [ ] Mail-client autoconfig/autodiscover + SRV records ([docs/DNS.md](./docs/DNS.md)); app passwords for IMAP/POP3 clients.
 - [ ] `concordctl mailbox import` (IMAP-to-IMAP migration from Google Workspace / Microsoft 365 / any IMAP host), resumable and rate-limited.
 - [ ] Stalwart backup and restore (its PostgreSQL database + blob bucket) included in the DR drill ([docs/OPERATIONS.md §3](./docs/OPERATIONS.md#3-backup-restore--disaster-recovery)).
 - **Exit:** e2e: external SMTP → MX → IMAP fetch works; EICAR blocked inbound; spam sample quarantined; webmail-sent mail passes core policy (verified by audit log); search p99 < 45 ms on 1M-message fixture.
 
-**Status (2026-12-08): partly built.** Done: `concord-inbox` (reconciler, MTA hook, ClamAV enforcement, routes to signed JSON webhooks, reply stripping) with its Helm chart (the hook and a singleton reconciler; not enabled yet), ClamAV in every environment, and the search library (fuzzed filter parser, micro-batched Meilisearch indexer, tenant tokens). Missing: Stalwart in the cluster (compose only, no ARC), the 2525 relay, wiring search into the inbox and the API, webmail and the JMAP proxy, shared mailboxes, Sieve, mailbox retention, erase and export, autoconfig and app passwords, `concordctl mailbox import`, and Stalwart backup and restore. Exit not met.
+**Status (2026-12-08): partly built.** Done: `concord-inbox` (reconciler, MTA hook, ClamAV enforcement, routes to signed JSON webhooks, reply stripping) with its Helm chart (the hook and a singleton reconciler; not enabled yet), ClamAV in every environment, and mail search (fuzzed filter parser, micro-batched Meilisearch indexer, tenant tokens, indexing from the MTA hook, `GET /v1/mail/search` and `emails.search` through the core; off in the charts until Meilisearch keys are provisioned). Missing: Stalwart in the cluster (compose only, no ARC), the 2525 relay, search reindex, erase on mailbox deletion and indexing of alias deliveries, Meilisearch keys in the cluster and compose, webmail and the JMAP proxy, shared mailboxes, Sieve, mailbox retention, erase and export, autoconfig and app passwords, `concordctl mailbox import`, and Stalwart backup and restore. Exit not met.
 
 ### Phase 5 — MCP & Tool Calling (weeks 11–13, parallel with P4)
 

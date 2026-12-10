@@ -57,6 +57,7 @@ func Catalog(core Core) []Tool {
 		inboxListRoutes(core.Domains, core.Inbox),
 		inboxCreateMailbox(core.Domains, core.Inbox),
 		inboxCreateAlias(core.Domains, core.Inbox),
+		emailsSearch(core.Inbox),
 	}
 }
 

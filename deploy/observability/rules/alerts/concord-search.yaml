@@ -58,3 +58,16 @@ spec:
           annotations:
             summary: The search indexer queue has been near full for 10 minutes; mail becomes searchable late.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+        - alert: ConcordInboxSearchDocumentsDropped
+          # concord-inbox queues each delivered message for the indexer; a
+          # full queue drops the message from the index (never from
+          # delivery). Dropped mail is not searchable until it is indexed
+          # again.
+          expr: sum(increase(concord_inbox_search_documents_total{outcome="dropped"}[15m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: concord-inbox is dropping delivered messages from the search index (its indexing queue is full); they are delivered but not searchable.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md

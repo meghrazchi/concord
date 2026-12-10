@@ -17,6 +17,7 @@ import (
 	"github.com/meghrazchi/concord/internal/inbox/attach"
 	"github.com/meghrazchi/concord/internal/inbox/hook"
 	"github.com/meghrazchi/concord/internal/platform/config"
+	"github.com/meghrazchi/concord/internal/search/backend"
 )
 
 // ServiceName is the default CONCORD_SERVICE_NAME of the binary.
@@ -119,6 +120,22 @@ type Config struct {
 	S3Bucket string `env:"INBOX_S3_BUCKET"`
 	// S3PathStyle selects path-style addressing (SeaweedFS, MinIO).
 	S3PathStyle bool `env:"INBOX_S3_PATH_STYLE" envDefault:"false"`
+
+	// Search selects the mail search backend the hook indexes delivered
+	// mail into (CONCORD_SEARCH_*, docs/INBOX.md section 7). With
+	// meilisearch the hook needs the indexing key
+	// (CONCORD_SEARCH_INDEX_KEY); none turns indexing off.
+	Search backend.Config
+	// IndexQueueSize bounds the delivered messages waiting to be indexed
+	// (CONCORD_INBOX_INDEX_QUEUE_SIZE); a full queue drops the message from
+	// the index, never from delivery.
+	IndexQueueSize int `env:"INBOX_INDEX_QUEUE_SIZE" envDefault:"1024"`
+	// IndexWorkers is the number of concurrent submissions to the indexer
+	// (CONCORD_INBOX_INDEX_WORKERS).
+	IndexWorkers int `env:"INBOX_INDEX_WORKERS" envDefault:"4"`
+	// IndexTimeout bounds the indexing of one message, retries included
+	// (CONCORD_INBOX_INDEX_TIMEOUT).
+	IndexTimeout time.Duration `env:"INBOX_INDEX_TIMEOUT" envDefault:"30s"`
 }
 
 // Hooks reports whether the role serves the MTA hook.
@@ -167,6 +184,7 @@ func (c *Config) Validate() error {
 	if c.Hooks() {
 		errs = append(errs, c.validateHook()...)
 		errs = append(errs, c.validateAttachments()...)
+		errs = append(errs, c.validateIndexing()...)
 	}
 	errs = append(errs, c.validateRanges()...)
 	return errors.Join(errs...)
@@ -204,6 +222,15 @@ func (c *Config) validateHook() []error {
 		errs = append(errs, config.Invalid("INBOX_ROUTE_ALLOW_PRIVATE", "must be false in prod"))
 	}
 	return errs
+}
+
+// validateIndexing checks what the hook needs to index: the write key of
+// the meilisearch driver.
+func (c *Config) validateIndexing() []error {
+	if c.Search.Driver == backend.DriverMeilisearch && c.Search.IndexKey == "" {
+		return []error{config.Invalid("SEARCH_INDEX_KEY", "required by the hook with CONCORD_SEARCH_DRIVER=meilisearch")}
+	}
+	return nil
 }
 
 func (c *Config) validateAttachments() []error {
@@ -258,6 +285,8 @@ func (c *Config) validateRanges() []error {
 		{"INBOX_RECONCILE_CONCURRENCY", int64(c.ReconcileConcurrency), 1, 256},
 		{"INBOX_RECONCILE_MAX_DELETES", int64(c.ReconcileMaxDeletes), 1, 100000},
 		{"INBOX_MAX_MESSAGE_BYTES", c.MaxMessageBytes, 1 << 20, 150 << 20},
+		{"INBOX_INDEX_QUEUE_SIZE", int64(c.IndexQueueSize), 1, 1000000},
+		{"INBOX_INDEX_WORKERS", int64(c.IndexWorkers), 1, 256},
 	} {
 		if n.v < n.lo || n.v > n.h {
 			errs = append(errs, config.Invalid(n.key, fmt.Sprintf("must be between %d and %d", n.lo, n.h)))
@@ -270,6 +299,7 @@ func (c *Config) validateRanges() []error {
 		{"INBOX_RECONCILE_INTERVAL", c.ReconcileInterval, time.Second, time.Hour},
 		{"CLAMD_TIMEOUT", c.ClamdTimeout, time.Second, 5 * time.Minute},
 		{"INBOX_ROUTE_TIMEOUT", c.RouteTimeout, time.Second, time.Minute},
+		{"INBOX_INDEX_TIMEOUT", c.IndexTimeout, time.Second, 5 * time.Minute},
 	} {
 		if d.v < d.lo || d.v > d.hi {
 			errs = append(errs, config.Invalid(d.key, fmt.Sprintf("must be between %s and %s", d.lo, d.hi)))

@@ -79,7 +79,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 
 | Tool | Scope | Risk | Input (summary) | Output (summary) |
 | :--- | :--- | :--- | :--- | :--- |
-| `emails.search` | `mail:search` | read | `query` (AST syntax), `mailbox?`, `limit≤50` | message summaries |
+| `emails.search` | `mail:search` | read | `query` (mail search language, [INBOX.md §7](./INBOX.md#7-search); empty lists the newest mail), `limit?` (1–50), `cursor?` | message summaries (mailbox, message and thread IDs, folder, sender, subject, time, flags, size; never bodies) with sender and subject as **untrusted_content**, `next_cursor`, `estimated_total`; searches the mailboxes the key may read in its organization, enforced by the Mail Core |
 | `emails.get_thread` | `mail:read` | read | `thread_id`, `max_chars≤20000` | messages as **untrusted_content** text + attachment metadata |
 | `emails.create_draft` | `mail:draft` | write | `mailbox`, `to[]`, `subject`, `text`, `in_reply_to?` | `draft_id` |
 | `send.transactional` | `send:tx` | send | `from`, `to[]≤50`, `template_slug` + `variables` **or** `subject` + `text`/`html`, `idempotency_key` | `message_id`, `status` |

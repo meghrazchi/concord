@@ -1,6 +1,6 @@
 # Runbook: Mail Search Slow or Failing
 
-**Severity:** P2/P3 · **Alerts:** `ConcordSearchSlow`, `ConcordSearchFailing`, `ConcordSearchIndexingFailing`, `ConcordSearchIndexBacklog`
+**Severity:** P2/P3 · **Alerts:** `ConcordSearchSlow`, `ConcordSearchFailing`, `ConcordSearchIndexingFailing`, `ConcordSearchIndexBacklog`, `ConcordInboxSearchDocumentsDropped`
 
 How search works: [INBOX.md §7](../INBOX.md#7-search) and [ADR-006](../adr/ADR-006-fulltext-search-meilisearch-and-ast-filters.md). Queries are parsed in Go (`internal/search/query`), run in Meilisearch with a per-search tenant token, and fed by the micro-batching indexer (`internal/search/indexer`).
 
@@ -9,7 +9,8 @@ How search works: [INBOX.md §7](../INBOX.md#7-search) and [ADR-006](../adr/ADR-
 - `ConcordSearchSlow`: `concord_search_query_duration_seconds` p99 above 45 ms (the Phase 4 objective).
 - `ConcordSearchFailing`: searches end `unavailable` (Meilisearch unreachable, 5xx, 429, timeout), `rejected` (401/403: a key revoked, rotated or missing an action) or `error`.
 - `ConcordSearchIndexingFailing`: `concord_search_index_flushes_total{outcome="failed"}` grows for `upsert` or `delete`.
-- `ConcordSearchIndexBacklog`: `concord_search_index_queue_depth` stays near the queue size; inbound hook consumers block on submission.
+- `ConcordSearchIndexBacklog`: `concord_search_index_queue_depth` stays near the queue size; the hook's own queue (`CONCORD_INBOX_INDEX_QUEUE_SIZE`) fills behind it.
+- `ConcordInboxSearchDocumentsDropped`: `concord_inbox_search_documents_total{outcome="dropped"}` grows: the hook's indexing queue was full and delivered messages were left out of the index. `outcome="failed"` counts messages the backend refused or could not take through every retry.
 
 ## Impact
 
@@ -20,7 +21,7 @@ Webmail, API and MCP search are slow or return errors. New mail is not searchabl
 1. Check the Meilisearch pods (readiness, restarts, memory, disk). A full disk stops indexing first.
 2. A deploy of Meilisearch, of the index settings (`EnsureSettings` after a change of filterable attributes reindexes everything) or of the keys in the last hour: roll it back through Git.
 3. For `rejected`: confirm the index key and the search key named by `CONCORD_SEARCH_SEARCH_KEY_UID` still exist and carry their actions (index key: `documents.*`, `indexes.create`, `indexes.get`, `settings.*`, `tasks.get`; search key: `search`), limited to the index.
-4. For a backlog: scale the indexing service out; the queue is per replica and writes are idempotent.
+4. For a backlog or dropped documents: scale the hook (`concord-inbox`) out; the queues are per replica and writes are idempotent. Messages dropped or failed meanwhile stay delivered but are not searchable through the API until they are indexed again (`concordctl search reindex`, not built yet); IMAP `SEARCH` still finds them.
 
 ## Diagnosis
 

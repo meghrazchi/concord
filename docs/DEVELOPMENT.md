@@ -266,18 +266,21 @@ Secret-bearing variables (`AWS_SECRET_ACCESS_KEY`, `CONCORD_DATABASE_URL`, `CONC
 
 `concord-api --role=edge` runs the edge role instead of the API ([API.md §10](./API.md#10-public-edge-endpoints)): the public one-click unsubscribe and MTA-STS policy hosts. It reads `CONCORD_CORE_URL`, `CONCORD_EDGE_TOKEN` (the core's value, required), `CONCORD_UNSUBSCRIBE_BASE_URL` (the core's value; its host serves `/u/{token}`, empty serves MTA-STS only), `CONCORD_TRUSTED_PROXIES` (required when `CONCORD_ENV=prod`), `CONCORD_VALKEY_URL` with `CONCORD_VALKEY_POOL_SIZE`, `_TIMEOUT` and `_DIAL_TIMEOUT` (the core's rules and defaults; required when `CONCORD_ENV=prod`: every replica counts the per-address limit there, under `rl:edge:ip:<hash>`, so a client gets one limit rather than one per replica; when Valkey fails each replica falls back to its own limiter and counts it in `concord_edge_ratelimit_fallback_total`; empty limits per replica only) and the base variables; `CONCORD_SERVICE_NAME` defaults to `concord-edge`. It routes by `Host`, so locally use `curl -H 'Host: mta-sts.acme.test' localhost:8080/.well-known/mta-sts.txt`. The local stack does not run it yet.
 
-Mail search (`internal/search`, [INBOX.md §7](./INBOX.md#7-search)) is configured by the services that index (`concord-inbox`) or search (`concord-api`, `concord-mcp`) through `backend.Config`:
+Mail search (`internal/search`, [INBOX.md §7](./INBOX.md#7-search)) is configured by the services that index (`concord-inbox`) or search (`concord-core`, which serves `SearchMail` to `concord-api` and the tool transports) through `backend.Config`:
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
-| `CONCORD_SEARCH_DRIVER` | `memory` | `memory` (per process; not allowed with `CONCORD_ENV=prod`) or `meilisearch` |
+| `CONCORD_SEARCH_DRIVER` | `memory` | `memory` (per process, so the core never sees what `concord-inbox` indexed; not allowed with `CONCORD_ENV=prod`), `meilisearch`, or `none` (search off: `concord-inbox` indexes nothing and `SearchMail` answers `UNAVAILABLE`; what the Helm charts set until Meilisearch and its keys exist) |
 | `CONCORD_SEARCH_URL` | empty | Meilisearch base URL, for example `http://meilisearch:7700`. Required with `meilisearch` |
 | `CONCORD_SEARCH_INDEX` | `messages` | Index UID |
-| `CONCORD_SEARCH_INDEX_KEY` | empty | Indexing services only: an API key limited to the index with `documents.*`, `indexes.create`, `indexes.get`, `settings.*`, `tasks.get` |
-| `CONCORD_SEARCH_SEARCH_KEY`, `CONCORD_SEARCH_SEARCH_KEY_UID` | empty | Searching services only: the value and UID of a key limited to the index with `search`. It only signs per-search tenant tokens and is never sent. The master key is never given to a Concord service |
+| `CONCORD_SEARCH_INDEX_KEY` | empty | `concord-inbox` only (required there with `meilisearch`): an API key limited to the index with `documents.*`, `indexes.create`, `indexes.get`, `settings.*`, `tasks.get` |
+| `CONCORD_SEARCH_SEARCH_KEY`, `CONCORD_SEARCH_SEARCH_KEY_UID` | empty | `concord-core` only (required there with `meilisearch`): the value and UID of a key limited to the index with `search`. It only signs per-search tenant tokens and is never sent. The master key is never given to a Concord service |
 | `CONCORD_SEARCH_TOKEN_TTL` | `1m` | Tenant token lifetime (1s to 1h) |
 | `CONCORD_SEARCH_TIMEOUT`, `CONCORD_SEARCH_TASK_TIMEOUT` | `5s`, `30s` | Bound on one request, and on the wait for an indexing task (a write that outlasts it is retried; writes are idempotent) |
 | `CONCORD_SEARCH_BATCH_SIZE`, `CONCORD_SEARCH_BATCH_LATENCY`, `CONCORD_SEARCH_QUEUE_SIZE` | `500`, `250ms`, `4096` | Indexer micro-batches: flushed at this many operations or this long after the first; submissions block beyond the queue size |
+| `CONCORD_INBOX_INDEX_QUEUE_SIZE` | `1024` | `concord-inbox`: delivered messages waiting for the indexer. A full queue drops the message from the index (counted in `concord_inbox_search_documents_total{outcome="dropped"}`), never from delivery |
+| `CONCORD_INBOX_INDEX_WORKERS` | `4` | `concord-inbox`: concurrent submissions to the indexer (1 to 256) |
+| `CONCORD_INBOX_INDEX_TIMEOUT` | `30s` | `concord-inbox`: bound on indexing one message, the indexer's retries included (1s to 5m) |
 
 The local stack runs Meilisearch on `127.0.0.1:7700` with a public dev master key (see `deploy/compose/compose.yaml`); create the two scoped keys with it (`POST /keys`) for a service that uses the `meilisearch` driver.
 

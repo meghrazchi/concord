@@ -17,8 +17,8 @@ import "google/protobuf/timestamp.proto";
 // otherwise). Addresses are unique per domain across mailboxes, aliases
 // and the catch-all (ALREADY_EXISTS).
 //
-// Scopes: inbox:read for Get and List RPCs, inbox:write for the others.
-// A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
+// Scopes: inbox:read for Get and List RPCs, mail:search for SearchMail,
+// inbox:write for the others. A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
 service InboxService {
   // GetInboundSettings returns whether a domain receives mail.
   rpc GetInboundSettings(GetInboundSettingsRequest) returns (GetInboundSettingsResponse) {
@@ -74,6 +74,17 @@ service InboxService {
   }
   // DeleteInboundRoute deletes a route.
   rpc DeleteInboundRoute(DeleteInboundRouteRequest) returns (DeleteInboundRouteResponse) {}
+  // SearchMail searches the mail delivered to the caller's mailboxes
+  // (docs/INBOX.md section 7). The query is parsed and validated here;
+  // INVALID_ARGUMENT names the problem and its position. The search covers
+  // the caller's organization only, and only the active mailboxes the
+  // credential may read: a domain-bound credential reads its domain's, an
+  // OAuth user reads the mailboxes they own. Results are newest first (or by
+  // relevance for free text) and never include message bodies.
+  // UNAVAILABLE when the search backend is down (retry later).
+  rpc SearchMail(SearchMailRequest) returns (SearchMailResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // MailboxStatus is how far Stalwart has applied a mailbox.
@@ -553,4 +564,49 @@ message ResolveRecipientResponse {
   string domain_id = 3;
   // Set for ROUTE.
   RouteTarget route = 4;
+  // The mailbox the mail is delivered to ("mbx_..."), set for
+  // RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
+  // indexes the message for search under it.
+  string mailbox_id = 5;
+}
+
+// SearchMailRequest is one mail search.
+message SearchMailRequest {
+  // The query in the mail search language (at most 1024 bytes); empty
+  // matches every readable message.
+  string query = 1;
+  // Page size (default 25, at most 100) and the cursor of the previous page.
+  // Paging reaches at most the first 1000 results; refine the query to go
+  // deeper. A cursor is only valid for the same query.
+  PageRequest page = 2;
+}
+
+// SearchMailResponse is one page of hits.
+message SearchMailResponse {
+  // Matching messages.
+  repeated MailHit hits = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+  // The search engine's estimate of all matches (at most 1000).
+  int32 estimated_total = 3;
+}
+
+// MailHit is a matching message: its reference and what a result list
+// shows. The body is never returned.
+message MailHit {
+  // The mailbox ("mbx_...") and the message's ID within it.
+  string mailbox_id = 1;
+  string message_id = 2;
+  // The conversation, when known.
+  string thread_id = 3;
+  // The folder role ("inbox", "sent", ...); empty without a role.
+  string folder = 4;
+  string from_name = 5;
+  string from_address = 6;
+  string subject = 7;
+  google.protobuf.Timestamp receive_time = 8;
+  bool unread = 9;
+  bool starred = 10;
+  bool has_attachment = 11;
+  int64 size_bytes = 12;
 }

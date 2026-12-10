@@ -175,3 +175,20 @@ func (c *Core) CreateAlias(_ context.Context, req *connect.Request[corev1.Create
 	c.Aliases[domain.GetId()] = append([]*corev1.Alias{a}, c.Aliases[domain.GetId()]...)
 	return connect.NewResponse(&corev1.CreateAliasResponse{Alias: proto.CloneOf(a)}), nil
 }
+
+// SearchMail implements InboxService (mail:search): it returns MailHits,
+// paged, and records the query.
+func (c *Core) SearchMail(_ context.Context, req *connect.Request[corev1.SearchMailRequest]) (*connect.Response[corev1.SearchMailResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "mail:search"); err != nil {
+		return nil, err
+	}
+	c.SearchQueries = append(c.SearchQueries, req.Msg.GetQuery())
+	items, page, err := pageOf(c.MailHits, req.Msg.GetPage())
+	if err != nil {
+		return nil, err
+	}
+	total := int32(len(c.MailHits)) //nolint:gosec // a test fixture is small
+	return connect.NewResponse(&corev1.SearchMailResponse{Hits: items, Page: page, EstimatedTotal: total}), nil
+}

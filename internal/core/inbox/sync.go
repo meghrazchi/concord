@@ -147,6 +147,9 @@ type Resolution struct {
 	// OrgID and DomainID are set unless Kind is RecipientUnknown.
 	OrgID    model.OrgID
 	DomainID model.DomainID
+	// MailboxID is the mailbox of a RecipientMailbox (the base mailbox of
+	// a subaddress); empty for the other kinds.
+	MailboxID model.MailboxID
 	// Route is set for RecipientRoute.
 	Route *RouteTarget
 }
@@ -201,9 +204,9 @@ func parseRecipient(raw string) (local, dom string, ok bool) {
 // resolveLocal resolves a local part of an inbound-enabled domain.
 func (s *Service) resolveLocal(ctx context.Context, domain model.Domain, local string) (Resolution, error) {
 	found := Resolution{OrgID: domain.OrgID, DomainID: domain.ID}
-	kind, err := s.exact(ctx, domain, local)
+	kind, mailboxID, err := s.exact(ctx, domain, local)
 	if err != nil || kind != RecipientUnknown {
-		found.Kind = kind
+		found.Kind, found.MailboxID = kind, mailboxID
 		return found, err
 	}
 	route, err := s.route(ctx, domain, local)
@@ -215,8 +218,8 @@ func (s *Service) resolveLocal(ctx context.Context, domain model.Domain, local s
 		return found, nil
 	}
 	if base, _, sub := strings.Cut(local, "+"); sub && base != "" {
-		if kind, err = s.exact(ctx, domain, strings.TrimSuffix(base, ".")); err != nil || kind != RecipientUnknown {
-			found.Kind = kind
+		if kind, mailboxID, err = s.exact(ctx, domain, strings.TrimSuffix(base, ".")); err != nil || kind != RecipientUnknown {
+			found.Kind, found.MailboxID = kind, mailboxID
 			return found, err
 		}
 	}
@@ -232,25 +235,26 @@ func (s *Service) resolveLocal(ctx context.Context, domain model.Domain, local s
 	}
 }
 
-// exact resolves a local part to an active mailbox or an alias.
-func (s *Service) exact(ctx context.Context, d model.Domain, local string) (RecipientKind, error) {
+// exact resolves a local part to an active mailbox (returned with its ID)
+// or an alias.
+func (s *Service) exact(ctx context.Context, d model.Domain, local string) (RecipientKind, model.MailboxID, error) {
 	m, err := s.d.Inbox.GetMailboxByLocalPart(ctx, d.OrgID, d.ID, local)
 	switch {
 	case err == nil && m.Active:
-		return RecipientMailbox, nil
+		return RecipientMailbox, m.ID, nil
 	case err == nil:
-		return RecipientUnknown, nil // an inactive mailbox receives nothing
+		return RecipientUnknown, "", nil // an inactive mailbox receives nothing
 	case !errors.Is(err, model.ErrNotFound):
-		return RecipientUnknown, fmt.Errorf("inbox: resolve: %w", err)
+		return RecipientUnknown, "", fmt.Errorf("inbox: resolve: %w", err)
 	}
 	_, err = s.d.Inbox.GetAliasByLocalPart(ctx, d.OrgID, d.ID, local)
 	switch {
 	case err == nil:
-		return RecipientAlias, nil
+		return RecipientAlias, "", nil
 	case errors.Is(err, model.ErrNotFound):
-		return RecipientUnknown, nil
+		return RecipientUnknown, "", nil
 	default:
-		return RecipientUnknown, fmt.Errorf("inbox: resolve: %w", err)
+		return RecipientUnknown, "", fmt.Errorf("inbox: resolve: %w", err)
 	}
 }
 

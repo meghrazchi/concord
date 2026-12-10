@@ -40,6 +40,7 @@ type InboxUseCases interface {
 	ListDomainAliases(ctx context.Context, orgID, domainID string, page model.PageRequest) (model.Page[inbox.AliasView], bool, error)
 	ReportMailboxStatus(ctx context.Context, orgID, mailboxID string, r model.MailboxStatusReport) (bool, error)
 	ResolveRecipient(ctx context.Context, address string) (inbox.Resolution, error)
+	SearchMail(ctx context.Context, p model.Principal, in inbox.MailSearchInput) (inbox.MailSearchResult, error)
 }
 
 // InboxHandler implements InboxServiceHandler (tenant) and
@@ -430,7 +431,9 @@ func (h *InboxHandler) ResolveRecipient(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	out := &corev1.ResolveRecipientResponse{Kind: recipientKinds[res.Kind], OrgId: string(res.OrgID), DomainId: string(res.DomainID)}
+	out := &corev1.ResolveRecipientResponse{
+		Kind: recipientKinds[res.Kind], OrgId: string(res.OrgID), DomainId: string(res.DomainID), MailboxId: string(res.MailboxID),
+	}
 	if res.Route != nil {
 		out.Route = &corev1.RouteTarget{
 			RouteId: string(res.Route.ID), WebhookUrl: res.Route.WebhookURL, SigningSecret: res.Route.Secret,
@@ -438,4 +441,30 @@ func (h *InboxHandler) ResolveRecipient(ctx context.Context, req *connect.Reques
 		}
 	}
 	return connect.NewResponse(out), nil
+}
+
+// SearchMail implements InboxServiceHandler.
+func (h *InboxHandler) SearchMail(ctx context.Context, req *connect.Request[corev1.SearchMailRequest]) (*connect.Response[corev1.SearchMailResponse], error) {
+	const proc = corev1connect.InboxServiceSearchMailProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeMailSearch)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	result, err := h.uc.SearchMail(ctx, p, inbox.MailSearchInput{Query: req.Msg.GetQuery(), Page: identPageRequest(req.Msg.GetPage())})
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	hits := make([]*corev1.MailHit, len(result.Hits))
+	for i := range result.Hits {
+		hit := &result.Hits[i]
+		hits[i] = &corev1.MailHit{
+			MailboxId: hit.MailboxID, MessageId: hit.MessageID, ThreadId: hit.ThreadID, Folder: hit.Folder,
+			FromName: hit.FromName, FromAddress: hit.FromAddress, Subject: hit.Subject,
+			ReceiveTime: timestamppb.New(hit.ReceivedAt), Unread: hit.Unread, Starred: hit.Starred,
+			HasAttachment: hit.HasAttachment, SizeBytes: hit.SizeBytes,
+		}
+	}
+	return connect.NewResponse(&corev1.SearchMailResponse{
+		Hits: hits, Page: identPageResponse(result.NextCursor), EstimatedTotal: int32(result.EstimatedTotal), //nolint:gosec // bounded by search.MaxWindow
+	}), nil
 }

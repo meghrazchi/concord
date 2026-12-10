@@ -275,3 +275,75 @@ func TestInboxCoreErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchMailEndpoint(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+
+	recorder := do(t, api, reqSpec{method: "GET", path: "/v1/mail/search?q=from%3Abo+hello&limit=2"})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	req := core.last().msg.(*corev1.SearchMailRequest)
+	assert.Equal(t, "from:bo hello", req.GetQuery())
+	assert.Equal(t, int32(2), req.GetPage().GetPageSize())
+	assert.Equal(t, "Bearer "+testKey, core.last().auth, "the credential is the caller's; the core derives the scope")
+	body := decode(t, recorder)
+	assert.Equal(t, "cursor-2", body["next_cursor"])
+	assert.InDelta(t, 3, body["estimated_total"], 0)
+	hits := body["data"].([]any)
+	require.Len(t, hits, 2)
+	hit := hits[0].(map[string]any)
+	assert.Equal(t, "mbx_1", hit["mailbox_id"])
+	assert.Equal(t, "hello", hit["subject"])
+	assert.Equal(t, "2026-01-02T03:04:05Z", hit["received_at"])
+	assert.Nil(t, hit["thread_id"])
+	assert.NotContains(t, hit, "text", "bodies are never returned")
+
+	recorder = do(t, api, reqSpec{method: "GET", path: "/v1/mail/search?q=from%3Abo+hello&limit=2&cursor=cursor-2"})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "cursor-2", core.last().msg.(*corev1.SearchMailRequest).GetPage().GetPageToken())
+	body = decode(t, recorder)
+	assert.Nil(t, body["next_cursor"], "the last page has no cursor")
+	assert.Len(t, body["data"], 1)
+}
+
+func TestSearchMailInvalidQueryIsAProblem(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	core.setFail(reason.NewError(reason.InvalidArgument, "invalid query: unknown field \"foo\" (at byte 0)", map[string]string{"field": "query"}))
+	recorder := do(t, api, reqSpec{method: "GET", path: "/v1/mail/search?q=foo%3Abar"})
+	require.Equal(t, 400, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "application/problem+json", recorder.Header().Get("Content-Type"))
+	problem := decode(t, recorder)
+	assert.Equal(t, "INVALID_ARGUMENT", problem["reason"])
+	assert.Equal(t, "query", problem["field"])
+	assert.Contains(t, problem["detail"], "unknown field")
+}
+
+func TestSearchMailBackendDownIsUnavailable(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	core.setFail(reason.Errorf(reason.Unavailable, ""))
+	recorder := do(t, api, reqSpec{method: "GET", path: "/v1/mail/search?q=a"})
+	assert.Equal(t, 503, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "UNAVAILABLE", decode(t, recorder)["reason"])
+}
+
+func TestSearchMailRejectsBadParameters(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	for name, path := range map[string]string{
+		"limit too large":    "/v1/mail/search?limit=101",
+		"limit not a number": "/v1/mail/search?limit=x",
+		"query too long":     "/v1/mail/search?q=" + strings.Repeat("a", 4097),
+		"cursor too long":    "/v1/mail/search?cursor=" + strings.Repeat("a", 5000),
+	} {
+		recorder := do(t, api, reqSpec{method: "GET", path: path})
+		assert.Equal(t, 400, recorder.Code, name)
+		assert.Equal(t, "INVALID_ARGUMENT", decode(t, recorder)["reason"], name)
+	}
+	assert.Zero(t, core.callCount(), "bad input never reaches the core")
+
+	recorder := do(t, api, reqSpec{method: "GET", path: "/v1/mail/search", noAuth: true})
+	assert.Equal(t, 401, recorder.Code)
+	assert.Zero(t, core.callCount())
+}
