@@ -1,0 +1,1 @@
+- When an authorization request is refused but may go back to the client, the console now redirects only to the redirect URI the core matched against the client's registration, never to the `redirect_uri` the browser sent. The code-scanning gate (`open-alerts`) now also runs on pull requests, so an open alert blocks the merge instead of failing develop afterwards.

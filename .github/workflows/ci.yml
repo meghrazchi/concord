@@ -103,6 +103,8 @@ jobs:
         run: scripts/check-timing-budgets.sh
       - name: tests never drop a signal (non-blocking sends)
         run: scripts/check-test-handshakes.sh
+      - name: NATS subscriptions are flushed before use
+        run: scripts/check-nats-subscribe-flush.sh
       - name: tests never dial a closed server's port
         run: scripts/check-dead-server-tests.sh
       - name: every referenced path exists (workflows, Makefile, coverage, compose)

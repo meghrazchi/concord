@@ -110,13 +110,15 @@ jobs:
 
   # A pull request's code-scanning check reports only alerts on the lines it
   # changes, so findings whose source and sink came in different pull
-  # requests reach develop unseen. After every analysis of develop and main,
-  # an open code alert (CodeQL, Trivy) of medium severity or above fails the
-  # run: fix it, or dismiss it in the Security tab with the reason written
-  # down. Scorecard alerts rate repository settings, not code, and are
-  # reported by the weekly scorecard job.
+  # requests reach develop unseen. After every analysis (a pull request's
+  # merge ref, develop, main, nightly), an open code alert (CodeQL, Trivy)
+  # of medium severity or above fails the run: fix it, or dismiss it in the
+  # Security tab with the reason written down. On pull requests it blocks
+  # the merge; it once ran only after the push, and a CodeQL alert failed
+  # every develop push of a day while the pull requests looked green.
+  # Scorecard alerts rate repository settings, not code, and are reported by
+  # the weekly scorecard job.
   open-alerts:
-    if: github.event_name == 'push' || github.event_name == 'schedule'
     needs: [codeql, trivy]
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -132,6 +132,9 @@ fi
 if touches '_test\.go$|^scripts/check-test-handshakes\.sh$'; then
   step "tests never drop a signal (non-blocking sends)" "$root/scripts/check-test-handshakes.sh"
 fi
+if touches '\.go$|^scripts/check-nats-subscribe-flush\.sh$'; then
+  step "NATS subscriptions are flushed before use" "$root/scripts/check-nats-subscribe-flush.sh"
+fi
 if touches '_test\.go$|^scripts/check-dead-server-tests\.sh$'; then
   step "tests never dial a closed server's port" "$root/scripts/check-dead-server-tests.sh"
 fi

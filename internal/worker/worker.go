@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/nats-io/nats.go"
@@ -152,6 +153,10 @@ func newMetrics(meter metric.Meter) (metrics, error) {
 	return instruments, nil
 }
 
+// doorbellFlushTimeout bounds the wait for the server to confirm the
+// doorbell subscription in Start.
+const doorbellFlushTimeout = 5 * time.Second
+
 // Start subscribes the transactional doorbell and starts the lanes. It
 // returns at once; Shutdown stops them.
 func (w *Worker) Start(ctx context.Context) error {
@@ -176,6 +181,17 @@ func (w *Worker) Start(ctx context.Context) error {
 			return fmt.Errorf("worker: doorbell: %w", err)
 		}
 		w.sub = sub
+		// Subscribe returns before the server has the subscription. Wait
+		// for it (a round trip) before the lanes start: an entry published
+		// earlier is then found by the lane's first scan, a later one rings
+		// the doorbell. Without this an entry published in between waited
+		// for the next scan (TestCappedOrganizationDoesNotStallTheLane).
+		flushCtx, cancelFlush := context.WithTimeout(ctx, doorbellFlushTimeout)
+		err = w.nc.FlushWithContext(flushCtx)
+		cancelFlush()
+		if err != nil {
+			return fmt.Errorf("worker: doorbell: %w", err)
+		}
 	}
 	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
 	callCtx, callCancel := context.WithCancel(context.WithoutCancel(ctx))

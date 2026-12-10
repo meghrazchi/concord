@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,10 @@ const (
 	// MetaRedirect is "true" when the adapter may send the error to the
 	// client's redirect URI (the client and redirect URI were verified).
 	MetaRedirect = "redirect"
+	// MetaRedirectURI is the verified redirect URI a redirectable refusal
+	// goes to. The adapter redirects there and never to the redirect_uri
+	// of the request it received.
+	MetaRedirectURI = "redirect_uri"
 )
 
 // Grant types.
@@ -95,6 +100,18 @@ func oauthError(code, desc string, redirect bool) error {
 		Reason: reasonCode, Message: desc,
 		Metadata: map[string]string{MetaError: code, MetaRedirect: strconv.FormatBool(redirect)},
 	}
+}
+
+// withRedirectURI adds the verified redirect URI to err when it is a
+// redirectable OAuth refusal; every method that verified the URI defers it.
+func withRedirectURI(err error, redirectURI string) error {
+	var rej *model.RejectionError
+	if err == nil || !errors.As(err, &rej) || rej.Metadata[MetaRedirect] != "true" {
+		return err
+	}
+	metadata := maps.Clone(rej.Metadata)
+	metadata[MetaRedirectURI] = redirectURI
+	return &model.RejectionError{Reason: rej.Reason, Message: rej.Message, Metadata: metadata}
 }
 
 func invalidRedirect(desc string) error {
