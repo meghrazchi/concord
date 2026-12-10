@@ -75,6 +75,12 @@ env:
   # CONCORD_S3_TIMEOUT: 30s
   # CONCORD_S3_MAX_ATTEMPTS: "3"
 
+  # Virus scan of imported mail (MailScanService, docs/MAILBOX_IMPORT.md):
+  # scans per minute per mailbox and per organization. 0 or unset takes the
+  # defaults shown.
+  # CONCORD_IMPORT_SCAN_MAILBOX_PER_MINUTE: "600"
+  # CONCORD_IMPORT_SCAN_ORG_PER_MINUTE: "3000"
+
   # Content lint and the optional spam scorer (docs/DELIVERABILITY.md,
   # policy v2). 0 or unset takes the defaults shown.
   # CONCORD_CONTENT_WARN_SCORE: "3"
