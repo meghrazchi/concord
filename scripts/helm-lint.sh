@@ -52,6 +52,12 @@ same() { # same <what> <a> <b>, inside the environment loop
 
 yq() { "$tool" yq "$@"; }
 conform() { # conform <label> <file>
+  # A whole number that went through a template as a float renders in
+  # scientific notation (26214400 as 2.62144e+07), which a config parser or
+  # an environment variable reads as text: pass such values through `int`.
+  if grep -En '(^|[^A-Za-z0-9_.+-])[0-9]+(\.[0-9]+)?e\+[0-9]+([^A-Za-z0-9_]|$)' "$2" >"$work/float.out"; then
+    fail "a number renders in scientific notation (pipe it through int in the template): $1"; head -5 "$work/float.out" >&2
+  fi
   "$tool" kubeconform -strict -kubernetes-version "$k8s_version" \
     -schema-location default -schema-location "$crd_catalog" \
     -cache "$work/schemas" "$2" >"$work/kc.out" 2>&1 ||

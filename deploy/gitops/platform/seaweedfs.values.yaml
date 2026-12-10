@@ -43,5 +43,12 @@ filer:
       - name: concord-tempo
         anonymousRead: false
         ttl: 21d
+      # Stalwart's message blobs (identity stalwart, limited to this bucket;
+      # keys concord/shared/stalwart s3_access_key and s3_secret_key; the
+      # read-only identity of the off-site copy is stalwart-backup). No TTL:
+      # a mailbox keeps its mail until the user or retention deletes it, and
+      # Stalwart owns the deletion.
+      - name: stalwart-blobs
+        anonymousRead: false
 s3:
   tlsSecret: seaweedfs-s3-tls

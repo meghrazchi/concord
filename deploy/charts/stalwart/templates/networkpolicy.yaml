@@ -1,0 +1,120 @@
+{{- $np := .Values.networkPolicy -}}
+{{- $p := .Values.ports -}}
+{{- if $np.enabled }}
+# Ingress: the mail ports from anywhere (senders and mail clients); JMAP only
+# from the webmail proxy; the management API only from the reconciler; the
+# metrics port only from the scraper. Egress: cluster DNS, the hook
+# (concord-inbox), the relay (concord-smtp:{{ .Values.relay.port }}), PostgreSQL
+# and S3, and nothing else: Stalwart never delivers to the internet, outbound
+# mail goes through concord-smtp and KumoMTA.
+#
+# Stalwart runs with hostNetwork. Cilium selects such pods only with its host
+# firewall, so this policy states the intent for the pods' peers; the ports on
+# the nodes' public addresses are closed by the Hetzner firewall in
+# deploy/infra (modules/firewall: 25, 465, 587, 993 and 995 only), and the
+# management and metrics listeners bind to the private address alone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "stalwart.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "stalwart.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock: {cidr: 0.0.0.0/0}
+        - ipBlock: {cidr: "::/0"}
+      ports:
+        - {port: {{ $p.smtp }}, protocol: TCP}
+        - {port: {{ $p.imaps }}, protocol: TCP}
+        - {port: {{ $p.pop3s }}, protocol: TCP}
+    {{- with $np.jmapClients }}
+    - from:
+        {{- range . }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .app | quote }}
+        {{- end }}
+      ports:
+        - {port: {{ $p.https }}, protocol: TCP}
+    {{- end }}
+    - from:
+        {{- range $np.managementClients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .app | quote }}
+        {{- end }}
+        {{- range $np.managementPeers }}
+        - ipBlock: {cidr: {{ .cidr | quote }}}
+        {{- end }}
+      ports:
+        - {port: {{ $p.management }}, protocol: TCP}
+    - from:
+        {{- range $np.metricsClients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .app | quote }}
+        {{- end }}
+      ports:
+        - {port: {{ $p.metrics }}, protocol: TCP}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.egress.inbox.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $np.egress.inbox.app | quote }}
+      ports:
+        - {port: {{ $np.egress.inbox.port }}, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.egress.relay.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $np.egress.relay.app | quote }}
+      ports:
+        - {port: {{ $np.egress.relay.port }}, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.egress.postgres.namespace | quote }}
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ $np.egress.postgres.clusterLabel | quote }}
+      ports:
+        - {port: {{ $np.egress.postgres.port }}, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.egress.s3.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $np.egress.s3.app | quote }}
+      ports:
+        - {port: {{ $np.egress.s3.port }}, protocol: TCP}
+{{- end }}

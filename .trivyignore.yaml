@@ -28,3 +28,32 @@ misconfigurations:
       The Hetzner cloud controller manager and CSI driver run in kube-system
       and read their API token from a Secret there; the ExternalSecret
       'hcloud' must therefore target kube-system.
+  - id: KSV-0009
+    paths: ["deploy/charts/stalwart/templates/statefulset.yaml"]
+    statement: >-
+      Stalwart runs with hostNetwork on the mail pool, as ADR-017 and
+      docs/DEPLOYMENT.md section 7 prescribe: it must see real client
+      addresses and answer on the mail nodes' own addresses (the MX records
+      name them). The pods sit on tainted mail nodes only, in the concord-mail
+      namespace, where the Kyverno policy disallow-privileged allows hostNetwork
+      and nothing else (no privileged containers, host PID or IPC, hostPath).
+  - id: KSV-0012
+    paths: ["deploy/charts/stalwart/templates/statefulset.yaml"]
+    statement: >-
+      Stalwart binds ports below 1024 (25, 993, 995, 443) on the host network.
+      Kubernetes grants no ambient capabilities to a non-root user, so it runs
+      as root with every capability dropped except NET_BIND_SERVICE, a
+      read-only root filesystem and no privilege escalation (the compose
+      stack runs it the same way). The relay TLS proxy beside it runs as
+      nobody.
+  - id: KSV-0022
+    paths: ["deploy/charts/stalwart/templates/statefulset.yaml"]
+    statement: >-
+      NET_BIND_SERVICE only, to bind the privileged mail ports; see KSV-0012.
+  - id: KSV-01010
+    paths: ["deploy/charts/stalwart/templates/configmap.yaml"]
+    statement: >-
+      False positive on key names: config.toml holds no secret. Every
+      credential in it is a reference (%{env:NAME}%, %{file:PATH}%) that
+      Stalwart resolves from the container environment and mounted files,
+      which come from OpenBao through external-secrets.

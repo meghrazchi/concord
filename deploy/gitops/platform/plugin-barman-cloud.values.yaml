@@ -1,0 +1,12 @@
+# The CloudNativePG Barman Cloud plugin: the WAL archive and base backups of
+# stalwart-db (and any later cluster) to an S3 bucket, restored with the
+# same plugin (docs/runbooks/stalwart-mx.md, "Restore"). It runs in the
+# operator's namespace and mTLS-authenticates to the instance sidecars with
+# certificates from cert-manager (a namespaced self-signed issuer of its own).
+replicaCount: 2
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

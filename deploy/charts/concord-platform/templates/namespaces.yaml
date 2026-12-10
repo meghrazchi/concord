@@ -46,3 +46,27 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-options: Delete=false
 {{- end }}
+{{- with .Values.mailNamespace }}
+---
+# The mail pool's namespace (Stalwart, later KumoMTA). Its pods use
+# hostNetwork, which the "baseline" and "restricted" Pod Security Standards
+# forbid, so it cannot enforce more than "privileged"; it audits and warns
+# against "baseline" so anything else that falls short shows up. The Kyverno
+# policy disallow-privileged covers it (hostNetwork only; no privileged
+# containers, host PID or IPC, or hostPath volumes), and the mesh does not
+# enrol it (the pods sit on the nodes' own network).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ . }}
+  labels:
+    app.kubernetes.io/part-of: concord
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/warn-version: latest
+    concord.io/trust-internal-ca: "true"
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+{{- end }}

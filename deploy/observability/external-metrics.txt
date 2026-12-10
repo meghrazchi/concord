@@ -17,3 +17,5 @@ kumomta_                 # KumoMTA built-in metrics
 go_                      # Go runtime collector registered by internal/platform/telemetry
 process_                 # process collector registered by internal/platform/telemetry
 target_info              # OpenTelemetry Prometheus exporter resource info
+stalwart_                # Stalwart's own Prometheus endpoint (../scrape PodMonitor stalwart)
+kubelet_                 # kubelet volume statistics

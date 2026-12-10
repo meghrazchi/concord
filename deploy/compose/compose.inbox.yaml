@@ -45,6 +45,7 @@ services:
     volumes:
       - ./stalwart/config.toml:/opt/stalwart-mail/etc/config.toml:ro
       - stalwartdata:/opt/stalwart-mail/data
+      - stalwartarc:/etc/stalwart-arc:ro
     ports:
       - "127.0.0.1:2525:25"     # MX (inbound SMTP)
       - "127.0.0.1:9930:993"    # IMAPS
@@ -55,8 +56,20 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       stalwart-bucket: {condition: service_completed_successfully}
+      stalwart-arc-key: {condition: service_completed_successfully}
       concord-inbox: {condition: service_started}
     restart: unless-stopped
+
+  # One-shot: a throwaway Ed25519 key for Stalwart's ARC seals (idempotent;
+  # nothing is committed, and nothing publishes its public half).
+  stalwart-arc-key:
+    image: alpine/openssl:3.5.4
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - test -f /arc/private.pem || { openssl genpkey -algorithm ed25519 -out /arc/private.pem && chmod 0444 /arc/private.pem; }
+    volumes:
+      - stalwartarc:/arc
+    restart: "no"
 
   # One-shot: creates Stalwart's blob bucket and the inbound attachment
   # bucket (idempotent), then exits.
@@ -135,4 +148,5 @@ services:
 
 volumes:
   stalwartdata:
+  stalwartarc:
   clamavdb:

@@ -148,7 +148,9 @@ One Hetzner network zone (`eu-central`) across its three locations, with an encr
 | System | What is protected | Method | RPO | RTO | Restore test |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | PostgreSQL (tenant DB, Stalwart DB) | Everything | CloudNativePG: synchronous standby in another zone + continuous WAL archive and daily base backup to off-site object storage | 0 in-region; ≤ 5 min off-site | < 10 s failover; < 30 min PITR | Weekly automated PITR into a scratch cluster, with row-count and checksum assertions |
+| PostgreSQL, Stalwart (`stalwart-db`, its own CloudNativePG cluster) | Mailbox metadata, full-text index, lookups | Same method, through the Barman Cloud plugin to the bucket `<cluster>-stalwart-db` (`deploy/infra`), kept 35 days; configured in `deploy/gitops/platform/stalwart-db.values.yaml`. Alerts `StalwartDatabaseBackupStale`, `StalwartDatabaseWALArchiveBacklog` | 0 in-region; ≈ 5 min off-site | < 10 s failover; < 30 min PITR | Manual drill (below) until the weekly PITR job exists for every database |
 | SeaweedFS (raw mail, attachments; `CONCORD_BLOB_DRIVER=s3`) | All blobs (client-side encrypted; useless without the KEKs, which are backed up with OpenBao) | Replication `010` across zones + continuous async replication to the off-site bucket (versioned, object-lock 30 days) | ≤ 15 min off-site | < 1 h to serve from off-site | Monthly: restore a random sample of 1,000 objects and verify SHA-256 |
+| SeaweedFS, Stalwart blobs (bucket `stalwart-blobs`) | Message content of mailboxes | A CronJob copies new objects every 15 minutes to `<cluster>-blobs/stalwart-blobs/` (versioned, 30-day object lock; the job never deletes there), `deploy/charts/stalwart` `blobBackup`. Alerts `StalwartBlobBackupStale`, `StalwartBlobBackupJobFailing` | ≤ 15 min off-site | < 1 h to serve from off-site | Weekly CronJob: every object older than an hour exists off-site, and a random sample of 1,000 is downloaded from the copy and compared byte for byte (`StalwartBlobRestoreTestStale` after 30 days) |
 | NATS JetStream | In-flight messages | R=3 file storage across zones; not backed up off-site (messages are transient; the outbox and the ledger allow replay) | 0 in-region | < 1 min leader election | Nightly chaos test |
 | Valkey | Rate-limit and idempotency state | Replica + AOF `everysec`; not backed up off-site (rebuildable; see idempotency rule in [PLAN.md §3](../PLAN.md#schema-rules-that-apply-to-every-table)) | ≤ 1 s | < 3 s failover | Nightly chaos test |
 | Meilisearch | Search index | Not backed up; rebuilt from Stalwart by `concord-inbox reindex` ([runbook](./runbooks/search.md#rebuild-the-index)) | n/a | Search degraded until reindex (≈ 1 h per 10M messages); mail unaffected | Monthly reindex in staging |
@@ -164,6 +166,24 @@ Rules:
 - Backups are encrypted with a key that the production cluster can write with but not read with (separate restore role).
 - GDPR erasure reaches backups by expiry: backups older than 35 days are deleted, so erased data is gone from every copy within 35 days ([COMPLIANCE.md §2](./COMPLIANCE.md#2-data-subject-rights)).
 - **Region loss** (all of `eu-central`, or the Hetzner account): MX records carry a secondary MX at the second provider that accepts and queues mail (store-and-forward only) so inbound mail is deferred, not bounced, while the primary region is rebuilt. Sending resumes once the rebuild completes; SMTP and API clients receive retryable errors in the meantime.
+
+### Restore drill
+
+The drill proves a restore from the off-site copies, not from the live system, and is run in staging at least every 30 days (a backup not restored in 30 days counts as missing). Each system has its procedure in a runbook; the drill runs them against a scratch target and records the result in `drills/YYYY-MM-DD-<name>.md`.
+
+| Part | Procedure | Pass condition |
+| :--- | :--- | :--- |
+| Tenant PostgreSQL | [postgres-failover.md](./runbooks/postgres-failover.md), point-in-time restore into a scratch cluster | Row counts and checksums match at the restore point |
+| Stalwart PostgreSQL | [stalwart-mx.md](./runbooks/stalwart-mx.md#restore) steps 1 to 2 into a scratch `stalwart-db` cluster of another name | The database opens; principals, mailboxes and message index counts match the source at the restore point |
+| Stalwart blobs | The `stalwart-blob-restore-test` CronJob (weekly, automatic), plus [stalwart-mx.md](./runbooks/stalwart-mx.md#restore) step 3 into a scratch bucket | The job finishes with no differences; a sampled message of the restored database opens from the restored bucket |
+| Together | Point a scratch Stalwart at the restored database and bucket, then run `concord-inbox reindex` for one test organization | A test mailbox lists its messages and a message body is readable; search finds it after the reindex |
+| Platform | [region-loss.md](./runbooks/region-loss.md) (twice a year, whole region) | Within the RTO |
+
+Automated today: the blob copy and its weekly restore test, and the age alerts of both backups. Not automated yet: the scratch-cluster restores of either PostgreSQL (the `concord_backup_last_verified_seconds` signal of the rules above does not exist; no alert covers the 30-day limit for a database restore), and the combined restore. [PLAN.md](../PLAN.md) keeps those open.
+
+### Stalwart secrets
+
+All under OpenBao `concord/shared/stalwart` (read by external-secrets into `concord-mail`, and for the database owner into `concord-data`): `db_user`, `db_password`, `admin_secret`, `hook_secret`, `s3_access_key`, `s3_secret_key` (the `stalwart` identity of SeaweedFS, limited to `stalwart-blobs`, defined in `concord/data/seaweedfs` `s3_config`), `s3_backup_access_key`, `s3_backup_secret_key` (a read-only identity for the blob copy; only when `blobBackup` is on), `metrics_secret` (also read by the scraper) and `arc_private_key` ([ARC key](./runbooks/stalwart-mx.md#arc-key)). Off-site credentials: `concord/data/stalwart-backup` `access_key_id`, `secret_access_key`, a key that can write and read but not delete. The relay's client certificate needs no secret: cert-manager issues it from the internal CA (`stalwart-relay-client-tls`). Rotation: change the value in OpenBao, then bump `externalSecrets.secretsRevision` in `deploy/gitops/envs/<env>/stalwart.values.yaml` and roll one node at a time; `db_password` must also be set in the database (the owner secret `stalwart-db-credentials` follows OpenBao, CloudNativePG applies it).
 
 ### Object storage (message content)
 

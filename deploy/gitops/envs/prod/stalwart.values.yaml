@@ -1,0 +1,25 @@
+# Stalwart in production, ready for when it is enabled (apps.yaml
+# enabled.stalwart, together with stalwart-db, plugin-barman-cloud and
+# concord-inbox; the checklist is docs/INBOX.md, "Enabling Stalwart"). One
+# pod per mail node (mx1 and mx2).
+config:
+  hostname: mx1.concord.example
+  arc:
+    domain: concord.example
+
+publicTls:
+  enabled: true
+  dnsNames:
+    - mx1.concord.example
+    - mx2.concord.example
+    - imap.concord.example
+    - pop.concord.example
+
+# The bucket of deploy/infra (module blobs), under the prefix stalwart-blobs.
+blobBackup:
+  enabled: true
+  destination:
+    endpoint: https://fsn1.your-objectstorage.com
+    region: fsn1
+    bucket: concord-prod-blobs
+    prefix: stalwart-blobs

@@ -89,3 +89,15 @@ module "blobs" {
   noncurrent_days  = 35
   object_lock_days = 30
 }
+
+# Stalwart's blob bucket is copied under the prefix stalwart-blobs/ of the
+# bucket above (deploy/charts/stalwart blobBackup). Its PostgreSQL database
+# has a bucket of its own: CloudNativePG's WAL archive and base backups
+# (deploy/gitops/platform/stalwart-db.values.yaml). Versioned, with replaced
+# and deleted versions kept 35 days, the erasure horizon of
+# docs/COMPLIANCE.md; barman's retention policy (35d) deletes the rest.
+module "stalwart_db_backups" {
+  source          = "../../modules/object-storage"
+  name            = "${var.cluster}-stalwart-db"
+  noncurrent_days = 35
+}
