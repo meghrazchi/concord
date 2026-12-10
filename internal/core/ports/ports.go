@@ -854,6 +854,27 @@ type Dispatcher interface {
 	Dispatch(ctx context.Context, orgID model.OrgID, id model.MessageID, stream model.Stream) error
 }
 
+// CredentialInvalidationBus carries cache invalidations between the Mail
+// Core replicas (ADR-013; docs/THREAT_MODEL.md has the revocation latency): a replica
+// that changes what an authenticated principal may do publishes it, and every
+// replica (the publisher included) evicts the matching cache entries. The
+// messages carry opaque IDs only. It is best effort by design: the cache TTL
+// bounds what a lost message costs, and Subscribe reports when messages may
+// have been missed so the subscriber can drop its cache.
+type CredentialInvalidationBus interface {
+	// Publish sends inv to every subscriber. Errors: ErrInvalid for an
+	// invalid message; ErrUnavailable when the bus cannot take it.
+	Publish(ctx context.Context, inv model.CredentialInvalidation) error
+	// Subscribe delivers every invalidation to handle until the returned
+	// Closer is closed. It returns only once the subscription is active
+	// (messages published afterwards reach handle). onHealth(true) reports
+	// the subscription is live; onHealth(false) reports it dropped and
+	// onHealth(true) again that it is back, in which case messages may have
+	// been lost in between. Callbacks run on the driver's goroutines and
+	// must not block. Errors: ErrUnavailable.
+	Subscribe(ctx context.Context, handle func(model.CredentialInvalidation), onHealth func(healthy bool)) (io.Closer, error)
+}
+
 // KeyManager envelope-encrypts secrets at rest (DKIM keys, provider tokens,
 // webhook secrets) with AES-256-GCM data keys under a KMS/OpenBao key
 // encryption key. Associated data binds a ciphertext to its owner, for
