@@ -637,7 +637,7 @@ type InboxStore interface {
 	GetMailboxByLocalPart(ctx context.Context, orgID model.OrgID, domainID model.DomainID, localPart string) (model.Mailbox, error)
 	// ListMailboxes lists a domain's mailboxes, newest first.
 	ListMailboxes(ctx context.Context, orgID model.OrgID, domainID model.DomainID, page model.PageRequest) (model.Page[model.Mailbox], error)
-	// UpdateMailbox replaces the quota, owner and active flag of a mailbox,
+	// UpdateMailbox replaces the quota, owner, active flag and retention of a mailbox,
 	// sets its status to provisioning (no reason) and UpdatedAt to
 	// m.UpdatedAt, and returns it. Other fields of m are ignored. Errors:
 	// ErrNotFound; ErrInvalid.
@@ -711,6 +711,29 @@ type InboxStore interface {
 	// mailbox. It carries the hashes the inbox reconciler gives the mail
 	// server.
 	ListActiveAppPasswords(ctx context.Context, orgID model.OrgID, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.AppPassword, error)
+
+	// CreateMailboxDataRequest stores a request to erase or export a
+	// mailbox's mail (model.CheckMailboxDataRequest), or returns the
+	// request of the same kind that is still pending for the mailbox
+	// unchanged, so a repeated request is one request. Errors: ErrNotFound
+	// when the mailbox is not orgID's or not on the request's domain;
+	// ErrInvalid.
+	CreateMailboxDataRequest(ctx context.Context, orgID model.OrgID, r model.MailboxDataRequest) (model.MailboxDataRequest, error)
+	// GetMailboxDataRequest returns a request of a mailbox. Errors:
+	// ErrNotFound.
+	GetMailboxDataRequest(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, id model.MailboxDataRequestID) (model.MailboxDataRequest, error)
+	// ListMailboxDataRequests lists a mailbox's requests, newest first.
+	ListMailboxDataRequests(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, page model.PageRequest) (model.Page[model.MailboxDataRequest], error)
+	// ListDomainMailboxDataWork returns the requests of a domain that
+	// concord-inbox has to act on, oldest first, at most limit: the pending
+	// ones and the completed exports whose ExpiresAt is not after now.
+	ListDomainMailboxDataWork(ctx context.Context, orgID model.OrgID, domainID model.DomainID, now time.Time, limit int) ([]model.MailboxDataRequest, error)
+	// CompleteMailboxDataRequest records the outcome of a request
+	// (model.CheckMailboxDataResult) at the given time and reports whether
+	// it did: a pending request becomes completed or failed, a completed
+	// export becomes expired (its link is dropped), and a request in any
+	// other state is left alone (false). Errors: ErrNotFound; ErrInvalid.
+	CompleteMailboxDataRequest(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, id model.MailboxDataRequestID, r model.MailboxDataResult, at time.Time) (bool, error)
 }
 
 // Stores groups every store port. A driver usually implements all of them

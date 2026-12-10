@@ -430,6 +430,8 @@ type UpdateMailboxInput struct {
 	Active *bool
 	// OwnerUserID is the new owner ("" clears it).
 	OwnerUserID *string
+	// RetentionDays is the new retention in days (0 keeps mail).
+	RetentionDays *int
 	// IdempotencyKey makes retries return the same result.
 	IdempotencyKey string
 }
@@ -486,14 +488,22 @@ type mailboxChange struct {
 	quota  *int64
 	owner  *model.UserID
 	active *bool
+	retain *int
 	hash   []string // the request-hash parts of the change
 }
 
 func newMailboxChange(in UpdateMailboxInput) (mailboxChange, error) {
-	if in.QuotaBytes == nil && in.Active == nil && in.OwnerUserID == nil {
-		return mailboxChange{}, model.Invalid("mailbox", "set at least one of quota_bytes, active and owner_user_id")
+	if in.QuotaBytes == nil && in.Active == nil && in.OwnerUserID == nil && in.RetentionDays == nil {
+		return mailboxChange{}, model.Invalid("mailbox", "set at least one of quota_bytes, active, owner_user_id and retention_days")
 	}
 	var change mailboxChange
+	if in.RetentionDays != nil {
+		if err := model.CheckRetentionDays(*in.RetentionDays); err != nil {
+			return mailboxChange{}, err //nolint:wrapcheck // a validation error
+		}
+		change.retain = in.RetentionDays
+		change.hash = append(change.hash, "r", strconv.Itoa(*in.RetentionDays))
+	}
 	if in.QuotaBytes != nil {
 		q, err := quota(*in.QuotaBytes)
 		if err != nil || *in.QuotaBytes == 0 {
@@ -528,6 +538,9 @@ func (ch mailboxChange) apply(mailbox *model.Mailbox, now time.Time) {
 	}
 	if ch.active != nil {
 		mailbox.Active = *ch.active
+	}
+	if ch.retain != nil {
+		mailbox.RetentionDays = *ch.retain
 	}
 	if !now.After(mailbox.UpdatedAt) {
 		now = mailbox.UpdatedAt.Add(time.Microsecond)

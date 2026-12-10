@@ -237,17 +237,35 @@ type IpWarmupDaily struct {
 }
 
 type Mailbox struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	DomainID      uuid.UUID
+	LocalPart     string
+	QuotaBytes    int64
+	OwnerUserID   *uuid.UUID
+	Active        bool
+	Status        string
+	StatusReason  *string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	RetentionDays int64
+}
+
+type MailboxDataRequest struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID
 	DomainID     uuid.UUID
-	LocalPart    string
-	QuotaBytes   int64
-	OwnerUserID  *uuid.UUID
-	Active       bool
+	MailboxID    uuid.UUID
+	Kind         string
 	Status       string
-	StatusReason *string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	RequestedBy  string
+	RequestedAt  time.Time
+	CompletedAt  *time.Time
+	MessageCount int64
+	SizeBytes    int64
+	DownloadUrl  *string
+	ExpiresAt    *time.Time
+	FailureCode  *string
 }
 
 type Message struct {

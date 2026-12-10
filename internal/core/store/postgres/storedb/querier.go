@@ -39,6 +39,9 @@ type Querier interface {
 	// Cross-tenant through the SECURITY DEFINER function (the dispatcher).
 	ClaimWebhookDeliveries(ctx context.Context, arg ClaimWebhookDeliveriesParams) ([]WebhookDelivery, error)
 	CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempotencyKeyParams) (int64, error)
+	// Moves a pending request to completed or failed; zero rows means it is
+	// not found or already finished.
+	CompleteMailboxDataRequest(ctx context.Context, arg CompleteMailboxDataRequestParams) (int64, error)
 	// Fenced by the claim: a dispatcher whose lease expired and whose delivery
 	// was claimed again (attempts moved on) or completed matches no row.
 	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
@@ -63,6 +66,10 @@ type Querier interface {
 	CreateInboundRoute(ctx context.Context, arg CreateInboundRouteParams) error
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) error
 	CreateMailbox(ctx context.Context, arg CreateMailboxParams) error
+	// Inserts only when the mailbox belongs to the tenant and the domain (a
+	// foreign-key check bypasses row-level security); zero rows means the
+	// mailbox is not found or a request of the kind is already pending.
+	CreateMailboxDataRequest(ctx context.Context, arg CreateMailboxDataRequestParams) (int64, error)
 	CreateMessage(ctx context.Context, arg CreateMessageParams) error
 	// OAuth 2.1 authorization server (ports.OAuthStore), reached by the identity
 	// pool as concord_identity. oauth_clients is a platform table; grants,
@@ -96,6 +103,9 @@ type Querier interface {
 	EnableTOTP(ctx context.Context, arg EnableTOTPParams) (int64, error)
 	EnableWebhookEndpoint(ctx context.Context, arg EnableWebhookEndpointParams) (WebhookEndpoint, error)
 	EnqueueOutbox(ctx context.Context, arg EnqueueOutboxParams) error
+	// Moves a completed export to expired and drops its link; zero rows means it
+	// is not found or not a completed export.
+	ExpireMailboxDataRequest(ctx context.Context, arg ExpireMailboxDataRequestParams) (int64, error)
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
 	GetAliasByLocalPart(ctx context.Context, arg GetAliasByLocalPartParams) (Alias, error)
@@ -113,6 +123,7 @@ type Querier interface {
 	GetInboundSettings(ctx context.Context, arg GetInboundSettingsParams) (InboundSetting, error)
 	GetMailbox(ctx context.Context, arg GetMailboxParams) (Mailbox, error)
 	GetMailboxByLocalPart(ctx context.Context, arg GetMailboxByLocalPartParams) (Mailbox, error)
+	GetMailboxDataRequest(ctx context.Context, arg GetMailboxDataRequestParams) (MailboxDataRequest, error)
 	GetMembership(ctx context.Context, arg GetMembershipParams) (GetMembershipRow, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error)
 	GetOAuthAccessToken(ctx context.Context, arg GetOAuthAccessTokenParams) (GetOAuthAccessTokenRow, error)
@@ -121,6 +132,7 @@ type Querier interface {
 	GetOAuthGrant(ctx context.Context, id uuid.UUID) (GetOAuthGrantRow, error)
 	GetOAuthTokenOwner(ctx context.Context, tokenHash []byte) (GetOAuthTokenOwnerRow, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error)
+	GetPendingMailboxDataRequest(ctx context.Context, arg GetPendingMailboxDataRequestParams) (MailboxDataRequest, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
 	GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
@@ -151,6 +163,10 @@ type Querier interface {
 	ListDMARCSources(ctx context.Context, arg ListDMARCSourcesParams) ([]ListDMARCSourcesRow, error)
 	ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([]ListDNSChecksRow, error)
 	ListDNSConnections(ctx context.Context, arg ListDNSConnectionsParams) ([]DnsProviderConnection, error)
+	// The requests concord-inbox has to act on: pending ones, and completed
+	// exports whose link has expired (the file is deleted and the request
+	// marked expired).
+	ListDomainMailboxDataWork(ctx context.Context, arg ListDomainMailboxDataWorkParams) ([]MailboxDataRequest, error)
 	ListDomains(ctx context.Context, arg ListDomainsParams) ([]Domain, error)
 	// The platform inventory through the SECURITY DEFINER function. Missing
 	// times are the epoch and a missing day is empty (the driver maps both to
@@ -163,6 +179,7 @@ type Querier interface {
 	ListInboundDomains(ctx context.Context, arg ListInboundDomainsParams) ([]ListInboundDomainsRow, error)
 	ListInboundRoutes(ctx context.Context, arg ListInboundRoutesParams) ([]InboundRoute, error)
 	ListInvitations(ctx context.Context, arg ListInvitationsParams) ([]OrgInvitation, error)
+	ListMailboxDataRequests(ctx context.Context, arg ListMailboxDataRequestsParams) ([]MailboxDataRequest, error)
 	ListMailboxes(ctx context.Context, arg ListMailboxesParams) ([]Mailbox, error)
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)

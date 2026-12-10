@@ -110,23 +110,24 @@ func (q *Queries) CreateInboundRoute(ctx context.Context, arg CreateInboundRoute
 
 const createMailbox = `-- name: CreateMailbox :exec
 INSERT INTO mailboxes (id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status,
-                       status_reason, created_at, updated_at)
+                       status_reason, created_at, updated_at, retention_days)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11)
+        $9, $10, $11, $12)
 `
 
 type CreateMailboxParams struct {
-	ID           uuid.UUID
-	OrgID        uuid.UUID
-	DomainID     uuid.UUID
-	LocalPart    string
-	QuotaBytes   int64
-	OwnerUserID  *uuid.UUID
-	Active       bool
-	Status       string
-	StatusReason *string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	DomainID      uuid.UUID
+	LocalPart     string
+	QuotaBytes    int64
+	OwnerUserID   *uuid.UUID
+	Active        bool
+	Status        string
+	StatusReason  *string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	RetentionDays int64
 }
 
 func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) error {
@@ -142,6 +143,7 @@ func (q *Queries) CreateMailbox(ctx context.Context, arg CreateMailboxParams) er
 		arg.StatusReason,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.RetentionDays,
 	)
 	return err
 }
@@ -282,7 +284,7 @@ func (q *Queries) GetInboundSettings(ctx context.Context, arg GetInboundSettings
 
 const getMailbox = `-- name: GetMailbox :one
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-       created_at, updated_at
+       created_at, updated_at, retention_days
 FROM mailboxes
 WHERE org_id = $1 AND domain_id = $2 AND id = $3
 `
@@ -308,13 +310,14 @@ func (q *Queries) GetMailbox(ctx context.Context, arg GetMailboxParams) (Mailbox
 		&i.StatusReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RetentionDays,
 	)
 	return i, err
 }
 
 const getMailboxByLocalPart = `-- name: GetMailboxByLocalPart :one
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-       created_at, updated_at
+       created_at, updated_at, retention_days
 FROM mailboxes
 WHERE org_id = $1 AND domain_id = $2 AND local_part = $3
 `
@@ -340,6 +343,7 @@ func (q *Queries) GetMailboxByLocalPart(ctx context.Context, arg GetMailboxByLoc
 		&i.StatusReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RetentionDays,
 	)
 	return i, err
 }
@@ -488,7 +492,7 @@ func (q *Queries) ListInboundRoutes(ctx context.Context, arg ListInboundRoutesPa
 
 const listMailboxes = `-- name: ListMailboxes :many
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-       created_at, updated_at
+       created_at, updated_at, retention_days
 FROM mailboxes
 WHERE org_id = $1 AND domain_id = $2
   AND (created_at, id) < ($3::timestamptz, $4::uuid)
@@ -531,6 +535,7 @@ func (q *Queries) ListMailboxes(ctx context.Context, arg ListMailboxesParams) ([
 			&i.StatusReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RetentionDays,
 		); err != nil {
 			return nil, err
 		}
@@ -640,19 +645,21 @@ func (q *Queries) SetMailboxStatus(ctx context.Context, arg SetMailboxStatusPara
 const updateMailbox = `-- name: UpdateMailbox :one
 UPDATE mailboxes
 SET quota_bytes = $1, owner_user_id = $2, active = $3,
-    status = 'provisioning', status_reason = NULL, updated_at = $4
-WHERE org_id = $5 AND id = $6
+    retention_days = $4,
+    status = 'provisioning', status_reason = NULL, updated_at = $5
+WHERE org_id = $6 AND id = $7
 RETURNING id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-          created_at, updated_at
+          created_at, updated_at, retention_days
 `
 
 type UpdateMailboxParams struct {
-	QuotaBytes  int64
-	OwnerUserID *uuid.UUID
-	Active      bool
-	UpdatedAt   time.Time
-	OrgID       uuid.UUID
-	ID          uuid.UUID
+	QuotaBytes    int64
+	OwnerUserID   *uuid.UUID
+	Active        bool
+	RetentionDays int64
+	UpdatedAt     time.Time
+	OrgID         uuid.UUID
+	ID            uuid.UUID
 }
 
 func (q *Queries) UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (Mailbox, error) {
@@ -660,6 +667,7 @@ func (q *Queries) UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (M
 		arg.QuotaBytes,
 		arg.OwnerUserID,
 		arg.Active,
+		arg.RetentionDays,
 		arg.UpdatedAt,
 		arg.OrgID,
 		arg.ID,
@@ -677,6 +685,7 @@ func (q *Queries) UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (M
 		&i.StatusReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RetentionDays,
 	)
 	return i, err
 }

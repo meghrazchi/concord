@@ -103,6 +103,10 @@ type Mailbox struct {
 	OwnerUserID UserID
 	// Active reports whether the mailbox receives mail and accepts logins.
 	Active bool
+	// RetentionDays is how many days mail is kept before concord-inbox
+	// deletes it from the mail server and the search index; 0 keeps mail
+	// until the user deletes it.
+	RetentionDays int
 	// Status is how far Stalwart has applied the mailbox.
 	Status MailboxStatus
 	// StatusReason is the failure code while Status is MailboxFailed.
@@ -302,6 +306,9 @@ func CheckMailbox(orgID OrgID, mailbox *Mailbox) error {
 		return Invalid("quota_bytes", "must be between 1 MiB and 1 TiB")
 	case mailbox.CreatedAt.IsZero() || mailbox.UpdatedAt.IsZero():
 		return Invalid("created_at", "created_at and updated_at must be set")
+	}
+	if err := CheckRetentionDays(mailbox.RetentionDays); err != nil {
+		return err
 	}
 	if err := checkMailboxStatus(mailbox.Status, mailbox.StatusReason); err != nil {
 		return err

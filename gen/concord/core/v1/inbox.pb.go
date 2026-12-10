@@ -80,6 +80,120 @@ func (MailboxStatus) EnumDescriptor() ([]byte, []int) {
 	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{0}
 }
 
+// MailboxDataRequestKind is what a request does to the mail of a mailbox.
+type MailboxDataRequestKind int32
+
+const (
+	// Not set.
+	MailboxDataRequestKind_MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED MailboxDataRequestKind = 0
+	// Delete every message from the mail server and the search index.
+	MailboxDataRequestKind_MAILBOX_DATA_REQUEST_KIND_ERASE MailboxDataRequestKind = 1
+	// Write every message into an mbox file with a time-limited download.
+	MailboxDataRequestKind_MAILBOX_DATA_REQUEST_KIND_EXPORT MailboxDataRequestKind = 2
+)
+
+// Enum value maps for MailboxDataRequestKind.
+var (
+	MailboxDataRequestKind_name = map[int32]string{
+		0: "MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED",
+		1: "MAILBOX_DATA_REQUEST_KIND_ERASE",
+		2: "MAILBOX_DATA_REQUEST_KIND_EXPORT",
+	}
+	MailboxDataRequestKind_value = map[string]int32{
+		"MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED": 0,
+		"MAILBOX_DATA_REQUEST_KIND_ERASE":       1,
+		"MAILBOX_DATA_REQUEST_KIND_EXPORT":      2,
+	}
+)
+
+func (x MailboxDataRequestKind) Enum() *MailboxDataRequestKind {
+	p := new(MailboxDataRequestKind)
+	*p = x
+	return p
+}
+
+func (x MailboxDataRequestKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MailboxDataRequestKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_inbox_proto_enumTypes[1].Descriptor()
+}
+
+func (MailboxDataRequestKind) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_inbox_proto_enumTypes[1]
+}
+
+func (x MailboxDataRequestKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MailboxDataRequestKind.Descriptor instead.
+func (MailboxDataRequestKind) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{1}
+}
+
+// MailboxDataRequestStatus is how far a request has been carried out.
+type MailboxDataRequestStatus int32
+
+const (
+	// Not set.
+	MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED MailboxDataRequestStatus = 0
+	// Waiting for concord-inbox.
+	MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_PENDING MailboxDataRequestStatus = 1
+	// Carried out; an export is downloadable until expire_time.
+	MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_COMPLETED MailboxDataRequestStatus = 2
+	// concord-inbox gave up; failure_code says why. Request again.
+	MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_FAILED MailboxDataRequestStatus = 3
+	// An export whose file was deleted after its link expired.
+	MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_EXPIRED MailboxDataRequestStatus = 4
+)
+
+// Enum value maps for MailboxDataRequestStatus.
+var (
+	MailboxDataRequestStatus_name = map[int32]string{
+		0: "MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED",
+		1: "MAILBOX_DATA_REQUEST_STATUS_PENDING",
+		2: "MAILBOX_DATA_REQUEST_STATUS_COMPLETED",
+		3: "MAILBOX_DATA_REQUEST_STATUS_FAILED",
+		4: "MAILBOX_DATA_REQUEST_STATUS_EXPIRED",
+	}
+	MailboxDataRequestStatus_value = map[string]int32{
+		"MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED": 0,
+		"MAILBOX_DATA_REQUEST_STATUS_PENDING":     1,
+		"MAILBOX_DATA_REQUEST_STATUS_COMPLETED":   2,
+		"MAILBOX_DATA_REQUEST_STATUS_FAILED":      3,
+		"MAILBOX_DATA_REQUEST_STATUS_EXPIRED":     4,
+	}
+)
+
+func (x MailboxDataRequestStatus) Enum() *MailboxDataRequestStatus {
+	p := new(MailboxDataRequestStatus)
+	*p = x
+	return p
+}
+
+func (x MailboxDataRequestStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MailboxDataRequestStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_inbox_proto_enumTypes[2].Descriptor()
+}
+
+func (MailboxDataRequestStatus) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_inbox_proto_enumTypes[2]
+}
+
+func (x MailboxDataRequestStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MailboxDataRequestStatus.Descriptor instead.
+func (MailboxDataRequestStatus) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{2}
+}
+
 // RecipientKind is what an inbound address delivers to.
 type RecipientKind int32
 
@@ -125,11 +239,11 @@ func (x RecipientKind) String() string {
 }
 
 func (RecipientKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_concord_core_v1_inbox_proto_enumTypes[1].Descriptor()
+	return file_concord_core_v1_inbox_proto_enumTypes[3].Descriptor()
 }
 
 func (RecipientKind) Type() protoreflect.EnumType {
-	return &file_concord_core_v1_inbox_proto_enumTypes[1]
+	return &file_concord_core_v1_inbox_proto_enumTypes[3]
 }
 
 func (x RecipientKind) Number() protoreflect.EnumNumber {
@@ -138,7 +252,7 @@ func (x RecipientKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RecipientKind.Descriptor instead.
 func (RecipientKind) EnumDescriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{1}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{3}
 }
 
 // InboundSettings is whether a domain receives mail.
@@ -239,7 +353,10 @@ type Mailbox struct {
 	// Creation time.
 	CreateTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
 	// Time of the last change.
-	UpdateTime    *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
+	UpdateTime *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
+	// Days mail is kept before concord-inbox deletes it; 0 keeps mail until
+	// the user deletes it.
+	RetentionDays int32 `protobuf:"varint,12,opt,name=retention_days,json=retentionDays,proto3" json:"retention_days,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -349,6 +466,13 @@ func (x *Mailbox) GetUpdateTime() *timestamppb.Timestamp {
 		return x.UpdateTime
 	}
 	return nil
+}
+
+func (x *Mailbox) GetRetentionDays() int32 {
+	if x != nil {
+		return x.RetentionDays
+	}
+	return 0
 }
 
 // Alias delivers one address to mailboxes.
@@ -994,6 +1118,499 @@ func (x *RevokeAppPasswordResponse) GetAppPassword() *AppPassword {
 	return nil
 }
 
+// MailboxDataRequest is a request to erase or export the mail of a mailbox.
+type MailboxDataRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Request ID ("mdr_...").
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Domain ID ("dom_...").
+	DomainId string `protobuf:"bytes,2,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
+	// Mailbox ID ("mbx_...").
+	MailboxId string                   `protobuf:"bytes,3,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
+	Kind      MailboxDataRequestKind   `protobuf:"varint,4,opt,name=kind,proto3,enum=concord.core.v1.MailboxDataRequestKind" json:"kind,omitempty"`
+	Status    MailboxDataRequestStatus `protobuf:"varint,5,opt,name=status,proto3,enum=concord.core.v1.MailboxDataRequestStatus" json:"status,omitempty"`
+	// When the request was made.
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// When it finished; unset while pending.
+	CompleteTime *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=complete_time,json=completeTime,proto3" json:"complete_time,omitempty"`
+	// Messages erased or exported.
+	MessageCount int64 `protobuf:"varint,8,opt,name=message_count,json=messageCount,proto3" json:"message_count,omitempty"`
+	// Size of the export file in bytes.
+	SizeBytes int64 `protobuf:"varint,9,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// Signed download link of a completed export until expire_time; empty
+	// otherwise. It is a bearer credential: do not log or share it.
+	DownloadUrl string `protobuf:"bytes,10,opt,name=download_url,json=downloadUrl,proto3" json:"download_url,omitempty"`
+	// When the download link stops working and the file is deleted.
+	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	// Stable failure code ("mailbox_missing", "export_failed"); empty unless
+	// status is FAILED.
+	FailureCode   string `protobuf:"bytes,12,opt,name=failure_code,json=failureCode,proto3" json:"failure_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailboxDataRequest) Reset() {
+	*x = MailboxDataRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailboxDataRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailboxDataRequest) ProtoMessage() {}
+
+func (x *MailboxDataRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailboxDataRequest.ProtoReflect.Descriptor instead.
+func (*MailboxDataRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *MailboxDataRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *MailboxDataRequest) GetDomainId() string {
+	if x != nil {
+		return x.DomainId
+	}
+	return ""
+}
+
+func (x *MailboxDataRequest) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
+func (x *MailboxDataRequest) GetKind() MailboxDataRequestKind {
+	if x != nil {
+		return x.Kind
+	}
+	return MailboxDataRequestKind_MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED
+}
+
+func (x *MailboxDataRequest) GetStatus() MailboxDataRequestStatus {
+	if x != nil {
+		return x.Status
+	}
+	return MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED
+}
+
+func (x *MailboxDataRequest) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *MailboxDataRequest) GetCompleteTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CompleteTime
+	}
+	return nil
+}
+
+func (x *MailboxDataRequest) GetMessageCount() int64 {
+	if x != nil {
+		return x.MessageCount
+	}
+	return 0
+}
+
+func (x *MailboxDataRequest) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *MailboxDataRequest) GetDownloadUrl() string {
+	if x != nil {
+		return x.DownloadUrl
+	}
+	return ""
+}
+
+func (x *MailboxDataRequest) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *MailboxDataRequest) GetFailureCode() string {
+	if x != nil {
+		return x.FailureCode
+	}
+	return ""
+}
+
+// CreateMailboxDataRequestRequest names the mailbox and what to do with its mail.
+type CreateMailboxDataRequestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Domain ID ("dom_...").
+	DomainId string `protobuf:"bytes,1,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
+	// Mailbox ID ("mbx_...").
+	MailboxId string `protobuf:"bytes,2,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
+	// Erase or export.
+	Kind MailboxDataRequestKind `protobuf:"varint,3,opt,name=kind,proto3,enum=concord.core.v1.MailboxDataRequestKind" json:"kind,omitempty"`
+	// Optional idempotency key (1-255 printable ASCII characters).
+	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CreateMailboxDataRequestRequest) Reset() {
+	*x = CreateMailboxDataRequestRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateMailboxDataRequestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateMailboxDataRequestRequest) ProtoMessage() {}
+
+func (x *CreateMailboxDataRequestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateMailboxDataRequestRequest.ProtoReflect.Descriptor instead.
+func (*CreateMailboxDataRequestRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *CreateMailboxDataRequestRequest) GetDomainId() string {
+	if x != nil {
+		return x.DomainId
+	}
+	return ""
+}
+
+func (x *CreateMailboxDataRequestRequest) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
+func (x *CreateMailboxDataRequestRequest) GetKind() MailboxDataRequestKind {
+	if x != nil {
+		return x.Kind
+	}
+	return MailboxDataRequestKind_MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED
+}
+
+func (x *CreateMailboxDataRequestRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+// CreateMailboxDataRequestResponse carries the pending request.
+type CreateMailboxDataRequestResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request.
+	Request       *MailboxDataRequest `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateMailboxDataRequestResponse) Reset() {
+	*x = CreateMailboxDataRequestResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateMailboxDataRequestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateMailboxDataRequestResponse) ProtoMessage() {}
+
+func (x *CreateMailboxDataRequestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateMailboxDataRequestResponse.ProtoReflect.Descriptor instead.
+func (*CreateMailboxDataRequestResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *CreateMailboxDataRequestResponse) GetRequest() *MailboxDataRequest {
+	if x != nil {
+		return x.Request
+	}
+	return nil
+}
+
+// GetMailboxDataRequestRequest names a request.
+type GetMailboxDataRequestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Domain ID ("dom_...").
+	DomainId string `protobuf:"bytes,1,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
+	// Mailbox ID ("mbx_...").
+	MailboxId string `protobuf:"bytes,2,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
+	// Request ID ("mdr_...").
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMailboxDataRequestRequest) Reset() {
+	*x = GetMailboxDataRequestRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMailboxDataRequestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMailboxDataRequestRequest) ProtoMessage() {}
+
+func (x *GetMailboxDataRequestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMailboxDataRequestRequest.ProtoReflect.Descriptor instead.
+func (*GetMailboxDataRequestRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *GetMailboxDataRequestRequest) GetDomainId() string {
+	if x != nil {
+		return x.DomainId
+	}
+	return ""
+}
+
+func (x *GetMailboxDataRequestRequest) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
+func (x *GetMailboxDataRequestRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// GetMailboxDataRequestResponse carries the request.
+type GetMailboxDataRequestResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request.
+	Request       *MailboxDataRequest `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetMailboxDataRequestResponse) Reset() {
+	*x = GetMailboxDataRequestResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetMailboxDataRequestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetMailboxDataRequestResponse) ProtoMessage() {}
+
+func (x *GetMailboxDataRequestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetMailboxDataRequestResponse.ProtoReflect.Descriptor instead.
+func (*GetMailboxDataRequestResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetMailboxDataRequestResponse) GetRequest() *MailboxDataRequest {
+	if x != nil {
+		return x.Request
+	}
+	return nil
+}
+
+// ListMailboxDataRequestsRequest names the mailbox.
+type ListMailboxDataRequestsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Domain ID ("dom_...").
+	DomainId string `protobuf:"bytes,1,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
+	// Mailbox ID ("mbx_...").
+	MailboxId string `protobuf:"bytes,2,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
+	// Page to return.
+	Page          *PageRequest `protobuf:"bytes,3,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMailboxDataRequestsRequest) Reset() {
+	*x = ListMailboxDataRequestsRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMailboxDataRequestsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMailboxDataRequestsRequest) ProtoMessage() {}
+
+func (x *ListMailboxDataRequestsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMailboxDataRequestsRequest.ProtoReflect.Descriptor instead.
+func (*ListMailboxDataRequestsRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ListMailboxDataRequestsRequest) GetDomainId() string {
+	if x != nil {
+		return x.DomainId
+	}
+	return ""
+}
+
+func (x *ListMailboxDataRequestsRequest) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
+func (x *ListMailboxDataRequestsRequest) GetPage() *PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
+// ListMailboxDataRequestsResponse is one page of requests.
+type ListMailboxDataRequestsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Requests, newest first.
+	Requests []*MailboxDataRequest `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	// Where the next page starts.
+	Page          *PageResponse `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListMailboxDataRequestsResponse) Reset() {
+	*x = ListMailboxDataRequestsResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListMailboxDataRequestsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListMailboxDataRequestsResponse) ProtoMessage() {}
+
+func (x *ListMailboxDataRequestsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListMailboxDataRequestsResponse.ProtoReflect.Descriptor instead.
+func (*ListMailboxDataRequestsResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ListMailboxDataRequestsResponse) GetRequests() []*MailboxDataRequest {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+func (x *ListMailboxDataRequestsResponse) GetPage() *PageResponse {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
 // GetInboundSettingsRequest names the domain.
 type GetInboundSettingsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1005,7 +1622,7 @@ type GetInboundSettingsRequest struct {
 
 func (x *GetInboundSettingsRequest) Reset() {
 	*x = GetInboundSettingsRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[11]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1017,7 +1634,7 @@ func (x *GetInboundSettingsRequest) String() string {
 func (*GetInboundSettingsRequest) ProtoMessage() {}
 
 func (x *GetInboundSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[11]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1030,7 +1647,7 @@ func (x *GetInboundSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInboundSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetInboundSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{11}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetInboundSettingsRequest) GetDomainId() string {
@@ -1051,7 +1668,7 @@ type GetInboundSettingsResponse struct {
 
 func (x *GetInboundSettingsResponse) Reset() {
 	*x = GetInboundSettingsResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[12]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1063,7 +1680,7 @@ func (x *GetInboundSettingsResponse) String() string {
 func (*GetInboundSettingsResponse) ProtoMessage() {}
 
 func (x *GetInboundSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[12]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1076,7 +1693,7 @@ func (x *GetInboundSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInboundSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetInboundSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{12}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetInboundSettingsResponse) GetSettings() *InboundSettings {
@@ -1101,7 +1718,7 @@ type UpdateInboundSettingsRequest struct {
 
 func (x *UpdateInboundSettingsRequest) Reset() {
 	*x = UpdateInboundSettingsRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[13]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1113,7 +1730,7 @@ func (x *UpdateInboundSettingsRequest) String() string {
 func (*UpdateInboundSettingsRequest) ProtoMessage() {}
 
 func (x *UpdateInboundSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[13]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1126,7 +1743,7 @@ func (x *UpdateInboundSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateInboundSettingsRequest.ProtoReflect.Descriptor instead.
 func (*UpdateInboundSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{13}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *UpdateInboundSettingsRequest) GetDomainId() string {
@@ -1161,7 +1778,7 @@ type UpdateInboundSettingsResponse struct {
 
 func (x *UpdateInboundSettingsResponse) Reset() {
 	*x = UpdateInboundSettingsResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[14]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1173,7 +1790,7 @@ func (x *UpdateInboundSettingsResponse) String() string {
 func (*UpdateInboundSettingsResponse) ProtoMessage() {}
 
 func (x *UpdateInboundSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[14]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1186,7 +1803,7 @@ func (x *UpdateInboundSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateInboundSettingsResponse.ProtoReflect.Descriptor instead.
 func (*UpdateInboundSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{14}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *UpdateInboundSettingsResponse) GetSettings() *InboundSettings {
@@ -1216,7 +1833,7 @@ type CreateMailboxRequest struct {
 
 func (x *CreateMailboxRequest) Reset() {
 	*x = CreateMailboxRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[15]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1228,7 +1845,7 @@ func (x *CreateMailboxRequest) String() string {
 func (*CreateMailboxRequest) ProtoMessage() {}
 
 func (x *CreateMailboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[15]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1241,7 +1858,7 @@ func (x *CreateMailboxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateMailboxRequest.ProtoReflect.Descriptor instead.
 func (*CreateMailboxRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{15}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CreateMailboxRequest) GetDomainId() string {
@@ -1290,7 +1907,7 @@ type CreateMailboxResponse struct {
 
 func (x *CreateMailboxResponse) Reset() {
 	*x = CreateMailboxResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[16]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1302,7 +1919,7 @@ func (x *CreateMailboxResponse) String() string {
 func (*CreateMailboxResponse) ProtoMessage() {}
 
 func (x *CreateMailboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[16]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1315,7 +1932,7 @@ func (x *CreateMailboxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateMailboxResponse.ProtoReflect.Descriptor instead.
 func (*CreateMailboxResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{16}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CreateMailboxResponse) GetMailbox() *Mailbox {
@@ -1338,7 +1955,7 @@ type GetMailboxRequest struct {
 
 func (x *GetMailboxRequest) Reset() {
 	*x = GetMailboxRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[17]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1350,7 +1967,7 @@ func (x *GetMailboxRequest) String() string {
 func (*GetMailboxRequest) ProtoMessage() {}
 
 func (x *GetMailboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[17]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1363,7 +1980,7 @@ func (x *GetMailboxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMailboxRequest.ProtoReflect.Descriptor instead.
 func (*GetMailboxRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{17}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetMailboxRequest) GetDomainId() string {
@@ -1391,7 +2008,7 @@ type GetMailboxResponse struct {
 
 func (x *GetMailboxResponse) Reset() {
 	*x = GetMailboxResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[18]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1403,7 +2020,7 @@ func (x *GetMailboxResponse) String() string {
 func (*GetMailboxResponse) ProtoMessage() {}
 
 func (x *GetMailboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[18]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1416,7 +2033,7 @@ func (x *GetMailboxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMailboxResponse.ProtoReflect.Descriptor instead.
 func (*GetMailboxResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{18}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetMailboxResponse) GetMailbox() *Mailbox {
@@ -1439,7 +2056,7 @@ type ListMailboxesRequest struct {
 
 func (x *ListMailboxesRequest) Reset() {
 	*x = ListMailboxesRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[19]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1451,7 +2068,7 @@ func (x *ListMailboxesRequest) String() string {
 func (*ListMailboxesRequest) ProtoMessage() {}
 
 func (x *ListMailboxesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[19]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1464,7 +2081,7 @@ func (x *ListMailboxesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMailboxesRequest.ProtoReflect.Descriptor instead.
 func (*ListMailboxesRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{19}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListMailboxesRequest) GetDomainId() string {
@@ -1494,7 +2111,7 @@ type ListMailboxesResponse struct {
 
 func (x *ListMailboxesResponse) Reset() {
 	*x = ListMailboxesResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[20]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1506,7 +2123,7 @@ func (x *ListMailboxesResponse) String() string {
 func (*ListMailboxesResponse) ProtoMessage() {}
 
 func (x *ListMailboxesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[20]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1519,7 +2136,7 @@ func (x *ListMailboxesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMailboxesResponse.ProtoReflect.Descriptor instead.
 func (*ListMailboxesResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{20}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListMailboxesResponse) GetMailboxes() []*Mailbox {
@@ -1551,13 +2168,16 @@ type UpdateMailboxRequest struct {
 	OwnerUserId *string `protobuf:"bytes,5,opt,name=owner_user_id,json=ownerUserId,proto3,oneof" json:"owner_user_id,omitempty"`
 	// Optional idempotency key (1-255 printable ASCII characters).
 	IdempotencyKey string `protobuf:"bytes,6,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// New retention in days (0 keeps mail, at most 3650). Mail older than this
+	// is deleted from the mail server and the search index by concord-inbox.
+	RetentionDays *int32 `protobuf:"varint,7,opt,name=retention_days,json=retentionDays,proto3,oneof" json:"retention_days,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateMailboxRequest) Reset() {
 	*x = UpdateMailboxRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[21]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1569,7 +2189,7 @@ func (x *UpdateMailboxRequest) String() string {
 func (*UpdateMailboxRequest) ProtoMessage() {}
 
 func (x *UpdateMailboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[21]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1582,7 +2202,7 @@ func (x *UpdateMailboxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMailboxRequest.ProtoReflect.Descriptor instead.
 func (*UpdateMailboxRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{21}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UpdateMailboxRequest) GetDomainId() string {
@@ -1627,6 +2247,13 @@ func (x *UpdateMailboxRequest) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *UpdateMailboxRequest) GetRetentionDays() int32 {
+	if x != nil && x.RetentionDays != nil {
+		return *x.RetentionDays
+	}
+	return 0
+}
+
 // UpdateMailboxResponse carries the changed mailbox.
 type UpdateMailboxResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1638,7 +2265,7 @@ type UpdateMailboxResponse struct {
 
 func (x *UpdateMailboxResponse) Reset() {
 	*x = UpdateMailboxResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[22]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1650,7 +2277,7 @@ func (x *UpdateMailboxResponse) String() string {
 func (*UpdateMailboxResponse) ProtoMessage() {}
 
 func (x *UpdateMailboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[22]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1663,7 +2290,7 @@ func (x *UpdateMailboxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateMailboxResponse.ProtoReflect.Descriptor instead.
 func (*UpdateMailboxResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{22}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *UpdateMailboxResponse) GetMailbox() *Mailbox {
@@ -1688,7 +2315,7 @@ type DeleteMailboxRequest struct {
 
 func (x *DeleteMailboxRequest) Reset() {
 	*x = DeleteMailboxRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[23]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1700,7 +2327,7 @@ func (x *DeleteMailboxRequest) String() string {
 func (*DeleteMailboxRequest) ProtoMessage() {}
 
 func (x *DeleteMailboxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[23]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1713,7 +2340,7 @@ func (x *DeleteMailboxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMailboxRequest.ProtoReflect.Descriptor instead.
 func (*DeleteMailboxRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{23}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *DeleteMailboxRequest) GetDomainId() string {
@@ -1746,7 +2373,7 @@ type DeleteMailboxResponse struct {
 
 func (x *DeleteMailboxResponse) Reset() {
 	*x = DeleteMailboxResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[24]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1758,7 +2385,7 @@ func (x *DeleteMailboxResponse) String() string {
 func (*DeleteMailboxResponse) ProtoMessage() {}
 
 func (x *DeleteMailboxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[24]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1771,7 +2398,7 @@ func (x *DeleteMailboxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMailboxResponse.ProtoReflect.Descriptor instead.
 func (*DeleteMailboxResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{24}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{31}
 }
 
 // CreateAliasRequest describes an alias.
@@ -1791,7 +2418,7 @@ type CreateAliasRequest struct {
 
 func (x *CreateAliasRequest) Reset() {
 	*x = CreateAliasRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[25]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1803,7 +2430,7 @@ func (x *CreateAliasRequest) String() string {
 func (*CreateAliasRequest) ProtoMessage() {}
 
 func (x *CreateAliasRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[25]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1816,7 +2443,7 @@ func (x *CreateAliasRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAliasRequest.ProtoReflect.Descriptor instead.
 func (*CreateAliasRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{25}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CreateAliasRequest) GetDomainId() string {
@@ -1858,7 +2485,7 @@ type CreateAliasResponse struct {
 
 func (x *CreateAliasResponse) Reset() {
 	*x = CreateAliasResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[26]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1870,7 +2497,7 @@ func (x *CreateAliasResponse) String() string {
 func (*CreateAliasResponse) ProtoMessage() {}
 
 func (x *CreateAliasResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[26]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1883,7 +2510,7 @@ func (x *CreateAliasResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAliasResponse.ProtoReflect.Descriptor instead.
 func (*CreateAliasResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{26}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CreateAliasResponse) GetAlias() *Alias {
@@ -1906,7 +2533,7 @@ type ListAliasesRequest struct {
 
 func (x *ListAliasesRequest) Reset() {
 	*x = ListAliasesRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[27]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1918,7 +2545,7 @@ func (x *ListAliasesRequest) String() string {
 func (*ListAliasesRequest) ProtoMessage() {}
 
 func (x *ListAliasesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[27]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1931,7 +2558,7 @@ func (x *ListAliasesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAliasesRequest.ProtoReflect.Descriptor instead.
 func (*ListAliasesRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{27}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListAliasesRequest) GetDomainId() string {
@@ -1961,7 +2588,7 @@ type ListAliasesResponse struct {
 
 func (x *ListAliasesResponse) Reset() {
 	*x = ListAliasesResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[28]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1973,7 +2600,7 @@ func (x *ListAliasesResponse) String() string {
 func (*ListAliasesResponse) ProtoMessage() {}
 
 func (x *ListAliasesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[28]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1986,7 +2613,7 @@ func (x *ListAliasesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAliasesResponse.ProtoReflect.Descriptor instead.
 func (*ListAliasesResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{28}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListAliasesResponse) GetAliases() []*Alias {
@@ -2018,7 +2645,7 @@ type DeleteAliasRequest struct {
 
 func (x *DeleteAliasRequest) Reset() {
 	*x = DeleteAliasRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[29]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2030,7 +2657,7 @@ func (x *DeleteAliasRequest) String() string {
 func (*DeleteAliasRequest) ProtoMessage() {}
 
 func (x *DeleteAliasRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[29]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2043,7 +2670,7 @@ func (x *DeleteAliasRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAliasRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAliasRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{29}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *DeleteAliasRequest) GetDomainId() string {
@@ -2076,7 +2703,7 @@ type DeleteAliasResponse struct {
 
 func (x *DeleteAliasResponse) Reset() {
 	*x = DeleteAliasResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[30]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2088,7 +2715,7 @@ func (x *DeleteAliasResponse) String() string {
 func (*DeleteAliasResponse) ProtoMessage() {}
 
 func (x *DeleteAliasResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[30]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2101,7 +2728,7 @@ func (x *DeleteAliasResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAliasResponse.ProtoReflect.Descriptor instead.
 func (*DeleteAliasResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{30}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{37}
 }
 
 // CreateInboundRouteRequest describes a route.
@@ -2124,7 +2751,7 @@ type CreateInboundRouteRequest struct {
 
 func (x *CreateInboundRouteRequest) Reset() {
 	*x = CreateInboundRouteRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[31]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2136,7 +2763,7 @@ func (x *CreateInboundRouteRequest) String() string {
 func (*CreateInboundRouteRequest) ProtoMessage() {}
 
 func (x *CreateInboundRouteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[31]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2149,7 +2776,7 @@ func (x *CreateInboundRouteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateInboundRouteRequest.ProtoReflect.Descriptor instead.
 func (*CreateInboundRouteRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{31}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *CreateInboundRouteRequest) GetDomainId() string {
@@ -2200,7 +2827,7 @@ type CreateInboundRouteResponse struct {
 
 func (x *CreateInboundRouteResponse) Reset() {
 	*x = CreateInboundRouteResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[32]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2212,7 +2839,7 @@ func (x *CreateInboundRouteResponse) String() string {
 func (*CreateInboundRouteResponse) ProtoMessage() {}
 
 func (x *CreateInboundRouteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[32]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2225,7 +2852,7 @@ func (x *CreateInboundRouteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateInboundRouteResponse.ProtoReflect.Descriptor instead.
 func (*CreateInboundRouteResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{32}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CreateInboundRouteResponse) GetRoute() *InboundRoute {
@@ -2255,7 +2882,7 @@ type GetInboundRouteRequest struct {
 
 func (x *GetInboundRouteRequest) Reset() {
 	*x = GetInboundRouteRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[33]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2267,7 +2894,7 @@ func (x *GetInboundRouteRequest) String() string {
 func (*GetInboundRouteRequest) ProtoMessage() {}
 
 func (x *GetInboundRouteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[33]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2280,7 +2907,7 @@ func (x *GetInboundRouteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInboundRouteRequest.ProtoReflect.Descriptor instead.
 func (*GetInboundRouteRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{33}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *GetInboundRouteRequest) GetDomainId() string {
@@ -2308,7 +2935,7 @@ type GetInboundRouteResponse struct {
 
 func (x *GetInboundRouteResponse) Reset() {
 	*x = GetInboundRouteResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[34]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2320,7 +2947,7 @@ func (x *GetInboundRouteResponse) String() string {
 func (*GetInboundRouteResponse) ProtoMessage() {}
 
 func (x *GetInboundRouteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[34]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2333,7 +2960,7 @@ func (x *GetInboundRouteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInboundRouteResponse.ProtoReflect.Descriptor instead.
 func (*GetInboundRouteResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{34}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetInboundRouteResponse) GetRoute() *InboundRoute {
@@ -2356,7 +2983,7 @@ type ListInboundRoutesRequest struct {
 
 func (x *ListInboundRoutesRequest) Reset() {
 	*x = ListInboundRoutesRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[35]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2368,7 +2995,7 @@ func (x *ListInboundRoutesRequest) String() string {
 func (*ListInboundRoutesRequest) ProtoMessage() {}
 
 func (x *ListInboundRoutesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[35]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2381,7 +3008,7 @@ func (x *ListInboundRoutesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInboundRoutesRequest.ProtoReflect.Descriptor instead.
 func (*ListInboundRoutesRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{35}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ListInboundRoutesRequest) GetDomainId() string {
@@ -2411,7 +3038,7 @@ type ListInboundRoutesResponse struct {
 
 func (x *ListInboundRoutesResponse) Reset() {
 	*x = ListInboundRoutesResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[36]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2423,7 +3050,7 @@ func (x *ListInboundRoutesResponse) String() string {
 func (*ListInboundRoutesResponse) ProtoMessage() {}
 
 func (x *ListInboundRoutesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[36]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2436,7 +3063,7 @@ func (x *ListInboundRoutesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInboundRoutesResponse.ProtoReflect.Descriptor instead.
 func (*ListInboundRoutesResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{36}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ListInboundRoutesResponse) GetRoutes() []*InboundRoute {
@@ -2468,7 +3095,7 @@ type DeleteInboundRouteRequest struct {
 
 func (x *DeleteInboundRouteRequest) Reset() {
 	*x = DeleteInboundRouteRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[37]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2480,7 +3107,7 @@ func (x *DeleteInboundRouteRequest) String() string {
 func (*DeleteInboundRouteRequest) ProtoMessage() {}
 
 func (x *DeleteInboundRouteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[37]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2493,7 +3120,7 @@ func (x *DeleteInboundRouteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteInboundRouteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteInboundRouteRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{37}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *DeleteInboundRouteRequest) GetDomainId() string {
@@ -2526,7 +3153,7 @@ type DeleteInboundRouteResponse struct {
 
 func (x *DeleteInboundRouteResponse) Reset() {
 	*x = DeleteInboundRouteResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[38]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2538,7 +3165,7 @@ func (x *DeleteInboundRouteResponse) String() string {
 func (*DeleteInboundRouteResponse) ProtoMessage() {}
 
 func (x *DeleteInboundRouteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[38]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2551,7 +3178,7 @@ func (x *DeleteInboundRouteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteInboundRouteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteInboundRouteResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{38}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{45}
 }
 
 // InboundDomain is a domain the inbox serves.
@@ -2569,7 +3196,7 @@ type InboundDomain struct {
 
 func (x *InboundDomain) Reset() {
 	*x = InboundDomain{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[39]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2581,7 +3208,7 @@ func (x *InboundDomain) String() string {
 func (*InboundDomain) ProtoMessage() {}
 
 func (x *InboundDomain) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[39]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2594,7 +3221,7 @@ func (x *InboundDomain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboundDomain.ProtoReflect.Descriptor instead.
 func (*InboundDomain) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{39}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *InboundDomain) GetOrgId() string {
@@ -2631,7 +3258,7 @@ type ListInboundDomainsRequest struct {
 
 func (x *ListInboundDomainsRequest) Reset() {
 	*x = ListInboundDomainsRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[40]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2643,7 +3270,7 @@ func (x *ListInboundDomainsRequest) String() string {
 func (*ListInboundDomainsRequest) ProtoMessage() {}
 
 func (x *ListInboundDomainsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[40]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2656,7 +3283,7 @@ func (x *ListInboundDomainsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInboundDomainsRequest.ProtoReflect.Descriptor instead.
 func (*ListInboundDomainsRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{40}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ListInboundDomainsRequest) GetShard() string {
@@ -2686,7 +3313,7 @@ type ListInboundDomainsResponse struct {
 
 func (x *ListInboundDomainsResponse) Reset() {
 	*x = ListInboundDomainsResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[41]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2698,7 +3325,7 @@ func (x *ListInboundDomainsResponse) String() string {
 func (*ListInboundDomainsResponse) ProtoMessage() {}
 
 func (x *ListInboundDomainsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[41]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2711,7 +3338,7 @@ func (x *ListInboundDomainsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInboundDomainsResponse.ProtoReflect.Descriptor instead.
 func (*ListInboundDomainsResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{41}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ListInboundDomainsResponse) GetDomains() []*InboundDomain {
@@ -2743,7 +3370,7 @@ type ListDomainMailboxesRequest struct {
 
 func (x *ListDomainMailboxesRequest) Reset() {
 	*x = ListDomainMailboxesRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[42]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2755,7 +3382,7 @@ func (x *ListDomainMailboxesRequest) String() string {
 func (*ListDomainMailboxesRequest) ProtoMessage() {}
 
 func (x *ListDomainMailboxesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[42]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2768,7 +3395,7 @@ func (x *ListDomainMailboxesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDomainMailboxesRequest.ProtoReflect.Descriptor instead.
 func (*ListDomainMailboxesRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{42}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ListDomainMailboxesRequest) GetOrgId() string {
@@ -2810,7 +3437,7 @@ type ListDomainMailboxesResponse struct {
 
 func (x *ListDomainMailboxesResponse) Reset() {
 	*x = ListDomainMailboxesResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[43]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2822,7 +3449,7 @@ func (x *ListDomainMailboxesResponse) String() string {
 func (*ListDomainMailboxesResponse) ProtoMessage() {}
 
 func (x *ListDomainMailboxesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[43]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2835,7 +3462,7 @@ func (x *ListDomainMailboxesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDomainMailboxesResponse.ProtoReflect.Descriptor instead.
 func (*ListDomainMailboxesResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{43}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ListDomainMailboxesResponse) GetMailboxes() []*Mailbox {
@@ -2873,7 +3500,7 @@ type MailboxAppPasswordHashes struct {
 
 func (x *MailboxAppPasswordHashes) Reset() {
 	*x = MailboxAppPasswordHashes{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[44]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2885,7 +3512,7 @@ func (x *MailboxAppPasswordHashes) String() string {
 func (*MailboxAppPasswordHashes) ProtoMessage() {}
 
 func (x *MailboxAppPasswordHashes) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[44]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2898,7 +3525,7 @@ func (x *MailboxAppPasswordHashes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailboxAppPasswordHashes.ProtoReflect.Descriptor instead.
 func (*MailboxAppPasswordHashes) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{44}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *MailboxAppPasswordHashes) GetMailboxId() string {
@@ -2929,7 +3556,7 @@ type AppPasswordHash struct {
 
 func (x *AppPasswordHash) Reset() {
 	*x = AppPasswordHash{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[45]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2941,7 +3568,7 @@ func (x *AppPasswordHash) String() string {
 func (*AppPasswordHash) ProtoMessage() {}
 
 func (x *AppPasswordHash) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[45]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2954,7 +3581,7 @@ func (x *AppPasswordHash) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppPasswordHash.ProtoReflect.Descriptor instead.
 func (*AppPasswordHash) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{45}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *AppPasswordHash) GetId() string {
@@ -2986,7 +3613,7 @@ type ListDomainAliasesRequest struct {
 
 func (x *ListDomainAliasesRequest) Reset() {
 	*x = ListDomainAliasesRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[46]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2998,7 +3625,7 @@ func (x *ListDomainAliasesRequest) String() string {
 func (*ListDomainAliasesRequest) ProtoMessage() {}
 
 func (x *ListDomainAliasesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[46]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3011,7 +3638,7 @@ func (x *ListDomainAliasesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDomainAliasesRequest.ProtoReflect.Descriptor instead.
 func (*ListDomainAliasesRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{46}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ListDomainAliasesRequest) GetOrgId() string {
@@ -3051,7 +3678,7 @@ type ListDomainAliasesResponse struct {
 
 func (x *ListDomainAliasesResponse) Reset() {
 	*x = ListDomainAliasesResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[47]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3063,7 +3690,7 @@ func (x *ListDomainAliasesResponse) String() string {
 func (*ListDomainAliasesResponse) ProtoMessage() {}
 
 func (x *ListDomainAliasesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[47]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3076,7 +3703,7 @@ func (x *ListDomainAliasesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDomainAliasesResponse.ProtoReflect.Descriptor instead.
 func (*ListDomainAliasesResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{47}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ListDomainAliasesResponse) GetAliases() []*Alias {
@@ -3120,7 +3747,7 @@ type ReportMailboxStatusRequest struct {
 
 func (x *ReportMailboxStatusRequest) Reset() {
 	*x = ReportMailboxStatusRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[48]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3132,7 +3759,7 @@ func (x *ReportMailboxStatusRequest) String() string {
 func (*ReportMailboxStatusRequest) ProtoMessage() {}
 
 func (x *ReportMailboxStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[48]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3145,7 +3772,7 @@ func (x *ReportMailboxStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportMailboxStatusRequest.ProtoReflect.Descriptor instead.
 func (*ReportMailboxStatusRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{48}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ReportMailboxStatusRequest) GetOrgId() string {
@@ -3194,7 +3821,7 @@ type ReportMailboxStatusResponse struct {
 
 func (x *ReportMailboxStatusResponse) Reset() {
 	*x = ReportMailboxStatusResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[49]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3206,7 +3833,7 @@ func (x *ReportMailboxStatusResponse) String() string {
 func (*ReportMailboxStatusResponse) ProtoMessage() {}
 
 func (x *ReportMailboxStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[49]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3219,7 +3846,7 @@ func (x *ReportMailboxStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportMailboxStatusResponse.ProtoReflect.Descriptor instead.
 func (*ReportMailboxStatusResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{49}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ReportMailboxStatusResponse) GetApplied() bool {
@@ -3246,7 +3873,7 @@ type RouteTarget struct {
 
 func (x *RouteTarget) Reset() {
 	*x = RouteTarget{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[50]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3258,7 +3885,7 @@ func (x *RouteTarget) String() string {
 func (*RouteTarget) ProtoMessage() {}
 
 func (x *RouteTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[50]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3271,7 +3898,7 @@ func (x *RouteTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteTarget.ProtoReflect.Descriptor instead.
 func (*RouteTarget) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{50}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *RouteTarget) GetRouteId() string {
@@ -3313,7 +3940,7 @@ type ResolveRecipientRequest struct {
 
 func (x *ResolveRecipientRequest) Reset() {
 	*x = ResolveRecipientRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[51]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3325,7 +3952,7 @@ func (x *ResolveRecipientRequest) String() string {
 func (*ResolveRecipientRequest) ProtoMessage() {}
 
 func (x *ResolveRecipientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[51]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3338,7 +3965,7 @@ func (x *ResolveRecipientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveRecipientRequest.ProtoReflect.Descriptor instead.
 func (*ResolveRecipientRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{51}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ResolveRecipientRequest) GetAddress() string {
@@ -3375,7 +4002,7 @@ type ResolveRecipientResponse struct {
 
 func (x *ResolveRecipientResponse) Reset() {
 	*x = ResolveRecipientResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[52]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3387,7 +4014,7 @@ func (x *ResolveRecipientResponse) String() string {
 func (*ResolveRecipientResponse) ProtoMessage() {}
 
 func (x *ResolveRecipientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[52]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3400,7 +4027,7 @@ func (x *ResolveRecipientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveRecipientResponse.ProtoReflect.Descriptor instead.
 func (*ResolveRecipientResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{52}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ResolveRecipientResponse) GetKind() RecipientKind {
@@ -3461,7 +4088,7 @@ type SearchMailRequest struct {
 
 func (x *SearchMailRequest) Reset() {
 	*x = SearchMailRequest{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[53]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3473,7 +4100,7 @@ func (x *SearchMailRequest) String() string {
 func (*SearchMailRequest) ProtoMessage() {}
 
 func (x *SearchMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[53]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3486,7 +4113,7 @@ func (x *SearchMailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchMailRequest.ProtoReflect.Descriptor instead.
 func (*SearchMailRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{53}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *SearchMailRequest) GetQuery() string {
@@ -3518,7 +4145,7 @@ type SearchMailResponse struct {
 
 func (x *SearchMailResponse) Reset() {
 	*x = SearchMailResponse{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[54]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3530,7 +4157,7 @@ func (x *SearchMailResponse) String() string {
 func (*SearchMailResponse) ProtoMessage() {}
 
 func (x *SearchMailResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[54]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3543,7 +4170,7 @@ func (x *SearchMailResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchMailResponse.ProtoReflect.Descriptor instead.
 func (*SearchMailResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{54}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *SearchMailResponse) GetHits() []*MailHit {
@@ -3592,7 +4219,7 @@ type MailHit struct {
 
 func (x *MailHit) Reset() {
 	*x = MailHit{}
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[55]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3604,7 +4231,7 @@ func (x *MailHit) String() string {
 func (*MailHit) ProtoMessage() {}
 
 func (x *MailHit) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_inbox_proto_msgTypes[55]
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3617,7 +4244,7 @@ func (x *MailHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailHit.ProtoReflect.Descriptor instead.
 func (*MailHit) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{55}
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *MailHit) GetMailboxId() string {
@@ -3704,6 +4331,327 @@ func (x *MailHit) GetSizeBytes() int64 {
 	return 0
 }
 
+// MailboxDataWork is a request concord-inbox acts on.
+type MailboxDataWork struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request.
+	Request *MailboxDataRequest `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	// The full address of the mailbox it concerns.
+	Address       string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailboxDataWork) Reset() {
+	*x = MailboxDataWork{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailboxDataWork) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailboxDataWork) ProtoMessage() {}
+
+func (x *MailboxDataWork) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailboxDataWork.ProtoReflect.Descriptor instead.
+func (*MailboxDataWork) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *MailboxDataWork) GetRequest() *MailboxDataRequest {
+	if x != nil {
+		return x.Request
+	}
+	return nil
+}
+
+func (x *MailboxDataWork) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+// ListDomainMailboxDataWorkRequest names the domain.
+type ListDomainMailboxDataWorkRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Owning organization ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Domain ID ("dom_...").
+	DomainId      string `protobuf:"bytes,2,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDomainMailboxDataWorkRequest) Reset() {
+	*x = ListDomainMailboxDataWorkRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDomainMailboxDataWorkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDomainMailboxDataWorkRequest) ProtoMessage() {}
+
+func (x *ListDomainMailboxDataWorkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDomainMailboxDataWorkRequest.ProtoReflect.Descriptor instead.
+func (*ListDomainMailboxDataWorkRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *ListDomainMailboxDataWorkRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ListDomainMailboxDataWorkRequest) GetDomainId() string {
+	if x != nil {
+		return x.DomainId
+	}
+	return ""
+}
+
+// ListDomainMailboxDataWorkResponse is the work of a domain (at most 50
+// requests, oldest first; the rest comes on later passes).
+type ListDomainMailboxDataWorkResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The work. Secret: a request may carry a download link; never logged.
+	Work          []*MailboxDataWork `protobuf:"bytes,1,rep,name=work,proto3" json:"work,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDomainMailboxDataWorkResponse) Reset() {
+	*x = ListDomainMailboxDataWorkResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDomainMailboxDataWorkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDomainMailboxDataWorkResponse) ProtoMessage() {}
+
+func (x *ListDomainMailboxDataWorkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDomainMailboxDataWorkResponse.ProtoReflect.Descriptor instead.
+func (*ListDomainMailboxDataWorkResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *ListDomainMailboxDataWorkResponse) GetWork() []*MailboxDataWork {
+	if x != nil {
+		return x.Work
+	}
+	return nil
+}
+
+// CompleteMailboxDataRequestRequest is the outcome of a request.
+type CompleteMailboxDataRequestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Owning organization ("org_...").
+	OrgId string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// Mailbox ID ("mbx_...").
+	MailboxId string `protobuf:"bytes,2,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
+	// Request ID ("mdr_...").
+	RequestId string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// COMPLETED, FAILED, or EXPIRED for an export whose file was deleted.
+	Status MailboxDataRequestStatus `protobuf:"varint,4,opt,name=status,proto3,enum=concord.core.v1.MailboxDataRequestStatus" json:"status,omitempty"`
+	// Messages erased or exported.
+	MessageCount int64 `protobuf:"varint,5,opt,name=message_count,json=messageCount,proto3" json:"message_count,omitempty"`
+	// Size of the export file in bytes.
+	SizeBytes int64 `protobuf:"varint,6,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// Signed download link of a completed export. Secret: never logged.
+	DownloadUrl string `protobuf:"bytes,7,opt,name=download_url,json=downloadUrl,proto3" json:"download_url,omitempty"`
+	// When the link stops working.
+	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	// Failure code of a FAILED request: "mailbox_missing" or "export_failed".
+	FailureCode   string `protobuf:"bytes,9,opt,name=failure_code,json=failureCode,proto3" json:"failure_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteMailboxDataRequestRequest) Reset() {
+	*x = CompleteMailboxDataRequestRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteMailboxDataRequestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteMailboxDataRequestRequest) ProtoMessage() {}
+
+func (x *CompleteMailboxDataRequestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteMailboxDataRequestRequest.ProtoReflect.Descriptor instead.
+func (*CompleteMailboxDataRequestRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetMailboxId() string {
+	if x != nil {
+		return x.MailboxId
+	}
+	return ""
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetStatus() MailboxDataRequestStatus {
+	if x != nil {
+		return x.Status
+	}
+	return MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetMessageCount() int64 {
+	if x != nil {
+		return x.MessageCount
+	}
+	return 0
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetDownloadUrl() string {
+	if x != nil {
+		return x.DownloadUrl
+	}
+	return ""
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *CompleteMailboxDataRequestRequest) GetFailureCode() string {
+	if x != nil {
+		return x.FailureCode
+	}
+	return ""
+}
+
+// CompleteMailboxDataRequestResponse says whether the outcome was recorded.
+type CompleteMailboxDataRequestResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when the request was not waiting for this outcome.
+	Applied       bool `protobuf:"varint,1,opt,name=applied,proto3" json:"applied,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteMailboxDataRequestResponse) Reset() {
+	*x = CompleteMailboxDataRequestResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteMailboxDataRequestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteMailboxDataRequestResponse) ProtoMessage() {}
+
+func (x *CompleteMailboxDataRequestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteMailboxDataRequestResponse.ProtoReflect.Descriptor instead.
+func (*CompleteMailboxDataRequestResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *CompleteMailboxDataRequestResponse) GetApplied() bool {
+	if x != nil {
+		return x.Applied
+	}
+	return false
+}
+
 var File_concord_core_v1_inbox_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_inbox_proto_rawDesc = "" +
@@ -3714,7 +4662,7 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\x12\x14\n" +
 	"\x05shard\x18\x03 \x01(\tR\x05shard\x12;\n" +
 	"\vupdate_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"updateTime\"\xa3\x03\n" +
+	"updateTime\"\xca\x03\n" +
 	"\aMailbox\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tdomain_id\x18\x02 \x01(\tR\bdomainId\x12\x1d\n" +
@@ -3731,7 +4679,8 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12;\n" +
 	"\vupdate_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"updateTime\"\xc4\x01\n" +
+	"updateTime\x12%\n" +
+	"\x0eretention_days\x18\f \x01(\x05R\rretentionDays\"\xc4\x01\n" +
 	"\x05Alias\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tdomain_id\x18\x02 \x01(\tR\bdomainId\x12\x1d\n" +
@@ -3784,7 +4733,49 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x0fapp_password_id\x18\x03 \x01(\tR\rappPasswordId\x12'\n" +
 	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\"\\\n" +
 	"\x19RevokeAppPasswordResponse\x12?\n" +
-	"\fapp_password\x18\x01 \x01(\v2\x1c.concord.core.v1.AppPasswordR\vappPassword\"8\n" +
+	"\fapp_password\x18\x01 \x01(\v2\x1c.concord.core.v1.AppPasswordR\vappPassword\"\xa5\x04\n" +
+	"\x12MailboxDataRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\tdomain_id\x18\x02 \x01(\tR\bdomainId\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\x03 \x01(\tR\tmailboxId\x12;\n" +
+	"\x04kind\x18\x04 \x01(\x0e2'.concord.core.v1.MailboxDataRequestKindR\x04kind\x12A\n" +
+	"\x06status\x18\x05 \x01(\x0e2).concord.core.v1.MailboxDataRequestStatusR\x06status\x12;\n" +
+	"\vcreate_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x12?\n" +
+	"\rcomplete_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\fcompleteTime\x12#\n" +
+	"\rmessage_count\x18\b \x01(\x03R\fmessageCount\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\t \x01(\x03R\tsizeBytes\x12!\n" +
+	"\fdownload_url\x18\n" +
+	" \x01(\tR\vdownloadUrl\x12;\n" +
+	"\vexpire_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12!\n" +
+	"\ffailure_code\x18\f \x01(\tR\vfailureCode\"\xc3\x01\n" +
+	"\x1fCreateMailboxDataRequestRequest\x12\x1b\n" +
+	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\x02 \x01(\tR\tmailboxId\x12;\n" +
+	"\x04kind\x18\x03 \x01(\x0e2'.concord.core.v1.MailboxDataRequestKindR\x04kind\x12'\n" +
+	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\"a\n" +
+	" CreateMailboxDataRequestResponse\x12=\n" +
+	"\arequest\x18\x01 \x01(\v2#.concord.core.v1.MailboxDataRequestR\arequest\"y\n" +
+	"\x1cGetMailboxDataRequestRequest\x12\x1b\n" +
+	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\x02 \x01(\tR\tmailboxId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"^\n" +
+	"\x1dGetMailboxDataRequestResponse\x12=\n" +
+	"\arequest\x18\x01 \x01(\v2#.concord.core.v1.MailboxDataRequestR\arequest\"\x8e\x01\n" +
+	"\x1eListMailboxDataRequestsRequest\x12\x1b\n" +
+	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\x02 \x01(\tR\tmailboxId\x120\n" +
+	"\x04page\x18\x03 \x01(\v2\x1c.concord.core.v1.PageRequestR\x04page\"\x95\x01\n" +
+	"\x1fListMailboxDataRequestsResponse\x12?\n" +
+	"\brequests\x18\x01 \x03(\v2#.concord.core.v1.MailboxDataRequestR\brequests\x121\n" +
+	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page\"8\n" +
 	"\x19GetInboundSettingsRequest\x12\x1b\n" +
 	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\"Z\n" +
 	"\x1aGetInboundSettingsResponse\x12<\n" +
@@ -3816,7 +4807,7 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\v2\x1c.concord.core.v1.PageRequestR\x04page\"\x82\x01\n" +
 	"\x15ListMailboxesResponse\x126\n" +
 	"\tmailboxes\x18\x01 \x03(\v2\x18.concord.core.v1.MailboxR\tmailboxes\x121\n" +
-	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page\"\x94\x02\n" +
+	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page\"\xd3\x02\n" +
 	"\x14UpdateMailboxRequest\x12\x1b\n" +
 	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12\x1d\n" +
 	"\n" +
@@ -3825,10 +4816,12 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"quotaBytes\x88\x01\x01\x12\x1b\n" +
 	"\x06active\x18\x04 \x01(\bH\x01R\x06active\x88\x01\x01\x12'\n" +
 	"\rowner_user_id\x18\x05 \x01(\tH\x02R\vownerUserId\x88\x01\x01\x12'\n" +
-	"\x0fidempotency_key\x18\x06 \x01(\tR\x0eidempotencyKeyB\x0e\n" +
+	"\x0fidempotency_key\x18\x06 \x01(\tR\x0eidempotencyKey\x12*\n" +
+	"\x0eretention_days\x18\a \x01(\x05H\x03R\rretentionDays\x88\x01\x01B\x0e\n" +
 	"\f_quota_bytesB\t\n" +
 	"\a_activeB\x10\n" +
-	"\x0e_owner_user_id\"K\n" +
+	"\x0e_owner_user_idB\x11\n" +
+	"\x0f_retention_days\"K\n" +
 	"\x15UpdateMailboxResponse\x122\n" +
 	"\amailbox\x18\x01 \x01(\v2\x18.concord.core.v1.MailboxR\amailbox\"{\n" +
 	"\x14DeleteMailboxRequest\x12\x1b\n" +
@@ -3965,18 +4958,52 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	" \x01(\bR\astarred\x12%\n" +
 	"\x0ehas_attachment\x18\v \x01(\bR\rhasAttachment\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\f \x01(\x03R\tsizeBytes*\x86\x01\n" +
+	"size_bytes\x18\f \x01(\x03R\tsizeBytes\"j\n" +
+	"\x0fMailboxDataWork\x12=\n" +
+	"\arequest\x18\x01 \x01(\v2#.concord.core.v1.MailboxDataRequestR\arequest\x12\x18\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"V\n" +
+	" ListDomainMailboxDataWorkRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
+	"\tdomain_id\x18\x02 \x01(\tR\bdomainId\"Y\n" +
+	"!ListDomainMailboxDataWorkResponse\x124\n" +
+	"\x04work\x18\x01 \x03(\v2 .concord.core.v1.MailboxDataWorkR\x04work\"\x82\x03\n" +
+	"!CompleteMailboxDataRequestRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1d\n" +
+	"\n" +
+	"mailbox_id\x18\x02 \x01(\tR\tmailboxId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\x12A\n" +
+	"\x06status\x18\x04 \x01(\x0e2).concord.core.v1.MailboxDataRequestStatusR\x06status\x12#\n" +
+	"\rmessage_count\x18\x05 \x01(\x03R\fmessageCount\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x06 \x01(\x03R\tsizeBytes\x12!\n" +
+	"\fdownload_url\x18\a \x01(\tR\vdownloadUrl\x12;\n" +
+	"\vexpire_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12!\n" +
+	"\ffailure_code\x18\t \x01(\tR\vfailureCode\">\n" +
+	"\"CompleteMailboxDataRequestResponse\x12\x18\n" +
+	"\aapplied\x18\x01 \x01(\bR\aapplied*\x86\x01\n" +
 	"\rMailboxStatus\x12\x1e\n" +
 	"\x1aMAILBOX_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bMAILBOX_STATUS_PROVISIONING\x10\x01\x12\x19\n" +
 	"\x15MAILBOX_STATUS_ACTIVE\x10\x02\x12\x19\n" +
-	"\x15MAILBOX_STATUS_FAILED\x10\x03*\x9b\x01\n" +
+	"\x15MAILBOX_STATUS_FAILED\x10\x03*\x8e\x01\n" +
+	"\x16MailboxDataRequestKind\x12)\n" +
+	"%MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fMAILBOX_DATA_REQUEST_KIND_ERASE\x10\x01\x12$\n" +
+	" MAILBOX_DATA_REQUEST_KIND_EXPORT\x10\x02*\xec\x01\n" +
+	"\x18MailboxDataRequestStatus\x12+\n" +
+	"'MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED\x10\x00\x12'\n" +
+	"#MAILBOX_DATA_REQUEST_STATUS_PENDING\x10\x01\x12)\n" +
+	"%MAILBOX_DATA_REQUEST_STATUS_COMPLETED\x10\x02\x12&\n" +
+	"\"MAILBOX_DATA_REQUEST_STATUS_FAILED\x10\x03\x12'\n" +
+	"#MAILBOX_DATA_REQUEST_STATUS_EXPIRED\x10\x04*\x9b\x01\n" +
 	"\rRecipientKind\x12\x1e\n" +
 	"\x1aRECIPIENT_KIND_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16RECIPIENT_KIND_UNKNOWN\x10\x01\x12\x1a\n" +
 	"\x16RECIPIENT_KIND_MAILBOX\x10\x02\x12\x18\n" +
 	"\x14RECIPIENT_KIND_ALIAS\x10\x03\x12\x18\n" +
-	"\x14RECIPIENT_KIND_ROUTE\x10\x042\xde\x0e\n" +
+	"\x14RECIPIENT_KIND_ROUTE\x10\x042\xe3\x11\n" +
 	"\fInboxService\x12r\n" +
 	"\x12GetInboundSettings\x12*.concord.core.v1.GetInboundSettingsRequest\x1a+.concord.core.v1.GetInboundSettingsResponse\"\x03\x90\x02\x01\x12x\n" +
 	"\x15UpdateInboundSettings\x12-.concord.core.v1.UpdateInboundSettingsRequest\x1a..concord.core.v1.UpdateInboundSettingsResponse\"\x00\x12`\n" +
@@ -3997,13 +5024,18 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"SearchMail\x12\".concord.core.v1.SearchMailRequest\x1a#.concord.core.v1.SearchMailResponse\"\x03\x90\x02\x01\x12l\n" +
 	"\x11CreateAppPassword\x12).concord.core.v1.CreateAppPasswordRequest\x1a*.concord.core.v1.CreateAppPasswordResponse\"\x00\x12l\n" +
 	"\x10ListAppPasswords\x12(.concord.core.v1.ListAppPasswordsRequest\x1a).concord.core.v1.ListAppPasswordsResponse\"\x03\x90\x02\x01\x12l\n" +
-	"\x11RevokeAppPassword\x12).concord.core.v1.RevokeAppPasswordRequest\x1a*.concord.core.v1.RevokeAppPasswordResponse\"\x002\xd3\x04\n" +
+	"\x11RevokeAppPassword\x12).concord.core.v1.RevokeAppPasswordRequest\x1a*.concord.core.v1.RevokeAppPasswordResponse\"\x00\x12\x81\x01\n" +
+	"\x18CreateMailboxDataRequest\x120.concord.core.v1.CreateMailboxDataRequestRequest\x1a1.concord.core.v1.CreateMailboxDataRequestResponse\"\x00\x12{\n" +
+	"\x15GetMailboxDataRequest\x12-.concord.core.v1.GetMailboxDataRequestRequest\x1a..concord.core.v1.GetMailboxDataRequestResponse\"\x03\x90\x02\x01\x12\x81\x01\n" +
+	"\x17ListMailboxDataRequests\x12/.concord.core.v1.ListMailboxDataRequestsRequest\x1a0.concord.core.v1.ListMailboxDataRequestsResponse\"\x03\x90\x02\x012\xea\x06\n" +
 	"\x10InboxSyncService\x12r\n" +
 	"\x12ListInboundDomains\x12*.concord.core.v1.ListInboundDomainsRequest\x1a+.concord.core.v1.ListInboundDomainsResponse\"\x03\x90\x02\x01\x12u\n" +
 	"\x13ListDomainMailboxes\x12+.concord.core.v1.ListDomainMailboxesRequest\x1a,.concord.core.v1.ListDomainMailboxesResponse\"\x03\x90\x02\x01\x12o\n" +
 	"\x11ListDomainAliases\x12).concord.core.v1.ListDomainAliasesRequest\x1a*.concord.core.v1.ListDomainAliasesResponse\"\x03\x90\x02\x01\x12u\n" +
 	"\x13ReportMailboxStatus\x12+.concord.core.v1.ReportMailboxStatusRequest\x1a,.concord.core.v1.ReportMailboxStatusResponse\"\x03\x90\x02\x02\x12l\n" +
-	"\x10ResolveRecipient\x12(.concord.core.v1.ResolveRecipientRequest\x1a).concord.core.v1.ResolveRecipientResponse\"\x03\x90\x02\x01B\xb9\x01\n" +
+	"\x10ResolveRecipient\x12(.concord.core.v1.ResolveRecipientRequest\x1a).concord.core.v1.ResolveRecipientResponse\"\x03\x90\x02\x01\x12\x87\x01\n" +
+	"\x19ListDomainMailboxDataWork\x121.concord.core.v1.ListDomainMailboxDataWorkRequest\x1a2.concord.core.v1.ListDomainMailboxDataWorkResponse\"\x03\x90\x02\x01\x12\x8a\x01\n" +
+	"\x1aCompleteMailboxDataRequest\x122.concord.core.v1.CompleteMailboxDataRequestRequest\x1a3.concord.core.v1.CompleteMailboxDataRequestResponse\"\x03\x90\x02\x02B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"InboxProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
@@ -4019,173 +5051,212 @@ func file_concord_core_v1_inbox_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_inbox_proto_rawDescData
 }
 
-var file_concord_core_v1_inbox_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_concord_core_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
+var file_concord_core_v1_inbox_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_concord_core_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
 var file_concord_core_v1_inbox_proto_goTypes = []any{
-	(MailboxStatus)(0),                    // 0: concord.core.v1.MailboxStatus
-	(RecipientKind)(0),                    // 1: concord.core.v1.RecipientKind
-	(*InboundSettings)(nil),               // 2: concord.core.v1.InboundSettings
-	(*Mailbox)(nil),                       // 3: concord.core.v1.Mailbox
-	(*Alias)(nil),                         // 4: concord.core.v1.Alias
-	(*InboundRoute)(nil),                  // 5: concord.core.v1.InboundRoute
-	(*AppPassword)(nil),                   // 6: concord.core.v1.AppPassword
-	(*CreateAppPasswordRequest)(nil),      // 7: concord.core.v1.CreateAppPasswordRequest
-	(*CreateAppPasswordResponse)(nil),     // 8: concord.core.v1.CreateAppPasswordResponse
-	(*ListAppPasswordsRequest)(nil),       // 9: concord.core.v1.ListAppPasswordsRequest
-	(*ListAppPasswordsResponse)(nil),      // 10: concord.core.v1.ListAppPasswordsResponse
-	(*RevokeAppPasswordRequest)(nil),      // 11: concord.core.v1.RevokeAppPasswordRequest
-	(*RevokeAppPasswordResponse)(nil),     // 12: concord.core.v1.RevokeAppPasswordResponse
-	(*GetInboundSettingsRequest)(nil),     // 13: concord.core.v1.GetInboundSettingsRequest
-	(*GetInboundSettingsResponse)(nil),    // 14: concord.core.v1.GetInboundSettingsResponse
-	(*UpdateInboundSettingsRequest)(nil),  // 15: concord.core.v1.UpdateInboundSettingsRequest
-	(*UpdateInboundSettingsResponse)(nil), // 16: concord.core.v1.UpdateInboundSettingsResponse
-	(*CreateMailboxRequest)(nil),          // 17: concord.core.v1.CreateMailboxRequest
-	(*CreateMailboxResponse)(nil),         // 18: concord.core.v1.CreateMailboxResponse
-	(*GetMailboxRequest)(nil),             // 19: concord.core.v1.GetMailboxRequest
-	(*GetMailboxResponse)(nil),            // 20: concord.core.v1.GetMailboxResponse
-	(*ListMailboxesRequest)(nil),          // 21: concord.core.v1.ListMailboxesRequest
-	(*ListMailboxesResponse)(nil),         // 22: concord.core.v1.ListMailboxesResponse
-	(*UpdateMailboxRequest)(nil),          // 23: concord.core.v1.UpdateMailboxRequest
-	(*UpdateMailboxResponse)(nil),         // 24: concord.core.v1.UpdateMailboxResponse
-	(*DeleteMailboxRequest)(nil),          // 25: concord.core.v1.DeleteMailboxRequest
-	(*DeleteMailboxResponse)(nil),         // 26: concord.core.v1.DeleteMailboxResponse
-	(*CreateAliasRequest)(nil),            // 27: concord.core.v1.CreateAliasRequest
-	(*CreateAliasResponse)(nil),           // 28: concord.core.v1.CreateAliasResponse
-	(*ListAliasesRequest)(nil),            // 29: concord.core.v1.ListAliasesRequest
-	(*ListAliasesResponse)(nil),           // 30: concord.core.v1.ListAliasesResponse
-	(*DeleteAliasRequest)(nil),            // 31: concord.core.v1.DeleteAliasRequest
-	(*DeleteAliasResponse)(nil),           // 32: concord.core.v1.DeleteAliasResponse
-	(*CreateInboundRouteRequest)(nil),     // 33: concord.core.v1.CreateInboundRouteRequest
-	(*CreateInboundRouteResponse)(nil),    // 34: concord.core.v1.CreateInboundRouteResponse
-	(*GetInboundRouteRequest)(nil),        // 35: concord.core.v1.GetInboundRouteRequest
-	(*GetInboundRouteResponse)(nil),       // 36: concord.core.v1.GetInboundRouteResponse
-	(*ListInboundRoutesRequest)(nil),      // 37: concord.core.v1.ListInboundRoutesRequest
-	(*ListInboundRoutesResponse)(nil),     // 38: concord.core.v1.ListInboundRoutesResponse
-	(*DeleteInboundRouteRequest)(nil),     // 39: concord.core.v1.DeleteInboundRouteRequest
-	(*DeleteInboundRouteResponse)(nil),    // 40: concord.core.v1.DeleteInboundRouteResponse
-	(*InboundDomain)(nil),                 // 41: concord.core.v1.InboundDomain
-	(*ListInboundDomainsRequest)(nil),     // 42: concord.core.v1.ListInboundDomainsRequest
-	(*ListInboundDomainsResponse)(nil),    // 43: concord.core.v1.ListInboundDomainsResponse
-	(*ListDomainMailboxesRequest)(nil),    // 44: concord.core.v1.ListDomainMailboxesRequest
-	(*ListDomainMailboxesResponse)(nil),   // 45: concord.core.v1.ListDomainMailboxesResponse
-	(*MailboxAppPasswordHashes)(nil),      // 46: concord.core.v1.MailboxAppPasswordHashes
-	(*AppPasswordHash)(nil),               // 47: concord.core.v1.AppPasswordHash
-	(*ListDomainAliasesRequest)(nil),      // 48: concord.core.v1.ListDomainAliasesRequest
-	(*ListDomainAliasesResponse)(nil),     // 49: concord.core.v1.ListDomainAliasesResponse
-	(*ReportMailboxStatusRequest)(nil),    // 50: concord.core.v1.ReportMailboxStatusRequest
-	(*ReportMailboxStatusResponse)(nil),   // 51: concord.core.v1.ReportMailboxStatusResponse
-	(*RouteTarget)(nil),                   // 52: concord.core.v1.RouteTarget
-	(*ResolveRecipientRequest)(nil),       // 53: concord.core.v1.ResolveRecipientRequest
-	(*ResolveRecipientResponse)(nil),      // 54: concord.core.v1.ResolveRecipientResponse
-	(*SearchMailRequest)(nil),             // 55: concord.core.v1.SearchMailRequest
-	(*SearchMailResponse)(nil),            // 56: concord.core.v1.SearchMailResponse
-	(*MailHit)(nil),                       // 57: concord.core.v1.MailHit
-	(*timestamppb.Timestamp)(nil),         // 58: google.protobuf.Timestamp
-	(*PageRequest)(nil),                   // 59: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                  // 60: concord.core.v1.PageResponse
+	(MailboxStatus)(0),                         // 0: concord.core.v1.MailboxStatus
+	(MailboxDataRequestKind)(0),                // 1: concord.core.v1.MailboxDataRequestKind
+	(MailboxDataRequestStatus)(0),              // 2: concord.core.v1.MailboxDataRequestStatus
+	(RecipientKind)(0),                         // 3: concord.core.v1.RecipientKind
+	(*InboundSettings)(nil),                    // 4: concord.core.v1.InboundSettings
+	(*Mailbox)(nil),                            // 5: concord.core.v1.Mailbox
+	(*Alias)(nil),                              // 6: concord.core.v1.Alias
+	(*InboundRoute)(nil),                       // 7: concord.core.v1.InboundRoute
+	(*AppPassword)(nil),                        // 8: concord.core.v1.AppPassword
+	(*CreateAppPasswordRequest)(nil),           // 9: concord.core.v1.CreateAppPasswordRequest
+	(*CreateAppPasswordResponse)(nil),          // 10: concord.core.v1.CreateAppPasswordResponse
+	(*ListAppPasswordsRequest)(nil),            // 11: concord.core.v1.ListAppPasswordsRequest
+	(*ListAppPasswordsResponse)(nil),           // 12: concord.core.v1.ListAppPasswordsResponse
+	(*RevokeAppPasswordRequest)(nil),           // 13: concord.core.v1.RevokeAppPasswordRequest
+	(*RevokeAppPasswordResponse)(nil),          // 14: concord.core.v1.RevokeAppPasswordResponse
+	(*MailboxDataRequest)(nil),                 // 15: concord.core.v1.MailboxDataRequest
+	(*CreateMailboxDataRequestRequest)(nil),    // 16: concord.core.v1.CreateMailboxDataRequestRequest
+	(*CreateMailboxDataRequestResponse)(nil),   // 17: concord.core.v1.CreateMailboxDataRequestResponse
+	(*GetMailboxDataRequestRequest)(nil),       // 18: concord.core.v1.GetMailboxDataRequestRequest
+	(*GetMailboxDataRequestResponse)(nil),      // 19: concord.core.v1.GetMailboxDataRequestResponse
+	(*ListMailboxDataRequestsRequest)(nil),     // 20: concord.core.v1.ListMailboxDataRequestsRequest
+	(*ListMailboxDataRequestsResponse)(nil),    // 21: concord.core.v1.ListMailboxDataRequestsResponse
+	(*GetInboundSettingsRequest)(nil),          // 22: concord.core.v1.GetInboundSettingsRequest
+	(*GetInboundSettingsResponse)(nil),         // 23: concord.core.v1.GetInboundSettingsResponse
+	(*UpdateInboundSettingsRequest)(nil),       // 24: concord.core.v1.UpdateInboundSettingsRequest
+	(*UpdateInboundSettingsResponse)(nil),      // 25: concord.core.v1.UpdateInboundSettingsResponse
+	(*CreateMailboxRequest)(nil),               // 26: concord.core.v1.CreateMailboxRequest
+	(*CreateMailboxResponse)(nil),              // 27: concord.core.v1.CreateMailboxResponse
+	(*GetMailboxRequest)(nil),                  // 28: concord.core.v1.GetMailboxRequest
+	(*GetMailboxResponse)(nil),                 // 29: concord.core.v1.GetMailboxResponse
+	(*ListMailboxesRequest)(nil),               // 30: concord.core.v1.ListMailboxesRequest
+	(*ListMailboxesResponse)(nil),              // 31: concord.core.v1.ListMailboxesResponse
+	(*UpdateMailboxRequest)(nil),               // 32: concord.core.v1.UpdateMailboxRequest
+	(*UpdateMailboxResponse)(nil),              // 33: concord.core.v1.UpdateMailboxResponse
+	(*DeleteMailboxRequest)(nil),               // 34: concord.core.v1.DeleteMailboxRequest
+	(*DeleteMailboxResponse)(nil),              // 35: concord.core.v1.DeleteMailboxResponse
+	(*CreateAliasRequest)(nil),                 // 36: concord.core.v1.CreateAliasRequest
+	(*CreateAliasResponse)(nil),                // 37: concord.core.v1.CreateAliasResponse
+	(*ListAliasesRequest)(nil),                 // 38: concord.core.v1.ListAliasesRequest
+	(*ListAliasesResponse)(nil),                // 39: concord.core.v1.ListAliasesResponse
+	(*DeleteAliasRequest)(nil),                 // 40: concord.core.v1.DeleteAliasRequest
+	(*DeleteAliasResponse)(nil),                // 41: concord.core.v1.DeleteAliasResponse
+	(*CreateInboundRouteRequest)(nil),          // 42: concord.core.v1.CreateInboundRouteRequest
+	(*CreateInboundRouteResponse)(nil),         // 43: concord.core.v1.CreateInboundRouteResponse
+	(*GetInboundRouteRequest)(nil),             // 44: concord.core.v1.GetInboundRouteRequest
+	(*GetInboundRouteResponse)(nil),            // 45: concord.core.v1.GetInboundRouteResponse
+	(*ListInboundRoutesRequest)(nil),           // 46: concord.core.v1.ListInboundRoutesRequest
+	(*ListInboundRoutesResponse)(nil),          // 47: concord.core.v1.ListInboundRoutesResponse
+	(*DeleteInboundRouteRequest)(nil),          // 48: concord.core.v1.DeleteInboundRouteRequest
+	(*DeleteInboundRouteResponse)(nil),         // 49: concord.core.v1.DeleteInboundRouteResponse
+	(*InboundDomain)(nil),                      // 50: concord.core.v1.InboundDomain
+	(*ListInboundDomainsRequest)(nil),          // 51: concord.core.v1.ListInboundDomainsRequest
+	(*ListInboundDomainsResponse)(nil),         // 52: concord.core.v1.ListInboundDomainsResponse
+	(*ListDomainMailboxesRequest)(nil),         // 53: concord.core.v1.ListDomainMailboxesRequest
+	(*ListDomainMailboxesResponse)(nil),        // 54: concord.core.v1.ListDomainMailboxesResponse
+	(*MailboxAppPasswordHashes)(nil),           // 55: concord.core.v1.MailboxAppPasswordHashes
+	(*AppPasswordHash)(nil),                    // 56: concord.core.v1.AppPasswordHash
+	(*ListDomainAliasesRequest)(nil),           // 57: concord.core.v1.ListDomainAliasesRequest
+	(*ListDomainAliasesResponse)(nil),          // 58: concord.core.v1.ListDomainAliasesResponse
+	(*ReportMailboxStatusRequest)(nil),         // 59: concord.core.v1.ReportMailboxStatusRequest
+	(*ReportMailboxStatusResponse)(nil),        // 60: concord.core.v1.ReportMailboxStatusResponse
+	(*RouteTarget)(nil),                        // 61: concord.core.v1.RouteTarget
+	(*ResolveRecipientRequest)(nil),            // 62: concord.core.v1.ResolveRecipientRequest
+	(*ResolveRecipientResponse)(nil),           // 63: concord.core.v1.ResolveRecipientResponse
+	(*SearchMailRequest)(nil),                  // 64: concord.core.v1.SearchMailRequest
+	(*SearchMailResponse)(nil),                 // 65: concord.core.v1.SearchMailResponse
+	(*MailHit)(nil),                            // 66: concord.core.v1.MailHit
+	(*MailboxDataWork)(nil),                    // 67: concord.core.v1.MailboxDataWork
+	(*ListDomainMailboxDataWorkRequest)(nil),   // 68: concord.core.v1.ListDomainMailboxDataWorkRequest
+	(*ListDomainMailboxDataWorkResponse)(nil),  // 69: concord.core.v1.ListDomainMailboxDataWorkResponse
+	(*CompleteMailboxDataRequestRequest)(nil),  // 70: concord.core.v1.CompleteMailboxDataRequestRequest
+	(*CompleteMailboxDataRequestResponse)(nil), // 71: concord.core.v1.CompleteMailboxDataRequestResponse
+	(*timestamppb.Timestamp)(nil),              // 72: google.protobuf.Timestamp
+	(*PageRequest)(nil),                        // 73: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                       // 74: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_inbox_proto_depIdxs = []int32{
-	58, // 0: concord.core.v1.InboundSettings.update_time:type_name -> google.protobuf.Timestamp
+	72, // 0: concord.core.v1.InboundSettings.update_time:type_name -> google.protobuf.Timestamp
 	0,  // 1: concord.core.v1.Mailbox.status:type_name -> concord.core.v1.MailboxStatus
-	58, // 2: concord.core.v1.Mailbox.create_time:type_name -> google.protobuf.Timestamp
-	58, // 3: concord.core.v1.Mailbox.update_time:type_name -> google.protobuf.Timestamp
-	58, // 4: concord.core.v1.Alias.create_time:type_name -> google.protobuf.Timestamp
-	58, // 5: concord.core.v1.InboundRoute.create_time:type_name -> google.protobuf.Timestamp
-	58, // 6: concord.core.v1.AppPassword.create_time:type_name -> google.protobuf.Timestamp
-	58, // 7: concord.core.v1.AppPassword.last_used_time:type_name -> google.protobuf.Timestamp
-	58, // 8: concord.core.v1.AppPassword.revoke_time:type_name -> google.protobuf.Timestamp
-	6,  // 9: concord.core.v1.CreateAppPasswordResponse.app_password:type_name -> concord.core.v1.AppPassword
-	59, // 10: concord.core.v1.ListAppPasswordsRequest.page:type_name -> concord.core.v1.PageRequest
-	6,  // 11: concord.core.v1.ListAppPasswordsResponse.app_passwords:type_name -> concord.core.v1.AppPassword
-	60, // 12: concord.core.v1.ListAppPasswordsResponse.page:type_name -> concord.core.v1.PageResponse
-	6,  // 13: concord.core.v1.RevokeAppPasswordResponse.app_password:type_name -> concord.core.v1.AppPassword
-	2,  // 14: concord.core.v1.GetInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
-	2,  // 15: concord.core.v1.UpdateInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
-	3,  // 16: concord.core.v1.CreateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
-	3,  // 17: concord.core.v1.GetMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
-	59, // 18: concord.core.v1.ListMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
-	3,  // 19: concord.core.v1.ListMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
-	60, // 20: concord.core.v1.ListMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
-	3,  // 21: concord.core.v1.UpdateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
-	4,  // 22: concord.core.v1.CreateAliasResponse.alias:type_name -> concord.core.v1.Alias
-	59, // 23: concord.core.v1.ListAliasesRequest.page:type_name -> concord.core.v1.PageRequest
-	4,  // 24: concord.core.v1.ListAliasesResponse.aliases:type_name -> concord.core.v1.Alias
-	60, // 25: concord.core.v1.ListAliasesResponse.page:type_name -> concord.core.v1.PageResponse
-	5,  // 26: concord.core.v1.CreateInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
-	5,  // 27: concord.core.v1.GetInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
-	59, // 28: concord.core.v1.ListInboundRoutesRequest.page:type_name -> concord.core.v1.PageRequest
-	5,  // 29: concord.core.v1.ListInboundRoutesResponse.routes:type_name -> concord.core.v1.InboundRoute
-	60, // 30: concord.core.v1.ListInboundRoutesResponse.page:type_name -> concord.core.v1.PageResponse
-	59, // 31: concord.core.v1.ListInboundDomainsRequest.page:type_name -> concord.core.v1.PageRequest
-	41, // 32: concord.core.v1.ListInboundDomainsResponse.domains:type_name -> concord.core.v1.InboundDomain
-	60, // 33: concord.core.v1.ListInboundDomainsResponse.page:type_name -> concord.core.v1.PageResponse
-	59, // 34: concord.core.v1.ListDomainMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
-	3,  // 35: concord.core.v1.ListDomainMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
-	60, // 36: concord.core.v1.ListDomainMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
-	46, // 37: concord.core.v1.ListDomainMailboxesResponse.app_passwords:type_name -> concord.core.v1.MailboxAppPasswordHashes
-	47, // 38: concord.core.v1.MailboxAppPasswordHashes.hashes:type_name -> concord.core.v1.AppPasswordHash
-	59, // 39: concord.core.v1.ListDomainAliasesRequest.page:type_name -> concord.core.v1.PageRequest
-	4,  // 40: concord.core.v1.ListDomainAliasesResponse.aliases:type_name -> concord.core.v1.Alias
-	60, // 41: concord.core.v1.ListDomainAliasesResponse.page:type_name -> concord.core.v1.PageResponse
-	0,  // 42: concord.core.v1.ReportMailboxStatusRequest.status:type_name -> concord.core.v1.MailboxStatus
-	58, // 43: concord.core.v1.ReportMailboxStatusRequest.observed_update_time:type_name -> google.protobuf.Timestamp
-	1,  // 44: concord.core.v1.ResolveRecipientResponse.kind:type_name -> concord.core.v1.RecipientKind
-	52, // 45: concord.core.v1.ResolveRecipientResponse.route:type_name -> concord.core.v1.RouteTarget
-	59, // 46: concord.core.v1.SearchMailRequest.page:type_name -> concord.core.v1.PageRequest
-	57, // 47: concord.core.v1.SearchMailResponse.hits:type_name -> concord.core.v1.MailHit
-	60, // 48: concord.core.v1.SearchMailResponse.page:type_name -> concord.core.v1.PageResponse
-	58, // 49: concord.core.v1.MailHit.receive_time:type_name -> google.protobuf.Timestamp
-	13, // 50: concord.core.v1.InboxService.GetInboundSettings:input_type -> concord.core.v1.GetInboundSettingsRequest
-	15, // 51: concord.core.v1.InboxService.UpdateInboundSettings:input_type -> concord.core.v1.UpdateInboundSettingsRequest
-	17, // 52: concord.core.v1.InboxService.CreateMailbox:input_type -> concord.core.v1.CreateMailboxRequest
-	19, // 53: concord.core.v1.InboxService.GetMailbox:input_type -> concord.core.v1.GetMailboxRequest
-	21, // 54: concord.core.v1.InboxService.ListMailboxes:input_type -> concord.core.v1.ListMailboxesRequest
-	23, // 55: concord.core.v1.InboxService.UpdateMailbox:input_type -> concord.core.v1.UpdateMailboxRequest
-	25, // 56: concord.core.v1.InboxService.DeleteMailbox:input_type -> concord.core.v1.DeleteMailboxRequest
-	27, // 57: concord.core.v1.InboxService.CreateAlias:input_type -> concord.core.v1.CreateAliasRequest
-	29, // 58: concord.core.v1.InboxService.ListAliases:input_type -> concord.core.v1.ListAliasesRequest
-	31, // 59: concord.core.v1.InboxService.DeleteAlias:input_type -> concord.core.v1.DeleteAliasRequest
-	33, // 60: concord.core.v1.InboxService.CreateInboundRoute:input_type -> concord.core.v1.CreateInboundRouteRequest
-	35, // 61: concord.core.v1.InboxService.GetInboundRoute:input_type -> concord.core.v1.GetInboundRouteRequest
-	37, // 62: concord.core.v1.InboxService.ListInboundRoutes:input_type -> concord.core.v1.ListInboundRoutesRequest
-	39, // 63: concord.core.v1.InboxService.DeleteInboundRoute:input_type -> concord.core.v1.DeleteInboundRouteRequest
-	55, // 64: concord.core.v1.InboxService.SearchMail:input_type -> concord.core.v1.SearchMailRequest
-	7,  // 65: concord.core.v1.InboxService.CreateAppPassword:input_type -> concord.core.v1.CreateAppPasswordRequest
-	9,  // 66: concord.core.v1.InboxService.ListAppPasswords:input_type -> concord.core.v1.ListAppPasswordsRequest
-	11, // 67: concord.core.v1.InboxService.RevokeAppPassword:input_type -> concord.core.v1.RevokeAppPasswordRequest
-	42, // 68: concord.core.v1.InboxSyncService.ListInboundDomains:input_type -> concord.core.v1.ListInboundDomainsRequest
-	44, // 69: concord.core.v1.InboxSyncService.ListDomainMailboxes:input_type -> concord.core.v1.ListDomainMailboxesRequest
-	48, // 70: concord.core.v1.InboxSyncService.ListDomainAliases:input_type -> concord.core.v1.ListDomainAliasesRequest
-	50, // 71: concord.core.v1.InboxSyncService.ReportMailboxStatus:input_type -> concord.core.v1.ReportMailboxStatusRequest
-	53, // 72: concord.core.v1.InboxSyncService.ResolveRecipient:input_type -> concord.core.v1.ResolveRecipientRequest
-	14, // 73: concord.core.v1.InboxService.GetInboundSettings:output_type -> concord.core.v1.GetInboundSettingsResponse
-	16, // 74: concord.core.v1.InboxService.UpdateInboundSettings:output_type -> concord.core.v1.UpdateInboundSettingsResponse
-	18, // 75: concord.core.v1.InboxService.CreateMailbox:output_type -> concord.core.v1.CreateMailboxResponse
-	20, // 76: concord.core.v1.InboxService.GetMailbox:output_type -> concord.core.v1.GetMailboxResponse
-	22, // 77: concord.core.v1.InboxService.ListMailboxes:output_type -> concord.core.v1.ListMailboxesResponse
-	24, // 78: concord.core.v1.InboxService.UpdateMailbox:output_type -> concord.core.v1.UpdateMailboxResponse
-	26, // 79: concord.core.v1.InboxService.DeleteMailbox:output_type -> concord.core.v1.DeleteMailboxResponse
-	28, // 80: concord.core.v1.InboxService.CreateAlias:output_type -> concord.core.v1.CreateAliasResponse
-	30, // 81: concord.core.v1.InboxService.ListAliases:output_type -> concord.core.v1.ListAliasesResponse
-	32, // 82: concord.core.v1.InboxService.DeleteAlias:output_type -> concord.core.v1.DeleteAliasResponse
-	34, // 83: concord.core.v1.InboxService.CreateInboundRoute:output_type -> concord.core.v1.CreateInboundRouteResponse
-	36, // 84: concord.core.v1.InboxService.GetInboundRoute:output_type -> concord.core.v1.GetInboundRouteResponse
-	38, // 85: concord.core.v1.InboxService.ListInboundRoutes:output_type -> concord.core.v1.ListInboundRoutesResponse
-	40, // 86: concord.core.v1.InboxService.DeleteInboundRoute:output_type -> concord.core.v1.DeleteInboundRouteResponse
-	56, // 87: concord.core.v1.InboxService.SearchMail:output_type -> concord.core.v1.SearchMailResponse
-	8,  // 88: concord.core.v1.InboxService.CreateAppPassword:output_type -> concord.core.v1.CreateAppPasswordResponse
-	10, // 89: concord.core.v1.InboxService.ListAppPasswords:output_type -> concord.core.v1.ListAppPasswordsResponse
-	12, // 90: concord.core.v1.InboxService.RevokeAppPassword:output_type -> concord.core.v1.RevokeAppPasswordResponse
-	43, // 91: concord.core.v1.InboxSyncService.ListInboundDomains:output_type -> concord.core.v1.ListInboundDomainsResponse
-	45, // 92: concord.core.v1.InboxSyncService.ListDomainMailboxes:output_type -> concord.core.v1.ListDomainMailboxesResponse
-	49, // 93: concord.core.v1.InboxSyncService.ListDomainAliases:output_type -> concord.core.v1.ListDomainAliasesResponse
-	51, // 94: concord.core.v1.InboxSyncService.ReportMailboxStatus:output_type -> concord.core.v1.ReportMailboxStatusResponse
-	54, // 95: concord.core.v1.InboxSyncService.ResolveRecipient:output_type -> concord.core.v1.ResolveRecipientResponse
-	73, // [73:96] is the sub-list for method output_type
-	50, // [50:73] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	72, // 2: concord.core.v1.Mailbox.create_time:type_name -> google.protobuf.Timestamp
+	72, // 3: concord.core.v1.Mailbox.update_time:type_name -> google.protobuf.Timestamp
+	72, // 4: concord.core.v1.Alias.create_time:type_name -> google.protobuf.Timestamp
+	72, // 5: concord.core.v1.InboundRoute.create_time:type_name -> google.protobuf.Timestamp
+	72, // 6: concord.core.v1.AppPassword.create_time:type_name -> google.protobuf.Timestamp
+	72, // 7: concord.core.v1.AppPassword.last_used_time:type_name -> google.protobuf.Timestamp
+	72, // 8: concord.core.v1.AppPassword.revoke_time:type_name -> google.protobuf.Timestamp
+	8,  // 9: concord.core.v1.CreateAppPasswordResponse.app_password:type_name -> concord.core.v1.AppPassword
+	73, // 10: concord.core.v1.ListAppPasswordsRequest.page:type_name -> concord.core.v1.PageRequest
+	8,  // 11: concord.core.v1.ListAppPasswordsResponse.app_passwords:type_name -> concord.core.v1.AppPassword
+	74, // 12: concord.core.v1.ListAppPasswordsResponse.page:type_name -> concord.core.v1.PageResponse
+	8,  // 13: concord.core.v1.RevokeAppPasswordResponse.app_password:type_name -> concord.core.v1.AppPassword
+	1,  // 14: concord.core.v1.MailboxDataRequest.kind:type_name -> concord.core.v1.MailboxDataRequestKind
+	2,  // 15: concord.core.v1.MailboxDataRequest.status:type_name -> concord.core.v1.MailboxDataRequestStatus
+	72, // 16: concord.core.v1.MailboxDataRequest.create_time:type_name -> google.protobuf.Timestamp
+	72, // 17: concord.core.v1.MailboxDataRequest.complete_time:type_name -> google.protobuf.Timestamp
+	72, // 18: concord.core.v1.MailboxDataRequest.expire_time:type_name -> google.protobuf.Timestamp
+	1,  // 19: concord.core.v1.CreateMailboxDataRequestRequest.kind:type_name -> concord.core.v1.MailboxDataRequestKind
+	15, // 20: concord.core.v1.CreateMailboxDataRequestResponse.request:type_name -> concord.core.v1.MailboxDataRequest
+	15, // 21: concord.core.v1.GetMailboxDataRequestResponse.request:type_name -> concord.core.v1.MailboxDataRequest
+	73, // 22: concord.core.v1.ListMailboxDataRequestsRequest.page:type_name -> concord.core.v1.PageRequest
+	15, // 23: concord.core.v1.ListMailboxDataRequestsResponse.requests:type_name -> concord.core.v1.MailboxDataRequest
+	74, // 24: concord.core.v1.ListMailboxDataRequestsResponse.page:type_name -> concord.core.v1.PageResponse
+	4,  // 25: concord.core.v1.GetInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
+	4,  // 26: concord.core.v1.UpdateInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
+	5,  // 27: concord.core.v1.CreateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
+	5,  // 28: concord.core.v1.GetMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
+	73, // 29: concord.core.v1.ListMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
+	5,  // 30: concord.core.v1.ListMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
+	74, // 31: concord.core.v1.ListMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
+	5,  // 32: concord.core.v1.UpdateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
+	6,  // 33: concord.core.v1.CreateAliasResponse.alias:type_name -> concord.core.v1.Alias
+	73, // 34: concord.core.v1.ListAliasesRequest.page:type_name -> concord.core.v1.PageRequest
+	6,  // 35: concord.core.v1.ListAliasesResponse.aliases:type_name -> concord.core.v1.Alias
+	74, // 36: concord.core.v1.ListAliasesResponse.page:type_name -> concord.core.v1.PageResponse
+	7,  // 37: concord.core.v1.CreateInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
+	7,  // 38: concord.core.v1.GetInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
+	73, // 39: concord.core.v1.ListInboundRoutesRequest.page:type_name -> concord.core.v1.PageRequest
+	7,  // 40: concord.core.v1.ListInboundRoutesResponse.routes:type_name -> concord.core.v1.InboundRoute
+	74, // 41: concord.core.v1.ListInboundRoutesResponse.page:type_name -> concord.core.v1.PageResponse
+	73, // 42: concord.core.v1.ListInboundDomainsRequest.page:type_name -> concord.core.v1.PageRequest
+	50, // 43: concord.core.v1.ListInboundDomainsResponse.domains:type_name -> concord.core.v1.InboundDomain
+	74, // 44: concord.core.v1.ListInboundDomainsResponse.page:type_name -> concord.core.v1.PageResponse
+	73, // 45: concord.core.v1.ListDomainMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
+	5,  // 46: concord.core.v1.ListDomainMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
+	74, // 47: concord.core.v1.ListDomainMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
+	55, // 48: concord.core.v1.ListDomainMailboxesResponse.app_passwords:type_name -> concord.core.v1.MailboxAppPasswordHashes
+	56, // 49: concord.core.v1.MailboxAppPasswordHashes.hashes:type_name -> concord.core.v1.AppPasswordHash
+	73, // 50: concord.core.v1.ListDomainAliasesRequest.page:type_name -> concord.core.v1.PageRequest
+	6,  // 51: concord.core.v1.ListDomainAliasesResponse.aliases:type_name -> concord.core.v1.Alias
+	74, // 52: concord.core.v1.ListDomainAliasesResponse.page:type_name -> concord.core.v1.PageResponse
+	0,  // 53: concord.core.v1.ReportMailboxStatusRequest.status:type_name -> concord.core.v1.MailboxStatus
+	72, // 54: concord.core.v1.ReportMailboxStatusRequest.observed_update_time:type_name -> google.protobuf.Timestamp
+	3,  // 55: concord.core.v1.ResolveRecipientResponse.kind:type_name -> concord.core.v1.RecipientKind
+	61, // 56: concord.core.v1.ResolveRecipientResponse.route:type_name -> concord.core.v1.RouteTarget
+	73, // 57: concord.core.v1.SearchMailRequest.page:type_name -> concord.core.v1.PageRequest
+	66, // 58: concord.core.v1.SearchMailResponse.hits:type_name -> concord.core.v1.MailHit
+	74, // 59: concord.core.v1.SearchMailResponse.page:type_name -> concord.core.v1.PageResponse
+	72, // 60: concord.core.v1.MailHit.receive_time:type_name -> google.protobuf.Timestamp
+	15, // 61: concord.core.v1.MailboxDataWork.request:type_name -> concord.core.v1.MailboxDataRequest
+	67, // 62: concord.core.v1.ListDomainMailboxDataWorkResponse.work:type_name -> concord.core.v1.MailboxDataWork
+	2,  // 63: concord.core.v1.CompleteMailboxDataRequestRequest.status:type_name -> concord.core.v1.MailboxDataRequestStatus
+	72, // 64: concord.core.v1.CompleteMailboxDataRequestRequest.expire_time:type_name -> google.protobuf.Timestamp
+	22, // 65: concord.core.v1.InboxService.GetInboundSettings:input_type -> concord.core.v1.GetInboundSettingsRequest
+	24, // 66: concord.core.v1.InboxService.UpdateInboundSettings:input_type -> concord.core.v1.UpdateInboundSettingsRequest
+	26, // 67: concord.core.v1.InboxService.CreateMailbox:input_type -> concord.core.v1.CreateMailboxRequest
+	28, // 68: concord.core.v1.InboxService.GetMailbox:input_type -> concord.core.v1.GetMailboxRequest
+	30, // 69: concord.core.v1.InboxService.ListMailboxes:input_type -> concord.core.v1.ListMailboxesRequest
+	32, // 70: concord.core.v1.InboxService.UpdateMailbox:input_type -> concord.core.v1.UpdateMailboxRequest
+	34, // 71: concord.core.v1.InboxService.DeleteMailbox:input_type -> concord.core.v1.DeleteMailboxRequest
+	36, // 72: concord.core.v1.InboxService.CreateAlias:input_type -> concord.core.v1.CreateAliasRequest
+	38, // 73: concord.core.v1.InboxService.ListAliases:input_type -> concord.core.v1.ListAliasesRequest
+	40, // 74: concord.core.v1.InboxService.DeleteAlias:input_type -> concord.core.v1.DeleteAliasRequest
+	42, // 75: concord.core.v1.InboxService.CreateInboundRoute:input_type -> concord.core.v1.CreateInboundRouteRequest
+	44, // 76: concord.core.v1.InboxService.GetInboundRoute:input_type -> concord.core.v1.GetInboundRouteRequest
+	46, // 77: concord.core.v1.InboxService.ListInboundRoutes:input_type -> concord.core.v1.ListInboundRoutesRequest
+	48, // 78: concord.core.v1.InboxService.DeleteInboundRoute:input_type -> concord.core.v1.DeleteInboundRouteRequest
+	64, // 79: concord.core.v1.InboxService.SearchMail:input_type -> concord.core.v1.SearchMailRequest
+	9,  // 80: concord.core.v1.InboxService.CreateAppPassword:input_type -> concord.core.v1.CreateAppPasswordRequest
+	11, // 81: concord.core.v1.InboxService.ListAppPasswords:input_type -> concord.core.v1.ListAppPasswordsRequest
+	13, // 82: concord.core.v1.InboxService.RevokeAppPassword:input_type -> concord.core.v1.RevokeAppPasswordRequest
+	16, // 83: concord.core.v1.InboxService.CreateMailboxDataRequest:input_type -> concord.core.v1.CreateMailboxDataRequestRequest
+	18, // 84: concord.core.v1.InboxService.GetMailboxDataRequest:input_type -> concord.core.v1.GetMailboxDataRequestRequest
+	20, // 85: concord.core.v1.InboxService.ListMailboxDataRequests:input_type -> concord.core.v1.ListMailboxDataRequestsRequest
+	51, // 86: concord.core.v1.InboxSyncService.ListInboundDomains:input_type -> concord.core.v1.ListInboundDomainsRequest
+	53, // 87: concord.core.v1.InboxSyncService.ListDomainMailboxes:input_type -> concord.core.v1.ListDomainMailboxesRequest
+	57, // 88: concord.core.v1.InboxSyncService.ListDomainAliases:input_type -> concord.core.v1.ListDomainAliasesRequest
+	59, // 89: concord.core.v1.InboxSyncService.ReportMailboxStatus:input_type -> concord.core.v1.ReportMailboxStatusRequest
+	62, // 90: concord.core.v1.InboxSyncService.ResolveRecipient:input_type -> concord.core.v1.ResolveRecipientRequest
+	68, // 91: concord.core.v1.InboxSyncService.ListDomainMailboxDataWork:input_type -> concord.core.v1.ListDomainMailboxDataWorkRequest
+	70, // 92: concord.core.v1.InboxSyncService.CompleteMailboxDataRequest:input_type -> concord.core.v1.CompleteMailboxDataRequestRequest
+	23, // 93: concord.core.v1.InboxService.GetInboundSettings:output_type -> concord.core.v1.GetInboundSettingsResponse
+	25, // 94: concord.core.v1.InboxService.UpdateInboundSettings:output_type -> concord.core.v1.UpdateInboundSettingsResponse
+	27, // 95: concord.core.v1.InboxService.CreateMailbox:output_type -> concord.core.v1.CreateMailboxResponse
+	29, // 96: concord.core.v1.InboxService.GetMailbox:output_type -> concord.core.v1.GetMailboxResponse
+	31, // 97: concord.core.v1.InboxService.ListMailboxes:output_type -> concord.core.v1.ListMailboxesResponse
+	33, // 98: concord.core.v1.InboxService.UpdateMailbox:output_type -> concord.core.v1.UpdateMailboxResponse
+	35, // 99: concord.core.v1.InboxService.DeleteMailbox:output_type -> concord.core.v1.DeleteMailboxResponse
+	37, // 100: concord.core.v1.InboxService.CreateAlias:output_type -> concord.core.v1.CreateAliasResponse
+	39, // 101: concord.core.v1.InboxService.ListAliases:output_type -> concord.core.v1.ListAliasesResponse
+	41, // 102: concord.core.v1.InboxService.DeleteAlias:output_type -> concord.core.v1.DeleteAliasResponse
+	43, // 103: concord.core.v1.InboxService.CreateInboundRoute:output_type -> concord.core.v1.CreateInboundRouteResponse
+	45, // 104: concord.core.v1.InboxService.GetInboundRoute:output_type -> concord.core.v1.GetInboundRouteResponse
+	47, // 105: concord.core.v1.InboxService.ListInboundRoutes:output_type -> concord.core.v1.ListInboundRoutesResponse
+	49, // 106: concord.core.v1.InboxService.DeleteInboundRoute:output_type -> concord.core.v1.DeleteInboundRouteResponse
+	65, // 107: concord.core.v1.InboxService.SearchMail:output_type -> concord.core.v1.SearchMailResponse
+	10, // 108: concord.core.v1.InboxService.CreateAppPassword:output_type -> concord.core.v1.CreateAppPasswordResponse
+	12, // 109: concord.core.v1.InboxService.ListAppPasswords:output_type -> concord.core.v1.ListAppPasswordsResponse
+	14, // 110: concord.core.v1.InboxService.RevokeAppPassword:output_type -> concord.core.v1.RevokeAppPasswordResponse
+	17, // 111: concord.core.v1.InboxService.CreateMailboxDataRequest:output_type -> concord.core.v1.CreateMailboxDataRequestResponse
+	19, // 112: concord.core.v1.InboxService.GetMailboxDataRequest:output_type -> concord.core.v1.GetMailboxDataRequestResponse
+	21, // 113: concord.core.v1.InboxService.ListMailboxDataRequests:output_type -> concord.core.v1.ListMailboxDataRequestsResponse
+	52, // 114: concord.core.v1.InboxSyncService.ListInboundDomains:output_type -> concord.core.v1.ListInboundDomainsResponse
+	54, // 115: concord.core.v1.InboxSyncService.ListDomainMailboxes:output_type -> concord.core.v1.ListDomainMailboxesResponse
+	58, // 116: concord.core.v1.InboxSyncService.ListDomainAliases:output_type -> concord.core.v1.ListDomainAliasesResponse
+	60, // 117: concord.core.v1.InboxSyncService.ReportMailboxStatus:output_type -> concord.core.v1.ReportMailboxStatusResponse
+	63, // 118: concord.core.v1.InboxSyncService.ResolveRecipient:output_type -> concord.core.v1.ResolveRecipientResponse
+	69, // 119: concord.core.v1.InboxSyncService.ListDomainMailboxDataWork:output_type -> concord.core.v1.ListDomainMailboxDataWorkResponse
+	71, // 120: concord.core.v1.InboxSyncService.CompleteMailboxDataRequest:output_type -> concord.core.v1.CompleteMailboxDataRequestResponse
+	93, // [93:121] is the sub-list for method output_type
+	65, // [65:93] is the sub-list for method input_type
+	65, // [65:65] is the sub-list for extension type_name
+	65, // [65:65] is the sub-list for extension extendee
+	0,  // [0:65] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_inbox_proto_init() }
@@ -4194,14 +5265,14 @@ func file_concord_core_v1_inbox_proto_init() {
 		return
 	}
 	file_concord_core_v1_common_proto_init()
-	file_concord_core_v1_inbox_proto_msgTypes[21].OneofWrappers = []any{}
+	file_concord_core_v1_inbox_proto_msgTypes[28].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_inbox_proto_rawDesc), len(file_concord_core_v1_inbox_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   56,
+			NumEnums:      4,
+			NumMessages:   68,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

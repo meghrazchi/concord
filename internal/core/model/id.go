@@ -139,6 +139,7 @@ const (
 	PrefixAlias       = "als"
 	PrefixRoute       = "rte"
 	PrefixAppPassword = "apw"
+	PrefixDataRequest = "mdr"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -453,4 +454,23 @@ func ParseAppPasswordID(s string) (AppPasswordID, error) {
 // UUID returns the underlying UUID.
 func (id AppPasswordID) UUID() (UUID, error) {
 	return parseID(PrefixAppPassword, "app_password_id", string(id))
+}
+
+// MailboxDataRequestID identifies a request to erase or export the mail of
+// a mailbox ("mdr_...").
+type MailboxDataRequestID string
+
+// NewMailboxDataRequestID formats u as a MailboxDataRequestID.
+func NewMailboxDataRequestID(u UUID) MailboxDataRequestID {
+	return MailboxDataRequestID(formatID(PrefixDataRequest, u))
+}
+
+// ParseMailboxDataRequestID validates s and returns it as a MailboxDataRequestID.
+func ParseMailboxDataRequestID(s string) (MailboxDataRequestID, error) {
+	return parseTyped[MailboxDataRequestID](PrefixDataRequest, "request_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id MailboxDataRequestID) UUID() (UUID, error) {
+	return parseID(PrefixDataRequest, "request_id", string(id))
 }

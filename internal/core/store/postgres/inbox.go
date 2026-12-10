@@ -25,6 +25,7 @@ func toMailbox(r *storedb.Mailbox) model.Mailbox {
 		ID: model.NewMailboxID(model.UUID(r.ID)), OrgID: toOrgID(r.OrgID), DomainID: model.NewDomainID(model.UUID(r.DomainID)),
 		LocalPart: r.LocalPart, QuotaBytes: r.QuotaBytes, Active: r.Active, Status: model.MailboxStatus(r.Status),
 		StatusReason: derefString(r.StatusReason), CreatedAt: utc(r.CreatedAt), UpdatedAt: utc(r.UpdatedAt),
+		RetentionDays: int(r.RetentionDays),
 	}
 	if r.OwnerUserID != nil {
 		m.OwnerUserID = model.NewUserID(model.UUID(*r.OwnerUserID))
@@ -152,7 +153,7 @@ func (v *view) CreateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 		return q.CreateMailbox(ctx, storedb.CreateMailboxParams{
 			ID: id, OrgID: org, DomainID: dom, LocalPart: mailbox.LocalPart, QuotaBytes: mailbox.QuotaBytes, OwnerUserID: owner,
 			Active: mailbox.Active, Status: string(mailbox.Status), StatusReason: nullString(mailbox.StatusReason),
-			CreatedAt: mailbox.CreatedAt, UpdatedAt: mailbox.UpdatedAt,
+			CreatedAt: mailbox.CreatedAt, UpdatedAt: mailbox.UpdatedAt, RetentionDays: int64(mailbox.RetentionDays),
 		})
 	})
 }
@@ -229,15 +230,18 @@ func (v *view) ListMailboxes(ctx context.Context, orgID model.OrgID, domainID mo
 }
 
 // checkMailboxUpdate validates the fields UpdateMailbox writes.
-func checkMailboxUpdate(m *model.Mailbox) error {
+func checkMailboxUpdate(mailbox *model.Mailbox) error {
 	switch {
-	case m.QuotaBytes < model.MinMailboxQuota || m.QuotaBytes > model.MaxMailboxQuota:
+	case mailbox.QuotaBytes < model.MinMailboxQuota || mailbox.QuotaBytes > model.MaxMailboxQuota:
 		return model.Invalid("quota_bytes", "must be between 1 MiB and 1 TiB")
-	case m.UpdatedAt.IsZero():
+	case mailbox.UpdatedAt.IsZero():
 		return model.Invalid("updated_at", "must be set")
 	}
-	if m.OwnerUserID != "" {
-		if _, err := model.ParseUserID(string(m.OwnerUserID)); err != nil {
+	if err := model.CheckRetentionDays(mailbox.RetentionDays); err != nil {
+		return err
+	}
+	if mailbox.OwnerUserID != "" {
+		if _, err := model.ParseUserID(string(mailbox.OwnerUserID)); err != nil {
 			return err
 		}
 	}
@@ -265,6 +269,7 @@ func (v *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 	err = v.tenantCall(ctx, "update mailbox", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.UpdateMailbox(ctx, storedb.UpdateMailboxParams{
 			OrgID: org, ID: id, QuotaBytes: mailbox.QuotaBytes, OwnerUserID: owner, Active: mailbox.Active, UpdatedAt: mailbox.UpdatedAt,
+			RetentionDays: int64(mailbox.RetentionDays),
 		})
 		return err
 	})

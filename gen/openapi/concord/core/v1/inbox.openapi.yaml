@@ -163,6 +163,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CreateMailboxResponse'
+  /concord.core.v1.InboxService/CreateMailboxDataRequest:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: CreateMailboxDataRequest
+      description: |-
+        CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
+         export (GDPR export) the mail of a mailbox. The call returns at once
+         with a pending request; poll GetMailboxDataRequest. An erase deletes
+         every message from the mail server and the search index and keeps the
+         mailbox; an export writes an mbox file reachable through
+         download_url for 24 hours. A request of the same kind that is still
+         pending is returned instead of a second one. Needs inbox:write.
+      operationId: concord.core.v1.InboxService.CreateMailboxDataRequest
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateMailboxDataRequestRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateMailboxDataRequestResponse'
   /concord.core.v1.InboxService/DeleteAlias:
     post:
       tags:
@@ -381,6 +424,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.GetMailboxResponse'
+  /concord.core.v1.InboxService/GetMailboxDataRequest:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: GetMailboxDataRequest
+      description: |-
+        GetMailboxDataRequest returns one erase or export request of a mailbox,
+         including the download link of a completed export until it expires.
+      operationId: concord.core.v1.InboxService.GetMailboxDataRequest
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.GetMailboxDataRequestRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.GetMailboxDataRequestResponse'
   /concord.core.v1.InboxService/ListAliases:
     post:
       tags:
@@ -491,6 +572,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListInboundRoutesResponse'
+  /concord.core.v1.InboxService/ListMailboxDataRequests:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: ListMailboxDataRequests
+      description: |-
+        ListMailboxDataRequests lists a mailbox's erase and export requests,
+         newest first.
+      operationId: concord.core.v1.InboxService.ListMailboxDataRequests
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListMailboxDataRequestsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListMailboxDataRequestsResponse'
   /concord.core.v1.InboxService/ListMailboxes:
     post:
       tags:
@@ -656,8 +775,8 @@ paths:
         - concord.core.v1.InboxService
       summary: UpdateMailbox
       description: |-
-        UpdateMailbox changes the quota, the active flag or the owner of a
-         mailbox. Fields left unset keep their value. A change puts the mailbox
+        UpdateMailbox changes the quota, the active flag, the owner or the
+         retention of a mailbox. Fields left unset keep their value. A change puts the mailbox
          back into MAILBOX_STATUS_PROVISIONING until Stalwart has it.
       operationId: concord.core.v1.InboxService.UpdateMailbox
       parameters:
@@ -689,6 +808,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.UpdateMailboxResponse'
+  /concord.core.v1.InboxSyncService/CompleteMailboxDataRequest:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: CompleteMailboxDataRequest
+      description: |-
+        CompleteMailboxDataRequest records what concord-inbox did with a
+         request. A request that is not waiting for the outcome is left alone
+         (applied false), so the call is safe to repeat.
+      operationId: concord.core.v1.InboxSyncService.CompleteMailboxDataRequest
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CompleteMailboxDataRequestRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CompleteMailboxDataRequestResponse'
   /concord.core.v1.InboxSyncService/ListDomainAliases:
     post:
       tags:
@@ -727,6 +885,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListDomainAliasesResponse'
+  /concord.core.v1.InboxSyncService/ListDomainMailboxDataWork:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: ListDomainMailboxDataWork
+      description: |-
+        ListDomainMailboxDataWork lists what concord-inbox has to do for a
+         domain: the pending erase and export requests, and the completed
+         exports whose link has expired (their file is to be deleted).
+      operationId: concord.core.v1.InboxSyncService.ListDomainMailboxDataWork
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListDomainMailboxDataWorkRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListDomainMailboxDataWorkResponse'
   /concord.core.v1.InboxSyncService/ListDomainMailboxes:
     post:
       tags:
@@ -963,6 +1160,67 @@ components:
       title: AppPasswordHash
       additionalProperties: false
       description: AppPasswordHash is the verifier of one active app password.
+    concord.core.v1.CompleteMailboxDataRequestRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Owning organization ("org_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        requestId:
+          type: string
+          title: request_id
+          description: Request ID ("mdr_...").
+        status:
+          title: status
+          description: COMPLETED, FAILED, or EXPIRED for an export whose file was
+            deleted.
+          $ref: '#/components/schemas/concord.core.v1.MailboxDataRequestStatus'
+        messageCount:
+          type:
+            - integer
+            - string
+          title: message_count
+          format: int64
+          description: Messages erased or exported.
+        sizeBytes:
+          type:
+            - integer
+            - string
+          title: size_bytes
+          format: int64
+          description: Size of the export file in bytes.
+        downloadUrl:
+          type: string
+          title: download_url
+          description: 'Signed download link of a completed export. Secret: never
+            logged.'
+        expireTime:
+          title: expire_time
+          description: When the link stops working.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        failureCode:
+          type: string
+          title: failure_code
+          description: 'Failure code of a FAILED request: "mailbox_missing" or "export_failed".'
+      title: CompleteMailboxDataRequestRequest
+      additionalProperties: false
+      description: CompleteMailboxDataRequestRequest is the outcome of a request.
+    concord.core.v1.CompleteMailboxDataRequestResponse:
+      type: object
+      properties:
+        applied:
+          type: boolean
+          title: applied
+          description: False when the request was not waiting for this outcome.
+      title: CompleteMailboxDataRequestResponse
+      additionalProperties: false
+      description: CompleteMailboxDataRequestResponse says whether the outcome was
+        recorded.
     concord.core.v1.CreateAliasRequest:
       type: object
       properties:
@@ -1077,6 +1335,39 @@ components:
       title: CreateInboundRouteResponse
       additionalProperties: false
       description: CreateInboundRouteResponse carries the route and its signing secret.
+    concord.core.v1.CreateMailboxDataRequestRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        kind:
+          title: kind
+          description: Erase or export.
+          $ref: '#/components/schemas/concord.core.v1.MailboxDataRequestKind'
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Optional idempotency key (1-255 printable ASCII characters).
+      title: CreateMailboxDataRequestRequest
+      additionalProperties: false
+      description: CreateMailboxDataRequestRequest names the mailbox and what to do
+        with its mail.
+    concord.core.v1.CreateMailboxDataRequestResponse:
+      type: object
+      properties:
+        request:
+          title: request
+          description: The request.
+          $ref: '#/components/schemas/concord.core.v1.MailboxDataRequest'
+      title: CreateMailboxDataRequestResponse
+      additionalProperties: false
+      description: CreateMailboxDataRequestResponse carries the pending request.
     concord.core.v1.CreateMailboxRequest:
       type: object
       properties:
@@ -1231,6 +1522,34 @@ components:
       title: GetInboundSettingsResponse
       additionalProperties: false
       description: GetInboundSettingsResponse carries the settings.
+    concord.core.v1.GetMailboxDataRequestRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        requestId:
+          type: string
+          title: request_id
+          description: Request ID ("mdr_...").
+      title: GetMailboxDataRequestRequest
+      additionalProperties: false
+      description: GetMailboxDataRequestRequest names a request.
+    concord.core.v1.GetMailboxDataRequestResponse:
+      type: object
+      properties:
+        request:
+          title: request
+          description: The request.
+          $ref: '#/components/schemas/concord.core.v1.MailboxDataRequest'
+      title: GetMailboxDataRequestResponse
+      additionalProperties: false
+      description: GetMailboxDataRequestResponse carries the request.
     concord.core.v1.GetMailboxRequest:
       type: object
       properties:
@@ -1432,6 +1751,35 @@ components:
       title: ListDomainAliasesResponse
       additionalProperties: false
       description: ListDomainAliasesResponse is one page of aliases.
+    concord.core.v1.ListDomainMailboxDataWorkRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Owning organization ("org_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+      title: ListDomainMailboxDataWorkRequest
+      additionalProperties: false
+      description: ListDomainMailboxDataWorkRequest names the domain.
+    concord.core.v1.ListDomainMailboxDataWorkResponse:
+      type: object
+      properties:
+        work:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailboxDataWork'
+          title: work
+          description: 'The work. Secret: a request may carry a download link; never
+            logged.'
+      title: ListDomainMailboxDataWorkResponse
+      additionalProperties: false
+      description: |-
+        ListDomainMailboxDataWorkResponse is the work of a domain (at most 50
+         requests, oldest first; the rest comes on later passes).
     concord.core.v1.ListDomainMailboxesRequest:
       type: object
       properties:
@@ -1536,6 +1884,40 @@ components:
       title: ListInboundRoutesResponse
       additionalProperties: false
       description: ListInboundRoutesResponse is one page of routes.
+    concord.core.v1.ListMailboxDataRequestsRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        page:
+          title: page
+          description: Page to return.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListMailboxDataRequestsRequest
+      additionalProperties: false
+      description: ListMailboxDataRequestsRequest names the mailbox.
+    concord.core.v1.ListMailboxDataRequestsResponse:
+      type: object
+      properties:
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailboxDataRequest'
+          title: requests
+          description: Requests, newest first.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListMailboxDataRequestsResponse
+      additionalProperties: false
+      description: ListMailboxDataRequestsResponse is one page of requests.
     concord.core.v1.ListMailboxesRequest:
       type: object
       properties:
@@ -1668,6 +2050,13 @@ components:
           title: update_time
           description: Time of the last change.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        retentionDays:
+          type: integer
+          title: retention_days
+          format: int32
+          description: |-
+            Days mail is kept before concord-inbox deletes it; 0 keeps mail until
+             the user deletes it.
       title: Mailbox
       additionalProperties: false
       description: Mailbox is one mailbox of a domain.
@@ -1689,6 +2078,103 @@ components:
       description: |-
         MailboxAppPasswordHashes are the hashes of one mailbox's active app
          passwords. Secret: the hashes are never logged.
+    concord.core.v1.MailboxDataRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Request ID ("mdr_...").
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        kind:
+          title: kind
+          $ref: '#/components/schemas/concord.core.v1.MailboxDataRequestKind'
+        status:
+          title: status
+          $ref: '#/components/schemas/concord.core.v1.MailboxDataRequestStatus'
+        createTime:
+          title: create_time
+          description: When the request was made.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        completeTime:
+          title: complete_time
+          description: When it finished; unset while pending.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        messageCount:
+          type:
+            - integer
+            - string
+          title: message_count
+          format: int64
+          description: Messages erased or exported.
+        sizeBytes:
+          type:
+            - integer
+            - string
+          title: size_bytes
+          format: int64
+          description: Size of the export file in bytes.
+        downloadUrl:
+          type: string
+          title: download_url
+          description: |-
+            Signed download link of a completed export until expire_time; empty
+             otherwise. It is a bearer credential: do not log or share it.
+        expireTime:
+          title: expire_time
+          description: When the download link stops working and the file is deleted.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        failureCode:
+          type: string
+          title: failure_code
+          description: |-
+            Stable failure code ("mailbox_missing", "export_failed"); empty unless
+             status is FAILED.
+      title: MailboxDataRequest
+      additionalProperties: false
+      description: MailboxDataRequest is a request to erase or export the mail of
+        a mailbox.
+    concord.core.v1.MailboxDataRequestKind:
+      type: string
+      title: MailboxDataRequestKind
+      enum:
+        - MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED
+        - MAILBOX_DATA_REQUEST_KIND_ERASE
+        - MAILBOX_DATA_REQUEST_KIND_EXPORT
+      description: MailboxDataRequestKind is what a request does to the mail of a
+        mailbox.
+    concord.core.v1.MailboxDataRequestStatus:
+      type: string
+      title: MailboxDataRequestStatus
+      enum:
+        - MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED
+        - MAILBOX_DATA_REQUEST_STATUS_PENDING
+        - MAILBOX_DATA_REQUEST_STATUS_COMPLETED
+        - MAILBOX_DATA_REQUEST_STATUS_FAILED
+        - MAILBOX_DATA_REQUEST_STATUS_EXPIRED
+      description: MailboxDataRequestStatus is how far a request has been carried
+        out.
+    concord.core.v1.MailboxDataWork:
+      type: object
+      properties:
+        request:
+          title: request
+          description: The request.
+          $ref: '#/components/schemas/concord.core.v1.MailboxDataRequest'
+        address:
+          type: string
+          title: address
+          description: The full address of the mailbox it concerns.
+      title: MailboxDataWork
+      additionalProperties: false
+      description: MailboxDataWork is a request concord-inbox acts on.
     concord.core.v1.MailboxStatus:
       type: string
       title: MailboxStatus
@@ -1983,6 +2469,15 @@ components:
           type: string
           title: idempotency_key
           description: Optional idempotency key (1-255 printable ASCII characters).
+        retentionDays:
+          type:
+            - integer
+            - "null"
+          title: retention_days
+          format: int32
+          description: |-
+            New retention in days (0 keeps mail, at most 3650). Mail older than this
+             is deleted from the mail server and the search index by concord-inbox.
       title: UpdateMailboxRequest
       additionalProperties: false
       description: UpdateMailboxRequest changes a mailbox; unset fields keep their
