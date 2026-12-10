@@ -194,6 +194,9 @@ services:
       # Syntactically valid: concord_<kind>_<keyid12>_<secret52>.
       CONCORD_DEV_SEED_KEY: concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow
       CONCORD_DEV_SEED_DOMAIN: example.test
+      # A small MCP send budget (recipients per key per hour) so test/e2e can
+      # exhaust it: the agent loop sends two messages of three recipients.
+      CONCORD_MCP_HOURLY_BUDGET: "5"
       # example.test never resolves, so the DNS drift loop would degrade the
       # seed domain and block sending; verify domains on demand instead.
       CONCORD_DNS_RECONCILE: "false"

@@ -11,6 +11,8 @@
 //	CONCORD_E2E_MAILPIT_URL Mailpit API base URL        (http://127.0.0.1:8025)
 //	CONCORD_E2E_KEY         a live key with every scope (the dev seed key)
 //	CONCORD_E2E_DOMAIN      an active sending domain    (example.test)
+//	CONCORD_E2E_DATABASE_URL a role that reads audit_logs (the compose postgres
+//	                        superuser); the agent loop's audit check needs it
 package e2e
 
 import (
