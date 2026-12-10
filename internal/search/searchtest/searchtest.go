@@ -278,6 +278,15 @@ func testErase(t *testing.T, newIndex NewIndex) {
 	assert.ElementsMatch(t, []string{"m1", "m2", "m4"}, names(corpus, find(t, index, corpus.ScopeA, "")))
 	require.NoError(t, index.Delete(t.Context(), nil))
 
+	// Retention: only the older documents of the mailbox go.
+	require.NoError(t, index.EraseMailboxBefore(t.Context(), corpus.OrgA, corpus.MailboxA1, day("2026-02-15T10:00:00Z")))
+	assert.ElementsMatch(t, []string{"m2", "m4"}, names(corpus, find(t, index, corpus.ScopeA, "")), "m1 is older, m2 was received at the cutoff")
+	require.NoError(t, index.EraseMailboxBefore(t.Context(), corpus.OrgA, corpus.MailboxA2, day("2030-01-01T00:00:00Z")))
+	assert.Equal(t, []string{"m2"}, names(corpus, find(t, index, corpus.ScopeA, "")))
+	assert.Equal(t, []string{"m5"}, names(corpus, find(t, index, corpus.ScopeB, "")), "another organization is untouched")
+	require.ErrorIs(t, index.EraseMailboxBefore(t.Context(), corpus.OrgA, `x" OR org_id != "y`, day("2030-01-01T00:00:00Z")), search.ErrInvalidDocument)
+	require.NoError(t, index.Upsert(t.Context(), []search.Document{corpus.Docs["m1"], corpus.Docs["m4"]}))
+
 	require.NoError(t, index.EraseMailbox(t.Context(), corpus.OrgA, corpus.MailboxA1))
 	assert.Equal(t, []string{"m4"}, names(corpus, find(t, index, corpus.ScopeA, "")))
 	assert.Equal(t, []string{"m5"}, names(corpus, find(t, index, corpus.ScopeB, "")))

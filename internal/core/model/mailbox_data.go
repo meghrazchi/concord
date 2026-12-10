@@ -10,6 +10,10 @@ const (
 	// ExportLinkTTL is how long the download link of a finished mailbox
 	// export works; the export file is deleted after it.
 	ExportLinkTTL = 24 * time.Hour
+	// ExportLinkSlack is how far past ExportLinkTTL a reported expiry may
+	// lie (clock skew, the time to write the file): a link that lives longer
+	// is refused, so a faulty adapter cannot make a download link permanent.
+	ExportLinkSlack = time.Hour
 	// MaxDataRequestWork bounds the requests concord-inbox is handed for
 	// one domain at a time.
 	MaxDataRequestWork = 50
@@ -151,7 +155,7 @@ func CheckMailboxDataResult(kind MailboxDataRequestKind, result MailboxDataResul
 }
 
 // checkCompletedDataResult checks the download an outcome carries: an export
-// has a link and an expiry, an erase has neitheresult.
+// has a link and an expiry, an erase has neither.
 func checkCompletedDataResult(kind MailboxDataRequestKind, result MailboxDataResult) error {
 	hasDownload := result.DownloadURL != "" || !result.ExpiresAt.IsZero() || result.SizeBytes != 0
 	switch {
@@ -159,6 +163,15 @@ func checkCompletedDataResult(kind MailboxDataRequestKind, result MailboxDataRes
 		return Invalid("download_url", "a completed export needs a download URL and an expiry")
 	case kind == DataRequestErase && hasDownload:
 		return Invalid("download_url", "an erase has no download")
+	}
+	return nil
+}
+
+// CheckExportExpiry refuses a completed export whose link outlives
+// ExportLinkTTL (plus ExportLinkSlack) from now. Other results pass.
+func CheckExportExpiry(result MailboxDataResult, now time.Time) error {
+	if result.Status == DataRequestCompleted && !result.ExpiresAt.IsZero() && result.ExpiresAt.After(now.Add(ExportLinkTTL+ExportLinkSlack)) {
+		return Invalid("expire_time", "the download link must not outlive the export link lifetime")
 	}
 	return nil
 }

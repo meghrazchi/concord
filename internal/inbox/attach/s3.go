@@ -46,12 +46,23 @@ type S3 struct {
 
 // NewS3 returns the S3 driver. It makes no request.
 func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
+	cfg, client, err := OpenS3(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &S3{client: client, presign: s3.NewPresignClient(client), cfg: cfg}, nil
+}
+
+// OpenS3 validates cfg, applies its defaults and returns an S3 client for
+// it; other object stores of concord-inbox (the mailbox exports) share it
+// so every bucket is configured the same way. It makes no request.
+func OpenS3(ctx context.Context, cfg S3Config) (S3Config, *s3.Client, error) {
 	if cfg.Bucket == "" {
-		return nil, errors.New("attach: an S3 bucket is required")
+		return S3Config{}, nil, errors.New("attach: an S3 bucket is required")
 	}
 	if cfg.Endpoint != "" {
 		if u, err := url.Parse(cfg.Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, errors.New("attach: the S3 endpoint must be an http(s) URL")
+			return S3Config{}, nil, errors.New("attach: the S3 endpoint must be an http(s) URL")
 		}
 	}
 	if cfg.Region == "" {
@@ -72,7 +83,7 @@ func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
 	}
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("attach: aws config: %w", err)
+		return S3Config{}, nil, fmt.Errorf("attach: aws config: %w", err)
 	}
 	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 		if cfg.Endpoint != "" {
@@ -80,7 +91,7 @@ func NewS3(ctx context.Context, cfg S3Config) (*S3, error) {
 		}
 		o.UsePathStyle = cfg.PathStyle
 	})
-	return &S3{client: client, presign: s3.NewPresignClient(client), cfg: cfg}, nil
+	return cfg, client, nil
 }
 
 // Put implements Store.

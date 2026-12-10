@@ -35,6 +35,9 @@ type Message struct {
 	Folder string
 	// Unread and Starred are the message's flags.
 	Unread, Starred bool
+	// Truncated reports that the message was larger than the reader's cap
+	// and Raw holds only its first bytes.
+	Truncated bool
 }
 
 // Page is a batch of messages and where the next one starts.
@@ -53,8 +56,19 @@ type Reader interface {
 	ReadMailbox(ctx context.Context, address string, before time.Time, cursor string, limit int) (Page, error)
 }
 
-// Memory is an in-memory Reader for tests: mail is added per address.
-// It is safe for concurrent use.
+// Destroyer permanently deletes the stored mail of one account (retention
+// purge and erasure on request, docs/COMPLIANCE.md). The mail server is
+// the owner of the mail; this is the only way concord-inbox removes it.
+type Destroyer interface {
+	// DestroyBefore deletes up to limit messages of the account named
+	// address that were received before the given time, oldest first, and
+	// returns how many it deleted; 0 means none is left. Errors:
+	// ErrNotFound; ErrUnavailable.
+	DestroyBefore(ctx context.Context, address string, before time.Time, limit int) (int, error)
+}
+
+// Memory is an in-memory Reader and Destroyer for tests: mail is added per
+// address. It is safe for concurrent use.
 type Memory struct {
 	mu       sync.Mutex
 	accounts map[string][]Message
@@ -62,6 +76,11 @@ type Memory struct {
 	// non-nil result fails the read.
 	Fail func(address string) error
 }
+
+var (
+	_ Reader    = (*Memory)(nil)
+	_ Destroyer = (*Memory)(nil)
+)
 
 // NewMemory returns an empty Memory.
 func NewMemory() *Memory { return &Memory{accounts: map[string][]Message{}} }
@@ -109,4 +128,40 @@ func (m *Memory) ReadMailbox(ctx context.Context, address string, before time.Ti
 		page.Next = strconv.Itoa(end)
 	}
 	return page, nil
+}
+
+// DestroyBefore implements Destroyer.
+func (m *Memory) DestroyBefore(ctx context.Context, address string, before time.Time, limit int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, ErrUnavailable
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Fail != nil {
+		if err := m.Fail(address); err != nil {
+			return 0, err
+		}
+	}
+	stored, ok := m.accounts[address]
+	if !ok {
+		return 0, ErrNotFound
+	}
+	kept := make([]Message, 0, len(stored))
+	destroyed := 0
+	for _, message := range stored {
+		if destroyed < limit && message.ReceivedAt.Before(before) {
+			destroyed++
+			continue
+		}
+		kept = append(kept, message)
+	}
+	m.accounts[address] = kept
+	return destroyed, nil
+}
+
+// Count returns the number of messages stored for address.
+func (m *Memory) Count(address string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.accounts[address])
 }

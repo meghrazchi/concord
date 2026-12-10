@@ -217,6 +217,9 @@ func (s *Service) CompleteMailboxDataRequest(ctx context.Context, rawOrgID, rawM
 		if err != nil {
 			return fmt.Errorf("inbox: get data request: %w", err)
 		}
+		if err := model.CheckExportExpiry(result, s.now()); err != nil {
+			return fmt.Errorf("inbox: %w", err)
+		}
 		if applied, err = tx.Inbox.CompleteMailboxDataRequest(ctx, orgID, mailboxID, id, result, s.now()); err != nil {
 			return fmt.Errorf("inbox: complete data request: %w", err)
 		}

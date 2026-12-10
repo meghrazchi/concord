@@ -186,3 +186,71 @@ func TestConfigS3Attachments(t *testing.T) {
 	assert.Equal(t, []string{"concord.example", "dmarc.concord.example"}, cfg.ReportDomains)
 	assert.True(t, cfg.S3PathStyle)
 }
+
+func lifecycleEnv(extra map[string]string) map[string]string {
+	env := minimalEnv(map[string]string{
+		"CONCORD_INBOX_ROLE": inbox.RoleReconcile, "CONCORD_INBOX_LIFECYCLE": "true",
+		"CONCORD_STALWART_MASTER_USER": "concord-lifecycle", "CONCORD_STALWART_MASTER_SECRET": "master-secret-value",
+	})
+	for key, value := range extra {
+		env[key] = value
+	}
+	return env
+}
+
+func TestConfigLifecycleIsOffByDefault(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(minimalEnv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.Lifecycle)
+	assert.Equal(t, "none", cfg.Exports)
+	assert.Equal(t, 10*time.Minute, cfg.LifecycleInterval)
+}
+
+func TestConfigLifecycleValidation(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"valid with no export store": {env: nil},
+		"valid with an s3 export store": {env: map[string]string{
+			"CONCORD_INBOX_EXPORTS": "s3", "CONCORD_INBOX_EXPORT_S3_BUCKET": "exports",
+			"CONCORD_INBOX_S3_ENDPOINT": "https://files.concord.example",
+		}},
+		"master user missing":          {env: map[string]string{"CONCORD_STALWART_MASTER_USER": ""}, want: "STALWART_MASTER_USER"},
+		"master secret missing":        {env: map[string]string{"CONCORD_STALWART_MASTER_SECRET": ""}, want: "STALWART_MASTER_USER"},
+		"unknown export store":         {env: map[string]string{"CONCORD_INBOX_EXPORTS": "ftp"}, want: "CONCORD_INBOX_EXPORTS"},
+		"s3 export store needs bucket": {env: map[string]string{"CONCORD_INBOX_EXPORTS": "s3"}, want: "CONCORD_INBOX_EXPORT_S3_BUCKET"},
+		"s3 endpoint must be a URL": {env: map[string]string{
+			"CONCORD_INBOX_EXPORTS": "s3", "CONCORD_INBOX_EXPORT_S3_BUCKET": "exports", "CONCORD_INBOX_S3_ENDPOINT": "files",
+		}, want: "CONCORD_INBOX_S3_ENDPOINT"},
+		"prod refuses a cluster-internal export endpoint": {env: map[string]string{
+			"CONCORD_ENV": "prod", "CONCORD_INBOX_EXPORTS": "s3", "CONCORD_INBOX_EXPORT_S3_BUCKET": "exports",
+			"CONCORD_INBOX_S3_ENDPOINT": "http://seaweedfs:8333",
+		}, want: "reachable from the internet"},
+		"batch size too large":   {env: map[string]string{"CONCORD_INBOX_LIFECYCLE_BATCH_SIZE": "5000"}, want: "CONCORD_INBOX_LIFECYCLE_BATCH_SIZE"},
+		"interval too short":     {env: map[string]string{"CONCORD_INBOX_LIFECYCLE_INTERVAL": "1s"}, want: "CONCORD_INBOX_LIFECYCLE_INTERVAL"},
+		"export limit too small": {env: map[string]string{"CONCORD_INBOX_EXPORT_MAX_BYTES": "10"}, want: "CONCORD_INBOX_EXPORT_MAX_BYTES"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := load(lifecycleEnv(tc.env))
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "master-secret-value")
+		})
+	}
+}
+
+func TestConfigLifecycleIgnoredWithoutTheReconcileRole(t *testing.T) {
+	t.Parallel()
+	_, err := load(minimalEnv(map[string]string{
+		"CONCORD_INBOX_ROLE": inbox.RoleHook, "CONCORD_INBOX_LIFECYCLE": "true",
+	}))
+	require.NoError(t, err)
+}

@@ -22,6 +22,16 @@ This guide lists the legal and policy obligations of running an email platform a
 
 The mail search index follows mailbox deletion: when a mailbox (or, with its domains, an organization) leaves the core's state, concord-inbox erases its documents from the index by filter before it deletes the account, retrying until it succeeds, and alerts if it keeps failing (`ConcordInboxSearchEraseFailing`); see [INBOX.md §7](./INBOX.md#7-search).
 
+### Mailbox retention, erasure and export
+
+The mail stored in a hosted mailbox (Stalwart, and its documents in the search index) follows three rules that the Mail Core owns and `concord-inbox` carries out ([INBOX.md §9](./INBOX.md#mailbox-retention-erase-and-export), [runbook](./runbooks/inbox-lifecycle.md)):
+
+- **Retention.** A mailbox's `retention_days` (0 to 3650, set by the tenant, 0 keeps mail) makes the mail server and the index drop every message older than that, within minutes of it becoming due. Retention applies to the mail itself; the audit log and the request records below follow their own schedule in §3.
+- **Erasure on request.** `POST /v1/domains/{id}/mailboxes/{mailbox_id}/data-requests` with `{"kind":"erase"}` deletes every message of one mailbox from the mail server and the search index and keeps the mailbox. It is the tool for the "mailbox content if requested" part of the erasure right above, and is reported `completed` only after the mail and its index documents are gone.
+- **Export.** The same call with `{"kind":"export"}` writes the mailbox as one mbox file (mboxrd, one "From" separator line per message). The signed download link is valid for 24 hours and tenant-scoped; the file is deleted when the link expires, which the request records as `expired`. A message too large to export fails the request rather than producing an incomplete file.
+
+Both requests need `inbox:write` (organization owners and admins, and keys carrying it; a key bound to a domain reaches only that domain's mailboxes), are idempotent per mailbox and kind, and are audited at request and at completion (`inbox.mailbox_erase_request`, `inbox.mailbox_export_request`, `inbox.mailbox_erase_done`, `inbox.mailbox_export_done`, `inbox.mailbox_export_expired`, `inbox.mailbox_data_failed`) without addresses, message content or download links in the log. The request rows keep the counts, status and timestamps (not the link once it has expired) for the audit period. Backups of Stalwart's database and blob bucket still hold erased mail until they expire ([OPERATIONS.md §3](./OPERATIONS.md#3-backup-restore--disaster-recovery)), which is why the backup retention bounds how long erased mail can persist.
+
 Erasure and export are covered by an e2e test that plants a marker address in every store and asserts it is gone, or exported, everywhere.
 
 ## 3. Data retention schedule
@@ -33,7 +43,7 @@ Enforced by partition drops (`pg_partman`), object lifecycle rules, and the purg
 | Transactional message bodies and attachments | 30 days ⚙ (0–90 days) | `tx_body_purge_days`; metadata remains |
 | Marketing message bodies | 90 days | One rendered copy per campaign variant, not per recipient |
 | `messages`, `message_recipients`, `email_events` | 13 months | Monthly partitions |
-| Mailbox content | Until the user deletes it ⚙ (retention policy per mailbox) | Trash and Junk purge after 30 days |
+| Mailbox content | Until the user deletes it ⚙ (`retention_days` per mailbox, 0 to 3650, enforced by the mailbox lifecycle loop of concord-inbox) | Trash and Junk purge after 30 days. Mailbox export files: 24 hours |
 | `webhook_deliveries` payloads | 30 days | |
 | `audit_logs` | 24 months | Append-only; survives organization deletion |
 | `usage_daily` | Life of the organization | Counters only (no addresses or content); deleted with the organization; billing keeps its own records |

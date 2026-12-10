@@ -157,3 +157,28 @@ func TestIndexingRetriesSettingsUntilStopped(t *testing.T) {
 	stop()
 	<-done // Run returns when stopped even though the backend never answered
 }
+
+func TestBuildWiresTheLifecycleOnlyWhenTurnedOn(t *testing.T) {
+	t.Parallel()
+	deps := testDeps(t)
+	cfg := buildConfig()
+	cfg.Role = RoleReconcile
+	parts, err := Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.NoError(t, err)
+	assert.Nil(t, parts.Lifecycle)
+
+	cfg.Lifecycle, cfg.Exports = true, "none"
+	cfg.StalwartMasterUser, cfg.StalwartMasterSecret = "concord-lifecycle", "master-secret-value"
+	cfg.LifecycleInterval, cfg.LifecycleBatchSize, cfg.ExportMaxBytes = time.Minute, 10, 1<<20
+	parts, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.NoError(t, err)
+	assert.NotNil(t, parts.Lifecycle)
+
+	cfg.StalwartMasterSecret = ""
+	_, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.ErrorContains(t, err, "CONCORD_STALWART_MASTER_USER")
+
+	cfg.StalwartMasterSecret, cfg.Exports, cfg.ExportS3Bucket = "master-secret-value", "s3", ""
+	_, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.ErrorContains(t, err, "CONCORD_INBOX_EXPORTS")
+}

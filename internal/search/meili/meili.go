@@ -255,6 +255,17 @@ func (ix *Index) EraseMailbox(ctx context.Context, orgID, mailboxID string) erro
 	return ix.erase(ctx, filter, "meili erase mailbox")
 }
 
+// EraseMailboxBefore implements search.Eraser. The cutoff is a number of
+// Unix seconds formatted here, so no text of the caller reaches the filter.
+func (ix *Index) EraseMailboxBefore(ctx context.Context, orgID, mailboxID string, before time.Time) error {
+	if !search.ValidID(orgID) || !search.ValidID(mailboxID) {
+		return fmt.Errorf("%w: erase needs an organization and a mailbox ID", search.ErrInvalidDocument)
+	}
+	filter := search.AttrOrgID + " = " + quote(orgID) + " AND " + search.AttrMailboxID + " = " + quote(mailboxID) +
+		" AND " + search.AttrReceivedAt + " < " + strconv.FormatInt(before.Unix(), 10)
+	return ix.erase(ctx, filter, "meili erase mailbox before")
+}
+
 // EraseOrg implements search.Eraser.
 func (ix *Index) EraseOrg(ctx context.Context, orgID string) error {
 	if !search.ValidID(orgID) {

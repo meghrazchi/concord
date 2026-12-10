@@ -230,6 +230,11 @@ func TestReadMailboxCutsAMessageOverTheLimit(t *testing.T) {
 	page, err := reader.ReadMailbox(t.Context(), "ana@a.test", cutoff, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, "raw o", string(page.Messages[0].Raw))
+	assert.True(t, page.Messages[0].Truncated, "a cut message is marked, so an export can refuse it")
+
+	whole, err := s.reader(t).ReadMailbox(t.Context(), "ana@a.test", cutoff, "", 1)
+	require.NoError(t, err)
+	assert.False(t, whole.Messages[0].Truncated)
 }
 
 func TestNewValidatesItsConfig(t *testing.T) {
@@ -244,4 +249,100 @@ func TestNewValidatesItsConfig(t *testing.T) {
 		_, err := jmap.New(cfg)
 		require.Error(t, err, name)
 	}
+}
+
+func TestDestroyBeforeQueriesTheOldestAndDestroysThem(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t)
+	var call struct {
+		MethodCalls [][]json.RawMessage `json:"methodCalls"`
+	}
+	srv.override = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/jmap/api" {
+			return false
+		}
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&call)) {
+			return true
+		}
+		_, _ = io.WriteString(w, `{"methodResponses":[["Email/query",{"ids":["e1","e2","e3"]},"ids"],["Email/set",{"destroyed":["e1","e2","e3"]},"destroyed"]]}`)
+		return true
+	}
+	destroyed, err := srv.reader(t).DestroyBefore(t.Context(), "ana@a.test", cutoff, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 3, destroyed)
+
+	methods := call.MethodCalls
+	require.Len(t, methods, 2)
+	var query, set map[string]any
+	require.NoError(t, json.Unmarshal(methods[0][1], &query))
+	require.NoError(t, json.Unmarshal(methods[1][1], &set))
+	assert.Equal(t, map[string]any{"before": "2026-12-01T12:00:00Z"}, query["filter"], "only mail received before the cutoff")
+	assert.EqualValues(t, 3, query["limit"])
+	assert.Contains(t, set, "#destroy", "only the ids the query returned are destroyed")
+	assert.NotContains(t, set, "destroy")
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, login := range srv.logins {
+		assert.Equal(t, "ana@a.test%master:master-secret", login)
+	}
+}
+
+func TestDestroyBeforeErrors(t *testing.T) {
+	t.Parallel()
+	respond := func(body string) func(http.ResponseWriter, *http.Request) bool {
+		return func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path != "/jmap/api" {
+				return false
+			}
+			_, _ = io.WriteString(w, body)
+			return true
+		}
+	}
+	cases := map[string]struct {
+		handle func(http.ResponseWriter, *http.Request) bool
+		want   error
+	}{
+		"account unknown": {func(w http.ResponseWriter, _ *http.Request) bool { w.WriteHeader(http.StatusNotFound); return true }, mailread.ErrNotFound},
+		"method error":    {respond(`{"methodResponses":[["error",{"type":"serverFail"},"destroyed"]]}`), mailread.ErrUnavailable},
+		"nothing back":    {respond(`{"methodResponses":[]}`), mailread.ErrUnavailable},
+		"unreadable":      {respond(`{"methodResponses":[["Email/set",{"destroyed":5},"destroyed"]]}`), mailread.ErrUnavailable},
+		"all refused": {
+			respond(`{"methodResponses":[["Email/set",{"destroyed":null,"notDestroyed":{"e1":{"type":"forbidden"}}},"destroyed"]]}`),
+			mailread.ErrUnavailable,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newServer(t)
+			s.override = tc.handle
+			_, err := s.reader(t).DestroyBefore(t.Context(), "ana@a.test", cutoff, 10)
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+
+	t.Run("some refused", func(t *testing.T) {
+		t.Parallel()
+		s := newServer(t)
+		s.override = respond(`{"methodResponses":[["Email/set",{"destroyed":["e1"],"notDestroyed":{"e2":{"type":"forbidden"}}},"destroyed"]]}`)
+		destroyed, err := s.reader(t).DestroyBefore(t.Context(), "ana@a.test", cutoff, 10)
+		require.NoError(t, err)
+		assert.Equal(t, 1, destroyed, "only what was destroyed is counted")
+	})
+}
+
+func TestMemoryDestroyBefore(t *testing.T) {
+	t.Parallel()
+	memory := mailread.NewMemory()
+	old, recent := mailread.Message{ReceivedAt: cutoff.Add(-time.Hour)}, mailread.Message{ReceivedAt: cutoff.Add(time.Hour)}
+	memory.Add("ana@a.test", old, old, old, recent)
+	destroyed, err := memory.DestroyBefore(t.Context(), "ana@a.test", cutoff, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 2, destroyed, "at most limit")
+	destroyed, err = memory.DestroyBefore(t.Context(), "ana@a.test", cutoff, 10)
+	require.NoError(t, err)
+	assert.Equal(t, 1, destroyed)
+	assert.Equal(t, 1, memory.Count("ana@a.test"), "mail received at or after the cutoff stays")
+	_, err = memory.DestroyBefore(t.Context(), "bob@a.test", cutoff, 10)
+	require.ErrorIs(t, err, mailread.ErrNotFound)
 }

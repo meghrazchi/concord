@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/meghrazchi/concord/internal/search"
 	"github.com/meghrazchi/concord/internal/search/query"
@@ -84,6 +85,17 @@ func (ix *Index) EraseMailbox(ctx context.Context, orgID, mailboxID string) erro
 		return fmt.Errorf("%w: erase needs an organization and a mailbox ID", search.ErrInvalidDocument)
 	}
 	return ix.erase(ctx, func(r *search.Record) bool { return r.OrgID == orgID && r.MailboxID == mailboxID })
+}
+
+// EraseMailboxBefore implements search.Eraser.
+func (ix *Index) EraseMailboxBefore(ctx context.Context, orgID, mailboxID string, before time.Time) error {
+	if !search.ValidID(orgID) || !search.ValidID(mailboxID) {
+		return fmt.Errorf("%w: erase needs an organization and a mailbox ID", search.ErrInvalidDocument)
+	}
+	cutoff := before.Unix()
+	return ix.erase(ctx, func(r *search.Record) bool {
+		return r.OrgID == orgID && r.MailboxID == mailboxID && r.ReceivedAt < cutoff
+	})
 }
 
 // EraseOrg implements search.Eraser.

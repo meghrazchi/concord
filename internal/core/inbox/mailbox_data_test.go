@@ -166,6 +166,12 @@ func TestMailboxDataWorkAndCompletion(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, again, "a finished request is left alone")
 
+	tooLong := env.clock.Now().Add(model.ExportLinkTTL + model.ExportLinkSlack + time.Minute)
+	_, err = env.svc.CompleteMailboxDataRequest(t.Context(), orgID, mailboxID, string(export.ID), model.MailboxDataResult{
+		Status: model.DataRequestCompleted, DownloadURL: "https://files.example/e?sig=1", ExpiresAt: tooLong,
+	})
+	require.ErrorIs(t, err, model.ErrInvalid, "a link may not outlive the export link lifetime")
+
 	expires := env.clock.Now().Add(model.ExportLinkTTL)
 	done, err = env.svc.CompleteMailboxDataRequest(t.Context(), orgID, mailboxID, string(export.ID), model.MailboxDataResult{
 		Status: model.DataRequestCompleted, MessageCount: 3, SizeBytes: 900, DownloadURL: "https://files.example/e?sig=1", ExpiresAt: expires,

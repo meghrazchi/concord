@@ -2,6 +2,7 @@ package rpc_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,7 +48,7 @@ func TestMailboxDataRequestsEndToEnd(t *testing.T) {
 
 	done, err := clients.sync.CompleteMailboxDataRequest(ctx, bearer(inboxToken, &corev1.CompleteMailboxDataRequestRequest{
 		OrgId: delivOrg, MailboxId: mailboxID, RequestId: request.GetId(), Status: corev1.MailboxDataRequestStatus_MAILBOX_DATA_REQUEST_STATUS_COMPLETED,
-		MessageCount: 4, SizeBytes: 100, DownloadUrl: "https://files.example/e?sig=1", ExpireTime: timestamppb.Now(),
+		MessageCount: 4, SizeBytes: 100, DownloadUrl: "https://files.example/e?sig=1", ExpireTime: timestamppb.New(time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)),
 	}))
 	require.NoError(t, err)
 	assert.True(t, done.Msg.GetApplied())
