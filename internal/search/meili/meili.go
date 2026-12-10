@@ -94,10 +94,7 @@ func New(cfg Config) (*Index, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return nil, fmt.Errorf("meili: %w", err)
-	}
+	u, _ := url.Parse(cfg.URL) //nolint:errcheck,gosec // validate parsed the same URL
 	index := &Index{
 		base: u, index: cmp.Or(cfg.Index, DefaultIndex), indexKey: cfg.IndexKey, searchKey: []byte(cfg.SearchKey),
 		keyUID: cfg.SearchKeyUID, ttl: cmp.Or(cfg.TokenTTL, DefaultTokenTTL), taskWait: cfg.TaskTimeout,
