@@ -74,6 +74,9 @@ type Options struct {
 	// trusts no header: the peer is the client (every per-address limit
 	// then applies to the proxy as a whole).
 	TrustedProxies []netip.Prefix
+	// Webmail serves the JMAP proxy for webmail clients under WebmailPrefix
+	// (docs/INBOX.md section 6); nil disables it.
+	Webmail *WebmailOptions
 }
 
 func (o Options) withDefaults() Options {
@@ -125,10 +128,8 @@ func New(opts Options) (*API, error) {
 	if err != nil || (coreEndpoint.Scheme != "http" && coreEndpoint.Scheme != "https") || coreEndpoint.Host == "" {
 		return nil, errors.New("httpapi: CoreURL must be an absolute http(s) URL")
 	}
-	for k := range opts.Extra {
-		if k != ToolsPrefix {
-			return nil, fmt.Errorf("httpapi: unsupported Extra mount %q", k)
-		}
+	if err := validateExtra(opts.Extra); err != nil {
+		return nil, err
 	}
 	opts = opts.withDefaults()
 	httpClient := opts.HTTPClient
@@ -164,6 +165,9 @@ func New(opts Options) (*API, error) {
 	} else if opts.OAuth {
 		return nil, errors.New("httpapi: OAuth requires ConsoleToken (consent runs in a console session)")
 	}
+	if err := api.addWebmail(opts); err != nil {
+		return nil, err
+	}
 	for _, rt := range api.routes {
 		api.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
 	}
@@ -181,6 +185,16 @@ func New(opts Options) (*API, error) {
 	h = requestID(h)
 	api.Handler = h
 	return api, nil
+}
+
+// validateExtra refuses an Extra mount other than ToolsPrefix.
+func validateExtra(extra map[string]http.Handler) error {
+	for k := range extra {
+		if k != ToolsPrefix {
+			return fmt.Errorf("httpapi: unsupported Extra mount %q", k)
+		}
+	}
+	return nil
 }
 
 // Routes lists the registered routes as "METHOD /path" (tools excluded).
