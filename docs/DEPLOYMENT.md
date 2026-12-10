@@ -189,6 +189,7 @@ KumoMTA and Stalwart use `OnDelete` StatefulSet updates, rolled one node at a ti
 
 - Mail nodes are Hetzner Cloud dedicated-vCPU servers. Outbound TCP 25 needs the account-level unblock ([ADR-029](./adr/ADR-029-hetzner-cloud-hosting.md)). Each pool address is a **Floating IPv4** with reverse DNS set by OpenTofu (`hcloud_rdns`), attached to a mail node and configured on its interface by the Talos machine config.
 - `hostNetwork: true` and the pod binds to explicit IPs, so egress IP = pool IP = PTR = EHLO name.
+- Stalwart is `deploy/charts/stalwart` ([INBOX.md](./INBOX.md#stalwart-in-the-cluster)): a StatefulSet with `hostNetwork`, one pod per mail node, `OnDelete` updates. Its management and metrics listeners bind to the node's private address; Cilium's NetworkPolicy does not select `hostNetwork` pods without the host firewall, so the Hetzner firewall is what closes the other ports on the public addresses.
 - Local-disk `PersistentVolume` for the KumoMTA spool and Stalwart cache. These are never on Hetzner Volumes (network storage).
 - Node firewall (Hetzner Cloud Firewall + Cilium host policies): inbound only 25/465/587/993/995 plus mesh; egress 25 allowed only from the KumoMTA pod identity.
 
