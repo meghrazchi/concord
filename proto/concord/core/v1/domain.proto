@@ -83,8 +83,8 @@ enum DNSRecordPurpose {
   DNS_RECORD_PURPOSE_MTA_STS = 7;
   // SMTP TLS reporting record.
   DNS_RECORD_PURPOSE_TLS_RPT = 8;
-  // Autoconfig and autodiscover CNAMEs that let mail clients configure
-  // themselves (inbox domains only).
+  // Autoconfig and autodiscover CNAMEs and SRV records (RFC 6186) that let
+  // mail clients configure themselves (inbox domains only).
   DNS_RECORD_PURPOSE_CLIENT_CONFIG = 9;
 }
 
@@ -98,6 +98,9 @@ enum DNSRecordType {
   DNS_RECORD_TYPE_CNAME = 2;
   // MX record.
   DNS_RECORD_TYPE_MX = 3;
+  // SRV record: the value is "<weight> <port> <target>" and priority holds
+  // the SRV priority.
+  DNS_RECORD_TYPE_SRV = 4;
 }
 
 // DNSCheckStatus is the outcome of checking one record.
@@ -138,9 +141,11 @@ message DNSRecord {
   DNSRecordType type = 2;
   // Fully qualified owner name, for example "s1._domainkey.acme.com".
   string name = 3;
-  // Expected value (TXT content, CNAME target or MX host).
+  // Expected value (TXT content, CNAME target, MX host, or for SRV
+  // "<weight> <port> <target>", where target "." means the service is not
+  // offered).
   string value = 4;
-  // MX preference; 0 for other types.
+  // MX or SRV preference; 0 for other types.
   uint32 priority = 5;
   // Suggested TTL in seconds.
   uint32 ttl = 6;

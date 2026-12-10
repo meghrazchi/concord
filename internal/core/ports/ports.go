@@ -867,7 +867,8 @@ type DNSZoneClient interface {
 	DeleteRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
 	// AppendRecords adds records to zone next to the existing ones of the
 	// same name and type. Errors: ErrInvalid for a record outside zone or
-	// an unsupported type (only TXT, CNAME and MX are written).
+	// an unsupported type (TXT, CNAME, MX and SRV are written; a driver
+	// whose provider cannot write one of them refuses it with ErrInvalid).
 	AppendRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
 }
 
@@ -894,6 +895,10 @@ type Resolver interface {
 	// LookupCNAME returns the CNAME target without trailing dot. Errors: as
 	// LookupTXT.
 	LookupCNAME(ctx context.Context, name string) (string, error)
+	// LookupSRV returns the SRV records at name (the full owner name, for
+	// example "_imaps._tcp.acme.com"), targets without trailing dot and
+	// the null target as ".". Errors: as LookupTXT.
+	LookupSRV(ctx context.Context, name string) ([]model.SRV, error)
 }
 
 // HostResolver resolves host names to addresses for outbound connections to

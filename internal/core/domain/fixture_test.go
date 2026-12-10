@@ -107,17 +107,25 @@ func (f *fixture) create(p model.Principal, name string) (model.Domain, []model.
 func (f *fixture) publish(plan []model.DNSRecord) {
 	txt := map[string][]string{}
 	var mxRecords []model.MX
+	srvRecords := map[string][]model.SRV{}
 	mxName := ""
-	for _, r := range plan {
-		switch r.Type {
+	for _, rec := range plan {
+		switch rec.Type {
 		case model.DNSTypeTXT:
-			txt[r.Name] = append(txt[r.Name], r.Value)
+			txt[rec.Name] = append(txt[rec.Name], rec.Value)
 		case model.DNSTypeCNAME:
-			f.resolver.SetCNAME(r.Name, r.Value)
+			f.resolver.SetCNAME(rec.Name, rec.Value)
 		case model.DNSTypeMX:
-			mxRecords = append(mxRecords, model.MX{Host: r.Value, Preference: r.Priority})
-			mxName = r.Name
+			mxRecords = append(mxRecords, model.MX{Host: rec.Value, Preference: rec.Priority})
+			mxName = rec.Name
+		case model.DNSTypeSRV:
+			weight, port, target, err := model.ParseSRVValue(rec.Value)
+			require.NoError(f.t, err)
+			srvRecords[rec.Name] = append(srvRecords[rec.Name], model.SRV{Target: target, Priority: rec.Priority, Weight: weight, Port: port})
 		}
+	}
+	for name, records := range srvRecords {
+		f.resolver.SetSRV(name, records...)
 	}
 	for name, values := range txt {
 		f.resolver.SetTXT(name, values...)

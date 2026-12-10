@@ -30,6 +30,19 @@ func TestContract(t *testing.T) {
 	})
 }
 
+func TestSRVContract(t *testing.T) {
+	t.Parallel()
+	porttest.RunDNSZoneClientSRVSuite(t, func(t *testing.T) (ports.DNSZoneClient, string) {
+		t.Helper()
+		p := memory.New()
+		zone := fmt.Sprintf("srvzone%d.example", n.Add(1))
+		p.AddZone(zone, "tok")
+		c, err := p.Open(memory.Name, map[string]string{"api_token": "tok"})
+		require.NoError(t, err)
+		return c, zone
+	})
+}
+
 func TestOpenAndFailures(t *testing.T) {
 	t.Parallel()
 	provider := memory.New()

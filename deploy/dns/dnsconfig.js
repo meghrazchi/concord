@@ -66,6 +66,28 @@ function addresses(label, addr, meta) {
   return out;
 }
 
+// mailClientSrv returns the SRV records that let a mail client find the
+// servers of the environment's own domain (docs/DNS.md "Mail-client
+// autoconfig"). Hosts match CONCORD_DNS_IMAP_HOST, _POP3_HOST, _SMTP_HOST and
+// _AUTOCONFIG_HOST.
+function mailClientSrv(envLabel) {
+  function target(host) {
+    return fqdn(under(host, envLabel));
+  }
+  function service(name) {
+    return under(name, envLabel);
+  }
+  return [
+    SRV(service("_imaps._tcp"), 0, 1, 993, target("imap")),
+    SRV(service("_pop3s._tcp"), 0, 1, 995, target("pop")),
+    SRV(service("_submissions._tcp"), 0, 1, 465, target("smtp")),
+    SRV(service("_submission._tcp"), 0, 1, 587, target("smtp")),
+    SRV(service("_imap._tcp"), 0, 0, 0, "."),
+    SRV(service("_pop3._tcp"), 0, 0, 0, "."),
+    SRV(service("_autodiscover._tcp"), 0, 1, 443, target("autoconfig")),
+  ];
+}
+
 // Records of one environment (prod at the apex, staging below "staging").
 function environment(name, env) {
   var inventory = require(env.inventory);
@@ -97,6 +119,13 @@ function environment(name, env) {
   });
   records = records.concat(addresses(under("mta-sts", label), env.ingress, CF_PROXY_OFF));
   records = records.concat(addresses(under("autoconfig", label), env.ingress, CF_PROXY_OFF));
+
+  // Mail-client discovery for the environment's own mail domain (RFC 6186,
+  // implicit TLS per RFC 8314), the same records the DNS plan gives an inbox
+  // customer domain (internal/core/domain mailclient.go). _imap and _pop3
+  // point at "." (priority, weight and port 0): no plain-text service is
+  // offered, so a client never falls back to ports 143 and 110.
+  records = records.concat(mailClientSrv(label));
 
   // SMTP submission (465/587) through its own load balancer.
   records = records.concat(addresses(under("smtp", label), env.submission, CF_PROXY_OFF));

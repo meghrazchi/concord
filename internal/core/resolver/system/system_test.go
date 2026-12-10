@@ -19,6 +19,7 @@ import (
 type fakeDNS struct {
 	txt   map[string][]string
 	mx    map[string][]dnsmessage.MXResource
+	srv   map[string][]dnsmessage.SRVResource
 	cname map[string]string
 	fail  map[string]bool // SERVFAIL
 	drop  map[string]bool // never answer (timeout)
@@ -84,6 +85,10 @@ func (f *fakeDNS) answer(req []byte) ([]byte, bool) {
 			for i := range f.mx[name] {
 				_ = builder.MXResource(resourceHeader, f.mx[name][i])
 			}
+		case dnsmessage.TypeSRV:
+			for i := range f.srv[name] {
+				_ = builder.SRVResource(resourceHeader, f.srv[name][i])
+			}
 		case dnsmessage.TypeCNAME, dnsmessage.TypeA:
 			if target, ok := f.cname[name]; ok {
 				_ = builder.CNAMEResource(resourceHeader, dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(target)})
@@ -106,7 +111,8 @@ func (f *fakeDNS) known(name string) bool {
 	_, a := f.txt[name]
 	_, b := f.mx[name]
 	_, c := f.cname[name]
-	return a || b || c
+	_, d := f.srv[name]
+	return a || b || c || d
 }
 
 func newServer(t *testing.T) *system.Resolver {
@@ -124,8 +130,16 @@ func newServer(t *testing.T) *system.Resolver {
 			"nomx.acme.test.": {},
 		},
 		cname: map[string]string{"bounce.acme.test.": "bounce.concord.example."},
-		fail:  map[string]bool{"broken.acme.test.": true},
-		drop:  map[string]bool{"slow.acme.test.": true},
+		srv: map[string][]dnsmessage.SRVResource{
+			"_imaps._tcp.acme.test.": {
+				{Priority: 20, Weight: 1, Port: 993, Target: dnsmessage.MustNewName("backup.concord.example.")},
+				{Priority: 10, Weight: 1, Port: 993, Target: dnsmessage.MustNewName("imap.concord.example.")},
+			},
+			"_imap._tcp.acme.test.":  {{Target: dnsmessage.MustNewName(".")}},
+			"_nosrv._tcp.acme.test.": {},
+		},
+		fail: map[string]bool{"broken.acme.test.": true},
+		drop: map[string]bool{"slow.acme.test.": true},
 	}
 	return system.New(system.Config{Server: fake.serve(t), Timeout: 300 * time.Millisecond})
 }
@@ -146,6 +160,23 @@ func TestLookups(t *testing.T) {
 	cname, err := resolver.LookupCNAME(ctx, "bounce.acme.test")
 	require.NoError(t, err)
 	assert.Equal(t, "bounce.concord.example", cname)
+}
+
+func TestLookupSRV(t *testing.T) {
+	t.Parallel()
+	resolver := newServer(t)
+	ctx := t.Context()
+
+	srv, err := resolver.LookupSRV(ctx, "_IMAPS._tcp.acme.test.")
+	require.NoError(t, err)
+	assert.Equal(t, []model.SRV{
+		{Target: "imap.concord.example", Priority: 10, Weight: 1, Port: 993},
+		{Target: "backup.concord.example", Priority: 20, Weight: 1, Port: 993},
+	}, srv, "sorted by priority, targets without the trailing dot")
+
+	srv, err = resolver.LookupSRV(ctx, "_imap._tcp.acme.test")
+	require.NoError(t, err)
+	assert.Equal(t, []model.SRV{{Target: "."}}, srv, "the null target is a dot")
 }
 
 func TestErrors(t *testing.T) {
@@ -171,6 +202,11 @@ func TestErrors(t *testing.T) {
 		{"cname nxdomain", cname(resolver), "missing.acme.test", model.ErrNotFound},
 		{"cname servfail", cname(resolver), "broken.acme.test", model.ErrUnavailable},
 		{"cname invalid", cname(resolver), "\x00", model.ErrInvalid},
+		{"srv nxdomain", srv(resolver), "_missing._tcp.acme.test", model.ErrNotFound},
+		{"srv no records", srv(resolver), "_nosrv._tcp.acme.test", model.ErrNotFound},
+		{"srv servfail", srv(resolver), "broken.acme.test", model.ErrUnavailable},
+		{"srv timeout", srv(resolver), "slow.acme.test", model.ErrUnavailable},
+		{"srv invalid", srv(resolver), "a b", model.ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -207,6 +243,10 @@ func mx(r *system.Resolver) func(context.Context, string) error {
 
 func cname(r *system.Resolver) func(context.Context, string) error {
 	return func(ctx context.Context, n string) error { _, err := r.LookupCNAME(ctx, n); return err }
+}
+
+func srv(r *system.Resolver) func(context.Context, string) error {
+	return func(ctx context.Context, n string) error { _, err := r.LookupSRV(ctx, n); return err }
 }
 
 func TestLookupIP(t *testing.T) {

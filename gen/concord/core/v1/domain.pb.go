@@ -167,8 +167,8 @@ const (
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS DNSRecordPurpose = 7
 	// SMTP TLS reporting record.
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT DNSRecordPurpose = 8
-	// Autoconfig and autodiscover CNAMEs that let mail clients configure
-	// themselves (inbox domains only).
+	// Autoconfig and autodiscover CNAMEs and SRV records (RFC 6186) that let
+	// mail clients configure themselves (inbox domains only).
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG DNSRecordPurpose = 9
 )
 
@@ -239,6 +239,9 @@ const (
 	DNSRecordType_DNS_RECORD_TYPE_CNAME DNSRecordType = 2
 	// MX record.
 	DNSRecordType_DNS_RECORD_TYPE_MX DNSRecordType = 3
+	// SRV record: the value is "<weight> <port> <target>" and priority holds
+	// the SRV priority.
+	DNSRecordType_DNS_RECORD_TYPE_SRV DNSRecordType = 4
 )
 
 // Enum value maps for DNSRecordType.
@@ -248,12 +251,14 @@ var (
 		1: "DNS_RECORD_TYPE_TXT",
 		2: "DNS_RECORD_TYPE_CNAME",
 		3: "DNS_RECORD_TYPE_MX",
+		4: "DNS_RECORD_TYPE_SRV",
 	}
 	DNSRecordType_value = map[string]int32{
 		"DNS_RECORD_TYPE_UNSPECIFIED": 0,
 		"DNS_RECORD_TYPE_TXT":         1,
 		"DNS_RECORD_TYPE_CNAME":       2,
 		"DNS_RECORD_TYPE_MX":          3,
+		"DNS_RECORD_TYPE_SRV":         4,
 	}
 )
 
@@ -440,9 +445,11 @@ type DNSRecord struct {
 	Type DNSRecordType `protobuf:"varint,2,opt,name=type,proto3,enum=concord.core.v1.DNSRecordType" json:"type,omitempty"`
 	// Fully qualified owner name, for example "s1._domainkey.acme.com".
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Expected value (TXT content, CNAME target or MX host).
+	// Expected value (TXT content, CNAME target, MX host, or for SRV
+	// "<weight> <port> <target>", where target "." means the service is not
+	// offered).
 	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
-	// MX preference; 0 for other types.
+	// MX or SRV preference; 0 for other types.
 	Priority uint32 `protobuf:"varint,5,opt,name=priority,proto3" json:"priority,omitempty"`
 	// Suggested TTL in seconds.
 	Ttl uint32 `protobuf:"varint,6,opt,name=ttl,proto3" json:"ttl,omitempty"`
@@ -1430,12 +1437,13 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\x15DNS_RECORD_PURPOSE_MX\x10\x06\x12\x1e\n" +
 	"\x1aDNS_RECORD_PURPOSE_MTA_STS\x10\a\x12\x1e\n" +
 	"\x1aDNS_RECORD_PURPOSE_TLS_RPT\x10\b\x12$\n" +
-	" DNS_RECORD_PURPOSE_CLIENT_CONFIG\x10\t*|\n" +
+	" DNS_RECORD_PURPOSE_CLIENT_CONFIG\x10\t*\x95\x01\n" +
 	"\rDNSRecordType\x12\x1f\n" +
 	"\x1bDNS_RECORD_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13DNS_RECORD_TYPE_TXT\x10\x01\x12\x19\n" +
 	"\x15DNS_RECORD_TYPE_CNAME\x10\x02\x12\x16\n" +
-	"\x12DNS_RECORD_TYPE_MX\x10\x03*\xc8\x01\n" +
+	"\x12DNS_RECORD_TYPE_MX\x10\x03\x12\x17\n" +
+	"\x13DNS_RECORD_TYPE_SRV\x10\x04*\xc8\x01\n" +
 	"\x0eDNSCheckStatus\x12 \n" +
 	"\x1cDNS_CHECK_STATUS_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18DNS_CHECK_STATUS_PENDING\x10\x01\x12\x1d\n" +

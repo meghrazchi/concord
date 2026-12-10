@@ -47,6 +47,10 @@ func (r *racingResolver) LookupCNAME(ctx context.Context, name string) (string, 
 	return r.pick(ctx).LookupCNAME(ctx, name)
 }
 
+func (r *racingResolver) LookupSRV(ctx context.Context, name string) ([]model.SRV, error) {
+	return r.pick(ctx).LookupSRV(ctx, name)
+}
+
 func newRacingFixture(t *testing.T, events *recordingEvents) (*fixture, *racingResolver) {
 	t.Helper()
 	rr := &racingResolver{stale: static.New(), fresh: static.New()}

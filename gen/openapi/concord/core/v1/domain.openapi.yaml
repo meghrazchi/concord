@@ -334,11 +334,14 @@ components:
         value:
           type: string
           title: value
-          description: Expected value (TXT content, CNAME target or MX host).
+          description: |-
+            Expected value (TXT content, CNAME target, MX host, or for SRV
+             "<weight> <port> <target>", where target "." means the service is not
+             offered).
         priority:
           type: integer
           title: priority
-          description: MX preference; 0 for other types.
+          description: MX or SRV preference; 0 for other types.
         ttl:
           type: integer
           title: ttl
@@ -401,6 +404,7 @@ components:
         - DNS_RECORD_TYPE_TXT
         - DNS_RECORD_TYPE_CNAME
         - DNS_RECORD_TYPE_MX
+        - DNS_RECORD_TYPE_SRV
       description: DNSRecordType is the DNS resource record type.
     concord.core.v1.Domain:
       type: object
