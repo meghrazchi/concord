@@ -63,6 +63,10 @@ type Options struct {
 	Meter metric.Meter
 	// Tracer records the smtp.DATA span; nil disables tracing.
 	Tracer trace.Tracer
+	// Relay enables the in-cluster mailbox relay listener (relay.go); nil
+	// disables it. It shares the size, recipient, line and timeout limits
+	// below, but has its own connection budget.
+	Relay *RelayOptions
 
 	// MaxMessageBytes is advertised in SIZE and enforced while reading DATA.
 	MaxMessageBytes int64
@@ -122,9 +126,14 @@ type Server struct {
 	metrics  *metrics
 	tracker  *connTracker
 	proxy    proxySettings
-	keyConns *connCounts
-	data     *activity
-	bufs     sync.Pool
+	relay    *RelayOptions
+	// relayTracker bounds the relay connections apart from the public ones;
+	// nil without a relay. relayTLS is the relay listener configuration.
+	relayTracker *connTracker
+	relayTLS     *tls.Config
+	keyConns     *connCounts
+	data         *activity
+	bufs         sync.Pool
 
 	// baseCtx parents every core call; cancelCalls ends them on a forced
 	// shutdown.
@@ -144,6 +153,7 @@ type Server struct {
 const (
 	ListenerSubmission = "submission"
 	ListenerSMTPS      = "smtps"
+	ListenerRelay      = "relay"
 )
 
 // ErrConfig is matched by every option error from New.
@@ -167,6 +177,16 @@ func New(opts Options) (*Server, error) {
 		authDeadline:       opts.AuthDeadline,
 		maxPreAuthCommands: int64(opts.MaxPreAuthCommands),
 	}, server.metrics.session, server.metrics.rejected)
+	if opts.Relay != nil {
+		server.relay = opts.Relay
+		server.relayTracker = newConnTracker(trackerLimits{
+			maxConns:           opts.Relay.MaxConnections,
+			maxPerIP:           opts.Relay.MaxConnections, // few known clients: only the total is capped
+			authDeadline:       opts.AuthDeadline,
+			maxPreAuthCommands: int64(opts.MaxPreAuthCommands),
+		}, server.metrics.session, server.metrics.rejected)
+		server.relayTLS = opts.Relay.Clients.tlsConfig(opts.Relay.Certificate, server.metrics.relayConnection)
+	}
 	// Up to MaxConnections headers may be pending at once.
 	server.proxy = proxySettings{
 		trust: proxyTrust(opts.ProxyTrustedCIDRs), timeout: opts.ProxyHeaderTimeout,
@@ -189,9 +209,7 @@ func (o *Options) normalize() error {
 	if o.Credentials == nil || o.Messages == nil {
 		errs = append(errs, errors.New("core clients are required"))
 	}
-	if !validProxyPrefixes(o.ProxyTrustedCIDRs) {
-		errs = append(errs, errors.New("proxy trusted CIDRs must be valid, masked, unmapped and narrower than /0"))
-	}
+	errs = append(errs, o.validateOptionalListeners()...)
 	if len(errs) > 0 {
 		return fmt.Errorf("%w: %w", ErrConfig, errors.Join(errs...))
 	}
@@ -207,6 +225,14 @@ func (o *Options) normalize() error {
 	if o.Lockout == nil {
 		o.Lockout = NewLockout(o.Clock, 0, 0, 0)
 	}
+	if o.Relay != nil {
+		setDefault(&o.Relay.MaxConnections, DefaultRelayMaxConnections)
+	}
+	o.setLimitDefaults()
+	return nil
+}
+
+func (o *Options) setLimitDefaults() {
 	setDefault(&o.MaxMessageBytes, DefaultMaxMessageBytes)
 	setDefault(&o.MaxRecipients, DefaultMaxRecipients)
 	setDefault(&o.MaxConnections, DefaultMaxConnections)
@@ -222,7 +248,21 @@ func (o *Options) normalize() error {
 	setDefault(&o.AuthTimeout, DefaultAuthTimeout)
 	setDefault(&o.SubmitTimeout, DefaultSubmitTimeout)
 	setDefault(&o.ProxyHeaderTimeout, DefaultProxyHeaderTimeout)
-	return nil
+}
+
+// validateOptionalListeners checks the settings of the relay listener and the
+// PROXY protocol, which are off unless configured.
+func (o *Options) validateOptionalListeners() []error {
+	var errs []error
+	if o.Relay != nil {
+		if err := o.Relay.validate(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if !validProxyPrefixes(o.ProxyTrustedCIDRs) {
+		errs = append(errs, errors.New("proxy trusted CIDRs must be valid, masked, unmapped and narrower than /0"))
+	}
+	return errs
 }
 
 // validProxyPrefixes reports whether every prefix is one ParseTrustedCIDRs
@@ -242,10 +282,13 @@ func setDefault[T int | int64 | time.Duration](v *T, def T) {
 	}
 }
 
-func (s *Server) newSMTPServer() *smtp.Server {
-	srv := smtp.NewServer(backend{srv: s})
+func (s *Server) newSMTPServer(relay bool) *smtp.Server {
+	srv := smtp.NewServer(backend{srv: s, relay: relay})
 	srv.Domain = s.opts.Hostname
-	srv.TLSConfig = s.opts.TLSConfig
+	if !relay {
+		// The relay is implicit TLS only: it never offers STARTTLS.
+		srv.TLSConfig = s.opts.TLSConfig
+	}
 	srv.MaxMessageBytes = s.opts.MaxMessageBytes
 	srv.MaxRecipients = s.opts.MaxRecipients
 	srv.MaxLineLength = s.opts.MaxLineLength
@@ -270,14 +313,25 @@ func (s *Server) Start(ctx context.Context) error {
 	type bind struct {
 		name, addr string
 		tls        *tls.Config
+		tracker    *connTracker
+		proxy      proxySettings
+		relay      bool
 	}
-	binds := []bind{{ListenerSubmission, s.opts.SubmissionAddr, nil}, {ListenerSMTPS, s.opts.SMTPSAddr, s.opts.TLSConfig}}
+	binds := []bind{
+		{ListenerSubmission, s.opts.SubmissionAddr, nil, s.tracker, s.proxy, false},
+		{ListenerSMTPS, s.opts.SMTPSAddr, s.opts.TLSConfig, s.tracker, s.proxy, false},
+	}
+	if s.relay != nil {
+		// No PROXY protocol: the relay is reached inside the cluster only.
+		binds = append(binds, bind{ListenerRelay, s.relay.Addr, s.relayTLS, s.relayTracker, proxySettings{}, true})
+	}
+	var relayFlags []bool
 	listeners := make([]net.Listener, 0, len(binds))
 	for _, binding := range binds {
 		if binding.addr == "" {
 			continue
 		}
-		l, err := s.tracker.listen(ctx, binding.addr, binding.tls, s.proxy)
+		l, err := binding.tracker.listen(ctx, binding.addr, binding.tls, binding.proxy)
 		if err != nil {
 			for _, open := range listeners {
 				err = errors.Join(err, open.Close())
@@ -285,12 +339,13 @@ func (s *Server) Start(ctx context.Context) error {
 			return fmt.Errorf("smtpd: listen %s %s: %w", binding.name, binding.addr, err)
 		}
 		listeners = append(listeners, l)
+		relayFlags = append(relayFlags, binding.relay)
 		s.addrs[binding.name] = l.Addr()
 	}
 	s.started = true
 	s.listeners = listeners
-	for _, l := range listeners {
-		srv := s.newSMTPServer()
+	for i, l := range listeners {
+		srv := s.newSMTPServer(relayFlags[i])
 		s.servers = append(s.servers, srv)
 		s.wg.Go(func() {
 			if err := srv.Serve(l); err != nil && !s.tracker.draining.Load() {
@@ -313,8 +368,8 @@ func (s *Server) proxyResult(result string) {
 	}
 }
 
-// Addr returns the bound address of a listener (ListenerSubmission or
-// ListenerSMTPS), or nil.
+// Addr returns the bound address of a listener (ListenerSubmission,
+// ListenerSMTPS or ListenerRelay), or nil.
 func (s *Server) Addr(name string) net.Addr {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -351,6 +406,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	servers, listeners := s.servers, s.listeners
 	s.mu.Unlock()
 	s.tracker.drain()
+	if s.relayTracker != nil {
+		s.relayTracker.drain()
+	}
 	errs := make([]error, len(servers))
 	var wg sync.WaitGroup
 	for i, srv := range servers {
@@ -378,6 +436,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if len(out) > 0 {
 		s.cancelCalls()
 		s.tracker.closeAll()
+		if s.relayTracker != nil {
+			s.relayTracker.closeAll()
+		}
 	}
 	s.wg.Wait()
 	if len(out) > 0 {

@@ -263,12 +263,56 @@ type MessageSubmitter interface {
 	SubmitMessage(ctx context.Context) *connect.ClientStreamForClient[corev1.SubmitMessageRequest, corev1.SubmitMessageResponse]
 }
 
+// upstream is the client stream that carries one message to the core: the
+// envelope frame, then chunks, then the end of the stream.
+type upstream interface {
+	// sendEnvelope sends the first frame.
+	sendEnvelope(env *corev1.SubmitEnvelope) error
+	// sendChunk sends the next chunk of message bytes.
+	sendChunk(chunk []byte) error
+	// closeAndReceive ends the stream and returns the core's response.
+	closeAndReceive() (*corev1.SubmitMessageResponse, error)
+}
+
+// openUpstream starts a stream to the core under ctx.
+type openUpstream func(ctx context.Context) upstream
+
+// submitUpstream is SubmitMessage: submission on ports 465 and 587, which
+// presents the authenticated key.
+type submitUpstream struct {
+	stream *connect.ClientStreamForClient[corev1.SubmitMessageRequest, corev1.SubmitMessageResponse]
+}
+
+func (s *Server) openSubmit(key string) openUpstream {
+	return func(ctx context.Context) upstream {
+		stream := s.messages.SubmitMessage(ctx)
+		authn.SetBearerToken(stream.RequestHeader(), key)
+		return submitUpstream{stream: stream}
+	}
+}
+
+func (u submitUpstream) sendEnvelope(env *corev1.SubmitEnvelope) error {
+	return u.stream.Send(&corev1.SubmitMessageRequest{Frame: &corev1.SubmitMessageRequest_Envelope{Envelope: env}}) //nolint:wrapcheck // the Connect error carries the core reason
+}
+
+func (u submitUpstream) sendChunk(chunk []byte) error {
+	return u.stream.Send(&corev1.SubmitMessageRequest{Frame: &corev1.SubmitMessageRequest_Chunk{Chunk: chunk}}) //nolint:wrapcheck // as above
+}
+
+func (u submitUpstream) closeAndReceive() (*corev1.SubmitMessageResponse, error) {
+	resp, err := u.stream.CloseAndReceive()
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the Connect error carries the core reason for errorReply
+	}
+	return resp.Msg, nil
+}
+
 // submit streams one message to the core: the envelope frame, then chunks of
 // at most ChunkSize bytes. Only one chunk is held in memory at a time. A
 // local failure (bare line ending, size limit, client I/O) cancels the call
 // without closing the stream, so the core never sees a clean end of a
 // partial message.
-func (s *Server) submit(ctx context.Context, key string, env *corev1.SubmitEnvelope, r io.Reader) (*corev1.SubmitMessageResponse, error) {
+func (s *Server) submit(ctx context.Context, open openUpstream, env *corev1.SubmitEnvelope, r io.Reader) (*corev1.SubmitMessageResponse, error) {
 	buf := s.getBuffer()
 	defer s.putBuffer(buf)
 	checked := &checkedReader{r: r}
@@ -284,20 +328,18 @@ func (s *Server) submit(ctx context.Context, key string, env *corev1.SubmitEnvel
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream := s.messages.SubmitMessage(ctx)
-	authn.SetBearerToken(stream.RequestHeader(), key)
-	if err := stream.Send(&corev1.SubmitMessageRequest{Frame: &corev1.SubmitMessageRequest_Envelope{Envelope: env}}); err != nil {
-		return closeStream(stream)
+	stream := open(ctx)
+	if err := stream.sendEnvelope(env); err != nil {
+		return stream.closeAndReceive()
 	}
 	for {
 		if n > 0 {
-			chunk := &corev1.SubmitMessageRequest{Frame: &corev1.SubmitMessageRequest_Chunk{Chunk: buf[:n]}}
-			if err := stream.Send(chunk); err != nil {
-				return closeStream(stream)
+			if err := stream.sendChunk(buf[:n]); err != nil {
+				return stream.closeAndReceive()
 			}
 		}
 		if eof {
-			return closeStream(stream)
+			return stream.closeAndReceive()
 		}
 		if n, eof, err = fill(checked, buf); err != nil {
 			// Cancel without closing the request: closing would send a clean
@@ -308,14 +350,6 @@ func (s *Server) submit(ctx context.Context, key string, env *corev1.SubmitEnvel
 			return nil, err
 		}
 	}
-}
-
-func closeStream(stream *connect.ClientStreamForClient[corev1.SubmitMessageRequest, corev1.SubmitMessageResponse]) (*corev1.SubmitMessageResponse, error) {
-	resp, err := stream.CloseAndReceive()
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the Connect error carries the core reason for errorReply
-	}
-	return resp.Msg, nil
 }
 
 func (s *Server) getBuffer() []byte {

@@ -118,6 +118,15 @@ type Services struct {
 	InboxAuthenticator ServiceAuthenticator
 	// InboxSync serves the inbox-only InboxSyncService.
 	InboxSync corev1connect.InboxSyncServiceHandler
+
+	// RelayAuthenticator authenticates the mailbox relay of concord-smtp
+	// (CONCORD_RELAY_TOKEN); required when Relay is set. Separate, like the
+	// edge's, so no tenant key and no other service token reaches
+	// MailboxRelayService and the relay token reaches nothing else.
+	RelayAuthenticator ServiceAuthenticator
+	// Relay serves the relay-only MailboxRelayService (DefaultReadMaxBytes
+	// per request, like MessageService).
+	Relay corev1connect.MailboxRelayServiceHandler
 }
 
 // validate checks that every mounted handler has its authenticator.
@@ -139,6 +148,13 @@ func (s *Services) validate() error {
 	}
 	if s.InboxSync != nil && s.InboxAuthenticator == nil {
 		return errors.New("rpc: InboxSyncService requires an InboxAuthenticator")
+	}
+	return s.validateRelay()
+}
+
+func (s *Services) validateRelay() error {
+	if s.Relay != nil && s.RelayAuthenticator == nil {
+		return errors.New("rpc: MailboxRelayService requires a RelayAuthenticator")
 	}
 	return nil
 }
@@ -203,6 +219,9 @@ func mountServiceOnly(mux *http.ServeMux, services *Services, opts []connect.Han
 	}
 	if services.InboxSync != nil {
 		mux.Handle(corev1connect.NewInboxSyncServiceHandler(services.InboxSync, withServiceAuth(services.InboxAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if services.Relay != nil {
+		mux.Handle(corev1connect.NewMailboxRelayServiceHandler(services.Relay, withServiceAuth(services.RelayAuthenticator, DefaultReadMaxBytes)...))
 	}
 	if services.Delivery != nil {
 		path, h := corev1connect.NewDeliveryServiceHandler(services.Delivery, withService(IdentityReadMaxBytes)...)

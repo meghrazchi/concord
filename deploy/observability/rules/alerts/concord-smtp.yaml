@@ -57,3 +57,30 @@ spec:
           annotations:
             summary: More than 5% of load balancer connections are closed at the PROXY header stage.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        # Mailbox relay (docs/SMTP.md §9). The counters exist only with
+        # CONCORD_SMTP_RELAY_ADDR set. A refused handshake is a client with no
+        # certificate, a certificate of the wrong CA, or an identity that is
+        # not allowed: Stalwart misconfigured (mailbox mail queues up), or
+        # something else inside the cluster knocking on the relay port.
+        - alert: ConcordSMTPRelayClientsRefused
+          expr: sum by (outcome) (rate(concord_smtp_relay_connections_total{outcome!="accepted"}[10m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The mailbox relay keeps refusing client certificates; Stalwart cannot relay mailbox mail, or an unknown client tries the relay port.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+        - alert: ConcordSMTPRelayMessagesFailing
+          expr: |
+            sum(rate(concord_smtp_relay_messages_total{outcome!="accepted"}[15m]))
+              /
+            sum(rate(concord_smtp_relay_messages_total[15m]))
+              > 0.5
+          for: 15m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: More than half of the messages Stalwart relays for mailbox users are deferred or rejected.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md

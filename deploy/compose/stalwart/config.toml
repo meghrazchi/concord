@@ -84,7 +84,10 @@ size = 26214400
 
 # Outbound: local domains stay local; everything else relays to
 # concord-smtp, so mailbox mail passes the Mail Core's policy. Dev uses the
-# submission port with AUTH; production uses the 2525 mTLS relay listener.
+# submission port with AUTH; production relays to concord-smtp:2525, an
+# implicit-TLS listener that requires a client certificate (no AUTH): give
+# Stalwart a certificate from the internal CA whose identity is listed in
+# CONCORD_SMTP_RELAY_ALLOWED_CLIENTS (docs/SMTP.md section 9).
 [queue.outbound]
 next-hop = [ { if = "is_local_domain('', rcpt_domain)", then = "'local'" },
              { else = "'concord-smtp'" } ]

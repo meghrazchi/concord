@@ -67,3 +67,56 @@ tests:
       - eval_time: 30m
         alertname: ConcordSMTPProxyHeaderFailures
         exp_alerts: []
+
+  - name: a refused relay client warns after a sustained period; accepted handshakes alone do not
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_relay_connections_total{service="concord-smtp",outcome="accepted"}'
+        values: '0+5x40'
+      - series: 'concord_smtp_relay_connections_total{service="concord-smtp",outcome="untrusted_certificate"}'
+        values: '0x5 0+1x35'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ConcordSMTPRelayClientsRefused
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ConcordSMTPRelayClientsRefused
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, outcome: untrusted_certificate}
+            exp_annotations:
+              summary: The mailbox relay keeps refusing client certificates; Stalwart cannot relay mailbox mail, or an unknown client tries the relay port.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+
+  - name: relayed mail that is mostly deferred warns; healthy relaying and an idle relay do not
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_relay_messages_total{service="concord-smtp",outcome="accepted"}'
+        values: '0+1x40'
+      - series: 'concord_smtp_relay_messages_total{service="concord-smtp",outcome="deferred"}'
+        values: '0+4x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordSMTPRelayMessagesFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ConcordSMTPRelayMessagesFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: More than half of the messages Stalwart relays for mailbox users are deferred or rejected.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/smtp-submission.md
+
+  - name: an idle or healthy relay fires nothing
+    interval: 1m
+    input_series:
+      - series: 'concord_smtp_relay_messages_total{service="concord-smtp",outcome="accepted"}'
+        values: '0+3x40'
+      - series: 'concord_smtp_relay_connections_total{service="concord-smtp",outcome="accepted"}'
+        values: '0+3x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ConcordSMTPRelayMessagesFailing
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ConcordSMTPRelayClientsRefused
+        exp_alerts: []

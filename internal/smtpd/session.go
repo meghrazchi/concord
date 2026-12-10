@@ -36,12 +36,36 @@ const (
 	mechLogin = "LOGIN"
 )
 
-type backend struct{ srv *Server }
+type backend struct {
+	srv *Server
+	// relay marks the mailbox relay listener: its sessions are authorized by
+	// the client certificate verified in the TLS handshake, never by AUTH.
+	relay bool
+}
 
 // NewSession implements smtp.Backend. It is called on EHLO/HELO, and again
 // after STARTTLS, so authentication never survives the TLS upgrade.
 func (b backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
-	return &session{srv: b.srv, conn: c, tracked: trackedOf(c.Conn()), clientIP: hostOf(c.Conn().RemoteAddr())}, nil
+	sess := &session{srv: b.srv, conn: c, tracked: trackedOf(c.Conn()), clientIP: hostOf(c.Conn().RemoteAddr()), relay: b.relay}
+	if !b.relay {
+		return sess, nil
+	}
+	// The handshake already refused every client without an allowed
+	// certificate. Verify again, so a session can never start on the relay
+	// without one even if the TLS configuration were changed by mistake.
+	state, isTLS := c.TLSConnectionState()
+	if !isTLS {
+		return nil, errRelayTLSRequired
+	}
+	if _, err := b.srv.relay.Clients.Verify(&state); err != nil {
+		return nil, errRelayClientRefused
+	}
+	// The certificate is the credential: lift the pre-AUTH limits.
+	if sess.tracked != nil {
+		sess.tracked.setAuthenticated(true)
+	}
+	b.srv.log.Debug("smtp relay session started")
+	return sess, nil
 }
 
 // session is one SMTP session. key holds the authenticated credential, which
@@ -62,6 +86,9 @@ type session struct {
 	conn     *smtp.Conn
 	tracked  *trackedConn
 	clientIP string
+	// relay marks a mailbox relay session: authorized by the client
+	// certificate, it has no AUTH and no key.
+	relay bool
 
 	mu       sync.Mutex
 	key      string
@@ -80,9 +107,10 @@ func (s *session) isTLS() bool {
 	return ok
 }
 
-// AuthMechanisms offers PLAIN and LOGIN, and nothing before TLS.
+// AuthMechanisms offers PLAIN and LOGIN, and nothing before TLS or on the
+// relay (which has no AUTH).
 func (s *session) AuthMechanisms() []string {
-	if !s.isTLS() {
+	if s.relay || !s.isTLS() {
 		return nil
 	}
 	return []string{mechPlain, mechLogin}
@@ -90,6 +118,9 @@ func (s *session) AuthMechanisms() []string {
 
 // Auth starts a SASL exchange.
 func (s *session) Auth(mech string) (sasl.Server, error) {
+	if s.relay {
+		return nil, errAuthMech
+	}
 	if !s.isTLS() {
 		return nil, errTLSRequired
 	}
@@ -192,13 +223,18 @@ func (s *session) authFailed(p *corev1.Principal) error {
 	return errAuthInvalid
 }
 
+// authorizedLocked reports whether the session may submit mail: it has
+// authenticated with AUTH, or it is a relay session (authorized by its client
+// certificate). s.mu must be held.
+func (s *session) authorizedLocked() bool { return s.relay || s.key != "" }
+
 // Mail sets the envelope sender. AUTH is required first: the server never
 // relays for unauthenticated clients.
 func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
-	case s.key == "":
+	case !s.authorizedLocked():
 		return errAuthRequired
 	case s.aborted:
 		return errTransferAborted
@@ -217,7 +253,7 @@ func (s *session) Mail(from string, _ *smtp.MailOptions) error {
 func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.key == "" {
+	if !s.authorizedLocked() {
 		return errAuthRequired
 	}
 	if len(to) > maxAddressLen || !strings.Contains(to, "@") {
@@ -235,16 +271,16 @@ func (s *session) Rcpt(to string, _ *smtp.RcptOptions) error {
 func (s *session) Data(body io.Reader) error {
 	_, bdat := body.(*io.PipeReader)
 	s.mu.Lock()
-	if bdat && s.key != "" && (s.from == "" || len(s.rcpts) == 0) {
+	if bdat && s.authorizedLocked() && (s.from == "" || len(s.rcpts) == 0) {
 		// go-smtp starts this goroutine only after MAIL and RCPT, so an empty
 		// envelope means the transaction was reset before the transfer began:
 		// a zero-length chunk is not synchronized with the connection
 		// goroutine, and RSET can win the race. Treat it as abandoned.
 		s.abandonLocked()
 	}
-	key, aborted := s.key, s.aborted
+	key, authorized, aborted := s.key, s.authorizedLocked(), s.aborted
 	env := &corev1.SubmitEnvelope{MailFrom: s.from, RcptTo: slices.Clone(s.rcpts)}
-	if key != "" && !aborted {
+	if authorized && !aborted {
 		s.messages++
 		if bdat {
 			s.bdat++
@@ -252,7 +288,7 @@ func (s *session) Data(body io.Reader) error {
 	}
 	s.mu.Unlock()
 	switch {
-	case key == "":
+	case !authorized:
 		return errAuthRequired
 	case aborted:
 		return errTransferAborted
@@ -281,7 +317,7 @@ func (s *session) Data(body io.Reader) error {
 			s.mu.Unlock()
 		}()
 	}
-	resp, err := s.srv.submit(ctx, key, env, in)
+	resp, err := s.srv.submit(ctx, s.upstreamOpener(key), env, in)
 	var reply *smtp.SMTPError
 	var messageID string
 	if err != nil {
@@ -292,9 +328,28 @@ func (s *session) Data(body io.Reader) error {
 		reply, messageID = dataReply(resp)
 	}
 	span.SetAttributes(attribute.Int("smtp.code", reply.Code), attribute.String("concord.message_id", messageID))
-	s.srv.metrics.message(ctx, reply.Code, s.srv.clock.Now().Sub(start))
+	s.recordMessage(ctx, reply.Code, start)
 	s.srv.log.Info("smtp message processed", "smtp_code", reply.Code, "message_id", messageID, "recipients", len(env.GetRcptTo()))
 	return reply
+}
+
+// upstreamOpener picks the core call for the session: the relay port streams
+// to the relay service, the public ports to SubmitMessage with the
+// authenticated credential.
+func (s *session) upstreamOpener(key string) openUpstream {
+	if s.relay {
+		return s.srv.openRelay
+	}
+	return s.srv.openSubmit(key)
+}
+
+// recordMessage counts one processed message on the metrics of its listener.
+func (s *session) recordMessage(ctx context.Context, code int, start time.Time) {
+	if s.relay {
+		s.srv.metrics.relayMessage(ctx, code)
+		return
+	}
+	s.srv.metrics.message(ctx, code, s.srv.clock.Now().Sub(start))
 }
 
 // Reset clears the transaction. A BDAT transfer still running or abandoned
