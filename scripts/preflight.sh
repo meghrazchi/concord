@@ -100,6 +100,7 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "unit tests (-race)" go test -short -race -shuffle=on -count=1 -covermode=atomic -coverpkg=./... -coverprofile="$unit_cov" ./...
   step "coverage of changed strict packages" "$root/scripts/check-coverage-changed.sh" "$unit_cov" "$base"
   rm -f "$unit_cov"
+  step "MCP conformance (reference client)" go test -tags=conformance -race -count=1 ./cmd/mcp/...
   # Packages this branch changed that build without tags (one definition,
   # shared with CI's stress step).
   fuzz_pkgs="$("$root/scripts/changed-go-packages.sh" "$base")"
