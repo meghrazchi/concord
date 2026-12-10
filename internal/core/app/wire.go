@@ -188,13 +188,9 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
-	if err := core.addInbound(cfg, drivers, &services, msgs, tokens, hosts, limiter, ids, clk, rec, log); err != nil {
-		return nil, err
-	}
-	if err := core.addConsoleServices(cfg, drivers, &services, msgs, limiter, ids, clk, rec, log); err != nil {
-		return nil, err
-	}
-	if err := core.addOrganization(cfg, drivers, &services, creds, clk, rec, log); err != nil {
+	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{
+		msgs: msgs, tokens: tokens, hosts: hosts, limiter: limiter, creds: creds, ids: ids, clk: clk, rec: rec, log: log,
+	}); err != nil {
 		return nil, err
 	}
 	if err := addEdgeService(cfg, &services, drivers, doms, unsubCodec, ids, clk, rec, log); err != nil {
@@ -208,6 +204,31 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Tx: drivers.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// accountDeps are the collaborators the inbound, console and organization
+// services share.
+type accountDeps struct {
+	msgs    *message.Service
+	tokens  *feedback.Tokens
+	hosts   ports.HostResolver
+	limiter ports.RateLimiter
+	creds   *credential.Service
+	ids     ports.IDGenerator
+	clk     clock.Clock
+	rec     *audit.Recorder
+	log     *slog.Logger
+}
+
+// addAccountServices mounts the inbound, console and organization services.
+func (c *Core) addAccountServices(cfg Config, d Drivers, services *rpc.Services, deps accountDeps) error {
+	if err := c.addInbound(cfg, d, services, deps.msgs, deps.tokens, deps.hosts, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+		return err
+	}
+	if err := c.addConsoleServices(cfg, d, services, deps.msgs, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+		return err
+	}
+	return c.addOrganization(cfg, d, services, deps.creds, deps.clk, deps.rec, deps.log)
 }
 
 // addConsoleServices serves the console-only IdentityService and, when

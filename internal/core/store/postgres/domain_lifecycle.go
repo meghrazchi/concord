@@ -11,6 +11,10 @@ import (
 	"github.com/meghrazchi/concord/internal/core/store/postgres/storedb"
 )
 
+// revokeBatchSize bounds one revocation statement; the store repeats it until
+// a batch comes back short.
+const revokeBatchSize = 500
+
 // RevokeDomainCredentials implements ports.CredentialStore.
 func (v *view) RevokeDomainCredentials(ctx context.Context, orgID model.OrgID, domainID model.DomainID, revokedAt time.Time) ([]model.CredentialID, error) {
 	org, dom, err := domainKey(orgID, domainID)
@@ -22,9 +26,18 @@ func (v *view) RevokeDomainCredentials(ctx context.Context, orgID model.OrgID, d
 	}
 	var rows []uuid.UUID
 	err = v.tenantCall(ctx, "revoke domain credentials", orgID, true, func(q *storedb.Queries) error {
-		var err error
-		rows, err = q.RevokeDomainCredentials(ctx, storedb.RevokeDomainCredentialsParams{RevokedAt: revokedAt, OrgID: org, DomainID: &dom})
-		return err
+		for {
+			batch, err := q.RevokeDomainCredentials(ctx, storedb.RevokeDomainCredentialsParams{
+				RevokedAt: revokedAt, OrgID: org, DomainID: &dom, RowLimit: revokeBatchSize,
+			})
+			if err != nil {
+				return err
+			}
+			rows = append(rows, batch...)
+			if len(batch) < revokeBatchSize {
+				return nil
+			}
+		}
 	})
 	if err != nil {
 		return nil, err

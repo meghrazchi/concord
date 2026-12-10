@@ -55,18 +55,18 @@ func newFixture(t *testing.T) fixture {
 	clk := clock.NewManual(epoch)
 	ids := idgen.New(clk)
 	rec := audit.NewRecorder(ids, clk)
-	km, err := keysmemory.New(nil)
+	keyManager, err := keysmemory.New(nil)
 	require.NoError(t, err)
 	log := slog.New(slog.DiscardHandler)
 	creds, err := credential.New(credential.Deps{
-		Credentials: stores.Credentials, Organizations: stores.Organizations, Domains: stores.Domains, Idempotency: stores.Idempotency, Tx: store, Keys: km,
+		Credentials: stores.Credentials, Organizations: stores.Organizations, Domains: stores.Domains, Idempotency: stores.Idempotency, Tx: store, Keys: keyManager,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: credential.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}},
 	})
 	require.NoError(t, err)
 	doms, err := domain.New(domain.Deps{
 		Credentials: domain.NoInvalidation{},
-		Domains:     stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: km, IDs: ids, Clock: clk,
+		Domains:     stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: keyManager, IDs: ids, Clock: clk,
 		Audit: rec, Logger: log, KeyGen: testKeys,
 	})
 	require.NoError(t, err)

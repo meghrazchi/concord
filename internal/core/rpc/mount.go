@@ -154,6 +154,12 @@ func (s *Services) validate() error {
 	if (s.Identity != nil || s.OAuth != nil || s.Organization != nil) && s.ConsoleAuthenticator == nil {
 		return errors.New("rpc: IdentityService, OAuthService and OrganizationService require a ConsoleAuthenticator")
 	}
+	return s.validateOperatorServices()
+}
+
+// validateOperatorServices checks the staff, edge and report ingestion
+// handlers, then the inbox and relay ones.
+func (s *Services) validateOperatorServices() error {
 	if s.Admin != nil && s.AdminAuthenticator == nil {
 		return errors.New("rpc: AdminService requires an AdminAuthenticator")
 	}
@@ -163,13 +169,13 @@ func (s *Services) validate() error {
 	if s.FeedbackIngest != nil && s.ReportsAuthenticator == nil {
 		return errors.New("rpc: FeedbackIngestService requires a ReportsAuthenticator")
 	}
+	return s.validateInboxServices()
+}
+
+func (s *Services) validateInboxServices() error {
 	if s.InboxSync != nil && s.InboxAuthenticator == nil {
 		return errors.New("rpc: InboxSyncService requires an InboxAuthenticator")
 	}
-	return s.validateRelay()
-}
-
-func (s *Services) validateRelay() error {
 	if s.Relay != nil && s.RelayAuthenticator == nil {
 		return errors.New("rpc: MailboxRelayService requires a RelayAuthenticator")
 	}

@@ -121,8 +121,10 @@ DROP POLICY IF EXISTS platform_purge_delete ON organizations;
 REVOKE DELETE ON organizations FROM concord_platform;
 REVOKE SELECT (deleted_at) ON organizations FROM concord_platform;
 -- squawk-ignore ban-drop-column
-ALTER TABLE organizations
-    DROP COLUMN IF EXISTS deleted_at,
-    DROP COLUMN IF EXISTS trust_tier_before_suspension,
-    DROP COLUMN IF EXISTS suspension_code,
-    DROP COLUMN IF EXISTS suspended_at;
+ALTER TABLE organizations DROP COLUMN IF EXISTS deleted_at;
+-- squawk-ignore ban-drop-column
+ALTER TABLE organizations DROP COLUMN IF EXISTS trust_tier_before_suspension;
+-- squawk-ignore ban-drop-column
+ALTER TABLE organizations DROP COLUMN IF EXISTS suspension_code;
+-- squawk-ignore ban-drop-column
+ALTER TABLE organizations DROP COLUMN IF EXISTS suspended_at;

@@ -34,8 +34,14 @@ LIMIT @row_limit;
 
 -- name: RevokeDomainCredentials :many
 -- Only the live credentials bound to the domain; an earlier revocation
--- keeps its time.
+-- keeps its time. At most row_limit per call; the caller repeats until a
+-- call returns fewer rows.
 UPDATE credentials
 SET revoked_at = @revoked_at::timestamptz
-WHERE org_id = @org_id AND domain_id = @domain_id AND revoked_at IS NULL
+WHERE id IN (
+    SELECT live.id FROM credentials AS live
+    WHERE live.org_id = @org_id AND live.domain_id = @domain_id AND live.revoked_at IS NULL
+    ORDER BY live.id
+    LIMIT @row_limit
+)
 RETURNING id;

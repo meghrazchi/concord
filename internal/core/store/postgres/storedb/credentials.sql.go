@@ -196,7 +196,12 @@ func (q *Queries) RevokeCredential(ctx context.Context, arg RevokeCredentialPara
 const revokeDomainCredentials = `-- name: RevokeDomainCredentials :many
 UPDATE credentials
 SET revoked_at = $1::timestamptz
-WHERE org_id = $2 AND domain_id = $3 AND revoked_at IS NULL
+WHERE id IN (
+    SELECT live.id FROM credentials AS live
+    WHERE live.org_id = $2 AND live.domain_id = $3 AND live.revoked_at IS NULL
+    ORDER BY live.id
+    LIMIT $4
+)
 RETURNING id
 `
 
@@ -204,12 +209,19 @@ type RevokeDomainCredentialsParams struct {
 	RevokedAt time.Time
 	OrgID     uuid.UUID
 	DomainID  *uuid.UUID
+	RowLimit  int32
 }
 
 // Only the live credentials bound to the domain; an earlier revocation
-// keeps its time.
+// keeps its time. At most row_limit per call; the caller repeats until a
+// call returns fewer rows.
 func (q *Queries) RevokeDomainCredentials(ctx context.Context, arg RevokeDomainCredentialsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, revokeDomainCredentials, arg.RevokedAt, arg.OrgID, arg.DomainID)
+	rows, err := q.db.Query(ctx, revokeDomainCredentials,
+		arg.RevokedAt,
+		arg.OrgID,
+		arg.DomainID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

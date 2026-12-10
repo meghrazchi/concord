@@ -279,7 +279,8 @@ type Querier interface {
 	RevokeAppPassword(ctx context.Context, arg RevokeAppPasswordParams) (AppPassword, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)
 	// Only the live credentials bound to the domain; an earlier revocation
-	// keeps its time.
+	// keeps its time. At most row_limit per call; the caller repeats until a
+	// call returns fewer rows.
 	RevokeDomainCredentials(ctx context.Context, arg RevokeDomainCredentialsParams) ([]uuid.UUID, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeOAuthAccessToken(ctx context.Context, arg RevokeOAuthAccessTokenParams) error

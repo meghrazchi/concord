@@ -93,11 +93,12 @@ func newClient(t *testing.T, blobs ports.BlobStore) (corev1connect.MessageServic
 	store := memory.New()
 	clk := clock.NewManual(fixedNow)
 	ctx := t.Context()
-	for _, o := range []model.Organization{
+	orgs := []model.Organization{
 		{ID: orgA, Slug: "acme", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: fixedNow},
 		{ID: orgB, Slug: "globex", TrustTier: model.TrustVerified, DailySendQuota: 100, CreatedAt: fixedNow},
-	} {
-		require.NoError(t, store.CreateOrganization(ctx, o))
+	}
+	for i := range orgs {
+		require.NoError(t, store.CreateOrganization(ctx, orgs[i]))
 	}
 	require.NoError(t, store.CreateDomain(ctx, orgA, model.Domain{
 		ID: "dom_01JE5Z3W3Q8V7K2N4M6P8R0T2A", OrgID: orgA, Name: "acme.com", Status: model.DomainActive, CreatedAt: fixedNow,
