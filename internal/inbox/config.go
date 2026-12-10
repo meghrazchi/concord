@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/meghrazchi/concord/internal/inbox/attach"
+	"github.com/meghrazchi/concord/internal/inbox/export"
 	"github.com/meghrazchi/concord/internal/inbox/hook"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/search/backend"
@@ -86,6 +87,27 @@ type Config struct {
 	// service itself never reads them.
 	StalwartMasterUser   string `env:"STALWART_MASTER_USER"`
 	StalwartMasterSecret string `env:"STALWART_MASTER_SECRET"`
+
+	// Lifecycle turns on the mailbox lifecycle loop of the reconcile role
+	// (CONCORD_INBOX_LIFECYCLE): the retention purge, erase requests and
+	// exports (docs/COMPLIANCE.md). It destroys mail, so it is off until
+	// set, and it needs the master user above.
+	Lifecycle bool `env:"INBOX_LIFECYCLE" envDefault:"false"`
+	// LifecycleInterval is the time between lifecycle passes
+	// (CONCORD_INBOX_LIFECYCLE_INTERVAL).
+	LifecycleInterval time.Duration `env:"INBOX_LIFECYCLE_INTERVAL" envDefault:"10m"`
+	// LifecycleBatchSize is the messages destroyed per JMAP call
+	// (CONCORD_INBOX_LIFECYCLE_BATCH_SIZE).
+	LifecycleBatchSize int `env:"INBOX_LIFECYCLE_BATCH_SIZE" envDefault:"200"`
+	// Exports selects the store of mailbox export files: none or s3
+	// (CONCORD_INBOX_EXPORTS). With none an export request fails with
+	// export_failed. The s3 store uses the endpoint, region and addressing
+	// of CONCORD_INBOX_S3_* with its own bucket.
+	Exports string `env:"INBOX_EXPORTS" envDefault:"none"`
+	// ExportS3Bucket holds the export files (CONCORD_INBOX_EXPORT_S3_BUCKET).
+	ExportS3Bucket string `env:"INBOX_EXPORT_S3_BUCKET"`
+	// ExportMaxBytes bounds one export file (CONCORD_INBOX_EXPORT_MAX_BYTES).
+	ExportMaxBytes int64 `env:"INBOX_EXPORT_MAX_BYTES" envDefault:"2147483648"`
 
 	// HookSecret authenticates Stalwart's MTA hook calls
 	// (CONCORD_INBOX_HOOK_SECRET).
@@ -188,6 +210,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Reconciles() {
 		errs = append(errs, c.validateStalwart()...)
+		if c.Lifecycle {
+			errs = append(errs, c.validateLifecycle()...)
+		}
 	}
 	if c.Hooks() {
 		errs = append(errs, c.validateHook()...)
@@ -207,6 +232,33 @@ func (c *Config) validateStalwart() []error {
 	}
 	if c.StalwartSecret == "" {
 		errs = append(errs, config.Invalid("STALWART_SECRET", "must be set"))
+	}
+	return errs
+}
+
+// validateLifecycle checks what the mailbox lifecycle loop needs: the master
+// user to destroy and read mail, and the export store.
+func (c *Config) validateLifecycle() []error {
+	var errs []error
+	if c.StalwartMasterUser == "" || c.StalwartMasterSecret == "" {
+		errs = append(errs, config.Invalid("STALWART_MASTER_USER", "and STALWART_MASTER_SECRET must be set when CONCORD_INBOX_LIFECYCLE is true"))
+	}
+	switch c.Exports {
+	case export.DriverNone:
+	case export.DriverS3:
+		if c.ExportS3Bucket == "" {
+			errs = append(errs, config.Invalid("INBOX_EXPORT_S3_BUCKET", "must be set when CONCORD_INBOX_EXPORTS is s3"))
+		}
+		if c.S3Endpoint != "" && !httpURL(c.S3Endpoint) {
+			errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT", "must be an http(s) URL"))
+		} else if c.Env == config.EnvProd && internalEndpoint(c.S3Endpoint) {
+			// The download link is signed for this endpoint and opened by the
+			// person who asked for the export.
+			errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT",
+				"must be reachable from the internet in prod: export download links are signed for it"))
+		}
+	default:
+		errs = append(errs, config.Invalid("INBOX_EXPORTS", "must be none or s3"))
 	}
 	return errs
 }
@@ -297,22 +349,25 @@ func (c *Config) validateRanges() []error {
 		{"INBOX_MAX_MESSAGE_BYTES", c.MaxMessageBytes, 1 << 20, 150 << 20},
 		{"INBOX_INDEX_QUEUE_SIZE", int64(c.IndexQueueSize), 1, 1000000},
 		{"INBOX_INDEX_WORKERS", int64(c.IndexWorkers), 1, 256},
+		{"INBOX_LIFECYCLE_BATCH_SIZE", int64(c.LifecycleBatchSize), 1, 1000},
+		{"INBOX_EXPORT_MAX_BYTES", c.ExportMaxBytes, 1 << 20, 50 << 30},
 	} {
 		if n.v < n.lo || n.v > n.h {
 			errs = append(errs, config.Invalid(n.key, fmt.Sprintf("must be between %d and %d", n.lo, n.h)))
 		}
 	}
-	for _, d := range []struct {
+	for _, bound := range []struct {
 		key       string
 		v, lo, hi time.Duration
 	}{
 		{"INBOX_RECONCILE_INTERVAL", c.ReconcileInterval, time.Second, time.Hour},
+		{"INBOX_LIFECYCLE_INTERVAL", c.LifecycleInterval, time.Minute, 24 * time.Hour},
 		{"CLAMD_TIMEOUT", c.ClamdTimeout, time.Second, 5 * time.Minute},
 		{"INBOX_ROUTE_TIMEOUT", c.RouteTimeout, time.Second, time.Minute},
 		{"INBOX_INDEX_TIMEOUT", c.IndexTimeout, time.Second, 5 * time.Minute},
 	} {
-		if d.v < d.lo || d.v > d.hi {
-			errs = append(errs, config.Invalid(d.key, fmt.Sprintf("must be between %s and %s", d.lo, d.hi)))
+		if bound.v < bound.lo || bound.v > bound.hi {
+			errs = append(errs, config.Invalid(bound.key, fmt.Sprintf("must be between %s and %s", bound.lo, bound.hi)))
 		}
 	}
 	return errs

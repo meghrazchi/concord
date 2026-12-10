@@ -28,10 +28,13 @@ type Mailbox struct {
 	OwnerUserID *string `json:"owner_user_id,omitempty"`
 	Active      bool    `json:"active"`
 	// Status is the provisioning state: provisioning, active or failed.
-	Status       string     `json:"status"`
-	StatusReason *string    `json:"status_reason,omitempty"`
-	CreatedAt    *time.Time `json:"created_at,omitempty"`
-	UpdatedAt    *time.Time `json:"updated_at,omitempty"`
+	Status       string  `json:"status"`
+	StatusReason *string `json:"status_reason,omitempty"`
+	// RetentionDays is how many days mail is kept; 0 keeps it until the
+	// user deletes it.
+	RetentionDays int        `json:"retention_days"`
+	CreatedAt     *time.Time `json:"created_at,omitempty"`
+	UpdatedAt     *time.Time `json:"updated_at,omitempty"`
 }
 
 // Alias forwards an address on a domain to one or more targets. A local part
@@ -95,6 +98,9 @@ type UpdateMailboxRequest struct {
 	Active     *bool  `json:"active,omitempty"`
 	// OwnerUserID set to "" clears the owner.
 	OwnerUserID *string `json:"owner_user_id,omitempty"`
+	// RetentionDays deletes mail older than that many days (0 keeps mail,
+	// at most 3650).
+	RetentionDays *int `json:"retention_days,omitempty"`
 }
 
 // CreateAliasRequest is the body of POST /v1/domains/{id}/aliases.
@@ -428,4 +434,102 @@ func (c *Client) RevokeAppPassword(ctx context.Context, domainID, mailboxID, app
 		return err
 	}
 	return c.do(ctx, http.MethodDelete, base+"/"+esc(appPasswordID), nil, nil, nil, opts)
+}
+
+// Kinds of MailboxDataRequest.
+const (
+	// DataRequestErase deletes every message of a mailbox.
+	DataRequestErase = "erase"
+	// DataRequestExport writes every message of a mailbox into an mbox file.
+	DataRequestExport = "export"
+)
+
+// MailboxDataRequest is a request to erase or export a mailbox's mail.
+type MailboxDataRequest struct {
+	ID        string `json:"id"`
+	DomainID  string `json:"domain_id"`
+	MailboxID string `json:"mailbox_id"`
+	// Kind is DataRequestErase or DataRequestExport.
+	Kind string `json:"kind"`
+	// Status is pending, completed, failed or expired.
+	Status       string     `json:"status"`
+	CreatedAt    *time.Time `json:"created_at,omitempty"`
+	CompletedAt  *time.Time `json:"completed_at,omitempty"`
+	MessageCount int64      `json:"message_count"`
+	SizeBytes    int64      `json:"size_bytes"`
+	// DownloadURL is the signed link of a completed export until ExpiresAt.
+	// It is a bearer credential: do not log or share it.
+	DownloadURL *string    `json:"download_url,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	// FailureCode is mailbox_missing or export_failed while Status is failed.
+	FailureCode *string `json:"failure_code,omitempty"`
+}
+
+// String redacts the download link.
+func (r MailboxDataRequest) String() string {
+	return "MailboxDataRequest{id: " + r.ID + ", kind: " + r.Kind + ", status: " + r.Status + ", download_url: [REDACTED]}"
+}
+
+// GoString redacts the download link in %#v output.
+func (r MailboxDataRequest) GoString() string { return r.String() }
+
+// LogValue redacts the download link when the value is logged with log/slog.
+func (r MailboxDataRequest) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("id", r.ID), slog.String("kind", r.Kind), slog.String("status", r.Status))
+}
+
+// mailboxDataRequestsPath is /v1/domains/{id}/mailboxes/{mailbox_id}/data-requests.
+func mailboxDataRequestsPath(domainID, mailboxID string) (string, error) {
+	base, err := domainSubPath(domainID, "mailboxes", "mailbox id", mailboxID)
+	if err != nil {
+		return "", err
+	}
+	return base + "/data-requests", nil
+}
+
+// CreateMailboxDataRequest asks for the mail of a mailbox to be erased
+// (DataRequestErase) or exported (DataRequestExport)
+// (POST /v1/domains/{id}/mailboxes/{mailbox_id}/data-requests). It returns a
+// pending request; poll GetMailboxDataRequest. Requires the inbox:write scope.
+func (c *Client) CreateMailboxDataRequest(ctx context.Context, domainID, mailboxID, kind string, opts ...CallOption) (*MailboxDataRequest, error) {
+	if kind != DataRequestErase && kind != DataRequestExport {
+		return nil, errors.New("concord: data request kind must be erase or export")
+	}
+	path, err := mailboxDataRequestsPath(domainID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	var out MailboxDataRequest
+	if err := c.do(ctx, http.MethodPost, path, nil, map[string]string{"kind": kind}, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetMailboxDataRequest returns one erase or export request of a mailbox
+// (GET /v1/domains/{id}/mailboxes/{mailbox_id}/data-requests/{request_id}).
+// Requires the inbox:read scope.
+func (c *Client) GetMailboxDataRequest(ctx context.Context, domainID, mailboxID, requestID string) (*MailboxDataRequest, error) {
+	base, err := mailboxDataRequestsPath(domainID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireID("request id", requestID); err != nil {
+		return nil, err
+	}
+	var out MailboxDataRequest
+	if err := c.do(ctx, http.MethodGet, base+"/"+esc(requestID), nil, nil, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListMailboxDataRequests returns one page of a mailbox's erase and export
+// requests, newest first. Requires the inbox:read scope.
+func (c *Client) ListMailboxDataRequests(ctx context.Context, domainID, mailboxID string, o *ListOptions) (*Page[MailboxDataRequest], error) {
+	path, err := mailboxDataRequestsPath(domainID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	return getPage[MailboxDataRequest](ctx, c, path, o.values())
 }

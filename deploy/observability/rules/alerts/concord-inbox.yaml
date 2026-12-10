@@ -76,3 +76,34 @@ spec:
           annotations:
             summary: Inbound {{ $labels.kind }} reports keep failing to reach the core and are being deferred.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md
+        - alert: ConcordInboxLifecycleStalled
+          # The gauge exists only where CONCORD_INBOX_LIFECYCLE is on. The
+          # default interval is 10 minutes, so an hour means passes keep
+          # failing: retention purges, erasures and exports are not running.
+          expr: max(concord_inbox_lifecycle_lag_seconds) > 3600
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The mailbox lifecycle loop has not completed a pass for over an hour; retention purges, erasures and exports are not running.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-lifecycle.md
+        - alert: ConcordInboxLifecycleErrors
+          expr: sum by (operation) (increase(concord_inbox_lifecycle_errors_total[1h])) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The mailbox lifecycle loop keeps failing at {{ $labels.operation }}.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-lifecycle.md
+        - alert: ConcordInboxDataRequestFailed
+          # An erase or export request that ended failed (mailbox_missing or
+          # export_failed): the customer is waiting for an answer.
+          expr: sum by (kind) (increase(concord_inbox_lifecycle_requests_total{outcome="failed"}[30m])) > 0
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: A mailbox {{ $labels.kind }} request failed; the requester has to be told.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-lifecycle.md

@@ -27,25 +27,25 @@ WHERE org_id = @org_id AND domain_id = @domain_id AND local_part = @local_part
 
 -- name: CreateMailbox :exec
 INSERT INTO mailboxes (id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status,
-                       status_reason, created_at, updated_at)
+                       status_reason, created_at, updated_at, retention_days)
 VALUES (@id, @org_id, @domain_id, @local_part, @quota_bytes, sqlc.narg('owner_user_id'), @active, @status,
-        sqlc.narg('status_reason'), @created_at, @updated_at);
+        sqlc.narg('status_reason'), @created_at, @updated_at, @retention_days);
 
 -- name: GetMailbox :one
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-       created_at, updated_at
+       created_at, updated_at, retention_days
 FROM mailboxes
 WHERE org_id = @org_id AND domain_id = @domain_id AND id = @id;
 
 -- name: GetMailboxByLocalPart :one
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-       created_at, updated_at
+       created_at, updated_at, retention_days
 FROM mailboxes
 WHERE org_id = @org_id AND domain_id = @domain_id AND local_part = @local_part;
 
 -- name: ListMailboxes :many
 SELECT id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-       created_at, updated_at
+       created_at, updated_at, retention_days
 FROM mailboxes
 WHERE org_id = @org_id AND domain_id = @domain_id
   AND (created_at, id) < (@before_created_at::timestamptz, @before_id::uuid)
@@ -55,10 +55,11 @@ LIMIT @row_limit;
 -- name: UpdateMailbox :one
 UPDATE mailboxes
 SET quota_bytes = @quota_bytes, owner_user_id = sqlc.narg('owner_user_id'), active = @active,
+    retention_days = @retention_days,
     status = 'provisioning', status_reason = NULL, updated_at = @updated_at
 WHERE org_id = @org_id AND id = @id
 RETURNING id, org_id, domain_id, local_part, quota_bytes, owner_user_id, active, status, status_reason,
-          created_at, updated_at;
+          created_at, updated_at, retention_days;
 
 -- name: MailboxExists :one
 SELECT EXISTS (SELECT 1 FROM mailboxes WHERE org_id = @org_id AND id = @id);

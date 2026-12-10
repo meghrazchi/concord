@@ -113,3 +113,55 @@ tests:
             exp_annotations:
               summary: Inbound dmarc reports keep failing to reach the core and are being deferred.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-hook.md
+
+  - name: a stalled lifecycle loop warns; a healthy one does not
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_lifecycle_lag_seconds{pod="a"}'
+        values: '300+0x6 600+300x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ConcordInboxLifecycleStalled
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: ConcordInboxLifecycleStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: The mailbox lifecycle loop has not completed a pass for over an hour; retention purges, erasures and exports are not running.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-lifecycle.md
+
+  - name: lifecycle errors warn per operation after an hour
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_lifecycle_errors_total{operation="purge",error_class="unavailable"}'
+        values: '0+1x40'
+      - series: 'concord_inbox_lifecycle_errors_total{operation="export_store",error_class="unavailable"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordInboxLifecycleErrors
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ConcordInboxLifecycleErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, operation: purge}
+            exp_annotations:
+              summary: The mailbox lifecycle loop keeps failing at purge.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-lifecycle.md
+
+  - name: a failed data request warns per kind
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_lifecycle_requests_total{kind="export",outcome="failed"}'
+        values: '0 0 0 1 1 1 1 1'
+      - series: 'concord_inbox_lifecycle_requests_total{kind="erase",outcome="completed"}'
+        values: '0 1 2 3 4 5 6 7'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordInboxDataRequestFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, kind: export}
+            exp_annotations:
+              summary: A mailbox export request failed; the requester has to be told.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-lifecycle.md

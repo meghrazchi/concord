@@ -64,6 +64,10 @@ type Writer interface {
 // Both return only after the backend has applied the deletion.
 type Eraser interface {
 	EraseMailbox(ctx context.Context, orgID, mailboxID string) error
+	// EraseMailboxBefore removes the mailbox's documents of messages
+	// received before the given time (retention purge); a document of a
+	// message received at or after it stays.
+	EraseMailboxBefore(ctx context.Context, orgID, mailboxID string, before time.Time) error
 	EraseOrg(ctx context.Context, orgID string) error
 }
 

@@ -229,8 +229,8 @@
         }
       },
       "patch": {
-        "operationId": "updateMailbox", "summary": "Change a mailbox's quota, active flag or owner (inbox:write)",
-        "description": "Absent fields keep their value; `owner_user_id: \"\"` clears the owner. A change puts the mailbox back into `provisioning` until Stalwart has it.",
+        "operationId": "updateMailbox", "summary": "Change a mailbox's quota, active flag, owner or retention (inbox:write)",
+        "description": "Absent fields keep their value; `owner_user_id: \"\"` clears the owner. `retention_days` (0 keeps mail, at most 3650) makes concord-inbox delete mail older than that many days from the mail server and the search index, at most a few minutes after it becomes due. A change puts the mailbox back into `provisioning` until Stalwart has it.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateMailboxRequest" } } } },
         "responses": {
@@ -276,6 +276,37 @@
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/AppPasswordId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
         "responses": {
           "204": { "description": "Revoked" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests": {
+      "post": {
+        "operationId": "createMailboxDataRequest", "summary": "Erase or export a mailbox's mail (inbox:write)",
+        "description": "GDPR erasure and export of the mail stored in a mailbox. The call returns `202` with a `pending` request; poll `GET .../data-requests/{request_id}`. `erase` deletes every message from the mail server and the search index and keeps the mailbox, its address and its settings. `export` writes every message into one mbox file (mboxrd) and returns, once `completed`, a signed `download_url` valid for 24 hours; the file is deleted after that. A request of the same kind that is still pending is returned instead of a second one. Each request is audited.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateMailboxDataRequest" } } } },
+        "responses": {
+          "202": { "description": "Accepted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxDataRequest" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listMailboxDataRequests", "summary": "List a mailbox's erase and export requests (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of requests, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxDataRequestPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests/{request_id}": {
+      "get": {
+        "operationId": "getMailboxDataRequest", "summary": "Get an erase or export request (inbox:read)",
+        "description": "A completed export carries its `download_url` until `expires_at`; it is a bearer credential, so do not log or share it.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/DataRequestId" }],
+        "responses": {
+          "200": { "description": "The request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxDataRequest" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
       }
@@ -581,6 +612,7 @@
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
       "MailboxId": { "name": "mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox ID (mbx_...)." },
+      "DataRequestId": { "name": "request_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox data request ID (mdr_...)." },
       "AppPasswordId": { "name": "app_password_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "App password ID (apw_...)." },
       "AliasId": { "name": "alias_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Alias ID (als_...)." },
       "RouteId": { "name": "route_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Inbound route ID (rte_...)." },
@@ -964,6 +996,7 @@
           "active": { "type": "boolean", "description": "Whether the mailbox receives mail and accepts logins." },
           "status": { "$ref": "#/components/schemas/MailboxStatus" },
           "status_reason": { "type": ["string", "null"], "description": "rejected, conflict or unavailable while status is failed." },
+          "retention_days": { "type": "integer", "format": "int32", "minimum": 0, "maximum": 3650, "description": "Days mail is kept; 0 keeps it until the user deletes it." },
           "created_at": { "type": ["string", "null"], "format": "date-time" },
           "updated_at": { "type": ["string", "null"], "format": "date-time" }
         }
@@ -1034,8 +1067,33 @@
         "properties": {
           "quota_bytes": { "type": "integer", "format": "int64", "minimum": 1, "description": "1 MiB to 1 TiB." },
           "active": { "type": "boolean" },
-          "owner_user_id": { "type": "string", "maxLength": 128, "description": "usr_..., or empty to clear the owner." }
+          "owner_user_id": { "type": "string", "maxLength": 128, "description": "usr_..., or empty to clear the owner." },
+          "retention_days": { "type": "integer", "format": "int32", "minimum": 0, "maximum": 3650, "description": "Delete mail older than this many days; 0 keeps mail." }
         }
+      },
+      "CreateMailboxDataRequest": {
+        "type": "object", "required": ["kind"], "additionalProperties": false,
+        "properties": { "kind": { "type": "string", "enum": ["erase", "export"] } }
+      },
+      "MailboxDataRequest": {
+        "type": "object", "required": ["id", "domain_id", "mailbox_id", "kind", "status", "message_count", "size_bytes"],
+        "properties": {
+          "id": { "type": "string", "description": "mdr_..." },
+          "domain_id": { "type": "string" }, "mailbox_id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["erase", "export"] },
+          "status": { "type": "string", "enum": ["pending", "completed", "failed", "expired"], "description": "`expired`: an export whose file was deleted." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" },
+          "message_count": { "type": "integer", "format": "int64", "description": "Messages erased or exported." },
+          "size_bytes": { "type": "integer", "format": "int64", "description": "Size of the export file." },
+          "download_url": { "type": ["string", "null"], "description": "Signed link of a completed export until expires_at." },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "failure_code": { "type": ["string", "null"], "enum": ["mailbox_missing", "export_failed", null], "description": "Set while status is failed; request again." }
+        }
+      },
+      "MailboxDataRequestPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/MailboxDataRequest" } }, "next_cursor": { "type": ["string", "null"] } }
       },
       "Alias": {
         "type": "object", "required": ["id", "domain_id", "local_part", "address", "targets"],

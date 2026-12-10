@@ -28,6 +28,7 @@ type inboxTables struct {
 	aliases         map[model.AliasID]model.Alias
 	routes          map[model.InboundRouteID]model.InboundRoute
 	appPasswords    map[model.AppPasswordID]model.AppPassword
+	dataRequests    map[model.MailboxDataRequestID]model.MailboxDataRequest
 	addresses       map[addrKey]struct{}
 }
 
@@ -38,6 +39,7 @@ func newInboxTables() inboxTables {
 		aliases:         map[model.AliasID]model.Alias{},
 		routes:          map[model.InboundRouteID]model.InboundRoute{},
 		appPasswords:    map[model.AppPasswordID]model.AppPassword{},
+		dataRequests:    map[model.MailboxDataRequestID]model.MailboxDataRequest{},
 		addresses:       map[addrKey]struct{}{},
 	}
 }
@@ -49,6 +51,7 @@ func (t *inboxTables) clone() inboxTables {
 		aliases:         maps.Clone(t.aliases),
 		routes:          maps.Clone(t.routes),
 		appPasswords:    maps.Clone(t.appPasswords),
+		dataRequests:    maps.Clone(t.dataRequests),
 		addresses:       maps.Clone(t.addresses),
 	}
 }
@@ -247,6 +250,9 @@ func (s *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 	case mailbox.UpdatedAt.IsZero():
 		return model.Mailbox{}, model.Invalid("updated_at", "must be set")
 	}
+	if err := model.CheckRetentionDays(mailbox.RetentionDays); err != nil {
+		return model.Mailbox{}, fmt.Errorf("memory: %w", err)
+	}
 	if mailbox.OwnerUserID != "" {
 		if _, err := model.ParseUserID(string(mailbox.OwnerUserID)); err != nil {
 			return model.Mailbox{}, fmt.Errorf("memory: %w", err)
@@ -259,6 +265,7 @@ func (s *view) UpdateMailbox(ctx context.Context, orgID model.OrgID, mailbox mod
 		return model.Mailbox{}, err
 	}
 	cur.QuotaBytes, cur.OwnerUserID, cur.Active = mailbox.QuotaBytes, mailbox.OwnerUserID, mailbox.Active
+	cur.RetentionDays = mailbox.RetentionDays
 	cur.Status, cur.StatusReason, cur.UpdatedAt = model.MailboxProvisioning, "", mailbox.UpdatedAt
 	s.inbox.mailboxes[cur.ID] = cur
 	return cur, nil
@@ -296,7 +303,7 @@ func (s *view) DeleteMailbox(ctx context.Context, orgID model.OrgID, domainID mo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, err := s.mailbox(orgID, domainID, id)
+	mailbox, err := s.mailbox(orgID, domainID, id)
 	if err != nil {
 		return err
 	}
@@ -306,7 +313,12 @@ func (s *view) DeleteMailbox(ctx context.Context, orgID model.OrgID, domainID mo
 			delete(s.inbox.appPasswords, apID)
 		}
 	}
-	delete(s.inbox.addresses, addrKey{m.DomainID, m.LocalPart})
+	for requestID := range s.inbox.dataRequests { // ON DELETE CASCADE
+		if s.inbox.dataRequests[requestID].MailboxID == id {
+			delete(s.inbox.dataRequests, requestID)
+		}
+	}
+	delete(s.inbox.addresses, addrKey{mailbox.DomainID, mailbox.LocalPart})
 	return nil
 }
 

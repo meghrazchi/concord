@@ -42,8 +42,8 @@ service InboxService {
   rpc ListMailboxes(ListMailboxesRequest) returns (ListMailboxesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
-  // UpdateMailbox changes the quota, the active flag or the owner of a
-  // mailbox. Fields left unset keep their value. A change puts the mailbox
+  // UpdateMailbox changes the quota, the active flag, the owner or the
+  // retention of a mailbox. Fields left unset keep their value. A change puts the mailbox
   // back into MAILBOX_STATUS_PROVISIONING until Stalwart has it.
   rpc UpdateMailbox(UpdateMailboxRequest) returns (UpdateMailboxResponse) {}
   // DeleteMailbox deletes a mailbox. Stalwart removes the account and its
@@ -102,6 +102,24 @@ service InboxService {
   // accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
   // inbox:credential scope.
   rpc RevokeAppPassword(RevokeAppPasswordRequest) returns (RevokeAppPasswordResponse) {}
+  // CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
+  // export (GDPR export) the mail of a mailbox. The call returns at once
+  // with a pending request; poll GetMailboxDataRequest. An erase deletes
+  // every message from the mail server and the search index and keeps the
+  // mailbox; an export writes an mbox file reachable through
+  // download_url for 24 hours. A request of the same kind that is still
+  // pending is returned instead of a second one. Needs inbox:write.
+  rpc CreateMailboxDataRequest(CreateMailboxDataRequestRequest) returns (CreateMailboxDataRequestResponse) {}
+  // GetMailboxDataRequest returns one erase or export request of a mailbox,
+  // including the download link of a completed export until it expires.
+  rpc GetMailboxDataRequest(GetMailboxDataRequestRequest) returns (GetMailboxDataRequestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListMailboxDataRequests lists a mailbox's erase and export requests,
+  // newest first.
+  rpc ListMailboxDataRequests(ListMailboxDataRequestsRequest) returns (ListMailboxDataRequestsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // MailboxStatus is how far Stalwart has applied a mailbox.
@@ -154,6 +172,9 @@ message Mailbox {
   google.protobuf.Timestamp create_time = 10;
   // Time of the last change.
   google.protobuf.Timestamp update_time = 11;
+  // Days mail is kept before concord-inbox deletes it; 0 keeps mail until
+  // the user deletes it.
+  int32 retention_days = 12;
 }
 
 // Alias delivers one address to mailboxes.
@@ -264,6 +285,110 @@ message RevokeAppPasswordResponse {
   AppPassword app_password = 1;
 }
 
+// MailboxDataRequestKind is what a request does to the mail of a mailbox.
+enum MailboxDataRequestKind {
+  // Not set.
+  MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED = 0;
+  // Delete every message from the mail server and the search index.
+  MAILBOX_DATA_REQUEST_KIND_ERASE = 1;
+  // Write every message into an mbox file with a time-limited download.
+  MAILBOX_DATA_REQUEST_KIND_EXPORT = 2;
+}
+
+// MailboxDataRequestStatus is how far a request has been carried out.
+enum MailboxDataRequestStatus {
+  // Not set.
+  MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED = 0;
+  // Waiting for concord-inbox.
+  MAILBOX_DATA_REQUEST_STATUS_PENDING = 1;
+  // Carried out; an export is downloadable until expire_time.
+  MAILBOX_DATA_REQUEST_STATUS_COMPLETED = 2;
+  // concord-inbox gave up; failure_code says why. Request again.
+  MAILBOX_DATA_REQUEST_STATUS_FAILED = 3;
+  // An export whose file was deleted after its link expired.
+  MAILBOX_DATA_REQUEST_STATUS_EXPIRED = 4;
+}
+
+// MailboxDataRequest is a request to erase or export the mail of a mailbox.
+message MailboxDataRequest {
+  // Request ID ("mdr_...").
+  string id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 3;
+  MailboxDataRequestKind kind = 4;
+  MailboxDataRequestStatus status = 5;
+  // When the request was made.
+  google.protobuf.Timestamp create_time = 6;
+  // When it finished; unset while pending.
+  google.protobuf.Timestamp complete_time = 7;
+  // Messages erased or exported.
+  int64 message_count = 8;
+  // Size of the export file in bytes.
+  int64 size_bytes = 9;
+  // Signed download link of a completed export until expire_time; empty
+  // otherwise. It is a bearer credential: do not log or share it.
+  string download_url = 10;
+  // When the download link stops working and the file is deleted.
+  google.protobuf.Timestamp expire_time = 11;
+  // Stable failure code ("mailbox_missing", "export_failed"); empty unless
+  // status is FAILED.
+  string failure_code = 12;
+}
+
+// CreateMailboxDataRequestRequest names the mailbox and what to do with its mail.
+message CreateMailboxDataRequestRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Erase or export.
+  MailboxDataRequestKind kind = 3;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 4;
+}
+
+// CreateMailboxDataRequestResponse carries the pending request.
+message CreateMailboxDataRequestResponse {
+  // The request.
+  MailboxDataRequest request = 1;
+}
+
+// GetMailboxDataRequestRequest names a request.
+message GetMailboxDataRequestRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Request ID ("mdr_...").
+  string request_id = 3;
+}
+
+// GetMailboxDataRequestResponse carries the request.
+message GetMailboxDataRequestResponse {
+  // The request.
+  MailboxDataRequest request = 1;
+}
+
+// ListMailboxDataRequestsRequest names the mailbox.
+message ListMailboxDataRequestsRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Page to return.
+  PageRequest page = 3;
+}
+
+// ListMailboxDataRequestsResponse is one page of requests.
+message ListMailboxDataRequestsResponse {
+  // Requests, newest first.
+  repeated MailboxDataRequest requests = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
 // GetInboundSettingsRequest names the domain.
 message GetInboundSettingsRequest {
   // Domain ID ("dom_...").
@@ -357,6 +482,9 @@ message UpdateMailboxRequest {
   optional string owner_user_id = 5;
   // Optional idempotency key (1-255 printable ASCII characters).
   string idempotency_key = 6;
+  // New retention in days (0 keeps mail, at most 3650). Mail older than this
+  // is deleted from the mail server and the search index by concord-inbox.
+  optional int32 retention_days = 7;
 }
 
 // UpdateMailboxResponse carries the changed mailbox.
@@ -525,6 +653,18 @@ service InboxSyncService {
   // needed to post to it), or nothing (the SMTP session answers 550).
   rpc ResolveRecipient(ResolveRecipientRequest) returns (ResolveRecipientResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListDomainMailboxDataWork lists what concord-inbox has to do for a
+  // domain: the pending erase and export requests, and the completed
+  // exports whose link has expired (their file is to be deleted).
+  rpc ListDomainMailboxDataWork(ListDomainMailboxDataWorkRequest) returns (ListDomainMailboxDataWorkResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CompleteMailboxDataRequest records what concord-inbox did with a
+  // request. A request that is not waiting for the outcome is left alone
+  // (applied false), so the call is safe to repeat.
+  rpc CompleteMailboxDataRequest(CompleteMailboxDataRequestRequest) returns (CompleteMailboxDataRequestResponse) {
+    option idempotency_level = IDEMPOTENT;
   }
 }
 
@@ -730,4 +870,55 @@ message MailHit {
   bool starred = 10;
   bool has_attachment = 11;
   int64 size_bytes = 12;
+}
+
+// MailboxDataWork is a request concord-inbox acts on.
+message MailboxDataWork {
+  // The request.
+  MailboxDataRequest request = 1;
+  // The full address of the mailbox it concerns.
+  string address = 2;
+}
+
+// ListDomainMailboxDataWorkRequest names the domain.
+message ListDomainMailboxDataWorkRequest {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+}
+
+// ListDomainMailboxDataWorkResponse is the work of a domain (at most 50
+// requests, oldest first; the rest comes on later passes).
+message ListDomainMailboxDataWorkResponse {
+  // The work. Secret: a request may carry a download link; never logged.
+  repeated MailboxDataWork work = 1;
+}
+
+// CompleteMailboxDataRequestRequest is the outcome of a request.
+message CompleteMailboxDataRequestRequest {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Request ID ("mdr_...").
+  string request_id = 3;
+  // COMPLETED, FAILED, or EXPIRED for an export whose file was deleted.
+  MailboxDataRequestStatus status = 4;
+  // Messages erased or exported.
+  int64 message_count = 5;
+  // Size of the export file in bytes.
+  int64 size_bytes = 6;
+  // Signed download link of a completed export. Secret: never logged.
+  string download_url = 7;
+  // When the link stops working.
+  google.protobuf.Timestamp expire_time = 8;
+  // Failure code of a FAILED request: "mailbox_missing" or "export_failed".
+  string failure_code = 9;
+}
+
+// CompleteMailboxDataRequestResponse says whether the outcome was recorded.
+message CompleteMailboxDataRequestResponse {
+  // False when the request was not waiting for this outcome.
+  bool applied = 1;
 }

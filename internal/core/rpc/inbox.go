@@ -21,6 +21,7 @@ const InboxService = "concord-inbox"
 // *inbox.Service).
 type InboxUseCases interface {
 	AppPasswordUseCases
+	MailboxDataUseCases
 	GetSettings(ctx context.Context, p model.Principal, domainID string) (model.InboundSettings, error)
 	UpdateSettings(ctx context.Context, p model.Principal, domainID string, enabled bool, key string) (model.InboundSettings, error)
 	CreateMailbox(ctx context.Context, p model.Principal, in inbox.CreateMailboxInput) (inbox.MailboxView, error)
@@ -94,7 +95,16 @@ func toMailbox(m *inbox.MailboxView) *corev1.Mailbox {
 		QuotaBytes: m.QuotaBytes, OwnerUserId: string(m.OwnerUserID), Active: m.Active,
 		Status: mailboxStatuses[m.Status], StatusReason: m.StatusReason,
 		CreateTime: identTimestamp(m.CreatedAt), UpdateTime: timestamppb.New(m.UpdatedAt),
+		RetentionDays: int32(m.RetentionDays), //nolint:gosec // G115: bounded by model.MaxRetentionDays
 	}
+}
+
+func optionalInt(v *int32) *int {
+	if v == nil {
+		return nil
+	}
+	n := int(*v)
+	return &n
 }
 
 func toMailboxes(items []inbox.MailboxView) []*corev1.Mailbox {
@@ -212,6 +222,7 @@ func (h *InboxHandler) UpdateMailbox(ctx context.Context, req *connect.Request[c
 	in := inbox.UpdateMailboxInput{
 		DomainID: req.Msg.GetDomainId(), MailboxID: req.Msg.GetMailboxId(), IdempotencyKey: req.Msg.GetIdempotencyKey(),
 		QuotaBytes: req.Msg.QuotaBytes, Active: req.Msg.Active, OwnerUserID: req.Msg.OwnerUserId,
+		RetentionDays: optionalInt(req.Msg.RetentionDays),
 	}
 	m, err := h.uc.UpdateMailbox(ctx, p, in)
 	if err != nil {

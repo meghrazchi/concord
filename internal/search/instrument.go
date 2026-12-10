@@ -119,6 +119,11 @@ func (in *Instrumented) EraseMailbox(ctx context.Context, orgID, mailboxID strin
 	return in.count(ctx, "erase_mailbox", in.MailIndex.EraseMailbox(ctx, orgID, mailboxID))
 }
 
+// EraseMailboxBefore implements Eraser.
+func (in *Instrumented) EraseMailboxBefore(ctx context.Context, orgID, mailboxID string, before time.Time) error {
+	return in.count(ctx, "erase_mailbox_before", in.MailIndex.EraseMailboxBefore(ctx, orgID, mailboxID, before))
+}
+
 // EraseOrg implements Eraser.
 func (in *Instrumented) EraseOrg(ctx context.Context, orgID string) error {
 	return in.count(ctx, "erase_organization", in.MailIndex.EraseOrg(ctx, orgID))

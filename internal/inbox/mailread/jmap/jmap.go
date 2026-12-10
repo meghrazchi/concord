@@ -8,6 +8,9 @@
 // configured base URL, so the master credentials are only ever sent to that
 // host, whatever the session says.
 //
+// Stored mail is deleted with one Email/query and one Email/set (destroy)
+// call per batch (DestroyBefore).
+//
 // The messages are read oldest first with one Email/query, Email/get and
 // Mailbox/get call per page and one blob download per message. A message
 // larger than MaxBytes is cut to MaxBytes (the index keeps the first 64 KiB
@@ -66,7 +69,10 @@ type Reader struct {
 	client   *http.Client
 }
 
-var _ mailread.Reader = (*Reader)(nil)
+var (
+	_ mailread.Reader    = (*Reader)(nil)
+	_ mailread.Destroyer = (*Reader)(nil)
+)
 
 // New validates cfg and returns a Reader. It opens no connection.
 func New(cfg Config) (*Reader, error) {
@@ -138,13 +144,13 @@ func (r *Reader) ReadMailbox(ctx context.Context, address string, before time.Ti
 	page := mailread.Page{Messages: make([]mailread.Message, 0, len(emails.List))}
 	for i := range emails.List {
 		email := &emails.List[i]
-		raw, err := r.download(ctx, login, sess, accountID, email.BlobID)
+		raw, truncated, err := r.download(ctx, login, sess, accountID, email.BlobID)
 		if err != nil {
 			return mailread.Page{}, err
 		}
 		page.Messages = append(page.Messages, mailread.Message{
 			Raw: raw, ReceivedAt: email.ReceivedAt, Folder: folderOf(email.MailboxIDs, roles),
-			Unread: !email.Keywords["$seen"], Starred: email.Keywords["$flagged"],
+			Unread: !email.Keywords["$seen"], Starred: email.Keywords["$flagged"], Truncated: truncated,
 		})
 	}
 	if len(emails.List) == limit {
@@ -234,22 +240,26 @@ func (r *Reader) fetchPage(ctx context.Context, login string, sess session, acco
 	return roles, emails, nil
 }
 
-// download reads one message's blob.
-func (r *Reader) download(ctx context.Context, login string, sess session, accountID, blobID string) ([]byte, error) {
+// download reads one message's blob; truncated reports that it was larger
+// than the cap and only its first bytes are returned.
+func (r *Reader) download(ctx context.Context, login string, sess session, accountID, blobID string) (raw []byte, truncated bool, err error) {
 	replacer := strings.NewReplacer(
 		"{accountId}", url.PathEscape(accountID), "{blobId}", url.PathEscape(blobID),
 		"{type}", url.PathEscape("message/rfc822"), "{name}", "message.eml",
 	)
 	resp, err := r.send(ctx, login, http.MethodGet, r.joinPath(replacer.Replace(sess.DownloadURL)), nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = resp.Body.Close() }() //nolint:gosec // close error is not actionable
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, r.maxBytes))
+	raw, err = io.ReadAll(io.LimitReader(resp.Body, r.maxBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: reading a message", mailread.ErrUnavailable)
+		return nil, false, fmt.Errorf("%w: reading a message", mailread.ErrUnavailable)
 	}
-	return raw, nil
+	if int64(len(raw)) > r.maxBytes {
+		return raw[:r.maxBytes], true, nil
+	}
+	return raw, false, nil
 }
 
 // joinPath returns the configured base URL with the path and query of a URL
@@ -303,4 +313,60 @@ func (r *Reader) send(ctx context.Context, login, method, target string, body io
 		return nil, mailread.ErrNotFound
 	}
 	return nil, fmt.Errorf("%w: status %d", mailread.ErrUnavailable, resp.StatusCode)
+}
+
+type emailSetResult struct {
+	Destroyed    []string                   `json:"destroyed"`
+	NotDestroyed map[string]json.RawMessage `json:"notDestroyed"`
+}
+
+// DestroyBefore implements mailread.Destroyer: it queries the oldest ids
+// received before the cutoff and destroys them in one Email/set call. A
+// message the server refuses to destroy is not counted, so a caller that
+// loops until 0 stops instead of spinning.
+func (r *Reader) DestroyBefore(ctx context.Context, address string, before time.Time, limit int) (int, error) {
+	login := address + "%" + r.user
+	sess, accountID, err := r.session(ctx, login)
+	if err != nil {
+		return 0, err
+	}
+	call := map[string]any{
+		"using": []string{capabilityCore, capabilityMail},
+		"methodCalls": []any{
+			[]any{"Email/query", map[string]any{
+				"accountId": accountID, "filter": map[string]any{"before": before.UTC().Format(time.RFC3339)},
+				"sort": []any{map[string]any{"property": "receivedAt", "isAscending": true}}, "limit": limit,
+			}, "ids"},
+			[]any{"Email/set", map[string]any{
+				"accountId": accountID,
+				"#destroy":  map[string]any{"resultOf": "ids", "name": "Email/query", "path": "/ids"},
+			}, "destroyed"},
+		},
+	}
+	body, err := json.Marshal(call)
+	if err != nil {
+		return 0, fmt.Errorf("jmap: encode request: %w", err)
+	}
+	var response apiResponse
+	if err := r.doJSON(ctx, login, http.MethodPost, r.joinPath(sess.APIURL), bytes.NewReader(body), &response); err != nil {
+		return 0, err
+	}
+	for _, method := range response.MethodResponses {
+		var name, callID string
+		if json.Unmarshal(method[0], &name) != nil || json.Unmarshal(method[2], &callID) != nil || name == "error" {
+			return 0, fmt.Errorf("%w: a JMAP method failed", mailread.ErrUnavailable)
+		}
+		if callID != "destroyed" {
+			continue
+		}
+		var result emailSetResult
+		if json.Unmarshal(method[1], &result) != nil {
+			return 0, fmt.Errorf("%w: unreadable destroy result", mailread.ErrUnavailable)
+		}
+		if len(result.NotDestroyed) > 0 && len(result.Destroyed) == 0 {
+			return 0, fmt.Errorf("%w: the server refused to destroy messages", mailread.ErrUnavailable)
+		}
+		return len(result.Destroyed), nil
+	}
+	return 0, fmt.Errorf("%w: incomplete JMAP response", mailread.ErrUnavailable)
 }
