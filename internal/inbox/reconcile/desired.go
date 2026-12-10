@@ -46,6 +46,8 @@ type domainState struct {
 	// appPasswords are the hashes of each mailbox's active app passwords,
 	// by mailbox ID. They are secrets: never logged.
 	appPasswords map[string][]*corev1.AppPasswordHash
+	// shares are the grants of each shared mailbox, by mailbox ID.
+	shares map[string][]*corev1.MailboxShareGrant
 }
 
 // desired is the whole desired state.
@@ -100,6 +102,24 @@ func (r *Reconciler) fetch(ctx context.Context) ([]domainState, error) {
 	return states, nil
 }
 
+// addMailboxPage adds one page of the core's mailbox listing to the state:
+// the mailboxes with their app password hashes and share grants.
+func (s *domainState) addMailboxPage(page *corev1.ListDomainMailboxesResponse) {
+	s.mailboxes = append(s.mailboxes, page.GetMailboxes()...)
+	for _, entry := range page.GetMailboxShares() {
+		if s.shares == nil {
+			s.shares = map[string][]*corev1.MailboxShareGrant{}
+		}
+		s.shares[entry.GetMailboxId()] = entry.GetGrants()
+	}
+	for _, entry := range page.GetAppPasswords() {
+		if s.appPasswords == nil {
+			s.appPasswords = map[string][]*corev1.AppPasswordHash{}
+		}
+		s.appPasswords[entry.GetMailboxId()] = entry.GetHashes()
+	}
+}
+
 func (r *Reconciler) fetchDomain(ctx context.Context, domain *corev1.InboundDomain) (domainState, error) {
 	state := domainState{domain: domain}
 	token := ""
@@ -110,13 +130,7 @@ func (r *Reconciler) fetchDomain(ctx context.Context, domain *corev1.InboundDoma
 		if err != nil {
 			return state, &fetchError{op: "list_mailboxes", err: err}
 		}
-		state.mailboxes = append(state.mailboxes, resp.Msg.GetMailboxes()...)
-		for _, entry := range resp.Msg.GetAppPasswords() {
-			if state.appPasswords == nil {
-				state.appPasswords = map[string][]*corev1.AppPasswordHash{}
-			}
-			state.appPasswords[entry.GetMailboxId()] = entry.GetHashes()
-		}
+		state.addMailboxPage(resp.Msg)
 		if token = resp.Msg.GetPage().GetNextPageToken(); token == "" {
 			break
 		}
@@ -169,18 +183,20 @@ func build(states []domainState) desired {
 	active := activeMailboxes(states)
 	for _, state := range states {
 		name := strings.ToLower(state.domain.GetName())
+		addresses := mailboxAddresses(state.mailboxes)
 		out.add(mailstore.Principal{Kind: mailstore.KindDomain, Name: name, Ref: state.domain.GetDomainId()})
-		for _, m := range state.mailboxes {
+		for _, mailbox := range state.mailboxes {
 			p := mailstore.Principal{
-				Kind: mailstore.KindAccount, Name: m.GetAddress(), Ref: m.GetId(), OrgID: state.domain.GetOrgId(),
-				QuotaBytes: m.GetQuotaBytes(), Login: m.GetActive(),
+				Kind: mailstore.KindAccount, Name: mailbox.GetAddress(), Ref: mailbox.GetId(), OrgID: state.domain.GetOrgId(),
+				QuotaBytes: mailbox.GetQuotaBytes(), Login: mailbox.GetActive(),
 			}
-			if m.GetActive() {
-				p.Emails = []string{m.GetAddress()}
-				p.Secrets = appPasswordSecrets(state.appPasswords[m.GetId()])
+			if mailbox.GetActive() {
+				p.Emails = []string{mailbox.GetAddress()}
+				p.Secrets = appPasswordSecrets(state.appPasswords[mailbox.GetId()])
+				p.Shares = shareGrantees(state.shares[mailbox.GetId()], addresses)
 			}
 			out.add(p)
-			out.mailboxes[p.Key()] = mailboxRef{orgID: state.domain.GetOrgId(), mbx: m}
+			out.mailboxes[p.Key()] = mailboxRef{orgID: state.domain.GetOrgId(), mbx: mailbox}
 		}
 		catchAll := false
 		for _, a := range state.aliases {
@@ -196,6 +212,52 @@ func build(states []domainState) desired {
 		}
 	}
 	return out
+}
+
+// mailboxAddresses maps the IDs of the active mailboxes to their addresses.
+func mailboxAddresses(mailboxes []*corev1.Mailbox) map[string]string {
+	out := make(map[string]string, len(mailboxes))
+	for _, m := range mailboxes {
+		if m.GetActive() {
+			out[m.GetId()] = m.GetAddress()
+		}
+	}
+	return out
+}
+
+// shareGrantees turns the core's grants of a shared mailbox into shares. A
+// grantee that is not an active mailbox of the domain (the core never grants
+// across domains, and an inactive mailbox cannot log in) is left out.
+func shareGrantees(grants []*corev1.MailboxShareGrant, addresses map[string]string) []mailstore.Share {
+	var out []mailstore.Share
+	for _, g := range grants {
+		address, ok := addresses[g.GetGranteeMailboxId()]
+		if !ok {
+			continue
+		}
+		switch g.GetRights() {
+		case corev1.MailboxShareRights_MAILBOX_SHARE_RIGHTS_READ:
+			out = append(out, mailstore.Share{Grantee: address})
+		case corev1.MailboxShareRights_MAILBOX_SHARE_RIGHTS_READ_WRITE:
+			out = append(out, mailstore.Share{Grantee: address, Write: true})
+		case corev1.MailboxShareRights_MAILBOX_SHARE_RIGHTS_UNSPECIFIED:
+			// An unknown right grants nothing.
+		}
+	}
+	return out
+}
+
+// withoutShares returns want with no shares, for a reconciler that has no
+// Sharer: the server then holds no share digest and nothing is applied.
+func (d desired) withoutShares() desired {
+	for key := range d.principals {
+		principal := d.principals[key]
+		if len(principal.Shares) > 0 || principal.SharesDigest != "" {
+			principal.Shares, principal.SharesDigest = nil, ""
+			d.principals[key] = principal
+		}
+	}
+	return d
 }
 
 // add normalizes p and records it.

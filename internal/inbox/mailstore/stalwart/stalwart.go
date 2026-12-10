@@ -180,44 +180,60 @@ const pendingEraseMark = " pending-erase"
 // the account's secrets.
 const secretsMark = " secrets="
 
+// sharesMark separates the digest of the account's secrets from the digest
+// of the shares applied to it (it ends the description).
+const sharesMark = " shares="
+
 // describe returns the description of principal: the marker, its reference,
 // its organization when it has one and, when it has secrets, their digest.
 func describe(principal *mailstore.Principal) string {
-	d := mailstore.Marker + principal.Ref
+	description := mailstore.Marker + principal.Ref
 	if principal.OrgID != "" {
-		d += orgMark + principal.OrgID
+		description += orgMark + principal.OrgID
 	}
 	if principal.PendingErase {
-		d += pendingEraseMark
+		description += pendingEraseMark
 	}
 	if principal.SecretsDigest != "" {
-		d += secretsMark + principal.SecretsDigest
+		description += secretsMark + principal.SecretsDigest
 	}
-	return d
+	if principal.SharesDigest != "" {
+		description += sharesMark + principal.SharesDigest
+	}
+	return description
+}
+
+// parsedDescription is what a managed description says.
+type parsedDescription struct {
+	ref, orgID                  string
+	secretsDigest, sharesDigest string
+	pendingErase                bool
 }
 
 // parseDescription splits a managed description into reference,
-// organization and secrets digest; managed is false for a description that
-// is not Concord's.
-func parseDescription(description string) (ref, orgID, digest string, pendingErase, managed bool) {
+// organization and digests; managed is false for a description that is not
+// Concord's.
+func parseDescription(description string) (parsed parsedDescription, managed bool) {
 	rest, managed := strings.CutPrefix(description, mailstore.Marker)
 	if !managed {
-		return "", "", "", false, false
+		return parsedDescription{}, false
 	}
-	rest, digest, _ = strings.Cut(rest, secretsMark)
-	rest, pendingErase = strings.CutSuffix(rest, pendingEraseMark)
-	ref, orgID, _ = strings.Cut(rest, orgMark)
-	return ref, orgID, digest, pendingErase, true
+	rest, parsed.sharesDigest, _ = strings.Cut(rest, sharesMark)
+	rest, parsed.secretsDigest, _ = strings.Cut(rest, secretsMark)
+	rest, parsed.pendingErase = strings.CutSuffix(rest, pendingEraseMark)
+	parsed.ref, parsed.orgID, _ = strings.Cut(rest, orgMark)
+	return parsed, true
 }
 
 func (l *listedPrincipal) toModel() (mailstore.Principal, bool) {
-	ref, orgID, digest, pendingErase, managed := parseDescription(l.Description)
+	parsed, managed := parseDescription(l.Description)
 	kind, known := kindOf(l.Type)
 	if !managed || !known {
 		return mailstore.Principal{}, false
 	}
 	p := mailstore.Principal{
-		Kind: kind, Name: l.Name, Ref: ref, OrgID: orgID, PendingErase: pendingErase, Emails: l.Emails, Members: l.Members, SecretsDigest: digest,
+		Kind: kind, Name: l.Name, Ref: parsed.ref, OrgID: parsed.orgID, PendingErase: parsed.pendingErase, Emails: l.Emails, Members: l.Members,
+		SecretsDigest: parsed.secretsDigest, SharesDigest: parsed.sharesDigest,
 		Login: kind == mailstore.KindAccount && slices.Contains(l.Roles, userRole),
 	}
 	if kind == mailstore.KindAccount {

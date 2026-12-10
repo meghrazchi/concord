@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -101,12 +102,31 @@ type Principal struct {
 	// They are secrets: never logged. A server does not list them back, so
 	// a listed principal has no Secrets, only SecretsDigest.
 	Secrets []string
+	// Shares are the mailboxes that may open an account's mail (shared
+	// mailboxes), with their rights. The server holds them as folder access
+	// the driver cannot read back, so a listed principal has no Shares, only
+	// SharesDigest. A Sharer applies them (see Sharer).
+	Shares []Share
+	// SharesDigest identifies the set of Shares the way SecretsDigest does
+	// for Secrets: Normalize derives it, the driver stores it with the
+	// principal and List returns it. The reconciler records it only after
+	// the Sharer applied the set, so a failed apply is retried.
+	SharesDigest string
 	// SecretsDigest identifies the set of Secrets (a digest of the sorted
 	// verifiers), so the reconciler can tell that the server holds the
 	// current set without reading the verifiers back. Normalize derives it
 	// from Secrets; a driver stores it with the principal and returns it
 	// from List.
 	SecretsDigest string
+}
+
+// Share lets one account open another's mail.
+type Share struct {
+	// Grantee is the address of the account that may open the mail.
+	Grantee string
+	// Write reports whether the grantee may also change mail (mark, move,
+	// copy in, delete); false is read only.
+	Write bool
 }
 
 // Key identifies a principal across kinds.
@@ -130,6 +150,44 @@ func (p *Principal) Normalize() {
 		p.Secrets = slices.Compact(slices.Sorted(slices.Values(p.Secrets)))
 		p.SecretsDigest = secretsDigest(p.Secrets)
 	}
+	if len(p.Shares) > 0 {
+		p.Shares = normShares(p.Shares)
+		p.SharesDigest = sharesDigest(p.Shares)
+	}
+}
+
+// normShares lower-cases the grantees, sorts the shares by grantee and keeps
+// one per grantee (the one that writes wins, so a duplicate never narrows
+// access the core granted).
+func normShares(in []Share) []Share {
+	out := make([]Share, 0, len(in))
+	for _, s := range in {
+		s.Grantee = strings.ToLower(s.Grantee)
+		out = append(out, s)
+	}
+	slices.SortFunc(out, func(a, b Share) int {
+		if c := strings.Compare(a.Grantee, b.Grantee); c != 0 {
+			return c
+		}
+		if a.Write == b.Write {
+			return 0
+		}
+		if a.Write {
+			return -1
+		}
+		return 1
+	})
+	return slices.CompactFunc(out, func(a, b Share) bool { return a.Grantee == b.Grantee })
+}
+
+// sharesDigest returns the digest of a normalized set of shares.
+func sharesDigest(sorted []Share) string {
+	lines := make([]string, len(sorted))
+	for i, s := range sorted {
+		lines[i] = s.Grantee + "|" + strconv.FormatBool(s.Write)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:])[:digestLen]
 }
 
 // digestLen is the number of hex characters kept of a secrets digest.
@@ -154,7 +212,7 @@ func normSet(in []string) []string {
 func (p *Principal) Equal(o *Principal) bool {
 	return p.Kind == o.Kind && p.Name == o.Name && p.Ref == o.Ref && p.OrgID == o.OrgID && p.PendingErase == o.PendingErase && slices.Equal(p.Emails, o.Emails) &&
 		p.QuotaBytes == o.QuotaBytes && slices.Equal(p.Members, o.Members) && p.Login == o.Login &&
-		p.SecretsDigest == o.SecretsDigest
+		p.SecretsDigest == o.SecretsDigest && p.SharesDigest == o.SharesDigest
 }
 
 // Store is the mail server port.

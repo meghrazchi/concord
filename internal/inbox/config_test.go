@@ -247,6 +247,27 @@ func TestConfigLifecycleValidation(t *testing.T) {
 	}
 }
 
+func TestConfigSharedMailboxes(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(minimalEnv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.SharedMailboxes, "off by default")
+	assert.Equal(t, time.Hour, cfg.ShareRefresh)
+
+	on := map[string]string{"CONCORD_INBOX_ROLE": inbox.RoleReconcile, "CONCORD_INBOX_SHARED_MAILBOXES": "true"}
+	_, err = load(minimalEnv(on))
+	require.ErrorContains(t, err, "STALWART_MASTER_USER", "it logs in as each shared mailbox through the master user")
+
+	on["CONCORD_STALWART_MASTER_USER"], on["CONCORD_STALWART_MASTER_SECRET"] = "concord-shares", "master-secret-value"
+	cfg, err = load(minimalEnv(on))
+	require.NoError(t, err)
+	assert.True(t, cfg.SharedMailboxes)
+
+	on["CONCORD_INBOX_SHARE_REFRESH"] = "1s"
+	_, err = load(minimalEnv(on))
+	require.ErrorContains(t, err, "CONCORD_INBOX_SHARE_REFRESH")
+}
+
 func TestConfigLifecycleIgnoredWithoutTheReconcileRole(t *testing.T) {
 	t.Parallel()
 	_, err := load(minimalEnv(map[string]string{

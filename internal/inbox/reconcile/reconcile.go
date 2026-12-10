@@ -68,6 +68,13 @@ type Options struct {
 	// BackoffMin and BackoffMax bound the doubling per-item retry delay
 	// (defaults 15s and 15m).
 	BackoffMin, BackoffMax time.Duration
+	// Sharer applies shared mailboxes to the mail server. Nil leaves them
+	// out: the reconciler then ignores the core's grants.
+	Sharer mailstore.Sharer
+	// ShareRefresh is how often an account with shares has them applied
+	// again although nothing changed (default 1h), so folders the user
+	// created since are shared too.
+	ShareRefresh time.Duration
 	// Search erases a deleted mailbox's documents from the search index
 	// before its account is deleted. Nil (search turned off) erases nothing.
 	Search SearchEraser
@@ -85,6 +92,8 @@ type Options struct {
 type Reconciler struct {
 	sync                   Sync
 	store                  mailstore.Store
+	sharer                 mailstore.Sharer
+	shareRefresh           time.Duration
 	search                 SearchEraser
 	shard                  string
 	interval               time.Duration
@@ -98,6 +107,11 @@ type Reconciler struct {
 
 	back backoffs
 
+	// sharedAt is when shares were last applied to each account, in this
+	// process.
+	sharedMu sync.Mutex
+	sharedAt map[string]time.Time
+
 	mu          sync.Mutex
 	lastSuccess time.Time
 	started     time.Time
@@ -109,7 +123,8 @@ func New(options Options) (*Reconciler, error) {
 		return nil, errors.New("reconcile: Sync and Store are required")
 	}
 	reconciler := &Reconciler{
-		sync: options.Sync, store: options.Store, search: options.Search, shard: options.Shard, interval: options.Interval, concurrency: options.Concurrency,
+		sync: options.Sync, store: options.Store, sharer: options.Sharer, shareRefresh: options.ShareRefresh,
+		sharedAt: map[string]time.Time{}, search: options.Search, shard: options.Shard, interval: options.Interval, concurrency: options.Concurrency,
 		maxDeletes: options.MaxDeletes, failAfter: options.FailAfter, backoffMin: options.BackoffMin, backoffMax: options.BackoffMax,
 		clock: options.Clock, log: options.Logger, wait: options.Wait,
 		back: backoffs{items: map[mailstore.Key]*itemState{}},
@@ -118,6 +133,7 @@ func New(options Options) (*Reconciler, error) {
 		reconciler.shard = "default"
 	}
 	reconciler.interval = orDefault(reconciler.interval, 15*time.Second)
+	reconciler.shareRefresh = orDefault(reconciler.shareRefresh, time.Hour)
 	reconciler.backoffMin = orDefault(reconciler.backoffMin, 15*time.Second)
 	reconciler.backoffMax = max(orDefault(reconciler.backoffMax, 15*time.Minute), reconciler.backoffMin)
 	reconciler.concurrency = orDefault(reconciler.concurrency, 8)
@@ -224,6 +240,9 @@ func (r *Reconciler) Pass(ctx context.Context) error {
 		return err
 	}
 	want := build(states)
+	if r.sharer == nil {
+		want = want.withoutShares()
+	}
 	have, err := r.store.List(ctx)
 	if err != nil {
 		r.m.errors.Add(ctx, 1, metric.WithAttributes(attribute.String("op", "store_list"), attribute.String("class", mailstore.Class(err))))
@@ -351,22 +370,86 @@ func (r *Reconciler) upserts(ctx context.Context, want desired, haveBy map[mails
 	for _, kind := range mailstore.Kinds {
 		wanted := sortedOf(want.principals, kind)
 		for i := range wanted {
-			p := wanted[i]
-			cur, exists := haveBy[p.Key()]
+			principal := wanted[i]
+			cur, exists := haveBy[principal.Key()]
 			ok := true
 			switch {
 			case !exists:
-				ok = r.do(ctx, "create", p, results, func() error { return r.store.Create(ctx, p) })
-			case !cur.Equal(&p):
-				ok = r.do(ctx, "update", p, results, func() error { return r.store.Update(ctx, p) })
+				ok = r.do(ctx, "create", principal, results, func() error { return r.create(ctx, principal) })
+			case !cur.Equal(&principal):
+				ok = r.do(ctx, "update", principal, results, func() error { return r.update(ctx, principal, &cur) })
+			case r.sharesDue(&principal):
+				ok = r.do(ctx, "share_refresh", principal, results, func() error { return r.applyShares(ctx, &principal) })
 			default:
-				r.back.clear(p.Key())
-				results[p.Key()] = resultOK
+				r.back.clear(principal.Key())
+				results[principal.Key()] = resultOK
 			}
 			failed = failed || !ok
 		}
 	}
 	return failed
+}
+
+// create creates principal. Shares are applied after the account exists, and their
+// digest is recorded only once they are applied: the account is created
+// without it, so a failed apply leaves a digest that differs from the wanted
+// one and the next pass tries again.
+func (r *Reconciler) create(ctx context.Context, principal mailstore.Principal) error {
+	bare := principal
+	bare.Shares, bare.SharesDigest = nil, ""
+	if err := r.store.Create(ctx, bare); err != nil {
+		return err //nolint:wrapcheck // the driver's classified error
+	}
+	if principal.SharesDigest == "" {
+		return nil
+	}
+	if err := r.applyShares(ctx, &principal); err != nil {
+		return err
+	}
+	return r.store.Update(ctx, principal) //nolint:wrapcheck // the driver's classified error
+}
+
+// update updates the server's principal cur to principal. When the shares changed,
+// they are applied first and their digest recorded with the update, so a
+// failed apply is retried.
+func (r *Reconciler) update(ctx context.Context, principal mailstore.Principal, cur *mailstore.Principal) error {
+	if principal.Kind == mailstore.KindAccount && principal.SharesDigest != cur.SharesDigest {
+		if err := r.applyShares(ctx, &principal); err != nil {
+			return err
+		}
+	}
+	return r.store.Update(ctx, principal) //nolint:wrapcheck // the driver's classified error
+}
+
+// applyShares gives the server p's shares (none clears them) and notes when.
+func (r *Reconciler) applyShares(ctx context.Context, principal *mailstore.Principal) error {
+	if r.sharer == nil {
+		return nil
+	}
+	if err := r.sharer.ApplyShares(ctx, principal.Name, principal.Shares); err != nil {
+		return fmt.Errorf("apply shares: %w", err)
+	}
+	r.sharedMu.Lock()
+	defer r.sharedMu.Unlock()
+	if len(principal.Shares) == 0 {
+		delete(r.sharedAt, principal.Name)
+	} else {
+		r.sharedAt[principal.Name] = r.clock.Now()
+	}
+	return nil
+}
+
+// sharesDue reports whether an account whose server state is current has its
+// shares applied again: folders the owner created since the last apply have
+// no access list. It is also true after a restart, once per account.
+func (r *Reconciler) sharesDue(p *mailstore.Principal) bool {
+	if r.sharer == nil || p.Kind != mailstore.KindAccount || len(p.Shares) == 0 {
+		return false
+	}
+	r.sharedMu.Lock()
+	defer r.sharedMu.Unlock()
+	last, applied := r.sharedAt[p.Name]
+	return !applied || r.clock.Now().Sub(last) >= r.shareRefresh
 }
 
 // sortedOf returns the principals of one kind in name order.
