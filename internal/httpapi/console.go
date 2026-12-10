@@ -54,6 +54,8 @@ const maxConsoleUserAgent = 256
 type console struct {
 	api    *API
 	client corev1connect.IdentityServiceClient
+	// orgs is the OrganizationService client.
+	orgs corev1connect.OrganizationServiceClient
 	// oauth is the OAuthService client; nil when OAuth is off.
 	oauth  corev1connect.OAuthServiceClient
 	token  string
@@ -70,7 +72,7 @@ func newConsole(a *API, hc connect.HTTPClient, base, token, origin string, now f
 		return nil, errors.New("httpapi: ConsoleOrigin must be an origin such as https://console.example.com")
 	}
 	return &console{
-		api: a, client: corev1connect.NewIdentityServiceClient(hc, base), token: token,
+		api: a, client: corev1connect.NewIdentityServiceClient(hc, base), orgs: corev1connect.NewOrganizationServiceClient(hc, base), token: token,
 		origin: u.Scheme + "://" + u.Host, now: now,
 	}, nil
 }
@@ -95,6 +97,9 @@ func (c *console) routes() []route {
 		{"POST", prefix + "/totp/disable", c.guard(true, c.disableTOTP)},
 		{"POST", prefix + "/orgs", c.guard(true, c.createOrg)},
 		{"GET", prefix + "/memberships", c.guard(true, c.listMemberships)},
+		{"GET", prefix + "/orgs/{org}", c.guard(true, c.getOrg)},
+		{"PATCH", prefix + "/orgs/{org}", c.guard(true, c.updateOrg)},
+		{"DELETE", prefix + "/orgs/{org}", c.guard(true, c.deleteOrg)},
 		{"GET", prefix + "/orgs/{org}/members", c.guard(true, c.listMembers)},
 		{"PATCH", prefix + "/orgs/{org}/members/{user}", c.guard(true, c.updateMember)},
 		{"DELETE", prefix + "/orgs/{org}/members/{user}", c.guard(true, c.removeMember)},

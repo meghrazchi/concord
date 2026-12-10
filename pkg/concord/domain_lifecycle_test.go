@@ -1,0 +1,57 @@
+package concord
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestSetDomainPaused(t *testing.T) {
+	t.Parallel()
+	for _, paused := range []bool{true, false} {
+		var gotBody map[string]any
+		client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodPatch, r.Method)
+			assert.Equal(t, "/v1/domains/dom_1", r.URL.Path)
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+			writeJSON(w, http.StatusOK, map[string]any{"id": "dom_1", "name": "acme.example", "status": "paused"})
+		}))
+		got, err := client.SetDomainPaused(t.Context(), "dom_1", paused)
+		require.NoError(t, err)
+		assert.Equal(t, "dom_1", got.ID)
+		assert.Equal(t, map[string]any{"paused": paused}, gotBody, "false is sent, not omitted")
+	}
+}
+
+func TestSetDomainPausedAndDeleteDomainRefuseAnEmptyID(t *testing.T) {
+	t.Parallel()
+	client, _ := newClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("no request is made without an id")
+	}))
+	_, err := client.SetDomainPaused(t.Context(), "", true)
+	require.Error(t, err)
+	require.Error(t, client.DeleteDomain(t.Context(), ""))
+}
+
+func TestDeleteDomain(t *testing.T) {
+	t.Parallel()
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodDelete, r.Method)
+		assert.Equal(t, "/v1/domains/dom_1", r.URL.Path)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	require.NoError(t, client.DeleteDomain(t.Context(), "dom_1"))
+}
+
+func TestDeleteDomainInUseIsErrDomainInUse(t *testing.T) {
+	t.Parallel()
+	client, sleeps := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		problemJSON(w, http.StatusConflict, "DOMAIN_IN_USE", "The domain still has 1 mailbox(es). Delete them first, then delete the domain.")
+	}))
+	err := client.DeleteDomain(t.Context(), "dom_1")
+	require.ErrorIs(t, err, ErrDomainInUse)
+	assert.Empty(t, sleeps.d, "a conflict is not retried")
+}

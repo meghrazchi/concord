@@ -108,6 +108,47 @@ func (a *API) getDomain(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, http.StatusOK, toDomain(res.GetDomain()))
 }
 
+type updateDomainRequest struct {
+	Paused *bool `json:"paused"`
+}
+
+func (a *API) updateDomain(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in updateDomainRequest
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Paused == nil {
+		invalid(w, r, "paused", "paused is required: true pauses sending from the domain, false resumes it.")
+		return
+	}
+	res, ok := call(a, w, r, &corev1.UpdateDomainRequest{DomainId: id, Paused: in.Paused}, a.domains.UpdateDomain)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusOK, toDomain(res.GetDomain()))
+}
+
+func (a *API) deleteDomain(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := call(a, w, r, &corev1.DeleteDomainRequest{DomainId: id}, a.domains.DeleteDomain); !ok {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *API) getDNSPlan(w http.ResponseWriter, r *http.Request) {
 	if !authorize(w, r) {
 		return
