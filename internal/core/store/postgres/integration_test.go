@@ -75,7 +75,7 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
-	"mailbox_data_requests",
+	"mailbox_data_requests", "mailbox_shares",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
