@@ -1,0 +1,80 @@
+# Stalwart's PostgreSQL cluster (CloudNativePG; docs/INBOX.md): its mailbox
+# metadata, full-text index and lookups, apart from the tenant database
+# (concord) so a restore of one never touches the other. Services name it
+# stalwart-db (stalwart-db-rw, label cnpg.io/cluster=stalwart-db).
+#
+# Backups (docs/OPERATIONS.md section 3): continuous WAL archive and a daily
+# base backup through the Barman Cloud plugin (platform app
+# plugin-barman-cloud) to a bucket at the second provider, kept 35 days so
+# erased data is gone from every copy within 35 days (docs/COMPLIANCE.md).
+# The bucket, endpoint and region are per environment
+# (deploy/gitops/envs/<env>/platform/stalwart-db.values.yaml); an
+# environment without an off-site bucket sets backups.enabled false there.
+fullnameOverride: stalwart-db
+version:
+  postgresql: "18"
+cluster:
+  instances: 3
+  storage:
+    size: 50Gi
+  initdb:
+    database: stalwart
+    owner: stalwart
+    # The owner's credentials from OpenBao (concord-platform dataSecrets
+    # stalwart-db-credentials); Stalwart reads the same values.
+    secret:
+      name: stalwart-db-credentials
+  certificates:
+    # Server certificate from the internal CA (concord-platform), so
+    # clients verify it through the trust bundle.
+    serverTLSSecret: stalwart-db-server-tls
+    serverCASecret: stalwart-db-server-tls
+  monitoring:
+    enabled: true
+    podMonitor:
+      enabled: true
+    # The alerts are deploy/observability/rules/alerts/concord-stalwart.yaml
+    # (each with a runbook), not the chart's.
+    prometheusRule:
+      enabled: false
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: stalwart-db-backups
+backups:
+  enabled: true
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  # Taken on a standby, so the primary is not loaded.
+  target: prefer-standby
+  provider: s3
+  s3:
+    path: /stalwart-db
+  secret:
+    # Written by external-secrets (concord-platform dataSecrets
+    # stalwart-db-backup-s3).
+    create: false
+    name: stalwart-db-backup-s3
+  objectStore:
+    create: true
+    helmHook: false
+    annotations:
+      argocd.argoproj.io/sync-wave: "-1"
+  wal:
+    compression: gzip
+    encryption: AES256
+  data:
+    compression: gzip
+    encryption: AES256
+  scheduledBackups:
+    - name: daily-backup
+      # CloudNativePG's cron has a seconds field: 02:10 every day.
+      schedule: "0 10 2 * * *"
+      backupOwnerReference: self
+      method: plugin
+      pluginConfiguration:
+        name: barman-cloud.cloudnative-pg.io
+  # 35 days: the erasure horizon of docs/COMPLIANCE.md.
+  retentionPolicy: "35d"

@@ -1,0 +1,180 @@
+{{- include "stalwart.validate" . -}}
+{{- $c := .Values.config -}}
+{{- $p := .Values.ports -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "stalwart.labels" . | nindent 4 }}
+data:
+  # Stalwart 0.11 configuration. Secrets come from the container environment
+  # (%{env:...}%) and files (%{file:...}%); mailboxes, aliases and domains
+  # are never configured here (concord-inbox creates them).
+  config.toml: |
+    [server]
+    hostname = {{ $c.hostname | quote }}
+
+    [server.listener.smtp]
+    bind = ["[::]:{{ $p.smtp }}"]
+    protocol = "smtp"
+
+    [server.listener.imaptls]
+    bind = ["[::]:{{ $p.imaps }}"]
+    protocol = "imap"
+    tls.implicit = true
+
+    [server.listener.pop3s]
+    bind = ["[::]:{{ $p.pop3s }}"]
+    protocol = "pop3"
+    tls.implicit = true
+
+    # JMAP for the webmail proxy (concord-api). Not opened in the node
+    # firewall; only the API's pods are meant to reach it.
+    [server.listener.https]
+    bind = ["[::]:{{ $p.https }}"]
+    protocol = "http"
+    tls.implicit = true
+
+    # The management API (the reconciler), on the node's private address.
+    [server.listener.management]
+    bind = ["%{env:HOST_IP}%:{{ $p.management }}"]
+    protocol = "http"
+    tls.implicit = true
+    tls.certificate = "management"
+
+    # The Prometheus endpoint (/metrics/prometheus, Basic auth), likewise.
+    [server.listener.metrics]
+    bind = ["%{env:HOST_IP}%:{{ $p.metrics }}"]
+    protocol = "http"
+    tls.implicit = true
+    tls.certificate = "management"
+
+    # Certificates: the management listeners present the internal CA's
+    # certificate for the Service name; every other listener the default.
+    [certificate."management"]
+    cert = "%{file:/etc/stalwart-tls/management/tls.crt}%"
+    private-key = "%{file:/etc/stalwart-tls/management/tls.key}%"
+    {{- if not .Values.publicTls.enabled }}
+    default = true
+    {{- end }}
+    {{- if .Values.publicTls.enabled }}
+
+    [certificate."public"]
+    cert = "%{file:/etc/stalwart-tls/public/tls.crt}%"
+    private-key = "%{file:/etc/stalwart-tls/public/tls.key}%"
+    default = true
+    {{- end }}
+
+    # Data, full-text index and lookups in PostgreSQL (database "stalwart",
+    # never the Mail Core's), verified against the concord-internal CA
+    # (SSL_CERT_FILE); message blobs in SeaweedFS.
+    [store."postgresql"]
+    type = "postgresql"
+    host = {{ $c.postgres.host | quote }}
+    port = {{ $c.postgres.port }}
+    database = {{ $c.postgres.database | quote }}
+    user = {{ $c.postgres.user | quote }}
+    password = "%{env:STALWART_DB_PASSWORD}%"
+    timeout = "15s"
+
+    [store."postgresql".tls]
+    enable = true
+    allow-invalid-certs = false
+
+    [store."postgresql".pool]
+    max-connections = {{ $c.postgres.maxConnections }}
+
+    [store."s3"]
+    type = "s3"
+    bucket = {{ $c.s3.bucket | quote }}
+    region = {{ $c.s3.region | quote }}
+    endpoint = {{ $c.s3.endpoint | quote }}
+    access-key = "%{env:STALWART_S3_ACCESS_KEY}%"
+    secret-key = "%{env:STALWART_S3_SECRET}%"
+    timeout = "30s"
+
+    [storage]
+    data = "postgresql"
+    fts = "postgresql"
+    lookup = "postgresql"
+    blob = "s3"
+    directory = "internal"
+
+    [directory."internal"]
+    type = "internal"
+    store = "postgresql"
+
+    # The reconciler's administrator (Basic auth on /api).
+    [authentication.fallback-admin]
+    user = "admin"
+    secret = "%{env:STALWART_ADMIN_SECRET}%"
+
+    # concord-inbox's MTA hook: at DATA, the ClamAV verdict, inbound routes,
+    # report forwarding and unknown-recipient removal. Stalwart 0.11.8 does
+    # not call hooks at the rcpt stage, so "rcpt" is listed only for when it
+    # does. A hook failure tempfails (451) so the sender retries: no mail is
+    # accepted unscanned.
+    [session.hook."concord-inbox"]
+    enable = true
+    url = {{ $c.hookURL | quote }}
+    stages = ["rcpt", "data"]
+    timeout = "30s"
+    auth.username = "stalwart"
+    auth.secret = "%{env:STALWART_HOOK_SECRET}%"
+    options.tempfail-on-error = true
+    options.max-response-size = 52428800
+
+    [session.data.limits]
+    size = {{ int $c.maxMessageBytes }}
+
+    # Outbound: local domains stay local; everything else is relayed to
+    # concord-smtp's mailbox relay (:{{ .Values.relay.port }}, mTLS) through the TLS proxy
+    # beside Stalwart, so mailbox mail passes the Mail Core's policy. Nothing
+    # is ever delivered to the internet from here.
+    [queue.outbound]
+    next-hop = [ { if = "is_local_domain('', rcpt_domain)", then = "'local'" },
+                 { else = "'concord-smtp'" } ]
+
+    [remote."concord-smtp"]
+    address = "127.0.0.1"
+    port = {{ .Values.relay.proxy.port }}
+    protocol = "smtp"
+    concurrency = 10
+    timeout = "1m"
+    tls.implicit = false
+
+    # No download of the web administration bundle from the internet at
+    # start: the pods may reach nothing outside the cluster.
+    [webadmin]
+    auto-update = false
+
+    # Spam filter: the built-in one (reputation, DNSBL, Bayes per mailbox,
+    # header heuristics); the thresholds are Stalwart's defaults.
+    [spam-filter]
+    enable = true
+
+    # ARC: verify the chain of what arrives, seal what is forwarded.
+    [auth.arc]
+    verify = "relaxed"
+    seal = "'arc'"
+
+    [signature."arc"]
+    private-key = "%{file:{{ .Values.secrets.arc.mountPath }}/private.pem}%"
+    domain = {{ required "stalwart: config.arc.domain is required (the domain that publishes the ARC key)" $c.arc.domain | quote }}
+    selector = {{ $c.arc.selector | quote }}
+    algorithm = "ed25519-sha256"
+    canonicalization = "relaxed/relaxed"
+    headers = ["From", "To", "Cc", "Date", "Subject", "Message-ID", "MIME-Version", "Content-Type"]
+    report = false
+
+    [metrics.prometheus]
+    enable = true
+    auth.username = {{ $c.metrics.user | quote }}
+    auth.secret = "%{env:STALWART_METRICS_SECRET}%"
+
+    [tracer."stdout"]
+    type = "stdout"
+    level = "info"
+    ansi = false
+    enable = true

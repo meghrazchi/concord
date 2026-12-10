@@ -1,0 +1,25 @@
+# Stalwart in staging, ready for when it is enabled (apps.yaml enabled.stalwart,
+# together with stalwart-db, plugin-barman-cloud and concord-inbox; the
+# checklist is docs/INBOX.md, "Enabling Stalwart"). Staging is where the
+# backup drill runs (docs/OPERATIONS.md section 3).
+config:
+  hostname: mx1.staging.concord.example
+  arc:
+    domain: staging.concord.example
+
+publicTls:
+  enabled: true
+  dnsNames:
+    - mx1.staging.concord.example
+    - mx2.staging.concord.example
+    - imap.staging.concord.example
+    - pop.staging.concord.example
+
+# The bucket of deploy/infra (module blobs), under the prefix stalwart-blobs.
+blobBackup:
+  enabled: true
+  destination:
+    endpoint: https://fsn1.your-objectstorage.com
+    region: fsn1
+    bucket: concord-staging-blobs
+    prefix: stalwart-blobs

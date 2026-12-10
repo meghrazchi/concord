@@ -1,0 +1,8 @@
+# The bucket of deploy/infra (envs/prod, module stalwart_db_backups) at
+# Hetzner Object Storage. Used once stalwart is enabled in prod.
+backups:
+  endpointURL: https://fsn1.your-objectstorage.com
+  s3:
+    bucket: concord-prod-stalwart-db
+    region: fsn1
+    path: /stalwart-db

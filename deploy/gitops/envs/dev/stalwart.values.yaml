@@ -1,0 +1,38 @@
+# Stalwart in dev (deploy/charts/stalwart). One pod on the dev mail node,
+# against the one-instance stalwart-db and the dev SeaweedFS.
+#
+# Needs in OpenBao (docs/OPERATIONS.md, "Stalwart secrets"): concord/shared/stalwart
+# db_user, db_password, admin_secret, hook_secret, s3_access_key, s3_secret_key,
+# metrics_secret and arc_private_key; concord/shared/service-tokens key relay;
+# an identity `stalwart` limited to bucket stalwart-blobs in
+# concord/data/seaweedfs s3_config. The ARC public key is published from
+# deploy/dns before ARC seals are trusted (docs/runbooks/stalwart-mx.md).
+replicaCount: 1
+
+config:
+  hostname: mx1.dev.concord.example
+  arc:
+    domain: dev.concord.example
+
+# The dev DNS-01 zone is the platform's, but the dev mail hosts are not
+# published yet: the internal CA's certificate serves every listener, which
+# no sending MTA trusts. Turn publicTls on with the DNS records.
+publicTls:
+  enabled: false
+
+persistence:
+  size: 5Gi
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
+
+podDisruptionBudget:
+  maxUnavailable: 1
+
+# No off-site bucket in dev (docs/OPERATIONS.md section 3).
+blobBackup:
+  enabled: false

@@ -31,6 +31,22 @@ syncPolicy:
 {{- fail (printf "enabled.%s names no entry of platform, manifests or concord" $name) -}}
 {{- end -}}
 {{- end -}}
+{{- /* Stalwart needs the services around it, and the nodes subnet its
+     hostNetwork pods are matched by. */ -}}
+{{- if get $v.enabled "stalwart" -}}
+{{- range $need := list "concord-inbox" "concord-smtp" "concord-core" "stalwart-db" -}}
+{{- if not (get $v.enabled $need) -}}
+{{- fail (printf "enabled.stalwart needs %s enabled too" $need) -}}
+{{- end -}}
+{{- end -}}
+{{- if not ($v.network | default dict).nodesSubnet -}}
+{{- fail "enabled.stalwart needs network.nodesSubnet (the mail nodes' subnet: the relay's allowed peers and the reconciler's route)" -}}
+{{- end -}}
+{{- end -}}
+{{- /* The inbox adapter without Stalwart has nothing to reconcile. */ -}}
+{{- if and (get $v.enabled "concord-inbox") (not (get $v.enabled "stalwart")) -}}
+{{- fail "enabled.concord-inbox needs stalwart enabled too (the reconciler has nothing to reconcile without it)" -}}
+{{- end -}}
 {{- if $v.oauth.enabled -}}
 {{- if not (and $v.hosts.console $v.hosts.mcp) -}}
 {{- fail "oauth.enabled needs hosts.console (the issuer) and hosts.mcp (the resource)" -}}

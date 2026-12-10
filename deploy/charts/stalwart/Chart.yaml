@@ -1,0 +1,8 @@
+apiVersion: v2
+name: stalwart
+description: "Stalwart Mail Server on the mail nodes: MX, IMAP, POP3, JMAP and the spam filter (ADR-002, docs/INBOX.md)"
+type: application
+version: 0.1.0
+# The release the compose stack and concord-inbox's driver are tested
+# against: the 0.11 line (management is a REST API; 1.x moved it to JMAP).
+appVersion: "0.11.8"

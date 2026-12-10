@@ -1,0 +1,129 @@
+{{- $b := .Values.blobBackup -}}
+{{- if $b.enabled }}
+{{- $name := printf "%s-blob-backup" .Values.fullname }}
+{{- $testName := printf "%s-blob-restore-test" .Values.fullname }}
+{{- $es := .Values.externalSecrets }}
+# Off-site copy of the blob bucket and its restore test (docs/OPERATIONS.md
+# section 3, docs/runbooks/stalwart-mx.md "Restore"). Alerts read the
+# CronJobs through kube-state-metrics (StalwartBlobBackupStale,
+# StalwartBlobRestoreTestStale).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $b.secretName }}
+  labels:
+    {{- include "stalwart.labels" . | nindent 4 }}
+spec:
+  refreshInterval: {{ $es.refreshInterval }}
+  secretStoreRef:
+    {{- toYaml $es.secretStoreRef | nindent 4 }}
+  target:
+    name: {{ $b.secretName }}
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    # Read-only identity on the primary bucket (SeaweedFS s3_config).
+    - secretKey: RCLONE_CONFIG_SRC_ACCESS_KEY_ID
+      remoteRef: {key: {{ $es.remoteKey | quote }}, property: s3_backup_access_key}
+    - secretKey: RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY
+      remoteRef: {key: {{ $es.remoteKey | quote }}, property: s3_backup_secret_key}
+    # The off-site bucket's key, which can write and read but not delete.
+    - secretKey: RCLONE_CONFIG_DST_ACCESS_KEY_ID
+      remoteRef: {key: concord/data/stalwart-backup, property: access_key_id}
+    - secretKey: RCLONE_CONFIG_DST_SECRET_ACCESS_KEY
+      remoteRef: {key: concord/data/stalwart-backup, property: secret_access_key}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "stalwart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: blob-backup
+spec:
+  schedule: {{ $b.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "stalwart.labels" . | nindent 12 }}
+            app.kubernetes.io/component: blob-backup
+        spec:
+          {{- include "stalwart.blobJobPod" (dict "root" . "script" "backup") | nindent 10 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $testName }}
+  labels:
+    {{- include "stalwart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: blob-backup
+spec:
+  schedule: {{ $b.restoreTestSchedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            {{- include "stalwart.labels" . | nindent 12 }}
+            app.kubernetes.io/component: blob-backup
+        spec:
+          {{- include "stalwart.blobJobPod" (dict "root" . "script" "restore-test") | nindent 10 }}
+---
+# The jobs reach cluster DNS, the primary S3 endpoint and the off-site store.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "stalwart.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "stalwart.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: blob-backup
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.egress.s3.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.networkPolicy.egress.s3.app | quote }}
+      ports:
+        - {port: {{ .Values.networkPolicy.egress.s3.port }}, protocol: TCP}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range $b.internetExcept }}
+              - {{ . | quote }}
+              {{- end }}
+      ports:
+        - {port: 443, protocol: TCP}
+{{- end }}

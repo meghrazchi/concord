@@ -84,10 +84,12 @@ size = 26214400
 
 # Outbound: local domains stay local; everything else relays to
 # concord-smtp, so mailbox mail passes the Mail Core's policy. Dev uses the
-# submission port with AUTH; production relays to concord-smtp:2525, an
-# implicit-TLS listener that requires a client certificate (no AUTH): give
-# Stalwart a certificate from the internal CA whose identity is listed in
-# CONCORD_SMTP_RELAY_ALLOWED_CLIENTS (docs/SMTP.md section 9).
+# submission port with AUTH. The cluster relays to concord-smtp:2525, an
+# implicit-TLS listener that requires a client certificate (no AUTH), through
+# a TLS proxy that presents Stalwart's certificate (deploy/charts/stalwart,
+# docs/SMTP.md section 9). The compose stack does not: that needs a dev CA,
+# a client certificate and the proxy beside Stalwart, which would only test
+# the proxy; the relay listener itself is covered by the concord-smtp tests.
 [queue.outbound]
 next-hop = [ { if = "is_local_domain('', rcpt_domain)", then = "'local'" },
              { else = "'concord-smtp'" } ]
@@ -105,6 +107,27 @@ auth.secret = "%{env:STALWART_RELAY_SECRET}%"
 
 [spam-filter]
 enable = true
+
+# No download of the web administration bundle at start.
+[webadmin]
+auto-update = false
+
+# ARC (RFC 8617): verify the chain of what arrives, seal what is forwarded.
+# The cluster does the same with a key from OpenBao (deploy/charts/stalwart);
+# here the stalwart-arc-key service of compose.inbox.yaml generates a
+# throwaway Ed25519 key into a volume, so no key is committed.
+[auth.arc]
+verify = "relaxed"
+seal = "'arc'"
+
+[signature."arc"]
+private-key = "%{file:/etc/stalwart-arc/private.pem}%"
+domain = "example.test"
+selector = "arc"
+algorithm = "ed25519-sha256"
+canonicalization = "relaxed/relaxed"
+headers = ["From", "To", "Cc", "Date", "Subject", "Message-ID", "MIME-Version", "Content-Type"]
+report = false
 
 [tracer."stdout"]
 type = "stdout"

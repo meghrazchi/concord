@@ -43,6 +43,16 @@ network:
     ingress: ""
     submission: ""
 
+# The mail pool (Stalwart, docs/INBOX.md). The trust domain names the
+# identity of Stalwart's relay client certificate, a SPIFFE ID
+# (spiffe://<trustDomain>/ns/<namespace>/sa/stalwart) that concord-smtp's
+# relay allow-list and the certificate both take from here, so they cannot
+# disagree. It is not the mesh's trust domain: the identity is issued by
+# the internal CA, never by Istio.
+mail:
+  trustDomain: concord.internal
+  namespace: concord-mail
+
 # OAuth 2.1 for MCP clients. Turning it on sets, from the hosts above, the
 # three settings that must agree: the core's CONCORD_OAUTH_RESOURCES
 # (https://<mcp>/mcp), concord-api's CONCORD_OAUTH_ENABLED, and
@@ -171,6 +181,21 @@ platform:
     repoURL: https://cloudnative-pg.github.io/charts
     chart: cluster
     version: 0.9.0
+  # Stalwart's PostgreSQL (docs/INBOX.md), a CloudNativePG cluster of its
+  # own, and the Barman Cloud plugin that archives its WAL and base backups
+  # to the off-site bucket. Enable them with stalwart.
+  stalwart-db:
+    wave: -30
+    namespace: concord-data
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: cluster
+    version: 0.9.0
+  plugin-barman-cloud:
+    wave: -34
+    namespace: concord-data
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: plugin-barman-cloud
+    version: 0.9.0
   nats:
     wave: -30
     namespace: concord-data
@@ -297,6 +322,15 @@ concord:
   # with Stalwart: without it the reconciler only reports errors.
   concord-inbox:
     wave: 1
+  # Stalwart on the mail pool (hostNetwork). Enabling it needs concord-inbox,
+  # concord-smtp, concord-core, stalwart-db and plugin-barman-cloud (the
+  # app-of-apps refuses otherwise) and turns on concord-smtp's mailbox relay
+  # for its client certificate and the core's relay token. It follows the
+  # databases and the services it calls; the hook it posts to is concord-inbox.
+  stalwart:
+    wave: 2
+    namespace: concord-mail
+    project: platform
 
 # Per environment: which entries above are on (name: true), so a new
 # component is never deployed to an environment by accident.
@@ -313,3 +347,4 @@ valueFiles:
   concord-mcp: [concord-mcp.values.yaml]
   clamav: [clamav.values.yaml]
   concord-inbox: [concord-inbox.values.yaml]
+  stalwart: [stalwart.values.yaml]
