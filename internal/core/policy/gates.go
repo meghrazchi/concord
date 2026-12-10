@@ -37,7 +37,7 @@ func (g BindingGate) mailboxMayUse(ctx context.Context, principal model.Principa
 		return false, nil
 	}
 	local, domainName, ok := model.SplitAddress(strings.ToLower(addr))
-	if !ok {
+	if !ok || local == model.CatchAllLocalPart { // the catch-all is never a sending identity
 		return false, nil
 	}
 	domain, err := g.Domains.GetDomainByName(ctx, principal.OrgID, domainName)

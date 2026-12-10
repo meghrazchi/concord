@@ -49,6 +49,7 @@ func TestMailboxPrincipalMaySendAsItsAddressesOnly(t *testing.T) {
 		{name: "alias with the envelope too", from: "sales@acme.com", envFrom: "sales@acme.com"},
 		{name: "alias of another mailbox", from: "billing@acme.com", want: reason.UnauthorizedScope},
 		{name: "unknown address", from: "ceo@acme.com", want: reason.UnauthorizedScope},
+		{name: "literal catch-all local part", from: "*@acme.com", want: reason.UnauthorizedScope},
 		{name: "unknown domain", from: "ana@other.org", want: reason.UnauthorizedScope},
 		{name: "envelope sender not allowed", from: "ana@acme.com", envFrom: "billing@acme.com", want: reason.UnauthorizedScope},
 		{name: "no alias reader allows only the mailbox", from: "sales@acme.com", noAlias: true, want: reason.UnauthorizedScope},

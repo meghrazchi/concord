@@ -17,9 +17,6 @@ type SenderDirectory interface {
 	// ResolveSender returns the active mailbox of an envelope sender.
 	// Errors: model.ErrNotFound when the address is not an active mailbox.
 	ResolveSender(ctx context.Context, address string) (inbox.Sender, error)
-	// CanSendAs reports whether the mailbox may use from as its From
-	// address: its own address or an alias that targets it.
-	CanSendAs(ctx context.Context, sender inbox.Sender, from string) (bool, error)
 }
 
 // OrganizationReader reads organizations (ports.OrganizationStore).
@@ -54,12 +51,18 @@ type RelayEnvelope struct {
 //     attributed to that mailbox's organization, as transactional mail with
 //     the send:tx scope and no credential),
 //  2. refuses a suspended organization,
-//  3. checks that the From header is the mailbox or an alias that targets it,
+//  3. gives the principal the mailbox's address, so the policy BindingGate
+//     (the one place that decides it) requires the From header and the
+//     envelope sender to be the mailbox or an alias of the organization
+//     that targets it,
 //
 // and then runs the same intake as SubmitMessage, including every policy
-// gate. Errors: UNAUTHORIZED_SCOPE when the sender is not an active mailbox,
-// DOMAIN_NOT_ALIGNED when the From address is not allowed, SENDING_PAUSED for
-// a suspended organization, and the errors of SubmitMessage.
+// gate. The principal keeps the smtp kind with no credential: it is built
+// here, never authenticated, so the mailbox kind of an app password login
+// (accepted only on SMTP submission RPCs) does not apply to it. Errors:
+// UNAUTHORIZED_SCOPE when the sender is not an active mailbox or the From
+// address is not allowed, SENDING_PAUSED for a suspended organization, and
+// the errors of SubmitMessage.
 func (s *Service) RelayMessage(ctx context.Context, env RelayEnvelope, body io.Reader) (Result, error) {
 	if s.senders == nil || s.orgs == nil {
 		return Result{}, fmt.Errorf("message: the mailbox relay is not configured: %w", model.ErrUnavailable)
@@ -82,18 +85,11 @@ func (s *Service) RelayMessage(ctx context.Context, env RelayEnvelope, body io.R
 	if org.TrustTier == model.TrustSuspended {
 		return Result{}, &model.RejectionError{Reason: reason.SendingPaused, Message: "sending is suspended for this organization; contact support"}
 	}
-	principal := model.Principal{OrgID: sender.OrgID, Kind: model.CredentialSMTP, Scopes: []model.Scope{model.ScopeSendTx}}
-	checkFrom := func(ctx context.Context, from string) error {
-		allowed, err := s.senders.CanSendAs(ctx, sender, from)
-		if err != nil {
-			return fmt.Errorf("message: checking the From address: %w", err)
-		}
-		if !allowed {
-			return &model.RejectionError{Reason: reason.DomainNotAligned, Message: "the From address must be the mailbox or an alias that targets it"}
-		}
-		return nil
+	principal := model.Principal{
+		OrgID: sender.OrgID, Kind: model.CredentialSMTP, Scopes: []model.Scope{model.ScopeSendTx},
+		MailboxID: sender.MailboxID, MailboxAddress: sender.Address,
 	}
 	return s.submitRaw(ctx, principal, Envelope{
 		MailFrom: mailFrom, RcptTo: env.RcptTo, Stream: model.StreamTransactional, IdempotencyKey: env.IdempotencyKey,
-	}, body, checkFrom)
+	}, body)
 }

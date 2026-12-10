@@ -138,7 +138,7 @@ The relay reuses the session limits of the public ports: message size, recipient
 
 1. resolves the envelope sender to an **active mailbox** (otherwise `550 5.7.1`); the message is attributed to that mailbox's organization, as transactional mail with the `send:tx` scope, never to anything the client names;
 2. refuses a **suspended** organization (`452 4.7.1`, like every send path);
-3. checks that the `From:` header is the mailbox itself or an **alias that targets it** (otherwise `550 5.7.1`, `DOMAIN_NOT_ALIGNED`); the catch-all alias is never a sending identity, and an alias of another organization never matches;
+3. checks that the `From:` header is the mailbox itself or an **alias that targets it** (otherwise `550 5.7.1`, `UNAUTHORIZED_SCOPE`, decided by the same policy gate as an app password login); the catch-all alias is never a sending identity, and an alias of another organization never matches;
 4. runs the same intake as `SubmitMessage`, including every policy gate (domain verification, suppression, quotas, content, malware): a policy refusal comes back as the usual reply.
 
 The reply codes are those of §4.

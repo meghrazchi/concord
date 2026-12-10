@@ -18,19 +18,18 @@ import (
 
 const mailboxAddress = "ana@acme.com"
 
-// fakeSenders is a SenderDirectory with one mailbox and the From addresses it
-// may use.
+// fakeSenders is a SenderDirectory with one mailbox.
 type fakeSenders struct {
 	mailboxes map[string]inbox.Sender
-	allowed   map[string]bool
 	resolve   error
-	canSendAs error
 }
 
 func newFakeSenders() *fakeSenders {
 	return &fakeSenders{
-		mailboxes: map[string]inbox.Sender{mailboxAddress: {OrgID: orgA, MailboxID: "mbx_1", Address: mailboxAddress}},
-		allowed:   map[string]bool{mailboxAddress: true, "info@acme.com": true, "ana@pending.acme.io": true},
+		mailboxes: map[string]inbox.Sender{
+			mailboxAddress:        {OrgID: orgA, MailboxID: "mbx_1", Address: mailboxAddress},
+			"ana@pending.acme.io": {OrgID: orgA, MailboxID: "mbx_2", Address: "ana@pending.acme.io"},
+		},
 	}
 }
 
@@ -42,10 +41,6 @@ func (f *fakeSenders) ResolveSender(_ context.Context, address string) (inbox.Se
 		return sender, nil
 	}
 	return inbox.Sender{}, model.ErrNotFound
-}
-
-func (f *fakeSenders) CanSendAs(_ context.Context, _ inbox.Sender, from string) (bool, error) {
-	return f.allowed[from], f.canSendAs
 }
 
 // fakeOrgs reads organizations from a fixed set; it fails when err is set.
@@ -62,6 +57,13 @@ func relayFixture(t *testing.T, senders message.SenderDirectory, orgs message.Or
 	t.Helper()
 	fixture := newFixture(t)
 	fixture.svc.EnableRelay(senders, orgs)
+	// info@acme.com is an alias that delivers to ana; team@ to someone else.
+	require.NoError(t, fixture.store.CreateAlias(t.Context(), orgA, model.Alias{
+		ID: model.NewAliasID(model.UUID{1}), OrgID: orgA, DomainID: domA, LocalPart: "info", Targets: []string{mailboxAddress}, CreatedAt: epoch,
+	}))
+	require.NoError(t, fixture.store.CreateAlias(t.Context(), orgA, model.Alias{
+		ID: model.NewAliasID(model.UUID{2}), OrgID: orgA, DomainID: domA, LocalPart: "team", Targets: []string{"bob@acme.com"}, CreatedAt: epoch,
+	}))
 	return fixture
 }
 
@@ -116,10 +118,11 @@ func TestRelayRefusals(t *testing.T) {
 		want    reason.Reason
 	}{
 		{"unknown mailbox", func(_ *fakeSenders, _ *fakeOrgs, env *message.RelayEnvelope) { env.MailFrom = "ghost@acme.com" }, mailboxAddress, reason.UnauthorizedScope},
-		{"From not allowed", func(*fakeSenders, *fakeOrgs, *message.RelayEnvelope) {}, "boss@acme.com", reason.DomainNotAligned},
-		{"From of another organization", func(*fakeSenders, *fakeOrgs, *message.RelayEnvelope) {}, "ceo@globex.com", reason.DomainNotAligned},
+		{"From not allowed", func(*fakeSenders, *fakeOrgs, *message.RelayEnvelope) {}, "boss@acme.com", reason.UnauthorizedScope},
+		{"alias of another mailbox", func(*fakeSenders, *fakeOrgs, *message.RelayEnvelope) {}, "team@acme.com", reason.UnauthorizedScope},
+		{"From of another organization", func(*fakeSenders, *fakeOrgs, *message.RelayEnvelope) {}, "ceo@globex.com", reason.UnauthorizedScope},
 		{"suspended organization", func(_ *fakeSenders, orgs *fakeOrgs, _ *message.RelayEnvelope) { orgs.tier = model.TrustSuspended }, mailboxAddress, reason.SendingPaused},
-		{"policy rejection propagates", func(*fakeSenders, *fakeOrgs, *message.RelayEnvelope) {}, "ana@pending.acme.io", reason.DomainNotVerified},
+		{"policy rejection propagates", func(_ *fakeSenders, _ *fakeOrgs, env *message.RelayEnvelope) { env.MailFrom = "ana@pending.acme.io" }, "ana@pending.acme.io", reason.DomainNotVerified},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,7 +146,6 @@ func TestRelayDependencyFailures(t *testing.T) {
 		orgs    fakeOrgs
 	}{
 		{"resolving the sender fails", func(s *fakeSenders) { s.resolve = boom }, fakeOrgs{tier: model.TrustVerified}},
-		{"checking the From address fails", func(s *fakeSenders) { s.canSendAs = boom }, fakeOrgs{tier: model.TrustVerified}},
 		{"reading the organization fails", func(*fakeSenders) {}, fakeOrgs{err: boom}},
 	}
 	for _, tc := range cases {
