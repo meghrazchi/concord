@@ -4,6 +4,34 @@ All notable changes to Concord are recorded here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
+### Added
+
+- Mail search: `GET /v1/mail/search?q=...` (scope `mail:search`) searches the mail delivered to your organization's mailboxes with the documented query language. Results are newest first with cursor pagination (the first 1,000 results are reachable), carry no message bodies, and never include another organization's mail. A malformed query is `400 INVALID_ARGUMENT` naming the problem and its position; the endpoint is `503 UNAVAILABLE` while the search engine is down or not configured. The `emails.search` tool exposes the same search to MCP and tool-calling agents, with senders and subjects returned as untrusted content.
+- Mail Core: new `InboxService.SearchMail` RPC and a `mailbox_id` on `ResolveRecipientResponse` (additive). The core serves search and needs `CONCORD_SEARCH_DRIVER` (`memory`, `meilisearch` or the new `none`) and, with Meilisearch, `CONCORD_SEARCH_SEARCH_KEY` and `CONCORD_SEARCH_SEARCH_KEY_UID`; the Helm chart sets `none` until Meilisearch and its keys are provisioned.
+- `concord-inbox` indexes each message delivered to a mailbox for search. Indexing is best effort: it never delays or changes the delivery verdict, retries transient Meilisearch errors with backoff, and counts messages it could not index in `concord_inbox_search_documents_total{outcome}` (new alert `ConcordInboxSearchDocumentsDropped`, runbook `search.md`). New variables: `CONCORD_SEARCH_DRIVER` and the `CONCORD_SEARCH_*` set (the hook needs `CONCORD_SEARCH_INDEX_KEY` with Meilisearch), `CONCORD_INBOX_INDEX_QUEUE_SIZE` (1024), `CONCORD_INBOX_INDEX_WORKERS` (4) and `CONCORD_INBOX_INDEX_TIMEOUT` (30s). Production must set `CONCORD_SEARCH_DRIVER` to `meilisearch` or `none` (the chart sets `none`); the per-process `memory` default is refused there.
+- Mail-client autoconfig for domains with inbound mail: the edge role serves Thunderbird autoconfig and Outlook autodiscover on `autoconfig.<domain>` and `autodiscover.<domain>` (IMAP 993, POP3 995 and SMTP 465/587, answered per domain, `404` for any domain without inbound mail). The DNS plan of such a domain gains optional `autoconfig` and `autodiscover` CNAMEs (record purpose `client_config`) to `CONCORD_DNS_AUTOCONFIG_HOST`; `CONCORD_DNS_IMAP_HOST`, `CONCORD_DNS_POP3_HOST` and `CONCORD_DNS_SMTP_HOST` name the servers. Add each host to `edge.hosts.clientConfig` of the `concord-api` chart (docs/OPERATIONS.md "Edge certificates"). SRV records are not published yet.
+- The platform zone (`deploy/dns`) publishes `pop` next to `imap` and an `autoconfig` host next to `mta-sts`.
+- Mailbox app passwords for IMAP, POP3 and SMTP clients: `POST`, `GET` and `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` (new scope `inbox:credential` for create and revoke), with the secret shown once, an Argon2id hash stored by the core, at most 20 per mailbox, audit entries, and Go SDK methods (`CreateAppPassword`, `ListAppPasswords`, `RevokeAppPassword`).
+- `concord-inbox` syncs the active app password hashes to Stalwart as the account's secrets, so IMAP and POP3 logins work; a revoked password stops working there at the next reconcile pass, and on SMTP at once.
+- `concord-smtp` accepts a mailbox address and an app password for AUTH. The login can only send from the mailbox or an alias of the same organization, and every message still passes the policy gates. App passwords are accepted only for SMTP submission (and IMAP/POP3 in Stalwart); the REST API, MCP and `/v1/tools` reject them.
+- `concord-smtp` can serve an in-cluster mailbox relay on port 2525 (off unless `CONCORD_SMTP_RELAY_ADDR` is set): implicit TLS 1.3, a required client certificate checked against a CA bundle and an allow-list of SPIFFE or DNS identities, no AUTH. The Mail Core authorizes each message (active mailbox, `From:` is the mailbox or one of its aliases, organization not suspended) and runs the normal policy path; it uses a dedicated `CONCORD_RELAY_TOKEN` service token and a new additive `MailboxRelayService`. The chart serves it on a ClusterIP Service with a NetworkPolicy, and adds relay metrics and two alerts.
+
+### Changed
+
+- The REST contract check (`scripts/check-openapi-breaking.sh`) accepts reviewed exceptions from `internal/httpapi/openapi-breaking-exceptions.txt`: one exact oasdiff change per entry, each with a required reason. docs/API.md now states that response enums may gain values and clients must tolerate unknown ones.
+- Tool input schemas (MCP and `/v1/tools`) are now checked in CI against the Mail Core proto requests they feed, so a proto field rename, type or enum change can no longer silently drift from what agents are told. No schema content changed.
+
+### Fixed
+
+- The schema drift test now maps the `emails.search` tool to `SearchMailRequest`; develop failed after the search and drift-test pull requests merged separately.
+- The worker confirms its transactional doorbell subscription with the server before its lanes start, so a message queued while the worker starts is delivered at once instead of after the next discovery scan.
+
+### Security
+
+- When an authorization request is refused but may go back to the client, the console now redirects only to the redirect URI the core matched against the client's registration, never to the `redirect_uri` the browser sent. The code-scanning gate (`open-alerts`) now also runs on pull requests, so an open alert blocks the merge instead of failing develop afterwards.
+
 ## [0.5.0] - 2026-12-09
 
 ### Changed

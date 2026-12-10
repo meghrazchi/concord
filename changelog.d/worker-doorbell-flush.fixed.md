@@ -1,1 +1,0 @@
-- The worker confirms its transactional doorbell subscription with the server before its lanes start, so a message queued while the worker starts is delivered at once instead of after the next discovery scan.
