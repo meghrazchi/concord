@@ -316,6 +316,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.DeleteMailboxResponse'
+  /concord.core.v1.InboxService/DeleteMailboxShare:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: DeleteMailboxShare
+      description: |-
+        DeleteMailboxShare revokes a grant. NOT_FOUND when the pair has none.
+         Needs inbox:write.
+      operationId: concord.core.v1.InboxService.DeleteMailboxShare
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteMailboxShareRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteMailboxShareResponse'
   /concord.core.v1.InboxService/GetInboundRoute:
     post:
       tags:
@@ -610,6 +648,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListMailboxDataRequestsResponse'
+  /concord.core.v1.InboxService/ListMailboxShares:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: ListMailboxShares
+      description: ListMailboxShares lists the grants of a shared mailbox, oldest
+        first.
+      operationId: concord.core.v1.InboxService.ListMailboxShares
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListMailboxSharesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListMailboxSharesResponse'
   /concord.core.v1.InboxService/ListMailboxes:
     post:
       tags:
@@ -646,6 +721,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListMailboxesResponse'
+  /concord.core.v1.InboxService/PutMailboxShare:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: PutMailboxShare
+      description: |-
+        PutMailboxShare lets a mailbox open another mailbox of the same domain
+         (a shared mailbox), for reading or for reading and changing its mail,
+         or changes the rights of an existing grant. The same grant again
+         succeeds and changes nothing. Both mailboxes must be the organization's
+         and on the named domain (NOT_FOUND otherwise); a shared mailbox has at
+         most 50 grants and a mailbox holds at most 50 (QUOTA_EXCEEDED). The
+         mail server applies it at the next reconcile and the webmail proxy
+         honors it within 30 seconds. Needs inbox:write.
+      operationId: concord.core.v1.InboxService.PutMailboxShare
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.PutMailboxShareRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.PutMailboxShareResponse'
   /concord.core.v1.InboxService/RevokeAppPassword:
     post:
       tags:
@@ -1478,6 +1597,29 @@ components:
       title: DeleteMailboxResponse
       additionalProperties: false
       description: DeleteMailboxResponse is empty.
+    concord.core.v1.DeleteMailboxShareRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: The shared mailbox ("mbx_...").
+        granteeMailboxId:
+          type: string
+          title: grantee_mailbox_id
+          description: The grantee ("mbx_...").
+      title: DeleteMailboxShareRequest
+      additionalProperties: false
+      description: DeleteMailboxShareRequest names the grant to revoke.
+    concord.core.v1.DeleteMailboxShareResponse:
+      type: object
+      title: DeleteMailboxShareResponse
+      additionalProperties: false
+      description: DeleteMailboxShareResponse is empty.
     concord.core.v1.GetInboundRouteRequest:
       type: object
       properties:
@@ -1821,6 +1963,17 @@ components:
              without any are left out). The reconciler gives their hashes to the
              mail server as the account's secrets, so a revoked app password
              disappears from it at the next pass.
+        mailboxShares:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailboxShareGrants'
+          title: mailbox_shares
+          description: |-
+            The grants of the shared mailboxes of this page (mailboxes without any
+             are left out). The reconciler gives them to the mail server as folder
+             access, so a revoked grant disappears from it at the next pass. The
+             grantees are mailboxes of the same domain, whose addresses the
+             reconciler knows from the domain's mailboxes.
       title: ListDomainMailboxesResponse
       additionalProperties: false
       description: ListDomainMailboxesResponse is one page of mailboxes.
@@ -1918,6 +2071,32 @@ components:
       title: ListMailboxDataRequestsResponse
       additionalProperties: false
       description: ListMailboxDataRequestsResponse is one page of requests.
+    concord.core.v1.ListMailboxSharesRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: The shared mailbox ("mbx_...").
+      title: ListMailboxSharesRequest
+      additionalProperties: false
+      description: ListMailboxSharesRequest names a shared mailbox.
+    concord.core.v1.ListMailboxSharesResponse:
+      type: object
+      properties:
+        shares:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailboxShare'
+          title: shares
+          description: The grants, oldest first (at most 50).
+      title: ListMailboxSharesResponse
+      additionalProperties: false
+      description: ListMailboxSharesResponse lists the grants of a shared mailbox.
     concord.core.v1.ListMailboxesRequest:
       type: object
       properties:
@@ -2175,6 +2354,72 @@ components:
       title: MailboxDataWork
       additionalProperties: false
       description: MailboxDataWork is a request concord-inbox acts on.
+    concord.core.v1.MailboxShare:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...") both mailboxes belong to.
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: The shared mailbox ("mbx_...").
+        granteeMailboxId:
+          type: string
+          title: grantee_mailbox_id
+          description: The mailbox that may open it ("mbx_...").
+        rights:
+          title: rights
+          description: What the grantee may do.
+          $ref: '#/components/schemas/concord.core.v1.MailboxShareRights'
+        createTime:
+          title: create_time
+          description: When the grant was made or last changed.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: MailboxShare
+      additionalProperties: false
+      description: MailboxShare grants one mailbox access to another of the same domain.
+    concord.core.v1.MailboxShareGrant:
+      type: object
+      properties:
+        granteeMailboxId:
+          type: string
+          title: grantee_mailbox_id
+          description: The grantee mailbox ("mbx_...").
+        rights:
+          title: rights
+          description: What the grantee may do.
+          $ref: '#/components/schemas/concord.core.v1.MailboxShareRights'
+      title: MailboxShareGrant
+      additionalProperties: false
+      description: MailboxShareGrant is one grantee of a shared mailbox.
+    concord.core.v1.MailboxShareGrants:
+      type: object
+      properties:
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: The shared mailbox ("mbx_...").
+        grants:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailboxShareGrant'
+          title: grants
+          description: Who may open it.
+      title: MailboxShareGrants
+      additionalProperties: false
+      description: MailboxShareGrants are the grants of one shared mailbox.
+    concord.core.v1.MailboxShareRights:
+      type: string
+      title: MailboxShareRights
+      enum:
+        - MAILBOX_SHARE_RIGHTS_UNSPECIFIED
+        - MAILBOX_SHARE_RIGHTS_READ
+        - MAILBOX_SHARE_RIGHTS_READ_WRITE
+      description: |-
+        MailboxShareRights is what a grantee may do in a shared mailbox. Sending
+         as the shared mailbox is not a right.
     concord.core.v1.MailboxStatus:
       type: string
       title: MailboxStatus
@@ -2213,6 +2458,38 @@ components:
       title: PageResponse
       additionalProperties: false
       description: PageResponse describes where the next page starts.
+    concord.core.v1.PutMailboxShareRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: The shared mailbox ("mbx_...").
+        granteeMailboxId:
+          type: string
+          title: grantee_mailbox_id
+          description: The mailbox that may open it ("mbx_...").
+        rights:
+          title: rights
+          description: What the grantee may do; must not be UNSPECIFIED.
+          $ref: '#/components/schemas/concord.core.v1.MailboxShareRights'
+      title: PutMailboxShareRequest
+      additionalProperties: false
+      description: PutMailboxShareRequest names the grant.
+    concord.core.v1.PutMailboxShareResponse:
+      type: object
+      properties:
+        share:
+          title: share
+          description: The grant.
+          $ref: '#/components/schemas/concord.core.v1.MailboxShare'
+      title: PutMailboxShareResponse
+      additionalProperties: false
+      description: PutMailboxShareResponse carries the grant.
     concord.core.v1.RecipientKind:
       type: string
       title: RecipientKind

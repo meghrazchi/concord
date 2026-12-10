@@ -111,6 +111,9 @@ func addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message
 	}
 	inboxHandler := rpc.NewInboxHandler(svc, log)
 	services.Inbox = inboxHandler
+	if credentials, ok := services.Credentials.(*rpc.CredentialHandler); ok {
+		credentials.UseSharedAccess(svc) // the webmail proxy opens only the accounts the core names
+	}
 	// A mail client's SMTP session authenticates with a mailbox address and
 	// an app password (concord-smtp forwards them as a mailbox bearer token).
 	services.Authenticator = rpc.NewMailboxAuthenticator(services.Authenticator, svc)

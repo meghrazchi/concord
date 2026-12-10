@@ -712,6 +712,34 @@ type InboxStore interface {
 	// server.
 	ListActiveAppPasswords(ctx context.Context, orgID model.OrgID, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.AppPassword, error)
 
+	// PutMailboxShare stores a grant of one mailbox to another, or changes
+	// the rights of the existing grant of that pair (model.CheckMailboxShare).
+	// The grant is stored only when both mailboxes belong to orgID and to
+	// the domain the share names, in the statement that stores it. Errors:
+	// ErrNotFound when either mailbox is not on that domain of orgID;
+	// ErrInvalid.
+	PutMailboxShare(ctx context.Context, orgID model.OrgID, share model.MailboxShare) error
+	// DeleteMailboxShare removes a grant. Errors: ErrNotFound.
+	DeleteMailboxShare(ctx context.Context, orgID model.OrgID, mailboxID, granteeID model.MailboxID) error
+	// ListMailboxShares returns the grants of a shared mailbox (at most
+	// model.MaxSharesPerMailbox), oldest first.
+	ListMailboxShares(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) ([]model.MailboxShare, error)
+	// ListSharesGrantedTo returns the grants a mailbox holds (at most
+	// model.MaxSharesPerGrantee): the mailboxes it may open besides its own.
+	ListSharesGrantedTo(ctx context.Context, orgID model.OrgID, granteeID model.MailboxID) ([]model.MailboxShare, error)
+	// ListSharesOfMailboxes returns the grants of the given shared mailboxes
+	// (at most 1000 mailboxes), keyed by shared mailbox. It carries what the
+	// inbox reconciler gives the mail server.
+	ListSharesOfMailboxes(ctx context.Context, orgID model.OrgID, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.MailboxShare, error)
+	// LockMailboxShares locks the mailbox until the transaction ends, so
+	// concurrent grants of one mailbox run one after the other and a count
+	// taken after it cannot go stale. Errors: ErrNotFound.
+	LockMailboxShares(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) error
+	// CountMailboxShares returns the number of grants of a shared mailbox.
+	CountMailboxShares(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) (int, error)
+	// CountSharesGrantedTo returns the number of grants a mailbox holds.
+	CountSharesGrantedTo(ctx context.Context, orgID model.OrgID, granteeID model.MailboxID) (int, error)
+
 	// CreateMailboxDataRequest stores a request to erase or export a
 	// mailbox's mail (model.CheckMailboxDataRequest), or returns the
 	// request of the same kind that is still pending for the mailbox

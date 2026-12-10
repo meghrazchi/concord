@@ -28,6 +28,7 @@ type inboxTables struct {
 	aliases         map[model.AliasID]model.Alias
 	routes          map[model.InboundRouteID]model.InboundRoute
 	appPasswords    map[model.AppPasswordID]model.AppPassword
+	shares          map[shareKey]model.MailboxShare
 	dataRequests    map[model.MailboxDataRequestID]model.MailboxDataRequest
 	addresses       map[addrKey]struct{}
 }
@@ -39,6 +40,7 @@ func newInboxTables() inboxTables {
 		aliases:         map[model.AliasID]model.Alias{},
 		routes:          map[model.InboundRouteID]model.InboundRoute{},
 		appPasswords:    map[model.AppPasswordID]model.AppPassword{},
+		shares:          map[shareKey]model.MailboxShare{},
 		dataRequests:    map[model.MailboxDataRequestID]model.MailboxDataRequest{},
 		addresses:       map[addrKey]struct{}{},
 	}
@@ -51,6 +53,7 @@ func (t *inboxTables) clone() inboxTables {
 		aliases:         maps.Clone(t.aliases),
 		routes:          maps.Clone(t.routes),
 		appPasswords:    maps.Clone(t.appPasswords),
+		shares:          maps.Clone(t.shares),
 		dataRequests:    maps.Clone(t.dataRequests),
 		addresses:       maps.Clone(t.addresses),
 	}
@@ -311,6 +314,11 @@ func (s *view) DeleteMailbox(ctx context.Context, orgID model.OrgID, domainID mo
 	for apID := range s.inbox.appPasswords { // ON DELETE CASCADE
 		if s.inbox.appPasswords[apID].MailboxID == id {
 			delete(s.inbox.appPasswords, apID)
+		}
+	}
+	for key := range s.inbox.shares { // ON DELETE CASCADE
+		if key.mailbox == id || key.grantee == id {
+			delete(s.inbox.shares, key)
 		}
 	}
 	for requestID := range s.inbox.dataRequests { // ON DELETE CASCADE

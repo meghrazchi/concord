@@ -9,6 +9,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/credential"
+	"github.com/meghrazchi/concord/internal/core/inbox"
 	"github.com/meghrazchi/concord/internal/core/model"
 )
 
@@ -25,9 +26,20 @@ type CredentialUseCases interface {
 
 // CredentialHandler implements corev1connect.CredentialServiceHandler.
 type CredentialHandler struct {
-	uc  CredentialUseCases
-	log *slog.Logger
+	uc     CredentialUseCases
+	log    *slog.Logger
+	shared SharedAccessProvider
 }
+
+// SharedAccessProvider lists the shared mailboxes a mailbox principal may
+// open (implemented by *inbox.Service).
+type SharedAccessProvider interface {
+	SharedAccessOf(ctx context.Context, p model.Principal) ([]inbox.SharedAccess, error)
+}
+
+// UseSharedAccess makes AuthenticateMailbox answer with the shared
+// mailboxes of the principal; without it the answer lists none.
+func (h *CredentialHandler) UseSharedAccess(provider SharedAccessProvider) { h.shared = provider }
 
 var _ corev1connect.CredentialServiceHandler = (*CredentialHandler)(nil)
 
@@ -61,7 +73,17 @@ func (h *CredentialHandler) AuthenticateMailbox(ctx context.Context, _ *connect.
 	if err != nil {
 		return nil, identFail(ctx, h.log, corev1connect.CredentialServiceAuthenticateMailboxProcedure, err)
 	}
-	return connect.NewResponse(&corev1.AuthenticateMailboxResponse{Principal: identPrincipal(p)}), nil
+	response := &corev1.AuthenticateMailboxResponse{Principal: identPrincipal(p)}
+	if h.shared != nil {
+		access, err := h.shared.SharedAccessOf(ctx, p)
+		if err != nil {
+			return nil, identFail(ctx, h.log, corev1connect.CredentialServiceAuthenticateMailboxProcedure, err)
+		}
+		for _, a := range access {
+			response.SharedAccess = append(response.SharedAccess, &corev1.SharedMailboxAccess{Address: a.Address, Write: a.Rights.Writes()})
+		}
+	}
+	return connect.NewResponse(response), nil
 }
 
 // CreateCredential creates a key; the full key is in the response once.

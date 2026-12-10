@@ -102,6 +102,22 @@ service InboxService {
   // accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
   // inbox:credential scope.
   rpc RevokeAppPassword(RevokeAppPasswordRequest) returns (RevokeAppPasswordResponse) {}
+  // PutMailboxShare lets a mailbox open another mailbox of the same domain
+  // (a shared mailbox), for reading or for reading and changing its mail,
+  // or changes the rights of an existing grant. The same grant again
+  // succeeds and changes nothing. Both mailboxes must be the organization's
+  // and on the named domain (NOT_FOUND otherwise); a shared mailbox has at
+  // most 50 grants and a mailbox holds at most 50 (QUOTA_EXCEEDED). The
+  // mail server applies it at the next reconcile and the webmail proxy
+  // honors it within 30 seconds. Needs inbox:write.
+  rpc PutMailboxShare(PutMailboxShareRequest) returns (PutMailboxShareResponse) {}
+  // DeleteMailboxShare revokes a grant. NOT_FOUND when the pair has none.
+  // Needs inbox:write.
+  rpc DeleteMailboxShare(DeleteMailboxShareRequest) returns (DeleteMailboxShareResponse) {}
+  // ListMailboxShares lists the grants of a shared mailbox, oldest first.
+  rpc ListMailboxShares(ListMailboxSharesRequest) returns (ListMailboxSharesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
   // export (GDPR export) the mail of a mailbox. The call returns at once
   // with a pending request; poll GetMailboxDataRequest. An erase deletes
@@ -283,6 +299,77 @@ message RevokeAppPasswordRequest {
 message RevokeAppPasswordResponse {
   // The app password with revoke_time set.
   AppPassword app_password = 1;
+}
+
+// MailboxShareRights is what a grantee may do in a shared mailbox. Sending
+// as the shared mailbox is not a right.
+enum MailboxShareRights {
+  // Not set; refused.
+  MAILBOX_SHARE_RIGHTS_UNSPECIFIED = 0;
+  // Read the mail of the shared mailbox.
+  MAILBOX_SHARE_RIGHTS_READ = 1;
+  // Read, and mark, move, copy in and delete mail. Never create, rename or
+  // delete folders, and never send.
+  MAILBOX_SHARE_RIGHTS_READ_WRITE = 2;
+}
+
+// MailboxShare grants one mailbox access to another of the same domain.
+message MailboxShare {
+  // Domain ID ("dom_...") both mailboxes belong to.
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+  // The mailbox that may open it ("mbx_...").
+  string grantee_mailbox_id = 3;
+  // What the grantee may do.
+  MailboxShareRights rights = 4;
+  // When the grant was made or last changed.
+  google.protobuf.Timestamp create_time = 5;
+}
+
+// PutMailboxShareRequest names the grant.
+message PutMailboxShareRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+  // The mailbox that may open it ("mbx_...").
+  string grantee_mailbox_id = 3;
+  // What the grantee may do; must not be UNSPECIFIED.
+  MailboxShareRights rights = 4;
+}
+
+// PutMailboxShareResponse carries the grant.
+message PutMailboxShareResponse {
+  // The grant.
+  MailboxShare share = 1;
+}
+
+// DeleteMailboxShareRequest names the grant to revoke.
+message DeleteMailboxShareRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+  // The grantee ("mbx_...").
+  string grantee_mailbox_id = 3;
+}
+
+// DeleteMailboxShareResponse is empty.
+message DeleteMailboxShareResponse {}
+
+// ListMailboxSharesRequest names a shared mailbox.
+message ListMailboxSharesRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+}
+
+// ListMailboxSharesResponse lists the grants of a shared mailbox.
+message ListMailboxSharesResponse {
+  // The grants, oldest first (at most 50).
+  repeated MailboxShare shares = 1;
 }
 
 // MailboxDataRequestKind is what a request does to the mail of a mailbox.
@@ -715,6 +802,28 @@ message ListDomainMailboxesResponse {
   // mail server as the account's secrets, so a revoked app password
   // disappears from it at the next pass.
   repeated MailboxAppPasswordHashes app_passwords = 3;
+  // The grants of the shared mailboxes of this page (mailboxes without any
+  // are left out). The reconciler gives them to the mail server as folder
+  // access, so a revoked grant disappears from it at the next pass. The
+  // grantees are mailboxes of the same domain, whose addresses the
+  // reconciler knows from the domain's mailboxes.
+  repeated MailboxShareGrants mailbox_shares = 4;
+}
+
+// MailboxShareGrants are the grants of one shared mailbox.
+message MailboxShareGrants {
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 1;
+  // Who may open it.
+  repeated MailboxShareGrant grants = 2;
+}
+
+// MailboxShareGrant is one grantee of a shared mailbox.
+message MailboxShareGrant {
+  // The grantee mailbox ("mbx_...").
+  string grantee_mailbox_id = 1;
+  // What the grantee may do.
+  MailboxShareRights rights = 2;
 }
 
 // MailboxAppPasswordHashes are the hashes of one mailbox's active app
