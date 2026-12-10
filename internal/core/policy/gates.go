@@ -17,9 +17,71 @@ import (
 // sender address, header and envelope) and DomainID (the only domain). It is
 // the credential gate of docs/DELIVERABILITY.md §2, so a binding violation is
 // UNAUTHORIZED_SCOPE on every path, like model.ErrPermissionDenied.
+//
+// A mailbox principal (an app password, SMTP submission by a mail client)
+// may only send as its mailbox or as an alias of the same organization that
+// delivers to the mailbox, in the header and the envelope.
 type BindingGate struct {
-	// Domains loads the bound domain.
+	// Domains loads the bound domain and the domain of a sender alias.
 	Domains DomainReader
+	// Aliases resolves sender aliases; nil allows the mailbox address only.
+	Aliases AliasReader
+}
+
+// mailboxMayUse reports whether a mailbox principal may send as addr.
+func (g BindingGate) mailboxMayUse(ctx context.Context, principal model.Principal, addr string) (bool, error) {
+	if strings.EqualFold(addr, principal.MailboxAddress) {
+		return true, nil
+	}
+	if g.Aliases == nil {
+		return false, nil
+	}
+	local, domainName, ok := model.SplitAddress(strings.ToLower(addr))
+	if !ok {
+		return false, nil
+	}
+	domain, err := g.Domains.GetDomainByName(ctx, principal.OrgID, domainName)
+	if errors.Is(err, model.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, unavailable("sender domain", err)
+	}
+	alias, err := g.Aliases.GetAliasByLocalPart(ctx, principal.OrgID, domain.ID, local)
+	if errors.Is(err, model.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, unavailable("sender alias", err)
+	}
+	for _, target := range alias.Targets {
+		if strings.EqualFold(target, principal.MailboxAddress) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// checkMailboxSender requires a mailbox principal's From and envelope sender
+// to be the mailbox or an alias that delivers to it.
+func (g BindingGate) checkMailboxSender(ctx context.Context, evaluation *Evaluation) error {
+	principal := evaluation.Input.Principal
+	if principal.MailboxAddress == "" {
+		return nil
+	}
+	for _, addr := range []string{evaluation.Input.From, evaluation.Input.EnvelopeFrom} {
+		if addr == "" {
+			continue
+		}
+		allowed, err := g.mailboxMayUse(ctx, principal, addr)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return reject(reason.UnauthorizedScope, "a mailbox may only send from its own address or an alias that delivers to it")
+		}
+	}
+	return nil
 }
 
 // Name implements Gate.
@@ -34,6 +96,9 @@ func (g BindingGate) Check(ctx context.Context, evaluation *Evaluation) error {
 			(evaluation.Input.EnvelopeFrom != "" && !strings.EqualFold(allowed, evaluation.Input.EnvelopeFrom)) {
 			return reject(reason.UnauthorizedScope, "this key may only send from its allowed sender address")
 		}
+	}
+	if err := g.checkMailboxSender(ctx, evaluation); err != nil {
+		return err
 	}
 	if principal.DomainID == "" {
 		return nil

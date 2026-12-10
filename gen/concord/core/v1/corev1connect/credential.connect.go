@@ -36,6 +36,9 @@ const (
 	// CredentialServiceAuthenticateProcedure is the fully-qualified name of the CredentialService's
 	// Authenticate RPC.
 	CredentialServiceAuthenticateProcedure = "/concord.core.v1.CredentialService/Authenticate"
+	// CredentialServiceAuthenticateMailboxProcedure is the fully-qualified name of the
+	// CredentialService's AuthenticateMailbox RPC.
+	CredentialServiceAuthenticateMailboxProcedure = "/concord.core.v1.CredentialService/AuthenticateMailbox"
 	// CredentialServiceCreateCredentialProcedure is the fully-qualified name of the CredentialService's
 	// CreateCredential RPC.
 	CredentialServiceCreateCredentialProcedure = "/concord.core.v1.CredentialService/CreateCredential"
@@ -53,7 +56,16 @@ type CredentialServiceClient interface {
 	// "authorization: Bearer <key>" header into a Principal. SMTP adapters
 	// rebuild the key as "<username>_<password>" from AUTH PLAIN.
 	// Errors: UNAUTHENTICATED for missing, malformed, unknown or revoked keys.
+	// Errors also include UNAUTHENTICATED for a mailbox app password: use
+	// AuthenticateMailbox.
 	Authenticate(context.Context, *connect.Request[v1.AuthenticateRequest]) (*connect.Response[v1.AuthenticateResponse], error)
+	// AuthenticateMailbox resolves the mailbox bearer token
+	// ("concord_mbx_<app password>_<address>") that concord-smtp builds for a
+	// mail client's AUTH into a Principal of kind MAILBOX. It is the only RPC,
+	// with SubmitMessage, that accepts such a token; every other RPC answers
+	// UNAUTHENTICATED, as for an unknown key. Errors: UNAUTHENTICATED for
+	// anything but a valid, active app password.
+	AuthenticateMailbox(context.Context, *connect.Request[v1.AuthenticateMailboxRequest]) (*connect.Response[v1.AuthenticateMailboxResponse], error)
 	// CreateCredential creates a key for the caller's organization. The full
 	// key is returned exactly once, in CreateCredentialResponse.secret.
 	CreateCredential(context.Context, *connect.Request[v1.CreateCredentialRequest]) (*connect.Response[v1.CreateCredentialResponse], error)
@@ -82,6 +94,12 @@ func NewCredentialServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(credentialServiceMethods.ByName("Authenticate")),
 			connect.WithClientOptions(opts...),
 		),
+		authenticateMailbox: connect.NewClient[v1.AuthenticateMailboxRequest, v1.AuthenticateMailboxResponse](
+			httpClient,
+			baseURL+CredentialServiceAuthenticateMailboxProcedure,
+			connect.WithSchema(credentialServiceMethods.ByName("AuthenticateMailbox")),
+			connect.WithClientOptions(opts...),
+		),
 		createCredential: connect.NewClient[v1.CreateCredentialRequest, v1.CreateCredentialResponse](
 			httpClient,
 			baseURL+CredentialServiceCreateCredentialProcedure,
@@ -105,15 +123,21 @@ func NewCredentialServiceClient(httpClient connect.HTTPClient, baseURL string, o
 
 // credentialServiceClient implements CredentialServiceClient.
 type credentialServiceClient struct {
-	authenticate     *connect.Client[v1.AuthenticateRequest, v1.AuthenticateResponse]
-	createCredential *connect.Client[v1.CreateCredentialRequest, v1.CreateCredentialResponse]
-	revokeCredential *connect.Client[v1.RevokeCredentialRequest, v1.RevokeCredentialResponse]
-	listCredentials  *connect.Client[v1.ListCredentialsRequest, v1.ListCredentialsResponse]
+	authenticate        *connect.Client[v1.AuthenticateRequest, v1.AuthenticateResponse]
+	authenticateMailbox *connect.Client[v1.AuthenticateMailboxRequest, v1.AuthenticateMailboxResponse]
+	createCredential    *connect.Client[v1.CreateCredentialRequest, v1.CreateCredentialResponse]
+	revokeCredential    *connect.Client[v1.RevokeCredentialRequest, v1.RevokeCredentialResponse]
+	listCredentials     *connect.Client[v1.ListCredentialsRequest, v1.ListCredentialsResponse]
 }
 
 // Authenticate calls concord.core.v1.CredentialService.Authenticate.
 func (c *credentialServiceClient) Authenticate(ctx context.Context, req *connect.Request[v1.AuthenticateRequest]) (*connect.Response[v1.AuthenticateResponse], error) {
 	return c.authenticate.CallUnary(ctx, req)
+}
+
+// AuthenticateMailbox calls concord.core.v1.CredentialService.AuthenticateMailbox.
+func (c *credentialServiceClient) AuthenticateMailbox(ctx context.Context, req *connect.Request[v1.AuthenticateMailboxRequest]) (*connect.Response[v1.AuthenticateMailboxResponse], error) {
+	return c.authenticateMailbox.CallUnary(ctx, req)
 }
 
 // CreateCredential calls concord.core.v1.CredentialService.CreateCredential.
@@ -137,7 +161,16 @@ type CredentialServiceHandler interface {
 	// "authorization: Bearer <key>" header into a Principal. SMTP adapters
 	// rebuild the key as "<username>_<password>" from AUTH PLAIN.
 	// Errors: UNAUTHENTICATED for missing, malformed, unknown or revoked keys.
+	// Errors also include UNAUTHENTICATED for a mailbox app password: use
+	// AuthenticateMailbox.
 	Authenticate(context.Context, *connect.Request[v1.AuthenticateRequest]) (*connect.Response[v1.AuthenticateResponse], error)
+	// AuthenticateMailbox resolves the mailbox bearer token
+	// ("concord_mbx_<app password>_<address>") that concord-smtp builds for a
+	// mail client's AUTH into a Principal of kind MAILBOX. It is the only RPC,
+	// with SubmitMessage, that accepts such a token; every other RPC answers
+	// UNAUTHENTICATED, as for an unknown key. Errors: UNAUTHENTICATED for
+	// anything but a valid, active app password.
+	AuthenticateMailbox(context.Context, *connect.Request[v1.AuthenticateMailboxRequest]) (*connect.Response[v1.AuthenticateMailboxResponse], error)
 	// CreateCredential creates a key for the caller's organization. The full
 	// key is returned exactly once, in CreateCredentialResponse.secret.
 	CreateCredential(context.Context, *connect.Request[v1.CreateCredentialRequest]) (*connect.Response[v1.CreateCredentialResponse], error)
@@ -162,6 +195,12 @@ func NewCredentialServiceHandler(svc CredentialServiceHandler, opts ...connect.H
 		connect.WithSchema(credentialServiceMethods.ByName("Authenticate")),
 		connect.WithHandlerOptions(opts...),
 	)
+	credentialServiceAuthenticateMailboxHandler := connect.NewUnaryHandler(
+		CredentialServiceAuthenticateMailboxProcedure,
+		svc.AuthenticateMailbox,
+		connect.WithSchema(credentialServiceMethods.ByName("AuthenticateMailbox")),
+		connect.WithHandlerOptions(opts...),
+	)
 	credentialServiceCreateCredentialHandler := connect.NewUnaryHandler(
 		CredentialServiceCreateCredentialProcedure,
 		svc.CreateCredential,
@@ -184,6 +223,8 @@ func NewCredentialServiceHandler(svc CredentialServiceHandler, opts ...connect.H
 		switch r.URL.Path {
 		case CredentialServiceAuthenticateProcedure:
 			credentialServiceAuthenticateHandler.ServeHTTP(w, r)
+		case CredentialServiceAuthenticateMailboxProcedure:
+			credentialServiceAuthenticateMailboxHandler.ServeHTTP(w, r)
 		case CredentialServiceCreateCredentialProcedure:
 			credentialServiceCreateCredentialHandler.ServeHTTP(w, r)
 		case CredentialServiceRevokeCredentialProcedure:
@@ -201,6 +242,10 @@ type UnimplementedCredentialServiceHandler struct{}
 
 func (UnimplementedCredentialServiceHandler) Authenticate(context.Context, *connect.Request[v1.AuthenticateRequest]) (*connect.Response[v1.AuthenticateResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.CredentialService.Authenticate is not implemented"))
+}
+
+func (UnimplementedCredentialServiceHandler) AuthenticateMailbox(context.Context, *connect.Request[v1.AuthenticateMailboxRequest]) (*connect.Response[v1.AuthenticateMailboxResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.CredentialService.AuthenticateMailbox is not implemented"))
 }
 
 func (UnimplementedCredentialServiceHandler) CreateCredential(context.Context, *connect.Request[v1.CreateCredentialRequest]) (*connect.Response[v1.CreateCredentialResponse], error) {

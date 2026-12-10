@@ -25,6 +25,7 @@ import (
 // the server uses.
 type CredentialAuthenticator interface {
 	Authenticate(ctx context.Context, req *connect.Request[corev1.AuthenticateRequest]) (*connect.Response[corev1.AuthenticateResponse], error)
+	AuthenticateMailbox(ctx context.Context, req *connect.Request[corev1.AuthenticateMailboxRequest]) (*connect.Response[corev1.AuthenticateMailboxResponse], error)
 }
 
 // maxAddressLen is the RFC 5321 path limit.
@@ -140,7 +141,9 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 }
 
 // authenticate rebuilds the key from username and password and resolves it
-// through the core. Only smtp keys are accepted.
+// through the core. Two kinds of login are accepted: an smtp key
+// (concord_smtp_<keyid> and its secret) and a mailbox address with one of
+// its app passwords (docs/SMTP.md, "Mail clients").
 //
 // The attempt is counted against the client address before the core is
 // asked (Lockout.Reserve), so parallel connections cannot exceed the
@@ -151,16 +154,16 @@ func (s *session) authenticate(username, password string) error {
 		s.srv.metrics.auth("locked")
 		return errAuthLocked
 	}
-	key, p, err := s.resolve(username, password)
+	key, principal, err := s.resolve(username, password)
 	switch {
 	case errors.Is(err, errAuthTempFail):
 		s.srv.lockout.Release(s.clientIP)
 		return err
 	case err != nil:
-		return s.authFailed(p)
+		return s.authFailed(principal)
 	}
 	s.srv.lockout.Release(s.clientIP)
-	id := p.GetCredentialId()
+	id := principalID(principal)
 	if !s.srv.keyConns.acquire(id) {
 		s.srv.metrics.auth("key_busy")
 		return errKeyBusy
@@ -175,7 +178,7 @@ func (s *session) authenticate(username, password string) error {
 		s.tracked.setAuthenticated(true)
 	}
 	s.srv.metrics.auth("success")
-	s.srv.log.Debug("smtp auth succeeded", "credential_id", id)
+	s.srv.log.Debug("smtp auth succeeded", logIdentity(principal)...)
 	return nil
 }
 
@@ -183,18 +186,25 @@ func (s *session) authenticate(username, password string) error {
 // returns errAuthInvalid (with the principal when the core knew the key), a
 // core failure errAuthTempFail.
 func (s *session) resolve(username, password string) (string, *corev1.Principal, error) {
-	if kind, _, err := authn.ParsePrefix(username); err != nil || kind != authn.KindSMTP {
-		return "", nil, errAuthInvalid
-	}
-	key := username + "_" + password
-	if _, err := authn.Parse(key); err != nil {
-		return "", nil, errAuthInvalid
+	var key string
+	mailbox := strings.Contains(username, "@")
+	if mailbox {
+		if len(username) > maxAddressLen || !authn.ValidAppPassword(password) {
+			return "", nil, errAuthInvalid
+		}
+		key = authn.MailboxBearer(username, password)
+	} else {
+		if kind, _, err := authn.ParsePrefix(username); err != nil || kind != authn.KindSMTP {
+			return "", nil, errAuthInvalid
+		}
+		key = username + "_" + password
+		if _, err := authn.Parse(key); err != nil {
+			return "", nil, errAuthInvalid
+		}
 	}
 	ctx, cancel := context.WithTimeout(s.srv.baseCtx, s.srv.opts.AuthTimeout)
 	defer cancel()
-	req := connect.NewRequest(&corev1.AuthenticateRequest{})
-	authn.SetBearerToken(req.Header(), key)
-	resp, err := s.srv.creds.Authenticate(ctx, req)
+	principal, err := s.authenticateKey(ctx, key, mailbox)
 	if err != nil {
 		if r, _, ok := reason.FromError(err); ok && r == reason.Unauthenticated {
 			return "", nil, errAuthInvalid
@@ -203,11 +213,55 @@ func (s *session) resolve(username, password string) (string, *corev1.Principal,
 		s.srv.log.Warn("smtp auth: core unavailable", "reason", errorReply(err).Code)
 		return "", nil, errAuthTempFail
 	}
-	p := resp.Msg.GetPrincipal()
-	if p.GetKind() != corev1.CredentialKind_CREDENTIAL_KIND_SMTP || p.GetOrgId() == "" || p.GetCredentialId() == "" {
-		return "", p, errAuthInvalid
+	wantKind := corev1.CredentialKind_CREDENTIAL_KIND_SMTP
+	if mailbox {
+		wantKind = corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX
 	}
-	return key, p, nil
+	if principal.GetKind() != wantKind || principal.GetOrgId() == "" || principalID(principal) == "" {
+		return "", principal, errAuthInvalid
+	}
+	return key, principal, nil
+}
+
+// authenticateKey asks the core for the principal of key. A mailbox login
+// uses AuthenticateMailbox, the only authentication RPC that accepts an app
+// password.
+func (s *session) authenticateKey(ctx context.Context, key string, mailbox bool) (*corev1.Principal, error) {
+	if mailbox {
+		req := connect.NewRequest(&corev1.AuthenticateMailboxRequest{})
+		authn.SetBearerToken(req.Header(), key)
+		resp, err := s.srv.creds.AuthenticateMailbox(ctx, req)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // classified by the caller with reason.FromError
+		}
+		return resp.Msg.GetPrincipal(), nil
+	}
+	req := connect.NewRequest(&corev1.AuthenticateRequest{})
+	authn.SetBearerToken(req.Header(), key)
+	resp, err := s.srv.creds.Authenticate(ctx, req)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // classified by the caller with reason.FromError
+	}
+	return resp.Msg.GetPrincipal(), nil
+}
+
+// logIdentity is what a log line says about the caller: the ID of a key (an
+// identifier, not a secret) or, for a mailbox login, only its kind. App
+// password IDs and mailbox addresses are never logged.
+func logIdentity(p *corev1.Principal) []any {
+	if id := p.GetCredentialId(); id != "" {
+		return []any{"credential_id", id}
+	}
+	return []any{"principal_kind", "mailbox"}
+}
+
+// principalID is what holds a per-key connection slot: the smtp key of the
+// principal, or the app password of a mailbox login.
+func principalID(p *corev1.Principal) string {
+	if id := p.GetCredentialId(); id != "" {
+		return id
+	}
+	return p.GetAppPasswordId()
 }
 
 // authFailed reports a failed attempt (already counted by Reserve) and
@@ -215,7 +269,7 @@ func (s *session) resolve(username, password string) (string, *corev1.Principal,
 func (s *session) authFailed(p *corev1.Principal) error {
 	s.srv.metrics.auth("failure")
 	if p != nil {
-		s.srv.log.Info("smtp auth refused: not an smtp key", "credential_id", p.GetCredentialId())
+		s.srv.log.Info("smtp auth refused: not an smtp key", logIdentity(p)...)
 	}
 	if s.srv.lockout.Locked(s.clientIP) {
 		s.srv.log.Warn("smtp auth lockout engaged")

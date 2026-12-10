@@ -99,10 +99,25 @@ func (f *fakeCore) Authenticate(_ context.Context, req *connect.Request[corev1.A
 		return nil, f.authErr
 	}
 	p, ok := f.principals[key]
-	if err != nil || !ok {
+	if err != nil || !ok || p.GetKind() == corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX {
 		return nil, reason.Errorf(reason.Unauthenticated, "")
 	}
 	return connect.NewResponse(&corev1.AuthenticateResponse{Principal: p}), nil
+}
+
+// AuthenticateMailbox resolves mailbox bearers like the core: a key of any
+// other kind is unauthenticated here, and a mailbox bearer is unauthenticated
+// in Authenticate.
+func (f *fakeCore) AuthenticateMailbox(_ context.Context, req *connect.Request[corev1.AuthenticateMailboxRequest]) (*connect.Response[corev1.AuthenticateMailboxResponse], error) {
+	key, err := authn.BearerToken(req.Header())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.authCalls++
+	p, ok := f.principals[key]
+	if err != nil || !ok || p.GetKind() != corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX {
+		return nil, reason.Errorf(reason.Unauthenticated, "")
+	}
+	return connect.NewResponse(&corev1.AuthenticateMailboxResponse{Principal: p}), nil
 }
 
 func (f *fakeCore) SubmitMessage(_ context.Context, stream *connect.ClientStream[corev1.SubmitMessageRequest]) (*connect.Response[corev1.SubmitMessageResponse], error) {

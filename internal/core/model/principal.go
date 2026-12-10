@@ -48,6 +48,11 @@ const (
 	// ScopeInboxWrite allows enabling inbound mail and creating, changing
 	// and deleting mailboxes, aliases and inbound routes.
 	ScopeInboxWrite Scope = "inbox:write"
+	// ScopeInboxCredential allows creating and revoking mailbox app
+	// passwords, the credentials of IMAP, POP3 and SMTP mail clients. It is
+	// separate from inbox:write because an app password opens the mailbox's
+	// mail, which inbox:write alone never can.
+	ScopeInboxCredential Scope = "inbox:credential" //nolint:gosec // G101: a scope name, not a credential
 )
 
 var allScopes = []Scope{
@@ -55,7 +60,7 @@ var allScopes = []Scope{
 	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeUsageRead,
-	ScopeInboxRead, ScopeInboxWrite,
+	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential,
 }
 
 // AllScopes returns every known scope (a copy).
@@ -107,6 +112,14 @@ type Principal struct {
 	GrantID OAuthGrantID
 	// UserID is the user who consented to the OAuth grant (OAuth only).
 	UserID UserID
+	// AppPasswordID is set instead of CredentialID when a mailbox app
+	// password authenticated the call (SMTP submission by a mail client).
+	AppPasswordID AppPasswordID
+	// MailboxID and MailboxAddress name the mailbox of an app password
+	// principal, which may only send as that mailbox or as an alias of the
+	// same organization that targets it.
+	MailboxID      MailboxID
+	MailboxAddress string
 }
 
 // ActorID identifies what authenticated the call, for the audit log, the
@@ -116,6 +129,9 @@ type Principal struct {
 func (p Principal) ActorID() string {
 	if p.GrantID != "" {
 		return string(p.GrantID)
+	}
+	if p.AppPasswordID != "" {
+		return string(p.AppPasswordID)
 	}
 	return string(p.CredentialID)
 }

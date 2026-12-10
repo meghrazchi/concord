@@ -78,6 +78,15 @@ const (
 	InboxServiceDeleteInboundRouteProcedure = "/concord.core.v1.InboxService/DeleteInboundRoute"
 	// InboxServiceSearchMailProcedure is the fully-qualified name of the InboxService's SearchMail RPC.
 	InboxServiceSearchMailProcedure = "/concord.core.v1.InboxService/SearchMail"
+	// InboxServiceCreateAppPasswordProcedure is the fully-qualified name of the InboxService's
+	// CreateAppPassword RPC.
+	InboxServiceCreateAppPasswordProcedure = "/concord.core.v1.InboxService/CreateAppPassword"
+	// InboxServiceListAppPasswordsProcedure is the fully-qualified name of the InboxService's
+	// ListAppPasswords RPC.
+	InboxServiceListAppPasswordsProcedure = "/concord.core.v1.InboxService/ListAppPasswords"
+	// InboxServiceRevokeAppPasswordProcedure is the fully-qualified name of the InboxService's
+	// RevokeAppPassword RPC.
+	InboxServiceRevokeAppPasswordProcedure = "/concord.core.v1.InboxService/RevokeAppPassword"
 	// InboxSyncServiceListInboundDomainsProcedure is the fully-qualified name of the InboxSyncService's
 	// ListInboundDomains RPC.
 	InboxSyncServiceListInboundDomainsProcedure = "/concord.core.v1.InboxSyncService/ListInboundDomains"
@@ -148,6 +157,20 @@ type InboxServiceClient interface {
 	// relevance for free text) and never include message bodies.
 	// UNAVAILABLE when the search backend is down (retry later).
 	SearchMail(context.Context, *connect.Request[v1.SearchMailRequest]) (*connect.Response[v1.SearchMailResponse], error)
+	// CreateAppPassword creates an app password of a mailbox: a per-device
+	// secret for IMAP, POP3 and SMTP mail clients (the account password and
+	// passkeys are for the console and webmail only). The secret is returned
+	// exactly once (and in idempotent replays of the same request); only its
+	// Argon2id hash is stored. A mailbox has at most 20 active app passwords
+	// (QUOTA_EXCEEDED). Needs the inbox:credential scope.
+	CreateAppPassword(context.Context, *connect.Request[v1.CreateAppPasswordRequest]) (*connect.Response[v1.CreateAppPasswordResponse], error)
+	// ListAppPasswords lists a mailbox's app passwords, revoked ones
+	// included, newest first. It never returns secrets.
+	ListAppPasswords(context.Context, *connect.Request[v1.ListAppPasswordsRequest]) (*connect.Response[v1.ListAppPasswordsResponse], error)
+	// RevokeAppPassword revokes one app password. The mail server stops
+	// accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
+	// inbox:credential scope.
+	RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error)
 }
 
 // NewInboxServiceClient constructs a client for the concord.core.v1.InboxService service. By
@@ -258,6 +281,25 @@ func NewInboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		createAppPassword: connect.NewClient[v1.CreateAppPasswordRequest, v1.CreateAppPasswordResponse](
+			httpClient,
+			baseURL+InboxServiceCreateAppPasswordProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("CreateAppPassword")),
+			connect.WithClientOptions(opts...),
+		),
+		listAppPasswords: connect.NewClient[v1.ListAppPasswordsRequest, v1.ListAppPasswordsResponse](
+			httpClient,
+			baseURL+InboxServiceListAppPasswordsProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("ListAppPasswords")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		revokeAppPassword: connect.NewClient[v1.RevokeAppPasswordRequest, v1.RevokeAppPasswordResponse](
+			httpClient,
+			baseURL+InboxServiceRevokeAppPasswordProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("RevokeAppPassword")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -278,6 +320,9 @@ type inboxServiceClient struct {
 	listInboundRoutes     *connect.Client[v1.ListInboundRoutesRequest, v1.ListInboundRoutesResponse]
 	deleteInboundRoute    *connect.Client[v1.DeleteInboundRouteRequest, v1.DeleteInboundRouteResponse]
 	searchMail            *connect.Client[v1.SearchMailRequest, v1.SearchMailResponse]
+	createAppPassword     *connect.Client[v1.CreateAppPasswordRequest, v1.CreateAppPasswordResponse]
+	listAppPasswords      *connect.Client[v1.ListAppPasswordsRequest, v1.ListAppPasswordsResponse]
+	revokeAppPassword     *connect.Client[v1.RevokeAppPasswordRequest, v1.RevokeAppPasswordResponse]
 }
 
 // GetInboundSettings calls concord.core.v1.InboxService.GetInboundSettings.
@@ -355,6 +400,21 @@ func (c *inboxServiceClient) SearchMail(ctx context.Context, req *connect.Reques
 	return c.searchMail.CallUnary(ctx, req)
 }
 
+// CreateAppPassword calls concord.core.v1.InboxService.CreateAppPassword.
+func (c *inboxServiceClient) CreateAppPassword(ctx context.Context, req *connect.Request[v1.CreateAppPasswordRequest]) (*connect.Response[v1.CreateAppPasswordResponse], error) {
+	return c.createAppPassword.CallUnary(ctx, req)
+}
+
+// ListAppPasswords calls concord.core.v1.InboxService.ListAppPasswords.
+func (c *inboxServiceClient) ListAppPasswords(ctx context.Context, req *connect.Request[v1.ListAppPasswordsRequest]) (*connect.Response[v1.ListAppPasswordsResponse], error) {
+	return c.listAppPasswords.CallUnary(ctx, req)
+}
+
+// RevokeAppPassword calls concord.core.v1.InboxService.RevokeAppPassword.
+func (c *inboxServiceClient) RevokeAppPassword(ctx context.Context, req *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error) {
+	return c.revokeAppPassword.CallUnary(ctx, req)
+}
+
 // InboxServiceHandler is an implementation of the concord.core.v1.InboxService service.
 type InboxServiceHandler interface {
 	// GetInboundSettings returns whether a domain receives mail.
@@ -408,6 +468,20 @@ type InboxServiceHandler interface {
 	// relevance for free text) and never include message bodies.
 	// UNAVAILABLE when the search backend is down (retry later).
 	SearchMail(context.Context, *connect.Request[v1.SearchMailRequest]) (*connect.Response[v1.SearchMailResponse], error)
+	// CreateAppPassword creates an app password of a mailbox: a per-device
+	// secret for IMAP, POP3 and SMTP mail clients (the account password and
+	// passkeys are for the console and webmail only). The secret is returned
+	// exactly once (and in idempotent replays of the same request); only its
+	// Argon2id hash is stored. A mailbox has at most 20 active app passwords
+	// (QUOTA_EXCEEDED). Needs the inbox:credential scope.
+	CreateAppPassword(context.Context, *connect.Request[v1.CreateAppPasswordRequest]) (*connect.Response[v1.CreateAppPasswordResponse], error)
+	// ListAppPasswords lists a mailbox's app passwords, revoked ones
+	// included, newest first. It never returns secrets.
+	ListAppPasswords(context.Context, *connect.Request[v1.ListAppPasswordsRequest]) (*connect.Response[v1.ListAppPasswordsResponse], error)
+	// RevokeAppPassword revokes one app password. The mail server stops
+	// accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
+	// inbox:credential scope.
+	RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error)
 }
 
 // NewInboxServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -514,6 +588,25 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	inboxServiceCreateAppPasswordHandler := connect.NewUnaryHandler(
+		InboxServiceCreateAppPasswordProcedure,
+		svc.CreateAppPassword,
+		connect.WithSchema(inboxServiceMethods.ByName("CreateAppPassword")),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceListAppPasswordsHandler := connect.NewUnaryHandler(
+		InboxServiceListAppPasswordsProcedure,
+		svc.ListAppPasswords,
+		connect.WithSchema(inboxServiceMethods.ByName("ListAppPasswords")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceRevokeAppPasswordHandler := connect.NewUnaryHandler(
+		InboxServiceRevokeAppPasswordProcedure,
+		svc.RevokeAppPassword,
+		connect.WithSchema(inboxServiceMethods.ByName("RevokeAppPassword")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.InboxService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case InboxServiceGetInboundSettingsProcedure:
@@ -546,6 +639,12 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 			inboxServiceDeleteInboundRouteHandler.ServeHTTP(w, r)
 		case InboxServiceSearchMailProcedure:
 			inboxServiceSearchMailHandler.ServeHTTP(w, r)
+		case InboxServiceCreateAppPasswordProcedure:
+			inboxServiceCreateAppPasswordHandler.ServeHTTP(w, r)
+		case InboxServiceListAppPasswordsProcedure:
+			inboxServiceListAppPasswordsHandler.ServeHTTP(w, r)
+		case InboxServiceRevokeAppPasswordProcedure:
+			inboxServiceRevokeAppPasswordHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -613,6 +712,18 @@ func (UnimplementedInboxServiceHandler) DeleteInboundRoute(context.Context, *con
 
 func (UnimplementedInboxServiceHandler) SearchMail(context.Context, *connect.Request[v1.SearchMailRequest]) (*connect.Response[v1.SearchMailResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.SearchMail is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) CreateAppPassword(context.Context, *connect.Request[v1.CreateAppPasswordRequest]) (*connect.Response[v1.CreateAppPasswordResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.CreateAppPassword is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) ListAppPasswords(context.Context, *connect.Request[v1.ListAppPasswordsRequest]) (*connect.Response[v1.ListAppPasswordsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.ListAppPasswords is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.RevokeAppPassword is not implemented"))
 }
 
 // InboxSyncServiceClient is a client for the concord.core.v1.InboxSyncService service.

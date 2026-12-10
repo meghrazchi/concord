@@ -109,6 +109,13 @@ type DomainReader interface {
 	ListDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DNSCheck, error)
 }
 
+// AliasReader looks up aliases (ports.InboxStore).
+type AliasReader interface {
+	// GetAliasByLocalPart returns the alias of a domain with a canonical
+	// local part. Errors: model.ErrNotFound.
+	GetAliasByLocalPart(ctx context.Context, orgID model.OrgID, domainID model.DomainID, localPart string) (model.Alias, error)
+}
+
 // SuppressionFinder looks up suppressions (ports.SuppressionStore).
 type SuppressionFinder interface {
 	// FindSuppressions returns the blocking entry of each suppressed address.
@@ -124,6 +131,10 @@ type Deps struct {
 	Domains DomainReader
 	// Suppressions checks recipients.
 	Suppressions SuppressionFinder
+	// Aliases resolves the aliases a mailbox principal may send as
+	// (ports.InboxStore); optional: without it such a principal may only
+	// send as its own address.
+	Aliases AliasReader
 	// Limiter enforces rates and quotas.
 	Limiter ports.RateLimiter
 	// Scanner scans the message content.
@@ -309,7 +320,7 @@ func New(deps Deps, cfg Config, clk ports.Clock) (*Engine, error) {
 		return nil, err
 	}
 	return &Engine{orgs: deps.Organizations, clock: clk, rejected: rejected, recipient: recipient, warnings: warnings, content: cont, gates: []Gate{
-		BindingGate{Domains: deps.Domains},
+		BindingGate{Domains: deps.Domains, Aliases: deps.Aliases},
 		DomainGate{Domains: deps.Domains},
 		AlignmentGate{},
 		ScopeGate{},

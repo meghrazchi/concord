@@ -18,7 +18,7 @@ Authorization: Bearer concord_live_8f92a1…
 | `concord_mcp_` | MCP and tool calling only | Yes, within its budget |
 | `concord_oat_` | OAuth 2.1 access token of an MCP client, for `/mcp` only ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)); 1 h, bound to the MCP resource | Yes, within its grant's budget |
 
-- A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, …), an optional domain binding, and an optional `allowed_from` address.
+- A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, `inbox:credential`, …), an optional domain binding, and an optional `allowed_from` address.
 - The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect in under a second.
 - The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
 - `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
@@ -144,6 +144,9 @@ A verified domain can receive mail. Mailboxes, aliases and routes live under the
 | `GET /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:read` | One mailbox |
 | `PATCH /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | Any of `quota_bytes`, `active`, `owner_user_id` (`""` clears the owner); only the fields you send change |
 | `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | `204`; deletes the mailbox and its stored mail ([INBOX.md §9](./INBOX.md#9-retention-and-deletion)) |
+| `POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` | `inbox:credential` | `{"label":"Pixel 9"}` (1 to 64 characters). `201` with `{"app_password":{...},"secret":"..."}`; the secret is shown once (a retry with the same `Idempotency-Key` returns it again). `429 QUOTA_EXCEEDED` at 20 active passwords ([INBOX.md §3](./INBOX.md#app-passwords)) |
+| `GET /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` | `inbox:read` | List app passwords, newest first (`limit`, `cursor`); never a secret or hash |
+| `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id}` | `inbox:credential` | Revokes it; returns the app password with `revoked_at`. Revoking twice is not an error |
 | `POST /v1/domains/{id}/aliases` | `inbox:write` | `{"local_part":"sales","targets":["ana@acme.com"]}`; 1 to 20 targets, each a mailbox of your organization. `local_part` `"*"` is the domain's catch-all. `201` |
 | `GET /v1/domains/{id}/aliases` | `inbox:read` | List aliases, newest first (`limit`, `cursor`) |
 | `DELETE /v1/domains/{id}/aliases/{alias_id}` | `inbox:write` | `204` |

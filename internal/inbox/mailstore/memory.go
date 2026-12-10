@@ -76,27 +76,29 @@ func (m *Memory) List(ctx context.Context) ([]Principal, error) {
 		return nil, err
 	}
 	out := make([]Principal, 0, len(m.managed))
-	for _, p := range m.managed {
-		out = append(out, clone(p))
+	for key := range m.managed {
+		listed := clone(m.managed[key])
+		listed.Secrets = nil // like the server: only the digest comes back
+		out = append(out, listed)
 	}
 	slices.SortFunc(out, func(a, b Principal) int { return strings.Compare(string(a.Kind)+a.Name, string(b.Kind)+b.Name) })
 	return out, nil
 }
 
 func clone(p Principal) Principal {
-	p.Emails, p.Members = slices.Clone(p.Emails), slices.Clone(p.Members)
+	p.Emails, p.Members, p.Secrets = slices.Clone(p.Emails), slices.Clone(p.Members), slices.Clone(p.Secrets)
 	return p
 }
 
 // taken reports whether an address of p belongs to another principal.
 func (m *Memory) taken(p *Principal) bool {
 	for _, set := range []map[Key]Principal{m.managed, keyed(m.unmanaged)} {
-		for k, o := range set {
-			if k.Name == p.Name {
+		for key := range set {
+			if key.Name == p.Name {
 				continue
 			}
 			for _, e := range p.Emails {
-				if slices.Contains(o.Emails, e) {
+				if slices.Contains(set[key].Emails, e) {
 					return true
 				}
 			}
@@ -107,8 +109,9 @@ func (m *Memory) taken(p *Principal) bool {
 
 func keyed(in map[string]Principal) map[Key]Principal {
 	out := make(map[Key]Principal, len(in))
-	for _, p := range in {
-		out[p.Key()] = p
+	for name := range in {
+		principal := in[name]
+		out[principal.Key()] = principal
 	}
 	return out
 }

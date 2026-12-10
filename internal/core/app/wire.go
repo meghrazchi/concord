@@ -249,7 +249,7 @@ func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationE
 	parts.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
 		Limiter: parts.limiter, Scanner: drivers.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: drivers.Meter,
-		ContentScorer: drivers.ContentScorer,
+		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 		PlatformUnsubscribe: parts.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,

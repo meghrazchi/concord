@@ -13,6 +13,16 @@
 // mailstore.Marker; List skips every other principal. An account's login
 // is its "user" role: an account without it receives no logins.
 //
+// An account's "secrets" are its app password verifiers, each
+// "$app$<name>$<PHC hash>": Stalwart 0.11 verifies a login password against
+// the hash after the second "$" ($argon2, $pbkdf2, $scrypt, bcrypt and
+// crypt schemes), and a secret with that prefix is an app password, which
+// needs no second factor. The API does not return secrets in listings, so
+// the driver keeps a digest of the set in the description
+// (mailstore.Marker + ref + " secrets=" + digest) and sets the secrets
+// whenever it updates the account. Concord owns the whole list of a managed
+// account's secrets.
+//
 // Every request has a deadline and a bounded response; server response
 // text never reaches errors or logs (it can echo addresses).
 package stalwart
@@ -158,14 +168,39 @@ type listedPrincipal struct {
 	Roles       stringOrList `json:"roles"`
 }
 
+// secretsMark separates the reference of a description from the digest of
+// the account's secrets.
+const secretsMark = " secrets="
+
+// describe returns the description of principal: the marker, its reference
+// and, when it has secrets, their digest.
+func describe(principal *mailstore.Principal) string {
+	d := mailstore.Marker + principal.Ref
+	if principal.SecretsDigest != "" {
+		d += secretsMark + principal.SecretsDigest
+	}
+	return d
+}
+
+// parseDescription splits a managed description into reference and secrets
+// digest; managed is false for a description that is not Concord's.
+func parseDescription(description string) (ref, digest string, managed bool) {
+	rest, managed := strings.CutPrefix(description, mailstore.Marker)
+	if !managed {
+		return "", "", false
+	}
+	ref, digest, _ = strings.Cut(rest, secretsMark)
+	return ref, digest, true
+}
+
 func (l *listedPrincipal) toModel() (mailstore.Principal, bool) {
-	ref, managed := strings.CutPrefix(l.Description, mailstore.Marker)
+	ref, digest, managed := parseDescription(l.Description)
 	kind, known := kindOf(l.Type)
 	if !managed || !known {
 		return mailstore.Principal{}, false
 	}
 	p := mailstore.Principal{
-		Kind: kind, Name: l.Name, Ref: ref, Emails: l.Emails, Members: l.Members,
+		Kind: kind, Name: l.Name, Ref: ref, Emails: l.Emails, Members: l.Members, SecretsDigest: digest,
 		Login: kind == mailstore.KindAccount && slices.Contains(l.Roles, userRole),
 	}
 	if kind == mailstore.KindAccount {
@@ -177,12 +212,13 @@ func (l *listedPrincipal) toModel() (mailstore.Principal, bool) {
 
 func toJSON(principal *mailstore.Principal) principalJSON {
 	out := principalJSON{
-		Type: kindTypes[principal.Kind], Name: principal.Name, Description: mailstore.Marker + principal.Ref,
+		Type: kindTypes[principal.Kind], Name: principal.Name, Description: describe(principal),
 		Emails: nonNil(principal.Emails), Members: []string{}, Roles: []string{},
 	}
 	switch principal.Kind {
 	case mailstore.KindAccount:
 		out.Quota = principal.QuotaBytes
+		out.Secrets = nonNil(principal.Secrets)
 		if principal.Login {
 			out.Roles = []string{userRole}
 		}
@@ -252,7 +288,7 @@ func (s *Store) Update(ctx context.Context, principal mailstore.Principal) error
 	ops := []patch{{"set", "description", j.Description}, {"set", "emails", j.Emails}}
 	switch principal.Kind {
 	case mailstore.KindAccount:
-		ops = append(ops, patch{"set", "quota", j.Quota}, patch{"set", "roles", j.Roles})
+		ops = append(ops, patch{"set", "quota", j.Quota}, patch{"set", "roles", j.Roles}, patch{"set", "secrets", j.Secrets})
 	case mailstore.KindList:
 		ops = append(ops, patch{"set", "members", j.Members})
 	case mailstore.KindDomain:

@@ -20,6 +20,7 @@ const InboxService = "concord-inbox"
 // InboxUseCases is what the inbox handlers need (implemented by
 // *inbox.Service).
 type InboxUseCases interface {
+	AppPasswordUseCases
 	GetSettings(ctx context.Context, p model.Principal, domainID string) (model.InboundSettings, error)
 	UpdateSettings(ctx context.Context, p model.Principal, domainID string, enabled bool, key string) (model.InboundSettings, error)
 	CreateMailbox(ctx context.Context, p model.Principal, in inbox.CreateMailboxInput) (inbox.MailboxView, error)
@@ -380,7 +381,17 @@ func (h *InboxHandler) ListDomainMailboxes(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{Mailboxes: toMailboxes(page.Items), Page: identPageResponse(page.NextCursor)}), nil
+	ids := make([]model.MailboxID, len(page.Items))
+	for i := range page.Items {
+		ids[i] = page.Items[i].ID
+	}
+	hashes, err := h.uc.ListMailboxAppPasswords(ctx, req.Msg.GetOrgId(), ids)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{
+		Mailboxes: toMailboxes(page.Items), Page: identPageResponse(page.NextCursor), AppPasswords: toAppPasswordHashes(page.Items, hashes),
+	}), nil
 }
 
 // ListDomainAliases implements InboxSyncServiceHandler.

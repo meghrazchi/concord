@@ -335,3 +335,97 @@ func (c *Client) DeleteInboundRoute(ctx context.Context, domainID, routeID strin
 	}
 	return c.do(ctx, http.MethodDelete, path, nil, nil, nil, nil)
 }
+
+// AppPassword is a mailbox app password: a secret a mail client uses with
+// IMAP, POP3 and SMTP. The secret is never part of it.
+type AppPassword struct {
+	ID        string `json:"id"`
+	MailboxID string `json:"mailbox_id"`
+	// Label is the device name.
+	Label     string     `json:"label"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+	// LastUsedAt is the last SMTP submission with it; approximate.
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+}
+
+// CreatedAppPassword is returned once when an app password is created.
+type CreatedAppPassword struct {
+	AppPassword AppPassword `json:"app_password"`
+	// Secret is the password to enter in the mail client. It is shown only
+	// now; store it securely.
+	Secret string `json:"secret"`
+}
+
+// String redacts the secret.
+func (c CreatedAppPassword) String() string {
+	return "CreatedAppPassword{id: " + c.AppPassword.ID + ", secret: [REDACTED]}"
+}
+
+// GoString redacts the secret in %#v output.
+func (c CreatedAppPassword) GoString() string { return c.String() }
+
+// LogValue redacts the secret when the value is logged with log/slog.
+func (c CreatedAppPassword) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("id", c.AppPassword.ID), slog.String("secret", "[REDACTED]"))
+}
+
+// mailboxAppPasswordsPath is /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords.
+func mailboxAppPasswordsPath(domainID, mailboxID string) (string, error) {
+	base, err := domainSubPath(domainID, "mailboxes", "mailbox id", mailboxID)
+	if err != nil {
+		return "", err
+	}
+	return base + "/app-passwords", nil
+}
+
+// CreateAppPassword creates an app password for a mailbox
+// (POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords). The secret is
+// in the response only; a retry with the same idempotency key returns it
+// again. Requires the inbox:credential scope.
+func (c *Client) CreateAppPassword(ctx context.Context, domainID, mailboxID, label string, opts ...CallOption) (*CreatedAppPassword, error) {
+	if label == "" {
+		return nil, errors.New("concord: app password label is required")
+	}
+	path, err := mailboxAppPasswordsPath(domainID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	var out CreatedAppPassword
+	if err := c.do(ctx, http.MethodPost, path, nil, map[string]string{"label": label}, &out, opts); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAppPasswords returns one page of a mailbox's app passwords, without
+// their secrets. Requires the inbox:read scope.
+func (c *Client) ListAppPasswords(ctx context.Context, domainID, mailboxID string, o *ListOptions) (*Page[AppPassword], error) {
+	path, err := mailboxAppPasswordsPath(domainID, mailboxID)
+	if err != nil {
+		return nil, err
+	}
+	return getPage[AppPassword](ctx, c, path, o.values())
+}
+
+// AppPasswords iterates over all of a mailbox's app passwords.
+func (c *Client) AppPasswords(ctx context.Context, domainID, mailboxID string, o *ListOptions) iter.Seq2[AppPassword, error] {
+	return paginate(o, func(lo *ListOptions) (*Page[AppPassword], error) {
+		return c.ListAppPasswords(ctx, domainID, mailboxID, lo)
+	})
+}
+
+// RevokeAppPassword revokes an app password
+// (DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id}).
+// The mail client stops working at the next sync. Requires the
+// inbox:credential scope.
+func (c *Client) RevokeAppPassword(ctx context.Context, domainID, mailboxID, appPasswordID string, opts ...CallOption) error {
+	base, err := mailboxAppPasswordsPath(domainID, mailboxID)
+	if err != nil {
+		return err
+	}
+	if err := requireID("app password id", appPasswordID); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, base+"/"+esc(appPasswordID), nil, nil, nil, opts)
+}

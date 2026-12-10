@@ -39,8 +39,9 @@ Inbound mail is enabled per domain with `PATCH /v1/domains/{id}/inbound` (`{"ena
 | `POST`, `GET /v1/domains/{id}/mailboxes`; `GET`, `PATCH`, `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:read`, `inbox:write` |
 | `POST`, `GET /v1/domains/{id}/aliases`; `DELETE /v1/domains/{id}/aliases/{alias_id}` | `inbox:read`, `inbox:write` |
 | `POST`, `GET /v1/domains/{id}/inbound-routes`; `GET`, `DELETE /v1/domains/{id}/inbound-routes/{route_id}` | `inbox:read`, `inbox:write` |
+| `POST`, `GET /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords`; `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id}` | `inbox:credential` (create, revoke), `inbox:read` (list) |
 
-IDs are prefixed `mbx_`, `als_` and `rte_`. A local part is unique per domain across mailboxes, aliases and routes (`ALREADY_EXISTS`). Quotas run from 1 MiB to 1 TiB (default 10 GiB). Alias targets are 1 to 20 mailboxes of the same organization, so an alias can never forward mail outside the platform; the catch-all alias `*` is off until created explicitly (the MCP tool asks for confirmation).
+IDs are prefixed `mbx_`, `als_`, `rte_` and `apw_`. A local part is unique per domain across mailboxes, aliases and routes (`ALREADY_EXISTS`). Quotas run from 1 MiB to 1 TiB (default 10 GiB). Alias targets are 1 to 20 mailboxes of the same organization, so an alias can never forward mail outside the platform; the catch-all alias `*` is off until created explicitly (the MCP tool asks for confirmation).
 
 A new or changed mailbox shows status `provisioning` until `concord-inbox` has applied it to Stalwart, then `active`, or `failed` with a short reason. The reconciler is level-triggered: every pass (`CONCORD_INBOX_RECONCILE_INTERVAL`) reads the shard's whole desired state from the core's `InboxSyncService`, diffs it against the principals Concord manages in Stalwart and applies the difference; principals Concord did not create are never touched, and one pass deletes at most `CONCORD_INBOX_RECONCILE_MAX_DELETES` of them. A status report older than the mailbox's last change is ignored, so a slow pass cannot overwrite a newer edit.
 
@@ -58,6 +59,17 @@ A domain needs MX records before it can receive ([DNS.md](./DNS.md)). Moving a d
 | JMAP | `api.concord.example` | 443 | TLS |
 
 With the autoconfig records published ([DNS.md](./DNS.md#mail-client-autoconfig-as-built)), Thunderbird and Outlook find these settings from the email address alone; they answer only for domains with inbound mail. SRV records for other clients (Apple Mail) are not built yet. Plain-text ports (143, 110) are not open.
+
+### App passwords
+
+A mail client signs in with the mailbox address and an app password, one per device, so a lost phone is revoked without touching the others.
+
+- `POST .../mailboxes/{mailbox_id}/app-passwords` with `{"label":"Pixel 9"}` and an `Idempotency-Key` returns the password once, in `secret`. It is 36 characters from `a-z` and `2-7` (180 bits from `crypto/rand`), so it can be typed from a screen. It cannot be shown again; a retry with the same idempotency key returns the same secret, sealed at rest until the key expires. A mailbox has at most 20 active app passwords (`429 QUOTA_EXCEEDED`); creates of one mailbox are serialized by a row lock, so the cap holds under concurrent requests.
+- The core stores only an Argon2id hash in the PHC format (`$argon2id$v=19$m=19456,t=2,p=1$...`) and never logs or returns the password. List responses carry the label, `created_at`, `last_used_at` and `revoked_at`, never a hash.
+- `concord-inbox` reads the active hashes of each mailbox from `InboxSyncService` (the inbox service token only) and sets them as the account's secrets in Stalwart, as `$app$<id>$<hash>`: Stalwart 0.11 verifies a secret with that prefix against the hash with the name as the application name, so IMAP and POP3 logins are checked by Stalwart without ever seeing the password. Stalwart's API does not list secrets, so the driver keeps a digest of the set in the principal's description and rewrites the secrets when the digest changes.
+- Revoking marks the password revoked at once. It stops working for SMTP submission immediately (every login verifies the stored hash; nothing is cached) and for IMAP and POP3 at the next reconcile pass (`CONCORD_INBOX_RECONCILE_INTERVAL`).
+- SMTP submission: `concord-smtp` accepts the mailbox address as the AUTH user name and the app password as the password, through the same lockout and per-key limits as an `smtp` key. The core accepts an app password for SMTP submission only: the session is a principal of kind `mailbox`, and every RPC except `AuthenticateMailbox` and `SubmitMessage` answers `401 UNAUTHENTICATED`, exactly as for an unknown key, so the REST API, MCP and `/v1/tools` cannot be used with it (IMAP and POP3 are checked by Stalwart). The login can only send as the mailbox or an alias of the same organization that targets it; the message then passes every policy gate as any other send ([SMTP.md §6](./SMTP.md#6-mailbox-users-imap-clients-and-webmail)). `last_used_at` is updated at most every five minutes; IMAP and POP3 logins are not tracked.
+- Creating and revoking are audited (`inbox.app_password_create`, `inbox.app_password_revoke`). There is no MCP tool: an agent must never be able to mint a password for a mailbox.
 
 ## 4. Inbound pipeline
 
@@ -100,7 +112,7 @@ Parsing is bounded (nesting depth, part count, header and decoded sizes); a mess
 - Secrets in OpenBao: `concord/shared/service-tokens` keys `inbox` (both roles and the core) and `reports` (the hook), `concord/shared/stalwart` keys `hook_secret` (the hook and Stalwart) and `admin_secret` (the reconciler and Stalwart). The hook accepts calls only from the mail nodes' subnet, where Stalwart runs with hostNetwork; the reconciler reaches Stalwart's management API there on 8443.
 - The chart is in the app-of-apps but not enabled in any environment until Stalwart is deployed, since the reconciler has nothing to reconcile without it. ClamAV (`deploy/charts/clamav`) is enabled everywhere, for the core's attachment scanning too.
 - Attachments: the cluster runs with `CONCORD_INBOX_ATTACHMENTS=none`, so route events carry attachment metadata without download URLs. The URLs are pre-signed for `CONCORD_INBOX_S3_ENDPOINT`, and the receivers are on the internet, so prod refuses an endpoint inside the cluster or a private network; s3 attachments need a public download host first.
-- Not built yet: the Stalwart deployment, a public attachment download host, webmail, search reindex and deletion, SRV discovery records, an Apple `.mobileconfig` profile, app passwords, shared mailboxes, import, per-mailbox retention and the deletion grace period.
+- Not built yet: the Stalwart deployment, a public attachment download host, webmail, search reindex and deletion, SRV discovery records, an Apple `.mobileconfig` profile, shared mailboxes, import, per-mailbox retention and the deletion grace period.
 
 ## 6. Webmail
 

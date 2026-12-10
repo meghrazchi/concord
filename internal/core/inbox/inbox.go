@@ -1,6 +1,6 @@
 // Package inbox is the inbox desired-state use case (docs/INBOX.md,
 // ADR-002, ADR-013): per-domain inbound settings, mailboxes, aliases and
-// inbound routes (InboxService), and the platform reads and writes of the
+// inbound routes and mailbox app passwords (InboxService), and the platform reads and writes of the
 // concord-inbox reconciler and MTA hook (InboxSyncService).
 //
 // Security properties:
@@ -19,6 +19,12 @@
 //     crypto/rand, shown once, and stored envelope-encrypted with
 //     model.InboundRouteSecretAAD; only ResolveRecipient (inbox service
 //     token) opens them.
+//   - App passwords ("apw_...") are generated from crypto/rand (180 bits),
+//     shown once, and stored only as an Argon2id hash; a replayed create
+//     returns the secret sealed under model.AppPasswordSecretAAD. Hashes
+//     leave the core only through the sync calls (inbox service token).
+//     SMTP logins are verified here (AuthenticateAppPassword) with the same
+//     refusal for every failure.
 //   - Addresses, URLs and secrets are never logged.
 package inbox
 
@@ -29,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -91,6 +98,9 @@ type Deps struct {
 	// Search runs mail searches (SearchMail). Optional: without it
 	// SearchMail answers unavailable.
 	Search search.Searcher
+	// Logger receives operational warnings (never secrets or addresses);
+	// optional.
+	Logger *slog.Logger
 }
 
 // Service implements InboxService and InboxSyncService. It is safe for
@@ -99,6 +109,7 @@ type Service struct {
 	d      Deps
 	once   audit.Idempotent
 	random io.Reader
+	auth   *appAuth
 }
 
 // New validates deps and returns the service.
@@ -113,7 +124,7 @@ func New(deps Deps) (*Service, error) {
 	if !model.ValidShard(deps.Shard) {
 		return nil, errors.New("inbox: the shard must be 1-32 characters [a-z0-9-]")
 	}
-	return &Service{d: deps, once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock}, random: rand.Reader}, nil
+	return &Service{d: deps, once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock}, random: rand.Reader, auth: newAppAuth()}, nil
 }
 
 // MailboxView is a mailbox with its full address.
@@ -541,13 +552,14 @@ func (s *Service) DeleteMailbox(ctx context.Context, principal model.Principal, 
 	if err != nil {
 		return fmt.Errorf("inbox: %w", err)
 	}
-	return s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error { //nolint:wrapcheck // errors are wrapped inside
+	err = s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
 		if err := tx.Inbox.DeleteMailbox(ctx, principal.OrgID, d.ID, id); err != nil {
 			return fmt.Errorf("inbox: delete mailbox: %w", err)
 		}
 		_, err := s.d.Audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionMailboxDelete})
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
+	return err //nolint:wrapcheck // errors are wrapped inside
 }
 
 // ---- aliases ----

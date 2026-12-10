@@ -1,0 +1,3 @@
+- Mailbox app passwords for IMAP, POP3 and SMTP clients: `POST`, `GET` and `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` (new scope `inbox:credential` for create and revoke), with the secret shown once, an Argon2id hash stored by the core, at most 20 per mailbox, audit entries, and Go SDK methods (`CreateAppPassword`, `ListAppPasswords`, `RevokeAppPassword`).
+- `concord-inbox` syncs the active app password hashes to Stalwart as the account's secrets, so IMAP and POP3 logins work and a revoked password stops working at the next reconcile pass.
+- `concord-smtp` accepts a mailbox address and an app password for AUTH. The login can only send from the mailbox or an alias of the same organization, and every message still passes the policy gates.

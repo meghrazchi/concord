@@ -75,6 +75,26 @@ func (s *Service) ListDomainMailboxes(ctx context.Context, rawOrgID, rawDomainID
 	return s.fetchMailboxPage(ctx, d, page)
 }
 
+// ListMailboxAppPasswords returns the active app passwords, with their
+// hashes, of mailboxes of an organization (at most 1000 mailboxes), keyed by
+// mailbox: the secrets concord-inbox gives the mail server. Only the inbox
+// service principal reaches it (checked by the RPC layer); the store reads
+// within the organization, so a mailbox of another one yields nothing.
+func (s *Service) ListMailboxAppPasswords(ctx context.Context, rawOrgID string, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.AppPassword, error) {
+	orgID, err := model.ParseOrgID(strings.TrimSpace(rawOrgID))
+	if err != nil {
+		return nil, fmt.Errorf("inbox: %w", err)
+	}
+	if len(mailboxIDs) > maxSyncDomainsPerPage {
+		return nil, model.Invalid("mailbox_ids", "at most 1000 mailboxes per call")
+	}
+	out, err := s.d.Inbox.ListActiveAppPasswords(ctx, orgID, mailboxIDs)
+	if err != nil {
+		return nil, fmt.Errorf("inbox: list app passwords: %w", err)
+	}
+	return out, nil
+}
+
 // ListDomainAliases lists every alias of a domain and whether it has
 // inbound routes.
 func (s *Service) ListDomainAliases(ctx context.Context, rawOrgID, rawDomainID string, page model.PageRequest) (model.Page[AliasView], bool, error) {
