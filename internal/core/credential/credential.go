@@ -6,13 +6,12 @@
 // parameters m=19456 KiB, t=2, p=1). Authentication costs the same for
 // unknown key ids (a dummy hash is verified) as for known ones, compares in
 // constant time, and caches successful results for a short TTL in a bounded
-// in-process cache that Revoke invalidates.
+// in-process cache that Revoke invalidates on every replica (invalidation.go).
 package credential
 
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +21,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -47,6 +48,7 @@ const MaxNameLen = 100
 // Defaults of Config.
 const (
 	DefaultCacheTTL      = 30 * time.Second
+	DefaultDegradedTTL   = 5 * time.Second
 	DefaultCacheSize     = 10_000
 	DefaultTouchInterval = time.Minute
 )
@@ -61,6 +63,11 @@ type Config struct {
 	CacheTTL time.Duration
 	// CacheSize bounds the cache (DefaultCacheSize when zero).
 	CacheSize int
+	// DegradedCacheTTL is how long a cached authentication is still served
+	// while this replica cannot receive invalidations from the others
+	// (DefaultDegradedTTL when zero; negative serves nothing from the cache
+	// until the subscription is back).
+	DegradedCacheTTL time.Duration
 	// TouchInterval is the minimum time between two LastUsedAt updates of
 	// one credential (DefaultTouchInterval when zero).
 	TouchInterval time.Duration
@@ -72,6 +79,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.CacheTTL == 0 {
 		c.CacheTTL = DefaultCacheTTL
+	}
+	if c.DegradedCacheTTL == 0 {
+		c.DegradedCacheTTL = DefaultDegradedTTL
 	}
 	if c.CacheSize <= 0 {
 		c.CacheSize = DefaultCacheSize
@@ -99,6 +109,12 @@ type Deps struct {
 	IDs ports.IDGenerator
 	// Clock is the time source.
 	Clock ports.Clock
+	// Invalidations carries cache invalidations between core replicas. Optional:
+	// without it only this replica's cache is invalidated (single replica,
+	// tests); other replicas then rely on the cache TTL.
+	Invalidations ports.CredentialInvalidationBus
+	// Meter records the invalidation metrics; nil records nothing.
+	Meter metric.Meter
 	// Audit records create and revoke events.
 	Audit *audit.Recorder
 	// Logger receives operational warnings (never secrets).
@@ -123,11 +139,22 @@ type Service struct {
 	cache   *cache
 	touches *toucher
 	random  io.Reader
+	// cacheMAC keys the cache lookups of presented secrets, so no plain
+	// digest of a secret is held in memory.
+	cacheMAC []byte
+	bus      ports.CredentialInvalidationBus
+	inval    invalidationState
 }
 
 // New returns the credential service. It computes the dummy hash used to
 // equalize the cost of unknown key ids.
 func New(deps Deps) (*Service, error) {
+	return newService(deps, rand.Reader)
+}
+
+// newService is New with the source of randomness (the dummy secret and the
+// cache key) injected, so the failure of either can be tested.
+func newService(deps Deps, random io.Reader) (*Service, error) {
 	if deps.Credentials == nil || deps.Domains == nil || deps.Idempotency == nil || deps.Tx == nil ||
 		deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
 		return nil, errors.New("credential: Credentials, Domains, Idempotency, Tx, IDs, Clock, Audit and Logger are required")
@@ -144,15 +171,22 @@ func New(deps Deps) (*Service, error) {
 		log:     deps.Logger,
 		once:    audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
 		h:       argonHasher{params: cfg.Argon2, rand: rand.Reader},
-		cache:   newCache(cfg.CacheTTL, cfg.CacheSize),
+		cache:   newCache(cfg.CacheTTL, cfg.DegradedCacheTTL, cfg.CacheSize),
 		touches: newToucher(cfg.TouchInterval, cfg.CacheSize),
-		random:  rand.Reader,
+		random:  random,
+		bus:     deps.Invalidations,
+	}
+	var err error
+	if service.cacheMAC, err = newCacheMAC(service.random); err != nil {
+		return nil, err
+	}
+	if err := service.initInvalidation(deps.Meter); err != nil {
+		return nil, err
 	}
 	var dummy [authn.SecretBytes]byte
 	if _, err := io.ReadFull(service.random, dummy[:]); err != nil {
 		return nil, fmt.Errorf("credential: dummy secret: %w", err)
 	}
-	var err error
 	if service.dummy, err = service.h.hash(dummy[:]); err != nil {
 		return nil, err
 	}
@@ -168,7 +202,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (model.Princi
 		return model.Principal{}, model.ErrUnauthenticated
 	}
 	now := s.clock.Now()
-	cacheKey := sha256.Sum256([]byte(secret))
+	cacheKey := s.cacheKey(secret)
 	if p, ok := s.cache.get(cacheKey, now); ok {
 		s.touch(ctx, p.OrgID, p.CredentialID, now)
 		return p, nil
@@ -507,8 +541,9 @@ func (s *Service) issueFromSpec(ctx context.Context, tx ports.Stores, orgID mode
 // Revoke revokes a credential of the caller's organization. A caller cannot
 // revoke a key that is more powerful than itself (more scopes, or outside its
 // domain binding, which is reported as not found). Revoking a revoked key
-// returns it unchanged. The in-process authentication cache is invalidated at
-// once; other processes stop accepting the key within the cache TTL.
+// returns it unchanged. The authentication cache of this replica is
+// invalidated at once and the others are told through the invalidation bus
+// (see invalidation.go for the latency when they cannot be reached).
 func (s *Service) Revoke(ctx context.Context, principal model.Principal, rawID, idempotencyKey string) (model.Credential, error) {
 	if err := requireScope(principal, model.ScopeCredentialWrite); err != nil {
 		return model.Credential{}, err
@@ -546,7 +581,7 @@ func (s *Service) Revoke(ctx context.Context, principal model.Principal, rawID, 
 	if err != nil {
 		return model.Credential{}, err //nolint:wrapcheck // errors are wrapped inside the transaction
 	}
-	s.cache.invalidate(id)
+	s.InvalidateCredential(ctx, principal.OrgID, id)
 	return revoked, nil
 }
 

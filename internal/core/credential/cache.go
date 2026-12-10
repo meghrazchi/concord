@@ -8,15 +8,22 @@ import (
 	"github.com/meghrazchi/concord/internal/core/model"
 )
 
-// cache is a bounded positive cache: sha256 of the full presented key ->
-// principal. Only successful authentications are cached, so a wrong secret
+// cache is a bounded positive cache: keyed digest of the full presented key
+// -> principal. Only successful authentications are cached, so a wrong secret
 // always pays the full verification.
+//
+// While the invalidation subscription is down (setDegraded) entries are
+// served for at most degradedTTL after they were cached (never, when it is
+// not positive), because a revocation published meanwhile cannot reach this
+// replica.
 type cache struct {
-	mu      sync.Mutex
-	ttl     time.Duration
-	max     int
-	entries map[[sha256.Size]byte]cacheEntry
-	byCred  map[model.CredentialID][sha256.Size]byte
+	mu          sync.Mutex
+	ttl         time.Duration
+	degradedTTL time.Duration
+	degraded    bool
+	max         int
+	entries     map[[sha256.Size]byte]cacheEntry
+	byCred      map[model.CredentialID][sha256.Size]byte
 	// gen counts invalidations. Authenticate reads it before loading a
 	// credential and put refuses the entry when an invalidation happened in
 	// between, so a load that raced a revocation is never cached.
@@ -25,15 +32,17 @@ type cache struct {
 
 type cacheEntry struct {
 	principal model.Principal
+	cachedAt  time.Time
 	expires   time.Time
 }
 
-func newCache(ttl time.Duration, maxEntries int) *cache {
+func newCache(ttl, degradedTTL time.Duration, maxEntries int) *cache {
 	return &cache{
-		ttl:     ttl,
-		max:     maxEntries,
-		entries: make(map[[sha256.Size]byte]cacheEntry),
-		byCred:  make(map[model.CredentialID][sha256.Size]byte),
+		ttl:         ttl,
+		degradedTTL: degradedTTL,
+		max:         maxEntries,
+		entries:     make(map[[sha256.Size]byte]cacheEntry),
+		byCred:      make(map[model.CredentialID][sha256.Size]byte),
 	}
 }
 
@@ -45,15 +54,19 @@ func (c *cache) get(k [sha256.Size]byte, now time.Time) (model.Principal, bool) 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[k]
+	entry, ok := c.entries[k]
 	if !ok {
 		return model.Principal{}, false
 	}
-	if !now.Before(e.expires) {
-		c.deleteLocked(k, e.principal.CredentialID)
+	if !now.Before(entry.expires) {
+		c.deleteLocked(k, entry.principal.CredentialID)
 		return model.Principal{}, false
 	}
-	return clonePrincipal(e.principal), true
+	if c.degraded && !now.Before(entry.cachedAt.Add(c.degradedTTL)) {
+		c.deleteLocked(k, entry.principal.CredentialID)
+		return model.Principal{}, false
+	}
+	return clonePrincipal(entry.principal), true
 }
 
 // generation returns the invalidation count to pass to put.
@@ -79,7 +92,7 @@ func (c *cache) put(k [sha256.Size]byte, principal model.Principal, now time.Tim
 	if old, ok := c.byCred[principal.CredentialID]; ok && old != k {
 		delete(c.entries, old)
 	}
-	c.entries[k] = cacheEntry{principal: clonePrincipal(principal), expires: now.Add(c.ttl)}
+	c.entries[k] = cacheEntry{principal: clonePrincipal(principal), cachedAt: now, expires: now.Add(c.ttl)}
 	c.byCred[principal.CredentialID] = k
 }
 
@@ -105,14 +118,52 @@ func (c *cache) deleteLocked(k [sha256.Size]byte, id model.CredentialID) {
 	}
 }
 
-// invalidate removes the cached principal of a credential.
-func (c *cache) invalidate(id model.CredentialID) {
+// invalidate removes the cached principal of a credential and returns how
+// many entries it dropped (0 or 1).
+func (c *cache) invalidate(id model.CredentialID) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	if k, ok := c.byCred[id]; ok {
-		c.deleteLocked(k, id)
+	k, ok := c.byCred[id]
+	if !ok {
+		return 0
 	}
+	c.deleteLocked(k, id)
+	return 1
+}
+
+// invalidateOrg removes every cached principal of an organization and
+// returns how many entries it dropped.
+func (c *cache) invalidateOrg(orgID model.OrgID) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	dropped := 0
+	for k := range c.entries {
+		if c.entries[k].principal.OrgID == orgID {
+			c.deleteLocked(k, c.entries[k].principal.CredentialID)
+			dropped++
+		}
+	}
+	return dropped
+}
+
+// clear removes every entry and counts as an invalidation. It is used when
+// invalidations may have been missed.
+func (c *cache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	clear(c.entries)
+	clear(c.byCred)
+}
+
+// setDegraded switches between the normal TTL and the short one used while
+// invalidations cannot be received.
+func (c *cache) setDegraded(degraded bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.degraded = degraded
 }
 
 func (c *cache) len() int {
