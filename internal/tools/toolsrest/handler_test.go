@@ -154,7 +154,7 @@ func TestInvoke(t *testing.T) {
 	resp = send(t, http.MethodPost, env.url+"/v1/tools/send.transactional:invoke", key, contentTypeJSON, send2)
 	require.Equal(t, http.StatusOK, resp.status)
 	assert.Equal(t, true, resp.body["is_error"])
-	assert.Equal(t, "RATE_LIMITED", resp.body["reason"])
+	assert.Equal(t, "QUOTA_EXCEEDED", resp.body["reason"])
 	assert.InDelta(t, 3600, resp.body["retry_after"], 0)
 	assert.Equal(t, "3600", resp.header.Get("Retry-After"))
 	assert.Equal(t, resp.body["fix"], resp.body["content"])

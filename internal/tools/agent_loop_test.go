@@ -14,7 +14,7 @@ import (
 // TestAgentLoopVerifySendStatusAndBudget drives the Phase 5 exit scenario
 // through the invoke path of the MCP transport: an agent verifies a domain,
 // sends, reads the delivery status, and is then refused with the typed
-// RATE_LIMITED error once its budget is spent. Every call, refused or not,
+// QUOTA_EXCEEDED error once its budget is spent. Every call, refused or not,
 // leaves an audit record.
 func TestAgentLoopVerifySendStatusAndBudget(t *testing.T) {
 	t.Parallel()
@@ -41,7 +41,7 @@ func TestAgentLoopVerifySendStatusAndBudget(t *testing.T) {
 
 	exhausted := invoke("send.transactional", sendArgs(`["c@example.net"]`, `,"idempotency_key":"k2"`))
 	require.True(t, exhausted.IsError)
-	assert.Equal(t, reason.RateLimited, exhausted.Reason, "budget exhaustion is the typed RATE_LIMITED error")
+	assert.Equal(t, reason.QuotaExceeded, exhausted.Reason, "budget exhaustion is the typed QUOTA_EXCEEDED error")
 	assert.Positive(t, exhausted.RetryAfter, "the agent is told when to retry")
 	assert.NotEmpty(t, exhausted.Fix)
 	assert.Len(t, testEnv.fake.Sends(), 1, "the refused send never reached the queue")
@@ -63,6 +63,6 @@ func TestAgentLoopVerifySendStatusAndBudget(t *testing.T) {
 		{"send.transactional", "OK"},
 		{"messages.get_status", "OK"},
 		{"send.transactional", "PENDING"},
-		{"send.transactional", "RATE_LIMITED"},
+		{"send.transactional", "QUOTA_EXCEEDED"},
 	}, got, "every call appears in the audit log, send calls before and after")
 }
