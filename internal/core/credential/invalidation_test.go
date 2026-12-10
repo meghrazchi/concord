@@ -31,7 +31,7 @@ func (env *fixture) replica(bus ports.CredentialInvalidationBus, cfg Config) *Se
 		cfg.Argon2 = cheap
 	}
 	svc, err := New(Deps{
-		Credentials: env.stores.Credentials, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
+		Credentials: env.stores.Credentials, Organizations: env.stores.Organizations, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
 		Tx: env.mem, IDs: env.ids, Clock: env.clock, Audit: audit.NewRecorder(env.ids, env.clock),
 		Logger: slog.New(slog.DiscardHandler), Config: cfg, Invalidations: bus,
 	})
@@ -321,7 +321,7 @@ func TestInvalidationMetrics(t *testing.T) {
 	bus := memory.New()
 	env := newFixture(t)
 	svc, err := New(Deps{
-		Credentials: env.stores.Credentials, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
+		Credentials: env.stores.Credentials, Organizations: env.stores.Organizations, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
 		Tx: env.mem, IDs: env.ids, Clock: env.clock, Audit: audit.NewRecorder(env.ids, env.clock),
 		Logger: slog.New(slog.DiscardHandler), Config: Config{Argon2: cheap}, Invalidations: bus, Meter: meter,
 	})
@@ -380,7 +380,7 @@ func collect(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
 // Service.InvalidateCredential or InvalidateOrg after its commit.
 func TestEveryCredentialStateChangeIsClassified(t *testing.T) {
 	t.Parallel()
-	invalidates := []string{"RevokeCredential"}
+	invalidates := []string{"RevokeCredential", "RevokeDomainCredentials"} // the latter: domain.Service.Delete, tested there
 	leavesCacheValid := []string{
 		"CreateCredential",     // a new key has no cache entry yet
 		"GetCredentialByKeyID", // read
@@ -435,7 +435,7 @@ func TestNewReportsAnEntropyFailure(t *testing.T) {
 	t.Parallel()
 	env := newFixture(t)
 	deps := Deps{
-		Credentials: env.stores.Credentials, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
+		Credentials: env.stores.Credentials, Organizations: env.stores.Organizations, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
 		Tx: env.mem, IDs: env.ids, Clock: env.clock, Audit: audit.NewRecorder(env.ids, env.clock),
 		Logger: slog.New(slog.DiscardHandler), Config: Config{Argon2: cheap},
 	}
@@ -469,7 +469,7 @@ func TestNewReportsAMetricsFailure(t *testing.T) {
 	t.Parallel()
 	env := newFixture(t)
 	deps := Deps{
-		Credentials: env.stores.Credentials, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
+		Credentials: env.stores.Credentials, Organizations: env.stores.Organizations, Domains: env.stores.Domains, Idempotency: env.stores.Idempotency,
 		Tx: env.mem, IDs: env.ids, Clock: env.clock, Audit: audit.NewRecorder(env.ids, env.clock),
 		Logger: slog.New(slog.DiscardHandler), Config: Config{Argon2: cheap}, Invalidations: memory.New(),
 	}

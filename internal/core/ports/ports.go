@@ -63,6 +63,61 @@ type OrganizationStore interface {
 	CreateOrganization(ctx context.Context, org model.Organization) error
 	// GetOrganization returns the organization. Errors: ErrNotFound.
 	GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+	// UpdateOrganization applies the non-nil fields of update and returns
+	// the organization. Errors: ErrNotFound; ErrInvalid for an empty or
+	// longer than model.MaxOrganizationNameLen name or retention days
+	// outside 0 to model.MaxBodyRetentionDays.
+	UpdateOrganization(ctx context.Context, id model.OrgID, update model.OrganizationUpdate) (model.Organization, error)
+	// SuspendOrganization suspends the organization and returns it: the
+	// trust tier becomes suspended (the tier it had is remembered), and
+	// SuspendedAt and the code are recorded. Suspending a suspended
+	// organization changes nothing (the first time and code stay).
+	// Errors: ErrNotFound; ErrInvalid for an unknown code or a zero at.
+	SuspendOrganization(ctx context.Context, id model.OrgID, code model.SuspensionCode, at time.Time) (model.Organization, error)
+	// ResumeOrganization lifts a suspension and returns the organization:
+	// the remembered trust tier is restored unless a deletion request still
+	// holds the organization. Resuming an organization that is not
+	// suspended changes nothing. Errors: ErrNotFound.
+	ResumeOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+	// MarkOrganizationDeleted records the owner's deletion request at at and
+	// locks the organization like a suspension does; it keeps its data until
+	// PurgeOrganization removes it model.DeletionGracePeriod later. Marking
+	// a pending deletion again keeps the original time, so the grace period
+	// is never extended. Errors: ErrNotFound; ErrInvalid for a zero at.
+	MarkOrganizationDeleted(ctx context.Context, id model.OrgID, at time.Time) (model.Organization, error)
+	// RestoreOrganization cancels a pending deletion and returns the
+	// organization; the trust tier returns unless a suspension holds it.
+	// Restoring an organization with no pending deletion changes nothing.
+	// Errors: ErrNotFound.
+	RestoreOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+}
+
+// MaxOrganizationPurgeBatch bounds the organizations one
+// ListPurgeableOrganizations call returns.
+const MaxOrganizationPurgeBatch = 100
+
+// OrganizationPurgeStore lists and removes the organizations whose deletion
+// grace period has passed (docs/COMPLIANCE.md §3). It serves the purge job,
+// a platform worker spanning every organization.
+type OrganizationPurgeStore interface {
+	// ListPurgeableOrganizations returns up to limit organizations whose
+	// deletion was requested at or before deletedBefore, oldest first. It
+	// changes nothing. Errors: ErrInvalid for limit <= 0 or a zero
+	// deletedBefore.
+	ListPurgeableOrganizations(ctx context.Context, deletedBefore time.Time, limit int) ([]model.OrgID, error)
+	// ListBodies returns up to limit messages of the organization that still
+	// have a body (BlobKey set), by ID, so the purge can delete the bodies
+	// from the blob store and mark them purged (RetentionStore) before the
+	// rows go. It changes nothing. Errors: ErrInvalid for limit <= 0.
+	ListBodies(ctx context.Context, id model.OrgID, limit int) ([]model.PurgeCandidate, error)
+	// PurgeOrganization deletes the organization and every row of it,
+	// message bodies stored in the database included, except its audit
+	// log and the identity event trail, which outlive it. It deletes
+	// nothing unless the organization's deletion was requested at or before
+	// deletedBefore, and reports whether it deleted the organization: a
+	// restored or already purged organization is false, not an error.
+	// Errors: ErrInvalid for a zero deletedBefore.
+	PurgeOrganization(ctx context.Context, id model.OrgID, deletedBefore time.Time) (bool, error)
 }
 
 // CredentialStore persists API, SMTP and MCP credentials.
@@ -86,6 +141,11 @@ type CredentialStore interface {
 	// TouchCredential records a successful authentication at at (LastUsedAt
 	// never moves backwards). Errors: ErrNotFound.
 	TouchCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) error
+	// RevokeDomainCredentials revokes, at at, every credential of orgID
+	// that is bound to the domain and not revoked yet, and returns their
+	// IDs (empty when there is none), so the caller can invalidate their
+	// cached authentications once the transaction commits.
+	RevokeDomainCredentials(ctx context.Context, orgID model.OrgID, domainID model.DomainID, at time.Time) ([]model.CredentialID, error)
 	// ListCredentials returns orgID's credentials, newest first. Revoked
 	// credentials are included only when includeRevoked is true.
 	ListCredentials(ctx context.Context, orgID model.OrgID, includeRevoked bool, page model.PageRequest) (model.Page[model.Credential], error)
@@ -142,6 +202,12 @@ type DomainStore interface {
 	// ListDKIMKeys returns the domain's keys ordered by CreatedAt, then
 	// selector, then algorithm (empty when none). Errors: ErrNotFound.
 	ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DKIMKey, error)
+	// DeleteDomain deletes the domain with everything that hangs off it:
+	// DNS checks, DKIM keys, the DNS provider connection, inbound settings,
+	// received DMARC and TLS reports. Suppressions are organization-wide
+	// and stay; so does the message ledger. The name becomes free for any
+	// organization. Errors: ErrNotFound.
+	DeleteDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) error
 	// ClaimDomainChecks leases up to limit domains that are due for a DNS
 	// check at now: status pending (created at or after pendingSince),
 	// active or degraded_dns, with NextCheckAt zero or not after now. Never
@@ -672,6 +738,9 @@ type InboxStore interface {
 	ListInboundRoutes(ctx context.Context, orgID model.OrgID, domainID model.DomainID, page model.PageRequest) (model.Page[model.InboundRoute], error)
 	// CountInboundRoutes returns the number of a domain's routes.
 	CountInboundRoutes(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (int, error)
+	// CountDomainInboxObjects returns how many mailboxes, aliases and
+	// inbound routes a domain has.
+	CountDomainInboxObjects(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DomainInboxCounts, error)
 	// DeleteInboundRoute deletes a route. Errors: ErrNotFound.
 	DeleteInboundRoute(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.InboundRouteID) error
 
@@ -781,6 +850,9 @@ type Stores struct {
 	Retention      RetentionStore
 	Feedback       FeedbackStore
 	Inbox          InboxStore
+	// OrganizationPurge removes organizations whose deletion grace period
+	// has passed.
+	OrganizationPurge OrganizationPurgeStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's

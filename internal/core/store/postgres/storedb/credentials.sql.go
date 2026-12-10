@@ -193,6 +193,41 @@ func (q *Queries) RevokeCredential(ctx context.Context, arg RevokeCredentialPara
 	return i, err
 }
 
+const revokeDomainCredentials = `-- name: RevokeDomainCredentials :many
+UPDATE credentials
+SET revoked_at = $1::timestamptz
+WHERE org_id = $2 AND domain_id = $3 AND revoked_at IS NULL
+RETURNING id
+`
+
+type RevokeDomainCredentialsParams struct {
+	RevokedAt time.Time
+	OrgID     uuid.UUID
+	DomainID  *uuid.UUID
+}
+
+// Only the live credentials bound to the domain; an earlier revocation
+// keeps its time.
+func (q *Queries) RevokeDomainCredentials(ctx context.Context, arg RevokeDomainCredentialsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, revokeDomainCredentials, arg.RevokedAt, arg.OrgID, arg.DomainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const touchCredential = `-- name: TouchCredential :execrows
 UPDATE credentials
 SET last_used_at = GREATEST(last_used_at, $1::timestamptz)

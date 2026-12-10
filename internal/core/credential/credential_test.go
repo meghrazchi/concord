@@ -512,7 +512,7 @@ func TestNew(t *testing.T) {
 
 	f := newFixture(t)
 	d := Deps{
-		Credentials: f.stores.Credentials, Domains: f.stores.Domains, Idempotency: f.stores.Idempotency,
+		Credentials: f.stores.Credentials, Organizations: f.stores.Organizations, Domains: f.stores.Domains, Idempotency: f.stores.Idempotency,
 		Tx: f.mem, IDs: f.ids, Clock: f.clock, Audit: f.svc.audit, Logger: f.svc.log,
 		Config: Config{Argon2: Params{Memory: 1, Time: 1, Threads: 1}},
 	}

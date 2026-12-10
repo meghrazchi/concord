@@ -469,6 +469,32 @@ func (s *view) CountInboundRoutes(ctx context.Context, orgID model.OrgID, domain
 	return n, nil
 }
 
+// CountDomainInboxObjects implements ports.InboxStore.
+func (s *view) CountDomainInboxObjects(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DomainInboxCounts, error) {
+	if err := s.begin(ctx, orgID); err != nil {
+		return model.DomainInboxCounts{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var counts model.DomainInboxCounts
+	for id := range s.inbox.mailboxes {
+		if m := s.inbox.mailboxes[id]; m.OrgID == orgID && m.DomainID == domainID {
+			counts.Mailboxes++
+		}
+	}
+	for id := range s.inbox.aliases {
+		if a := s.inbox.aliases[id]; a.OrgID == orgID && a.DomainID == domainID {
+			counts.Aliases++
+		}
+	}
+	for id := range s.inbox.routes {
+		if r := s.inbox.routes[id]; r.OrgID == orgID && r.DomainID == domainID {
+			counts.Routes++
+		}
+	}
+	return counts, nil
+}
+
 // DeleteInboundRoute implements ports.InboxStore.
 func (s *view) DeleteInboundRoute(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.InboundRouteID) error {
 	if err := s.begin(ctx, orgID); err != nil {

@@ -43,6 +43,7 @@ var replyTable = map[reason.Reason]smtp.SMTPError{
 	reason.UnauthorizedScope:   {Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "Key is not allowed to send this message"},
 	reason.DomainNotVerified:   {Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "Sender domain is not verified"},
 	reason.DomainNotAligned:    {Code: 550, EnhancedCode: smtp.EnhancedCode{5, 7, 1}, Message: "Sender address is not allowed for this key"},
+	reason.DomainInUse:         {Code: 554, EnhancedCode: smtp.EnhancedCode{5, 0, 0}, Message: "Domain is in use"},
 	reason.Suppressed:          {Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 1}, Message: "Recipient is suppressed"},
 	reason.InvalidRecipient:    {Code: 550, EnhancedCode: smtp.EnhancedCode{5, 1, 3}, Message: "Invalid recipient address"},
 	reason.InvalidArgument:     {Code: 550, EnhancedCode: smtp.EnhancedCode{5, 6, 0}, Message: "Invalid message or envelope"},

@@ -59,7 +59,7 @@ func newFixture(t *testing.T) fixture {
 	require.NoError(t, err)
 	log := slog.New(slog.DiscardHandler)
 	creds, err := credential.New(credential.Deps{
-		Credentials: stores.Credentials, Domains: stores.Domains, Idempotency: stores.Idempotency, Tx: store, Keys: km,
+		Credentials: stores.Credentials, Organizations: stores.Organizations, Domains: stores.Domains, Idempotency: stores.Idempotency, Tx: store, Keys: km,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: credential.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}},
 	})

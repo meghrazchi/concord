@@ -50,7 +50,7 @@ func requireRevocationReachesTheOtherReplica(t *testing.T, url string) {
 		reader := sdkmetric.NewManualReader()
 		meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
 		svc, err := credential.New(credential.Deps{
-			Credentials: store.Stores().Credentials, Domains: store.Stores().Domains, Idempotency: store.Stores().Idempotency,
+			Credentials: store.Stores().Credentials, Organizations: store.Stores().Organizations, Domains: store.Stores().Domains, Idempotency: store.Stores().Idempotency,
 			Tx: store, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Logger: slog.New(slog.DiscardHandler),
 			Config: credential.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}}, Invalidations: bus, Meter: meter,
 		})

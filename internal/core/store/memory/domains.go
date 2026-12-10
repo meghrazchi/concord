@@ -394,3 +394,20 @@ func rotationDue(status model.DomainStatus, keys []model.DKIMKey, query model.DK
 	}
 	return status == model.DomainActive && !newestActive.IsZero() && !newestActive.After(query.ActiveBefore)
 }
+
+// DeleteDomain implements ports.DomainStore.
+func (s *view) DeleteDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.domain(orgID, id); err != nil {
+		return err
+	}
+	s.removeDomain(id)
+	return nil
+}

@@ -253,6 +253,10 @@ type Deps struct {
 	Members ports.IdentityStore
 	// Sessions authenticates the consenting user's console session.
 	Sessions Sessions
+	// Organizations tells whether an organization may be used: the grants
+	// of a suspended organization, or one with a pending deletion, issue
+	// and authenticate no tokens.
+	Organizations ports.OrganizationStore
 	// Tx writes organization audit events and reads organization names.
 	Tx ports.Transactor
 	// Audit builds organization audit events.
@@ -284,7 +288,7 @@ type Service struct {
 
 // New returns a Service.
 func New(deps Deps, cfg Config) (*Service, error) {
-	if deps.Store == nil || deps.Members == nil || deps.Sessions == nil || deps.Tx == nil || deps.Audit == nil ||
+	if deps.Store == nil || deps.Members == nil || deps.Sessions == nil || deps.Organizations == nil || deps.Tx == nil || deps.Audit == nil ||
 		deps.Limiter == nil || deps.IDs == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("oauth: every dependency except Meter and Rand is required")
 	}

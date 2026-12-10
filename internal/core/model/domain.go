@@ -177,3 +177,25 @@ type MX struct {
 	// Preference is the MX preference (lower is preferred).
 	Preference uint16
 }
+
+// DomainInboxCounts is what hangs off a domain in the hosted-mailbox
+// feature. A domain that still has any of it cannot be deleted: the
+// mailboxes hold mail, and the aliases and routes decide where mail goes.
+type DomainInboxCounts struct {
+	// Mailboxes is the number of mailboxes.
+	Mailboxes int
+	// Aliases is the number of aliases.
+	Aliases int
+	// Routes is the number of inbound routes.
+	Routes int
+}
+
+// InUse reports whether the domain has any mailbox, alias or inbound route.
+func (c DomainInboxCounts) InUse() bool { return c.Mailboxes+c.Aliases+c.Routes > 0 }
+
+// CanPause reports whether a customer may pause sending from a domain in
+// this status: the states that are not already stopped and are not the
+// platform's (suspended).
+func (s DomainStatus) CanPause() bool {
+	return s == DomainPending || s == DomainActive || s == DomainDegradedDNS
+}

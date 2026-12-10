@@ -128,7 +128,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}
 	rec := auditSvc.Recorder()
 	creds, err := credential.New(credential.Deps{
-		Credentials: stores.Credentials, Domains: stores.Domains, Idempotency: stores.Idempotency,
+		Credentials: stores.Credentials, Organizations: stores.Organizations, Domains: stores.Domains, Idempotency: stores.Idempotency,
 		Tx: drivers.Tx, Keys: drivers.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Invalidations: drivers.Invalidations, Meter: drivers.Meter,
 	})

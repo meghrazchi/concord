@@ -61,6 +61,7 @@ func TestDocumentedMappings(t *testing.T) {
 		{reason.IdempotencyConflict, 409, 554, "5.0.0", connect.CodeAborted},
 		{reason.DomainNotVerified, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
 		{reason.DomainNotAligned, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
+		{reason.DomainInUse, 409, 554, "5.0.0", connect.CodeFailedPrecondition},
 		{reason.Suppressed, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
 		{reason.QuotaExceeded, 429, 451, "4.7.1", connect.CodeResourceExhausted},
 		{reason.RateLimited, 429, 451, "4.7.1", connect.CodeResourceExhausted},

@@ -108,6 +108,24 @@ func (q *Queries) DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams
 	return err
 }
 
+const deleteDomain = `-- name: DeleteDomain :execrows
+DELETE FROM domains WHERE org_id = $1 AND id = $2
+`
+
+type DeleteDomainParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+// Child rows go with it through ON DELETE CASCADE.
+func (q *Queries) DeleteDomain(ctx context.Context, arg DeleteDomainParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDomain, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const domainExists = `-- name: DomainExists :one
 SELECT EXISTS (SELECT 1 FROM domains WHERE org_id = $1 AND id = $2)
 `

@@ -75,6 +75,10 @@ type Deps struct {
 	Inbox ports.InboxStore
 	// Domains reads domains.
 	Domains ports.DomainStore
+	// Organizations tells whether a mailbox's organization may be used: an
+	// app password of a suspended organization, or one with a pending
+	// deletion, authenticates nothing.
+	Organizations ports.OrganizationStore
 	// Tx runs writes atomically with their audit events.
 	Tx ports.Transactor
 	// Idempotency reserves idempotency keys.
@@ -114,7 +118,7 @@ type Service struct {
 
 // New validates deps and returns the service.
 func New(deps Deps) (*Service, error) {
-	if deps.Inbox == nil || deps.Domains == nil || deps.Tx == nil || deps.Idempotency == nil || deps.Keys == nil ||
+	if deps.Inbox == nil || deps.Domains == nil || deps.Organizations == nil || deps.Tx == nil || deps.Idempotency == nil || deps.Keys == nil ||
 		deps.Resolver == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil {
 		return nil, errors.New("inbox: every dependency except Shard is required")
 	}
