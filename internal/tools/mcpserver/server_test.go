@@ -195,7 +195,7 @@ func sendArgs(n int, confirm bool) map[string]any {
 	return args
 }
 
-func TestConformanceRateLimited(t *testing.T) {
+func TestConformanceBudgetExhausted(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *toolstest.Core) { c.Budget = 2 })
 	cs := connectClient(t, e, e.fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...), nil)
@@ -207,7 +207,7 @@ func TestConformanceRateLimited(t *testing.T) {
 	res, err = cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: sendArgs(1, false)})
 	require.NoError(t, err)
 	te := callError(t, res)
-	assert.Equal(t, "RATE_LIMITED", te.Reason)
+	assert.Equal(t, "QUOTA_EXCEEDED", te.Reason)
 	assert.Equal(t, 3600, te.RetryAfter)
 }
 

@@ -96,6 +96,10 @@ test:
 test-integration:
 	go test -tags=integration -race -count=1 -p 4 -covermode=atomic -coverpkg=./... -coverprofile=integration.cov ./...
 
+## mcp-conformance: concord-mcp against the official Go SDK client (reference client), no Docker
+mcp-conformance:
+	go test -tags=conformance -race -count=1 ./cmd/mcp/...
+
 ## fuzz: run every Fuzz* target for FUZZTIME, or split FUZZ_BUDGET across them
 fuzz:
 	FUZZTIME=$(FUZZTIME) FUZZ_BUDGET=$(FUZZ_BUDGET) ./scripts/fuzz.sh
@@ -143,6 +147,7 @@ COMPOSE_TARGET := CONCORD_E2E_API_URL=$${CONCORD_E2E_API_URL:-http://127.0.0.1:8
 	CONCORD_E2E_SMTP_ADDR=$${CONCORD_E2E_SMTP_ADDR:-127.0.0.1:5870} \
 	CONCORD_E2E_MAILPIT_URL=$${CONCORD_E2E_MAILPIT_URL:-http://127.0.0.1:8025} \
 	CONCORD_E2E_DOMAIN=$${CONCORD_E2E_DOMAIN:-example.test} \
+	CONCORD_E2E_DATABASE_URL=$${CONCORD_E2E_DATABASE_URL:-postgres://postgres:postgres_dev_only@127.0.0.1:$${CONCORD_PG_PORT:-5432}/concord?sslmode=disable} \
 	CONCORD_E2E_KEY=$${CONCORD_E2E_KEY:-concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa} # gitleaks:allow
 
 ## e2e: end-to-end suite against the compose stack (make compose-up compose-wait first)
@@ -204,6 +209,6 @@ dns-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration fuzz cover mutation images-local dev \
+.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
 	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load helm-check env-wiring policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

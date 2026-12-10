@@ -318,7 +318,7 @@ func (c *Core) SendMessage(_ context.Context, req *connect.Request[corev1.SendMe
 	m := req.Msg
 	all := append(append(append([]string{}, m.GetTo()...), m.GetCc()...), m.GetBcc()...)
 	if c.Budget > 0 && c.sent+len(all) > c.Budget {
-		return nil, reason.NewError(reason.RateLimited, "The key's hourly recipient budget is exhausted.",
+		return nil, reason.NewError(reason.QuotaExceeded, "The key's hourly recipient budget is exhausted.",
 			map[string]string{"retry_after": strconv.Itoa(3600)})
 	}
 	c.sent += len(all)
