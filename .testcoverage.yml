@@ -63,6 +63,7 @@ exclude:
     - ^examples/
     - (^|/)pgtest/
     - (^|/)natstest/
+    - (^|/)imaptest/
 
 # Diff gate (total may not drop > 0.5 points vs main): enable in Phase 0 once the `coverage`
 # job on main uploads a baseline profile artifact that PR runs download as `base.out`:
