@@ -112,7 +112,7 @@ Parsing is bounded (nesting depth, part count, header and decoded sizes); a mess
 - Secrets in OpenBao: `concord/shared/service-tokens` keys `inbox` (both roles and the core) and `reports` (the hook), `concord/shared/stalwart` keys `hook_secret` (the hook and Stalwart) and `admin_secret` (the reconciler and Stalwart). The hook accepts calls only from the mail nodes' subnet, where Stalwart runs with hostNetwork; the reconciler reaches Stalwart's management API there on 8443.
 - The chart is in the app-of-apps but not enabled in any environment until Stalwart is deployed, since the reconciler has nothing to reconcile without it. ClamAV (`deploy/charts/clamav`) is enabled everywhere, for the core's attachment scanning too.
 - Attachments: the cluster runs with `CONCORD_INBOX_ATTACHMENTS=none`, so route events carry attachment metadata without download URLs. The URLs are pre-signed for `CONCORD_INBOX_S3_ENDPOINT`, and the receivers are on the internet, so prod refuses an endpoint inside the cluster or a private network; s3 attachments need a public download host first.
-- Not built yet: the Stalwart deployment, a public attachment download host, webmail, an Apple `.mobileconfig` profile, shared mailboxes, import, per-mailbox retention and the deletion grace period.
+- Not built yet: the Stalwart deployment, a public attachment download host, webmail, an Apple `.mobileconfig` profile, shared mailboxes, per-mailbox retention and the deletion grace period.
 
 ## 6. Webmail
 
@@ -176,12 +176,30 @@ CONCORD_SEARCH_LOAD_DOCS=1000000 TESTCONTAINERS_RYUK_DISABLED=true \
 
 ## 8. Migration from another provider
 
-`concordctl mailbox import` copies mail over IMAP from Google Workspace, Microsoft 365, or any IMAP server:
+`concordctl mailbox import` copies mail over IMAP from Google Workspace, Microsoft 365, or any IMAP server. Step-by-step instructions with the Gmail and Microsoft 365 notes are in [MAILBOX_IMPORT.md](./MAILBOX_IMPORT.md).
 
-1. Create the mailboxes in Concord and lower the TTL of the old MX records.
+1. Create the mailboxes in Concord, create an app password for each ([§3](#app-passwords)) and lower the TTL of the old MX records.
 2. Run a first pass while the old provider is still receiving (folders, flags, and dates are preserved; the import is resumable and rate-limited to the source's limits).
 3. Switch MX to Concord.
-4. Run a final pass to copy what arrived in between. Messages are matched by `Message-ID` and size, so nothing is duplicated.
+4. Run the same command again as a final pass to copy what arrived in between. It continues after the last copied message of each folder, so nothing is duplicated.
+
+### Importing a mailbox
+
+```text
+concordctl mailbox import --source-host imap.gmail.com --source-user ana@old.example.org \
+  --dest-host imap.concord.example --dest-user ana@example.org [--dry-run] [--rate 5] [--max-bytes-per-sec N]
+```
+
+- **Transport.** The package `internal/mailimport` holds the policy (folder mapping, state, dedupe, pacing, backoff, report) behind a `Source` and a `Destination` port; `internal/mailimport/imapdriver` implements them with `github.com/emersion/go-imap/v2` (MIT). Both sides use implicit TLS (993) with certificate verification and TLS 1.2 or later; there is no STARTTLS and no plaintext, except `--insecure-dev` to localhost for development. The destination is the mailbox's own IMAP endpoint, signed in with the mailbox address and an app password, so the mail is stored by Stalwart exactly as a mail client would store it (IMAP `APPEND`, with the flags and the internal date).
+- **Credentials.** Never on the command line. Per account: a password file (mode 0600 enforced), then `CONCORD_IMPORT_SOURCE_PASSWORD` / `CONCORD_IMPORT_DEST_PASSWORD`, then a terminal prompt. They are held in memory only and appear in no output or error. The source login is IMAP `LOGIN`: it needs an app password or an account password. SASL XOAUTH2 for the source is not built; a Microsoft 365 tenant that has disabled basic authentication cannot be read until it is.
+- **Folders.** Matched by SPECIAL-USE (`\Sent`, `\Drafts`, `\Trash`, `\Junk`, `\Archive`, `\All`), then by name (`[Gmail]/...`, `Sent Items`, `Deleted Items`, `Junk Email`, `INBOX.Sent`, ...), onto the Concord folder with the same role, or a created `Sent`, `Drafts`, `Trash`, `Junk` or `Archive`. Other folders keep their name. INBOX comes first and Gmail's All Mail last.
+- **Gmail labels.** A Gmail account is recognised by its `[Gmail]` or `[Google Mail]` folders or an `\All` folder. By default a message is imported once, into its first folder in the order above, matched across labels by `Message-ID` (a digest is kept in the state file); All Mail becomes Archive and receives only what no label imported. `--gmail-labels=copy` imports a message into every label folder. Starred and Important are not imported (the star is the `\Flagged` flag). A message without a `Message-ID` cannot be matched and is copied per folder.
+- **Flags and dates.** `\Seen`, `\Flagged`, `\Answered` and `\Draft` and the INTERNALDATE are preserved. `\Deleted`, `\Recent` and keywords are not copied.
+- **Resume.** The state file (`--state`, default `<user config dir>/concord/mailbox-import-state.json`, mode 0600 in a 0700 directory, replaced atomically after every message) holds, per source host, user and folder: the UIDVALIDITY, the last handled UID, the UIDs that failed (retried at the next run) and a flag for a folder being re-checked. A restart continues after the last UID, and the first message after the saved position is looked up in the destination first, because a crash between the `APPEND` and the save may have stored it. If the source reports another UIDVALIDITY, the folder restarts from UID 0 and every message is looked up in the destination folder by `Message-ID` (IMAP `SEARCH HEADER`) before it is appended; the flag stays set until the folder completes, so an interrupted restart still dedupes. After a lost connection the importer checks the same way before it repeats an `APPEND`.
+- **Limits.** `--rate` (messages per second, default 5) and `--max-bytes-per-sec` pace the copy with one limiter each; messages are copied one at a time per mailbox. A `BYE`, a lost connection, `[THROTTLED]`, `[UNAVAILABLE]`, `[INUSE]` and a `NO` that mentions bandwidth, throttling, rate limits, "too many" connections or temporary unavailability (Google and Microsoft wording) are retried after 2 s, doubling to 5 minutes, six tries; then the run stops with the state saved. Other `NO` answers fail only that message.
+- **Size cap.** Messages above `--max-message-bytes` (default 25 MiB, the default of `CONCORD_INBOX_MAX_MESSAGE_BYTES`) are skipped without being downloaded and listed in the report; the cap is checked again on the downloaded size.
+- **Report.** Per folder: copied, duplicates, too large and failed, each oversize and failed message by UID, and totals. `--dry-run` connects to the source only and prints folders, their destination and message counts. Exit code 0 when nothing failed (skipped messages are not failures), 1 when a message or folder failed or the run stopped, 2 for a usage error.
+- **Inbound policy.** Imported mail does not pass the inbound pipeline of [§4](#4-inbound-pipeline): it is appended over IMAP, so there is no SPF, DKIM or DMARC check, no ClamAV scan, no spam scoring, no Sieve and no search indexing by the MTA hook. Skipping authentication and spam scoring is intended for mail that was delivered long ago. ClamAV is a gap: the core exposes no scan RPC (the scanner is called only by `concord-inbox` for mail arriving on port 25), and the importer must not reach `clamd` itself or bypass the core, so imported attachments are not scanned. Follow-up: a core RPC that scans a message with the same verdicts as the inbound hook (`INBOX_VIRUS_ACTION`), called by the importer so infected messages are skipped with a report line; until it exists, import only mailboxes you trust. Search indexing of imported mail waits for the search reindex ([§7](#7-search)).
 
 ## 9. Retention and deletion
 
