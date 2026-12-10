@@ -24,6 +24,27 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/internal/inbox/mailstore"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/search"
+)
+
+// SearchEraser removes a mailbox's documents from the search index
+// (search.Eraser; the reconciler needs only the mailbox form). The erase is
+// idempotent: erasing a mailbox with nothing indexed succeeds.
+type SearchEraser interface {
+	EraseMailbox(ctx context.Context, orgID, mailboxID string) error
+}
+
+// Outcomes of concord_inbox_search_erases_total: a closed set.
+const (
+	// EraseDone: the index no longer holds the mailbox's documents.
+	EraseDone = "erased"
+	// EraseFailed: the index could not apply the erase; the mailbox's account
+	// stays on the server and the next pass (after the backoff) retries.
+	EraseFailed = "failed"
+	// EraseUnscoped: the account carries no organization (it was stored
+	// before accounts recorded it) or no valid mailbox reference, so there
+	// is no scope to erase by; the account is deleted without an erase.
+	EraseUnscoped = "unscoped"
 )
 
 // Options configures a Reconciler.
@@ -47,6 +68,9 @@ type Options struct {
 	// BackoffMin and BackoffMax bound the doubling per-item retry delay
 	// (defaults 15s and 15m).
 	BackoffMin, BackoffMax time.Duration
+	// Search erases a deleted mailbox's documents from the search index
+	// before its account is deleted. Nil (search turned off) erases nothing.
+	Search SearchEraser
 	// Clock is the time source (default the wall clock).
 	Clock clock.Clock
 	// Logger receives pass summaries and failures (no addresses).
@@ -61,6 +85,7 @@ type Options struct {
 type Reconciler struct {
 	sync                   Sync
 	store                  mailstore.Store
+	search                 SearchEraser
 	shard                  string
 	interval               time.Duration
 	concurrency            int
@@ -84,7 +109,7 @@ func New(options Options) (*Reconciler, error) {
 		return nil, errors.New("reconcile: Sync and Store are required")
 	}
 	reconciler := &Reconciler{
-		sync: options.Sync, store: options.Store, shard: options.Shard, interval: options.Interval, concurrency: options.Concurrency,
+		sync: options.Sync, store: options.Store, search: options.Search, shard: options.Shard, interval: options.Interval, concurrency: options.Concurrency,
 		maxDeletes: options.MaxDeletes, failAfter: options.FailAfter, backoffMin: options.BackoffMin, backoffMax: options.BackoffMax,
 		clock: options.Clock, log: options.Logger, wait: options.Wait,
 		back: backoffs{items: map[mailstore.Key]*itemState{}},
@@ -257,18 +282,49 @@ func (r *Reconciler) deletes(ctx context.Context, want desired, haveBy map[mails
 				break
 			}
 			n++
-			if !r.do(ctx, "delete", *principal, results, func() error {
-				err := r.store.Delete(ctx, principal.Kind, principal.Name)
-				if err == nil || errors.Is(err, mailstore.ErrNotFound) {
-					return nil
-				}
-				return fmt.Errorf("delete principal: %w", err)
-			}) {
+			if !r.do(ctx, "delete", *principal, results, func() error { return r.removePrincipal(ctx, principal) }) {
 				failed = true
 			}
 		}
 	}
 	return failed
+}
+
+// removePrincipal deletes a principal that is no longer wanted. The account
+// of a mailbox is the durable record that its documents may still be
+// indexed: it is deleted only once they are erased, so a failed erase is
+// retried by the next pass.
+func (r *Reconciler) removePrincipal(ctx context.Context, principal *mailstore.Principal) error {
+	if err := r.eraseSearch(ctx, principal); err != nil {
+		return err
+	}
+	err := r.store.Delete(ctx, principal.Kind, principal.Name)
+	if err == nil || errors.Is(err, mailstore.ErrNotFound) {
+		return nil
+	}
+	return fmt.Errorf("delete principal: %w", err)
+}
+
+// eraseSearch erases the documents of a mailbox account that is being
+// deleted. It returns an error only when the index failed to apply the
+// erase; nothing about the mailbox is logged.
+func (r *Reconciler) eraseSearch(ctx context.Context, principal *mailstore.Principal) error {
+	if r.search == nil || principal.Kind != mailstore.KindAccount {
+		return nil
+	}
+	err := r.search.EraseMailbox(ctx, principal.OrgID, principal.Ref)
+	outcome := EraseDone
+	switch {
+	case err == nil:
+	case errors.Is(err, search.ErrInvalidDocument):
+		outcome, err = EraseUnscoped, nil
+		r.log.WarnContext(ctx, "search erase skipped: the account has no organization or mailbox reference")
+	default:
+		outcome = EraseFailed
+		err = fmt.Errorf("erase search documents: %w", err)
+	}
+	r.m.searchErases.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+	return err
 }
 
 // upserts creates and updates the wanted principals. It reports true when
@@ -456,17 +512,21 @@ type metrics struct {
 	duration metric.Float64Histogram
 	errors   metric.Int64Counter
 	changes  metric.Int64Counter
+	// searchErases counts the search erases of deleted mailboxes by outcome.
+	searchErases metric.Int64Counter
 }
 
 func newMetrics(meter metric.Meter, lag func() time.Duration) (metrics, error) {
 	var instruments metrics
-	var errs [4]error
+	var errs [5]error
 	instruments.duration, errs[0] = meter.Float64Histogram("concord_inbox_reconcile_duration_seconds",
 		metric.WithDescription("Time to run one inbox reconcile pass."), metric.WithUnit("s"))
 	instruments.errors, errs[1] = meter.Int64Counter("concord_inbox_reconcile_errors_total",
 		metric.WithDescription("Inbox reconcile failures, by operation and error class."))
 	instruments.changes, errs[2] = meter.Int64Counter("concord_inbox_reconcile_changes_total",
 		metric.WithDescription("Mail server principals changed by the inbox reconciler, by kind and action."))
+	instruments.searchErases, errs[4] = meter.Int64Counter("concord_inbox_search_erases_total",
+		metric.WithDescription("Search index erases of deleted mailboxes, by outcome (erased, failed, unscoped)."))
 	_, errs[3] = meter.Float64ObservableGauge("concord_inbox_reconcile_lag_seconds",
 		metric.WithDescription("Seconds since the last successful inbox reconcile pass."), metric.WithUnit("s"),
 		metric.WithFloat64Callback(func(_ context.Context, o metric.Float64Observer) error {

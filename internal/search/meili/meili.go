@@ -252,7 +252,7 @@ func (ix *Index) EraseMailbox(ctx context.Context, orgID, mailboxID string) erro
 		return fmt.Errorf("%w: erase needs an organization and a mailbox ID", search.ErrInvalidDocument)
 	}
 	filter := search.AttrOrgID + " = " + quote(orgID) + " AND " + search.AttrMailboxID + " = " + quote(mailboxID)
-	return ix.task(ctx, http.MethodPost, "/indexes/"+ix.index+"/documents/delete", map[string]string{"filter": filter}, "meili erase mailbox")
+	return ix.erase(ctx, filter, "meili erase mailbox")
 }
 
 // EraseOrg implements search.Eraser.
@@ -261,7 +261,18 @@ func (ix *Index) EraseOrg(ctx context.Context, orgID string) error {
 		return fmt.Errorf("%w: erase needs an organization ID", search.ErrInvalidDocument)
 	}
 	filter := search.AttrOrgID + " = " + quote(orgID)
-	return ix.task(ctx, http.MethodPost, "/indexes/"+ix.index+"/documents/delete", map[string]string{"filter": filter}, "meili erase organization")
+	return ix.erase(ctx, filter, "meili erase organization")
+}
+
+// erase deletes the documents matching filter. An index that does not
+// exist yet holds nothing to erase, so that is success: an erase retried
+// until it succeeds must not be stuck on a deployment that never indexed.
+func (ix *Index) erase(ctx context.Context, filter, op string) error {
+	err := ix.task(ctx, http.MethodPost, "/indexes/"+ix.index+"/documents/delete", map[string]string{"filter": filter}, op)
+	if isCode(err, "index_not_found") {
+		return nil
+	}
+	return err
 }
 
 type searchQuery struct {

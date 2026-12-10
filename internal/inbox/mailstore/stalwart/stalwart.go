@@ -168,39 +168,48 @@ type listedPrincipal struct {
 	Roles       stringOrList `json:"roles"`
 }
 
+// orgMark separates the reference of a description from the organization
+// that owns the account.
+const orgMark = " org="
+
 // secretsMark separates the reference of a description from the digest of
 // the account's secrets.
 const secretsMark = " secrets="
 
-// describe returns the description of principal: the marker, its reference
-// and, when it has secrets, their digest.
+// describe returns the description of principal: the marker, its reference,
+// its organization when it has one and, when it has secrets, their digest.
 func describe(principal *mailstore.Principal) string {
 	d := mailstore.Marker + principal.Ref
+	if principal.OrgID != "" {
+		d += orgMark + principal.OrgID
+	}
 	if principal.SecretsDigest != "" {
 		d += secretsMark + principal.SecretsDigest
 	}
 	return d
 }
 
-// parseDescription splits a managed description into reference and secrets
-// digest; managed is false for a description that is not Concord's.
-func parseDescription(description string) (ref, digest string, managed bool) {
+// parseDescription splits a managed description into reference,
+// organization and secrets digest; managed is false for a description that
+// is not Concord's.
+func parseDescription(description string) (ref, orgID, digest string, managed bool) {
 	rest, managed := strings.CutPrefix(description, mailstore.Marker)
 	if !managed {
-		return "", "", false
+		return "", "", "", false
 	}
-	ref, digest, _ = strings.Cut(rest, secretsMark)
-	return ref, digest, true
+	rest, digest, _ = strings.Cut(rest, secretsMark)
+	ref, orgID, _ = strings.Cut(rest, orgMark)
+	return ref, orgID, digest, true
 }
 
 func (l *listedPrincipal) toModel() (mailstore.Principal, bool) {
-	ref, digest, managed := parseDescription(l.Description)
+	ref, orgID, digest, managed := parseDescription(l.Description)
 	kind, known := kindOf(l.Type)
 	if !managed || !known {
 		return mailstore.Principal{}, false
 	}
 	p := mailstore.Principal{
-		Kind: kind, Name: l.Name, Ref: ref, Emails: l.Emails, Members: l.Members, SecretsDigest: digest,
+		Kind: kind, Name: l.Name, Ref: ref, OrgID: orgID, Emails: l.Emails, Members: l.Members, SecretsDigest: digest,
 		Login: kind == mailstore.KindAccount && slices.Contains(l.Roles, userRole),
 	}
 	if kind == mailstore.KindAccount {

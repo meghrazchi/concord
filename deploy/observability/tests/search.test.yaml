@@ -84,6 +84,25 @@ tests:
               summary: The search indexer queue has been near full for 10 minutes; mail becomes searchable late.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
 
+  - name: failing erases of deleted mailboxes warn after thirty minutes
+    interval: 1m
+    input_series:
+      - series: 'concord_inbox_search_erases_total{outcome="failed",pod="reconciler-0"}'
+        values: '0x5 0+1x55'
+      - series: 'concord_inbox_search_erases_total{outcome="erased",pod="reconciler-0"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordInboxSearchEraseFailing
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: ConcordInboxSearchEraseFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: concord-inbox cannot erase deleted mailboxes from the search index; their documents stay indexed and the mailboxes' accounts are kept until it succeeds.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+
   - name: dropped documents warn after ten minutes
     interval: 1m
     input_series:

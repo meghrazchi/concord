@@ -81,9 +81,16 @@ env:
   # CONCORD_INBOX_S3_REGION: us-east-1
   # CONCORD_INBOX_S3_BUCKET: concord-inbound
   # CONCORD_INBOX_S3_PATH_STYLE: "true"
+  # Stalwart's master user, read only by the one-off `reindex` command
+  # (docs/runbooks/search.md): it reads a mailbox's stored mail over JMAP as
+  # <address>%<master user>. Never set on the services; give them to the Job
+  # that runs the command (secretEnv CONCORD_STALWART_MASTER_SECRET).
+  # CONCORD_STALWART_MASTER_USER: concord-reindex
   # Mail search indexing (docs/INBOX.md section 7). Each message delivered
   # to a mailbox is queued for the index; a failure to index never changes
-  # the verdict. With meilisearch the hook needs the indexing key (secretEnv
+  # the verdict. The reconciler erases a deleted mailbox's documents before
+  # it deletes the account, so it needs the same key as the hook. With
+  # meilisearch the hook and the reconciler need the indexing key (secretEnv
   # CONCORD_SEARCH_INDEX_KEY: a key limited to the index with documents.*,
   # indexes.create, indexes.get, settings.* and tasks.get); the search key
   # CONCORD_SEARCH_SEARCH_KEY (and its _UID) belongs to the core. none turns

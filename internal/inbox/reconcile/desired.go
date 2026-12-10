@@ -172,7 +172,7 @@ func build(states []domainState) desired {
 		out.add(mailstore.Principal{Kind: mailstore.KindDomain, Name: name, Ref: state.domain.GetDomainId()})
 		for _, m := range state.mailboxes {
 			p := mailstore.Principal{
-				Kind: mailstore.KindAccount, Name: m.GetAddress(), Ref: m.GetId(),
+				Kind: mailstore.KindAccount, Name: m.GetAddress(), Ref: m.GetId(), OrgID: state.domain.GetOrgId(),
 				QuotaBytes: m.GetQuotaBytes(), Login: m.GetActive(),
 			}
 			if m.GetActive() {
