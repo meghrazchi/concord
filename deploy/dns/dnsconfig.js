@@ -74,10 +74,11 @@ function environment(name, env) {
   var spf = [];
   var mxHosts = Object.keys(env.mail_nodes);
 
-  // Inbound mail nodes (Stalwart, hostNetwork): mx1, mx2, imap.
+  // Inbound mail nodes (Stalwart, hostNetwork): mx1, mx2, imap, pop.
   mxHosts.forEach(function (host) {
     records = records.concat(addresses(under(host, label), env.mail_nodes[host], CF_PROXY_OFF));
     records = records.concat(addresses(under("imap", label), env.mail_nodes[host], CF_PROXY_OFF));
+    records = records.concat(addresses(under("pop", label), env.mail_nodes[host], CF_PROXY_OFF));
   });
   function mxSet(at) {
     return mxHosts.map(function (host) {
@@ -89,10 +90,13 @@ function environment(name, env) {
   // and MCP hosts are proxied by the CDN/WAF. mta-sts is DNS-only: customer
   // mta-sts.<domain> CNAMEs point at it, and the edge needs one certificate
   // per customer host (HTTP-01), which a proxy in front would break.
+  // autoconfig is the same: customer autoconfig.<domain> and
+  // autodiscover.<domain> CNAMEs point at it (mail-client autoconfig).
   ["api", "console", "mcp", "unsub"].forEach(function (host) {
     records = records.concat(addresses(under(host, label), env.ingress, CF_PROXY_ON));
   });
   records = records.concat(addresses(under("mta-sts", label), env.ingress, CF_PROXY_OFF));
+  records = records.concat(addresses(under("autoconfig", label), env.ingress, CF_PROXY_OFF));
 
   // SMTP submission (465/587) through its own load balancer.
   records = records.concat(addresses(under("smtp", label), env.submission, CF_PROXY_OFF));

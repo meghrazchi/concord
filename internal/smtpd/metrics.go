@@ -19,6 +19,9 @@ type metrics struct {
 	messages metric.Int64Counter
 	duration metric.Float64Histogram
 	proxy    metric.Int64Counter
+
+	relayConns    metric.Int64Counter
+	relayMessages metric.Int64Counter
 }
 
 func newMetrics(meter metric.Meter) *metrics {
@@ -57,7 +60,39 @@ func newMetrics(meter metric.Meter) *metrics {
 	if err != nil {
 		proxy = noop.Int64Counter{}
 	}
-	return &metrics{sessions: sessions, rejects: rejects, auths: auths, messages: messages, duration: duration, proxy: proxy}
+	relayConns, err := meter.Int64Counter("concord_smtp_relay_connections_total",
+		metric.WithDescription("Mailbox relay TLS handshakes by outcome (accepted, no_certificate, untrusted_certificate, identity_not_allowed)."))
+	if err != nil {
+		relayConns = noop.Int64Counter{}
+	}
+	relayMessages, err := meter.Int64Counter("concord_smtp_relay_messages_total",
+		metric.WithDescription("Messages relayed for mailbox users by outcome (accepted, deferred, rejected)."))
+	if err != nil {
+		relayMessages = noop.Int64Counter{}
+	}
+	return &metrics{
+		sessions: sessions, rejects: rejects, auths: auths, messages: messages, duration: duration, proxy: proxy,
+		relayConns: relayConns, relayMessages: relayMessages,
+	}
+}
+
+// relayConnection records the outcome of one relay TLS handshake.
+func (m *metrics) relayConnection(outcome string) {
+	m.relayConns.Add(context.Background(), 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+}
+
+// relayMessage records the outcome of one relayed message from its reply
+// code: 2xx accepted, 4xx deferred (the client retries), anything else
+// rejected.
+func (m *metrics) relayMessage(ctx context.Context, code int) {
+	outcome := "rejected"
+	switch code / 100 {
+	case 2:
+		outcome = "accepted"
+	case 4:
+		outcome = "deferred"
+	}
+	m.relayMessages.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
 }
 
 func (m *metrics) proxyHeader(result string) {

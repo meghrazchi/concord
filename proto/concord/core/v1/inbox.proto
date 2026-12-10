@@ -17,8 +17,9 @@ import "google/protobuf/timestamp.proto";
 // otherwise). Addresses are unique per domain across mailboxes, aliases
 // and the catch-all (ALREADY_EXISTS).
 //
-// Scopes: inbox:read for Get and List RPCs, inbox:write for the others.
-// A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
+// Scopes: inbox:read for Get and List RPCs, mail:search for SearchMail,
+// inbox:credential for creating and revoking app passwords, inbox:write for
+// the others. A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
 service InboxService {
   // GetInboundSettings returns whether a domain receives mail.
   rpc GetInboundSettings(GetInboundSettingsRequest) returns (GetInboundSettingsResponse) {
@@ -74,6 +75,33 @@ service InboxService {
   }
   // DeleteInboundRoute deletes a route.
   rpc DeleteInboundRoute(DeleteInboundRouteRequest) returns (DeleteInboundRouteResponse) {}
+  // SearchMail searches the mail delivered to the caller's mailboxes
+  // (docs/INBOX.md section 7). The query is parsed and validated here;
+  // INVALID_ARGUMENT names the problem and its position. The search covers
+  // the caller's organization only, and only the active mailboxes the
+  // credential may read: a domain-bound credential reads its domain's, an
+  // OAuth user reads the mailboxes they own. Results are newest first (or by
+  // relevance for free text) and never include message bodies.
+  // UNAVAILABLE when the search backend is down (retry later).
+  rpc SearchMail(SearchMailRequest) returns (SearchMailResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CreateAppPassword creates an app password of a mailbox: a per-device
+  // secret for IMAP, POP3 and SMTP mail clients (the account password and
+  // passkeys are for the console and webmail only). The secret is returned
+  // exactly once (and in idempotent replays of the same request); only its
+  // Argon2id hash is stored. A mailbox has at most 20 active app passwords
+  // (QUOTA_EXCEEDED). Needs the inbox:credential scope.
+  rpc CreateAppPassword(CreateAppPasswordRequest) returns (CreateAppPasswordResponse) {}
+  // ListAppPasswords lists a mailbox's app passwords, revoked ones
+  // included, newest first. It never returns secrets.
+  rpc ListAppPasswords(ListAppPasswordsRequest) returns (ListAppPasswordsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // RevokeAppPassword revokes one app password. The mail server stops
+  // accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
+  // inbox:credential scope.
+  rpc RevokeAppPassword(RevokeAppPasswordRequest) returns (RevokeAppPasswordResponse) {}
 }
 
 // MailboxStatus is how far Stalwart has applied a mailbox.
@@ -159,6 +187,81 @@ message InboundRoute {
   bool strip_replies = 5;
   // Creation time.
   google.protobuf.Timestamp create_time = 6;
+}
+
+// AppPassword is a per-device credential of one mailbox for IMAP, POP3 and
+// SMTP clients. It never carries the secret.
+message AppPassword {
+  // App password ID ("apw_...").
+  string id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // The device name the creator chose, 1-64 characters.
+  string label = 3;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 4;
+  // Last time a mail client authenticated with it over SMTP submission;
+  // approximate (written at most every few minutes) and unset when never.
+  google.protobuf.Timestamp last_used_time = 5;
+  // Revocation time; unset while the app password is active.
+  google.protobuf.Timestamp revoke_time = 6;
+}
+
+// CreateAppPasswordRequest names the mailbox and the device.
+message CreateAppPasswordRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Device name, 1-64 characters.
+  string label = 3;
+  // Idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 4;
+}
+
+// CreateAppPasswordResponse carries the app password and its secret.
+message CreateAppPasswordResponse {
+  // The app password.
+  AppPassword app_password = 1;
+  // The secret to enter as the password in the mail client: 36 characters
+  // of a-z and 2-7. Shown once. Secret: never logged.
+  string secret = 2;
+}
+
+// ListAppPasswordsRequest asks for a page of a mailbox's app passwords.
+message ListAppPasswordsRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Page to return.
+  PageRequest page = 3;
+}
+
+// ListAppPasswordsResponse is one page of app passwords.
+message ListAppPasswordsResponse {
+  // App passwords, newest first.
+  repeated AppPassword app_passwords = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
+// RevokeAppPasswordRequest names an app password.
+message RevokeAppPasswordRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // App password ID ("apw_...").
+  string app_password_id = 3;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 4;
+}
+
+// RevokeAppPasswordResponse carries the revoked app password.
+message RevokeAppPasswordResponse {
+  // The app password with revoke_time set.
+  AppPassword app_password = 1;
 }
 
 // GetInboundSettingsRequest names the domain.
@@ -467,6 +570,29 @@ message ListDomainMailboxesResponse {
   repeated Mailbox mailboxes = 1;
   // Where the next page starts.
   PageResponse page = 2;
+  // The active app passwords of the mailboxes of this page (mailboxes
+  // without any are left out). The reconciler gives their hashes to the
+  // mail server as the account's secrets, so a revoked app password
+  // disappears from it at the next pass.
+  repeated MailboxAppPasswordHashes app_passwords = 3;
+}
+
+// MailboxAppPasswordHashes are the hashes of one mailbox's active app
+// passwords. Secret: the hashes are never logged.
+message MailboxAppPasswordHashes {
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 1;
+  // The active app passwords.
+  repeated AppPasswordHash hashes = 2;
+}
+
+// AppPasswordHash is the verifier of one active app password.
+message AppPasswordHash {
+  // App password ID ("apw_...").
+  string id = 1;
+  // Argon2id hash of the secret as a PHC string
+  // ("$argon2id$v=19$m=...,t=...,p=...$salt$hash").
+  string secret_hash = 2;
 }
 
 // ListDomainAliasesRequest asks for a page of a domain's aliases.
@@ -553,4 +679,49 @@ message ResolveRecipientResponse {
   string domain_id = 3;
   // Set for ROUTE.
   RouteTarget route = 4;
+  // The mailbox the mail is delivered to ("mbx_..."), set for
+  // RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
+  // indexes the message for search under it.
+  string mailbox_id = 5;
+}
+
+// SearchMailRequest is one mail search.
+message SearchMailRequest {
+  // The query in the mail search language (at most 1024 bytes); empty
+  // matches every readable message.
+  string query = 1;
+  // Page size (default 25, at most 100) and the cursor of the previous page.
+  // Paging reaches at most the first 1000 results; refine the query to go
+  // deeper. A cursor is only valid for the same query.
+  PageRequest page = 2;
+}
+
+// SearchMailResponse is one page of hits.
+message SearchMailResponse {
+  // Matching messages.
+  repeated MailHit hits = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+  // The search engine's estimate of all matches (at most 1000).
+  int32 estimated_total = 3;
+}
+
+// MailHit is a matching message: its reference and what a result list
+// shows. The body is never returned.
+message MailHit {
+  // The mailbox ("mbx_...") and the message's ID within it.
+  string mailbox_id = 1;
+  string message_id = 2;
+  // The conversation, when known.
+  string thread_id = 3;
+  // The folder role ("inbox", "sent", ...); empty without a role.
+  string folder = 4;
+  string from_name = 5;
+  string from_address = 6;
+  string subject = 7;
+  google.protobuf.Timestamp receive_time = 8;
+  bool unread = 9;
+  bool starred = 10;
+  bool has_attachment = 11;
+  int64 size_bytes = 12;
 }

@@ -484,7 +484,8 @@ func (c *console) authorizeFailed(w http.ResponseWriter, r *http.Request, params
 		if len(state) > maxOAuthState {
 			state = ""
 		}
-		c.redirectError(w, r, params.Get("redirect_uri"), state, code, desc)
+		// The core's verified redirect URI, never the request's.
+		c.redirectError(w, r, metadata["redirect_uri"], state, code, desc)
 	case code != "":
 		var cerr *connect.Error
 		msg := "The authorization request is not valid."
@@ -523,8 +524,9 @@ func (c *console) redirect(w http.ResponseWriter, r *http.Request, redirectURI s
 	target.RawQuery = q.Encode()
 	// Only a redirect URI the core matched against the client's
 	// registration reaches here (RFC 6749 §4.1.2.1): from its response, or
-	// from the request when the core marked its refusal redirectable.
-	http.Redirect(w, r, target.String(), http.StatusFound) //nolint:gosec // G710: the core verified the target, see above
+	// from the core's refusal when it marked it redirectable (never the
+	// request's redirect_uri).
+	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
 // isAllowedRedirectTarget repeats the core's rules for a redirect URI (an

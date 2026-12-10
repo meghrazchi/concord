@@ -83,6 +83,9 @@ enum DNSRecordPurpose {
   DNS_RECORD_PURPOSE_MTA_STS = 7;
   // SMTP TLS reporting record.
   DNS_RECORD_PURPOSE_TLS_RPT = 8;
+  // Autoconfig and autodiscover CNAMEs that let mail clients configure
+  // themselves (inbox domains only).
+  DNS_RECORD_PURPOSE_CLIENT_CONFIG = 9;
 }
 
 // DNSRecordType is the DNS resource record type.

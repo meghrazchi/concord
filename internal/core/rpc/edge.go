@@ -32,12 +32,21 @@ type MTASTSUseCases interface {
 	MTASTSPolicyFor(ctx context.Context, name string) (domain.MTASTSPolicy, error)
 }
 
+// MailClientUseCases is what the edge handler needs for mail-client
+// autoconfig (implemented by *domain.Service).
+type MailClientUseCases interface {
+	// MailClientServersFor returns the servers of a domain with inbound
+	// mail.
+	MailClientServersFor(ctx context.Context, name string) ([]domain.MailClientServer, error)
+}
+
 // EdgeHandler implements corev1connect.EdgeServiceHandler. It is mounted
 // behind the service interceptor over the edge authenticator, never the
 // tenant one.
 type EdgeHandler struct {
 	unsub  UnsubscribeUseCases
 	mtasts MTASTSUseCases
+	client MailClientUseCases
 	log    *slog.Logger
 }
 
@@ -46,8 +55,8 @@ var _ corev1connect.EdgeServiceHandler = (*EdgeHandler)(nil)
 // NewEdgeHandler returns the EdgeService handler. unsub is nil when the
 // platform's unsubscribe headers are not configured (no token was ever
 // issued, so every token is unknown); log may be nil.
-func NewEdgeHandler(unsub UnsubscribeUseCases, mtasts MTASTSUseCases, log *slog.Logger) *EdgeHandler {
-	return &EdgeHandler{unsub: unsub, mtasts: mtasts, log: orDiscard(log)}
+func NewEdgeHandler(unsub UnsubscribeUseCases, mtasts MTASTSUseCases, client MailClientUseCases, log *slog.Logger) *EdgeHandler {
+	return &EdgeHandler{unsub: unsub, mtasts: mtasts, client: client, log: orDiscard(log)}
 }
 
 // requireEdge admits only the edge service principal. The service
@@ -109,4 +118,36 @@ func (h *EdgeHandler) GetMTASTSPolicy(ctx context.Context, req *connect.Request[
 	return connect.NewResponse(&corev1.GetMTASTSPolicyResponse{
 		Policy: p.Text, Id: p.ID, MaxAgeSeconds: uint32(max(p.MaxAge, 0)), //nolint:gosec // G115: at most MTASTSEnforceMaxAge
 	}), nil
+}
+
+var mailClientProtocols = map[domain.MailClientProtocol]corev1.MailClientProtocol{
+	domain.MailProtocolIMAP: corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_IMAP,
+	domain.MailProtocolPOP3: corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_POP3,
+	domain.MailProtocolSMTP: corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_SMTP,
+}
+
+var mailClientSecurities = map[domain.MailClientSecurity]corev1.MailClientSecurity{
+	domain.MailSecurityTLS:      corev1.MailClientSecurity_MAIL_CLIENT_SECURITY_TLS,
+	domain.MailSecurityStartTLS: corev1.MailClientSecurity_MAIL_CLIENT_SECURITY_STARTTLS,
+}
+
+// GetMailClientConfig returns the mail-client servers of a domain with
+// inbound mail for the edge.
+func (h *EdgeHandler) GetMailClientConfig(ctx context.Context, req *connect.Request[corev1.GetMailClientConfigRequest]) (*connect.Response[corev1.GetMailClientConfigResponse], error) {
+	const proc = corev1connect.EdgeServiceGetMailClientConfigProcedure
+	if err := requireEdge(ctx); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	servers, err := h.client.MailClientServersFor(ctx, req.Msg.GetDomain())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	out := make([]*corev1.MailClientServer, 0, len(servers))
+	for _, server := range servers {
+		out = append(out, &corev1.MailClientServer{
+			Protocol: mailClientProtocols[server.Protocol], Host: server.Host,
+			Port: uint32(server.Port), Security: mailClientSecurities[server.Security],
+		})
+	}
+	return connect.NewResponse(&corev1.GetMailClientConfigResponse{Servers: out}), nil
 }

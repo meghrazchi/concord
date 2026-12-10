@@ -11,6 +11,11 @@ const (
 	CredentialTest CredentialKind = "test"
 	CredentialSMTP CredentialKind = "smtp"
 	CredentialMCP  CredentialKind = "mcp"
+	// CredentialMailbox is not a stored key kind (Valid is false): it is the
+	// kind of the principal of a mail client logged in to SMTP submission
+	// with a mailbox app password. The core accepts it only for SMTP
+	// submission (rpc: mailboxProcedures).
+	CredentialMailbox CredentialKind = "mailbox"
 )
 
 // Valid reports whether k is a known kind.

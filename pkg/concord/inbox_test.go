@@ -58,6 +58,7 @@ func inboxServer(t *testing.T) (*Client, *inboxRecorder) {
 		"id": "rte_1", "domain_id": "dom_1", "match_pattern": "reply+*",
 		"webhook_url": "https://hooks.example.net/in", "strip_replies": true, "created_at": "2026-12-01T10:00:00Z",
 	}
+	appPassword := map[string]any{"id": "apw_1", "mailbox_id": "mbx_1", "label": "Phone", "created_at": "2026-12-01T10:00:00Z", "last_used_at": nil, "revoked_at": nil}
 	inbound := map[string]any{"domain_id": "dom_1", "enabled": true, "shard": "in-1", "updated_at": "2026-12-01T10:00:00Z"}
 	page := func(item any) map[string]any { return map[string]any{"data": []any{item}, "next_cursor": ""} }
 
@@ -75,6 +76,11 @@ func inboxServer(t *testing.T) (*Client, *inboxRecorder) {
 	})
 	mux.HandleFunc("PATCH /v1/domains/{id}/mailboxes/{sub}", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, mbx) })
 	mux.HandleFunc("DELETE /v1/domains/{id}/mailboxes/{sub}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	mux.HandleFunc("POST /v1/domains/{id}/mailboxes/{sub}/app-passwords", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 201, map[string]any{"app_password": appPassword, "secret": inboxSecretCanary})
+	})
+	mux.HandleFunc("GET /v1/domains/{id}/mailboxes/{sub}/app-passwords", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, page(appPassword)) })
+	mux.HandleFunc("DELETE /v1/domains/{id}/mailboxes/{sub}/app-passwords/{apw}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
 	mux.HandleFunc("POST /v1/domains/{id}/aliases", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, alias) })
 	mux.HandleFunc("GET /v1/domains/{id}/aliases", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, page(alias)) })
 	mux.HandleFunc("DELETE /v1/domains/{id}/aliases/{sub}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
@@ -370,4 +376,45 @@ func ExampleClient_CreateInboundRoute() {
 	// Store created.SigningSecret now; it is never shown again. Printing
 	// the value redacts it.
 	fmt.Println(created)
+}
+
+func TestAppPasswordMethods(t *testing.T) {
+	t.Parallel()
+	client, rec := inboxServer(t)
+	ctx := t.Context()
+
+	created, err := client.CreateAppPassword(ctx, "dom_1", "mbx_1", "Phone", IdempotencyKey("k-1"))
+	require.NoError(t, err)
+	assert.Equal(t, inboxSecretCanary, created.Secret)
+	assert.Equal(t, "apw_1", created.AppPassword.ID)
+	last := rec.last(t)
+	assert.Equal(t, "/v1/domains/dom_1/mailboxes/mbx_1/app-passwords", last.path)
+	assert.Equal(t, "k-1", last.idemKey)
+	assert.Equal(t, map[string]any{"label": "Phone"}, last.body)
+	assert.NotContains(t, created.String(), inboxSecretCanary)
+	assert.NotContains(t, created.GoString(), inboxSecretCanary)
+	assert.NotContains(t, created.LogValue().String(), inboxSecretCanary)
+
+	p, err := client.ListAppPasswords(ctx, "dom_1", "mbx_1", &ListOptions{Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, p.Data, 1)
+	assert.Equal(t, "limit=5", rec.last(t).query)
+	n := 0
+	for apw, err := range client.AppPasswords(ctx, "dom_1", "mbx_1", nil) {
+		require.NoError(t, err)
+		assert.Equal(t, "Phone", apw.Label)
+		n++
+	}
+	assert.Equal(t, 1, n)
+
+	require.NoError(t, client.RevokeAppPassword(ctx, "dom_1", "mbx_1", "apw_1"))
+	last = rec.last(t)
+	assert.Equal(t, http.MethodDelete, last.method)
+	assert.Equal(t, "/v1/domains/dom_1/mailboxes/mbx_1/app-passwords/apw_1", last.path)
+
+	_, err = client.CreateAppPassword(ctx, "dom_1", "mbx_1", "")
+	require.Error(t, err)
+	require.Error(t, client.RevokeAppPassword(ctx, "dom_1", "mbx_1", ""))
+	_, err = client.ListAppPasswords(ctx, "", "mbx_1", nil)
+	require.Error(t, err)
 }

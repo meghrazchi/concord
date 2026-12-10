@@ -49,7 +49,23 @@ func (f *fakeMTASTS) MTASTSPolicyFor(_ context.Context, name string) (domain.MTA
 	return domain.MTASTSPolicy{Mode: "testing", MaxAge: 86400, Text: "version: STSv1\r\n", ID: "abc"}, nil
 }
 
-func edgeClient(t *testing.T, unsub rpc.UnsubscribeUseCases, mta rpc.MTASTSUseCases) corev1connect.EdgeServiceClient {
+type fakeMailClient struct {
+	name string
+	err  error
+}
+
+func (f *fakeMailClient) MailClientServersFor(_ context.Context, name string) ([]domain.MailClientServer, error) {
+	f.name = name
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []domain.MailClientServer{
+		{Protocol: domain.MailProtocolIMAP, Host: "imap.concord.example", Port: 993, Security: domain.MailSecurityTLS},
+		{Protocol: domain.MailProtocolSMTP, Host: "smtp.concord.example", Port: 587, Security: domain.MailSecurityStartTLS},
+	}, nil
+}
+
+func edgeClient(t *testing.T, unsub rpc.UnsubscribeUseCases, mta rpc.MTASTSUseCases, mailClient rpc.MailClientUseCases) corev1connect.EdgeServiceClient {
 	t.Helper()
 	edgeAuth, err := rpc.NewServiceToken(rpc.EdgeService, edgeToken)
 	require.NoError(t, err)
@@ -59,7 +75,7 @@ func edgeClient(t *testing.T, unsub rpc.UnsubscribeUseCases, mta rpc.MTASTSUseCa
 	require.NoError(t, rpc.Mount(mux, rpc.Services{
 		Authenticator: tenantAuth{}, ServiceAuthenticator: workerAuth,
 		DeliveryEvents:    rpc.NewDeliveryEventHandler(&fakeResults{}, nil),
-		EdgeAuthenticator: edgeAuth, Edge: rpc.NewEdgeHandler(unsub, mta, nil),
+		EdgeAuthenticator: edgeAuth, Edge: rpc.NewEdgeHandler(unsub, mta, mailClient, nil),
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -68,8 +84,8 @@ func edgeClient(t *testing.T, unsub rpc.UnsubscribeUseCases, mta rpc.MTASTSUseCa
 
 func TestEdgeService(t *testing.T) {
 	t.Parallel()
-	unsubscriber, mtaSTS := &fakeUnsub{already: true}, &fakeMTASTS{}
-	client := edgeClient(t, unsubscriber, mtaSTS)
+	unsubscriber, mtaSTS, mailClient := &fakeUnsub{already: true}, &fakeMTASTS{}, &fakeMailClient{}
+	client := edgeClient(t, unsubscriber, mtaSTS, mailClient)
 	ctx := t.Context()
 
 	_, err := client.CheckUnsubscribeToken(ctx, withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "tok"}, edgeToken))
@@ -88,7 +104,17 @@ func TestEdgeService(t *testing.T) {
 	assert.Equal(t, "abc", pol.Msg.GetId())
 	assert.Equal(t, uint32(86400), pol.Msg.GetMaxAgeSeconds())
 
-	unsubscriber.err, mtaSTS.err = model.ErrNotFound, model.ErrNotFound
+	config, err := client.GetMailClientConfig(ctx, withToken(&corev1.GetMailClientConfigRequest{Domain: "acme.test"}, edgeToken))
+	require.NoError(t, err)
+	assert.Equal(t, "acme.test", mailClient.name)
+	require.Len(t, config.Msg.GetServers(), 2)
+	assert.Equal(t, corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_SMTP, config.Msg.GetServers()[1].GetProtocol())
+	assert.Equal(t, uint32(587), config.Msg.GetServers()[1].GetPort())
+	assert.Equal(t, corev1.MailClientSecurity_MAIL_CLIENT_SECURITY_STARTTLS, config.Msg.GetServers()[1].GetSecurity())
+
+	unsubscriber.err, mtaSTS.err, mailClient.err = model.ErrNotFound, model.ErrNotFound, model.ErrNotFound
+	_, err = client.GetMailClientConfig(ctx, withToken(&corev1.GetMailClientConfigRequest{Domain: "x"}, edgeToken))
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 	_, err = client.Unsubscribe(ctx, withToken(&corev1.UnsubscribeRequest{Token: "x"}, edgeToken))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 	_, err = client.CheckUnsubscribeToken(ctx, withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "x"}, edgeToken))
@@ -106,7 +132,7 @@ func TestEdgeService(t *testing.T) {
 func TestEdgeServiceAuthentication(t *testing.T) {
 	t.Parallel()
 	unsubscriber := &fakeUnsub{}
-	c := edgeClient(t, unsubscriber, &fakeMTASTS{})
+	c := edgeClient(t, unsubscriber, &fakeMTASTS{}, &fakeMailClient{})
 	for name, tok := range map[string]string{
 		"none": "", "tenant key": "concord_live_abc_def", "worker token": svcToken, "wrong": strings.Repeat("x", 32),
 	} {
@@ -122,7 +148,7 @@ func TestEdgeServiceAuthentication(t *testing.T) {
 
 func TestEdgeHandlerRequiresTheEdgePrincipal(t *testing.T) {
 	t.Parallel()
-	h := rpc.NewEdgeHandler(&fakeUnsub{}, &fakeMTASTS{}, nil)
+	h := rpc.NewEdgeHandler(&fakeUnsub{}, &fakeMTASTS{}, &fakeMailClient{}, nil)
 	worker := rpc.WithServicePrincipal(t.Context(), rpc.ServicePrincipal{Name: rpc.WorkerService})
 	_, err := h.Unsubscribe(worker, connect.NewRequest(&corev1.UnsubscribeRequest{}))
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
@@ -136,7 +162,7 @@ func TestEdgeHandlerRequiresTheEdgePrincipal(t *testing.T) {
 
 func TestEdgeWithoutUnsubscribe(t *testing.T) {
 	t.Parallel()
-	c := edgeClient(t, nil, &fakeMTASTS{})
+	c := edgeClient(t, nil, &fakeMTASTS{}, &fakeMailClient{})
 	_, err := c.Unsubscribe(t.Context(), withToken(&corev1.UnsubscribeRequest{Token: "t"}, edgeToken))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "no token was ever issued")
 	_, err = c.CheckUnsubscribeToken(t.Context(), withToken(&corev1.CheckUnsubscribeTokenRequest{Token: "t"}, edgeToken))
@@ -146,7 +172,7 @@ func TestEdgeWithoutUnsubscribe(t *testing.T) {
 func TestEdgeNeedsAuthenticator(t *testing.T) {
 	t.Parallel()
 	err := rpc.Mount(http.NewServeMux(), rpc.Services{
-		Authenticator: tenantAuth{}, Edge: rpc.NewEdgeHandler(nil, &fakeMTASTS{}, nil),
+		Authenticator: tenantAuth{}, Edge: rpc.NewEdgeHandler(nil, &fakeMTASTS{}, &fakeMailClient{}, nil),
 	})
 	require.Error(t, err)
 }

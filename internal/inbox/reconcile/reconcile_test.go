@@ -31,16 +31,21 @@ type fakeSync struct {
 	mailboxes map[string][]*corev1.Mailbox
 	aliases   map[string][]*corev1.Alias
 	routes    map[string]bool
-	reports   []*corev1.ReportMailboxStatusRequest
-	failOn    map[string]error
-	inflight  atomic.Int32
-	maxFlight atomic.Int32
-	delay     time.Duration
-	endless   bool
+	// appPasswords are the active app password hashes by domain and mailbox.
+	appPasswords map[string]map[string][]*corev1.AppPasswordHash
+	reports      []*corev1.ReportMailboxStatusRequest
+	failOn       map[string]error
+	inflight     atomic.Int32
+	maxFlight    atomic.Int32
+	delay        time.Duration
+	endless      bool
 }
 
 func newSync() *fakeSync {
-	return &fakeSync{mailboxes: map[string][]*corev1.Mailbox{}, aliases: map[string][]*corev1.Alias{}, routes: map[string]bool{}, failOn: map[string]error{}}
+	return &fakeSync{
+		mailboxes: map[string][]*corev1.Mailbox{}, aliases: map[string][]*corev1.Alias{}, routes: map[string]bool{}, failOn: map[string]error{},
+		appPasswords: map[string]map[string][]*corev1.AppPasswordHash{},
+	}
 }
 
 func page[T any](items []T, token string) ([]T, string) {
@@ -98,7 +103,15 @@ func (f *fakeSync) ListDomainMailboxes(_ context.Context, request *connect.Reque
 		all = append(all, proto.CloneOf(m))
 	}
 	items, next := page(all, request.Msg.GetPage().GetPageToken())
-	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{Mailboxes: items, Page: &corev1.PageResponse{NextPageToken: next}}), nil
+	var hashes []*corev1.MailboxAppPasswordHashes
+	for _, m := range items {
+		if h := f.appPasswords[request.Msg.GetDomainId()][m.GetId()]; len(h) > 0 {
+			hashes = append(hashes, &corev1.MailboxAppPasswordHashes{MailboxId: m.GetId(), Hashes: h})
+		}
+	}
+	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{
+		Mailboxes: items, Page: &corev1.PageResponse{NextPageToken: next}, AppPasswords: hashes,
+	}), nil
 }
 
 func (f *fakeSync) ListDomainAliases(_ context.Context, r *connect.Request[corev1.ListDomainAliasesRequest]) (*connect.Response[corev1.ListDomainAliasesResponse], error) {

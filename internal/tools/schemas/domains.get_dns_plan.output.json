@@ -18,7 +18,7 @@
       "items": {
         "type": "object",
         "properties": {
-          "purpose": {"type": "string", "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts or tls_rpt."},
+          "purpose": {"type": "string", "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt or client_config."},
           "type": {"type": "string", "description": "TXT, CNAME or MX."},
           "name": {"type": "string", "description": "Fully qualified record name."},
           "value": {"type": "string", "description": "Expected value."},

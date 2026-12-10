@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "query"
+  ],
+  "properties": {
+    "query": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "Search query: words, \"phrases\", from:, to:, subject:, in:, has:attachment, is:unread, tag:, type:, after:, before:, larger:, smaller:, OR, - and parentheses. Empty lists the newest mail."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "description": "Page size, 1-50 (default 50)."
+    },
+    "cursor": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "next_cursor of the previous page for the same query; omit for the first page."
+    }
+  }
+}

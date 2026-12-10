@@ -44,7 +44,24 @@ func (h *CredentialHandler) Authenticate(ctx context.Context, _ *connect.Request
 	if err != nil {
 		return nil, identFail(ctx, h.log, corev1connect.CredentialServiceAuthenticateProcedure, err)
 	}
+	if p.Kind == model.CredentialMailbox { // defense in depth: the interceptor refuses it first
+		return nil, identFail(ctx, h.log, corev1connect.CredentialServiceAuthenticateProcedure, model.ErrUnauthenticated)
+	}
 	return connect.NewResponse(&corev1.AuthenticateResponse{Principal: identPrincipal(p)}), nil
+}
+
+// AuthenticateMailbox returns the mail-client principal the interceptor
+// resolved from the forwarded mailbox bearer token. A key of any other kind
+// is refused the same way as an unknown one.
+func (h *CredentialHandler) AuthenticateMailbox(ctx context.Context, _ *connect.Request[corev1.AuthenticateMailboxRequest]) (*connect.Response[corev1.AuthenticateMailboxResponse], error) {
+	p, err := RequirePrincipal(ctx)
+	if err == nil && p.Kind != model.CredentialMailbox {
+		err = model.ErrUnauthenticated
+	}
+	if err != nil {
+		return nil, identFail(ctx, h.log, corev1connect.CredentialServiceAuthenticateMailboxProcedure, err)
+	}
+	return connect.NewResponse(&corev1.AuthenticateMailboxResponse{Principal: identPrincipal(p)}), nil
 }
 
 // CreateCredential creates a key; the full key is in the response once.
@@ -56,7 +73,7 @@ func (h *CredentialHandler) CreateCredential(ctx context.Context, req *connect.R
 	}
 	m := req.Msg
 	kind := identKindFromProto(m.GetKind())
-	if kind == "" {
+	if !kind.Valid() {
 		return nil, identFail(ctx, h.log, proc, model.Invalid("kind", "must be LIVE, TEST, SMTP or MCP"))
 	}
 	created, err := h.uc.Create(ctx, p, credential.CreateInput{

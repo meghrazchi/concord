@@ -1,0 +1,197 @@
+openapi: 3.1.0
+info:
+  title: concord.core.v1
+paths:
+  /concord.core.v1.MailboxRelayService/RelayMessage: {}
+components:
+  schemas:
+    concord.core.v1.RecipientResult:
+      type: object
+      properties:
+        email:
+          type: string
+          title: email
+          description: Normalized recipient address.
+        status:
+          title: status
+          description: QUEUED when accepted, otherwise SUPPRESSED or REJECTED.
+          $ref: '#/components/schemas/concord.core.v1.RecipientStatus'
+        reason:
+          type: string
+          title: reason
+          description: |-
+            Reason code from the shared table when not accepted (for example
+             "SUPPRESSED", "INVALID_RECIPIENT"); empty when accepted.
+      title: RecipientResult
+      additionalProperties: false
+      description: RecipientResult is the intake decision for one recipient.
+    concord.core.v1.RecipientStatus:
+      type: string
+      title: RecipientStatus
+      enum:
+        - RECIPIENT_STATUS_UNSPECIFIED
+        - RECIPIENT_STATUS_QUEUED
+        - RECIPIENT_STATUS_SENT
+        - RECIPIENT_STATUS_DELIVERED
+        - RECIPIENT_STATUS_DEFERRED
+        - RECIPIENT_STATUS_BOUNCED
+        - RECIPIENT_STATUS_COMPLAINED
+        - RECIPIENT_STATUS_SUPPRESSED
+        - RECIPIENT_STATUS_REJECTED
+      description: RecipientStatus is the latest known state of delivery to one recipient.
+    concord.core.v1.RelayEnvelope:
+      type: object
+      properties:
+        mailFrom:
+          type: string
+          title: mail_from
+          description: Envelope sender (SMTP MAIL FROM); must be an active mailbox.
+        rcptTo:
+          type: array
+          items:
+            type: string
+          title: rcpt_to
+          description: Envelope recipients (SMTP RCPT TO), 1-50 addresses.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key (X-Concord-Idempotency-Key, or the Message-ID
+            header).
+      title: RelayEnvelope
+      additionalProperties: false
+      description: RelayEnvelope is the first frame of RelayMessage.
+    concord.core.v1.RelayMessageRequest:
+      type: object
+      oneOf:
+        - type: object
+          properties:
+            chunk:
+              type: string
+              title: chunk
+              format: byte
+              description: |-
+                Every later frame: the next chunk of the raw message (at most 1 MiB
+                 per frame).
+          title: chunk
+          required:
+            - chunk
+        - type: object
+          properties:
+            envelope:
+              title: envelope
+              description: 'First frame only: the SMTP envelope.'
+              $ref: '#/components/schemas/concord.core.v1.RelayEnvelope'
+          title: envelope
+          required:
+            - envelope
+      title: RelayMessageRequest
+      additionalProperties: false
+      description: RelayMessageRequest is one frame of a RelayMessage stream.
+    concord.core.v1.RelayMessageResponse:
+      type: object
+      properties:
+        messageId:
+          type: string
+          title: message_id
+          description: Message ID ("msg_...").
+        recipients:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.RecipientResult'
+          title: recipients
+          description: One result per envelope recipient, in envelope order.
+      title: RelayMessageResponse
+      additionalProperties: false
+      description: RelayMessageResponse reports the intake result of a relayed message.
+    connect-protocol-version:
+      type: number
+      title: Connect-Protocol-Version
+      enum:
+        - 1
+      description: Define the version of the Connect protocol
+      const: 1
+    connect-timeout-header:
+      type: number
+      title: Connect-Timeout-Ms
+      description: Define the timeout, in ms
+    connect.error:
+      type: object
+      properties:
+        code:
+          type: string
+          examples:
+            - not_found
+          enum:
+            - canceled
+            - unknown
+            - invalid_argument
+            - deadline_exceeded
+            - not_found
+            - already_exists
+            - permission_denied
+            - resource_exhausted
+            - failed_precondition
+            - aborted
+            - out_of_range
+            - unimplemented
+            - internal
+            - unavailable
+            - data_loss
+            - unauthenticated
+          description: The status code, which should be an enum value of [google.rpc.Code][google.rpc.Code].
+        message:
+          type: string
+          description: A developer-facing error message, which should be in English.
+            Any user-facing error message should be localized and sent in the [google.rpc.Status.details][google.rpc.Status.details]
+            field, or localized by the client.
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/connect.error_details.Any'
+          description: A list of messages that carry the error details. There is no
+            limit on the number of messages.
+      title: Connect Error
+      additionalProperties: true
+      description: 'Error type returned by Connect: https://connectrpc.com/docs/go/errors/#http-representation'
+    connect.error_details.Any:
+      type: object
+      properties:
+        type:
+          type: string
+          description: 'A URL that acts as a globally unique identifier for the type
+            of the serialized message. For example: `type.googleapis.com/google.rpc.ErrorInfo`.
+            This is used to determine the schema of the data in the `value` field
+            and is the discriminator for the `debug` field.'
+        value:
+          type: string
+          format: binary
+          description: The Protobuf message, serialized as bytes and base64-encoded.
+            The specific message type is identified by the `type` field.
+        debug:
+          oneOf:
+            - type: object
+              title: Any
+              additionalProperties: true
+              description: Detailed error information.
+          discriminator:
+            propertyName: type
+          title: Debug
+          description: Deserialized error detail payload. The 'type' field indicates
+            the schema. This field is for easier debugging and should not be relied
+            upon for application logic.
+      additionalProperties: true
+      description: Contains an arbitrary serialized message along with a @type that
+        describes the type of the serialized message, with an additional debug field
+        for ConnectRPC error details.
+security: []
+tags:
+  - name: concord.core.v1.MailboxRelayService
+    description: |-
+      MailboxRelayService accepts the outbound mail of mailbox users (webmail and
+       IMAP clients) that Stalwart relays to concord-smtp on the in-cluster
+       mailbox relay port (docs/SMTP.md §9). Only the relay service principal
+       (the service token CONCORD_RELAY_TOKEN) may call it: tenant credentials and
+       the other service tokens are refused. The caller does not name a tenant:
+       the core resolves the envelope sender to an active mailbox and attributes
+       the message to that mailbox's organization, then runs the same policy
+       gates as every other send.

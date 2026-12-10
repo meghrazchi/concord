@@ -26,6 +26,8 @@ import (
 	"github.com/meghrazchi/concord/internal/core/store/memory"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/reason"
+	"github.com/meghrazchi/concord/internal/search"
+	searchmemory "github.com/meghrazchi/concord/internal/search/memory"
 )
 
 var inboxToken = strings.Repeat("i", 40)
@@ -34,6 +36,8 @@ type inboxClients struct {
 	tenant corev1connect.InboxServiceClient
 	sync   corev1connect.InboxSyncServiceClient
 	domain string
+	index  *searchmemory.Index
+	org    string
 }
 
 func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
@@ -52,9 +56,10 @@ func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
 	}))
 	dom := model.Domain{ID: model.NewDomainID(model.UUID{9}), OrgID: org, Name: "acme.example", Status: model.DomainActive, CreatedAt: clk.Now()}
 	require.NoError(t, store.Stores().Domains.CreateDomain(ctx, org, dom))
+	index := searchmemory.New()
 	svc, err := inboxuc.New(inboxuc.Deps{
 		Inbox: store.Stores().Inbox, Domains: store.Stores().Domains, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager,
-		Resolver: resolver, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
+		Resolver: resolver, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Search: index,
 	})
 	require.NoError(t, err)
 	inboxAuth, err := rpc.NewServiceToken(rpc.InboxService, inboxToken)
@@ -73,7 +78,7 @@ func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
 	return inboxClients{
 		tenant: corev1connect.NewInboxServiceClient(srv.Client(), srv.URL),
 		sync:   corev1connect.NewInboxSyncServiceClient(srv.Client(), srv.URL),
-		domain: string(dom.ID),
+		domain: string(dom.ID), index: index, org: string(org),
 	}
 }
 
@@ -159,6 +164,10 @@ func TestInboxServiceEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, corev1.RecipientKind_RECIPIENT_KIND_ROUTE, res.Msg.GetKind())
 	assert.Equal(t, createdRoute.Msg.GetSigningSecret(), res.Msg.GetRoute().GetSigningSecret())
+	res, err = clients.sync.ResolveRecipient(ctx, bearer(inboxToken, &corev1.ResolveRecipientRequest{Address: "ana@acme.example"}))
+	require.NoError(t, err)
+	assert.Equal(t, corev1.RecipientKind_RECIPIENT_KIND_MAILBOX, res.Msg.GetKind())
+	assert.Equal(t, mbx.GetId(), res.Msg.GetMailboxId())
 	res, err = clients.sync.ResolveRecipient(ctx, bearer(inboxToken, &corev1.ResolveRecipientRequest{Address: "nobody@acme.example"}))
 	require.NoError(t, err)
 	assert.Equal(t, corev1.RecipientKind_RECIPIENT_KIND_UNKNOWN, res.Msg.GetKind())
@@ -317,4 +326,47 @@ func TestInboxServiceErrors(t *testing.T) {
 		requireReason(t, err, reason.InvalidArgument)
 		_ = i
 	}
+}
+
+func TestSearchMailEndToEnd(t *testing.T) {
+	t.Parallel()
+	clients := newInboxServer(t, model.ScopeInboxRead, model.ScopeInboxWrite, model.ScopeMailSearch)
+	ctx := t.Context()
+	dom := clients.domain
+	_, err := clients.tenant.UpdateInboundSettings(ctx, bearer("key", &corev1.UpdateInboundSettingsRequest{DomainId: dom, Enabled: true}))
+	require.NoError(t, err)
+	mb, err := clients.tenant.CreateMailbox(ctx, bearer("key", &corev1.CreateMailboxRequest{DomainId: dom, LocalPart: "ana"}))
+	require.NoError(t, err)
+	mailboxID := mb.Msg.GetMailbox().GetId()
+	require.NoError(t, clients.index.Upsert(ctx, []search.Document{
+		{
+			Ref: search.Ref{OrgID: clients.org, MailboxID: mailboxID, MessageID: "m1"}, Folder: "inbox",
+			From: search.Address{Address: "bo@sender.example"}, Subject: "hello world", Text: "secret body",
+			ReceivedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+		},
+		{
+			Ref: search.Ref{OrgID: "org_other", MailboxID: "mbx_other", MessageID: "m2"}, Folder: "inbox",
+			From: search.Address{Address: "bo@sender.example"}, Subject: "hello world", ReceivedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+		},
+	}))
+
+	res, err := clients.tenant.SearchMail(ctx, bearer("key", &corev1.SearchMailRequest{Query: "hello"}))
+	require.NoError(t, err)
+	require.Len(t, res.Msg.GetHits(), 1, "only this organization's message")
+	hit := res.Msg.GetHits()[0]
+	assert.Equal(t, mailboxID, hit.GetMailboxId())
+	assert.Equal(t, "hello world", hit.GetSubject())
+	assert.Equal(t, "bo@sender.example", hit.GetFromAddress())
+	assert.Equal(t, int32(1), res.Msg.GetEstimatedTotal())
+	assert.Empty(t, res.Msg.GetPage().GetNextPageToken())
+
+	_, err = clients.tenant.SearchMail(ctx, bearer("key", &corev1.SearchMailRequest{Query: "nosuchfield:x"}))
+	requireReason(t, err, reason.InvalidArgument)
+}
+
+func TestSearchMailNeedsItsScope(t *testing.T) {
+	t.Parallel()
+	clients := newInboxServer(t, model.ScopeInboxRead)
+	_, err := clients.tenant.SearchMail(t.Context(), bearer("key", &corev1.SearchMailRequest{}))
+	requireReason(t, err, reason.UnauthorizedScope)
 }

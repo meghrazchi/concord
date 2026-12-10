@@ -391,6 +391,7 @@ components:
         - DNS_RECORD_PURPOSE_MX
         - DNS_RECORD_PURPOSE_MTA_STS
         - DNS_RECORD_PURPOSE_TLS_RPT
+        - DNS_RECORD_PURPOSE_CLIENT_CONFIG
       description: DNSRecordPurpose says why a record is required.
     concord.core.v1.DNSRecordType:
       type: string

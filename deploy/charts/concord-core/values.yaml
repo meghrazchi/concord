@@ -147,6 +147,11 @@ env:
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
   # CONCORD_DNS_SPF_INCLUDE: _spf.example.com
   # CONCORD_DNS_RETURN_PATH_HOST: bounces.example.com
+  # Mail-client autoconfig (docs/DNS.md): the CNAME target and the servers named.
+  # CONCORD_DNS_AUTOCONFIG_HOST: autoconfig.example.com
+  # CONCORD_DNS_IMAP_HOST: imap.example.com
+  # CONCORD_DNS_POP3_HOST: pop.example.com
+  # CONCORD_DNS_SMTP_HOST: smtp.example.com
   # CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.example.com
   # CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.example.com
   CONCORD_DNS_PROVIDERS: cloudflare,hetzner
@@ -200,6 +205,23 @@ env:
   # CONCORD_DKIM_ROTATION_AFTER: 2160h
   # CONCORD_DKIM_ROTATION_RETIRE_AFTER: 168h
 
+  # Mail search (docs/INBOX.md section 7). The core serves SearchMail and
+  # only searches: with meilisearch it needs the search key (secretEnv
+  # CONCORD_SEARCH_SEARCH_KEY and CONCORD_SEARCH_SEARCH_KEY_UID, a key
+  # limited to the index with the search action), never the indexing key.
+  # none turns search off (SearchMail answers UNAVAILABLE) until Meilisearch
+  # and its keys are provisioned; memory is refused in prod.
+  CONCORD_SEARCH_DRIVER: none
+  # CONCORD_SEARCH_URL: http://meilisearch.concord-data.svc:7700
+  # CONCORD_SEARCH_INDEX: messages
+  # CONCORD_SEARCH_INDEX_KEY: indexing services only (concord-inbox); unused by the core
+  # CONCORD_SEARCH_TOKEN_TTL: 1m
+  # CONCORD_SEARCH_TIMEOUT: 5s
+  # CONCORD_SEARCH_TASK_TIMEOUT: 30s
+  # CONCORD_SEARCH_BATCH_SIZE: "500"
+  # CONCORD_SEARCH_BATCH_LATENCY: 250ms
+  # CONCORD_SEARCH_QUEUE_SIZE: "4096"
+
   # Development only (refused when CONCORD_ENV=prod): CONCORD_DEV_SEED_KEY,
   # CONCORD_DEV_SEED_DOMAIN, CONCORD_WEBHOOK_ALLOW_INSECURE.
 
@@ -239,10 +261,20 @@ secretEnv:
   CONCORD_REPORTS_TOKEN:
     secretName: concord-core-service-tokens
     key: reports
+  # Search key of the meilisearch driver, with its UID (CONCORD_SEARCH_SEARCH_KEY,
+  # CONCORD_SEARCH_SEARCH_KEY_UID): add both here and to externalSecrets
+  # when CONCORD_SEARCH_DRIVER=meilisearch.
   # InboxSyncService token of concord-inbox (docs/INBOX.md).
   CONCORD_INBOX_TOKEN:
     secretName: concord-core-service-tokens
     key: inbox
+  # MailboxRelayService token of concord-smtp's mailbox relay (docs/SMTP.md
+  # §9; the same OpenBao value as the concord-smtp chart's relay.token).
+  # Enable it with the relay, in the same pull request that adds the key
+  # `relay: relay` to concord-core-service-tokens below and the OpenBao value:
+  # CONCORD_RELAY_TOKEN:
+  #   secretName: concord-core-service-tokens
+  #   key: relay
   # Signed VERP return paths (newest first; docs/OPERATIONS.md).
   CONCORD_VERP_SECRETS:
     secretName: concord-core-keyrings

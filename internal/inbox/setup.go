@@ -126,6 +126,9 @@ type Parts struct {
 	Reconciler *reconcile.Reconciler
 	// Scanner is the clamd client.
 	Scanner *clamav.Client
+	// Indexing feeds the search index with delivered messages; nil when
+	// CONCORD_SEARCH_DRIVER=none or the role has no hook.
+	Indexing *Indexing
 }
 
 // Build constructs the components of cfg's role from cfg, the core
@@ -143,13 +146,19 @@ func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.St
 		poster := route.New(route.Config{
 			Policy: netguard.Policy{AllowPrivate: cfg.RouteAllowPrivate}, AllowHTTP: cfg.RouteAllowPrivate, Timeout: cfg.RouteTimeout,
 		})
-		parts.Hook, err = hook.New(hook.Options{
+		hookOptions := hook.Options{
 			Resolver: clients.Sync, Ingester: clients.Ingest, Scanner: parts.Scanner, Poster: poster, Attachments: attachmentStore,
 			Secret: cfg.HookSecret, PreviousSecret: cfg.HookSecretPrevious,
 			ReportAddresses: reports.NewAddresses(cfg.ReportDomains), MaxMessageBytes: cfg.MaxMessageBytes,
 			VirusAction: cfg.VirusAction, Logger: deps.Logger, Meter: meter,
-		})
-		if err != nil {
+		}
+		if parts.Indexing, err = newIndexing(cfg, deps); err != nil {
+			return Parts{}, err
+		}
+		if parts.Indexing != nil {
+			hookOptions.Indexer = parts.Indexing.Feeder
+		}
+		if parts.Hook, err = hook.New(hookOptions); err != nil {
 			return Parts{}, fmt.Errorf("inbox: %w", err)
 		}
 	}
@@ -202,6 +211,9 @@ func Setup(cfg Config) service.Setup {
 		}
 		if parts.Reconciler != nil {
 			deps.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Reconciler.Run))
+		}
+		if parts.Indexing != nil {
+			deps.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Indexing.Run))
 		}
 		deps.Logger.InfoContext(ctx, "inbox ready", "role", cfg.Role, "shard", cfg.Shard)
 		return mux, nil

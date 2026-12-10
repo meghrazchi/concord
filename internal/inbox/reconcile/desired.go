@@ -43,6 +43,9 @@ type domainState struct {
 	mailboxes []*corev1.Mailbox
 	aliases   []*corev1.Alias
 	hasRoutes bool
+	// appPasswords are the hashes of each mailbox's active app passwords,
+	// by mailbox ID. They are secrets: never logged.
+	appPasswords map[string][]*corev1.AppPasswordHash
 }
 
 // desired is the whole desired state.
@@ -108,6 +111,12 @@ func (r *Reconciler) fetchDomain(ctx context.Context, domain *corev1.InboundDoma
 			return state, &fetchError{op: "list_mailboxes", err: err}
 		}
 		state.mailboxes = append(state.mailboxes, resp.Msg.GetMailboxes()...)
+		for _, entry := range resp.Msg.GetAppPasswords() {
+			if state.appPasswords == nil {
+				state.appPasswords = map[string][]*corev1.AppPasswordHash{}
+			}
+			state.appPasswords[entry.GetMailboxId()] = entry.GetHashes()
+		}
 		if token = resp.Msg.GetPage().GetNextPageToken(); token == "" {
 			break
 		}
@@ -144,8 +153,10 @@ const (
 //
 //   - one domain principal per domain;
 //   - one account per mailbox, named by its address, receiving it, with
-//     its quota. An inactive mailbox keeps its account and data but cannot
-//     log in and receives nothing (no addresses);
+//     its quota and, as its secrets, the hashes of its active app
+//     passwords (a revoked one is simply absent, so the next pass removes
+//     it from the server). An inactive mailbox keeps its account and data
+//     but cannot log in and receives nothing (no addresses, no secrets);
 //   - one list per alias, receiving the alias address ("@domain" for the
 //     catch-all "*"), delivering to the targets that are active managed
 //     accounts (other targets are skipped: forwarding outside the platform
@@ -166,6 +177,7 @@ func build(states []domainState) desired {
 			}
 			if m.GetActive() {
 				p.Emails = []string{m.GetAddress()}
+				p.Secrets = appPasswordSecrets(state.appPasswords[m.GetId()])
 			}
 			out.add(p)
 			out.mailboxes[p.Key()] = mailboxRef{orgID: state.domain.GetOrgId(), mbx: m}
@@ -190,6 +202,23 @@ func build(states []domainState) desired {
 func (d desired) add(p mailstore.Principal) {
 	p.Normalize()
 	d.principals[p.Key()] = p
+}
+
+// appPasswordSecretPrefix marks a server secret as an app password
+// (Stalwart: "$app$<name>$<hash>"; the name is the app password ID, which
+// has no "$").
+const appPasswordSecretPrefix = "$app$"
+
+// appPasswordSecrets converts app password hashes to the server's secrets.
+func appPasswordSecrets(hashes []*corev1.AppPasswordHash) []string {
+	secrets := make([]string, 0, len(hashes))
+	for _, h := range hashes {
+		if h.GetId() == "" || h.GetSecretHash() == "" {
+			continue
+		}
+		secrets = append(secrets, appPasswordSecretPrefix+h.GetId()+"$"+h.GetSecretHash())
+	}
+	return secrets
 }
 
 // activeMailboxes is the set of active mailbox addresses, lower-cased.

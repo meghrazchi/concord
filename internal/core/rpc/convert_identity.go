@@ -41,10 +41,11 @@ func identDuration(d *durationpb.Duration) (time.Duration, error) {
 }
 
 var credentialKinds = map[corev1.CredentialKind]model.CredentialKind{
-	corev1.CredentialKind_CREDENTIAL_KIND_LIVE: model.CredentialLive,
-	corev1.CredentialKind_CREDENTIAL_KIND_TEST: model.CredentialTest,
-	corev1.CredentialKind_CREDENTIAL_KIND_SMTP: model.CredentialSMTP,
-	corev1.CredentialKind_CREDENTIAL_KIND_MCP:  model.CredentialMCP,
+	corev1.CredentialKind_CREDENTIAL_KIND_LIVE:    model.CredentialLive,
+	corev1.CredentialKind_CREDENTIAL_KIND_TEST:    model.CredentialTest,
+	corev1.CredentialKind_CREDENTIAL_KIND_SMTP:    model.CredentialSMTP,
+	corev1.CredentialKind_CREDENTIAL_KIND_MCP:     model.CredentialMCP,
+	corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX: model.CredentialMailbox,
 }
 
 func identKindFromProto(k corev1.CredentialKind) model.CredentialKind { return credentialKinds[k] }
@@ -66,16 +67,19 @@ func identScopes(scopes []model.Scope) []string {
 	return out
 }
 
-func identPrincipal(p model.Principal) *corev1.Principal {
+func identPrincipal(principal model.Principal) *corev1.Principal {
 	return &corev1.Principal{
-		OrgId:        string(p.OrgID),
-		CredentialId: string(p.CredentialID),
-		Kind:         identKindToProto(p.Kind),
-		Scopes:       identScopes(p.Scopes),
-		DomainId:     string(p.DomainID),
-		AllowedFrom:  p.AllowedFrom,
-		GrantId:      string(p.GrantID),
-		UserId:       string(p.UserID),
+		OrgId:        string(principal.OrgID),
+		CredentialId: string(principal.CredentialID),
+		Kind:         identKindToProto(principal.Kind),
+		Scopes:       identScopes(principal.Scopes),
+		DomainId:     string(principal.DomainID),
+		AllowedFrom:  principal.AllowedFrom,
+		GrantId:      string(principal.GrantID),
+		UserId:       string(principal.UserID),
+
+		DeviceCredentialId: string(principal.DeviceCredentialID),
+		MailboxId:          string(principal.MailboxID),
 	}
 }
 
@@ -113,14 +117,15 @@ func identDomain(d *model.Domain) *corev1.Domain {
 }
 
 var recordPurposes = map[model.DNSRecordPurpose]corev1.DNSRecordPurpose{
-	model.DNSOwnership:  corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_OWNERSHIP,
-	model.DNSSPF:        corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_SPF,
-	model.DNSDKIM:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM,
-	model.DNSDMARC:      corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DMARC,
-	model.DNSReturnPath: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_RETURN_PATH,
-	model.DNSMX:         corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MX,
-	model.DNSMTASTS:     corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS,
-	model.DNSTLSRPT:     corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT,
+	model.DNSOwnership:    corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_OWNERSHIP,
+	model.DNSSPF:          corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_SPF,
+	model.DNSDKIM:         corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DKIM,
+	model.DNSDMARC:        corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_DMARC,
+	model.DNSReturnPath:   corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_RETURN_PATH,
+	model.DNSMX:           corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MX,
+	model.DNSMTASTS:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS,
+	model.DNSTLSRPT:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT,
+	model.DNSClientConfig: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG,
 }
 
 var recordTypes = map[model.DNSRecordType]corev1.DNSRecordType{

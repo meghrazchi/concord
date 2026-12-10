@@ -1530,6 +1530,14 @@
                 "type": "string",
                 "pattern": "^mta-sts\\.([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
               }
+            },
+            "clientConfig": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(autoconfig|autodiscover)\\.([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+              }
             }
           }
         }

@@ -73,6 +73,28 @@ func (c *Config) validateEdge() []error {
 			break
 		}
 	}
+	return append(errs, c.validateMailClientHosts()...)
+}
+
+// validateMailClientHosts checks the single host names of mail-client
+// autoconfig; each may be empty (the default).
+func (c *Config) validateMailClientHosts() []error {
+	hosts := []struct{ name, value string }{
+		{"DNS_AUTOCONFIG_HOST", c.DNSAutoconfigHost},
+		{"DNS_IMAP_HOST", c.DNSIMAPHost},
+		{"DNS_POP3_HOST", c.DNSPOP3Host},
+		{"DNS_SMTP_HOST", c.DNSSubmissionHost},
+	}
+	var errs []error
+	for _, h := range hosts {
+		host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h.value), "."))
+		if host == "" {
+			continue
+		}
+		if _, err := domain.NormalizeName(host); err != nil || !strings.Contains(host, ".") {
+			errs = append(errs, config.Invalid(h.name, "must be a host name such as imap.example.com"))
+		}
+	}
 	return errs
 }
 
@@ -122,6 +144,6 @@ func addEdgeService(cfg Config, services *rpc.Services, drivers Drivers, doms *d
 		unsub = svc
 	}
 	services.EdgeAuthenticator = auth
-	services.Edge = rpc.NewEdgeHandler(unsub, doms, log)
+	services.Edge = rpc.NewEdgeHandler(unsub, doms, doms, log)
 	return nil
 }

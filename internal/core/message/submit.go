@@ -189,6 +189,16 @@ func (s *Service) SubmitMessage(ctx context.Context, env Envelope, body io.Reade
 	if err != nil {
 		return Result{}, err
 	}
+	return s.submitRaw(ctx, principal, env, body)
+}
+
+// submitRaw validates and accepts a raw message for principal; the policy
+// gates decide which From addresses it may use.
+func (s *Service) submitRaw(ctx context.Context, principal model.Principal, env Envelope, body io.Reader) (Result, error) {
+	stream, err := normalizeStream(env.Stream)
+	if err != nil {
+		return Result{}, err
+	}
 	if err := model.ValidateIdempotencyKey(env.IdempotencyKey); err != nil {
 		return Result{}, fmt.Errorf("message: %w", err)
 	}

@@ -93,6 +93,21 @@ func (f *fakeEdgeCore) GetMTASTSPolicy(_ context.Context, r *connect.Request[cor
 	}), nil
 }
 
+func (f *fakeEdgeCore) GetMailClientConfig(_ context.Context, r *connect.Request[corev1.GetMailClientConfigRequest]) (*connect.Response[corev1.GetMailClientConfigResponse], error) {
+	if err := f.record(r.Header()); err != nil {
+		return nil, err
+	}
+	if r.Msg.GetDomain() != "acme.test" {
+		return nil, connect.NewError(connect.CodeNotFound, nil)
+	}
+	return connect.NewResponse(&corev1.GetMailClientConfigResponse{Servers: []*corev1.MailClientServer{
+		{Protocol: corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_IMAP, Host: "imap.concord.example", Port: 993, Security: corev1.MailClientSecurity_MAIL_CLIENT_SECURITY_TLS},
+		{Protocol: corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_POP3, Host: "pop.concord.example", Port: 995, Security: corev1.MailClientSecurity_MAIL_CLIENT_SECURITY_TLS},
+		{Protocol: corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_SMTP, Host: "smtp.concord.example", Port: 465, Security: corev1.MailClientSecurity_MAIL_CLIENT_SECURITY_TLS},
+		{Protocol: corev1.MailClientProtocol_MAIL_CLIENT_PROTOCOL_SMTP, Host: "smtp.concord.example", Port: 587, Security: corev1.MailClientSecurity_MAIL_CLIENT_SECURITY_STARTTLS},
+	}}), nil
+}
+
 type edgeEnv struct {
 	core *fakeEdgeCore
 	edge *httpapi.Edge

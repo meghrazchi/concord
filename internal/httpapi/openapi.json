@@ -248,6 +248,38 @@
         }
       }
     },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords": {
+      "post": {
+        "operationId": "createAppPassword", "summary": "Create an app password for mail clients (inbox:credential)",
+        "description": "A per-device secret for IMAP, POP3 and SMTP mail clients, used with the mailbox address as the username (the account password and passkeys are for the console and webmail only). The `secret` is returned exactly once, in this response and in a replay with the same Idempotency-Key; only its Argon2id hash is stored. A mailbox has at most 20 active app passwords (429 `QUOTA_EXCEEDED`; revoke one first). Stalwart accepts a new app password within seconds.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateAppPasswordRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreatedAppPassword" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listAppPasswords", "summary": "List a mailbox's app passwords (inbox:read)",
+        "description": "Revoked app passwords are included. Secrets are never returned.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of app passwords, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppPasswordPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id}": {
+      "delete": {
+        "operationId": "revokeAppPassword", "summary": "Revoke an app password (inbox:credential)",
+        "description": "concord-smtp stops accepting it at once and Stalwart at the next reconcile. Revoking a revoked app password succeeds.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/AppPasswordId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": {
+          "204": { "description": "Revoked" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/domains/{id}/aliases": {
       "post": {
         "operationId": "createAlias", "summary": "Create an alias or the catch-all (inbox:write)",
@@ -312,6 +344,20 @@
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/RouteId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
         "responses": {
           "204": { "description": "Deleted" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/mail/search": {
+      "get": {
+        "operationId": "searchMail", "summary": "Search the mail of your mailboxes (mail:search)",
+        "description": "Searches the mail delivered to the organization's active mailboxes the credential may read: a domain-bound credential reads its domain's mailboxes, an OAuth user reads the mailboxes they own. `q` is the mail search language (words, \"phrases\", `from:`, `to:`, `subject:`, `in:`, `has:attachment`, `is:unread`, `after:`/`before:`, `larger:`/`smaller:`, `OR`, `-`, parentheses; docs/INBOX.md section 7). A malformed query is a 400 `INVALID_ARGUMENT` whose `detail` names the problem and its position; an empty `q` lists the newest mail. Results are newest first (relevance for free text) and never contain message bodies. Paging reaches the first 1000 results; refine the query to go deeper. A cursor is only valid for the same `q`. 503 `UNAVAILABLE` while the search engine is down: retry later.",
+        "parameters": [
+          { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 1024 } },
+          { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "A page of matching messages", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailSearchPage" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
       }
@@ -535,6 +581,7 @@
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
       "MailboxId": { "name": "mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox ID (mbx_...)." },
+      "AppPasswordId": { "name": "app_password_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "App password ID (apw_...)." },
       "AliasId": { "name": "alias_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Alias ID (als_...)." },
       "RouteId": { "name": "route_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Inbound route ID (rte_...)." },
       "CSRFToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "schema": { "type": "string" }, "description": "The csrf_token of GET /console/v1/session or of the sign-in response." },
@@ -687,7 +734,7 @@
       "DNSRecord": {
         "type": "object",
         "properties": {
-          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt"] },
+          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt", "client_config"] },
           "type": { "type": "string", "enum": ["TXT", "CNAME", "MX"] },
           "name": { "type": "string" }, "value": { "type": "string" },
           "priority": { "type": "integer" }, "ttl": { "type": "integer" }, "required": { "type": "boolean" }
@@ -924,6 +971,55 @@
       "MailboxPage": {
         "type": "object", "required": ["data", "next_cursor"],
         "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Mailbox" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "MailHit": {
+        "type": "object", "required": ["mailbox_id", "message_id", "subject", "unread", "starred", "has_attachment", "size_bytes"],
+        "description": "A matching message. The body is never returned.",
+        "properties": {
+          "mailbox_id": { "type": "string" },
+          "message_id": { "type": "string" },
+          "thread_id": { "type": ["string", "null"] },
+          "folder": { "type": ["string", "null"], "description": "The folder role (inbox, sent, ...); null without a role." },
+          "from_name": { "type": ["string", "null"] },
+          "from_address": { "type": ["string", "null"] },
+          "subject": { "type": "string" },
+          "received_at": { "type": ["string", "null"], "format": "date-time" },
+          "unread": { "type": "boolean" },
+          "starred": { "type": "boolean" },
+          "has_attachment": { "type": "boolean" },
+          "size_bytes": { "type": "integer", "format": "int64" }
+        }
+      },
+      "MailSearchPage": {
+        "type": "object", "required": ["data", "next_cursor", "estimated_total"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/MailHit" } },
+          "next_cursor": { "type": ["string", "null"] },
+          "estimated_total": { "type": "integer", "format": "int32", "description": "The engine's estimate of all matches (at most 1000)." }
+        }
+      },
+      "AppPassword": {
+        "type": "object", "required": ["id", "mailbox_id", "label"],
+        "properties": {
+          "id": { "type": "string", "description": "apw_..." },
+          "mailbox_id": { "type": "string" },
+          "label": { "type": "string", "description": "The device name." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "last_used_at": { "type": ["string", "null"], "format": "date-time", "description": "Last SMTP submission with it; approximate (written at most every few minutes). IMAP and POP3 logins are not tracked." },
+          "revoked_at": { "type": ["string", "null"], "format": "date-time", "description": "Set once revoked." }
+        }
+      },
+      "CreatedAppPassword": {
+        "type": "object", "required": ["app_password", "secret"],
+        "properties": { "app_password": { "$ref": "#/components/schemas/AppPassword" }, "secret": { "type": "string", "minLength": 36, "maxLength": 36, "pattern": "^[a-z2-7]{36}$", "description": "The password to enter in the mail client; shown once." } }
+      },
+      "AppPasswordPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/AppPassword" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "CreateAppPasswordRequest": {
+        "type": "object", "required": ["label"], "additionalProperties": false,
+        "properties": { "label": { "type": "string", "minLength": 1, "maxLength": 64, "description": "The device name, for example \"Pixel 9\"." } }
       },
       "CreateMailboxRequest": {
         "type": "object", "required": ["local_part"], "additionalProperties": false,

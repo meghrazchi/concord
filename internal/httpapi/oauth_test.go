@@ -328,7 +328,8 @@ func TestOAuthAuthorizeFailures(t *testing.T) {
 	assert.Empty(t, recorder.Header().Get("Location"), "a client or redirect refusal is never redirected")
 	assert.Contains(t, recorder.Body.String(), "redirect_uri is not registered")
 
-	oauthCore.fail(reason.NewError(reason.InvalidArgument, "unknown scope", map[string]string{"oauth_error": "invalid_scope", "redirect": "true"}))
+	redirectable := map[string]string{"oauth_error": "invalid_scope", "redirect": "true", "redirect_uri": "http://127.0.0.1:9999/cb?x=1"}
+	oauthCore.fail(reason.NewError(reason.InvalidArgument, "unknown scope", redirectable))
 	recorder = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
 	require.Equal(t, http.StatusFound, recorder.Code)
 	loc, err := url.Parse(recorder.Header().Get("Location"))
@@ -339,6 +340,20 @@ func TestOAuthAuthorizeFailures(t *testing.T) {
 	assert.Equal(t, "unknown scope", loc.Query().Get("error_description"))
 	assert.Equal(t, "s1", loc.Query().Get("state"))
 	assert.Equal(t, consoleOrigin, loc.Query().Get("iss"))
+
+	otherTarget := authorizeQuery("s1")
+	otherTarget.Set("redirect_uri", "https://attacker.example/cb")
+	oauthCore.fail(reason.NewError(reason.InvalidArgument, "unknown scope", redirectable))
+	recorder = serve(t, api, http.MethodGet, httpapi.OAuthAuthorizePath+"?"+otherTarget.Encode(), "", "", "Cookie", cookie)
+	require.Equal(t, http.StatusFound, recorder.Code)
+	loc, err = url.Parse(recorder.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:9999", loc.Host, "the core's verified redirect URI is used, never the request's")
+
+	oauthCore.fail(reason.NewError(reason.InvalidArgument, "unknown scope", map[string]string{"oauth_error": "invalid_scope", "redirect": "true"}))
+	recorder = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code, "a redirectable refusal without a verified redirect URI is shown, not redirected")
+	assert.Empty(t, recorder.Header().Get("Location"))
 
 	oauthCore.fail(reason.NewError(reason.RateLimited, "slow", map[string]string{"retry_after": "60"}))
 	recorder = serve(t, api, http.MethodGet, target, "", "", "Cookie", cookie)

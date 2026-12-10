@@ -26,6 +26,7 @@ func Run(t *testing.T, h Harness) {
 	t.Helper()
 	t.Run("lifecycle", func(t *testing.T) { t.Parallel(); runLifecycle(t, h) })
 	t.Run("conflicts", func(t *testing.T) { t.Parallel(); runConflicts(t, h) })
+	t.Run("secrets", func(t *testing.T) { t.Parallel(); runSecrets(t, h) })
 	t.Run("unmanaged invisible", func(t *testing.T) { t.Parallel(); unmanaged(t, h) })
 }
 
@@ -42,17 +43,19 @@ func runLifecycle(t *testing.T, h Harness) {
 		Kind: mailstore.KindList, Name: "concord-alias-als_1", Ref: "als_1",
 		Emails: []string{"sales@example.com", "@example.com"}, Members: []string{"ana@example.com"},
 	}
-	for _, p := range []mailstore.Principal{dom, acct, list} {
-		require.NoError(t, store.Create(ctx, p))
+	wanted := []mailstore.Principal{dom, acct, list}
+	for i := range wanted {
+		require.NoError(t, store.Create(ctx, wanted[i]))
 	}
 	got, err := store.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, got, 3)
 	byKey := map[mailstore.Key]mailstore.Principal{}
-	for _, p := range got {
-		byKey[p.Key()] = p
+	for i := range got {
+		byKey[got[i].Key()] = got[i]
 	}
-	for _, want := range []mailstore.Principal{dom, acct, list} {
+	for i := range wanted {
+		want := wanted[i]
 		want.Normalize()
 		have, ok := byKey[want.Key()]
 		require.True(t, ok, want.Name)
@@ -65,7 +68,8 @@ func runLifecycle(t *testing.T, h Harness) {
 	require.NoError(t, store.Update(ctx, list))
 	got, err = store.List(ctx)
 	require.NoError(t, err)
-	for _, p := range got {
+	for i := range got {
+		p := &got[i]
 		switch p.Kind {
 		case mailstore.KindAccount:
 			assert.Equal(t, int64(2<<30), p.QuotaBytes)

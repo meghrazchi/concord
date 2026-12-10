@@ -46,7 +46,7 @@ concord.example.
 
 **Code defaults.** The names match `domain.DefaultConfig`; production sets `CONCORD_DNS_SPF_INCLUDE=spf.<zone>`, `CONCORD_DNS_RETURN_PATH_HOST=bounce.<zone>`, `CONCORD_DNS_MX_HOSTS=mx1.<zone>,mx2.<zone>`, `CONCORD_DNS_DMARC_RUA=mailto:dmarc@dmarc.<zone>` and `CONCORD_DNS_TLSRPT_RUA=mailto:tlsrpt@dmarc.<zone>`. When the platform domain's MTA-STS policy switches to `enforce` (14 days after its verification), set `mta_sts_mode` and `mta_sts_id` in the platform values; the guard prints the expected id.
 
-**DNSSEC.** Signing is switched on once at the DNS provider and the DS record is published at the registrar (bootstrap step 3). TLSA records for DANE (`_25._tcp.mx1/mx2`), BIMI, the secondary MX `mx-dr`, `autoconfig` and the `_dk` subzone for CNAME-delegated DKIM are not published yet; each is added here when the component behind it exists.
+**DNSSEC.** Signing is switched on once at the DNS provider and the DS record is published at the registrar (bootstrap step 3). TLSA records for DANE (`_25._tcp.mx1/mx2`), BIMI, the secondary MX `mx-dr` and the `_dk` subzone for CNAME-delegated DKIM are not published yet; each is added here when the component behind it exists.
 
 **Running it.** `make dns-check` runs `dnscontrol check` and the guard offline (pinned DNSControl from `scripts/hooks/tool.sh`). DNSControl reads only files below its working directory, so it always runs from the repository root with `--config deploy/dns/dnsconfig.js`. `creds.json` is never committed (`.gitignore`, gitleaks rule `dnscontrol-creds-file`, `scripts/check-sops-encrypted.sh`); `dns.yml` writes one that references `$CLOUDFLARE_API_TOKEN`, read from OpenBao.
 
@@ -101,9 +101,23 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | MTA-STS | `_mta-sts.acme.com` + `mta-sts.acme.com` | TXT + CNAME | `v=STSv1; id=<policy id>` / `mta-sts.concord.example` (the edge, see [MTA-STS](#mta-sts-as-built)) | inbox (recommended) |
 | TLS-RPT | `_smtp._tls.acme.com` | TXT | `v=TLSRPTv1; rua=mailto:tlsrpt+<token>@dmarc.concord.example` | recommended |
 | Tracking | `links.acme.com` | CNAME | `track.concord.example` (auto ACME TLS) | optional |
-| Client autoconfig | `autoconfig.acme.com`, `autodiscover.acme.com` | CNAME | `autoconfig.concord.example` (Thunderbird and Outlook set themselves up) | inbox (recommended) |
-| Client discovery | `_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 465 smtp.concord.example`, `0 1 443 api.concord.example` (RFC 6186 / 8314 / 8620) | inbox (recommended) |
+| Client autoconfig | `autoconfig.acme.com`, `autodiscover.acme.com` | CNAME | `autoconfig.concord.example` (Thunderbird and Outlook set themselves up, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
+| Client discovery (not built yet) | `_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 465 smtp.concord.example`, `0 1 443 api.concord.example` (RFC 6186 / 8314 / 8620) | inbox (recommended) |
 | BIMI | `default._bimi.acme.com` | TXT | `v=BIMI1; l=…; a=…` (requires DMARC enforcement) | optional |
+
+### Mail-client autoconfig (as built)
+
+For a domain with inbound mail enabled (`PATCH /v1/domains/{id}/inbound`, [INBOX.md](./INBOX.md)) the DNS plan gains two optional CNAMEs, `autoconfig.<domain>` and `autodiscover.<domain>`, both to `CONCORD_DNS_AUTOCONFIG_HOST`. They are never required for activation and, like MX, are never published automatically by a provider apply. A domain without inbound mail has neither record.
+
+The hosts are served by the edge role of `concord-api` ([API.md §10](./API.md#10-public-edge-endpoints)), which asks the Mail Core for the domain's servers (`EdgeService.GetMailClientConfig`):
+
+- **Thunderbird:** `GET /.well-known/autoconfig/mail/config-v1.1.xml` and `GET /mail/config-v1.1.xml` on `autoconfig.<domain>`, with the optional `emailaddress` query parameter.
+- **Outlook:** `POST /autodiscover/autodiscover.xml` (POX request and response; `/Autodiscover/Autodiscover.xml` too) and the JSON v2 redirect `GET /autodiscover/autodiscover.json/v1.0/{email}?Protocol=AutodiscoverV1` on `autodiscover.<domain>`.
+- **Servers named:** IMAP `CONCORD_DNS_IMAP_HOST` 993 (TLS), POP3 `CONCORD_DNS_POP3_HOST` 995 (TLS), SMTP submission `CONCORD_DNS_SMTP_HOST` 465 (TLS) and 587 (STARTTLS), password authentication with the full address as the user name. Defaults are `imap.`, `pop.` and `smtp.concord.example`, as in [INBOX.md §3](./INBOX.md#3-connecting-a-mail-client).
+- **No oracle.** The answer is per domain, never per address: the address a client sends is checked only to belong to the host's domain and is otherwise ignored (Outlook's `LoginName` echoes it back, escaped). An unknown domain, one that is not verified or is suspended, and one without inbound mail all get the same `404`, as does an address of another domain.
+- **Input.** The edge reads at most 4 KiB of a POST body and parses it with `encoding/xml` (no entity expansion, no external fetch); anything else than an `Autodiscover` request with an `EMailAddress` is `400`.
+- **Certificates.** Each `autoconfig.<domain>` and `autodiscover.<domain>` needs a certificate, issued per host like MTA-STS ([OPERATIONS.md](./OPERATIONS.md#edge-certificates)): add both to `edge.hosts.clientConfig`.
+- **SRV records** (`_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp`, RFC 6186) are not built yet: the plan and the resolver port know no SRV type. Mail clients that do not use autoconfig still ask the user for the servers.
 
 ### Report addresses
 

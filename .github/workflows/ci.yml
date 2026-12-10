@@ -41,7 +41,7 @@ jobs:
         with:
           filters: |
             go: ['**/*.go', 'go.mod', 'go.sum', '.golangci.yml', '.testcoverage.yml', 'sqlc.yaml']
-            proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml', 'internal/httpapi/openapi.json', 'scripts/check-openapi-breaking.sh']
+            proto: ['proto/**', 'buf.yaml', 'buf.gen.yaml', 'internal/httpapi/openapi.json', 'internal/httpapi/openapi-breaking-exceptions.txt', 'scripts/check-openapi-breaking.sh']
             migrations: ['internal/core/store/postgres/migrations/**', 'internal/core/store/postgres/queries/**', 'sqlc.yaml']
             web: ['web/**']
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**', 'deploy/observability/**', 'deploy/infra/**', 'deploy/kumomta/egress-inventory.json', 'scripts/hooks/tool.sh', 'scripts/helm-lint.sh', 'scripts/check-endpoints.sh', 'scripts/check-alertmanager.sh', 'scripts/check-chart-pins.sh', 'scripts/check-sso-access.sh', 'scripts/endpoint-allowlist.txt', 'scripts/check-env-wiring.sh', 'scripts/env-wiring-allowlist.txt']
@@ -103,6 +103,8 @@ jobs:
         run: scripts/check-timing-budgets.sh
       - name: tests never drop a signal (non-blocking sends)
         run: scripts/check-test-handshakes.sh
+      - name: NATS subscriptions are flushed before use
+        run: scripts/check-nats-subscribe-flush.sh
       - name: tests never dial a closed server's port
         run: scripts/check-dead-server-tests.sh
       - name: every referenced path exists (workflows, Makefile, coverage, compose)

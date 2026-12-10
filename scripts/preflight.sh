@@ -117,7 +117,7 @@ if touches '^proto/|^buf\.'; then
   step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'
   step "generated code is current" sh -c 'go tool buf generate && git diff --exit-code -- gen/'
 fi
-if touches '^internal/httpapi/openapi\.json$'; then
+if touches '^internal/httpapi/openapi(\.json|-breaking-exceptions\.txt)$|^scripts/check-openapi-breaking\.sh$'; then
   step "REST contract not broken (oasdiff)" "$root/scripts/check-openapi-breaking.sh" origin/main
 fi
 if touches '^CHANGELOG\.md$|^changelog\.d/'; then
@@ -131,6 +131,9 @@ if touches '_test\.go$|^scripts/check-timing-budgets\.sh$'; then
 fi
 if touches '_test\.go$|^scripts/check-test-handshakes\.sh$'; then
   step "tests never drop a signal (non-blocking sends)" "$root/scripts/check-test-handshakes.sh"
+fi
+if touches '\.go$|^scripts/check-nats-subscribe-flush\.sh$'; then
+  step "NATS subscriptions are flushed before use" "$root/scripts/check-nats-subscribe-flush.sh"
 fi
 if touches '_test\.go$|^scripts/check-dead-server-tests\.sh$'; then
   step "tests never dial a closed server's port" "$root/scripts/check-dead-server-tests.sh"

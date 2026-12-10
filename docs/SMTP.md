@@ -15,7 +15,7 @@
 | Auth mechanism | `PLAIN` (also `LOGIN` for old clients). Never offered before TLS |
 | TLS | 1.2 minimum, 1.3 preferred |
 
-Port 25 is not offered for submission. Port 2525 exists only inside the cluster for Stalwart's outbound relay (mTLS).
+Port 25 is not offered for submission. Port 2525 exists only inside the cluster for Stalwart's outbound relay (mTLS, [§9](#9-mailbox-relay-port-2525)).
 
 ```bash
 swaks --server smtp.concord.example --port 465 --tlsc \
@@ -76,7 +76,9 @@ Your client must queue and retry on `4xx`. Most libraries and MTAs do.
 
 ## 6. Mailbox users (IMAP clients and webmail)
 
-A mailbox user's mail client submits to the same host and ports with the mailbox address and an app password. Webmail sends through Stalwart, which relays to `concord-smtp:2525`. Both paths run the same policy; the `From:` address must be the mailbox or an alias the user may send as.
+A mailbox user's mail client submits to the same host and ports with the mailbox address and an app password. Webmail sends through Stalwart, which relays to `concord-smtp:2525` ([§9](#9-mailbox-relay-port-2525)). Both paths run the same policy; the `From:` address must be the mailbox or an alias the user may send as.
+
+App passwords are created with `POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` ([INBOX.md §3](./INBOX.md#app-passwords)). `concord-smtp` recognizes the login by the `@` in the AUTH user name, checks the password shape locally (36 characters, `a-z` and `2-7`) and asks the core, which verifies the Argon2id hash. It has the scope `send:tx` only, and the core accepts it for SMTP submission only (the principal kind is `mailbox`; any other API answers `401`). A wrong or revoked password gives the same `535 5.7.8` as a wrong key and counts toward the lockout. The core refuses a message whose header or envelope `From:` is neither the mailbox nor an alias of the same organization targeting it (`550 5.7.1`, reason `UNAUTHORIZED_SCOPE`). The mailbox's connection slot is the app password, so each device has its own.
 
 ## 7. Relaying from your own MTA
 
@@ -114,3 +116,33 @@ Rules:
 - Rejections are counted in `concord_smtp_proxy_headers_total{result}` (`proxied`, `local`, `missing`, `invalid`, `timeout`, `overload`) and logged at debug level without any address.
 
 Enable the PROXY protocol on the balancer's 465 and 587 services and set the variable in the same change: with the variable set and the balancer not sending headers, every connection is closed (`missing` rises); with the balancer sending headers and the variable empty, every session starts with an unknown `PROXY` command and fails. Without the PROXY protocol, the pod must see client addresses directly (`externalTrafficPolicy: Local`, no source NAT), or every client shares one address, one cap and one lockout.
+
+## 9. Mailbox relay (port 2525)
+
+Operator setting; mail clients never connect here. Stalwart relays the outbound mail of mailbox users (webmail, JMAP `EmailSubmission`, IMAP clients) to this listener, so it passes the same policy as every other send. It is off unless `CONCORD_SMTP_RELAY_ADDR` is set.
+
+**Transport.** TLS from the first byte (implicit TLS, TLS 1.3 only) with a **required client certificate**; there is no STARTTLS and no `AUTH`. Implicit TLS is used so the client's identity is verified before any SMTP byte is read (no plaintext phase to strip or inject into, and an unauthenticated peer never reaches the command parser). A connection without a certificate, with one that does not chain to the configured CA bundle for client authentication, or whose identity is not on the allow-list is closed in the handshake. The subject common name is never an identity.
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `CONCORD_SMTP_RELAY_ADDR` | empty (off) | Listen address, for example `:2525`. When it is empty none of the other relay variables may be set |
+| `CONCORD_SMTP_RELAY_TLS_CERT_FILE`, `CONCORD_SMTP_RELAY_TLS_KEY_FILE` | none | The relay's own certificate, valid for the in-cluster Service name; reloaded when it changes. Required outside dev (dev falls back to the listener certificate of the public ports) |
+| `CONCORD_SMTP_RELAY_CLIENT_CA_FILE` | none | PEM bundle of the CAs that issue client certificates. Required; read at start (restart to rotate the bundle) |
+| `CONCORD_SMTP_RELAY_ALLOWED_CLIENTS` | none | Comma-separated identities that may relay: SPIFFE IDs (`spiffe://trust-domain/path`, URI SAN, exact match) or DNS names (DNS SAN, case-insensitive, no wildcards). Required |
+| `CONCORD_SMTP_RELAY_MAX_CONNECTIONS` | `200` | Open relay connections, counted apart from `CONCORD_SMTP_MAX_CONNECTIONS` so a flood on 465/587 cannot starve Stalwart |
+| `CONCORD_RELAY_TOKEN` | none | Service token the relay presents to the core (at least 32 bytes, the same value as the core's `CONCORD_RELAY_TOKEN`). Required |
+
+The relay reuses the session limits of the public ports: message size, recipients per message, line length, messages per connection, idle and DATA timeouts, bare `LF`/`CR` rejection (`550 5.6.0`) and streaming to the core. The PROXY protocol is never used here, and `MAIL FROM:<>` is refused.
+
+**Authorization is the core's.** The relay is an adapter ([ADR-013](./adr/ADR-013-mail-core-boundary.md)): it streams each message to the core's `MailboxRelayService.RelayMessage` with its relay service token. That token is a service principal of its own, accepted only by that service; a tenant API key, the worker, console, edge, reports and inbox tokens are refused there, and the relay token opens no other service. The core then:
+
+1. resolves the envelope sender to an **active mailbox** (otherwise `550 5.7.1`); the message is attributed to that mailbox's organization, as transactional mail with the `send:tx` scope, never to anything the client names;
+2. refuses a **suspended** organization (`452 4.7.1`, like every send path);
+3. checks that the `From:` header is the mailbox itself or an **alias that targets it** (otherwise `550 5.7.1`, `UNAUTHORIZED_SCOPE`, decided by the same policy gate as an app password login); the catch-all alias is never a sending identity, and an alias of another organization never matches;
+4. runs the same intake as `SubmitMessage`, including every policy gate (domain verification, suppression, quotas, content, malware): a policy refusal comes back as the usual reply.
+
+The reply codes are those of §4.
+
+**Cluster.** The `concord-smtp` chart (`relay.enabled`) serves the relay on its own `ClusterIP` Service, never on the public load balancer Service, and its NetworkPolicy allows only the peers in `relay.allowedFrom` (the Stalwart pods or mail nodes). The certificate comes from cert-manager, the client CA is the internal CA, and the token from OpenBao (`concord/shared/service-tokens`, key `relay`).
+
+**Observability.** `concord_smtp_relay_connections_total{outcome}` counts TLS handshakes (`accepted`, `no_certificate`, `untrusted_certificate`, `identity_not_allowed`) and `concord_smtp_relay_messages_total{outcome}` the relayed messages (`accepted`, `deferred` for 4xx, `rejected`). Neither carries an identity, address or organization. Relayed mail is not counted in `concord_smtp_messages_total`, which stays the signal of public submission. Alerts: `ConcordSMTPRelayClientsRefused`, `ConcordSMTPRelayMessagesFailing` ([runbook](./runbooks/smtp-submission.md)).

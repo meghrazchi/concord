@@ -23,12 +23,17 @@ import (
 const (
 	DriverMemory      = "memory"
 	DriverMeilisearch = "meilisearch"
+	// DriverNone turns search off: services that index skip indexing and
+	// services that search answer unavailable. It is the setting of an
+	// environment without a search backend yet, and the only one allowed
+	// in production besides meilisearch.
+	DriverNone = "none"
 )
 
 // Config is the search configuration (variables CONCORD_SEARCH_*,
 // docs/INBOX.md §7). Keys are secrets, mounted from the secret store.
 type Config struct {
-	// Driver is memory or meilisearch (CONCORD_SEARCH_DRIVER).
+	// Driver is memory, meilisearch or none (CONCORD_SEARCH_DRIVER).
 	Driver string `env:"SEARCH_DRIVER" envDefault:"memory"`
 	// URL is the Meilisearch base URL (CONCORD_SEARCH_URL).
 	URL string `env:"SEARCH_URL"`
@@ -61,11 +66,11 @@ type Config struct {
 func (c Config) Validate() error {
 	var errs []error
 	switch c.Driver {
-	case DriverMemory:
+	case DriverMemory, DriverNone:
 	case DriverMeilisearch:
 		errs = c.meiliErrors()
 	default:
-		errs = append(errs, config.Invalid("SEARCH_DRIVER", "must be memory or meilisearch"))
+		errs = append(errs, config.Invalid("SEARCH_DRIVER", "must be memory, meilisearch or none"))
 	}
 	if c.TokenTTL < time.Second || c.TokenTTL > meili.MaxTokenTTL {
 		errs = append(errs, config.Invalid("SEARCH_TOKEN_TTL", "must be between 1s and 1h"))
@@ -106,10 +111,21 @@ type Options struct {
 	MeterProvider metric.MeterProvider
 }
 
-// Open builds the configured driver, wrapped with metrics.
+// Enabled reports whether search is on: any driver but none.
+func (c Config) Enabled() bool { return c.Driver != DriverNone }
+
+// ErrDisabled is returned by Open for CONCORD_SEARCH_DRIVER=none; callers
+// check Config.Enabled first and treat it as "search is off".
+var ErrDisabled = errors.New("search backend: disabled (CONCORD_SEARCH_DRIVER=none)")
+
+// Open builds the configured driver, wrapped with metrics. It returns
+// ErrDisabled for the none driver.
 func Open(cfg Config, options Options) (*search.Instrumented, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	if !cfg.Enabled() {
+		return nil, ErrDisabled
 	}
 	var index search.MailIndex
 	switch cfg.Driver {

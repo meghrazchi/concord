@@ -674,6 +674,43 @@ type InboxStore interface {
 	CountInboundRoutes(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (int, error)
 	// DeleteInboundRoute deletes a route. Errors: ErrNotFound.
 	DeleteInboundRoute(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.InboundRouteID) error
+
+	// CreateAppPassword stores a new app password of a mailbox
+	// (model.CheckAppPassword). Errors: ErrConflict when the ID or the
+	// key ID of the mailbox is taken; ErrNotFound when the mailbox is not
+	// orgID's; ErrInvalid.
+	CreateAppPassword(ctx context.Context, orgID model.OrgID, a model.AppPassword) error
+	// GetAppPassword returns an app password of a mailbox, revoked or not.
+	// Errors: ErrNotFound.
+	GetAppPassword(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, id model.AppPasswordID) (model.AppPassword, error)
+	// GetAppPasswordByKeyID returns the app password of a mailbox with a
+	// secret prefix (the authentication lookup), revoked or not. Errors:
+	// ErrNotFound.
+	GetAppPasswordByKeyID(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, keyID string) (model.AppPassword, error)
+	// ListAppPasswords lists a mailbox's app passwords, revoked ones
+	// included, newest first.
+	ListAppPasswords(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, page model.PageRequest) (model.Page[model.AppPassword], error)
+	// LockMailboxAppPasswords locks the mailbox until the transaction ends,
+	// so concurrent creates of its app passwords run one after the other and
+	// a count taken after it cannot go stale (the cap is then hard). Outside
+	// a transaction it only checks that the mailbox exists. Errors:
+	// ErrNotFound.
+	LockMailboxAppPasswords(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) error
+	// CountActiveAppPasswords returns the number of a mailbox's app
+	// passwords that are not revoked.
+	CountActiveAppPasswords(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) (int, error)
+	// RevokeAppPassword sets RevokedAt of a mailbox's app password to at
+	// and returns it. Revoking a revoked app password keeps its first
+	// RevokedAt. Errors: ErrNotFound.
+	RevokeAppPassword(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, id model.AppPasswordID, at time.Time) (model.AppPassword, error)
+	// TouchAppPassword moves LastUsedAt of an app password forward to at;
+	// an earlier or equal at changes nothing. Errors: ErrNotFound.
+	TouchAppPassword(ctx context.Context, orgID model.OrgID, id model.AppPasswordID, at time.Time) error
+	// ListActiveAppPasswords returns the app passwords that are not
+	// revoked of the given mailboxes (at most 1000 mailboxes), keyed by
+	// mailbox. It carries the hashes the inbox reconciler gives the mail
+	// server.
+	ListActiveAppPasswords(ctx context.Context, orgID model.OrgID, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.AppPassword, error)
 }
 
 // Stores groups every store port. A driver usually implements all of them

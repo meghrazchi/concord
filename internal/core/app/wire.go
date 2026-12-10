@@ -183,7 +183,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
-	if err := core.addInbound(cfg, drivers, &services, tokens, hosts, ids, clk, rec, log); err != nil {
+	if err := core.addInbound(cfg, drivers, &services, msgs, tokens, hosts, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if err := core.addConsoleServices(cfg, drivers, &services, msgs, limiter, ids, clk, rec, log); err != nil {
@@ -249,7 +249,7 @@ func (c *Core) buildPolicy(cfg Config, drivers Drivers, events ports.ReputationE
 	parts.engine, err = policy.New(policy.Deps{
 		Organizations: s.Organizations, Domains: s.Domains, Suppressions: s.Suppressions,
 		Limiter: parts.limiter, Scanner: drivers.Scanner, Reputation: c.Reputation, Warmup: c.Warmup, Meter: drivers.Meter,
-		ContentScorer: drivers.ContentScorer,
+		ContentScorer: drivers.ContentScorer, Aliases: s.Inbox,
 	}, policy.Config{
 		OrgHourlyLimit: cfg.OrgHourlyLimit, MCPHourlyBudget: cfg.MCPHourlyBudget, ProbationDailyCap: cfg.ProbationDailyCap,
 		PlatformUnsubscribe: parts.unsubHeaders != nil, HalfOpenHourlyLimit: c.Reputation.Config().HalfOpenHourlyLimit,
@@ -693,13 +693,15 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 	domCfg := domain.Config{
 		SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA,
 		TLSRPTRUA: cfg.DNSTLSRPTRUA, MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
+		AutoconfigHost: strings.TrimSpace(cfg.DNSAutoconfigHost), IMAPHost: strings.TrimSpace(cfg.DNSIMAPHost),
+		POP3Host: strings.TrimSpace(cfg.DNSPOP3Host), SubmissionHost: strings.TrimSpace(cfg.DNSSubmissionHost),
 	}
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens
 	}
 	stores := drivers.Stores
 	doms, err = domain.New(domain.Deps{
-		Domains: stores.Domains, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
+		Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.

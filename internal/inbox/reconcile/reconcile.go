@@ -231,8 +231,8 @@ var errPartial = errors.New("reconcile: some changes failed")
 func (r *Reconciler) apply(ctx context.Context, want desired, have []mailstore.Principal) (map[mailstore.Key]result, bool) {
 	results := map[mailstore.Key]result{}
 	haveBy := make(map[mailstore.Key]mailstore.Principal, len(have))
-	for _, p := range have {
-		haveBy[p.Key()] = p
+	for i := range have {
+		haveBy[have[i].Key()] = have[i]
 	}
 	failed := r.deletes(ctx, want, haveBy, results)
 	failed = r.upserts(ctx, want, haveBy, results) || failed
@@ -245,7 +245,9 @@ func (r *Reconciler) deletes(ctx context.Context, want desired, haveBy map[mails
 	failed := false
 	n := 0
 	for _, kind := range slices.Backward(mailstore.Kinds) {
-		for _, principal := range sortedOf(haveBy, kind) {
+		existing := sortedOf(haveBy, kind)
+		for i := range existing {
+			principal := &existing[i]
 			if _, ok := want.principals[principal.Key()]; ok {
 				continue
 			}
@@ -255,7 +257,7 @@ func (r *Reconciler) deletes(ctx context.Context, want desired, haveBy map[mails
 				break
 			}
 			n++
-			if !r.do(ctx, "delete", principal, results, func() error {
+			if !r.do(ctx, "delete", *principal, results, func() error {
 				err := r.store.Delete(ctx, principal.Kind, principal.Name)
 				if err == nil || errors.Is(err, mailstore.ErrNotFound) {
 					return nil
@@ -274,7 +276,9 @@ func (r *Reconciler) deletes(ctx context.Context, want desired, haveBy map[mails
 func (r *Reconciler) upserts(ctx context.Context, want desired, haveBy map[mailstore.Key]mailstore.Principal, results map[mailstore.Key]result) bool {
 	failed := false
 	for _, kind := range mailstore.Kinds {
-		for _, p := range sortedOf(want.principals, kind) {
+		wanted := sortedOf(want.principals, kind)
+		for i := range wanted {
+			p := wanted[i]
 			cur, exists := haveBy[p.Key()]
 			ok := true
 			switch {
@@ -295,9 +299,9 @@ func (r *Reconciler) upserts(ctx context.Context, want desired, haveBy map[mails
 // sortedOf returns the principals of one kind in name order.
 func sortedOf(m map[mailstore.Key]mailstore.Principal, kind mailstore.Kind) []mailstore.Principal {
 	var out []mailstore.Principal
-	for k, p := range m {
-		if k.Kind == kind {
-			out = append(out, p)
+	for key := range m {
+		if key.Kind == kind {
+			out = append(out, m[key])
 		}
 	}
 	slices.SortFunc(out, func(a, b mailstore.Principal) int {

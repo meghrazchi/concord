@@ -16,6 +16,17 @@
 // policy and the per-token send budget: the checks here are defense in depth
 // and UX (hiding tools the caller cannot use).
 //
+// Schemas are written by hand in schemas/ and checked against the proto
+// request each tool feeds by schema_drift_test.go (approach chosen over
+// generating them from the proto descriptors: generation would lose the
+// agent-facing descriptions, bounds and the flattened, renamed arguments the
+// tools expose, while a drift test keeps them and still fails on a renamed or
+// retyped proto field, a changed enum, a new proto field nobody exposed, or
+// a required argument that proto3 marks optional). Every tool must be listed
+// there with its request message; each argument or field that differs is
+// listed with a reason. Output schemas are reshaped summaries rather than
+// proto responses and are covered by the golden files and invoke tests.
+//
 // Tools available (backed by existing RPCs): send.transactional,
 // messages.get_status, messages.lint, domains.get_dns_plan, domains.verify_dns,
 // domains.apply_dns, domains.rotate_dkim, suppressions.check, usage.get and

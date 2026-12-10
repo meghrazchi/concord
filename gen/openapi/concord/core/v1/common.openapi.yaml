@@ -13,6 +13,7 @@ components:
         - CREDENTIAL_KIND_TEST
         - CREDENTIAL_KIND_SMTP
         - CREDENTIAL_KIND_MCP
+        - CREDENTIAL_KIND_MAILBOX
       description: |-
         CredentialKind is the kind of credential, encoded in the key prefix
          (concord_<kind>_...).
@@ -88,6 +89,19 @@ components:
           title: user_id
           description: The user who consented to the OAuth grant ("usr_..."; OAuth
             only).
+        deviceCredentialId:
+          type: string
+          title: device_credential_id
+          description: |-
+            Set instead of credential_id when a mailbox app password authenticated
+             the call (SMTP submission by a mail client): the app password
+             ("apw_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: |-
+            The mailbox ("mbx_...") of an app password principal, which may only
+             send as that mailbox or an alias that delivers to it.
       title: Principal
       additionalProperties: false
       description: |-

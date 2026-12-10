@@ -136,3 +136,23 @@ func (f *fakeCore) DeleteInboundRoute(_ context.Context, r *connect.Request[core
 	}
 	return connect.NewResponse(&corev1.DeleteInboundRouteResponse{}), nil
 }
+
+// SearchMail returns two hits per page; the page token is the offset.
+func (f *fakeCore) SearchMail(_ context.Context, r *connect.Request[corev1.SearchMailRequest]) (*connect.Response[corev1.SearchMailResponse], error) {
+	if err := f.record("SearchMail", r.Header(), r.Msg); err != nil {
+		return nil, err
+	}
+	res := &corev1.SearchMailResponse{EstimatedTotal: 3, Hits: []*corev1.MailHit{testMailHit("m1")}}
+	if r.Msg.GetPage().GetPageToken() == "" {
+		res.Hits = append(res.Hits, testMailHit("m2"))
+		res.Page = &corev1.PageResponse{NextPageToken: "cursor-2"}
+	}
+	return connect.NewResponse(res), nil
+}
+
+func testMailHit(messageID string) *corev1.MailHit {
+	return &corev1.MailHit{
+		MailboxId: "mbx_1", MessageId: messageID, Folder: "inbox", FromAddress: "bo@sender.example", Subject: "hello",
+		ReceiveTime: timestamppb.New(fixedTime), Unread: true, SizeBytes: 321,
+	}
+}

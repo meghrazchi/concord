@@ -1,6 +1,111 @@
-{{- /* concord-smtp from the concord-lib templates. */}}
-{{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{- /* concord-smtp from the concord-lib templates. With relay.enabled the
+     workload also gets the mailbox relay (docs/SMTP.md §9): its
+     environment, certificate and token mounts are derived here from the
+     `relay` values, and the relay gets a ClusterIP Service, a
+     NetworkPolicy and a certificate of its own below. */}}
+{{- $w := deepCopy .Values }}
+{{- $relay := .Values.relay }}
+{{- $relayName := printf "%s-relay" .Chart.Name }}
+{{- if $relay.enabled }}
+{{- if not $relay.allowedClients }}
+{{- fail "concord-smtp: relay.enabled needs relay.allowedClients (the SPIFFE IDs or DNS names Stalwart's client certificate carries)" }}
+{{- end }}
+{{- if not $relay.allowedFrom }}
+{{- fail "concord-smtp: relay.enabled needs relay.allowedFrom (the Stalwart pods; an empty list would allow no peer)" }}
+{{- end }}
+{{- if and (hasPrefix "/etc/concord/ca/" $relay.clientCAFile) (not .Values.trustInternalCA) }}
+{{- fail "concord-smtp: relay.clientCAFile is in the internal CA mount, which needs trustInternalCA" }}
+{{- end }}
+{{- $relayEnv := dict
+      "CONCORD_SMTP_RELAY_ADDR" (printf ":%d" (int $relay.containerPort))
+      "CONCORD_SMTP_RELAY_TLS_CERT_FILE" "/relay-certs/tls.crt"
+      "CONCORD_SMTP_RELAY_TLS_KEY_FILE" "/relay-certs/tls.key"
+      "CONCORD_SMTP_RELAY_CLIENT_CA_FILE" $relay.clientCAFile
+      "CONCORD_SMTP_RELAY_ALLOWED_CLIENTS" (join "," $relay.allowedClients) }}
+{{- /* The derived values win over the same names set by hand. */}}
+{{- $_ := set $w "env" (merge $relayEnv ($w.env | default dict)) }}
+{{- $_ = set $w "secretFiles" (append ($w.secretFiles | default list) (dict "name" "relay-tls" "secretName" $relay.tls.secretName "mountPath" "/relay-certs")) }}
+{{- $_ = set $w "secretEnv" (merge (dict "CONCORD_RELAY_TOKEN" (dict "secretName" $relay.token.secretName "key" $relay.token.key)) ($w.secretEnv | default dict)) }}
+{{- $es := $w.externalSecrets }}
+{{- $_ = set $es "existing" (append ($es.existing | default list) $relay.tls.secretName) }}
+{{- if $es.enabled }}
+{{- $_ = set $es "secrets" (merge (dict $relay.token.secretName (dict "remoteKey" $relay.token.remoteKey "keys" (dict $relay.token.key $relay.token.key))) ($es.secrets | default dict)) }}
+{{- end }}
+{{- end }}
+{{- $ctx := dict "root" . "w" $w "name" .Chart.Name "component" "" }}
 {{ include "concord-lib.component" $ctx }}
+{{- if $relay.enabled }}
+---
+# The relay is served by its own Service, never by the public one (a
+# NodePort behind the submission load balancer): ClusterIP, so it has no
+# address outside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $relayName }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "concord-lib.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: relay
+      port: {{ $relay.port }}
+      targetPort: {{ $relay.containerPort }}
+      protocol: TCP
+---
+# Only the pods in relay.allowedFrom may reach the relay port. The
+# NetworkPolicy of the workload allows its public ports only, and
+# NetworkPolicies add up, so this one is the sole way in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $relayName }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "concord-lib.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $relay.allowedFrom }}
+        {{- include "concord-lib.peer" . | nindent 8 }}
+        {{- end }}
+      ports:
+        - port: {{ $relay.containerPort }}
+          protocol: TCP
+        {{- if ne ($.Values.networkPolicy.ambient | toString) "false" }}
+        # Istio ambient carries pod-to-pod traffic in HBONE tunnels.
+        - port: 15008
+          protocol: TCP
+        {{- end }}
+---
+# The relay's server certificate for the Service's in-cluster names; the
+# server re-reads it every CONCORD_SMTP_TLS_RELOAD_INTERVAL.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $relay.tls.secretName }}
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+spec:
+  secretName: {{ $relay.tls.secretName }}
+  dnsNames:
+    - {{ $relayName }}
+    - {{ printf "%s.%s.svc" $relayName $.Release.Namespace }}
+    - {{ printf "%s.%s.svc.cluster.local" $relayName $.Release.Namespace }}
+  usages: [digital signature, server auth]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  renewBefore: 720h
+  issuerRef:
+    {{- toYaml $relay.tls.certificate.issuerRef | nindent 4 }}
+{{- end }}
 {{- with .Values.tls.certificate }}
 {{- if .enabled }}
 ---

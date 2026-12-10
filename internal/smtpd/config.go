@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +47,35 @@ type Config struct {
 	// TLSReloadInterval is how often the certificate files are checked
 	// (CONCORD_SMTP_TLS_RELOAD_INTERVAL).
 	TLSReloadInterval time.Duration `env:"SMTP_TLS_RELOAD_INTERVAL" envDefault:"30s"`
+	// RelayAddr is the in-cluster mailbox relay listener
+	// (CONCORD_SMTP_RELAY_ADDR, for example ":2525"): implicit TLS with
+	// required client certificates, for Stalwart's outbound relay
+	// (docs/SMTP.md §9). Empty, the default, disables the relay, and none of
+	// the other CONCORD_SMTP_RELAY_* variables nor CONCORD_RELAY_TOKEN may be
+	// set. Never expose it outside the cluster.
+	RelayAddr string `env:"SMTP_RELAY_ADDR"`
+	// RelayTLSCertFile and RelayTLSKeyFile are the relay's own PEM
+	// certificate and key, reloaded when they change
+	// (CONCORD_SMTP_RELAY_TLS_CERT_FILE, CONCORD_SMTP_RELAY_TLS_KEY_FILE).
+	// The certificate must be valid for the name the relay is reached by
+	// (the in-cluster service name). Required outside dev; in dev without
+	// them the listener certificate of the public ports is used.
+	RelayTLSCertFile string `env:"SMTP_RELAY_TLS_CERT_FILE"`
+	RelayTLSKeyFile  string `env:"SMTP_RELAY_TLS_KEY_FILE"`
+	// RelayClientCAFile is the PEM bundle of the CAs that issue relay client
+	// certificates (CONCORD_SMTP_RELAY_CLIENT_CA_FILE); read at start.
+	RelayClientCAFile string `env:"SMTP_RELAY_CLIENT_CA_FILE"`
+	// RelayAllowedClients lists the client identities allowed to relay,
+	// comma-separated: SPIFFE IDs (spiffe://trust-domain/path, URI SAN) or
+	// DNS names (DNS SAN) (CONCORD_SMTP_RELAY_ALLOWED_CLIENTS).
+	RelayAllowedClients []string `env:"SMTP_RELAY_ALLOWED_CLIENTS"`
+	// RelayMaxConnections caps open relay connections, apart from
+	// MaxConnections (CONCORD_SMTP_RELAY_MAX_CONNECTIONS).
+	RelayMaxConnections int `env:"SMTP_RELAY_MAX_CONNECTIONS" envDefault:"200"`
+	// RelayToken authenticates the relay to the Mail Core's
+	// MailboxRelayService (CONCORD_RELAY_TOKEN, at least 32 bytes, the value
+	// the core is configured with). It is a service token, not a tenant key.
+	RelayToken string `env:"RELAY_TOKEN"`
 	// MaxMessageBytes is the advertised SIZE (CONCORD_MAX_MESSAGE_BYTES).
 	MaxMessageBytes int64 `env:"MAX_MESSAGE_BYTES" envDefault:"26214400"`
 	// MaxConnections caps open SMTP connections (CONCORD_SMTP_MAX_CONNECTIONS).
@@ -80,7 +110,57 @@ type Config struct {
 // Validate checks the SMTP variables (config.Load validates the embedded
 // Base separately).
 func (c *Config) Validate() error {
-	return errors.Join(c.validateEndpoints(), c.validateTLS(), c.validateLimits(), c.validateProxy())
+	return errors.Join(c.validateEndpoints(), c.validateTLS(), c.validateLimits(), c.validateProxy(), c.validateRelay())
+}
+
+// minRelayTokenBytes is the shortest accepted CONCORD_RELAY_TOKEN, as in the
+// core (rpc.MinServiceTokenBytes; smtpd never imports internal/core).
+const minRelayTokenBytes = 32
+
+// validateRelay checks the relay variables: all of them when the relay is
+// enabled, none otherwise (a half-configured relay must fail at start, not
+// silently stay off).
+func (c *Config) validateRelay() error {
+	if c.RelayAddr == "" {
+		var stray []string
+		for key, set := range map[string]bool{
+			"SMTP_RELAY_TLS_CERT_FILE": c.RelayTLSCertFile != "", "SMTP_RELAY_TLS_KEY_FILE": c.RelayTLSKeyFile != "",
+			"SMTP_RELAY_CLIENT_CA_FILE": c.RelayClientCAFile != "", "SMTP_RELAY_ALLOWED_CLIENTS": len(c.RelayAllowedClients) > 0,
+			"RELAY_TOKEN": c.RelayToken != "",
+		} {
+			if set {
+				stray = append(stray, "CONCORD_"+key)
+			}
+		}
+		slices.Sort(stray)
+		if len(stray) > 0 {
+			return config.Invalid("SMTP_RELAY_ADDR", "must be set when "+strings.Join(stray, ", ")+" is set")
+		}
+		return nil
+	}
+	var errs []error
+	if _, _, err := net.SplitHostPort(c.RelayAddr); err != nil {
+		errs = append(errs, config.Invalid("SMTP_RELAY_ADDR", "must be host:port or :port"))
+	}
+	if (c.RelayTLSCertFile == "") != (c.RelayTLSKeyFile == "") {
+		errs = append(errs, config.Invalid("SMTP_RELAY_TLS_CERT_FILE", "must be set together with CONCORD_SMTP_RELAY_TLS_KEY_FILE"))
+	}
+	if c.RelayTLSCertFile == "" && c.Env != config.EnvDev {
+		errs = append(errs, config.Invalid("SMTP_RELAY_TLS_CERT_FILE", "is required outside dev"))
+	}
+	if c.RelayClientCAFile == "" {
+		errs = append(errs, config.Invalid("SMTP_RELAY_CLIENT_CA_FILE", "is required with the relay"))
+	}
+	if len(c.RelayAllowedClients) == 0 {
+		errs = append(errs, config.Invalid("SMTP_RELAY_ALLOWED_CLIENTS", "is required with the relay (a SPIFFE ID or DNS name per client)"))
+	}
+	if len(c.RelayToken) < minRelayTokenBytes {
+		errs = append(errs, config.Invalid("RELAY_TOKEN", "is required with the relay and must be at least 32 bytes"))
+	}
+	if c.RelayMaxConnections < 1 || c.RelayMaxConnections > 100_000 {
+		errs = append(errs, config.Invalid("SMTP_RELAY_MAX_CONNECTIONS", "must be between 1 and 100000"))
+	}
+	return errors.Join(errs...)
 }
 
 func (c *Config) validateProxy() error {
@@ -174,6 +254,32 @@ func (c *Config) TLSConfig(clk clock.Clock, log *slog.Logger) (*tls.Config, erro
 	return NewTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }), nil
 }
 
+// RelayOptions builds the relay listener options, or nil when the relay is
+// disabled. It reads the client CA bundle and the relay certificate; tlsCfg
+// is the public listener configuration, used in dev when the relay has no
+// certificate of its own.
+func (c *Config) RelayOptions(clk clock.Clock, log *slog.Logger, tlsCfg *tls.Config, relay MessageRelayer) (*RelayOptions, error) {
+	if c.RelayAddr == "" {
+		return nil, nil //nolint:nilnil // the relay is disabled: no options and no error
+	}
+	clients, err := LoadClientVerifier(c.RelayClientCAFile, c.RelayAllowedClients, clk)
+	if err != nil {
+		return nil, err
+	}
+	certificate := tlsCfg.GetCertificate
+	if c.RelayTLSCertFile != "" {
+		reloader, err := NewCertReloader(c.RelayTLSCertFile, c.RelayTLSKeyFile, clk, c.TLSReloadInterval, log)
+		if err != nil {
+			return nil, err
+		}
+		certificate = reloader.GetCertificate
+	}
+	return &RelayOptions{
+		Addr: c.RelayAddr, Certificate: certificate, Clients: clients, Messages: relay,
+		Token: c.RelayToken, MaxConnections: c.RelayMaxConnections,
+	}, nil
+}
+
 // NewCoreHTTPClient returns the HTTP client for Mail Core calls. http:// URLs
 // use HTTP/2 with prior knowledge (h2c, as served by internal/platform/server)
 // so SubmitMessage streams without buffering; https:// URLs negotiate HTTP/2
@@ -218,7 +324,13 @@ func Setup(cfg Config) service.Setup {
 			return nil, config.Invalid("SMTP_PROXY_TRUSTED_CIDRS", err.Error())
 		}
 		httpClient := NewCoreHTTPClient(cfg.CoreURL)
+		relay, err := cfg.RelayOptions(clk, deps.Logger, tlsCfg,
+			corev1connect.NewMailboxRelayServiceClient(httpClient, cfg.CoreURL, connect.WithInterceptors(otel)))
+		if err != nil {
+			return nil, err
+		}
 		srv, err := New(Options{
+			Relay:           relay,
 			Hostname:        cfg.Hostname,
 			SubmissionAddr:  cfg.SubmissionAddr,
 			SMTPSAddr:       cfg.SMTPSAddr,

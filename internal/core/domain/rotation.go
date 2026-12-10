@@ -670,7 +670,10 @@ func (s *Service) DKIMKeys(ctx context.Context, orgID model.OrgID, id model.Doma
 	if err != nil {
 		return model.Domain{}, nil, nil, err
 	}
-	plan := s.cfg.Plan(domain, keys, s.clock.Now())
+	plan, err := s.planFor(ctx, domain, keys)
+	if err != nil {
+		return model.Domain{}, nil, nil, err
+	}
 	out := make([]model.DKIMKey, 0, len(keys))
 	for i := range keys {
 		if k := keys[i]; !k.Erased() {

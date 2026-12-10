@@ -75,6 +75,10 @@ type Deps struct {
 // Service implements the MessageService use cases.
 type Service struct {
 	d Deps
+
+	// senders and orgs serve RelayMessage (see EnableRelay).
+	senders SenderDirectory
+	orgs    OrganizationReader
 }
 
 // NewService validates deps and returns the service.

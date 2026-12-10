@@ -91,8 +91,10 @@ type EdgeOptions struct {
 }
 
 // Edge is the public, unauthenticated handler of concord-api --role=edge:
-// RFC 8058 one-click unsubscribe on the unsubscribe host and MTA-STS
-// policies (RFC 8461) on mta-sts.<domain> hosts. Every other host and path
+// RFC 8058 one-click unsubscribe on the unsubscribe host, MTA-STS
+// policies (RFC 8461) on mta-sts.<domain> hosts, and mail-client
+// autoconfig and autodiscover on autoconfig.<domain> and
+// autodiscover.<domain> hosts. Every other host and path
 // is a uniform 404. It holds no tenant state and no secret but its own
 // service token: the core verifies every token and selects every tenant.
 type Edge struct {
@@ -104,6 +106,7 @@ type Edge struct {
 	log       *slog.Logger
 	unsub     *http.ServeMux
 	mtasts    *http.ServeMux
+	mailCfg   *http.ServeMux
 }
 
 // NewEdge builds the edge handler. It never opens a connection: the core
@@ -135,11 +138,16 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	edge := &Edge{
 		core:  corev1connect.NewEdgeServiceClient(hc, coreEndpoint.String()),
 		token: opts.Token, unsubHost: normalizeHost(opts.UnsubscribeHost), timeout: opts.CoreTimeout, log: opts.Logger,
-		unsub: http.NewServeMux(), mtasts: http.NewServeMux(),
+		unsub: http.NewServeMux(), mtasts: http.NewServeMux(), mailCfg: http.NewServeMux(),
 	}
 	edge.unsub.HandleFunc("GET "+unsubscribePrefix+"{token}", edge.confirmPage)
 	edge.unsub.HandleFunc("POST "+unsubscribePrefix+"{token}", edge.oneClick)
 	edge.mtasts.HandleFunc("GET "+mtaSTSPath, edge.policy)
+	edge.mailCfg.HandleFunc("GET "+thunderbirdWellKnownPath, edge.thunderbirdConfig)
+	edge.mailCfg.HandleFunc("GET "+thunderbirdLegacyPath, edge.thunderbirdConfig)
+	edge.mailCfg.HandleFunc("POST "+autodiscoverXMLPath, edge.autodiscoverXML)
+	edge.mailCfg.HandleFunc("POST "+autodiscoverXMLPathCaps, edge.autodiscoverXML)
+	edge.mailCfg.HandleFunc("GET "+autodiscoverJSONPath, edge.autodiscoverJSON)
 
 	var handler http.Handler = http.HandlerFunc(edge.route)
 	handler = bodyLimit(MaxEdgeBodyBytes, handler)
@@ -177,6 +185,8 @@ func (e *Edge) route(w http.ResponseWriter, r *http.Request) {
 		mux = e.unsub
 	case strings.HasPrefix(host, mtaSTSLabel) && validPolicyDomain(strings.TrimPrefix(host, mtaSTSLabel)):
 		mux = e.mtasts
+	case isMailClientHost(host):
+		mux = e.mailCfg
 	default:
 		edgeNotFound(w)
 		return
@@ -188,6 +198,13 @@ func (e *Edge) route(w http.ResponseWriter, r *http.Request) {
 	}
 	setRoute(r, pattern)
 	mux.ServeHTTP(w, r)
+}
+
+// isMailClientHost reports whether host is autoconfig.<domain> or
+// autodiscover.<domain>.
+func isMailClientHost(host string) bool {
+	_, ok := mailClientHostDomain(host)
+	return ok
 }
 
 // validPolicyDomain is a cheap syntax check of the domain below an mta-sts

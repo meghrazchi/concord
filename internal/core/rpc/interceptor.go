@@ -4,12 +4,27 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
 
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/platform/authn"
 )
+
+// mailboxProcedures are the only RPCs a mailbox app password may reach: the
+// two calls concord-smtp makes for a mail client's session. App passwords
+// exist for mail clients (IMAP and POP3 are checked by Stalwart itself), so
+// the REST API, MCP, /v1/tools and every other RPC treat the token as an
+// unknown key. The procedure is a fact the core knows about the surface that
+// is calling it, which an adapter cannot misreport the way a header could,
+// and it needs no extra secret to deploy. TestMailboxKindIsLimitedToSMTPSurface
+// enumerates every procedure against this set.
+var mailboxProcedures = map[string]bool{
+	corev1connect.CredentialServiceAuthenticateMailboxProcedure: true,
+	corev1connect.MessageServiceSubmitMessageProcedure:          true,
+}
 
 // authInterceptor authenticates every incoming RPC: the bearer key from the
 // Authorization header is resolved by the Authenticator into a principal
@@ -31,9 +46,14 @@ func NewAuthInterceptor(auth Authenticator) connect.Interceptor {
 	return authInterceptor{auth: auth}
 }
 
-func (a authInterceptor) authenticate(ctx context.Context, h http.Header) (context.Context, error) {
-	token, err := authn.BearerToken(h)
+func (a authInterceptor) authenticate(ctx context.Context, procedure string, header http.Header) (context.Context, error) {
+	token, err := authn.BearerToken(header)
 	if err != nil {
+		return nil, ToConnect(model.ErrUnauthenticated)
+	}
+	if strings.HasPrefix(token, authn.MailboxBearerPrefix) && !mailboxProcedures[procedure] {
+		// Refused before any verification: the answer is the one for an
+		// unknown key, so nothing says whether the password was right.
 		return nil, ToConnect(model.ErrUnauthenticated)
 	}
 	var principal model.Principal
@@ -41,7 +61,7 @@ func (a authInterceptor) authenticate(ctx context.Context, h http.Header) (conte
 	case !authn.IsOAuthToken(token):
 		principal, err = a.auth.Authenticate(ctx, token)
 	case authn.IsOAuthAccessToken(token) && a.access != nil:
-		principal, err = a.access.AuthenticateAccessToken(ctx, token, h.Get(authn.ResourceHeader))
+		principal, err = a.access.AuthenticateAccessToken(ctx, token, header.Get(authn.ResourceHeader))
 	default: // refresh tokens and codes are never bearers; OAuth may be off
 		err = model.ErrUnauthenticated
 	}
@@ -51,7 +71,7 @@ func (a authInterceptor) authenticate(ctx context.Context, h http.Header) (conte
 		}
 		return nil, ToConnect(err)
 	}
-	if principal.OrgID == "" {
+	if principal.OrgID == "" || (principal.Kind == model.CredentialMailbox && !mailboxProcedures[procedure]) {
 		return nil, ToConnect(model.ErrUnauthenticated)
 	}
 	return WithPrincipal(ctx, principal), nil
@@ -63,7 +83,7 @@ func (a authInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		if req.Spec().IsClient {
 			return next(ctx, req)
 		}
-		ctx, err := a.authenticate(ctx, req.Header())
+		ctx, err := a.authenticate(ctx, req.Spec().Procedure, req.Header())
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +99,7 @@ func (authInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) con
 // WrapStreamingHandler implements connect.Interceptor.
 func (a authInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
 	return func(ctx context.Context, conn connect.StreamingHandlerConn) error {
-		ctx, err := a.authenticate(ctx, conn.RequestHeader())
+		ctx, err := a.authenticate(ctx, conn.Spec().Procedure, conn.RequestHeader())
 		if err != nil {
 			return err
 		}

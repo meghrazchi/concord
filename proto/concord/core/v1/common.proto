@@ -48,6 +48,11 @@ enum CredentialKind {
   CREDENTIAL_KIND_SMTP = 3;
   // MCP and tool calling only (concord_mcp_), subject to a send budget.
   CREDENTIAL_KIND_MCP = 4;
+  // A mail client logged in to SMTP submission with a mailbox address and
+  // an app password. Never a stored key: it exists only as a Principal
+  // from AuthenticateMailbox, and the core accepts it only for SMTP
+  // submission (AuthenticateMailbox and SubmitMessage).
+  CREDENTIAL_KIND_MAILBOX = 5;
 }
 
 // Stream separates transactional from marketing traffic. Streams use separate
@@ -82,4 +87,11 @@ message Principal {
   string grant_id = 7;
   // The user who consented to the OAuth grant ("usr_..."; OAuth only).
   string user_id = 8;
+  // Set instead of credential_id when a mailbox app password authenticated
+  // the call (SMTP submission by a mail client): the app password
+  // ("apw_...").
+  string device_credential_id = 9;
+  // The mailbox ("mbx_...") of an app password principal, which may only
+  // send as that mailbox or an alias that delivers to it.
+  string mailbox_id = 10;
 }

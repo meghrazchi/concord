@@ -18,7 +18,7 @@ Authorization: Bearer concord_live_8f92a1…
 | `concord_mcp_` | MCP and tool calling only | Yes, within its budget |
 | `concord_oat_` | OAuth 2.1 access token of an MCP client, for `/mcp` only ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)); 1 h, bound to the MCP resource | Yes, within its grant's budget |
 
-- A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, …), an optional domain binding, and an optional `allowed_from` address.
+- A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, `inbox:credential`, …), an optional domain binding, and an optional `allowed_from` address.
 - The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect in under a second.
 - The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
 - `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
@@ -33,6 +33,7 @@ Authorization: Bearer concord_live_8f92a1…
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |
 | Versioning | `/v1` changes only for breaking changes. Deprecated endpoints send `Deprecation` and `Sunset` headers for at least 12 months |
+| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Every addition is a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt` |
 | Limits | 1 MB JSON body; 50 recipients per send call; 40 MB per attachment upload; 25 MB total message size by default |
 
 ### Errors
@@ -143,9 +144,18 @@ A verified domain can receive mail. Mailboxes, aliases and routes live under the
 | `GET /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:read` | One mailbox |
 | `PATCH /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | Any of `quota_bytes`, `active`, `owner_user_id` (`""` clears the owner); only the fields you send change |
 | `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | `204`; deletes the mailbox and its stored mail ([INBOX.md §9](./INBOX.md#9-retention-and-deletion)) |
+| `POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` | `inbox:credential` | `{"label":"Pixel 9"}` (1 to 64 characters). `201` with `{"app_password":{...},"secret":"..."}`; the secret is shown once (a retry with the same `Idempotency-Key` returns it again). `429 QUOTA_EXCEEDED` at 20 active passwords ([INBOX.md §3](./INBOX.md#app-passwords)) |
+| `GET /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` | `inbox:read` | List app passwords, newest first (`limit`, `cursor`); never a secret or hash |
+| `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id}` | `inbox:credential` | Revokes it; returns the app password with `revoked_at`. Revoking twice is not an error |
 | `POST /v1/domains/{id}/aliases` | `inbox:write` | `{"local_part":"sales","targets":["ana@acme.com"]}`; 1 to 20 targets, each a mailbox of your organization. `local_part` `"*"` is the domain's catch-all. `201` |
 | `GET /v1/domains/{id}/aliases` | `inbox:read` | List aliases, newest first (`limit`, `cursor`) |
 | `DELETE /v1/domains/{id}/aliases/{alias_id}` | `inbox:write` | `204` |
+
+### Mail search
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `GET /v1/mail/search?q=…` | `mail:search` | Searches the mail delivered to the active mailboxes of your organization that the credential may read (a domain-bound key: its domain's; an OAuth user: the mailboxes they own). `q` is the [search language](./INBOX.md#7-search) (words, `"phrases"`, `from:`, `to:`, `subject:`, `in:`, `has:attachment`, `is:unread`, `after:`, `larger:`, `OR`, `-`, parentheses); empty lists the newest mail. `limit` (1 to 100, default 50) and `cursor` page through the first 1,000 results; a cursor is valid only for the same `q`. Returns `{"data":[{"mailbox_id","message_id","thread_id","folder","from_name","from_address","subject","received_at","unread","starred","has_attachment","size_bytes"}],"next_cursor","estimated_total"}`; message bodies are never returned. `400 INVALID_ARGUMENT` with `field` `query` and a `detail` that names the problem and its position for a malformed query, `403 UNAUTHORIZED_SCOPE` without the scope, `503 UNAVAILABLE` while the search engine is down or not configured |
 
 ### Inbound routes
 
@@ -393,6 +403,8 @@ Passkeys (WebAuthn) are not offered yet: they need a WebAuthn library and a cred
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /u/{token}` | RFC 8058 one-click unsubscribe. The body must be `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded` or `multipart/form-data`), otherwise `400`. Suppresses the recipient for the token's stream and answers `200` with a short HTML page; a repeat answers the same and changes nothing |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /u/{token}` | A confirmation page whose button posts the one-click form. It never unsubscribes: link scanners and previews follow GET links |
 | `mta-sts.<domain>` | `GET /.well-known/mta-sts.txt` | The domain's MTA-STS policy (`text/plain`, `Cache-Control: public, max-age=300` at most), [DNS.md](./DNS.md#mta-sts-as-built) |
+| `autoconfig.<domain>` | `GET /.well-known/autoconfig/mail/config-v1.1.xml`, `GET /mail/config-v1.1.xml` | Thunderbird autoconfig of a domain with inbound mail (`application/xml`), [DNS.md](./DNS.md#mail-client-autoconfig-as-built) |
+| `autodiscover.<domain>` | `POST /autodiscover/autodiscover.xml`, `GET /autodiscover/autodiscover.json/v1.0/{email}` | Outlook autodiscover (POX document, or the v2 JSON redirect to it); a body that is not an `Autodiscover` request with an `EMailAddress` is `400` |
 
 - **Uniform 404.** An unknown host, path or method, a malformed or forged token, a token of a deleted message, and an unknown or unverified domain all get the same `404` with the same `text/plain` body. Malformed tokens and hosts are refused before the core is called.
 - **Errors.** Plain text, not problem+json (the callers are mail clients and browsers): `400` for a wrong one-click body, `413`-sized bodies (over 4 KiB) are refused as `400`, `429` with `Retry-After` when rate limited, `503` with `Retry-After: 5` when the core is unreachable or the edge token is wrong (never a `404`, so a misconfiguration cannot be probed or mistaken for an unknown token).

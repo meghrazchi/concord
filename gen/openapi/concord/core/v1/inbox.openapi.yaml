@@ -41,6 +41,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CreateAliasResponse'
+  /concord.core.v1.InboxService/CreateAppPassword:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: CreateAppPassword
+      description: |-
+        CreateAppPassword creates an app password of a mailbox: a per-device
+         secret for IMAP, POP3 and SMTP mail clients (the account password and
+         passkeys are for the console and webmail only). The secret is returned
+         exactly once (and in idempotent replays of the same request); only its
+         Argon2id hash is stored. A mailbox has at most 20 active app passwords
+         (QUOTA_EXCEEDED). Needs the inbox:credential scope.
+      operationId: concord.core.v1.InboxService.CreateAppPassword
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CreateAppPasswordRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CreateAppPasswordResponse'
   /concord.core.v1.InboxService/CreateInboundRoute:
     post:
       tags:
@@ -375,6 +417,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListAliasesResponse'
+  /concord.core.v1.InboxService/ListAppPasswords:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: ListAppPasswords
+      description: |-
+        ListAppPasswords lists a mailbox's app passwords, revoked ones
+         included, newest first. It never returns secrets.
+      operationId: concord.core.v1.InboxService.ListAppPasswords
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListAppPasswordsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListAppPasswordsResponse'
   /concord.core.v1.InboxService/ListInboundRoutes:
     post:
       tags:
@@ -447,6 +527,89 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListMailboxesResponse'
+  /concord.core.v1.InboxService/RevokeAppPassword:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: RevokeAppPassword
+      description: |-
+        RevokeAppPassword revokes one app password. The mail server stops
+         accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
+         inbox:credential scope.
+      operationId: concord.core.v1.InboxService.RevokeAppPassword
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.RevokeAppPasswordRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.RevokeAppPasswordResponse'
+  /concord.core.v1.InboxService/SearchMail:
+    post:
+      tags:
+        - concord.core.v1.InboxService
+      summary: SearchMail
+      description: |-
+        SearchMail searches the mail delivered to the caller's mailboxes
+         (docs/INBOX.md section 7). The query is parsed and validated here;
+         INVALID_ARGUMENT names the problem and its position. The search covers
+         the caller's organization only, and only the active mailboxes the
+         credential may read: a domain-bound credential reads its domain's, an
+         OAuth user reads the mailboxes they own. Results are newest first (or by
+         relevance for free text) and never include message bodies.
+         UNAVAILABLE when the search backend is down (retry later).
+      operationId: concord.core.v1.InboxService.SearchMail
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.SearchMailRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.SearchMailResponse'
   /concord.core.v1.InboxService/UpdateInboundSettings:
     post:
       tags:
@@ -750,6 +913,56 @@ components:
       title: Alias
       additionalProperties: false
       description: Alias delivers one address to mailboxes.
+    concord.core.v1.AppPassword:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: App password ID ("apw_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        label:
+          type: string
+          title: label
+          description: The device name the creator chose, 1-64 characters.
+        createTime:
+          title: create_time
+          description: Creation time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastUsedTime:
+          title: last_used_time
+          description: |-
+            Last time a mail client authenticated with it over SMTP submission;
+             approximate (written at most every few minutes) and unset when never.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        revokeTime:
+          title: revoke_time
+          description: Revocation time; unset while the app password is active.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: AppPassword
+      additionalProperties: false
+      description: |-
+        AppPassword is a per-device credential of one mailbox for IMAP, POP3 and
+         SMTP clients. It never carries the secret.
+    concord.core.v1.AppPasswordHash:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: App password ID ("apw_...").
+        secretHash:
+          type: string
+          title: secret_hash
+          description: |-
+            Argon2id hash of the secret as a PHC string
+             ("$argon2id$v=19$m=...,t=...,p=...$salt$hash").
+      title: AppPasswordHash
+      additionalProperties: false
+      description: AppPasswordHash is the verifier of one active app password.
     concord.core.v1.CreateAliasRequest:
       type: object
       properties:
@@ -784,6 +997,44 @@ components:
       title: CreateAliasResponse
       additionalProperties: false
       description: CreateAliasResponse carries the new alias.
+    concord.core.v1.CreateAppPasswordRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        label:
+          type: string
+          title: label
+          description: Device name, 1-64 characters.
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Idempotency key (1-255 printable ASCII characters).
+      title: CreateAppPasswordRequest
+      additionalProperties: false
+      description: CreateAppPasswordRequest names the mailbox and the device.
+    concord.core.v1.CreateAppPasswordResponse:
+      type: object
+      properties:
+        appPassword:
+          title: app_password
+          description: The app password.
+          $ref: '#/components/schemas/concord.core.v1.AppPassword'
+        secret:
+          type: string
+          title: secret
+          description: |-
+            The secret to enter as the password in the mail client: 36 characters
+             of a-z and 2-7. Shown once. Secret: never logged.
+      title: CreateAppPasswordResponse
+      additionalProperties: false
+      description: CreateAppPasswordResponse carries the app password and its secret.
     concord.core.v1.CreateInboundRouteRequest:
       type: object
       properties:
@@ -1107,6 +1358,40 @@ components:
       title: ListAliasesResponse
       additionalProperties: false
       description: ListAliasesResponse is one page of aliases.
+    concord.core.v1.ListAppPasswordsRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        page:
+          title: page
+          description: Page to return.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: ListAppPasswordsRequest
+      additionalProperties: false
+      description: ListAppPasswordsRequest asks for a page of a mailbox's app passwords.
+    concord.core.v1.ListAppPasswordsResponse:
+      type: object
+      properties:
+        appPasswords:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.AppPassword'
+          title: app_passwords
+          description: App passwords, newest first.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+      title: ListAppPasswordsResponse
+      additionalProperties: false
+      description: ListAppPasswordsResponse is one page of app passwords.
     concord.core.v1.ListDomainAliasesRequest:
       type: object
       properties:
@@ -1178,6 +1463,16 @@ components:
           title: page
           description: Where the next page starts.
           $ref: '#/components/schemas/concord.core.v1.PageResponse'
+        appPasswords:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailboxAppPasswordHashes'
+          title: app_passwords
+          description: |-
+            The active app passwords of the mailboxes of this page (mailboxes
+             without any are left out). The reconciler gives their hashes to the
+             mail server as the account's secrets, so a revoked app password
+             disappears from it at the next pass.
       title: ListDomainMailboxesResponse
       additionalProperties: false
       description: ListDomainMailboxesResponse is one page of mailboxes.
@@ -1271,6 +1566,56 @@ components:
       title: ListMailboxesResponse
       additionalProperties: false
       description: ListMailboxesResponse is one page of mailboxes.
+    concord.core.v1.MailHit:
+      type: object
+      properties:
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: The mailbox ("mbx_...") and the message's ID within it.
+        messageId:
+          type: string
+          title: message_id
+        threadId:
+          type: string
+          title: thread_id
+          description: The conversation, when known.
+        folder:
+          type: string
+          title: folder
+          description: The folder role ("inbox", "sent", ...); empty without a role.
+        fromName:
+          type: string
+          title: from_name
+        fromAddress:
+          type: string
+          title: from_address
+        subject:
+          type: string
+          title: subject
+        receiveTime:
+          title: receive_time
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        unread:
+          type: boolean
+          title: unread
+        starred:
+          type: boolean
+          title: starred
+        hasAttachment:
+          type: boolean
+          title: has_attachment
+        sizeBytes:
+          type:
+            - integer
+            - string
+          title: size_bytes
+          format: int64
+      title: MailHit
+      additionalProperties: false
+      description: |-
+        MailHit is a matching message: its reference and what a result list
+         shows. The body is never returned.
     concord.core.v1.Mailbox:
       type: object
       properties:
@@ -1326,6 +1671,24 @@ components:
       title: Mailbox
       additionalProperties: false
       description: Mailbox is one mailbox of a domain.
+    concord.core.v1.MailboxAppPasswordHashes:
+      type: object
+      properties:
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        hashes:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.AppPasswordHash'
+          title: hashes
+          description: The active app passwords.
+      title: MailboxAppPasswordHashes
+      additionalProperties: false
+      description: |-
+        MailboxAppPasswordHashes are the hashes of one mailbox's active app
+         passwords. Secret: the hashes are never logged.
     concord.core.v1.MailboxStatus:
       type: string
       title: MailboxStatus
@@ -1442,9 +1805,48 @@ components:
           title: route
           description: Set for ROUTE.
           $ref: '#/components/schemas/concord.core.v1.RouteTarget'
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: |-
+            The mailbox the mail is delivered to ("mbx_..."), set for
+             RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
+             indexes the message for search under it.
       title: ResolveRecipientResponse
       additionalProperties: false
       description: ResolveRecipientResponse says where the address delivers to.
+    concord.core.v1.RevokeAppPasswordRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        mailboxId:
+          type: string
+          title: mailbox_id
+          description: Mailbox ID ("mbx_...").
+        appPasswordId:
+          type: string
+          title: app_password_id
+          description: App password ID ("apw_...").
+        idempotencyKey:
+          type: string
+          title: idempotency_key
+          description: Optional idempotency key (1-255 printable ASCII characters).
+      title: RevokeAppPasswordRequest
+      additionalProperties: false
+      description: RevokeAppPasswordRequest names an app password.
+    concord.core.v1.RevokeAppPasswordResponse:
+      type: object
+      properties:
+        appPassword:
+          title: app_password
+          description: The app password with revoke_time set.
+          $ref: '#/components/schemas/concord.core.v1.AppPassword'
+      title: RevokeAppPasswordResponse
+      additionalProperties: false
+      description: RevokeAppPasswordResponse carries the revoked app password.
     concord.core.v1.RouteTarget:
       type: object
       properties:
@@ -1467,6 +1869,46 @@ components:
       title: RouteTarget
       additionalProperties: false
       description: RouteTarget is what concord-inbox needs to post to a route.
+    concord.core.v1.SearchMailRequest:
+      type: object
+      properties:
+        query:
+          type: string
+          title: query
+          description: |-
+            The query in the mail search language (at most 1024 bytes); empty
+             matches every readable message.
+        page:
+          title: page
+          description: |-
+            Page size (default 25, at most 100) and the cursor of the previous page.
+             Paging reaches at most the first 1000 results; refine the query to go
+             deeper. A cursor is only valid for the same query.
+          $ref: '#/components/schemas/concord.core.v1.PageRequest'
+      title: SearchMailRequest
+      additionalProperties: false
+      description: SearchMailRequest is one mail search.
+    concord.core.v1.SearchMailResponse:
+      type: object
+      properties:
+        hits:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.MailHit'
+          title: hits
+          description: Matching messages.
+        page:
+          title: page
+          description: Where the next page starts.
+          $ref: '#/components/schemas/concord.core.v1.PageResponse'
+        estimatedTotal:
+          type: integer
+          title: estimated_total
+          format: int32
+          description: The search engine's estimate of all matches (at most 1000).
+      title: SearchMailResponse
+      additionalProperties: false
+      description: SearchMailResponse is one page of hits.
     concord.core.v1.UpdateInboundSettingsRequest:
       type: object
       properties:
@@ -1736,8 +2178,9 @@ tags:
        otherwise). Addresses are unique per domain across mailboxes, aliases
        and the catch-all (ALREADY_EXISTS).
 
-       Scopes: inbox:read for Get and List RPCs, inbox:write for the others.
-       A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
+       Scopes: inbox:read for Get and List RPCs, mail:search for SearchMail,
+       inbox:credential for creating and revoking app passwords, inbox:write for
+       the others. A domain-bound credential sees only its own domain (NOT_FOUND otherwise).
   - name: concord.core.v1.InboxSyncService
     description: |-
       InboxSyncService is the platform side of the inbox: concord-inbox reads

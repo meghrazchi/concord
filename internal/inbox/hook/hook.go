@@ -9,7 +9,9 @@
 //     closed), reports are forwarded to the core's FeedbackIngestService,
 //     and recipients that match an inbound route are posted to the
 //     route's webhook as email.inbound_parsed. Route and report recipients
-//     are then removed from the delivery; the rest go to their mailboxes.
+//     are then removed from the delivery; the rest go to their mailboxes,
+//     and each delivered message is queued for search indexing under its
+//     mailbox (best effort: a failure to index never changes the verdict).
 //
 // Nothing logged by this package contains an address (only a digest
 // prefix and the domain), a subject, a body, a URL or a secret.
@@ -44,6 +46,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clamav"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/logging"
+	"github.com/meghrazchi/concord/internal/search"
 )
 
 // Path is where the hook is served on the public listener.
@@ -73,6 +76,13 @@ type Poster interface {
 	Post(ctx context.Context, rawURL string, secret []byte, eventID string, body []byte) error
 }
 
+// MailIndexer receives the messages delivered to mailboxes for search
+// indexing. Enqueue must never block or fail: indexing is best effort and
+// never holds up delivery (internal/inbox/searchindex).
+type MailIndexer interface {
+	Enqueue(ctx context.Context, document search.Document)
+}
+
 // Options configures a Handler.
 type Options struct {
 	// Resolver resolves recipients (required).
@@ -85,6 +95,9 @@ type Options struct {
 	Poster Poster
 	// Attachments stores route attachments (default attach.None).
 	Attachments attach.Store
+	// Indexer receives the messages delivered to mailboxes for search
+	// (optional: without it nothing is indexed).
+	Indexer MailIndexer
 	// Secret and PreviousSecret authenticate Stalwart (Bearer, or Basic
 	// with the secret as password). Secret is required; both at least
 	// MinSecretBytes.
