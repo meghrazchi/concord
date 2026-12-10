@@ -1,1 +1,0 @@
-- Tool input schemas (MCP and `/v1/tools`) are now checked in CI against the Mail Core proto requests they feed, so a proto field rename, type or enum change can no longer silently drift from what agents are told. No schema content changed.
