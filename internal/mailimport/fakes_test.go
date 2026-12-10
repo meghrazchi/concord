@@ -209,13 +209,19 @@ func (f *fakeDestination) storedIDs(folder string) []string {
 // test checks.
 func runImport(t *testing.T, source Source, destination Destination, state *State, options Options) (Report, error) {
 	t.Helper()
+	return runImportScanned(t, &fakeScanner{}, source, destination, state, options)
+}
+
+// runImportScanned is runImport with the given scanner.
+func runImportScanned(t *testing.T, scanner Scanner, source Source, destination Destination, state *State, options Options) (Report, error) {
+	t.Helper()
 	if options.MaxMessageBytes == 0 {
 		options.MaxMessageBytes = DefaultMaxMessageBytes
 	}
 	if options.Source == (SourceKey{}) {
 		options.Source = testSource
 	}
-	return New(source, destination, state, options).Run(t.Context())
+	return New(source, destination, scanner, state, options).Run(t.Context())
 }
 
 var testSource = SourceKey{Host: "imap.example.org", User: "ana@example.org"}
@@ -223,4 +229,40 @@ var testSource = SourceKey{Host: "imap.example.org", User: "ana@example.org"}
 func newTestState(t *testing.T) *State {
 	t.Helper()
 	return NewState(t.TempDir() + "/state.json")
+}
+
+// eicarTestString is the standard antivirus test file: every scanner reports
+// it as a threat, and it is harmless.
+const eicarTestString = `X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*`
+
+// eicarSignature is what the fake scanner (like ClamAV) names the test file.
+const eicarSignature = "Eicar-Test-Signature"
+
+// fakeScanner reports a message that contains the EICAR test string as
+// infected and everything else as clean, unless told to fail.
+type fakeScanner struct {
+	calls int
+	// unavailable makes every scan fail with ErrScanUnavailable.
+	unavailable bool
+	// errors are returned by the next scans, one per call, before any
+	// verdict.
+	errors []error
+}
+
+func (f *fakeScanner) Scan(_ context.Context, body []byte) (ScanResult, error) {
+	f.calls++
+	if f.unavailable {
+		return ScanResult{}, fmt.Errorf("scanner down: %w", ErrScanUnavailable)
+	}
+	if len(f.errors) > 0 {
+		err := f.errors[0]
+		f.errors = f.errors[1:]
+		if err != nil {
+			return ScanResult{}, err
+		}
+	}
+	if bytes.Contains(body, []byte(eicarTestString)) {
+		return ScanResult{Infected: true, Signature: eicarSignature}, nil
+	}
+	return ScanResult{}, nil
 }

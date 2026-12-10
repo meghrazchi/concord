@@ -48,6 +48,15 @@ type FolderProgress struct {
 	// message before appending it. It is set when the folder restarts after a
 	// UIDVALIDITY change and cleared once the folder is complete.
 	DedupeByMessageID bool
+	// Infected are the messages the malware scan rejected: they were never
+	// appended, and the next run does not look at them again.
+	Infected []InfectedMessage
+}
+
+// InfectedMessage is a source message the malware scan rejected.
+type InfectedMessage struct {
+	UID       uint32 `json:"uid"`
+	Signature string `json:"signature"`
 }
 
 // State is the resume state of imports, saved to a file after each message.
@@ -75,6 +84,10 @@ type folderRecord struct {
 	LastUID           uint32   `json:"last_uid"`
 	FailedUIDs        []uint32 `json:"failed_uids,omitempty"`
 	DedupeByMessageID bool     `json:"dedupe_by_message_id,omitempty"`
+	// Infected is added to version 1 without a version bump: an older
+	// concordctl ignores it, and would copy the messages again, so use one
+	// concordctl version per move.
+	Infected []InfectedMessage `json:"infected,omitempty"`
 }
 
 type sourceRecord struct {
@@ -123,6 +136,7 @@ func (s *State) load(data []byte) error {
 			LastUID:           record.LastUID,
 			FailedUIDs:        record.FailedUIDs,
 			DedupeByMessageID: record.DedupeByMessageID,
+			Infected:          record.Infected,
 		}
 	}
 	for _, record := range file.Sources {
@@ -187,7 +201,7 @@ func (s *State) encode() ([]byte, error) {
 		file.Folders = append(file.Folders, folderRecord{
 			Host: key.Source.Host, User: key.Source.User, Folder: key.Folder,
 			UIDValidity: progress.UIDValidity, LastUID: progress.LastUID,
-			FailedUIDs: progress.FailedUIDs, DedupeByMessageID: progress.DedupeByMessageID,
+			FailedUIDs: progress.FailedUIDs, DedupeByMessageID: progress.DedupeByMessageID, Infected: progress.Infected,
 		})
 	}
 	slices.SortFunc(file.Folders, func(first, second folderRecord) int {

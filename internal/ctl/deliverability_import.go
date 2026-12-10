@@ -113,16 +113,25 @@ func errorText(err error) string {
 // ingestConfig reads CONCORD_CORE_URL and CONCORD_REPORTS_TOKEN. Errors
 // never contain the token.
 func ingestConfig(sio IO) (base, token string, err error) {
-	raw := lookupEnv(sio, EnvCoreURL)
-	u, perr := url.Parse(raw)
-	if raw == "" || perr != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", "", errors.New(EnvCoreURL + " must be the Mail Core's http(s) URL")
+	base, err = parseCoreURL(lookupEnv(sio, EnvCoreURL))
+	if err != nil {
+		return "", "", fmt.Errorf("%s %w", EnvCoreURL, err)
 	}
 	token = lookupEnv(sio, EnvReportsToken)
 	if len(token) < minReportsTokenBytes {
 		return "", "", fmt.Errorf("%s must be set (at least %d bytes)", EnvReportsToken, minReportsTokenBytes)
 	}
-	return strings.TrimSuffix(u.String(), "/"), token, nil
+	return base, token, nil
+}
+
+// parseCoreURL checks the Mail Core's base URL: http or https, a host, no
+// credentials in it.
+func parseCoreURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", errors.New("must be the Mail Core's http(s) URL")
+	}
+	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
 // readReportFile reads at most MaxReportFileBytes.

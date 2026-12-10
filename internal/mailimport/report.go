@@ -40,6 +40,11 @@ type FolderReport struct {
 	Duplicates int
 	Oversize   []OversizeMessage
 	Failed     []FailedMessage
+	// Infected are the messages the malware scan rejected; they were not
+	// copied.
+	Infected []InfectedMessage
+	// Unscanned are the UIDs copied without a scan (--allow-unscanned).
+	Unscanned []uint32
 }
 
 // Report is the outcome of a whole import.
@@ -60,6 +65,8 @@ func (r Report) Totals() FolderReport {
 		total.Duplicates += folder.Duplicates
 		total.Oversize = append(total.Oversize, folder.Oversize...)
 		total.Failed = append(total.Failed, folder.Failed...)
+		total.Infected = append(total.Infected, folder.Infected...)
+		total.Unscanned = append(total.Unscanned, folder.Unscanned...)
 	}
 	return total
 }
@@ -88,11 +95,15 @@ func (r Report) Write(out io.Writer) {
 	}
 	total := r.Totals()
 	if r.DryRun {
-		printf(out, "Total: %d to copy (%s), %d too large\n", total.Pending, formatBytes(total.PendingSize), len(total.Oversize))
+		printf(out, "Total: %d to copy (%s), %d too large; each message copied is scanned for malware first\n",
+			total.Pending, formatBytes(total.PendingSize), len(total.Oversize))
 		return
 	}
-	printf(out, "Total: %d copied (%s), %d skipped as duplicates, %d too large, %d failed\n",
-		total.Copied, formatBytes(total.CopiedBytes), total.Duplicates, len(total.Oversize), len(total.Failed))
+	printf(out, "Total: %d copied (%s), %d skipped as duplicates, %d too large, %d infected (not copied), %d failed\n",
+		total.Copied, formatBytes(total.CopiedBytes), total.Duplicates, len(total.Oversize), len(total.Infected), len(total.Failed))
+	if len(total.Unscanned) > 0 {
+		printf(out, "WARNING: %d messages were copied WITHOUT a malware scan (--allow-unscanned); they are listed above\n", len(total.Unscanned))
+	}
 }
 
 func (r Report) writeFolder(out io.Writer, folder *FolderReport) {
@@ -106,14 +117,20 @@ func (r Report) writeFolder(out io.Writer, folder *FolderReport) {
 		printf(out, "  %s -> %s: %d to copy (%s), %d too large\n",
 			folder.Source, folder.Destination, folder.Pending, formatBytes(folder.PendingSize), len(folder.Oversize))
 	default:
-		printf(out, "  %s -> %s: %d copied, %d duplicates, %d too large, %d failed\n",
-			folder.Source, folder.Destination, folder.Copied, folder.Duplicates, len(folder.Oversize), len(folder.Failed))
+		printf(out, "  %s -> %s: %d copied, %d duplicates, %d too large, %d infected, %d failed\n",
+			folder.Source, folder.Destination, folder.Copied, folder.Duplicates, len(folder.Oversize), len(folder.Infected), len(folder.Failed))
 	}
 	if folder.UIDValidityReset {
 		printf(out, "    note: the source renumbered this folder (UIDVALIDITY changed); it was restarted and checked against the destination by Message-ID\n")
 	}
 	for _, message := range folder.Oversize {
 		printf(out, "    too large: UID %d (%s)\n", message.UID, formatBytes(message.Size))
+	}
+	for _, message := range folder.Infected {
+		printf(out, "    INFECTED, not copied: UID %d (%s)\n", message.UID, message.Signature)
+	}
+	for _, uid := range folder.Unscanned {
+		printf(out, "    UNSCANNED, copied anyway: UID %d\n", uid)
 	}
 	for _, message := range folder.Failed {
 		printf(out, "    failed: UID %d: %s\n", message.UID, message.Reason)

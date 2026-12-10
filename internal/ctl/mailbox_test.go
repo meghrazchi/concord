@@ -37,6 +37,7 @@ func (r importRun) everything() string { return r.stdout + r.stderr }
 // importEnv is a pair of in-process IMAP servers and the files around them.
 type importEnv struct {
 	source, destination *imaptest.Server
+	core                *fakeScanCore
 	statePath           string
 }
 
@@ -45,6 +46,7 @@ func newImportEnv(t *testing.T) *importEnv {
 	return &importEnv{
 		source:      imaptest.Start(t, imaptest.Options{Username: "ana@old.example", Password: sourcePassword, Folders: []string{"Sent Items"}}),
 		destination: imaptest.Start(t, imaptest.Options{Username: "ana@example.org", Password: destPassword}),
+		core:        newFakeScanCore(t),
 		statePath:   filepath.Join(t.TempDir(), "state.json"),
 	}
 }
@@ -52,9 +54,15 @@ func newImportEnv(t *testing.T) *importEnv {
 // seed appends a message to a folder of the source.
 func (e *importEnv) seed(t *testing.T, folder, messageID string, flags ...string) {
 	t.Helper()
+	e.seedBody(t, folder, messageID, "body", flags...)
+}
+
+// seedBody is seed with the text of the message body.
+func (e *importEnv) seedBody(t *testing.T, folder, messageID, text string, flags ...string) {
+	t.Helper()
 	client := imapdriver.New(imapdriver.Config{Address: e.source.Address, Username: "ana@old.example", Password: sourcePassword, AllowPlaintext: true})
 	defer func() { _ = client.Close() }()
-	body := fmt.Appendf(nil, "From: bo@example.org\r\nSubject: s\r\nMessage-ID: <%s>\r\n\r\nbody", messageID)
+	body := fmt.Appendf(nil, "From: bo@example.org\r\nSubject: s\r\nMessage-ID: <%s>\r\n\r\n%s", messageID, text)
 	require.NoError(t, client.Append(t.Context(), folder, mailimport.AppendMessage{
 		Flags: flags, InternalDate: time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC), Body: body,
 	}))
@@ -77,7 +85,7 @@ func (e *importEnv) args(extra ...string) []string {
 		"mailbox", "import",
 		"--source-host", e.source.Address, "--source-user", "ana@old.example",
 		"--dest-host", e.destination.Address, "--dest-user", "ana@example.org",
-		"--state", e.statePath, "--insecure-dev", "--rate", "0",
+		"--state", e.statePath, "--insecure-dev", "--rate", "0", "--core-url", e.core.url,
 	}, extra...)
 }
 
@@ -209,6 +217,7 @@ func tlsImportArgs(source, destination *imaptest.Server) []string {
 		"mailbox", "import", "--rate", "0",
 		"--source-host", source.Address, "--source-user", "ana@old.example",
 		"--dest-host", destination.Address, "--dest-user", "ana@example.org",
+		"--allow-unscanned", // these tests are about TLS, not the scan
 	}
 }
 
@@ -226,7 +235,7 @@ func TestMailboxImportOverTLS(t *testing.T) {
 
 	require.Equal(t, ctl.ExitOK, result.code, result.everything())
 	assert.Contains(t, result.stdout, "Total: 1 copied")
-	assert.NotContains(t, result.stderr, "warning", "no plaintext warning over TLS")
+	assert.NotContains(t, result.stderr, "plaintext", "no plaintext warning over TLS")
 }
 
 func TestMailboxImportRejectsAnUntrustedCertificate(t *testing.T) {
@@ -251,6 +260,7 @@ func TestMailboxImportRefusesPlaintextWithoutTheDevFlag(t *testing.T) {
 		"mailbox", "import", "--state", env.statePath, "--rate", "0",
 		"--source-host", env.source.Address, "--source-user", "ana@old.example",
 		"--dest-host", env.destination.Address, "--dest-user", "ana@example.org",
+		"--allow-unscanned",
 	}
 
 	result := runImportCLI(t, env.env(), args)
@@ -393,7 +403,7 @@ func TestMailboxHelp(t *testing.T) {
 	assert.Contains(t, out, "import")
 	code, _, errOut := run(t, "mailbox", "import", "--help")
 	assert.Equal(t, ctl.ExitOK, code)
-	assert.Contains(t, errOut, "inbound spam and virus checks")
+	assert.Contains(t, errOut, "inbound spam checks")
 	_, out, _ = run(t, "help")
 	assert.Contains(t, out, "mailbox")
 }
