@@ -20,6 +20,8 @@ This guide lists the legal and policy obligations of running an email platform a
 | Organization deletion | `DELETE /v1/orgs/{orgId}` | 30-day soft delete, then hard purge of all tenant rows and blobs; audit logs kept per §3 |
 | Backups | Expiry | Backups are deleted after 35 days, which bounds how long erased data can persist |
 
+The mail search index follows mailbox deletion: when a mailbox (or, with its domains, an organization) leaves the core's state, concord-inbox erases its documents from the index by filter before it deletes the account, retrying until it succeeds, and alerts if it keeps failing (`ConcordInboxSearchEraseFailing`); see [INBOX.md §7](./INBOX.md#7-search).
+
 Erasure and export are covered by an e2e test that plants a marker address in every store and asserts it is gone, or exported, everywhere.
 
 ## 3. Data retention schedule
