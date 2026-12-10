@@ -87,6 +87,7 @@ var toolRequests = map[string]toolRequest{
 	"deliverability.dmarc_summary": {message: &corev1.GetDMARCSummaryRequest{}, renamed: domainArgument},
 	"deliverability.tls_summary":   {message: &corev1.GetTLSReportSummaryRequest{}, renamed: domainArgument},
 	"inbox.list_mailboxes":         {message: &corev1.ListMailboxesRequest{}, renamed: listArguments},
+	"emails.search":                {message: &corev1.SearchMailRequest{}, renamed: listArguments},
 	"inbox.list_aliases":           {message: &corev1.ListAliasesRequest{}, renamed: listArguments},
 	"inbox.list_inbound_routes":    {message: &corev1.ListInboundRoutesRequest{}, renamed: listArguments},
 	"inbox.create_mailbox": {

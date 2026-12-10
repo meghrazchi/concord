@@ -1,0 +1,1 @@
+- The schema drift test now maps the `emails.search` tool to `SearchMailRequest`; develop failed after the search and drift-test pull requests merged separately.
