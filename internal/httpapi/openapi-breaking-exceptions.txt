@@ -4,14 +4,6 @@
 # change. Remove entries once the release that shipped them is on main (the
 # check prints them as stale).
 
-# reason: DNS record purpose gains client_config (mail-client autoconfig and
-# autodiscover records). Additive: docs/API.md requires clients to accept enum
-# values they do not know, and customers must see these records to publish them.
-POST /v1/domains/{id}/dkim/rotate added the new `client_config` enum value to the `records/items/purpose` response property for the response status `202`
-POST /v1/domains/{id}/dns-connection/apply added the new `client_config` enum value to the `changes/items/record/purpose` response property for the response status `200` (shared schema: `DNSRecord`, also at `checks/items/record/purpose`)
-GET /v1/domains/{id}/dns-plan added the new `client_config` enum value to the `records/items/purpose` response property for the response status `200`
-POST /v1/domains/{id}/verify added the new `client_config` enum value to the `checks/items/record/purpose` response property for the response status `200`
-
 # reason: DNS record type gains SRV (the mail-client discovery records of
 # RFC 6186). Additive: docs/API.md requires clients to accept enum values they
 # do not know, and customers must see these records to publish them. The SRV
