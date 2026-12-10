@@ -868,14 +868,14 @@ gantt
 
 ### Phase 5 — MCP & Tool Calling (weeks 11–13, parallel with P4)
 
-- [ ] `internal/tools` registry with proto-derived JSON Schemas; risk classes; per-token budgets.
+- [x] `internal/tools` registry with JSON Schemas checked against the proto requests (drift test); risk classes; per-token budgets.
 - [x] `concord-mcp`: Streamable HTTP via official Go SDK, OAuth 2.1 (PKCE, dynamic client registration, protected-resource metadata), `concord_mcp_*` keys; `concordctl mcp` stdio.
 - [x] `/v1/tools` export (Anthropic + OpenAI formats) and `:invoke`.
 - [ ] Prompt-injection hygiene: untrusted-content wrapping, length caps, explicit-recipient rule.
 - [ ] **Private beta (transactional API + SMTP + MCP):** 5–10 invited tenants on the production cluster, manual signup approval, status page live, on-call rota started.
 - **Exit:** MCP conformance tests pass against the reference client; e2e drives an agent loop through `domains.verify_dns` → `send.transactional` → `messages.get_status`; budget exhaustion returns a typed error; every call appears in `audit_logs`.
 
-**Status (2026-12-08): mostly built.** Done: the tool registry with risk classes and per-token budgets, `concord-mcp` on the official Go SDK with OAuth 2.1 (PKCE, dynamic client registration, protected-resource metadata), `concordctl mcp`, `/v1/tools` in Anthropic and OpenAI formats with `:invoke`, and untrusted-content wrapping with length caps. Missing: tool schemas derived from proto (they are hand-written JSON with no drift test), an e2e agent loop through `domains.verify_dns`, `send.transactional` and `messages.get_status`, conformance against a reference client in CI, and the private beta (signup approval is not built; the rest is external). Exit not met.
+**Status (2026-12-08): mostly built.** Done: the tool registry with risk classes and per-token budgets, `concord-mcp` on the official Go SDK with OAuth 2.1 (PKCE, dynamic client registration, protected-resource metadata), `concordctl mcp`, `/v1/tools` in Anthropic and OpenAI formats with `:invoke`, and untrusted-content wrapping with length caps. Tool input schemas stay hand-written (agent-facing descriptions and flattened arguments) and a drift test checks each against its proto request. Missing: an e2e agent loop through `domains.verify_dns`, `send.transactional` and `messages.get_status`, conformance against a reference client in CI, and the private beta (signup approval is not built; the rest is external). Exit not met.
 
 ### Phase 6 — Templates, Marketing, Scheduler & Web UI (weeks 16–22)
 

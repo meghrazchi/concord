@@ -102,7 +102,7 @@ The response is `{"content": …, "is_error": false}`. Return it to the model as
 | `inbox.create_alias` | `inbox:write` | write | `domain`, `local_part` (`*` for the catch-all), `targets[]` (1–20 of the organization's mailboxes), `confirm?`, `idempotency_key?` | the new alias. A catch-all (`*`) needs the user's confirmation: it captures every unknown address of the domain |
 | `campaigns.create_draft` | `campaign:draft` | write | `name`, `template_slug`, `audience_id` | `campaign_id` (requires human approval in console to send) |
 
-Schemas are written by hand in `internal/tools` and checked as golden files (`internal/tools/testdata`) in CI. Deriving them from `proto/concord/core/v1` is planned (PLAN.md Phase 5).
+Schemas are written by hand in `internal/tools/schemas` (to keep the agent-facing descriptions and bounds) and checked two ways in CI: as golden files (`internal/tools/testdata`), and against the proto request each tool feeds (`internal/tools/schema_drift_test.go`). The drift test fails on a renamed, removed or retyped proto field, a changed enum, a proto field no tool exposes and no one listed as handler-set, or a required argument that proto3 marks `optional`. A new tool must be added to its `toolRequests` table with its request message and a reason for every difference. Output schemas are reshaped summaries and are covered by the golden files and invoke tests.
 
 The `inbox.*` tools resolve a domain name through the DNS service, which needs `dns:read`; a token with only the `inbox` scopes passes the `dom_` ID instead.
 
