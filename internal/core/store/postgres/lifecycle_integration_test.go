@@ -112,11 +112,11 @@ func TestOrganizationPurgeFunctionsAreNarrow(t *testing.T) {
 
 	t.Run("the app role cannot delete organizations", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, inTenant(t, app, org, func(tx pgx.Tx) error {
+		err := inTenant(t, app, org, func(tx pgx.Tx) error {
 			_, err := tx.Exec(t.Context(), "DELETE FROM organizations WHERE id = $1", orgKey)
-			require.Error(t, err)
-			return nil
-		}))
+			return err
+		})
+		requirePrivilegeDenied(t, err, "concord_app deletes an organization")
 	})
 	t.Run("an organization nobody deleted is not purged", func(t *testing.T) {
 		t.Parallel()
@@ -142,4 +142,35 @@ func TestOrganizationPurgeFunctionsAreNarrow(t *testing.T) {
 	})
 	_, err = store.Stores().Organizations.GetOrganization(t.Context(), org)
 	require.NoError(t, err, "the organization is still there")
+}
+
+// TestOrganizationPurgeRoleIsIsolated: the DELETE rights of the purge belong
+// to concord_org_purger, which owns the two functions and cannot log in;
+// concord_platform, which owns the other cross-tenant functions, gets none
+// of them, and PUBLIC cannot run the purge functions.
+func TestOrganizationPurgeRoleIsIsolated(t *testing.T) {
+	t.Parallel()
+	_, db := newStore(t)
+	super := server.SuperDSN(db)
+	for _, stmt := range []string{"DELETE FROM organizations", "DELETE FROM message_blobs", "SELECT deleted_at FROM organizations", "SELECT org_id FROM message_blobs"} {
+		requireDenied(t, asPlatform(t, super, stmt), "concord_platform: %s", stmt)
+	}
+	pool := pgtest.Pool(t, super)
+	var canLogin, isSuper, bypassRLS bool
+	require.NoError(t, pool.QueryRow(t.Context(),
+		`SELECT rolcanlogin, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'concord_org_purger'`).Scan(&canLogin, &isSuper, &bypassRLS))
+	assert.False(t, canLogin)
+	assert.False(t, isSuper)
+	assert.False(t, bypassRLS)
+	for _, function := range []string{"concord_list_purgeable_organizations(timestamptz, bigint)", "concord_purge_organization(uuid, timestamptz)"} {
+		var publicExec, appExec bool
+		var owner string
+		require.NoError(t, pool.QueryRow(t.Context(), `SELECT has_function_privilege('public', $1, 'EXECUTE')`, function).Scan(&publicExec))
+		require.NoError(t, pool.QueryRow(t.Context(), `SELECT has_function_privilege('concord_app', $1, 'EXECUTE')`, function).Scan(&appExec))
+		require.NoError(t, pool.QueryRow(t.Context(),
+			`SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = $1::regprocedure`, function).Scan(&owner))
+		assert.False(t, publicExec, "%s: PUBLIC cannot execute it", function)
+		assert.True(t, appExec, "%s: the app role can execute it", function)
+		assert.Equal(t, "concord_org_purger", owner, function)
+	}
 }

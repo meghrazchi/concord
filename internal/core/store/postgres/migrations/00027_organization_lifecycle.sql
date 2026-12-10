@@ -4,9 +4,12 @@
 -- grace period has passed.
 --
 -- Expand only: four nullable columns on organizations (no default, so no
--- table rewrite; organizations has one row per tenant), narrow
--- concord_platform policies and grants, and two SECURITY DEFINER functions
--- owned by concord_platform, like concord_purge_feedback_reports of 00021.
+-- table rewrite; organizations has one row per tenant), a dedicated
+-- NOLOGIN role concord_org_purger, and two SECURITY DEFINER functions it
+-- owns. The role exists so that the DELETE rights the purge needs on
+-- organizations and message_blobs are held by these two functions alone:
+-- giving them to concord_platform would widen every function that role
+-- owns (the body purge, the usage and DKIM scans, 00021).
 --
 -- A suspension and a deletion both lock the organization the same way:
 -- trust_tier becomes 'suspended' (which the send policy, the relay and the
@@ -37,16 +40,34 @@ ALTER TABLE organizations
         CHECK (trust_tier_before_suspension IN ('probation', 'verified', 'enterprise_dedicated')),
     ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 
--- The purge job reads which organizations are due across tenants, and
--- deletes them (and their database-stored bodies) through the function.
--- organizations already has platform_purge_read (00010).
-GRANT SELECT (deleted_at) ON organizations TO concord_platform;
-CREATE POLICY platform_purge_delete ON organizations FOR DELETE TO concord_platform USING (true);
-GRANT DELETE ON organizations TO concord_platform;
+-- +goose StatementBegin
+DO $roles$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'concord_org_purger') THEN
+        CREATE ROLE concord_org_purger NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles
+        WHERE rolname = 'concord_org_purger' AND (rolsuper OR rolbypassrls)
+    ) THEN
+        RAISE EXCEPTION 'concord_org_purger must not be SUPERUSER or BYPASSRLS';
+    END IF;
+END
+$roles$;
+-- +goose StatementEnd
 
-CREATE POLICY platform_purge_read ON message_blobs FOR SELECT TO concord_platform USING (true);
-CREATE POLICY platform_purge_delete ON message_blobs FOR DELETE TO concord_platform USING (true);
-GRANT SELECT (org_id), DELETE ON message_blobs TO concord_platform;
+-- The purge functions read which organizations are due across tenants and
+-- delete them (and their database-stored bodies). Deleting an organization
+-- row cascades through the tenant tables as their owner, so the role needs
+-- nothing on them.
+GRANT USAGE ON SCHEMA public TO concord_org_purger;
+CREATE POLICY org_purger_read ON organizations FOR SELECT TO concord_org_purger USING (true);
+CREATE POLICY org_purger_delete ON organizations FOR DELETE TO concord_org_purger USING (true);
+GRANT SELECT (id, deleted_at), DELETE ON organizations TO concord_org_purger;
+
+CREATE POLICY org_purger_read ON message_blobs FOR SELECT TO concord_org_purger USING (true);
+CREATE POLICY org_purger_delete ON message_blobs FOR DELETE TO concord_org_purger USING (true);
+GRANT SELECT (org_id), DELETE ON message_blobs TO concord_org_purger;
 
 -- Organizations whose deletion was requested at or before p_before, oldest
 -- first, at most p_limit (and 100). Inside a tenant transaction it only
@@ -101,10 +122,10 @@ REVOKE ALL ON FUNCTION concord_purge_organization(uuid, timestamptz) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION concord_list_purgeable_organizations(timestamptz, bigint) TO concord_app;
 GRANT EXECUTE ON FUNCTION concord_purge_organization(uuid, timestamptz) TO concord_app;
 
-GRANT USAGE, CREATE ON SCHEMA public TO concord_platform;
-ALTER FUNCTION concord_list_purgeable_organizations(timestamptz, bigint) OWNER TO concord_platform;
-ALTER FUNCTION concord_purge_organization(uuid, timestamptz) OWNER TO concord_platform;
-REVOKE CREATE ON SCHEMA public FROM concord_platform;
+GRANT CREATE ON SCHEMA public TO concord_org_purger;
+ALTER FUNCTION concord_list_purgeable_organizations(timestamptz, bigint) OWNER TO concord_org_purger;
+ALTER FUNCTION concord_purge_organization(uuid, timestamptz) OWNER TO concord_org_purger;
+REVOKE CREATE ON SCHEMA public FROM concord_org_purger;
 
 -- +goose Down
 SET lock_timeout = '5s';
@@ -114,12 +135,15 @@ SET statement_timeout = '60s';
 DROP FUNCTION IF EXISTS concord_purge_organization(uuid, timestamptz);
 -- squawk-ignore ban-drop-function
 DROP FUNCTION IF EXISTS concord_list_purgeable_organizations(timestamptz, bigint);
-DROP POLICY IF EXISTS platform_purge_delete ON message_blobs;
-DROP POLICY IF EXISTS platform_purge_read ON message_blobs;
-REVOKE SELECT (org_id), DELETE ON message_blobs FROM concord_platform;
-DROP POLICY IF EXISTS platform_purge_delete ON organizations;
-REVOKE DELETE ON organizations FROM concord_platform;
-REVOKE SELECT (deleted_at) ON organizations FROM concord_platform;
+DROP POLICY IF EXISTS org_purger_delete ON message_blobs;
+DROP POLICY IF EXISTS org_purger_read ON message_blobs;
+REVOKE SELECT (org_id), DELETE ON message_blobs FROM concord_org_purger;
+DROP POLICY IF EXISTS org_purger_delete ON organizations;
+DROP POLICY IF EXISTS org_purger_read ON organizations;
+REVOKE SELECT (id, deleted_at), DELETE ON organizations FROM concord_org_purger;
+REVOKE ALL ON SCHEMA public FROM concord_org_purger;
+-- The role is cluster-wide and may be used by other databases; it is left
+-- in place, like concord_identity (00005).
 -- squawk-ignore ban-drop-column
 ALTER TABLE organizations DROP COLUMN IF EXISTS deleted_at;
 -- squawk-ignore ban-drop-column
