@@ -85,6 +85,8 @@ The verification and drift loop of `concord-dns` runs **inside the Mail Core** (
 - **Sending from a degraded domain** ([DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking), gate 2) is refused while its last check found a DKIM or return-path record missing or wrong, and allowed with a `domain_dns_degraded` warning when only another record (SPF include, DMARC, ownership) fails or a lookup failed temporarily (`error`), so a resolver outage on our side never turns into a permanent `550`.
 - **Metrics** (no domain names or IDs as labels): `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`, and `concord_policy_warnings_total{warning}`.
 
+**Pause, resume and delete.** A customer can pause a domain (`PATCH /v1/domains/{id}`, `{"paused": true}`); the reconciler and `verify` leave a paused domain alone, and resuming sets it `pending` and verifies it again. Deleting a domain (`DELETE /v1/domains/{id}`) is refused with `DOMAIN_IN_USE` while mailboxes, aliases or inbound routes exist, revokes the API keys bound to it and removes its DKIM keys. Concord does not remove records it published in the customer's zone: with a provider connection, remove them there or delete them by hand; the next apply no longer manages them.
+
 Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, authoritative-only queries (the loop uses the configured resolver), and provider auto-repair.
 
 ### Records generated per customer domain

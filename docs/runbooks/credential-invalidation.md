@@ -45,6 +45,10 @@ The cost of the degraded mode is more Argon2id verifications on the unsubscribed
 | Wrong URL or credentials | Fix the value through Git and roll the core |
 | Slow consumer | Reduce core CPU pressure; the handler only evicts cache entries, so a persistent drop points at a starved pod |
 
+## Other publishers
+
+Suspending or deleting an organization publishes `InvalidateOrg` after the change commits; deleting a domain publishes `InvalidateCredential` for each key bound to it. If a suspended organization still authenticates on one replica, treat it as the same incident: the cache entry expires within 30 seconds.
+
 ## Verification
 
 - `concord_credential_invalidation_subscribed` is 1 on every core replica.
