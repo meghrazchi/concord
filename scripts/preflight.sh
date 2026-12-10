@@ -29,12 +29,19 @@ touches() { $all || grep -Eq "$1" <<<"$changed"; }
 
 # Resources first: a full disk makes Go report "build failed" and Docker
 # fail in unrelated ways, which reads as a code problem.
+# The checks themselves fill the disk (builds, fuzz corpora, containers), so a
+# failed step checks the space again: a disk that ran out mid-run is named as
+# the cause instead of reading as a failed build or fuzz target.
 min_free_gb="${PREFLIGHT_MIN_FREE_GB:-3}"
 cache="$(go env GOCACHE 2>/dev/null || echo "$HOME")"
-free_kb="$(df -Pk "$(dirname "$cache")" | awk 'NR==2 {print $4}')"
-if (( free_kb < min_free_gb * 1024 * 1024 )); then
-  echo "!! preflight: only $((free_kb / 1024)) MiB free on the Go cache's disk (need ${min_free_gb} GiB)." >&2
+free_disk_kb() { df -Pk "$(dirname "$cache")" | awk 'NR==2 {print $4}'; }
+disk_is_low() { (( $(free_disk_kb) < min_free_gb * 1024 * 1024 )); }
+report_low_disk() {
+  echo "!! preflight: only $(( $(free_disk_kb) / 1024 )) MiB free on the Go cache's disk (need ${min_free_gb} GiB)." >&2
   echo "   Free space first, for example: go clean -cache (it is rebuilt on demand)." >&2
+}
+if disk_is_low; then
+  report_low_disk
   exit 1
 fi
 
@@ -42,7 +49,13 @@ failed=()
 step() {
   local name="$1"; shift
   echo ">> preflight: $name"
-  if ! "$@"; then failed+=("$name"); echo "!! preflight: $name FAILED" >&2; fi
+  if ! "$@"; then
+    failed+=("$name"); echo "!! preflight: $name FAILED" >&2
+    if disk_is_low; then
+      report_low_disk
+      echo "   The disk filled up during this run: \"$name\" may have failed for lack of space, not because of the code." >&2
+    fi
+  fi
 }
 
 # Every push: history and commit hygiene.
