@@ -10,7 +10,8 @@
 | `make test` | `go test -race -shuffle=on -count=1 -coverprofile=… ./...` (unit only, `-short`) |
 | `make test-integration` | `go test -tags=integration -race ./...` (testcontainers; needs Docker) |
 | `make fuzz FUZZTIME=30s` | Runs every `Fuzz*` target for `FUZZTIME` |
-| `make e2e` | Runs `test/e2e` against the compose stack (`make images-local compose-up compose-wait` first); its ports and dev seed key are the defaults |
+| `make mcp-conformance` | `go test -tags=conformance -race ./cmd/mcp/...`: concord-mcp against the official Go SDK client (no Docker, no network; part of `make preflight` and CI's `mcp-conformance` job) |
+| `make e2e` | Runs `test/e2e` against the compose stack (`make images-local compose-up compose-wait` first); its ports, dev seed key and database URL (to read `audit_logs`) are the defaults |
 | `make cover` | Merges the unit and integration profiles (`*.cov`) and enforces `.testcoverage.yml` |
 | `make load-smoke` / `make load` | k6 send-path scenarios in `test/load` against the compose stack, failing on an SLO breach (`LOAD_RATE`, `LOAD_DURATION` tune `make load`) |
 | `make mutation` | gremlins on policy and tenancy packages |
@@ -22,7 +23,7 @@
 - **Mocks:** only at the boundary of the unit under test, generated with `go.uber.org/mock/mockgen` (`//go:generate`). Prefer small fakes for simple interfaces.
 - **Golden files** for MIME output, DNS plans, and tool schemas (`testdata/*.golden`, refreshed with `-update`).
 - **No sleeps.** Use `testing/synctest` (Go 1.25+) for time-dependent code such as rate limiters, breakers, and the scheduler.
-- **Build tags:** `integration` for container tests and `e2e` for the full stack. Unit tests must pass with `-short` and no network.
+- **Build tags:** `integration` for container tests, `e2e` for the full stack and `conformance` for the MCP conformance suite. Unit tests must pass with `-short` and no network.
 - **Test data:** never real customer data. EICAR is generated at runtime (never committed).
 
 ## 3. What each layer must cover
@@ -53,6 +54,14 @@ Excluded: `gen/**`, `**/mocks/**`, `cmd/**/main.go`, `**/*_string.go`.
 
 Built (`TestEveryEntryPointDelivers`, against the compose stack): one message each through REST `POST /v1/send/transactional`, the REST tool call `send_transactional:invoke`, MCP over Streamable HTTP, and SMTP submission (STARTTLS + AUTH), each found in Mailpit with its headers.
 
+`TestAgentLoopOverMCP` (the Phase 5 exit scenario) creates a `concord_mcp_` key and a pending domain over the REST API, then as an MCP client runs `domains.verify_dns`, `send.transactional` (to Mailpit through the compose relay, nothing leaves the stack), `messages.get_status`, and a second send that exceeds the key's budget (the stack sets `CONCORD_MCP_HOURLY_BUDGET=5`; each send has 3 recipients). It asserts the typed `QUOTA_EXCEEDED` error with `retry_after` and, reading `audit_logs` with `CONCORD_E2E_DATABASE_URL` (the compose `postgres` role), one `mcp.tool_call` row per call including the `PENDING` rows written before each send. It verifies the pending domain, not the seed domain, because `example.test` never resolves and verifying it would degrade it for the rest of the suite. Without `CONCORD_E2E_DATABASE_URL` the audit assertions are skipped locally and fail in CI.
+
+### MCP conformance (`cmd/mcp/conformance_test.go`, tag `conformance`)
+
+The reference client is the official Go SDK client (`github.com/modelcontextprotocol/go-sdk`, pinned in `go.mod` and `go.sum`). The server is the real concord-mcp wiring (`setup` and the shared service bootstrap) on a loopback listener in front of the fake core, so the suite needs no Docker and no network. It covers `initialize` and capabilities, `tools/list` (every input and output schema resolves as a JSON Schema object, and only the tools of the credential's scopes are listed), `tools/call` (output matches its schema, typed errors `INVALID_ARGUMENT`, `NOT_FOUND` and budget exhaustion, an unknown tool as a protocol error), the `401` with `WWW-Authenticate: Bearer resource_metadata=…` for missing, unknown, revoked, wrong-kind and refresh tokens, the RFC 9728 metadata, OAuth access tokens for this and another resource, the Origin check, session binding, `DELETE`, unknown sessions and an unsupported `MCP-Protocol-Version`.
+
+The official `@modelcontextprotocol/conformance` suite was evaluated and not used: its server scenarios call fixture tools (`test_simple_text`, `test_image_content`, …) that only its own reference server has, and its CLI cannot send a bearer token, so against an authenticated server every scenario stops at the `401`.
+
 Planned (the target suite):
 
 1. Create org → add domain (test zone on PowerDNS) → automatic DNS publish → domain `active`.
@@ -60,7 +69,7 @@ Planned (the target suite):
 3. Send via SMTP 587 (STARTTLS + AUTH) and 465 → same assertions; bare-LF payload → `550`.
 4. Sandbox recipients: `bounce@` → suppression + webhook; `complaint@` → breaker counter.
 5. Inbound: SMTP to MX → IMAP fetch; EICAR → rejected; spam sample → Junk.
-6. MCP: OAuth flow → `domains.verify_dns` → `send.transactional` → `messages.get_status`; budget exhaustion → typed error.
+6. MCP: the OAuth flow, then the same agent loop with an OAuth access token (the loop above uses a `concord_mcp_` key).
 7. Cross-tenant: every API, SMTP, and MCP surface with org B credentials against org A resources → denied.
 
 ## 6. Linting summary
