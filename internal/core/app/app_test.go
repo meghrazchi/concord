@@ -170,6 +170,10 @@ func TestConfigValidation(t *testing.T) {
 		"content scorer memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_CONTENT_SCORER_DRIVER": "memory"}, "CONCORD_CONTENT_SCORER_DRIVER",
 		},
+		"invalidation memory in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_INVALIDATION_DRIVER": "memory"},
+			"CONCORD_INVALIDATION_DRIVER",
+		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -186,9 +190,10 @@ func TestConfigValidation(t *testing.T) {
 	_, err := load(t, map[string]string{
 		"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3",
 		"CONCORD_KEYS_DRIVER": "local", "CONCORD_KEYS_LOCAL_KEKS": "v1:x", "CONCORD_S3_BUCKET": "concord-blobs",
-		"CONCORD_S3_ENDPOINT":  "https://s3.internal:8333",
-		"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord",
-		"CONCORD_VALKEY_URL":   "valkeys://concord:pw@valkey.internal:6380",
+		"CONCORD_S3_ENDPOINT":         "https://s3.internal:8333",
+		"CONCORD_DATABASE_URL":        "postgres://concord_app@db.internal/concord",
+		"CONCORD_VALKEY_URL":          "valkeys://concord:pw@valkey.internal:6380",
+		"CONCORD_INVALIDATION_DRIVER": "nats", "CONCORD_NATS_URL": "nats://concord:pw@nats.internal:4222",
 	})
 	require.NoError(t, err, "postgres, valkey and s3 are valid names in prod")
 	cfg, err := load(t, map[string]string{
@@ -226,6 +231,7 @@ func TestConfigValkey(t *testing.T) {
 		full := map[string]string{
 			"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_BLOB_DRIVER": "postgres",
 			"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord", "CONCORD_RATELIMIT_DRIVER": "valkey",
+			"CONCORD_INVALIDATION_DRIVER": "nats", "CONCORD_NATS_URL": "nats://concord:pw@nats.internal:4222",
 		}
 		for k, v := range env {
 			full[k] = v

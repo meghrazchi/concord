@@ -184,6 +184,7 @@ services:
       # The core publishes accepted messages to NATS; concord-worker asks the
       # core to deliver them (DKIM signing and the relay stay in the core).
       CONCORD_DISPATCH_DRIVER: nats
+      CONCORD_INVALIDATION_DRIVER: nats
       CONCORD_NATS_URL: nats://nats:4222
       CONCORD_WORKER_TOKEN: *worker-token
       CONCORD_RELAY_ADDR: mailpit:1025

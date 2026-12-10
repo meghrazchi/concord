@@ -54,6 +54,8 @@ env:
   CONCORD_STORE_DRIVER: postgres
   CONCORD_RATELIMIT_DRIVER: valkey
   CONCORD_DISPATCH_DRIVER: nats
+  # Revocations reach every replica's authentication cache over NATS.
+  CONCORD_INVALIDATION_DRIVER: nats
   CONCORD_KEYS_DRIVER: local
   CONCORD_BLOB_DRIVER: s3
   CONCORD_RESOLVER_DRIVER: system

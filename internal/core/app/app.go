@@ -44,6 +44,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgxpool"
+	natsgo "github.com/nats-io/nats.go"
 	"go.opentelemetry.io/otel/metric"
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
@@ -51,6 +52,8 @@ import (
 	blobs3 "github.com/meghrazchi/concord/internal/core/blob/s3"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/domain"
+	invmemory "github.com/meghrazchi/concord/internal/core/invalidation/memory"
+	invnats "github.com/meghrazchi/concord/internal/core/invalidation/nats"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -84,14 +87,15 @@ const ServiceName = "concord-core"
 // Known driver names. Names listed here but not handled by a build function
 // are reserved for drivers that are planned but not implemented yet.
 var (
-	storeDrivers     = []string{memory.Name, storepg.Name}
-	rateLimitDrivers = []string{ratememory.Name, ratevalkey.Name}
-	dispatchDrivers  = []string{dispatchInline, dispatchnats.Name}
-	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
-	resolverDrivers  = []string{resolverSystem, resolverStatic}
-	scanDrivers      = []string{scanNoop, scanClamd}
-	blobDrivers      = []string{blobmemory.Name, blobpg.Name, blobs3.Name}
-	transportDrivers = []string{transportSMTP, kumomta.Name}
+	storeDrivers        = []string{memory.Name, storepg.Name}
+	rateLimitDrivers    = []string{ratememory.Name, ratevalkey.Name}
+	dispatchDrivers     = []string{dispatchInline, dispatchnats.Name}
+	invalidationDrivers = []string{invmemory.Name, invnats.Name}
+	keysDrivers         = []string{keysmemory.Name, keyslocal.Name, "openbao"}
+	resolverDrivers     = []string{resolverSystem, resolverStatic}
+	scanDrivers         = []string{scanNoop, scanClamd}
+	blobDrivers         = []string{blobmemory.Name, blobpg.Name, blobs3.Name}
+	transportDrivers    = []string{transportSMTP, kumomta.Name}
 )
 
 // Driver names defined by this package (the drivers have no Name constant).
@@ -112,6 +116,10 @@ type Config struct {
 	StoreDriver string `env:"STORE_DRIVER" envDefault:"memory"`
 	// RateLimitDriver selects the RateLimiter (CONCORD_RATELIMIT_DRIVER).
 	RateLimitDriver string `env:"RATELIMIT_DRIVER" envDefault:"memory"`
+	// InvalidationDriver selects the CredentialInvalidationBus
+	// (CONCORD_INVALIDATION_DRIVER): memory reaches this process only, nats
+	// reaches every core replica (needs CONCORD_NATS_URL; required in prod).
+	InvalidationDriver string `env:"INVALIDATION_DRIVER" envDefault:"memory"`
 	// DispatchDriver selects the Dispatcher (CONCORD_DISPATCH_DRIVER); empty
 	// disables dispatch.
 	DispatchDriver string `env:"DISPATCH_DRIVER"`
@@ -714,6 +722,7 @@ func (c *Config) Validate() error {
 		{"STORE_DRIVER", c.StoreDriver, storeDrivers, false, ""},
 		{"RATELIMIT_DRIVER", c.RateLimitDriver, rateLimitDrivers, false, " (limits would be per instance)"},
 		{"DISPATCH_DRIVER", c.DispatchDriver, dispatchDrivers, true, ""},
+		{"INVALIDATION_DRIVER", c.InvalidationDriver, invalidationDrivers, true, ""},
 		{"KEYS_DRIVER", c.KeysDriver, keysDrivers, true, " (keys are lost on restart)"},
 		{"BLOB_DRIVER", c.BlobDriver, blobDrivers, false, " (content is lost on restart)"},
 		{"RESOLVER_DRIVER", c.ResolverDriver, resolverDrivers, false, ""},
@@ -735,6 +744,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, config.Invalid(check.variable, "memory is not allowed when CONCORD_ENV=prod"+check.prodReason))
 		}
 	}
+	errs = append(errs, c.validateInvalidation()...)
 	errs = append(errs, c.validateDatabase()...)
 	errs = append(errs, c.validateValkey()...)
 	errs = append(errs, c.validateS3()...)
@@ -828,6 +838,23 @@ func (c *Config) natsStreams() mailq.StreamConfig {
 		Replicas: c.NATSReplicas, Storage: c.NATSStorage, DuplicateWindow: c.NATSDuplicateWindow,
 		TxMaxAge: c.NATSTxMaxAge, MktMaxAge: c.NATSMktMaxAge, MaxBytes: c.NATSMaxBytes,
 	}
+}
+
+// validateInvalidation refuses the in-process bus in production, where a
+// revoked key would keep working on the other replicas until its cache entry
+// expires, and checks the NATS connection of the nats bus (with the nats
+// dispatcher validateNATS already did). Empty means memory.
+func (c *Config) validateInvalidation() []error {
+	if c.Env == config.EnvProd && c.InvalidationDriver != invnats.Name {
+		return []error{config.Invalid("INVALIDATION_DRIVER", "must be nats when CONCORD_ENV=prod (a revoked key would keep working on the other replicas until its cache entry expires)")}
+	}
+	if c.InvalidationDriver != invnats.Name || c.DispatchDriver == dispatchnats.Name {
+		return nil
+	}
+	if err := c.natsConn().Validate(c.Env == config.EnvProd); err != nil {
+		return []error{config.Invalid("NATS_URL", err.Error())}
+	}
+	return nil
 }
 
 // validateNATS checks the CONCORD_NATS_* variables and the worker token.
@@ -961,6 +988,11 @@ type Drivers struct {
 	RateLimiterPinger ports.Pinger
 	// Dispatcher is nil when dispatch is disabled.
 	Dispatcher ports.Dispatcher
+	// Invalidations carries credential cache invalidations between replicas.
+	Invalidations ports.CredentialInvalidationBus
+	// natsConnection is the NATS connection shared by the nats Dispatcher and the
+	// nats invalidation bus; nil until one of them needs it.
+	natsConnection *natsgo.Conn
 	// Keys is nil when envelope encryption is disabled.
 	Keys ports.KeyManager
 	// Blobs stores raw message content.
@@ -1056,7 +1088,7 @@ func buildDrivers(ctx context.Context, cfg Config, logger *slog.Logger, meter me
 		return Drivers{}, err
 	}
 	// Last, so no later failure leaks the NATS connection.
-	if err := drivers.addDispatch(cfg, logger); err != nil {
+	if err := drivers.addMessaging(cfg, logger); err != nil {
 		return Drivers{}, err
 	}
 	return drivers, nil
@@ -1074,23 +1106,67 @@ func (d *Drivers) addDispatch(cfg Config, logger *slog.Logger) error {
 	return checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers)
 }
 
-// addNATS connects to NATS (retrying in the background when unreachable)
-// and installs the nats Dispatcher; Close drains the connection before the
-// previous Close runs.
+// addNATS installs the nats Dispatcher over the shared NATS connection.
 func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
-	nc, err := mailq.Connect(cfg.natsConn(), logger)
+	nc, err := d.connectNATS(cfg, logger)
 	if err != nil {
-		return fmt.Errorf("CONCORD_NATS_URL: %w", err)
+		return err
 	}
 	disp, err := dispatchnats.New(nc, dispatchnats.Config{Streams: cfg.natsStreams(), PublishTimeout: cfg.NATSPublishTimeout}, logger)
 	if err != nil {
-		nc.Close()
 		return fmt.Errorf("CONCORD_NATS_*: %w", err)
 	}
 	d.Dispatcher = disp
-	prev := d.Close
-	d.Close = func(ctx context.Context) error { return errors.Join(disp.Close(ctx), prev(ctx)) }
 	return nil
+}
+
+// addInvalidation builds the credential invalidation bus: in-process for
+// memory, over the shared NATS connection for nats.
+func (d *Drivers) addInvalidation(cfg Config, logger *slog.Logger) error {
+	switch cfg.InvalidationDriver {
+	case "", invmemory.Name:
+		d.Invalidations = invmemory.New()
+		return nil
+	case invnats.Name:
+		nc, err := d.connectNATS(cfg, logger)
+		if err != nil {
+			return err
+		}
+		if d.Invalidations, err = invnats.New(nc, invnats.Config{}); err != nil {
+			return fmt.Errorf("CONCORD_INVALIDATION_DRIVER: %w", err)
+		}
+		return nil
+	}
+	return checkPlanned("CONCORD_INVALIDATION_DRIVER", cfg.InvalidationDriver, invalidationDrivers)
+}
+
+// addMessaging builds the drivers that use NATS. When one fails the
+// connection opened for the others is closed.
+func (d *Drivers) addMessaging(cfg Config, logger *slog.Logger) error {
+	err := d.addDispatch(cfg, logger)
+	if err == nil {
+		err = d.addInvalidation(cfg, logger)
+	}
+	if err != nil && d.natsConnection != nil {
+		d.natsConnection.Close()
+	}
+	return err
+}
+
+// connectNATS connects to NATS once (retrying in the background when
+// unreachable); Close drains the connection before the previous Close runs.
+func (d *Drivers) connectNATS(cfg Config, logger *slog.Logger) (*natsgo.Conn, error) {
+	if d.natsConnection != nil {
+		return d.natsConnection, nil
+	}
+	nc, err := mailq.Connect(cfg.natsConn(), logger)
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_NATS_URL: %w", err)
+	}
+	d.natsConnection = nc
+	prev := d.Close
+	d.Close = func(ctx context.Context) error { return errors.Join(mailq.Drain(ctx, nc), prev(ctx)) }
+	return nc, nil
 }
 
 // buildRateLimiter sets d.RateLimiter, the reputation store of the same
