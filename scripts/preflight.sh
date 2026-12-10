@@ -138,6 +138,9 @@ fi
 if touches '_test\.go$|^scripts/check-dead-server-tests\.sh$'; then
   step "tests never dial a closed server's port" "$root/scripts/check-dead-server-tests.sh"
 fi
+if touches '\.sh$'; then
+  step "find exclusions never match the search root" "$root/scripts/check-find-exclusions.sh"
+fi
 if touches '^deploy/|^trivy\.yaml$|^\.trivyignore\.yaml$|Dockerfile|^scripts/(check-trivy-config|build-chart-deps)\.sh$'; then
   step "configuration scan: no finding, every chart scanned (trivy)" "$root/scripts/check-trivy-config.sh"
 fi

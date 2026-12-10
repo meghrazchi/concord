@@ -43,4 +43,9 @@ func TestDown(t *testing.T) {
 GO
 if out="$("$check" "$t" 2>&1)"; then echo "FAIL: a closed httptest server whose URL was kept passed" >&2; exit 1; fi
 grep -q "bad_test.go:5:" <<<"$out" || { echo "FAIL: wrong location: $out" >&2; exit 1; }
+# A checkout inside .claude/worktrees (an agent worktree) is still checked:
+# the exclusions match only paths under the root, never the root itself.
+wt="$t/repo/.claude/worktrees/agent"; mkdir -p "$wt"; cp "$t/bad_test.go" "$wt/bad_test.go"
+if out="$("$check" "$wt" 2>&1)"; then echo "FAIL: a worktree root skipped every file" >&2; exit 1; fi
+grep -q "bad_test.go:5:" <<<"$out" || { echo "FAIL: wrong location in a worktree: $out" >&2; exit 1; }
 echo "ok: check-dead-server-tests"

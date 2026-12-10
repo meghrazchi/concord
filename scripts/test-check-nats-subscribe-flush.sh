@@ -29,4 +29,9 @@ func c(nc *nats.Conn) {
 GO
 if out="$("$check" "$t" 2>&1)"; then echo "FAIL: a subscription without a Flush passed" >&2; exit 1; fi
 grep -q "bad.go:3:" <<<"$out" || { echo "FAIL: wrong location: $out" >&2; exit 1; }
+# A checkout inside .claude/worktrees (an agent worktree) is still checked:
+# the exclusions match only paths under the root, never the root itself.
+wt="$t/repo/.claude/worktrees/agent"; mkdir -p "$wt"; cp "$t/bad.go" "$wt/bad.go"
+if out="$("$check" "$wt" 2>&1)"; then echo "FAIL: a worktree root skipped every file" >&2; exit 1; fi
+grep -q "bad.go:3:" <<<"$out" || { echo "FAIL: wrong location in a worktree: $out" >&2; exit 1; }
 echo "ok: check-nats-subscribe-flush"
