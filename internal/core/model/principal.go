@@ -112,9 +112,9 @@ type Principal struct {
 	GrantID OAuthGrantID
 	// UserID is the user who consented to the OAuth grant (OAuth only).
 	UserID UserID
-	// AppPasswordID is set instead of CredentialID when a mailbox app
+	// DeviceCredentialID is set instead of CredentialID when a mailbox app
 	// password authenticated the call (SMTP submission by a mail client).
-	AppPasswordID AppPasswordID
+	DeviceCredentialID AppPasswordID
 	// MailboxID and MailboxAddress name the mailbox of an app password
 	// principal, which may only send as that mailbox or as an alias of the
 	// same organization that targets it.
@@ -130,8 +130,8 @@ func (p Principal) ActorID() string {
 	if p.GrantID != "" {
 		return string(p.GrantID)
 	}
-	if p.AppPasswordID != "" {
-		return string(p.AppPasswordID)
+	if p.DeviceCredentialID != "" {
+		return string(p.DeviceCredentialID)
 	}
 	return string(p.CredentialID)
 }

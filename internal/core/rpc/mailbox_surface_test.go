@@ -41,7 +41,7 @@ func coreProcedures(t *testing.T) []string {
 type mailboxAuth struct{}
 
 func (mailboxAuth) Authenticate(context.Context, string) (model.Principal, error) {
-	return model.Principal{OrgID: "org_1", Kind: model.CredentialMailbox, AppPasswordID: "apw_1"}, nil
+	return model.Principal{OrgID: "org_1", Kind: model.CredentialMailbox, DeviceCredentialID: "apw_1"}, nil
 }
 
 // TestMailboxKindIsLimitedToSMTPSurface is the guard for the class "a

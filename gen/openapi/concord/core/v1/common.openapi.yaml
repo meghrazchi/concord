@@ -89,9 +89,9 @@ components:
           title: user_id
           description: The user who consented to the OAuth grant ("usr_..."; OAuth
             only).
-        appPasswordId:
+        deviceCredentialId:
           type: string
-          title: app_password_id
+          title: device_credential_id
           description: |-
             Set instead of credential_id when a mailbox app password authenticated
              the call (SMTP submission by a mail client): the app password

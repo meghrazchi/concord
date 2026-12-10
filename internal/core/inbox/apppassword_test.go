@@ -281,7 +281,7 @@ func TestAuthenticateAppPassword(t *testing.T) {
 	assert.Equal(t, env.orgA, principal.OrgID)
 	assert.Equal(t, model.CredentialMailbox, principal.Kind)
 	assert.Equal(t, []model.Scope{model.ScopeSendTx}, principal.Scopes, "send:tx only")
-	assert.Equal(t, created.AppPassword.ID, principal.AppPasswordID)
+	assert.Equal(t, created.AppPassword.ID, principal.DeviceCredentialID)
 	assert.Equal(t, env.ana.ID, principal.MailboxID)
 	assert.Equal(t, "ana@acme.example", principal.MailboxAddress)
 	assert.Empty(t, principal.CredentialID)

@@ -72,7 +72,7 @@ func TestMailboxPrincipalMaySendAsItsAddressesOnly(t *testing.T) {
 			in := input()
 			in.Principal = model.Principal{
 				OrgID: orgID, Kind: model.CredentialMailbox, Scopes: []model.Scope{model.ScopeSendTx},
-				AppPasswordID: "apw_test", MailboxID: "mbx_test", MailboxAddress: "ana@acme.com",
+				DeviceCredentialID: "apw_test", MailboxID: "mbx_test", MailboxAddress: "ana@acme.com",
 			}
 			in.From, in.EnvelopeFrom = tc.from, tc.envFrom
 			_, err = engine.Evaluate(t.Context(), in)

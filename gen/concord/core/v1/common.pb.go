@@ -290,7 +290,7 @@ type Principal struct {
 	// Set instead of credential_id when a mailbox app password authenticated
 	// the call (SMTP submission by a mail client): the app password
 	// ("apw_...").
-	AppPasswordId string `protobuf:"bytes,9,opt,name=app_password_id,json=appPasswordId,proto3" json:"app_password_id,omitempty"`
+	DeviceCredentialId string `protobuf:"bytes,9,opt,name=device_credential_id,json=deviceCredentialId,proto3" json:"device_credential_id,omitempty"`
 	// The mailbox ("mbx_...") of an app password principal, which may only
 	// send as that mailbox or an alias that delivers to it.
 	MailboxId     string `protobuf:"bytes,10,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
@@ -384,9 +384,9 @@ func (x *Principal) GetUserId() string {
 	return ""
 }
 
-func (x *Principal) GetAppPasswordId() string {
+func (x *Principal) GetDeviceCredentialId() string {
 	if x != nil {
-		return x.AppPasswordId
+		return x.DeviceCredentialId
 	}
 	return ""
 }
@@ -408,7 +408,7 @@ const file_concord_core_v1_common_proto_rawDesc = "" +
 	"\n" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\"6\n" +
 	"\fPageResponse\x12&\n" +
-	"\x0fnext_page_token\x18\x01 \x01(\tR\rnextPageToken\"\xcf\x02\n" +
+	"\x0fnext_page_token\x18\x01 \x01(\tR\rnextPageToken\"\xd9\x02\n" +
 	"\tPrincipal\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12#\n" +
 	"\rcredential_id\x18\x02 \x01(\tR\fcredentialId\x123\n" +
@@ -417,8 +417,8 @@ const file_concord_core_v1_common_proto_rawDesc = "" +
 	"\tdomain_id\x18\x05 \x01(\tR\bdomainId\x12!\n" +
 	"\fallowed_from\x18\x06 \x01(\tR\vallowedFrom\x12\x19\n" +
 	"\bgrant_id\x18\a \x01(\tR\agrantId\x12\x17\n" +
-	"\auser_id\x18\b \x01(\tR\x06userId\x12&\n" +
-	"\x0fapp_password_id\x18\t \x01(\tR\rappPasswordId\x12\x1d\n" +
+	"\auser_id\x18\b \x01(\tR\x06userId\x120\n" +
+	"\x14device_credential_id\x18\t \x01(\tR\x12deviceCredentialId\x12\x1d\n" +
 	"\n" +
 	"mailbox_id\x18\n" +
 	" \x01(\tR\tmailboxId*\xb5\x01\n" +

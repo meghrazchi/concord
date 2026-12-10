@@ -90,7 +90,7 @@ message Principal {
   // Set instead of credential_id when a mailbox app password authenticated
   // the call (SMTP submission by a mail client): the app password
   // ("apw_...").
-  string app_password_id = 9;
+  string device_credential_id = 9;
   // The mailbox ("mbx_...") of an app password principal, which may only
   // send as that mailbox or an alias that delivers to it.
   string mailbox_id = 10;

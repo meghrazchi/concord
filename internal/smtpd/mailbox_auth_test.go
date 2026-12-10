@@ -20,10 +20,10 @@ func (f *fakeCore) addMailboxLogin(address string) (appPassword string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.principals[authn.MailboxBearer(address, appPassword)] = &corev1.Principal{
-		OrgId:         "org_test",
-		Kind:          corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX,
-		AppPasswordId: "apw_test",
-		MailboxId:     "mbx_test",
+		OrgId:              "org_test",
+		Kind:               corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX,
+		DeviceCredentialId: "apw_test",
+		MailboxId:          "mbx_test",
 	}
 	return appPassword
 }
@@ -95,8 +95,8 @@ func TestMailboxAuthLockout(t *testing.T) {
 
 func TestPrincipalIDPrefersTheKey(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "cred_1", principalID(&corev1.Principal{CredentialId: "cred_1", AppPasswordId: "apw_1"}))
-	assert.Equal(t, "apw_1", principalID(&corev1.Principal{AppPasswordId: "apw_1"}))
+	assert.Equal(t, "cred_1", principalID(&corev1.Principal{CredentialId: "cred_1", DeviceCredentialId: "apw_1"}))
+	assert.Equal(t, "apw_1", principalID(&corev1.Principal{DeviceCredentialId: "apw_1"}))
 	assert.Empty(t, principalID(&corev1.Principal{}))
 	assert.Empty(t, principalID(nil))
 }
@@ -104,6 +104,6 @@ func TestPrincipalIDPrefersTheKey(t *testing.T) {
 func TestLogIdentityNeverNamesAnAppPassword(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []any{"credential_id", "cred_1"}, logIdentity(&corev1.Principal{CredentialId: "cred_1"}))
-	assert.Equal(t, []any{"principal_kind", "mailbox"}, logIdentity(&corev1.Principal{AppPasswordId: "apw_1", MailboxId: "mbx_1"}))
+	assert.Equal(t, []any{"principal_kind", "mailbox"}, logIdentity(&corev1.Principal{DeviceCredentialId: "apw_1", MailboxId: "mbx_1"}))
 	assert.Equal(t, []any{"principal_kind", "mailbox"}, logIdentity(nil))
 }

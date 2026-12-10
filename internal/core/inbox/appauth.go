@@ -82,7 +82,7 @@ func (s *Service) AuthenticateAppPassword(ctx context.Context, rawAddress, secre
 	}
 	p := model.Principal{
 		OrgID: mailbox.OrgID, Kind: model.CredentialMailbox, Scopes: []model.Scope{model.ScopeSendTx},
-		AppPasswordID: apw.ID, MailboxID: mailbox.ID, MailboxAddress: address(mailbox.LocalPart, domainName),
+		DeviceCredentialID: apw.ID, MailboxID: mailbox.ID, MailboxAddress: address(mailbox.LocalPart, domainName),
 	}
 	s.touchAppPassword(ctx, p.OrgID, apw.ID, now)
 	return p, nil

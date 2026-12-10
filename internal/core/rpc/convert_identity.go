@@ -78,8 +78,8 @@ func identPrincipal(principal model.Principal) *corev1.Principal {
 		GrantId:      string(principal.GrantID),
 		UserId:       string(principal.UserID),
 
-		AppPasswordId: string(principal.AppPasswordID),
-		MailboxId:     string(principal.MailboxID),
+		DeviceCredentialId: string(principal.DeviceCredentialID),
+		MailboxId:          string(principal.MailboxID),
 	}
 }
 

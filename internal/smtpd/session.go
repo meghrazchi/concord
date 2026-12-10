@@ -261,7 +261,7 @@ func principalID(p *corev1.Principal) string {
 	if id := p.GetCredentialId(); id != "" {
 		return id
 	}
-	return p.GetAppPasswordId()
+	return p.GetDeviceCredentialId()
 }
 
 // authFailed reports a failed attempt (already counted by Reserve) and

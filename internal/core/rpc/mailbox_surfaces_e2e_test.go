@@ -23,7 +23,7 @@ import (
 func TestMailboxBearerOnlyServesSMTPSubmission(t *testing.T) {
 	t.Parallel()
 	mailbox := model.Principal{
-		OrgID: "org_1", Kind: model.CredentialMailbox, AppPasswordID: "apw_1", Scopes: model.AllScopes(),
+		OrgID: "org_1", Kind: model.CredentialMailbox, DeviceCredentialID: "apw_1", Scopes: model.AllScopes(),
 	}
 	auth := rpc.NewMailboxAuthenticator(
 		&recordingAuthenticator{principal: model.Principal{OrgID: "org_1", Kind: model.CredentialLive, Scopes: model.AllScopes()}},
@@ -50,7 +50,7 @@ func TestMailboxBearerOnlyServesSMTPSubmission(t *testing.T) {
 	resp, err := creds.AuthenticateMailbox(ctx, bearer(token, &corev1.AuthenticateMailboxRequest{}))
 	require.NoError(t, err) // concord-smtp
 	assert.Equal(t, corev1.CredentialKind_CREDENTIAL_KIND_MAILBOX, resp.Msg.GetPrincipal().GetKind())
-	assert.Equal(t, "apw_1", resp.Msg.GetPrincipal().GetAppPasswordId())
+	assert.Equal(t, "apw_1", resp.Msg.GetPrincipal().GetDeviceCredentialId())
 
 	_, err = creds.AuthenticateMailbox(ctx, bearer("concord_live_abcdefghijkl_secret", &corev1.AuthenticateMailboxRequest{}))
 	requireReason(t, err, reason.Unauthenticated) // a key is not a mail-client session
