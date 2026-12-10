@@ -701,7 +701,7 @@
       "DNSRecord": {
         "type": "object",
         "properties": {
-          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt"] },
+          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt", "client_config"] },
           "type": { "type": "string", "enum": ["TXT", "CNAME", "MX"] },
           "name": { "type": "string" }, "value": { "type": "string" },
           "priority": { "type": "integer" }, "ttl": { "type": "integer" }, "required": { "type": "boolean" }

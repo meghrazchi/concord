@@ -33,6 +33,7 @@ Authorization: Bearer concord_live_8f92a1…
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |
 | Versioning | `/v1` changes only for breaking changes. Deprecated endpoints send `Deprecation` and `Sunset` headers for at least 12 months |
+| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Every addition is a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt` |
 | Limits | 1 MB JSON body; 50 recipients per send call; 40 MB per attachment upload; 25 MB total message size by default |
 
 ### Errors
@@ -399,6 +400,8 @@ Passkeys (WebAuthn) are not offered yet: they need a WebAuthn library and a cred
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /u/{token}` | RFC 8058 one-click unsubscribe. The body must be `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded` or `multipart/form-data`), otherwise `400`. Suppresses the recipient for the token's stream and answers `200` with a short HTML page; a repeat answers the same and changes nothing |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /u/{token}` | A confirmation page whose button posts the one-click form. It never unsubscribes: link scanners and previews follow GET links |
 | `mta-sts.<domain>` | `GET /.well-known/mta-sts.txt` | The domain's MTA-STS policy (`text/plain`, `Cache-Control: public, max-age=300` at most), [DNS.md](./DNS.md#mta-sts-as-built) |
+| `autoconfig.<domain>` | `GET /.well-known/autoconfig/mail/config-v1.1.xml`, `GET /mail/config-v1.1.xml` | Thunderbird autoconfig of a domain with inbound mail (`application/xml`), [DNS.md](./DNS.md#mail-client-autoconfig-as-built) |
+| `autodiscover.<domain>` | `POST /autodiscover/autodiscover.xml`, `GET /autodiscover/autodiscover.json/v1.0/{email}` | Outlook autodiscover (POX document, or the v2 JSON redirect to it); a body that is not an `Autodiscover` request with an `EMailAddress` is `400` |
 
 - **Uniform 404.** An unknown host, path or method, a malformed or forged token, a token of a deleted message, and an unknown or unverified domain all get the same `404` with the same `text/plain` body. Malformed tokens and hosts are refused before the core is called.
 - **Errors.** Plain text, not problem+json (the callers are mail clients and browsers): `400` for a wrong one-click body, `413`-sized bodies (over 4 KiB) are refused as `400`, `429` with `Retry-After` when rate limited, `503` with `Retry-After: 5` when the core is unreachable or the edge token is wrong (never a `404`, so a misconfiguration cannot be probed or mistaken for an unknown token).

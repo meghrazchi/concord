@@ -147,6 +147,11 @@ env:
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
   # CONCORD_DNS_SPF_INCLUDE: _spf.example.com
   # CONCORD_DNS_RETURN_PATH_HOST: bounces.example.com
+  # Mail-client autoconfig (docs/DNS.md): the CNAME target and the servers named.
+  # CONCORD_DNS_AUTOCONFIG_HOST: autoconfig.example.com
+  # CONCORD_DNS_IMAP_HOST: imap.example.com
+  # CONCORD_DNS_POP3_HOST: pop.example.com
+  # CONCORD_DNS_SMTP_HOST: smtp.example.com
   # CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.example.com
   # CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.example.com
   CONCORD_DNS_PROVIDERS: cloudflare,hetzner

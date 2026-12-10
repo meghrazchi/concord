@@ -12,3 +12,9 @@ edge:
     # (docs/OPERATIONS.md "Edge certificates").
     mtaSTS:
       - mta-sts.concord.example
+    # The platform's own autoconfig host (the target of customer
+    # autoconfig and autodiscover CNAMEs) and one pair per inbox domain
+    # that publishes them through Concord, added by pull request after
+    # the CNAMEs are verified (docs/OPERATIONS.md "Edge certificates").
+    clientConfig:
+      - autoconfig.concord.example

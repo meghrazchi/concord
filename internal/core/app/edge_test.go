@@ -176,6 +176,8 @@ func TestEdgeConfigValidation(t *testing.T) {
 		"negative enforce":   {func(c *app.Config) { c.MTASTSEnforceAfter = -1 }, "CONCORD_MTA_STS_ENFORCE_AFTER"},
 		"bad mx host":        {func(c *app.Config) { c.DNSMXHosts = "mx1.example.com,not a host" }, "CONCORD_DNS_MX_HOSTS"},
 		"single label mx":    {func(c *app.Config) { c.DNSMXHosts = "localhost" }, "CONCORD_DNS_MX_HOSTS"},
+		"bad imap host":      {func(c *app.Config) { c.DNSIMAPHost = "not a host" }, "CONCORD_DNS_IMAP_HOST"},
+		"single label smtp":  {func(c *app.Config) { c.DNSSubmissionHost = "localhost" }, "CONCORD_DNS_SMTP_HOST"},
 		"prod http base url": {func(c *app.Config) { c.Env = "prod" }, "CONCORD_UNSUBSCRIBE_BASE_URL"},
 	} {
 		cfg := edgeConfig()
@@ -190,5 +192,6 @@ func TestEdgeConfigValidation(t *testing.T) {
 	cfg := edgeConfig()
 	cfg.TransportDriver = "smtp"
 	cfg.DNSMXHosts = "mx1.example.com, mx2.example.com."
+	cfg.DNSIMAPHost, cfg.DNSPOP3Host, cfg.DNSSubmissionHost, cfg.DNSAutoconfigHost = "imap.example.com", "pop.example.com.", " smtp.example.com", "autoconfig.example.com"
 	require.NoError(t, cfg.Validate())
 }

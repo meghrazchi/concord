@@ -255,6 +255,9 @@ edge:
   hosts:
     unsubscribe: ""
     mtaSTS: []
+    # autoconfig.<domain> and autodiscover.<domain> of each inbox domain
+    # that publishes the mail-client CNAMEs through Concord.
+    clientConfig: []
   # Ingress for every host above, one cert-manager Certificate per host.
   # Issuing a customer's mta-sts certificate is ops work, not Go code.
   ingress:

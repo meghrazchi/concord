@@ -107,6 +107,9 @@ const (
 	DNSMX         DNSRecordPurpose = "mx"
 	DNSMTASTS     DNSRecordPurpose = "mta_sts"
 	DNSTLSRPT     DNSRecordPurpose = "tls_rpt"
+	// DNSClientConfig is the autoconfig and autodiscover CNAME of an inbox
+	// domain (docs/DNS.md "Mail-client autoconfig").
+	DNSClientConfig DNSRecordPurpose = "client_config"
 )
 
 // DNSRecordType is a DNS resource record type.

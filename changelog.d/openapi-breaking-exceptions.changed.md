@@ -1,0 +1,1 @@
+- The REST contract check (`scripts/check-openapi-breaking.sh`) accepts reviewed exceptions from `internal/httpapi/openapi-breaking-exceptions.txt`: one exact oasdiff change per entry, each with a required reason. docs/API.md now states that response enums may gain values and clients must tolerate unknown ones.

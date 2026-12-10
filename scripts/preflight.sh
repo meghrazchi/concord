@@ -117,7 +117,7 @@ if touches '^proto/|^buf\.'; then
   step "buf lint + format" sh -c 'go tool buf lint && go tool buf format --diff --exit-code'
   step "generated code is current" sh -c 'go tool buf generate && git diff --exit-code -- gen/'
 fi
-if touches '^internal/httpapi/openapi\.json$'; then
+if touches '^internal/httpapi/openapi(\.json|-breaking-exceptions\.txt)$|^scripts/check-openapi-breaking\.sh$'; then
   step "REST contract not broken (oasdiff)" "$root/scripts/check-openapi-breaking.sh" origin/main
 fi
 if touches '^CHANGELOG\.md$|^changelog\.d/'; then

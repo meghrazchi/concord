@@ -41,6 +41,9 @@ const (
 	// EdgeServiceGetMTASTSPolicyProcedure is the fully-qualified name of the EdgeService's
 	// GetMTASTSPolicy RPC.
 	EdgeServiceGetMTASTSPolicyProcedure = "/concord.core.v1.EdgeService/GetMTASTSPolicy"
+	// EdgeServiceGetMailClientConfigProcedure is the fully-qualified name of the EdgeService's
+	// GetMailClientConfig RPC.
+	EdgeServiceGetMailClientConfigProcedure = "/concord.core.v1.EdgeService/GetMailClientConfig"
 )
 
 // EdgeServiceClient is a client for the concord.core.v1.EdgeService service.
@@ -66,6 +69,14 @@ type EdgeServiceClient interface {
 	// unknown domain, or one that is not verified or is suspended;
 	// UNAUTHENTICATED without the edge token.
 	GetMTASTSPolicy(context.Context, *connect.Request[v1.GetMTASTSPolicyRequest]) (*connect.Response[v1.GetMTASTSPolicyResponse], error)
+	// GetMailClientConfig returns the server settings mail clients need for a
+	// domain that receives mail through Concord (Thunderbird autoconfig and
+	// Outlook autodiscover, docs/DNS.md "Mail-client autoconfig"). Errors:
+	// NOT_FOUND for a malformed name, an unknown domain, one that is not
+	// verified or is suspended, and one without inbound mail (the same answer
+	// for each, so the call is no oracle for which domains exist);
+	// UNAUTHENTICATED without the edge token.
+	GetMailClientConfig(context.Context, *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error)
 }
 
 // NewEdgeServiceClient constructs a client for the concord.core.v1.EdgeService service. By default,
@@ -100,6 +111,13 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		getMailClientConfig: connect.NewClient[v1.GetMailClientConfigRequest, v1.GetMailClientConfigResponse](
+			httpClient,
+			baseURL+EdgeServiceGetMailClientConfigProcedure,
+			connect.WithSchema(edgeServiceMethods.ByName("GetMailClientConfig")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -108,6 +126,7 @@ type edgeServiceClient struct {
 	checkUnsubscribeToken *connect.Client[v1.CheckUnsubscribeTokenRequest, v1.CheckUnsubscribeTokenResponse]
 	unsubscribe           *connect.Client[v1.UnsubscribeRequest, v1.UnsubscribeResponse]
 	getMTASTSPolicy       *connect.Client[v1.GetMTASTSPolicyRequest, v1.GetMTASTSPolicyResponse]
+	getMailClientConfig   *connect.Client[v1.GetMailClientConfigRequest, v1.GetMailClientConfigResponse]
 }
 
 // CheckUnsubscribeToken calls concord.core.v1.EdgeService.CheckUnsubscribeToken.
@@ -123,6 +142,11 @@ func (c *edgeServiceClient) Unsubscribe(ctx context.Context, req *connect.Reques
 // GetMTASTSPolicy calls concord.core.v1.EdgeService.GetMTASTSPolicy.
 func (c *edgeServiceClient) GetMTASTSPolicy(ctx context.Context, req *connect.Request[v1.GetMTASTSPolicyRequest]) (*connect.Response[v1.GetMTASTSPolicyResponse], error) {
 	return c.getMTASTSPolicy.CallUnary(ctx, req)
+}
+
+// GetMailClientConfig calls concord.core.v1.EdgeService.GetMailClientConfig.
+func (c *edgeServiceClient) GetMailClientConfig(ctx context.Context, req *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error) {
+	return c.getMailClientConfig.CallUnary(ctx, req)
 }
 
 // EdgeServiceHandler is an implementation of the concord.core.v1.EdgeService service.
@@ -148,6 +172,14 @@ type EdgeServiceHandler interface {
 	// unknown domain, or one that is not verified or is suspended;
 	// UNAUTHENTICATED without the edge token.
 	GetMTASTSPolicy(context.Context, *connect.Request[v1.GetMTASTSPolicyRequest]) (*connect.Response[v1.GetMTASTSPolicyResponse], error)
+	// GetMailClientConfig returns the server settings mail clients need for a
+	// domain that receives mail through Concord (Thunderbird autoconfig and
+	// Outlook autodiscover, docs/DNS.md "Mail-client autoconfig"). Errors:
+	// NOT_FOUND for a malformed name, an unknown domain, one that is not
+	// verified or is suspended, and one without inbound mail (the same answer
+	// for each, so the call is no oracle for which domains exist);
+	// UNAUTHENTICATED without the edge token.
+	GetMailClientConfig(context.Context, *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error)
 }
 
 // NewEdgeServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -178,6 +210,13 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	edgeServiceGetMailClientConfigHandler := connect.NewUnaryHandler(
+		EdgeServiceGetMailClientConfigProcedure,
+		svc.GetMailClientConfig,
+		connect.WithSchema(edgeServiceMethods.ByName("GetMailClientConfig")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.EdgeService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case EdgeServiceCheckUnsubscribeTokenProcedure:
@@ -186,6 +225,8 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 			edgeServiceUnsubscribeHandler.ServeHTTP(w, r)
 		case EdgeServiceGetMTASTSPolicyProcedure:
 			edgeServiceGetMTASTSPolicyHandler.ServeHTTP(w, r)
+		case EdgeServiceGetMailClientConfigProcedure:
+			edgeServiceGetMailClientConfigHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -205,4 +246,8 @@ func (UnimplementedEdgeServiceHandler) Unsubscribe(context.Context, *connect.Req
 
 func (UnimplementedEdgeServiceHandler) GetMTASTSPolicy(context.Context, *connect.Request[v1.GetMTASTSPolicyRequest]) (*connect.Response[v1.GetMTASTSPolicyResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.GetMTASTSPolicy is not implemented"))
+}
+
+func (UnimplementedEdgeServiceHandler) GetMailClientConfig(context.Context, *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.GetMailClientConfig is not implemented"))
 }

@@ -55,6 +55,9 @@ type Deps struct {
 	// Keys seals DKIM private keys. When nil, Create fails with
 	// model.ErrUnavailable.
 	Keys ports.KeyManager
+	// Inbox reads whether a domain receives mail, for the mail-client DNS
+	// records and autoconfig. When nil, no domain has inbound mail.
+	Inbox ports.InboxStore
 	// Resolver looks records up for Verify. When nil, Verify fails with
 	// model.ErrUnavailable.
 	Resolver ports.Resolver
@@ -89,6 +92,7 @@ func (NoEvents) DomainStatusChanged(context.Context, ports.Stores, model.DomainS
 // Service is the domain use case. It is safe for concurrent use.
 type Service struct {
 	domains  ports.DomainStore
+	inbox    ports.InboxStore
 	tx       ports.Transactor
 	keys     ports.KeyManager
 	resolver ports.Resolver
@@ -126,7 +130,7 @@ func New(deps Deps) (*Service, error) {
 	}
 	s := &Service{
 		events: deps.Events, metrics: m,
-		domains: deps.Domains, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
+		domains: deps.Domains, inbox: deps.Inbox, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
 		audit: deps.Audit, log: deps.Logger, cfg: cfg, keyGen: deps.KeyGen, random: rand.Reader,
 		once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
 	}
@@ -369,7 +373,11 @@ func (s *Service) planOf(ctx context.Context, orgID model.OrgID, id model.Domain
 	if err != nil {
 		return model.Domain{}, nil, err
 	}
-	return d, s.cfg.Plan(d, keys, s.clock.Now()), nil
+	plan, err := s.planFor(ctx, d, keys)
+	if err != nil {
+		return model.Domain{}, nil, err
+	}
+	return d, plan, nil
 }
 
 // loadKeys reads a domain and its DKIM keys.

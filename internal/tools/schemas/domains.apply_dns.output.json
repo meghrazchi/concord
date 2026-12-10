@@ -33,7 +33,7 @@
             "type": "object",
             "description": "The record as it is or would be published (the fields of domains.get_dns_plan records); for SPF the merged record.",
             "properties": {
-              "purpose": {"type": "string", "description": "ownership, spf, dkim, return_path, dmarc, mx, mta_sts or tls_rpt."},
+              "purpose": {"type": "string", "description": "ownership, spf, dkim, return_path, dmarc, mx, mta_sts, tls_rpt or client_config."},
               "type": {"type": "string", "description": "TXT, CNAME or MX."},
               "name": {"type": "string", "description": "Owner name (FQDN)."},
               "value": {
