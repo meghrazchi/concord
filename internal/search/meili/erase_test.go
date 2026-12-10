@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 	"github.com/meghrazchi/concord/internal/search"
 )
 
@@ -85,10 +86,8 @@ func TestRequestFailures(t *testing.T) {
 	})
 	t.Run("an unreachable server", func(t *testing.T) {
 		t.Parallel()
-		server := httptest.NewServer(http.NotFoundHandler())
-		server.Close()
-		down, err := New(Config{URL: server.URL, IndexKey: "k", SearchKey: testSearchKey, SearchKeyUID: "uid"})
+		down, err := New(Config{URL: testnet.DeadURL(t), IndexKey: "k", SearchKey: testSearchKey, SearchKeyUID: "uid"})
 		require.NoError(t, err)
-		require.ErrorIs(t, down.doAuth(ctx, "k", http.MethodGet, "/x", nil, nil), search.ErrUnavailable)
+		require.ErrorIs(t, down.doAuth(t.Context(), "k", http.MethodGet, "/x", nil, nil), search.ErrUnavailable)
 	})
 }
