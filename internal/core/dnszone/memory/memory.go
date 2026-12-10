@@ -143,6 +143,8 @@ func (c *client) GetRecords(ctx context.Context, name string) ([]model.ZoneRecor
 	return slices.Clone(z.records), nil
 }
 
+var writableTypes = []model.DNSRecordType{model.DNSTypeTXT, model.DNSTypeCNAME, model.DNSTypeMX, model.DNSTypeSRV}
+
 func check(zoneName string, records []model.ZoneRecord) error {
 	zn := norm(zoneName)
 	for _, r := range records {
@@ -150,16 +152,30 @@ func check(zoneName string, records []model.ZoneRecord) error {
 		if n != zn && !strings.HasSuffix(n, "."+zn) {
 			return model.Invalid("record", "is outside the zone")
 		}
-		if r.Type != model.DNSTypeTXT && r.Type != model.DNSTypeCNAME && r.Type != model.DNSTypeMX {
-			return model.Invalid("record", "type must be TXT, CNAME or MX")
+		if !slices.Contains(writableTypes, r.Type) {
+			return model.Invalid("record", "type must be TXT, CNAME, MX or SRV")
+		}
+		if r.Type == model.DNSTypeSRV {
+			if _, _, _, err := model.ParseSRVValue(r.Value); err != nil {
+				return err //nolint:wrapcheck // a model.ErrInvalid for the caller
+			}
 		}
 	}
 	return nil
 }
 
 func same(a, b model.ZoneRecord) bool {
-	return norm(a.Name) == norm(b.Name) && a.Type == b.Type && a.Value == b.Value &&
-		(a.Type != model.DNSTypeMX || a.Priority == b.Priority)
+	if norm(a.Name) != norm(b.Name) || a.Type != b.Type {
+		return false
+	}
+	switch a.Type {
+	case model.DNSTypeSRV:
+		return a.Priority == b.Priority && model.SameSRV(a.Value, b.Value)
+	case model.DNSTypeMX:
+		return a.Priority == b.Priority && a.Value == b.Value
+	default:
+		return a.Value == b.Value
+	}
 }
 
 // DeleteRecords implements ports.DNSZoneClient.

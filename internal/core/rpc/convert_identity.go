@@ -132,6 +132,7 @@ var recordTypes = map[model.DNSRecordType]corev1.DNSRecordType{
 	model.DNSTypeTXT:   corev1.DNSRecordType_DNS_RECORD_TYPE_TXT,
 	model.DNSTypeCNAME: corev1.DNSRecordType_DNS_RECORD_TYPE_CNAME,
 	model.DNSTypeMX:    corev1.DNSRecordType_DNS_RECORD_TYPE_MX,
+	model.DNSTypeSRV:   corev1.DNSRecordType_DNS_RECORD_TYPE_SRV,
 }
 
 var checkStatuses = map[model.DNSCheckStatus]corev1.DNSCheckStatus{

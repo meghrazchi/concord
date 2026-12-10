@@ -19,10 +19,10 @@
         "type": "object",
         "properties": {
           "purpose": {"type": "string", "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt or client_config."},
-          "type": {"type": "string", "description": "TXT, CNAME or MX."},
+          "type": {"type": "string", "description": "TXT, CNAME, MX or SRV."},
           "name": {"type": "string", "description": "Fully qualified record name."},
           "value": {"type": "string", "description": "Expected value."},
-          "priority": {"type": "integer", "description": "MX preference, 0 otherwise."},
+          "priority": {"type": "integer", "description": "MX or SRV priority, 0 otherwise."},
           "ttl": {"type": "integer", "description": "Suggested TTL in seconds."},
           "required": {"type": "boolean", "description": "Whether the domain needs it to become active."}
         }

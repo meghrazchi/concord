@@ -102,12 +102,12 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | TLS-RPT | `_smtp._tls.acme.com` | TXT | `v=TLSRPTv1; rua=mailto:tlsrpt+<token>@dmarc.concord.example` | recommended |
 | Tracking | `links.acme.com` | CNAME | `track.concord.example` (auto ACME TLS) | optional |
 | Client autoconfig | `autoconfig.acme.com`, `autodiscover.acme.com` | CNAME | `autoconfig.concord.example` (Thunderbird and Outlook set themselves up, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
-| Client discovery (not built yet) | `_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 465 smtp.concord.example`, `0 1 443 api.concord.example` (RFC 6186 / 8314 / 8620) | inbox (recommended) |
+| Client discovery | `_imaps._tcp`, `_pop3s._tcp`, `_submissions._tcp`, `_submission._tcp`, `_imap._tcp`, `_pop3._tcp`, `_autodiscover._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 995 pop.concord.example`, `0 1 465 smtp.concord.example`, `0 1 587 smtp.concord.example`, `0 0 0 .`, `0 0 0 .`, `0 1 443 autoconfig.concord.example` (RFC 6186 / 8314, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
 | BIMI | `default._bimi.acme.com` | TXT | `v=BIMI1; l=…; a=…` (requires DMARC enforcement) | optional |
 
 ### Mail-client autoconfig (as built)
 
-For a domain with inbound mail enabled (`PATCH /v1/domains/{id}/inbound`, [INBOX.md](./INBOX.md)) the DNS plan gains two optional CNAMEs, `autoconfig.<domain>` and `autodiscover.<domain>`, both to `CONCORD_DNS_AUTOCONFIG_HOST`. They are never required for activation and, like MX, are never published automatically by a provider apply. A domain without inbound mail has neither record.
+For a domain with inbound mail enabled (`PATCH /v1/domains/{id}/inbound`, [INBOX.md](./INBOX.md)) the DNS plan gains two optional CNAMEs, `autoconfig.<domain>` and `autodiscover.<domain>`, both to `CONCORD_DNS_AUTOCONFIG_HOST`, and the SRV records of [SRV records](#srv-records-for-mail-clients). They are never required for activation and, like MX, are never published automatically by a provider apply. A domain without inbound mail has none of these records.
 
 The hosts are served by the edge role of `concord-api` ([API.md §10](./API.md#10-public-edge-endpoints)), which asks the Mail Core for the domain's servers (`EdgeService.GetMailClientConfig`):
 
@@ -117,7 +117,27 @@ The hosts are served by the edge role of `concord-api` ([API.md §10](./API.md#1
 - **No oracle.** The answer is per domain, never per address: the address a client sends is checked only to belong to the host's domain and is otherwise ignored (Outlook's `LoginName` echoes it back, escaped). An unknown domain, one that is not verified or is suspended, and one without inbound mail all get the same `404`, as does an address of another domain.
 - **Input.** The edge reads at most 4 KiB of a POST body and parses it with `encoding/xml` (no entity expansion, no external fetch); anything else than an `Autodiscover` request with an `EMailAddress` is `400`.
 - **Certificates.** Each `autoconfig.<domain>` and `autodiscover.<domain>` needs a certificate, issued per host like MTA-STS ([OPERATIONS.md](./OPERATIONS.md#edge-certificates)): add both to `edge.hosts.clientConfig`.
-- **SRV records** (`_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp`, RFC 6186) are not built yet: the plan and the resolver port know no SRV type. Mail clients that do not use autoconfig still ask the user for the servers.
+
+#### SRV records for mail clients
+
+Clients that do not use autoconfig (Apple Mail, for one) look for the servers with SRV records (RFC 6186, with implicit TLS as RFC 8314 recommends). The plan of an inbox domain carries these seven, all purpose `client_config`, optional (never required for activation), priority 0:
+
+| Name | Weight | Port | Target |
+|---|---|---|---|
+| `_imaps._tcp.<domain>` | 1 | 993 | `CONCORD_DNS_IMAP_HOST` |
+| `_pop3s._tcp.<domain>` | 1 | 995 | `CONCORD_DNS_POP3_HOST` |
+| `_submissions._tcp.<domain>` | 1 | 465 | `CONCORD_DNS_SMTP_HOST` |
+| `_submission._tcp.<domain>` | 1 | 587 | `CONCORD_DNS_SMTP_HOST` |
+| `_imap._tcp.<domain>` | 0 | 0 | `.` |
+| `_pop3._tcp.<domain>` | 0 | 0 | `.` |
+| `_autodiscover._tcp.<domain>` | 1 | 443 | `CONCORD_DNS_AUTOCONFIG_HOST` |
+
+- **Why `_imap` and `_pop3` point at `.`.** The platform serves IMAP and POP3 only over TLS (993 and 995); ports 143 and 110 are closed. A target of `.` is the null target of RFC 2782: RFC 6186 section 4 uses it to say that the plain-text service is not offered, so a client that asks for `_imap._tcp` learns that at once and does not fall back to an unencrypted connection. Weight and port are 0 for such a record.
+- **No host, no record.** A service whose host setting is empty is left out, and so is its `.` record.
+- **Value format.** In the API (`records[].value` and `priority`), in the check results and in the provider drivers an SRV value is `"<weight> <port> <target>"`, for example `1 993 imap.concord.example`, and the priority is the `priority` field, as for MX. The type is `SRV` (`DNS_RECORD_TYPE_SRV`).
+- **Verification.** The record is verified when any SRV record at the name has the expected priority, weight, port and target; the target is compared without case and without the trailing dot. A record with another port or target, or a different priority or weight, is a mismatch with a fix instruction; none at all is missing. The drift loop re-checks them like every optional record: a changed or deleted SRV record updates the stored check but never degrades the domain.
+- **Providers.** SRV is never written by an apply (like MX it is optional and left to the customer), but the drivers read and write it. Hetzner writes SRV records. Cloudflare reads them but refuses to write or delete one (`400`, a validation error on `record`): its API cannot match an SRV record by content, so deleting ours would delete every SRV record at that name, the customer's own included. The in-memory driver writes them.
+- **Platform zone.** `deploy/dns/dnsconfig.js` publishes the same seven records for the platform's own mail domain (the apex for prod, `staging` for staging).
 
 ### Report addresses
 
@@ -162,6 +182,7 @@ Not built yet: Domain Connect, CNAME-delegated DKIM, provider auto-repair from t
 - SPF: parse, recursively count lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) to ≤ 10, and detect duplicate SPF records and `+all`.
 - DKIM: fetch through the CNAME, parse `p=`, confirm the key matches the active keypair, and verify a signed test message.
 - DMARC: parse the policy and alignment, confirm the `rua` authorization record exists for external report destinations (RFC 7489 §7.1).
+- SRV (mail-client discovery): any SRV record at the name with the planned priority, weight, port and target (case and trailing dot ignored); optional, so a difference never degrades the domain.
 - MTA-STS: the `_mta-sts` TXT must be `v=STSv1` with the `id` of the policy the edge serves now; a stale id is a mismatch (see [MTA-STS](#mta-sts-as-built)). Not built yet: an HTTPS fetch of the policy through the customer's CNAME.
 - FCrDNS for every egress IP: PTR → A must equal the IP, and the PTR must equal the KumoMTA EHLO name (checked every 30 min by `deliverability.yml`).
 

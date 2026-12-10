@@ -107,8 +107,8 @@ const (
 	DNSMX         DNSRecordPurpose = "mx"
 	DNSMTASTS     DNSRecordPurpose = "mta_sts"
 	DNSTLSRPT     DNSRecordPurpose = "tls_rpt"
-	// DNSClientConfig is the autoconfig and autodiscover CNAME of an inbox
-	// domain (docs/DNS.md "Mail-client autoconfig").
+	// DNSClientConfig is the autoconfig and autodiscover CNAMEs and the SRV
+	// discovery records of an inbox domain (docs/DNS.md "Mail-client autoconfig").
 	DNSClientConfig DNSRecordPurpose = "client_config"
 )
 
@@ -120,6 +120,9 @@ const (
 	DNSTypeTXT   DNSRecordType = "TXT"
 	DNSTypeCNAME DNSRecordType = "CNAME"
 	DNSTypeMX    DNSRecordType = "MX"
+	// DNSTypeSRV values are "<weight> <port> <target>" (FormatSRVValue); the
+	// priority is DNSRecord.Priority.
+	DNSTypeSRV DNSRecordType = "SRV"
 )
 
 // DNSRecord is one record a customer must publish.
@@ -130,9 +133,10 @@ type DNSRecord struct {
 	Type DNSRecordType
 	// Name is the FQDN owner name.
 	Name string
-	// Value is the expected value.
+	// Value is the expected value; for SRV "<weight> <port> <target>"
+	// (FormatSRVValue).
 	Value string
-	// Priority is the MX preference (0 for other types).
+	// Priority is the MX or SRV priority (0 for other types).
 	Priority uint16
 	// TTL is the suggested TTL in seconds.
 	TTL uint32

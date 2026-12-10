@@ -101,3 +101,64 @@ func RunDNSZoneClientSuite(t *testing.T, newZone ZoneFactory) {
 		assert.Empty(t, findRecords(recs, "evil-"+zone, model.DNSTypeTXT))
 	})
 }
+
+// RunDNSZoneClientSRVSuite runs the SRV part of the ports.DNSZoneClient
+// contract for drivers that write SRV records: values and priorities
+// round-trip (at the zone apex and below a sub-domain, with the null
+// target), a delete removes only the record it names (targets compared
+// without case or trailing dot), and a malformed value is model.ErrInvalid.
+func RunDNSZoneClientSRVSuite(t *testing.T, newZone ZoneFactory) {
+	t.Helper()
+
+	t.Run("SRVRoundTripsAndDeletesExactly", func(t *testing.T) {
+		t.Parallel()
+		client, zone := newZone(t)
+		ctx := t.Context()
+		imaps := "_imaps._tcp." + zone
+		below := "_imaps._tcp.mail." + zone
+		keep := model.ZoneRecord{Name: imaps, Type: model.DNSTypeSRV, Value: "1 993 imap2.platform.example", Priority: 10, TTL: 300}
+		drop := model.ZoneRecord{Name: imaps, Type: model.DNSTypeSRV, Value: "1 993 imap.platform.example", Priority: 0, TTL: 300}
+		require.NoError(t, client.AppendRecords(ctx, zone, []model.ZoneRecord{
+			keep, drop,
+			{Name: below, Type: model.DNSTypeSRV, Value: "1 993 imap.platform.example", TTL: 300},
+			{Name: "_imap._tcp." + zone, Type: model.DNSTypeSRV, Value: "0 0 .", TTL: 300},
+		}))
+
+		recs, err := client.GetRecords(ctx, zone)
+		require.NoError(t, err)
+		at := findRecords(recs, imaps, model.DNSTypeSRV)
+		require.Len(t, at, 2)
+		assert.ElementsMatch(t, []string{keep.Value, drop.Value}, values(at))
+		for _, rec := range at {
+			assert.Equal(t, map[string]uint16{keep.Value: 10, drop.Value: 0}[rec.Value], rec.Priority, rec.Value)
+		}
+		assert.Equal(t, []string{"1 993 imap.platform.example"}, values(findRecords(recs, below, model.DNSTypeSRV)))
+		assert.Equal(t, []string{"0 0 ."}, values(findRecords(recs, "_imap._tcp."+zone, model.DNSTypeSRV)), "the null target stays a dot")
+
+		wrongPriority := drop
+		wrongPriority.Priority = 5
+		require.NoError(t, client.DeleteRecords(ctx, zone, []model.ZoneRecord{wrongPriority}))
+		recs, err = client.GetRecords(ctx, zone)
+		require.NoError(t, err)
+		assert.Len(t, findRecords(recs, imaps, model.DNSTypeSRV), 2, "another priority is another record")
+
+		shouting := drop
+		shouting.Value = "1 993 IMAP.Platform.Example."
+		require.NoError(t, client.DeleteRecords(ctx, zone, []model.ZoneRecord{shouting}))
+		recs, err = client.GetRecords(ctx, zone)
+		require.NoError(t, err)
+		assert.Equal(t, []string{keep.Value}, values(findRecords(recs, imaps, model.DNSTypeSRV)), "only the named record is deleted")
+		assert.Len(t, findRecords(recs, below, model.DNSTypeSRV), 1)
+	})
+
+	t.Run("SRVRejectsMalformedValues", func(t *testing.T) {
+		t.Parallel()
+		client, zone := newZone(t)
+		for _, value := range []string{"", "993 imap.platform.example", "1 99999 imap.platform.example", "x 993 imap.platform.example", "1 993 a b"} {
+			err := client.AppendRecords(t.Context(), zone, []model.ZoneRecord{
+				{Name: "_imaps._tcp." + zone, Type: model.DNSTypeSRV, Value: value, TTL: 300},
+			})
+			require.ErrorIs(t, err, model.ErrInvalid, value)
+		}
+	})
+}

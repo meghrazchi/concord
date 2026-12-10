@@ -528,7 +528,7 @@
                   },
                   "type": {
                     "type": "string",
-                    "description": "TXT, CNAME or MX."
+                    "description": "TXT, CNAME, MX or SRV."
                   },
                   "name": {
                     "type": "string",
@@ -550,7 +550,7 @@
                   },
                   "priority": {
                     "type": "integer",
-                    "description": "MX preference (0 otherwise)."
+                    "description": "MX or SRV priority, 0 otherwise."
                   },
                   "ttl": {
                     "type": "integer",
@@ -665,7 +665,7 @@
               },
               "type": {
                 "type": "string",
-                "description": "TXT, CNAME or MX."
+                "description": "TXT, CNAME, MX or SRV."
               },
               "name": {
                 "type": "string",
@@ -677,7 +677,7 @@
               },
               "priority": {
                 "type": "integer",
-                "description": "MX preference, 0 otherwise."
+                "description": "MX or SRV priority, 0 otherwise."
               },
               "ttl": {
                 "type": "integer",
@@ -792,7 +792,7 @@
               },
               "type": {
                 "type": "string",
-                "description": "TXT, CNAME or MX."
+                "description": "TXT, CNAME, MX or SRV."
               },
               "name": {
                 "type": "string",
@@ -804,7 +804,7 @@
               },
               "priority": {
                 "type": "integer",
-                "description": "MX preference, 0 otherwise."
+                "description": "MX or SRV priority, 0 otherwise."
               },
               "ttl": {
                 "type": "integer",

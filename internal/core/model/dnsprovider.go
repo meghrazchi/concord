@@ -206,17 +206,18 @@ type ZoneRecord struct {
 	// ones Concord writes).
 	Type DNSRecordType
 	// Value is the TXT text, the CNAME or MX target (without trailing dot),
-	// or the provider's presentation of other types.
+	// "<weight> <port> <target>" for SRV (FormatSRVValue), or the
+	// provider's presentation of other types.
 	Value string
-	// Priority is the MX preference (0 for other types).
+	// Priority is the MX or SRV preference (0 for other types).
 	Priority uint16
 	// TTL is the record TTL in seconds.
 	TTL uint32
 }
 
 // Same reports whether r and o are the same record: name and type, the
-// value (CNAME and MX targets and names compared without case and trailing
-// dot) and, for MX, the priority. TTLs are ignored.
+// value (CNAME, MX and SRV targets and names compared without case and
+// trailing dot) and, for MX and SRV, the priority. TTLs are ignored.
 func (r ZoneRecord) Same(other ZoneRecord) bool {
 	host := func(v string) string { return strings.ToLower(strings.TrimSuffix(v, ".")) }
 	if host(r.Name) != host(other.Name) || r.Type != other.Type {
@@ -227,6 +228,8 @@ func (r ZoneRecord) Same(other ZoneRecord) bool {
 		return host(r.Value) == host(other.Value)
 	case DNSTypeMX:
 		return host(r.Value) == host(other.Value) && r.Priority == other.Priority
+	case DNSTypeSRV:
+		return SameSRV(r.Value, other.Value) && r.Priority == other.Priority
 	default:
 		return r.Value == other.Value
 	}

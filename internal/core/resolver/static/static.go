@@ -25,6 +25,7 @@ type Resolver struct {
 	txt     map[string][]string
 	mx      map[string][]model.MX
 	cname   map[string]string
+	srv     map[string][]model.SRV
 	ips     map[string][]netip.Addr
 	errs    map[string]error
 	lookups int
@@ -41,6 +42,7 @@ func New() *Resolver {
 		txt:   map[string][]string{},
 		mx:    map[string][]model.MX{},
 		cname: map[string]string{},
+		srv:   map[string][]model.SRV{},
 		ips:   map[string][]netip.Addr{},
 		errs:  map[string]error{},
 	}
@@ -68,6 +70,17 @@ func (r *Resolver) SetMX(name string, records ...model.MX) {
 		return
 	}
 	r.mx[key(name)] = slices.Clone(records)
+}
+
+// SetSRV replaces the SRV records at name (no records removes them).
+func (r *Resolver) SetSRV(name string, records ...model.SRV) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(records) == 0 {
+		delete(r.srv, key(name))
+		return
+	}
+	r.srv[key(name)] = slices.Clone(records)
 }
 
 // SetCNAME sets the CNAME target of name (an empty target removes it).
@@ -174,6 +187,26 @@ func (r *Resolver) LookupCNAME(ctx context.Context, name string) (string, error)
 		return "", model.ErrNotFound
 	}
 	return strings.TrimSuffix(v, "."), nil
+}
+
+// LookupSRV implements ports.Resolver. Records are sorted by priority.
+func (r *Resolver) LookupSRV(ctx context.Context, name string) ([]model.SRV, error) {
+	k, err := r.begin(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	v, ok := r.srv[k]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	out := slices.Clone(v)
+	slices.SortStableFunc(out, func(a, b model.SRV) int { return int(a.Priority) - int(b.Priority) })
+	for i := range out {
+		out[i].Target = model.NormalizeSRVTarget(out[i].Target)
+	}
+	return out, nil
 }
 
 // LookupIP implements ports.HostResolver.

@@ -55,6 +55,14 @@ func TestContractOverFakeLibdnsProvider(t *testing.T) {
 	})
 }
 
+func TestSRVContractOverFakeLibdnsProvider(t *testing.T) {
+	t.Parallel()
+	porttest.RunDNSZoneClientSRVSuite(t, func(t *testing.T) (ports.DNSZoneClient, string) {
+		t.Helper()
+		return openFake(t, newFakeProvider()), fmt.Sprintf("srvzone%d.example", seq.Add(1))
+	})
+}
+
 func TestContractOverFakeCloudflareAPI(t *testing.T) {
 	t.Parallel()
 	porttest.RunDNSZoneClientSuite(t, func(t *testing.T) (ports.DNSZoneClient, string) {
