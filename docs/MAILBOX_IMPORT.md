@@ -2,13 +2,14 @@
 
 > Reference: [INBOX.md §8](./INBOX.md#8-migration-from-another-provider) · Related: [INBOX.md §3 (app passwords)](./INBOX.md#app-passwords) · [COMPLIANCE.md](./COMPLIANCE.md)
 
-`concordctl mailbox import` copies a mailbox from Google Workspace, Microsoft 365 or any IMAP server into a Concord mailbox over IMAP. It keeps folders, read/starred/answered/draft flags and the original received dates. It can be stopped and started again at any point, and it keeps below the limits you give it.
+`concordctl mailbox import` copies a mailbox from Google Workspace, Microsoft 365 or any IMAP server into a Concord mailbox over IMAP. It keeps folders, read/starred/answered/draft flags and the original received dates. It scans every message for malware before it copies it, can be stopped and started again at any point, and keeps below the limits you give it.
 
 ## What you need
 
 1. The Concord mailbox exists, its domain has inbound mail enabled, and you have created an **app password** for it ([INBOX.md §3](./INBOX.md#app-passwords)). The importer signs in to Concord with the mailbox address and that app password. Revoke it when the move is done.
 2. The source account can use IMAP, with a password the importer can send (see the notes for Google and Microsoft below). OAuth (XOAUTH2) is not supported on the source side: the source needs an app password, or an account password where IMAP allows one.
 3. Both servers are reached over TLS (port 993). The importer refuses plaintext. For a test against a local server only, `--insecure-dev` allows plaintext to `localhost`, `127.0.0.1` or `::1` and to nothing else.
+4. The Mail Core is reachable over https (`--core-url` or `CONCORD_CORE_URL`). The importer sends each message there to be scanned for malware, signing in with the same mailbox app password ([Virus scan](#virus-scan)).
 
 ## Run it
 
@@ -17,12 +18,13 @@ Put each password where only you can read it, then run a dry run first:
 ```bash
 export CONCORD_IMPORT_SOURCE_PASSWORD='the source app password'
 export CONCORD_IMPORT_DEST_PASSWORD='the Concord app password'
+export CONCORD_CORE_URL='https://core.concord.example'
 
 concordctl mailbox import --dry-run \
   --source-host imap.gmail.com --source-user ana@old.example.org
 ```
 
-The dry run connects to the source only. It lists every folder with where it will go, how many messages are left to copy, and which messages are over the size limit.
+The dry run connects to the source only (it needs neither the Concord password nor the Mail Core, and scans nothing). It lists every folder with where it will go, how many messages are left to copy (each of them will be scanned first), and which messages are over the size limit.
 
 Then the real run:
 
@@ -38,6 +40,8 @@ Passwords are never accepted on the command line. For each account the importer 
 | :--- | :--- | :--- |
 | `--source-host`, `--source-user` | required | Source IMAP server (`host` or `host:port`, port 993 by default) and account |
 | `--dest-host`, `--dest-user` | required unless `--dry-run` | Concord IMAP server and mailbox address |
+| `--core-url` | `CONCORD_CORE_URL` | Mail Core that scans the mail (https); required unless `--dry-run` or `--allow-unscanned` |
+| `--allow-unscanned` | off | Copy a message the scan could not check, and list it in the report ([Virus scan](#virus-scan)) |
 | `--state` | `<user config dir>/concord/mailbox-import-state.json` | Resume state (mode 0600) |
 | `--rate` | 5 | Messages per second; 0 is unlimited |
 | `--max-bytes-per-sec` | 0 (unlimited) | Bytes per second |
@@ -45,7 +49,7 @@ Passwords are never accepted on the command line. For each account the importer 
 | `--gmail-labels` | `primary` | `primary` imports a message once; `copy` imports it into every label folder |
 | `--restart` | off | Forget the saved progress of this source and start over |
 | `--dry-run` | off | List folders and counts, copy nothing |
-| `--insecure-dev` | off | Plaintext to localhost only |
+| `--insecure-dev` | off | Plaintext to localhost only (IMAP, and an http `--core-url`) |
 
 One import runs at a time per mailbox (messages are copied one after another); there is no concurrency setting. Press Ctrl-C to stop: the run ends, the state is saved, and the report is printed.
 
@@ -93,25 +97,35 @@ Folders that cannot be selected (`\Noselect`) are skipped and listed in the repo
 - Microsoft throttles with `NO ... throttled` or `BYE`; the importer treats both as "wait and retry". Keep `--rate` low (1 to 2) for large mailboxes.
 - Microsoft sends no SPECIAL-USE attributes, so the folder names above are what is matched. Localized folder names that are not in the table are imported under their own name.
 
-## Mail the importer does not scan
+## Virus scan
 
-Imported mail is appended straight into the mailbox over IMAP. It does **not** pass the inbound pipeline ([INBOX.md §4](./INBOX.md#4-inbound-pipeline)): no SPF/DKIM/DMARC evaluation, no ClamAV scan and no spam scoring, and none of the messages are indexed by the hook for search. That is deliberate (the mail is old, already delivered, and the original provider's verdicts are not available) but it means a malicious attachment that already sat in the old mailbox arrives in the new one. The Mail Core has no RPC through which the importer could ask for a scan, and bypassing the policy by calling the scanner directly is not allowed, so scanning imported mail is a [follow-up](./INBOX.md#importing-a-mailbox): until it exists, only import mailboxes you already trust.
+Imported mail is appended straight into the mailbox over IMAP, so it does not pass the inbound pipeline ([INBOX.md §4](./INBOX.md#4-inbound-pipeline)): there is no SPF/DKIM/DMARC evaluation or spam scoring, and the mail is not indexed for search by the hook. It does get a malware scan. Before it appends a message, the importer sends it to the Mail Core (`MailScanService.ScanMessage`), which scans it with the same ClamAV the core uses for attachments on the send path. The importer never talks to ClamAV itself.
+
+- **Clean**: the message is appended.
+- **Infected**: the message is **not** appended and is never retried. The report lists the folder, the UID and the signature name, and the state file records the same, so the next run does not scan it again. The message stays in the old mailbox; deal with it there. It does not make the run fail (exit code 0 when nothing else failed).
+- **Scan unavailable** (the core or ClamAV cannot be reached, the core is a version without the scan, or it refuses the app password): the importer **fails closed**. It stops before copying that message, prints `virus scan unavailable` with the reason, saves its state and exits with code 1. Run it again when the scan works; it continues from the same message. A scan the core rate-limits is retried after a pause, like the old server's throttling.
+- **`--allow-unscanned`** accepts the risk: a message the scan could not check is copied anyway. The report then marks each one (`UNSCANNED, copied anyway: UID n`) and ends with a `WARNING` line with the count. With no core URL at all, this flag copies everything unscanned and the importer says so. An infected verdict still skips the message.
+- **Limits.** The core scans up to 25 MiB per message (the same cap as the import), and allows each mailbox 600 scans per minute and each organization 3000 (`CONCORD_IMPORT_SCAN_MAILBOX_PER_MINUTE`, `CONCORD_IMPORT_SCAN_ORG_PER_MINUTE`); the default `--rate` of 5 messages per second stays far below. The core counts outcomes (`concord_mail_scan_total`) and writes an audit event `mailbox.import_infected` for each infected finding, never the message or its subject. The mailbox app password is sent to the core, which is why the core URL must be https.
+
+What the scan does not do: it does not judge spam or phishing, and it cannot see inside what ClamAV does not unpack. Mail from a source you do not trust is still better left behind.
 
 ## Reading the report
 
 ```text
 Import report
-  INBOX -> INBOX: 1200 copied, 0 duplicates, 1 too large, 0 failed
+  INBOX -> INBOX: 1200 copied, 0 duplicates, 1 too large, 1 infected, 0 failed
     too large: UID 311 (31.2 MiB)
-  [Gmail]/Sent Mail -> Sent: 340 copied, 0 duplicates, 0 too large, 2 failed
+    INFECTED, not copied: UID 502 (Win.Test.EICAR_HDB-1)
+  [Gmail]/Sent Mail -> Sent: 340 copied, 0 duplicates, 0 too large, 0 infected, 2 failed
     failed: UID 17: append: NO [OVERQUOTA] ...
-Total: 1540 copied (2.1 GiB), 0 skipped as duplicates, 1 too large, 2 failed
+Total: 1540 copied (2.1 GiB), 0 skipped as duplicates, 1 too large, 1 infected (not copied), 2 failed
 ```
 
 - **copied**: appended to the Concord mailbox.
 - **duplicates**: already in the destination (after a UIDVALIDITY change or a crash) or already imported from another Gmail label.
 - **too large**: above `--max-message-bytes`; skipped, not retried. Move these by hand.
-- **failed**: could not be copied; they are retried at the next run. The exit code is 1 if anything failed, or the run stopped early; skipped and duplicate messages are not failures.
+- **infected**: the malware scan found a threat; skipped, not retried ([Virus scan](#virus-scan)).
+- **failed**: could not be copied; they are retried at the next run. The exit code is 1 if anything failed, or the run stopped early; skipped (too large, infected) and duplicate messages are not failures.
 
 ## Troubleshooting
 
@@ -122,3 +136,5 @@ Total: 1540 copied (2.1 GiB), 0 skipped as duplicates, 1 too large, 2 failed
 | `[OVERQUOTA]` on append | The Concord mailbox quota is full; raise it ([INBOX.md §2](./INBOX.md#2-mailboxes-and-aliases)) and run again |
 | The run stops with "wait interrupted" or a throttling error | The source kept throttling; run again later with a lower `--rate` |
 | `unsupported state version` | The state file was written by a newer concordctl |
+| `virus scan unavailable` | The core or ClamAV is down, `--core-url` is wrong, the core is too old to scan, or the app password is refused; fix it and run again, or pass `--allow-unscanned` |
+| `CONCORD_CORE_URL ... must be the Mail Core's http(s) URL` / `must be https` | Give the core's https URL; `--insecure-dev` allows http to localhost only |
