@@ -1812,6 +1812,17 @@ components:
             The mailbox the mail is delivered to ("mbx_..."), set for
              RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
              indexes the message for search under it.
+        aliasMailboxIds:
+          type: array
+          items:
+            type: string
+          title: alias_mailbox_ids
+          description: |-
+            The active mailboxes ("mbx_...") of the organization an alias delivers
+             to, set for RECIPIENT_KIND_ALIAS (at most 20, no duplicates); empty for
+             the other kinds and for an alias none of whose targets is an active
+             mailbox. concord-inbox indexes the message for search under each of
+             them, as it does for a direct delivery.
       title: ResolveRecipientResponse
       additionalProperties: false
       description: ResolveRecipientResponse says where the address delivers to.

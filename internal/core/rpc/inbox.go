@@ -445,6 +445,9 @@ func (h *InboxHandler) ResolveRecipient(ctx context.Context, req *connect.Reques
 	out := &corev1.ResolveRecipientResponse{
 		Kind: recipientKinds[res.Kind], OrgId: string(res.OrgID), DomainId: string(res.DomainID), MailboxId: string(res.MailboxID),
 	}
+	for _, id := range res.AliasMailboxIDs {
+		out.AliasMailboxIds = append(out.AliasMailboxIds, string(id))
+	}
 	if res.Route != nil {
 		out.Route = &corev1.RouteTarget{
 			RouteId: string(res.Route.ID), WebhookUrl: res.Route.WebhookURL, SigningSecret: res.Route.Secret,

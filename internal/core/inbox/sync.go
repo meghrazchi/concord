@@ -170,6 +170,14 @@ type Resolution struct {
 	// MailboxID is the mailbox of a RecipientMailbox (the base mailbox of
 	// a subaddress); empty for the other kinds.
 	MailboxID model.MailboxID
+	// AliasMailboxIDs are the active mailboxes of the organization a
+	// RecipientAlias delivers to, in target order without duplicates: the
+	// alias's targets that are active mailboxes of an inbound-enabled
+	// domain, which is what the mail server delivers to (the reconciler
+	// makes only those the members of the alias's list). Empty for the
+	// other kinds, and for a catch-all alias none of whose targets can
+	// receive: nothing is delivered then.
+	AliasMailboxIDs []model.MailboxID
 	// Route is set for RecipientRoute.
 	Route *RouteTarget
 }
@@ -224,10 +232,10 @@ func parseRecipient(raw string) (local, dom string, ok bool) {
 // resolveLocal resolves a local part of an inbound-enabled domain.
 func (s *Service) resolveLocal(ctx context.Context, domain model.Domain, local string) (Resolution, error) {
 	found := Resolution{OrgID: domain.OrgID, DomainID: domain.ID}
-	kind, mailboxID, err := s.exact(ctx, domain, local)
+	kind, mailboxID, alias, err := s.exact(ctx, domain, local)
 	if err != nil || kind != RecipientUnknown {
 		found.Kind, found.MailboxID = kind, mailboxID
-		return found, err
+		return s.withAliasMailboxes(ctx, found, alias, err)
 	}
 	route, err := s.route(ctx, domain, local)
 	if err != nil {
@@ -238,16 +246,16 @@ func (s *Service) resolveLocal(ctx context.Context, domain model.Domain, local s
 		return found, nil
 	}
 	if base, _, sub := strings.Cut(local, "+"); sub && base != "" {
-		if kind, mailboxID, err = s.exact(ctx, domain, strings.TrimSuffix(base, ".")); err != nil || kind != RecipientUnknown {
+		if kind, mailboxID, alias, err = s.exact(ctx, domain, strings.TrimSuffix(base, ".")); err != nil || kind != RecipientUnknown {
 			found.Kind, found.MailboxID = kind, mailboxID
-			return found, err
+			return s.withAliasMailboxes(ctx, found, alias, err)
 		}
 	}
-	_, err = s.d.Inbox.GetAliasByLocalPart(ctx, domain.OrgID, domain.ID, model.CatchAllLocalPart)
+	catchAll, err := s.d.Inbox.GetAliasByLocalPart(ctx, domain.OrgID, domain.ID, model.CatchAllLocalPart)
 	switch {
 	case err == nil:
 		found.Kind = RecipientAlias
-		return found, nil
+		return s.withAliasMailboxes(ctx, found, &catchAll, nil)
 	case errors.Is(err, model.ErrNotFound):
 		return Resolution{}, nil
 	default:
@@ -256,26 +264,97 @@ func (s *Service) resolveLocal(ctx context.Context, domain model.Domain, local s
 }
 
 // exact resolves a local part to an active mailbox (returned with its ID)
-// or an alias.
-func (s *Service) exact(ctx context.Context, d model.Domain, local string) (RecipientKind, model.MailboxID, error) {
+// or an alias (returned with it).
+func (s *Service) exact(ctx context.Context, d model.Domain, local string) (RecipientKind, model.MailboxID, *model.Alias, error) {
 	m, err := s.d.Inbox.GetMailboxByLocalPart(ctx, d.OrgID, d.ID, local)
 	switch {
 	case err == nil && m.Active:
-		return RecipientMailbox, m.ID, nil
+		return RecipientMailbox, m.ID, nil, nil
 	case err == nil:
-		return RecipientUnknown, "", nil // an inactive mailbox receives nothing
+		return RecipientUnknown, "", nil, nil // an inactive mailbox receives nothing
 	case !errors.Is(err, model.ErrNotFound):
-		return RecipientUnknown, "", fmt.Errorf("inbox: resolve: %w", err)
+		return RecipientUnknown, "", nil, fmt.Errorf("inbox: resolve: %w", err)
 	}
-	_, err = s.d.Inbox.GetAliasByLocalPart(ctx, d.OrgID, d.ID, local)
+	alias, err := s.d.Inbox.GetAliasByLocalPart(ctx, d.OrgID, d.ID, local)
 	switch {
 	case err == nil:
-		return RecipientAlias, "", nil
+		return RecipientAlias, "", &alias, nil
 	case errors.Is(err, model.ErrNotFound):
-		return RecipientUnknown, "", nil
+		return RecipientUnknown, "", nil, nil
 	default:
-		return RecipientUnknown, "", fmt.Errorf("inbox: resolve: %w", err)
+		return RecipientUnknown, "", nil, fmt.Errorf("inbox: resolve: %w", err)
 	}
+}
+
+// withAliasMailboxes adds the target mailboxes of alias to a resolution; a
+// resolution without an alias, or after an error, passes through.
+func (s *Service) withAliasMailboxes(ctx context.Context, found Resolution, alias *model.Alias, err error) (Resolution, error) {
+	if err != nil || alias == nil {
+		return found, err
+	}
+	ids, err := s.aliasMailboxes(ctx, found.OrgID, alias)
+	if err != nil {
+		return Resolution{}, err
+	}
+	found.AliasMailboxIDs = ids
+	return found, nil
+}
+
+// aliasMailboxes returns the IDs of the active mailboxes among the targets
+// of alias that sit on an inbound-enabled domain of orgID. Targets are
+// addresses of mailboxes of the organization (model.Alias), so nothing
+// outside orgID is ever read.
+func (s *Service) aliasMailboxes(ctx context.Context, orgID model.OrgID, alias *model.Alias) ([]model.MailboxID, error) {
+	var ids []model.MailboxID
+	inboundByDomain := map[string]*model.Domain{} // nil: no inbound mail
+	for _, target := range alias.Targets {
+		local, targetDomain, ok := model.SplitAddress(target)
+		if !ok {
+			continue
+		}
+		domain, seen := inboundByDomain[targetDomain]
+		if !seen {
+			var err error
+			if domain, err = s.inboundDomain(ctx, orgID, targetDomain); err != nil {
+				return nil, err
+			}
+			inboundByDomain[targetDomain] = domain
+		}
+		if domain == nil {
+			continue
+		}
+		m, err := s.d.Inbox.GetMailboxByLocalPart(ctx, orgID, domain.ID, local)
+		switch {
+		case errors.Is(err, model.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("inbox: resolve alias target: %w", err)
+		}
+		if m.Active && !slices.Contains(ids, m.ID) {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids, nil
+}
+
+// inboundDomain returns orgID's domain called name when it has inbound mail
+// enabled, and nil when it does not exist or has none.
+func (s *Service) inboundDomain(ctx context.Context, orgID model.OrgID, name string) (*model.Domain, error) {
+	domain, err := s.d.Domains.GetDomainByName(ctx, orgID, name)
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, nil //nolint:nilnil // no such domain: its targets receive nothing
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inbox: resolve alias target: %w", err)
+	}
+	settings, err := s.d.Inbox.GetInboundSettings(ctx, orgID, domain.ID)
+	if errors.Is(err, model.ErrNotFound) || (err == nil && !settings.Enabled) {
+		return nil, nil //nolint:nilnil // no inbound mail: its targets receive nothing
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inbox: resolve alias target: %w", err)
+	}
+	return &domain, nil
 }
 
 // route returns the most specific route of the domain matching local, with
