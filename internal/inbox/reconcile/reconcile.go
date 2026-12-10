@@ -290,11 +290,19 @@ func (r *Reconciler) deletes(ctx context.Context, want desired, haveBy map[mails
 	return failed
 }
 
-// removePrincipal deletes a principal that is no longer wanted. The account
-// of a mailbox is the durable record that its documents may still be
-// indexed: it is deleted only once they are erased, so a failed erase is
-// retried by the next pass.
+// removePrincipal deletes a principal that is no longer wanted. A mailbox's
+// account first becomes a tombstone (no login, secrets or addresses, so it
+// can neither be logged into nor receive mail), then its documents are
+// erased from the search index, and only then is it deleted. The tombstone
+// is the durable record that an erase is owed: while an erase fails it stays,
+// inert, and the next pass retries.
 func (r *Reconciler) removePrincipal(ctx context.Context, principal *mailstore.Principal) error {
+	if principal.Kind == mailstore.KindAccount && !principal.PendingErase {
+		err := r.store.Update(ctx, tombstone(principal))
+		if err != nil && !errors.Is(err, mailstore.ErrNotFound) {
+			return fmt.Errorf("tombstone account: %w", err)
+		}
+	}
 	if err := r.eraseSearch(ctx, principal); err != nil {
 		return err
 	}
@@ -303,6 +311,15 @@ func (r *Reconciler) removePrincipal(ctx context.Context, principal *mailstore.P
 		return nil
 	}
 	return fmt.Errorf("delete principal: %w", err)
+}
+
+// tombstone is the inert form of a deleted mailbox's account: it keeps its
+// reference and organization (which the erase needs) and nothing else.
+func tombstone(account *mailstore.Principal) mailstore.Principal {
+	return mailstore.Principal{
+		Kind: mailstore.KindAccount, Name: account.Name, Ref: account.Ref, OrgID: account.OrgID,
+		QuotaBytes: account.QuotaBytes, PendingErase: true,
+	}
 }
 
 // eraseSearch erases the documents of a mailbox account that is being

@@ -50,6 +50,28 @@ func TestAccountOrganizationRidesInTheDescription(t *testing.T) {
 	}
 }
 
+func TestTombstoneIsMarkedInTheDescription(t *testing.T) {
+	t.Parallel()
+	fake, srv := newFake(t)
+	store := newStore(t, srv, "admin")
+	tomb := mailstore.Principal{Kind: mailstore.KindAccount, Name: "ana@example.com", Ref: "mbx_1", OrgID: "org_1", PendingErase: true}
+	require.NoError(t, store.Create(t.Context(), tomb))
+	fake.mu.Lock()
+	sent := fake.principals["ana@example.com"]
+	fake.mu.Unlock()
+	assert.Equal(t, "concord-managed:mbx_1 org=org_1 pending-erase", sent["description"])
+	assert.Empty(t, sent["secrets"])
+	assert.Empty(t, sent["emails"])
+
+	listed, err := store.List(t.Context())
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.True(t, listed[0].PendingErase)
+	assert.Equal(t, "mbx_1", listed[0].Ref)
+	assert.Equal(t, "org_1", listed[0].OrgID)
+	assert.False(t, listed[0].Login)
+}
+
 func TestAccountSecretsOnTheWire(t *testing.T) {
 	t.Parallel()
 	fake, srv := newFake(t)
