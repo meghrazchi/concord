@@ -112,7 +112,7 @@ Parsing is bounded (nesting depth, part count, header and decoded sizes); a mess
 - Secrets in OpenBao: `concord/shared/service-tokens` keys `inbox` (both roles and the core) and `reports` (the hook), `concord/shared/stalwart` keys `hook_secret` (the hook and Stalwart) and `admin_secret` (the reconciler and Stalwart). The hook accepts calls only from the mail nodes' subnet, where Stalwart runs with hostNetwork; the reconciler reaches Stalwart's management API there on 8443.
 - The chart is in the app-of-apps and is enabled together with Stalwart (`enabled.concord-inbox` needs `enabled.stalwart`, and the app-of-apps refuses the reverse), since the reconciler has nothing to reconcile without it: today in dev only. ClamAV (`deploy/charts/clamav`) is enabled everywhere, for the core's attachment scanning too.
 - Attachments: the cluster runs with `CONCORD_INBOX_ATTACHMENTS=none`, so route events carry attachment metadata without download URLs. The URLs are pre-signed for `CONCORD_INBOX_S3_ENDPOINT`, and the receivers are on the internet, so prod refuses an endpoint inside the cluster or a private network; s3 attachments need a public download host first.
-- Not built yet: Stalwart in staging and production (it is deployed in dev; see below), a public attachment download host, webmail, an Apple `.mobileconfig` profile, shared mailboxes, per-mailbox retention and the deletion grace period.
+- Not built yet: Stalwart in staging and production (it is deployed in dev; see below), a public attachment download host, the webmail PWA (the JMAP proxy is built, [§6](#the-jmap-proxy)), an Apple `.mobileconfig` profile, shared mailboxes, per-mailbox retention and the deletion grace period.
 
 ### Stalwart in the cluster
 
@@ -130,10 +130,36 @@ Parsing is bounded (nesting depth, part count, header and decoded sizes); a mess
 ## 6. Webmail
 
 - React PWA served from `app.concord.example`; installable; works offline for reading cached mail and queuing drafts.
-- Talks JMAP through `concord-api`, which checks the session and the user's mailbox rights on every request.
+- Talks JMAP through `concord-api`, which checks the session and the user's mailbox rights on every request ([the proxy](#the-jmap-proxy)).
 - Message HTML is sanitized (allowlist) and rendered in a sandboxed iframe with no script execution. Remote images are blocked until the user allows them, and then loaded through the image proxy so the sender never sees the user's IP address.
 - Warnings are shown for lookalike domains, display-name impersonation of people in the organization, failed DMARC, and `Reply-To` on a different domain.
 - "Report spam" and "Not spam" train the mailbox's filter.
+
+### The JMAP proxy
+
+`concord-api` serves the proxy that the webmail (and any JMAP client) uses; it is built, the PWA is not. It is off unless `CONCORD_WEBMAIL_STALWART_URL` is set. The Mail Core stays the only authority: the proxy holds no mailbox state and decides nobody's rights (ADR-013).
+
+| Endpoint | Behaviour |
+| :--- | :--- |
+| `GET /jmap/session` | The JMAP session of the signed-in mailbox (RFC 8620 section 2). Stalwart's session is rewritten: only the mailbox's own account (shared and group accounts are hidden until shared mailboxes are built), only the `core`, `mail` and `submission` capabilities, `apiUrl` and `downloadUrl` on this API host, and `maxCallsInRequest` and `maxSizeRequest` lowered to the proxy's. Stalwart's address never reaches the client. `GET /.well-known/jmap` redirects to it |
+| `POST /jmap/api` | A JMAP request, forwarded to Stalwart as the mailbox (below) |
+| `GET /jmap/download/{accountId}/{blobId}/{name}` | A blob of the mailbox, always as `Content-Disposition: attachment` and `application/octet-stream` with `nosniff`, whatever type the sender claimed, so mail content is never served as a page on the API origin. At most 64 MiB (Stalwart must send a length) |
+| `POST /jmap/upload/{accountId}`, `GET /jmap/eventsource` | Answer `501`. Upload (so attachments of new drafts) and push are not built; clients poll `/changes` |
+
+**Sign-in.** HTTP Basic with the mailbox address and one of its app passwords ([§3](#app-passwords)). The proxy asks the core, with the same mailbox bearer token `concord-smtp` uses (`CredentialService.AuthenticateMailbox`), whether that is an active mailbox's app password; the core's answer is the only thing that opens a mailbox. The principal it gets back is a mailbox principal, which every other core RPC refuses, so the same credential cannot reach the REST API. Revoking an app password stops it at the next core check: the proxy remembers a verified sign-in for 30 seconds (`WebmailOptions.AuthTTL`) so a polling client does not cost a password hash per request, so the delay is at most 30 seconds. The address is checked for shape before anything else (`a-z`, `0-9`, `.`, `_`, `+`, `-`, one `@`), so the master-user login `<address>%<master user>` cannot be bent by a `%` in the user name. A client address may have 30 password checks in a burst, then one every two seconds (`429`). A console session bound to a mailbox the user owns (so the webmail PWA need not hold an app password) needs a core RPC that does not exist yet: it is the follow-up that the PWA depends on.
+
+**Acting as the mailbox.** The proxy logs in to Stalwart as `<address>%<master user>` with the master secret (`CONCORD_WEBMAIL_MASTER_USER`, `CONCORD_WEBMAIL_MASTER_SECRET`): a master user of its own, not the one of `concord-inbox`, so each can be rotated and revoked alone. The master credentials can open any account, so the proxy never forwards what it has not checked (`internal/webmail`, one place, fuzzed):
+
+- only the account ID the session of the signed-in mailbox names may appear, as `accountId` of every call (and `fromAccountId` of `Email/copy`); another mailbox, another tenant's mailbox, a shared account, a missing or empty ID and back-references to account IDs (`#accountId`) are refused with `403 UNAUTHORIZED_SCOPE`;
+- the request is rebuilt from what was checked rather than relayed byte for byte, so a body with a repeated key (`"accountId":"x","accountId":"y"`) that Go and Stalwart might read differently reaches Stalwart with one reading;
+- at most 16 method calls and 256 KiB per request (`400` and `413`), an allowlist of capabilities (`core`, `mail`, `submission`) and of methods (`Core/echo`, `Blob/get`, `Mailbox/*`, `Thread/*`, `Email/*`, `SearchSnippet/get`, `Identity/get` and `/changes`, `EmailSubmission/*`); Sieve, `Identity/set` (identities come from the mailbox and its aliases), vacation responses and Stalwart extensions are refused until they are built;
+- 30 seconds per call to Stalwart, 16 MiB per response, 20 requests a second per mailbox (burst 60, `429`) next to the per-address limit of the API.
+
+Errors are `problem+json` as everywhere ([API.md](./API.md#errors)); an upstream failure is a generic `502 UNAVAILABLE` that names no host, and logs carry the route, status, request ID and a fixed cause code, never an address, a password, a body or Stalwart's text.
+
+**Sending.** The proxy does not send and does not need to. `EmailSubmission/set` makes Stalwart queue the message, and Stalwart delivers nothing itself: every non-local message goes to `concord-smtp`'s relay on 2525 over mTLS ([SMTP.md §9](./SMTP.md#9-mailbox-relay-port-2525)). There the Mail Core resolves the envelope sender to an active mailbox, refuses a suspended organization, requires the `From:` header to be the mailbox or an alias that targets it, and runs every policy gate (`MessageService` intake, the same as for any send), so what a webmail user sends is limited, suppressed, scanned and audited like everything else. Doing it again in the proxy (fetching the message, calling `SubmitMessage`) would make two send paths to keep identical and would leave the message in Stalwart's queue as well. The proxy adds one guard in front: a created `EmailSubmission` whose `envelope.mailFrom` is not the mailbox is refused (`403`); the core would refuse it anyway. Messages relayed this way are recorded with the source `smtp` (the core cannot tell a webmail from an IMAP client at the relay), and the relay's counters (`concord_smtp_relay_messages_total`) and the Stalwart queue alerts are where a send problem shows ([stalwart-queue.md](./runbooks/stalwart-queue.md)). Not exercised against a live Stalwart yet: the proxy is tested against a fake JMAP server (session rewriting, every refusal, forwarding as the master-user login), and the relay path has its own tests.
+
+Configuration (`concord-api`): `CONCORD_WEBMAIL_STALWART_URL` (Stalwart's JMAP base URL), `CONCORD_WEBMAIL_MASTER_USER`, `CONCORD_WEBMAIL_MASTER_SECRET` (at least 16 bytes), `CONCORD_WEBMAIL_PUBLIC_URL` (the origin clients reach the API at, `https` in production: app passwords travel in Basic authentication). All are required together. The Stalwart chart's `networkPolicy.jmapClients` already admits `concord-api`. Metrics: `concord_webmail_requests_total{endpoint,outcome}` and `concord_webmail_rejections_total{kind}`; alerts and the [runbook](./runbooks/webmail-proxy.md).
 
 ## 7. Search
 

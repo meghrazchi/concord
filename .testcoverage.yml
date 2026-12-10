@@ -46,6 +46,11 @@ override:
     threshold: 95
   - path: internal/search/meili
     threshold: 95
+  # The webmail JMAP proxy's request and session rules: the master user can
+  # open any account, so these keep a request to the mailbox the core
+  # authorized (docs/THREAT_MODEL.md T45).
+  - path: internal/webmail
+    threshold: 95
   # Client-side envelope encryption of stored message content (ADR-011).
   - path: internal/core/blob/envelope
     threshold: 95

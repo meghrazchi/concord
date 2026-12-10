@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/meghrazchi/concord/internal/httpapi"
@@ -54,6 +55,19 @@ type apiConfig struct {
 	// where the API always sits behind the ingress and the peer address
 	// would otherwise be the same for every client.
 	TrustedProxies string `env:"TRUSTED_PROXIES"`
+	// WebmailStalwartURL is Stalwart's JMAP base URL; setting it serves the
+	// webmail JMAP proxy under /jmap (CONCORD_WEBMAIL_STALWART_URL). The
+	// other CONCORD_WEBMAIL_* variables are then required.
+	WebmailStalwartURL string `env:"WEBMAIL_STALWART_URL"`
+	// WebmailMasterUser is the Stalwart master user the proxy acts as a
+	// mailbox through (CONCORD_WEBMAIL_MASTER_USER).
+	WebmailMasterUser string `env:"WEBMAIL_MASTER_USER"`
+	// WebmailMasterSecret is its secret (CONCORD_WEBMAIL_MASTER_SECRET,
+	// at least 16 bytes). Never logged.
+	WebmailMasterSecret string `env:"WEBMAIL_MASTER_SECRET"`
+	// WebmailPublicURL is the origin webmail clients reach this API at
+	// (CONCORD_WEBMAIL_PUBLIC_URL); the JMAP session's URLs are built from it.
+	WebmailPublicURL string `env:"WEBMAIL_PUBLIC_URL"`
 }
 
 // Validate checks the API-specific variables; Base is validated separately.
@@ -62,6 +76,9 @@ func (c *apiConfig) Validate() error {
 		return config.Invalid("CORE_URL", "must be an absolute http(s) URL")
 	}
 	if err := c.validateProxies(); err != nil {
+		return err
+	}
+	if err := c.validateWebmail(); err != nil {
 		return err
 	}
 	if c.ConsoleToken == "" {
@@ -87,6 +104,59 @@ func (c *apiConfig) validateConsole() error {
 		return config.Invalid("CONSOLE_ORIGIN", "must use https when CONCORD_ENV=prod (the session cookie is Secure)")
 	}
 	return nil
+}
+
+// validateWebmail checks the webmail variables: all unset (the proxy is
+// off) or all set and well formed.
+func (c *apiConfig) validateWebmail() error {
+	if c.WebmailStalwartURL == "" {
+		for name, value := range map[string]string{
+			"WEBMAIL_MASTER_USER": c.WebmailMasterUser, "WEBMAIL_MASTER_SECRET": c.WebmailMasterSecret, "WEBMAIL_PUBLIC_URL": c.WebmailPublicURL,
+		} {
+			if value != "" {
+				return config.Invalid(name, "requires CONCORD_WEBMAIL_STALWART_URL")
+			}
+		}
+		return nil
+	}
+	if u, err := url.Parse(c.WebmailStalwartURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return config.Invalid("WEBMAIL_STALWART_URL", "must be an http(s) URL without credentials")
+	}
+	if c.WebmailMasterUser == "" || strings.ContainsAny(c.WebmailMasterUser, "%@:") {
+		return config.Invalid("WEBMAIL_MASTER_USER", "is required and must not contain '%', '@' or ':'")
+	}
+	if len(c.WebmailMasterSecret) < 16 {
+		return config.Invalid("WEBMAIL_MASTER_SECRET", "must be at least 16 bytes")
+	}
+	return c.validateWebmailPublicURL()
+}
+
+// validateWebmailPublicURL checks CONCORD_WEBMAIL_PUBLIC_URL: an origin, and
+// https in production because app passwords travel in Basic authentication.
+func (c *apiConfig) validateWebmailPublicURL() error {
+	u, err := url.Parse(c.WebmailPublicURL)
+	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return config.Invalid("WEBMAIL_PUBLIC_URL", "must be an origin such as https://api.example.com")
+	}
+	if c.Env == config.EnvProd && u.Scheme != "https" {
+		return config.Invalid("WEBMAIL_PUBLIC_URL", "must use https when CONCORD_ENV=prod (app passwords travel in Basic authentication)")
+	}
+	return nil
+}
+
+// webmailOptions is the JMAP proxy configuration; nil when it is off.
+func (c *apiConfig) webmailOptions(deps service.Deps) *httpapi.WebmailOptions {
+	if c.WebmailStalwartURL == "" {
+		return nil
+	}
+	opts := &httpapi.WebmailOptions{
+		StalwartURL: c.WebmailStalwartURL, MasterUser: c.WebmailMasterUser, MasterSecret: c.WebmailMasterSecret,
+		PublicURL: c.WebmailPublicURL,
+	}
+	if deps.Telemetry != nil {
+		opts.Meter = deps.Telemetry.MeterProvider().Meter(serviceName)
+	}
+	return opts
 }
 
 // validateProxies checks CONCORD_TRUSTED_PROXIES: well formed, and set in
@@ -174,7 +244,7 @@ func setup(cfg apiConfig) service.Setup {
 			CoreURL: cfg.CoreURL, Logger: deps.Logger,
 			Extra:        map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
 			ConsoleToken: cfg.ConsoleToken, ConsoleOrigin: cfg.ConsoleOrigin, OAuth: cfg.OAuthEnabled,
-			TrustedProxies: proxies,
+			TrustedProxies: proxies, Webmail: cfg.webmailOptions(deps),
 		})
 		if err != nil {
 			return nil, err

@@ -27,6 +27,7 @@ resources:
   - ../../observability/rules/alerts/concord-search.yaml
   - ../../observability/rules/alerts/concord-smtp.yaml
   - ../../observability/rules/alerts/concord-stalwart.yaml
+  - ../../observability/rules/alerts/concord-webmail.yaml
   - ../../observability/rules/alerts/dependencies.yaml
   - slo
   - collector.yaml

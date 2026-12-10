@@ -58,8 +58,22 @@ env:
   # origin (docs/MCP_AND_TOOLS.md §6); set by the app-of-apps from
   # oauth.enabled.
   # CONCORD_OAUTH_ENABLED: "true"
+  # Webmail JMAP proxy (/jmap, docs/INBOX.md section 6), off while
+  # CONCORD_WEBMAIL_STALWART_URL is unset. Turn it on together with Stalwart
+  # (the stalwart chart's networkPolicy.jmapClients already admits this
+  # workload): the JMAP address of Stalwart, the Stalwart master user made
+  # for the proxy alone (secretEnv CONCORD_WEBMAIL_MASTER_SECRET) and the
+  # origin clients reach this API at (https in production).
+  # CONCORD_WEBMAIL_STALWART_URL: https://stalwart.concord-mail.svc
+  # CONCORD_WEBMAIL_MASTER_USER: concord-webmail
+  # CONCORD_WEBMAIL_PUBLIC_URL: https://api.example.com
 
 secretEnv:
+  # Stalwart master secret of the webmail proxy; set it with the variables
+  # above, from OpenBao concord/shared/stalwart (key webmail_master_secret):
+  # CONCORD_WEBMAIL_MASTER_SECRET:
+  #   secretName: concord-api-stalwart
+  #   key: webmail_master_secret
   # IdentityService token of the console (the same OpenBao value as the
   # core's CONCORD_CONSOLE_TOKEN).
   CONCORD_CONSOLE_TOKEN:

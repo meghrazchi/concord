@@ -45,6 +45,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [stalwart-backup.md](./stalwart-backup.md) | P2/P3 | Stalwart database or blob backup stale, failing, or not restore-tested |
 | [inbox-reconcile.md](./inbox-reconcile.md) | P2/P3 | concord-inbox reconciler stalled, failing, or holding back deletes |
 | [inbox-hook.md](./inbox-hook.md) | P2/P3 | Inbound MTA hook deferring mail, route deliveries failing, reports retrying |
+| [webmail-proxy.md](./webmail-proxy.md) | P2/P3 | Webmail JMAP proxy failing against Stalwart or the core, requests for other accounts |
 | [clamav-down.md](./clamav-down.md) | P2 | Scanner pool unhealthy, stale signatures |
 | [dns-drift.md](./dns-drift.md) | P1/P2 | Platform record drift, mass domain degradation, DNSSEC/DANE failure |
 | [cert-expiry.md](./cert-expiry.md) | P2 | Renewal failure, TLSA mismatch |
