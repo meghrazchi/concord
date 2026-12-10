@@ -10,6 +10,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/feedback"
 	"github.com/meghrazchi/concord/internal/core/inbox"
+	"github.com/meghrazchi/concord/internal/core/mailscan"
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
@@ -38,6 +39,13 @@ type InboxEnv struct {
 	// other service token). Unset, MailboxRelayService is not served and the
 	// relay port of concord-smtp cannot deliver.
 	RelayToken string `env:"RELAY_TOKEN"`
+	// ImportScanMailboxPerMinute and ImportScanOrgPerMinute bound the
+	// malware scans of imported mail (MailScanService) one mailbox and one
+	// organization may start per minute
+	// (CONCORD_IMPORT_SCAN_MAILBOX_PER_MINUTE, CONCORD_IMPORT_SCAN_ORG_PER_MINUTE;
+	// zero uses the default).
+	ImportScanMailboxPerMinute int `env:"IMPORT_SCAN_MAILBOX_PER_MINUTE" envDefault:"600"`
+	ImportScanOrgPerMinute     int `env:"IMPORT_SCAN_ORG_PER_MINUTE" envDefault:"3000"`
 }
 
 // validateInbox checks the inbox variables.
@@ -61,7 +69,16 @@ func (c *Config) validateInbox() []error {
 				"must differ from CONCORD_WORKER_TOKEN, CONCORD_CONSOLE_TOKEN, CONCORD_EDGE_TOKEN, CONCORD_REPORTS_TOKEN and CONCORD_INBOX_TOKEN"))
 		}
 	}
-	return errs
+	return append(errs, c.validateImportScan()...)
+}
+
+// validateImportScan checks the scan limits of imported mail (zero is the
+// default).
+func (c *Config) validateImportScan() []error {
+	if c.ImportScanMailboxPerMinute < 0 || c.ImportScanOrgPerMinute < 0 {
+		return []error{config.Invalid("IMPORT_SCAN_MAILBOX_PER_MINUTE", "and CONCORD_IMPORT_SCAN_ORG_PER_MINUTE must not be negative")}
+	}
+	return nil
 }
 
 // validateSearch checks what the core needs of the search backend: the
@@ -74,14 +91,17 @@ func (c *Config) validateSearch() []error {
 }
 
 // addInbound wires what serves inbound mail: report ingestion
-// (FeedbackIngestService) and the inbox services.
+// (FeedbackIngestService), the inbox services and the scan of imported mail.
 func (c *Core) addInbound(cfg Config, d Drivers, services *rpc.Services, msgs *message.Service, tokens *feedback.Tokens,
-	hosts ports.HostResolver, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
+	hosts ports.HostResolver, limiter ports.RateLimiter, ids ports.IDGenerator, clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	if err := c.addFeedback(cfg, d, services, tokens, ids, clk, log); err != nil {
 		return err
 	}
-	return addInbox(cfg, d, services, msgs, hosts, ids, clk, rec, log)
+	if err := addInbox(cfg, d, services, msgs, hosts, ids, clk, rec, log); err != nil {
+		return err
+	}
+	return addImportScan(cfg, d, services, limiter, rec, log)
 }
 
 // addInbox wires the inbox use cases: the tenant InboxService whenever
@@ -134,6 +154,25 @@ func addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message
 		services.RelayAuthenticator = auth
 		services.Relay = rpc.NewRelayHandler(msgs, log)
 	}
+	return nil
+}
+
+// addImportScan serves MailScanService, the malware scan of mail a mailbox
+// user imports. It needs the mailbox app password authenticator that
+// addInbox installs, so it is served only when the inbox is.
+func addImportScan(cfg Config, d Drivers, services *rpc.Services, limiter ports.RateLimiter, rec *audit.Recorder, log *slog.Logger) error {
+	if services.Inbox == nil {
+		return nil
+	}
+	svc, err := mailscan.New(mailscan.Deps{
+		Scanner: d.Scanner, Limiter: limiter, Tx: d.Tx, Audit: rec, Meter: d.Meter, Logger: log,
+	}, mailscan.Config{
+		MaxMessageBytes: cfg.MaxMessageBytes, MailboxPerMinute: cfg.ImportScanMailboxPerMinute, OrgPerMinute: cfg.ImportScanOrgPerMinute,
+	})
+	if err != nil {
+		return fmt.Errorf("app: mail scan: %w", err)
+	}
+	services.MailScan = rpc.NewMailScanHandler(svc, log)
 	return nil
 }
 

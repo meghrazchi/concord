@@ -183,7 +183,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
-	if err := core.addInbound(cfg, drivers, &services, msgs, tokens, hosts, ids, clk, rec, log); err != nil {
+	if err := core.addInbound(cfg, drivers, &services, msgs, tokens, hosts, limiter, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if err := core.addConsoleServices(cfg, drivers, &services, msgs, limiter, ids, clk, rec, log); err != nil {

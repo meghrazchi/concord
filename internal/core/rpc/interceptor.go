@@ -14,8 +14,10 @@ import (
 )
 
 // mailboxProcedures are the only RPCs a mailbox app password may reach: the
-// two calls concord-smtp makes for a mail client's session. App passwords
-// exist for mail clients (IMAP and POP3 are checked by Stalwart itself), so
+// two calls concord-smtp makes for a mail client's session, and the malware
+// scan that `concordctl mailbox import` asks for before it appends mail to
+// the mailbox. App passwords exist for mail clients (IMAP and POP3 are
+// checked by Stalwart itself), so
 // the REST API, MCP, /v1/tools and every other RPC treat the token as an
 // unknown key. The procedure is a fact the core knows about the surface that
 // is calling it, which an adapter cannot misreport the way a header could,
@@ -24,6 +26,7 @@ import (
 var mailboxProcedures = map[string]bool{
 	corev1connect.CredentialServiceAuthenticateMailboxProcedure: true,
 	corev1connect.MessageServiceSubmitMessageProcedure:          true,
+	corev1connect.MailScanServiceScanMessageProcedure:           true,
 }
 
 // authInterceptor authenticates every incoming RPC: the bearer key from the
