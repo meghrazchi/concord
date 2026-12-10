@@ -7,12 +7,14 @@
 // imapdriver; tests use in-memory fakes.
 //
 // Imported mail is appended straight into the mailbox, so it bypasses the
-// inbound pipeline (SPF/DKIM/DMARC, ClamAV, spam scoring). See
-// docs/INBOX.md section "Importing a mailbox".
+// inbound pipeline (SPF/DKIM/DMARC, spam scoring); the importer therefore
+// asks the Mail Core to scan every message for malware before the append
+// (Scanner). See docs/INBOX.md section "Importing a mailbox".
 package mailimport
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -71,6 +73,27 @@ type Destination interface {
 	HasMessageID(ctx context.Context, folder, messageID string) (bool, error)
 	Append(ctx context.Context, folder string, msg AppendMessage) error
 	Close() error
+}
+
+// ScanResult is the verdict of a malware scan.
+type ScanResult struct {
+	// Infected is true when the scanner found a threat.
+	Infected bool
+	// Signature names the threat; set only when Infected.
+	Signature string
+}
+
+// ErrScanUnavailable is what a Scanner returns (wrapped) when it cannot
+// give a verdict: the Mail Core or its scanner cannot be reached, or the
+// credentials are refused. The import then stops rather than copy a message
+// nobody scanned, unless Options.AllowUnscanned is set.
+var ErrScanUnavailable = errors.New("virus scan unavailable")
+
+// Scanner scans one raw message for malware (the Mail Core's
+// MailScanService). Errors: ErrScanUnavailable; a *TransientError when the
+// core asks to slow down; any other error fails the message only.
+type Scanner interface {
+	Scan(ctx context.Context, body []byte) (ScanResult, error)
 }
 
 // TransientError marks a failure worth retrying after a pause: the server

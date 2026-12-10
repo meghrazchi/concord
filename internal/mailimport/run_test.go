@@ -80,7 +80,7 @@ func TestImportResumesAfterAnInterruption(t *testing.T) {
 			cancel() // Ctrl-C after the second message
 		}
 	}
-	first := New(source, destination, state, Options{Source: testSource, MaxMessageBytes: DefaultMaxMessageBytes})
+	first := New(source, destination, &fakeScanner{}, state, Options{Source: testSource, MaxMessageBytes: DefaultMaxMessageBytes})
 	report, err := first.Run(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, report.HasFailures(), "an interrupted folder is reported")
@@ -166,7 +166,7 @@ func TestImportKeepsDedupingWhenARestartedFolderIsInterrupted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	source.afterFetch = func(int) { cancel() }
-	_, err := New(source, destination, state, Options{Source: testSource, MaxMessageBytes: DefaultMaxMessageBytes}).Run(ctx)
+	_, err := New(source, destination, &fakeScanner{}, state, Options{Source: testSource, MaxMessageBytes: DefaultMaxMessageBytes}).Run(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	progress, _ := state.Progress(testSource, "INBOX")
 	assert.True(t, progress.DedupeByMessageID, "the flag survives the interruption")
@@ -597,9 +597,9 @@ func TestReportWriteLayout(t *testing.T) {
 	var text bytes.Buffer
 	report.Write(&text)
 	assert.Equal(t, "Import report\n"+
-		"  INBOX -> INBOX: 2 copied, 1 duplicates, 0 too large, 0 failed\n"+
+		"  INBOX -> INBOX: 2 copied, 1 duplicates, 0 too large, 0 infected, 0 failed\n"+
 		"  Old: skipped (not selectable)\n"+
-		"Total: 2 copied (2.0 KiB), 1 skipped as duplicates, 0 too large, 0 failed\n", text.String())
+		"Total: 2 copied (2.0 KiB), 1 skipped as duplicates, 0 too large, 0 infected (not copied), 0 failed\n", text.String())
 }
 
 func TestFormatBytes(t *testing.T) {

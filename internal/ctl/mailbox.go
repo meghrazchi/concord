@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -60,8 +61,12 @@ the last copied message. If the source renumbers a folder (UIDVALIDITY), the
 folder restarts and each message is checked against the destination by
 Message-ID, so nothing is duplicated.
 
-Imported mail is appended directly to the mailbox: it does not pass the
-inbound spam and virus checks.
+Imported mail is appended directly to the mailbox, so it does not pass the
+inbound spam checks. Every message is first scanned for malware by the Mail
+Core (--core-url or CONCORD_CORE_URL, authenticated with the destination
+mailbox app password). An infected message is not copied and is listed in
+the report. If the scan cannot answer, the import stops before copying the
+message; --allow-unscanned copies such messages anyway and lists them.
 
 Flags:
 `
@@ -70,12 +75,14 @@ Flags:
 type mailboxImportFlags struct {
 	sourceHost, sourceUser, sourcePasswordFile string
 	destHost, destUser, destPasswordFile       string
+	coreURL                                    string
 	statePath                                  string
 	gmailLabels                                string
 	rate                                       float64
 	maxBytesPerSecond                          int64
 	maxMessageBytes                            int64
 	dryRun, restart, insecureDev               bool
+	allowUnscanned                             bool
 }
 
 func runMailbox(ctx context.Context, args []string, sio IO) int {
@@ -127,6 +134,8 @@ func registerImportFlags(flags *flag.FlagSet, opts *mailboxImportFlags) {
 	flags.StringVar(&opts.destHost, "dest-host", "", "Concord IMAP server, host or host:port (required unless --dry-run)")
 	flags.StringVar(&opts.destUser, "dest-user", "", "Concord mailbox address (required unless --dry-run)")
 	flags.StringVar(&opts.destPasswordFile, "dest-password-file", "", "file holding the mailbox app password (mode 0600)")
+	flags.StringVar(&opts.coreURL, "core-url", "", "Mail Core URL that scans mail for malware (default: "+EnvCoreURL+")")
+	flags.BoolVar(&opts.allowUnscanned, "allow-unscanned", false, "copy messages the malware scan could not check (listed in the report)")
 	flags.StringVar(&opts.statePath, "state", "", "resume state file (default: <user config dir>/concord/"+stateFileName+")")
 	flags.StringVar(&opts.gmailLabels, "gmail-labels", string(mailimport.GmailLabelsPrimary),
 		"Gmail messages with several labels: primary (import once) or copy (once per label folder)")
@@ -148,6 +157,9 @@ type importSetup struct {
 	statePath           string
 	options             mailimport.Options
 	restart             bool
+	// coreURL is the Mail Core that scans mail; empty only with
+	// --allow-unscanned or --dry-run.
+	coreURL string
 }
 
 func importUsageError(sio IO, message string) int {
@@ -177,6 +189,11 @@ func buildImportSetup(opts *mailboxImportFlags, sio IO) (importSetup, error) {
 			return setup, err
 		}
 	}
+	if !opts.dryRun {
+		if setup.coreURL, err = importCoreURL(opts, sio); err != nil {
+			return setup, err
+		}
+	}
 	if setup.statePath, err = importStatePath(opts.statePath); err != nil {
 		return setup, err
 	}
@@ -189,6 +206,7 @@ func buildImportSetup(opts *mailboxImportFlags, sio IO) (importSetup, error) {
 		BytesPerSecond:    opts.maxBytesPerSecond,
 		GmailLabels:       labels,
 		DryRun:            opts.dryRun,
+		AllowUnscanned:    opts.allowUnscanned,
 		Progress:          sio.Stderr,
 	}
 	if sio.ImportBackoff != nil {
@@ -213,6 +231,35 @@ func validateImportFlags(opts *mailboxImportFlags) (mailimport.GmailLabels, erro
 		return "", errors.New("--rate and --max-bytes-per-sec must not be negative and --max-message-bytes must be positive")
 	}
 	return labels, nil
+}
+
+// importCoreURL resolves the Mail Core that scans the mail: --core-url, then
+// CONCORD_CORE_URL. Without one, the import runs only with --allow-unscanned.
+// The mailbox app password goes to the core, so the URL must be https;
+// --insecure-dev allows plaintext to localhost only, like the IMAP sessions.
+func importCoreURL(opts *mailboxImportFlags, sio IO) (string, error) {
+	raw := strings.TrimSpace(opts.coreURL)
+	if raw == "" {
+		raw = lookupEnv(sio, EnvCoreURL)
+	}
+	if raw == "" {
+		if opts.allowUnscanned {
+			return "", nil
+		}
+		return "", errors.New("give --core-url (or set " + EnvCoreURL + ") so the Mail Core can scan the mail for malware, or --allow-unscanned to copy it unscanned")
+	}
+	base, err := parseCoreURL(raw)
+	if err != nil {
+		return "", fmt.Errorf("--core-url (or %s) %w", EnvCoreURL, err)
+	}
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return "", fmt.Errorf("--core-url: %w", err)
+	}
+	if parsed.Scheme == "http" && (!opts.insecureDev || !isLoopbackHost(parsed.Hostname())) {
+		return "", errors.New("--core-url must be https (the mailbox app password is sent to it); --insecure-dev allows http to localhost only")
+	}
+	return base, nil
 }
 
 // importAccount builds the connection settings of one side and returns its
@@ -346,7 +393,14 @@ func runImport(ctx context.Context, setup importSetup, sio IO) int {
 	destination := imapdriver.New(withSystemTLS(setup.destination, sio))
 	defer closeQuietly(destination)
 
-	report, runErr := mailimport.New(source, destination, state, setup.options).Run(ctx)
+	var scanner mailimport.Scanner // stays nil without a core URL: every message is then unscanned
+	if setup.coreURL != "" {
+		scanner = newCoreScanner(sio.HTTPClient, setup.coreURL, setup.destination.Username, setup.destination.Password)
+	}
+	if setup.options.AllowUnscanned && scanner == nil {
+		printText(sio.Stderr, "warning: --allow-unscanned without a Mail Core URL: no message will be scanned for malware\n")
+	}
+	report, runErr := mailimport.New(source, destination, scanner, state, setup.options).Run(ctx)
 	report.Write(sio.Stdout)
 	if runErr != nil {
 		printText(sio.Stderr, "concordctl mailbox import: stopped: "+runErr.Error()+"\n")

@@ -44,6 +44,11 @@ type Options struct {
 	MessagesPerSecond float64
 	BytesPerSecond    int64
 	GmailLabels       GmailLabels
+	// AllowUnscanned lets the import copy a message the malware scan could
+	// not check (scanner unavailable, or none configured). Without it such a
+	// message stops the run before it is copied. Infected messages are never
+	// copied either way.
+	AllowUnscanned bool
 	// DryRun lists folders and counts messages without touching the
 	// destination or the state.
 	DryRun  bool
@@ -58,6 +63,7 @@ type Options struct {
 type Importer struct {
 	source      Source
 	destination Destination
+	scanner     Scanner
 	state       *State
 	options     Options
 	messages    *Limiter
@@ -67,8 +73,10 @@ type Importer struct {
 	knownFolders map[string]struct{}
 }
 
-// New builds an Importer. The state is saved after every message.
-func New(source Source, destination Destination, state *State, options Options) *Importer {
+// New builds an Importer. Every message is scanned with scanner before it is
+// appended; a nil scanner counts as unavailable (see Options.AllowUnscanned).
+// The state is saved after every message.
+func New(source Source, destination Destination, scanner Scanner, state *State, options Options) *Importer {
 	if options.Clock.Now == nil || options.Clock.Sleep == nil {
 		options.Clock = RealClock()
 	}
@@ -81,6 +89,7 @@ func New(source Source, destination Destination, state *State, options Options) 
 	return &Importer{
 		source:       source,
 		destination:  destination,
+		scanner:      scanner,
 		state:        state,
 		options:      options,
 		messages:     NewLimiter(options.MessagesPerSecond, options.Clock),
@@ -152,12 +161,12 @@ func (im *Importer) progressf(format string, args ...any) {
 }
 
 // isFatal is true for errors that end the whole run rather than one folder
-// or message: cancellation, and a transient failure that outlasted the
-// backoff schedule.
+// or message: cancellation, a transient failure that outlasted the backoff
+// schedule, and a malware scan that cannot answer (the import fails closed).
 func isFatal(err error) bool {
 	var transient *TransientError
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, errStateNotSaved) || errors.As(err, &transient)
+		errors.Is(err, errStateNotSaved) || errors.Is(err, ErrScanUnavailable) || errors.As(err, &transient)
 }
 
 // errStateNotSaved ends the run: without a saved position a later run could
@@ -362,7 +371,7 @@ func (fc *folderCopy) handle(ctx context.Context, meta MessageMeta) error {
 		fc.markImported(meta)
 		return fc.finish(meta, nil)
 	}
-	if err := fc.transfer(ctx, meta); errors.Is(err, errOversize) {
+	if err := fc.transfer(ctx, meta); errors.Is(err, errOversize) || errors.Is(err, errInfected) {
 		return fc.finish(meta, nil)
 	} else if err != nil {
 		return fc.failMessage(meta, err)
@@ -473,8 +482,47 @@ func (fc *folderCopy) transfer(ctx context.Context, meta MessageMeta) error {
 		fc.report.Oversize = append(fc.report.Oversize, OversizeMessage{UID: meta.UID, Size: int64(len(body))})
 		return errOversize
 	}
+	if err := fc.scan(ctx, meta, body); err != nil {
+		return err
+	}
 	message := AppendMessage{Flags: PreservedFlags(meta.Flags), InternalDate: meta.InternalDate, Body: body}
 	return importer.call(ctx, func(attempt int) error { return fc.appendOnce(ctx, meta, message, attempt) })
+}
+
+// errInfected ends the transfer of a message the malware scan rejected; it
+// is recorded and skipped, never appended.
+var errInfected = errors.New("message rejected by the malware scan")
+
+// scan asks the scanner about body. It returns nil when the message may be
+// appended (clean, or unscanned with AllowUnscanned), errInfected after
+// recording an infected message, and otherwise the reason it must not be
+// appended: ErrScanUnavailable ends the run.
+func (fc *folderCopy) scan(ctx context.Context, meta MessageMeta, body []byte) error {
+	importer := fc.importer
+	var result ScanResult
+	err := importer.call(ctx, func(int) error {
+		if importer.scanner == nil {
+			return fmt.Errorf("no scanner configured: %w", ErrScanUnavailable)
+		}
+		var scanErr error
+		result, scanErr = importer.scanner.Scan(ctx, body)
+		return scanErr //nolint:wrapcheck // the Scanner's errors carry their own context
+	})
+	switch {
+	case errors.Is(err, ErrScanUnavailable) && importer.options.AllowUnscanned:
+		fc.report.Unscanned = append(fc.report.Unscanned, meta.UID)
+		return nil
+	case errors.Is(err, ErrScanUnavailable):
+		return fmt.Errorf("UID %d was not copied: %w (run again when the scan works, or pass --allow-unscanned to copy unscanned mail)", meta.UID, err)
+	case err != nil:
+		return fmt.Errorf("scan: %w", err)
+	case result.Infected:
+		infected := InfectedMessage{UID: meta.UID, Signature: result.Signature}
+		fc.report.Infected = append(fc.report.Infected, infected)
+		fc.progress.Infected = append(fc.progress.Infected, infected)
+		return errInfected
+	}
+	return nil
 }
 
 // errOversize ends the transfer of a message whose real size exceeded the cap

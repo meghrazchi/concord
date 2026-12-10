@@ -124,6 +124,9 @@ type Services struct {
 	// edge's, so no tenant key and no other service token reaches
 	// MailboxRelayService and the relay token reaches nothing else.
 	RelayAuthenticator ServiceAuthenticator
+	// MailScan serves MailScanService to mailbox app passwords
+	// (DefaultReadMaxBytes per request, like MessageService).
+	MailScan corev1connect.MailScanServiceHandler
 	// Relay serves the relay-only MailboxRelayService (DefaultReadMaxBytes
 	// per request, like MessageService).
 	Relay corev1connect.MailboxRelayServiceHandler
@@ -189,6 +192,9 @@ func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption)
 	}
 	if services.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(services.Messages, withLimit(DefaultReadMaxBytes)...))
+	}
+	if services.MailScan != nil {
+		mux.Handle(corev1connect.NewMailScanServiceHandler(services.MailScan, withLimit(DefaultReadMaxBytes)...))
 	}
 	mountServiceOnly(mux, &services, opts)
 	return nil
