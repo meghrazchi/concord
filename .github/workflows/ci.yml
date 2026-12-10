@@ -107,6 +107,8 @@ jobs:
         run: scripts/check-nats-subscribe-flush.sh
       - name: tests never dial a closed server's port
         run: scripts/check-dead-server-tests.sh
+      - name: find exclusions never match the search root
+        run: scripts/check-find-exclusions.sh
       - name: every referenced path exists (workflows, Makefile, coverage, compose)
         run: scripts/check-referenced-paths.sh
       - name: changelog entries are fragments
