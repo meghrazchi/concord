@@ -2,6 +2,7 @@ package ctl
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/meghrazchi/concord/internal/mailimport"
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/version"
 )
@@ -49,6 +51,15 @@ type IO struct {
 	// Deliverability, when set, replaces the network of the deliverability
 	// checks (tests).
 	Deliverability *DeliverabilityDeps
+	// PromptSecret, when set, replaces the terminal prompt for a password
+	// of "mailbox import" (tests).
+	PromptSecret func(prompt string) (string, error)
+	// ImportTLS, when set, is the TLS configuration of the IMAP connections
+	// of "mailbox import" (tests trust a private CA).
+	ImportTLS *tls.Config
+	// ImportBackoff, when set, replaces the retry schedule of "mailbox
+	// import" (tests).
+	ImportBackoff *mailimport.Backoff
 }
 
 const mcpUsage = `Usage: concordctl mcp
