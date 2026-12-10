@@ -3362,9 +3362,15 @@ type ResolveRecipientResponse struct {
 	// The mailbox the mail is delivered to ("mbx_..."), set for
 	// RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
 	// indexes the message for search under it.
-	MailboxId     string `protobuf:"bytes,5,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MailboxId string `protobuf:"bytes,5,opt,name=mailbox_id,json=mailboxId,proto3" json:"mailbox_id,omitempty"`
+	// The active mailboxes ("mbx_...") of the organization an alias delivers
+	// to, set for RECIPIENT_KIND_ALIAS (at most 20, no duplicates); empty for
+	// the other kinds and for an alias none of whose targets is an active
+	// mailbox. concord-inbox indexes the message for search under each of
+	// them, as it does for a direct delivery.
+	AliasMailboxIds []string `protobuf:"bytes,6,rep,name=alias_mailbox_ids,json=aliasMailboxIds,proto3" json:"alias_mailbox_ids,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ResolveRecipientResponse) Reset() {
@@ -3430,6 +3436,13 @@ func (x *ResolveRecipientResponse) GetMailboxId() string {
 		return x.MailboxId
 	}
 	return ""
+}
+
+func (x *ResolveRecipientResponse) GetAliasMailboxIds() []string {
+	if x != nil {
+		return x.AliasMailboxIds
+	}
+	return nil
 }
 
 // SearchMailRequest is one mail search.
@@ -3920,14 +3933,15 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x0esigning_secret\x18\x03 \x01(\tR\rsigningSecret\x12#\n" +
 	"\rstrip_replies\x18\x04 \x01(\bR\fstripReplies\"3\n" +
 	"\x17ResolveRecipientRequest\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\"\xd5\x01\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\"\x81\x02\n" +
 	"\x18ResolveRecipientResponse\x122\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1e.concord.core.v1.RecipientKindR\x04kind\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x1b\n" +
 	"\tdomain_id\x18\x03 \x01(\tR\bdomainId\x122\n" +
 	"\x05route\x18\x04 \x01(\v2\x1c.concord.core.v1.RouteTargetR\x05route\x12\x1d\n" +
 	"\n" +
-	"mailbox_id\x18\x05 \x01(\tR\tmailboxId\"[\n" +
+	"mailbox_id\x18\x05 \x01(\tR\tmailboxId\x12*\n" +
+	"\x11alias_mailbox_ids\x18\x06 \x03(\tR\x0faliasMailboxIds\"[\n" +
 	"\x11SearchMailRequest\x12\x14\n" +
 	"\x05query\x18\x01 \x01(\tR\x05query\x120\n" +
 	"\x04page\x18\x02 \x01(\v2\x1c.concord.core.v1.PageRequestR\x04page\"\x9e\x01\n" +

@@ -25,6 +25,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clamav"
 	"github.com/meghrazchi/concord/internal/platform/netguard"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/search"
 )
 
 // instrumentation is the OpenTelemetry scope of concord-inbox.
@@ -137,6 +138,13 @@ type Parts struct {
 func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.Store, deps service.Deps) (Parts, error) {
 	meter := deps.Telemetry.Meter(instrumentation)
 	var parts Parts
+	var index search.MailIndex
+	if cfg.Hooks() || cfg.Reconciles() {
+		var err error
+		if index, err = openSearchIndex(cfg, deps.Telemetry.MeterProvider()); err != nil {
+			return Parts{}, err
+		}
+	}
 	if cfg.Hooks() {
 		attachmentStore, err := attachments(ctx, cfg)
 		if err != nil {
@@ -152,7 +160,7 @@ func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.St
 			ReportAddresses: reports.NewAddresses(cfg.ReportDomains), MaxMessageBytes: cfg.MaxMessageBytes,
 			VirusAction: cfg.VirusAction, Logger: deps.Logger, Meter: meter,
 		}
-		if parts.Indexing, err = newIndexing(cfg, deps); err != nil {
+		if parts.Indexing, err = newIndexing(cfg, index, deps); err != nil {
 			return Parts{}, err
 		}
 		if parts.Indexing != nil {
@@ -163,10 +171,14 @@ func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.St
 		}
 	}
 	if cfg.Reconciles() {
-		reconciler, err := reconcile.New(reconcile.Options{
+		options := reconcile.Options{
 			Sync: clients.Sync, Store: store, Shard: cfg.Shard, Interval: cfg.ReconcileInterval,
 			Concurrency: cfg.ReconcileConcurrency, MaxDeletes: cfg.ReconcileMaxDeletes, Logger: deps.Logger, Meter: meter,
-		})
+		}
+		if index != nil {
+			options.Search = index // a deleted mailbox's documents are erased before its account
+		}
+		reconciler, err := reconcile.New(options)
 		if err != nil {
 			return Parts{}, fmt.Errorf("inbox: %w", err)
 		}

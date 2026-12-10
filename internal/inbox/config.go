@@ -79,6 +79,14 @@ type Config struct {
 	// (CONCORD_STALWART_SECRET).
 	StalwartSecret string `env:"STALWART_SECRET"`
 
+	// StalwartMasterUser and StalwartMasterSecret are Stalwart's master
+	// user, which `concord-inbox reindex` logs in through to read a
+	// mailbox's stored mail over JMAP without its password
+	// (CONCORD_STALWART_MASTER_USER, CONCORD_STALWART_MASTER_SECRET). The
+	// service itself never reads them.
+	StalwartMasterUser   string `env:"STALWART_MASTER_USER"`
+	StalwartMasterSecret string `env:"STALWART_MASTER_SECRET"`
+
 	// HookSecret authenticates Stalwart's MTA hook calls
 	// (CONCORD_INBOX_HOOK_SECRET).
 	HookSecret string `env:"INBOX_HOOK_SECRET"`
@@ -184,6 +192,8 @@ func (c *Config) Validate() error {
 	if c.Hooks() {
 		errs = append(errs, c.validateHook()...)
 		errs = append(errs, c.validateAttachments()...)
+	}
+	if c.Hooks() || c.Reconciles() {
 		errs = append(errs, c.validateIndexing()...)
 	}
 	errs = append(errs, c.validateRanges()...)
@@ -224,11 +234,11 @@ func (c *Config) validateHook() []error {
 	return errs
 }
 
-// validateIndexing checks what the hook needs to index: the write key of
-// the meilisearch driver.
+// validateIndexing checks what the hook needs to index and the reconciler
+// needs to erase: the write key of the meilisearch driver.
 func (c *Config) validateIndexing() []error {
 	if c.Search.Driver == backend.DriverMeilisearch && c.Search.IndexKey == "" {
-		return []error{config.Invalid("SEARCH_INDEX_KEY", "required by the hook with CONCORD_SEARCH_DRIVER=meilisearch")}
+		return []error{config.Invalid("SEARCH_INDEX_KEY", "required by the hook and the reconciler with CONCORD_SEARCH_DRIVER=meilisearch")}
 	}
 	return nil
 }

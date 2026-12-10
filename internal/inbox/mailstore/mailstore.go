@@ -76,6 +76,16 @@ type Principal struct {
 	Name string
 	// Ref is the reference after Marker in the description.
 	Ref string
+	// OrgID is the organization owning an account ("org_..."); empty for
+	// other kinds and for an account stored before the field existed (the
+	// next pass stamps it). It is what lets the reconciler erase a deleted
+	// mailbox from the search index without asking the core, which no longer
+	// knows the mailbox.
+	OrgID string
+	// PendingErase marks the tombstone of a deleted mailbox: an inert
+	// account (no login, secrets or addresses, in no list) kept only until
+	// the mailbox's search documents are erased, after which it is deleted.
+	PendingErase bool
 	// Emails are the addresses the principal receives ("@domain" is the
 	// domain's catch-all).
 	Emails []string
@@ -142,7 +152,7 @@ func normSet(in []string) []string {
 
 // Equal reports whether p and o are the same state (both normalized).
 func (p *Principal) Equal(o *Principal) bool {
-	return p.Kind == o.Kind && p.Name == o.Name && p.Ref == o.Ref && slices.Equal(p.Emails, o.Emails) &&
+	return p.Kind == o.Kind && p.Name == o.Name && p.Ref == o.Ref && p.OrgID == o.OrgID && p.PendingErase == o.PendingErase && slices.Equal(p.Emails, o.Emails) &&
 		p.QuotaBytes == o.QuotaBytes && slices.Equal(p.Members, o.Members) && p.Login == o.Login &&
 		p.SecretsDigest == o.SecretsDigest
 }

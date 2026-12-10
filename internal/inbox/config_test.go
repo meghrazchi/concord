@@ -94,6 +94,12 @@ func TestConfigValidation(t *testing.T) {
 			},
 			"CONCORD_SEARCH_INDEX_KEY",
 		},
+		"search keys for the reconciler": {
+			map[string]string{
+				"CONCORD_INBOX_ROLE": "reconcile", "CONCORD_SEARCH_DRIVER": "meilisearch", "CONCORD_SEARCH_URL": "http://meilisearch:7700",
+			},
+			"CONCORD_SEARCH_INDEX_KEY",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -122,7 +122,21 @@ type recipients struct {
 // addMailbox records the mailbox of a resolved recipient once, whatever
 // number of addresses (subaddresses) of it the message names.
 func (rc *recipients) addMailbox(res *corev1.ResolveRecipientResponse) {
-	target := mailboxRcpt{orgID: res.GetOrgId(), mailboxID: res.GetMailboxId()}
+	rc.addMailboxID(res.GetOrgId(), res.GetMailboxId())
+}
+
+// addAliasMailboxes records the mailboxes an alias delivers to, each once:
+// a message sent to an alias with several targets is indexed once under
+// every target mailbox, and an alias none of whose targets can receive (a
+// catch-all with no active target) records nothing.
+func (rc *recipients) addAliasMailboxes(res *corev1.ResolveRecipientResponse) {
+	for _, mailboxID := range res.GetAliasMailboxIds() {
+		rc.addMailboxID(res.GetOrgId(), mailboxID)
+	}
+}
+
+func (rc *recipients) addMailboxID(orgID, mailboxID string) {
+	target := mailboxRcpt{orgID: orgID, mailboxID: mailboxID}
 	if target.mailboxID != "" && !slices.Contains(rc.mailboxes, target) {
 		rc.mailboxes = append(rc.mailboxes, target)
 	}
@@ -164,6 +178,7 @@ func (h *Handler) classify(ctx context.Context, req *request, infected bool) (ta
 		case corev1.RecipientKind_RECIPIENT_KIND_MAILBOX:
 			targets.addMailbox(res)
 		case corev1.RecipientKind_RECIPIENT_KIND_ALIAS:
+			targets.addAliasMailboxes(res)
 		default:
 			// Stalwart 0.11 does not call the hook at RCPT, so a domain's
 			// catch-all sink accepts unknown addresses there; they are

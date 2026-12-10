@@ -36,7 +36,7 @@ func runLifecycle(t *testing.T, h Harness) {
 	ctx := t.Context()
 	dom := mailstore.Principal{Kind: mailstore.KindDomain, Name: "Example.com", Ref: "dom_1"}
 	acct := mailstore.Principal{
-		Kind: mailstore.KindAccount, Name: "ana@example.com", Ref: "mbx_1",
+		Kind: mailstore.KindAccount, Name: "ana@example.com", Ref: "mbx_1", OrgID: "org_1",
 		Emails: []string{"ana@example.com"}, QuotaBytes: 1 << 30, Login: true,
 	}
 	list := mailstore.Principal{

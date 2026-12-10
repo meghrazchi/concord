@@ -1,0 +1,1 @@
+- Mail search: mail delivered to a mailbox through an alias (or the catch-all) is now indexed under each target mailbox, like a direct delivery: one document per target mailbox, none for an alias with no active target or an unknown address. Mail Core: `ResolveRecipientResponse` gains `alias_mailbox_ids` (additive), the active target mailboxes of an alias.

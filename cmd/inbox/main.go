@@ -8,6 +8,10 @@
 // /readyz /metrics on the admin address, and the graceful shutdown
 // contract, under which the reconcile loop stops before the process exits.
 // The public listener serves only the MTA hook.
+//
+// With a command as its first argument (reindex, search-erase) the binary is
+// an operator tool instead of the service: it runs the command with the
+// service's environment and exits (docs/INBOX.md section 7).
 package main
 
 import (
@@ -20,6 +24,9 @@ import (
 )
 
 func main() {
+	if inbox.IsAdminCommand(os.Args[1:]) {
+		os.Exit(inbox.RunAdmin(context.Background(), os.Args[1:], nil, os.Stdout, os.Stderr))
+	}
 	os.Exit(run(context.Background(), nil))
 }
 
