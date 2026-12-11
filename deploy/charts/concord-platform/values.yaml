@@ -124,7 +124,9 @@ dataSecrets:
   # SeaweedFS S3 identities (JSON): concord-core may read, write, list and
   # delete in concord-blobs only; its keys are concord/core/s3. loki and
   # tempo likewise in concord-loki and concord-tempo only (keys
-  # concord/monitoring/loki-s3 and tempo-s3).
+  # concord/monitoring/loki-s3 and tempo-s3). concord-inbox likewise in
+  # concord-inbound and concord-mailbox-exports only (keys
+  # concord/inbox/s3), once its S3 settings are enabled.
   seaweedfs-s3-config:
     remoteKey: concord/data/seaweedfs
     keys: {seaweedfs_s3_config: s3_config}

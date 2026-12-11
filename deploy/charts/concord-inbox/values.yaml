@@ -80,6 +80,7 @@ env:
   # CONCORD_INBOX_S3_ENDPOINT: https://files.concord.example
   # CONCORD_INBOX_S3_REGION: us-east-1
   # CONCORD_INBOX_S3_BUCKET: concord-inbound
+  # (declared with a 7-day TTL in deploy/gitops/platform/seaweedfs.values.yaml)
   # CONCORD_INBOX_S3_PATH_STYLE: "true"
   # Stalwart's master user, read by the one-off `reindex` command
   # (docs/runbooks/search.md) and by the reconciler's mailbox lifecycle loop
@@ -249,6 +250,7 @@ reconciler:
     # CONCORD_INBOX_LIFECYCLE_BATCH_SIZE: "200"
     # CONCORD_INBOX_EXPORTS: s3
     # CONCORD_INBOX_EXPORT_S3_BUCKET: concord-mailbox-exports
+    # (declared with a 3-day TTL in deploy/gitops/platform/seaweedfs.values.yaml)
     # CONCORD_INBOX_EXPORT_MAX_BYTES: "2147483648"
     # Purged organizations (docs/INBOX.md section 9): this role deletes their
     # search documents, attachments and exports. It always runs, but it only

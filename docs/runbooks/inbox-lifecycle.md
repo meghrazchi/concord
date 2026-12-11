@@ -49,4 +49,4 @@ A failed request is not retried by the loop. The customer files a new request (t
 - `concord_inbox_lifecycle_lag_seconds` below `3 x` the interval and resetting after each pass.
 - No new `concord_inbox_lifecycle_errors_total` for an hour.
 - The request shows `completed` (an export with a download URL, expiring in 24 hours) and the audit log holds its completion entry.
-- After an export expires: the request shows `expired`, the object is gone from the bucket (a bucket lifecycle rule that deletes `exports/` after two days is the backstop).
+- After an export expires: the request shows `expired`, the object is gone from the bucket (the bucket `concord-mailbox-exports` has a 3-day TTL in `deploy/gitops/platform/seaweedfs.values.yaml`, the backstop).
