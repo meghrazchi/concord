@@ -55,8 +55,9 @@ type IdentityStore interface {
 	// pending secret exists or TOTP is already enabled; ErrInvalid for a
 	// zero at or a hash that is not model.TokenHashLen bytes.
 	EnableTOTP(ctx context.Context, id model.UserID, step int64, at time.Time, codeHashes [][]byte) error
-	// DisableTOTP clears the secret, TOTPEnabledAt, TOTPLastStep and the
-	// recovery codes. Errors: ErrNotFound.
+	// DisableTOTP clears the secret, TOTPEnabledAt and TOTPLastStep, and
+	// the recovery codes unless the user has a passkey (the codes are then
+	// still the way back in when the passkey is lost). Errors: ErrNotFound.
 	DisableTOTP(ctx context.Context, id model.UserID) error
 	// AdvanceTOTPStep records step as the last accepted TOTP step only if
 	// it is greater than the stored one (atomic compare-and-set), so a code
@@ -112,8 +113,11 @@ type IdentityStore interface {
 	// when the ID or the credential ID exists, or the user already has
 	// model.MaxPasskeysPerUser passkeys; ErrInvalid for an empty ID, a
 	// credential ID, public key or name that is empty (or a name longer than
-	// model.MaxPasskeyNameLen), or a zero CreatedAt.
-	CreatePasskey(ctx context.Context, p model.Passkey) error
+	// model.MaxPasskeyNameLen), a zero CreatedAt, or a recovery code hash
+	// that is not model.TokenHashLen bytes. A non-empty recoveryCodeHashes
+	// replaces the user's recovery codes in the same transaction: the
+	// caller passes it when this passkey is the user's first second factor.
+	CreatePasskey(ctx context.Context, p model.Passkey, recoveryCodeHashes [][]byte) error
 	// GetPasskeyByCredentialID returns the passkey whose authenticator
 	// credential ID is credentialID, whoever owns it. Errors: ErrNotFound.
 	GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (model.Passkey, error)

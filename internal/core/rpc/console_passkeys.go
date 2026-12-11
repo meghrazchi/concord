@@ -47,7 +47,7 @@ func (h *ConsoleHandler) FinishPasskeyRegistration(ctx context.Context, req *con
 	if err != nil {
 		return nil, h.fail(ctx, proc, err)
 	}
-	return connect.NewResponse(&corev1.FinishPasskeyRegistrationResponse{Passkey: consolePasskey(&added.Passkey), Session: consoleIssued(&added.Session)}), nil
+	return connect.NewResponse(&corev1.FinishPasskeyRegistrationResponse{Passkey: consolePasskey(&added.Passkey), Session: consoleIssued(&added.Session), RecoveryCodes: added.RecoveryCodes}), nil
 }
 
 // BeginPasskeyLogin implements corev1connect.IdentityServiceHandler.

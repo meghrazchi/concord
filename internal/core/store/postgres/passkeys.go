@@ -26,9 +26,14 @@ func toPasskey(r *storedb.WebauthnCredential) model.Passkey {
 }
 
 // CreatePasskey implements ports.IdentityStore.
-func (s *IdentityStore) CreatePasskey(ctx context.Context, passkey model.Passkey) error {
+func (s *IdentityStore) CreatePasskey(ctx context.Context, passkey model.Passkey, recoveryCodeHashes [][]byte) error {
 	if err := passkey.Validate(); err != nil {
 		return err
+	}
+	for _, h := range recoveryCodeHashes {
+		if !validHash(h) {
+			return model.Invalid("recovery_codes", "every hash must be 32 bytes")
+		}
 	}
 	id, err := passkeyUUID(passkey.ID)
 	if err != nil {
@@ -67,7 +72,13 @@ func (s *IdentityStore) CreatePasskey(ctx context.Context, passkey model.Passkey
 		}); err != nil {
 			return err
 		}
-		return one(queries.SetPasskeyEnabled(ctx, storedb.SetPasskeyEnabledParams{ID: userID, Enabled: true}))
+		if err := one(queries.SetPasskeyEnabled(ctx, storedb.SetPasskeyEnabledParams{ID: userID, Enabled: true})); err != nil {
+			return err
+		}
+		if len(recoveryCodeHashes) == 0 {
+			return nil
+		}
+		return replaceRecoveryCodes(ctx, queries, userID, recoveryCodeHashes, passkey.CreatedAt)
 	})
 }
 

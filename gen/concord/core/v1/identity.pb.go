@@ -880,7 +880,8 @@ type LoginResponse struct {
 	Session *IssuedSession `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// Set when the second step is required ("cmfa_...").
 	MfaToken string `protobuf:"bytes,2,opt,name=mfa_token,json=mfaToken,proto3" json:"mfa_token,omitempty"`
-	// With mfa_token: the user can answer with a TOTP or recovery code.
+	// With mfa_token: the user can answer with a TOTP code. A recovery code
+	// is accepted in the second step whenever the user has any second factor.
 	TotpAvailable bool `protobuf:"varint,3,opt,name=totp_available,json=totpAvailable,proto3" json:"totp_available,omitempty"`
 	// With mfa_token: the user can answer with a passkey.
 	PasskeyAvailable bool `protobuf:"varint,4,opt,name=passkey_available,json=passkeyAvailable,proto3" json:"passkey_available,omitempty"`
@@ -3500,7 +3501,10 @@ type FinishPasskeyRegistrationResponse struct {
 	// The stored passkey.
 	Passkey *Passkey `protobuf:"bytes,1,opt,name=passkey,proto3" json:"passkey,omitempty"`
 	// The replacement session (every session of the user ended).
-	Session       *IssuedSession `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	Session *IssuedSession `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// Recovery codes, shown once. Set only when this passkey is the user's
+	// first second factor; a user who already has TOTP keeps their codes.
+	RecoveryCodes []string `protobuf:"bytes,3,rep,name=recovery_codes,json=recoveryCodes,proto3" json:"recovery_codes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3545,6 +3549,13 @@ func (x *FinishPasskeyRegistrationResponse) GetPasskey() *Passkey {
 func (x *FinishPasskeyRegistrationResponse) GetSession() *IssuedSession {
 	if x != nil {
 		return x.Session
+	}
+	return nil
+}
+
+func (x *FinishPasskeyRegistrationResponse) GetRecoveryCodes() []string {
+	if x != nil {
+		return x.RecoveryCodes
 	}
 	return nil
 }
@@ -4224,10 +4235,11 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12'\n" +
 	"\x0fchallenge_token\x18\x03 \x01(\tR\x0echallengeToken\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12'\n" +
-	"\x0fcredential_json\x18\x05 \x01(\fR\x0ecredentialJson\"\x91\x01\n" +
+	"\x0fcredential_json\x18\x05 \x01(\fR\x0ecredentialJson\"\xb8\x01\n" +
 	"!FinishPasskeyRegistrationResponse\x122\n" +
 	"\apasskey\x18\x01 \x01(\v2\x18.concord.core.v1.PasskeyR\apasskey\x128\n" +
-	"\asession\x18\x02 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession\"l\n" +
+	"\asession\x18\x02 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession\x12%\n" +
+	"\x0erecovery_codes\x18\x03 \x03(\tR\rrecoveryCodes\"l\n" +
 	"\x18BeginPasskeyLoginRequest\x123\n" +
 	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12\x1b\n" +
 	"\tmfa_token\x18\x02 \x01(\tR\bmfaToken\"g\n" +

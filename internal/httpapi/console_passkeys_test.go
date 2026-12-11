@@ -56,7 +56,7 @@ func (f *fakeIdentity) FinishPasskeyRegistration(_ context.Context, r *connect.R
 	}
 	return connect.NewResponse(&corev1.FinishPasskeyRegistrationResponse{
 		Passkey: &corev1.Passkey{Id: "pky_1", Name: r.Msg.GetName(), CreateTime: timestamppb.Now(), Transports: []string{"internal"}},
-		Session: f.issue(),
+		Session: f.issue(), RecoveryCodes: []string{"ABCDE-FGHJK"},
 	}), nil
 }
 
@@ -125,6 +125,7 @@ func TestConsolePasskeyRegistration(t *testing.T) {
 	finished := decode(t, rec)
 	assert.Equal(t, "pky_1", finished["passkey"].(map[string]any)["id"])
 	assert.NotEmpty(t, finished["csrf_token"])
+	assert.Equal(t, []any{"ABCDE-FGHJK"}, finished["recovery_codes"], "the codes are shown once, with the first passkey")
 
 	seen, ok := identity.last("FinishPasskeyRegistration").(*corev1.FinishPasskeyRegistrationRequest)
 	require.True(t, ok)

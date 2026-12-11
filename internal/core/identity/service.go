@@ -737,7 +737,9 @@ func (s *Service) LoginMFA(ctx context.Context, client Client, mfaToken, code, r
 }
 
 // secondFactor checks a TOTP code (advancing the replay step) or consumes a
-// recovery code, under the per-user second-factor limit.
+// recovery code, under the per-user second-factor limit. A recovery code is
+// accepted for any user with a second factor (TOTP or a passkey), so a lost
+// passkey is not a lockout; a TOTP code needs TOTP.
 func (s *Service) secondFactor(ctx context.Context, client Client, user model.UserID, code, recoveryCode, action string) error {
 	if err := s.limit(ctx, "mfa:usr:"+string(user), limitMFA); err != nil {
 		return s.failed(ctx, client, user, action, err)
@@ -746,7 +748,7 @@ func (s *Service) secondFactor(ctx context.Context, client Client, user model.Us
 	if err != nil {
 		return fmt.Errorf("identity: user: %w", err)
 	}
-	if !account.TOTPEnabled() {
+	if !account.MFAEnabled() || (code != "" && !account.TOTPEnabled()) {
 		return s.failed(ctx, client, user, action, model.ErrUnauthenticated)
 	}
 	now := s.d.Clock.Now()
@@ -760,7 +762,7 @@ func (s *Service) secondFactor(ctx context.Context, client Client, user model.Us
 		} else if err != nil {
 			return fmt.Errorf("identity: recovery code: %w", err)
 		}
-		return s.event(ctx, client, user, "", "identity.recovery_code_used", audit.ResultOK)
+		return s.event(ctx, client, user, "", actionRecoveryCodeUsed, audit.ResultOK)
 	}
 	secret, err := s.openTOTP(ctx, account)
 	if err != nil {
@@ -1122,14 +1124,9 @@ func (s *Service) ConfirmTOTP(ctx context.Context, client Client, token, code st
 	if !ok {
 		return nil, NewSession{}, s.failed(ctx, client, user.ID, "identity.totp_enable", model.Invalid("code", "is not the current code"))
 	}
-	codes := make([]string, 0, RecoveryCodeCount)
-	hashes := make([][]byte, 0, RecoveryCodeCount)
-	for range RecoveryCodeCount {
-		code, h, err := newRecoveryCode(s.d.Rand)
-		if err != nil {
-			return nil, NewSession{}, err
-		}
-		codes, hashes = append(codes, code), append(hashes, h)
+	codes, hashes, err := s.newRecoveryCodes()
+	if err != nil {
+		return nil, NewSession{}, err
 	}
 	if err := s.d.Store.EnableTOTP(ctx, user.ID, step, now, hashes); err != nil {
 		return nil, NewSession{}, fmt.Errorf("identity: enable totp: %w", err)
@@ -1139,6 +1136,21 @@ func (s *Service) ConfirmTOTP(ctx context.Context, client Client, token, code st
 		return nil, NewSession{}, err
 	}
 	return codes, ns, s.event(ctx, client, user.ID, "", "identity.totp_enable", audit.ResultOK)
+}
+
+// newRecoveryCodes draws RecoveryCodeCount codes and their hashes. The codes
+// are shown to the user once; only the hashes are stored.
+func (s *Service) newRecoveryCodes() (codes []string, hashes [][]byte, err error) {
+	codes = make([]string, 0, RecoveryCodeCount)
+	hashes = make([][]byte, 0, RecoveryCodeCount)
+	for range RecoveryCodeCount {
+		code, hash, err := newRecoveryCode(s.d.Rand)
+		if err != nil {
+			return nil, nil, err
+		}
+		codes, hashes = append(codes, code), append(hashes, hash)
+	}
+	return codes, hashes, nil
 }
 
 // DisableTOTP turns TOTP off after checking the password and a TOTP or

@@ -1564,6 +1564,14 @@ components:
           title: session
           description: The replacement session (every session of the user ended).
           $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+        recoveryCodes:
+          type: array
+          items:
+            type: string
+          title: recovery_codes
+          description: |-
+            Recovery codes, shown once. Set only when this passkey is the user's
+             first second factor; a user who already has TOTP keeps their codes.
       title: FinishPasskeyRegistrationResponse
       additionalProperties: false
       description: FinishPasskeyRegistrationResponse holds the passkey and the new
@@ -1840,8 +1848,9 @@ components:
         totpAvailable:
           type: boolean
           title: totp_available
-          description: 'With mfa_token: the user can answer with a TOTP or recovery
-            code.'
+          description: |-
+            With mfa_token: the user can answer with a TOTP code. A recovery code
+             is accepted in the second step whenever the user has any second factor.
         passkeyAvailable:
           type: boolean
           title: passkey_available

@@ -9,6 +9,7 @@ import (
 
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/core/identity"
 	"github.com/meghrazchi/concord/internal/core/identity/passkeytest"
 )
 
@@ -210,4 +211,26 @@ func TestIdentityServicePasskeyBadInput(t *testing.T) {
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 	_, err = client.BeginPasskeyRegistration(ctx, withToken(&corev1.BeginPasskeyRegistrationRequest{SessionToken: session, Password: "wrong password!!"}, consoleToken))
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+}
+
+func TestIdentityServiceFirstPasskeyReturnsRecoveryCodesOnce(t *testing.T) {
+	t.Parallel()
+	client, box := consoleClient(t)
+	ctx := t.Context()
+	session := passkeyAccount(t, client, box, "a@example.com")
+	finish := func(token string) *corev1.FinishPasskeyRegistrationResponse {
+		begin, err := client.BeginPasskeyRegistration(ctx, withToken(&corev1.BeginPasskeyRegistrationRequest{
+			Client: passkeyClientInfo, SessionToken: token, Password: passkeyPass,
+		}, consoleToken))
+		require.NoError(t, err)
+		done, err := client.FinishPasskeyRegistration(ctx, withToken(&corev1.FinishPasskeyRegistrationRequest{
+			Client: passkeyClientInfo, SessionToken: token, ChallengeToken: begin.Msg.GetChallengeToken(),
+			CredentialJson: passkeytest.New(t, passkeyOrigin, passkeyRPID).Create(begin.Msg.GetOptionsJson()),
+		}, consoleToken))
+		require.NoError(t, err)
+		return done.Msg
+	}
+	first := finish(session)
+	assert.Len(t, first.GetRecoveryCodes(), identity.RecoveryCodeCount)
+	assert.Empty(t, finish(first.GetSession().GetToken()).GetRecoveryCodes(), "a second passkey brings no new codes")
 }

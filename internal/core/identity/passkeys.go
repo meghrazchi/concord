@@ -49,6 +49,8 @@ const (
 	actionPasskeyUse    = "identity.passkey_use"
 	// actionPasskeyClone is written when a passkey is flagged.
 	actionPasskeyClone = "identity.passkey_clone_suspected"
+	// actionRecoveryCodeUsed is written when a recovery code is spent.
+	actionRecoveryCodeUsed = "identity.recovery_code_used"
 )
 
 // defaultPasskeyName names a passkey the user did not name.
@@ -241,6 +243,10 @@ type PasskeyAdded struct {
 	Passkey model.Passkey
 	// Session replaces every session of the user.
 	Session NewSession
+	// RecoveryCodes are the new single-use recovery codes, shown once. They
+	// are set only when this passkey is the user's first second factor; a
+	// user who already has TOTP keeps the codes they have.
+	RecoveryCodes []string
 }
 
 // FinishPasskeyRegistration verifies the authenticator's answer to a
@@ -272,9 +278,18 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, client Client, 
 	if err != nil {
 		return PasskeyAdded{}, err
 	}
+	// The first second factor brings the recovery codes: without them a lost
+	// passkey would lock the user out for good.
+	var codes []string
+	var hashes [][]byte
+	if !user.MFAEnabled() {
+		if codes, hashes, err = s.newRecoveryCodes(); err != nil {
+			return PasskeyAdded{}, err
+		}
+	}
 	now := passkey.CreatedAt
-	if err := s.d.Store.CreatePasskey(ctx, passkey); errors.Is(err, model.ErrConflict) {
-		return PasskeyAdded{}, s.refusedRegistration(ctx, client, user.ID, reject(reason.AlreadyExists, "this passkey is already registered, or the limit of 10 is reached"))
+	if err := s.d.Store.CreatePasskey(ctx, passkey, hashes); errors.Is(err, model.ErrConflict) {
+		return PasskeyAdded{}, s.refusedRegistration(ctx, client, user.ID, s.conflictingPasskey(ctx, user.ID))
 	} else if err != nil {
 		return PasskeyAdded{}, fmt.Errorf("identity: store passkey: %w", err)
 	}
@@ -282,7 +297,16 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, client Client, 
 	if err != nil {
 		return PasskeyAdded{}, err
 	}
-	return PasskeyAdded{Passkey: passkey, Session: ns}, s.event(ctx, client, user.ID, "", actionPasskeyAdd, audit.ResultOK)
+	return PasskeyAdded{Passkey: passkey, Session: ns, RecoveryCodes: codes}, s.event(ctx, client, user.ID, "", actionPasskeyAdd, audit.ResultOK)
+}
+
+// conflictingPasskey names why the store refused a new passkey: the user's
+// limit, or a credential that is already registered.
+func (s *Service) conflictingPasskey(ctx context.Context, user model.UserID) error {
+	if owned, err := s.d.Store.ListPasskeys(ctx, user); err == nil && len(owned) >= model.MaxPasskeysPerUser {
+		return reject(reason.QuotaExceeded, "a user has at most 10 passkeys; remove one first")
+	}
+	return reject(reason.AlreadyExists, "this passkey is already registered")
 }
 
 // takeRegistrationCeremony consumes the registration challenge named by

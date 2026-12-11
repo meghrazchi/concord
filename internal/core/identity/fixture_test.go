@@ -347,11 +347,11 @@ func (f *faults) AppendIdentityEvent(ctx context.Context, e model.IdentityEvent)
 	return f.IdentityStore.AppendIdentityEvent(ctx, e)
 }
 
-func (f *faults) CreatePasskey(ctx context.Context, p model.Passkey) error {
+func (f *faults) CreatePasskey(ctx context.Context, p model.Passkey, recoveryCodeHashes [][]byte) error {
 	if err := f.err("CreatePasskey"); err != nil {
 		return err
 	}
-	return f.IdentityStore.CreatePasskey(ctx, p)
+	return f.IdentityStore.CreatePasskey(ctx, p, recoveryCodeHashes)
 }
 
 func (f *faults) ListPasskeys(ctx context.Context, id model.UserID) ([]model.Passkey, error) {

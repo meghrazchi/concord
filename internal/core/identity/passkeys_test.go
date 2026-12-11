@@ -770,3 +770,109 @@ func TestPasskeysNeedAHostName(t *testing.T) {
 	cfg := Config{}.withDefaults()
 	assert.Equal(t, 5*time.Minute, cfg.PasskeyChallengeTTL)
 }
+
+// flagPasskey makes auth a flagged (possibly cloned) passkey.
+func (f *fixture) flagPasskey(t *testing.T, auth *passkeytest.Authenticator) {
+	t.Helper()
+	auth.SignCount = 9
+	_, err := f.loginWithPasskey(t, auth)
+	require.NoError(t, err)
+	auth.SignCount = 2
+	_, err = f.loginWithPasskey(t, auth)
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
+}
+
+func TestFirstPasskeyIssuesRecoveryCodes(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	_, _, _, added := fixture.passkeyUser(t, "a@example.com")
+
+	require.Len(t, added.RecoveryCodes, RecoveryCodeCount)
+	left, err := fixture.svc.RecoveryCodesLeft(t.Context(), added.Session.Token)
+	require.NoError(t, err)
+	assert.Equal(t, RecoveryCodeCount, left)
+}
+
+func TestPasskeyOnlyUserRecoversWithARecoveryCode(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	_, user, auth, added := fixture.passkeyUser(t, "a@example.com")
+	fixture.flagPasskey(t, auth)
+	recoveryCode := added.RecoveryCodes[0]
+
+	login, err := fixture.svc.Login(ctx, fixture.c, "a@example.com", testPassword)
+	require.NoError(t, err)
+	require.NotEmpty(t, login.MFAToken, "a flagged passkey still means a second step")
+	session, err := fixture.svc.LoginMFA(ctx, fixture.c, login.MFAToken, "", recoveryCode)
+	require.NoError(t, err)
+	_, err = fixture.svc.Authenticate(ctx, session.Token)
+	require.NoError(t, err)
+	assert.Contains(t, fixture.auditOf(t, user.ID), "identity.recovery_code_used OK", "spending a code is audited")
+
+	login, err = fixture.svc.Login(ctx, fixture.c, "a@example.com", testPassword)
+	require.NoError(t, err)
+	_, err = fixture.svc.LoginMFA(ctx, fixture.c, login.MFAToken, "", recoveryCode)
+	require.ErrorIs(t, err, model.ErrUnauthenticated, "a recovery code works once")
+	_, err = fixture.svc.LoginMFA(ctx, fixture.c, login.MFAToken, "", added.RecoveryCodes[1])
+	require.NoError(t, err, "the other codes still work")
+
+	left, err := fixture.svc.RecoveryCodesLeft(ctx, session.Token)
+	require.NoError(t, err)
+	assert.Equal(t, RecoveryCodeCount-2, left)
+}
+
+func TestPasskeyOnlyUserCannotUseATOTPCode(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	fixture.passkeyUser(t, "a@example.com")
+	login, err := fixture.svc.Login(ctx, fixture.c, "a@example.com", testPassword)
+	require.NoError(t, err)
+	_, err = fixture.svc.LoginMFA(ctx, fixture.c, login.MFAToken, "123456", "")
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
+}
+
+func TestUserWithoutSecondFactorCannotUseARecoveryCode(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	_, _, _, added := fixture.passkeyUser(t, "a@example.com")
+	login, err := fixture.svc.Login(ctx, fixture.c, "a@example.com", testPassword)
+	require.NoError(t, err)
+
+	// Codes left behind by a removed passkey open nothing.
+	list, err := fixture.svc.ListPasskeys(ctx, added.Session.Token)
+	require.NoError(t, err)
+	_, err = fixture.svc.DeletePasskey(ctx, fixture.c, added.Session.Token, list[0].ID, testPassword)
+	require.NoError(t, err)
+	_, err = fixture.svc.LoginMFA(ctx, fixture.c, login.MFAToken, "", added.RecoveryCodes[0])
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
+}
+
+func TestPasskeyAddedToTOTPUserKeepsTheRecoveryCodes(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	tok, _ := fixture.signup(t, "a@example.com")
+	_, codes := fixture.enableTOTP(t, tok)
+	fixture.clk.Advance(time.Minute)
+	login, err := fixture.svc.Login(ctx, fixture.c, "a@example.com", testPassword)
+	require.NoError(t, err)
+	session, err := fixture.svc.LoginMFA(ctx, fixture.c, login.MFAToken, "", codes[0])
+	require.NoError(t, err, "a TOTP user recovers with a code as before")
+
+	added := fixture.addPasskey(t, session.Token, newAuthenticator(t), "Phone")
+	assert.Empty(t, added.RecoveryCodes, "the user already has codes")
+	left, err := fixture.svc.RecoveryCodesLeft(ctx, added.Session.Token)
+	require.NoError(t, err)
+	assert.Equal(t, RecoveryCodeCount-1, left, "the codes are not replaced: the spent one stays spent")
+
+	// Turning TOTP off keeps the codes that now guard the passkey.
+	fixture.clk.Advance(time.Minute)
+	next, err := fixture.svc.DisableTOTP(ctx, fixture.c, added.Session.Token, testPassword, "", codes[1])
+	require.NoError(t, err)
+	left, err = fixture.svc.RecoveryCodesLeft(ctx, next.Token)
+	require.NoError(t, err)
+	assert.Equal(t, RecoveryCodeCount-2, left, "the codes outlive TOTP while a passkey remains")
+}

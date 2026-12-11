@@ -91,9 +91,11 @@ func (c *console) finishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	c.setSession(w, res.GetSession())
-	writeJSON(w, r, http.StatusCreated, map[string]any{
-		"passkey": passkeyJSONOf(res.GetPasskey()), "csrf_token": csrfToken(res.GetSession().GetToken()),
-	})
+	body := map[string]any{"passkey": passkeyJSONOf(res.GetPasskey()), "csrf_token": csrfToken(res.GetSession().GetToken())}
+	if codes := res.GetRecoveryCodes(); len(codes) > 0 {
+		body["recovery_codes"] = codes
+	}
+	writeJSON(w, r, http.StatusCreated, body)
 }
 
 func (c *console) removePasskey(w http.ResponseWriter, r *http.Request) {

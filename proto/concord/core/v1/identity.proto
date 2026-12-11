@@ -228,7 +228,8 @@ message LoginResponse {
   IssuedSession session = 1;
   // Set when the second step is required ("cmfa_...").
   string mfa_token = 2;
-  // With mfa_token: the user can answer with a TOTP or recovery code.
+  // With mfa_token: the user can answer with a TOTP code. A recovery code
+  // is accepted in the second step whenever the user has any second factor.
   bool totp_available = 3;
   // With mfa_token: the user can answer with a passkey.
   bool passkey_available = 4;
@@ -616,6 +617,9 @@ message FinishPasskeyRegistrationResponse {
   Passkey passkey = 1;
   // The replacement session (every session of the user ended).
   IssuedSession session = 2;
+  // Recovery codes, shown once. Set only when this passkey is the user's
+  // first second factor; a user who already has TOTP keeps their codes.
+  repeated string recovery_codes = 3;
 }
 
 // BeginPasskeyLoginRequest starts a passkey sign-in.

@@ -223,20 +223,27 @@ func (s *Identity) EnableTOTP(ctx context.Context, id model.UserID, step int64, 
 			return conflict("totp enrollment")
 		}
 		u.TOTPEnabledAt, u.TOTPLastStep = enabledAt, step
-		codes := make([]recoveryCode, 0, len(codeHashes))
-		for _, h := range codeHashes {
-			codes = append(codes, recoveryCode{hash: bytes.Clone(h)})
-		}
-		s.codes[id] = codes
+		s.codes[id] = newRecoveryCodes(codeHashes)
 		return nil
 	})
+}
+
+// newRecoveryCodes returns unused recovery codes with the given hashes.
+func newRecoveryCodes(hashes [][]byte) []recoveryCode {
+	codes := make([]recoveryCode, 0, len(hashes))
+	for _, h := range hashes {
+		codes = append(codes, recoveryCode{hash: bytes.Clone(h)})
+	}
+	return codes
 }
 
 // DisableTOTP implements ports.IdentityStore.
 func (s *Identity) DisableTOTP(ctx context.Context, id model.UserID) error {
 	return s.updateUser(ctx, id, func(u *model.User) error {
 		u.TOTPSealed, u.TOTPEnabledAt, u.TOTPLastStep = nil, time.Time{}, 0
-		delete(s.codes, id)
+		if !u.PasskeyEnabled {
+			delete(s.codes, id)
+		}
 		return nil
 	})
 }

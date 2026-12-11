@@ -33,19 +33,20 @@ func runIdentityPasskeys(t *testing.T, newStore IdentityFactory) {
 	ctx := t.Context()
 	store, _ := newStore(t)
 	owner, other, solo, full := newUser(t, store), newUser(t, store), newUser(t, store), newUser(t, store)
+	recovering := newUser(t, store)
 
 	first := newPasskey(t, owner.ID, 1)
-	require.NoError(t, store.CreatePasskey(ctx, first))
+	require.NoError(t, store.CreatePasskey(ctx, first, nil))
 	got, err := store.GetUser(ctx, owner.ID)
 	require.NoError(t, err)
 	assert.True(t, got.PasskeyEnabled, "the first passkey turns the flag on")
 	assert.True(t, got.MFAEnabled())
 
 	t.Run("rejects invalid and duplicate passkeys", func(t *testing.T) {
-		require.ErrorIs(t, store.CreatePasskey(ctx, first), model.ErrConflict, "same ID")
+		require.ErrorIs(t, store.CreatePasskey(ctx, first, nil), model.ErrConflict, "same ID")
 		sameCredential := newPasskey(t, other.ID, 2)
 		sameCredential.CredentialID = first.CredentialID
-		require.ErrorIs(t, store.CreatePasskey(ctx, sameCredential), model.ErrConflict, "a credential ID belongs to one user")
+		require.ErrorIs(t, store.CreatePasskey(ctx, sameCredential, nil), model.ErrConflict, "a credential ID belongs to one user")
 		for name, mutate := range map[string]func(*model.Passkey){
 			"no public key": func(p *model.Passkey) { p.PublicKey = nil },
 			"no name":       func(p *model.Passkey) { p.Name = "" },
@@ -55,16 +56,16 @@ func runIdentityPasskeys(t *testing.T, newStore IdentityFactory) {
 		} {
 			bad := newPasskey(t, owner.ID, 3)
 			mutate(&bad)
-			require.ErrorIs(t, store.CreatePasskey(ctx, bad), model.ErrInvalid, name)
+			require.ErrorIs(t, store.CreatePasskey(ctx, bad, nil), model.ErrInvalid, name)
 		}
 		unknownUser := newPasskey(t, model.NewUserID(newUUID(t)), 3)
-		require.ErrorIs(t, store.CreatePasskey(ctx, unknownUser), model.ErrNotFound)
+		require.ErrorIs(t, store.CreatePasskey(ctx, unknownUser, nil), model.ErrNotFound)
 	})
 
 	t.Run("stores and lists in registration order", func(t *testing.T) {
 		second := newPasskey(t, owner.ID, 5)
-		require.NoError(t, store.CreatePasskey(ctx, second))
-		require.NoError(t, store.CreatePasskey(ctx, newPasskey(t, other.ID, 4)))
+		require.NoError(t, store.CreatePasskey(ctx, second, nil))
+		require.NoError(t, store.CreatePasskey(ctx, newPasskey(t, other.ID, 4), nil))
 		list, err := store.ListPasskeys(ctx, owner.ID)
 		require.NoError(t, err)
 		require.Len(t, list, 2)
@@ -82,9 +83,31 @@ func runIdentityPasskeys(t *testing.T, newStore IdentityFactory) {
 		assert.Empty(t, none)
 	})
 
+	t.Run("first passkey can replace the recovery codes", func(t *testing.T) {
+		codes := [][]byte{hashOf("rc-1"), hashOf("rc-2")}
+		require.ErrorIs(t, store.CreatePasskey(ctx, newPasskey(t, recovering.ID, 40), [][]byte{{1}}), model.ErrInvalid, "a short hash")
+		require.NoError(t, store.CreatePasskey(ctx, newPasskey(t, recovering.ID, 41), codes))
+		left, err := store.CountRecoveryCodes(ctx, recovering.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 2, left)
+		require.NoError(t, store.UseRecoveryCode(ctx, recovering.ID, codes[0], at(1)))
+
+		require.NoError(t, store.CreatePasskey(ctx, newPasskey(t, recovering.ID, 42), nil))
+		left, err = store.CountRecoveryCodes(ctx, recovering.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, left, "no hashes leave the codes as they are")
+
+		require.NoError(t, store.PutPendingTOTP(ctx, recovering.ID, []byte("sealed")))
+		require.NoError(t, store.EnableTOTP(ctx, recovering.ID, 1, at(2), [][]byte{hashOf("rc-3")}))
+		require.NoError(t, store.DisableTOTP(ctx, recovering.ID))
+		left, err = store.CountRecoveryCodes(ctx, recovering.ID)
+		require.NoError(t, err)
+		assert.Equal(t, 1, left, "turning TOTP off keeps the codes that guard a passkey")
+	})
+
 	t.Run("sign counter only moves forward", func(t *testing.T) {
 		counted := newPasskey(t, owner.ID, 6)
-		require.NoError(t, store.CreatePasskey(ctx, counted))
+		require.NoError(t, store.CreatePasskey(ctx, counted, nil))
 		require.NoError(t, store.RecordPasskeyUse(ctx, counted.ID, 5, true, at(10)))
 		require.ErrorIs(t, store.RecordPasskeyUse(ctx, counted.ID, 5, true, at(11)), model.ErrConflict, "replay")
 		require.ErrorIs(t, store.RecordPasskeyUse(ctx, counted.ID, 3, true, at(12)), model.ErrConflict, "regression")
@@ -102,14 +125,14 @@ func runIdentityPasskeys(t *testing.T, newStore IdentityFactory) {
 
 	t.Run("authenticators without a counter keep working", func(t *testing.T) {
 		uncounted := newPasskey(t, owner.ID, 7)
-		require.NoError(t, store.CreatePasskey(ctx, uncounted))
+		require.NoError(t, store.CreatePasskey(ctx, uncounted, nil))
 		require.NoError(t, store.RecordPasskeyUse(ctx, uncounted.ID, 0, true, at(20)))
 		require.NoError(t, store.RecordPasskeyUse(ctx, uncounted.ID, 0, true, at(21)))
 	})
 
 	t.Run("flags a suspected clone once", func(t *testing.T) {
 		suspect := newPasskey(t, owner.ID, 8)
-		require.NoError(t, store.CreatePasskey(ctx, suspect))
+		require.NoError(t, store.CreatePasskey(ctx, suspect, nil))
 		require.NoError(t, store.FlagPasskeyClone(ctx, suspect.ID, at(30)))
 		require.NoError(t, store.FlagPasskeyClone(ctx, suspect.ID, at(31)))
 		saved, err := store.GetPasskeyByCredentialID(ctx, suspect.CredentialID)
@@ -121,7 +144,7 @@ func runIdentityPasskeys(t *testing.T, newStore IdentityFactory) {
 
 	t.Run("deletes only the owner's passkey", func(t *testing.T) {
 		victim := newPasskey(t, other.ID, 9)
-		require.NoError(t, store.CreatePasskey(ctx, victim))
+		require.NoError(t, store.CreatePasskey(ctx, victim, nil))
 		require.ErrorIs(t, store.DeletePasskey(ctx, owner.ID, victim.ID), model.ErrNotFound, "another user's passkey")
 		_, err := store.GetPasskeyByCredentialID(ctx, victim.CredentialID)
 		require.NoError(t, err, "the other user's passkey survives")
@@ -129,8 +152,8 @@ func runIdentityPasskeys(t *testing.T, newStore IdentityFactory) {
 
 	t.Run("the flag follows the last passkey", func(t *testing.T) {
 		older, newer := newPasskey(t, solo.ID, 1), newPasskey(t, solo.ID, 2)
-		require.NoError(t, store.CreatePasskey(ctx, older))
-		require.NoError(t, store.CreatePasskey(ctx, newer))
+		require.NoError(t, store.CreatePasskey(ctx, older, nil))
+		require.NoError(t, store.CreatePasskey(ctx, newer, nil))
 		require.NoError(t, store.DeletePasskey(ctx, solo.ID, older.ID))
 		u, err := store.GetUser(ctx, solo.ID)
 		require.NoError(t, err)
@@ -145,9 +168,9 @@ func runIdentityPasskeys(t *testing.T, newStore IdentityFactory) {
 
 	t.Run("limits the passkeys of a user", func(t *testing.T) {
 		for i := range model.MaxPasskeysPerUser {
-			require.NoError(t, store.CreatePasskey(ctx, newPasskey(t, full.ID, i)))
+			require.NoError(t, store.CreatePasskey(ctx, newPasskey(t, full.ID, i), nil))
 		}
-		require.ErrorIs(t, store.CreatePasskey(ctx, newPasskey(t, full.ID, 99)), model.ErrConflict)
+		require.ErrorIs(t, store.CreatePasskey(ctx, newPasskey(t, full.ID, 99), nil), model.ErrConflict)
 		list, err := store.ListPasskeys(ctx, full.ID)
 		require.NoError(t, err)
 		assert.Len(t, list, model.MaxPasskeysPerUser)

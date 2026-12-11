@@ -11,9 +11,14 @@ import (
 )
 
 // CreatePasskey implements ports.IdentityStore.
-func (s *Identity) CreatePasskey(ctx context.Context, passkey model.Passkey) error {
+func (s *Identity) CreatePasskey(ctx context.Context, passkey model.Passkey, recoveryCodeHashes [][]byte) error {
 	if err := passkey.Validate(); err != nil {
 		return fmt.Errorf("memory: %w", err)
+	}
+	for _, h := range recoveryCodeHashes {
+		if !validHash(h) {
+			return model.Invalid("recovery_codes", "every hash must be 32 bytes")
+		}
 	}
 	if err := s.lock(ctx); err != nil {
 		return err
@@ -39,6 +44,9 @@ func (s *Identity) CreatePasskey(ctx context.Context, passkey model.Passkey) err
 	s.passkeys[passkey.ID] = passkey.Clone()
 	user.PasskeyEnabled = true
 	s.users[passkey.UserID] = user
+	if len(recoveryCodeHashes) > 0 {
+		s.codes[passkey.UserID] = newRecoveryCodes(recoveryCodeHashes)
+	}
 	return nil
 }
 
