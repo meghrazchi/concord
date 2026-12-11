@@ -966,6 +966,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CompleteMailboxDataRequestResponse'
+  /concord.core.v1.InboxSyncService/CompleteOrganizationCleanup:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: CompleteOrganizationCleanup
+      description: |-
+        CompleteOrganizationCleanup records that concord-inbox removed the data
+         of a purged organization. A repeat, or an organization that was never
+         purged, is left alone (applied false), so the call is safe to repeat.
+      operationId: concord.core.v1.InboxSyncService.CompleteOrganizationCleanup
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.CompleteOrganizationCleanupRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.CompleteOrganizationCleanupResponse'
   /concord.core.v1.InboxSyncService/ListDomainAliases:
     post:
       tags:
@@ -1117,6 +1156,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListInboundDomainsResponse'
+  /concord.core.v1.InboxSyncService/ListPurgedOrganizations:
+    post:
+      tags:
+        - concord.core.v1.InboxSyncService
+      summary: ListPurgedOrganizations
+      description: |-
+        ListPurgedOrganizations lists, oldest first and at most 50, the
+         organizations the core purged whose data in other services (search
+         documents, inbound attachments, mailbox exports) is not yet reported
+         removed. The core keeps nothing else of such an organization, so this
+         is the only way concord-inbox learns that one is gone.
+      operationId: concord.core.v1.InboxSyncService.ListPurgedOrganizations
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListPurgedOrganizationsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListPurgedOrganizationsResponse'
   /concord.core.v1.InboxSyncService/ReportMailboxStatus:
     post:
       tags:
@@ -1340,6 +1420,30 @@ components:
       additionalProperties: false
       description: CompleteMailboxDataRequestResponse says whether the outcome was
         recorded.
+    concord.core.v1.CompleteOrganizationCleanupRequest:
+      type: object
+      properties:
+        orgId:
+          type: string
+          title: org_id
+          description: Purged organization ("org_...").
+      title: CompleteOrganizationCleanupRequest
+      additionalProperties: false
+      description: |-
+        CompleteOrganizationCleanupRequest names the organization whose data is
+         removed.
+    concord.core.v1.CompleteOrganizationCleanupResponse:
+      type: object
+      properties:
+        applied:
+          type: boolean
+          title: applied
+          description: False when it was already reported or the organization was
+            never purged.
+      title: CompleteOrganizationCleanupResponse
+      additionalProperties: false
+      description: CompleteOrganizationCleanupResponse says whether the cleanup was
+        pending.
     concord.core.v1.CreateAliasRequest:
       type: object
       properties:
@@ -2127,6 +2231,27 @@ components:
       title: ListMailboxesResponse
       additionalProperties: false
       description: ListMailboxesResponse is one page of mailboxes.
+    concord.core.v1.ListPurgedOrganizationsRequest:
+      type: object
+      title: ListPurgedOrganizationsRequest
+      additionalProperties: false
+      description: |-
+        ListPurgedOrganizationsRequest asks for the purged organizations whose
+         cleanup is pending. It has no fields: the core decides the batch.
+    concord.core.v1.ListPurgedOrganizationsResponse:
+      type: object
+      properties:
+        orgIds:
+          type: array
+          items:
+            type: string
+          title: org_ids
+          description: |-
+            Organization IDs ("org_..."), oldest purge first. Empty when nothing is
+             pending.
+      title: ListPurgedOrganizationsResponse
+      additionalProperties: false
+      description: ListPurgedOrganizationsResponse is one batch of purged organizations.
     concord.core.v1.MailHit:
       type: object
       properties:

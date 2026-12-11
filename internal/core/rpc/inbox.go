@@ -23,6 +23,7 @@ type InboxUseCases interface {
 	AppPasswordUseCases
 	MailboxShareUseCases
 	MailboxDataUseCases
+	PurgedOrganizationUseCases
 	GetSettings(ctx context.Context, p model.Principal, domainID string) (model.InboundSettings, error)
 	UpdateSettings(ctx context.Context, p model.Principal, domainID string, enabled bool, key string) (model.InboundSettings, error)
 	CreateMailbox(ctx context.Context, p model.Principal, in inbox.CreateMailboxInput) (inbox.MailboxView, error)

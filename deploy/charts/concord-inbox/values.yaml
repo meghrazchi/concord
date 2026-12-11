@@ -250,6 +250,12 @@ reconciler:
     # CONCORD_INBOX_EXPORTS: s3
     # CONCORD_INBOX_EXPORT_S3_BUCKET: concord-mailbox-exports
     # CONCORD_INBOX_EXPORT_MAX_BYTES: "2147483648"
+    # Purged organizations (docs/INBOX.md section 9): this role deletes their
+    # search documents, attachments and exports. It always runs, but it only
+    # sees the files of a store it is told about: give it the same
+    # CONCORD_INBOX_ATTACHMENTS, CONCORD_INBOX_S3_ENDPOINT,
+    # CONCORD_INBOX_S3_BUCKET and CONCORD_INBOX_EXPORT_S3_BUCKET as the hook
+    # (above) and the lifecycle, and List and Delete on both buckets.
     # Shared mailboxes (docs/INBOX.md section 6.3): sync the grants the core
     # holds into Stalwart's folder sharing. Off until set; needs the master
     # user like the lifecycle. Untested against a live Stalwart 0.11.8 yet.

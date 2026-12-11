@@ -73,6 +73,12 @@ type state struct {
 	// others use model.DefaultTxBodyPurgeDays.
 	txBodyPurgeDays map[model.OrgID]int
 
+	// purgedOrgs records each purged organization in purge order
+	// (purged_organizations); done marks the ones whose external data is
+	// removed.
+	purgedOrgs map[model.OrgID]*purgeRecord
+	purgeSeq   int
+
 	// feedback holds the ingested reports (never changed once stored, so
 	// a shallow clone is a copy); feedbackKeys their idempotency
 	// keys. Rows are never changed in place, so a shallow clone is a copy.
@@ -121,6 +127,7 @@ func newState() *state {
 		dnsLeases:    map[model.DomainID]dnsLease{},
 
 		txBodyPurgeDays: map[model.OrgID]int{},
+		purgedOrgs:      map[model.OrgID]*purgeRecord{},
 		feedback:        map[model.UUID]*feedbackEntry{},
 		feedbackKeys:    map[feedbackKey]model.UUID{},
 		inbox:           newInboxTables(),

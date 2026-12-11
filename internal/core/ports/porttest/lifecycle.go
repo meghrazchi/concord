@@ -367,6 +367,26 @@ func purgeOrganization(t *testing.T, newDriver TxFactory) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, counts.Mailboxes)
 	})
+	t.Run("the purge leaves a record until the external cleanup is reported", func(t *testing.T) {
+		pending, err := stores.OrganizationPurge.ListPurgedOrganizations(ctx, 10)
+		require.NoError(t, err)
+		assert.Equal(t, []model.OrgID{seeded.org.ID}, pending, "the purged organization is listed, the bystander is not")
+		_, err = stores.OrganizationPurge.ListPurgedOrganizations(ctx, 0)
+		require.ErrorIs(t, err, model.ErrInvalid)
+
+		completed, err := stores.OrganizationPurge.CompleteOrganizationCleanup(ctx, seeded.bystander.ID)
+		require.NoError(t, err)
+		assert.False(t, completed, "an organization that was never purged has nothing pending")
+		completed, err = stores.OrganizationPurge.CompleteOrganizationCleanup(ctx, seeded.org.ID)
+		require.NoError(t, err)
+		assert.True(t, completed)
+		completed, err = stores.OrganizationPurge.CompleteOrganizationCleanup(ctx, seeded.org.ID)
+		require.NoError(t, err)
+		assert.False(t, completed, "a repeat changes nothing")
+		pending, err = stores.OrganizationPurge.ListPurgedOrganizations(ctx, 10)
+		require.NoError(t, err)
+		assert.Empty(t, pending)
+	})
 }
 
 func purgeNeedsTheGracePeriod(t *testing.T, newStores Factory) {
@@ -399,6 +419,10 @@ func purgeNeedsTheGracePeriod(t *testing.T, newStores Factory) {
 	require.ErrorIs(t, err, model.ErrInvalid)
 	_, err = stores.OrganizationPurge.ListPurgeableOrganizations(ctx, at(1), 0)
 	require.ErrorIs(t, err, model.ErrInvalid)
+
+	pending, err := stores.OrganizationPurge.ListPurgedOrganizations(ctx, 10)
+	require.NoError(t, err)
+	assert.NotContains(t, pending, org.ID, "an organization that was not purged leaves no record")
 }
 
 func revokeDomainCredentials(t *testing.T, newStores Factory) {

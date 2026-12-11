@@ -165,3 +165,39 @@ tests:
             exp_annotations:
               summary: A mailbox export request failed; the requester has to be told.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-lifecycle.md
+
+  - name: a stalled purged-organization cleanup warns; a healthy one does not
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_org_cleanup_lag_seconds{pod="a"}'
+        values: '300+0x6 600+300x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ConcordInboxOrgCleanupStalled
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: ConcordInboxOrgCleanupStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: concord-inbox has not finished a purged-organization cleanup pass for over an hour; purged organizations' search documents and files are still stored.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md
+
+  - name: cleanup errors warn per step after an hour
+    interval: 5m
+    input_series:
+      - series: 'concord_inbox_org_cleanup_errors_total{step="attachments",error_class="error"}'
+        values: '0+1x40'
+      - series: 'concord_inbox_org_cleanup_errors_total{step="search",error_class="error"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ConcordInboxOrgCleanupFailing
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: ConcordInboxOrgCleanupFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, step: attachments}
+            exp_annotations:
+              summary: The purged-organization cleanup keeps failing at attachments.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/inbox-reconcile.md

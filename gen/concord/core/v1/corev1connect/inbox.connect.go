@@ -126,6 +126,12 @@ const (
 	// InboxSyncServiceCompleteMailboxDataRequestProcedure is the fully-qualified name of the
 	// InboxSyncService's CompleteMailboxDataRequest RPC.
 	InboxSyncServiceCompleteMailboxDataRequestProcedure = "/concord.core.v1.InboxSyncService/CompleteMailboxDataRequest"
+	// InboxSyncServiceListPurgedOrganizationsProcedure is the fully-qualified name of the
+	// InboxSyncService's ListPurgedOrganizations RPC.
+	InboxSyncServiceListPurgedOrganizationsProcedure = "/concord.core.v1.InboxSyncService/ListPurgedOrganizations"
+	// InboxSyncServiceCompleteOrganizationCleanupProcedure is the fully-qualified name of the
+	// InboxSyncService's CompleteOrganizationCleanup RPC.
+	InboxSyncServiceCompleteOrganizationCleanupProcedure = "/concord.core.v1.InboxSyncService/CompleteOrganizationCleanup"
 )
 
 // InboxServiceClient is a client for the concord.core.v1.InboxService service.
@@ -982,6 +988,16 @@ type InboxSyncServiceClient interface {
 	// request. A request that is not waiting for the outcome is left alone
 	// (applied false), so the call is safe to repeat.
 	CompleteMailboxDataRequest(context.Context, *connect.Request[v1.CompleteMailboxDataRequestRequest]) (*connect.Response[v1.CompleteMailboxDataRequestResponse], error)
+	// ListPurgedOrganizations lists, oldest first and at most 50, the
+	// organizations the core purged whose data in other services (search
+	// documents, inbound attachments, mailbox exports) is not yet reported
+	// removed. The core keeps nothing else of such an organization, so this
+	// is the only way concord-inbox learns that one is gone.
+	ListPurgedOrganizations(context.Context, *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error)
+	// CompleteOrganizationCleanup records that concord-inbox removed the data
+	// of a purged organization. A repeat, or an organization that was never
+	// purged, is left alone (applied false), so the call is safe to repeat.
+	CompleteOrganizationCleanup(context.Context, *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error)
 }
 
 // NewInboxSyncServiceClient constructs a client for the concord.core.v1.InboxSyncService service.
@@ -1044,18 +1060,34 @@ func NewInboxSyncServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithIdempotency(connect.IdempotencyIdempotent),
 			connect.WithClientOptions(opts...),
 		),
+		listPurgedOrganizations: connect.NewClient[v1.ListPurgedOrganizationsRequest, v1.ListPurgedOrganizationsResponse](
+			httpClient,
+			baseURL+InboxSyncServiceListPurgedOrganizationsProcedure,
+			connect.WithSchema(inboxSyncServiceMethods.ByName("ListPurgedOrganizations")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		completeOrganizationCleanup: connect.NewClient[v1.CompleteOrganizationCleanupRequest, v1.CompleteOrganizationCleanupResponse](
+			httpClient,
+			baseURL+InboxSyncServiceCompleteOrganizationCleanupProcedure,
+			connect.WithSchema(inboxSyncServiceMethods.ByName("CompleteOrganizationCleanup")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // inboxSyncServiceClient implements InboxSyncServiceClient.
 type inboxSyncServiceClient struct {
-	listInboundDomains         *connect.Client[v1.ListInboundDomainsRequest, v1.ListInboundDomainsResponse]
-	listDomainMailboxes        *connect.Client[v1.ListDomainMailboxesRequest, v1.ListDomainMailboxesResponse]
-	listDomainAliases          *connect.Client[v1.ListDomainAliasesRequest, v1.ListDomainAliasesResponse]
-	reportMailboxStatus        *connect.Client[v1.ReportMailboxStatusRequest, v1.ReportMailboxStatusResponse]
-	resolveRecipient           *connect.Client[v1.ResolveRecipientRequest, v1.ResolveRecipientResponse]
-	listDomainMailboxDataWork  *connect.Client[v1.ListDomainMailboxDataWorkRequest, v1.ListDomainMailboxDataWorkResponse]
-	completeMailboxDataRequest *connect.Client[v1.CompleteMailboxDataRequestRequest, v1.CompleteMailboxDataRequestResponse]
+	listInboundDomains          *connect.Client[v1.ListInboundDomainsRequest, v1.ListInboundDomainsResponse]
+	listDomainMailboxes         *connect.Client[v1.ListDomainMailboxesRequest, v1.ListDomainMailboxesResponse]
+	listDomainAliases           *connect.Client[v1.ListDomainAliasesRequest, v1.ListDomainAliasesResponse]
+	reportMailboxStatus         *connect.Client[v1.ReportMailboxStatusRequest, v1.ReportMailboxStatusResponse]
+	resolveRecipient            *connect.Client[v1.ResolveRecipientRequest, v1.ResolveRecipientResponse]
+	listDomainMailboxDataWork   *connect.Client[v1.ListDomainMailboxDataWorkRequest, v1.ListDomainMailboxDataWorkResponse]
+	completeMailboxDataRequest  *connect.Client[v1.CompleteMailboxDataRequestRequest, v1.CompleteMailboxDataRequestResponse]
+	listPurgedOrganizations     *connect.Client[v1.ListPurgedOrganizationsRequest, v1.ListPurgedOrganizationsResponse]
+	completeOrganizationCleanup *connect.Client[v1.CompleteOrganizationCleanupRequest, v1.CompleteOrganizationCleanupResponse]
 }
 
 // ListInboundDomains calls concord.core.v1.InboxSyncService.ListInboundDomains.
@@ -1093,6 +1125,16 @@ func (c *inboxSyncServiceClient) CompleteMailboxDataRequest(ctx context.Context,
 	return c.completeMailboxDataRequest.CallUnary(ctx, req)
 }
 
+// ListPurgedOrganizations calls concord.core.v1.InboxSyncService.ListPurgedOrganizations.
+func (c *inboxSyncServiceClient) ListPurgedOrganizations(ctx context.Context, req *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error) {
+	return c.listPurgedOrganizations.CallUnary(ctx, req)
+}
+
+// CompleteOrganizationCleanup calls concord.core.v1.InboxSyncService.CompleteOrganizationCleanup.
+func (c *inboxSyncServiceClient) CompleteOrganizationCleanup(ctx context.Context, req *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error) {
+	return c.completeOrganizationCleanup.CallUnary(ctx, req)
+}
+
 // InboxSyncServiceHandler is an implementation of the concord.core.v1.InboxSyncService service.
 type InboxSyncServiceHandler interface {
 	// ListInboundDomains lists the domains with inbound mail enabled on one
@@ -1119,6 +1161,16 @@ type InboxSyncServiceHandler interface {
 	// request. A request that is not waiting for the outcome is left alone
 	// (applied false), so the call is safe to repeat.
 	CompleteMailboxDataRequest(context.Context, *connect.Request[v1.CompleteMailboxDataRequestRequest]) (*connect.Response[v1.CompleteMailboxDataRequestResponse], error)
+	// ListPurgedOrganizations lists, oldest first and at most 50, the
+	// organizations the core purged whose data in other services (search
+	// documents, inbound attachments, mailbox exports) is not yet reported
+	// removed. The core keeps nothing else of such an organization, so this
+	// is the only way concord-inbox learns that one is gone.
+	ListPurgedOrganizations(context.Context, *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error)
+	// CompleteOrganizationCleanup records that concord-inbox removed the data
+	// of a purged organization. A repeat, or an organization that was never
+	// purged, is left alone (applied false), so the call is safe to repeat.
+	CompleteOrganizationCleanup(context.Context, *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error)
 }
 
 // NewInboxSyncServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -1177,6 +1229,20 @@ func NewInboxSyncServiceHandler(svc InboxSyncServiceHandler, opts ...connect.Han
 		connect.WithIdempotency(connect.IdempotencyIdempotent),
 		connect.WithHandlerOptions(opts...),
 	)
+	inboxSyncServiceListPurgedOrganizationsHandler := connect.NewUnaryHandler(
+		InboxSyncServiceListPurgedOrganizationsProcedure,
+		svc.ListPurgedOrganizations,
+		connect.WithSchema(inboxSyncServiceMethods.ByName("ListPurgedOrganizations")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxSyncServiceCompleteOrganizationCleanupHandler := connect.NewUnaryHandler(
+		InboxSyncServiceCompleteOrganizationCleanupProcedure,
+		svc.CompleteOrganizationCleanup,
+		connect.WithSchema(inboxSyncServiceMethods.ByName("CompleteOrganizationCleanup")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.InboxSyncService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case InboxSyncServiceListInboundDomainsProcedure:
@@ -1193,6 +1259,10 @@ func NewInboxSyncServiceHandler(svc InboxSyncServiceHandler, opts ...connect.Han
 			inboxSyncServiceListDomainMailboxDataWorkHandler.ServeHTTP(w, r)
 		case InboxSyncServiceCompleteMailboxDataRequestProcedure:
 			inboxSyncServiceCompleteMailboxDataRequestHandler.ServeHTTP(w, r)
+		case InboxSyncServiceListPurgedOrganizationsProcedure:
+			inboxSyncServiceListPurgedOrganizationsHandler.ServeHTTP(w, r)
+		case InboxSyncServiceCompleteOrganizationCleanupProcedure:
+			inboxSyncServiceCompleteOrganizationCleanupHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1228,4 +1298,12 @@ func (UnimplementedInboxSyncServiceHandler) ListDomainMailboxDataWork(context.Co
 
 func (UnimplementedInboxSyncServiceHandler) CompleteMailboxDataRequest(context.Context, *connect.Request[v1.CompleteMailboxDataRequestRequest]) (*connect.Response[v1.CompleteMailboxDataRequestResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.CompleteMailboxDataRequest is not implemented"))
+}
+
+func (UnimplementedInboxSyncServiceHandler) ListPurgedOrganizations(context.Context, *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.ListPurgedOrganizations is not implemented"))
+}
+
+func (UnimplementedInboxSyncServiceHandler) CompleteOrganizationCleanup(context.Context, *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.CompleteOrganizationCleanup is not implemented"))
 }

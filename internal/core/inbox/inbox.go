@@ -79,6 +79,9 @@ type Deps struct {
 	// app password of a suspended organization, or one with a pending
 	// deletion, authenticates nothing.
 	Organizations ports.OrganizationStore
+	// OrganizationPurge lists the purged organizations whose external data
+	// concord-inbox still has to remove, and records that it did.
+	OrganizationPurge ports.OrganizationPurgeStore
 	// Tx runs writes atomically with their audit events.
 	Tx ports.Transactor
 	// Idempotency reserves idempotency keys.
@@ -118,7 +121,7 @@ type Service struct {
 
 // New validates deps and returns the service.
 func New(deps Deps) (*Service, error) {
-	if deps.Inbox == nil || deps.Domains == nil || deps.Organizations == nil || deps.Tx == nil || deps.Idempotency == nil || deps.Keys == nil ||
+	if deps.Inbox == nil || deps.Domains == nil || deps.Organizations == nil || deps.OrganizationPurge == nil || deps.Tx == nil || deps.Idempotency == nil || deps.Keys == nil ||
 		deps.Resolver == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil {
 		return nil, errors.New("inbox: every dependency except Shard is required")
 	}

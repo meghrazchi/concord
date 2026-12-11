@@ -122,7 +122,7 @@ func addInbox(cfg Config, drivers Drivers, services *rpc.Services, msgs *message
 	}
 	stores := drivers.Stores
 	svc, err := inbox.New(inbox.Deps{
-		Inbox: stores.Inbox, Domains: stores.Domains, Organizations: stores.Organizations, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: hosts,
+		Inbox: stores.Inbox, Domains: stores.Domains, Organizations: stores.Organizations, OrganizationPurge: stores.OrganizationPurge, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: hosts,
 		IDs: ids, Clock: clk, Audit: rec, Policy: webhook.URLPolicy{AllowInsecure: cfg.WebhookAllowInsecure}, Logger: log,
 		Search: drivers.Search,
 	})

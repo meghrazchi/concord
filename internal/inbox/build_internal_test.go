@@ -158,6 +158,34 @@ func TestIndexingRetriesSettingsUntilStopped(t *testing.T) {
 	<-done // Run returns when stopped even though the backend never answered
 }
 
+func TestBuildWiresTheOrganizationCleanupInTheReconcileRoleOnly(t *testing.T) {
+	t.Parallel()
+	deps := testDeps(t)
+	cfg := buildConfig()
+	cfg.Role = RoleHook
+	parts, err := Build(t.Context(), &cfg, NewClients(&cfg), nil, deps)
+	require.NoError(t, err)
+	assert.Nil(t, parts.OrgCleanup)
+
+	cfg.Role = RoleReconcile
+	parts, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.NoError(t, err)
+	assert.NotNil(t, parts.OrgCleanup)
+
+	cfg.Attachments, cfg.S3Bucket = "s3", "inbound"
+	cfg.Exports, cfg.ExportS3Bucket = "s3", "exports"
+	parts, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.NoError(t, err)
+	assert.NotNil(t, parts.OrgCleanup, "it deletes the files of both stores when they are in s3")
+
+	cfg.S3Bucket = ""
+	_, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.ErrorContains(t, err, "CONCORD_INBOX_ATTACHMENTS")
+	cfg.S3Bucket, cfg.ExportS3Bucket = "inbound", ""
+	_, err = Build(t.Context(), &cfg, NewClients(&cfg), mailstore.NewMemory(), deps)
+	require.ErrorContains(t, err, "CONCORD_INBOX_EXPORTS")
+}
+
 func TestBuildWiresTheLifecycleOnlyWhenTurnedOn(t *testing.T) {
 	t.Parallel()
 	deps := testDeps(t)

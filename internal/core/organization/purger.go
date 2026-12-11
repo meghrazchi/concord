@@ -69,6 +69,11 @@ type PurgerDeps struct {
 	Retention ports.RetentionStore
 	// Blobs holds the message bodies.
 	Blobs ports.BlobStore
+	// BlobErasure removes whatever else the blob store holds for the
+	// organization once its bodies are deleted (a body written for a
+	// message whose ledger transaction failed). Optional: the PostgreSQL
+	// blob driver keeps its blobs in rows that the purge deletes.
+	BlobErasure ports.BlobOrganizationEraser
 	// Clock decides what is due.
 	Clock ports.Clock
 	// Logger receives failures (nil discards them).
@@ -196,10 +201,16 @@ func (p *Purger) tally(ctx context.Context, org model.OrgID, cutoff time.Time, r
 }
 
 // purge removes one organization. The order matters: bodies first (they are
-// found through rows that the last step deletes), the audit event before the
-// organization row it needs, the rows last.
+// found through rows that the last step deletes), then everything else the
+// blob store holds under the organization, the audit event before the
+// organization row it needs, the rows last. What other services keep about
+// the organization is removed after the rows, from the record the rows' own
+// deletion leaves (ports.OrganizationPurgeStore.ListPurgedOrganizations).
 func (p *Purger) purge(ctx context.Context, org model.OrgID, cutoff time.Time) (bool, error) {
 	if err := p.deleteBodies(ctx, org); err != nil {
+		return false, err
+	}
+	if err := p.eraseRemainingBlobs(ctx, org); err != nil {
 		return false, err
 	}
 	err := p.d.Tx.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
@@ -219,6 +230,22 @@ func (p *Purger) purge(ctx context.Context, org model.OrgID, cutoff time.Time) (
 		return false, fmt.Errorf("organization: purge rows: %w", err)
 	}
 	return removed, nil
+}
+
+// eraseRemainingBlobs removes the objects left under the organization's
+// blob prefix once its bodies are gone.
+func (p *Purger) eraseRemainingBlobs(ctx context.Context, org model.OrgID) error {
+	if p.d.BlobErasure == nil {
+		return nil
+	}
+	removed, err := p.d.BlobErasure.DeleteOrganization(ctx, org)
+	if err != nil {
+		return fmt.Errorf("organization: erase blobs: %w", err)
+	}
+	if removed > 0 {
+		p.log.InfoContext(ctx, "organization purge removed blobs no message pointed at", "org_id", string(org), "blobs", removed)
+	}
+	return nil
 }
 
 // deleteBodies deletes the organization's bodies from the blob store and

@@ -417,6 +417,12 @@ type OutboxMessage struct {
 	CreatedAt   time.Time
 }
 
+type PurgedOrganization struct {
+	OrganizationID        uuid.UUID
+	PurgedAt              time.Time
+	ExternalCleanupDoneAt *time.Time
+}
+
 type SuppressionList struct {
 	ID           uuid.UUID
 	OrgID        *uuid.UUID

@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -84,6 +85,10 @@ func (None) Put(_ context.Context, o Object) (Ref, error) {
 	return Ref{}, nil
 }
 
+// DeleteOrganization implements the cleanup of a purged organization; there
+// is nothing to delete.
+func (None) DeleteOrganization(context.Context, string) error { return nil }
+
 // Memory is an in-memory Store for tests.
 type Memory struct {
 	// BaseURL prefixes the returned URLs.
@@ -92,6 +97,8 @@ type Memory struct {
 	Now func() time.Time
 	// Err, when set, fails every Put.
 	Err error
+	// DeleteErr, when set, fails every DeleteOrganization.
+	DeleteErr error
 
 	mu      sync.Mutex
 	objects map[string][]byte
@@ -117,6 +124,32 @@ func (m *Memory) Put(_ context.Context, object Object) (Ref, error) {
 		now = m.Now
 	}
 	return Ref{URL: m.BaseURL + "/" + key, ExpiresAt: now().Add(URLTTL)}, nil
+}
+
+// DeleteOrganization removes every stored object of the organization.
+func (m *Memory) DeleteOrganization(_ context.Context, orgID string) error {
+	prefix, err := OrganizationPrefix(orgID)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.DeleteErr != nil {
+		return m.DeleteErr
+	}
+	for key := range m.objects {
+		if strings.HasPrefix(key, prefix) {
+			delete(m.objects, key)
+		}
+	}
+	return nil
+}
+
+// Count returns the number of stored objects.
+func (m *Memory) Count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.objects)
 }
 
 // Get returns a stored object.

@@ -42,6 +42,7 @@ type Querier interface {
 	// Moves a pending request to completed or failed; zero rows means it is
 	// not found or already finished.
 	CompleteMailboxDataRequest(ctx context.Context, arg CompleteMailboxDataRequestParams) (int64, error)
+	CompleteOrganizationCleanup(ctx context.Context, orgID uuid.UUID) (bool, error)
 	// Fenced by the claim: a dispatcher whose lease expired and whose delivery
 	// was claimed again (attempts moved on) or completed matches no row.
 	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
@@ -197,6 +198,8 @@ type Querier interface {
 	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the purge job).
 	ListPurgeableOrganizations(ctx context.Context, arg ListPurgeableOrganizationsParams) ([]uuid.UUID, error)
+	// Cross-tenant through the SECURITY DEFINER function (the inbox cleanup).
+	ListPurgedOrganizations(ctx context.Context, rowLimit int64) ([]uuid.UUID, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
 	ListSharesGrantedTo(ctx context.Context, arg ListSharesGrantedToParams) ([]MailboxShare, error)

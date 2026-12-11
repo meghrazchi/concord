@@ -118,6 +118,16 @@ type OrganizationPurgeStore interface {
 	// restored or already purged organization is false, not an error.
 	// Errors: ErrInvalid for a zero deletedBefore.
 	PurgeOrganization(ctx context.Context, id model.OrgID, deletedBefore time.Time) (bool, error)
+	// ListPurgedOrganizations returns up to limit purged organizations
+	// whose external data (what services other than the core keep about
+	// them) is not yet reported removed, oldest purge first. PurgeOrganization
+	// records an organization here in the transaction that deletes it, so
+	// none is missed. It changes nothing. Errors: ErrInvalid for limit <= 0.
+	ListPurgedOrganizations(ctx context.Context, limit int) ([]model.OrgID, error)
+	// CompleteOrganizationCleanup records that the external data of a purged
+	// organization is removed, and reports whether it was pending: a repeat
+	// or an organization that was never purged is false, not an error.
+	CompleteOrganizationCleanup(ctx context.Context, id model.OrgID) (bool, error)
 }
 
 // CredentialStore persists API, SMTP and MCP credentials.
@@ -908,6 +918,20 @@ type BlobStore interface {
 	// Delete removes the blob (retention jobs, erasure requests). Errors:
 	// ErrNotFound; ErrInvalid for a malformed key.
 	Delete(ctx context.Context, orgID model.OrgID, key string) error
+}
+
+// BlobOrganizationEraser is implemented by BlobStore drivers that keep their
+// objects outside the database and can remove everything stored for one
+// organization (the organization purge, docs/COMPLIANCE.md §3). The
+// PostgreSQL driver does not: its rows go with the organization.
+type BlobOrganizationEraser interface {
+	// DeleteOrganization removes every blob of orgID, including any no
+	// message points at (a content write whose ledger transaction failed),
+	// and returns how many it removed. It is idempotent: an organization
+	// with no blobs returns 0 and no error, and a rerun after a failure
+	// removes the rest. Errors: ErrInvalid for a malformed orgID;
+	// ErrUnavailable when the backend cannot be reached.
+	DeleteOrganization(ctx context.Context, orgID model.OrgID) (int, error)
 }
 
 // Pinger is implemented by drivers that can check their backend; the

@@ -16,10 +16,16 @@ import (
 
 func (fix *fixture) purger(t *testing.T, blobs ports.BlobStore) *organization.Purger {
 	t.Helper()
+	erasure, _ := blobs.(ports.BlobOrganizationEraser)
+	return fix.purgerWithErasure(t, blobs, erasure)
+}
+
+func (fix *fixture) purgerWithErasure(t *testing.T, blobs ports.BlobStore, erasure ports.BlobOrganizationEraser) *organization.Purger {
+	t.Helper()
 	stores := fix.store.Stores()
 	p, err := organization.NewPurger(organization.PurgerDeps{
 		Tx: fix.store, Audit: fix.audit, Organizations: stores.OrganizationPurge,
-		Retention: stores.Retention, Blobs: blobs, Clock: fix.clock,
+		Retention: stores.Retention, Blobs: blobs, BlobErasure: erasure, Clock: fix.clock,
 	}, organization.PurgerConfig{})
 	require.NoError(t, err)
 	return p
@@ -154,4 +160,64 @@ func TestPurgerRecordsThePurgeBeforeTheRowsGo(t *testing.T) {
 	result, err := fix.purger(t, fix.blobs).RunOnce(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, result.Failed)
+}
+
+// failingErasure fails the removal of an organization's remaining blobs.
+type failingErasure struct{ err error }
+
+func (e failingErasure) DeleteOrganization(context.Context, model.OrgID) (int, error) {
+	return 0, e.err
+}
+
+func TestPurgerRemovesBlobsNoMessagePointsAt(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	fix.message(t, fix.org)
+	_, err := fix.blobs.Put(t.Context(), fix.org, "mime/orphan.eml", strings.NewReader("a write whose ledger transaction failed"), 1<<20)
+	require.NoError(t, err)
+	_, err = fix.blobs.Put(t.Context(), fix.other, "mime/bystander.eml", strings.NewReader("x"), 1<<20)
+	require.NoError(t, err)
+	_, err = fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
+	require.NoError(t, err)
+	fix.clock.Advance(model.DeletionGracePeriod)
+
+	result, err := fix.purger(t, fix.blobs).RunOnce(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, organization.PurgeResult{Listed: 1, Purged: 1}, result)
+	_, err = fix.blobs.Get(t.Context(), fix.org, "mime/orphan.eml")
+	require.ErrorIs(t, err, model.ErrNotFound, "the orphan is gone with the bodies")
+	_, err = fix.blobs.Get(t.Context(), fix.other, "mime/bystander.eml")
+	require.NoError(t, err, "another organization keeps its blobs")
+}
+
+func TestPurgerKeepsTheOrganizationWhenRemainingBlobsCannotBeErased(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
+	require.NoError(t, err)
+	fix.clock.Advance(model.DeletionGracePeriod)
+
+	result, err := fix.purgerWithErasure(t, fix.blobs, failingErasure{err: errors.New("s3 down")}).RunOnce(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, organization.PurgeResult{Listed: 1, Failed: 1}, result)
+	_, err = fix.store.Stores().Organizations.GetOrganization(t.Context(), fix.org)
+	require.NoError(t, err, "the rows stay until the blobs are gone")
+
+	result, err = fix.purger(t, fix.blobs).RunOnce(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, organization.PurgeResult{Listed: 1, Purged: 1}, result, "the next pass finishes the job")
+}
+
+func TestPurgerLeavesARecordForTheExternalCleanup(t *testing.T) {
+	t.Parallel()
+	fix := newFixture(t)
+	_, err := fix.svc.RequestDeletion(t.Context(), fix.org, fix.owner, "acme", "")
+	require.NoError(t, err)
+	fix.clock.Advance(model.DeletionGracePeriod)
+	_, err = fix.purgerWithErasure(t, fix.blobs, nil).RunOnce(t.Context())
+	require.NoError(t, err)
+
+	pending, err := fix.store.Stores().OrganizationPurge.ListPurgedOrganizations(t.Context(), 10)
+	require.NoError(t, err)
+	assert.Equal(t, []model.OrgID{fix.org}, pending, "the purge leaves the record that tells concord-inbox")
 }
