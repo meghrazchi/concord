@@ -26,6 +26,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-webauthn/webauthn/webauthn"
+
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -82,6 +84,9 @@ type Config struct {
 	MFATTL time.Duration
 	// InviteTTL is the lifetime of an invitation (default 7 days).
 	InviteTTL time.Duration
+	// PasskeyChallengeTTL is how long a passkey ceremony may take between
+	// its two steps (default 5m).
+	PasskeyChallengeTTL time.Duration
 	// Argon2 are the password hashing parameters (default
 	// credential.DefaultParams).
 	Argon2 credential.Params
@@ -105,6 +110,7 @@ func (c Config) withDefaults() Config {
 	def(&c.ResetTTL, 30*time.Minute)
 	def(&c.MFATTL, 5*time.Minute)
 	def(&c.InviteTTL, 7*24*time.Hour)
+	def(&c.PasskeyChallengeTTL, 5*time.Minute)
 	if c.Argon2 == (credential.Params{}) {
 		c.Argon2 = credential.DefaultParams
 	}
@@ -155,6 +161,7 @@ type Service struct {
 	dummyHash string
 	bg        sync.WaitGroup
 	slots     chan struct{}
+	passkeys  *webauthn.WebAuthn
 }
 
 // New returns a Service. It hashes a random password once, so a login for
@@ -176,7 +183,11 @@ func New(deps Deps, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identity: dummy hash: %w", err)
 	}
-	return &Service{d: deps, cfg: cfg, dummyHash: h, slots: make(chan struct{}, maxBackground)}, nil
+	passkeys, err := newRelyingParty(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{d: deps, cfg: cfg, dummyHash: h, slots: make(chan struct{}, maxBackground), passkeys: passkeys}, nil
 }
 
 // later runs step after the caller has been answered, detached from the
@@ -323,7 +334,7 @@ func (s *Service) event(ctx context.Context, c Client, user model.UserID, org mo
 // logged, not returned, so the caller still sees the generic answer.
 func (s *Service) failed(ctx context.Context, c Client, user model.UserID, action string, err error) error {
 	result := string(reason.Unauthenticated)
-	if r, _, ok := reasonOf(err); ok {
+	if r, ok := reasonOf(err); ok {
 		result = string(r)
 	}
 	if aerr := s.event(ctx, c, user, "", action, result); aerr != nil {
@@ -332,12 +343,12 @@ func (s *Service) failed(ctx context.Context, c Client, user model.UserID, actio
 	return err
 }
 
-func reasonOf(err error) (reason.Reason, map[string]string, bool) {
+func reasonOf(err error) (reason.Reason, bool) {
 	var rej *model.RejectionError
 	if errors.As(err, &rej) {
-		return rej.Reason, rej.Metadata, true
+		return rej.Reason, true
 	}
-	return "", nil, false
+	return "", false
 }
 
 // mail sends m unless the per-address mail limit is spent; failures are
@@ -618,6 +629,9 @@ type LoginResult struct {
 	Session *NewSession
 	// MFAToken is set when the second step is required.
 	MFAToken string
+	// TOTPAvailable and PasskeyAvailable say which second factors the user
+	// can present for MFAToken (set with it).
+	TOTPAvailable, PasskeyAvailable bool
 }
 
 // burnHash spends the Argon2id work of one password check, so a login for
@@ -670,7 +684,7 @@ func (s *Service) Login(ctx context.Context, client Client, email, password stri
 	if verr != nil || !ok || user.PasswordHash == "" {
 		return LoginResult{}, s.failed(ctx, client, user.ID, "identity.login", model.ErrUnauthenticated)
 	}
-	if user.TOTPEnabled() {
+	if user.MFAEnabled() {
 		tok, _, err := s.issueToken(ctx, KindMFALogin, model.TokenMFALogin, user.ID, s.cfg.MFATTL)
 		if err != nil {
 			return LoginResult{}, err
@@ -678,7 +692,7 @@ func (s *Service) Login(ctx context.Context, client Client, email, password stri
 		if err := s.event(ctx, client, user.ID, "", "identity.login", "MFA_REQUIRED"); err != nil {
 			return LoginResult{}, err
 		}
-		return LoginResult{MFAToken: tok}, nil
+		return LoginResult{MFAToken: tok, TOTPAvailable: user.TOTPEnabled(), PasskeyAvailable: user.PasskeyEnabled}, nil
 	}
 	ns, err := s.newSession(ctx, client, user.ID, time.Time{})
 	if err != nil {

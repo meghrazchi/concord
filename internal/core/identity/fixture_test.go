@@ -347,6 +347,48 @@ func (f *faults) AppendIdentityEvent(ctx context.Context, e model.IdentityEvent)
 	return f.IdentityStore.AppendIdentityEvent(ctx, e)
 }
 
+func (f *faults) CreatePasskey(ctx context.Context, p model.Passkey) error {
+	if err := f.err("CreatePasskey"); err != nil {
+		return err
+	}
+	return f.IdentityStore.CreatePasskey(ctx, p)
+}
+
+func (f *faults) ListPasskeys(ctx context.Context, id model.UserID) ([]model.Passkey, error) {
+	if err := f.err("ListPasskeys"); err != nil {
+		return nil, err
+	}
+	return f.IdentityStore.ListPasskeys(ctx, id)
+}
+
+func (f *faults) DeletePasskey(ctx context.Context, u model.UserID, id model.PasskeyID) error {
+	if err := f.err("DeletePasskey"); err != nil {
+		return err
+	}
+	return f.IdentityStore.DeletePasskey(ctx, u, id)
+}
+
+func (f *faults) RecordPasskeyUse(ctx context.Context, id model.PasskeyID, count uint32, backup bool, at time.Time) error {
+	if err := f.err("RecordPasskeyUse"); err != nil {
+		return err
+	}
+	return f.IdentityStore.RecordPasskeyUse(ctx, id, count, backup, at)
+}
+
+func (f *faults) CreatePasskeyChallenge(ctx context.Context, c model.PasskeyChallenge) error {
+	if err := f.err("CreatePasskeyChallenge"); err != nil {
+		return err
+	}
+	return f.IdentityStore.CreatePasskeyChallenge(ctx, c)
+}
+
+func (f *faults) ConsumePasskeyChallenge(ctx context.Context, p model.PasskeyPurpose, hash []byte, now time.Time) (model.PasskeyChallenge, error) {
+	if err := f.err("ConsumePasskeyChallenge"); err != nil {
+		return model.PasskeyChallenge{}, err
+	}
+	return f.IdentityStore.ConsumePasskeyChallenge(ctx, p, hash, now)
+}
+
 // failLimiter is a RateLimiter backend that is down.
 type failLimiter struct{}
 
