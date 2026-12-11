@@ -119,7 +119,7 @@ func do(t *testing.T, method, url, auth string) int {
 	if auth != "" {
 		req.Header.Set("Authorization", "Bearer "+auth)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := http.DefaultClient.Do(req) // shared-transport-ok: the requests go to the app's real listeners, not an httptest server
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	return resp.StatusCode

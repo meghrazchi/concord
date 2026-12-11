@@ -25,8 +25,9 @@ import (
 )
 
 type env struct {
-	fake *toolstest.Core
-	url  string
+	fake   *toolstest.Core
+	url    string
+	client *http.Client // the test server's own client, never the default
 }
 
 func newEnv(t *testing.T, configure func(*toolstest.Core)) *env {
@@ -42,7 +43,7 @@ func newEnvWith(t *testing.T, configure func(*toolstest.Core), elicitTimeout tim
 		configure(fake)
 	}
 	coreSrv := fake.Serve(t)
-	core := tools.NewCore(http.DefaultClient, coreSrv.URL)
+	core := tools.NewCore(coreSrv.Client(), coreSrv.URL)
 	reg, err := tools.NewDefaultRegistry(core)
 	require.NoError(t, err)
 	inv := tools.NewInvoker(reg, core.Audit, tools.InvokerOptions{})
@@ -59,7 +60,7 @@ func newEnvWith(t *testing.T, configure func(*toolstest.Core), elicitTimeout tim
 	assert.Equal(t, "https://mcp.concord.example/.well-known/oauth-protected-resource/mcp", server.ResourceMetadataURL())
 	assert.NotNil(t, server.Handler())
 	assert.NotNil(t, server.MetadataHandler())
-	return &env{fake: fake, url: srv.URL}
+	return &env{fake: fake, url: srv.URL, client: srv.Client()}
 }
 
 type bearer struct {
@@ -78,7 +79,7 @@ func connectClient(t *testing.T, e *env, key string, opts *mcp.ClientOptions) *m
 	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, opts)
 	cs, err := c.Connect(t.Context(), &mcp.StreamableClientTransport{
 		Endpoint:   e.url + "/mcp",
-		HTTPClient: &http.Client{Transport: bearer{key: key, base: http.DefaultTransport}},
+		HTTPClient: &http.Client{Transport: bearer{key: key, base: e.client.Transport}},
 	}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = cs.Close() })
@@ -293,14 +294,14 @@ type reply struct {
 	Body       []byte
 }
 
-func do(t *testing.T, method, url string, h map[string]string, body string) reply {
+func do(t *testing.T, client *http.Client, method, url string, h map[string]string, body string) reply {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 	require.NoError(t, err)
 	for k, v := range h {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
@@ -344,7 +345,7 @@ func TestHTTPAuthAndOrigin(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			resp := do(t, http.MethodPost, testEnv.url+"/mcp", tc.header, initBody)
+			resp := do(t, testEnv.client, http.MethodPost, testEnv.url+"/mcp", tc.header, initBody)
 			assert.Equal(t, tc.status, resp.StatusCode)
 			assert.Equal(t, tc.auth, resp.Header.Get("WWW-Authenticate"))
 		})
@@ -353,7 +354,7 @@ func TestHTTPAuthAndOrigin(t *testing.T) {
 	t.Run("body limit", func(t *testing.T) {
 		t.Parallel()
 		big := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"x":"` + strings.Repeat("a", mcpserver.DefaultMaxBodyBytes) + `"}}`
-		resp := do(t, http.MethodPost, testEnv.url+"/mcp", mcpHeaders(mcpKey), big)
+		resp := do(t, testEnv.client, http.MethodPost, testEnv.url+"/mcp", mcpHeaders(mcpKey), big)
 		assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	})
 }
@@ -366,7 +367,7 @@ func merge(h map[string]string, k, v string) map[string]string {
 func TestHTTPCoreUnavailable(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *toolstest.Core) { c.AuthErr = reason.Errorf(reason.Unavailable, "") })
-	resp := do(t, http.MethodPost, e.url+"/mcp", mcpHeaders(toolstest.NewKey(t, authn.KindMCP)), initBody)
+	resp := do(t, e.client, http.MethodPost, e.url+"/mcp", mcpHeaders(toolstest.NewKey(t, authn.KindMCP)), initBody)
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	assert.Equal(t, "1", resp.Header.Get("Retry-After"))
 }
@@ -376,13 +377,13 @@ func TestSessionBoundToCredential(t *testing.T) {
 	e := newEnv(t, nil)
 	keyA := e.fake.AddKey(t, authn.KindMCP, "dns:read")
 	keyB := e.fake.AddKey(t, authn.KindMCP, toolstest.AllToolScopes...)
-	resp := do(t, http.MethodPost, e.url+"/mcp", mcpHeaders(keyA), initBody)
+	resp := do(t, e.client, http.MethodPost, e.url+"/mcp", mcpHeaders(keyA), initBody)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	sid := resp.Header.Get("Mcp-Session-Id")
 	require.NotEmpty(t, sid)
 
 	list := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
-	resp = do(t, http.MethodPost, e.url+"/mcp", merge(mcpHeaders(keyB), "Mcp-Session-Id", sid), list)
+	resp = do(t, e.client, http.MethodPost, e.url+"/mcp", merge(mcpHeaders(keyB), "Mcp-Session-Id", sid), list)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "another credential cannot use the session")
 }
 
@@ -390,7 +391,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, nil)
 	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
-		resp := do(t, http.MethodGet, e.url+path, nil, "")
+		resp := do(t, e.client, http.MethodGet, e.url+path, nil, "")
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		var m map[string]any
 		require.NoError(t, json.Unmarshal(resp.Body, &m))

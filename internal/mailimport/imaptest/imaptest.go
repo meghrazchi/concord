@@ -82,8 +82,20 @@ func Start(tb testing.TB, options Options) *Server {
 		}
 		listener = tls.NewListener(listener, result.serverTLS)
 	}
-	go func() { ignore(server.Serve(listener)) }() // Serve returns when the test closes the server
-	tb.Cleanup(func() { ignore(server.Close()) })  // a close error at test end changes nothing
+	serveReturned := make(chan struct{})
+	go func() {
+		defer close(serveReturned)
+		ignore(server.Serve(listener)) // Serve returns once the listener is closed
+	}()
+	// go-imap's Close waits on a WaitGroup that Serve adds to after it
+	// starts; closing the server before Serve reaches that Add is a data
+	// race. Stop Serve through its listener and wait for it to return
+	// first, then Close only drops the open connections.
+	tb.Cleanup(func() {
+		ignore(listener.Close())
+		<-serveReturned
+		ignore(server.Close()) // a close error at test end changes nothing
+	})
 	return result
 }
 

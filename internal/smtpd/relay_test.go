@@ -645,7 +645,7 @@ func TestRelayOptionsAreValidated(t *testing.T) {
 		require.NoError(t, err)
 		return &RelayOptions{
 			Addr: ":2525", Certificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, errors.New("unused") },
-			Clients: verifier, Messages: corev1connect.NewMailboxRelayServiceClient(http.DefaultClient, "http://core.test"), Token: relayToken,
+			Clients: verifier, Messages: corev1connect.NewMailboxRelayServiceClient(http.DefaultClient, "http://core.test"), Token: relayToken, // shared-transport-ok: the client is only constructed, never dials
 		}
 	}
 	for name, mutate := range map[string]func(*RelayOptions){
@@ -659,8 +659,8 @@ func TestRelayOptionsAreValidated(t *testing.T) {
 		mutate(relay)
 		_, err := New(Options{
 			Hostname: "smtp.test", SubmissionAddr: "127.0.0.1:0", TLSConfig: testTLSConfig(t),
-			Credentials: corev1connect.NewCredentialServiceClient(http.DefaultClient, "http://core.test"),
-			Messages:    corev1connect.NewMessageServiceClient(http.DefaultClient, "http://core.test"),
+			Credentials: corev1connect.NewCredentialServiceClient(http.DefaultClient, "http://core.test"), // shared-transport-ok: the client is only constructed, never dials
+			Messages:    corev1connect.NewMessageServiceClient(http.DefaultClient, "http://core.test"),    // shared-transport-ok: the client is only constructed, never dials
 			Relay:       relay,
 		})
 		require.ErrorIs(t, err, ErrConfig, name)
@@ -719,7 +719,7 @@ func TestRelayOptionsFromConfig(t *testing.T) {
 	cfg := relayConfig(t)
 	tlsCfg, err := cfg.TLSConfig(clock.Real{}, nil)
 	require.NoError(t, err)
-	relayClient := corev1connect.NewMailboxRelayServiceClient(http.DefaultClient, "http://core.test")
+	relayClient := corev1connect.NewMailboxRelayServiceClient(http.DefaultClient, "http://core.test") // shared-transport-ok: the client is only constructed, never dials
 
 	opts, err := cfg.RelayOptions(nil, nil, tlsCfg, relayClient)
 	require.NoError(t, err)

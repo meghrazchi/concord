@@ -247,7 +247,7 @@ func TestServiceOnlyRPCsRefuseTenantKeys(t *testing.T) {
 		checked++
 		t.Run(call.procedure, func(t *testing.T) {
 			t.Parallel()
-			status, body := postWithKey(t, server.URL, call, stack.adminA)
+			status, body := postWithKey(t, server.Client(), server.URL, call, stack.adminA)
 			refused := status == http.StatusUnauthorized || status == http.StatusForbidden ||
 				strings.Contains(body, `"unauthenticated"`) || strings.Contains(body, `"permission_denied"`)
 			assert.True(t, refused, "a tenant API key must be refused: status %d, body %q", status, body)
@@ -291,8 +291,8 @@ func newServiceOnlyMux(t *testing.T) *http.ServeMux {
 }
 
 // postWithKey sends one empty Connect request for call with key as the bearer
-// token and returns the HTTP status and body.
-func postWithKey(t *testing.T, baseURL string, call coreRPC, key string) (status int, body string) {
+// token through client (the server's own) and returns the HTTP status and body.
+func postWithKey(t *testing.T, client *http.Client, baseURL string, call coreRPC, key string) (status int, body string) {
 	t.Helper()
 	contentType, payload := "application/json", []byte("{}")
 	if call.streaming {
@@ -303,7 +303,7 @@ func postWithKey(t *testing.T, baseURL string, call coreRPC, key string) (status
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", contentType)
 	authn.SetBearerToken(req.Header, key)
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	require.NoError(t, err)
 	defer res.Body.Close()
 	raw, err := io.ReadAll(res.Body)

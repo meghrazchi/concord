@@ -39,11 +39,12 @@ const (
 // resource) wired in-process, with a signed-in console user who owns the
 // seed organization.
 type oauthWorld struct {
-	api      http.Handler
-	mcpURL   string
-	resource string
-	session  string
-	orgID    string
+	api       http.Handler
+	mcpURL    string
+	mcpClient *http.Client // the MCP test server's own client, never the default
+	resource  string
+	session   string
+	orgID     string
 	// mcpClock drives the resource's principal cache.
 	mcpClock *clock.Manual
 }
@@ -110,7 +111,7 @@ func newOAuthWorld(t *testing.T) *oauthWorld {
 	s.Mount(mcpMux)
 	mcpSrv.Start()
 	t.Cleanup(mcpSrv.Close)
-	return &oauthWorld{api: api, mcpURL: mcpURL, resource: resource, session: tok, orgID: orgID, mcpClock: mcpClock}
+	return &oauthWorld{api: api, mcpURL: mcpURL, mcpClient: mcpSrv.Client(), resource: resource, session: tok, orgID: orgID, mcpClock: mcpClock}
 }
 
 func mustUUID(t *testing.T, now time.Time) model.UUID {
@@ -212,19 +213,22 @@ func (w *oauthWorld) consent(t *testing.T, params url.Values) *url.URL {
 	return loc
 }
 
-type authTransport struct{ token string }
+type authTransport struct {
+	token string
+	base  http.RoundTripper
+}
 
 func (a authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+a.token)
-	return http.DefaultTransport.RoundTrip(r)
+	return a.base.RoundTrip(r)
 }
 
 func (w *oauthWorld) mcpSession(t *testing.T, token string) (*mcp.ClientSession, error) {
 	t.Helper()
 	c := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "1"}, nil)
 	cs, err := c.Connect(t.Context(), &mcp.StreamableClientTransport{
-		Endpoint: w.mcpURL + "/mcp", HTTPClient: &http.Client{Transport: authTransport{token}},
+		Endpoint: w.mcpURL + "/mcp", HTTPClient: &http.Client{Transport: authTransport{token: token, base: w.mcpClient.Transport}},
 	}, nil)
 	if err == nil {
 		t.Cleanup(func() { _ = cs.Close() })
@@ -240,7 +244,7 @@ func (w *oauthWorld) mcpStatus(t *testing.T, token string) int {
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := w.mcpClient.Do(req)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	return resp.StatusCode

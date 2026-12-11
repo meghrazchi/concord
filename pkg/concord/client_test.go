@@ -78,7 +78,7 @@ func TestNewValidation(t *testing.T) {
 		{"http remote allowed", testKey, []Option{WithBaseURL("http://api.example.com"), WithAllowInsecureHTTP()}, true},
 		{"http localhost", testKey, []Option{WithBaseURL("http://localhost:8080/")}, true},
 		{"http loopback ip", testKey, []Option{WithBaseURL("http://127.0.0.1:8080")}, true},
-		{"options", testKey, []Option{WithRetry(-3), WithUserAgent("x"), WithHTTPClient(http.DefaultClient), WithAutoIdempotency(false)}, true},
+		{"options", testKey, []Option{WithRetry(-3), WithUserAgent("x"), WithHTTPClient(http.DefaultClient), WithAutoIdempotency(false)}, true}, // shared-transport-ok: the client is only constructed, never dials
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

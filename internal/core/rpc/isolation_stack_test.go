@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -30,6 +31,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/scan/noop"
 	"github.com/meghrazchi/concord/internal/core/webhook"
 	"github.com/meghrazchi/concord/internal/platform/clock"
+	"github.com/meghrazchi/concord/internal/search"
 	searchmemory "github.com/meghrazchi/concord/internal/search/memory"
 )
 
@@ -40,6 +42,10 @@ import (
 type isolationStack struct {
 	*identStack
 	coreURL string // base URL serving every tenant RPC, for the REST adapter
+	// coreClient is the core server's own client, never the process-wide default.
+	coreClient *http.Client
+	// mailIndex is the search index behind SearchMail; seedMail fills it.
+	mailIndex *searchmemory.Index
 
 	realMessages corev1connect.MessageServiceClient
 	inbox        corev1connect.InboxServiceClient
@@ -69,6 +75,9 @@ type isolationOrg struct {
 	routeID      string
 	appPassword  string
 	dataRequest  string
+	mailSubject  string // subject of the indexed message in the mailbox
+	mailSender   string // sender address of the indexed message
+	indexedMail  string // message ID of the indexed message
 	markers      []string
 }
 
@@ -82,6 +91,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	log := slog.New(slog.DiscardHandler)
 	keys, err := keysmemory.New(nil)
 	require.NoError(t, err)
+	mailIndex := searchmemory.New()
 
 	engine, err := policy.New(policy.Deps{
 		Organizations: ident.store, Domains: ident.store, Suppressions: ident.store, Limiter: ratememory.New(clk),
@@ -96,7 +106,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	inboxService, err := inboxuc.New(inboxuc.Deps{
 		Inbox: stores.Inbox, Domains: stores.Domains, Organizations: stores.Organizations, OrganizationPurge: stores.OrganizationPurge,
 		Tx: ident.store, Idempotency: stores.Idempotency, Keys: keys, Resolver: ident.resolver, IDs: ids, Clock: clk,
-		Audit: audit.NewRecorder(ids, clk), Search: searchmemory.New(),
+		Audit: audit.NewRecorder(ids, clk), Search: mailIndex,
 	})
 	require.NoError(t, err)
 	feedbackService, err := feedback.New(feedback.Deps{Tx: ident.store, Domains: stores.Domains, IDs: ids, Clock: clk}, feedback.Config{})
@@ -115,6 +125,8 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	stack := &isolationStack{
 		identStack:   ident,
 		coreURL:      server.URL,
+		coreClient:   server.Client(),
+		mailIndex:    mailIndex,
 		realMessages: corev1connect.NewMessageServiceClient(server.Client(), server.URL),
 		inbox:        corev1connect.NewInboxServiceClient(server.Client(), server.URL),
 		feedback:     corev1connect.NewFeedbackServiceClient(server.Client(), server.URL),
@@ -171,9 +183,11 @@ func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
 	org.messageID = sent.Msg.GetMessageId()
 
 	s.seedInbox(&org)
+	s.seedMail(&org)
 	org.markers = []string{
 		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.deliveryID, org.messageID,
 		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
+		org.mailSubject, org.mailSender, org.indexedMail,
 		"ana@" + domain, "bob@" + domain, "Receipt " + tag,
 	}
 	return org
@@ -239,6 +253,21 @@ func (s *isolationStack) seedInbox(org *isolationOrg) {
 	}))
 	require.NoError(s.t, err)
 	org.dataRequest = request.Msg.GetRequest().GetId()
+}
+
+// seedMail indexes one received message in the organization's mailbox, so a
+// search by another organization has something to leak.
+func (s *isolationStack) seedMail(org *isolationOrg) {
+	s.t.Helper()
+	org.mailSubject = "Merger memo " + org.label
+	org.mailSender = "leak-" + strings.ToLower(org.label) + "@sender.example"
+	org.indexedMail = "indexed-" + strings.ToLower(org.label)
+	require.NoError(s.t, s.mailIndex.Upsert(s.t.Context(), []search.Document{{
+		Ref:     search.Ref{OrgID: string(org.id), MailboxID: org.mailboxID, MessageID: org.indexedMail},
+		Folder:  "inbox",
+		From:    search.Address{Name: "Sender " + org.label, Address: org.mailSender},
+		Subject: org.mailSubject, Text: "the confidential merger terms", ReceivedAt: identEpoch, SizeBytes: 100,
+	}}))
 }
 
 // invoke calls one unary RPC with key and returns the response message.

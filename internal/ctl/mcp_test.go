@@ -29,7 +29,7 @@ func remote(t *testing.T) (*toolstest.Core, string) {
 	fake := toolstest.NewCore()
 	fake.Seed()
 	coreSrv := fake.Serve(t)
-	core := tools.NewCore(http.DefaultClient, coreSrv.URL)
+	core := tools.NewCore(coreSrv.Client(), coreSrv.URL)
 	reg, err := tools.NewDefaultRegistry(core)
 	require.NoError(t, err)
 	inv := tools.NewInvoker(reg, core.Audit, tools.InvokerOptions{})

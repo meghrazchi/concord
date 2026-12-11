@@ -273,7 +273,7 @@ func TestConfigValidate(t *testing.T) {
 		"CONCORD_CORE_URL":     {HookSecret: secret, CoreURL: "core:8080", WorkerToken: token},
 		"CONCORD_WORKER_TOKEN": {HookSecret: secret, CoreURL: "https://core", WorkerToken: "short"},
 	} {
-		_, err := kumoevents.Setup(bad, http.DefaultClient, nil)
+		_, err := kumoevents.Setup(bad, http.DefaultClient, nil) // shared-transport-ok: Setup fails validation before any request
 		require.ErrorContains(t, err, name)
 		assert.NotContains(t, err.Error(), "short")
 	}

@@ -61,8 +61,8 @@ type restExemption struct {
 var restExemptions = []restExemption{
 	{prefix: "/v1/openapi.json", reason: "the public API document: no tenant data, no credential"},
 	{
-		prefix: "/v1/tools",
-		reason: "the tool registry forwards the caller's own bearer key to the RPCs above (internal/tools/core.go coreRequest), so every tool call is an RPC this suite attacks; there is no tool-level cross-tenant test yet",
+		prefix: "/v1/tools", test: "internal/core/rpc:TestCrossTenantToolDenial",
+		reason: "the tool registry forwards the caller's own bearer key to the RPCs above (internal/tools/core.go coreRequest); isolation_tools_test.go attacks every registered tool through this endpoint and MCP",
 	},
 	{
 		prefix: "/console/v1/", test: "internal/core/rpc:TestCrossTenantConsoleOrgAccess",
