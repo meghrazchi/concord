@@ -240,9 +240,9 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 Mostly built: no `dev` cluster environment, no image-signature admission yet |
+| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 Mostly built: no `dev` OpenTofu environment, no branch protection as code yet |
 | 1 | Mail Core, data layer, tenancy | 🟡 Mostly built: no passkeys, no KMS key driver, no partitioning yet |
-| 2 | Transactional API + SMTP submission | 🟡 Mostly built: KumoMTA not in gitops, no streaming MIME assembly, no load tests |
+| 2 | Transactional API + SMTP submission | 🟡 Mostly built: KumoMTA not in gitops, no streaming MIME assembly, no `Authenticate` p99 load scenario |
 | 3 | DNS automation + deliverability engine | 🟡 Partly built: DNS runs inside the core, no seed-inbox test, no click and open tracking |
 | 4 | Business inboxes + search | 🟡 Mostly built: Stalwart in the cluster (dev), search, app passwords, import, webmail JMAP proxy, shared mailboxes, Sieve, retention, erase and export; Stalwart backups not running, nothing run against a live Stalwart yet |
 | 5 | MCP + tool calling | 🟢 Built: MCP conformance and the e2e agent loop pass in CI; the private beta remains |

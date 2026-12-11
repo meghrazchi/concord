@@ -20,3 +20,7 @@ Use a shared **PostgreSQL 18** cluster with **mandatory Row-Level Security (`ENA
 
 - **Positive:** Defense-in-depth enforced by the PostgreSQL engine; transaction-scoped `SET LOCAL` guarantees zero tenant context bleed when connections return to `pgxpool`; seamless upgrade path to dedicated enterprise shards if an anchor tenant ever requires physical DB separation.
 - **Negative / Mitigations:** Background cross-tenant workers (e.g., global scheduler or DNS poller) must explicitly assume a tightly scoped internal role (`concord_system_worker`) audited in code reviews.
+
+## Addendum (2026-12-11): cross-tenant work uses SECURITY DEFINER functions, not a worker role
+
+The decision above names a role `concord_system_worker` for background cross-tenant work. It was not built. Cross-tenant jobs (the DNS drift loop, the outbox and ledger claims, the usage aggregator, the organization purge) instead call `SECURITY DEFINER` functions owned by `NOLOGIN` roles: `concord_platform` (platform and claim functions) and `concord_org_purger` (organization purge, migration `00027`). `concord_app` stays tenant-only under row-level security and has no direct grant on the platform tables; each function does one named job, and the reviewed migration is the audit point. No login role can assume them.
