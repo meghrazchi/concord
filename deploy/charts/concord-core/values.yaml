@@ -69,6 +69,24 @@ env:
   CONCORD_KEYS_TRANSIT_JWT_PATH: /var/run/secrets/openbao/token
   CONCORD_KEYS_TRANSIT_TIMEOUT: 5s
   CONCORD_KEYS_TRANSIT_MAX_ATTEMPTS: "3"
+  # Workload identity (docs/adr/ADR-022 addendum): the core verifies the
+  # projected service account token each adapter sends in
+  # Concord-Workload-Token and allows the call only for the workloads its
+  # per-RPC allow-list lists (internal/core/workloadid). enforce is required
+  # when CONCORD_ENV=prod; off is for compose and local development. In
+  # enforce mode the chart also sets, from the pod and
+  # authorizationPolicy.trustDomain, CONCORD_WORKLOAD_NAMESPACE (the namespace
+  # the adapters run in) and CONCORD_WORKLOAD_TRUST_DOMAIN, and mounts the
+  # core's own service account token and the cluster CA at
+  # /var/run/secrets/concord/kube-api, where it reads the signing keys from
+  # the API server (CONCORD_WORKLOAD_API_URL, CONCORD_WORKLOAD_API_TOKEN_FILE,
+  # CONCORD_WORKLOAD_API_CA_FILE). CONCORD_WORKLOAD_ISSUER is the cluster's
+  # service account issuer (the "iss" of its tokens) and must match
+  # kube-apiserver --service-account-issuer.
+  CONCORD_WORKLOAD_IDENTITY: enforce
+  CONCORD_WORKLOAD_ISSUER: https://kubernetes.default.svc.cluster.local
+  # CONCORD_WORKLOAD_TOKEN_FILE is read by every binary but the core makes no
+  # core calls, so it is never set here.
   # CONCORD_KEYS_TRANSIT_CA_FILE: an extra CA bundle; the internal CA is
   # already trusted through trustInternalCA.
   # CONCORD_KEYS_TRANSIT_TOKEN: a static OpenBao token for development and

@@ -18,6 +18,13 @@
 {{- $extraVolumes = append $extraVolumes (include "concord-core.openbaoTokenVolume" .) }}
 {{- $extraMounts = append $extraMounts (include "concord-core.openbaoTokenMount" .) }}
 {{- end }}
+{{- if eq (toString (.Values.env.CONCORD_WORKLOAD_IDENTITY | default "")) "enforce" }}
+{{- /* The core verifies the adapters' projected tokens against the cluster's
+     signing keys, which it reads from the API server. */}}
+{{- $extraEnv = append $extraEnv (include "concord-core.workloadIdentityEnv" .) }}
+{{- $extraVolumes = append $extraVolumes (include "concord-core.kubeAPIVolume" .) }}
+{{- $extraMounts = append $extraMounts (include "concord-core.kubeAPIMount" .) }}
+{{- end }}
 {{- if $extraEnv }}{{ $_ := set $ctx "extraEnv" (join "\n" $extraEnv) }}{{ end }}
 {{- if $extraVolumes }}{{ $_ := set $ctx "extraVolumes" (join "\n" $extraVolumes) }}{{ end }}
 {{- if $extraMounts }}{{ $_ := set $ctx "extraVolumeMounts" (join "\n" $extraMounts) }}{{ end }}

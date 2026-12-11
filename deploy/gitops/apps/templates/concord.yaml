@@ -34,7 +34,11 @@
 {{- with $unsub }}{{ $_ := set $coreEnv "CONCORD_UNSUBSCRIBE_BASE_URL" . }}{{ end }}
 {{- if $v.oauth.enabled }}{{ $_ := set $coreEnv "CONCORD_OAUTH_RESOURCES" (printf "%s/mcp" $mcp) }}{{ end }}
 {{- /* The core queries Unbound over UDP and TCP on the pod's port. */}}
-{{- $coreEgress := $mailPeer }}
+{{- /* The core reads the service account signing keys from the Kubernetes API
+     (workload identity); its load balancer and the control planes are in the
+     nodes subnet. */}}
+{{- $apiServerPeer := ternary (list (dict "cidr" $net.nodesSubnet "ports" (list 6443))) list (ne ($net.nodesSubnet | default "") "") }}
+{{- $coreEgress := concat $mailPeer $apiServerPeer }}
 {{- if $unboundOn }}
 {{- $_ := set $coreEnv "CONCORD_RESOLVER_SERVER" $resolverAddress }}
 {{- $coreEgress = append $coreEgress (dict "namespace" "platform" "app" "unbound" "ports" (list (dict "port" 5353 "protocol" "UDP") (dict "port" 5353 "protocol" "TCP"))) }}

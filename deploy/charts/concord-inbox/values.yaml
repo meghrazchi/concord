@@ -212,6 +212,16 @@ networkPolicy:
 
 # The reconciler: the same image with CONCORD_INBOX_ROLE=reconcile.
 reconciler:
+  # The projected service account token this workload presents to the Mail
+  # Core in the Concord-Workload-Token header, so the core can check the caller
+  # against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod
+  # template mounts it and sets CONCORD_WORKLOAD_TOKEN_FILE to <mountPath>/token;
+  # kubelet rotates the file and the client re-reads it every minute.
+  workloadToken:
+    enabled: true
+    audience: concord-core
+    expirationSeconds: 600
+    mountPath: /var/run/secrets/concord/workload
   # Exactly one pod, replaced with Recreate (concord-lib singleton).
   singleton: true
   replicaCount: 1
@@ -321,3 +331,14 @@ reconciler:
       - {app: concord-core, ports: [8080]}
       - {namespace: monitoring, app: otel-agent, ports: [4317]}
     extraEgressTo: []
+
+# The projected service account token this workload presents to the Mail
+# Core in the Concord-Workload-Token header, so the core can check the caller
+# against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod
+# template mounts it and sets CONCORD_WORKLOAD_TOKEN_FILE to <mountPath>/token;
+# kubelet rotates the file and the client re-reads it every minute.
+workloadToken:
+  enabled: true
+  audience: concord-core
+  expirationSeconds: 600
+  mountPath: /var/run/secrets/concord/workload

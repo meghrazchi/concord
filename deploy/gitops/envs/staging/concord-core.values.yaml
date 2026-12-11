@@ -9,6 +9,9 @@ env:
   # Key-encryption keys live in OpenBao Transit; local keys are refused in prod
   # (docs/OPERATIONS.md "Key encryption keys").
   CONCORD_KEYS_DRIVER: transit
+  # The core allows only the workloads its per-RPC allow-list lists
+  # (docs/adr/ADR-022 addendum); off is refused when CONCORD_ENV=prod.
+  CONCORD_WORKLOAD_IDENTITY: enforce
   CONCORD_DNS_MX_HOSTS: mx1.staging.concord.example,mx2.staging.concord.example
   CONCORD_DNS_RETURN_PATH_HOST: bounces.staging.concord.example
   CONCORD_DNS_AUTOCONFIG_HOST: autoconfig.staging.concord.example
