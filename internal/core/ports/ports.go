@@ -118,6 +118,16 @@ type OrganizationPurgeStore interface {
 	// restored or already purged organization is false, not an error.
 	// Errors: ErrInvalid for a zero deletedBefore.
 	PurgeOrganization(ctx context.Context, id model.OrgID, deletedBefore time.Time) (bool, error)
+	// ListPurgedOrganizations returns up to limit purged organizations
+	// whose external data (what services other than the core keep about
+	// them) is not yet reported removed, oldest purge first. PurgeOrganization
+	// records an organization here in the transaction that deletes it, so
+	// none is missed. It changes nothing. Errors: ErrInvalid for limit <= 0.
+	ListPurgedOrganizations(ctx context.Context, limit int) ([]model.OrgID, error)
+	// CompleteOrganizationCleanup records that the external data of a purged
+	// organization is removed, and reports whether it was pending: a repeat
+	// or an organization that was never purged is false, not an error.
+	CompleteOrganizationCleanup(ctx context.Context, id model.OrgID) (bool, error)
 }
 
 // CredentialStore persists API, SMTP and MCP credentials.

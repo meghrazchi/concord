@@ -152,7 +152,11 @@ func TestOrganizationPurgeRoleIsIsolated(t *testing.T) {
 	t.Parallel()
 	_, db := newStore(t)
 	super := server.SuperDSN(db)
-	for _, stmt := range []string{"DELETE FROM organizations", "DELETE FROM message_blobs", "SELECT deleted_at FROM organizations", "SELECT org_id FROM message_blobs"} {
+	for _, stmt := range []string{
+		"DELETE FROM organizations", "DELETE FROM message_blobs", "SELECT deleted_at FROM organizations", "SELECT org_id FROM message_blobs",
+		"SELECT organization_id FROM purged_organizations", "UPDATE purged_organizations SET external_cleanup_done_at = now()",
+		"DELETE FROM purged_organizations",
+	} {
 		requireDenied(t, asPlatform(t, super, stmt), "concord_platform: %s", stmt)
 	}
 	pool := pgtest.Pool(t, super)
@@ -162,7 +166,10 @@ func TestOrganizationPurgeRoleIsIsolated(t *testing.T) {
 	assert.False(t, canLogin)
 	assert.False(t, isSuper)
 	assert.False(t, bypassRLS)
-	for _, function := range []string{"concord_list_purgeable_organizations(timestamptz, bigint)", "concord_purge_organization(uuid, timestamptz)"} {
+	for _, function := range []string{
+		"concord_list_purgeable_organizations(timestamptz, bigint)", "concord_purge_organization(uuid, timestamptz)",
+		"concord_list_purged_organizations(bigint)", "concord_complete_organization_cleanup(uuid)",
+	} {
 		var publicExec, appExec bool
 		var owner string
 		require.NoError(t, pool.QueryRow(t.Context(), `SELECT has_function_privilege('public', $1, 'EXECUTE')`, function).Scan(&publicExec))

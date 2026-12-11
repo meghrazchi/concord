@@ -69,6 +69,8 @@ func (st *state) clone() *state {
 		usage:           maps.Clone(st.usage),
 
 		txBodyPurgeDays: maps.Clone(st.txBodyPurgeDays),
+		purgedOrgs:      clonePurgeRecords(st.purgedOrgs),
+		purgeSeq:        st.purgeSeq,
 		feedback:        maps.Clone(st.feedback),
 		feedbackKeys:    maps.Clone(st.feedbackKeys),
 		inbox:           st.inbox.clone(),

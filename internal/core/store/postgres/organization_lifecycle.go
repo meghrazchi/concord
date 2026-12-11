@@ -196,3 +196,41 @@ func (v *view) PurgeOrganization(ctx context.Context, id model.OrgID, deletedBef
 	})
 	return purged, err
 }
+
+// ListPurgedOrganizations implements ports.OrganizationPurgeStore through
+// the SECURITY DEFINER concord_list_purged_organizations.
+func (v *view) ListPurgedOrganizations(ctx context.Context, limit int) ([]model.OrgID, error) {
+	if limit <= 0 {
+		return nil, model.Invalid("limit", "must be positive")
+	}
+	var rows []uuid.UUID
+	err := v.platformCall(ctx, "list purged organizations", false, func(q *storedb.Queries) error {
+		var err error
+		rows, err = q.ListPurgedOrganizations(ctx, int64(min(limit, ports.MaxOrganizationPurgeBatch)))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]model.OrgID, len(rows))
+	for i, row := range rows {
+		ids[i] = toOrgID(row)
+	}
+	return ids, nil
+}
+
+// CompleteOrganizationCleanup implements ports.OrganizationPurgeStore
+// through the SECURITY DEFINER concord_complete_organization_cleanup.
+func (v *view) CompleteOrganizationCleanup(ctx context.Context, id model.OrgID) (bool, error) {
+	u, err := orgUUID(id)
+	if err != nil {
+		return false, nil //nolint:nilerr // a malformed ID names no purged organization.
+	}
+	var completed bool
+	err = v.platformCall(ctx, "complete organization cleanup", true, func(q *storedb.Queries) error {
+		var err error
+		completed, err = q.CompleteOrganizationCleanup(ctx, u)
+		return err
+	})
+	return completed, err
+}

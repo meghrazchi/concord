@@ -12,6 +12,17 @@ import (
 	"github.com/google/uuid"
 )
 
+const completeOrganizationCleanup = `-- name: CompleteOrganizationCleanup :one
+SELECT concord_complete_organization_cleanup($1::uuid)::boolean AS completed
+`
+
+func (q *Queries) CompleteOrganizationCleanup(ctx context.Context, orgID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, completeOrganizationCleanup, orgID)
+	var completed bool
+	err := row.Scan(&completed)
+	return completed, err
+}
+
 const listOrganizationBodies = `-- name: ListOrganizationBodies :many
 SELECT id, stream, blob_key
 FROM messages
@@ -76,6 +87,33 @@ func (q *Queries) ListPurgeableOrganizations(ctx context.Context, arg ListPurgea
 			return nil, err
 		}
 		items = append(items, org_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurgedOrganizations = `-- name: ListPurgedOrganizations :many
+SELECT p.organization_id::uuid AS organization_id
+FROM concord_list_purged_organizations($1::bigint) AS p
+LIMIT $1::bigint
+`
+
+// Cross-tenant through the SECURITY DEFINER function (the inbox cleanup).
+func (q *Queries) ListPurgedOrganizations(ctx context.Context, rowLimit int64) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listPurgedOrganizations, rowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var organization_id uuid.UUID
+		if err := rows.Scan(&organization_id); err != nil {
+			return nil, err
+		}
+		items = append(items, organization_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

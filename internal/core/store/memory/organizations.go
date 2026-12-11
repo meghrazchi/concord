@@ -230,6 +230,61 @@ func (s *view) PurgeOrganization(ctx context.Context, id model.OrgID, deletedBef
 	delete(s.orgs, id)
 	delete(s.slugs, fold(org.Slug))
 	delete(s.txBodyPurgeDays, id)
+	if _, recorded := s.purgedOrgs[id]; !recorded {
+		s.purgeSeq++
+		s.purgedOrgs[id] = &purgeRecord{order: s.purgeSeq}
+	}
+	return true, nil
+}
+
+// purgeRecord is a row of purged_organizations: order is the purge
+// sequence, done says the external data was reported removed.
+type purgeRecord struct {
+	order int
+	done  bool
+}
+
+func clonePurgeRecords(records map[model.OrgID]*purgeRecord) map[model.OrgID]*purgeRecord {
+	out := make(map[model.OrgID]*purgeRecord, len(records))
+	for id, record := range records {
+		copied := *record
+		out[id] = &copied
+	}
+	return out
+}
+
+// ListPurgedOrganizations implements ports.OrganizationPurgeStore.
+func (s *view) ListPurgedOrganizations(ctx context.Context, limit int) ([]model.OrgID, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return nil, model.Invalid("limit", "must be positive")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	pending := make([]model.OrgID, 0)
+	for id, record := range s.purgedOrgs {
+		if !record.done && s.scope(id) == nil {
+			pending = append(pending, id)
+		}
+	}
+	slices.SortFunc(pending, func(a, b model.OrgID) int { return cmp.Compare(s.purgedOrgs[a].order, s.purgedOrgs[b].order) })
+	return pending[:min(limit, ports.MaxOrganizationPurgeBatch, len(pending))], nil
+}
+
+// CompleteOrganizationCleanup implements ports.OrganizationPurgeStore.
+func (s *view) CompleteOrganizationCleanup(ctx context.Context, id model.OrgID) (bool, error) {
+	if err := s.live(ctx); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.purgedOrgs[id]
+	if !ok || record.done || s.scope(id) != nil {
+		return false, nil
+	}
+	record.done = true
 	return true, nil
 }
 
