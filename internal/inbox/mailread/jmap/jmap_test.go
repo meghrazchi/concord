@@ -88,7 +88,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) reader(t *testing.T) *jmap.Reader {
 	t.Helper()
-	reader, err := jmap.New(jmap.Config{URL: s.srv.URL, MasterUser: "master", MasterSecret: "master-secret"})
+	// The server's own client: parallel tests close their servers and the OS
+	// reuses the ports, so a reader on the shared default transport could
+	// pick up a pooled connection to a closed server.
+	reader, err := jmap.New(jmap.Config{URL: s.srv.URL, MasterUser: "master", MasterSecret: "master-secret", HTTPClient: s.srv.Client()})
 	require.NoError(t, err)
 	return reader
 }
