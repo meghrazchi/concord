@@ -65,9 +65,7 @@ commit_messages() {
     grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: .{3,}|^Merge ' <<<"$subject" \
       || { echo "not a Conventional Commit: $subject" >&2; bad=1; }
   done < <(git log --format=%s "$base"..HEAD)
-  if git log --format=%B "$base"..HEAD | grep -Eiq '^co-authored-by:.*(anthropic|claude)|generated with \[?claude'; then
-    echo "a commit carries AI attribution; this repository does not accept it" >&2; bad=1
-  fi
+  git log --format=%B "$base"..HEAD | "$root/scripts/check-no-attribution.sh" - || bad=1
   return "$bad"
 }
 step "commit messages" commit_messages
