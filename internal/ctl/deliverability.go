@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/meghrazchi/concord/internal/seedtest"
 )
 
 // Environment variables of "concordctl deliverability".
@@ -37,7 +39,7 @@ Checks:
   fcrdns         Forward-confirmed reverse DNS (PTR <-> A/AAAA) of every egress IP
   audit-dns      The platform zone's SPF, DMARC, DKIM, MTA-STS and TLS-RPT records
   tls-expiry     Certificate validity of the MTA-STS host and other TLS endpoints
-  seed-test      Seed-inbox placement test (not implemented yet: fails closed)
+  seed-test      Seed-inbox placement: send per pool, read the seed mailboxes over IMAP
   import-report  Send one DMARC or TLS-RPT report file to the Mail Core
 
 Run "concordctl deliverability <check> -h" for the flags of a check.
@@ -66,6 +68,11 @@ type DeliverabilityDeps struct {
 	TLSRoots *x509.CertPool
 	// Now is the current time.
 	Now func() time.Time
+	// SeedSender submits the messages of seed-test (nil: SMTP submission
+	// with the SEED_SMTP_CREDENTIALS secret).
+	SeedSender seedtest.Sender
+	// SeedOpen opens the seed mailboxes of seed-test (nil: IMAP over TLS).
+	SeedOpen seedtest.MailboxOpener
 }
 
 // withDefaults fills nil fields with the real network.
@@ -109,7 +116,7 @@ func runDeliverability(ctx context.Context, args []string, sio IO) int {
 	case "tls-expiry":
 		return runTLSExpiry(ctx, args[1:], sio, deps)
 	case "seed-test":
-		return runSeedTest(args[1:], sio)
+		return runSeedTest(ctx, args[1:], sio, deps)
 	case "import-report":
 		return runImportReport(ctx, args[1:], sio)
 	case "help", "-h", "-help", "--help":
@@ -254,29 +261,4 @@ func lookupEnv(sio IO, name string) string {
 	}
 	v, _ := sio.LookupEnv(name)
 	return strings.TrimSpace(v)
-}
-
-const seedTestUsage = `Usage: concordctl deliverability seed-test [--pools tx,mkt,probation] [--timeout 5m]
-
-Sends a message through each egress pool to seed mailboxes at Gmail, Outlook
-and Yahoo and asserts Inbox placement with spf=pass, dkim=pass and dmarc=pass.
-
-NOT IMPLEMENTED YET: it needs provisioned seed mailboxes and their IMAP
-credentials (docs/DELIVERABILITY.md §7). Until then it always fails, so a
-pipeline that relies on it can never pass by accident.
-`
-
-// runSeedTest is the seed-inbox placement test. It is a stub that fails
-// closed until seed mailboxes exist.
-func runSeedTest(args []string, sio IO) int {
-	fs := flag.NewFlagSet("seed-test", flag.ContinueOnError)
-	fs.Usage = func() { printText(sio.Stderr, seedTestUsage) }
-	fs.String("pools", "tx,mkt,probation", "comma-separated egress pools to test")
-	fs.Duration("timeout", 5*time.Minute, "how long to wait for each seed message")
-	if code, ok := parseFlags(fs, args, 0, sio); !ok {
-		return code
-	}
-	printText(sio.Stderr, "concordctl deliverability seed-test: not implemented yet (needs seed mailboxes, "+
-		"see docs/DELIVERABILITY.md §7); failing closed\n")
-	return ExitError
 }

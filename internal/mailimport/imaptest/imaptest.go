@@ -46,6 +46,11 @@ type Options struct {
 	Folders []string
 }
 
+// ServerTLS is the server's TLS configuration (nil without TLS), for tests
+// that run another TLS server, such as SMTP submission, with the same
+// throwaway certificate that ClientTLS trusts.
+func (s *Server) ServerTLS() *tls.Config { return s.serverTLS }
+
 // Start runs a server until the test ends.
 func Start(tb testing.TB, options Options) *Server {
 	tb.Helper()

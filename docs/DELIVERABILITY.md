@@ -298,7 +298,37 @@ Metrics (no organization label): `concord_ip_dnsbl_listed{ip,rbl}` (1 listed, 0 
 
 The CI checks run from `.github/workflows/deliverability.yml` only while the repository variable `DELIVERABILITY_ENABLED` is `true` (they need the live platform zone and the `SPAMHAUS_DQS_KEY` secret); a failure on the schedule pages on-call. Each `concordctl deliverability` check exits 0 when everything passed, 1 when it found a problem or could not check (checks fail closed) and 2 on a usage error. Pull requests that change the workflow or the commands run their tests instead.
 
-**The seed-inbox test is a stub.** It needs provisioned seed mailboxes and their IMAP credentials, which do not exist yet, so `concordctl deliverability seed-test` always exits 1: a pipeline that depends on it can never pass by accident. Its job has its own switch, `vars.SEED_INBOX_ENABLED`, so enabling the other checks does not page every 30 minutes for the stub. TLSA and BIMI are not audited yet.
+**The seed-inbox test** (`concordctl deliverability seed-test`, [`internal/seedtest`](../internal/seedtest)) needs the provisioned seed mailboxes ([bootstrap runbook](./runbooks/bootstrap.md)) and one sender credential per pool. Its job has its own switch, `vars.SEED_INBOX_ENABLED`, so enabling the other checks does not page every 30 minutes before the seed mailboxes exist. TLSA and BIMI are not audited yet.
+
+**Running the seed-inbox test.**
+
+- **Sending.** One message per pool, submitted over SMTP (port 465 implicit TLS, or 587 with STARTTLS; [SMTP.md](./SMTP.md)) from `seed-<pool>@<seed domain>`, a platform-owned domain that is verified in each sending organization, to every seed address at once. The subject carries a unique tag (`seed-<pool>-<16 hex>`). **The credential decides the pool** (§4.1: tier and stream), so each pool is sent with its own key from an organization in the right tier: `tx` and `probation` use the transactional stream, `mkt` adds `X-Concord-Stream: marketing`. Marketing mail has no REST send endpoint, which is why the test uses SMTP.
+- **Reading.** Each seed is polled over IMAP with implicit TLS (there is no plaintext mode) every `--poll-interval` until `--timeout`. The tag is searched in INBOX first, then the junk folders, then every other folder except Sent, Drafts, Trash, All Mail and Flagged. A junk folder is one with the `\Junk` attribute or a name containing `spam`, `junk` or `bulk` (Gmail `[Gmail]/Spam`, Outlook `Junk Email`, Yahoo `Bulk`). IMAP does not expose Gmail's category tabs: a Promotions message reads as `inbox`.
+- **Authentication.** The topmost `Authentication-Results` header with a DMARC result is read (with `authserv_id` set for a seed, only headers of that server count). The report holds `spf`, `dkim`, `dmarc` and `arc` as result words (`missing` when absent), `dkim_domain` (the `d=` of the aligned passing signature) and `dkim_aligned` (relaxed: same organizational domain as the From domain). Authentication **passes** when SPF, DKIM and DMARC are `pass` and `dkim_aligned` is true.
+- **Cleanup.** Found test messages are deleted from the seed mailboxes (`--delete`, on by default; `--delete=false` keeps them for debugging).
+
+Configuration (secrets from repository secrets, never printed; the report names seeds by their `name`, not their address):
+
+| Setting | Where | Meaning |
+| :--- | :--- | :--- |
+| `SEED_IMAP_CREDENTIALS` | secret | JSON array `[{"name","host","port","user","password","address","authserv_id"}]`; `port` defaults to 993, `address` (the recipient) to `user` |
+| `SEED_SMTP_CREDENTIALS` | secret | JSON object `{"tx":{"username","password"},"mkt":{...},"probation":{...}}`, the submission login of each pool |
+| `SEED_SMTP_ADDRESS`, `--smtp-address` | variable | `host:port` of SMTP submission |
+| `SEED_FROM_DOMAIN`, `--from-domain` | variable | the seed sending domain |
+| `--pools` | flag | default `tx,mkt,probation` |
+| `--timeout`, `--poll-interval` | flags | default 5 m and 10 s |
+| `--max-bad-fraction` | flag | default 0.25 |
+| `--delete` | flag | default true |
+
+**Report and exit code.** The JSON report goes to stdout: per pool the `tag`, `stream`, `send_error` and `bad_fraction`, and per seed `folder` (`inbox`, `spam`, `missing`, `other:<name>`), `latency_ms` (from the end of submission to the poll that found it, so up to one poll interval too long), `auth`, `auth_passed`, `deleted` and `error`; plus `passed` and `failures`. Failures are also printed to stderr as `FAIL` lines. The exit code is 0 when every pool passed, 1 when a pool failed, and 2 for a usage or configuration error. A pool fails when
+
+1. its message could not be sent;
+2. a message that arrived is not authentication-pass and aligned, **whatever the threshold**; or
+3. the share of its seeds with the message in `spam` or `missing` is **above** `--max-bad-fraction`. The default 0.25 means one bad seed of three fails a pool, one of five does not. A message in `other:<name>` is reported but is not counted.
+
+**When it fails.** `send_error`: the sender credential or the seed domain is wrong, or policy refused the message (see the reason in the error; [API.md](./API.md) lists them). Authentication not pass: the DNS records or the DKIM key drifted ([dns-drift.md](./runbooks/dns-drift.md), [dkim-rotation.md](./runbooks/dkim-rotation.md)). `spam` at one provider: check that provider's postmaster programme and the pool's IPs ([ip-blocklisted.md](./runbooks/ip-blocklisted.md)); `spam` everywhere: the content or domain reputation, or a blocklisting. `missing` with an `error`: the seed is unreachable or its app password expired, which is a seed problem and not a placement problem; renew it ([bootstrap.md](./runbooks/bootstrap.md)). `missing` without an error: the message was delayed beyond the deadline or silently dropped; check the message's events and the queue ([delivery-queue.md](./runbooks/delivery-queue.md)).
+
+TLSA and BIMI are not audited yet.
 
 ---
 
