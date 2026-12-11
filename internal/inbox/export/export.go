@@ -7,7 +7,7 @@
 // sender wrote can choose or traverse a key. The link is a signed GET URL
 // valid for LinkTTL; the file is deleted when the core reports the link
 // expired, and the bucket should carry a lifecycle rule that expires the
-// "exports/" prefix after two days as a backstop (docs/INBOX.md section 9).
+// bucket after three days as a backstop (the TTL of concord-mailbox-exports in deploy/gitops/platform/seaweedfs.values.yaml) (docs/INBOX.md section 9).
 package export
 
 import (

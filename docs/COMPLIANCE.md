@@ -43,7 +43,8 @@ Enforced by partition drops (`pg_partman`), object lifecycle rules, and the purg
 | Transactional message bodies and attachments | 30 days ⚙ (0–90 days) | `tx_body_purge_days`; metadata remains |
 | Marketing message bodies | 90 days | One rendered copy per campaign variant, not per recipient |
 | `messages`, `message_recipients`, `email_events` | 13 months | Monthly partitions |
-| Mailbox content | Until the user deletes it ⚙ (`retention_days` per mailbox, 0 to 3650, enforced by the mailbox lifecycle loop of concord-inbox) | Trash and Junk purge after 30 days. Mailbox export files: 24 hours |
+| Inbound route attachments (`concord-inbound`) | 7 days | Bucket TTL; pre-signed URLs last 15 minutes and are not re-issued. Also deleted with the organization |
+| Mailbox content | Until the user deletes it ⚙ (`retention_days` per mailbox, 0 to 3650, enforced by the mailbox lifecycle loop of concord-inbox) | Trash and Junk purge after 30 days. Mailbox export files: 24 hours (link lifetime; the bucket TTL of 3 days is the backstop) |
 | `webhook_deliveries` payloads | 30 days | |
 | `audit_logs` | 24 months | Append-only; survives organization deletion |
 | `usage_daily` | Life of the organization | Counters only (no addresses or content); deleted with the organization; billing keeps its own records |
