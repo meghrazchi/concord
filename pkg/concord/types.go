@@ -130,11 +130,21 @@ type Event struct {
 	OccurredAt time.Time `json:"occurred_at"`
 }
 
+// DKIM modes of a Domain.
+const (
+	DKIMModeDirect    = "direct"
+	DKIMModeDelegated = "delegated"
+)
+
 // Domain is a sending domain.
 type Domain struct {
-	ID           string     `json:"id"`
-	Name         string     `json:"name"`
-	Status       string     `json:"status"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	// DKIMMode is where the DKIM keys are published: DKIMModeDirect (TXT
+	// records in your zone) or DKIMModeDelegated (CNAMEs into Concord's _dk
+	// zone, so a key rotation needs no change in your DNS).
+	DKIMMode     string     `json:"dkim_mode"`
 	DKIMSelector string     `json:"dkim_selector"`
 	CreatedAt    time.Time  `json:"created_at"`
 	VerifiedAt   *time.Time `json:"verified_at"`

@@ -140,6 +140,26 @@ func (c *Client) SetDomainPaused(ctx context.Context, domainID string, paused bo
 	return &out, nil
 }
 
+// SetDomainDKIMMode switches where a domain's DKIM keys are published
+// (PATCH /v1/domains/{id}): DKIMModeDelegated replaces each DKIM TXT record
+// of the DNS plan with a CNAME into Concord's _dk zone, so a key rotation
+// needs no change in your DNS; DKIMModeDirect goes back to TXT records. The
+// plan changes at once: publish the new records and verify the domain.
+// Idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainDKIMMode(ctx context.Context, domainID, mode string) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		DKIMMode string `json:"dkim_mode"`
+	}{mode}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // DeleteDomain deletes a domain and revokes the keys bound to it
 // (DELETE /v1/domains/{id}). It fails with ErrDomainInUse while the domain
 // has mailboxes, aliases or inbound routes. The records published in your DNS

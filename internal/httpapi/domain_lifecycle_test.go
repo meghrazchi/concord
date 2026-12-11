@@ -55,6 +55,34 @@ func TestUpdateDomainEndpoint(t *testing.T) {
 	assert.Equal(t, 401, recorder.Code)
 }
 
+func TestUpdateDomainSwitchesTheDKIMMode(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	for mode, want := range map[string]corev1.DKIMMode{
+		"direct": corev1.DKIMMode_DKIM_MODE_DIRECT, "delegated": corev1.DKIMMode_DKIM_MODE_DELEGATED,
+	} {
+		recorder := do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1", body: `{"dkim_mode":"` + mode + `"}`})
+		require.Equal(t, 200, recorder.Code, recorder.Body.String())
+		req := core.last().msg.(*corev1.UpdateDomainRequest)
+		assert.Equal(t, want, req.GetDkimMode())
+		assert.Nil(t, req.Paused, "only the mode is sent")
+		assert.Equal(t, "delegated", decode(t, recorder)["dkim_mode"], "the domain carries its mode")
+	}
+
+	recorder := do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1", body: `{"paused":true,"dkim_mode":"delegated"}`})
+	require.Equal(t, 200, recorder.Code, recorder.Body.String())
+	req := core.last().msg.(*corev1.UpdateDomainRequest)
+	assert.True(t, req.GetPaused())
+	assert.Equal(t, corev1.DKIMMode_DKIM_MODE_DELEGATED, req.GetDkimMode(), "both changes in one call")
+
+	calls := core.callCount()
+	for name, body := range map[string]string{"unknown mode": `{"dkim_mode":"cname"}`, "empty mode": `{"dkim_mode":""}`, "wrong type": `{"dkim_mode":1}`} {
+		recorder := do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1", body: body})
+		assert.Equal(t, 400, recorder.Code, name)
+	}
+	assert.Equal(t, calls, core.callCount(), "invalid requests never reach the core")
+}
+
 func TestDeleteDomainEndpoint(t *testing.T) {
 	t.Parallel()
 	api, core := newAPI(t, nil)

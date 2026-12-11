@@ -241,12 +241,15 @@ paths:
         - concord.core.v1.DomainService
       summary: UpdateDomain
       description: |-
-        UpdateDomain pauses or resumes sending from a domain (dns:write).
-         Pausing stops sending and the scheduled DNS checks; records, keys,
-         mailboxes and credentials stay. Resuming sets the domain PENDING and
-         checks it at once, so it is ACTIVE again when its records are still
-         published. Both are idempotent. Errors: NOT_FOUND; INVALID_ARGUMENT for
-         an empty update; PERMISSION_DENIED for a domain the platform suspended.
+        UpdateDomain pauses or resumes sending from a domain, and switches how
+         its DKIM keys are published (dns:write). Pausing stops sending and the
+         scheduled DNS checks; records, keys, mailboxes and credentials stay.
+         Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
+         again when its records are still published. Both are idempotent.
+         Switching the DKIM mode is idempotent too; the next check reports the
+         records still to change. Errors: NOT_FOUND; INVALID_ARGUMENT for an empty
+         update or delegated DKIM on a platform without a _dk zone;
+         PERMISSION_DENIED for a domain the platform suspended.
       operationId: concord.core.v1.DomainService.UpdateDomain
       parameters:
         - name: Connect-Protocol-Version
@@ -388,6 +391,14 @@ components:
         - DKIM_KEY_STATUS_ACTIVE
         - DKIM_KEY_STATUS_RETIRED
       description: DKIMKeyStatus is the rotation state of a DKIM key.
+    concord.core.v1.DKIMMode:
+      type: string
+      title: DKIMMode
+      enum:
+        - DKIM_MODE_UNSPECIFIED
+        - DKIM_MODE_DIRECT
+        - DKIM_MODE_DELEGATED
+      description: DKIMMode says where a domain's DKIM key records are published.
     concord.core.v1.DNSCheckStatus:
       type: string
       title: DNSCheckStatus
@@ -528,6 +539,10 @@ components:
           title: verify_time
           description: First time the domain became ACTIVE; unset before that.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        dkimMode:
+          title: dkim_mode
+          description: Where the domain's DKIM key records are published.
+          $ref: '#/components/schemas/concord.core.v1.DKIMMode'
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.
@@ -696,6 +711,16 @@ components:
           description: |-
             true pauses sending from the domain, false resumes it; unset leaves it
              (and, being the only field, is refused as an empty update).
+        dkimMode:
+          oneOf:
+            - $ref: '#/components/schemas/concord.core.v1.DKIMMode'
+            - type: "null"
+          title: dkim_mode
+          description: |-
+            Where the DKIM keys are published. Switching changes the DNS plan at
+             once: DKIM_MODE_DELEGATED needs the platform's _dk zone (otherwise
+             INVALID_ARGUMENT) and replaces each DKIM TXT record of the plan with a
+             CNAME; DKIM_MODE_DIRECT does the reverse. Unset leaves it.
       title: UpdateDomainRequest
       additionalProperties: false
       description: UpdateDomainRequest changes a domain.

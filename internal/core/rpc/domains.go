@@ -75,14 +75,20 @@ func (h *DomainHandler) GetDomain(ctx context.Context, req *connect.Request[core
 	return connect.NewResponse(&corev1.GetDomainResponse{Domain: identDomain(&d)}), nil
 }
 
-// UpdateDomain pauses or resumes sending from a domain.
+// UpdateDomain pauses or resumes sending from a domain and switches its DKIM
+// mode.
 func (h *DomainHandler) UpdateDomain(ctx context.Context, req *connect.Request[corev1.UpdateDomainRequest]) (*connect.Response[corev1.UpdateDomainResponse], error) {
 	const proc = corev1connect.DomainServiceUpdateDomainProcedure
 	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	d, err := h.uc.Update(ctx, p, req.Msg.GetDomainId(), domain.Update{Paused: req.Msg.Paused})
+	update := domain.Update{Paused: req.Msg.Paused}
+	if req.Msg.DkimMode != nil {
+		mode := modelDKIMMode(req.Msg.GetDkimMode())
+		update.DKIMMode = &mode
+	}
+	d, err := h.uc.Update(ctx, p, req.Msg.GetDomainId(), update)
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}

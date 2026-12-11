@@ -26,6 +26,23 @@ func TestSetDomainPaused(t *testing.T) {
 	}
 }
 
+func TestSetDomainDKIMMode(t *testing.T) {
+	t.Parallel()
+	var gotBody map[string]any
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPatch, r.Method)
+		assert.Equal(t, "/v1/domains/dom_1", r.URL.Path)
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+		writeJSON(w, http.StatusOK, map[string]any{"id": "dom_1", "name": "acme.example", "status": "active", "dkim_mode": "delegated"})
+	}))
+	got, err := client.SetDomainDKIMMode(t.Context(), "dom_1", DKIMModeDelegated)
+	require.NoError(t, err)
+	assert.Equal(t, DKIMModeDelegated, got.DKIMMode)
+	assert.Equal(t, map[string]any{"dkim_mode": "delegated"}, gotBody)
+	_, err = client.SetDomainDKIMMode(t.Context(), "", DKIMModeDirect)
+	require.Error(t, err)
+}
+
 func TestSetDomainPausedAndDeleteDomainRefuseAnEmptyID(t *testing.T) {
 	t.Parallel()
 	client, _ := newClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

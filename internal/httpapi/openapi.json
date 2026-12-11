@@ -85,8 +85,8 @@
         }
       },
       "patch": {
-        "operationId": "updateDomain", "summary": "Pause or resume sending from a domain (dns:write)",
-        "description": "`paused: true` stops sending from the domain and its scheduled DNS checks; the DNS records, DKIM keys, mailboxes and keys stay. `paused: false` resumes: the domain becomes `pending` and is checked at once, so it is `active` again when its records are still published. Both are idempotent. A domain the platform suspended cannot be changed (`403`).",
+        "operationId": "updateDomain", "summary": "Pause or resume sending from a domain, or switch its DKIM mode (dns:write)",
+        "description": "`paused: true` stops sending from the domain and its scheduled DNS checks; the DNS records, DKIM keys, mailboxes and keys stay. `paused: false` resumes: the domain becomes `pending` and is checked at once, so it is `active` again when its records are still published. `dkim_mode` switches where the DKIM keys are published: `delegated` replaces each DKIM TXT record of the DNS plan with a CNAME into Concord's `_dk` zone (`400 INVALID_ARGUMENT` when the platform has none), `direct` goes back to TXT records. Send at least one field. All are idempotent. A domain the platform suspended cannot be changed (`403`).",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateDomainRequest" } } } },
         "responses": {
@@ -815,6 +815,7 @@
         "properties": {
           "id": { "type": "string" }, "name": { "type": "string" },
           "status": { "type": "string", "enum": ["pending", "active", "degraded_dns", "paused", "suspended"] },
+          "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published: `direct` TXT records in your zone, or `delegated` CNAMEs into Concord's `_dk` zone, so a key rotation needs no change in your DNS." },
           "created_at": { "type": ["string", "null"], "format": "date-time" },
           "verified_at": { "type": ["string", "null"], "format": "date-time" }
         }
@@ -1048,8 +1049,11 @@
         }
       },
       "UpdateDomainRequest": {
-        "type": "object", "required": ["paused"], "additionalProperties": false,
-        "properties": { "paused": { "type": "boolean", "description": "true pauses sending from the domain, false resumes it." } }
+        "type": "object", "minProperties": 1, "additionalProperties": false,
+        "properties": {
+          "paused": { "type": "boolean", "description": "true pauses sending from the domain, false resumes it." },
+          "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published. The DNS plan changes at once; verify again after replacing the records." }
+        }
       },
       "UpdateInboundSettingsRequest": {
         "type": "object", "required": ["enabled"], "additionalProperties": false,

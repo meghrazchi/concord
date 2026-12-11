@@ -83,7 +83,7 @@ func (f *fakeCore) page() *corev1.PageResponse { return &corev1.PageResponse{Nex
 func testDomain() *corev1.Domain {
 	return &corev1.Domain{
 		Id: "dom_1", Name: "example.com", Status: corev1.DomainStatus_DOMAIN_STATUS_DEGRADED_DNS,
-		CreateTime: timestamppb.New(fixedTime),
+		DkimMode: corev1.DKIMMode_DKIM_MODE_DELEGATED, CreateTime: timestamppb.New(fixedTime),
 	}
 }
 

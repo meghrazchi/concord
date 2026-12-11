@@ -112,11 +112,11 @@ curl -s https://api.concord.example/v1/messages/lint \
 
 Details and the full record list are in [DNS.md](./DNS.md).
 
-Pause, resume and delete a domain:
+Pause, resume, switch the DKIM mode of, and delete a domain:
 
 | Endpoint | Scope | Notes |
 | :--- | :--- | :--- |
-| `PATCH /v1/domains/{id}` | `dns:write` | `{"paused": true}` stops sending from the domain; `{"paused": false}` sets it `pending` and verifies it again. `paused` is the only field a customer can change. Repeating the same value changes nothing. `403` for a `suspended` domain (suspension is a staff action) |
+| `PATCH /v1/domains/{id}` | `dns:write` | `{"paused": true}` stops sending from the domain; `{"paused": false}` sets it `pending` and verifies it again. `{"dkim_mode": "delegated"}` switches the DKIM records to CNAMEs into Concord's `_dk` zone, `"direct"` back to TXT records ([DNS.md](./DNS.md#cname-delegated-dkim-as-built)); the DNS plan changes at once, and `400 INVALID_ARGUMENT` answers `delegated` on a platform without a `_dk` zone. `paused` and `dkim_mode` are the only fields a customer can change; send at least one. Repeating the same value changes nothing. `403` for a `suspended` domain (suspension is a staff action) |
 | `DELETE /v1/domains/{id}` | `dns:write` | `204`. Revokes every API key bound to the domain, removes the domain and its DKIM keys, and is audited (`domain.delete`). `409 DOMAIN_IN_USE` while the domain still has mailboxes, aliases or inbound routes: delete those first. Records already published in the customer's DNS zone are not removed ([DNS.md](./DNS.md)) |
 
 DKIM keys rotate automatically every 90 days ([DNS.md §2](./DNS.md#dkim-rotation-automatic-zero-downtime)). To rotate now, for example after a suspected key leak:
