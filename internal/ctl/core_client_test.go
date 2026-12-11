@@ -15,11 +15,6 @@ import (
 
 func TestCoreHTTPClientPresentsTheOperatorWorkloadToken(t *testing.T) {
 	t.Parallel()
-	var seen string
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		seen = r.Header.Get(workload.HeaderName)
-	}))
-	t.Cleanup(server.Close)
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("operator-token\n"), 0o600))
 
@@ -34,7 +29,11 @@ func TestCoreHTTPClientPresentsTheOperatorWorkloadToken(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			seen = "unset"
+			seen := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				seen <- r.Header.Get(workload.HeaderName)
+			}))
+			t.Cleanup(server.Close)
 			sio := IO{
 				HTTPClient: server.Client(),
 				LookupEnv:  func(name string) (string, bool) { v, ok := tt.env[name]; return v, ok },
@@ -44,7 +43,7 @@ func TestCoreHTTPClientPresentsTheOperatorWorkloadToken(t *testing.T) {
 			require.NoError(t, err)
 			defer response.Body.Close()
 
-			assert.Equal(t, tt.want, seen)
+			assert.Equal(t, tt.want, <-seen)
 		})
 	}
 }
