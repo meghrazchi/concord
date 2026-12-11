@@ -86,7 +86,7 @@ curl -s https://api.concord.example/v1/send/transactional \
 
 - Use `template_slug` + `variables`, or `subject` with `text` and/or `html`. A `text` part is generated from `html` if you omit it.
 - `202` means the message passed every policy gate and is durably queued. Delivery is asynchronous: follow it with webhooks or `GET /v1/messages/{id}/events`.
-- Mixed results across recipients are reported per recipient in the response (`accepted[]`, `rejected[]` with reasons). Suppressed recipients do not fail the whole call.
+- Mixed results across recipients are reported per recipient in the response (`accepted[]`, `rejected[]` with reasons). Suppressed recipients do not fail the whole call; when no recipient can receive the message (every one is suppressed), the call is refused with `422 SUPPRESSED`.
 - Attachments: upload with `POST /v1/attachments` (streamed, scanned), then pass `attachment_ids`.
 - Marketing mail is sent through campaigns, not this endpoint.
 

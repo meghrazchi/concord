@@ -51,8 +51,7 @@ services:
       CONCORD_TRANSPORT_DRIVER: kumomta
       CONCORD_KUMOMTA_URL: http://kumomta:8000
       CONCORD_KUMOMTA_TOKEN: *inject-token
-      # DEV ONLY VERP keyring (one 32+ byte secret).
-      CONCORD_VERP_SECRETS: concord-dev-verp-secret-not-for-prod-0001   # gitleaks:allow
+      # CONCORD_VERP_SECRETS (the return-path keyring) comes from compose.yaml.
     depends_on:
       kumomta: {condition: service_started}
 

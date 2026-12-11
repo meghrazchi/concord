@@ -75,7 +75,7 @@ make compose-down   # stop and delete volumes
 | `http://localhost:8082` | `concord-core` ConnectRPC (admin `:9090`) |
 | `http://localhost:8025` | Mailpit UI; SMTP on `localhost:1025` |
 | `localhost:4222` | NATS (monitoring on `http://localhost:8222`) |
-| admin `:9094` | `concord-worker` |
+| `http://localhost:8084/kumomta/events` | `concord-worker` KumoMTA log hook (bearer secret `CONCORD_KUMO_HOOK_SECRET`; `make e2e` posts a hard bounce here; admin `:9094`) |
 | `localhost:5432` | PostgreSQL (`postgres` / `postgres_dev_only`; roles `concord_migrator`, `concord_app`) |
 | `localhost:6379` | Valkey (password `valkey_dev_only`; rate-limit windows under `rl:`) |
 
@@ -120,7 +120,7 @@ claude mcp add --transport http concord http://localhost:8081/mcp \
 
 Other clients take `{"url": "http://localhost:8081/mcp", "headers": {"Authorization": "Bearer <key>"}}`. For a stdio client use `CONCORD_MCP_URL=http://localhost:8081/mcp CONCORD_MCP_KEY=$CONCORD_KEY go run ./cmd/concordctl mcp`. The tools you see depend on the key's scopes.
 
-Troubleshooting: `make compose-logs`; `docker compose -f deploy/compose/compose.yaml ps`; a port already in use means another local service holds `5432`, `8025`, `1025` or `8080-8082` (set `CONCORD_PG_PORT` for Postgres). The Helm charts (`deploy/charts`) and Kyverno policies (`deploy/policies`) are checked with `make helm-check` and `make policy-test`; those need `helm`, `kubeconform` and the `kyverno` CLI (v1.16 or newer, `ValidatingPolicy`).
+Troubleshooting: `make compose-logs`; `docker compose -f deploy/compose/compose.yaml ps`; a port already in use means another local service holds `5432`, `8025`, `1025` or `8080-8084` (set `CONCORD_PG_PORT` for Postgres). The Helm charts (`deploy/charts`) and Kyverno policies (`deploy/policies`) are checked with `make helm-check` and `make policy-test`; those need `helm`, `kubeconform` and the `kyverno` CLI (v1.16 or newer, `ValidatingPolicy`).
 
 ## 3. Configuration
 

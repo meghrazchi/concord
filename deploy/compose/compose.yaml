@@ -189,6 +189,12 @@ services:
       CONCORD_WORKER_TOKEN: *worker-token
       CONCORD_RELAY_ADDR: mailpit:1025
       CONCORD_RELAY_TLS: none
+      # DEV ONLY VERP keyring (one 32+ byte secret). With it the core serves
+      # DeliveryEventService, which turns delivery results reported to
+      # concord-worker's KumoMTA hook into events and suppressions; test/e2e
+      # posts a hard bounce there. compose.kumomta.yaml uses the same value
+      # to sign return paths.
+      CONCORD_VERP_SECRETS: concord-dev-verp-secret-not-for-prod-0001   # gitleaks:allow
       CONCORD_SCAN_DRIVER: noop
       CONCORD_RESOLVER_DRIVER: system
       # DEV ONLY seed credential (all scopes) and an already-active domain.
@@ -235,7 +241,12 @@ services:
       # Retry deferred mail quickly in development.
       CONCORD_WORKER_BACKOFF_MIN: 5s
       CONCORD_WORKER_BACKOFF_MAX: 1m
+      # DEV ONLY bearer secret of the KumoMTA log hook (POST /kumomta/events on
+      # :8080), the same value as compose.kumomta.yaml. Published for test/e2e,
+      # which reports a hard bounce the way KumoMTA would.
+      CONCORD_KUMO_HOOK_SECRET: concord-dev-kumo-hook-secret-not-for-prod-ok   # gitleaks:allow
     ports:
+      - "127.0.0.1:8084:8080"
       - "127.0.0.1:9094:9090"
     depends_on:
       nats: {condition: service_healthy}
