@@ -7,6 +7,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/organization"
+	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
@@ -72,9 +73,14 @@ func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Servic
 	if !cfg.OrgPurge {
 		return nil
 	}
+	// The PostgreSQL blob driver has no eraser: its rows go with the organization.
+	var blobErasure ports.BlobOrganizationEraser
+	if eraser, ok := drivers.Blobs.(ports.BlobOrganizationEraser); ok {
+		blobErasure = eraser
+	}
 	c.OrgPurger, err = organization.NewPurger(organization.PurgerDeps{
 		Tx: drivers.Tx, Audit: rec, Organizations: drivers.Stores.OrganizationPurge, Retention: drivers.Stores.Retention,
-		Blobs: drivers.Blobs, Clock: clk, Logger: log, Meter: drivers.Meter,
+		Blobs: drivers.Blobs, BlobErasure: blobErasure, Clock: clk, Logger: log, Meter: drivers.Meter,
 	}, organization.PurgerConfig{})
 	if err != nil {
 		return fmt.Errorf("app: organization purge: %w", err)

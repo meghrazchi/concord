@@ -444,3 +444,71 @@ func TestPurgeDeletesObjects(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.BlobKey)
 }
+
+// The organization purge removes every object under the organization's
+// prefix, those no message points at included, across list pages, and
+// nothing of another organization.
+func TestDeleteOrganizationRemovesEveryObjectOfOneOrganization(t *testing.T) {
+	t.Parallel()
+	fake, srv := newFakeS3(t)
+	store := newStore(t, srv.URL, keyManager(t))
+	org, other := newOrg(t), newOrg(t)
+	for _, key := range []string{"mime/a", "mime/b", "mime/c"} {
+		_, err := store.Put(t.Context(), org, key, strings.NewReader("x"), 10)
+		require.NoError(t, err)
+	}
+	fake.set(string(org)+"/ff/orphan", []byte("a write no message points at"))
+	_, err := store.Put(t.Context(), other, "mime/a", strings.NewReader("x"), 10)
+	require.NoError(t, err)
+	require.Len(t, fake.keys(), 5)
+
+	removed, err := store.DeleteOrganization(t.Context(), org)
+	require.NoError(t, err)
+	assert.Equal(t, 4, removed)
+	remaining := fake.keys()
+	require.Len(t, remaining, 1)
+	assert.True(t, strings.HasPrefix(remaining[0], string(other)+"/"), "another organization keeps its objects")
+
+	removed, err = store.DeleteOrganization(t.Context(), org)
+	require.NoError(t, err)
+	assert.Zero(t, removed, "a rerun finds nothing")
+}
+
+func TestDeleteOrganizationRefusesMalformedOrganizations(t *testing.T) {
+	t.Parallel()
+	fake, srv := newFakeS3(t)
+	store := newStore(t, srv.URL, keyManager(t))
+	for _, org := range []model.OrgID{"", "org_x", "../other"} {
+		_, err := store.DeleteOrganization(t.Context(), org)
+		require.ErrorIs(t, err, model.ErrInvalid, string(org))
+	}
+	assert.Empty(t, fake.requests, "nothing is sent for a malformed organization")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := store.DeleteOrganization(ctx, newOrg(t))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestDeleteOrganizationReportsAnUnavailableBackend(t *testing.T) {
+	t.Parallel()
+	for name, failing := range map[string]string{"list": http.MethodGet, "delete": http.MethodDelete} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake, srv := newFakeS3(t)
+			store := newStore(t, srv.URL, keyManager(t), func(c *blobs3.Config) { c.MaxAttempts = 1 })
+			org := newOrg(t)
+			fake.set(string(org)+"/aa/one", []byte("x"))
+			fake.inject = func(r *http.Request) int {
+				if r.Method == failing {
+					return http.StatusServiceUnavailable
+				}
+				return 0
+			}
+			removed, err := store.DeleteOrganization(t.Context(), org)
+			require.ErrorIs(t, err, model.ErrUnavailable)
+			assert.Zero(t, removed)
+			assert.NotContains(t, err.Error(), string(org), "errors do not echo the organization")
+			assert.Len(t, fake.keys(), 1, "the object stays for the next pass")
+		})
+	}
+}

@@ -196,8 +196,9 @@ type Store struct {
 }
 
 var (
-	_ ports.BlobStore = (*Store)(nil)
-	_ ports.Pinger    = (*Store)(nil)
+	_ ports.BlobStore              = (*Store)(nil)
+	_ ports.BlobOrganizationEraser = (*Store)(nil)
+	_ ports.Pinger                 = (*Store)(nil)
 )
 
 // New validates cfg and returns a store that seals content with keys and
@@ -448,6 +449,60 @@ func (s *Store) Delete(ctx context.Context, orgID model.OrgID, key string) (err 
 	} else if !found {
 		return fmt.Errorf("blob s3: %w", model.ErrNotFound)
 	}
+	if _, err := s.client.DeleteObject(cctx, &s3.DeleteObjectInput{Bucket: aws.String(s.cfg.Bucket), Key: aws.String(obj)}); err != nil {
+		return s.mapErr(ctx, "delete", err)
+	}
+	return nil
+}
+
+// DeleteOrganization implements ports.BlobOrganizationEraser: it lists the
+// objects under the organization's prefix ("<org_id>/") a page at a time and
+// deletes them one by one. Each request is bounded by Config.Timeout, so the
+// call lasts as long as the organization has objects; the purge job calls it
+// again after a failure and finds only what is left.
+func (s *Store) DeleteOrganization(ctx context.Context, orgID model.OrgID) (removed int, err error) {
+	defer func(start time.Time) { s.observe(ctx, "delete_organization", start, err) }(s.now())
+	if err := ctx.Err(); err != nil {
+		return 0, fmt.Errorf("blob s3: %w", err)
+	}
+	if _, err := model.ParseOrgID(string(orgID)); err != nil {
+		return 0, fmt.Errorf("blob s3: %w", err)
+	}
+	prefix := string(orgID) + "/"
+	var token *string
+	for {
+		page, err := s.listPage(ctx, prefix, token)
+		if err != nil {
+			return removed, err
+		}
+		for _, object := range page.Contents {
+			if err := s.deleteObject(ctx, aws.ToString(object.Key)); err != nil {
+				return removed, err
+			}
+			removed++
+		}
+		if !aws.ToBool(page.IsTruncated) || page.NextContinuationToken == nil {
+			return removed, nil
+		}
+		token = page.NextContinuationToken
+	}
+}
+
+func (s *Store) listPage(ctx context.Context, prefix string, token *string) (*s3.ListObjectsV2Output, error) {
+	cctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+	defer cancel()
+	page, err := s.client.ListObjectsV2(cctx, &s3.ListObjectsV2Input{
+		Bucket: aws.String(s.cfg.Bucket), Prefix: aws.String(prefix), ContinuationToken: token,
+	})
+	if err != nil {
+		return nil, s.mapErr(ctx, "list", err)
+	}
+	return page, nil
+}
+
+func (s *Store) deleteObject(ctx context.Context, obj string) error {
+	cctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+	defer cancel()
 	if _, err := s.client.DeleteObject(cctx, &s3.DeleteObjectInput{Bucket: aws.String(s.cfg.Bucket), Key: aws.String(obj)}); err != nil {
 		return s.mapErr(ctx, "delete", err)
 	}

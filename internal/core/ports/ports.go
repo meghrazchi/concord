@@ -920,6 +920,20 @@ type BlobStore interface {
 	Delete(ctx context.Context, orgID model.OrgID, key string) error
 }
 
+// BlobOrganizationEraser is implemented by BlobStore drivers that keep their
+// objects outside the database and can remove everything stored for one
+// organization (the organization purge, docs/COMPLIANCE.md §3). The
+// PostgreSQL driver does not: its rows go with the organization.
+type BlobOrganizationEraser interface {
+	// DeleteOrganization removes every blob of orgID, including any no
+	// message points at (a content write whose ledger transaction failed),
+	// and returns how many it removed. It is idempotent: an organization
+	// with no blobs returns 0 and no error, and a rerun after a failure
+	// removes the rest. Errors: ErrInvalid for a malformed orgID;
+	// ErrUnavailable when the backend cannot be reached.
+	DeleteOrganization(ctx context.Context, orgID model.OrgID) (int, error)
+}
+
 // Pinger is implemented by drivers that can check their backend; the
 // composition root registers it as a readiness check.
 type Pinger interface {
