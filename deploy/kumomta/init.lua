@@ -29,6 +29,19 @@
 --   KUMO_SMART_HOST     route every message to this host:port (development:
 --                       Mailpit, so nothing reaches the internet)
 --   KUMO_POLICY_DIR     default /opt/kumomta/etc/policy
+--   KUMO_RESOLVER_SERVERS  comma-separated IP:port list of the validating
+--                       resolver (Unbound, docs/DNS.md section 9); DNSSEC
+--                       answers are validated. Default: the system resolver.
+--   KUMO_NODE_NAME      the node this pod runs on. With it set, the egress
+--                       sources are read from egress-<node>.toml when that
+--                       file exists (a Floating IP is configured on one node
+--                       only, so a pod binds only its own node's addresses).
+--   KUMO_EGRESS_REQUIRE_NODE_FILE  "true" to refuse to start without
+--                       egress-<node>.toml instead of falling back to
+--                       egress.toml (the cluster sets it with per-node files).
+--   KUMO_LOCAL_LOGS     "false" to skip the local log segments (the cluster:
+--                       they have no retention); delivery results still go to
+--                       the hook. Default "true".
 local kumo = require 'kumo'
 local shaping = require 'policy-extras.shaping'
 local sources = require 'policy-extras.sources'
@@ -52,6 +65,10 @@ local HOOK_SECRET = env 'KUMO_HOOK_SECRET'
 local HTTP_LISTEN = env('KUMO_HTTP_LISTEN', '0.0.0.0:8000')
 local HTTP_TLS = env('KUMO_HTTP_TLS', 'false') == 'true'
 local SMART_HOST = os.getenv 'KUMO_SMART_HOST'
+local RESOLVER_SERVERS = os.getenv 'KUMO_RESOLVER_SERVERS'
+local NODE_NAME = os.getenv 'KUMO_NODE_NAME'
+local REQUIRE_NODE_EGRESS = env('KUMO_EGRESS_REQUIRE_NODE_FILE', 'false') == 'true'
+local LOCAL_LOGS = env('KUMO_LOCAL_LOGS', 'true') == 'true'
 
 if #INJECT_TOKEN < 32 or #HOOK_SECRET < 32 then
   error 'KUMO_INJECT_TOKEN and KUMO_HOOK_SECRET must be at least 32 bytes'
@@ -61,9 +78,35 @@ end
 -- (the most restricted one), never to a better reputation.
 local POOLS = { probation = true, tx = true, mkt = true }
 
+local function file_exists(path)
+  local file = io.open(path, 'r')
+  if file == nil then
+    return false
+  end
+  file:close()
+  return true
+end
+
+-- The egress file of this node: egress-<node>.toml when it exists, else
+-- egress.toml, unless the deployment requires a per-node file (then a node
+-- nobody generated sources for refuses to start rather than send from the
+-- node's own address).
+local function egress_file()
+  if NODE_NAME ~= nil and NODE_NAME ~= '' then
+    local per_node = POLICY_DIR .. '/egress-' .. NODE_NAME .. '.toml'
+    if file_exists(per_node) then
+      return per_node
+    end
+  end
+  if REQUIRE_NODE_EGRESS then
+    error('no egress sources for node ' .. tostring(NODE_NAME) .. ' (egress-<node>.toml)')
+  end
+  return POLICY_DIR .. '/egress.toml'
+end
+
 -- Egress sources and pools (IPs, EHLO names) are generated from
 -- deploy/infra into egress.toml; see that file for the format.
-sources:setup { POLICY_DIR .. '/egress.toml' }
+sources:setup { egress_file() }
 
 -- Per-ISP shaping: connection, rate and concurrency limits per destination.
 local get_shaping_config = shaping:setup { POLICY_DIR .. '/shaping.toml' }
@@ -143,6 +186,18 @@ log_hooks:new {
 }
 
 kumo.on('init', function()
+  if RESOLVER_SERVERS ~= nil and RESOLVER_SERVERS ~= '' then
+    local name_servers = {}
+    for server in string.gmatch(RESOLVER_SERVERS, '[^,]+') do
+      table.insert(name_servers, server)
+    end
+    -- DNSSEC validation (and so DANE) through the platform's Unbound.
+    kumo.dns.configure_resolver {
+      name_servers = name_servers,
+      options = { validate = true },
+    }
+  end
+
   local listener = {
     listen = HTTP_LISTEN,
     -- Only loopback skips authentication; concord-core authenticates.
@@ -165,12 +220,14 @@ kumo.on('init', function()
     path = '/var/spool/kumomta/meta',
     kind = 'RocksDB',
   }
-  kumo.configure_local_logs {
-    log_dir = '/var/log/kumomta',
-    max_segment_duration = '1 minute',
-    -- Never log message headers or bodies (docs/COMPLIANCE.md).
-    headers = {},
-  }
+  if LOCAL_LOGS then
+    kumo.configure_local_logs {
+      log_dir = '/var/log/kumomta',
+      max_segment_duration = '1 minute',
+      -- Never log message headers or bodies (docs/COMPLIANCE.md).
+      headers = {},
+    }
+  end
 end)
 
 -- The injection API accepts only concord-core's bearer token.

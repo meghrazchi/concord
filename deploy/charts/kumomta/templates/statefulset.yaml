@@ -1,0 +1,186 @@
+{{- $p := .Values.ports -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "kumomta.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  serviceName: {{ .Values.fullname }}
+  revisionHistoryLimit: 5
+  # All pods start together (a pod sits on its own node and does not depend
+  # on the others), and a new revision is rolled by hand, one node at a
+  # time, after draining it (docs/OPERATIONS.md, "Rolling KumoMTA").
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: OnDelete
+  # The spool volumes outlive the StatefulSet: deleting it must never delete
+  # the queued mail of a node.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "kumomta.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kumomta.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.externalSecrets.secretsRevision }}
+        concord.io/secrets-revision: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Values.fullname }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Sends from the node's own Floating IPs (docs/DEPLOYMENT.md section
+      # 7): source address = PTR = EHLO name. Cluster DNS still resolves
+      # Service names (the log hook).
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.runAsUser }}
+        runAsGroup: {{ .Values.runAsGroup }}
+        fsGroup: {{ .Values.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      affinity:
+        # Only the mail pool.
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: {{ .Values.nodeAffinity.poolLabel }}
+                    operator: In
+                    values: [{{ .Values.nodeAffinity.pool | quote }}]
+        # One pod per mail node (a second would find the ports and the
+        # addresses taken).
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "kumomta.selectorLabels" . | nindent 18 }}
+      containers:
+        - name: kumomta
+          image: {{ include "kumomta.image" .Values.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/opt/kumomta/sbin/kumod", "--policy", "/opt/kumomta/etc/policy/init.lua"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            # The injection API binds the node's private address (the
+            # kubelet's node IP inside the nodes subnet), never the public
+            # one the Floating IPs are on.
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            # Selects the node's egress sources (egress-<node>.toml).
+            - name: KUMO_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - {name: KUMO_POLICY_DIR, value: /opt/kumomta/etc/policy}
+            - {name: KUMO_HTTP_LISTEN, value: "$(HOST_IP):{{ $p.http }}"}
+            - {name: KUMO_HTTP_TLS, value: "true"}
+            - {name: KUMO_TLS_CERT, value: /etc/kumomta-tls/tls.crt}
+            - {name: KUMO_TLS_KEY, value: /etc/kumomta-tls/tls.key}
+            - {name: KUMO_HOOK_URL, value: {{ .Values.hook.url | quote }}}
+            # The local log segments have no retention and would fill the
+            # volume; the delivery results go to the hook, and the metrics
+            # carry the rest.
+            - {name: KUMO_LOCAL_LOGS, value: "false"}
+            {{- if .Values.egress.byNode }}
+            # A node without a generated egress file never sends.
+            - {name: KUMO_EGRESS_REQUIRE_NODE_FILE, value: "true"}
+            {{- end }}
+            {{- with .Values.resolver.servers }}
+            - {name: KUMO_RESOLVER_SERVERS, value: {{ join "," . | quote }}}
+            {{- end }}
+            {{- range $name, $_ := .Values.secrets.env.keys }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secrets.env.secretName }}
+                  key: {{ $name }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: {{ $p.http }}, protocol: TCP}
+          # A connection to the TLS listener that is accepted means the
+          # policy loaded and the listener started (a policy error stops
+          # kumod). Probes connect to the node address the listener binds.
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: policy, mountPath: /opt/kumomta/etc/policy, readOnly: true}
+            - {name: spool, mountPath: /var/spool/kumomta}
+            - {name: logs, mountPath: /var/log/kumomta}
+            - {name: tmp, mountPath: /tmp}
+            - {name: http-tls, mountPath: /etc/kumomta-tls, readOnly: true}
+      volumes:
+        - name: policy
+          configMap:
+            name: {{ .Values.fullname }}
+            defaultMode: 0444
+        - name: logs
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: http-tls
+          secret:
+            secretName: {{ .Values.tls.secretName }}
+            defaultMode: 0440
+  volumeClaimTemplates:
+    - metadata:
+        name: spool
+        labels:
+          {{- include "kumomta.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.persistence.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

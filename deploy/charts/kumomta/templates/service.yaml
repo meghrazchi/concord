@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "kumomta.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# The injection API (CONCORD_KUMOMTA_URL=https://kumomta.concord-mail.svc:8000).
+# The pods run with hostNetwork, so the endpoints are the mail nodes' private
+# addresses; they are never behind a public Service or load balancer.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "kumomta.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kumomta.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.ports.http }}
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "kumomta.labels" . | nindent 4 }}
+spec:
+  {{- toYaml .Values.podDisruptionBudget | nindent 2 }}
+  selector:
+    matchLabels:
+      {{- include "kumomta.selectorLabels" . | nindent 6 }}

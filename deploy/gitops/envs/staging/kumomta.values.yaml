@@ -1,0 +1,4 @@
+# KumoMTA in staging: one mail node (mx1) holding the one warming address
+# for seed mailboxes (deploy/infra/envs/staging), so one pod. The egress
+# sources are generated into kumomta-egress.values.yaml.
+replicaCount: 1

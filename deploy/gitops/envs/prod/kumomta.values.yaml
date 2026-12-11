@@ -1,0 +1,5 @@
+# KumoMTA in production: one pod per mail node (mx1 and mx2). The egress
+# sources of each node are generated into kumomta-egress.values.yaml; the
+# addresses are the placeholders of deploy/kumomta/egress-inventory.json
+# until deploy/infra allocates the Floating IPs.
+replicaCount: 2

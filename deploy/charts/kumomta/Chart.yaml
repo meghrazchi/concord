@@ -1,0 +1,7 @@
+apiVersion: v2
+name: kumomta
+description: "KumoMTA on the mail nodes: the outbound MTA of the send path (ADR-002, docs/DELIVERABILITY.md section 4)"
+type: application
+version: 0.1.0
+# The release the compose stack and deploy/kumomta are tested against.
+appVersion: "2026.09.29"
