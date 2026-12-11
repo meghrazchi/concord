@@ -126,6 +126,7 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `dns-drift.md` | Platform record drift, customer domains degrading in bulk, DNSSEC/DANE rollover failure, `ConcordTLSRPTFailures` |
 | `cert-expiry.md` | cert-manager renewal failure, TLSA mismatch |
 | `keys-transit.md` | `ConcordKeysTransitUnavailable`, `ConcordKeysTransitRejected`: OpenBao Transit down, sealed or refusing the core; secrets and message content cannot be sealed or opened |
+| `workload-identity.md` | `ConcordWorkloadCallRefused`, `ConcordWorkloadKeysUnavailable`: the core refuses calls by workload identity (no or invalid token, caller not on the allow-list) or cannot read the cluster's signing keys |
 | `key-compromise.md` | DKIM key, KEK, API-key, or CI credential compromise: rotate and re-sign |
 | `region-loss.md` | Rebuild in the secondary region |
 | `deploy-rollback.md` | Failed canary, bad migration (expand/contract forward-fix) |
@@ -142,6 +143,25 @@ With `CONCORD_DISPATCH_DRIVER=nats` ([ADR-004](./adr/ADR-004-fair-share-queuing-
 The core creates or updates the three streams at startup. It refuses to change a stream whose retention or storage differs (that needs a migration by hand: drain, delete, restart the core). Signals: `concord_outbox_dispatches_total` (publishing), `concord_worker_deliveries_total{stream,outcome}`, `concord_worker_delivery_duration_seconds`, `concord_worker_inflight`, consumer lag per stream, and `CONCORD_DLQ` message count. An `exhausted` dead letter means the core never bounced its pending recipients, so no customer webhook was sent for them: alert on any growth of the `CONCORD_DLQ` message count and on `concord_worker_deliveries_total{outcome="exhausted"}`. Once the cause is fixed, replay with `concord-worker dlq-replay` (same environment as the worker; `-lane tx|mkt`, `-reason exhausted|rejected|any` with `exhausted` the default, `-limit N`, `-dry-run`). Replayed entries start again at attempt 1, and delivery skips recipients that already have an outcome. Each replay publish carries its own `Nats-Msg-Id`, so rerunning an interrupted replay does not enqueue an entry twice.
 
 `DeliveryService` calls may take up to 5 minutes (`mailq.MaxDeliverCallTimeout`). The core serves that route with its own write deadline instead of the server-wide 30-second `WriteTimeout`. It stops the SMTP transaction ahead of the caller's deadline, and it records the outcome even when the caller has already gone, so a slow relay cannot cause a duplicate send.
+
+### Workload identity
+
+The core checks which workload calls it, on top of the Istio `AuthorizationPolicy` ([ADR-022 addendum](./adr/ADR-022-zero-trust-runtime-security.md#addendum-2026-12-12-the-core-identifies-callers-with-projected-service-account-tokens), [THREAT_MODEL.md](./THREAT_MODEL.md) T15). Ambient ztunnel hides the peer certificate, so each adapter sends its projected service account token (audience `concord-core`, 10 minutes, rotated by kubelet) in `Concord-Workload-Token`; the core verifies it offline against the cluster's signing keys and allows the call only for the workloads its procedure lists in `internal/core/workloadid/allowlist.go`.
+
+- **Mode.** `CONCORD_WORKLOAD_IDENTITY` is `enforce` in the charts (staging and prod overlays set it explicitly) and `off` in compose and local development. The core refuses `off` when `CONCORD_ENV=prod`. Do not use `off` to silence an alert: it disables the check for every caller.
+- **Signing keys.** The core reads the API server's OIDC discovery document and its `jwks_uri` path with its own service account token (projected at `/var/run/secrets/concord/kube-api` with the cluster CA). Keys are cached and refreshed when a token names an unknown `kid`, at most once every 30 seconds, so a key rotation of the cluster needs no restart. `CONCORD_WORKLOAD_ISSUER` must equal the cluster's `--service-account-issuer`. The core's NetworkPolicy allows the control plane on port 6443 (`network.nodesSubnet`).
+- **Adding a caller or an RPC.** Edit the table in `allowlist.go`; for a new workload also add its service account to the core chart's `authorizationPolicy.allowedServiceAccounts` and a `workloadToken` to its chart. The tests fail until the table, the descriptors and the Istio policy agree.
+- **Metrics and alerts.** `concord_workload_refusals_total{procedure, caller, reason}` (never token contents), the alerts `ConcordWorkloadCallRefused` and `ConcordWorkloadKeysUnavailable`, and the [runbook](./runbooks/workload-identity.md).
+- **Service tokens stay.** `CONCORD_WORKER_TOKEN` and the other service tokens are still required; in enforce mode `DeliveryService` and `DeliveryEventService` also require the `concord-worker` identity.
+- **`concordctl` from a workstation.** It runs outside the cluster (usually through `kubectl port-forward`) and has no pod token. Staff mint a short-lived token for the `concord-operator` service account the core chart creates, which the core allows only `AdminService`, `FeedbackIngestService` and `MailScanService`:
+
+  ```sh
+  kubectl -n concord create token concord-operator --audience concord-core --duration 10m > "$HOME/.concord-workload-token"
+  export CONCORD_WORKLOAD_TOKEN_FILE="$HOME/.concord-workload-token"
+  concordctl admin suspend --code abuse org_...
+  ```
+
+  Creating the token needs the RBAC right `create` on `serviceaccounts/token` of `concord-operator`: grant it to the staff group in `deploy/gitops` and nowhere else. The token expires on its own; the staff service token (`CONCORD_ADMIN_TOKEN`) is still needed for the call itself.
 
 ## 3. Backup, restore & disaster recovery
 

@@ -26,6 +26,12 @@ override:
     threshold: 95
   - path: internal/core/blob/envelope
     threshold: 95
+  # Workload identity: who may call the core (docs/THREAT_MODEL.md T15, T26;
+  # ADR-022 addendum) and the client side that presents the token.
+  - path: internal/core/workloadid
+    threshold: 95
+  - path: internal/platform/workload
+    threshold: 95
   - path: internal/smtpd
     threshold: 95
   # SSRF guard of customer webhooks (docs/THREAT_MODEL.md T12).
