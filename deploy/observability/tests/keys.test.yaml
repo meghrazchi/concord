@@ -1,0 +1,59 @@
+# promtool unit tests for ../rules/alerts/concord-keys.yaml.
+rule_files:
+  - ../rules/alerts/concord-keys.yaml
+evaluation_interval: 1m
+tests:
+  - name: mostly failing Transit requests page after five minutes; a healthy trickle of errors does not
+    interval: 1m
+    input_series:
+      - series: 'concord_keys_transit_request_duration_seconds_count{operation="decrypt",outcome="ok"}'
+        values: '0+100x10 1000+10x20'
+      - series: 'concord_keys_transit_request_duration_seconds_count{operation="decrypt",outcome="server_error"}'
+        values: '0+1x10 10+90x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordKeysTransitUnavailable
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: ConcordKeysTransitUnavailable
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ConcordKeysTransitUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: OpenBao Transit is failing most requests; secrets and message content cannot be sealed or opened.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/keys-transit.md
+
+  - name: network errors count as unavailable too
+    interval: 1m
+    input_series:
+      - series: 'concord_keys_transit_request_duration_seconds_count{operation="encrypt",outcome="network_error"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordKeysTransitUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: OpenBao Transit is failing most requests; secrets and message content cannot be sealed or opened.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/keys-transit.md
+
+  - name: rejected requests warn after ten minutes and name the operation; success does not
+    interval: 1m
+    input_series:
+      - series: 'concord_keys_transit_request_duration_seconds_count{operation="login",outcome="client_error"}'
+        values: '0x5 0+3x30'
+      - series: 'concord_keys_transit_request_duration_seconds_count{operation="encrypt",outcome="ok"}'
+        values: '0+50x35'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: ConcordKeysTransitRejected
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ConcordKeysTransitRejected
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, operation: login}
+            exp_annotations:
+              summary: OpenBao rejects the core's login requests (permissions, mount, key or login configuration).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/keys-transit.md

@@ -50,6 +50,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [clamav-down.md](./clamav-down.md) | P2 | Scanner pool unhealthy, stale signatures |
 | [dns-drift.md](./dns-drift.md) | P1/P2 | Platform record drift, mass domain degradation, DNSSEC/DANE failure |
 | [cert-expiry.md](./cert-expiry.md) | P2 | Renewal failure, TLSA mismatch |
+| [keys-transit.md](./keys-transit.md) | P1/P2 | OpenBao Transit (the key encryption key) down, sealed or refusing the core |
 | [key-compromise.md](./key-compromise.md) | P1 | DKIM key, KEK, API key, or CI credential compromise |
 | [region-loss.md](./region-loss.md) | P1 | Primary region unavailable |
 | [deploy-rollback.md](./deploy-rollback.md) | P1/P2 | Failed canary, bad migration |
