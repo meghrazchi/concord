@@ -598,9 +598,34 @@
               "ports": {
                 "type": "array",
                 "items": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65535
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "port"
+                      ],
+                      "properties": {
+                        "port": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 65535
+                        },
+                        "protocol": {
+                          "type": "string",
+                          "enum": [
+                            "TCP",
+                            "UDP"
+                          ]
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -640,9 +665,34 @@
               "ports": {
                 "type": "array",
                 "items": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 65535
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "port"
+                      ],
+                      "properties": {
+                        "port": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 65535
+                        },
+                        "protocol": {
+                          "type": "string",
+                          "enum": [
+                            "TCP",
+                            "UDP"
+                          ]
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }

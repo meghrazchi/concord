@@ -1,0 +1,7 @@
+# Renders the pinned address and the client ranges the app-of-apps sets
+# (scripts/helm-lint.sh lints and renders each ci/ values file).
+service:
+  clusterIP: 10.96.0.53
+accessControl: [10.244.0.0/16, 10.0.1.0/24]
+networkPolicy:
+  extraClientCIDRs: [10.0.1.0/24]

@@ -1,0 +1,24 @@
+{{- include "kumomta.validate" . -}}
+# deploy/kumomta, as the compose stack mounts it: init.lua and shaping.toml
+# unchanged (files/ links to them), and the egress sources and pools of each
+# mail node (the development file when egress.byNode is empty).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "kumomta.labels" . | nindent 4 }}
+data:
+  init.lua: |
+    {{- .Files.Get "files/init.lua" | nindent 4 }}
+  shaping.toml: |
+    {{- .Files.Get "files/shaping.toml" | nindent 4 }}
+  {{- if .Values.egress.byNode }}
+  {{- range $node, $sources := .Values.egress.byNode }}
+  egress-{{ $node }}.toml: |
+    {{- $sources | nindent 4 }}
+  {{- end }}
+  {{- else }}
+  egress.toml: |
+    {{- .Files.Get "files/egress.toml" | nindent 4 }}
+  {{- end }}

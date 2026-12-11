@@ -233,7 +233,7 @@ for envdir in deploy/gitops/envs/*/; do
     check_network "$env" "$envdir/apps.yaml" "$infra"
   fi
 
-  pods="$work/$env-pods.yaml"; : >"$pods"
+  pods="$work/$env-pods.yaml"; : >"$pods"; : >"$work/none.yaml"
   rendered="$work/$env-rendered"; mkdir -p "$rendered"
   while IFS=$'\t' read -r name path ns; do
     [[ -n "$name" ]] || continue
@@ -260,6 +260,32 @@ for envdir in deploy/gitops/envs/*/; do
     echo "---" >>"$pods"
   done < <(yq -N 'select(.kind == "Application" and ((.spec.source.path // "") | test("^deploy/charts/")))
       | [.metadata.name, .spec.source.path, .spec.destination.namespace] | @tsv' "$apps")
+
+  # A chart an environment keeps switched off is still rendered with that
+  # environment's value files (and the resolver the app-of-apps would give
+  # it), so its values and templates cannot rot while it waits to be enabled.
+  # It joins the pods kyverno checks; it is not part of the environment's
+  # address inventory.
+  if [[ ! -e "$rendered/kumomta.yaml" && -e "$envdir/kumomta.values.yaml" ]]; then
+    args=(deploy/charts/kumomta -f "$work/none.yaml")
+    while IFS= read -r vf; do
+      [[ -n "$vf" ]] || continue
+      if [[ -e "$envdir/$vf" ]]; then args+=(-f "$envdir/$vf"); else fail "$env/kumomta: values file $envdir/$vf does not exist"; fi
+    done < <(yq -N '.valueFiles.kumomta[]' deploy/gitops/apps/values.yaml)
+    resolver="$(yq '.network.resolverClusterIP // ""' "$envdir/apps.yaml")"
+    [[ -z "$resolver" ]] || args+=(--set "resolver.servers={$resolver:53}")
+    out="$rendered/kumomta-disabled.yaml"
+    if helm template kumomta "${args[@]}" --namespace concord-mail >"$out"; then
+      conform "$env/kumomta (switched off)" "$out"
+      yq 'select(.kind == "StatefulSet")
+        | {"apiVersion": "v1", "kind": "Pod",
+           "metadata": {"name": "statefulset-" + .metadata.name, "namespace": "concord-mail"},
+           "spec": .spec.template.spec}' "$out" >>"$pods"
+      echo "---" >>"$pods"
+    else
+      fail "helm template failed: $env/kumomta (switched off)"
+    fi
+  fi
 
   # Every workload must reach kyverno as its own Pod document.
   expected="$(awk '/^kind: (Deployment|Rollout|StatefulSet|DaemonSet|Job)$/ {n++} END {print n+0}' "$rendered"/*.yaml)"
@@ -321,6 +347,22 @@ for envdir in deploy/gitops/envs/*/; do
       "$(envval concord-smtp CONCORD_SMTP_PROXY_TRUSTED_CIDRS)" "${sub:+$sub/32}"
     same "concord-smtp Service externalTrafficPolicy" \
       "$(yq -N 'select(.kind == "Service" and .metadata.name == "concord-smtp") | .spec.externalTrafficPolicy' "$rendered/concord-smtp.yaml")" Local
+  fi
+  # The one resolver address (docs/DNS.md section 9): inside the Service CIDR,
+  # the address of Unbound's Service, and what the core and KumoMTA query.
+  if [[ -e "$rendered/unbound.yaml" ]]; then
+    resolver="$(yq '.network.resolverClusterIP // ""' "$envdir/apps.yaml")"
+    in_cidr "$resolver" "$(yq '.network.serviceCIDR // "0.0.0.0/32"' "$envdir/apps.yaml")" ||
+      fail "$env: network.resolverClusterIP $resolver is outside network.serviceCIDR"
+    same "Unbound Service address and network.resolverClusterIP" \
+      "$(yq -N 'select(.kind == "Service" and .metadata.name == "unbound") | .spec.clusterIP' "$rendered/unbound.yaml")" "$resolver"
+    same "core CONCORD_RESOLVER_SERVER and the Unbound Service" "$(envval concord-core CONCORD_RESOLVER_SERVER)" "$resolver:53"
+    if [[ -e "$rendered/kumomta.yaml" ]]; then
+      same "KumoMTA KUMO_RESOLVER_SERVERS and the Unbound Service" \
+        "$(yq -N 'select(.kind == "StatefulSet" and .metadata.name == "kumomta") | .spec.template.spec.containers[0].env[] | select(.name == "KUMO_RESOLVER_SERVERS") | .value' "$rendered/kumomta.yaml")" "$resolver:53"
+    fi
+  elif [[ -e "$rendered/kumomta.yaml" ]]; then
+    fail "$env: KumoMTA is enabled without Unbound (its MX and TLSA lookups would not be DNSSEC-validated)"
   fi
   unsub="$(envval concord-api-edge CONCORD_UNSUBSCRIBE_BASE_URL)"
   [[ -z "$unsub" ]] || same "core and edge unsubscribe base URL" "$(envval concord-core CONCORD_UNSUBSCRIBE_BASE_URL)" "$unsub"

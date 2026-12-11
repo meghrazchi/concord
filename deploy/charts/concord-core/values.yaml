@@ -75,7 +75,9 @@ env:
   # tests, a secret (secretEnv); refused when CONCORD_ENV=prod.
   CONCORD_BLOB_DRIVER: s3
   CONCORD_RESOLVER_DRIVER: system
-  # CONCORD_RESOLVER_SERVER: only with CONCORD_RESOLVER_DRIVER=static (development).
+  # CONCORD_RESOLVER_SERVER: host:port of the validating resolver (Unbound,
+  # docs/DNS.md section 9). Set by the app-of-apps from
+  # network.resolverClusterIP; empty uses the system resolver (development).
   CONCORD_SCAN_DRIVER: clamd
   CONCORD_CLAMD_ADDR: clamav.concord-data.svc:3310
   CONCORD_TRANSPORT_DRIVER: kumomta
