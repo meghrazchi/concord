@@ -384,13 +384,15 @@ Sandbox data is isolated from live data and purged after 7 days.
 | :--- | :--- |
 | `POST /console/v1/signup` | Create an account (`email`, `password` of 12 to 128 characters); a verification link is e-mailed |
 | `POST /console/v1/verify-email`, `POST /console/v1/verify-email/resend` | Confirm the address with the e-mailed token; send a new link |
-| `POST /console/v1/login`, `POST /console/v1/login/mfa` | Password step; with TOTP on it returns `mfa_token` (5 minutes, single use) for the second step with a `code` or a `recovery_code` |
+| `POST /console/v1/login`, `POST /console/v1/login/mfa` | Password step; with TOTP or a passkey on it returns `mfa_token` (5 minutes, single use) with `totp_available` and `passkey_available`, for the second step with a `code` or a `recovery_code` (TOTP) or a passkey (`login/passkey/*` below) |
+| `POST /console/v1/login/passkey/begin`, `POST /console/v1/login/passkey/finish` | Passkey sign-in. Begin takes an optional `mfa_token` and returns `challenge_token` and `options`; finish takes `challenge_token`, the same `mfa_token` and the browser's `credential`, and sets the session cookie. See [Passkeys](#passkeys-webauthn) |
 | `POST /console/v1/logout` | End this session |
 | `GET /console/v1/session` | User, session, memberships and `csrf_token` |
 | `GET /console/v1/sessions`, `DELETE /console/v1/sessions/{id}` | List and end this user's sessions |
 | `POST /console/v1/password` | Change the password (current password required) |
 | `POST /console/v1/password-reset`, `POST /console/v1/password-reset/complete` | E-mail a reset link (30 minutes, single use); set a new password with it |
 | `POST /console/v1/totp/enroll`, `/totp/confirm`, `/totp/disable` | TOTP (RFC 6238, 6 digits, 30 s): enrolling needs the password, confirming returns 10 recovery codes once, disabling needs the password and a code |
+| `GET /console/v1/passkeys`, `POST /console/v1/passkeys/register/begin`, `POST /console/v1/passkeys/register/finish`, `POST /console/v1/passkeys/{id}/remove` | Passkeys: list, add (password required) and remove (password required); adding or removing ends every session and returns a new cookie |
 | `POST /console/v1/orgs`, `GET /console/v1/memberships` | Create an organization (you become its owner; a confirmed address is required); list yours |
 | `GET /console/v1/orgs/{org}/members`, `PATCH` and `DELETE /console/v1/orgs/{org}/members/{user}` | List members (`member:read`), change a role or remove a member (`member:write`; anyone may leave) |
 | `POST`, `GET /console/v1/orgs/{org}/invitations`, `DELETE /console/v1/orgs/{org}/invitations/{id}` | Invite an address with a role (the token is only e-mailed, valid 7 days), list and withdraw invitations |
@@ -412,7 +414,17 @@ With `CONCORD_OAUTH_ENABLED`, the console origin also serves the OAuth 2.1 autho
 
 Permissions are the same scopes API keys carry (`model.Role.Scopes`), so a console member and a key are checked by one rule. A member may assign or change only roles their own role can manage. An organization the caller does not belong to answers `404`; a missing permission answers `403`.
 
-Passkeys (WebAuthn) are not offered yet: they need a WebAuthn library and a credential table, planned as a follow-up (`users.passkey_enabled` is reserved for it).
+### Passkeys (WebAuthn)
+
+Passkeys are public-key credentials the user keeps in a platform authenticator, a security key or a password manager. They are for the console and webmail only; mail clients use [app passwords](./INBOX.md).
+
+- **Relying party.** The relying party ID is the host name of `CONCORD_CONSOLE_URL` and the only accepted origin is its origin, so `CONCORD_CONSOLE_URL` must be the URL the console is served from (the same origin as `CONCORD_CONSOLE_ORIGIN`). A passkey registered for one host does not work on another. The URL needs a DNS host name; an IP address cannot be a relying party ID and the core refuses to start with one.
+- **Policy.** User verification (PIN or biometrics) is always required and credentials are discoverable, so one passkey is two factors and a passkey sign-in needs no second step. Its session counts as multi-factor (`session.mfa` is true), the same as one that went through a TOTP code. No attestation is requested: the platform does not restrict which authenticators a user may own. A user has at most 10 passkeys.
+- **MFA.** A user with a passkey, TOTP or both must pass a second step after the password: login answers `mfa_required` with `totp_available` and `passkey_available`. A passkey answers it through `login/passkey/begin` with the `mfa_token` (only the user's own passkeys are offered) and `login/passkey/finish` with the same `mfa_token`, which is then spent. Without a password step, `login/passkey/begin` with no `mfa_token` is a usernameless sign-in: the authenticator offers the passkeys it holds for this site.
+- **Ceremonies.** `begin` returns `challenge_token` (`cpkc_...`, opaque) and `options`, a JSON object `{"publicKey": {...}}`: pass `options.publicKey` to `PublicKeyCredential.parseCreationOptionsFromJSON` (registration) or `parseRequestOptionsFromJSON` (sign-in), call `navigator.credentials.create()` or `get()`, and send the result's `toJSON()` as `credential` to `finish`. A challenge lives 5 minutes and answers once, also when the answer is refused; it can only be finished by the user it was issued to. A refused registration is `400 INVALID_ARGUMENT`; every failed sign-in is the same `401 UNAUTHENTICATED`.
+- **Adding and removing.** Both need the password, need a confirmed address (adding), end every session of the user and return a new cookie, like turning TOTP on or off. The list never shows key material.
+- **Cloned authenticators.** Every successful sign-in advances the credential's signature counter. A counter that does not advance (authenticators that always report 0 are exempt) means the credential was probably copied: the sign-in is refused, the passkey is flagged (`clone_suspected_at`) and no longer signs anyone in, and the user is expected to remove it and register again. Each event is in the identity audit trail.
+- **Audit.** The identity trail records `identity.passkey_add`, `identity.passkey_remove`, `identity.passkey_use` (also its failures, with the reason) and `identity.passkey_clone_suspected`. It never holds a credential, key or address.
 
 ## 10. Public edge endpoints
 
