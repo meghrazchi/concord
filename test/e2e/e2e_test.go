@@ -11,21 +11,28 @@
 //	CONCORD_E2E_MAILPIT_URL Mailpit API base URL        (http://127.0.0.1:8025)
 //	CONCORD_E2E_KEY         a live key with every scope (the dev seed key)
 //	CONCORD_E2E_DOMAIN      an active sending domain    (example.test)
-//	CONCORD_E2E_DATABASE_URL a role that reads audit_logs (the compose postgres
-//	                        superuser); the agent loop's audit check needs it
+//	CONCORD_E2E_DATABASE_URL a role that reads audit_logs and messages (the compose
+//	                        postgres superuser); the agent loop's audit check and
+//	                        the hard-bounce proof need it
+//	CONCORD_E2E_KUMO_HOOK_URL, CONCORD_E2E_KUMO_HOOK_SECRET, CONCORD_E2E_VERP_SECRET
+//	                        concord-worker's KumoMTA hook and the return-path
+//	                        keyring (the compose development values); the hard-bounce
+//	                        proof needs the hook, which scripts/e2e-local.sh does not run
+//
+// Beyond delivery, the suite proves that DKIM signatures verify against the
+// published key (dkim_test.go), that a hard bounce suppresses the recipient
+// (bounce_test.go) and that SMTP smuggling is rejected (smuggling_test.go).
 package e2e
 
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/smtp"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -183,11 +190,13 @@ func sendMCP(t *testing.T, stack env, from string) {
 	assert.NotEqual(t, true, result["isError"], "%v", result)
 }
 
-func sendSMTP(t *testing.T, stack env, from string) {
+// newSMTPLogin creates an SMTP credential with the send:tx scope and returns
+// the username and password of its AUTH PLAIN login.
+func newSMTPLogin(t *testing.T, stack env, name string) (user, pass string) {
 	t.Helper()
 	code, body, _ := call(t, http.MethodPost, stack.api+"/v1/credentials", stack.key,
-		map[string]string{"Idempotency-Key": "e2e-smtp-key-" + stack.run},
-		map[string]any{"name": "e2e smtp " + stack.run, "kind": "smtp", "scopes": []string{"send:tx"}})
+		map[string]string{"Idempotency-Key": "e2e-smtp-key-" + name + "-" + stack.run},
+		map[string]any{"name": "e2e smtp " + name + " " + stack.run, "kind": "smtp", "scopes": []string{"send:tx"}})
 	require.Equal(t, http.StatusCreated, code, string(body))
 	var cred struct {
 		Secret string `json:"secret"`
@@ -195,26 +204,43 @@ func sendSMTP(t *testing.T, stack env, from string) {
 	require.NoError(t, json.Unmarshal(body, &cred))
 	prefixLen := len("concord_smtp_") + 12
 	require.Greater(t, len(cred.Secret), prefixLen+1)
-	user, pass := cred.Secret[:prefixLen], cred.Secret[prefixLen+1:]
+	return cred.Secret[:prefixLen], cred.Secret[prefixLen+1:]
+}
 
+// dialSubmission connects to the submission port, upgrades to TLS and logs
+// in. AUTH must not be offered before TLS.
+func dialSubmission(t *testing.T, stack env, name string) *smtp.Client {
+	t.Helper()
+	user, pass := newSMTPLogin(t, stack, name)
 	host, _, err := net.SplitHostPort(stack.smtpAddr)
 	require.NoError(t, err)
 	client, err := smtp.Dial(stack.smtpAddr)
 	require.NoError(t, err)
-	defer client.Close()
+	t.Cleanup(func() { _ = client.Close() })
 	ok, _ := client.Extension("AUTH")
 	assert.False(t, ok, "AUTH must not be offered before TLS")
 	// The local stack uses a self-signed certificate.
 	require.NoError(t, client.StartTLS(&tls.Config{ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}))
 	require.NoError(t, client.Auth(smtp.PlainAuth("", user, pass, host)))
+	return client
+}
+
+// plainMessage returns a CRLF message with the headers a submission needs.
+func plainMessage(stack env, from, to, subject, messageID, body string) string {
+	return "From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject +
+		"\r\nMessage-ID: <" + messageID + "@" + stack.domain + ">" +
+		"\r\nDate: " + time.Now().UTC().Format(time.RFC1123Z) +
+		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\n" + body + "\r\n"
+}
+
+func sendSMTP(t *testing.T, stack env, from string) {
+	t.Helper()
+	client := dialSubmission(t, stack, "entry-point")
 	require.NoError(t, client.Mail(from))
 	require.NoError(t, client.Rcpt("smtp@example.org"))
 	w, err := client.Data()
 	require.NoError(t, err)
-	msg := "From: " + from + "\r\nTo: smtp@example.org\r\nSubject: e2e smtp " + stack.run +
-		"\r\nMessage-ID: <e2e-smtp-" + stack.run + "@" + stack.domain + ">\r\nDate: " + time.Now().UTC().Format(time.RFC1123Z) +
-		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nsmtp\r\n"
-	_, err = io.WriteString(w, msg)
+	_, err = io.WriteString(w, plainMessage(stack, from, "smtp@example.org", "e2e smtp "+stack.run, "e2e-smtp-"+stack.run, "smtp"))
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
 	require.NoError(t, client.Quit())
@@ -224,28 +250,10 @@ func sendSMTP(t *testing.T, stack env, from string) {
 // checks that it is DKIM-signed by the sending domain.
 func waitDelivered(t *testing.T, stack env, subject string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	q := stack.mailpit + "/api/v1/search?query=" + url.QueryEscape(`subject:"`+subject+`"`)
-	for {
-		code, body, _ := call(t, http.MethodGet, q, "", nil, nil)
-		var res struct {
-			Messages []struct {
-				ID string `json:"ID"`
-			} `json:"messages"`
-		}
-		if code == http.StatusOK && json.Unmarshal(body, &res) == nil && len(res.Messages) > 0 {
-			_, hb, _ := call(t, http.MethodGet, stack.mailpit+"/api/v1/message/"+res.Messages[0].ID+"/headers", "", nil, nil)
-			var headers map[string][]string
-			require.NoError(t, json.Unmarshal(hb, &headers))
-			sig := strings.Join(headers["Dkim-Signature"], " ")
-			assert.Contains(t, sig, "d="+stack.domain, "%q is not DKIM-signed by %s", subject, stack.domain)
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("%q did not reach Mailpit", subject)
-		case <-time.After(time.Second):
-		}
-	}
+	id := waitForMailpitMessage(t, stack, subject)
+	_, hb, _ := call(t, http.MethodGet, stack.mailpit+"/api/v1/message/"+id+"/headers", "", nil, nil)
+	var headers map[string][]string
+	require.NoError(t, json.Unmarshal(hb, &headers))
+	sig := strings.Join(headers["Dkim-Signature"], " ")
+	assert.Contains(t, sig, "d="+stack.domain, "%q is not DKIM-signed by %s", subject, stack.domain)
 }
