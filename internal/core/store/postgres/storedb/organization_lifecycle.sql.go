@@ -172,7 +172,7 @@ func (q *Queries) MarkOrganizationDeleted(ctx context.Context, arg MarkOrganizat
 }
 
 const purgeOrganization = `-- name: PurgeOrganization :one
-SELECT concord_purge_organization($1::uuid, $2::timestamptz)::boolean AS purged
+SELECT concord_purge_and_record_organization($1::uuid, $2::timestamptz)::boolean AS purged
 `
 
 type PurgeOrganizationParams struct {

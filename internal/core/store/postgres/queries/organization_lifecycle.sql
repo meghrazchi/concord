@@ -71,7 +71,7 @@ ORDER BY id
 LIMIT @row_limit::bigint;
 
 -- name: PurgeOrganization :one
-SELECT concord_purge_organization(@org_id::uuid, @deleted_before::timestamptz)::boolean AS purged;
+SELECT concord_purge_and_record_organization(@org_id::uuid, @deleted_before::timestamptz)::boolean AS purged;
 
 -- name: ListPurgedOrganizations :many
 -- Cross-tenant through the SECURITY DEFINER function (the inbox cleanup).

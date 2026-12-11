@@ -179,7 +179,7 @@ func (v *view) ListBodies(ctx context.Context, id model.OrgID, limit int) ([]mod
 }
 
 // PurgeOrganization implements ports.OrganizationPurgeStore through the
-// SECURITY DEFINER concord_purge_organization.
+// SECURITY DEFINER concord_purge_and_record_organization.
 func (v *view) PurgeOrganization(ctx context.Context, id model.OrgID, deletedBefore time.Time) (bool, error) {
 	if err := requireTime("deleted_before", deletedBefore); err != nil {
 		return false, err

@@ -122,7 +122,7 @@ func TestOrganizationPurgeFunctionsAreNarrow(t *testing.T) {
 		t.Parallel()
 		var purged bool
 		require.NoError(t, app.QueryRow(t.Context(),
-			"SELECT concord_purge_organization($1, now() + interval '1 year')", orgKey).Scan(&purged))
+			"SELECT concord_purge_and_record_organization($1, now() + interval '1 year')", orgKey).Scan(&purged))
 		assert.False(t, purged)
 	})
 	t.Run("the function ignores another tenant when bound to one", func(t *testing.T) {
@@ -135,7 +135,7 @@ func TestOrganizationPurgeFunctionsAreNarrow(t *testing.T) {
 		require.NoError(t, inTenant(t, app, org, func(tx pgx.Tx) error {
 			var purged bool
 			require.NoError(t, tx.QueryRow(t.Context(),
-				"SELECT concord_purge_organization($1, now())", otherKey).Scan(&purged))
+				"SELECT concord_purge_and_record_organization($1, now())", otherKey).Scan(&purged))
 			assert.False(t, purged, "a transaction bound to one organization cannot purge another")
 			return nil
 		}))
@@ -167,7 +167,7 @@ func TestOrganizationPurgeRoleIsIsolated(t *testing.T) {
 	assert.False(t, isSuper)
 	assert.False(t, bypassRLS)
 	for _, function := range []string{
-		"concord_list_purgeable_organizations(timestamptz, bigint)", "concord_purge_organization(uuid, timestamptz)",
+		"concord_list_purgeable_organizations(timestamptz, bigint)", "concord_purge_organization(uuid, timestamptz)", "concord_purge_and_record_organization(uuid, timestamptz)",
 		"concord_list_purged_organizations(bigint)", "concord_complete_organization_cleanup(uuid)",
 	} {
 		var publicExec, appExec bool
