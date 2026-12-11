@@ -5233,6 +5233,184 @@ func (x *CompleteMailboxDataRequestResponse) GetApplied() bool {
 	return false
 }
 
+// ListPurgedOrganizationsRequest asks for the purged organizations whose
+// cleanup is pending. It has no fields: the core decides the batch.
+type ListPurgedOrganizationsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPurgedOrganizationsRequest) Reset() {
+	*x = ListPurgedOrganizationsRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPurgedOrganizationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPurgedOrganizationsRequest) ProtoMessage() {}
+
+func (x *ListPurgedOrganizationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPurgedOrganizationsRequest.ProtoReflect.Descriptor instead.
+func (*ListPurgedOrganizationsRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{77}
+}
+
+// ListPurgedOrganizationsResponse is one batch of purged organizations.
+type ListPurgedOrganizationsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Organization IDs ("org_..."), oldest purge first. Empty when nothing is
+	// pending.
+	OrgIds        []string `protobuf:"bytes,1,rep,name=org_ids,json=orgIds,proto3" json:"org_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPurgedOrganizationsResponse) Reset() {
+	*x = ListPurgedOrganizationsResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPurgedOrganizationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPurgedOrganizationsResponse) ProtoMessage() {}
+
+func (x *ListPurgedOrganizationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPurgedOrganizationsResponse.ProtoReflect.Descriptor instead.
+func (*ListPurgedOrganizationsResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *ListPurgedOrganizationsResponse) GetOrgIds() []string {
+	if x != nil {
+		return x.OrgIds
+	}
+	return nil
+}
+
+// CompleteOrganizationCleanupRequest names the organization whose data is
+// removed.
+type CompleteOrganizationCleanupRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Purged organization ("org_...").
+	OrgId         string `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteOrganizationCleanupRequest) Reset() {
+	*x = CompleteOrganizationCleanupRequest{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteOrganizationCleanupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteOrganizationCleanupRequest) ProtoMessage() {}
+
+func (x *CompleteOrganizationCleanupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteOrganizationCleanupRequest.ProtoReflect.Descriptor instead.
+func (*CompleteOrganizationCleanupRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *CompleteOrganizationCleanupRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+// CompleteOrganizationCleanupResponse says whether the cleanup was pending.
+type CompleteOrganizationCleanupResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// False when it was already reported or the organization was never purged.
+	Applied       bool `protobuf:"varint,1,opt,name=applied,proto3" json:"applied,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteOrganizationCleanupResponse) Reset() {
+	*x = CompleteOrganizationCleanupResponse{}
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteOrganizationCleanupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteOrganizationCleanupResponse) ProtoMessage() {}
+
+func (x *CompleteOrganizationCleanupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_inbox_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteOrganizationCleanupResponse.ProtoReflect.Descriptor instead.
+func (*CompleteOrganizationCleanupResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_inbox_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *CompleteOrganizationCleanupResponse) GetApplied() bool {
+	if x != nil {
+		return x.Applied
+	}
+	return false
+}
+
 var File_concord_core_v1_inbox_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_inbox_proto_rawDesc = "" +
@@ -5599,6 +5777,13 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"expireTime\x12!\n" +
 	"\ffailure_code\x18\t \x01(\tR\vfailureCode\">\n" +
 	"\"CompleteMailboxDataRequestResponse\x12\x18\n" +
+	"\aapplied\x18\x01 \x01(\bR\aapplied\" \n" +
+	"\x1eListPurgedOrganizationsRequest\":\n" +
+	"\x1fListPurgedOrganizationsResponse\x12\x17\n" +
+	"\aorg_ids\x18\x01 \x03(\tR\x06orgIds\";\n" +
+	"\"CompleteOrganizationCleanupRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\"?\n" +
+	"#CompleteOrganizationCleanupResponse\x12\x18\n" +
 	"\aapplied\x18\x01 \x01(\bR\aapplied*\x86\x01\n" +
 	"\rMailboxStatus\x12\x1e\n" +
 	"\x1aMAILBOX_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
@@ -5651,7 +5836,7 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x11ListMailboxShares\x12).concord.core.v1.ListMailboxSharesRequest\x1a*.concord.core.v1.ListMailboxSharesResponse\"\x03\x90\x02\x01\x12\x81\x01\n" +
 	"\x18CreateMailboxDataRequest\x120.concord.core.v1.CreateMailboxDataRequestRequest\x1a1.concord.core.v1.CreateMailboxDataRequestResponse\"\x00\x12{\n" +
 	"\x15GetMailboxDataRequest\x12-.concord.core.v1.GetMailboxDataRequestRequest\x1a..concord.core.v1.GetMailboxDataRequestResponse\"\x03\x90\x02\x01\x12\x81\x01\n" +
-	"\x17ListMailboxDataRequests\x12/.concord.core.v1.ListMailboxDataRequestsRequest\x1a0.concord.core.v1.ListMailboxDataRequestsResponse\"\x03\x90\x02\x012\xea\x06\n" +
+	"\x17ListMailboxDataRequests\x12/.concord.core.v1.ListMailboxDataRequestsRequest\x1a0.concord.core.v1.ListMailboxDataRequestsResponse\"\x03\x90\x02\x012\xfe\b\n" +
 	"\x10InboxSyncService\x12r\n" +
 	"\x12ListInboundDomains\x12*.concord.core.v1.ListInboundDomainsRequest\x1a+.concord.core.v1.ListInboundDomainsResponse\"\x03\x90\x02\x01\x12u\n" +
 	"\x13ListDomainMailboxes\x12+.concord.core.v1.ListDomainMailboxesRequest\x1a,.concord.core.v1.ListDomainMailboxesResponse\"\x03\x90\x02\x01\x12o\n" +
@@ -5659,7 +5844,9 @@ const file_concord_core_v1_inbox_proto_rawDesc = "" +
 	"\x13ReportMailboxStatus\x12+.concord.core.v1.ReportMailboxStatusRequest\x1a,.concord.core.v1.ReportMailboxStatusResponse\"\x03\x90\x02\x02\x12l\n" +
 	"\x10ResolveRecipient\x12(.concord.core.v1.ResolveRecipientRequest\x1a).concord.core.v1.ResolveRecipientResponse\"\x03\x90\x02\x01\x12\x87\x01\n" +
 	"\x19ListDomainMailboxDataWork\x121.concord.core.v1.ListDomainMailboxDataWorkRequest\x1a2.concord.core.v1.ListDomainMailboxDataWorkResponse\"\x03\x90\x02\x01\x12\x8a\x01\n" +
-	"\x1aCompleteMailboxDataRequest\x122.concord.core.v1.CompleteMailboxDataRequestRequest\x1a3.concord.core.v1.CompleteMailboxDataRequestResponse\"\x03\x90\x02\x02B\xb9\x01\n" +
+	"\x1aCompleteMailboxDataRequest\x122.concord.core.v1.CompleteMailboxDataRequestRequest\x1a3.concord.core.v1.CompleteMailboxDataRequestResponse\"\x03\x90\x02\x02\x12\x81\x01\n" +
+	"\x17ListPurgedOrganizations\x12/.concord.core.v1.ListPurgedOrganizationsRequest\x1a0.concord.core.v1.ListPurgedOrganizationsResponse\"\x03\x90\x02\x01\x12\x8d\x01\n" +
+	"\x1bCompleteOrganizationCleanup\x123.concord.core.v1.CompleteOrganizationCleanupRequest\x1a4.concord.core.v1.CompleteOrganizationCleanupResponse\"\x03\x90\x02\x02B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"InboxProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
@@ -5676,168 +5863,172 @@ func file_concord_core_v1_inbox_proto_rawDescGZIP() []byte {
 }
 
 var file_concord_core_v1_inbox_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_concord_core_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
+var file_concord_core_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 81)
 var file_concord_core_v1_inbox_proto_goTypes = []any{
-	(MailboxStatus)(0),                         // 0: concord.core.v1.MailboxStatus
-	(MailboxShareRights)(0),                    // 1: concord.core.v1.MailboxShareRights
-	(MailboxDataRequestKind)(0),                // 2: concord.core.v1.MailboxDataRequestKind
-	(MailboxDataRequestStatus)(0),              // 3: concord.core.v1.MailboxDataRequestStatus
-	(RecipientKind)(0),                         // 4: concord.core.v1.RecipientKind
-	(*InboundSettings)(nil),                    // 5: concord.core.v1.InboundSettings
-	(*Mailbox)(nil),                            // 6: concord.core.v1.Mailbox
-	(*Alias)(nil),                              // 7: concord.core.v1.Alias
-	(*InboundRoute)(nil),                       // 8: concord.core.v1.InboundRoute
-	(*AppPassword)(nil),                        // 9: concord.core.v1.AppPassword
-	(*CreateAppPasswordRequest)(nil),           // 10: concord.core.v1.CreateAppPasswordRequest
-	(*CreateAppPasswordResponse)(nil),          // 11: concord.core.v1.CreateAppPasswordResponse
-	(*ListAppPasswordsRequest)(nil),            // 12: concord.core.v1.ListAppPasswordsRequest
-	(*ListAppPasswordsResponse)(nil),           // 13: concord.core.v1.ListAppPasswordsResponse
-	(*RevokeAppPasswordRequest)(nil),           // 14: concord.core.v1.RevokeAppPasswordRequest
-	(*RevokeAppPasswordResponse)(nil),          // 15: concord.core.v1.RevokeAppPasswordResponse
-	(*MailboxShare)(nil),                       // 16: concord.core.v1.MailboxShare
-	(*PutMailboxShareRequest)(nil),             // 17: concord.core.v1.PutMailboxShareRequest
-	(*PutMailboxShareResponse)(nil),            // 18: concord.core.v1.PutMailboxShareResponse
-	(*DeleteMailboxShareRequest)(nil),          // 19: concord.core.v1.DeleteMailboxShareRequest
-	(*DeleteMailboxShareResponse)(nil),         // 20: concord.core.v1.DeleteMailboxShareResponse
-	(*ListMailboxSharesRequest)(nil),           // 21: concord.core.v1.ListMailboxSharesRequest
-	(*ListMailboxSharesResponse)(nil),          // 22: concord.core.v1.ListMailboxSharesResponse
-	(*MailboxDataRequest)(nil),                 // 23: concord.core.v1.MailboxDataRequest
-	(*CreateMailboxDataRequestRequest)(nil),    // 24: concord.core.v1.CreateMailboxDataRequestRequest
-	(*CreateMailboxDataRequestResponse)(nil),   // 25: concord.core.v1.CreateMailboxDataRequestResponse
-	(*GetMailboxDataRequestRequest)(nil),       // 26: concord.core.v1.GetMailboxDataRequestRequest
-	(*GetMailboxDataRequestResponse)(nil),      // 27: concord.core.v1.GetMailboxDataRequestResponse
-	(*ListMailboxDataRequestsRequest)(nil),     // 28: concord.core.v1.ListMailboxDataRequestsRequest
-	(*ListMailboxDataRequestsResponse)(nil),    // 29: concord.core.v1.ListMailboxDataRequestsResponse
-	(*GetInboundSettingsRequest)(nil),          // 30: concord.core.v1.GetInboundSettingsRequest
-	(*GetInboundSettingsResponse)(nil),         // 31: concord.core.v1.GetInboundSettingsResponse
-	(*UpdateInboundSettingsRequest)(nil),       // 32: concord.core.v1.UpdateInboundSettingsRequest
-	(*UpdateInboundSettingsResponse)(nil),      // 33: concord.core.v1.UpdateInboundSettingsResponse
-	(*CreateMailboxRequest)(nil),               // 34: concord.core.v1.CreateMailboxRequest
-	(*CreateMailboxResponse)(nil),              // 35: concord.core.v1.CreateMailboxResponse
-	(*GetMailboxRequest)(nil),                  // 36: concord.core.v1.GetMailboxRequest
-	(*GetMailboxResponse)(nil),                 // 37: concord.core.v1.GetMailboxResponse
-	(*ListMailboxesRequest)(nil),               // 38: concord.core.v1.ListMailboxesRequest
-	(*ListMailboxesResponse)(nil),              // 39: concord.core.v1.ListMailboxesResponse
-	(*UpdateMailboxRequest)(nil),               // 40: concord.core.v1.UpdateMailboxRequest
-	(*UpdateMailboxResponse)(nil),              // 41: concord.core.v1.UpdateMailboxResponse
-	(*DeleteMailboxRequest)(nil),               // 42: concord.core.v1.DeleteMailboxRequest
-	(*DeleteMailboxResponse)(nil),              // 43: concord.core.v1.DeleteMailboxResponse
-	(*CreateAliasRequest)(nil),                 // 44: concord.core.v1.CreateAliasRequest
-	(*CreateAliasResponse)(nil),                // 45: concord.core.v1.CreateAliasResponse
-	(*ListAliasesRequest)(nil),                 // 46: concord.core.v1.ListAliasesRequest
-	(*ListAliasesResponse)(nil),                // 47: concord.core.v1.ListAliasesResponse
-	(*DeleteAliasRequest)(nil),                 // 48: concord.core.v1.DeleteAliasRequest
-	(*DeleteAliasResponse)(nil),                // 49: concord.core.v1.DeleteAliasResponse
-	(*CreateInboundRouteRequest)(nil),          // 50: concord.core.v1.CreateInboundRouteRequest
-	(*CreateInboundRouteResponse)(nil),         // 51: concord.core.v1.CreateInboundRouteResponse
-	(*GetInboundRouteRequest)(nil),             // 52: concord.core.v1.GetInboundRouteRequest
-	(*GetInboundRouteResponse)(nil),            // 53: concord.core.v1.GetInboundRouteResponse
-	(*ListInboundRoutesRequest)(nil),           // 54: concord.core.v1.ListInboundRoutesRequest
-	(*ListInboundRoutesResponse)(nil),          // 55: concord.core.v1.ListInboundRoutesResponse
-	(*DeleteInboundRouteRequest)(nil),          // 56: concord.core.v1.DeleteInboundRouteRequest
-	(*DeleteInboundRouteResponse)(nil),         // 57: concord.core.v1.DeleteInboundRouteResponse
-	(*InboundDomain)(nil),                      // 58: concord.core.v1.InboundDomain
-	(*ListInboundDomainsRequest)(nil),          // 59: concord.core.v1.ListInboundDomainsRequest
-	(*ListInboundDomainsResponse)(nil),         // 60: concord.core.v1.ListInboundDomainsResponse
-	(*ListDomainMailboxesRequest)(nil),         // 61: concord.core.v1.ListDomainMailboxesRequest
-	(*ListDomainMailboxesResponse)(nil),        // 62: concord.core.v1.ListDomainMailboxesResponse
-	(*MailboxShareGrants)(nil),                 // 63: concord.core.v1.MailboxShareGrants
-	(*MailboxShareGrant)(nil),                  // 64: concord.core.v1.MailboxShareGrant
-	(*MailboxAppPasswordHashes)(nil),           // 65: concord.core.v1.MailboxAppPasswordHashes
-	(*AppPasswordHash)(nil),                    // 66: concord.core.v1.AppPasswordHash
-	(*ListDomainAliasesRequest)(nil),           // 67: concord.core.v1.ListDomainAliasesRequest
-	(*ListDomainAliasesResponse)(nil),          // 68: concord.core.v1.ListDomainAliasesResponse
-	(*ReportMailboxStatusRequest)(nil),         // 69: concord.core.v1.ReportMailboxStatusRequest
-	(*ReportMailboxStatusResponse)(nil),        // 70: concord.core.v1.ReportMailboxStatusResponse
-	(*RouteTarget)(nil),                        // 71: concord.core.v1.RouteTarget
-	(*ResolveRecipientRequest)(nil),            // 72: concord.core.v1.ResolveRecipientRequest
-	(*ResolveRecipientResponse)(nil),           // 73: concord.core.v1.ResolveRecipientResponse
-	(*SearchMailRequest)(nil),                  // 74: concord.core.v1.SearchMailRequest
-	(*SearchMailResponse)(nil),                 // 75: concord.core.v1.SearchMailResponse
-	(*MailHit)(nil),                            // 76: concord.core.v1.MailHit
-	(*MailboxDataWork)(nil),                    // 77: concord.core.v1.MailboxDataWork
-	(*ListDomainMailboxDataWorkRequest)(nil),   // 78: concord.core.v1.ListDomainMailboxDataWorkRequest
-	(*ListDomainMailboxDataWorkResponse)(nil),  // 79: concord.core.v1.ListDomainMailboxDataWorkResponse
-	(*CompleteMailboxDataRequestRequest)(nil),  // 80: concord.core.v1.CompleteMailboxDataRequestRequest
-	(*CompleteMailboxDataRequestResponse)(nil), // 81: concord.core.v1.CompleteMailboxDataRequestResponse
-	(*timestamppb.Timestamp)(nil),              // 82: google.protobuf.Timestamp
-	(*PageRequest)(nil),                        // 83: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                       // 84: concord.core.v1.PageResponse
+	(MailboxStatus)(0),                          // 0: concord.core.v1.MailboxStatus
+	(MailboxShareRights)(0),                     // 1: concord.core.v1.MailboxShareRights
+	(MailboxDataRequestKind)(0),                 // 2: concord.core.v1.MailboxDataRequestKind
+	(MailboxDataRequestStatus)(0),               // 3: concord.core.v1.MailboxDataRequestStatus
+	(RecipientKind)(0),                          // 4: concord.core.v1.RecipientKind
+	(*InboundSettings)(nil),                     // 5: concord.core.v1.InboundSettings
+	(*Mailbox)(nil),                             // 6: concord.core.v1.Mailbox
+	(*Alias)(nil),                               // 7: concord.core.v1.Alias
+	(*InboundRoute)(nil),                        // 8: concord.core.v1.InboundRoute
+	(*AppPassword)(nil),                         // 9: concord.core.v1.AppPassword
+	(*CreateAppPasswordRequest)(nil),            // 10: concord.core.v1.CreateAppPasswordRequest
+	(*CreateAppPasswordResponse)(nil),           // 11: concord.core.v1.CreateAppPasswordResponse
+	(*ListAppPasswordsRequest)(nil),             // 12: concord.core.v1.ListAppPasswordsRequest
+	(*ListAppPasswordsResponse)(nil),            // 13: concord.core.v1.ListAppPasswordsResponse
+	(*RevokeAppPasswordRequest)(nil),            // 14: concord.core.v1.RevokeAppPasswordRequest
+	(*RevokeAppPasswordResponse)(nil),           // 15: concord.core.v1.RevokeAppPasswordResponse
+	(*MailboxShare)(nil),                        // 16: concord.core.v1.MailboxShare
+	(*PutMailboxShareRequest)(nil),              // 17: concord.core.v1.PutMailboxShareRequest
+	(*PutMailboxShareResponse)(nil),             // 18: concord.core.v1.PutMailboxShareResponse
+	(*DeleteMailboxShareRequest)(nil),           // 19: concord.core.v1.DeleteMailboxShareRequest
+	(*DeleteMailboxShareResponse)(nil),          // 20: concord.core.v1.DeleteMailboxShareResponse
+	(*ListMailboxSharesRequest)(nil),            // 21: concord.core.v1.ListMailboxSharesRequest
+	(*ListMailboxSharesResponse)(nil),           // 22: concord.core.v1.ListMailboxSharesResponse
+	(*MailboxDataRequest)(nil),                  // 23: concord.core.v1.MailboxDataRequest
+	(*CreateMailboxDataRequestRequest)(nil),     // 24: concord.core.v1.CreateMailboxDataRequestRequest
+	(*CreateMailboxDataRequestResponse)(nil),    // 25: concord.core.v1.CreateMailboxDataRequestResponse
+	(*GetMailboxDataRequestRequest)(nil),        // 26: concord.core.v1.GetMailboxDataRequestRequest
+	(*GetMailboxDataRequestResponse)(nil),       // 27: concord.core.v1.GetMailboxDataRequestResponse
+	(*ListMailboxDataRequestsRequest)(nil),      // 28: concord.core.v1.ListMailboxDataRequestsRequest
+	(*ListMailboxDataRequestsResponse)(nil),     // 29: concord.core.v1.ListMailboxDataRequestsResponse
+	(*GetInboundSettingsRequest)(nil),           // 30: concord.core.v1.GetInboundSettingsRequest
+	(*GetInboundSettingsResponse)(nil),          // 31: concord.core.v1.GetInboundSettingsResponse
+	(*UpdateInboundSettingsRequest)(nil),        // 32: concord.core.v1.UpdateInboundSettingsRequest
+	(*UpdateInboundSettingsResponse)(nil),       // 33: concord.core.v1.UpdateInboundSettingsResponse
+	(*CreateMailboxRequest)(nil),                // 34: concord.core.v1.CreateMailboxRequest
+	(*CreateMailboxResponse)(nil),               // 35: concord.core.v1.CreateMailboxResponse
+	(*GetMailboxRequest)(nil),                   // 36: concord.core.v1.GetMailboxRequest
+	(*GetMailboxResponse)(nil),                  // 37: concord.core.v1.GetMailboxResponse
+	(*ListMailboxesRequest)(nil),                // 38: concord.core.v1.ListMailboxesRequest
+	(*ListMailboxesResponse)(nil),               // 39: concord.core.v1.ListMailboxesResponse
+	(*UpdateMailboxRequest)(nil),                // 40: concord.core.v1.UpdateMailboxRequest
+	(*UpdateMailboxResponse)(nil),               // 41: concord.core.v1.UpdateMailboxResponse
+	(*DeleteMailboxRequest)(nil),                // 42: concord.core.v1.DeleteMailboxRequest
+	(*DeleteMailboxResponse)(nil),               // 43: concord.core.v1.DeleteMailboxResponse
+	(*CreateAliasRequest)(nil),                  // 44: concord.core.v1.CreateAliasRequest
+	(*CreateAliasResponse)(nil),                 // 45: concord.core.v1.CreateAliasResponse
+	(*ListAliasesRequest)(nil),                  // 46: concord.core.v1.ListAliasesRequest
+	(*ListAliasesResponse)(nil),                 // 47: concord.core.v1.ListAliasesResponse
+	(*DeleteAliasRequest)(nil),                  // 48: concord.core.v1.DeleteAliasRequest
+	(*DeleteAliasResponse)(nil),                 // 49: concord.core.v1.DeleteAliasResponse
+	(*CreateInboundRouteRequest)(nil),           // 50: concord.core.v1.CreateInboundRouteRequest
+	(*CreateInboundRouteResponse)(nil),          // 51: concord.core.v1.CreateInboundRouteResponse
+	(*GetInboundRouteRequest)(nil),              // 52: concord.core.v1.GetInboundRouteRequest
+	(*GetInboundRouteResponse)(nil),             // 53: concord.core.v1.GetInboundRouteResponse
+	(*ListInboundRoutesRequest)(nil),            // 54: concord.core.v1.ListInboundRoutesRequest
+	(*ListInboundRoutesResponse)(nil),           // 55: concord.core.v1.ListInboundRoutesResponse
+	(*DeleteInboundRouteRequest)(nil),           // 56: concord.core.v1.DeleteInboundRouteRequest
+	(*DeleteInboundRouteResponse)(nil),          // 57: concord.core.v1.DeleteInboundRouteResponse
+	(*InboundDomain)(nil),                       // 58: concord.core.v1.InboundDomain
+	(*ListInboundDomainsRequest)(nil),           // 59: concord.core.v1.ListInboundDomainsRequest
+	(*ListInboundDomainsResponse)(nil),          // 60: concord.core.v1.ListInboundDomainsResponse
+	(*ListDomainMailboxesRequest)(nil),          // 61: concord.core.v1.ListDomainMailboxesRequest
+	(*ListDomainMailboxesResponse)(nil),         // 62: concord.core.v1.ListDomainMailboxesResponse
+	(*MailboxShareGrants)(nil),                  // 63: concord.core.v1.MailboxShareGrants
+	(*MailboxShareGrant)(nil),                   // 64: concord.core.v1.MailboxShareGrant
+	(*MailboxAppPasswordHashes)(nil),            // 65: concord.core.v1.MailboxAppPasswordHashes
+	(*AppPasswordHash)(nil),                     // 66: concord.core.v1.AppPasswordHash
+	(*ListDomainAliasesRequest)(nil),            // 67: concord.core.v1.ListDomainAliasesRequest
+	(*ListDomainAliasesResponse)(nil),           // 68: concord.core.v1.ListDomainAliasesResponse
+	(*ReportMailboxStatusRequest)(nil),          // 69: concord.core.v1.ReportMailboxStatusRequest
+	(*ReportMailboxStatusResponse)(nil),         // 70: concord.core.v1.ReportMailboxStatusResponse
+	(*RouteTarget)(nil),                         // 71: concord.core.v1.RouteTarget
+	(*ResolveRecipientRequest)(nil),             // 72: concord.core.v1.ResolveRecipientRequest
+	(*ResolveRecipientResponse)(nil),            // 73: concord.core.v1.ResolveRecipientResponse
+	(*SearchMailRequest)(nil),                   // 74: concord.core.v1.SearchMailRequest
+	(*SearchMailResponse)(nil),                  // 75: concord.core.v1.SearchMailResponse
+	(*MailHit)(nil),                             // 76: concord.core.v1.MailHit
+	(*MailboxDataWork)(nil),                     // 77: concord.core.v1.MailboxDataWork
+	(*ListDomainMailboxDataWorkRequest)(nil),    // 78: concord.core.v1.ListDomainMailboxDataWorkRequest
+	(*ListDomainMailboxDataWorkResponse)(nil),   // 79: concord.core.v1.ListDomainMailboxDataWorkResponse
+	(*CompleteMailboxDataRequestRequest)(nil),   // 80: concord.core.v1.CompleteMailboxDataRequestRequest
+	(*CompleteMailboxDataRequestResponse)(nil),  // 81: concord.core.v1.CompleteMailboxDataRequestResponse
+	(*ListPurgedOrganizationsRequest)(nil),      // 82: concord.core.v1.ListPurgedOrganizationsRequest
+	(*ListPurgedOrganizationsResponse)(nil),     // 83: concord.core.v1.ListPurgedOrganizationsResponse
+	(*CompleteOrganizationCleanupRequest)(nil),  // 84: concord.core.v1.CompleteOrganizationCleanupRequest
+	(*CompleteOrganizationCleanupResponse)(nil), // 85: concord.core.v1.CompleteOrganizationCleanupResponse
+	(*timestamppb.Timestamp)(nil),               // 86: google.protobuf.Timestamp
+	(*PageRequest)(nil),                         // 87: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                        // 88: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_inbox_proto_depIdxs = []int32{
-	82,  // 0: concord.core.v1.InboundSettings.update_time:type_name -> google.protobuf.Timestamp
+	86,  // 0: concord.core.v1.InboundSettings.update_time:type_name -> google.protobuf.Timestamp
 	0,   // 1: concord.core.v1.Mailbox.status:type_name -> concord.core.v1.MailboxStatus
-	82,  // 2: concord.core.v1.Mailbox.create_time:type_name -> google.protobuf.Timestamp
-	82,  // 3: concord.core.v1.Mailbox.update_time:type_name -> google.protobuf.Timestamp
-	82,  // 4: concord.core.v1.Alias.create_time:type_name -> google.protobuf.Timestamp
-	82,  // 5: concord.core.v1.InboundRoute.create_time:type_name -> google.protobuf.Timestamp
-	82,  // 6: concord.core.v1.AppPassword.create_time:type_name -> google.protobuf.Timestamp
-	82,  // 7: concord.core.v1.AppPassword.last_used_time:type_name -> google.protobuf.Timestamp
-	82,  // 8: concord.core.v1.AppPassword.revoke_time:type_name -> google.protobuf.Timestamp
+	86,  // 2: concord.core.v1.Mailbox.create_time:type_name -> google.protobuf.Timestamp
+	86,  // 3: concord.core.v1.Mailbox.update_time:type_name -> google.protobuf.Timestamp
+	86,  // 4: concord.core.v1.Alias.create_time:type_name -> google.protobuf.Timestamp
+	86,  // 5: concord.core.v1.InboundRoute.create_time:type_name -> google.protobuf.Timestamp
+	86,  // 6: concord.core.v1.AppPassword.create_time:type_name -> google.protobuf.Timestamp
+	86,  // 7: concord.core.v1.AppPassword.last_used_time:type_name -> google.protobuf.Timestamp
+	86,  // 8: concord.core.v1.AppPassword.revoke_time:type_name -> google.protobuf.Timestamp
 	9,   // 9: concord.core.v1.CreateAppPasswordResponse.app_password:type_name -> concord.core.v1.AppPassword
-	83,  // 10: concord.core.v1.ListAppPasswordsRequest.page:type_name -> concord.core.v1.PageRequest
+	87,  // 10: concord.core.v1.ListAppPasswordsRequest.page:type_name -> concord.core.v1.PageRequest
 	9,   // 11: concord.core.v1.ListAppPasswordsResponse.app_passwords:type_name -> concord.core.v1.AppPassword
-	84,  // 12: concord.core.v1.ListAppPasswordsResponse.page:type_name -> concord.core.v1.PageResponse
+	88,  // 12: concord.core.v1.ListAppPasswordsResponse.page:type_name -> concord.core.v1.PageResponse
 	9,   // 13: concord.core.v1.RevokeAppPasswordResponse.app_password:type_name -> concord.core.v1.AppPassword
 	1,   // 14: concord.core.v1.MailboxShare.rights:type_name -> concord.core.v1.MailboxShareRights
-	82,  // 15: concord.core.v1.MailboxShare.create_time:type_name -> google.protobuf.Timestamp
+	86,  // 15: concord.core.v1.MailboxShare.create_time:type_name -> google.protobuf.Timestamp
 	1,   // 16: concord.core.v1.PutMailboxShareRequest.rights:type_name -> concord.core.v1.MailboxShareRights
 	16,  // 17: concord.core.v1.PutMailboxShareResponse.share:type_name -> concord.core.v1.MailboxShare
 	16,  // 18: concord.core.v1.ListMailboxSharesResponse.shares:type_name -> concord.core.v1.MailboxShare
 	2,   // 19: concord.core.v1.MailboxDataRequest.kind:type_name -> concord.core.v1.MailboxDataRequestKind
 	3,   // 20: concord.core.v1.MailboxDataRequest.status:type_name -> concord.core.v1.MailboxDataRequestStatus
-	82,  // 21: concord.core.v1.MailboxDataRequest.create_time:type_name -> google.protobuf.Timestamp
-	82,  // 22: concord.core.v1.MailboxDataRequest.complete_time:type_name -> google.protobuf.Timestamp
-	82,  // 23: concord.core.v1.MailboxDataRequest.expire_time:type_name -> google.protobuf.Timestamp
+	86,  // 21: concord.core.v1.MailboxDataRequest.create_time:type_name -> google.protobuf.Timestamp
+	86,  // 22: concord.core.v1.MailboxDataRequest.complete_time:type_name -> google.protobuf.Timestamp
+	86,  // 23: concord.core.v1.MailboxDataRequest.expire_time:type_name -> google.protobuf.Timestamp
 	2,   // 24: concord.core.v1.CreateMailboxDataRequestRequest.kind:type_name -> concord.core.v1.MailboxDataRequestKind
 	23,  // 25: concord.core.v1.CreateMailboxDataRequestResponse.request:type_name -> concord.core.v1.MailboxDataRequest
 	23,  // 26: concord.core.v1.GetMailboxDataRequestResponse.request:type_name -> concord.core.v1.MailboxDataRequest
-	83,  // 27: concord.core.v1.ListMailboxDataRequestsRequest.page:type_name -> concord.core.v1.PageRequest
+	87,  // 27: concord.core.v1.ListMailboxDataRequestsRequest.page:type_name -> concord.core.v1.PageRequest
 	23,  // 28: concord.core.v1.ListMailboxDataRequestsResponse.requests:type_name -> concord.core.v1.MailboxDataRequest
-	84,  // 29: concord.core.v1.ListMailboxDataRequestsResponse.page:type_name -> concord.core.v1.PageResponse
+	88,  // 29: concord.core.v1.ListMailboxDataRequestsResponse.page:type_name -> concord.core.v1.PageResponse
 	5,   // 30: concord.core.v1.GetInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
 	5,   // 31: concord.core.v1.UpdateInboundSettingsResponse.settings:type_name -> concord.core.v1.InboundSettings
 	6,   // 32: concord.core.v1.CreateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
 	6,   // 33: concord.core.v1.GetMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
-	83,  // 34: concord.core.v1.ListMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
+	87,  // 34: concord.core.v1.ListMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
 	6,   // 35: concord.core.v1.ListMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
-	84,  // 36: concord.core.v1.ListMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
+	88,  // 36: concord.core.v1.ListMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
 	6,   // 37: concord.core.v1.UpdateMailboxResponse.mailbox:type_name -> concord.core.v1.Mailbox
 	7,   // 38: concord.core.v1.CreateAliasResponse.alias:type_name -> concord.core.v1.Alias
-	83,  // 39: concord.core.v1.ListAliasesRequest.page:type_name -> concord.core.v1.PageRequest
+	87,  // 39: concord.core.v1.ListAliasesRequest.page:type_name -> concord.core.v1.PageRequest
 	7,   // 40: concord.core.v1.ListAliasesResponse.aliases:type_name -> concord.core.v1.Alias
-	84,  // 41: concord.core.v1.ListAliasesResponse.page:type_name -> concord.core.v1.PageResponse
+	88,  // 41: concord.core.v1.ListAliasesResponse.page:type_name -> concord.core.v1.PageResponse
 	8,   // 42: concord.core.v1.CreateInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
 	8,   // 43: concord.core.v1.GetInboundRouteResponse.route:type_name -> concord.core.v1.InboundRoute
-	83,  // 44: concord.core.v1.ListInboundRoutesRequest.page:type_name -> concord.core.v1.PageRequest
+	87,  // 44: concord.core.v1.ListInboundRoutesRequest.page:type_name -> concord.core.v1.PageRequest
 	8,   // 45: concord.core.v1.ListInboundRoutesResponse.routes:type_name -> concord.core.v1.InboundRoute
-	84,  // 46: concord.core.v1.ListInboundRoutesResponse.page:type_name -> concord.core.v1.PageResponse
-	83,  // 47: concord.core.v1.ListInboundDomainsRequest.page:type_name -> concord.core.v1.PageRequest
+	88,  // 46: concord.core.v1.ListInboundRoutesResponse.page:type_name -> concord.core.v1.PageResponse
+	87,  // 47: concord.core.v1.ListInboundDomainsRequest.page:type_name -> concord.core.v1.PageRequest
 	58,  // 48: concord.core.v1.ListInboundDomainsResponse.domains:type_name -> concord.core.v1.InboundDomain
-	84,  // 49: concord.core.v1.ListInboundDomainsResponse.page:type_name -> concord.core.v1.PageResponse
-	83,  // 50: concord.core.v1.ListDomainMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
+	88,  // 49: concord.core.v1.ListInboundDomainsResponse.page:type_name -> concord.core.v1.PageResponse
+	87,  // 50: concord.core.v1.ListDomainMailboxesRequest.page:type_name -> concord.core.v1.PageRequest
 	6,   // 51: concord.core.v1.ListDomainMailboxesResponse.mailboxes:type_name -> concord.core.v1.Mailbox
-	84,  // 52: concord.core.v1.ListDomainMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
+	88,  // 52: concord.core.v1.ListDomainMailboxesResponse.page:type_name -> concord.core.v1.PageResponse
 	65,  // 53: concord.core.v1.ListDomainMailboxesResponse.app_passwords:type_name -> concord.core.v1.MailboxAppPasswordHashes
 	63,  // 54: concord.core.v1.ListDomainMailboxesResponse.mailbox_shares:type_name -> concord.core.v1.MailboxShareGrants
 	64,  // 55: concord.core.v1.MailboxShareGrants.grants:type_name -> concord.core.v1.MailboxShareGrant
 	1,   // 56: concord.core.v1.MailboxShareGrant.rights:type_name -> concord.core.v1.MailboxShareRights
 	66,  // 57: concord.core.v1.MailboxAppPasswordHashes.hashes:type_name -> concord.core.v1.AppPasswordHash
-	83,  // 58: concord.core.v1.ListDomainAliasesRequest.page:type_name -> concord.core.v1.PageRequest
+	87,  // 58: concord.core.v1.ListDomainAliasesRequest.page:type_name -> concord.core.v1.PageRequest
 	7,   // 59: concord.core.v1.ListDomainAliasesResponse.aliases:type_name -> concord.core.v1.Alias
-	84,  // 60: concord.core.v1.ListDomainAliasesResponse.page:type_name -> concord.core.v1.PageResponse
+	88,  // 60: concord.core.v1.ListDomainAliasesResponse.page:type_name -> concord.core.v1.PageResponse
 	0,   // 61: concord.core.v1.ReportMailboxStatusRequest.status:type_name -> concord.core.v1.MailboxStatus
-	82,  // 62: concord.core.v1.ReportMailboxStatusRequest.observed_update_time:type_name -> google.protobuf.Timestamp
+	86,  // 62: concord.core.v1.ReportMailboxStatusRequest.observed_update_time:type_name -> google.protobuf.Timestamp
 	4,   // 63: concord.core.v1.ResolveRecipientResponse.kind:type_name -> concord.core.v1.RecipientKind
 	71,  // 64: concord.core.v1.ResolveRecipientResponse.route:type_name -> concord.core.v1.RouteTarget
-	83,  // 65: concord.core.v1.SearchMailRequest.page:type_name -> concord.core.v1.PageRequest
+	87,  // 65: concord.core.v1.SearchMailRequest.page:type_name -> concord.core.v1.PageRequest
 	76,  // 66: concord.core.v1.SearchMailResponse.hits:type_name -> concord.core.v1.MailHit
-	84,  // 67: concord.core.v1.SearchMailResponse.page:type_name -> concord.core.v1.PageResponse
-	82,  // 68: concord.core.v1.MailHit.receive_time:type_name -> google.protobuf.Timestamp
+	88,  // 67: concord.core.v1.SearchMailResponse.page:type_name -> concord.core.v1.PageResponse
+	86,  // 68: concord.core.v1.MailHit.receive_time:type_name -> google.protobuf.Timestamp
 	23,  // 69: concord.core.v1.MailboxDataWork.request:type_name -> concord.core.v1.MailboxDataRequest
 	77,  // 70: concord.core.v1.ListDomainMailboxDataWorkResponse.work:type_name -> concord.core.v1.MailboxDataWork
 	3,   // 71: concord.core.v1.CompleteMailboxDataRequestRequest.status:type_name -> concord.core.v1.MailboxDataRequestStatus
-	82,  // 72: concord.core.v1.CompleteMailboxDataRequestRequest.expire_time:type_name -> google.protobuf.Timestamp
+	86,  // 72: concord.core.v1.CompleteMailboxDataRequestRequest.expire_time:type_name -> google.protobuf.Timestamp
 	30,  // 73: concord.core.v1.InboxService.GetInboundSettings:input_type -> concord.core.v1.GetInboundSettingsRequest
 	32,  // 74: concord.core.v1.InboxService.UpdateInboundSettings:input_type -> concord.core.v1.UpdateInboundSettingsRequest
 	34,  // 75: concord.core.v1.InboxService.CreateMailbox:input_type -> concord.core.v1.CreateMailboxRequest
@@ -5869,39 +6060,43 @@ var file_concord_core_v1_inbox_proto_depIdxs = []int32{
 	72,  // 101: concord.core.v1.InboxSyncService.ResolveRecipient:input_type -> concord.core.v1.ResolveRecipientRequest
 	78,  // 102: concord.core.v1.InboxSyncService.ListDomainMailboxDataWork:input_type -> concord.core.v1.ListDomainMailboxDataWorkRequest
 	80,  // 103: concord.core.v1.InboxSyncService.CompleteMailboxDataRequest:input_type -> concord.core.v1.CompleteMailboxDataRequestRequest
-	31,  // 104: concord.core.v1.InboxService.GetInboundSettings:output_type -> concord.core.v1.GetInboundSettingsResponse
-	33,  // 105: concord.core.v1.InboxService.UpdateInboundSettings:output_type -> concord.core.v1.UpdateInboundSettingsResponse
-	35,  // 106: concord.core.v1.InboxService.CreateMailbox:output_type -> concord.core.v1.CreateMailboxResponse
-	37,  // 107: concord.core.v1.InboxService.GetMailbox:output_type -> concord.core.v1.GetMailboxResponse
-	39,  // 108: concord.core.v1.InboxService.ListMailboxes:output_type -> concord.core.v1.ListMailboxesResponse
-	41,  // 109: concord.core.v1.InboxService.UpdateMailbox:output_type -> concord.core.v1.UpdateMailboxResponse
-	43,  // 110: concord.core.v1.InboxService.DeleteMailbox:output_type -> concord.core.v1.DeleteMailboxResponse
-	45,  // 111: concord.core.v1.InboxService.CreateAlias:output_type -> concord.core.v1.CreateAliasResponse
-	47,  // 112: concord.core.v1.InboxService.ListAliases:output_type -> concord.core.v1.ListAliasesResponse
-	49,  // 113: concord.core.v1.InboxService.DeleteAlias:output_type -> concord.core.v1.DeleteAliasResponse
-	51,  // 114: concord.core.v1.InboxService.CreateInboundRoute:output_type -> concord.core.v1.CreateInboundRouteResponse
-	53,  // 115: concord.core.v1.InboxService.GetInboundRoute:output_type -> concord.core.v1.GetInboundRouteResponse
-	55,  // 116: concord.core.v1.InboxService.ListInboundRoutes:output_type -> concord.core.v1.ListInboundRoutesResponse
-	57,  // 117: concord.core.v1.InboxService.DeleteInboundRoute:output_type -> concord.core.v1.DeleteInboundRouteResponse
-	75,  // 118: concord.core.v1.InboxService.SearchMail:output_type -> concord.core.v1.SearchMailResponse
-	11,  // 119: concord.core.v1.InboxService.CreateAppPassword:output_type -> concord.core.v1.CreateAppPasswordResponse
-	13,  // 120: concord.core.v1.InboxService.ListAppPasswords:output_type -> concord.core.v1.ListAppPasswordsResponse
-	15,  // 121: concord.core.v1.InboxService.RevokeAppPassword:output_type -> concord.core.v1.RevokeAppPasswordResponse
-	18,  // 122: concord.core.v1.InboxService.PutMailboxShare:output_type -> concord.core.v1.PutMailboxShareResponse
-	20,  // 123: concord.core.v1.InboxService.DeleteMailboxShare:output_type -> concord.core.v1.DeleteMailboxShareResponse
-	22,  // 124: concord.core.v1.InboxService.ListMailboxShares:output_type -> concord.core.v1.ListMailboxSharesResponse
-	25,  // 125: concord.core.v1.InboxService.CreateMailboxDataRequest:output_type -> concord.core.v1.CreateMailboxDataRequestResponse
-	27,  // 126: concord.core.v1.InboxService.GetMailboxDataRequest:output_type -> concord.core.v1.GetMailboxDataRequestResponse
-	29,  // 127: concord.core.v1.InboxService.ListMailboxDataRequests:output_type -> concord.core.v1.ListMailboxDataRequestsResponse
-	60,  // 128: concord.core.v1.InboxSyncService.ListInboundDomains:output_type -> concord.core.v1.ListInboundDomainsResponse
-	62,  // 129: concord.core.v1.InboxSyncService.ListDomainMailboxes:output_type -> concord.core.v1.ListDomainMailboxesResponse
-	68,  // 130: concord.core.v1.InboxSyncService.ListDomainAliases:output_type -> concord.core.v1.ListDomainAliasesResponse
-	70,  // 131: concord.core.v1.InboxSyncService.ReportMailboxStatus:output_type -> concord.core.v1.ReportMailboxStatusResponse
-	73,  // 132: concord.core.v1.InboxSyncService.ResolveRecipient:output_type -> concord.core.v1.ResolveRecipientResponse
-	79,  // 133: concord.core.v1.InboxSyncService.ListDomainMailboxDataWork:output_type -> concord.core.v1.ListDomainMailboxDataWorkResponse
-	81,  // 134: concord.core.v1.InboxSyncService.CompleteMailboxDataRequest:output_type -> concord.core.v1.CompleteMailboxDataRequestResponse
-	104, // [104:135] is the sub-list for method output_type
-	73,  // [73:104] is the sub-list for method input_type
+	82,  // 104: concord.core.v1.InboxSyncService.ListPurgedOrganizations:input_type -> concord.core.v1.ListPurgedOrganizationsRequest
+	84,  // 105: concord.core.v1.InboxSyncService.CompleteOrganizationCleanup:input_type -> concord.core.v1.CompleteOrganizationCleanupRequest
+	31,  // 106: concord.core.v1.InboxService.GetInboundSettings:output_type -> concord.core.v1.GetInboundSettingsResponse
+	33,  // 107: concord.core.v1.InboxService.UpdateInboundSettings:output_type -> concord.core.v1.UpdateInboundSettingsResponse
+	35,  // 108: concord.core.v1.InboxService.CreateMailbox:output_type -> concord.core.v1.CreateMailboxResponse
+	37,  // 109: concord.core.v1.InboxService.GetMailbox:output_type -> concord.core.v1.GetMailboxResponse
+	39,  // 110: concord.core.v1.InboxService.ListMailboxes:output_type -> concord.core.v1.ListMailboxesResponse
+	41,  // 111: concord.core.v1.InboxService.UpdateMailbox:output_type -> concord.core.v1.UpdateMailboxResponse
+	43,  // 112: concord.core.v1.InboxService.DeleteMailbox:output_type -> concord.core.v1.DeleteMailboxResponse
+	45,  // 113: concord.core.v1.InboxService.CreateAlias:output_type -> concord.core.v1.CreateAliasResponse
+	47,  // 114: concord.core.v1.InboxService.ListAliases:output_type -> concord.core.v1.ListAliasesResponse
+	49,  // 115: concord.core.v1.InboxService.DeleteAlias:output_type -> concord.core.v1.DeleteAliasResponse
+	51,  // 116: concord.core.v1.InboxService.CreateInboundRoute:output_type -> concord.core.v1.CreateInboundRouteResponse
+	53,  // 117: concord.core.v1.InboxService.GetInboundRoute:output_type -> concord.core.v1.GetInboundRouteResponse
+	55,  // 118: concord.core.v1.InboxService.ListInboundRoutes:output_type -> concord.core.v1.ListInboundRoutesResponse
+	57,  // 119: concord.core.v1.InboxService.DeleteInboundRoute:output_type -> concord.core.v1.DeleteInboundRouteResponse
+	75,  // 120: concord.core.v1.InboxService.SearchMail:output_type -> concord.core.v1.SearchMailResponse
+	11,  // 121: concord.core.v1.InboxService.CreateAppPassword:output_type -> concord.core.v1.CreateAppPasswordResponse
+	13,  // 122: concord.core.v1.InboxService.ListAppPasswords:output_type -> concord.core.v1.ListAppPasswordsResponse
+	15,  // 123: concord.core.v1.InboxService.RevokeAppPassword:output_type -> concord.core.v1.RevokeAppPasswordResponse
+	18,  // 124: concord.core.v1.InboxService.PutMailboxShare:output_type -> concord.core.v1.PutMailboxShareResponse
+	20,  // 125: concord.core.v1.InboxService.DeleteMailboxShare:output_type -> concord.core.v1.DeleteMailboxShareResponse
+	22,  // 126: concord.core.v1.InboxService.ListMailboxShares:output_type -> concord.core.v1.ListMailboxSharesResponse
+	25,  // 127: concord.core.v1.InboxService.CreateMailboxDataRequest:output_type -> concord.core.v1.CreateMailboxDataRequestResponse
+	27,  // 128: concord.core.v1.InboxService.GetMailboxDataRequest:output_type -> concord.core.v1.GetMailboxDataRequestResponse
+	29,  // 129: concord.core.v1.InboxService.ListMailboxDataRequests:output_type -> concord.core.v1.ListMailboxDataRequestsResponse
+	60,  // 130: concord.core.v1.InboxSyncService.ListInboundDomains:output_type -> concord.core.v1.ListInboundDomainsResponse
+	62,  // 131: concord.core.v1.InboxSyncService.ListDomainMailboxes:output_type -> concord.core.v1.ListDomainMailboxesResponse
+	68,  // 132: concord.core.v1.InboxSyncService.ListDomainAliases:output_type -> concord.core.v1.ListDomainAliasesResponse
+	70,  // 133: concord.core.v1.InboxSyncService.ReportMailboxStatus:output_type -> concord.core.v1.ReportMailboxStatusResponse
+	73,  // 134: concord.core.v1.InboxSyncService.ResolveRecipient:output_type -> concord.core.v1.ResolveRecipientResponse
+	79,  // 135: concord.core.v1.InboxSyncService.ListDomainMailboxDataWork:output_type -> concord.core.v1.ListDomainMailboxDataWorkResponse
+	81,  // 136: concord.core.v1.InboxSyncService.CompleteMailboxDataRequest:output_type -> concord.core.v1.CompleteMailboxDataRequestResponse
+	83,  // 137: concord.core.v1.InboxSyncService.ListPurgedOrganizations:output_type -> concord.core.v1.ListPurgedOrganizationsResponse
+	85,  // 138: concord.core.v1.InboxSyncService.CompleteOrganizationCleanup:output_type -> concord.core.v1.CompleteOrganizationCleanupResponse
+	106, // [106:139] is the sub-list for method output_type
+	73,  // [73:106] is the sub-list for method input_type
 	73,  // [73:73] is the sub-list for extension type_name
 	73,  // [73:73] is the sub-list for extension extendee
 	0,   // [0:73] is the sub-list for field type_name
@@ -5920,7 +6115,7 @@ func file_concord_core_v1_inbox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_inbox_proto_rawDesc), len(file_concord_core_v1_inbox_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   77,
+			NumMessages:   81,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

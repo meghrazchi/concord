@@ -60,7 +60,7 @@ func newFixture(t *testing.T) *fixture {
 	r.SetIP("internal.acme.example", netip.MustParseAddr("10.0.0.5"))
 	index := searchmemory.New()
 	deps := inbox.Deps{
-		Inbox: memoryStore.Stores().Inbox, Domains: memoryStore.Stores().Domains, Organizations: memoryStore.Stores().Organizations, Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency, Keys: km,
+		Inbox: memoryStore.Stores().Inbox, Domains: memoryStore.Stores().Domains, Organizations: memoryStore.Stores().Organizations, OrganizationPurge: memoryStore.Stores().OrganizationPurge, Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency, Keys: km,
 		Resolver: r, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Search: index,
 	}
 	svc, err := inbox.New(deps)
@@ -132,7 +132,7 @@ func TestNewRequiresDeps(t *testing.T) {
 	km, err := keysmemory.New(nil)
 	require.NoError(t, err)
 	_, err = inbox.New(inbox.Deps{
-		Inbox: m.Stores().Inbox, Domains: m.Stores().Domains, Organizations: m.Stores().Organizations, Tx: m, Idempotency: m.Stores().Idempotency, Keys: km,
+		Inbox: m.Stores().Inbox, Domains: m.Stores().Domains, Organizations: m.Stores().Organizations, OrganizationPurge: m.Stores().OrganizationPurge, Tx: m, Idempotency: m.Stores().Idempotency, Keys: km,
 		Resolver: static.New(), IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Shard: "Bad_Shard",
 	})
 	require.Error(t, err)
@@ -565,7 +565,7 @@ func TestResolveRecipientStoreDown(t *testing.T) {
 	d := model.Domain{ID: model.NewDomainID(model.UUID{2}), OrgID: org, Name: "down.example", Status: model.DomainActive, CreatedAt: epoch}
 	require.NoError(t, memoryStore.Stores().Domains.CreateDomain(t.Context(), org, d))
 	svc, err := inbox.New(inbox.Deps{
-		Inbox: failingInbox{memoryStore.Stores().Inbox}, Domains: memoryStore.Stores().Domains, Organizations: memoryStore.Stores().Organizations, Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency,
+		Inbox: failingInbox{memoryStore.Stores().Inbox}, Domains: memoryStore.Stores().Domains, Organizations: memoryStore.Stores().Organizations, OrganizationPurge: memoryStore.Stores().OrganizationPurge, Tx: memoryStore, Idempotency: memoryStore.Stores().Idempotency,
 		Keys: km, Resolver: static.New(), IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
 	})
 	require.NoError(t, err)

@@ -38,6 +38,8 @@ type inboxClients struct {
 	domain string
 	index  *searchmemory.Index
 	org    string
+	// store holds the organization the tests purge.
+	store *memory.Store
 }
 
 func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
@@ -58,7 +60,7 @@ func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
 	require.NoError(t, store.Stores().Domains.CreateDomain(ctx, org, dom))
 	index := searchmemory.New()
 	svc, err := inboxuc.New(inboxuc.Deps{
-		Inbox: store.Stores().Inbox, Domains: store.Stores().Domains, Organizations: store.Stores().Organizations, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager,
+		Inbox: store.Stores().Inbox, Domains: store.Stores().Domains, Organizations: store.Stores().Organizations, OrganizationPurge: store.Stores().OrganizationPurge, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager,
 		Resolver: resolver, IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Search: index,
 	})
 	require.NoError(t, err)
@@ -78,7 +80,7 @@ func newInboxServer(t *testing.T, scopes ...model.Scope) inboxClients {
 	return inboxClients{
 		tenant: corev1connect.NewInboxServiceClient(srv.Client(), srv.URL),
 		sync:   corev1connect.NewInboxSyncServiceClient(srv.Client(), srv.URL),
-		domain: string(dom.ID), index: index, org: string(org),
+		domain: string(dom.ID), index: index, org: string(org), store: store,
 	}
 }
 

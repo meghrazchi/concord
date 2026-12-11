@@ -753,6 +753,20 @@ service InboxSyncService {
   rpc CompleteMailboxDataRequest(CompleteMailboxDataRequestRequest) returns (CompleteMailboxDataRequestResponse) {
     option idempotency_level = IDEMPOTENT;
   }
+  // ListPurgedOrganizations lists, oldest first and at most 50, the
+  // organizations the core purged whose data in other services (search
+  // documents, inbound attachments, mailbox exports) is not yet reported
+  // removed. The core keeps nothing else of such an organization, so this
+  // is the only way concord-inbox learns that one is gone.
+  rpc ListPurgedOrganizations(ListPurgedOrganizationsRequest) returns (ListPurgedOrganizationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CompleteOrganizationCleanup records that concord-inbox removed the data
+  // of a purged organization. A repeat, or an organization that was never
+  // purged, is left alone (applied false), so the call is safe to repeat.
+  rpc CompleteOrganizationCleanup(CompleteOrganizationCleanupRequest) returns (CompleteOrganizationCleanupResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // InboundDomain is a domain the inbox serves.
@@ -1029,5 +1043,29 @@ message CompleteMailboxDataRequestRequest {
 // CompleteMailboxDataRequestResponse says whether the outcome was recorded.
 message CompleteMailboxDataRequestResponse {
   // False when the request was not waiting for this outcome.
+  bool applied = 1;
+}
+
+// ListPurgedOrganizationsRequest asks for the purged organizations whose
+// cleanup is pending. It has no fields: the core decides the batch.
+message ListPurgedOrganizationsRequest {}
+
+// ListPurgedOrganizationsResponse is one batch of purged organizations.
+message ListPurgedOrganizationsResponse {
+  // Organization IDs ("org_..."), oldest purge first. Empty when nothing is
+  // pending.
+  repeated string org_ids = 1;
+}
+
+// CompleteOrganizationCleanupRequest names the organization whose data is
+// removed.
+message CompleteOrganizationCleanupRequest {
+  // Purged organization ("org_...").
+  string org_id = 1;
+}
+
+// CompleteOrganizationCleanupResponse says whether the cleanup was pending.
+message CompleteOrganizationCleanupResponse {
+  // False when it was already reported or the organization was never purged.
   bool applied = 1;
 }

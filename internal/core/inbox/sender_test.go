@@ -115,7 +115,7 @@ func TestSenderStoreFailuresAreNotRefusals(t *testing.T) {
 		clk := clock.NewManual(epoch)
 		ids := idgen.New(clk)
 		svc, err := inbox.New(inbox.Deps{
-			Inbox: in, Domains: domains, Organizations: stores.Organizations, Tx: fixture.mem, Idempotency: stores.Idempotency, Keys: km,
+			Inbox: in, Domains: domains, Organizations: stores.Organizations, OrganizationPurge: stores.OrganizationPurge, Tx: fixture.mem, Idempotency: stores.Idempotency, Keys: km,
 			Resolver: static.New(), IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk),
 		})
 		require.NoError(t, err)
