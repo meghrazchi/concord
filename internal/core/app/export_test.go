@@ -12,3 +12,6 @@ func (c *Core) LoopNames() []string {
 	}
 	return names
 }
+
+// WorkloadInterceptors exposes workloadInterceptors to the external tests.
+var WorkloadInterceptors = workloadInterceptors

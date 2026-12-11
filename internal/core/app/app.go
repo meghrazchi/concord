@@ -148,6 +148,9 @@ type Config struct {
 	KeysLocalKEKs string `env:"KEYS_LOCAL_KEKS"`
 	// KeysTransitEnv holds the variables of CONCORD_KEYS_DRIVER=transit.
 	KeysTransitEnv
+	// WorkloadEnv holds the variables of the workload identity check
+	// (CONCORD_WORKLOAD_*).
+	WorkloadEnv
 
 	// TransportDriver selects the core's next hop (inline or nats dispatch)
 	// (CONCORD_TRANSPORT_DRIVER): smtp relays to CONCORD_RELAY_ADDR, kumomta
@@ -878,6 +881,7 @@ func (c *Config) validateServices() []error {
 	var errs []error
 	prod := c.Env == config.EnvProd
 	errs = append(errs, c.validateKeys()...)
+	errs = append(errs, c.validateWorkloadIdentity()...)
 	if c.ScanDriver == scanClamd && strings.TrimSpace(c.ClamdAddr) == "" {
 		errs = append(errs, config.Invalid("CLAMD_ADDR", "is required when CONCORD_SCAN_DRIVER=clamd"))
 	}
@@ -1447,7 +1451,11 @@ func Setup(cfg Config) service.Setup {
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, drivers.Close(context.WithoutCancel(ctx)))
 		}
-		drivers.Meter, drivers.RPCInterceptors = meter, interceptors
+		workloadChecks, err := workloadInterceptors(cfg, meter, deps.Logger)
+		if err != nil {
+			return fail(err)
+		}
+		drivers.Meter, drivers.RPCInterceptors = meter, slices.Concat(interceptors, workloadChecks)
 		if drivers.Search, err = openSearch(cfg, meterProvider(deps)); err != nil {
 			return fail(err)
 		}

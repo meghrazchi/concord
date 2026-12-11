@@ -241,6 +241,7 @@ func TestConfigValidation(t *testing.T) {
 		"CONCORD_DATABASE_URL":        "postgres://concord_app@db.internal/concord",
 		"CONCORD_VALKEY_URL":          "valkeys://concord:pw@valkey.internal:6380",
 		"CONCORD_INVALIDATION_DRIVER": "nats", "CONCORD_NATS_URL": "nats://concord:pw@nats.internal:4222",
+		"CONCORD_WORKLOAD_IDENTITY": "enforce", "CONCORD_WORKLOAD_NAMESPACE": "concord",
 	})
 	require.NoError(t, err, "postgres, valkey, s3 and transit are valid in prod")
 	cfg, err := load(t, map[string]string{
@@ -279,6 +280,7 @@ func TestConfigValkey(t *testing.T) {
 			"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_BLOB_DRIVER": "postgres",
 			"CONCORD_DATABASE_URL": "postgres://concord_app@db.internal/concord", "CONCORD_RATELIMIT_DRIVER": "valkey",
 			"CONCORD_INVALIDATION_DRIVER": "nats", "CONCORD_NATS_URL": "nats://concord:pw@nats.internal:4222",
+			"CONCORD_WORKLOAD_IDENTITY": "enforce", "CONCORD_WORKLOAD_NAMESPACE": "concord",
 		}
 		for k, v := range env {
 			full[k] = v
