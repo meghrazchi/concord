@@ -100,3 +100,22 @@ spec:
           annotations:
             summary: Credential revocations could not be published to the other core replicas; they rely on the 30 s cache TTL.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+        - alert: ConcordOAuthInvalidationDown
+          # Same degradation as the credential cache: an unsubscribed replica
+          # serves a cached OAuth token for 5 s at most.
+          expr: min(concord_oauth_invalidation_subscribed) < 1
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: A core replica is not subscribed to OAuth token cache invalidations; revoked OAuth tokens can work for up to 30 s elsewhere.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+        - alert: ConcordOAuthInvalidationPublishFailing
+          expr: sum(increase(concord_oauth_invalidations_published_total{result="error"}[15m])) > 0
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: OAuth token revocations could not be published to the other core replicas; they rely on the 30 s cache TTL.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md

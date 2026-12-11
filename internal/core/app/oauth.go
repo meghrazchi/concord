@@ -90,6 +90,7 @@ func addOAuthService(cfg Config, drivers Drivers, services *rpc.Services, sessio
 	svc, err := oauth.New(oauth.Deps{
 		Store: drivers.OAuth, Members: drivers.Identity, Sessions: sessions, Organizations: drivers.Stores.Organizations, Tx: drivers.Tx, Audit: rec,
 		Limiter: limiter, IDs: ids, Clock: clk, Logger: log, Meter: drivers.Meter,
+		Invalidations: drivers.OAuthInvalidations,
 	}, cfg.oauthConfig())
 	if err != nil {
 		return nil, fmt.Errorf("app: %w", err)

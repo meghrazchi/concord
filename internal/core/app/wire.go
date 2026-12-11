@@ -661,7 +661,7 @@ func (c *Core) loops() []loop {
 		wired = append(wired, loop{"reputation", c.runReputation})
 	}
 	if c.OAuth != nil {
-		wired = append(wired, loop{"oauth purge", c.OAuth.Run})
+		wired = append(wired, loop{"oauth invalidation", c.OAuth.RunInvalidation}, loop{"oauth purge", c.OAuth.Run})
 	}
 	if c.FeedbackPurger != nil {
 		wired = append(wired, loop{"feedback purge", c.FeedbackPurger.Run})

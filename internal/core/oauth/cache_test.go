@@ -3,8 +3,8 @@ package oauth
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,52 +16,129 @@ import (
 	"github.com/meghrazchi/concord/internal/core/ports"
 )
 
+func keyOf(i int) cacheKey { return cacheKey{byte(i)} }
+
+func entryOf(grant model.OAuthGrantID, client model.OAuthClientID, org model.OrgID, expires time.Time) cacheEntry {
+	return cacheEntry{
+		principal: model.Principal{OrgID: org, GrantID: grant}, clientID: client, resource: resource,
+		cachedAt: epoch, expires: expires,
+	}
+}
+
 func TestCache(t *testing.T) {
 	t.Parallel()
-	tokenCache := newCache(time.Minute, 4)
-	principal := model.Principal{OrgID: "org_a", GrantID: "ogr_a"}
-	hashOf := func(i int) []byte { return []byte(fmt.Sprintf("hash-%d", i)) }
+	tokenCache := newCache(time.Minute, 5*time.Second, 4)
+	entry := entryOf("ogr_a", "ocl_a", "org_a", epoch.Add(time.Minute))
 
-	tokenCache.put(hashOf(0), principal, resource, epoch, epoch.Add(time.Minute), tokenCache.generation())
-	got, res, ok := tokenCache.get(hashOf(0), epoch)
+	tokenCache.put(keyOf(0), entry, epoch, tokenCache.generation())
+	got, ok := tokenCache.get(keyOf(0), epoch)
 	require.True(t, ok)
-	assert.Equal(t, principal, got)
-	assert.Equal(t, resource, res)
-	_, _, ok = tokenCache.get(hashOf(0), epoch.Add(time.Minute))
+	assert.Equal(t, entry, got)
+	_, ok = tokenCache.get(keyOf(0), epoch.Add(time.Minute))
 	assert.False(t, ok, "expired")
-	_, _, ok = tokenCache.get(hashOf(0), epoch)
+	_, ok = tokenCache.get(keyOf(0), epoch)
 	assert.False(t, ok, "expired entries are dropped")
 
 	// A lookup that raced an invalidation does not repopulate the cache.
 	gen := tokenCache.generation()
 	tokenCache.invalidateGrant("ogr_other")
-	tokenCache.put(hashOf(1), principal, resource, epoch, epoch.Add(time.Minute), gen)
-	_, _, ok = tokenCache.get(hashOf(1), epoch)
+	tokenCache.put(keyOf(1), entry, epoch, gen)
+	_, ok = tokenCache.get(keyOf(1), epoch)
 	assert.False(t, ok)
 
 	// Full: expired entries go first, then half of the rest.
 	gen = tokenCache.generation()
 	for i := range 4 {
-		tokenCache.put(hashOf(i), principal, resource, epoch, epoch.Add(time.Duration(i+1)*time.Second), gen)
+		short := entry
+		short.expires = epoch.Add(time.Duration(i+1) * time.Second)
+		tokenCache.put(keyOf(i), short, epoch, gen)
 	}
-	tokenCache.put(hashOf(9), principal, resource, epoch.Add(2*time.Second), epoch.Add(time.Minute), gen)
+	tokenCache.put(keyOf(9), entry, epoch.Add(2*time.Second), gen)
 	assert.Len(t, tokenCache.entries, 3, "two expired entries evicted, one added")
 	for i := 10; i < 12; i++ {
-		tokenCache.put(hashOf(i), principal, resource, epoch, epoch.Add(time.Minute), gen)
+		tokenCache.put(keyOf(i), entry, epoch, gen)
 	}
 	assert.LessOrEqual(t, len(tokenCache.entries), 4)
 
-	tokenCache.invalidateHash(hashOf(9))
-	_, _, ok = tokenCache.get(hashOf(9), epoch)
+	tokenCache.invalidateKey(keyOf(9))
+	_, ok = tokenCache.get(keyOf(9), epoch)
 	assert.False(t, ok)
-	tokenCache.invalidateGrant("ogr_a")
+	assert.Positive(t, tokenCache.invalidateGrant("ogr_a"))
 	assert.Empty(t, tokenCache.entries)
-	tokenCache.invalidateGrant("")
+	assert.Zero(t, tokenCache.invalidateGrant(""))
 
-	off := newCache(-1, 10)
-	off.put(hashOf(0), principal, resource, epoch, epoch.Add(time.Minute), off.generation())
-	_, _, ok = off.get(hashOf(0), epoch)
+	off := newCache(-1, 0, 10)
+	off.put(keyOf(0), entry, epoch, off.generation())
+	_, ok = off.get(keyOf(0), epoch)
 	assert.False(t, ok, "a negative TTL disables the cache")
+}
+
+// TestCacheEvictsPerScope: each scope drops exactly what it names.
+func TestCacheEvictsPerScope(t *testing.T) {
+	t.Parallel()
+	expires := epoch.Add(time.Minute)
+	tests := map[string]struct {
+		evict   func(*cache) int
+		dropped []int // keyOf indexes that must be gone
+	}{
+		"grant":        {func(c *cache) int { return c.invalidateGrant("ogr_1") }, []int{1}},
+		"client":       {func(c *cache) int { return c.invalidateClient("ocl_1") }, []int{1, 2}},
+		"organization": {func(c *cache) int { return c.invalidateOrg("org_1") }, []int{1, 2, 3}},
+		"unknown":      {func(c *cache) int { return c.invalidateOrg("org_none") }, nil},
+		"no client ID": {func(c *cache) int { return c.invalidateClient("") }, nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCache(time.Minute, time.Second, 10)
+			c.put(keyOf(1), entryOf("ogr_1", "ocl_1", "org_1", expires), epoch, c.generation())
+			c.put(keyOf(2), entryOf("ogr_2", "ocl_1", "org_1", expires), epoch, c.generation())
+			c.put(keyOf(3), entryOf("ogr_3", "ocl_3", "org_1", expires), epoch, c.generation())
+			c.put(keyOf(4), entryOf("ogr_4", "ocl_4", "org_4", expires), epoch, c.generation())
+			assert.Equal(t, len(tc.dropped), tc.evict(c))
+			for i := 1; i <= 4; i++ {
+				_, ok := c.get(keyOf(i), epoch)
+				assert.Equal(t, !slices.Contains(tc.dropped, i), ok, "entry %d", i)
+			}
+		})
+	}
+}
+
+// TestCacheDegradedServesOnlyRecentEntries: while invalidations cannot be
+// received an entry is served for DegradedCacheTTL after it was cached, not
+// for CacheTTL; a non-positive DegradedCacheTTL serves nothing.
+func TestCacheDegradedServesOnlyRecentEntries(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		degradedTTL time.Duration
+		age         time.Duration
+		served      bool
+	}{
+		"younger than the degraded TTL": {5 * time.Second, 4 * time.Second, true},
+		"as old as the degraded TTL":    {5 * time.Second, 5 * time.Second, false},
+		"older":                         {5 * time.Second, 20 * time.Second, false},
+		"negative degraded TTL":         {-1, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCache(time.Minute, tc.degradedTTL, 10)
+			c.put(keyOf(1), entryOf("ogr_1", "ocl_1", "org_1", epoch.Add(time.Minute)), epoch, c.generation())
+			c.setDegraded(true)
+			_, ok := c.get(keyOf(1), epoch.Add(tc.age))
+			assert.Equal(t, tc.served, ok)
+		})
+	}
+}
+
+func TestCacheClearCountsAsAnInvalidation(t *testing.T) {
+	t.Parallel()
+	c := newCache(time.Minute, time.Second, 10)
+	gen := c.generation()
+	c.put(keyOf(1), entryOf("ogr_1", "ocl_1", "org_1", epoch.Add(time.Minute)), epoch, gen)
+	c.clear()
+	assert.Empty(t, c.entries)
+	c.put(keyOf(2), entryOf("ogr_1", "ocl_1", "org_1", epoch.Add(time.Minute)), epoch, gen)
+	assert.Empty(t, c.entries, "a lookup that started before the clear is not cached")
 }
 
 // TestCacheDisabledReadsThrough: with the cache off every call sees the

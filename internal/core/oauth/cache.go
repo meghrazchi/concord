@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"crypto/sha256"
 	"sync"
 	"time"
 
@@ -9,30 +10,42 @@ import (
 
 // cache keeps recently authenticated access tokens so a busy MCP session
 // does not read the database on every tool call. Entries live at most
-// CacheTTL and never past their token. Revocations through this process
-// drop entries at once; revocations on another replica take effect within
-// CacheTTL (documented in docs/MCP_AND_TOOLS.md).
+// CacheTTL and never past their token. A revocation, a grant or client
+// ending, or an organization suspension evicts the entries here at once and,
+// through the invalidation bus, on every other replica (invalidation.go).
+//
+// While the invalidation subscription is down (setDegraded) entries are
+// served for at most degradedTTL after they were cached (never, when it is
+// not positive), because an invalidation published meanwhile cannot reach
+// this replica.
 //
 // A lookup that started before an invalidation must not repopulate the
 // cache with what it read: put is ignored when the generation moved since
 // the caller's generation() read.
 type cache struct {
-	ttl  time.Duration
-	size int
+	ttl         time.Duration
+	degradedTTL time.Duration
+	size        int
 
-	mu      sync.Mutex
-	gen     uint64
-	entries map[string]cacheEntry
+	mu       sync.Mutex
+	gen      uint64
+	degraded bool
+	entries  map[cacheKey]cacheEntry
 }
+
+// cacheKey is the keyed digest of a presented access token (Service.cacheKey).
+type cacheKey [sha256.Size]byte
 
 type cacheEntry struct {
-	p        model.Principal
-	resource string
-	expires  time.Time
+	principal model.Principal
+	clientID  model.OAuthClientID
+	resource  string
+	cachedAt  time.Time
+	expires   time.Time
 }
 
-func newCache(ttl time.Duration, size int) *cache {
-	return &cache{ttl: ttl, size: size, entries: make(map[string]cacheEntry)}
+func newCache(ttl, degradedTTL time.Duration, size int) *cache {
+	return &cache{ttl: ttl, degradedTTL: degradedTTL, size: size, entries: make(map[cacheKey]cacheEntry)}
 }
 
 func (c *cache) enabled() bool { return c.ttl > 0 && c.size > 0 }
@@ -43,24 +56,24 @@ func (c *cache) generation() uint64 {
 	return c.gen
 }
 
-func (c *cache) get(hash []byte, now time.Time) (model.Principal, string, bool) {
+func (c *cache) get(key cacheKey, now time.Time) (cacheEntry, bool) {
 	if !c.enabled() {
-		return model.Principal{}, "", false
+		return cacheEntry{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[string(hash)]
+	e, ok := c.entries[key]
 	if !ok {
-		return model.Principal{}, "", false
+		return cacheEntry{}, false
 	}
-	if !now.Before(e.expires) {
-		delete(c.entries, string(hash))
-		return model.Principal{}, "", false
+	if !now.Before(e.expires) || (c.degraded && !now.Before(e.cachedAt.Add(c.degradedTTL))) {
+		delete(c.entries, key)
+		return cacheEntry{}, false
 	}
-	return e.p, e.resource, true
+	return e, true
 }
 
-func (c *cache) put(hash []byte, principal model.Principal, resource string, now, expires time.Time, gen uint64) {
+func (c *cache) put(key cacheKey, entry cacheEntry, now time.Time, gen uint64) {
 	if !c.enabled() {
 		return
 	}
@@ -75,7 +88,7 @@ func (c *cache) put(hash []byte, principal model.Principal, resource string, now
 	if len(c.entries) >= c.size {
 		return
 	}
-	c.entries[string(hash)] = cacheEntry{p: principal, resource: resource, expires: expires}
+	c.entries[key] = entry
 }
 
 // evict drops expired entries and, if the cache is still full, half of the
@@ -100,23 +113,62 @@ func (c *cache) evict(now time.Time) {
 	}
 }
 
-func (c *cache) invalidateHash(hash []byte) {
+func (c *cache) invalidateKey(key cacheKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	delete(c.entries, string(hash))
+	delete(c.entries, key)
 }
 
-func (c *cache) invalidateGrant(id model.OAuthGrantID) {
-	if id == "" {
-		return
+// invalidateGrant drops every entry of a grant and returns how many.
+func (c *cache) invalidateGrant(id model.OAuthGrantID) int {
+	return c.invalidateWhere(id != "", func(e cacheEntry) bool { return e.principal.GrantID == id })
+}
+
+// invalidateClient drops every entry issued to a client and returns how many.
+func (c *cache) invalidateClient(id model.OAuthClientID) int {
+	return c.invalidateWhere(id != "", func(e cacheEntry) bool { return e.clientID == id })
+}
+
+// invalidateOrg drops every entry acting in an organization and returns how
+// many.
+func (c *cache) invalidateOrg(id model.OrgID) int {
+	return c.invalidateWhere(id != "", func(e cacheEntry) bool { return e.principal.OrgID == id })
+}
+
+// invalidateWhere counts as an invalidation even when nothing matches, so a
+// lookup that raced it is not cached. A scan is fine: the cache is bounded
+// and invalidations are rare.
+func (c *cache) invalidateWhere(named bool, matches func(cacheEntry) bool) int {
+	if !named {
+		return 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
+	dropped := 0
 	for k := range c.entries {
-		if c.entries[k].p.GrantID == id {
+		if matches(c.entries[k]) {
 			delete(c.entries, k)
+			dropped++
 		}
 	}
+	return dropped
+}
+
+// clear removes every entry and counts as an invalidation. It is used when
+// invalidations may have been missed.
+func (c *cache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	clear(c.entries)
+}
+
+// setDegraded switches between the normal TTL and the short one used while
+// invalidations cannot be received.
+func (c *cache) setDegraded(degraded bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.degraded = degraded
 }

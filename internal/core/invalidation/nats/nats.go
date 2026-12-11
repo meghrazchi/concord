@@ -1,6 +1,7 @@
-// Package nats is the NATS ports.CredentialInvalidationBus
-// (CONCORD_INVALIDATION_DRIVER=nats): invalidations travel as JSON on the
-// core NATS subject Subject, which carries opaque IDs only. It uses core NATS
+// Package nats is the NATS ports.CredentialInvalidationBus and
+// ports.OAuthInvalidationBus (CONCORD_INVALIDATION_DRIVER=nats):
+// invalidations travel as JSON on the core NATS subjects Subject and
+// OAuthSubject, which carry opaque IDs only. It uses core NATS
 // (no JetStream): a message is delivered to the replicas connected at that
 // moment, and anything missed is covered by the cache TTL and by the
 // subscriber dropping its cache when the subscription comes back (Subscribe
@@ -27,6 +28,11 @@ const Name = "nats"
 
 // Subject is the core NATS subject of credential cache invalidations.
 const Subject = "core.credential.invalidate"
+
+// OAuthSubject is the core NATS subject of OAuth access token invalidations.
+// It is separate from Subject so that replicas of a release that predates it,
+// which do not subscribe to it, never receive a message they cannot read.
+const OAuthSubject = "core.oauth.invalidate"
 
 // Defaults of Config.
 const (
@@ -69,26 +75,56 @@ func New(conn *natsgo.Conn, cfg Config) (*Bus, error) {
 	return &Bus{nc: conn, cfg: cfg.withDefaults()}, nil
 }
 
-// wire is the message body: opaque identifiers only.
-type wire struct {
+// codec is how one kind of invalidation travels: its subject, its checks
+// and its JSON body (opaque identifiers only).
+type codec[M any] struct {
+	subject  string
+	validate func(M) error
+	encode   func(M) any
+	// decode turns a body into a message; a body it cannot read yields the
+	// zero message, which fails validate, so the handler counts and logs it.
+	decode func([]byte) M
+}
+
+// credentialWire is the body of a credential invalidation.
+type credentialWire struct {
 	OrgID        string `json:"org_id"`
 	CredentialID string `json:"credential_id,omitempty"`
+}
+
+var credentialCodec = codec[model.CredentialInvalidation]{
+	subject:  Subject,
+	validate: model.CredentialInvalidation.Validate,
+	encode: func(inv model.CredentialInvalidation) any {
+		return credentialWire{OrgID: string(inv.OrgID), CredentialID: string(inv.CredentialID)}
+	},
+	decode: func(data []byte) model.CredentialInvalidation {
+		var body credentialWire
+		if json.Unmarshal(data, &body) != nil {
+			return model.CredentialInvalidation{}
+		}
+		return model.CredentialInvalidation{OrgID: model.OrgID(body.OrgID), CredentialID: model.CredentialID(body.CredentialID)}
+	},
 }
 
 // Publish implements ports.CredentialInvalidationBus. It returns once the
 // server has the message; any failure is model.ErrUnavailable.
 func (b *Bus) Publish(ctx context.Context, inv model.CredentialInvalidation) error {
-	if err := inv.Validate(); err != nil {
+	return publish(ctx, b, credentialCodec, inv)
+}
+
+func publish[M any](ctx context.Context, bus *Bus, c codec[M], msg M) error {
+	if err := c.validate(msg); err != nil {
 		return fmt.Errorf("invalidation/nats: %w", err)
 	}
-	body, err := json.Marshal(wire{OrgID: string(inv.OrgID), CredentialID: string(inv.CredentialID)})
+	body, err := json.Marshal(c.encode(msg))
 	if err != nil {
 		return fmt.Errorf("invalidation/nats: encode: %w", err)
 	}
-	if err := b.nc.Publish(Subject, body); err != nil {
+	if err := bus.nc.Publish(c.subject, body); err != nil {
 		return fmt.Errorf("invalidation/nats: publish: %w", model.ErrUnavailable)
 	}
-	if err := b.nc.FlushTimeout(flushBudget(ctx, b.cfg.FlushTimeout)); err != nil {
+	if err := bus.nc.FlushTimeout(flushBudget(ctx, bus.cfg.FlushTimeout)); err != nil {
 		return fmt.Errorf("invalidation/nats: flush: %w", model.ErrUnavailable)
 	}
 	return nil
@@ -108,24 +144,19 @@ func flushBudget(ctx context.Context, limit time.Duration) time.Duration {
 // disconnect, reconnect and dropped message through onHealth (false, then
 // true once the subscription is live again).
 func (b *Bus) Subscribe(ctx context.Context, handle func(model.CredentialInvalidation), onHealth func(bool)) (io.Closer, error) {
-	sub, err := b.nc.Subscribe(Subject, func(msg *natsgo.Msg) {
-		var body wire
-		if err := json.Unmarshal(msg.Data, &body); err != nil {
-			// The zero invalidation fails validation, so the handler counts
-			// and logs the malformed message.
-			handle(model.CredentialInvalidation{})
-			return
-		}
-		handle(model.CredentialInvalidation{OrgID: model.OrgID(body.OrgID), CredentialID: model.CredentialID(body.CredentialID)})
-	})
+	return subscribe(ctx, b, credentialCodec, handle, onHealth)
+}
+
+func subscribe[M any](ctx context.Context, bus *Bus, c codec[M], handle func(M), onHealth func(bool)) (io.Closer, error) {
+	sub, err := bus.nc.Subscribe(c.subject, func(msg *natsgo.Msg) { handle(c.decode(msg.Data)) })
 	if err != nil {
 		return nil, fmt.Errorf("invalidation/nats: subscribe: %w", model.ErrUnavailable)
 	}
-	if err := b.nc.FlushTimeout(flushBudget(ctx, b.cfg.FlushTimeout)); err != nil {
+	if err := bus.nc.FlushTimeout(flushBudget(ctx, bus.cfg.FlushTimeout)); err != nil {
 		return nil, errors.Join(fmt.Errorf("invalidation/nats: confirming the subscription: %w", model.ErrUnavailable), sub.Unsubscribe())
 	}
-	w := &watcher{bus: b, sub: sub, onHealth: onHealth, stop: make(chan struct{}), healthy: true}
-	w.reconnects = b.nc.Stats().Reconnects
+	w := &watcher{bus: bus, sub: sub, onHealth: onHealth, stop: make(chan struct{}), healthy: true}
+	w.reconnects = bus.nc.Stats().Reconnects
 	onHealth(true)
 	w.wg.Go(w.run)
 	return w, nil
