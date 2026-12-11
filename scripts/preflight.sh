@@ -200,7 +200,7 @@ fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi
-if touches '^deploy/(charts|gitops|policies|observability|infra)/|^deploy/kumomta/egress-inventory\.json$|^scripts/(helm-lint\.sh|check-(endpoints|alertmanager|chart-pins|sso-access)\.sh|endpoint-allowlist\.txt|hooks/tool\.sh)$'; then
+if touches '^deploy/(charts|gitops|policies|observability|infra)/|^deploy/kumomta/egress-inventory\.json$|^scripts/(helm-lint\.sh|check-(endpoints|alertmanager|chart-pins|sso-access|image-policy-identity)\.sh|endpoint-allowlist\.txt|hooks/tool\.sh)$'; then
   # Every chart and every environment as Argo CD renders it: kubeconform,
   # kyverno admission policies, cross-chart settings, in-cluster addresses
   # and Alertmanager routing.

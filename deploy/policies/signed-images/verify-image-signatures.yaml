@@ -1,0 +1,45 @@
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: Verify Concord image signatures
+    policies.kyverno.io/category: Supply Chain
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Every Concord image (the ko-built `cmd/*` images in this repository's
+      GHCR namespace) must carry a keyless cosign signature made by this
+      repository's release workflow (release.yml) through GitHub's OIDC
+      issuer. Anything unsigned, signed by another workflow or repository,
+      or whose signature cannot be checked is rejected (fail closed). Applied
+      in staging and prod only (ADR-018, docs/DEPLOYMENT.md, "Supply chain").
+      The issuer and subject must equal the defaults of
+      scripts/verify-images.sh; scripts/check-image-policy-identity.sh
+      guards that.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: concord-namespaces
+      expression: "object.metadata.namespace == 'concord'"
+  matchImageReferences:
+    - glob: "ghcr.io/meghrazchi/concord/github.com/meghrazchi/concord/cmd/*"
+  attestors:
+    - name: releaseworkflow
+      cosign:
+        keyless:
+          identities:
+            - issuer: "https://token.actions.githubusercontent.com"
+              subjectRegExp: '^https://github.com/meghrazchi/concord/\.github/workflows/release\.yml@.*$'
+  validations:
+    - message: "Concord images must be signed by the release workflow (cosign keyless)."
+      expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.releaseworkflow])).all(count, count > 0)

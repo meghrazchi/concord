@@ -61,7 +61,11 @@ spec:
     kustomize: {}
     {{- else }}
     directory:
-      exclude: {{ $m.exclude | quote }}
+      {{- with $m.exclude }}
+      exclude: {{ . | quote }}
+      {{- else }}
+      recurse: false
+      {{- end }}
     {{- end }}
   destination:
     server: {{ $root.Values.destinationServer | quote }}
