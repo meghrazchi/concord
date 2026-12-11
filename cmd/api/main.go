@@ -27,6 +27,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
 	"github.com/meghrazchi/concord/internal/tools"
 	"github.com/meghrazchi/concord/internal/tools/toolsrest"
 )
@@ -227,7 +228,7 @@ func setup(cfg apiConfig) service.Setup {
 		if err != nil {
 			return nil, config.Invalid("TRUSTED_PROXIES", "must be a comma-separated list of IP addresses or CIDR prefixes")
 		}
-		core := tools.NewCore(&http.Client{Timeout: coreTimeout}, cfg.CoreURL)
+		core := tools.NewCore(workload.Wrap(&http.Client{Timeout: coreTimeout}, cfg.WorkloadTokenFile), cfg.CoreURL)
 		reg, err := tools.NewDefaultRegistry(core)
 		if err != nil {
 			return nil, err
@@ -242,6 +243,7 @@ func setup(cfg apiConfig) service.Setup {
 		}, deps.Logger)
 		api, err := httpapi.New(httpapi.Options{
 			CoreURL: cfg.CoreURL, Logger: deps.Logger,
+			HTTPClient:   workload.Wrap(&http.Client{Timeout: coreTimeout}, cfg.WorkloadTokenFile),
 			Extra:        map[string]http.Handler{httpapi.ToolsPrefix: toolsHandler},
 			ConsoleToken: cfg.ConsoleToken, ConsoleOrigin: cfg.ConsoleOrigin, OAuth: cfg.OAuthEnabled,
 			TrustedProxies: proxies, Webmail: cfg.webmailOptions(deps),

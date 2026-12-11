@@ -15,6 +15,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/mailq"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
 )
 
 // instrumentation is the OpenTelemetry scope of the worker.
@@ -58,7 +59,7 @@ func bearer(token string) connect.UnaryInterceptorFunc {
 // service token.
 func NewCoreClient(cfg *Config, opts ...connect.ClientOption) DeliveryClient {
 	opts = append(opts, connect.WithInterceptors(bearer(cfg.WorkerToken)))
-	return corev1connect.NewDeliveryServiceClient(NewCoreHTTPClient(cfg.CoreURL), cfg.CoreURL, opts...)
+	return corev1connect.NewDeliveryServiceClient(workload.Wrap(NewCoreHTTPClient(cfg.CoreURL), cfg.WorkloadTokenFile), cfg.CoreURL, opts...)
 }
 
 // Setup returns the service.Setup hook of concord-worker: it connects to
