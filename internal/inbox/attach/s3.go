@@ -125,3 +125,68 @@ func (s *S3) Put(ctx context.Context, object Object) (Ref, error) {
 	}
 	return Ref{URL: req.URL, ExpiresAt: now.Add(URLTTL)}, nil
 }
+
+// OrganizationPrefix is the key prefix of every attachment of an
+// organization ("inbound/<org_id>/"), or ErrInvalid for a malformed ID.
+func OrganizationPrefix(orgID string) (string, error) {
+	if !orgRE.MatchString(orgID) {
+		return "", ErrInvalid
+	}
+	return "inbound/" + orgID + "/", nil
+}
+
+// DeleteOrganization removes every attachment of the organization, a page of
+// the listing at a time. It is idempotent: an organization with no
+// attachments succeeds, and a rerun after a failure removes the rest.
+func (s *S3) DeleteOrganization(ctx context.Context, orgID string) error {
+	prefix, err := OrganizationPrefix(orgID)
+	if err != nil {
+		return err
+	}
+	return DeletePrefix(ctx, s.client, s.cfg, prefix)
+}
+
+// DeletePrefix deletes every object of cfg.Bucket whose key starts with
+// prefix: it lists a page, deletes its objects one by one (each request
+// bounded by cfg.Timeout) and continues until the listing ends. The error
+// never names the bucket, the prefix or the endpoint. The exports store
+// shares it.
+func DeletePrefix(ctx context.Context, client *s3.Client, cfg S3Config, prefix string) error {
+	var token *string
+	for {
+		page, err := listPage(ctx, client, cfg, prefix, token)
+		if err != nil {
+			return err
+		}
+		for _, object := range page.Contents {
+			if err := deleteObject(ctx, client, cfg, aws.ToString(object.Key)); err != nil {
+				return err
+			}
+		}
+		if !aws.ToBool(page.IsTruncated) || page.NextContinuationToken == nil {
+			return nil
+		}
+		token = page.NextContinuationToken
+	}
+}
+
+func listPage(ctx context.Context, client *s3.Client, cfg S3Config, prefix string, token *string) (*s3.ListObjectsV2Output, error) {
+	listCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	page, err := client.ListObjectsV2(listCtx, &s3.ListObjectsV2Input{
+		Bucket: aws.String(cfg.Bucket), Prefix: aws.String(prefix), ContinuationToken: token,
+	})
+	if err != nil {
+		return nil, errors.New("attach: listing the organization's objects failed")
+	}
+	return page, nil
+}
+
+func deleteObject(ctx context.Context, client *s3.Client, cfg S3Config, key string) error {
+	deleteCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	if _, err := client.DeleteObject(deleteCtx, &s3.DeleteObjectInput{Bucket: aws.String(cfg.Bucket), Key: aws.String(key)}); err != nil {
+		return errors.New("attach: deleting an object failed")
+	}
+	return nil
+}

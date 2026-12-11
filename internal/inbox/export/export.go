@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -71,6 +72,15 @@ func Key(orgID, requestID string) (string, error) {
 	return "exports/" + orgID + "/" + requestID + ".mbox", nil
 }
 
+// OrganizationPrefix is the key prefix of every export of an organization
+// ("exports/<org_id>/"), or ErrInvalid for a malformed ID.
+func OrganizationPrefix(orgID string) (string, error) {
+	if !orgRE.MatchString(orgID) {
+		return "", ErrInvalid
+	}
+	return "exports/" + orgID + "/", nil
+}
+
 // None is the store of DriverNone.
 type None struct{}
 
@@ -81,6 +91,10 @@ func (None) Put(context.Context, string, string, io.ReadSeeker, int64) (Link, er
 
 // Delete implements Store; there is nothing to delete.
 func (None) Delete(context.Context, string, string) error { return nil }
+
+// DeleteOrganization implements the cleanup of a purged organization; there
+// is nothing to delete.
+func (None) DeleteOrganization(context.Context, string) error { return nil }
 
 // Memory is an in-memory Store for tests.
 type Memory struct {
@@ -133,6 +147,26 @@ func (m *Memory) Delete(_ context.Context, orgID, requestID string) error {
 		return m.DeleteErr
 	}
 	delete(m.objects, key)
+	return nil
+}
+
+// DeleteOrganization removes every stored file of the organization. DeleteErr,
+// when set, fails it.
+func (m *Memory) DeleteOrganization(_ context.Context, orgID string) error {
+	prefix, err := OrganizationPrefix(orgID)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.DeleteErr != nil {
+		return m.DeleteErr
+	}
+	for key := range m.objects {
+		if strings.HasPrefix(key, prefix) {
+			delete(m.objects, key)
+		}
+	}
 	return nil
 }
 

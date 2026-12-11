@@ -144,11 +144,37 @@ func TestConfigRoleRequiresOnlyItsSettings(t *testing.T) {
 
 	reconcileOnly := without(inbox.RoleReconcile, "CONCORD_INBOX_HOOK_SECRET", "CONCORD_CLAMD_ADDR")
 	reconcileOnly["CONCORD_INBOX_REPORT_DOMAINS"] = "concord.example"
-	reconcileOnly["CONCORD_INBOX_ATTACHMENTS"] = "s3"
 	cfg, err = load(reconcileOnly)
 	require.NoError(t, err)
 	assert.False(t, cfg.Hooks())
 	assert.True(t, cfg.Reconciles())
+
+	// The reconciler deletes a purged organization's attachments and exports,
+	// so when it is told they are in s3 it needs the buckets.
+	for name, env := range map[string]map[string]string{
+		"attachments": {"CONCORD_INBOX_ATTACHMENTS": "s3"},
+		"exports":     {"CONCORD_INBOX_EXPORTS": "s3"},
+	} {
+		withStore := without(inbox.RoleReconcile)
+		for k, v := range env {
+			withStore[k] = v
+		}
+		_, err = load(withStore)
+		require.ErrorContains(t, err, "BUCKET", name)
+	}
+	withBuckets := without(inbox.RoleReconcile)
+	withBuckets["CONCORD_INBOX_ATTACHMENTS"], withBuckets["CONCORD_INBOX_S3_BUCKET"] = "s3", "inbound"
+	withBuckets["CONCORD_INBOX_EXPORTS"], withBuckets["CONCORD_INBOX_EXPORT_S3_BUCKET"] = "s3", "exports"
+	_, err = load(withBuckets)
+	require.NoError(t, err)
+	withBuckets["CONCORD_INBOX_S3_ENDPOINT"] = "not a url"
+	_, err = load(withBuckets)
+	require.ErrorContains(t, err, "CONCORD_INBOX_S3_ENDPOINT")
+	withBuckets["CONCORD_INBOX_S3_ENDPOINT"] = ""
+	withBuckets["CONCORD_INBOX_ATTACHMENTS"], withBuckets["CONCORD_INBOX_EXPORTS"] = "ftp", "ftp"
+	_, err = load(withBuckets)
+	require.ErrorContains(t, err, "CONCORD_INBOX_ATTACHMENTS")
+	require.ErrorContains(t, err, "CONCORD_INBOX_EXPORTS")
 
 	_, err = load(without(inbox.RoleHook, "CONCORD_INBOX_HOOK_SECRET"))
 	require.ErrorContains(t, err, "CONCORD_INBOX_HOOK_SECRET")

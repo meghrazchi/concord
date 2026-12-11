@@ -222,6 +222,7 @@ func (c *Config) Validate() error {
 	}
 	if c.Reconciles() {
 		errs = append(errs, c.validateStalwart()...)
+		errs = append(errs, c.validateCleanupStores()...)
 		if c.Lifecycle {
 			errs = append(errs, c.validateLifecycle()...)
 		}
@@ -258,22 +259,47 @@ func (c *Config) validateLifecycle() []error {
 	if c.StalwartMasterUser == "" || c.StalwartMasterSecret == "" {
 		errs = append(errs, config.Invalid("STALWART_MASTER_USER", "and STALWART_MASTER_SECRET must be set when CONCORD_INBOX_LIFECYCLE is true"))
 	}
+	if c.Exports == export.DriverS3 && c.Env == config.EnvProd && internalEndpoint(c.S3Endpoint) {
+		// The download link is signed for this endpoint and opened by the
+		// person who asked for the export.
+		errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT",
+			"must be reachable from the internet in prod: export download links are signed for it"))
+	}
+	return errs
+}
+
+// validateCleanupStores checks the object stores the reconciler role deletes
+// a purged organization's files from (attachments and exports): the drivers
+// named, a bucket for each s3 one, and the endpoint's form. The role needs
+// the same settings as the roles that write the files, or their files would
+// stay.
+func (c *Config) validateCleanupStores() []error {
+	var errs []error
 	switch c.Exports {
 	case export.DriverNone:
 	case export.DriverS3:
 		if c.ExportS3Bucket == "" {
 			errs = append(errs, config.Invalid("INBOX_EXPORT_S3_BUCKET", "must be set when CONCORD_INBOX_EXPORTS is s3"))
 		}
-		if c.S3Endpoint != "" && !httpURL(c.S3Endpoint) {
-			errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT", "must be an http(s) URL"))
-		} else if c.Env == config.EnvProd && internalEndpoint(c.S3Endpoint) {
-			// The download link is signed for this endpoint and opened by the
-			// person who asked for the export.
-			errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT",
-				"must be reachable from the internet in prod: export download links are signed for it"))
-		}
 	default:
 		errs = append(errs, config.Invalid("INBOX_EXPORTS", "must be none or s3"))
+	}
+	// A role that also runs the hook validates the attachments there.
+	attachmentsHere := !c.Hooks()
+	if attachmentsHere {
+		switch c.Attachments {
+		case attach.DriverNone:
+		case attach.DriverS3:
+			if c.S3Bucket == "" {
+				errs = append(errs, config.Invalid("INBOX_S3_BUCKET", "must be set when CONCORD_INBOX_ATTACHMENTS is s3"))
+			}
+		default:
+			errs = append(errs, config.Invalid("INBOX_ATTACHMENTS", "must be none or s3"))
+		}
+	}
+	usesS3 := c.Exports == export.DriverS3 || (attachmentsHere && c.Attachments == attach.DriverS3)
+	if usesS3 && c.S3Endpoint != "" && !httpURL(c.S3Endpoint) {
+		errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT", "must be an http(s) URL"))
 	}
 	return errs
 }

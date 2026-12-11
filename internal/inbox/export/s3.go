@@ -3,6 +3,7 @@ package export
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -57,6 +58,19 @@ func (s *S3) Put(ctx context.Context, orgID, requestID string, file io.ReadSeeke
 		return Link{}, errors.New("export: signing the download URL failed")
 	}
 	return Link{URL: signed.URL, ExpiresAt: issued.Add(LinkTTL)}, nil
+}
+
+// DeleteOrganization removes every export file of the organization, whether
+// or not its link expired (the organization is purged). It is idempotent.
+func (s *S3) DeleteOrganization(ctx context.Context, orgID string) error {
+	prefix, err := OrganizationPrefix(orgID)
+	if err != nil {
+		return err
+	}
+	if err := attach.DeletePrefix(ctx, s.client, s.cfg, prefix); err != nil {
+		return fmt.Errorf("export: deleting the organization's exports: %w", err)
+	}
+	return nil
 }
 
 // Delete implements Store. S3 deletes of a missing key succeed.

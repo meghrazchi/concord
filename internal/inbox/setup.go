@@ -21,6 +21,7 @@ import (
 	"github.com/meghrazchi/concord/internal/inbox/mailread/jmap"
 	"github.com/meghrazchi/concord/internal/inbox/mailstore"
 	"github.com/meghrazchi/concord/internal/inbox/mailstore/stalwart"
+	"github.com/meghrazchi/concord/internal/inbox/orgcleanup"
 	"github.com/meghrazchi/concord/internal/inbox/reconcile"
 	"github.com/meghrazchi/concord/internal/inbox/reports"
 	"github.com/meghrazchi/concord/internal/inbox/route"
@@ -131,6 +132,10 @@ type Parts struct {
 	// Lifecycle runs the retention purge, erase requests and exports; nil
 	// unless the reconcile role has CONCORD_INBOX_LIFECYCLE on.
 	Lifecycle *lifecycle.Worker
+	// OrgCleanup removes what is kept about organizations the core purged
+	// (search documents, attachments, exports); nil unless the role
+	// reconciles.
+	OrgCleanup *orgcleanup.Worker
 	// Scanner is the clamd client.
 	Scanner *clamav.Client
 	// Indexing feeds the search index with delivered messages; nil when
@@ -207,12 +212,48 @@ func buildReconcileParts(ctx context.Context, cfg *Config, clients Clients, stor
 		return fmt.Errorf("inbox: %w", err)
 	}
 	parts.Reconciler = reconciler
+	if parts.OrgCleanup, err = newOrgCleanup(ctx, cfg, clients, index, deps); err != nil {
+		return err
+	}
 	if cfg.Lifecycle {
 		if parts.Lifecycle, err = newLifecycle(ctx, cfg, clients, index, deps); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// newOrgCleanup builds the worker that removes the data of purged
+// organizations: search documents, and the files of the attachment and export
+// stores that are in s3. It opens no connection.
+func newOrgCleanup(ctx context.Context, cfg *Config, clients Clients, index search.MailIndex, deps service.Deps) (*orgcleanup.Worker, error) {
+	options := orgcleanup.Options{Sync: clients.Sync, Logger: deps.Logger, Meter: deps.Telemetry.Meter(instrumentation)}
+	if index != nil {
+		options.Search = index
+	}
+	if cfg.Attachments == attach.DriverS3 {
+		store, err := attach.NewS3(ctx, attach.S3Config{
+			Endpoint: cfg.S3Endpoint, Region: cfg.S3Region, Bucket: cfg.S3Bucket, PathStyle: cfg.S3PathStyle,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_INBOX_ATTACHMENTS: %w", err)
+		}
+		options.Attachments = store
+	}
+	if cfg.Exports == export.DriverS3 {
+		store, err := export.NewS3(ctx, attach.S3Config{
+			Endpoint: cfg.S3Endpoint, Region: cfg.S3Region, Bucket: cfg.ExportS3Bucket, PathStyle: cfg.S3PathStyle,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_INBOX_EXPORTS: %w", err)
+		}
+		options.Exports = store
+	}
+	worker, err := orgcleanup.New(options)
+	if err != nil {
+		return nil, fmt.Errorf("inbox: %w", err)
+	}
+	return worker, nil
 }
 
 // newLifecycle builds the mailbox lifecycle worker: it reads and destroys
@@ -294,6 +335,9 @@ func startLoops(ctx context.Context, deps service.Deps, parts Parts) {
 	loops := []func(context.Context){}
 	if parts.Reconciler != nil {
 		loops = append(loops, parts.Reconciler.Run)
+	}
+	if parts.OrgCleanup != nil {
+		loops = append(loops, parts.OrgCleanup.Run)
 	}
 	if parts.Lifecycle != nil {
 		loops = append(loops, parts.Lifecycle.Run)
