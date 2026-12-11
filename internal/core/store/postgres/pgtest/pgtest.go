@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,13 @@ import (
 
 // Image is the PostgreSQL image of the integration tests.
 const Image = "postgres:18-alpine"
+
+// MaxConnections is the test server's max_connections. The image default
+// (100) is below what the integration suites hold at once: the app,
+// identity and OAuth pools allow 40 connections each, and the contract
+// tests race 32 goroutines per store, so a busy run failed with SQLSTATE
+// 53300 (too many connections) instead of the error under test.
+const MaxConnections = 400
 
 // Role passwords of the disposable server (never used outside tests).
 //
@@ -54,6 +62,7 @@ func Start(ctx context.Context, migrate MigrateFunc) (*Server, error) {
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword(superPassword),
 		tcpostgres.BasicWaitStrategies(),
+		testcontainers.WithCmdArgs("-c", "max_connections="+strconv.Itoa(MaxConnections)),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("pgtest: start container: %w", err)
