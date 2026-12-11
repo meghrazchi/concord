@@ -734,14 +734,23 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens
 	}
+	keyZone, dkZone, err := buildKeyZone(cfg, drivers, log)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	domCfg.DelegatedZone = dkZone
 	stores := drivers.Stores
-	doms, err = domain.New(domain.Deps{
+	deps := domain.Deps{
 		Credentials: creds, Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.
 		Events: events, Meter: drivers.Meter,
-	})
+	}
+	if keyZone != nil {
+		deps.KeyZone = keyZone // never a typed nil: domain.New checks the interface
+	}
+	doms, err = domain.New(deps)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("app: domains: %w", err)
 	}

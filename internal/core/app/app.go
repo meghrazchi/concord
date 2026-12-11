@@ -329,6 +329,22 @@ type Config struct {
 	// also needs CONCORD_KEYS_DRIVER (credentials are sealed). The core then
 	// calls the providers' APIs over HTTPS (egress).
 	DNSProviders string `env:"DNS_PROVIDERS" envDefault:"cloudflare,hetzner"`
+	// DNSDKIMZone turns on CNAME-delegated DKIM (CONCORD_DNS_DKIM_ZONE, for
+	// example _dk.concord.example): new domains publish CNAMEs into it, and
+	// the core publishes and rotates their keys there. The zone must be
+	// hosted at one of CONCORD_DNS_PROVIDERS, and DNSControl must not manage
+	// it (deploy/dns). Empty keeps every domain on direct TXT keys.
+	DNSDKIMZone string `env:"DNS_DKIM_ZONE"`
+	// DNSDKIMProvider is the provider driver that hosts the platform zone
+	// (CONCORD_DNS_DKIM_PROVIDER, one of CONCORD_DNS_PROVIDERS).
+	DNSDKIMProvider string `env:"DNS_DKIM_PROVIDER"`
+	// DNSDKIMProviderZone is the provider zone that holds DNSDKIMZone
+	// (CONCORD_DNS_DKIM_PROVIDER_ZONE); empty uses the registrable domain.
+	DNSDKIMProviderZone string `env:"DNS_DKIM_PROVIDER_ZONE"`
+	// DNSDKIMCredentials are the provider credentials of the platform zone,
+	// a JSON object like {"api_token":"..."} (CONCORD_DNS_DKIM_CREDENTIALS,
+	// a secret, never logged). Write access to the one zone only.
+	DNSDKIMCredentials string `env:"DNS_DKIM_CREDENTIALS"`
 	// DNSProviderTimeout bounds one request's DNS provider calls
 	// (CONCORD_DNS_PROVIDER_TIMEOUT, 1s-25s, default 20s).
 	DNSProviderTimeout time.Duration `env:"DNS_PROVIDER_TIMEOUT" envDefault:"20s"`
@@ -845,6 +861,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateBodyPurge()...)
 	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)
+	errs = append(errs, c.validateDKIMZone()...)
 	errs = append(errs, c.validateEdge()...)
 	errs = append(errs, c.validateReputation()...)
 	errs = append(errs, c.validateContent()...)
