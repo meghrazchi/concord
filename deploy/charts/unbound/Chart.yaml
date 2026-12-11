@@ -1,0 +1,8 @@
+apiVersion: v2
+name: unbound
+description: "Unbound, the validating DNSSEC resolver of the platform: MX, TLSA and DNSBL lookups of the Mail Core and KumoMTA (docs/DNS.md section 9)"
+type: application
+version: 0.1.0
+# The release of the pinned image (klutchell/unbound, a minimal build of
+# NLnet Labs' Unbound).
+appVersion: "1.26.3"
