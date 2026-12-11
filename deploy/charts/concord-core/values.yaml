@@ -181,6 +181,20 @@ env:
   # CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.example.com
   # CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.example.com
   CONCORD_DNS_PROVIDERS: cloudflare,hetzner
+  # CNAME-delegated DKIM (docs/DNS.md "CNAME-delegated DKIM"): new domains
+  # publish their DKIM CNAMEs into this zone once, and the core publishes and
+  # rotates the keys there. The zone is hosted at one of the providers above
+  # and ignored by DNSControl (deploy/dns/dnsconfig.js). Opt-in: set all
+  # three, and add CONCORD_DNS_DKIM_CREDENTIALS (a JSON object of the
+  # provider's credential fields, write access to that zone only, a secret
+  # from OpenBao) to externalSecrets and secretEnv below, in the same pull
+  # request. Staging uses _dk.staging.concord.example.
+  # CONCORD_DNS_DKIM_ZONE: _dk.concord.example
+  # CONCORD_DNS_DKIM_PROVIDER: cloudflare
+  # CONCORD_DNS_DKIM_PROVIDER_ZONE: concord.example
+  # CONCORD_DNS_DKIM_CREDENTIALS:
+  #   secretName: concord-core-dns
+  #   key: dkim_credentials
   # CONCORD_DNS_PROVIDER_TIMEOUT: 20s
   # CONCORD_DNS_RECONCILE: "true"
   # CONCORD_DNS_RECONCILE_POLL_INTERVAL: 30s

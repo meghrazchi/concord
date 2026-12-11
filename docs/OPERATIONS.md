@@ -109,6 +109,7 @@ Each runbook has the same sections: symptoms, impact, immediate mitigation, diag
 | `smtp-submission.md` | `ConcordSMTPSubmissionBurn`, `ConcordProbeSMTPFailing`, `ConcordSMTPProxyHeadersRejected`, `ConcordSMTPProxyHeaderFailures`, AUTH failure spikes, connection caps |
 | `mcp-degraded.md` | `ConcordMCPToolAvailabilityBurn`, `ConcordProbeMCPFailing` |
 | `dkim-rotation.md` | `ConcordDKIMRotationFailing`, `ConcordDKIMRotationPublishFailing` |
+| `delegated-dkim.md` | `ConcordDelegatedDKIMPublishFailing` |
 | `background-jobs.md` | `ConcordReputationErrors`, `ConcordBodyPurgeFailing`, `ConcordOrganizationPurgeFailing`, `ConcordUsageMeteringFailing` |
 | `feedback-reports.md` | `ConcordFeedbackReportsDropped`: report addresses whose token does not match |
 | `unsubscribe-failing.md` | `ConcordUnsubscribeFailing`: one-click unsubscribe not recorded |

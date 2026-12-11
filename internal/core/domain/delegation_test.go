@@ -501,7 +501,8 @@ func TestDelegatedRotationFailureIsCountedAndRetried(t *testing.T) {
 
 	counts := counterValues(t, reader, "concord_dkim_delegated_publish_failures_total", "source")
 	assert.Positive(t, counts["rotation"])
-	assert.Positive(t, counterValues(t, reader, "concord_dkim_rotation_failures_total", "step")["publish"])
+	assert.Zero(t, counterValues(t, reader, "concord_dkim_rotation_failures_total", "step")["publish"],
+		"the platform's _dk failures are not counted as a customer's provider failure")
 }
 
 func counterValues(t *testing.T, reader sdkmetric.Reader, name, label string) map[string]int64 {

@@ -28,6 +28,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [smtp-submission.md](./smtp-submission.md) | P1/P3 | SMTP submission 4xx, failing probe, AUTH spikes, connection caps, rejected PROXY headers |
 | [mcp-degraded.md](./mcp-degraded.md) | P2 | Tool calls failing server-side, failing MCP probe |
 | [dkim-rotation.md](./dkim-rotation.md) | P2/P3 | DKIM key rotation failing |
+| [delegated-dkim.md](./delegated-dkim.md) | P2 | Publishing delegated DKIM keys to the platform `_dk` zone failing |
 | [background-jobs.md](./background-jobs.md) | P2/P3 | Reputation, body purge or usage metering jobs failing |
 | [feedback-reports.md](./feedback-reports.md) | P3 | DMARC and TLS-RPT reports dropped |
 | [unsubscribe-failing.md](./unsubscribe-failing.md) | P2 | One-click unsubscribe failing |

@@ -30,6 +30,18 @@ spec:
           annotations:
             summary: DKIM rotations keep failing to publish or look up new keys (step {{ $labels.step }}).
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/dkim-rotation.md
+        - alert: ConcordDelegatedDKIMPublishFailing
+          # The _dk zone is the platform's own, written with one credential:
+          # unlike a customer's provider connection, a failure here is ours,
+          # and it holds back every delegated domain.
+          expr: sum by (source) (increase(concord_dkim_delegated_publish_failures_total[1h])) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Publishing delegated DKIM keys to the platform _dk zone keeps failing (source {{ $labels.source }}).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delegated-dkim.md
         - alert: ConcordDomainReconcileErrors
           expr: sum by (stage) (increase(concord_domain_reconcile_errors_total[1h])) > 0
           for: 1h

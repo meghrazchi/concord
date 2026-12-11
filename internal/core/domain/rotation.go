@@ -349,15 +349,16 @@ func (r *Rotator) publish(ctx context.Context, log *slog.Logger, d model.Domain)
 
 // publishDelegatedKeys writes the keys of the delegated domain d (read now:
 // a rotation may have just started) into the _dk zone. A failure is counted
-// and retried on the next pass; the check that decides the switch only
-// passes once the keys are visible through the customer's CNAMEs.
+// by the _dk publish metric (the platform's, unlike the customer's provider
+// failures of stepPublish) and retried on the next pass; the check that
+// decides the switch only passes once the keys are visible through the
+// customer's CNAMEs.
 func (r *Rotator) publishDelegatedKeys(ctx context.Context, log *slog.Logger, d model.Domain) {
 	_, keys, err := r.svc.loadKeys(ctx, d.OrgID, d.ID)
 	if err == nil {
 		err = r.svc.publishDelegatedKeys(ctx, d, keys, sourceRotation)
 	}
 	if err != nil {
-		r.failed(ctx, stepPublish)
 		log.WarnContext(ctx, "dkim rotation could not publish the delegated keys", "error", err)
 	}
 }
