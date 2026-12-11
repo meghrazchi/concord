@@ -267,7 +267,7 @@ func TestMainServesRPC(t *testing.T) {
 	case c := <-code:
 		t.Fatalf("concord-core exited with %d before listening", c)
 	}
-	creds := corev1connect.NewCredentialServiceClient(http.DefaultClient, url)
+	creds := corev1connect.NewCredentialServiceClient(http.DefaultClient, url) // shared-transport-ok: the requests go to the app's real listener, not an httptest server
 	res, err := creds.Authenticate(t.Context(), bearer(&corev1.AuthenticateRequest{}))
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(res.Msg.GetPrincipal().GetOrgId(), "org_"))

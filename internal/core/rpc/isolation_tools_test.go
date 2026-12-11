@@ -180,7 +180,7 @@ type toolStack struct {
 
 func newToolStack(t *testing.T, stack *isolationStack) *toolStack {
 	t.Helper()
-	core := tools.NewCore(http.DefaultClient, stack.coreURL)
+	core := tools.NewCore(stack.coreClient, stack.coreURL)
 	registry, err := tools.NewDefaultRegistry(core)
 	require.NoError(t, err)
 	invoker := tools.NewInvoker(registry, core.Audit, tools.InvokerOptions{})
@@ -202,7 +202,7 @@ func newToolStack(t *testing.T, stack *isolationStack) *toolStack {
 		client := mcp.NewClient(&mcp.Implementation{Name: "isolation", Version: "1"}, nil)
 		session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
 			Endpoint:   mcpHTTP.URL + mcpserver.MCPPath,
-			HTTPClient: &http.Client{Transport: bearerTransport{key: org.key, base: http.DefaultTransport}},
+			HTTPClient: &http.Client{Transport: bearerTransport{key: org.key, base: mcpHTTP.Client().Transport}},
 		}, nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = session.Close() })
@@ -218,7 +218,7 @@ func newToolStack(t *testing.T, stack *isolationStack) *toolStack {
 		registry: registry,
 		transports: []toolTransport{
 			{name: "REST", call: func(ctx context.Context, caller isolationOrg, tool, arguments string) toolOutcome {
-				return callToolREST(ctx, t, restAPI.URL, caller, tool, arguments)
+				return callToolREST(ctx, t, restAPI.Client(), restAPI.URL, caller, tool, arguments)
 			}},
 			{name: "MCP", call: func(ctx context.Context, caller isolationOrg, tool, arguments string) toolOutcome {
 				return callToolMCP(ctx, t, sessions[caller.label], tool, arguments)
@@ -241,14 +241,14 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // callToolREST calls POST /v1/tools/{name}:invoke.
-func callToolREST(ctx context.Context, t *testing.T, baseURL string, caller isolationOrg, tool, arguments string) toolOutcome {
+func callToolREST(ctx context.Context, t *testing.T, client *http.Client, baseURL string, caller isolationOrg, tool, arguments string) toolOutcome {
 	t.Helper()
 	body := `{"input":` + arguments + `}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/tools/"+tool+":invoke", strings.NewReader(body))
 	require.NoError(t, err)
 	authn.SetBearerToken(req.Header, caller.key)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	require.NoError(t, err)
 	defer func() { _ = res.Body.Close() }()
 	var raw bytes.Buffer

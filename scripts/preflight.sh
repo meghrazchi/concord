@@ -152,6 +152,9 @@ fi
 if touches '_test\.go$|^scripts/check-dead-server-tests\.sh$'; then
   step "tests never dial a closed server's port" "$root/scripts/check-dead-server-tests.sh"
 fi
+if touches '_test\.go$|^scripts/(test-)?check-httptest-client\.sh$'; then
+  step "httptest clients never use the shared default transport" "$root/scripts/check-httptest-client.sh"
+fi
 if touches '^deploy/(charts|gitops)/|^internal/.*\.go$|^scripts/(test-)?check-bucket-declarations\.sh$'; then
   step "every bucket is declared with an expiry" "$root/scripts/check-bucket-declarations.sh"
 fi

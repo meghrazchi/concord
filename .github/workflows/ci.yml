@@ -107,6 +107,8 @@ jobs:
         run: scripts/check-nats-subscribe-flush.sh
       - name: tests never dial a closed server's port
         run: scripts/check-dead-server-tests.sh
+      - name: httptest clients never use the shared default transport
+        run: scripts/check-httptest-client.sh
       - name: find exclusions never match the search root
         run: scripts/check-find-exclusions.sh
       - name: every bucket is declared with an expiry

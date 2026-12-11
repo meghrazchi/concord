@@ -42,6 +42,8 @@ import (
 type isolationStack struct {
 	*identStack
 	coreURL string // base URL serving every tenant RPC, for the REST adapter
+	// coreClient is the core server's own client, never the process-wide default.
+	coreClient *http.Client
 	// mailIndex is the search index behind SearchMail; seedMail fills it.
 	mailIndex *searchmemory.Index
 
@@ -123,6 +125,7 @@ func newIsolationStack(t *testing.T) *isolationStack {
 	stack := &isolationStack{
 		identStack:   ident,
 		coreURL:      server.URL,
+		coreClient:   server.Client(),
 		mailIndex:    mailIndex,
 		realMessages: corev1connect.NewMessageServiceClient(server.Client(), server.URL),
 		inbox:        corev1connect.NewInboxServiceClient(server.Client(), server.URL),

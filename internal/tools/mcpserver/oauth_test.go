@@ -28,7 +28,7 @@ func newOAuthEnv(t *testing.T) *env {
 	fake := toolstest.NewCore()
 	fake.Seed()
 	coreSrv := fake.Serve(t)
-	core := tools.NewCore(http.DefaultClient, coreSrv.URL)
+	core := tools.NewCore(coreSrv.Client(), coreSrv.URL)
 	reg, err := tools.NewDefaultRegistry(core)
 	require.NoError(t, err)
 	inv := tools.NewInvoker(reg, core.Audit, tools.InvokerOptions{})
@@ -43,7 +43,7 @@ func newOAuthEnv(t *testing.T) *env {
 	s.Mount(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{fake: fake, url: srv.URL}
+	return &env{fake: fake, url: srv.URL, client: srv.Client()}
 }
 
 func TestOAuthAccessTokenCallsTools(t *testing.T) {
@@ -71,7 +71,7 @@ func TestOAuthAccessTokenOfAnotherResource(t *testing.T) {
 	t.Parallel()
 	e := newOAuthEnv(t)
 	other := e.fake.AddAccessToken(t, "https://other.example/mcp", "ogr_other", "dns:read")
-	resp := do(t, http.MethodPost, e.url+"/mcp", mcpHeaders(other), initBody)
+	resp := do(t, e.client, http.MethodPost, e.url+"/mcp", mcpHeaders(other), initBody)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	assert.Contains(t, resp.Header.Get("WWW-Authenticate"), `error="invalid_token"`)
 	assert.Contains(t, resp.Header.Get("WWW-Authenticate"), `resource_metadata="https://mcp.concord.example/.well-known/oauth-protected-resource/mcp"`)
@@ -84,7 +84,7 @@ func TestOAuthRefusedWithoutAuthorizationServer(t *testing.T) {
 	e := newEnv(t, nil)
 	tok := e.fake.AddAccessToken(t, resource, "ogr_test", "dns:read")
 	before := e.fake.AuthCalls()
-	resp := do(t, http.MethodPost, e.url+"/mcp", mcpHeaders(tok), initBody)
+	resp := do(t, e.client, http.MethodPost, e.url+"/mcp", mcpHeaders(tok), initBody)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	assert.Equal(t, before, e.fake.AuthCalls())
 }
@@ -97,21 +97,21 @@ func TestSessionBoundToGrant(t *testing.T) {
 	a := testEnv.fake.AddAccessToken(t, resource, "ogr_a", "dns:read")
 	b := testEnv.fake.AddAccessToken(t, resource, "ogr_b", "dns:read")
 	refreshed := testEnv.fake.AddAccessToken(t, resource, "ogr_a", "dns:read")
-	resp := do(t, http.MethodPost, testEnv.url+"/mcp", mcpHeaders(a), initBody)
+	resp := do(t, testEnv.client, http.MethodPost, testEnv.url+"/mcp", mcpHeaders(a), initBody)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	sid := resp.Header.Get("Mcp-Session-Id")
 	require.NotEmpty(t, sid)
 	list := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
-	resp = do(t, http.MethodPost, testEnv.url+"/mcp", merge(mcpHeaders(b), "Mcp-Session-Id", sid), list)
+	resp = do(t, testEnv.client, http.MethodPost, testEnv.url+"/mcp", merge(mcpHeaders(b), "Mcp-Session-Id", sid), list)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "another grant cannot use the session")
-	resp = do(t, http.MethodPost, testEnv.url+"/mcp", merge(mcpHeaders(refreshed), "Mcp-Session-Id", sid), list)
+	resp = do(t, testEnv.client, http.MethodPost, testEnv.url+"/mcp", merge(mcpHeaders(refreshed), "Mcp-Session-Id", sid), list)
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "a refreshed token of the same grant keeps the session")
 }
 
 func TestProtectedResourceMetadataNamesTheAuthorizationServer(t *testing.T) {
 	t.Parallel()
 	e := newOAuthEnv(t)
-	resp := do(t, http.MethodGet, e.url+"/.well-known/oauth-protected-resource/mcp", nil, "")
+	resp := do(t, e.client, http.MethodGet, e.url+"/.well-known/oauth-protected-resource/mcp", nil, "")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(resp.Body, &m))
