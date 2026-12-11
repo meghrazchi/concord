@@ -187,9 +187,25 @@ func TestHardBounceSuppressesRecipient(t *testing.T) {
 	})
 	assert.Equal(t, expectedSuppression, reason)
 
-	second := sendTransactional(t, stack, from, recipient, subject+" again")
-	assert.Empty(t, second.Accepted, "a suppressed recipient must not be accepted")
-	require.Len(t, second.Rejected, 1)
-	assert.Equal(t, recipient, second.Rejected[0].Email)
-	assert.Equal(t, suppressedReason, second.Rejected[0].Reason)
+	// Only the suppressed recipient: nobody can receive it, so the whole
+	// call is refused (docs/API.md, send).
+	code, body = postTransactional(t, stack, from, []string{recipient}, subject+" again")
+	require.Equal(t, http.StatusUnprocessableEntity, code, string(body))
+	var problem struct {
+		Reason string `json:"reason"`
+	}
+	require.NoError(t, json.Unmarshal(body, &problem), string(body))
+	assert.Equal(t, suppressedReason, problem.Reason)
+
+	// With a deliverable recipient beside it: the send is queued for that
+	// one and the suppressed one is reported per recipient.
+	deliverable := "still-here-" + stack.run + "@example.org"
+	code, body = postTransactional(t, stack, from, []string{recipient, deliverable}, subject+" mixed")
+	require.Equal(t, http.StatusAccepted, code, string(body))
+	var mixed sendOutcome
+	require.NoError(t, json.Unmarshal(body, &mixed), string(body))
+	assert.Equal(t, []string{deliverable}, mixed.Accepted)
+	require.Len(t, mixed.Rejected, 1, string(body))
+	assert.Equal(t, recipient, mixed.Rejected[0].Email)
+	assert.Equal(t, suppressedReason, mixed.Rejected[0].Reason)
 }

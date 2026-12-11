@@ -28,13 +28,22 @@ type sendOutcome struct {
 // every send of one test needs its own subject.
 func sendTransactional(t *testing.T, stack env, from, to, subject string) sendOutcome {
 	t.Helper()
-	code, body, _ := call(t, http.MethodPost, stack.api+"/v1/send/transactional", stack.key,
-		map[string]string{"Idempotency-Key": "e2e-" + stack.run + "-" + strings.ReplaceAll(subject, " ", "-")},
-		map[string]any{"from": from, "to": []string{to}, "subject": subject, "text": "e2e body"})
+	code, body := postTransactional(t, stack, from, []string{to}, subject)
 	require.Equal(t, http.StatusAccepted, code, string(body))
 	var outcome sendOutcome
 	require.NoError(t, json.Unmarshal(body, &outcome))
 	return outcome
+}
+
+// postTransactional sends one text message to recipients through the REST API
+// and returns the status and body as answered, for tests that expect a
+// refusal. The idempotency key is derived from subject.
+func postTransactional(t *testing.T, stack env, from string, recipients []string, subject string) (int, []byte) {
+	t.Helper()
+	code, body, _ := call(t, http.MethodPost, stack.api+"/v1/send/transactional", stack.key,
+		map[string]string{"Idempotency-Key": "e2e-" + stack.run + "-" + strings.ReplaceAll(subject, " ", "-")},
+		map[string]any{"from": from, "to": recipients, "subject": subject, "text": "e2e body"})
+	return code, body
 }
 
 // pollUntil calls condition once a second until it reports true, and fails
