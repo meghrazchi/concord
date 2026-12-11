@@ -13,6 +13,7 @@
 | `make mcp-conformance` | `go test -tags=conformance -race ./cmd/mcp/...`: concord-mcp against the official Go SDK client (no Docker, no network; part of `make preflight` and CI's `mcp-conformance` job) |
 | `make e2e` | Runs `test/e2e` against the compose stack (`make images-local compose-up compose-wait` first); its ports, dev seed key and database URL (to read `audit_logs`) are the defaults |
 | `make cover` | Merges the unit and integration profiles (`*.cov`) and enforces `.testcoverage.yml` |
+| `make load-authenticate` | k6 against the core's `Authenticate` RPC with p99 < 2 ms (`LOAD_AUTH_RATE`, `LOAD_AUTH_DURATION`); nightly |
 | `make load-smoke` / `make load` | k6 send-path scenarios in `test/load` against the compose stack, failing on an SLO breach (`LOAD_RATE`, `LOAD_DURATION` tune `make load`) |
 | `make mutation` | gremlins on policy and tenancy packages |
 

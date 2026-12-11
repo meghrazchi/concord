@@ -111,6 +111,11 @@ jobs:
         env:
           LOAD_DURATION: ${{ github.event_name == 'pull_request' && '30s' || '5m' }}
         run: make load
+      - name: k6 core Authenticate p99 < 2 ms (fails on breach)
+        if: ${{ !cancelled() }}
+        env:
+          LOAD_AUTH_DURATION: ${{ github.event_name == 'pull_request' && '15s' || '1m' }}
+        run: make load-authenticate
       - name: Dump logs on failure
         if: failure()
         run: make compose-logs
