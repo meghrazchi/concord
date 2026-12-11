@@ -7,7 +7,7 @@
 //   CONCORD_E2E_DOMAIN   an active sending domain of that key's organization
 import http from 'k6/http';
 import { check } from 'k6';
-import { Counter } from 'k6/metrics';
+import { Counter, Gauge } from 'k6/metrics';
 
 export const api = __ENV.CONCORD_E2E_API_URL || 'http://127.0.0.1:8080';
 export const key = __ENV.CONCORD_E2E_KEY;
@@ -82,4 +82,54 @@ function isFailClosed(r) {
     Boolean(r.headers['Retry-After']) &&
     /"reason"\s*:\s*"UNAVAILABLE"/.test(String(r.body))
   );
+}
+
+// Core-side SLO: 99% of SendMessage RPCs answered within 35 ms
+// (deploy/observability/slos/concord-core.yaml, send-message-latency). The
+// core's own histogram is the source of truth, not the HTTP latency the API
+// adds, so teardown reads the core's /metrics once and reports the share of
+// SendMessage calls in the 35 ms bucket. The histogram is cumulative since the
+// core started, so run it against a fresh stack (the nightly job does).
+//   CONCORD_E2E_CORE_METRICS_URL  the core's admin /metrics endpoint
+export const coreMetricsUrl =
+  __ENV.CONCORD_E2E_CORE_METRICS_URL || 'http://127.0.0.1:9090/metrics';
+export const coreSendWithinBudget = new Gauge('concord_core_send_message_within_35ms_ratio');
+
+export const coreSendThresholds = {
+  concord_core_send_message_within_35ms_ratio: ['value>=0.99'],
+};
+
+const sendMessageMethod = 'concord.core.v1.MessageService/SendMessage';
+
+// readCoreSendRatio returns the share of SendMessage calls within 35 ms, or
+// null when the core served none (nothing to judge).
+export function readCoreSendRatio(metricsText) {
+  let total = 0;
+  let within = 0;
+  for (const line of metricsText.split('\n')) {
+    if (!line.startsWith('rpc_server_call_duration_seconds_') || !line.includes(sendMessageMethod)) {
+      continue;
+    }
+    const value = Number(line.slice(line.lastIndexOf(' ') + 1));
+    if (line.startsWith('rpc_server_call_duration_seconds_count{')) {
+      total += value;
+    } else if (line.startsWith('rpc_server_call_duration_seconds_bucket{') && /le="0\.035"/.test(line)) {
+      within += value;
+    }
+  }
+  return total > 0 ? within / total : null;
+}
+
+// reportCoreSendRatio fails the run when the metrics cannot be read: a
+// threshold on a gauge that was never set would pass silently.
+export function reportCoreSendRatio() {
+  const res = http.get(coreMetricsUrl, { tags: { name: 'core_metrics' } });
+  check(res, { 'core /metrics readable': (r) => r.status === 200 });
+  if (res.status !== 200) {
+    return;
+  }
+  const ratio = readCoreSendRatio(String(res.body));
+  if (ratio !== null) {
+    coreSendWithinBudget.add(ratio);
+  }
 }

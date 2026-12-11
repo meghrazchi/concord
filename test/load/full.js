@@ -9,7 +9,10 @@
 // still run authentication, idempotency and every policy gate up to the
 // quota, and they must meet the same latency SLO. Measuring accepted
 // throughput needs an organization whose quota covers the run.
-import { send, requireKey, thresholds } from './lib.js';
+//
+// Teardown also checks the core-side send SLO (99% of SendMessage RPCs within
+// 35 ms, read from the core's own histogram), so it needs a fresh stack.
+import { send, requireKey, thresholds, coreSendThresholds, reportCoreSendRatio } from './lib.js';
 
 const rate = Number(__ENV.LOAD_RATE || 50);
 const hold = __ENV.LOAD_DURATION || '5m';
@@ -29,7 +32,7 @@ export const options = {
       ],
     },
   },
-  thresholds: { ...thresholds, concord_sends_accepted: ['count>0'] },
+  thresholds: { ...thresholds, ...coreSendThresholds, concord_sends_accepted: ['count>0'] },
 };
 
 export function setup() {
@@ -38,4 +41,8 @@ export function setup() {
 
 export default function () {
   send('full');
+}
+
+export function teardown() {
+  reportCoreSendRatio();
 }

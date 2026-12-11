@@ -29,6 +29,9 @@ pre-commit:
       stage_fixed: true
     gitleaks:
       run: scripts/hooks/tool.sh gitleaks git --staged --redact --no-banner --exit-code 1
+    shellcheck:
+      glob: "*.sh"
+      run: scripts/hooks/tool.sh shellcheck --severity=warning {staged_files}
     markdownlint:
       glob: "*.md"
       run: scripts/hooks/tool.sh markdownlint {staged_files}

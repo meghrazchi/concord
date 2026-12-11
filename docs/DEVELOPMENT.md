@@ -67,6 +67,8 @@ make compose-down   # stop and delete volumes
 
 `make dev` builds the ko images (`ko.local/github.com/meghrazchi/concord/cmd/<service>:latest`, because `make images-local` passes `--preserve-import-paths` to ko; override the prefix with `CONCORD_IMAGE_PREFIX`), starts the stack, and `scripts/wait-healthy.sh` polls each service's admin `/readyz` from the host, because the images have no shell for container healthchecks. The one-shot `migrate` service runs `concord-core migrate up` as the `concord_migrator` role before the core starts, which then serves as `concord_app` (no `BYPASSRLS`).
 
+`make dev` gives the stack 60 s to become ready after it starts (`DEV_READY_TIMEOUT`, default `60s`; override for a slow machine: `make dev DEV_READY_TIMEOUT=120s`). The image builds and image pulls happen before that wait and are not counted. CI starts the stack on cold runners and keeps its own `TIMEOUT=180s` for `make compose-wait`.
+
 | URL / address | What |
 | :--- | :--- |
 | `http://localhost:8080` | `concord-api` (admin `:9091`) |
