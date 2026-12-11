@@ -320,6 +320,7 @@ func TestErrorDecoding(t *testing.T) {
 		{"not found", 404, "NOT_FOUND", ErrNotFound, ErrSuppressed},
 		{"idem conflict", 409, "IDEMPOTENCY_CONFLICT", ErrIdempotencyConflict, ErrAlreadyExists},
 		{"unauth", 401, "UNAUTHENTICATED", ErrUnauthenticated, ErrUnauthorizedScope},
+		{"reason added after this client was built", 409, "REASON_FROM_A_NEWER_API", &Error{Status: 409}, ErrNotFound},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

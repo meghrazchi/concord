@@ -33,12 +33,12 @@ Authorization: Bearer concord_live_8f92a1…
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |
 | Versioning | `/v1` changes only for breaking changes. Deprecated endpoints send `Deprecation` and `Sunset` headers for at least 12 months |
-| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Every addition is a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt` |
+| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` already does (a new code needs no entry) |
 | Limits | 1 MB JSON body; 50 recipients per send call; 40 MB per attachment upload; 25 MB total message size by default |
 
 ### Errors
 
-Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on; `detail` is for people.
+Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on; `detail` is for people. The set of codes grows over time (the OpenAPI document declares them as `x-extensible-enum`, not a closed `enum`), so a client must treat a `reason` it does not know as a failure of the HTTP status's class and never fail to parse it.
 
 ```json
 {

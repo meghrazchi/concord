@@ -20,7 +20,7 @@ The guides are [docs/API.md](../../../docs/API.md) and [PLAN.md §5](../../../PL
 | Paths | `/v1/<plural-resource>`, `/{id}`, custom actions as `POST /v1/<resource>/{id}:verb` or a sub-path. Lowercase, hyphenated |
 | IDs | Prefixed opaque strings (`msg_`, `dom_`, `key_`, `org_`), never sequential |
 | Auth | `Authorization: Bearer <key>`; resolve with the core's `CredentialService.Authenticate`; check the scope for the route before calling the core |
-| Errors | RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail`, `reason`, `request_id`. `reason` comes from the shared reason table and is identical on SMTP and MCP |
+| Errors | RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail`, `reason`, `request_id`. `reason` comes from the shared reason table and is identical on SMTP and MCP. In OpenAPI it is an extensible enum (`x-extensible-enum`, never a closed `enum`), so adding a code is not breaking; clients must tolerate unknown reasons. Declare any response enum meant to grow the same way (`TestProblemReasonIsExtensibleEnum` guards `reason`) |
 | Idempotency | `Idempotency-Key` required on `POST` that creates or sends; same key + same body → same response for 24 h; different body → `409 IDEMPOTENCY_CONFLICT` |
 | Pagination | `limit` (default 50, max 100) + opaque `cursor`; response `{ "data": [...], "next_cursor": "..." }` |
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `Retry-After` on `429` and `503` |

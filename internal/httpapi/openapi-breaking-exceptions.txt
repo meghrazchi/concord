@@ -13,84 +13,84 @@ POST /v1/domains/{id}/dns-connection/apply added the new `SRV` enum value to the
 GET /v1/domains/{id}/dns-plan added the new `SRV` enum value to the `records/items/type` response property for the response status `200`
 POST /v1/domains/{id}/verify added the new `SRV` enum value to the `checks/items/record/type` response property for the response status `200`
 
-# reason: the problem `reason` enum gains DOMAIN_IN_USE (the 409 of deleting a
-# domain that still has mailboxes, aliases or inbound routes). Additive: it is
-# only returned by the new DELETE /v1/domains/{id}, and docs/API.md requires
-# clients to accept reason codes they do not know. The enum is shared, so
-# oasdiff reports it once per operation.
-DELETE /console/v1/orgs/{org}/invitations/{id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /console/v1/orgs/{org}/members/{user} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /console/v1/sessions/{id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/credentials/{id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/domains/{id}/aliases/{alias_id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/domains/{id}/dns-connection added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/domains/{id}/inbound-routes/{route_id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/domains/{id}/mailboxes/{mailbox_id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/suppressions/{email} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-DELETE /v1/webhooks/{id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /console/v1/memberships added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /console/v1/orgs/{org}/invitations added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /console/v1/orgs/{org}/members added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /console/v1/session added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /console/v1/sessions added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/credentials added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/dns-connections added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/dns-providers added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/aliases added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/dmarc added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/dns-connection added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/dns-plan added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/inbound added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/inbound-routes added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/inbound-routes/{route_id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/mailboxes added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/mailboxes/{mailbox_id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/domains/{id}/tls-reports added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/mail/search added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/messages/{id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/messages/{id}/events added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/reputation added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/suppressions added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/suppressions/check added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/tools added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/usage added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/webhooks added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-GET /v1/webhooks/{id}/deliveries added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-PATCH /console/v1/orgs/{org}/members/{user} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-PATCH /v1/domains/{id}/inbound added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-PATCH /v1/domains/{id}/mailboxes/{mailbox_id} added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/invitations/accept added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/login added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/login/mfa added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/logout added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/orgs added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/orgs/{org}/invitations added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/password added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/password-reset added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/password-reset/complete added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/signup added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/totp/confirm added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/totp/disable added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/totp/enroll added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/verify-email added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /console/v1/verify-email/resend added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/credentials added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/aliases added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/dkim/rotate added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/dns-connection added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/dns-connection/apply added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/inbound-routes added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/mailboxes added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/domains/{id}/verify added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/messages/lint added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/send/transactional added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/suppressions added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/tools/{name}:invoke added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/webhooks added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
-POST /v1/webhooks/deliveries/{id}/replay added the new `DOMAIN_IN_USE` enum value to the `reason` response property for the response status `default`
+# reason: the problem `reason` becomes an extensible enum (x-extensible-enum),
+# one time. It lists the same known codes, but oasdiff reports the closed enum
+# as removed on every endpoint. Safe: docs/API.md tells clients to accept
+# reason codes they do not know. From now on a new code is not a change oasdiff
+# reports, so no per-endpoint entry is needed for it.
+DELETE /console/v1/orgs/{org}/invitations/{id} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /console/v1/orgs/{org}/members/{user} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /console/v1/sessions/{id} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/credentials/{id} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/domains/{id}/aliases/{alias_id} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/domains/{id}/dns-connection removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/domains/{id}/inbound-routes/{route_id} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/domains/{id}/mailboxes/{mailbox_id} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/suppressions/{email} removed the enum constraint from the `reason` response property for the response status `default`
+DELETE /v1/webhooks/{id} removed the enum constraint from the `reason` response property for the response status `default`
+GET /console/v1/memberships removed the enum constraint from the `reason` response property for the response status `default`
+GET /console/v1/orgs/{org}/invitations removed the enum constraint from the `reason` response property for the response status `default`
+GET /console/v1/orgs/{org}/members removed the enum constraint from the `reason` response property for the response status `default`
+GET /console/v1/session removed the enum constraint from the `reason` response property for the response status `default`
+GET /console/v1/sessions removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/credentials removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/dns-connections removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/dns-providers removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id} removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/aliases removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/dmarc removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/dns-connection removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/dns-plan removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/inbound removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/inbound-routes removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/inbound-routes/{route_id} removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/mailboxes removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/mailboxes/{mailbox_id} removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/domains/{id}/tls-reports removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/mail/search removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/messages/{id} removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/messages/{id}/events removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/reputation removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/suppressions removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/suppressions/check removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/tools removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/usage removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/webhooks removed the enum constraint from the `reason` response property for the response status `default`
+GET /v1/webhooks/{id}/deliveries removed the enum constraint from the `reason` response property for the response status `default`
+PATCH /console/v1/orgs/{org}/members/{user} removed the enum constraint from the `reason` response property for the response status `default`
+PATCH /v1/domains/{id}/inbound removed the enum constraint from the `reason` response property for the response status `default`
+PATCH /v1/domains/{id}/mailboxes/{mailbox_id} removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/invitations/accept removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/login removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/login/mfa removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/logout removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/orgs removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/orgs/{org}/invitations removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/password removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/password-reset removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/password-reset/complete removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/signup removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/totp/confirm removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/totp/disable removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/totp/enroll removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/verify-email removed the enum constraint from the `reason` response property for the response status `default`
+POST /console/v1/verify-email/resend removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/credentials removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/aliases removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/dkim/rotate removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/dns-connection removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/dns-connection/apply removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/inbound-routes removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/mailboxes removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/domains/{id}/verify removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/messages/lint removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/send/transactional removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/suppressions removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/tools/{name}:invoke removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/webhooks removed the enum constraint from the `reason` response property for the response status `default`
+POST /v1/webhooks/deliveries/{id}/replay removed the enum constraint from the `reason` response property for the response status `default`
