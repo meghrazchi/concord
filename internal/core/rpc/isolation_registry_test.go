@@ -187,7 +187,7 @@ func addSuppressionCases(registry map[string]isolationEntry) {
 func addWebhookCases(registry map[string]isolationEntry) {
 	registry[corev1connect.WebhookServiceCreateWebhookEndpointProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.webhooks.CreateWebhookEndpoint, &corev1.CreateWebhookEndpointRequest{
-			Url: "https://hooks.acme.example/new-" + caller.label, Events: []string{"email.delivered"}, IdempotencyKey: "attack-" + caller.label,
+			Url: "https://hooks.acme.example/new-" + caller.label, Events: []string{"email.delivered"}, IdempotencyKey: attackKey(caller, "create-webhook"),
 		})
 	})
 	registry[corev1connect.WebhookServiceListWebhookEndpointsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
@@ -201,7 +201,7 @@ func addWebhookCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.WebhookServiceReplayWebhookDeliveryProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.webhooks.ReplayWebhookDelivery, &corev1.ReplayWebhookDeliveryRequest{
-			DeliveryId: victim.deliveryID, IdempotencyKey: "attack-" + caller.label,
+			DeliveryId: victim.deliveryID, IdempotencyKey: attackKey(caller, "redeliver-webhook"),
 		})
 	})
 }
@@ -235,17 +235,17 @@ func addDNSProviderCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.DNSProviderServiceConnectDNSProviderProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.dnsProviders.ConnectDNSProvider, &corev1.ConnectDNSProviderRequest{
-			DomainId: victim.domainID, Provider: "memory", Credentials: map[string]string{"api_token": dnsCanary}, IdempotencyKey: "attack-" + caller.label,
+			DomainId: victim.domainID, Provider: "memory", Credentials: map[string]string{"api_token": dnsCanary}, IdempotencyKey: attackKey(caller, "connect-dns-provider"),
 		})
 	})
 	registry[corev1connect.DNSProviderServiceGetDNSProviderConnectionProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.dnsProviders.GetDNSProviderConnection, &corev1.GetDNSProviderConnectionRequest{DomainId: victim.domainID})
 	})
 	registry[corev1connect.DNSProviderServiceDeleteDNSProviderConnectionProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
-		return invoke(ctx, caller.key, s.dnsProviders.DeleteDNSProviderConnection, &corev1.DeleteDNSProviderConnectionRequest{DomainId: victim.domainID, IdempotencyKey: "attack-" + caller.label})
+		return invoke(ctx, caller.key, s.dnsProviders.DeleteDNSProviderConnection, &corev1.DeleteDNSProviderConnectionRequest{DomainId: victim.domainID, IdempotencyKey: attackKey(caller, "delete-dns-provider")})
 	})
 	registry[corev1connect.DNSProviderServiceApplyDNSPlanProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
-		return invoke(ctx, caller.key, s.dnsProviders.ApplyDNSPlan, &corev1.ApplyDNSPlanRequest{DomainId: victim.domainID, IdempotencyKey: "attack-" + caller.label})
+		return invoke(ctx, caller.key, s.dnsProviders.ApplyDNSPlan, &corev1.ApplyDNSPlanRequest{DomainId: victim.domainID, IdempotencyKey: attackKey(caller, "apply-dns-plan")})
 	})
 }
 
@@ -260,7 +260,7 @@ func addMessageCases(registry map[string]isolationEntry) {
 	// engine's alignment gate with a documented reason.
 	registry[corev1connect.MessageServiceSendMessageProcedure] = deniedWith(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.realMessages.SendMessage, &corev1.SendMessageRequest{
-			From: "ceo@" + victim.domainName, To: []string{"ana@example.org"}, Subject: "x", Text: "x", IdempotencyKey: "attack-" + caller.label,
+			From: "ceo@" + victim.domainName, To: []string{"ana@example.org"}, Subject: "x", Text: "x", IdempotencyKey: attackKey(caller, "send-message"),
 		})
 	}, connect.CodeFailedPrecondition)
 	registry[corev1connect.MessageServiceLintMessageProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
@@ -273,7 +273,7 @@ func addMessageCases(registry map[string]isolationEntry) {
 		stream.RequestHeader().Set("Authorization", "Bearer "+caller.key)
 		frames := []*corev1.SubmitMessageRequest{
 			{Frame: &corev1.SubmitMessageRequest_Envelope{Envelope: &corev1.SubmitEnvelope{
-				MailFrom: "ceo@" + victim.domainName, RcptTo: []string{"ana@example.org"}, IdempotencyKey: "attack-" + caller.label,
+				MailFrom: "ceo@" + victim.domainName, RcptTo: []string{"ana@example.org"}, IdempotencyKey: attackKey(caller, "submit-message"),
 			}}},
 			{Frame: &corev1.SubmitMessageRequest_Chunk{Chunk: []byte("From: ceo@" + victim.domainName + "\r\nSubject: x\r\n\r\nx\r\n")}},
 		}
@@ -374,4 +374,12 @@ func addInboxCases(registry map[string]isolationEntry) {
 	registry[corev1connect.InboxServiceSearchMailProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.inbox.SearchMail, &corev1.SearchMailRequest{Query: victim.domainName})
 	})
+}
+
+// attackKey is the idempotency key of one attack by caller. Every attack has
+// its own: the core scopes keys per organization, so two attacks of one
+// caller sharing a key with different requests would answer each other
+// ABORTED, in whichever order the registry map is walked.
+func attackKey(caller isolationOrg, attack string) string {
+	return "attack-" + caller.label + "-" + attack
 }
