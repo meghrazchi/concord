@@ -1,0 +1,39 @@
+# Alerts for the Mail Core's workload identity check (docs/adr/ADR-022
+# addendum, docs/runbooks/workload-identity.md): every core call carries the
+# caller's projected service account token and is allowed only for the
+# workloads its procedure lists (internal/core/workloadid).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-workload-identity
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-workload-identity
+      rules:
+        - alert: ConcordWorkloadCallRefused
+          # A refused call is a bug in an adapter's token wiring or allow-list
+          # entry (a deploy that broke it fails every call of that RPC), or a
+          # workload calling something it never should. Labels name the
+          # procedure and the caller workload, never token contents.
+          expr: sum by (caller, procedure, reason) (increase(concord_workload_refusals_total{reason=~"not_allowed|invalid_token|missing_token"}[10m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The Mail Core refused {{ $labels.procedure }} from {{ $labels.caller }} ({{ $labels.reason }}); the caller is not on the allow-list or has no valid workload token.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/workload-identity.md
+        - alert: ConcordWorkloadKeysUnavailable
+          # The core could not read the cluster's signing keys and the token's
+          # key is not cached: calls fail with UNAVAILABLE until it can.
+          expr: sum(increase(concord_workload_refusals_total{reason="keys_unavailable"}[10m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The Mail Core cannot read the cluster's service account signing keys; calls with a not-yet-seen signing key fail.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/workload-identity.md
