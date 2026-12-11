@@ -10,24 +10,36 @@
 // than the cache lookup (a cache miss runs Argon2id, so setup warms the entry
 // first; the cache TTL is 30 s and every iteration refreshes it by hitting it).
 //
-// What is measured: http_req_waiting, the time from the request being sent to
-// the first response byte. It excludes connection setup (k6 keeps the
-// connection alive) and body download, but it still includes the Docker
-// loopback proxy and k6's own scheduling, so a pass here is stricter than the
-// core-side time and a failure on a loaded CI runner is not proof the core is
-// slow: rerun on a quiet machine before chasing it. There is no 2 ms boundary
-// in the core's histograms (the smallest is 5 ms), so no core-side SLO query
-// exists for Authenticate.
+// Two measurements, one owner each:
+//  - The 2 ms budget is owned by the core's own histogram
+//    (rpc_server_call_duration_seconds, boundary 0.002): setup reads the
+//    Authenticate counts after the warm-up, teardown reads them again, and the
+//    threshold concord_core_authenticate_within_2ms_ratio >= 0.99 is p99 <= 2
+//    ms over the run's requests (a run with no samples fails). The client
+//    cannot own it: http_req_waiting includes the Docker loopback proxy and
+//    k6 scheduling, which on a GitHub runner put p99 at 5 ms and the maximum
+//    at 200 ms against a 0.23 ms median.
+//  - http_req_waiting (request sent to first response byte, no connection
+//    setup or body download) stays as a loose sanity bound, p(99)<20, that
+//    catches a broken cache (every call running Argon2id) and not runner
+//    noise.
 //
 // Checks assert a well-formed answer; thresholds own the budgets (the same
 // split as the send scenarios in lib.js).
 //   CONCORD_E2E_CORE_URL   base URL of the core's RPC port
 //   CONCORD_E2E_KEY        a live API key
+//   CONCORD_E2E_CORE_METRICS_URL  the core's admin /metrics endpoint
 //   LOAD_AUTH_RATE         requests per second (default 200)
 //   LOAD_AUTH_DURATION     run time (default 1m)
 import http from 'k6/http';
 import { check } from 'k6';
-import { requireKey, key } from './lib.js';
+import {
+  requireKey,
+  key,
+  coreAuthenticateThresholds,
+  readCoreAuthenticateCounts,
+  reportCoreAuthenticateRatio,
+} from './lib.js';
 
 const coreUrl = __ENV.CONCORD_E2E_CORE_URL || 'http://127.0.0.1:8082';
 const rate = Number(__ENV.LOAD_AUTH_RATE || 200);
@@ -46,7 +58,8 @@ export const options = {
     },
   },
   thresholds: {
-    'http_req_waiting{name:authenticate}': ['p(99)<2'],
+    ...coreAuthenticateThresholds,
+    'http_req_waiting{name:authenticate}': ['p(99)<20'],
     'http_req_failed{name:authenticate}': ['rate<0.0005'],
     checks: ['rate==1'],
   },
@@ -63,12 +76,18 @@ function authenticate(tag) {
   return res;
 }
 
-// Setup fills the core's credential cache so the run measures the cached path.
+// Setup fills the core's credential cache so the run measures the cached path,
+// then records the core's Authenticate counts so teardown judges only the run.
 export function setup() {
   requireKey();
   authenticate('authenticate_warmup');
+  return { countsBeforeRun: readCoreAuthenticateCounts() };
 }
 
 export default function () {
   authenticate('authenticate');
+}
+
+export function teardown(data) {
+  reportCoreAuthenticateRatio(data.countsBeforeRun);
 }
