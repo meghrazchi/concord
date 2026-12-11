@@ -32,9 +32,11 @@ Mail is delayed, not lost: it waits in the NVMe spool and retries. Sustained def
 
 ### Planned node drain (upgrade or replacement)
 
-1. `concordctl ops roll kumomta --node <n>` suspends new injection to the node, waits for the ready queue to flush, and moves long-deferred mail to its peers.
-2. Replace or upgrade the node. Its IPs, PTRs, and EHLO names stay bound to the pool, not the node.
-3. The job re-enables injection once the pod is ready and a test message delivers.
+`concordctl ops roll kumomta --node <n>` is not implemented yet; follow [OPERATIONS.md, "Rolling KumoMTA"](../OPERATIONS.md#rolling-kumomta).
+
+1. Check the node's ready queues with `kcli queue-summary` and wait until they are small.
+2. Delete the node's pod (or replace the node). Its IPs, PTRs, and EHLO names stay bound to the node's addresses; the spool volume follows the node, and a replaced node needs its volume and Floating IPs back first.
+3. Wait until the pod is `Ready` and a test message delivers before the next node.
 
 ## Verification
 

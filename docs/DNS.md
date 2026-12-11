@@ -9,7 +9,7 @@ Concord treats DNS as code. **No record is ever edited by hand** in a provider d
 | Platform zones (`concord.example`) | **DNSControl** | `deploy/dns/dnsconfig.js` | PR → `dnscontrol preview` comment → merge → `dnscontrol push` |
 | Reverse DNS (PTR) for egress IPs | **OpenTofu** (`hcloud_rdns`) | `deploy/infra/modules/mail`, from the egress inventory | PR → `tofu plan` → approved apply |
 | Customer domains | Mail Core drift reconciler (`internal/core/domain.Reconciler`); `concord-dns` for provider writes | `domains` + `domain_dns_records` tables | Console/API/MCP → automated publish or guided manual |
-| Recursive resolution | **Unbound** DaemonSet | `deploy/charts/unbound` | GitOps |
+| Recursive resolution | **Unbound** (two pods, cluster-internal Service) | `deploy/charts/unbound` | GitOps |
 
 ---
 
@@ -236,7 +236,7 @@ Not built yet: CNAME-delegated DKIM (`<selector>._domainkey.<domain>` CNAMEs to 
 
 ## 3. Resolution path (outbound & verification)
 
-- **KumoMTA and Go services** resolve through **Unbound** (node-local DaemonSet): DNSSEC validation, `harden-dnssec-stripped`, `qname-minimisation`, `aggressive-nsec`, `prefetch`, and `use-caps-for-id`.
+- **KumoMTA and the Mail Core** resolve through **Unbound** (`deploy/charts/unbound`, two pods behind a cluster-internal Service whose address is pinned in `apps.yaml`; a node-local DaemonSet could not serve KumoMTA's `hostNetwork` pods by one address; the core reads `CONCORD_RESOLVER_SERVER`, KumoMTA `KUMO_RESOLVER_SERVERS` with DNSSEC validation on): DNSSEC validation, `harden-dnssec-stripped`, `qname-minimisation`, `aggressive-nsec`, `prefetch`, and `use-caps-for-id`.
 - **DANE:** KumoMTA enforces TLSA for destinations that publish DNSSEC-signed TLSA records. MTA-STS is honored otherwise.
 - **DNSBL queries** use a dedicated resolver path (not public resolvers, which Spamhaus blocks) with a registered DQS key where required.
 
