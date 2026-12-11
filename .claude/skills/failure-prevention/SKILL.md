@@ -64,6 +64,7 @@ next one.
 |---|---|---|
 | Unexecuted config or DSL | Policy, workflow or script fails only in CI | Validator for that file type in preflight and pre-commit |
 | Cross-boundary contract mismatch | Each side's tests pass, the integrated path fails | E2E assertion through the real services; contract test on the shared enum or value |
+| Closed enum in a response forces per-endpoint breaking-change exceptions | oasdiff `response-property-enum-value-added` on every endpoint after one new value | Declare growing response enums with `x-extensible-enum`; `TestProblemReasonIsExtensibleEnum` fails on a closed `reason` enum or a list that drifts from `internal/platform/reason` |
 | Build and deploy naming drift | Deploy or verification can't find the built artifact | One naming source; a check that every reference matches the build flags |
 | Environment privilege mismatch | Works with superuser or in tests, fails with the real role | E2E run with the production role set |
 | Check not runnable locally | "Tool not installed", so the check was skipped | Pinned fallback in `scripts/hooks/tool.sh` |
