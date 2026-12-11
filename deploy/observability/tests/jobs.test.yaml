@@ -104,3 +104,25 @@ tests:
             exp_annotations:
               summary: OAuth token revocations could not be published to the other core replicas; they rely on the 30 s cache TTL.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+
+  - name: organization purge failures warn only when they persist for six hours
+    interval: 30m
+    input_series:
+      # One failure, then recovery: increase over 6h is positive for a while
+      # but the alert must not fire before it has held for six hours.
+      - series: 'concord_organization_purge_failures_total{pod="core-0"}'
+        values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      # Failing on every hourly pass.
+      - series: 'concord_organization_purge_failures_total{pod="core-1"}'
+        values: '0+1x24'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ConcordOrganizationPurgeFailing
+        exp_alerts: []
+      - eval_time: 10h
+        alertname: ConcordOrganizationPurgeFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Deleted organizations are not being purged after their 30-day grace period; their data is kept past it.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md

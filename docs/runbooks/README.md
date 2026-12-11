@@ -44,7 +44,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [stalwart-queue.md](./stalwart-queue.md) | P2/P3 | Stalwart queue backlog, relay to `concord-smtp` failing |
 | [stalwart-store.md](./stalwart-store.md) | P1/P2/P3 | Stalwart PostgreSQL or blob store errors, corruption, cache volume full |
 | [stalwart-backup.md](./stalwart-backup.md) | P2/P3 | Stalwart database or blob backup stale, failing, or not restore-tested |
-| [inbox-reconcile.md](./inbox-reconcile.md) | P2/P3 | concord-inbox reconciler stalled, failing, or holding back deletes |
+| [inbox-reconcile.md](./inbox-reconcile.md) | P2/P3 | concord-inbox reconciler stalled, failing, or holding back deletes; purged-organization cleanup stalled or failing |
 | [inbox-hook.md](./inbox-hook.md) | P2/P3 | Inbound MTA hook deferring mail, route deliveries failing, reports retrying |
 | [webmail-proxy.md](./webmail-proxy.md) | P2/P3 | Webmail JMAP proxy failing against Stalwart or the core, requests for other accounts |
 | [clamav-down.md](./clamav-down.md) | P2 | Scanner pool unhealthy, stale signatures |
