@@ -152,6 +152,9 @@ fi
 if touches '_test\.go$|^scripts/check-dead-server-tests\.sh$'; then
   step "tests never dial a closed server's port" "$root/scripts/check-dead-server-tests.sh"
 fi
+if touches '^deploy/(charts|gitops)/|^internal/.*\.go$|^scripts/(test-)?check-bucket-declarations\.sh$'; then
+  step "every bucket is declared with an expiry" "$root/scripts/check-bucket-declarations.sh"
+fi
 if touches '\.sh$'; then
   step "find exclusions never match the search root" "$root/scripts/check-find-exclusions.sh"
 fi
