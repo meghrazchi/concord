@@ -47,7 +47,7 @@ jobs:
             deploy: ['deploy/charts/**', 'deploy/gitops/**', 'deploy/policies/**', 'deploy/observability/**', 'deploy/infra/**', 'deploy/kumomta/egress-inventory.json', 'scripts/hooks/tool.sh', 'scripts/helm-lint.sh', 'scripts/check-endpoints.sh', 'scripts/check-alertmanager.sh', 'scripts/check-chart-pins.sh', 'scripts/check-sso-access.sh', 'scripts/check-image-policy-identity.sh', 'scripts/verify-images.sh', 'scripts/endpoint-allowlist.txt', 'scripts/check-env-wiring.sh', 'scripts/env-wiring-allowlist.txt']
             # Inputs of the non-Go checks in lint (workflows, scripts, Markdown,
             # observability rules, dashboards and collector config).
-            tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml', 'deploy/observability/**']
+            tooling: ['.github/**', 'scripts/**', '**/*.sh', '**/*.md', 'lefthook.yml', 'Makefile', '.markdownlint-cli2.yaml', '.gremlins.yaml', 'deploy/observability/**', 'test/load/**']
 
   gitflow:
     # Only release/X.Y.Z and hotfix/X.Y.Z branches may target main (docs/GIT_FLOW.md).
@@ -109,6 +109,8 @@ jobs:
         run: scripts/check-dead-server-tests.sh
       - name: httptest clients never use the shared default transport
         run: scripts/check-httptest-client.sh
+      - name: k6 helpers parse the core's /metrics
+        run: make load-lib-test
       - name: find exclusions never match the search root
         run: scripts/check-find-exclusions.sh
       - name: every bucket is declared with an expiry
