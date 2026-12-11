@@ -9,7 +9,7 @@
 //	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey
 //	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats
 //	CONCORD_TRANSPORT_DRIVER  smtp (default) | kumomta (the core's next hop with inline or nats dispatch)
-//	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
+//	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | transit (OpenBao Transit; required in prod)
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
 //	CONCORD_SCAN_DRIVER       noop (default) | clamd
@@ -56,6 +56,7 @@ import (
 	invnats "github.com/meghrazchi/concord/internal/core/invalidation/nats"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	keystransit "github.com/meghrazchi/concord/internal/core/keys/transit"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -91,7 +92,7 @@ var (
 	rateLimitDrivers    = []string{ratememory.Name, ratevalkey.Name}
 	dispatchDrivers     = []string{dispatchInline, dispatchnats.Name}
 	invalidationDrivers = []string{invmemory.Name, invnats.Name}
-	keysDrivers         = []string{keysmemory.Name, keyslocal.Name, "openbao"}
+	keysDrivers         = []string{keysmemory.Name, keyslocal.Name, keystransit.Name}
 	resolverDrivers     = []string{resolverSystem, resolverStatic}
 	scanDrivers         = []string{scanNoop, scanClamd}
 	blobDrivers         = []string{blobmemory.Name, blobpg.Name, blobs3.Name}
@@ -145,6 +146,8 @@ type Config struct {
 	// (CONCORD_KEYS_LOCAL_KEKS, "id:base64key,..." with the current key
 	// first). Never logged.
 	KeysLocalKEKs string `env:"KEYS_LOCAL_KEKS"`
+	// KeysTransitEnv holds the variables of CONCORD_KEYS_DRIVER=transit.
+	KeysTransitEnv
 
 	// TransportDriver selects the core's next hop (inline or nats dispatch)
 	// (CONCORD_TRANSPORT_DRIVER): smtp relays to CONCORD_RELAY_ADDR, kumomta
@@ -478,6 +481,91 @@ type S3Env struct {
 	S3MaxAttempts int `env:"S3_MAX_ATTEMPTS" envDefault:"3"`
 }
 
+// KeysTransitEnv holds the variables of CONCORD_KEYS_DRIVER=transit, the
+// OpenBao Transit key encryption key (docs/OPERATIONS.md "Key encryption
+// keys"). With this driver CONCORD_KEYS_LOCAL_KEKS is optional: set, it is
+// the read-only keyring that opens ciphertexts sealed by the local driver.
+type KeysTransitEnv struct {
+	// KeysTransitAddr is OpenBao's base URL (CONCORD_KEYS_TRANSIT_ADDR);
+	// https is required when CONCORD_ENV=prod.
+	KeysTransitAddr string `env:"KEYS_TRANSIT_ADDR"`
+	// KeysTransitMount is the Transit engine's mount (CONCORD_KEYS_TRANSIT_MOUNT).
+	KeysTransitMount string `env:"KEYS_TRANSIT_MOUNT" envDefault:"transit"`
+	// KeysTransitKeyName is the Transit key that wraps data keys
+	// (CONCORD_KEYS_TRANSIT_KEY_NAME).
+	KeysTransitKeyName string `env:"KEYS_TRANSIT_KEY_NAME"`
+	// KeysTransitAuthRole is the Kubernetes auth role to log in as
+	// (CONCORD_KEYS_TRANSIT_AUTH_ROLE).
+	KeysTransitAuthRole string `env:"KEYS_TRANSIT_AUTH_ROLE"`
+	// KeysTransitAuthMount is the Kubernetes auth mount
+	// (CONCORD_KEYS_TRANSIT_AUTH_MOUNT).
+	KeysTransitAuthMount string `env:"KEYS_TRANSIT_AUTH_MOUNT" envDefault:"kubernetes"`
+	// KeysTransitJWTPath is the service account token file
+	// (CONCORD_KEYS_TRANSIT_JWT_PATH).
+	KeysTransitJWTPath string `env:"KEYS_TRANSIT_JWT_PATH" envDefault:"/var/run/secrets/kubernetes.io/serviceaccount/token"`
+	// KeysTransitCAFile adds a PEM bundle to the trusted roots
+	// (CONCORD_KEYS_TRANSIT_CA_FILE).
+	KeysTransitCAFile string `env:"KEYS_TRANSIT_CA_FILE"`
+	// KeysTransitToken is a static OpenBao token for development and tests
+	// (CONCORD_KEYS_TRANSIT_TOKEN); refused when CONCORD_ENV=prod. Never logged.
+	KeysTransitToken string `env:"KEYS_TRANSIT_TOKEN"`
+	// KeysTransitTimeout bounds one request to OpenBao
+	// (CONCORD_KEYS_TRANSIT_TIMEOUT).
+	KeysTransitTimeout time.Duration `env:"KEYS_TRANSIT_TIMEOUT" envDefault:"5s"`
+	// KeysTransitMaxAttempts bounds the attempts of one request
+	// (CONCORD_KEYS_TRANSIT_MAX_ATTEMPTS, 1 to 10).
+	KeysTransitMaxAttempts int `env:"KEYS_TRANSIT_MAX_ATTEMPTS" envDefault:"3"`
+}
+
+// transitConfig is the configuration of the transit keys driver. legacy opens
+// ciphertexts of the local driver while migrating.
+func (c *KeysTransitEnv) transitConfig(legacy ports.KeyManager) keystransit.Config {
+	return keystransit.Config{
+		Address: c.KeysTransitAddr, Mount: c.KeysTransitMount, KeyName: c.KeysTransitKeyName,
+		AuthRole: c.KeysTransitAuthRole, AuthMount: c.KeysTransitAuthMount, JWTPath: c.KeysTransitJWTPath,
+		StaticToken: c.KeysTransitToken, CAFile: c.KeysTransitCAFile,
+		Timeout: c.KeysTransitTimeout, MaxAttempts: c.KeysTransitMaxAttempts, Legacy: legacy,
+	}
+}
+
+// validateKeys checks the key manager's variables and the production rule:
+// the local keyring keeps key encryption keys in configuration, so prod
+// requires the transit driver (docs/THREAT_MODEL.md).
+func (c *Config) validateKeys() []error {
+	var errs []error
+	switch c.KeysDriver {
+	case keyslocal.Name:
+		if strings.TrimSpace(c.KeysLocalKEKs) == "" {
+			errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is required when CONCORD_KEYS_DRIVER=local"))
+		}
+		if c.Env == config.EnvProd {
+			errs = append(errs, config.Invalid("KEYS_DRIVER", "local is not allowed when CONCORD_ENV=prod (key encryption keys must stay in OpenBao: use transit)"))
+		}
+	case keystransit.Name:
+		errs = append(errs, c.validateTransit()...)
+	}
+	return errs
+}
+
+func (c *Config) validateTransit() []error {
+	var errs []error
+	if c.KeysTransitToken != "" && c.Env == config.EnvProd {
+		errs = append(errs, config.Invalid("KEYS_TRANSIT_TOKEN", "is not allowed when CONCORD_ENV=prod (log in with the Kubernetes auth role)"))
+	}
+	if c.Env == config.EnvProd && !strings.HasPrefix(strings.ToLower(c.KeysTransitAddr), "https://") {
+		errs = append(errs, config.Invalid("KEYS_TRANSIT_ADDR", "must use https when CONCORD_ENV=prod"))
+	}
+	if err := c.transitConfig(nil).Validate(); err != nil {
+		errs = append(errs, config.Invalid("KEYS_TRANSIT_*", strings.TrimPrefix(err.Error(), keystransit.ErrConfig.Error()+": ")))
+	}
+	if strings.TrimSpace(c.KeysLocalKEKs) != "" {
+		if _, err := keyslocal.ParseKeyring(c.KeysLocalKEKs); err != nil {
+			errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is not a valid keyring (the legacy keyring of the transit driver)"))
+		}
+	}
+	return errs
+}
+
 // s3Config is the configuration of the s3 blob driver.
 func (c *Config) s3Config() blobs3.Config {
 	return blobs3.Config{
@@ -772,9 +860,7 @@ func (c *Config) Validate() error {
 func (c *Config) validateServices() []error {
 	var errs []error
 	prod := c.Env == config.EnvProd
-	if c.KeysDriver == keyslocal.Name && strings.TrimSpace(c.KeysLocalKEKs) == "" {
-		errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is required when CONCORD_KEYS_DRIVER=local"))
-	}
+	errs = append(errs, c.validateKeys()...)
 	if c.ScanDriver == scanClamd && strings.TrimSpace(c.ClamdAddr) == "" {
 		errs = append(errs, config.Invalid("CLAMD_ADDR", "is required when CONCORD_SCAN_DRIVER=clamd"))
 	}
@@ -1075,7 +1161,7 @@ func buildDrivers(ctx context.Context, cfg Config, logger *slog.Logger, meter me
 	if err := buildRateLimiter(cfg, &drivers); err != nil {
 		return Drivers{}, err
 	}
-	if drivers.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
+	if drivers.Keys, err = buildKeys(cfg, meter); err != nil {
 		return Drivers{}, err
 	}
 	if err := drivers.addBlobs(ctx, cfg, pool, meter); err != nil {
@@ -1211,8 +1297,8 @@ func buildRateLimiter(cfg Config, drivers *Drivers) error {
 	}
 }
 
-func buildKeys(name, keks string) (ports.KeyManager, error) {
-	switch name {
+func buildKeys(cfg Config, meter metric.Meter) (ports.KeyManager, error) {
+	switch name := cfg.KeysDriver; name {
 	case keysmemory.Name:
 		k, err := keysmemory.New(nil)
 		if err != nil {
@@ -1220,13 +1306,34 @@ func buildKeys(name, keks string) (ports.KeyManager, error) {
 		}
 		return k, nil
 	case keyslocal.Name:
-		k, err := keyslocal.New(keks)
+		k, err := keyslocal.New(cfg.KeysLocalKEKs)
 		if err != nil {
 			return nil, fmt.Errorf("CONCORD_KEYS_LOCAL_KEKS: %w", err)
 		}
 		return k, nil
+	case keystransit.Name:
+		return buildTransitKeys(cfg, meter)
 	}
-	return nil, checkPlanned("CONCORD_KEYS_DRIVER", name, keysDrivers)
+	return nil, checkPlanned("CONCORD_KEYS_DRIVER", cfg.KeysDriver, keysDrivers)
+}
+
+// buildTransitKeys returns the transit key manager. A configured local
+// keyring becomes its read-only legacy keyring, so ciphertexts sealed before
+// the switch keep opening.
+func buildTransitKeys(cfg Config, meter metric.Meter) (ports.KeyManager, error) {
+	var legacy ports.KeyManager
+	if strings.TrimSpace(cfg.KeysLocalKEKs) != "" {
+		old, err := keyslocal.New(cfg.KeysLocalKEKs)
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_KEYS_LOCAL_KEKS: %w", err)
+		}
+		legacy = old
+	}
+	k, err := keystransit.New(cfg.transitConfig(legacy), meter)
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_KEYS_TRANSIT_*: %w", err)
+	}
+	return k, nil
 }
 
 func buildResolver(cfg Config) (ports.Resolver, error) {

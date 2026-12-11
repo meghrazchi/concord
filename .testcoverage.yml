@@ -21,6 +21,9 @@ override:
   # of message bodies (ADR-011).
   - path: internal/core/keys/local
     threshold: 95
+  # The OpenBao Transit key encryption key: wraps every data key of the core.
+  - path: internal/core/keys/transit
+    threshold: 95
   - path: internal/core/blob/envelope
     threshold: 95
   - path: internal/smtpd

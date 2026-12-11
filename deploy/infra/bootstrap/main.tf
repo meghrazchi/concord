@@ -53,3 +53,10 @@ module "ci_trust" {
   source     = "../modules/ci-trust"
   repository = var.repository
 }
+
+# The Mail Core key encryption key: Transit mount, key, policy and Kubernetes
+# auth role (docs/OPERATIONS.md "Key encryption keys"). Applied against the
+# OpenBao that VAULT_ADDR names, so run it once per environment cluster.
+module "core_keys" {
+  source = "../modules/openbao-transit"
+}

@@ -56,7 +56,23 @@ env:
   CONCORD_DISPATCH_DRIVER: nats
   # Revocations reach every replica's authentication cache over NATS.
   CONCORD_INVALIDATION_DRIVER: nats
-  CONCORD_KEYS_DRIVER: local
+  # Key-encryption keys stay in OpenBao Transit (docs/OPERATIONS.md "Key
+  # encryption keys"); local and memory are refused when CONCORD_ENV=prod.
+  CONCORD_KEYS_DRIVER: transit
+  CONCORD_KEYS_TRANSIT_ADDR: https://openbao.platform.svc:8200
+  CONCORD_KEYS_TRANSIT_MOUNT: transit
+  CONCORD_KEYS_TRANSIT_KEY_NAME: concord-kek
+  # The Kubernetes auth role (deploy/infra/modules/openbao-transit); the
+  # chart projects the service account token the core logs in with.
+  CONCORD_KEYS_TRANSIT_AUTH_ROLE: concord-core
+  CONCORD_KEYS_TRANSIT_AUTH_MOUNT: kubernetes
+  CONCORD_KEYS_TRANSIT_JWT_PATH: /var/run/secrets/openbao/token
+  CONCORD_KEYS_TRANSIT_TIMEOUT: 5s
+  CONCORD_KEYS_TRANSIT_MAX_ATTEMPTS: "3"
+  # CONCORD_KEYS_TRANSIT_CA_FILE: an extra CA bundle; the internal CA is
+  # already trusted through trustInternalCA.
+  # CONCORD_KEYS_TRANSIT_TOKEN: a static OpenBao token for development and
+  # tests, a secret (secretEnv); refused when CONCORD_ENV=prod.
   CONCORD_BLOB_DRIVER: s3
   CONCORD_RESOLVER_DRIVER: system
   # CONCORD_RESOLVER_SERVER: only with CONCORD_RESOLVER_DRIVER=static (development).
@@ -251,6 +267,10 @@ secretEnv:
   CONCORD_VALKEY_URL:
     secretName: concord-core-valkey
     key: url
+  # The read-only legacy keyring of the transit driver: it opens ciphertexts
+  # sealed by the local driver before the switch. New data is never sealed
+  # with it. Remove it (and this ExternalSecret key) once every legacy
+  # ciphertext was re-sealed (docs/OPERATIONS.md "Key encryption keys").
   # Key-encryption keys of CONCORD_KEYS_DRIVER=local (newest first).
   CONCORD_KEYS_LOCAL_KEKS:
     secretName: concord-core-keys
