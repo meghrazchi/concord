@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"testing"
@@ -98,6 +99,17 @@ func TestConfigDatabase(t *testing.T) {
 	require.NoError(t, err, "database variables are not checked without a postgres driver")
 }
 
+// unbuildableKeysEnv selects the transit keys driver with a valid
+// configuration whose CA file is missing: it passes validation and fails when
+// the drivers are built.
+func unbuildableKeysEnv() map[string]string {
+	return map[string]string{
+		"CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_ADDR": "https://openbao.invalid:8200",
+		"CONCORD_KEYS_TRANSIT_KEY_NAME": "k", "CONCORD_KEYS_TRANSIT_AUTH_ROLE": "r",
+		"CONCORD_KEYS_TRANSIT_CA_FILE": "/nonexistent/ca.pem",
+	}
+}
+
 func TestConfigValidation(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -174,6 +186,40 @@ func TestConfigValidation(t *testing.T) {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_INVALIDATION_DRIVER": "memory"},
 			"CONCORD_INVALIDATION_DRIVER",
 		},
+		"keys local in prod": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "local", "CONCORD_KEYS_LOCAL_KEKS": "v1:x"},
+			"local is not allowed when CONCORD_ENV=prod",
+		},
+		"transit without address": {map[string]string{"CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_KEY_NAME": "k"}, "CONCORD_KEYS_TRANSIT_*"},
+		"transit without key name": {
+			map[string]string{"CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_ADDR": "https://openbao:8200", "CONCORD_KEYS_TRANSIT_AUTH_ROLE": "r"},
+			"key name",
+		},
+		"transit without auth": {
+			map[string]string{"CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_ADDR": "https://openbao:8200", "CONCORD_KEYS_TRANSIT_KEY_NAME": "k"},
+			"auth role",
+		},
+		"transit bad legacy keyring": {
+			map[string]string{
+				"CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_ADDR": "https://openbao:8200", "CONCORD_KEYS_TRANSIT_KEY_NAME": "k",
+				"CONCORD_KEYS_TRANSIT_AUTH_ROLE": "r", "CONCORD_KEYS_LOCAL_KEKS": "nope",
+			},
+			"CONCORD_KEYS_LOCAL_KEKS",
+		},
+		"transit static token in prod": {
+			map[string]string{
+				"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_ADDR": "https://openbao:8200",
+				"CONCORD_KEYS_TRANSIT_KEY_NAME": "k", "CONCORD_KEYS_TRANSIT_TOKEN": "s.dev",
+			},
+			"CONCORD_KEYS_TRANSIT_TOKEN",
+		},
+		"transit plain http in prod": {
+			map[string]string{
+				"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_ADDR": "http://openbao:8200",
+				"CONCORD_KEYS_TRANSIT_KEY_NAME": "k", "CONCORD_KEYS_TRANSIT_AUTH_ROLE": "r",
+			},
+			"CONCORD_KEYS_TRANSIT_ADDR",
+		},
 		"keys memory in prod": {
 			map[string]string{"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_KEYS_DRIVER": "memory"},
 			"CONCORD_KEYS_DRIVER",
@@ -189,13 +235,14 @@ func TestConfigValidation(t *testing.T) {
 	}
 	_, err := load(t, map[string]string{
 		"CONCORD_ENV": "prod", "CONCORD_STORE_DRIVER": "postgres", "CONCORD_RATELIMIT_DRIVER": "valkey", "CONCORD_BLOB_DRIVER": "s3",
-		"CONCORD_KEYS_DRIVER": "local", "CONCORD_KEYS_LOCAL_KEKS": "v1:x", "CONCORD_S3_BUCKET": "concord-blobs",
+		"CONCORD_KEYS_DRIVER": "transit", "CONCORD_KEYS_TRANSIT_ADDR": "https://openbao.platform.svc:8200",
+		"CONCORD_KEYS_TRANSIT_KEY_NAME": "concord-kek", "CONCORD_KEYS_TRANSIT_AUTH_ROLE": "concord-core", "CONCORD_S3_BUCKET": "concord-blobs",
 		"CONCORD_S3_ENDPOINT":         "https://s3.internal:8333",
 		"CONCORD_DATABASE_URL":        "postgres://concord_app@db.internal/concord",
 		"CONCORD_VALKEY_URL":          "valkeys://concord:pw@valkey.internal:6380",
 		"CONCORD_INVALIDATION_DRIVER": "nats", "CONCORD_NATS_URL": "nats://concord:pw@nats.internal:4222",
 	})
-	require.NoError(t, err, "postgres, valkey and s3 are valid names in prod")
+	require.NoError(t, err, "postgres, valkey, s3 and transit are valid in prod")
 	cfg, err := load(t, map[string]string{
 		"CONCORD_DNS_RECONCILE": "false", "CONCORD_DNS_RECONCILE_ACTIVE_INTERVAL": "-1h",
 	})
@@ -414,7 +461,8 @@ func TestBuildErrors(t *testing.T) {
 		"unknown store":       {app.Config{StoreDriver: "x"}, false, "CONCORD_STORE_DRIVER"},
 		"nats bad streams":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", DispatchDriver: "nats", NATSURL: "nats://127.0.0.1:1"}, false, "CONCORD_NATS_*"},
 		"unknown dispatch":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", DispatchDriver: "x"}, false, "CONCORD_DISPATCH_DRIVER"},
-		"openbao not yet":     {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "openbao"}, true, "CONCORD_KEYS_DRIVER=openbao"},
+		"transit bad config":  {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "transit"}, false, "CONCORD_KEYS_TRANSIT_*"},
+		"transit bad legacy":  {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "transit", KeysLocalKEKs: "nope"}, false, "CONCORD_KEYS_LOCAL_KEKS"},
 		"local keys bad ring": {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", KeysDriver: "local", KeysLocalKEKs: "nope"}, false, "CONCORD_KEYS_LOCAL_KEKS"},
 		"unknown resolver":    {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", ResolverDriver: "x"}, false, "CONCORD_RESOLVER_DRIVER"},
 		"unknown scan":        {app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", ScanDriver: "x"}, false, "CONCORD_SCAN_DRIVER"},
@@ -523,7 +571,7 @@ func TestMainConfigAndBuildErrors(t *testing.T) {
 	env = baseEnv()
 	env["CONCORD_STORE_DRIVER"] = "postgres"
 	env["CONCORD_DATABASE_URL"] = unreachable
-	env["CONCORD_KEYS_DRIVER"] = "openbao"
+	maps.Copy(env, unbuildableKeysEnv())
 	code = app.Main(t.Context(), app.Options{Program: service.Program{Environ: env, Stdout: io.Discard}})
 	assert.Equal(t, service.ExitRuntime, code)
 }
