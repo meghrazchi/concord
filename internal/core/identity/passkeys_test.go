@@ -1,16 +1,22 @@
 package identity
 
 import (
+	"context"
+	cryptorand "crypto/rand"
 	"encoding/base64"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/meghrazchi/concord/internal/core/identity/passkeytest"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/ports"
 	"github.com/meghrazchi/concord/internal/platform/reason"
 )
 
@@ -414,6 +420,23 @@ func TestPasskeyLoginRefusals(t *testing.T) {
 			_, err = fixture.svc.FinishPasskeyLogin(ctx, fixture.c, "cpkc_nope", "", auth.Get(begin.OptionsJSON))
 			return err
 		},
+		"malformed second-step token": func(t *testing.T, fixture *fixture, auth *passkeytest.Authenticator) error {
+			t.Helper()
+			ctx := t.Context()
+			begin, err := fixture.svc.BeginPasskeyLogin(ctx, fixture.c, "")
+			require.NoError(t, err)
+			_, err = fixture.svc.FinishPasskeyLogin(ctx, fixture.c, begin.ChallengeToken, "not-a-token", auth.Get(begin.OptionsJSON))
+			return err
+		},
+		"user handle of the wrong length": func(t *testing.T, fixture *fixture, auth *passkeytest.Authenticator) error {
+			t.Helper()
+			ctx := t.Context()
+			begin, err := fixture.svc.BeginPasskeyLogin(ctx, fixture.c, "")
+			require.NoError(t, err)
+			answer := auth.Assert(passkeytest.ChallengeOf(t, begin.OptionsJSON), []byte("short"))
+			_, err = fixture.svc.FinishPasskeyLogin(ctx, fixture.c, begin.ChallengeToken, "", answer)
+			return err
+		},
 	}
 	for name, attempt := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -761,7 +784,7 @@ func TestPasskeyStoreFailures(t *testing.T) {
 func TestPasskeysNeedAHostName(t *testing.T) {
 	t.Parallel()
 	fixture := newFixture(t)
-	for _, url := range []string{"https://203.0.113.7", "https://[2001:db8::1]:8443"} {
+	for _, url := range []string{"https://203.0.113.7", "https://[2001:db8::1]:8443", "/just/a/path", "://missing-scheme"} {
 		d := fixture.deps
 		_, err := New(d, Config{Argon2: cheap, ConsoleURL: url})
 		require.Error(t, err, url)
@@ -875,4 +898,480 @@ func TestPasskeyAddedToTOTPUserKeepsTheRecoveryCodes(t *testing.T) {
 	left, err = fixture.svc.RecoveryCodesLeft(ctx, next.Token)
 	require.NoError(t, err)
 	assert.Equal(t, RecoveryCodeCount-2, left, "the codes outlive TOTP while a passkey remains")
+}
+
+// ceremonyScenario is a user with one passkey and a password login that
+// waits for its second factor: every ceremony of the service can start.
+type ceremonyScenario struct {
+	*fixture
+	token string
+	user  model.User
+	auth  *passkeytest.Authenticator
+	login LoginResult
+}
+
+func newCeremonyScenario(t *testing.T) *ceremonyScenario {
+	t.Helper()
+	fixture := newFixture(t)
+	token, user, auth, _ := fixture.passkeyUser(t, "a@example.com")
+	login, err := fixture.svc.Login(t.Context(), fixture.c, "a@example.com", testPassword)
+	require.NoError(t, err)
+	require.NotEmpty(t, login.MFAToken, "a user with a passkey owes a second factor")
+	return &ceremonyScenario{fixture: fixture, token: token, user: user, auth: auth, login: login}
+}
+
+func (s *ceremonyScenario) beginSecondStep(t *testing.T) PasskeyCeremony {
+	t.Helper()
+	begin, err := s.svc.BeginPasskeyLogin(t.Context(), s.c, s.login.MFAToken)
+	require.NoError(t, err)
+	return begin
+}
+
+func (s *ceremonyScenario) finishSecondStep(t *testing.T, svc *Service, begin PasskeyCeremony) error {
+	t.Helper()
+	_, err := svc.FinishPasskeyLogin(t.Context(), s.c, begin.ChallengeToken, s.login.MFAToken, s.auth.Get(begin.OptionsJSON))
+	return err
+}
+
+func (s *ceremonyScenario) beginUsernameless(t *testing.T) PasskeyCeremony {
+	t.Helper()
+	begin, err := s.svc.BeginPasskeyLogin(t.Context(), s.c, "")
+	require.NoError(t, err)
+	return begin
+}
+
+func (s *ceremonyScenario) finishUsernameless(t *testing.T, svc *Service, begin PasskeyCeremony) error {
+	t.Helper()
+	_, err := svc.FinishPasskeyLogin(t.Context(), s.c, begin.ChallengeToken, "", s.auth.Get(begin.OptionsJSON))
+	return err
+}
+
+func (s *ceremonyScenario) beginRegistration(t *testing.T) PasskeyCeremony {
+	t.Helper()
+	begin, err := s.svc.BeginPasskeyRegistration(t.Context(), s.c, s.token, testPassword)
+	require.NoError(t, err)
+	return begin
+}
+
+// accountState counts what a failed ceremony must not change, reading the
+// store underneath the fault injection.
+type accountState struct{ sessions, passkeys int }
+
+func (s *ceremonyScenario) accountState(t *testing.T) accountState {
+	t.Helper()
+	sessions, err := s.store.IdentityStore.ListSessions(t.Context(), s.user.ID, s.clk.Now())
+	require.NoError(t, err)
+	passkeys, err := s.store.IdentityStore.ListPasskeys(t.Context(), s.user.ID)
+	require.NoError(t, err)
+	return accountState{sessions: len(sessions), passkeys: len(passkeys)}
+}
+
+// TestPasskeyCeremonyStoreFailures: a failing store is an error of the
+// service (not a refusal, so not ErrUnauthenticated), and a ceremony that
+// stops half-way does not change the account.
+func TestPasskeyCeremonyStoreFailures(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// method is the store method that fails.
+		method string
+		// prepare runs the steps before the failure and returns the failing one.
+		prepare func(t *testing.T, s *ceremonyScenario) func() error
+		// keepsAccount is false when the ceremony fails after its change was stored.
+		keepsAccount bool
+	}{
+		{"begin second step: token lookup", "GetToken", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			return func() error { _, err := s.svc.BeginPasskeyLogin(t.Context(), s.c, s.login.MFAToken); return err }
+		}, true},
+		{"begin second step: user lookup", "GetUser", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			return func() error { _, err := s.svc.BeginPasskeyLogin(t.Context(), s.c, s.login.MFAToken); return err }
+		}, true},
+		{"begin second step: passkey lookup", "ListPasskeys", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			return func() error { _, err := s.svc.BeginPasskeyLogin(t.Context(), s.c, s.login.MFAToken); return err }
+		}, true},
+		{"finish second step: token lookup", "GetToken", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginSecondStep(t)
+			return func() error { return s.finishSecondStep(t, s.svc, begin) }
+		}, true},
+		{"finish second step: user lookup", "GetUser", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginSecondStep(t)
+			return func() error { return s.finishSecondStep(t, s.svc, begin) }
+		}, true},
+		{"finish second step: passkey lookup", "ListPasskeys", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginSecondStep(t)
+			return func() error { return s.finishSecondStep(t, s.svc, begin) }
+		}, true},
+		{"finish second step: spending the token", "ConsumeToken", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginSecondStep(t)
+			return func() error { return s.finishSecondStep(t, s.svc, begin) }
+		}, true},
+		{"finish second step: creating the session", "CreateSession", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginSecondStep(t)
+			return func() error { return s.finishSecondStep(t, s.svc, begin) }
+		}, true},
+		{"finish sign-in: consuming the challenge", "ConsumePasskeyChallenge", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginUsernameless(t)
+			return func() error { return s.finishUsernameless(t, s.svc, begin) }
+		}, true},
+		{"finish sign-in: creating the session", "CreateSession", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginUsernameless(t)
+			return func() error { return s.finishUsernameless(t, s.svc, begin) }
+		}, true},
+		{"finish registration: passkey lookup", "ListPasskeys", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginRegistration(t)
+			answer := newAuthenticator(t).Create(begin.OptionsJSON)
+			return func() error {
+				_, err := s.svc.FinishPasskeyRegistration(t.Context(), s.c, s.token, begin.ChallengeToken, "x", answer)
+				return err
+			}
+		}, true},
+		{"finish registration: replacing the sessions", "RevokeUserSessions", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			begin := s.beginRegistration(t)
+			answer := newAuthenticator(t).Create(begin.OptionsJSON)
+			return func() error {
+				_, err := s.svc.FinishPasskeyRegistration(t.Context(), s.c, s.token, begin.ChallengeToken, "x", answer)
+				return err
+			}
+		}, false},
+		{"delete: replacing the sessions", "RevokeUserSessions", func(t *testing.T, s *ceremonyScenario) func() error {
+			t.Helper()
+			list, err := s.svc.ListPasskeys(t.Context(), s.token)
+			require.NoError(t, err)
+			return func() error {
+				_, err := s.svc.DeletePasskey(t.Context(), s.c, s.token, list[0].ID, testPassword)
+				return err
+			}
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			scenario := newCeremonyScenario(t)
+			attempt := tc.prepare(t, scenario)
+			before := scenario.accountState(t)
+
+			scenario.store.set(tc.method, errBoom)
+			err := attempt()
+			scenario.store.set(tc.method, nil)
+
+			require.ErrorIs(t, err, errBoom)
+			require.NotErrorIs(t, err, model.ErrUnauthenticated, "a failing store is not a wrong credential")
+			if tc.keepsAccount {
+				assert.Equal(t, before, scenario.accountState(t), "sessions and passkeys are unchanged")
+			}
+		})
+	}
+}
+
+// TestPasskeySecondStepTokenIsConsumedOnce: the second-step token that
+// vanishes between the challenge and the answer (another tab spent it)
+// refuses the sign-in and creates no session.
+func TestPasskeySecondStepTokenIsConsumedOnce(t *testing.T) {
+	t.Parallel()
+	scenario := newCeremonyScenario(t)
+	begin := scenario.beginSecondStep(t)
+	before := scenario.accountState(t)
+
+	scenario.store.set("ConsumeToken", model.ErrNotFound)
+	err := scenario.finishSecondStep(t, scenario.svc, begin)
+	scenario.store.set("ConsumeToken", nil)
+
+	require.ErrorIs(t, err, model.ErrUnauthenticated)
+	assert.Contains(t, scenario.auditOf(t, scenario.user.ID), "identity.passkey_use UNAUTHENTICATED")
+	assert.Equal(t, before, scenario.accountState(t))
+
+	again := scenario.beginSecondStep(t)
+	scenario.store.set("GetToken", model.ErrNotFound)
+	err = scenario.finishSecondStep(t, scenario.svc, again)
+	scenario.store.set("GetToken", nil)
+	require.ErrorIs(t, err, model.ErrUnauthenticated, "a second-step token that is gone refuses the answer")
+}
+
+// TestPasskeyRateLimits: every ceremony step that guesses something is
+// limited per client address or per user, with RATE_LIMITED and no change.
+func TestPasskeyRateLimits(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// limited is the rate limit key family that refuses.
+		limited string
+		// prepare runs the steps before the limited one and returns it.
+		prepare func(t *testing.T, s *ceremonyScenario, limited *Service) func() error
+		// audited is the audit event of the user the refusal leaves ("" for none).
+		audited string
+	}{
+		{"begin sign-in per address", "login:ip:", func(t *testing.T, s *ceremonyScenario, limited *Service) func() error {
+			t.Helper()
+			return func() error { _, err := limited.BeginPasskeyLogin(t.Context(), s.c, ""); return err }
+		}, ""},
+		{"begin second step per address", "token:ip:", func(t *testing.T, s *ceremonyScenario, limited *Service) func() error {
+			t.Helper()
+			return func() error { _, err := limited.BeginPasskeyLogin(t.Context(), s.c, s.login.MFAToken); return err }
+		}, ""},
+		{"finish sign-in per address", "token:ip:", func(t *testing.T, s *ceremonyScenario, limited *Service) func() error {
+			t.Helper()
+			begin := s.beginUsernameless(t)
+			return func() error { return s.finishUsernameless(t, limited, begin) }
+		}, ""},
+		{"finish second step per user", "mfa:usr:", func(t *testing.T, s *ceremonyScenario, limited *Service) func() error {
+			t.Helper()
+			begin := s.beginSecondStep(t)
+			return func() error { return s.finishSecondStep(t, limited, begin) }
+		}, ""},
+		{"finish registration per user", "passkey:usr:", func(t *testing.T, s *ceremonyScenario, limited *Service) func() error {
+			t.Helper()
+			begin := s.beginRegistration(t)
+			answer := newAuthenticator(t).Create(begin.OptionsJSON)
+			return func() error {
+				_, err := limited.FinishPasskeyRegistration(t.Context(), s.c, s.token, begin.ChallengeToken, "x", answer)
+				return err
+			}
+		}, "identity.passkey_add RATE_LIMITED"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			scenario := newCeremonyScenario(t)
+			limited := scenario.with(t, func(d *Deps) {
+				d.Limiter = deniedLimiter{RateLimiter: d.Limiter, deniedPrefix: "identity:" + tc.limited}
+			})
+			attempt := tc.prepare(t, scenario, limited)
+			before := scenario.accountState(t)
+
+			err := attempt()
+
+			requireReason(t, err, reason.RateLimited)
+			assert.Equal(t, before, scenario.accountState(t))
+			if tc.audited != "" {
+				assert.Contains(t, scenario.auditOf(t, scenario.user.ID), tc.audited)
+			}
+		})
+	}
+}
+
+// deniedLimiter refuses every key that starts with deniedPrefix.
+type deniedLimiter struct {
+	ports.RateLimiter
+	deniedPrefix string
+}
+
+func (l deniedLimiter) Allow(ctx context.Context, key string, limit ports.RateLimit, units int) (ports.RateDecision, error) {
+	if strings.HasPrefix(key, l.deniedPrefix) {
+		return ports.RateDecision{Allowed: false, RetryAfter: time.Minute}, nil
+	}
+	return l.RateLimiter.Allow(ctx, key, limit, units)
+}
+
+// TestPasskeyRegistrationDependencyFailures: a failing random source or ID
+// generator stops the ceremony before anything is stored.
+func TestPasskeyRegistrationDependencyFailures(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		change func(d *Deps)
+		// atBegin fails the first step of the ceremony, otherwise the second.
+		atBegin bool
+		wantErr error
+	}{
+		{"challenge token", func(d *Deps) { d.Rand = emptyRand{} }, true, io.ErrUnexpectedEOF},
+		{"recovery codes of the first second factor", func(d *Deps) { d.Rand = emptyRand{} }, false, io.ErrUnexpectedEOF},
+		{"passkey ID", func(d *Deps) { d.IDs = failIDs{} }, false, errBoom},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newFixture(t)
+			ctx := t.Context()
+			tok, user := fixture.signup(t, "a@example.com")
+			broken := fixture.with(t, func(*Deps) {})
+			tc.change(&broken.d) // after New, which reads randomness itself
+
+			var err error
+			if tc.atBegin {
+				_, err = broken.BeginPasskeyRegistration(ctx, fixture.c, tok, testPassword)
+			} else {
+				begin, beginErr := fixture.svc.BeginPasskeyRegistration(ctx, fixture.c, tok, testPassword)
+				require.NoError(t, beginErr)
+				_, err = broken.FinishPasskeyRegistration(ctx, fixture.c, tok, begin.ChallengeToken, "x", newAuthenticator(t).Create(begin.OptionsJSON))
+			}
+
+			require.ErrorIs(t, err, tc.wantErr)
+			stored, listErr := fixture.store.IdentityStore.ListPasskeys(ctx, user.ID)
+			require.NoError(t, listErr)
+			assert.Empty(t, stored, "no passkey is stored")
+		})
+	}
+}
+
+func TestPasskeyRegistrationNeedsAVerifiedAddressToFinish(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	require.NoError(t, fixture.svc.SignUp(ctx, fixture.c, "new@example.com", testPassword))
+	res, err := fixture.svc.Login(ctx, fixture.c, "new@example.com", testPassword)
+	require.NoError(t, err)
+
+	_, err = fixture.svc.FinishPasskeyRegistration(ctx, fixture.c, res.Session.Token, "cpkc_unused", "x", []byte("{}"))
+	requireReason(t, err, reason.UnauthorizedScope)
+}
+
+// TestPasskeyRegistrationOverTheLimitWhileAnotherIsPending: two ceremonies
+// begin below the limit; the one that finishes second finds the user full.
+func TestPasskeyRegistrationOverTheLimitWhileAnotherIsPending(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	tok, user, _, _ := fixture.passkeyUser(t, "a@example.com")
+	for i := 1; i < model.MaxPasskeysPerUser-1; i++ {
+		fixture.clk.Advance(16 * time.Minute) // per-user limits are per 15 minutes
+		tok = fixture.addPasskey(t, tok, newAuthenticator(t), "key").Session.Token
+	}
+	authFirst, authSecond := newAuthenticator(t), newAuthenticator(t)
+	first, err := fixture.svc.BeginPasskeyRegistration(ctx, fixture.c, tok, testPassword)
+	require.NoError(t, err)
+	second, err := fixture.svc.BeginPasskeyRegistration(ctx, fixture.c, tok, testPassword)
+	require.NoError(t, err)
+	added, err := fixture.svc.FinishPasskeyRegistration(ctx, fixture.c, tok, first.ChallengeToken, "first", authFirst.Create(first.OptionsJSON))
+	require.NoError(t, err)
+
+	_, err = fixture.svc.FinishPasskeyRegistration(ctx, fixture.c, added.Session.Token, second.ChallengeToken, "second", authSecond.Create(second.OptionsJSON))
+
+	requireReason(t, err, reason.QuotaExceeded)
+	assert.Contains(t, fixture.auditOf(t, user.ID), "identity.passkey_add "+string(reason.QuotaExceeded))
+	stored, err := fixture.svc.ListPasskeys(ctx, added.Session.Token)
+	require.NoError(t, err)
+	assert.Len(t, stored, model.MaxPasskeysPerUser)
+}
+
+// TestPasskeyRefusalStillRefusesWhenTheAuditFails: an audit outage is
+// logged and never turns a refusal into success or into another error.
+func TestPasskeyRefusalStillRefusesWhenTheAuditFails(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	tok, user := fixture.signup(t, "a@example.com")
+	begin, err := fixture.svc.BeginPasskeyRegistration(ctx, fixture.c, tok, testPassword)
+	require.NoError(t, err)
+
+	fixture.store.set("AppendIdentityEvent", errBoom)
+	_, err = fixture.svc.FinishPasskeyRegistration(ctx, fixture.c, tok, begin.ChallengeToken, "x", []byte("{"))
+	fixture.store.set("AppendIdentityEvent", nil)
+
+	require.ErrorIs(t, err, model.ErrInvalid)
+	require.NotErrorIs(t, err, errBoom)
+	assert.Contains(t, fixture.logs.String(), "identity audit failed")
+	stored, err := fixture.store.IdentityStore.ListPasskeys(ctx, user.ID)
+	require.NoError(t, err)
+	assert.Empty(t, stored)
+}
+
+// TestPasskeyChallengeWithCorruptSession: a stored ceremony state that
+// cannot be decoded is an error of the service, and the challenge is spent.
+func TestPasskeyChallengeWithCorruptSession(t *testing.T) {
+	t.Parallel()
+	fixture, auth := newPasskeyFixture(t)
+	ctx := t.Context()
+	token, hash, err := NewToken(KindPasskeyCeremony, cryptorand.Reader)
+	require.NoError(t, err)
+	now := fixture.clk.Now()
+	require.NoError(t, fixture.store.CreatePasskeyChallenge(ctx, model.PasskeyChallenge{
+		TokenHash: hash, Purpose: model.PasskeyLogin, SessionData: []byte("{not json"),
+		CreatedAt: now, ExpiresAt: now.Add(time.Minute),
+	}))
+	answer := auth.Assert("challenge", auth.UserHandle)
+
+	_, err = fixture.svc.FinishPasskeyLogin(ctx, fixture.c, token, "", answer)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "decode passkey session")
+	require.NotErrorIs(t, err, model.ErrUnauthenticated)
+
+	_, err = fixture.svc.FinishPasskeyLogin(ctx, fixture.c, token, "", answer)
+	require.ErrorIs(t, err, model.ErrUnauthenticated, "the corrupt challenge was consumed")
+}
+
+// TestStartCeremonyStoresNothingItCannotEncode: a session or options that
+// cannot be encoded fail before a challenge is stored.
+func TestStartCeremonyStoresNothingItCannotEncode(t *testing.T) {
+	t.Parallel()
+	unencodable := map[string]any{"channel": make(chan int)}
+	cases := map[string]struct {
+		session *webauthn.SessionData
+		options any
+		wantErr string
+	}{
+		"session": {&webauthn.SessionData{Extensions: protocol.SessionExtensions{Extra: unencodable}}, map[string]string{}, "encode passkey session"},
+		"options": {&webauthn.SessionData{}, unencodable, "encode passkey options"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newFixture(t)
+			calls := fixture.store.record()
+
+			_, err := fixture.svc.startCeremony(t.Context(), model.PasskeyLogin, "", tc.session, tc.options)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			assert.NotContains(t, calls(), "CreatePasskeyChallenge")
+		})
+	}
+}
+
+func TestPasskeyOwnerNeedsAValidUserID(t *testing.T) {
+	t.Parallel()
+	_, err := newPasskeyOwner(model.User{ID: "not-a-uuid"}, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "user id")
+}
+
+// TestPasskeyCloneHandlingToleratesFailingStores: a clone detection whose
+// follow-up writes fail still refuses the sign-in and says what failed.
+func TestPasskeyCloneHandlingToleratesFailingStores(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		method  string
+		wantLog string
+		// flagged is whether the passkey stops signing in afterwards.
+		flagged bool
+	}{
+		{"the flag cannot be stored", "FlagPasskeyClone", "identity passkey clone flag failed", false},
+		{"the audit event cannot be written", "AppendIdentityEvent", "identity audit failed", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fixture, auth := newPasskeyFixture(t)
+			auth.SignCount = 9
+			_, err := fixture.loginWithPasskey(t, auth)
+			require.NoError(t, err)
+
+			fixture.store.set(tc.method, errBoom)
+			auth.SignCount = 2
+			_, err = fixture.loginWithPasskey(t, auth)
+			fixture.store.set(tc.method, nil)
+
+			require.ErrorIs(t, err, model.ErrUnauthenticated, "a counter that went back is refused")
+			assert.Contains(t, fixture.logs.String(), tc.wantLog)
+			auth.SignCount = 20
+			_, err = fixture.loginWithPasskey(t, auth)
+			if tc.flagged {
+				require.ErrorIs(t, err, model.ErrUnauthenticated)
+			} else {
+				require.NoError(t, err, "an unflagged passkey with an advancing counter signs in")
+			}
+		})
+	}
 }

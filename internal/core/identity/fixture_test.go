@@ -375,6 +375,13 @@ func (f *faults) RecordPasskeyUse(ctx context.Context, id model.PasskeyID, count
 	return f.IdentityStore.RecordPasskeyUse(ctx, id, count, backup, at)
 }
 
+func (f *faults) FlagPasskeyClone(ctx context.Context, id model.PasskeyID, at time.Time) error {
+	if err := f.err("FlagPasskeyClone"); err != nil {
+		return err
+	}
+	return f.IdentityStore.FlagPasskeyClone(ctx, id, at)
+}
+
 func (f *faults) CreatePasskeyChallenge(ctx context.Context, c model.PasskeyChallenge) error {
 	if err := f.err("CreatePasskeyChallenge"); err != nil {
 		return err
