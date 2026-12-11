@@ -1,7 +1,8 @@
-// Package memory is the in-process ports.CredentialInvalidationBus
-// (CONCORD_INVALIDATION_DRIVER=memory) for development and tests: every
-// subscriber of one Bus gets every message, synchronously. Two services
-// subscribed to one Bus behave like two replicas.
+// Package memory is the in-process ports.CredentialInvalidationBus and
+// ports.OAuthInvalidationBus (CONCORD_INVALIDATION_DRIVER=memory) for
+// development and tests: every subscriber of one bus gets every message,
+// synchronously. Two services subscribed to one Bus behave like two
+// replicas.
 package memory
 
 import (
@@ -17,79 +18,116 @@ import (
 // Name is the driver name.
 const Name = "memory"
 
-// Bus is the in-process bus. The zero value is not usable: call New.
+// Bus is the in-process bus of credential invalidations; OAuth returns the
+// bus of OAuth invalidations that goes down and up with it. The zero value is
+// not usable: call New.
 type Bus struct {
+	channel[model.CredentialInvalidation]
+	oauth *OAuthBus
+}
+
+// OAuthBus is the in-process bus of OAuth invalidations.
+type OAuthBus struct {
+	channel[model.OAuthInvalidation]
+}
+
+var (
+	_ ports.CredentialInvalidationBus = (*Bus)(nil)
+	_ ports.OAuthInvalidationBus      = (*OAuthBus)(nil)
+)
+
+// New returns an empty bus.
+func New() *Bus {
+	return &Bus{
+		channel: newChannel(model.CredentialInvalidation.Validate),
+		oauth:   &OAuthBus{channel: newChannel(model.OAuthInvalidation.Validate)},
+	}
+}
+
+// OAuth returns the bus of OAuth invalidations.
+func (b *Bus) OAuth() *OAuthBus { return b.oauth }
+
+// SetDown simulates an outage of both buses for tests: subscribers are told
+// they are unhealthy and publishes fail until SetDown(false), which reports
+// them healthy again.
+func (b *Bus) SetDown(down bool) {
+	b.setDown(down)
+	b.oauth.setDown(down)
+}
+
+// SetDown simulates an outage of this bus only; see Bus.SetDown.
+func (b *OAuthBus) SetDown(down bool) { b.setDown(down) }
+
+// channel delivers messages of one kind to its subscribers.
+type channel[M any] struct {
+	validate  func(M) error
 	mu        sync.Mutex
 	next      int
-	listeners map[int]*listener
+	listeners map[int]*listener[M]
 	down      bool
 }
 
-type listener struct {
-	handle   func(model.CredentialInvalidation)
+type listener[M any] struct {
+	handle   func(M)
 	onHealth func(bool)
 }
 
-var _ ports.CredentialInvalidationBus = (*Bus)(nil)
+func newChannel[M any](validate func(M) error) channel[M] {
+	return channel[M]{validate: validate, listeners: make(map[int]*listener[M])}
+}
 
-// New returns an empty bus.
-func New() *Bus { return &Bus{listeners: make(map[int]*listener)} }
-
-// Publish implements ports.CredentialInvalidationBus. While the bus is down
-// (SetDown) nothing is delivered and the error is model.ErrUnavailable.
-func (b *Bus) Publish(_ context.Context, inv model.CredentialInvalidation) error {
-	if err := inv.Validate(); err != nil {
+// Publish sends msg to every subscriber. While the bus is down nothing is
+// delivered and the error is model.ErrUnavailable.
+func (c *channel[M]) Publish(_ context.Context, msg M) error {
+	if err := c.validate(msg); err != nil {
 		return fmt.Errorf("invalidation/memory: %w", err)
 	}
-	b.mu.Lock()
-	if b.down {
-		b.mu.Unlock()
+	c.mu.Lock()
+	if c.down {
+		c.mu.Unlock()
 		return fmt.Errorf("invalidation/memory: bus is down: %w", model.ErrUnavailable)
 	}
-	targets := b.snapshotLocked()
-	b.mu.Unlock()
+	targets := c.snapshotLocked()
+	c.mu.Unlock()
 	for _, l := range targets {
-		l.handle(inv)
+		l.handle(msg)
 	}
 	return nil
 }
 
-// Subscribe implements ports.CredentialInvalidationBus.
-func (b *Bus) Subscribe(_ context.Context, handle func(model.CredentialInvalidation), onHealth func(bool)) (io.Closer, error) {
-	b.mu.Lock()
-	if b.down {
-		b.mu.Unlock()
+// Subscribe delivers every message to handle until the Closer is closed.
+func (c *channel[M]) Subscribe(_ context.Context, handle func(M), onHealth func(bool)) (io.Closer, error) {
+	c.mu.Lock()
+	if c.down {
+		c.mu.Unlock()
 		return nil, fmt.Errorf("invalidation/memory: bus is down: %w", model.ErrUnavailable)
 	}
-	id := b.next
-	b.next++
-	b.listeners[id] = &listener{handle: handle, onHealth: onHealth}
-	b.mu.Unlock()
+	id := c.next
+	c.next++
+	c.listeners[id] = &listener[M]{handle: handle, onHealth: onHealth}
+	c.mu.Unlock()
 	onHealth(true)
 	return closer(func() error {
-		b.mu.Lock()
-		delete(b.listeners, id)
-		b.mu.Unlock()
+		c.mu.Lock()
+		delete(c.listeners, id)
+		c.mu.Unlock()
 		return nil
 	}), nil
 }
 
-// SetDown simulates an outage for tests: subscribers are told they are
-// unhealthy and publishes fail until SetDown(false), which reports them
-// healthy again.
-func (b *Bus) SetDown(down bool) {
-	b.mu.Lock()
-	b.down = down
-	targets := b.snapshotLocked()
-	b.mu.Unlock()
+func (c *channel[M]) setDown(down bool) {
+	c.mu.Lock()
+	c.down = down
+	targets := c.snapshotLocked()
+	c.mu.Unlock()
 	for _, l := range targets {
 		l.onHealth(!down)
 	}
 }
 
-func (b *Bus) snapshotLocked() []*listener {
-	targets := make([]*listener, 0, len(b.listeners))
-	for _, l := range b.listeners {
+func (c *channel[M]) snapshotLocked() []*listener[M] {
+	targets := make([]*listener[M], 0, len(c.listeners))
+	for _, l := range c.listeners {
 		targets = append(targets, l)
 	}
 	return targets

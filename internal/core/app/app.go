@@ -993,6 +993,9 @@ type Drivers struct {
 	Dispatcher ports.Dispatcher
 	// Invalidations carries credential cache invalidations between replicas.
 	Invalidations ports.CredentialInvalidationBus
+	// OAuthInvalidations carries OAuth access token cache invalidations
+	// between replicas, on the same driver as Invalidations.
+	OAuthInvalidations ports.OAuthInvalidationBus
 	// natsConnection is the NATS connection shared by the nats Dispatcher and the
 	// nats invalidation bus; nil until one of them needs it.
 	natsConnection *natsgo.Conn
@@ -1123,21 +1126,24 @@ func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
 	return nil
 }
 
-// addInvalidation builds the credential invalidation bus: in-process for
-// memory, over the shared NATS connection for nats.
+// addInvalidation builds the credential and OAuth invalidation buses:
+// in-process for memory, over the shared NATS connection for nats.
 func (d *Drivers) addInvalidation(cfg Config, logger *slog.Logger) error {
 	switch cfg.InvalidationDriver {
 	case "", invmemory.Name:
-		d.Invalidations = invmemory.New()
+		bus := invmemory.New()
+		d.Invalidations, d.OAuthInvalidations = bus, bus.OAuth()
 		return nil
 	case invnats.Name:
 		nc, err := d.connectNATS(cfg, logger)
 		if err != nil {
 			return err
 		}
-		if d.Invalidations, err = invnats.New(nc, invnats.Config{}); err != nil {
+		bus, err := invnats.New(nc, invnats.Config{})
+		if err != nil {
 			return fmt.Errorf("CONCORD_INVALIDATION_DRIVER: %w", err)
 		}
+		d.Invalidations, d.OAuthInvalidations = bus, bus.OAuth()
 		return nil
 	}
 	return checkPlanned("CONCORD_INVALIDATION_DRIVER", cfg.InvalidationDriver, invalidationDrivers)

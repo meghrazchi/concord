@@ -947,6 +947,22 @@ type CredentialInvalidationBus interface {
 	Subscribe(ctx context.Context, handle func(model.CredentialInvalidation), onHealth func(healthy bool)) (io.Closer, error)
 }
 
+// OAuthInvalidationBus is CredentialInvalidationBus for cached OAuth access
+// tokens: it carries model.OAuthInvalidation on its own channel (NATS subject
+// core.oauth.invalidate), so a replica that predates it never sees a message
+// it cannot read. The delivery guarantees and the Subscribe contract are those
+// of CredentialInvalidationBus.
+type OAuthInvalidationBus interface {
+	// Publish sends inv to every subscriber. Errors: ErrInvalid for an
+	// invalid message; ErrUnavailable when the bus cannot take it.
+	Publish(ctx context.Context, inv model.OAuthInvalidation) error
+	// Subscribe delivers every invalidation to handle until the returned
+	// Closer is closed; see CredentialInvalidationBus.Subscribe. A message
+	// that cannot be decoded reaches handle as the zero value, which fails
+	// Validate.
+	Subscribe(ctx context.Context, handle func(model.OAuthInvalidation), onHealth func(healthy bool)) (io.Closer, error)
+}
+
 // KeyManager envelope-encrypts secrets at rest (DKIM keys, provider tokens,
 // webhook secrets) with AES-256-GCM data keys under a KMS/OpenBao key
 // encryption key. Associated data binds a ciphertext to its owner, for

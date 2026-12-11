@@ -131,17 +131,20 @@ func Code(err error) (code string, redirect, ok bool) {
 
 // Defaults of Config.
 const (
-	DefaultCodeTTL         = 60 * time.Second
-	DefaultAccessTTL       = time.Hour
-	DefaultRefreshTTL      = 30 * 24 * time.Hour
-	DefaultGrantTTL        = 90 * 24 * time.Hour
-	DefaultCacheTTL        = 30 * time.Second
-	DefaultCacheSize       = 10_000
-	DefaultUnusedClientTTL = 24 * time.Hour
-	DefaultIdleClientTTL   = 90 * 24 * time.Hour
-	DefaultRetention       = 24 * time.Hour
-	DefaultPurgeInterval   = time.Hour
-	DefaultPurgeBatch      = 1000
+	DefaultCodeTTL    = 60 * time.Second
+	DefaultAccessTTL  = time.Hour
+	DefaultRefreshTTL = 30 * 24 * time.Hour
+	DefaultGrantTTL   = 90 * 24 * time.Hour
+	DefaultCacheTTL   = 30 * time.Second
+	DefaultCacheSize  = 10_000
+	// DefaultDegradedCacheTTL is how long a cached token is still served
+	// while this replica cannot receive invalidations.
+	DefaultDegradedCacheTTL = 5 * time.Second
+	DefaultUnusedClientTTL  = 24 * time.Hour
+	DefaultIdleClientTTL    = 90 * 24 * time.Hour
+	DefaultRetention        = 24 * time.Hour
+	DefaultPurgeInterval    = time.Hour
+	DefaultPurgeBatch       = 1000
 	// MaxCodeTTL is the longest an authorization code may live.
 	MaxCodeTTL = 60 * time.Second
 )
@@ -167,6 +170,11 @@ type Config struct {
 	CacheTTL time.Duration
 	// CacheSize bounds the cache (default 10,000 tokens).
 	CacheSize int
+	// DegradedCacheTTL is how long after it was cached a token is still
+	// served while this replica's invalidation subscription is down
+	// (default 5 s; negative serves nothing from the cache then). It has no
+	// effect without an invalidation bus.
+	DegradedCacheTTL time.Duration
 	// UnusedClientTTL purges clients that never obtained a token (default
 	// 24 h after registration).
 	UnusedClientTTL time.Duration
@@ -195,6 +203,7 @@ func (c Config) WithDefaults() Config {
 	def(&c.RefreshTTL, DefaultRefreshTTL)
 	def(&c.GrantTTL, DefaultGrantTTL)
 	def(&c.CacheTTL, DefaultCacheTTL)
+	def(&c.DegradedCacheTTL, DefaultDegradedCacheTTL)
 	def(&c.UnusedClientTTL, DefaultUnusedClientTTL)
 	def(&c.IdleClientTTL, DefaultIdleClientTTL)
 	def(&c.Retention, DefaultRetention)
@@ -269,7 +278,11 @@ type Deps struct {
 	Clock ports.Clock
 	// Logger receives operational logs (never tokens, codes or verifiers).
 	Logger *slog.Logger
-	// Meter records the OAuth event counter; nil records nothing.
+	// Invalidations carries access token cache invalidations between the
+	// core replicas; nil keeps the cache coherent within this process only
+	// (other replicas rely on the cache TTL).
+	Invalidations ports.OAuthInvalidationBus
+	// Meter records the OAuth metrics; nil records nothing.
 	Meter metric.Meter
 	// Rand is the randomness source of tokens (default crypto/rand).
 	Rand io.Reader
@@ -284,6 +297,11 @@ type Service struct {
 	resources []string
 	cache     *cache
 	events    metric.Int64Counter
+	// cacheMAC keys the cache lookups of presented tokens, so no plain
+	// digest of a token is held in memory.
+	cacheMAC []byte
+	bus      ports.OAuthInvalidationBus
+	inval    invalidationState
 }
 
 // New returns a Service.
@@ -299,19 +317,36 @@ func New(deps Deps, cfg Config) (*Service, error) {
 	if deps.Rand == nil {
 		deps.Rand = rand.Reader
 	}
-	events, err := newEventsCounter(deps.Meter)
-	if err != nil {
-		return nil, err
-	}
-	return &Service{d: deps, cfg: cfg, resources: canonicalResources(cfg.Resources), cache: newCache(cfg.CacheTTL, cfg.CacheSize), events: events}, nil
+	return newService(deps, cfg)
 }
 
-// newEventsCounter registers the event counter on meter, or on a no-op meter
-// when none is configured.
-func newEventsCounter(meter metric.Meter) (metric.Int64Counter, error) {
+// newService builds the Service of validated dependencies and configuration:
+// its metrics, the keyed cache and the invalidation state.
+func newService(deps Deps, cfg Config) (*Service, error) {
+	meter := deps.Meter
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("oauth")
 	}
+	events, err := newEventsCounter(meter)
+	if err != nil {
+		return nil, err
+	}
+	cacheMAC, err := newCacheMAC(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	svc := &Service{
+		d: deps, cfg: cfg, resources: canonicalResources(cfg.Resources), events: events, cacheMAC: cacheMAC, bus: deps.Invalidations,
+		cache: newCache(cfg.CacheTTL, cfg.DegradedCacheTTL, cfg.CacheSize),
+	}
+	if err := svc.initInvalidation(meter); err != nil {
+		return nil, err
+	}
+	return svc, nil
+}
+
+// newEventsCounter registers the event counter on meter.
+func newEventsCounter(meter metric.Meter) (metric.Int64Counter, error) {
 	events, err := meter.Int64Counter("concord_oauth_events_total",
 		metric.WithDescription("OAuth authorization server events by kind (no client or tenant labels)."))
 	if err != nil {

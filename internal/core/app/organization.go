@@ -45,11 +45,16 @@ func (c *Config) validateOrganization() []error {
 // addOrganization serves OrganizationService to the console (when the
 // console is on) and AdminService to platform staff (when CONCORD_ADMIN_TOKEN
 // is set), and wires the purge of deleted organizations. creds ends the
-// cached authentications of a locked organization on every replica.
+// cached authentications of a locked organization on every replica, and so
+// do the OAuth access tokens of the organization when OAuth is on.
 func (c *Core) addOrganization(cfg Config, drivers Drivers, services *rpc.Services, creds *credential.Service,
 	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
-	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: creds})
+	invalidator := organization.Invalidators{creds}
+	if c.OAuth != nil {
+		invalidator = append(invalidator, c.OAuth)
+	}
+	svc, err := organization.New(organization.Deps{Tx: drivers.Tx, Audit: rec, Clock: clk, Invalidator: invalidator})
 	if err != nil {
 		return fmt.Errorf("app: organizations: %w", err)
 	}

@@ -295,8 +295,7 @@ func (s *Service) ListGrants(ctx context.Context, sessionToken string) ([]model.
 }
 
 // RevokeGrant revokes one of the signed-in user's grants: every token of
-// it stops working at once in this process and within the cache TTL in
-// others. Another user's grant is ErrNotFound.
+// it stops working at once on every replica (see invalidation.go). Another user's grant is ErrNotFound.
 func (s *Service) RevokeGrant(ctx context.Context, caller identity.Client, sessionToken, rawID string) error {
 	cur, err := s.d.Sessions.Authenticate(ctx, sessionToken)
 	if err != nil {
@@ -310,7 +309,7 @@ func (s *Service) RevokeGrant(ctx context.Context, caller identity.Client, sessi
 	if err != nil {
 		return fmt.Errorf("oauth: revoke grant: %w", err)
 	}
-	s.cache.invalidateGrant(g.ID)
+	s.invalidateGrant(ctx, g.ID)
 	s.trail(ctx, caller, cur.User.ID, g.OrgID, ActionConsentRevoke, audit.ResultOK)
 	if err := s.auditUser(ctx, g.OrgID, cur.User.ID, caller, ActionConsentRevoke); err != nil {
 		return err

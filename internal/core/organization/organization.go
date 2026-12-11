@@ -32,9 +32,20 @@ const (
 const maxServiceNameLength = 64
 
 // Invalidator drops the cached authentications of an organization on every
-// core replica (credential.Service).
+// core replica (credential.Service for API keys, oauth.Service for OAuth
+// access tokens).
 type Invalidator interface {
 	InvalidateOrg(ctx context.Context, orgID model.OrgID)
+}
+
+// Invalidators drops the cached authentications of several caches.
+type Invalidators []Invalidator
+
+// InvalidateOrg implements Invalidator.
+func (all Invalidators) InvalidateOrg(ctx context.Context, orgID model.OrgID) {
+	for _, one := range all {
+		one.InvalidateOrg(ctx, orgID)
+	}
 }
 
 // Deps are the service's dependencies; all are required.
