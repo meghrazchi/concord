@@ -23,6 +23,12 @@ pre-commit:
       glob: "*.go"
       run: scripts/hooks/tool.sh golangci-lint run --new-from-rev=HEAD --fix
       stage_fixed: true
+    go-mod-tidy:
+      # A new direct import of a module listed as indirect leaves go.mod
+      # untidy; preflight catches it only at push time.
+      glob: "{*.go,go.mod,go.sum}"
+      run: |
+        go mod tidy -diff || { echo "go.mod or go.sum is not tidy, run go mod tidy and stage the result"; exit 1; }
     buf:
       glob: "*.proto"
       run: go tool buf format -w && go tool buf lint
