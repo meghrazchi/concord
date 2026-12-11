@@ -1,0 +1,252 @@
+package rpc_test
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"testing"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
+	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
+	"github.com/meghrazchi/concord/internal/core/audit"
+	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
+	"github.com/meghrazchi/concord/internal/core/feedback"
+	"github.com/meghrazchi/concord/internal/core/idgen"
+	inboxuc "github.com/meghrazchi/concord/internal/core/inbox"
+	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	"github.com/meghrazchi/concord/internal/core/message"
+	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/policy"
+	"github.com/meghrazchi/concord/internal/core/policy/policytest"
+	ratememory "github.com/meghrazchi/concord/internal/core/ratelimit/memory"
+	"github.com/meghrazchi/concord/internal/core/rpc"
+	"github.com/meghrazchi/concord/internal/core/scan/noop"
+	"github.com/meghrazchi/concord/internal/core/webhook"
+	"github.com/meghrazchi/concord/internal/platform/clock"
+	searchmemory "github.com/meghrazchi/concord/internal/search/memory"
+)
+
+// isolationStack is the identity stack plus the real message, inbox and
+// feedback services, all over one memory store, so a single mux serves every
+// tenant-facing RPC with real authentication. Organizations A ("acme") and B
+// ("globex") come from the identity stack.
+type isolationStack struct {
+	*identStack
+	coreURL string // base URL serving every tenant RPC, for the REST adapter
+
+	realMessages corev1connect.MessageServiceClient
+	inbox        corev1connect.InboxServiceClient
+	feedback     corev1connect.FeedbackServiceClient
+
+	orgs [2]isolationOrg // A and B
+}
+
+// isolationOrg is one organization with a resource of every kind. The
+// markers are the strings that identify its data: none of them may appear in
+// any response given to the other organization.
+type isolationOrg struct {
+	label string
+	id    model.OrgID
+	key   string // an API key with every scope
+
+	domainName   string
+	domainID     string
+	credentialID string
+	email        string // suppressed address
+	endpointID   string
+	deliveryID   string
+	messageID    string
+	mailboxID    string
+	granteeID    string // second mailbox, the grantee of the share
+	aliasID      string
+	routeID      string
+	appPassword  string
+	dataRequest  string
+	markers      []string
+}
+
+// newIsolationStack builds the stack and seeds both organizations.
+func newIsolationStack(t *testing.T) *isolationStack {
+	t.Helper()
+	ident := newIdentStack(t)
+	stores := ident.store.Stores()
+	clk := clock.NewManual(identEpoch)
+	ids := idgen.New(clk)
+	log := slog.New(slog.DiscardHandler)
+	keys, err := keysmemory.New(nil)
+	require.NoError(t, err)
+
+	engine, err := policy.New(policy.Deps{
+		Organizations: ident.store, Domains: ident.store, Suppressions: ident.store, Limiter: ratememory.New(clk),
+		Scanner: noop.New(), Reputation: policytest.Reputation{}, Warmup: policytest.Warmup{},
+	}, policy.Config{}, clk)
+	require.NoError(t, err)
+	messages, err := message.NewService(message.Deps{
+		Authorize: rpc.RequirePrincipal, Messages: ident.store, Idempotency: ident.store, Transactor: ident.store,
+		Blobs: blobmemory.New(), Policy: engine, IDs: ids, Clock: clk, MaxMessageBytes: 4 << 20, Logger: log, Lint: engine,
+	})
+	require.NoError(t, err)
+	inboxService, err := inboxuc.New(inboxuc.Deps{
+		Inbox: stores.Inbox, Domains: stores.Domains, Organizations: stores.Organizations, OrganizationPurge: stores.OrganizationPurge,
+		Tx: ident.store, Idempotency: stores.Idempotency, Keys: keys, Resolver: ident.resolver, IDs: ids, Clock: clk,
+		Audit: audit.NewRecorder(ids, clk), Search: searchmemory.New(),
+	})
+	require.NoError(t, err)
+	feedbackService, err := feedback.New(feedback.Deps{Tx: ident.store, Domains: stores.Domains, IDs: ids, Clock: clk}, feedback.Config{})
+	require.NoError(t, err)
+
+	mux := http.NewServeMux()
+	require.NoError(t, rpc.Mount(mux, rpc.Services{
+		Authenticator: ident.creds,
+		Messages:      rpc.NewMessageHandler(messages, log),
+		Inbox:         rpc.NewInboxHandler(inboxService, log),
+		Feedback:      rpc.NewFeedbackHandler(feedbackService, log),
+	}))
+	server := httptest.NewServer(coreFront(t, ident.identityURL, mux))
+	t.Cleanup(server.Close)
+
+	stack := &isolationStack{
+		identStack:   ident,
+		coreURL:      server.URL,
+		realMessages: corev1connect.NewMessageServiceClient(server.Client(), server.URL),
+		inbox:        corev1connect.NewInboxServiceClient(server.Client(), server.URL),
+		feedback:     corev1connect.NewFeedbackServiceClient(server.Client(), server.URL),
+	}
+	stack.orgs[0] = stack.seedOrg(isolationOrg{label: "A", id: ident.orgA, key: ident.adminA, domainName: "acme.com", email: "bob@example.com"})
+	stack.orgs[1] = stack.seedOrg(isolationOrg{label: "B", id: ident.orgB, key: ident.adminB, domainName: "globex.com", email: "carol@example.net"})
+	return stack
+}
+
+// coreFront serves the message, inbox and feedback services from own and sends
+// every other RPC to the identity mux, so one URL is a whole Mail Core.
+func coreFront(t *testing.T, identityURL string, own *http.ServeMux) http.Handler {
+	t.Helper()
+	target, err := url.Parse(identityURL)
+	require.NoError(t, err)
+	front := http.NewServeMux()
+	front.Handle("/", httputil.NewSingleHostReverseProxy(target))
+	for _, service := range []string{"MessageService", "InboxService", "FeedbackService"} {
+		front.Handle("/concord.core.v1."+service+"/", own)
+	}
+	return front
+}
+
+// seedOrg gives org one resource of every kind and returns it with their
+// IDs and markers filled in.
+func (s *isolationStack) seedOrg(org isolationOrg) isolationOrg {
+	s.t.Helper()
+	ctx := s.t.Context()
+	key, domain := org.key, org.domainName
+	tag := org.label
+
+	created, err := s.domains.CreateDomain(ctx, identAuthed(key, &corev1.CreateDomainRequest{Name: domain}))
+	require.NoError(s.t, err)
+	org.domainID = created.Msg.GetDomain().GetId()
+	_, err = s.store.Stores().Domains.UpdateDomainStatus(ctx, org.id, model.DomainID(org.domainID), model.DomainActive, identEpoch)
+	require.NoError(s.t, err)
+
+	_, org.credentialID = s.createKey(key, "send:tx")
+	_, err = s.suppressions.AddSuppression(ctx, identAuthed(key, &corev1.AddSuppressionRequest{Email: org.email}))
+	require.NoError(s.t, err)
+
+	org.endpointID, org.deliveryID = s.seedWebhook(org, "https://hooks.acme.example/"+tag)
+
+	s.zones.AddZone(domain, dnsCanary, model.ZoneRecord{Name: domain, Type: model.DNSTypeTXT, Value: "v=spf1 mx -all", TTL: 300})
+	_, err = s.dnsProviders.ConnectDNSProvider(ctx, identAuthed(key, &corev1.ConnectDNSProviderRequest{
+		DomainId: org.domainID, Provider: "memory", Credentials: map[string]string{"api_token": dnsCanary}, IdempotencyKey: "dns-" + tag,
+	}))
+	require.NoError(s.t, err)
+
+	sent, err := s.realMessages.SendMessage(ctx, identAuthed(key, &corev1.SendMessageRequest{
+		From: "billing@" + domain, To: []string{"ana@example.org"}, Subject: "Receipt " + tag, Text: "Thanks", IdempotencyKey: "msg-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.messageID = sent.Msg.GetMessageId()
+
+	s.seedInbox(&org)
+	org.markers = []string{
+		org.domainID, org.domainName, org.credentialID, org.email, org.endpointID, org.deliveryID, org.messageID,
+		org.mailboxID, org.granteeID, org.aliasID, org.routeID, org.appPassword, org.dataRequest,
+		"ana@" + domain, "bob@" + domain, "Receipt " + tag,
+	}
+	return org
+}
+
+// seedWebhook creates an endpoint and queues one delivery to it.
+func (s *isolationStack) seedWebhook(org isolationOrg, endpointURL string) (endpointID, deliveryID string) {
+	s.t.Helper()
+	ctx := s.t.Context()
+	created, err := s.webhooks.CreateWebhookEndpoint(ctx, identAuthed(org.key, &corev1.CreateWebhookEndpointRequest{
+		Url: endpointURL, Events: []string{"domain.verified"}, IdempotencyKey: "wh-" + org.label,
+	}))
+	require.NoError(s.t, err)
+	clk := clock.NewManual(identEpoch)
+	ids := idgen.New(clk)
+	eventUUID, err := ids.NewUUID()
+	require.NoError(s.t, err)
+	require.NoError(s.t, webhook.NewFanout(ids, clk).Publish(ctx, s.store.Stores(), org.id, []model.OrgEvent{{
+		ID: model.NewEventID(eventUUID), Type: model.WebhookDomainVerified, OccurredAt: identEpoch,
+	}}))
+	listed, err := s.webhooks.ListWebhookDeliveries(ctx, identAuthed(org.key, &corev1.ListWebhookDeliveriesRequest{EndpointId: created.Msg.GetEndpoint().GetId()}))
+	require.NoError(s.t, err)
+	require.Len(s.t, listed.Msg.GetDeliveries(), 1)
+	return created.Msg.GetEndpoint().GetId(), listed.Msg.GetDeliveries()[0].GetId()
+}
+
+// seedInbox enables inbound mail on the organization's domain and creates
+// two mailboxes, an alias, a route, an app password, a share and a data
+// request.
+func (s *isolationStack) seedInbox(org *isolationOrg) {
+	s.t.Helper()
+	ctx := s.t.Context()
+	key, domainID, tag := org.key, org.domainID, org.label
+	_, err := s.inbox.UpdateInboundSettings(ctx, identAuthed(key, &corev1.UpdateInboundSettingsRequest{DomainId: domainID, Enabled: true}))
+	require.NoError(s.t, err)
+	ana, err := s.inbox.CreateMailbox(ctx, identAuthed(key, &corev1.CreateMailboxRequest{DomainId: domainID, LocalPart: "ana", IdempotencyKey: "ana-" + tag}))
+	require.NoError(s.t, err)
+	bob, err := s.inbox.CreateMailbox(ctx, identAuthed(key, &corev1.CreateMailboxRequest{DomainId: domainID, LocalPart: "bob", IdempotencyKey: "bob-" + tag}))
+	require.NoError(s.t, err)
+	org.mailboxID, org.granteeID = ana.Msg.GetMailbox().GetId(), bob.Msg.GetMailbox().GetId()
+
+	alias, err := s.inbox.CreateAlias(ctx, identAuthed(key, &corev1.CreateAliasRequest{
+		DomainId: domainID, LocalPart: "info", Targets: []string{"ana@" + org.domainName}, IdempotencyKey: "alias-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.aliasID = alias.Msg.GetAlias().GetId()
+	route, err := s.inbox.CreateInboundRoute(ctx, identAuthed(key, &corev1.CreateInboundRouteRequest{
+		DomainId: domainID, MatchPattern: "reply+*", WebhookUrl: "https://hooks.acme.example/in-" + tag, IdempotencyKey: "route-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.routeID = route.Msg.GetRoute().GetId()
+	password, err := s.inbox.CreateAppPassword(ctx, identAuthed(key, &corev1.CreateAppPasswordRequest{
+		DomainId: domainID, MailboxId: org.mailboxID, Label: "phone-" + tag, IdempotencyKey: "apw-" + tag,
+	}))
+	require.NoError(s.t, err)
+	org.appPassword = password.Msg.GetAppPassword().GetId()
+	_, err = s.inbox.PutMailboxShare(ctx, identAuthed(key, &corev1.PutMailboxShareRequest{
+		DomainId: domainID, MailboxId: org.mailboxID, GranteeMailboxId: org.granteeID, Rights: corev1.MailboxShareRights_MAILBOX_SHARE_RIGHTS_READ,
+	}))
+	require.NoError(s.t, err)
+	request, err := s.inbox.CreateMailboxDataRequest(ctx, identAuthed(key, &corev1.CreateMailboxDataRequestRequest{
+		DomainId: domainID, MailboxId: org.mailboxID, Kind: corev1.MailboxDataRequestKind_MAILBOX_DATA_REQUEST_KIND_EXPORT,
+	}))
+	require.NoError(s.t, err)
+	org.dataRequest = request.Msg.GetRequest().GetId()
+}
+
+// invoke calls one unary RPC with key and returns the response message.
+func invoke[Req, Res any](ctx context.Context, key string, call func(context.Context, *connect.Request[Req]) (*connect.Response[Res], error), msg *Req) (proto.Message, error) {
+	res, err := call(ctx, identAuthed(key, msg))
+	if err != nil {
+		return nil, err
+	}
+	out, _ := any(res.Msg).(proto.Message)
+	return out, nil
+}
