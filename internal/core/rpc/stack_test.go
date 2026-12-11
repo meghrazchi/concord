@@ -75,6 +75,7 @@ type identStack struct {
 	rep          *reputation.Service
 	dnsProviders corev1connect.DNSProviderServiceClient
 	zones        *dnszonememory.Provider
+	identityURL  string // base URL of the identity mux
 	logs         *bytes.Buffer
 }
 
@@ -160,6 +161,7 @@ func newIdentStack(t *testing.T) *identStack {
 		rep:          rep,
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(srv.Client(), srv.URL),
 		zones:        zones,
+		identityURL:  srv.URL,
 		logs:         dnsLogs,
 	}
 	deps := tenancy.Deps{
