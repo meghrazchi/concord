@@ -142,6 +142,7 @@ type Domain struct {
 	NextCheckAt   *time.Time
 	LastCheckedAt *time.Time
 	CheckFailures int64
+	DkimMode      string
 }
 
 type EgressIp struct {

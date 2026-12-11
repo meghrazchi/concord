@@ -170,6 +170,52 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		assert.Equal(t, model.DomainActive, stored.Status)
 	})
 
+	t.Run("dkim mode", func(t *testing.T) {
+		stores := newStores(t)
+		orgA, orgB := newOrg(t, stores), newOrg(t, stores)
+		ctx := t.Context()
+		legacy := newDomain(t, orgA.ID, 0)
+		require.NoError(t, stores.Domains.CreateDomain(ctx, legacy.OrgID, legacy))
+		got, err := stores.Domains.GetDomain(ctx, orgA.ID, legacy.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDirect, got.DKIMMode, "a domain created without a mode publishes directly")
+
+		delegated := newDomain(t, orgA.ID, 1)
+		delegated.DKIMMode = model.DKIMModeDelegated
+		require.NoError(t, stores.Domains.CreateDomain(ctx, delegated.OrgID, delegated))
+		got, err = stores.Domains.GetDomain(ctx, orgA.ID, delegated.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDelegated, got.DKIMMode)
+		page, err := stores.Domains.ListDomains(ctx, orgA.ID, model.PageRequest{})
+		require.NoError(t, err)
+		modes := map[model.DomainID]model.DKIMMode{}
+		for i := range page.Items {
+			modes[page.Items[i].ID] = page.Items[i].DKIMMode
+		}
+		assert.Equal(t, map[model.DomainID]model.DKIMMode{legacy.ID: model.DKIMModeDirect, delegated.ID: model.DKIMModeDelegated}, modes)
+
+		got, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, legacy.ID, model.DKIMModeDelegated)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDelegated, got.DKIMMode)
+		got, err = stores.Domains.UpdateDomainStatus(ctx, orgA.ID, legacy.ID, model.DomainActive, at(5))
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDelegated, got.DKIMMode, "a status change keeps the mode")
+		got, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, legacy.ID, model.DKIMModeDirect)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDirect, got.DKIMMode)
+		assert.Equal(t, model.DomainActive, got.Status, "a mode change keeps the status")
+
+		_, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, legacy.ID, "wrong")
+		require.ErrorIs(t, err, model.ErrInvalid)
+		_, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, model.NewDomainID(newUUID(t)), model.DKIMModeDirect)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = stores.Domains.SetDKIMMode(ctx, orgB.ID, legacy.ID, model.DKIMModeDelegated)
+		require.ErrorIs(t, err, model.ErrNotFound, "another organization's domain")
+		got, err = stores.Domains.GetDomain(ctx, orgA.ID, legacy.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDirect, got.DKIMMode)
+	})
+
 	t.Run("dns checks", func(t *testing.T) {
 		stores := newStores(t)
 		org := newOrg(t, stores)

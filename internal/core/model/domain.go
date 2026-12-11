@@ -54,6 +54,9 @@ type Domain struct {
 	// selectors (DKIMKey.Selector); the keys, not this field, say which set
 	// signs.
 	DKIMSelector string
+	// DKIMMode is where the domain's DKIM records are published (the empty
+	// value reads as direct, see DKIMMode.Effective).
+	DKIMMode DKIMMode
 	// CreatedAt is the creation time.
 	CreatedAt time.Time
 	// VerifiedAt is when the domain first became active (zero before).
@@ -142,6 +145,11 @@ type DNSRecord struct {
 	TTL uint32
 	// Required reports whether activation needs the record.
 	Required bool
+	// DKIMKey is set on the CNAME of a delegated DKIM selector: the TXT
+	// value (v=DKIM1; k=...; p=...) the CNAME's target must serve. It is
+	// what verification compares; it is not published and not stored with
+	// the check.
+	DKIMKey string
 }
 
 // DNSCheckStatus is the outcome of checking one record.

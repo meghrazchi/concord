@@ -23,6 +23,10 @@ func (s *view) CreateDomain(ctx context.Context, orgID model.OrgID, domain model
 	if err := requireTime("created_at", domain.CreatedAt); err != nil {
 		return err
 	}
+	domain.DKIMMode = domain.DKIMMode.Effective()
+	if !domain.DKIMMode.Valid() {
+		return model.Invalid("dkim_mode", "unknown DKIM mode")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireOrg(domain.OrgID); err != nil {
@@ -143,6 +147,28 @@ func (s *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id mod
 	if status == model.DomainActive && d.VerifiedAt.IsZero() {
 		d.VerifiedAt = changedAt
 	}
+	s.domains[id] = d
+	return d, nil
+}
+
+// SetDKIMMode implements ports.DomainStore.
+func (s *view) SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.DomainID, mode model.DKIMMode) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	if err := s.scope(orgID); err != nil {
+		return model.Domain{}, err
+	}
+	if !mode.Valid() {
+		return model.Domain{}, model.Invalid("dkim_mode", "unknown DKIM mode")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.domain(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	d.DKIMMode = mode
 	s.domains[id] = d
 	return d, nil
 }
