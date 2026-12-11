@@ -132,6 +132,7 @@ const (
 	PrefixUser        = "usr"
 	PrefixSession     = "ses"
 	PrefixInvitation  = "inv"
+	PrefixPasskey     = "pky"
 	PrefixDNSConn     = "dnc"
 	PrefixOAuthClient = "ocl"
 	PrefixOAuthGrant  = "ogr"
@@ -474,3 +475,18 @@ func ParseMailboxDataRequestID(s string) (MailboxDataRequestID, error) {
 func (id MailboxDataRequestID) UUID() (UUID, error) {
 	return parseID(PrefixDataRequest, "request_id", string(id))
 }
+
+// PasskeyID identifies a registered passkey ("pky_..."). It is not the
+// WebAuthn credential ID, which the authenticator chooses.
+type PasskeyID string
+
+// NewPasskeyID formats u as a PasskeyID.
+func NewPasskeyID(u UUID) PasskeyID { return PasskeyID(formatID(PrefixPasskey, u)) }
+
+// ParsePasskeyID validates s and returns it as a PasskeyID.
+func ParsePasskeyID(s string) (PasskeyID, error) {
+	return parseTyped[PasskeyID](PrefixPasskey, "passkey_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id PasskeyID) UUID() (UUID, error) { return parseID(PrefixPasskey, "passkey_id", string(id)) }

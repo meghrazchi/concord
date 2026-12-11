@@ -41,6 +41,8 @@ type fakeIdentity struct {
 	clients  []*corev1.ClientInfo
 	mfa      bool
 	loggedIn []string
+	// seen is the last request of each passkey call, by RPC name.
+	seen map[string]any
 }
 
 func (f *fakeIdentity) record(h http.Header, c *corev1.ClientInfo) {

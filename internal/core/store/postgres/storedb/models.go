@@ -504,6 +504,32 @@ type UserToken struct {
 	UsedAt    *time.Time
 }
 
+type WebauthnChallenge struct {
+	TokenHash   []byte
+	UserID      *uuid.UUID
+	Purpose     string
+	SessionData []byte
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
+type WebauthnCredential struct {
+	ID               uuid.UUID
+	UserID           uuid.UUID
+	CredentialID     []byte
+	PublicKey        []byte
+	Name             string
+	AttestationType  string
+	Aaguid           []byte
+	Transports       []string
+	SignCount        int64
+	BackupEligible   bool
+	BackupState      bool
+	CreatedAt        time.Time
+	LastUsedAt       *time.Time
+	CloneSuspectedAt *time.Time
+}
+
 type WebhookDelivery struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID

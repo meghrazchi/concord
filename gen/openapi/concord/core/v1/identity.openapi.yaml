@@ -40,6 +40,80 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.AcceptInvitationResponse'
+  /concord.core.v1.IdentityService/BeginPasskeyLogin:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: BeginPasskeyLogin
+      description: |-
+        BeginPasskeyLogin starts a passkey sign-in: usernameless, or the second
+         step of a password login when mfa_token is set.
+      operationId: concord.core.v1.IdentityService.BeginPasskeyLogin
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.BeginPasskeyLoginRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.BeginPasskeyLoginResponse'
+  /concord.core.v1.IdentityService/BeginPasskeyRegistration:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: BeginPasskeyRegistration
+      description: BeginPasskeyRegistration starts adding a passkey (needs the password).
+      operationId: concord.core.v1.IdentityService.BeginPasskeyRegistration
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.BeginPasskeyRegistrationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.BeginPasskeyRegistrationResponse'
   /concord.core.v1.IdentityService/ChangePassword:
     post:
       tags:
@@ -224,6 +298,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CreateOrganizationResponse'
+  /concord.core.v1.IdentityService/DeletePasskey:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: DeletePasskey
+      description: |-
+        DeletePasskey removes one of the caller's passkeys (needs the password)
+         and rotates the session.
+      operationId: concord.core.v1.IdentityService.DeletePasskey
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeletePasskeyRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeletePasskeyResponse'
   /concord.core.v1.IdentityService/DisableTOTP:
     post:
       tags:
@@ -296,6 +408,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.EnrollTOTPResponse'
+  /concord.core.v1.IdentityService/FinishPasskeyLogin:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: FinishPasskeyLogin
+      description: |-
+        FinishPasskeyLogin verifies the authenticator's answer and returns a
+         session that counts as multi-factor.
+      operationId: concord.core.v1.IdentityService.FinishPasskeyLogin
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.FinishPasskeyLoginRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.FinishPasskeyLoginResponse'
+  /concord.core.v1.IdentityService/FinishPasskeyRegistration:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: FinishPasskeyRegistration
+      description: |-
+        FinishPasskeyRegistration verifies the authenticator's answer, stores the
+         passkey and rotates the session.
+      operationId: concord.core.v1.IdentityService.FinishPasskeyRegistration
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.FinishPasskeyRegistrationRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.FinishPasskeyRegistrationResponse'
   /concord.core.v1.IdentityService/GetSession:
     post:
       tags:
@@ -442,6 +630,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.ListMembershipsResponse'
+  /concord.core.v1.IdentityService/ListPasskeys:
+    post:
+      tags:
+        - concord.core.v1.IdentityService
+      summary: ListPasskeys
+      description: ListPasskeys lists the caller's passkeys.
+      operationId: concord.core.v1.IdentityService.ListPasskeys
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.ListPasskeysRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.ListPasskeysResponse'
   /concord.core.v1.IdentityService/ListSessions:
     post:
       tags:
@@ -521,7 +745,10 @@ paths:
       tags:
         - concord.core.v1.IdentityService
       summary: LoginMFA
-      description: LoginMFA is the second step, with a TOTP or a recovery code.
+      description: |-
+        LoginMFA is the second step, with a TOTP or a recovery code. A passkey
+         is the other second factor: BeginPasskeyLogin and FinishPasskeyLogin
+         with the mfa_token.
       operationId: concord.core.v1.IdentityService.LoginMFA
       parameters:
         - name: Connect-Protocol-Version
@@ -910,6 +1137,75 @@ components:
       title: AcceptInvitationResponse
       additionalProperties: false
       description: AcceptInvitationResponse holds the new membership.
+    concord.core.v1.BeginPasskeyLoginRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        mfaToken:
+          type: string
+          title: mfa_token
+          description: Second-step token of a password login; empty for a usernameless
+            sign-in.
+      title: BeginPasskeyLoginRequest
+      additionalProperties: false
+      description: BeginPasskeyLoginRequest starts a passkey sign-in.
+    concord.core.v1.BeginPasskeyLoginResponse:
+      type: object
+      properties:
+        challengeToken:
+          type: string
+          title: challenge_token
+          description: Single-use challenge token ("cpkc_...") to return with the
+            answer.
+        optionsJson:
+          type: string
+          title: options_json
+          format: byte
+          description: 'JSON object {"publicKey": {...}}: WebAuthn PublicKeyCredentialRequestOptions.'
+      title: BeginPasskeyLoginResponse
+      additionalProperties: false
+      description: |-
+        BeginPasskeyLoginResponse carries the options for
+         navigator.credentials.get().
+    concord.core.v1.BeginPasskeyRegistrationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        password:
+          type: string
+          title: password
+          description: The account password.
+      title: BeginPasskeyRegistrationRequest
+      additionalProperties: false
+      description: BeginPasskeyRegistrationRequest starts adding a passkey.
+    concord.core.v1.BeginPasskeyRegistrationResponse:
+      type: object
+      properties:
+        challengeToken:
+          type: string
+          title: challenge_token
+          description: Single-use challenge token ("cpkc_...") to return with the
+            answer.
+        optionsJson:
+          type: string
+          title: options_json
+          format: byte
+          description: 'JSON object {"publicKey": {...}}: WebAuthn PublicKeyCredentialCreationOptions.'
+      title: BeginPasskeyRegistrationResponse
+      additionalProperties: false
+      description: |-
+        BeginPasskeyRegistrationResponse carries the options for
+         navigator.credentials.create().
     concord.core.v1.ChangePasswordRequest:
       type: object
       properties:
@@ -1096,6 +1392,38 @@ components:
       title: CreateOrganizationResponse
       additionalProperties: false
       description: CreateOrganizationResponse holds the caller's owner membership.
+    concord.core.v1.DeletePasskeyRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        passkeyId:
+          type: string
+          title: passkey_id
+          description: Passkey ID ("pky_...").
+        password:
+          type: string
+          title: password
+          description: The account password.
+      title: DeletePasskeyRequest
+      additionalProperties: false
+      description: DeletePasskeyRequest removes a passkey.
+    concord.core.v1.DeletePasskeyResponse:
+      type: object
+      properties:
+        session:
+          title: session
+          description: The replacement session (every session of the user ended).
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+      title: DeletePasskeyResponse
+      additionalProperties: false
+      description: DeletePasskeyResponse holds the replacement session.
     concord.core.v1.DisableTOTPRequest:
       type: object
       properties:
@@ -1164,6 +1492,90 @@ components:
       title: EnrollTOTPResponse
       additionalProperties: false
       description: EnrollTOTPResponse holds the secret, shown once.
+    concord.core.v1.FinishPasskeyLoginRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        challengeToken:
+          type: string
+          title: challenge_token
+          description: Token from BeginPasskeyLoginResponse.
+        mfaToken:
+          type: string
+          title: mfa_token
+          description: The same mfa_token as in BeginPasskeyLoginRequest (empty if
+            it was).
+        credentialJson:
+          type: string
+          title: credential_json
+          format: byte
+          description: JSON of the PublicKeyCredential returned by navigator.credentials.get().
+      title: FinishPasskeyLoginRequest
+      additionalProperties: false
+      description: FinishPasskeyLoginRequest carries the authenticator's answer.
+    concord.core.v1.FinishPasskeyLoginResponse:
+      type: object
+      properties:
+        session:
+          title: session
+          description: The new session (it counts as multi-factor).
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+      title: FinishPasskeyLoginResponse
+      additionalProperties: false
+      description: FinishPasskeyLoginResponse holds the session.
+    concord.core.v1.FinishPasskeyRegistrationRequest:
+      type: object
+      properties:
+        client:
+          title: client
+          description: Client.
+          $ref: '#/components/schemas/concord.core.v1.ClientInfo'
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+        challengeToken:
+          type: string
+          title: challenge_token
+          description: Token from BeginPasskeyRegistrationResponse.
+        name:
+          type: string
+          title: name
+          description: Label for the passkey (default "Passkey", at most 100 bytes).
+        credentialJson:
+          type: string
+          title: credential_json
+          format: byte
+          description: JSON of the PublicKeyCredential returned by navigator.credentials.create().
+      title: FinishPasskeyRegistrationRequest
+      additionalProperties: false
+      description: FinishPasskeyRegistrationRequest carries the authenticator's answer.
+    concord.core.v1.FinishPasskeyRegistrationResponse:
+      type: object
+      properties:
+        passkey:
+          title: passkey
+          description: The stored passkey.
+          $ref: '#/components/schemas/concord.core.v1.Passkey'
+        session:
+          title: session
+          description: The replacement session (every session of the user ended).
+          $ref: '#/components/schemas/concord.core.v1.IssuedSession'
+        recoveryCodes:
+          type: array
+          items:
+            type: string
+          title: recovery_codes
+          description: |-
+            Recovery codes, shown once. Set only when this passkey is the user's
+             first second factor; a user who already has TOTP keeps their codes.
+      title: FinishPasskeyRegistrationResponse
+      additionalProperties: false
+      description: FinishPasskeyRegistrationResponse holds the passkey and the new
+        session.
     concord.core.v1.GetSessionRequest:
       type: object
       properties:
@@ -1324,6 +1736,28 @@ components:
       title: ListMembershipsResponse
       additionalProperties: false
       description: ListMembershipsResponse holds the memberships.
+    concord.core.v1.ListPasskeysRequest:
+      type: object
+      properties:
+        sessionToken:
+          type: string
+          title: session_token
+          description: Session token.
+      title: ListPasskeysRequest
+      additionalProperties: false
+      description: ListPasskeysRequest lists the caller's passkeys.
+    concord.core.v1.ListPasskeysResponse:
+      type: object
+      properties:
+        passkeys:
+          type: array
+          items:
+            $ref: '#/components/schemas/concord.core.v1.Passkey'
+          title: passkeys
+          description: The passkeys.
+      title: ListPasskeysResponse
+      additionalProperties: false
+      description: ListPasskeysResponse holds the passkeys, oldest first.
     concord.core.v1.ListSessionsRequest:
       type: object
       properties:
@@ -1411,6 +1845,16 @@ components:
           type: string
           title: mfa_token
           description: Set when the second step is required ("cmfa_...").
+        totpAvailable:
+          type: boolean
+          title: totp_available
+          description: |-
+            With mfa_token: the user can answer with a TOTP code. A recovery code
+             is accepted in the second step whenever the user has any second factor.
+        passkeyAvailable:
+          type: boolean
+          title: passkey_available
+          description: 'With mfa_token: the user can answer with a passkey.'
       title: LoginResponse
       additionalProperties: false
       description: LoginResponse holds a session, or the token for the second step.
@@ -1488,6 +1932,48 @@ components:
       title: PageResponse
       additionalProperties: false
       description: PageResponse describes where the next page starts.
+    concord.core.v1.Passkey:
+      type: object
+      properties:
+        id:
+          type: string
+          title: id
+          description: Passkey ID ("pky_...").
+        name:
+          type: string
+          title: name
+          description: The label the user gave it.
+        createTime:
+          title: create_time
+          description: Registration time.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        lastUsedTime:
+          title: last_used_time
+          description: Last sign-in with it; unset if never used.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        backupEligible:
+          type: boolean
+          title: backup_eligible
+          description: Whether the credential may be synced between devices.
+        backupState:
+          type: boolean
+          title: backup_state
+          description: Whether the credential is currently synced.
+        transports:
+          type: array
+          items:
+            type: string
+          title: transports
+          description: Transports the authenticator reported ("internal", "usb", ...).
+        cloneSuspectedTime:
+          title: clone_suspected_time
+          description: |-
+            Set when a signature counter went backwards, so the credential may have
+             been copied; a flagged passkey no longer signs anyone in.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+      title: Passkey
+      additionalProperties: false
+      description: Passkey is a registered WebAuthn credential (never its key material).
     concord.core.v1.RemoveMemberRequest:
       type: object
       properties:
@@ -1724,6 +2210,10 @@ components:
           title: create_time
           description: Creation time.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        passkeyEnabled:
+          type: boolean
+          title: passkey_enabled
+          description: Whether the user has at least one passkey.
       title: User
       additionalProperties: false
       description: User is a console user.
@@ -1928,7 +2418,7 @@ tags:
     description: |-
       IdentityService is the console identity plane (PLAN.md §3 blocks 2 and
        15): sign-up and e-mail verification, two-step login, sessions, password
-       reset, TOTP and organization memberships. Only the console adapter calls
+       reset, TOTP, passkeys (WebAuthn) and organization memberships. Only the console adapter calls
        it, authenticated by its service token; the end user is identified by the
        opaque session token carried in each request.
 

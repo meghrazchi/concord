@@ -7,7 +7,7 @@ import "google/protobuf/timestamp.proto";
 
 // IdentityService is the console identity plane (PLAN.md §3 blocks 2 and
 // 15): sign-up and e-mail verification, two-step login, sessions, password
-// reset, TOTP and organization memberships. Only the console adapter calls
+// reset, TOTP, passkeys (WebAuthn) and organization memberships. Only the console adapter calls
 // it, authenticated by its service token; the end user is identified by the
 // opaque session token carried in each request.
 //
@@ -25,7 +25,9 @@ service IdentityService {
   // Login is the password step. It returns a session, or a short-lived token
   // for LoginMFA when the user has a second factor.
   rpc Login(LoginRequest) returns (LoginResponse) {}
-  // LoginMFA is the second step, with a TOTP or a recovery code.
+  // LoginMFA is the second step, with a TOTP or a recovery code. A passkey
+  // is the other second factor: BeginPasskeyLogin and FinishPasskeyLogin
+  // with the mfa_token.
   rpc LoginMFA(LoginMFARequest) returns (LoginMFAResponse) {}
   // GetSession resolves a session token to its user and extends its idle
   // expiry.
@@ -50,6 +52,22 @@ service IdentityService {
   rpc ConfirmTOTP(ConfirmTOTPRequest) returns (ConfirmTOTPResponse) {}
   // DisableTOTP turns TOTP off.
   rpc DisableTOTP(DisableTOTPRequest) returns (DisableTOTPResponse) {}
+  // BeginPasskeyRegistration starts adding a passkey (needs the password).
+  rpc BeginPasskeyRegistration(BeginPasskeyRegistrationRequest) returns (BeginPasskeyRegistrationResponse) {}
+  // FinishPasskeyRegistration verifies the authenticator's answer, stores the
+  // passkey and rotates the session.
+  rpc FinishPasskeyRegistration(FinishPasskeyRegistrationRequest) returns (FinishPasskeyRegistrationResponse) {}
+  // BeginPasskeyLogin starts a passkey sign-in: usernameless, or the second
+  // step of a password login when mfa_token is set.
+  rpc BeginPasskeyLogin(BeginPasskeyLoginRequest) returns (BeginPasskeyLoginResponse) {}
+  // FinishPasskeyLogin verifies the authenticator's answer and returns a
+  // session that counts as multi-factor.
+  rpc FinishPasskeyLogin(FinishPasskeyLoginRequest) returns (FinishPasskeyLoginResponse) {}
+  // ListPasskeys lists the caller's passkeys.
+  rpc ListPasskeys(ListPasskeysRequest) returns (ListPasskeysResponse) {}
+  // DeletePasskey removes one of the caller's passkeys (needs the password)
+  // and rotates the session.
+  rpc DeletePasskey(DeletePasskeyRequest) returns (DeletePasskeyResponse) {}
   // CreateOrganization creates an organization owned by the caller.
   rpc CreateOrganization(CreateOrganizationRequest) returns (CreateOrganizationResponse) {}
   // ListMemberships lists the caller's organizations and roles.
@@ -95,6 +113,8 @@ message User {
   bool totp_enabled = 4;
   // Creation time.
   google.protobuf.Timestamp create_time = 5;
+  // Whether the user has at least one passkey.
+  bool passkey_enabled = 6;
 }
 
 // Session is a console session (never its token).
@@ -208,6 +228,11 @@ message LoginResponse {
   IssuedSession session = 1;
   // Set when the second step is required ("cmfa_...").
   string mfa_token = 2;
+  // With mfa_token: the user can answer with a TOTP code. A recovery code
+  // is accepted in the second step whenever the user has any second factor.
+  bool totp_available = 3;
+  // With mfa_token: the user can answer with a passkey.
+  bool passkey_available = 4;
 }
 
 // LoginMFARequest is the second step.
@@ -530,4 +555,134 @@ message AcceptInvitationRequest {
 message AcceptInvitationResponse {
   // The membership.
   Membership membership = 1;
+}
+
+// Passkey is a registered WebAuthn credential (never its key material).
+message Passkey {
+  // Passkey ID ("pky_...").
+  string id = 1;
+  // The label the user gave it.
+  string name = 2;
+  // Registration time.
+  google.protobuf.Timestamp create_time = 3;
+  // Last sign-in with it; unset if never used.
+  google.protobuf.Timestamp last_used_time = 4;
+  // Whether the credential may be synced between devices.
+  bool backup_eligible = 5;
+  // Whether the credential is currently synced.
+  bool backup_state = 6;
+  // Transports the authenticator reported ("internal", "usb", ...).
+  repeated string transports = 7;
+  // Set when a signature counter went backwards, so the credential may have
+  // been copied; a flagged passkey no longer signs anyone in.
+  google.protobuf.Timestamp clone_suspected_time = 8;
+}
+
+// BeginPasskeyRegistrationRequest starts adding a passkey.
+message BeginPasskeyRegistrationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // The account password.
+  string password = 3;
+}
+
+// BeginPasskeyRegistrationResponse carries the options for
+// navigator.credentials.create().
+message BeginPasskeyRegistrationResponse {
+  // Single-use challenge token ("cpkc_...") to return with the answer.
+  string challenge_token = 1;
+  // JSON object {"publicKey": {...}}: WebAuthn PublicKeyCredentialCreationOptions.
+  bytes options_json = 2;
+}
+
+// FinishPasskeyRegistrationRequest carries the authenticator's answer.
+message FinishPasskeyRegistrationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Token from BeginPasskeyRegistrationResponse.
+  string challenge_token = 3;
+  // Label for the passkey (default "Passkey", at most 100 bytes).
+  string name = 4;
+  // JSON of the PublicKeyCredential returned by navigator.credentials.create().
+  bytes credential_json = 5;
+}
+
+// FinishPasskeyRegistrationResponse holds the passkey and the new session.
+message FinishPasskeyRegistrationResponse {
+  // The stored passkey.
+  Passkey passkey = 1;
+  // The replacement session (every session of the user ended).
+  IssuedSession session = 2;
+  // Recovery codes, shown once. Set only when this passkey is the user's
+  // first second factor; a user who already has TOTP keeps their codes.
+  repeated string recovery_codes = 3;
+}
+
+// BeginPasskeyLoginRequest starts a passkey sign-in.
+message BeginPasskeyLoginRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Second-step token of a password login; empty for a usernameless sign-in.
+  string mfa_token = 2;
+}
+
+// BeginPasskeyLoginResponse carries the options for
+// navigator.credentials.get().
+message BeginPasskeyLoginResponse {
+  // Single-use challenge token ("cpkc_...") to return with the answer.
+  string challenge_token = 1;
+  // JSON object {"publicKey": {...}}: WebAuthn PublicKeyCredentialRequestOptions.
+  bytes options_json = 2;
+}
+
+// FinishPasskeyLoginRequest carries the authenticator's answer.
+message FinishPasskeyLoginRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Token from BeginPasskeyLoginResponse.
+  string challenge_token = 2;
+  // The same mfa_token as in BeginPasskeyLoginRequest (empty if it was).
+  string mfa_token = 3;
+  // JSON of the PublicKeyCredential returned by navigator.credentials.get().
+  bytes credential_json = 4;
+}
+
+// FinishPasskeyLoginResponse holds the session.
+message FinishPasskeyLoginResponse {
+  // The new session (it counts as multi-factor).
+  IssuedSession session = 1;
+}
+
+// ListPasskeysRequest lists the caller's passkeys.
+message ListPasskeysRequest {
+  // Session token.
+  string session_token = 1;
+}
+
+// ListPasskeysResponse holds the passkeys, oldest first.
+message ListPasskeysResponse {
+  // The passkeys.
+  repeated Passkey passkeys = 1;
+}
+
+// DeletePasskeyRequest removes a passkey.
+message DeletePasskeyRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Passkey ID ("pky_...").
+  string passkey_id = 3;
+  // The account password.
+  string password = 4;
+}
+
+// DeletePasskeyResponse holds the replacement session.
+message DeletePasskeyResponse {
+  // The replacement session (every session of the user ended).
+  IssuedSession session = 1;
 }

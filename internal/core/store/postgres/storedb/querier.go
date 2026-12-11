@@ -6,6 +6,7 @@ package storedb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -48,6 +49,7 @@ type Querier interface {
 	CompleteWebhookDelivery(ctx context.Context, arg CompleteWebhookDeliveryParams) (WebhookDelivery, error)
 	ConsumeCredentialTokens(ctx context.Context, arg ConsumeCredentialTokensParams) error
 	ConsumeOAuthCode(ctx context.Context, arg ConsumeOAuthCodeParams) (OauthCode, error)
+	ConsumePasskeyChallenge(ctx context.Context, arg ConsumePasskeyChallengeParams) (WebauthnChallenge, error)
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
 	CountActiveAppPasswords(ctx context.Context, arg CountActiveAppPasswordsParams) (int64, error)
 	CountDomainAliases(ctx context.Context, arg CountDomainAliasesParams) (int64, error)
@@ -57,6 +59,7 @@ type Querier interface {
 	CountInboundRoutes(ctx context.Context, arg CountInboundRoutesParams) (int64, error)
 	CountMailboxShares(ctx context.Context, arg CountMailboxSharesParams) (int64, error)
 	CountMessages(ctx context.Context, arg CountMessagesParams) (int64, error)
+	CountPasskeys(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountRecoveryCodes(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountSharesGrantedTo(ctx context.Context, arg CountSharesGrantedToParams) (int64, error)
 	CountWebhookEndpoints(ctx context.Context, orgID uuid.UUID) (int64, error)
@@ -86,6 +89,8 @@ type Querier interface {
 	CreateOAuthCode(ctx context.Context, arg CreateOAuthCodeParams) error
 	CreateOAuthGrant(ctx context.Context, arg CreateOAuthGrantParams) error
 	CreateOrganization(ctx context.Context, arg CreateOrganizationParams) error
+	CreatePasskey(ctx context.Context, arg CreatePasskeyParams) error
+	CreatePasskeyChallenge(ctx context.Context, arg CreatePasskeyChallengeParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	CreateToken(ctx context.Context, arg CreateTokenParams) error
 	// Console identity (ports.IdentityStore), reached by the identity pool as
@@ -101,9 +106,11 @@ type Querier interface {
 	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
 	// Child rows go with it through ON DELETE CASCADE.
 	DeleteDomain(ctx context.Context, arg DeleteDomainParams) (int64, error)
+	DeleteExpiredPasskeyChallenges(ctx context.Context, before time.Time) error
 	DeleteInboundRoute(ctx context.Context, arg DeleteInboundRouteParams) (int64, error)
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) (string, error)
 	DeleteMailboxShare(ctx context.Context, arg DeleteMailboxShareParams) (int64, error)
+	DeletePasskey(ctx context.Context, arg DeletePasskeyParams) (int64, error)
 	DeleteRecoveryCodes(ctx context.Context, userID uuid.UUID) error
 	DeleteWebhookEndpoint(ctx context.Context, arg DeleteWebhookEndpointParams) (int64, error)
 	DisableTOTP(ctx context.Context, id uuid.UUID) (int64, error)
@@ -116,6 +123,7 @@ type Querier interface {
 	ExpireMailboxDataRequest(ctx context.Context, arg ExpireMailboxDataRequestParams) (int64, error)
 	FindSuppression(ctx context.Context, arg FindSuppressionParams) (FindSuppressionRow, error)
 	FindSuppressions(ctx context.Context, arg FindSuppressionsParams) ([]FindSuppressionsRow, error)
+	FlagPasskeyClone(ctx context.Context, arg FlagPasskeyCloneParams) (int64, error)
 	GetAliasByLocalPart(ctx context.Context, arg GetAliasByLocalPartParams) (Alias, error)
 	GetAppPassword(ctx context.Context, arg GetAppPasswordParams) (AppPassword, error)
 	GetAppPasswordByKeyID(ctx context.Context, arg GetAppPasswordByKeyIDParams) (AppPassword, error)
@@ -140,11 +148,12 @@ type Querier interface {
 	GetOAuthGrant(ctx context.Context, id uuid.UUID) (GetOAuthGrantRow, error)
 	GetOAuthTokenOwner(ctx context.Context, tokenHash []byte) (GetOAuthTokenOwnerRow, error)
 	GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error)
+	GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (WebauthnCredential, error)
 	GetPendingMailboxDataRequest(ctx context.Context, arg GetPendingMailboxDataRequestParams) (MailboxDataRequest, error)
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (UserSession, error)
 	GetToken(ctx context.Context, arg GetTokenParams) (UserToken, error)
-	GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
-	GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error)
+	GetUser(ctx context.Context, id uuid.UUID) (User, error)
+	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetWebhookDelivery(ctx context.Context, arg GetWebhookDeliveryParams) (WebhookDelivery, error)
 	GetWebhookEndpoint(ctx context.Context, arg GetWebhookEndpointParams) (WebhookEndpoint, error)
 	// One statement for every row of a report: the arrays are zipped by unnest
@@ -194,6 +203,7 @@ type Querier interface {
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
 	ListOAuthGrants(ctx context.Context, arg ListOAuthGrantsParams) ([]ListOAuthGrantsRow, error)
 	ListOrganizationBodies(ctx context.Context, arg ListOrganizationBodiesParams) ([]ListOrganizationBodiesRow, error)
+	ListPasskeys(ctx context.Context, arg ListPasskeysParams) ([]WebauthnCredential, error)
 	// Cross-tenant through the SECURITY DEFINER function (the body purge job).
 	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the purge job).
@@ -231,6 +241,8 @@ type Querier interface {
 	// Locks every owner of the organization, so two concurrent demotions of the
 	// last two owners serialize and the second sees the first.
 	LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID, error)
+	// Passkeys (WebAuthn credentials and ceremony challenges), migration 00029.
+	LockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
 	LookupDomainByName(ctx context.Context, name string) (Domain, error)
 	MailboxExists(ctx context.Context, arg MailboxExistsParams) (bool, error)
@@ -246,6 +258,7 @@ type Querier interface {
 	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
 	OAuthClientExists(ctx context.Context, id uuid.UUID) (bool, error)
 	OrganizationExists(ctx context.Context, id uuid.UUID) (bool, error)
+	PasskeyExists(ctx context.Context, id uuid.UUID) (bool, error)
 	// Cross-tenant through the SECURITY DEFINER function (the retention loop).
 	PurgeFeedbackReports(ctx context.Context, arg PurgeFeedbackReportsParams) (int64, error)
 	PurgeOAuthClients(ctx context.Context, arg PurgeOAuthClientsParams) (int64, error)
@@ -262,6 +275,7 @@ type Querier interface {
 	// one of them is not found. A second grant of the pair changes its rights.
 	PutMailboxShare(ctx context.Context, arg PutMailboxShareParams) (int64, error)
 	PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error)
+	RecordPasskeyUse(ctx context.Context, arg RecordPasskeyUseParams) (int64, error)
 	// Success clears the failure run; a failure starts it (once) and disables
 	// the endpoint when the run has lasted disable_after.
 	RecordWebhookEndpointHealth(ctx context.Context, arg RecordWebhookEndpointHealthParams) (WebhookEndpoint, error)
@@ -295,6 +309,7 @@ type Querier interface {
 	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
 	SetMailboxStatus(ctx context.Context, arg SetMailboxStatusParams) (int64, error)
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
+	SetPasskeyEnabled(ctx context.Context, arg SetPasskeyEnabledParams) (int64, error)
 	SetPassword(ctx context.Context, arg SetPasswordParams) (int64, error)
 	// Transaction context. Both settings are transaction-local (is_local =
 	// true), so nothing leaks to the next user of the pooled connection. An

@@ -28,6 +28,9 @@ type Identity struct {
 	members map[memberKey]model.Membership
 	invites map[model.InvitationID]model.Invitation
 	events  map[model.UUID]model.IdentityEvent
+	// passkeys and challenges are in passkeys.go.
+	passkeys   map[model.PasskeyID]model.Passkey
+	challenges map[string]model.PasskeyChallenge
 }
 
 type recoveryCode struct {
@@ -46,16 +49,18 @@ var _ ports.IdentityStore = (*Identity)(nil)
 // organizations (nil accepts every organization and cannot create one).
 func NewIdentity(orgs ports.OrganizationStore) *Identity {
 	return &Identity{
-		orgs:    orgs,
-		users:   map[model.UserID]model.User{},
-		emails:  map[string]model.UserID{},
-		codes:   map[model.UserID][]recoveryCode{},
-		ses:     map[model.SessionID]model.Session{},
-		sesHash: map[string]model.SessionID{},
-		tokens:  map[string]model.IdentityToken{},
-		members: map[memberKey]model.Membership{},
-		invites: map[model.InvitationID]model.Invitation{},
-		events:  map[model.UUID]model.IdentityEvent{},
+		orgs:       orgs,
+		users:      map[model.UserID]model.User{},
+		emails:     map[string]model.UserID{},
+		codes:      map[model.UserID][]recoveryCode{},
+		ses:        map[model.SessionID]model.Session{},
+		sesHash:    map[string]model.SessionID{},
+		tokens:     map[string]model.IdentityToken{},
+		members:    map[memberKey]model.Membership{},
+		invites:    map[model.InvitationID]model.Invitation{},
+		events:     map[model.UUID]model.IdentityEvent{},
+		passkeys:   map[model.PasskeyID]model.Passkey{},
+		challenges: map[string]model.PasskeyChallenge{},
 	}
 }
 
@@ -108,6 +113,7 @@ func (s *Identity) CreateUser(ctx context.Context, user model.User) error {
 	if _, ok := s.emails[fold(user.Email)]; ok {
 		return conflict("user email")
 	}
+	user.PasskeyEnabled = false // set by CreatePasskey only
 	s.users[user.ID] = cloneUser(user)
 	s.emails[fold(user.Email)] = user.ID
 	return nil
@@ -217,20 +223,27 @@ func (s *Identity) EnableTOTP(ctx context.Context, id model.UserID, step int64, 
 			return conflict("totp enrollment")
 		}
 		u.TOTPEnabledAt, u.TOTPLastStep = enabledAt, step
-		codes := make([]recoveryCode, 0, len(codeHashes))
-		for _, h := range codeHashes {
-			codes = append(codes, recoveryCode{hash: bytes.Clone(h)})
-		}
-		s.codes[id] = codes
+		s.codes[id] = newRecoveryCodes(codeHashes)
 		return nil
 	})
+}
+
+// newRecoveryCodes returns unused recovery codes with the given hashes.
+func newRecoveryCodes(hashes [][]byte) []recoveryCode {
+	codes := make([]recoveryCode, 0, len(hashes))
+	for _, h := range hashes {
+		codes = append(codes, recoveryCode{hash: bytes.Clone(h)})
+	}
+	return codes
 }
 
 // DisableTOTP implements ports.IdentityStore.
 func (s *Identity) DisableTOTP(ctx context.Context, id model.UserID) error {
 	return s.updateUser(ctx, id, func(u *model.User) error {
 		u.TOTPSealed, u.TOTPEnabledAt, u.TOTPLastStep = nil, time.Time{}, 0
-		delete(s.codes, id)
+		if !u.PasskeyEnabled {
+			delete(s.codes, id)
+		}
 		return nil
 	})
 }

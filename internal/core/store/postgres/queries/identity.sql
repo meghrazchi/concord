@@ -9,13 +9,13 @@ VALUES (@id, @email, @password_hash, @email_verified_at, @created_at);
 
 -- name: GetUser :one
 SELECT id, email, password_hash, email_verified_at, totp_secret_enc, totp_enabled_at, totp_last_step,
-       password_changed_at, created_at
+       passkey_enabled, password_changed_at, created_at
 FROM users
 WHERE id = @id;
 
 -- name: GetUserByEmail :one
 SELECT id, email, password_hash, email_verified_at, totp_secret_enc, totp_enabled_at, totp_last_step,
-       password_changed_at, created_at
+       passkey_enabled, password_changed_at, created_at
 FROM users
 WHERE email = @email;
 
@@ -191,3 +191,61 @@ FROM identity_events
 WHERE user_id = @user_id AND (occurred_at, id) < (@before_at::timestamptz, @before_id::uuid)
 ORDER BY occurred_at DESC, id DESC
 LIMIT @lim;
+
+-- Passkeys (WebAuthn credentials and ceremony challenges), migration 00029.
+
+-- name: LockUser :one
+SELECT id FROM users WHERE id = @id FOR UPDATE;
+
+-- name: CountPasskeys :one
+SELECT count(*) FROM webauthn_credentials WHERE user_id = @user_id;
+
+-- name: CreatePasskey :exec
+INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, name, attestation_type, aaguid, transports,
+                                  sign_count, backup_eligible, backup_state, created_at)
+VALUES (@id, @user_id, @credential_id, @public_key, @name, @attestation_type, @aaguid, @transports,
+        @sign_count, @backup_eligible, @backup_state, @created_at);
+
+-- name: SetPasskeyEnabled :execrows
+UPDATE users SET passkey_enabled = @enabled WHERE id = @id;
+
+-- name: GetPasskeyByCredentialID :one
+SELECT id, user_id, credential_id, public_key, name, attestation_type, aaguid, transports, sign_count,
+       backup_eligible, backup_state, created_at, last_used_at, clone_suspected_at
+FROM webauthn_credentials
+WHERE credential_id = @credential_id;
+
+-- name: ListPasskeys :many
+SELECT id, user_id, credential_id, public_key, name, attestation_type, aaguid, transports, sign_count,
+       backup_eligible, backup_state, created_at, last_used_at, clone_suspected_at
+FROM webauthn_credentials
+WHERE user_id = @user_id
+ORDER BY created_at, id
+LIMIT @max_rows;
+
+-- name: DeletePasskey :execrows
+DELETE FROM webauthn_credentials WHERE id = @id AND user_id = @user_id;
+
+-- name: RecordPasskeyUse :execrows
+UPDATE webauthn_credentials
+SET sign_count = @sign_count, backup_state = @backup_state, last_used_at = @at
+WHERE id = @id AND (sign_count < @sign_count OR (sign_count = 0 AND @sign_count = 0));
+
+-- name: PasskeyExists :one
+SELECT EXISTS (SELECT 1 FROM webauthn_credentials WHERE id = @id);
+
+-- name: FlagPasskeyClone :execrows
+UPDATE webauthn_credentials SET clone_suspected_at = COALESCE(clone_suspected_at, @at)
+WHERE id = @id;
+
+-- name: DeleteExpiredPasskeyChallenges :exec
+DELETE FROM webauthn_challenges WHERE expires_at < @before;
+
+-- name: CreatePasskeyChallenge :exec
+INSERT INTO webauthn_challenges (token_hash, user_id, purpose, session_data, created_at, expires_at)
+VALUES (@token_hash, @user_id, @purpose, @session_data, @created_at, @expires_at);
+
+-- name: ConsumePasskeyChallenge :one
+DELETE FROM webauthn_challenges
+WHERE token_hash = @token_hash AND purpose = @purpose AND expires_at > @now
+RETURNING token_hash, user_id, purpose, session_data, created_at, expires_at;

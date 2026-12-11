@@ -123,6 +123,32 @@ func (q *Queries) ConsumeCredentialTokens(ctx context.Context, arg ConsumeCreden
 	return err
 }
 
+const consumePasskeyChallenge = `-- name: ConsumePasskeyChallenge :one
+DELETE FROM webauthn_challenges
+WHERE token_hash = $1 AND purpose = $2 AND expires_at > $3
+RETURNING token_hash, user_id, purpose, session_data, created_at, expires_at
+`
+
+type ConsumePasskeyChallengeParams struct {
+	TokenHash []byte
+	Purpose   string
+	Now       time.Time
+}
+
+func (q *Queries) ConsumePasskeyChallenge(ctx context.Context, arg ConsumePasskeyChallengeParams) (WebauthnChallenge, error) {
+	row := q.db.QueryRow(ctx, consumePasskeyChallenge, arg.TokenHash, arg.Purpose, arg.Now)
+	var i WebauthnChallenge
+	err := row.Scan(
+		&i.TokenHash,
+		&i.UserID,
+		&i.Purpose,
+		&i.SessionData,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const consumeToken = `-- name: ConsumeToken :one
 UPDATE user_tokens SET used_at = $1
 WHERE token_hash = $2 AND purpose = $3 AND used_at IS NULL AND expires_at > $1
@@ -147,6 +173,17 @@ func (q *Queries) ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (Use
 		&i.UsedAt,
 	)
 	return i, err
+}
+
+const countPasskeys = `-- name: CountPasskeys :one
+SELECT count(*) FROM webauthn_credentials WHERE user_id = $1
+`
+
+func (q *Queries) CountPasskeys(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPasskeys, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countRecoveryCodes = `-- name: CountRecoveryCodes :one
@@ -185,6 +222,72 @@ func (q *Queries) CreateInvitation(ctx context.Context, arg CreateInvitationPara
 		arg.Role,
 		arg.TokenHash,
 		arg.InvitedBy,
+		arg.CreatedAt,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const createPasskey = `-- name: CreatePasskey :exec
+INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, name, attestation_type, aaguid, transports,
+                                  sign_count, backup_eligible, backup_state, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        $9, $10, $11, $12)
+`
+
+type CreatePasskeyParams struct {
+	ID              uuid.UUID
+	UserID          uuid.UUID
+	CredentialID    []byte
+	PublicKey       []byte
+	Name            string
+	AttestationType string
+	Aaguid          []byte
+	Transports      []string
+	SignCount       int64
+	BackupEligible  bool
+	BackupState     bool
+	CreatedAt       time.Time
+}
+
+func (q *Queries) CreatePasskey(ctx context.Context, arg CreatePasskeyParams) error {
+	_, err := q.db.Exec(ctx, createPasskey,
+		arg.ID,
+		arg.UserID,
+		arg.CredentialID,
+		arg.PublicKey,
+		arg.Name,
+		arg.AttestationType,
+		arg.Aaguid,
+		arg.Transports,
+		arg.SignCount,
+		arg.BackupEligible,
+		arg.BackupState,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const createPasskeyChallenge = `-- name: CreatePasskeyChallenge :exec
+INSERT INTO webauthn_challenges (token_hash, user_id, purpose, session_data, created_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type CreatePasskeyChallengeParams struct {
+	TokenHash   []byte
+	UserID      *uuid.UUID
+	Purpose     string
+	SessionData []byte
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
+func (q *Queries) CreatePasskeyChallenge(ctx context.Context, arg CreatePasskeyChallengeParams) error {
+	_, err := q.db.Exec(ctx, createPasskeyChallenge,
+		arg.TokenHash,
+		arg.UserID,
+		arg.Purpose,
+		arg.SessionData,
 		arg.CreatedAt,
 		arg.ExpiresAt,
 	)
@@ -280,6 +383,32 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 	return err
 }
 
+const deleteExpiredPasskeyChallenges = `-- name: DeleteExpiredPasskeyChallenges :exec
+DELETE FROM webauthn_challenges WHERE expires_at < $1
+`
+
+func (q *Queries) DeleteExpiredPasskeyChallenges(ctx context.Context, before time.Time) error {
+	_, err := q.db.Exec(ctx, deleteExpiredPasskeyChallenges, before)
+	return err
+}
+
+const deletePasskey = `-- name: DeletePasskey :execrows
+DELETE FROM webauthn_credentials WHERE id = $1 AND user_id = $2
+`
+
+type DeletePasskeyParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeletePasskey(ctx context.Context, arg DeletePasskeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePasskey, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteRecoveryCodes = `-- name: DeleteRecoveryCodes :exec
 DELETE FROM user_recovery_codes WHERE user_id = $1
 `
@@ -321,6 +450,24 @@ func (q *Queries) EnableTOTP(ctx context.Context, arg EnableTOTPParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const flagPasskeyClone = `-- name: FlagPasskeyClone :execrows
+UPDATE webauthn_credentials SET clone_suspected_at = COALESCE(clone_suspected_at, $1)
+WHERE id = $2
+`
+
+type FlagPasskeyCloneParams struct {
+	At *time.Time
+	ID uuid.UUID
+}
+
+func (q *Queries) FlagPasskeyClone(ctx context.Context, arg FlagPasskeyCloneParams) (int64, error) {
+	result, err := q.db.Exec(ctx, flagPasskeyClone, arg.At, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getMembership = `-- name: GetMembership :one
 SELECT m.org_id, m.user_id, u.email, m.role, m.created_at
 FROM org_members AS m
@@ -350,6 +497,35 @@ func (q *Queries) GetMembership(ctx context.Context, arg GetMembershipParams) (G
 		&i.Email,
 		&i.Role,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getPasskeyByCredentialID = `-- name: GetPasskeyByCredentialID :one
+SELECT id, user_id, credential_id, public_key, name, attestation_type, aaguid, transports, sign_count,
+       backup_eligible, backup_state, created_at, last_used_at, clone_suspected_at
+FROM webauthn_credentials
+WHERE credential_id = $1
+`
+
+func (q *Queries) GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (WebauthnCredential, error) {
+	row := q.db.QueryRow(ctx, getPasskeyByCredentialID, credentialID)
+	var i WebauthnCredential
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.CredentialID,
+		&i.PublicKey,
+		&i.Name,
+		&i.AttestationType,
+		&i.Aaguid,
+		&i.Transports,
+		&i.SignCount,
+		&i.BackupEligible,
+		&i.BackupState,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.CloneSuspectedAt,
 	)
 	return i, err
 }
@@ -408,26 +584,14 @@ func (q *Queries) GetToken(ctx context.Context, arg GetTokenParams) (UserToken, 
 
 const getUser = `-- name: GetUser :one
 SELECT id, email, password_hash, email_verified_at, totp_secret_enc, totp_enabled_at, totp_last_step,
-       password_changed_at, created_at
+       passkey_enabled, password_changed_at, created_at
 FROM users
 WHERE id = $1
 `
 
-type GetUserRow struct {
-	ID                uuid.UUID
-	Email             string
-	PasswordHash      *string
-	EmailVerifiedAt   *time.Time
-	TotpSecretEnc     []byte
-	TotpEnabledAt     *time.Time
-	TotpLastStep      int64
-	PasswordChangedAt *time.Time
-	CreatedAt         time.Time
-}
-
-func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error) {
+func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	row := q.db.QueryRow(ctx, getUser, id)
-	var i GetUserRow
+	var i User
 	err := row.Scan(
 		&i.ID,
 		&i.Email,
@@ -436,6 +600,7 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 		&i.TotpSecretEnc,
 		&i.TotpEnabledAt,
 		&i.TotpLastStep,
+		&i.PasskeyEnabled,
 		&i.PasswordChangedAt,
 		&i.CreatedAt,
 	)
@@ -444,26 +609,14 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 
 const getUserByEmail = `-- name: GetUserByEmail :one
 SELECT id, email, password_hash, email_verified_at, totp_secret_enc, totp_enabled_at, totp_last_step,
-       password_changed_at, created_at
+       passkey_enabled, password_changed_at, created_at
 FROM users
 WHERE email = $1
 `
 
-type GetUserByEmailRow struct {
-	ID                uuid.UUID
-	Email             string
-	PasswordHash      *string
-	EmailVerifiedAt   *time.Time
-	TotpSecretEnc     []byte
-	TotpEnabledAt     *time.Time
-	TotpLastStep      int64
-	PasswordChangedAt *time.Time
-	CreatedAt         time.Time
-}
-
-func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
+func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByEmail, email)
-	var i GetUserByEmailRow
+	var i User
 	err := row.Scan(
 		&i.ID,
 		&i.Email,
@@ -472,6 +625,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEm
 		&i.TotpSecretEnc,
 		&i.TotpEnabledAt,
 		&i.TotpLastStep,
+		&i.PasskeyEnabled,
 		&i.PasswordChangedAt,
 		&i.CreatedAt,
 	)
@@ -643,6 +797,55 @@ func (q *Queries) ListMembers(ctx context.Context, arg ListMembersParams) ([]Lis
 	return items, nil
 }
 
+const listPasskeys = `-- name: ListPasskeys :many
+SELECT id, user_id, credential_id, public_key, name, attestation_type, aaguid, transports, sign_count,
+       backup_eligible, backup_state, created_at, last_used_at, clone_suspected_at
+FROM webauthn_credentials
+WHERE user_id = $1
+ORDER BY created_at, id
+LIMIT $2
+`
+
+type ListPasskeysParams struct {
+	UserID  uuid.UUID
+	MaxRows int32
+}
+
+func (q *Queries) ListPasskeys(ctx context.Context, arg ListPasskeysParams) ([]WebauthnCredential, error) {
+	rows, err := q.db.Query(ctx, listPasskeys, arg.UserID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WebauthnCredential{}
+	for rows.Next() {
+		var i WebauthnCredential
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.CredentialID,
+			&i.PublicKey,
+			&i.Name,
+			&i.AttestationType,
+			&i.Aaguid,
+			&i.Transports,
+			&i.SignCount,
+			&i.BackupEligible,
+			&i.BackupState,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+			&i.CloneSuspectedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessions = `-- name: ListSessions :many
 SELECT id, user_id, token_hash, mfa_at, ip_address, user_agent, created_at, last_seen_at, expires_at,
        absolute_expires_at, revoked_at
@@ -786,6 +989,19 @@ func (q *Queries) LockOwners(ctx context.Context, orgID uuid.UUID) ([]uuid.UUID,
 	return items, nil
 }
 
+const lockUser = `-- name: LockUser :one
+
+SELECT id FROM users WHERE id = $1 FOR UPDATE
+`
+
+// Passkeys (WebAuthn credentials and ceremony challenges), migration 00029.
+func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockUser, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const markEmailVerified = `-- name: MarkEmailVerified :execrows
 UPDATE users SET email_verified_at = COALESCE(email_verified_at, $1)
 WHERE id = $2
@@ -804,6 +1020,17 @@ func (q *Queries) MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedPa
 	return result.RowsAffected(), nil
 }
 
+const passkeyExists = `-- name: PasskeyExists :one
+SELECT EXISTS (SELECT 1 FROM webauthn_credentials WHERE id = $1)
+`
+
+func (q *Queries) PasskeyExists(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, passkeyExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const putPendingTOTP = `-- name: PutPendingTOTP :execrows
 UPDATE users SET totp_secret_enc = $1
 WHERE id = $2 AND totp_enabled_at IS NULL
@@ -816,6 +1043,32 @@ type PutPendingTOTPParams struct {
 
 func (q *Queries) PutPendingTOTP(ctx context.Context, arg PutPendingTOTPParams) (int64, error) {
 	result, err := q.db.Exec(ctx, putPendingTOTP, arg.Sealed, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordPasskeyUse = `-- name: RecordPasskeyUse :execrows
+UPDATE webauthn_credentials
+SET sign_count = $1, backup_state = $2, last_used_at = $3
+WHERE id = $4 AND (sign_count < $1 OR (sign_count = 0 AND $1 = 0))
+`
+
+type RecordPasskeyUseParams struct {
+	SignCount   int64
+	BackupState bool
+	At          *time.Time
+	ID          uuid.UUID
+}
+
+func (q *Queries) RecordPasskeyUse(ctx context.Context, arg RecordPasskeyUseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordPasskeyUse,
+		arg.SignCount,
+		arg.BackupState,
+		arg.At,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -907,6 +1160,23 @@ type SetMemberRoleParams struct {
 func (q *Queries) SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error {
 	_, err := q.db.Exec(ctx, setMemberRole, arg.Role, arg.OrgID, arg.UserID)
 	return err
+}
+
+const setPasskeyEnabled = `-- name: SetPasskeyEnabled :execrows
+UPDATE users SET passkey_enabled = $1 WHERE id = $2
+`
+
+type SetPasskeyEnabledParams struct {
+	Enabled bool
+	ID      uuid.UUID
+}
+
+func (q *Queries) SetPasskeyEnabled(ctx context.Context, arg SetPasskeyEnabledParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPasskeyEnabled, arg.Enabled, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setPassword = `-- name: SetPassword :execrows

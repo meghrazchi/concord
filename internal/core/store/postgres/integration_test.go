@@ -90,6 +90,7 @@ var identityTenantTables = []string{"oauth_grants", "oauth_codes", "oauth_tokens
 // records, reached only through concord_org_purger's.
 var platformTables = []string{
 	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users", "oauth_clients",
+	"webauthn_credentials", "webauthn_challenges",
 	"egress_ips", "ip_warmup_daily", "purged_organizations",
 }
 

@@ -30,6 +30,12 @@ type ConsoleUseCases interface {
 	EnrollTOTP(ctx context.Context, c identity.Client, token, password string) (identity.Enrollment, error)
 	ConfirmTOTP(ctx context.Context, c identity.Client, token, code string) ([]string, identity.NewSession, error)
 	DisableTOTP(ctx context.Context, c identity.Client, token, password, code, recoveryCode string) (identity.NewSession, error)
+	BeginPasskeyRegistration(ctx context.Context, c identity.Client, token, password string) (identity.PasskeyCeremony, error)
+	FinishPasskeyRegistration(ctx context.Context, c identity.Client, token, challengeToken, name string, credentialJSON []byte) (identity.PasskeyAdded, error)
+	BeginPasskeyLogin(ctx context.Context, c identity.Client, mfaToken string) (identity.PasskeyCeremony, error)
+	FinishPasskeyLogin(ctx context.Context, c identity.Client, challengeToken, mfaToken string, credentialJSON []byte) (identity.NewSession, error)
+	ListPasskeys(ctx context.Context, token string) ([]model.Passkey, error)
+	DeletePasskey(ctx context.Context, c identity.Client, token string, id model.PasskeyID, password string) (identity.NewSession, error)
 	CreateOrganization(ctx context.Context, c identity.Client, token, slug, name string) (model.Organization, model.Membership, error)
 	ListMemberships(ctx context.Context, token string) ([]model.Membership, error)
 	ListMembers(ctx context.Context, token string, org model.OrgID, page model.PageRequest) (model.Page[model.Membership], error)
@@ -166,7 +172,7 @@ func (h *ConsoleHandler) Login(ctx context.Context, req *connect.Request[corev1.
 	if err != nil {
 		return nil, h.fail(ctx, proc, err)
 	}
-	out := &corev1.LoginResponse{MfaToken: res.MFAToken}
+	out := &corev1.LoginResponse{MfaToken: res.MFAToken, TotpAvailable: res.TOTPAvailable, PasskeyAvailable: res.PasskeyAvailable}
 	if res.Session != nil {
 		out.Session = consoleIssued(res.Session)
 	}
@@ -205,7 +211,7 @@ func (h *ConsoleHandler) GetSession(ctx context.Context, req *connect.Request[co
 	return connect.NewResponse(&corev1.GetSessionResponse{
 		User: &corev1.User{
 			Id: string(u.ID), Email: u.Email, EmailVerified: u.EmailVerified(), TotpEnabled: u.TOTPEnabled(),
-			CreateTime: identTimestamp(u.CreatedAt),
+			PasskeyEnabled: u.PasskeyEnabled, CreateTime: identTimestamp(u.CreatedAt),
 		},
 		Session:     consoleSession(&cur.Session),
 		Memberships: consoleMemberships(memberships),
