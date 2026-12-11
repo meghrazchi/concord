@@ -170,6 +170,10 @@ load-smoke:
 load:
 	$(COMPOSE_TARGET) k6 run test/load/full.js
 
+## load-lib-test: node unit test of the k6 helpers that parse the core's /metrics (no k6, no stack)
+load-lib-test:
+	node --test test/load/metrics.test.js
+
 ## load-authenticate: k6 run of the core's Authenticate RPC (p99 < 2 ms) against the compose stack
 load-authenticate:
 	$(COMPOSE_TARGET) k6 run test/load/authenticate.js
@@ -222,5 +226,5 @@ dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
 .PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
-	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate helm-check env-wiring policy-test verify-images \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

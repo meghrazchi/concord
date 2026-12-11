@@ -155,6 +155,9 @@ fi
 if touches '_test\.go$|^scripts/(test-)?check-httptest-client\.sh$'; then
   step "httptest clients never use the shared default transport" "$root/scripts/check-httptest-client.sh"
 fi
+if touches '^test/load/'; then
+  step "k6 helpers parse the core's /metrics" make -C "$root" load-lib-test
+fi
 if touches '^deploy/(charts|gitops)/|^internal/.*\.go$|^scripts/(test-)?check-bucket-declarations\.sh$'; then
   step "every bucket is declared with an expiry" "$root/scripts/check-bucket-declarations.sh"
 fi

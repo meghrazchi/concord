@@ -8,6 +8,7 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Gauge } from 'k6/metrics';
+import { readRpcCounts, withinBudgetRatio } from './metrics.js';
 
 export const api = __ENV.CONCORD_E2E_API_URL || 'http://127.0.0.1:8080';
 export const key = __ENV.CONCORD_E2E_KEY;
@@ -100,39 +101,71 @@ export const coreSendThresholds = {
 };
 
 const sendMessageMethod = 'concord.core.v1.MessageService/SendMessage';
+const authenticateMethod = 'concord.core.v1.CredentialService/Authenticate';
 
-// readCoreSendRatio returns the share of SendMessage calls within 35 ms, or
-// null when the core served none (nothing to judge).
-export function readCoreSendRatio(metricsText) {
-  let total = 0;
-  let within = 0;
-  for (const line of metricsText.split('\n')) {
-    if (!line.startsWith('rpc_server_call_duration_seconds_') || !line.includes(sendMessageMethod)) {
-      continue;
-    }
-    const value = Number(line.slice(line.lastIndexOf(' ') + 1));
-    if (line.startsWith('rpc_server_call_duration_seconds_count{')) {
-      total += value;
-    } else if (line.startsWith('rpc_server_call_duration_seconds_bucket{') && /le="0\.035"/.test(line)) {
-      within += value;
-    }
-  }
-  return total > 0 ? within / total : null;
-}
+// The budgets are histogram boundaries of the core (views.go), spelled as the
+// exposition prints them.
+const sendBudgetLe = '0.035';
+const authenticateBudgetLe = '0.002';
 
-// reportCoreSendRatio fails the run when the metrics cannot be read: a
-// threshold on a gauge that was never set would pass silently.
-export function reportCoreSendRatio() {
+// readCoreMetrics fetches the core's /metrics text, failing the run when it
+// cannot be read: a threshold on a gauge that was never set would pass
+// silently. It returns null then.
+function readCoreMetrics() {
   const res = http.get(coreMetricsUrl, { tags: { name: 'core_metrics' } });
   check(res, { 'core /metrics readable': (r) => r.status === 200 });
-  if (res.status !== 200) {
+  return res.status === 200 ? String(res.body) : null;
+}
+
+// reportWithinBudget sets the gauge to the share of the RPC's calls within
+// its budget between the readings. No samples (a renamed metric or label,
+// another exporter format) fail too: the gauge would stay unset and its
+// threshold pass.
+function reportWithinBudget(gauge, rpcMethod, budgetLe, before, metricsText) {
+  const ratio = withinBudgetRatio(readRpcCounts(metricsText, rpcMethod, budgetLe), before);
+  check(ratio, { [`core /metrics has ${rpcMethod} samples`]: (r) => r !== null });
+  if (ratio !== null) {
+    gauge.add(ratio);
+  }
+}
+
+// readCoreSendRatio returns the share of SendMessage calls within 35 ms since
+// the core started, or null when it served none (nothing to judge).
+export function readCoreSendRatio(metricsText) {
+  return withinBudgetRatio(readRpcCounts(metricsText, sendMessageMethod, sendBudgetLe));
+}
+
+export function reportCoreSendRatio() {
+  const metricsText = readCoreMetrics();
+  if (metricsText !== null) {
+    reportWithinBudget(coreSendWithinBudget, sendMessageMethod, sendBudgetLe, undefined, metricsText);
+  }
+}
+
+// Core-side Authenticate SLO (PLAN.md Phase 1 exit): 99% of Authenticate RPCs
+// within 2 ms, from the core's own histogram, for the same reason as the send
+// check: a client in front of a 2 ms budget adds more noise than the budget.
+// Unlike the send check it counts only the run: setup reads the counts after
+// the warm-up call and teardown reads them again, so the cache-miss warm-up
+// and earlier traffic are excluded and a stack need not be fresh.
+export const coreAuthenticateWithinBudget = new Gauge('concord_core_authenticate_within_2ms_ratio');
+
+export const coreAuthenticateThresholds = {
+  concord_core_authenticate_within_2ms_ratio: ['value>=0.99'],
+};
+
+// readCoreAuthenticateCounts is the setup half. It returns the counts to pass
+// to reportCoreAuthenticateRatio, or null when /metrics cannot be read (the
+// check then fails and teardown has nothing to compare).
+export function readCoreAuthenticateCounts() {
+  const metricsText = readCoreMetrics();
+  return metricsText === null ? null : readRpcCounts(metricsText, authenticateMethod, authenticateBudgetLe);
+}
+
+export function reportCoreAuthenticateRatio(countsBeforeRun) {
+  const metricsText = readCoreMetrics();
+  if (metricsText === null || countsBeforeRun === null) {
     return;
   }
-  const ratio = readCoreSendRatio(String(res.body));
-  // No SendMessage series (a renamed metric or label, another exporter
-  // format) must fail too: the gauge would stay unset and its threshold pass.
-  check(ratio, { 'core /metrics has SendMessage samples': (r) => r !== null });
-  if (ratio !== null) {
-    coreSendWithinBudget.add(ratio);
-  }
+  reportWithinBudget(coreAuthenticateWithinBudget, authenticateMethod, authenticateBudgetLe, countsBeforeRun, metricsText);
 }

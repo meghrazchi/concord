@@ -89,6 +89,8 @@ func TestBucketsForUnit(t *testing.T) {
 		assert.InDelta(t, secondBuckets[i]*1000, millisecondBuckets[i], 1e-9)
 	}
 	assert.Contains(t, secondBuckets, 1.0, "the 1 s transactional SLO needs a bucket at 1 s")
+	assert.Contains(t, secondBuckets, 0.002, "the 2 ms Authenticate load budget (test/load/authenticate.js) needs its bucket")
+	assert.Contains(t, secondBuckets, 0.001, "sub-2 ms RPCs need a finer boundary to show where the time goes")
 	assert.Contains(t, secondBuckets, 0.035, "the 35 ms send latency SLO needs its bucket")
 	assert.Contains(t, secondBuckets, 0.25, "the canary p99 gate needs 250 ms")
 	assert.IsIncreasing(t, secondBuckets)
@@ -287,6 +289,7 @@ func TestConnectInterceptorsRecordRPCMetrics(t *testing.T) {
 	assert.Contains(t, serverLines, `rpc_method="concord.core.v1.UsageService/GetUsage"`)
 	assert.Contains(t, serverLines, `rpc_response_status_code="UNIMPLEMENTED"`)
 	assert.Contains(t, serverLines, `le="0.035"`, "the 35 ms send latency SLO has a bucket")
+	assert.Contains(t, serverLines, `le="0.002"`, "the 2 ms Authenticate budget of test/load/authenticate.js has a bucket")
 	clientLines := strings.Join(series(body, "rpc_client_call_duration_seconds_bucket"), "\n")
 	assert.Contains(t, clientLines, `le="0.035"`, "client RPC durations use the central buckets too")
 	assert.NotContains(t, strings.Join(series(body, "rpc_"), "\n"), "peer", "peer addresses are dropped")
