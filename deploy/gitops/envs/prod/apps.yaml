@@ -71,4 +71,12 @@ enabled:
   # The send path's infrastructure: the validating resolver and the outbound
   # MTA on the mail nodes (docs/OPERATIONS.md, "Rolling KumoMTA").
   unbound: true
-  kumomta: true
+  # Off until both preconditions hold (docs/OPERATIONS.md, "Rolling KumoMTA"):
+  # (1) a local-disk StorageClass and provisioner ("local-path", the class
+  # kumomta.values.yaml names) in deploy/gitops/platform, or the spool claims
+  # stay Pending; (2) injection routed by pool: per-node Services and a
+  # pool-to-node choice in the core, or every pool on every node, because
+  # the Service spreads injections over the nodes and a pool exists only on
+  # the node holding its addresses. scripts/helm-lint.sh still renders and
+  # validates the chart with this environment's values while it is off.
+  kumomta: false

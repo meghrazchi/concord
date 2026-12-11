@@ -50,6 +50,9 @@ tolerations:
 # The spool (RocksDB: queued messages and their metadata) on a local-disk
 # PersistentVolume, never network storage (docs/DEPLOYMENT.md section 7): the
 # volume follows its node, so a restarted pod finds its queue again.
+# storageClassName names a local-disk class and is required whenever
+# egress.byNode is set (the chart fails to render otherwise): an empty value
+# would fall back to the cluster's default class, which may be network storage.
 persistence:
   storageClassName: ""
   size: 20Gi

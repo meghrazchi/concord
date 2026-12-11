@@ -1,12 +1,14 @@
 # Renders the optional parts (scripts/helm-lint.sh lints and renders each
 # ci/ values file): per-node egress sources and the resolver.
+persistence:
+  storageClassName: local-path
 egress:
   byNode:
-    mx1: |
+    concord-ci-mx1: |
       [source."tx1.mail.example.test"]
       source_address = "192.0.2.20"
       ehlo_domain = "tx1.mail.example.test"
-    mx2: |
+    concord-ci-mx2: |
       [source."tx2.mail.example.test"]
       source_address = "192.0.2.21"
       ehlo_domain = "tx2.mail.example.test"

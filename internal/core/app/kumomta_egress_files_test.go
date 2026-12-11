@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/reputation"
@@ -30,6 +31,7 @@ var kumomtaEgressEnvironments = []string{"staging", "prod"}
 
 var (
 	mailNodeDeclaration = regexp.MustCompile(`(?m)^\s*([A-Za-z0-9_-]+)\s*=\s*\{[^}]*role\s*=\s*"mail"`)
+	clusterDeclaration  = regexp.MustCompile(`(?m)^cluster\s*=\s*"([^"]+)"`)
 	emptyEgressNodePin  = regexp.MustCompile(`(?s)variable "egress_node".*?default\s*=\s*\{\}`)
 )
 
@@ -52,7 +54,7 @@ func TestKumoMTAEgressFilesMatchInventory(t *testing.T) {
 			nodes := mailNodes(t, infra)
 			byNode := egressByNode(ips, schedule, nodes)
 
-			want := renderEgressValues(env, nodes, byNode)
+			want := renderEgressValues(env, nodes, byNode, clusterName(t, infra))
 			path := filepath.Join(root, "deploy", "gitops", "envs", env, "kumomta-egress.values.yaml")
 			if *updateKumoMTAEgress {
 				require.NoError(t, os.WriteFile(path, []byte(want), 0o600))
@@ -128,7 +130,61 @@ func egressByNode(ips []model.EgressIP, schedule model.WarmupSchedule, nodes []s
 	return rendered
 }
 
-func renderEgressValues(env string, nodes []string, byNode map[string]string) string {
+// clusterName returns the cluster of the environment: deploy/infra names each
+// server, and so its Kubernetes node, "<cluster>-<node key>" (the hostname
+// the cluster module configures).
+func clusterName(t *testing.T, infra string) string {
+	t.Helper()
+	tfvars, err := os.ReadFile(filepath.Clean(filepath.Join(infra, "terraform.tfvars")))
+	require.NoError(t, err)
+	match := clusterDeclaration.FindStringSubmatch(string(tfvars))
+	require.NotNil(t, match, "no cluster in terraform.tfvars")
+	return match[1]
+}
+
+// kubernetesNodeName is the name KUMO_NODE_NAME (spec.nodeName) carries for
+// the mail node with the given key in terraform.tfvars.
+func kubernetesNodeName(cluster, nodeKey string) string {
+	return cluster + "-" + nodeKey
+}
+
+// TestKumoMTAEgressKeysAreKubernetesNodeNames fails when a byNode key is the
+// inventory's node key (mx1) or any other name than the Kubernetes node name
+// ("<cluster>-<key>") of a mail node of the environment: a pod looks its file
+// up by spec.nodeName, so a mismatched key leaves it without sources and, with
+// KUMO_EGRESS_REQUIRE_NODE_FILE, crash-looping.
+func TestKumoMTAEgressKeysAreKubernetesNodeNames(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "..", "..")
+	for _, env := range kumomtaEgressEnvironments {
+		t.Run(env, func(t *testing.T) {
+			t.Parallel()
+			infra := filepath.Join(root, "deploy", "infra", "envs", env)
+			cluster := clusterName(t, infra)
+			want := []string{}
+			for _, key := range mailNodes(t, infra) {
+				want = append(want, kubernetesNodeName(cluster, key))
+			}
+
+			raw, err := os.ReadFile(filepath.Clean(filepath.Join(root, "deploy", "gitops", "envs", env, "kumomta-egress.values.yaml")))
+			require.NoError(t, err)
+			var values struct {
+				Egress struct {
+					ByNode map[string]string `yaml:"byNode"`
+				} `yaml:"egress"`
+			}
+			require.NoError(t, yaml.Unmarshal(raw, &values))
+			got := make([]string, 0, len(values.Egress.ByNode))
+			for node := range values.Egress.ByNode {
+				got = append(got, node)
+			}
+			slices.Sort(got)
+			assert.Equal(t, want, got, "egress.byNode must be keyed by the Kubernetes node name <cluster>-<node key>")
+		})
+	}
+}
+
+func renderEgressValues(env string, nodes []string, byNode map[string]string, cluster string) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "# Generated: the egress sources of each mail node of %s, rendered from its\n"+
 		"# egress inventory and deploy/infra's node assignment. Do not edit by hand;\n"+
@@ -136,9 +192,9 @@ func renderEgressValues(env string, nodes []string, byNode map[string]string) st
 		"#   go test ./internal/core/app -run TestKumoMTAEgressFilesMatchInventory -update-kumomta-egress\n"+
 		"# (docs/OPERATIONS.md, \"Rolling KumoMTA\"). Pool weights follow the warmup\n"+
 		"# stage of the inventory; the core enforces the daily caps in its policy.\n", env)
-	out.WriteString("egress:\n  byNode:\n")
+	out.WriteString("# Keys are Kubernetes node names (<cluster>-<node key>), what a pod reads as\n# KUMO_NODE_NAME.\negress:\n  byNode:\n")
 	for _, node := range nodes {
-		fmt.Fprintf(&out, "    %s: |\n", node)
+		fmt.Fprintf(&out, "    %s: |\n", kubernetesNodeName(cluster, node))
 		for line := range strings.SplitSeq(strings.TrimRight(byNode[node], "\n"), "\n") {
 			if line == "" {
 				out.WriteString("\n")

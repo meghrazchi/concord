@@ -3,3 +3,7 @@
 # addresses are the placeholders of deploy/kumomta/egress-inventory.json
 # until deploy/infra allocates the Floating IPs.
 replicaCount: 2
+# The spool's local-disk class. No provisioner for it is declared in
+# deploy/gitops/platform yet (docs/DEPLOYMENT.md section 7).
+persistence:
+  storageClassName: local-path
