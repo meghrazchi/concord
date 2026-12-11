@@ -27,3 +27,7 @@ At high B2B scale, synchronous PostgreSQL lookups on every `POST /v1/send/transa
 
 - **Positive:** Sub-10ms `p50` API intake with zero PostgreSQL reads on steady-state sends; immunity to single-node crashes across Go, Postgres (CloudNativePG), NATS, Valkey, ClamAV, and Meilisearch; `RPO < 60s` / `RTO < 10m` with `pgBackRest` WAL streaming to Cloudflare R2.
 - **Negative / Mitigations:** Cache invalidation bugs could briefly serve stale credential states (max `60s`); mitigated by mandatory NATS invalidation broadcasts on every credential revocation or circuit-breaker trip plus Valkey's authoritative L2 gate check on every send.
+
+## Addendum (2026-12-11): one worker binary with lanes
+
+The decision above describes separate `concord-worker-tx`, `concord-worker-mkt` and `concord-worker-ops` processes. What is built is one binary, `cmd/worker` (`concord-worker`, `internal/worker`), that runs a lane per stream: a transactional lane (`CONCORD_TX`) and a marketing lane (`CONCORD_MKT`) with weighted fair share per organization, each with its own concurrency slots, and the marketing lane yields to a busy transactional lane. The duties named for `concord-worker-ops` that exist today (the message ledger, bounce handling, suppression, metering) run in the Mail Core ([ADR-027](./ADR-027-usage-metering-and-billing-boundary.md) addendum). The `COPY` micro-batching of `email_events` is not built yet. If the lanes ever need separate CPU quotas, they can be split into deployments of the same binary without changing the queue contract.

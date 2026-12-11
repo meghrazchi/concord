@@ -282,6 +282,13 @@ manifests:
     namespace: platform
     path: deploy/policies
     exclude: "tests/*"
+  # Cosign signature verification of Concord images. Enabled in staging and
+  # prod only; dev runs locally built, unsigned images. Its own directory so
+  # the plain-manifest source above, which does not recurse, never applies it.
+  concord-image-signatures:
+    wave: -30
+    namespace: platform
+    path: deploy/policies/signed-images
   # deploy/observability (rules, probes, scrape, collector configs) with the
   # environment's probe targets, built by kustomize.
   concord-observability:

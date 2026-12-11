@@ -146,6 +146,10 @@ check_network() { # check_network <env> <apps.yaml> <infra env dir>
 # SSO admits only the listed groups; no fallback role for everyone else.
 "$root/scripts/check-sso-access.sh" || fail "single sign-on admits accounts outside the allowed groups (above)"
 
+# --- supply chain ---------------------------------------------------------------
+# The admission policy trusts the identity verify-images.sh and release.yml use.
+"$root/scripts/check-image-policy-identity.sh" || fail "the image signature policy differs from the release signing identity (above)"
+
 # --- observability wiring shared by every environment ------------------------
 # The blackbox exporter runs the module set probes.yaml declares.
 a="$(yq -o=json -I=0 'select(.kind == "ConfigMap" and .metadata.name == "blackbox-exporter-modules") | .data["blackbox.yml"] | from_yaml' deploy/observability/probes/probes.yaml)"

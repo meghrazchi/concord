@@ -36,7 +36,7 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 
 - Built with **ko** (`.ko.yaml`): `CGO_ENABLED=0`, `-trimpath`, `-ldflags "-s -w -X …/version.Version={{.Env.VERSION}}"`, platforms `linux/amd64,linux/arm64`, base `cgr.dev/chainguard/static`.
 - Tags: `vX.Y.Z` plus the immutable digest. **Manifests always reference digests.**
-- Signed (cosign keyless), with SBOM (SPDX) and SLSA provenance attestations. Kyverno rejects anything else.
+- Signed (cosign keyless), with SBOM (SPDX) and SLSA provenance attestations. Kyverno rejects anything else: the `verify-image-signatures` ImageValidatingPolicy (`deploy/policies/signed-images`, its own Argo CD application `concord-image-signatures`) denies any Concord image (`ghcr.io/<owner>/<repo>/github.com/<owner>/<repo>/cmd/*`) in the `concord` namespace without a keyless cosign signature from this repository's `release.yml` through `https://token.actions.githubusercontent.com`, and it fails closed when the signature cannot be checked. It is enabled in staging and prod only; dev runs locally built, unsigned images. Digests are still required by `require-image-digest`. The issuer and signer are the defaults of `scripts/verify-images.sh`, and `scripts/check-image-policy-identity.sh` (in `make helm-check`) fails if they drift. The Kyverno CLI cannot verify a signature offline, so `make policy-test` covers only the matching; signatures are verified at admission and by `make verify-images`.
 
 ## 4. Kubernetes layout
 
@@ -61,7 +61,7 @@ No human runs `kubectl`, `helm`, `tofu apply`, or edits DNS by hand. The only ma
 | `deploy/gitops/envs/<env>/` | `apps.yaml` (environment, hosts, OAuth flags, enabled components), one values file per chart with the image **digest** (rewritten by `scripts/gitops-bump.sh`), the egress inventory, and optional `platform/<component>.values.yaml` overrides |
 | `deploy/gitops/observability` | Kustomize base deploying `deploy/observability` into `monitoring` (rules, probes, PodMonitor, the collector configs and the Grafana dashboards as ConfigMaps), with the agent's TLS overlay and certificate, the gateway's headless Service, RBAC, the backends' ExternalSecrets and the namespace's NetworkPolicies (default deny). `envs/<env>/observability` patches the probe targets per environment. Argo CD builds it with `--load-restrictor LoadRestrictionsNone` |
 | `deploy/gitops/bootstrap/<env>.yaml` | The one `Application` applied by hand when a cluster is created (`concord-root`); everything else follows from Git. Before it: `helm install` Cilium and the Hetzner cloud controller with `deploy/gitops/platform/{cilium,hcloud-ccm}.values.yaml` (no node is Ready without them) and create `kube-system/hcloud` (key `token`); Argo CD adopts both releases and ESO then keeps the token in sync from OpenBao |
-| `deploy/policies` | Kyverno admission policies, also synced by Argo CD |
+| `deploy/policies` | Kyverno admission policies, also synced by Argo CD (`signed-images/` holds the image signature policy, applied in staging and prod only) |
 
 Sync waves order the platform: Cilium and the cloud controller, then namespaces, CRDs and controllers, then OpenBao, ESO, cert-manager, the data services, `concord-platform`, `concord-observability` (wave -25), the observability backends (-22) and Grafana and the collectors (-20), then ClamAV (wave -28), `concord-core` (wave 0, with its PreSync migration), `concord-api`, `concord-smtp`, `concord-worker` and `concord-inbox` (wave 1) and `concord-mcp` (wave 2).
 

@@ -124,7 +124,7 @@ sequenceDiagram
     participant Core as concord-core
     participant V as Valkey
     participant N as NATS CONCORD_TX
-    participant W as concord-worker-tx
+    participant W as concord-worker (transactional lane)
     participant K as KumoMTA
     C->>E: POST /v1/send/transactional (or tools: send.transactional)
     E->>Core: Authenticate + SendMessage (Connect, mTLS)
@@ -166,9 +166,7 @@ flowchart TD
         INBOX["concord-inbox"]
         DNSC["concord-dns"]
         SCHED["concord-scheduler (fenced leases)"]
-        WTX["concord-worker-tx"]
-        WMKT["concord-worker-mkt (fair-share)"]
-        WOPS["concord-worker-ops (COPY batches, breakers)"]
+        WORKER["concord-worker (transactional and marketing lanes, fair-share)"]
         CLAM_POOL["ClamAV clamd pool"]
         UNB["Unbound validating resolver (DaemonSet)"]
     end
@@ -192,7 +190,7 @@ flowchart TD
     DNS_MX --> L4_LB --> STAL_SHARDS
     L4_LB --> SMTPD
 
-    API & MCP & SMTPD & INBOX & DNSC & SCHED & WOPS --> CORE
+    API & MCP & SMTPD & INBOX & DNSC & SCHED & WORKER --> CORE
     CORE --> PGB --> PG_HA
     CORE <--> VK_HA
     CORE --> CLAM_POOL
@@ -200,9 +198,8 @@ flowchart TD
     CORE --> SWFS_HA
     PG_HA -. "WAL archive (< 60s RPO)" .-> R2_DR
 
-    NATS_RAFT --> WTX --> KUMO_NODES
-    NATS_RAFT --> WMKT --> KUMO_NODES
-    KUMO_NODES -- "HMAC batched webhooks" --> WOPS
+    NATS_RAFT --> WORKER --> KUMO_NODES
+    KUMO_NODES -- "HMAC batched webhooks" --> WORKER
     KUMO_NODES --> UNB
 
     STAL_SHARDS -- "relay :2525 mTLS" --> SMTPD
@@ -254,7 +251,7 @@ To guarantee that **no accepted `202` message is ever lost**:
 
 High-volume marketing sends generate millions of delivery, deferral, open, and bounce events. Writing one `INSERT` per webhook would saturate PostgreSQL IOPS:
 
-- **PostgreSQL `COPY` Micro-Batching (`50,000+ events/sec`):** `concord-worker-ops` buffers `CONCORD_EVENTS` in memory per worker for up to `250ms` or `1,000` events, flushing via `pgx.CopyFrom` (binary PostgreSQL `COPY` protocol) into monthly partitioned `email_events` tables *before* sending `Ack` to NATS JetStream.
+- **PostgreSQL `COPY` Micro-Batching (`50,000+ events/sec`):** the event writer (not built; ADR-010, addendum 2026-12-11) buffers `CONCORD_EVENTS` in memory per worker for up to `250ms` or `1,000` events, flushing via `pgx.CopyFrom` (binary PostgreSQL `COPY` protocol) into monthly partitioned `email_events` tables *before* sending `Ack` to NATS JetStream.
 - **`PgBouncer` Transaction-Mode Compatibility with RLS:**
   - All Go services connect through **PgBouncer (`pool_mode = transaction`)**, multiplexing 10,000+ application coroutines onto ~150 physical PostgreSQL backend processes.
   - Because Concord exclusively uses `SET LOCAL app.current_org_id = '<uuid>'` inside explicit `BEGIN ... COMMIT` blocks (`db.WithTenantTx`), PostgreSQL automatically resets the setting on `COMMIT`/`ROLLBACK`—making RLS **100% safe** with transaction-mode connection pooling.
@@ -277,8 +274,8 @@ Scanning identical marketing attachments repeatedly wastes CPU:
 ### 4.5 Fair-Share Multi-Tenant Queuing & Fencing Schedulers
 
 - **Noisy-Neighbor Isolation:**
-  - `CONCORD_TX` (`tx.instant.<org_id>`) uses dedicated `concord-worker-tx` pods with separate CPU quotas and KumoMTA connection pools (`tx_pool`).
-  - `CONCORD_MKT` (`mkt.batch.<org_id>.<campaign_id>`) uses a **Weighted Fair-Share Coordinator** in `concord-worker-mkt`: each active `org_id` can occupy at most `N` concurrent worker slots, round-robining across tenants so a 5M-email enterprise blast progresses smoothly while a small business's 500-email newsletter finishes immediately alongside it.
+  - `CONCORD_TX` (`tx.instant.<org_id>`) is consumed by the transactional lane of `concord-worker`, which has its own concurrency slots and KumoMTA connection pools (`tx_pool`).
+  - `CONCORD_MKT` (`mkt.batch.<org_id>.<campaign_id>`) uses a **Weighted Fair-Share Coordinator** in the marketing lane of `concord-worker`: each active `org_id` can occupy at most `N` concurrent worker slots, round-robining across tenants so a 5M-email enterprise blast progresses smoothly while a small business's 500-email newsletter finishes immediately alongside it.
 - **Split-Brain-Proof Distributed Scheduler (`concord-scheduler`):**
   - Uses **fencing tokens** (`monotonic lease_epoch` in PostgreSQL + Valkey distributed lock) when claiming due `schedules` rows (`one_off`, `recipient_tz`, `cron`). If a scheduler pod stalls during a GC/network pause, its stale `lease_epoch` is rejected by downstream state transitions—preventing duplicate campaign fan-outs.
 
