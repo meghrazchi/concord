@@ -138,11 +138,11 @@ func (s *IdentityStore) CreateUser(ctx context.Context, user model.User) error {
 	})
 }
 
-func toUser(r storedb.GetUserRow) model.User {
+func toUser(r storedb.User) model.User {
 	return model.User{
 		ID: toUserID(r.ID), Email: r.Email, PasswordHash: derefString(r.PasswordHash),
 		EmailVerifiedAt: optionalTime(r.EmailVerifiedAt), TOTPSealed: r.TotpSecretEnc,
-		TOTPEnabledAt: optionalTime(r.TotpEnabledAt), TOTPLastStep: r.TotpLastStep,
+		TOTPEnabledAt: optionalTime(r.TotpEnabledAt), TOTPLastStep: r.TotpLastStep, PasskeyEnabled: r.PasskeyEnabled,
 		PasswordChangedAt: optionalTime(r.PasswordChangedAt), CreatedAt: utc(r.CreatedAt),
 	}
 }
@@ -153,7 +153,7 @@ func (s *IdentityStore) GetUser(ctx context.Context, id model.UserID) (model.Use
 	if err != nil {
 		return model.User{}, err
 	}
-	var row storedb.GetUserRow
+	var row storedb.User
 	err = s.run(ctx, "get user", func(q *storedb.Queries) error {
 		row, err = q.GetUser(ctx, u)
 		return err
@@ -166,7 +166,7 @@ func (s *IdentityStore) GetUser(ctx context.Context, id model.UserID) (model.Use
 
 // GetUserByEmail implements ports.IdentityStore.
 func (s *IdentityStore) GetUserByEmail(ctx context.Context, email string) (model.User, error) {
-	var row storedb.GetUserByEmailRow
+	var row storedb.User
 	err := s.run(ctx, "get user by email", func(q *storedb.Queries) error {
 		var err error
 		row, err = q.GetUserByEmail(ctx, email)
@@ -175,7 +175,7 @@ func (s *IdentityStore) GetUserByEmail(ctx context.Context, email string) (model
 	if err != nil {
 		return model.User{}, err
 	}
-	return toUser(storedb.GetUserRow(row)), nil
+	return toUser(row), nil
 }
 
 // MarkEmailVerified implements ports.IdentityStore.

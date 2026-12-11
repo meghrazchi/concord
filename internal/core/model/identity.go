@@ -34,6 +34,9 @@ type User struct {
 	TOTPEnabledAt time.Time
 	// TOTPLastStep is the last accepted TOTP time step (replay protection).
 	TOTPLastStep int64
+	// PasskeyEnabled is whether the user has at least one registered
+	// passkey (the store keeps it in step with the credentials).
+	PasskeyEnabled bool
 	// PasswordChangedAt is the last password change; zero if never changed.
 	PasswordChangedAt time.Time
 	// CreatedAt is the creation time.
@@ -45,6 +48,11 @@ func (u User) EmailVerified() bool { return !u.EmailVerifiedAt.IsZero() }
 
 // TOTPEnabled reports whether a confirmed TOTP second factor is active.
 func (u User) TOTPEnabled() bool { return !u.TOTPEnabledAt.IsZero() && len(u.TOTPSealed) > 0 }
+
+// MFAEnabled reports whether the user has a second factor: a confirmed TOTP
+// secret or a registered passkey. A passkey (user verification is always
+// required) counts as multi-factor wherever TOTP does.
+func (u User) MFAEnabled() bool { return u.TOTPEnabled() || u.PasskeyEnabled }
 
 // Session is a server-side console session. Only the SHA-256 of the token
 // is stored; the token itself lives in the browser's cookie.
