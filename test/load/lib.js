@@ -129,6 +129,9 @@ export function reportCoreSendRatio() {
     return;
   }
   const ratio = readCoreSendRatio(String(res.body));
+  // No SendMessage series (a renamed metric or label, another exporter
+  // format) must fail too: the gauge would stay unset and its threshold pass.
+  check(ratio, { 'core /metrics has SendMessage samples': (r) => r !== null });
   if (ratio !== null) {
     coreSendWithinBudget.add(ratio);
   }
