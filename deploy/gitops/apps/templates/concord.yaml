@@ -23,11 +23,23 @@
 {{- $stalwartOn := get $v.enabled "stalwart" }}
 {{- $relayIdentity := printf "spiffe://%s/ns/%s/sa/stalwart" $mail.trustDomain $mail.namespace }}
 
+{{- /* The validating resolver (Unbound) and KumoMTA: the one resolver address
+     (network.resolverClusterIP) goes to Unbound's Service, the core and KumoMTA. */}}
+{{- $unboundOn := get $v.enabled "unbound" }}
+{{- $kumomtaOn := get $v.enabled "kumomta" }}
+{{- $resolverAddress := ternary (printf "%s:53" $net.resolverClusterIP) "" (ne ($net.resolverClusterIP | default "") "") }}
+
 {{- $coreEnv := dict "CONCORD_ENV" $env }}
 {{- with $console }}{{ $_ := set $coreEnv "CONCORD_CONSOLE_URL" . }}{{ end }}
 {{- with $unsub }}{{ $_ := set $coreEnv "CONCORD_UNSUBSCRIBE_BASE_URL" . }}{{ end }}
 {{- if $v.oauth.enabled }}{{ $_ := set $coreEnv "CONCORD_OAUTH_RESOURCES" (printf "%s/mcp" $mcp) }}{{ end }}
-{{- $core := dict "env" $coreEnv "networkPolicy" (dict "extraEgressTo" $mailPeer) }}
+{{- /* The core queries Unbound over UDP and TCP on the pod's port. */}}
+{{- $coreEgress := $mailPeer }}
+{{- if $unboundOn }}
+{{- $_ := set $coreEnv "CONCORD_RESOLVER_SERVER" $resolverAddress }}
+{{- $coreEgress = append $coreEgress (dict "namespace" "platform" "app" "unbound" "ports" (list (dict "port" 5353 "protocol" "UDP") (dict "port" 5353 "protocol" "TCP"))) }}
+{{- end }}
+{{- $core := dict "env" $coreEnv "networkPolicy" (dict "extraEgressTo" $coreEgress) }}
 {{- if $stalwartOn }}
 {{- /* MailboxRelayService token of concord-smtp's mailbox relay (the same OpenBao value as the relay's). */}}
 {{- $_ := set $core "secretEnv" (dict "CONCORD_RELAY_TOKEN" (dict "secretName" "concord-core-service-tokens" "key" "relay")) }}
@@ -77,7 +89,7 @@
 {{- with $net.nodesSubnet }}{{ $_ := set $workerNP "extraIngressFrom" (list (dict "cidr" .)) }}{{ end }}
 {{- $_ := set $shared "concord-worker" (dict "env" (dict "CONCORD_ENV" $env) "networkPolicy" $workerNP) }}
 {{- $platformValues := dict }}
-{{- if $stalwartOn }}{{ $_ := set $platformValues "mailNamespace" $mail.namespace }}{{ end }}
+{{- if or $stalwartOn $kumomtaOn }}{{ $_ := set $platformValues "mailNamespace" $mail.namespace }}{{ end }}
 {{- $_ := set $shared "concord-platform" $platformValues }}
 {{- /* Stalwart runs with hostNetwork on the mail nodes: it calls the hook
      from the nodes subnet, and the reconciler reaches its management port
@@ -99,6 +111,19 @@
 {{- $_ := set $stalwart "networkPolicy" (dict "managementPeers" (list (dict "cidr" .))) }}
 {{- end }}
 {{- $_ := set $shared "stalwart" $stalwart }}
+
+{{- /* Unbound answers the pods and the nodes only (the mail nodes' KumoMTA is
+     matched by address). */}}
+{{- if $unboundOn }}
+{{- $_ := set $shared "unbound" (dict
+      "service" (dict "clusterIP" $net.resolverClusterIP)
+      "accessControl" (list $net.podCIDR $net.nodesSubnet)
+      "networkPolicy" (dict "extraClientCIDRs" (list $net.nodesSubnet))) }}
+{{- end }}
+{{- /* KumoMTA: its resolver is Unbound's address. */}}
+{{- if $kumomtaOn }}
+{{- $_ := set $shared "kumomta" (dict "resolver" (dict "servers" (list $resolverAddress))) }}
+{{- end }}
 
 {{- range $name, $c := $v.concord }}
 {{- if get $v.enabled $name }}

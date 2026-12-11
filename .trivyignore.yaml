@@ -29,14 +29,18 @@ misconfigurations:
       and read their API token from a Secret there; the ExternalSecret
       'hcloud' must therefore target kube-system.
   - id: KSV-0009
-    paths: ["deploy/charts/stalwart/templates/statefulset.yaml"]
+    paths:
+      - "deploy/charts/stalwart/templates/statefulset.yaml"
+      - "deploy/charts/kumomta/templates/statefulset.yaml"
     statement: >-
-      Stalwart runs with hostNetwork on the mail pool, as ADR-017 and
-      docs/DEPLOYMENT.md section 7 prescribe: it must see real client
-      addresses and answer on the mail nodes' own addresses (the MX records
-      name them). The pods sit on tainted mail nodes only, in the concord-mail
-      namespace, where the Kyverno policy disallow-privileged allows hostNetwork
-      and nothing else (no privileged containers, host PID or IPC, hostPath).
+      Stalwart and KumoMTA run with hostNetwork on the mail pool, as ADR-017
+      and docs/DEPLOYMENT.md section 7 prescribe: Stalwart must see real
+      client addresses and answer on the mail nodes' own addresses (the MX
+      records name them), and KumoMTA must send from the nodes' Floating IPs
+      (source address = PTR = EHLO name). The pods sit on tainted mail nodes
+      only, in the concord-mail namespace, where the Kyverno policy
+      disallow-privileged allows hostNetwork and nothing else (no privileged
+      containers, host PID or IPC, hostPath).
   - id: KSV-0012
     paths: ["deploy/charts/stalwart/templates/statefulset.yaml"]
     statement: >-
@@ -57,3 +61,9 @@ misconfigurations:
       credential in it is a reference (%{env:NAME}%, %{file:PATH}%) that
       Stalwart resolves from the container environment and mounted files,
       which come from OpenBao through external-secrets.
+  - id: KSV-01010
+    paths: ["deploy/charts/unbound/templates/configmap.yaml"]
+    statement: >-
+      False positive on key names: unbound.conf holds no secret. `username`
+      is the empty setuid user (the container already runs as the unbound
+      user) and `prefetch-key` is the cache prefetch of DNSKEY records.

@@ -42,6 +42,14 @@ network:
   loadBalancers:
     ingress: ""
     submission: ""
+  # The cluster's Service CIDR (Talos default 10.96.0.0/12; deploy/infra does
+  # not change it) and the address pinned for the Unbound Service inside it.
+  # KumoMTA runs with hostNetwork and takes a resolver address rather than a
+  # name, so the one address is set here and derived into Unbound's Service
+  # (service.clusterIP), the core's CONCORD_RESOLVER_SERVER and KumoMTA's
+  # KUMO_RESOLVER_SERVERS. scripts/helm-lint.sh checks it is inside the CIDR.
+  serviceCIDR: ""
+  resolverClusterIP: ""
 
 # The mail pool (Stalwart, docs/INBOX.md). The trust domain names the
 # identity of Stalwart's relay client certificate, a SPIFFE ID
@@ -329,6 +337,22 @@ concord:
   # with Stalwart: without it the reconciler only reports errors.
   concord-inbox:
     wave: 1
+  # The validating DNSSEC resolver (docs/DNS.md section 9): the core's DNS
+  # checks and DNSBL watchdog, and KumoMTA's MX and TLSA lookups. Cluster
+  # internal, in the platform namespace; it follows concord-platform and
+  # precedes the services that query it.
+  unbound:
+    wave: -29
+    namespace: platform
+    project: platform
+  # KumoMTA on the mail pool (hostNetwork), the outbound engine of the send
+  # path (docs/DELIVERABILITY.md section 4). Enabling it needs concord-core
+  # (the injector), concord-worker (the log hook) and unbound (its resolver),
+  # and the namespace concord-mail from concord-platform (derived here).
+  kumomta:
+    wave: 2
+    namespace: concord-mail
+    project: platform
   # Stalwart on the mail pool (hostNetwork). Enabling it needs concord-inbox,
   # concord-smtp, concord-core, stalwart-db and plugin-barman-cloud (the
   # app-of-apps refuses otherwise) and turns on concord-smtp's mailbox relay
@@ -355,3 +379,7 @@ valueFiles:
   clamav: [clamav.values.yaml]
   concord-inbox: [concord-inbox.values.yaml]
   stalwart: [stalwart.values.yaml]
+  unbound: [unbound.values.yaml]
+  # The egress sources of each mail node are generated from the inventory
+  # (internal/core/app/kumomta_egress_files_test.go keeps them equal).
+  kumomta: [kumomta.values.yaml, kumomta-egress.values.yaml]

@@ -19,6 +19,10 @@ network:
   loadBalancers:
     ingress: 10.0.1.252
     submission: 10.0.1.253
+  # Talos's default Service CIDR, and the address inside it pinned for the
+  # Unbound Service (the one resolver address of the core and KumoMTA).
+  serviceCIDR: 10.96.0.0/12
+  resolverClusterIP: 10.96.0.53
 
 oauth:
   enabled: false
@@ -64,3 +68,7 @@ enabled:
   concord-worker: true
   concord-mcp: true
   clamav: true
+  # The send path's infrastructure: the validating resolver and the outbound
+  # MTA on the mail nodes (docs/OPERATIONS.md, "Rolling KumoMTA").
+  unbound: true
+  kumomta: true

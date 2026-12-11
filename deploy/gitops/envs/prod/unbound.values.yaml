@@ -1,0 +1,4 @@
+# Unbound in prod (docs/DNS.md section 9): two pods across zones with the chart
+# defaults. The pinned Service address and the allowed clients come from
+# apps.yaml (network).
+{}

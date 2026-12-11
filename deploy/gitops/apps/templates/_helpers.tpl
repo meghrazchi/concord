@@ -43,6 +43,28 @@ syncPolicy:
 {{- fail "enabled.stalwart needs network.nodesSubnet (the mail nodes' subnet: the relay's allowed peers and the reconciler's route)" -}}
 {{- end -}}
 {{- end -}}
+{{- /* KumoMTA needs its injector, its log hook's receiver and its resolver,
+     and the addresses those are matched by. */ -}}
+{{- if get $v.enabled "kumomta" -}}
+{{- range $need := list "concord-core" "concord-worker" "unbound" -}}
+{{- if not (get $v.enabled $need) -}}
+{{- fail (printf "enabled.kumomta needs %s enabled too" $need) -}}
+{{- end -}}
+{{- end -}}
+{{- if not ($v.network | default dict).nodesSubnet -}}
+{{- fail "enabled.kumomta needs network.nodesSubnet (the mail nodes' subnet: the core's and the worker's peers)" -}}
+{{- end -}}
+{{- end -}}
+{{- /* Unbound's clients are matched by address, and its Service address is
+     the one the resolver settings of the core and KumoMTA are derived from. */ -}}
+{{- if get $v.enabled "unbound" -}}
+{{- $net := $v.network | default dict -}}
+{{- range $need := list "podCIDR" "nodesSubnet" "serviceCIDR" "resolverClusterIP" -}}
+{{- if not (get $net $need) -}}
+{{- fail (printf "enabled.unbound needs network.%s" $need) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- /* The inbox adapter without Stalwart has nothing to reconcile. */ -}}
 {{- if and (get $v.enabled "concord-inbox") (not (get $v.enabled "stalwart")) -}}
 {{- fail "enabled.concord-inbox needs stalwart enabled too (the reconciler has nothing to reconcile without it)" -}}

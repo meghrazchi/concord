@@ -322,6 +322,22 @@ for envdir in deploy/gitops/envs/*/; do
     same "concord-smtp Service externalTrafficPolicy" \
       "$(yq -N 'select(.kind == "Service" and .metadata.name == "concord-smtp") | .spec.externalTrafficPolicy' "$rendered/concord-smtp.yaml")" Local
   fi
+  # The one resolver address (docs/DNS.md section 9): inside the Service CIDR,
+  # the address of Unbound's Service, and what the core and KumoMTA query.
+  if [[ -e "$rendered/unbound.yaml" ]]; then
+    resolver="$(yq '.network.resolverClusterIP // ""' "$envdir/apps.yaml")"
+    in_cidr "$resolver" "$(yq '.network.serviceCIDR // "0.0.0.0/32"' "$envdir/apps.yaml")" ||
+      fail "$env: network.resolverClusterIP $resolver is outside network.serviceCIDR"
+    same "Unbound Service address and network.resolverClusterIP" \
+      "$(yq -N 'select(.kind == "Service" and .metadata.name == "unbound") | .spec.clusterIP' "$rendered/unbound.yaml")" "$resolver"
+    same "core CONCORD_RESOLVER_SERVER and the Unbound Service" "$(envval concord-core CONCORD_RESOLVER_SERVER)" "$resolver:53"
+    if [[ -e "$rendered/kumomta.yaml" ]]; then
+      same "KumoMTA KUMO_RESOLVER_SERVERS and the Unbound Service" \
+        "$(yq -N 'select(.kind == "StatefulSet" and .metadata.name == "kumomta") | .spec.template.spec.containers[0].env[] | select(.name == "KUMO_RESOLVER_SERVERS") | .value' "$rendered/kumomta.yaml")" "$resolver:53"
+    fi
+  elif [[ -e "$rendered/kumomta.yaml" ]]; then
+    fail "$env: KumoMTA is enabled without Unbound (its MX and TLSA lookups would not be DNSSEC-validated)"
+  fi
   unsub="$(envval concord-api-edge CONCORD_UNSUBSCRIBE_BASE_URL)"
   [[ -z "$unsub" ]] || same "core and edge unsubscribe base URL" "$(envval concord-core CONCORD_UNSUBSCRIBE_BASE_URL)" "$unsub"
 done
