@@ -19,6 +19,9 @@ func TestNormalizeMessageID(t *testing.T) {
 		"<a@b>":                        "<a@b>",
 		"<weird@local@Host.Test>":      "<weird@local@host.test>",
 		"<20261201.1@mail.example.nl>": "<20261201.1@mail.example.nl>",
+		// Invalid UTF-8 in the domain is kept byte for byte, never expanded
+		// to U+FFFD, so the result stays within the length limit.
+		"<x@\xe1Y>": "<x@\xe1y>",
 	}
 	for in, want := range valid {
 		got, ok := searchindex.NormalizeMessageID(in)
@@ -35,7 +38,12 @@ func TestNormalizeMessageID(t *testing.T) {
 }
 
 func FuzzNormalizeMessageID(f *testing.F) {
-	for _, seed := range []string{"<a@b>", "<A@B.C>", " <x@y> ", "", "<", "<@>", "<a@b@c>", "<a b@c>"} {
+	// The last seed is the input the nightly fuzzer found: invalid UTF-8
+	// that strings.ToLower expanded past the 998-byte limit.
+	for _, seed := range []string{
+		"<a@b>", "<A@B.C>", " <x@y> ", "", "<", "<@>", "<a@b@c>", "<a b@c>",
+		" <x@" + strings.Repeat("\xe1", 600) + "y> ",
+	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, in string) {
