@@ -393,13 +393,17 @@ type OrgMember struct {
 }
 
 type Organization struct {
-	ID              uuid.UUID
-	Slug            string
-	Name            string
-	TrustTier       string
-	DailySendQuota  int64
-	CreatedAt       time.Time
-	TxBodyPurgeDays int16
+	ID                        uuid.UUID
+	Slug                      string
+	Name                      string
+	TrustTier                 string
+	DailySendQuota            int64
+	CreatedAt                 time.Time
+	TxBodyPurgeDays           int16
+	SuspendedAt               *time.Time
+	SuspensionCode            *string
+	TrustTierBeforeSuspension *string
+	DeletedAt                 *time.Time
 }
 
 type OutboxMessage struct {

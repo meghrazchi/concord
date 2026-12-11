@@ -253,6 +253,10 @@ type Deps struct {
 	Members ports.IdentityStore
 	// Sessions authenticates the consenting user's console session.
 	Sessions Sessions
+	// Organizations tells whether an organization may be used: the grants
+	// of a suspended organization, or one with a pending deletion, issue
+	// and authenticate no tokens.
+	Organizations ports.OrganizationStore
 	// Tx writes organization audit events and reads organization names.
 	Tx ports.Transactor
 	// Audit builds organization audit events.
@@ -284,7 +288,7 @@ type Service struct {
 
 // New returns a Service.
 func New(deps Deps, cfg Config) (*Service, error) {
-	if deps.Store == nil || deps.Members == nil || deps.Sessions == nil || deps.Tx == nil || deps.Audit == nil ||
+	if deps.Store == nil || deps.Members == nil || deps.Sessions == nil || deps.Organizations == nil || deps.Tx == nil || deps.Audit == nil ||
 		deps.Limiter == nil || deps.IDs == nil || deps.Clock == nil || deps.Logger == nil {
 		return nil, errors.New("oauth: every dependency except Meter and Rand is required")
 	}
@@ -295,7 +299,16 @@ func New(deps Deps, cfg Config) (*Service, error) {
 	if deps.Rand == nil {
 		deps.Rand = rand.Reader
 	}
-	meter := deps.Meter
+	events, err := newEventsCounter(deps.Meter)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{d: deps, cfg: cfg, resources: canonicalResources(cfg.Resources), cache: newCache(cfg.CacheTTL, cfg.CacheSize), events: events}, nil
+}
+
+// newEventsCounter registers the event counter on meter, or on a no-op meter
+// when none is configured.
+func newEventsCounter(meter metric.Meter) (metric.Int64Counter, error) {
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("oauth")
 	}
@@ -304,12 +317,17 @@ func New(deps Deps, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oauth: metric: %w", err)
 	}
-	resources := make([]string, 0, len(cfg.Resources))
-	for _, r := range cfg.Resources {
-		c, _ := CanonicalResource(r)
-		resources = append(resources, c)
+	return events, nil
+}
+
+// canonicalResources returns the canonical form of each configured resource.
+func canonicalResources(configured []string) []string {
+	resources := make([]string, 0, len(configured))
+	for _, resource := range configured {
+		canonical, _ := CanonicalResource(resource)
+		resources = append(resources, canonical)
 	}
-	return &Service{d: deps, cfg: cfg, resources: resources, cache: newCache(cfg.CacheTTL, cfg.CacheSize), events: events}, nil
+	return resources
 }
 
 // Resources returns the canonical protected resources tokens are issued

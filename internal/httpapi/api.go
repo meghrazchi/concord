@@ -214,6 +214,8 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/domains", a.createDomain},
 		{"GET", "/v1/domains", a.listDomains},
 		{"GET", "/v1/domains/{id}", a.getDomain},
+		{"PATCH", "/v1/domains/{id}", a.updateDomain},
+		{"DELETE", "/v1/domains/{id}", a.deleteDomain},
 		{"GET", "/v1/domains/{id}/dns-plan", a.getDNSPlan},
 		{"GET", "/v1/domains/{id}/dmarc", a.getDMARCSummary},
 		{"GET", "/v1/domains/{id}/tls-reports", a.getTLSReportSummary},

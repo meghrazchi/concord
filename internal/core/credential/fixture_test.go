@@ -66,6 +66,10 @@ func withStore(wrap func(ports.CredentialStore) ports.CredentialStore) fixtureOp
 	return func(d *Deps) { d.Credentials = wrap(d.Credentials) }
 }
 
+func withOrganizations(wrap func(ports.OrganizationStore) ports.OrganizationStore) fixtureOpt {
+	return func(d *Deps) { d.Organizations = wrap(d.Organizations) }
+}
+
 func withConfig(c Config) fixtureOpt { return func(d *Deps) { d.Config = c } }
 
 func newFixture(t *testing.T, opts ...fixtureOpt) *fixture {
@@ -76,16 +80,17 @@ func newFixture(t *testing.T, opts ...fixtureOpt) *fixture {
 	keys, err := keysmemory.New(nil)
 	require.NoError(t, err)
 	deps := Deps{
-		Credentials: memoryStore.Stores().Credentials,
-		Domains:     memoryStore.Stores().Domains,
-		Idempotency: memoryStore.Stores().Idempotency,
-		Tx:          memoryStore,
-		Keys:        keys,
-		IDs:         ids,
-		Clock:       clk,
-		Audit:       audit.NewRecorder(ids, clk),
-		Logger:      slog.New(slog.DiscardHandler),
-		Config:      Config{Argon2: cheap},
+		Credentials:   memoryStore.Stores().Credentials,
+		Organizations: memoryStore.Stores().Organizations,
+		Domains:       memoryStore.Stores().Domains,
+		Idempotency:   memoryStore.Stores().Idempotency,
+		Tx:            memoryStore,
+		Keys:          keys,
+		IDs:           ids,
+		Clock:         clk,
+		Audit:         audit.NewRecorder(ids, clk),
+		Logger:        slog.New(slog.DiscardHandler),
+		Config:        Config{Argon2: cheap},
 	}
 	for _, o := range opts {
 		o(&deps)

@@ -40,6 +40,9 @@ const (
 	// ScopeMemberWrite allows inviting members, changing their roles and
 	// removing them (owners stay protected: see Role.CanManage).
 	ScopeMemberWrite Scope = "member:write"
+	// ScopeOrgWrite allows changing the organization's name and settings.
+	// Deleting the organization needs it and the owner role.
+	ScopeOrgWrite Scope = "org:write"
 	// ScopeUsageRead allows reading the organization's metered usage.
 	ScopeUsageRead Scope = "usage:read"
 	// ScopeInboxRead allows reading a domain's inbound settings, mailboxes,
@@ -59,7 +62,7 @@ var allScopes = []Scope{
 	ScopeMailSearch, ScopeMailRead, ScopeMailDraft, ScopeSendTx, ScopeSendMkt, ScopeSendRead,
 	ScopeTemplateWrite, ScopeDNSRead, ScopeAnalyticsRead, ScopeSuppressionRead, ScopeCampaignDraft,
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
-	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeUsageRead,
+	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
 	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential,
 }
 

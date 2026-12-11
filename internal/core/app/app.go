@@ -307,6 +307,8 @@ type Config struct {
 	FeedbackEnv
 	// InboxEnv holds the inbox settings.
 	InboxEnv
+	// OrganizationEnv holds the organization life cycle settings.
+	OrganizationEnv
 	// ContentEnv holds the content lint and spam score settings.
 	ContentEnv
 
@@ -761,6 +763,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateOAuth()...)
 	errs = append(errs, c.validateFeedback()...)
 	errs = append(errs, c.validateInbox()...)
+	errs = append(errs, c.validateOrganization()...)
 	return errors.Join(errs...)
 }
 

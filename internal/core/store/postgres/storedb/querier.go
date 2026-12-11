@@ -49,6 +49,8 @@ type Querier interface {
 	ConsumeOAuthCode(ctx context.Context, arg ConsumeOAuthCodeParams) (OauthCode, error)
 	ConsumeToken(ctx context.Context, arg ConsumeTokenParams) (UserToken, error)
 	CountActiveAppPasswords(ctx context.Context, arg CountActiveAppPasswordsParams) (int64, error)
+	CountDomainAliases(ctx context.Context, arg CountDomainAliasesParams) (int64, error)
+	CountDomainMailboxes(ctx context.Context, arg CountDomainMailboxesParams) (int64, error)
 	CountFeedbackReports(ctx context.Context, arg CountFeedbackReportsParams) (int64, error)
 	CountFeedbackReportsInRange(ctx context.Context, arg CountFeedbackReportsInRangeParams) (int64, error)
 	CountInboundRoutes(ctx context.Context, arg CountInboundRoutesParams) (int64, error)
@@ -96,6 +98,8 @@ type Querier interface {
 	DeleteBlob(ctx context.Context, arg DeleteBlobParams) (int64, error)
 	DeleteDNSChecks(ctx context.Context, arg DeleteDNSChecksParams) error
 	DeleteDNSConnection(ctx context.Context, arg DeleteDNSConnectionParams) (int64, error)
+	// Child rows go with it through ON DELETE CASCADE.
+	DeleteDomain(ctx context.Context, arg DeleteDomainParams) (int64, error)
 	DeleteInboundRoute(ctx context.Context, arg DeleteInboundRouteParams) (int64, error)
 	DeleteMailbox(ctx context.Context, arg DeleteMailboxParams) (string, error)
 	DeleteMailboxShare(ctx context.Context, arg DeleteMailboxShareParams) (int64, error)
@@ -188,8 +192,11 @@ type Querier interface {
 	ListMembers(ctx context.Context, arg ListMembersParams) ([]ListMembersRow, error)
 	ListMessageEvents(ctx context.Context, arg ListMessageEventsParams) ([]ListMessageEventsRow, error)
 	ListOAuthGrants(ctx context.Context, arg ListOAuthGrantsParams) ([]ListOAuthGrantsRow, error)
+	ListOrganizationBodies(ctx context.Context, arg ListOrganizationBodiesParams) ([]ListOrganizationBodiesRow, error)
 	// Cross-tenant through the SECURITY DEFINER function (the body purge job).
 	ListPurgeableBodies(ctx context.Context, arg ListPurgeableBodiesParams) ([]ListPurgeableBodiesRow, error)
+	// Cross-tenant through the SECURITY DEFINER function (the purge job).
+	ListPurgeableOrganizations(ctx context.Context, arg ListPurgeableOrganizationsParams) ([]uuid.UUID, error)
 	ListRecipients(ctx context.Context, arg ListRecipientsParams) ([]ListRecipientsRow, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]UserSession, error)
 	ListSharesGrantedTo(ctx context.Context, arg ListSharesGrantedToParams) ([]MailboxShare, error)
@@ -228,6 +235,9 @@ type Querier interface {
 	// repeated or late call changes nothing.
 	MarkBodyPurged(ctx context.Context, arg MarkBodyPurgedParams) (int64, error)
 	MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedParams) (int64, error)
+	// The first request's time stays, so repeating it never extends the grace
+	// period.
+	MarkOrganizationDeleted(ctx context.Context, arg MarkOrganizationDeletedParams) (MarkOrganizationDeletedRow, error)
 	MessageExists(ctx context.Context, arg MessageExistsParams) (bool, error)
 	// Cross-tenant through the SECURITY DEFINER function (the usage aggregator).
 	MeterUsage(ctx context.Context, arg MeterUsageParams) ([]int64, error)
@@ -239,6 +249,7 @@ type Querier interface {
 	PurgeOAuthCodes(ctx context.Context, arg PurgeOAuthCodesParams) (int64, error)
 	PurgeOAuthGrants(ctx context.Context, arg PurgeOAuthGrantsParams) (int64, error)
 	PurgeOAuthTokens(ctx context.Context, arg PurgeOAuthTokensParams) (int64, error)
+	PurgeOrganization(ctx context.Context, arg PurgeOrganizationParams) (bool, error)
 	PutBlob(ctx context.Context, arg PutBlobParams) (int64, error)
 	PutDKIMKey(ctx context.Context, arg PutDKIMKeyParams) error
 	PutEgressIP(ctx context.Context, arg PutEgressIPParams) error
@@ -260,9 +271,17 @@ type Querier interface {
 	// Inserts a reservation or takes over an expired record atomically; no row
 	// means a live record holds the key.
 	ReserveIdempotencyKey(ctx context.Context, arg ReserveIdempotencyKeyParams) (IdempotencyKey, error)
+	// A staff suspension keeps the organization locked.
+	RestoreOrganization(ctx context.Context, id uuid.UUID) (RestoreOrganizationRow, error)
+	// A pending deletion keeps the organization locked.
+	ResumeOrganization(ctx context.Context, id uuid.UUID) (ResumeOrganizationRow, error)
 	// The first revocation time is kept.
 	RevokeAppPassword(ctx context.Context, arg RevokeAppPasswordParams) (AppPassword, error)
 	RevokeCredential(ctx context.Context, arg RevokeCredentialParams) (Credential, error)
+	// Only the live credentials bound to the domain; an earlier revocation
+	// keeps its time. At most row_limit per call; the caller repeats until a
+	// call returns fewer rows.
+	RevokeDomainCredentials(ctx context.Context, arg RevokeDomainCredentialsParams) ([]uuid.UUID, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeOAuthAccessToken(ctx context.Context, arg RevokeOAuthAccessTokenParams) error
 	RevokeOAuthGrant(ctx context.Context, arg RevokeOAuthGrantParams) error
@@ -278,6 +297,9 @@ type Querier interface {
 	// true), so nothing leaks to the next user of the pooled connection. An
 	// empty org_id leaves current_app_org_id() NULL: no tenant row is visible.
 	SetTenant(ctx context.Context, arg SetTenantParams) error
+	// The right-hand sides read the row as it was, so the tier is remembered
+	// before it becomes 'suspended', and a second suspension changes nothing.
+	SuspendOrganization(ctx context.Context, arg SuspendOrganizationParams) (SuspendOrganizationRow, error)
 	// Only moves last_used_at forward; zero rows means the app password is not
 	// found (an older time still matches and changes nothing).
 	TouchAppPassword(ctx context.Context, arg TouchAppPasswordParams) (int64, error)
@@ -288,6 +310,9 @@ type Querier interface {
 	UpdateDNSConnectionState(ctx context.Context, arg UpdateDNSConnectionStateParams) (DnsProviderConnection, error)
 	UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatusParams) (Domain, error)
 	UpdateMailbox(ctx context.Context, arg UpdateMailboxParams) (Mailbox, error)
+	// Organization lifecycle (migration 00027). Every statement returns the
+	// row it changed in the same shape as GetOrganization.
+	UpdateOrganization(ctx context.Context, arg UpdateOrganizationParams) (UpdateOrganizationRow, error)
 	UseRecoveryCode(ctx context.Context, arg UseRecoveryCodeParams) (int64, error)
 	UserExists(ctx context.Context, id uuid.UUID) (bool, error)
 }

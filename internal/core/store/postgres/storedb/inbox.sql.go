@@ -36,6 +36,38 @@ func (q *Queries) ClaimInboxAddress(ctx context.Context, arg ClaimInboxAddressPa
 	return err
 }
 
+const countDomainAliases = `-- name: CountDomainAliases :one
+SELECT count(*) FROM aliases WHERE org_id = $1 AND domain_id = $2
+`
+
+type CountDomainAliasesParams struct {
+	OrgID    uuid.UUID
+	DomainID uuid.UUID
+}
+
+func (q *Queries) CountDomainAliases(ctx context.Context, arg CountDomainAliasesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countDomainAliases, arg.OrgID, arg.DomainID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDomainMailboxes = `-- name: CountDomainMailboxes :one
+SELECT count(*) FROM mailboxes WHERE org_id = $1 AND domain_id = $2
+`
+
+type CountDomainMailboxesParams struct {
+	OrgID    uuid.UUID
+	DomainID uuid.UUID
+}
+
+func (q *Queries) CountDomainMailboxes(ctx context.Context, arg CountDomainMailboxesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countDomainMailboxes, arg.OrgID, arg.DomainID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countInboundRoutes = `-- name: CountInboundRoutes :one
 SELECT count(*) FROM inbound_routes WHERE org_id = $1 AND domain_id = $2
 `

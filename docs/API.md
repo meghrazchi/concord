@@ -55,7 +55,7 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
 | 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
-| 409 | `IDEMPOTENCY_CONFLICT` | No |
+| 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
 | 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
@@ -111,6 +111,13 @@ curl -s https://api.concord.example/v1/messages/lint \
 3. Verification runs automatically; `POST /v1/domains/{id}/verify` forces a check. The domain becomes `active` when ownership, SPF, DKIM, DMARC, and the return path verify.
 
 Details and the full record list are in [DNS.md](./DNS.md).
+
+Pause, resume and delete a domain:
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `PATCH /v1/domains/{id}` | `dns:write` | `{"paused": true}` stops sending from the domain; `{"paused": false}` sets it `pending` and verifies it again. `paused` is the only field a customer can change. Repeating the same value changes nothing. `403` for a `suspended` domain (suspension is a staff action) |
+| `DELETE /v1/domains/{id}` | `dns:write` | `204`. Revokes every API key bound to the domain, removes the domain and its DKIM keys, and is audited (`domain.delete`). `409 DOMAIN_IN_USE` while the domain still has mailboxes, aliases or inbound routes: delete those first. Records already published in the customer's DNS zone are not removed ([DNS.md](./DNS.md)) |
 
 DKIM keys rotate automatically every 90 days ([DNS.md §2](./DNS.md#dkim-rotation-automatic-zero-downtime)). To rotate now, for example after a suspected key leak:
 
@@ -387,6 +394,7 @@ Sandbox data is isolated from live data and purged after 7 days.
 | `POST /console/v1/orgs`, `GET /console/v1/memberships` | Create an organization (you become its owner; a confirmed address is required); list yours |
 | `GET /console/v1/orgs/{org}/members`, `PATCH` and `DELETE /console/v1/orgs/{org}/members/{user}` | List members (`member:read`), change a role or remove a member (`member:write`; anyone may leave) |
 | `POST`, `GET /console/v1/orgs/{org}/invitations`, `DELETE /console/v1/orgs/{org}/invitations/{id}` | Invite an address with a role (the token is only e-mailed, valid 7 days), list and withdraw invitations |
+| `GET`, `PATCH`, `DELETE /console/v1/orgs/{org}` | Read the organization (`member:read`), change its name and `tx_body_purge_days` (`org:write`), delete it (owner only, `?confirm=<slug>` required). Delete answers `202` with `purge_at`: the organization is locked at once and its data is purged after 30 days ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)) |
 | `POST /console/v1/invitations/accept` | Join with an invitation addressed to your confirmed address |
 | `GET /console/v1/oauth/grants`, `DELETE /console/v1/oauth/grants/{id}` | The MCP clients you authorized (client name, organization, scopes, resource, last use) and revoking one with all its tokens; served with `CONCORD_OAUTH_ENABLED` |
 

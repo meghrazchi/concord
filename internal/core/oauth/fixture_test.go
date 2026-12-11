@@ -128,7 +128,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, ident.AddMembership(ctx, model.Membership{OrgID: created.orgA, UserID: created.bob.ID, Role: model.RoleDeveloper, CreatedAt: epoch}))
 
 	created.deps = Deps{
-		Store: store, Members: ident, Sessions: created.sessions, Tx: memoryStore, Audit: audit.NewRecorder(ids, clk),
+		Store: store, Members: ident, Sessions: created.sessions, Organizations: memoryStore.Stores().Organizations, Tx: memoryStore, Audit: audit.NewRecorder(ids, clk),
 		Limiter: rlmem.New(clk), IDs: ids, Clock: clk, Logger: slog.New(slog.NewTextHandler(logs, nil)),
 	}
 	created.svc = created.with(t, nil)

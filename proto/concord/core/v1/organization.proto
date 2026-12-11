@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/identity.proto";
+import "google/protobuf/timestamp.proto";
+
+// OrganizationService changes an organization on behalf of a console
+// session (docs/COMPLIANCE.md §3). Like IdentityService it is mounted behind
+// the console service token only; the session token names the caller, whose
+// role in the organization decides what is allowed. Platform staff suspend
+// and restore organizations through AdminService instead.
+service OrganizationService {
+  // GetOrganization returns the organization (any member).
+  rpc GetOrganization(GetOrganizationRequest) returns (GetOrganizationResponse) {}
+  // UpdateOrganization changes the name and settings (org:write: owner and
+  // admin). It is audited. Errors: NOT_FOUND for a non-member and for an
+  // organization with a pending deletion; PERMISSION_DENIED for a member
+  // without org:write; INVALID_ARGUMENT.
+  rpc UpdateOrganization(UpdateOrganizationRequest) returns (UpdateOrganizationResponse) {}
+  // DeleteOrganization requests the deletion of the organization (owner
+  // only). The organization is locked at once (every credential stops
+  // authenticating, sending is refused) and its data is purged 30 days
+  // later; platform staff can restore it until then. Requesting again keeps
+  // the first time. The caller confirms by repeating the slug. Errors:
+  // NOT_FOUND for a non-member; PERMISSION_DENIED for a member who is not
+  // the owner; INVALID_ARGUMENT when the slug does not match.
+  rpc DeleteOrganization(DeleteOrganizationRequest) returns (DeleteOrganizationResponse) {}
+}
+
+// Organization is an organization as its members see it.
+message Organization {
+  // Organization ID ("org_...").
+  string id = 1;
+  // Slug.
+  string slug = 2;
+  // Display name.
+  string name = 3;
+  // Days a transactional message body is kept, 0 to 90.
+  int32 tx_body_purge_days = 4;
+  // True while a platform suspension locks the organization.
+  bool suspended = 5;
+  // When a pending deletion's data will be purged; unset without one.
+  google.protobuf.Timestamp purge_time = 6;
+}
+
+// GetOrganizationRequest identifies the organization.
+message GetOrganizationRequest {
+  // Session token.
+  string session_token = 1;
+  // Organization ID.
+  string org_id = 2;
+}
+
+// GetOrganizationResponse returns the organization.
+message GetOrganizationResponse {
+  // The organization.
+  Organization organization = 1;
+}
+
+// UpdateOrganizationRequest changes the fields that are set.
+message UpdateOrganizationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+  // New display name, 1-100 characters.
+  optional string name = 4;
+  // New retention of transactional bodies in days, 0 to 90.
+  optional int32 tx_body_purge_days = 5;
+}
+
+// UpdateOrganizationResponse returns the organization after the change.
+message UpdateOrganizationResponse {
+  // The organization.
+  Organization organization = 1;
+}
+
+// DeleteOrganizationRequest requests the deletion of an organization.
+message DeleteOrganizationRequest {
+  // Client.
+  ClientInfo client = 1;
+  // Session token.
+  string session_token = 2;
+  // Organization ID.
+  string org_id = 3;
+  // Confirmation: the organization's slug.
+  string confirm_slug = 4;
+}
+
+// DeleteOrganizationResponse returns the organization with its purge time.
+message DeleteOrganizationResponse {
+  // The organization, with purge_time set.
+  Organization organization = 1;
+}

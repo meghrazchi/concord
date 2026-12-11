@@ -65,7 +65,7 @@ func newOAuthEnv(t *testing.T, accessTokens bool) oauthEnv {
 	require.NoError(t, ident.CreateOrganization(ctx, model.Organization{ID: org, Slug: "acme", Name: "Acme", DailySendQuota: 10, CreatedAt: clk.Now()},
 		model.Membership{OrgID: org, UserID: user.ID, Role: model.RoleOwner, CreatedAt: clk.Now()}))
 	svc, err := oauth.New(oauth.Deps{
-		Store: memory.NewOAuth(ident), Members: ident, Sessions: fixedSession{user}, Tx: m, Audit: audit.NewRecorder(ids, clk),
+		Store: memory.NewOAuth(ident), Members: ident, Sessions: fixedSession{user}, Organizations: m.Stores().Organizations, Tx: m, Audit: audit.NewRecorder(ids, clk),
 		Limiter: rlmem.New(clk), IDs: ids, Clock: clk, Logger: slog.New(slog.DiscardHandler),
 	}, oauth.Config{Resources: []string{oauthResource}})
 	require.NoError(t, err)

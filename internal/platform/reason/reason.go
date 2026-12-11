@@ -35,6 +35,7 @@ const (
 	IdempotencyConflict Reason = "IDEMPOTENCY_CONFLICT"
 	DomainNotVerified   Reason = "DOMAIN_NOT_VERIFIED"
 	DomainNotAligned    Reason = "DOMAIN_NOT_ALIGNED"
+	DomainInUse         Reason = "DOMAIN_IN_USE"
 	Suppressed          Reason = "SUPPRESSED"
 	QuotaExceeded       Reason = "QUOTA_EXCEEDED"
 	RateLimited         Reason = "RATE_LIMITED"
@@ -131,6 +132,13 @@ var table = []Info{
 	{
 		DomainNotAligned, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
 		"Send from an address on a verified domain owned by your organization (and allowed for this key).",
+	},
+	{
+		// 409, not 422: the request is fine, the state of the domain
+		// refuses it until the caller changes that state.
+		DomainInUse, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther,
+		false,
+		"Delete the domain's mailboxes, aliases and inbound routes first, then delete the domain.",
 	},
 	{
 		Suppressed, connect.CodeFailedPrecondition, 422, smtpPolicy, false,

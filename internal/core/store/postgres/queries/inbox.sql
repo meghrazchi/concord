@@ -118,3 +118,9 @@ SELECT count(*) FROM inbound_routes WHERE org_id = @org_id AND domain_id = @doma
 
 -- name: DeleteInboundRoute :execrows
 DELETE FROM inbound_routes WHERE org_id = @org_id AND domain_id = @domain_id AND id = @id;
+
+-- name: CountDomainMailboxes :one
+SELECT count(*) FROM mailboxes WHERE org_id = @org_id AND domain_id = @domain_id;
+
+-- name: CountDomainAliases :one
+SELECT count(*) FROM aliases WHERE org_id = @org_id AND domain_id = @domain_id;

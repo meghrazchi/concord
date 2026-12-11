@@ -208,6 +208,9 @@ env:
   # CONCORD_BODY_PURGE: "true"
   # CONCORD_BODY_PURGE_INTERVAL: 10m
   # CONCORD_BODY_PURGE_BATCH: "500"
+  # Purge of organizations whose 30-day deletion grace period ended
+  # (docs/COMPLIANCE.md section 3); runs with the other jobs, default on.
+  # CONCORD_ORG_PURGE: "true"
   # CONCORD_DKIM_ROTATION: "true"
   # CONCORD_DKIM_ROTATION_INTERVAL: 1h
   # CONCORD_DKIM_ROTATION_AFTER: 2160h
@@ -283,6 +286,14 @@ secretEnv:
   # CONCORD_RELAY_TOKEN:
   #   secretName: concord-core-service-tokens
   #   key: relay
+  # AdminService token of platform staff tooling (concordctl admin org
+  # suspend, resume and restore; ADR-026, docs/OPERATIONS.md). Opt-in: add the
+  # key `admin: admin` to concord-core-service-tokens and the OpenBao value
+  # `concord/shared/service-tokens` key `admin` (staff only; no pod other than
+  # the core reads it), then:
+  # CONCORD_ADMIN_TOKEN:
+  #   secretName: concord-core-service-tokens
+  #   key: admin
   # Signed VERP return paths (newest first; docs/OPERATIONS.md).
   CONCORD_VERP_SECRETS:
     secretName: concord-core-keyrings

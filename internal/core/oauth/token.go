@@ -167,16 +167,36 @@ func redeemable(code model.OAuthCode, grant model.OAuthGrant, client model.OAuth
 // and returns the role; a user who left (or lost every scope) no longer
 // gets tokens.
 func (s *Service) member(ctx context.Context, g model.OAuthGrant) (model.Role, error) {
-	m, err := s.d.Members.GetMembership(ctx, g.OrgID, g.UserID)
+	membership, err := s.d.Members.GetMembership(ctx, g.OrgID, g.UserID)
 	if errors.Is(err, model.ErrNotFound) {
 		return "", errBadGrant
 	} else if err != nil {
 		return "", fmt.Errorf("oauth: membership: %w", err)
 	}
-	if len(grantable(m.Role, g.Scopes)) == 0 {
+	if len(grantable(membership.Role, g.Scopes)) == 0 {
 		return "", errBadGrant
 	}
-	return m.Role, nil
+	if err := s.requireUsableOrganization(ctx, g.OrgID); err != nil {
+		return "", err
+	}
+	return membership.Role, nil
+}
+
+// requireUsableOrganization refuses the grant of an organization that is
+// suspended or has a pending deletion (errBadGrant, like a user who left).
+// Access tokens are cached for CacheTTL on this replica without an
+// invalidation bus, so a lock reaches them within that time.
+func (s *Service) requireUsableOrganization(ctx context.Context, org model.OrgID) error {
+	o, err := s.d.Organizations.GetOrganization(ctx, org)
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		return errBadGrant
+	case err != nil:
+		return fmt.Errorf("oauth: organization: %w", err)
+	case o.Locked():
+		return errBadGrant
+	}
+	return nil
 }
 
 // mint creates an access and a refresh token for grant, neither outliving

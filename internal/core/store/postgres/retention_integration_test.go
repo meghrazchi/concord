@@ -155,6 +155,7 @@ func TestBodyPurgeRoleIsNarrow(t *testing.T) {
 		"UPDATE organizations SET tx_body_purge_days = 90",
 		"UPDATE message_recipients SET status = 'bounced'",
 		"DELETE FROM message_blobs",
+		"DELETE FROM organizations",
 	} {
 		requireDenied(t, asPlatform(t, super, stmt), "concord_platform: %s", stmt)
 	}

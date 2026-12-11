@@ -121,6 +121,36 @@ func (c *Client) GetDomain(ctx context.Context, id string) (*Domain, error) {
 	return &out, nil
 }
 
+// SetDomainPaused pauses (true) or resumes (false) sending from a domain
+// (PATCH /v1/domains/{id}). Pausing stops sending and the scheduled DNS
+// checks and keeps everything else; resuming sets the domain pending and
+// checks it at once, so it is active again when its records are still
+// published. Both are idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainPaused(ctx context.Context, domainID string, paused bool) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		Paused bool `json:"paused"`
+	}{paused}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteDomain deletes a domain and revokes the keys bound to it
+// (DELETE /v1/domains/{id}). It fails with ErrDomainInUse while the domain
+// has mailboxes, aliases or inbound routes. The records published in your DNS
+// zone stay there. Requires the dns:write scope.
+func (c *Client) DeleteDomain(ctx context.Context, domainID string) error {
+	if err := requireID("domain id", domainID); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, "/v1/domains/"+esc(domainID), nil, nil, nil, nil)
+}
+
 // DNSPlan returns the records to publish for a domain.
 func (c *Client) DNSPlan(ctx context.Context, domainID string) (*DNSPlan, error) {
 	if err := requireID("domain id", domainID); err != nil {

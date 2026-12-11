@@ -80,12 +80,34 @@ func (s *Service) AuthenticateAppPassword(ctx context.Context, rawAddress, secre
 	if err != nil || !match || apw.Revoked() {
 		return model.Principal{}, model.ErrUnauthenticated
 	}
+	if err := s.requireUsableOrganization(ctx, mailbox.OrgID); err != nil {
+		return model.Principal{}, err
+	}
 	p := model.Principal{
 		OrgID: mailbox.OrgID, Kind: model.CredentialMailbox, Scopes: []model.Scope{model.ScopeSendTx},
 		DeviceCredentialID: apw.ID, MailboxID: mailbox.ID, MailboxAddress: address(mailbox.LocalPart, domainName),
 	}
 	s.touchAppPassword(ctx, p.OrgID, apw.ID, now)
 	return p, nil
+}
+
+// requireUsableOrganization refuses the app password of an organization that
+// is suspended or has a pending deletion, like any other password that does
+// not work. It runs after the secret verified, so it tells nothing to
+// someone who does not hold it. Nothing is cached here: every login reads
+// the store, so a lock applies to the next login at once.
+func (s *Service) requireUsableOrganization(ctx context.Context, orgID model.OrgID) error {
+	org, err := s.d.Organizations.GetOrganization(ctx, orgID)
+	if errors.Is(err, model.ErrNotFound) {
+		return model.ErrUnauthenticated
+	}
+	if err != nil {
+		return fmt.Errorf("inbox: app password organization: %w", model.ErrUnavailable)
+	}
+	if org.Locked() {
+		return model.ErrUnauthenticated
+	}
+	return nil
 }
 
 // activeMailbox finds the active mailbox of an address of a domain with

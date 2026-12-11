@@ -115,3 +115,7 @@ SET last_checked_at = @checked_at::timestamptz,
     next_check_at = @next_check_at::timestamptz,
     check_failures = @failures::bigint
 WHERE org_id = @org_id AND id = @id AND next_check_at = @claim::timestamptz;
+
+-- name: DeleteDomain :execrows
+-- Child rows go with it through ON DELETE CASCADE.
+DELETE FROM domains WHERE org_id = @org_id AND id = @id;

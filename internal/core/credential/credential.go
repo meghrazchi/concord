@@ -96,6 +96,10 @@ func (c Config) withDefaults() Config {
 type Deps struct {
 	// Credentials stores credentials (reads outside transactions).
 	Credentials ports.CredentialStore
+	// Organizations tells whether a credential's organization may be used:
+	// a suspended organization or one with a pending deletion
+	// authenticates nothing.
+	Organizations ports.OrganizationStore
 	// Domains resolves domain bindings and allowed_from domains.
 	Domains ports.DomainStore
 	// Idempotency reserves idempotency keys of CreateCredential.
@@ -126,6 +130,7 @@ type Deps struct {
 // Service is the credential use case. It is safe for concurrent use.
 type Service struct {
 	creds   ports.CredentialStore
+	orgs    ports.OrganizationStore
 	domains ports.DomainStore
 	tx      ports.Transactor
 	keys    ports.KeyManager
@@ -155,13 +160,14 @@ func New(deps Deps) (*Service, error) {
 // newService is New with the source of randomness (the dummy secret and the
 // cache key) injected, so the failure of either can be tested.
 func newService(deps Deps, random io.Reader) (*Service, error) {
-	if deps.Credentials == nil || deps.Domains == nil || deps.Idempotency == nil || deps.Tx == nil ||
+	if deps.Credentials == nil || deps.Organizations == nil || deps.Domains == nil || deps.Idempotency == nil || deps.Tx == nil ||
 		deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
-		return nil, errors.New("credential: Credentials, Domains, Idempotency, Tx, IDs, Clock, Audit and Logger are required")
+		return nil, errors.New("credential: Credentials, Organizations, Domains, Idempotency, Tx, IDs, Clock, Audit and Logger are required")
 	}
 	cfg := deps.Config.withDefaults()
 	service := &Service{
 		creds:   deps.Credentials,
+		orgs:    deps.Organizations,
 		domains: deps.Domains,
 		tx:      deps.Tx,
 		keys:    deps.Keys,
@@ -228,10 +234,34 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (model.Princi
 	if !match || cred.Revoked() || string(cred.Kind) != string(key.Kind()) {
 		return model.Principal{}, model.ErrUnauthenticated
 	}
+	if err := s.requireUsableOrganization(ctx, cred.OrgID); err != nil {
+		return model.Principal{}, err
+	}
 	p := cred.Principal()
 	s.cache.put(cacheKey, p, now, gen)
 	s.touch(ctx, cred.OrgID, cred.ID, now)
 	return p, nil
+}
+
+// requireUsableOrganization refuses a credential of an organization that is
+// suspended or has a pending deletion with ErrUnauthenticated, like any
+// other key that does not work. It runs after the secret verified, so the
+// answer tells nothing to someone who does not hold the key. The result is
+// cached with the principal; InvalidateOrg evicts it when the organization
+// is locked.
+func (s *Service) requireUsableOrganization(ctx context.Context, orgID model.OrgID) error {
+	org, err := s.orgs.GetOrganization(ctx, orgID)
+	if errors.Is(err, model.ErrNotFound) {
+		return model.ErrUnauthenticated
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "organization lookup failed", "org_id", string(orgID), "error", err)
+		return fmt.Errorf("credential: organization: %w", model.ErrUnavailable)
+	}
+	if org.Locked() {
+		return model.ErrUnauthenticated
+	}
+	return nil
 }
 
 func (s *Service) touch(ctx context.Context, orgID model.OrgID, id model.CredentialID, now time.Time) {

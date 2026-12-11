@@ -39,18 +39,24 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 }
 
 const getOrganization = `-- name: GetOrganization :one
-SELECT id, slug, name, trust_tier, daily_send_quota, created_at
+SELECT id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+       suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 FROM organizations
 WHERE id = $1
 `
 
 type GetOrganizationRow struct {
-	ID             uuid.UUID
-	Slug           string
-	Name           string
-	TrustTier      string
-	DailySendQuota int64
-	CreatedAt      time.Time
+	ID                        uuid.UUID
+	Slug                      string
+	Name                      string
+	TrustTier                 string
+	DailySendQuota            int64
+	CreatedAt                 time.Time
+	TxBodyPurgeDays           int64
+	SuspendedAt               *time.Time
+	SuspensionCode            *string
+	TrustTierBeforeSuspension *string
+	DeletedAt                 *time.Time
 }
 
 func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganizationRow, error) {
@@ -63,6 +69,11 @@ func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (GetOrganiz
 		&i.TrustTier,
 		&i.DailySendQuota,
 		&i.CreatedAt,
+		&i.TxBodyPurgeDays,
+		&i.SuspendedAt,
+		&i.SuspensionCode,
+		&i.TrustTierBeforeSuspension,
+		&i.DeletedAt,
 	)
 	return i, err
 }
