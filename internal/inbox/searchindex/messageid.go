@@ -72,7 +72,22 @@ func NormalizeMessageID(value string) (normalized string, ok bool) {
 			return "", false
 		}
 	}
-	return "<" + inner[:at] + "@" + strings.ToLower(inner[at+1:]) + ">", true
+	return "<" + inner[:at] + "@" + lowerASCII(inner[at+1:]) + ">", true
+}
+
+// lowerASCII lower-cases the ASCII letters of s and keeps every other byte.
+// strings.ToLower would replace each invalid UTF-8 byte with U+FFFD (three
+// bytes), so a normalised value could outgrow maxMessageIDLen and fail its
+// own normalisation; lowering ASCII alone keeps the length and makes the
+// result idempotent. Domains are ASCII (IDNA A-labels) in practice.
+func lowerASCII(s string) string {
+	lowered := []byte(s)
+	for i, b := range lowered {
+		if 'A' <= b && b <= 'Z' {
+			lowered[i] = b + ('a' - 'A')
+		}
+	}
+	return string(lowered)
 }
 
 // ignoredHeader reports whether a header (lower-case name) is added in

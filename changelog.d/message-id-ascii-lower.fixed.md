@@ -1,0 +1,1 @@
+- Search indexing no longer drops a message whose Message-ID has invalid UTF-8 in its domain: the domain is lower-cased byte for byte, so normalising it is idempotent and stays within the length limit.
