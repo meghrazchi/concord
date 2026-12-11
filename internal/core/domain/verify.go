@@ -83,6 +83,8 @@ func (c *checker) checkAll(ctx context.Context, plan []model.DNSRecord) []model.
 func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
 	var chk model.DNSCheck
 	switch {
+	case rec.Purpose == model.DNSDKIM && rec.Type == model.DNSTypeCNAME && rec.DKIMKey != "":
+		chk = c.checkDelegatedDKIM(ctx, rec)
 	case rec.Type == model.DNSTypeCNAME:
 		chk = c.checkCNAME(ctx, rec)
 	case rec.Type == model.DNSTypeMX:
@@ -92,7 +94,7 @@ func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck
 	case rec.Purpose == model.DNSSPF:
 		chk = c.checkSPF(ctx, rec)
 	case rec.Purpose == model.DNSDKIM:
-		chk = c.checkTXT(ctx, rec, dkimMatches(rec.Value))
+		chk = c.checkDirectDKIM(ctx, rec)
 	case rec.Purpose == model.DNSDMARC:
 		chk = c.checkDMARC(ctx, rec)
 	case rec.Purpose == model.DNSMTASTS:
@@ -144,6 +146,73 @@ func (c *checker) checkTXT(ctx context.Context, rec model.DNSRecord, match func(
 		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: values}
 	}
 	return model.DNSCheck{Status: model.DNSCheckMismatch, Observed: values, Fix: publishFix(rec)}
+}
+
+// checkDirectDKIM verifies a DKIM key published as a TXT record. A CNAME at
+// the name instead (the customer delegated it, but the domain publishes
+// directly) is a mismatch that says how to resolve it.
+func (c *checker) checkDirectDKIM(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
+	chk := c.checkTXT(ctx, rec, dkimMatches(rec.Value))
+	if chk.Status == model.DNSCheckVerified || chk.Status == model.DNSCheckError {
+		return chk
+	}
+	target, err := c.cname(ctx, rec.Name)
+	if err != nil {
+		return chk
+	}
+	chk.Status = model.DNSCheckMismatch
+	chk.Fix = fmt.Sprintf("%s is a CNAME to %s, but this domain publishes its DKIM keys directly. "+
+		"Either remove the CNAME and add a TXT record there with the value %q, or switch the domain to delegated DKIM (dkim_mode \"delegated\") and keep the CNAME.",
+		rec.Name, target, rec.Value)
+	return chk
+}
+
+// checkDelegatedDKIM verifies a delegated DKIM selector: the customer's
+// CNAME must point into Concord's _dk zone, and the key found through it
+// must be the one in the plan (a stale or missing key is Concord's to
+// repair, and the check says so). A TXT record where the CNAME belongs is a
+// mismatch: a CNAME cannot share its name with other records.
+func (c *checker) checkDelegatedDKIM(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
+	if _, err := c.cname(ctx, rec.Name); err != nil {
+		if !errors.Is(err, model.ErrNotFound) {
+			return lookupFailure(rec, err)
+		}
+		values, txtErr := c.txt(ctx, rec.Name)
+		switch {
+		case txtErr == nil:
+			return model.DNSCheck{
+				Status: model.DNSCheckMismatch, Observed: values,
+				Fix: fmt.Sprintf("%s holds a TXT record, but this domain delegates its DKIM keys. Remove the TXT record and add a CNAME record at %s with the value %q, "+
+					"so Concord can rotate the key without a change in your DNS.", rec.Name, rec.Name, rec.Value),
+			}
+		case errors.Is(txtErr, model.ErrNotFound):
+			return lookupFailure(rec, err)
+		default:
+			return lookupFailure(rec, txtErr)
+		}
+	}
+	if chk := c.checkCNAME(ctx, rec); chk.Status != model.DNSCheckVerified {
+		return chk
+	}
+	values, err := c.txt(ctx, rec.Name)
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		return model.DNSCheck{
+			Status: model.DNSCheckMissing,
+			Fix: fmt.Sprintf("The CNAME at %s is right, but Concord's key record at %s is not published yet. Concord publishes it automatically; verify again in a few minutes.",
+				rec.Name, rec.Value),
+		}
+	case err != nil:
+		return lookupFailure(rec, err)
+	case slices.ContainsFunc(values, dkimMatches(rec.DKIMKey)):
+		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: values}
+	default:
+		return model.DNSCheck{
+			Status: model.DNSCheckMismatch, Observed: values,
+			Fix: fmt.Sprintf("The key served through the CNAME at %s is not the key Concord signs with (a stale record, or a cache that has not expired). Concord repairs its own record automatically; verify again in a few minutes.",
+				rec.Name),
+		}
+	}
 }
 
 func exactMatches(want string) func(string) bool {

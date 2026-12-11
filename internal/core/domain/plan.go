@@ -43,6 +43,10 @@ type Config struct {
 	// (feedback.Tokens, CONCORD_REPORT_TOKEN_SECRETS). Nil keeps the shared
 	// addresses.
 	ReportAddresses ReportAddresser
+	// DelegatedZone is the platform's _dk zone, for example
+	// "_dk.concord.example" (CONCORD_DNS_DKIM_ZONE). Empty turns CNAME
+	// delegation of DKIM off: every domain publishes its keys directly.
+	DelegatedZone string
 	// MTASTSEnforceAfter is how long after verification the MTA-STS
 	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); zero
 	// means DefaultMTASTSEnforceAfter.
@@ -114,6 +118,7 @@ func (c Config) withDefaults() Config {
 	c.SPFInclude = strings.ToLower(strings.TrimSuffix(c.SPFInclude, "."))
 	c.ReturnPathHost = strings.ToLower(strings.TrimSuffix(c.ReturnPathHost, "."))
 	c.MTASTSHost = strings.ToLower(strings.TrimSuffix(c.MTASTSHost, "."))
+	c.DelegatedZone = strings.ToLower(strings.TrimSuffix(c.DelegatedZone, "."))
 	return c
 }
 
@@ -142,8 +147,9 @@ const (
 
 // Plan returns the records a customer publishes for domain at now, in a stable
 // order: ownership, SPF, DKIM (one per key that is not erased, in key
-// order), return-path, DMARC, then the optional inbound records (MX,
-// MTA-STS, TLS-RPT). Only active DKIM keys are required: a pending key is
+// order; a delegated domain lists CNAMEs into the platform's _dk zone, and
+// the optional CNAMEs of the selectors its next rotation uses), return-path,
+// DMARC, then the optional inbound records (MX, MTA-STS, TLS-RPT). Only active DKIM keys are required: a pending key is
 // published before it signs (rotation switches to it once its records
 // verify) and a retired key stays published for in-flight mail until the
 // rotator erases it; neither decides the domain's status. The _mta-sts TXT
@@ -162,6 +168,9 @@ func (c Config) Plan(domain model.Domain, keys []model.DKIMKey, now time.Time) [
 		if k := &keys[i]; !k.Erased() {
 			out = append(out, c.dkimRecord(domain, k))
 		}
+	}
+	if c.delegates(domain) {
+		out = append(out, c.standbyRecords(domain, keys)...)
 	}
 	out = append(out,
 		rec(model.DNSReturnPath, model.DNSTypeCNAME, returnPathLabel+"."+domain.Name, c.ReturnPathHost, true),
@@ -182,8 +191,13 @@ func (c Config) Plan(domain model.Domain, keys []model.DKIMKey, now time.Time) [
 
 // Withdrawn returns the DKIM records of d's erased keys: they left the plan,
 // and an apply through a provider connection removes them from the zone
-// (Service.Diff).
+// (Service.Diff). A delegated domain has none: its keys are withdrawn from
+// Concord's own _dk zone (KeyZone), and the customer's CNAMEs stay for the
+// selector's next use.
 func (c Config) Withdrawn(d model.Domain, keys []model.DKIMKey) []model.DNSRecord {
+	if c.delegates(d) {
+		return nil
+	}
 	var out []model.DNSRecord
 	for i := range keys {
 		if k := &keys[i]; k.Erased() {
@@ -193,9 +207,13 @@ func (c Config) Withdrawn(d model.Domain, keys []model.DKIMKey) []model.DNSRecor
 	return out
 }
 
-// dkimRecord is the TXT record of key k; it is required only while k
-// signs.
+// dkimRecord is the record of key k in the customer's zone: the TXT record
+// of a direct domain, the CNAME into the _dk zone of a delegated one. It is
+// required only while k signs.
 func (c Config) dkimRecord(d model.Domain, k *model.DKIMKey) model.DNSRecord {
+	if c.delegates(d) {
+		return c.delegatedRecord(d, k)
+	}
 	return model.DNSRecord{
 		Purpose: model.DNSDKIM, Type: model.DNSTypeTXT, Name: k.Selector + "." + dkimLabel + "." + d.Name,
 		Value: dkimValue(k.Algorithm, k.PublicKey), TTL: c.TTL, Required: k.Status == model.DKIMKeyActive,
