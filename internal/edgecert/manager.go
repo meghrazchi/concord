@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 	"golang.org/x/sync/singleflight"
+	"golang.org/x/time/rate"
 )
 
 // Defaults of Config.
@@ -28,6 +29,12 @@ const (
 	// ExpiryWarning is the horizon of the "expiring soon" gauge (ADR-022: an
 	// expiring certificate is alerted at 14 days).
 	ExpiryWarning = 14 * 24 * time.Hour
+	// DefaultMaxDecisions bounds the decision cache.
+	DefaultMaxDecisions = 10000
+	// DefaultLookupRate and DefaultLookupBurst bound core lookups for names
+	// not in the cache.
+	DefaultLookupRate  = 100.0
+	DefaultLookupBurst = 200
 	// MaxHostLength is the longest SNI name the edge looks at.
 	MaxHostLength = 253
 )
@@ -50,6 +57,14 @@ type Config struct {
 	WorkLimit int
 	// OnDemandTimeout bounds an order started by a handshake.
 	OnDemandTimeout time.Duration
+	// MaxDecisions bounds the decision cache; the names in it come from
+	// the network. Default DefaultMaxDecisions.
+	MaxDecisions int
+	// LookupRate and LookupBurst limit the core lookups caused by cache
+	// misses, per second and at once, across all names. Defaults
+	// DefaultLookupRate and DefaultLookupBurst.
+	LookupRate  float64
+	LookupBurst int
 }
 
 func (c Config) withDefaults() Config {
@@ -69,6 +84,15 @@ func (c Config) withDefaults() Config {
 	}
 	if c.WorkLimit <= 0 {
 		c.WorkLimit = DefaultWorkLimit
+	}
+	if c.MaxDecisions <= 0 {
+		c.MaxDecisions = DefaultMaxDecisions
+	}
+	if c.LookupRate <= 0 {
+		c.LookupRate = DefaultLookupRate
+	}
+	if c.LookupBurst <= 0 {
+		c.LookupBurst = DefaultLookupBurst
 	}
 	return c
 }
@@ -117,6 +141,8 @@ type Manager struct {
 	decisions map[string]decisionEntry
 	certs     map[string]certEntry
 	flight    singleflight.Group
+	lookups   singleflight.Group
+	lookLimit *rate.Limiter
 
 	expiring atomic.Int64
 }
@@ -130,6 +156,7 @@ func New(deps Deps) (*Manager, error) {
 		core: deps.Core, issuer: deps.Issuer, clock: deps.Clock, log: deps.Logger, cfg: deps.Config.withDefaults(),
 		decisions: map[string]decisionEntry{}, certs: map[string]certEntry{},
 	}
+	manager.lookLimit = rate.NewLimiter(rate.Limit(manager.cfg.LookupRate), manager.cfg.LookupBurst)
 	met, err := newMetrics(deps.Meter, &manager.expiring)
 	if err != nil {
 		return nil, err
@@ -152,11 +179,29 @@ func normalizeHost(raw string) string {
 	return host
 }
 
+// purposeLabels are the first labels of the hosts the platform serves
+// certificates for (the core's purposes; pinned to certificate.proto by a
+// test). Anything else is refused here, before the cache or the core.
+var purposeLabels = map[string]struct{}{"mta-sts": {}, "links": {}, "autoconfig": {}, "autodiscover": {}}
+
+// isPurposeHost reports whether host is <purpose label>.<domain> with a
+// domain of at least two labels.
+func isPurposeHost(host string) bool {
+	label, domain, found := strings.Cut(host, ".")
+	if !found || strings.Count(domain, ".") < 1 {
+		return false
+	}
+	_, known := purposeLabels[label]
+	return known
+}
+
 // Authorized reports whether the core allows host now, reusing a recent
-// decision. A failed lookup is a refusal for the caller, not cached.
+// decision. A failed lookup is a refusal for the caller, not cached. Names
+// that cannot be a purpose host never reach the cache or the core; the
+// cache is bounded, and concurrent misses for one host share one lookup.
 func (m *Manager) Authorized(ctx context.Context, host string) bool {
 	host = normalizeHost(host)
-	if host == "" {
+	if host == "" || !isPurposeHost(host) {
 		return false
 	}
 	now := m.clock.Now()
@@ -165,6 +210,18 @@ func (m *Manager) Authorized(ctx context.Context, host string) bool {
 	m.mu.Unlock()
 	if ok && now.Before(entry.until) {
 		return entry.allowed
+	}
+	answer, err, _ := m.lookups.Do(host, func() (any, error) { return m.lookup(ctx, host, now), nil })
+	allowed, isBool := answer.(bool)
+	return err == nil && isBool && allowed
+}
+
+// lookup asks the core, within the lookup rate limit, and caches the answer
+// while the cache has room.
+func (m *Manager) lookup(ctx context.Context, host string, now time.Time) bool {
+	if !m.lookLimit.AllowN(now, 1) {
+		m.met.cacheEvent(ctx, "lookup_rate_limited")
+		return false
 	}
 	decision, err := m.core.Authorize(ctx, host)
 	if err != nil {
@@ -176,12 +233,29 @@ func (m *Manager) Authorized(ctx context.Context, host string) bool {
 		ttl = m.cfg.AllowTTL
 	}
 	m.mu.Lock()
-	m.decisions[host] = decisionEntry{allowed: decision.Allowed, until: now.Add(ttl)}
+	defer m.mu.Unlock()
 	if !decision.Allowed {
 		delete(m.certs, host) // a refused host stops being served at once
 	}
-	m.mu.Unlock()
+	if _, present := m.decisions[host]; !present && len(m.decisions) >= m.cfg.MaxDecisions {
+		m.dropExpiredLocked(now)
+		if len(m.decisions) >= m.cfg.MaxDecisions {
+			// Full of live entries: keep them (allowed hosts are the ones
+			// that must stay cached) and answer without caching.
+			m.met.cacheEvent(ctx, "decision_cache_full")
+			return decision.Allowed
+		}
+	}
+	m.decisions[host] = decisionEntry{allowed: decision.Allowed, until: now.Add(ttl)}
 	return decision.Allowed
+}
+
+func (m *Manager) dropExpiredLocked(now time.Time) {
+	for host, entry := range m.decisions {
+		if !now.Before(entry.until) {
+			delete(m.decisions, host)
+		}
+	}
 }
 
 // GetCertificate is the tls.Config callback. It serves only hosts the core
@@ -360,6 +434,7 @@ type metrics struct {
 	orders        metric.Int64Counter
 	rateLimitHits metric.Int64Counter
 	handshakes    metric.Int64Counter
+	protections   metric.Int64Counter
 }
 
 func newMetrics(meter metric.Meter, expiring *atomic.Int64) (*metrics, error) {
@@ -381,6 +456,11 @@ func newMetrics(meter metric.Meter, expiring *atomic.Int64) (*metrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("edgecert: metrics: %w", err)
 	}
+	protections, err := meter.Int64Counter("concord_edge_certificate_protections_total",
+		metric.WithDescription("Lookups the edge refused to protect itself and the core, by reason (decision_cache_full, lookup_rate_limited)."))
+	if err != nil {
+		return nil, fmt.Errorf("edgecert: metrics: %w", err)
+	}
 	if _, err := meter.Int64ObservableGauge("concord_edge_certificates_expiring_soon",
 		metric.WithDescription("Certificates in the work list that expire within 14 days: renewal has failed for weeks."),
 		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
@@ -389,11 +469,17 @@ func newMetrics(meter metric.Meter, expiring *atomic.Int64) (*metrics, error) {
 		})); err != nil {
 		return nil, fmt.Errorf("edgecert: metrics: %w", err)
 	}
-	return &metrics{orders: orders, rateLimitHits: limited, handshakes: handshakes}, nil
+	return &metrics{orders: orders, rateLimitHits: limited, handshakes: handshakes, protections: protections}, nil
 }
 
 func (m *metrics) order(ctx context.Context, kind, outcome, why string) {
 	m.orders.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", kind), attribute.String("outcome", outcome), attribute.String("reason", why)))
+}
+
+// cacheEvent counts a protective refusal: "decision_cache_full" or
+// "lookup_rate_limited". No host label.
+func (m *metrics) cacheEvent(ctx context.Context, reason string) {
+	m.protections.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }
 
 func (m *metrics) rateLimited(ctx context.Context) { m.rateLimitHits.Add(ctx, 1) }

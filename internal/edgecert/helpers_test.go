@@ -179,10 +179,15 @@ type rig struct {
 
 func newRig(t *testing.T, core *fakeCore) *rig {
 	t.Helper()
+	return newRigWith(t, core, edgecert.Config{})
+}
+
+func newRigWith(t *testing.T, core *fakeCore, cfg edgecert.Config) *rig {
+	t.Helper()
 	clk := clock.NewManual(epoch)
 	issuer := &fakeIssuer{now: clk.Now}
 	manager, err := edgecert.New(edgecert.Deps{
-		Core: core, Issuer: issuer, Clock: clk, Logger: slog.New(slog.DiscardHandler),
+		Core: core, Issuer: issuer, Clock: clk, Logger: slog.New(slog.DiscardHandler), Config: cfg,
 	})
 	require.NoError(t, err)
 	return &rig{manager: manager, core: core, issuer: issuer, clock: clk}
