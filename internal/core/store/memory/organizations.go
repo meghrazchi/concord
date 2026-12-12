@@ -341,6 +341,7 @@ func (s *view) removeDomain(id model.DomainID) {
 	delete(s.dkimKeys, id)
 	delete(s.dnsConns, id)
 	delete(s.dnsLeases, id)
+	deleteWhere(s.certificates, func(_ string, c model.Certificate) bool { return c.DomainID == id })
 	deleteWhere(s.feedback, func(_ model.UUID, e *feedbackEntry) bool { return e.report.DomainID == id })
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.domain == id })
 	s.removeDomainInbox(id)

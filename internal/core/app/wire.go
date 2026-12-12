@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
@@ -140,7 +141,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	doms, sups, tokens, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
+	doms, sups, tokens, certs, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +199,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := addEdgeService(cfg, &services, drivers, doms, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
+	if err := addEdgeService(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -726,9 +727,9 @@ func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenanc
 // and the suppression service. tokens is nil without secrets.
 func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
 	events ports.DomainEvents, creds domain.CredentialInvalidator,
-) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, err error) {
+) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, certs *certificate.Service, err error) {
 	if tokens, err = cfg.reportTokens(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	domCfg := domain.Config{
 		SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA,
@@ -742,10 +743,13 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 	}
 	keyZone, dkZone, err := buildKeyZone(cfg, drivers, log)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	domCfg.DelegatedZone = dkZone
 	stores := drivers.Stores
+	if certs, err = buildCertificates(cfg, drivers, domCfg, clk, log); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	deps := domain.Deps{
 		Credentials: creds, Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
@@ -756,15 +760,18 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 	if keyZone != nil {
 		deps.KeyZone = keyZone // never a typed nil: domain.New checks the interface
 	}
+	if certs != nil {
+		deps.Certificates = certs // never a typed nil: the domain service checks the interface
+	}
 	doms, err = domain.New(deps)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app: domains: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("app: domains: %w", err)
 	}
 	sups, err = suppression.New(suppression.Deps{
 		Suppressions: stores.Suppressions, Tx: drivers.Tx, Idempotency: stores.Idempotency, IDs: ids, Clock: clk, Audit: rec,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app: suppressions: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("app: suppressions: %w", err)
 	}
-	return doms, sups, tokens, nil
+	return doms, sups, tokens, certs, nil
 }
