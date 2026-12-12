@@ -1,10 +1,14 @@
 package workloadid_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -301,4 +305,81 @@ func getURL(t *testing.T, client *http.Client, url string) (*http.Response, erro
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
 	require.NoError(t, err)
 	return client.Do(request)
+}
+
+func TestRemoteKeysServesAP384Key(t *testing.T) {
+	t.Parallel()
+	cluster := newFakeCluster(t, newECSignerOn(t, "p384", elliptic.P384()))
+
+	key, err := remoteKeys(t, cluster, &clock{now: testNow}, "").Key(t.Context(), "p384")
+
+	require.NoError(t, err)
+	assert.IsType(t, &ecdsa.PublicKey{}, key)
+}
+
+func TestRemoteKeysKeyFetchFailures(t *testing.T) {
+	t.Parallel()
+	t.Run("jwks_uri without a path", func(t *testing.T) {
+		t.Parallel()
+		cluster := newFakeCluster(t, newRSASigner(t, "key-1"))
+		cluster.setJWKSURI("https://public.example.invalid")
+
+		_, err := remoteKeys(t, cluster, &clock{now: testNow}, "").Key(t.Context(), "key-1")
+
+		assert.ErrorIs(t, err, workloadid.ErrKeysUnavailable)
+	})
+	t.Run("key set endpoint fails", func(t *testing.T) {
+		t.Parallel()
+		cluster := newFakeCluster(t, newRSASigner(t, "key-1"))
+		cluster.setKeysFailing(true)
+
+		_, err := remoteKeys(t, cluster, &clock{now: testNow}, "").Key(t.Context(), "key-1")
+
+		assert.ErrorIs(t, err, workloadid.ErrKeysUnavailable)
+	})
+	t.Run("transport error", func(t *testing.T) {
+		t.Parallel()
+		failing := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused")
+		})}
+		keys, err := workloadid.NewRemoteKeys(workloadid.RemoteKeysConfig{
+			APIURL: "https://kubernetes.default.svc", Issuer: testIssuer, HTTPClient: failing,
+		})
+		require.NoError(t, err)
+
+		_, err = keys.Key(t.Context(), "key-1")
+
+		assert.ErrorIs(t, err, workloadid.ErrKeysUnavailable)
+	})
+}
+
+// roundTripFunc is an http.RoundTripper from a function.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestRemoteKeysConcurrentMissesShareOneFetch starts many lookups of a key
+// the cache does not hold yet: they share refreshes instead of each fetching.
+func TestRemoteKeysConcurrentMissesShareOneFetch(t *testing.T) {
+	t.Parallel()
+	cluster := newFakeCluster(t, newRSASigner(t, "key-1"))
+	keys := remoteKeys(t, cluster, &clock{now: testNow}, "")
+
+	const lookups = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, lookups)
+	for range lookups {
+		wg.Go(func() {
+			_, err := keys.Key(t.Context(), "key-1")
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	_, keyFetches := cluster.fetchCounts()
+	assert.Equal(t, 1, keyFetches, "the clock does not move, so the refresh interval allows one fetch")
 }

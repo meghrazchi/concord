@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -63,10 +65,12 @@ type RemoteKeys struct {
 	api *url.URL
 
 	// cacheMu guards keys, so verifications of cached keys never wait for a
-	// fetch. fetchMu serializes fetches and guards fetchedAt and fetched.
+	// fetch. refreshes runs one refresh at a time and shares its outcome with
+	// every lookup that missed the cache meanwhile; fetchedAt and fetched are
+	// only touched inside it.
 	cacheMu   sync.RWMutex
 	keys      map[string]crypto.PublicKey
-	fetchMu   sync.Mutex
+	refreshes singleflight.Group
 	fetchedAt time.Time
 	fetched   bool
 }
@@ -95,27 +99,34 @@ func (r *RemoteKeys) Key(ctx context.Context, keyID string) (crypto.PublicKey, e
 	if key, ok := r.cached(keyID); ok {
 		return key, nil
 	}
-	r.fetchMu.Lock()
-	defer r.fetchMu.Unlock()
-	// Another request may have refreshed while this one waited.
+	// One refresh at a time: lookups that miss while it runs wait for it and
+	// then read the cache, so a burst of tokens signed by a new key costs one
+	// fetch.
+	_, err, _ := r.refreshes.Do("keys", func() (any, error) { return nil, r.refresh(ctx) })
 	if key, ok := r.cached(keyID); ok {
 		return key, nil
 	}
+	if err != nil {
+		return nil, fmt.Errorf("workloadid: %w", err)
+	}
+	return nil, ErrUnknownKey
+}
+
+// refresh fetches the key set unless the last fetch is more recent than
+// MinRefreshInterval, and replaces the cache with it.
+func (r *RemoteKeys) refresh(ctx context.Context) error {
 	if r.fetched && r.cfg.Now().Sub(r.fetchedAt) < r.cfg.MinRefreshInterval {
-		return nil, ErrUnknownKey
+		return nil
 	}
 	keys, err := r.fetch(ctx)
 	r.fetched, r.fetchedAt = true, r.cfg.Now()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrKeysUnavailable, err)
 	}
 	r.cacheMu.Lock()
 	r.keys = keys
 	r.cacheMu.Unlock()
-	if key, ok := keys[keyID]; ok {
-		return key, nil
-	}
-	return nil, ErrUnknownKey
+	return nil
 }
 
 func (r *RemoteKeys) cached(keyID string) (crypto.PublicKey, bool) {

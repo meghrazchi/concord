@@ -43,7 +43,12 @@ func newRSASigner(t *testing.T, keyID string) signer {
 
 func newECSigner(t *testing.T, keyID string) signer {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return newECSignerOn(t, keyID, elliptic.P256())
+}
+
+func newECSignerOn(t *testing.T, keyID string, curve elliptic.Curve) signer {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
 	require.NoError(t, err)
 	return signer{keyID: keyID, key: key}
 }
@@ -51,6 +56,9 @@ func newECSigner(t *testing.T, keyID string) signer {
 func (s signer) method() jwt.SigningMethod {
 	if _, ok := s.key.(*rsa.PrivateKey); ok {
 		return jwt.SigningMethodRS256
+	}
+	if key, ok := s.key.(*ecdsa.PrivateKey); ok && key.Curve == elliptic.P384() {
+		return jwt.SigningMethodES384
 	}
 	return jwt.SigningMethodES256
 }
@@ -69,10 +77,11 @@ func (s signer) jwk() map[string]string {
 		if err != nil {
 			panic(err)
 		}
+		size := (len(point) - 1) / 2
 		return map[string]string{
-			"kty": "EC", "kid": s.keyID, "use": "sig", "crv": "P-256",
-			"x": base64.RawURLEncoding.EncodeToString(point[1:33]),
-			"y": base64.RawURLEncoding.EncodeToString(point[33:]),
+			"kty": "EC", "kid": s.keyID, "use": "sig", "crv": key.Curve.Params().Name,
+			"x": base64.RawURLEncoding.EncodeToString(point[1 : 1+size]),
+			"y": base64.RawURLEncoding.EncodeToString(point[1+size:]),
 		}
 	}
 	panic("unsupported key")
@@ -143,6 +152,8 @@ type fakeCluster struct {
 	keys          []map[string]string
 	issuer        string
 	failing       bool
+	failKeys      bool   // the key set endpoint fails while discovery works
+	jwksURI       string // the jwks_uri the discovery document names
 	discoveries   int
 	keyFetches    int
 	authorization []string
@@ -150,7 +161,8 @@ type fakeCluster struct {
 
 func newFakeCluster(t *testing.T, signers ...signer) *fakeCluster {
 	t.Helper()
-	cluster := &fakeCluster{issuer: testIssuer}
+	// The document names a public host: the core must use only its path.
+	cluster := &fakeCluster{issuer: testIssuer, jwksURI: "https://public.example.invalid/openid/v1/jwks"}
 	cluster.setKeys(signers...)
 	cluster.Server = httptest.NewServer(http.HandlerFunc(cluster.serve))
 	t.Cleanup(cluster.Close)
@@ -170,6 +182,18 @@ func (c *fakeCluster) setFailing(failing bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failing = failing
+}
+
+func (c *fakeCluster) setJWKSURI(uri string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.jwksURI = uri
+}
+
+func (c *fakeCluster) setKeysFailing(failing bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failKeys = failing
 }
 
 func (c *fakeCluster) setIssuer(issuer string) {
@@ -202,10 +226,13 @@ func (c *fakeCluster) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
 		c.discoveries++
-		// The document names a public host: the core must not follow it.
-		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": c.issuer, "jwks_uri": "https://public.example.invalid/openid/v1/jwks"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": c.issuer, "jwks_uri": c.jwksURI})
 	case "/openid/v1/jwks":
 		c.keyFetches++
+		if c.failKeys {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": c.keys})
 	default:
 		http.NotFound(w, r)
