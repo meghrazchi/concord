@@ -43,5 +43,33 @@ filer:
       - name: concord-tempo
         anonymousRead: false
         ttl: 21d
+      # concord-inbox's inbound attachments (keys inbound/<org_id>/<sha256>;
+      # identity concord-inbox, limited to this bucket and the export bucket,
+      # keys concord/inbox/s3). A route event carries pre-signed URLs valid 15
+      # minutes (attach.URLTTL), issued while the hook holds the sending
+      # server at DATA, and nothing re-issues them: routed mail is not stored
+      # in a mailbox, and no API reads an attachment back. A deferred message
+      # is stored again on every retry (same key), which restarts the TTL.
+      # Only the organization purge deleted these, so they piled up for live
+      # organizations; the TTL is the retention: 7 days, far above the URL
+      # lifetime plus a retry.
+      - name: concord-inbound
+        anonymousRead: false
+        ttl: 7d
+      # concord-inbox's mailbox exports (keys exports/<org_id>/<request>.mbox;
+      # same identity). The link lasts 24 hours (export.LinkTTL) and the
+      # lifecycle loop deletes the file when it expires; the TTL is the
+      # backstop for a file the loop missed: 3 days, above the link plus
+      # retries of the loop.
+      - name: concord-mailbox-exports
+        anonymousRead: false
+        ttl: 3d
+      # Stalwart's message blobs (identity stalwart, limited to this bucket;
+      # keys concord/shared/stalwart s3_access_key and s3_secret_key; the
+      # read-only identity of the off-site copy is stalwart-backup). No TTL:
+      # a mailbox keeps its mail until the user or retention deletes it, and
+      # Stalwart owns the deletion.
+      - name: stalwart-blobs
+        anonymousRead: false
 s3:
   tlsSecret: seaweedfs-s3-tls

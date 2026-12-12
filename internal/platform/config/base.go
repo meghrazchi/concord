@@ -75,6 +75,12 @@ type Base struct {
 	// OTLPInsecure disables TLS to the collector (CONCORD_OTLP_INSECURE). Only
 	// allowed outside prod.
 	OTLPInsecure bool `env:"OTLP_INSECURE" envDefault:"false"`
+	// WorkloadTokenFile is the projected service account token this workload
+	// presents to the Mail Core (CONCORD_WORKLOAD_TOKEN_FILE; audience
+	// concord-core, rotated by kubelet). Empty sends none, as in dev and
+	// compose. Read by the services that call the core
+	// (internal/platform/workload).
+	WorkloadTokenFile string `env:"WORKLOAD_TOKEN_FILE"`
 	// ShutdownDrainDelay is how long /readyz reports 503 before listeners stop,
 	// so endpoints propagate (CONCORD_SHUTDOWN_DRAIN_DELAY).
 	ShutdownDrainDelay time.Duration `env:"SHUTDOWN_DRAIN_DELAY" envDefault:"5s"`

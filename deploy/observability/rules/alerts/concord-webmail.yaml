@@ -1,0 +1,44 @@
+# Cause-based alerts for the webmail JMAP proxy of concord-api (docs/INBOX.md
+# section 6): the path between a webmail client and Stalwart's JMAP. Sending
+# is not covered here: a message a webmail client submits is relayed to
+# concord-smtp, whose relay alerts and the Stalwart queue alerts apply.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-webmail
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-webmail
+      rules:
+        - alert: ConcordWebmailUpstreamFailing
+          # Only answers that needed Stalwart or the core count; a client's
+          # own mistakes (bad sign-in, refused request, rate limit) do not.
+          # The traffic floor keeps one failing client on a quiet system from
+          # paging.
+          expr: |
+            sum(rate(concord_webmail_requests_total{outcome=~"upstream_error|core_error"}[10m]))
+              / sum(rate(concord_webmail_requests_total{outcome=~"ok|upstream_error|core_error"}[10m])) > 0.2
+            and
+            sum(rate(concord_webmail_requests_total{outcome=~"ok|upstream_error|core_error"}[10m])) > 0.05
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: More than 20% of webmail requests fail because Stalwart or the Mail Core cannot answer.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webmail-proxy.md
+        - alert: ConcordWebmailRefusedRequests
+          # A webmail client never builds a request for another account or an
+          # unavailable method, so a sustained rate means a client being
+          # probed or a client bug worth reading about.
+          expr: sum by (kind) (rate(concord_webmail_rejections_total{kind=~"wrong_account|foreign_sender|read_only_account|own_account_only"}[15m])) > 0.02
+          for: 30m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Webmail requests keep naming another account or sending as another address; a client is being probed or has a bug.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webmail-proxy.md

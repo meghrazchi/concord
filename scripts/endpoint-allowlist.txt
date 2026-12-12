@@ -4,3 +4,4 @@
 # <reason>. An entry the environment no longer needs (nothing names it, or
 # the Service is rendered now) fails the check, so the list only shrinks.
 dev mailpit.concord-data dev's mail sink (CONCORD_RELAY_ADDR); the Mailpit chart is not in deploy/gitops yet, so dev deliveries are deferred until it is
+dev kumomta.concord-mail the core's default CONCORD_KUMOMTA_URL; dev delivers through the Mailpit relay (CONCORD_TRANSPORT_DRIVER=smtp), so nothing calls it

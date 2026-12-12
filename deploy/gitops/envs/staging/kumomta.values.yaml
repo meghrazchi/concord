@@ -1,0 +1,8 @@
+# KumoMTA in staging: one mail node (mx1) holding the one warming address
+# for seed mailboxes (deploy/infra/envs/staging), so one pod. The egress
+# sources are generated into kumomta-egress.values.yaml.
+replicaCount: 1
+# The spool's local-disk class. No provisioner for it is declared in
+# deploy/gitops/platform yet (docs/DEPLOYMENT.md section 7).
+persistence:
+  storageClassName: local-path

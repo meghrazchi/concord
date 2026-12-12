@@ -42,6 +42,24 @@ network:
   loadBalancers:
     ingress: ""
     submission: ""
+  # The cluster's Service CIDR (Talos default 10.96.0.0/12; deploy/infra does
+  # not change it) and the address pinned for the Unbound Service inside it.
+  # KumoMTA runs with hostNetwork and takes a resolver address rather than a
+  # name, so the one address is set here and derived into Unbound's Service
+  # (service.clusterIP), the core's CONCORD_RESOLVER_SERVER and KumoMTA's
+  # KUMO_RESOLVER_SERVERS. scripts/helm-lint.sh checks it is inside the CIDR.
+  serviceCIDR: ""
+  resolverClusterIP: ""
+
+# The mail pool (Stalwart, docs/INBOX.md). The trust domain names the
+# identity of Stalwart's relay client certificate, a SPIFFE ID
+# (spiffe://<trustDomain>/ns/<namespace>/sa/stalwart) that concord-smtp's
+# relay allow-list and the certificate both take from here, so they cannot
+# disagree. It is not the mesh's trust domain: the identity is issued by
+# the internal CA, never by Istio.
+mail:
+  trustDomain: concord.internal
+  namespace: concord-mail
 
 # OAuth 2.1 for MCP clients. Turning it on sets, from the hosts above, the
 # three settings that must agree: the core's CONCORD_OAUTH_RESOURCES
@@ -171,6 +189,21 @@ platform:
     repoURL: https://cloudnative-pg.github.io/charts
     chart: cluster
     version: 0.9.0
+  # Stalwart's PostgreSQL (docs/INBOX.md), a CloudNativePG cluster of its
+  # own, and the Barman Cloud plugin that archives its WAL and base backups
+  # to the off-site bucket. Enable them with stalwart.
+  stalwart-db:
+    wave: -30
+    namespace: concord-data
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: cluster
+    version: 0.9.0
+  plugin-barman-cloud:
+    wave: -34
+    namespace: concord-data
+    repoURL: https://cloudnative-pg.github.io/charts
+    chart: plugin-barman-cloud
+    version: 0.9.0
   nats:
     wave: -30
     namespace: concord-data
@@ -257,6 +290,13 @@ manifests:
     namespace: platform
     path: deploy/policies
     exclude: "tests/*"
+  # Cosign signature verification of Concord images. Enabled in staging and
+  # prod only; dev runs locally built, unsigned images. Its own directory so
+  # the plain-manifest source above, which does not recurse, never applies it.
+  concord-image-signatures:
+    wave: -30
+    namespace: platform
+    path: deploy/policies/signed-images
   # deploy/observability (rules, probes, scrape, collector configs) with the
   # environment's probe targets, built by kustomize.
   concord-observability:
@@ -297,6 +337,31 @@ concord:
   # with Stalwart: without it the reconciler only reports errors.
   concord-inbox:
     wave: 1
+  # The validating DNSSEC resolver (docs/DNS.md section 9): the core's DNS
+  # checks and DNSBL watchdog, and KumoMTA's MX and TLSA lookups. Cluster
+  # internal, in the platform namespace; it follows concord-platform and
+  # precedes the services that query it.
+  unbound:
+    wave: -29
+    namespace: platform
+    project: platform
+  # KumoMTA on the mail pool (hostNetwork), the outbound engine of the send
+  # path (docs/DELIVERABILITY.md section 4). Enabling it needs concord-core
+  # (the injector), concord-worker (the log hook) and unbound (its resolver),
+  # and the namespace concord-mail from concord-platform (derived here).
+  kumomta:
+    wave: 2
+    namespace: concord-mail
+    project: platform
+  # Stalwart on the mail pool (hostNetwork). Enabling it needs concord-inbox,
+  # concord-smtp, concord-core, stalwart-db and plugin-barman-cloud (the
+  # app-of-apps refuses otherwise) and turns on concord-smtp's mailbox relay
+  # for its client certificate and the core's relay token. It follows the
+  # databases and the services it calls; the hook it posts to is concord-inbox.
+  stalwart:
+    wave: 2
+    namespace: concord-mail
+    project: platform
 
 # Per environment: which entries above are on (name: true), so a new
 # component is never deployed to an environment by accident.
@@ -313,3 +378,8 @@ valueFiles:
   concord-mcp: [concord-mcp.values.yaml]
   clamav: [clamav.values.yaml]
   concord-inbox: [concord-inbox.values.yaml]
+  stalwart: [stalwart.values.yaml]
+  unbound: [unbound.values.yaml]
+  # The egress sources of each mail node are generated from the inventory
+  # (internal/core/app/kumomta_egress_files_test.go keeps them equal).
+  kumomta: [kumomta.values.yaml, kumomta-egress.values.yaml]

@@ -1,11 +1,31 @@
 {{- /* The Mail Core: workload (Rollout), Service, ServiceAccount, PDB, HPA,
      NetworkPolicy and ExternalSecrets, from the concord-lib templates. */}}
 {{- $ctx := dict "root" . "w" .Values "name" .Chart.Name "component" "" }}
+{{- $extraEnv := list }}
+{{- $extraVolumes := list }}
+{{- $extraMounts := list }}
 {{- if .Values.egressInventory }}
-{{- $_ := set $ctx "extraEnv" (include "concord-core.egressEnv" .) }}
-{{- $_ := set $ctx "extraVolumes" (include "concord-core.egressVolume" .) }}
-{{- $_ := set $ctx "extraVolumeMounts" (include "concord-core.egressMount" .) }}
+{{- $extraEnv = append $extraEnv (include "concord-core.egressEnv" .) }}
+{{- $extraVolumes = append $extraVolumes (include "concord-core.egressVolume" .) }}
+{{- $extraMounts = append $extraMounts (include "concord-core.egressMount" .) }}
 {{- /* Roll the pods when the inventory changes; they sync it at start. */}}
 {{- $_ := set $ctx "podAnnotations" (toJson (dict "checksum/egress-inventory" (toJson .Values.egressInventory | sha256sum))) }}
 {{- end }}
+{{- if eq (toString (.Values.env.CONCORD_KEYS_DRIVER | default "")) "transit" }}
+{{- /* The pods do not mount the default service account token
+     (automountServiceAccountToken is false); the transit key manager logs in
+     to OpenBao with a token projected for the openbao audience only. */}}
+{{- $extraVolumes = append $extraVolumes (include "concord-core.openbaoTokenVolume" .) }}
+{{- $extraMounts = append $extraMounts (include "concord-core.openbaoTokenMount" .) }}
+{{- end }}
+{{- if eq (toString (.Values.env.CONCORD_WORKLOAD_IDENTITY | default "")) "enforce" }}
+{{- /* The core verifies the adapters' projected tokens against the cluster's
+     signing keys, which it reads from the API server. */}}
+{{- $extraEnv = append $extraEnv (include "concord-core.workloadIdentityEnv" .) }}
+{{- $extraVolumes = append $extraVolumes (include "concord-core.kubeAPIVolume" .) }}
+{{- $extraMounts = append $extraMounts (include "concord-core.kubeAPIMount" .) }}
+{{- end }}
+{{- if $extraEnv }}{{ $_ := set $ctx "extraEnv" (join "\n" $extraEnv) }}{{ end }}
+{{- if $extraVolumes }}{{ $_ := set $ctx "extraVolumes" (join "\n" $extraVolumes) }}{{ end }}
+{{- if $extraMounts }}{{ $_ := set $ctx "extraVolumeMounts" (join "\n" $extraMounts) }}{{ end }}
 {{ include "concord-lib.component" $ctx }}

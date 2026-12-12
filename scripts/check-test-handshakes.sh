@@ -16,6 +16,9 @@
 # Usage: scripts/check-test-handshakes.sh [root]
 set -euo pipefail
 root="${1:-$(git rev-parse --show-toplevel)}"
+# Search from inside the root: the exclusions below then match only paths
+# under it, never the root itself (a worktree lives in .claude/worktrees/).
+cd "$root"
 status=0
 while IFS= read -r -d '' f; do
   awk -v file="$f" '
@@ -26,5 +29,5 @@ while IFS= read -r -d '' f; do
     insel && /^[[:space:]]*default:/ { if (send) { printf "%s:%d: non-blocking send in a test (the value is dropped when nobody is ready for it)\n", file, send; bad = 1 } insel = 0; next }
     insel && /^[[:space:]]*\}[[:space:]]*$/ { insel = 0 }
     END { exit bad }' "$f" || status=1
-done < <(find "$root" -name '*_test.go' -not -path '*/vendor/*' -not -path '*/node_modules/*' -not -path '*/.build/*' -print0)
+done < <(find . -name '*_test.go' -not -path '*/vendor/*' -not -path '*/node_modules/*' -not -path '*/.build/*' -not -path '*/.claude/worktrees/*' -print0)
 exit "$status"

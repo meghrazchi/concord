@@ -94,6 +94,12 @@ func TestConfigValidation(t *testing.T) {
 			},
 			"CONCORD_SEARCH_INDEX_KEY",
 		},
+		"search keys for the reconciler": {
+			map[string]string{
+				"CONCORD_INBOX_ROLE": "reconcile", "CONCORD_SEARCH_DRIVER": "meilisearch", "CONCORD_SEARCH_URL": "http://meilisearch:7700",
+			},
+			"CONCORD_SEARCH_INDEX_KEY",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -138,11 +144,37 @@ func TestConfigRoleRequiresOnlyItsSettings(t *testing.T) {
 
 	reconcileOnly := without(inbox.RoleReconcile, "CONCORD_INBOX_HOOK_SECRET", "CONCORD_CLAMD_ADDR")
 	reconcileOnly["CONCORD_INBOX_REPORT_DOMAINS"] = "concord.example"
-	reconcileOnly["CONCORD_INBOX_ATTACHMENTS"] = "s3"
 	cfg, err = load(reconcileOnly)
 	require.NoError(t, err)
 	assert.False(t, cfg.Hooks())
 	assert.True(t, cfg.Reconciles())
+
+	// The reconciler deletes a purged organization's attachments and exports,
+	// so when it is told they are in s3 it needs the buckets.
+	for name, env := range map[string]map[string]string{
+		"attachments": {"CONCORD_INBOX_ATTACHMENTS": "s3"},
+		"exports":     {"CONCORD_INBOX_EXPORTS": "s3"},
+	} {
+		withStore := without(inbox.RoleReconcile)
+		for k, v := range env {
+			withStore[k] = v
+		}
+		_, err = load(withStore)
+		require.ErrorContains(t, err, "BUCKET", name)
+	}
+	withBuckets := without(inbox.RoleReconcile)
+	withBuckets["CONCORD_INBOX_ATTACHMENTS"], withBuckets["CONCORD_INBOX_S3_BUCKET"] = "s3", "inbound"
+	withBuckets["CONCORD_INBOX_EXPORTS"], withBuckets["CONCORD_INBOX_EXPORT_S3_BUCKET"] = "s3", "exports"
+	_, err = load(withBuckets)
+	require.NoError(t, err)
+	withBuckets["CONCORD_INBOX_S3_ENDPOINT"] = "not a url"
+	_, err = load(withBuckets)
+	require.ErrorContains(t, err, "CONCORD_INBOX_S3_ENDPOINT")
+	withBuckets["CONCORD_INBOX_S3_ENDPOINT"] = ""
+	withBuckets["CONCORD_INBOX_ATTACHMENTS"], withBuckets["CONCORD_INBOX_EXPORTS"] = "ftp", "ftp"
+	_, err = load(withBuckets)
+	require.ErrorContains(t, err, "CONCORD_INBOX_ATTACHMENTS")
+	require.ErrorContains(t, err, "CONCORD_INBOX_EXPORTS")
 
 	_, err = load(without(inbox.RoleHook, "CONCORD_INBOX_HOOK_SECRET"))
 	require.ErrorContains(t, err, "CONCORD_INBOX_HOOK_SECRET")
@@ -179,4 +211,93 @@ func TestConfigS3Attachments(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"concord.example", "dmarc.concord.example"}, cfg.ReportDomains)
 	assert.True(t, cfg.S3PathStyle)
+}
+
+func lifecycleEnv(extra map[string]string) map[string]string {
+	env := minimalEnv(map[string]string{
+		"CONCORD_INBOX_ROLE": inbox.RoleReconcile, "CONCORD_INBOX_LIFECYCLE": "true",
+		"CONCORD_STALWART_MASTER_USER": "concord-lifecycle", "CONCORD_STALWART_MASTER_SECRET": "master-secret-value",
+	})
+	for key, value := range extra {
+		env[key] = value
+	}
+	return env
+}
+
+func TestConfigLifecycleIsOffByDefault(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(minimalEnv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.Lifecycle)
+	assert.Equal(t, "none", cfg.Exports)
+	assert.Equal(t, 10*time.Minute, cfg.LifecycleInterval)
+}
+
+func TestConfigLifecycleValidation(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"valid with no export store": {env: nil},
+		"valid with an s3 export store": {env: map[string]string{
+			"CONCORD_INBOX_EXPORTS": "s3", "CONCORD_INBOX_EXPORT_S3_BUCKET": "exports",
+			"CONCORD_INBOX_S3_ENDPOINT": "https://files.concord.example",
+		}},
+		"master user missing":          {env: map[string]string{"CONCORD_STALWART_MASTER_USER": ""}, want: "STALWART_MASTER_USER"},
+		"master secret missing":        {env: map[string]string{"CONCORD_STALWART_MASTER_SECRET": ""}, want: "STALWART_MASTER_USER"},
+		"unknown export store":         {env: map[string]string{"CONCORD_INBOX_EXPORTS": "ftp"}, want: "CONCORD_INBOX_EXPORTS"},
+		"s3 export store needs bucket": {env: map[string]string{"CONCORD_INBOX_EXPORTS": "s3"}, want: "CONCORD_INBOX_EXPORT_S3_BUCKET"},
+		"s3 endpoint must be a URL": {env: map[string]string{
+			"CONCORD_INBOX_EXPORTS": "s3", "CONCORD_INBOX_EXPORT_S3_BUCKET": "exports", "CONCORD_INBOX_S3_ENDPOINT": "files",
+		}, want: "CONCORD_INBOX_S3_ENDPOINT"},
+		"prod refuses a cluster-internal export endpoint": {env: map[string]string{
+			"CONCORD_ENV": "prod", "CONCORD_INBOX_EXPORTS": "s3", "CONCORD_INBOX_EXPORT_S3_BUCKET": "exports",
+			"CONCORD_INBOX_S3_ENDPOINT": "http://seaweedfs:8333",
+		}, want: "reachable from the internet"},
+		"batch size too large":   {env: map[string]string{"CONCORD_INBOX_LIFECYCLE_BATCH_SIZE": "5000"}, want: "CONCORD_INBOX_LIFECYCLE_BATCH_SIZE"},
+		"interval too short":     {env: map[string]string{"CONCORD_INBOX_LIFECYCLE_INTERVAL": "1s"}, want: "CONCORD_INBOX_LIFECYCLE_INTERVAL"},
+		"export limit too small": {env: map[string]string{"CONCORD_INBOX_EXPORT_MAX_BYTES": "10"}, want: "CONCORD_INBOX_EXPORT_MAX_BYTES"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := load(lifecycleEnv(tc.env))
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "master-secret-value")
+		})
+	}
+}
+
+func TestConfigSharedMailboxes(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(minimalEnv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.SharedMailboxes, "off by default")
+	assert.Equal(t, time.Hour, cfg.ShareRefresh)
+
+	on := map[string]string{"CONCORD_INBOX_ROLE": inbox.RoleReconcile, "CONCORD_INBOX_SHARED_MAILBOXES": "true"}
+	_, err = load(minimalEnv(on))
+	require.ErrorContains(t, err, "STALWART_MASTER_USER", "it logs in as each shared mailbox through the master user")
+
+	on["CONCORD_STALWART_MASTER_USER"], on["CONCORD_STALWART_MASTER_SECRET"] = "concord-shares", "master-secret-value"
+	cfg, err = load(minimalEnv(on))
+	require.NoError(t, err)
+	assert.True(t, cfg.SharedMailboxes)
+
+	on["CONCORD_INBOX_SHARE_REFRESH"] = "1s"
+	_, err = load(minimalEnv(on))
+	require.ErrorContains(t, err, "CONCORD_INBOX_SHARE_REFRESH")
+}
+
+func TestConfigLifecycleIgnoredWithoutTheReconcileRole(t *testing.T) {
+	t.Parallel()
+	_, err := load(minimalEnv(map[string]string{
+		"CONCORD_INBOX_ROLE": inbox.RoleHook, "CONCORD_INBOX_LIFECYCLE": "true",
+	}))
+	require.NoError(t, err)
 }

@@ -58,6 +58,10 @@
       "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "maxLength": 64, "description": "Tag of 1-64 characters [A-Za-z0-9_.-]."},
       "description": "Tags for analytics and webhooks."
     },
+    "tracking": {
+      "type": "boolean",
+      "description": "Click and open tracking for this message. Omit to follow the stream default (transactional mail is not tracked). true is refused unless the domain turned tracking on (see domains.get); false never tracks it."
+    },
     "idempotency_key": {
       "type": "string",
       "minLength": 1,

@@ -1,11 +1,11 @@
 -- name: CreateMessage :exec
 INSERT INTO messages (
     id, org_id, domain_id, credential_id, stream, source, idempotency_key, from_address,
-    subject_sha256, tags, size_bytes, blob_key, created_at)
+    subject_sha256, tags, size_bytes, blob_key, tracking, created_at)
 VALUES (
     @id, @org_id, sqlc.narg('domain_id'), sqlc.narg('credential_id'), @stream, sqlc.narg('source'),
     sqlc.narg('idempotency_key'), @from_address, @subject_sha256, @tags, @size_bytes, sqlc.narg('blob_key'),
-    @created_at);
+    sqlc.narg('tracking'), @created_at);
 
 -- name: InsertRecipient :batchexec
 INSERT INTO message_recipients (org_id, message_id, position, email, recipient_type, status, last_smtp_code, last_event_at)
@@ -13,7 +13,7 @@ VALUES (@org_id, @message_id, @position, @email, @recipient_type, @status, sqlc.
 
 -- name: GetMessage :one
 SELECT id, org_id, domain_id, credential_id, stream, source, idempotency_key, from_address,
-       subject_sha256, tags, size_bytes, blob_key, created_at, body_purged_at
+       subject_sha256, tags, size_bytes, blob_key, created_at, body_purged_at, tracking
 FROM messages
 WHERE org_id = @org_id AND id = @id;
 

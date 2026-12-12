@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,6 +87,41 @@ func s3Error(w http.ResponseWriter, r *http.Request, status int, code string) {
 	}
 }
 
+// listObjects answers ListObjectsV2: keys under the prefix in order, at most
+// listPageSize per page, resumed after the continuation token (the last key
+// of the previous page).
+func (f *fakeS3) listObjects(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	prefix, after := query.Get("prefix"), query.Get("continuation-token")
+	var matching []string
+	for _, key := range f.keys() {
+		if strings.HasPrefix(key, prefix) && key > after {
+			matching = append(matching, key)
+		}
+	}
+	slices.Sort(matching)
+	truncated := len(matching) > listPageSize
+	if truncated {
+		matching = matching[:listPageSize]
+	}
+	var body strings.Builder
+	body.WriteString("<ListBucketResult><Name>" + f.bucket + "</Name>")
+	fmt.Fprintf(&body, "<KeyCount>%d</KeyCount><IsTruncated>%t</IsTruncated>", len(matching), truncated)
+	if truncated {
+		body.WriteString("<NextContinuationToken>" + matching[len(matching)-1] + "</NextContinuationToken>")
+	}
+	for _, key := range matching {
+		body.WriteString("<Contents><Key>" + key + "</Key></Contents>")
+	}
+	body.WriteString("</ListBucketResult>")
+	w.Header().Set("Content-Type", "application/xml")
+	_, _ = io.WriteString(w, body.String())
+}
+
+// listPageSize is the keys the fake lists per page, small enough for a test
+// to need several pages.
+const listPageSize = 2
+
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
@@ -106,6 +142,10 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if key == "" {
 		if r.Method == http.MethodHead {
 			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2" {
+			f.listObjects(w, r)
 			return
 		}
 		s3Error(w, r, http.StatusNotImplemented, "NotImplemented")

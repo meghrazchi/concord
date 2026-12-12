@@ -80,10 +80,14 @@ func (f *fakeCore) setFail(err error) {
 
 func (f *fakeCore) page() *corev1.PageResponse { return &corev1.PageResponse{NextPageToken: f.next} }
 
+// testBIMINotice is the BIMI notice the fake core puts on every plan.
+const testBIMINotice = "BIMI is withheld from the plan: DMARC is not enforced."
+
 func testDomain() *corev1.Domain {
 	return &corev1.Domain{
 		Id: "dom_1", Name: "example.com", Status: corev1.DomainStatus_DOMAIN_STATUS_DEGRADED_DNS,
-		CreateTime: timestamppb.New(fixedTime),
+		DkimMode: corev1.DKIMMode_DKIM_MODE_DELEGATED, CreateTime: timestamppb.New(fixedTime),
+		BimiLogoUrl: "https://brand.example.com/logo.svg",
 	}
 }
 
@@ -171,7 +175,7 @@ func (f *fakeCore) GetDNSPlan(_ context.Context, r *connect.Request[corev1.GetDN
 	if err := f.record("GetDNSPlan", r.Header(), r.Msg); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&corev1.GetDNSPlanResponse{Domain: testDomain(), Records: []*corev1.DNSRecord{testRecord()}}), nil
+	return connect.NewResponse(&corev1.GetDNSPlanResponse{Domain: testDomain(), Records: []*corev1.DNSRecord{testRecord()}, BimiNotice: testBIMINotice}), nil
 }
 
 func (f *fakeCore) VerifyDomain(_ context.Context, r *connect.Request[corev1.VerifyDomainRequest]) (*connect.Response[corev1.VerifyDomainResponse], error) {

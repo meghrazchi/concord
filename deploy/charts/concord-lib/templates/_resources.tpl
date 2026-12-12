@@ -240,8 +240,14 @@ spec:
       {{- with $ports }}
       ports:
         {{- range . }}
+        {{- /* A bare number is a TCP port; {port, protocol} names another one (DNS is UDP). */}}
+        {{- if kindIs "map" . }}
+        - port: {{ .port }}
+          protocol: {{ .protocol | default "TCP" }}
+        {{- else }}
         - port: {{ . }}
           protocol: TCP
+        {{- end }}
         {{- end }}
       {{- end }}
     {{- end }}

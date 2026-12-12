@@ -9,6 +9,10 @@
 SHELL        := /usr/bin/env bash -euo pipefail
 FUZZTIME     ?= 30s
 TIMEOUT      ?= 120s
+# make dev must see every service ready within this long after the stack
+# starts (image builds and pulls come first and are excluded); see
+# docs/DEVELOPMENT.md.
+DEV_READY_TIMEOUT ?= 60s
 ENV          ?= dev
 VERSION      ?= $(shell git describe --tags --always --dirty)
 COMPOSE      := docker compose -f deploy/compose/compose.yaml $(if $(KUMO),-f deploy/compose/compose.kumomta.yaml,)
@@ -80,6 +84,7 @@ else
 	@echo ">> squawk: no migrations yet, skipping"
 endif
 	$(ACTIONLINT)
+	git ls-files -z '*.sh' | xargs -0 ./scripts/hooks/tool.sh shellcheck --severity=warning
 	$(MARKDOWNLINT) "**/*.md"
 	./scripts/check-observability.sh
 
@@ -95,6 +100,10 @@ test:
 ## test-integration: testcontainers-based integration tests
 test-integration:
 	go test -tags=integration -race -count=1 -p 4 -covermode=atomic -coverpkg=./... -coverprofile=integration.cov ./...
+
+## mcp-conformance: concord-mcp against the official Go SDK client (reference client), no Docker
+mcp-conformance:
+	go test -tags=conformance -race -count=1 ./cmd/mcp/...
 
 ## fuzz: run every Fuzz* target for FUZZTIME, or split FUZZ_BUDGET across them
 fuzz:
@@ -118,7 +127,8 @@ images-local:
 	$(KO) build --bare=false --preserve-import-paths --platform=linux/$(shell go env GOARCH) ./cmd/*
 
 ## dev: start the local stack with live services (KUMO=1 delivers through KumoMTA)
-dev: images-local compose-up compose-wait
+dev: images-local compose-up
+	$(MAKE) --no-print-directory compose-wait TIMEOUT=$(DEV_READY_TIMEOUT)
 
 ## compose-certs: self-signed dev certificate for concord-smtp
 compose-certs:
@@ -139,10 +149,13 @@ compose-down:
 # The compose stack's published ports and its public development seed key
 # (deploy/compose/compose.yaml); a variable set in the environment wins.
 COMPOSE_TARGET := CONCORD_E2E_API_URL=$${CONCORD_E2E_API_URL:-http://127.0.0.1:8080} \
+	CONCORD_E2E_CORE_URL=$${CONCORD_E2E_CORE_URL:-http://127.0.0.1:8082} \
+	CONCORD_E2E_CORE_METRICS_URL=$${CONCORD_E2E_CORE_METRICS_URL:-http://127.0.0.1:9090/metrics} \
 	CONCORD_E2E_MCP_URL=$${CONCORD_E2E_MCP_URL:-http://127.0.0.1:8081/mcp} \
 	CONCORD_E2E_SMTP_ADDR=$${CONCORD_E2E_SMTP_ADDR:-127.0.0.1:5870} \
 	CONCORD_E2E_MAILPIT_URL=$${CONCORD_E2E_MAILPIT_URL:-http://127.0.0.1:8025} \
 	CONCORD_E2E_DOMAIN=$${CONCORD_E2E_DOMAIN:-example.test} \
+	CONCORD_E2E_DATABASE_URL=$${CONCORD_E2E_DATABASE_URL:-postgres://postgres:postgres_dev_only@127.0.0.1:$${CONCORD_PG_PORT:-5432}/concord?sslmode=disable} \
 	CONCORD_E2E_KEY=$${CONCORD_E2E_KEY:-concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa} # gitleaks:allow
 
 ## e2e: end-to-end suite against the compose stack (make compose-up compose-wait first)
@@ -153,9 +166,17 @@ e2e:
 load-smoke:
 	$(COMPOSE_TARGET) k6 run test/load/smoke.js
 
-## load: longer k6 run against the compose stack
+## load: longer k6 run of the send path against the compose stack
 load:
 	$(COMPOSE_TARGET) k6 run test/load/full.js
+
+## load-lib-test: node unit test of the k6 helpers that parse the core's /metrics (no k6, no stack)
+load-lib-test:
+	node --test test/load/metrics.test.js
+
+## load-authenticate: k6 run of the core's Authenticate RPC (p99 < 2 ms) against the compose stack
+load-authenticate:
+	$(COMPOSE_TARGET) k6 run test/load/authenticate.js
 
 ## helm-check: lint, render and validate every chart and environment (kubeconform, kyverno)
 helm-check:
@@ -204,6 +225,6 @@ dns-check:
 dns-audit:
 	go run ./cmd/concordctl deliverability audit-dns --zone concord.example
 
-.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration fuzz cover mutation images-local dev \
-	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load helm-check env-wiring policy-test verify-images \
+.PHONY: help setup hooks preflight e2e-local generate observability observability-check lint fmt test test-integration mcp-conformance fuzz cover mutation images-local dev \
+	compose-certs compose-up compose-wait compose-logs compose-down e2e load-smoke load load-authenticate load-lib-test helm-check env-wiring policy-test verify-images \
 	gitops-bump gitops-pr argocd-wait smoke deliverability-gate launch-check infra-check dns-check dns-audit

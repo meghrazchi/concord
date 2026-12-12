@@ -121,6 +121,99 @@ func (c *Client) GetDomain(ctx context.Context, id string) (*Domain, error) {
 	return &out, nil
 }
 
+// SetDomainPaused pauses (true) or resumes (false) sending from a domain
+// (PATCH /v1/domains/{id}). Pausing stops sending and the scheduled DNS
+// checks and keeps everything else; resuming sets the domain pending and
+// checks it at once, so it is active again when its records are still
+// published. Both are idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainPaused(ctx context.Context, domainID string, paused bool) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		Paused bool `json:"paused"`
+	}{paused}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetDomainDKIMMode switches where a domain's DKIM keys are published
+// (PATCH /v1/domains/{id}): DKIMModeDelegated replaces each DKIM TXT record
+// of the DNS plan with a CNAME into Concord's _dk zone, so a key rotation
+// needs no change in your DNS; DKIMModeDirect goes back to TXT records. The
+// plan changes at once: publish the new records and verify the domain.
+// Idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainDKIMMode(ctx context.Context, domainID, mode string) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		DKIMMode string `json:"dkim_mode"`
+	}{mode}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetDomainTracking turns click and open tracking on or off for a domain
+// (PATCH /v1/domains/{id}). Tracking is off by default. Turning it on fails
+// with ErrTrackingNotReady until the links.<domain> CNAME of the DNS plan is
+// published and verified and Concord has installed the certificate for that
+// host (Domain.TrackingCertificateReady); turning it off always works.
+// Idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainTracking(ctx context.Context, domainID string, enabled bool) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		TrackingEnabled bool `json:"tracking_enabled"`
+	}{enabled}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetDomainBIMI sets the BIMI logo URL (SVG Tiny PS) and the optional
+// VMC or CMC certificate URL of a domain (PATCH /v1/domains/{id}); an empty
+// string removes a setting, and removing the logo removes the certificate.
+// Both must be https URLs on a public host name (otherwise 400
+// INVALID_ARGUMENT). Concord does not fetch them. The DNS plan carries the
+// default._bimi.<domain> record only once DMARC is enforced
+// (p=quarantine or p=reject at pct=100); DNSPlan.BIMINotice says why
+// otherwise. Idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainBIMI(ctx context.Context, domainID, logoURL, certificateURL string) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		LogoURL        string `json:"bimi_logo_url"`
+		CertificateURL string `json:"bimi_certificate_url"`
+	}{logoURL, certificateURL}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteDomain deletes a domain and revokes the keys bound to it
+// (DELETE /v1/domains/{id}). It fails with ErrDomainInUse while the domain
+// has mailboxes, aliases or inbound routes. The records published in your DNS
+// zone stay there. Requires the dns:write scope.
+func (c *Client) DeleteDomain(ctx context.Context, domainID string) error {
+	if err := requireID("domain id", domainID); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, "/v1/domains/"+esc(domainID), nil, nil, nil, nil)
+}
+
 // DNSPlan returns the records to publish for a domain.
 func (c *Client) DNSPlan(ctx context.Context, domainID string) (*DNSPlan, error) {
 	if err := requireID("domain id", domainID); err != nil {

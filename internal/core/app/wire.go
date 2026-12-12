@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/meghrazchi/concord/internal/core/audit"
+	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
@@ -25,6 +26,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/message"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/oauth"
+	"github.com/meghrazchi/concord/internal/core/organization"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/policy"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -34,6 +36,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/tracking"
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
@@ -106,6 +109,9 @@ type Core struct {
 	// OAuth is the OAuth authorization server; nil when OAuth is off.
 	// Start runs its purge job.
 	OAuth *oauth.Service
+	// OrgPurger removes organizations after their deletion grace period; nil
+	// when CONCORD_ORG_PURGE is off. Start runs it.
+	OrgPurger *organization.Purger
 }
 
 // Wire builds the use cases over d and mounts the RPC services. It never
@@ -128,13 +134,14 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}
 	rec := auditSvc.Recorder()
 	creds, err := credential.New(credential.Deps{
-		Credentials: stores.Credentials, Domains: stores.Domains, Idempotency: stores.Idempotency,
+		Credentials: stores.Credentials, Organizations: stores.Organizations, Domains: stores.Domains, Idempotency: stores.Idempotency,
 		Tx: drivers.Tx, Keys: drivers.Keys, IDs: ids, Clock: clk, Audit: rec, Logger: log,
+		Invalidations: drivers.Invalidations, Meter: drivers.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: credentials: %w", err)
 	}
-	doms, sups, tokens, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents)
+	doms, sups, tokens, certs, err := buildDomains(cfg, drivers, ids, clk, rec, log, domainEvents, creds)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +165,11 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	notify, deliverer, err := core.addRelay(cfg, drivers, ids, clk, log, unsubHeaders)
+	rewriter, trackingSvc, err := buildTracking(cfg, drivers, ids, clk, log)
+	if err != nil {
+		return nil, err
+	}
+	notify, deliverer, err := core.addRelay(cfg, drivers, ids, clk, log, unsubHeaders, rewriter)
 	if err != nil {
 		return nil, err
 	}
@@ -183,13 +194,12 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
-	if err := core.addInbound(cfg, drivers, &services, msgs, tokens, hosts, ids, clk, rec, log); err != nil {
+	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{
+		msgs: msgs, tokens: tokens, hosts: hosts, limiter: limiter, creds: creds, ids: ids, clk: clk, rec: rec, log: log,
+	}); err != nil {
 		return nil, err
 	}
-	if err := core.addConsoleServices(cfg, drivers, &services, msgs, limiter, ids, clk, rec, log); err != nil {
-		return nil, err
-	}
-	if err := addEdgeService(cfg, &services, drivers, doms, unsubCodec, ids, clk, rec, log); err != nil {
+	if err := addEdgeService(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -200,6 +210,31 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Tx: drivers.Tx, IDs: ids, Clock: clk, Issuer: creds, Provisioner: doms, Audit: rec,
 	}
 	return core, nil
+}
+
+// accountDeps are the collaborators the inbound, console and organization
+// services share.
+type accountDeps struct {
+	msgs    *message.Service
+	tokens  *feedback.Tokens
+	hosts   ports.HostResolver
+	limiter ports.RateLimiter
+	creds   *credential.Service
+	ids     ports.IDGenerator
+	clk     clock.Clock
+	rec     *audit.Recorder
+	log     *slog.Logger
+}
+
+// addAccountServices mounts the inbound, console and organization services.
+func (c *Core) addAccountServices(cfg Config, d Drivers, services *rpc.Services, deps accountDeps) error {
+	if err := c.addInbound(cfg, d, services, deps.msgs, deps.tokens, deps.hosts, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+		return err
+	}
+	if err := c.addConsoleServices(cfg, d, services, deps.msgs, deps.limiter, deps.ids, deps.clk, deps.rec, deps.log); err != nil {
+		return err
+	}
+	return c.addOrganization(cfg, d, services, deps.creds, deps.clk, deps.rec, deps.log)
 }
 
 // addConsoleServices serves the console-only IdentityService and, when
@@ -371,13 +406,13 @@ func mountServices(cfg Config, services rpc.Services, deliverer *delivery.Dispat
 // each entry to JetStream (falling back to retries while NATS cannot
 // acknowledge) and concord-worker delivers it through DeliveryService.
 func (c *Core) addRelay(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
-	unsub *unsubscribe.Headers,
+	unsub *unsubscribe.Headers, rewriter *tracking.Rewriter,
 ) (func(), *delivery.Dispatcher, error) {
 	var wakers []func()
 	var deliverer *delivery.Dispatcher
 	if cfg.DispatchDriver == dispatchInline || cfg.DispatchDriver == dispatchnats.Name {
 		var err error
-		if deliverer, err = buildDelivery(cfg, drivers, ids, clk, log, unsub); err != nil {
+		if deliverer, err = buildDelivery(cfg, drivers, ids, clk, log, unsub, rewriter); err != nil {
 			return nil, nil, err
 		}
 		var target ports.Dispatcher = deliverer
@@ -491,7 +526,7 @@ func buildWebhooks(cfg Config, drivers Drivers, hosts ports.HostResolver, ids po
 // dispatch: it DKIM-signs each message and hands it to the transport
 // (SMTP to CONCORD_RELAY_ADDR, or KumoMTA's injection API).
 func buildDelivery(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
-	unsub *unsubscribe.Headers,
+	unsub *unsubscribe.Headers, rewriter *tracking.Rewriter,
 ) (*delivery.Dispatcher, error) {
 	if drivers.Keys == nil {
 		return nil, fmt.Errorf("CONCORD_DISPATCH_DRIVER=%s: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)", cfg.DispatchDriver)
@@ -506,7 +541,7 @@ func buildDelivery(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock
 		Organizations: s.Organizations,
 		Blobs:         drivers.Blobs, Signer: dkim.NewSigner(s.Domains, drivers.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
-		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Meter: drivers.Meter,
+		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Tracking: rewriter, Meter: drivers.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: delivery: %w", err)
@@ -604,6 +639,9 @@ type loop struct {
 // loops lists the background loops that are wired, in start order.
 func (c *Core) loops() []loop {
 	var wired []loop
+	if c.Credentials != nil {
+		wired = append(wired, loop{"credential invalidation", c.Credentials.RunInvalidation})
+	}
 	if c.queue != nil {
 		wired = append(wired, loop{"queue provisioning", c.queue.Run})
 	}
@@ -629,10 +667,13 @@ func (c *Core) loops() []loop {
 		wired = append(wired, loop{"reputation", c.runReputation})
 	}
 	if c.OAuth != nil {
-		wired = append(wired, loop{"oauth purge", c.OAuth.Run})
+		wired = append(wired, loop{"oauth invalidation", c.OAuth.RunInvalidation}, loop{"oauth purge", c.OAuth.Run})
 	}
 	if c.FeedbackPurger != nil {
 		wired = append(wired, loop{"feedback purge", c.FeedbackPurger.Run})
+	}
+	if c.OrgPurger != nil {
+		wired = append(wired, loop{"organization purge", c.OrgPurger.Run})
 	}
 	if c.Watchdog != nil {
 		wired = append(wired, loop{"dnsbl watchdog", c.Watchdog.Run})
@@ -685,36 +726,52 @@ func (c *Core) Bootstrap(ctx context.Context, in tenancy.BootstrapInput) (tenanc
 // domain's own report addresses when CONCORD_REPORT_TOKEN_SECRETS is set)
 // and the suppression service. tokens is nil without secrets.
 func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.Clock, rec *audit.Recorder, log *slog.Logger,
-	events ports.DomainEvents,
-) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, err error) {
+	events ports.DomainEvents, creds domain.CredentialInvalidator,
+) (doms *domain.Service, sups *suppression.Service, tokens *feedback.Tokens, certs *certificate.Service, err error) {
 	if tokens, err = cfg.reportTokens(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	domCfg := domain.Config{
 		SPFInclude: cfg.DNSSPFInclude, ReturnPathHost: cfg.DNSReturnPathHost, DMARCRUA: cfg.DNSDMARCRUA,
 		TLSRPTRUA: cfg.DNSTLSRPTRUA, MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
 		AutoconfigHost: strings.TrimSpace(cfg.DNSAutoconfigHost), IMAPHost: strings.TrimSpace(cfg.DNSIMAPHost),
 		POP3Host: strings.TrimSpace(cfg.DNSPOP3Host), SubmissionHost: strings.TrimSpace(cfg.DNSSubmissionHost),
+		TrackingHost: strings.TrimSpace(cfg.DNSTrackingHost),
 	}
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens
 	}
+	keyZone, dkZone, err := buildKeyZone(cfg, drivers, log)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	domCfg.DelegatedZone = dkZone
 	stores := drivers.Stores
-	doms, err = domain.New(domain.Deps{
-		Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
+	if certs, err = buildCertificates(cfg, drivers, domCfg, clk, log); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	deps := domain.Deps{
+		Credentials: creds, Domains: stores.Domains, Inbox: stores.Inbox, Tx: drivers.Tx, Idempotency: stores.Idempotency, Keys: drivers.Keys, Resolver: drivers.Resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: domCfg,
 		// domain.verified and domain.dns_degraded webhooks when enabled.
 		Events: events, Meter: drivers.Meter,
-	})
+	}
+	if keyZone != nil {
+		deps.KeyZone = keyZone // never a typed nil: domain.New checks the interface
+	}
+	if certs != nil {
+		deps.Certificates = certs // never a typed nil: the domain service checks the interface
+	}
+	doms, err = domain.New(deps)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app: domains: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("app: domains: %w", err)
 	}
 	sups, err = suppression.New(suppression.Deps{
 		Suppressions: stores.Suppressions, Tx: drivers.Tx, Idempotency: stores.Idempotency, IDs: ids, Clock: clk, Audit: rec,
 	})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("app: suppressions: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("app: suppressions: %w", err)
 	}
-	return doms, sups, tokens, nil
+	return doms, sups, tokens, certs, nil
 }

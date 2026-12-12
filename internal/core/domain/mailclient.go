@@ -15,6 +15,7 @@ const (
 	pop3TLSPort            = 995
 	submissionTLSPort      = 465
 	submissionStartTLSPort = 587
+	autodiscoverPort       = 443
 )
 
 // MailClientProtocol is a protocol a mail client connects with.
@@ -60,15 +61,69 @@ func (c Config) MailClientServers() []MailClientServer {
 	}
 }
 
-// clientConfigRecords are the autoconfig and autodiscover CNAMEs of an
-// inbox domain. They are optional: mail clients fall back to asking the
-// user for the settings.
+// srvDiscovery is one SRV record of mail-client discovery (RFC 6186, with
+// implicit TLS per RFC 8314).
+type srvDiscovery struct {
+	// label is the owner name below the domain, "_service._tcp".
+	label string
+	// port is the service port.
+	port uint16
+	// host picks the host of the service from the configuration; an empty
+	// host leaves the record out.
+	host func(Config) string
+	// notOffered makes the record a null-target SRV (RFC 6186 section 4):
+	// the service has a host but is not offered in plain text.
+	notOffered bool
+}
+
+// srvDiscoveries are the SRV records of an inbox domain, in plan order:
+// the TLS services, then the plain-text services that are not offered.
+var srvDiscoveries = []srvDiscovery{
+	{label: "_imaps._tcp", port: imapTLSPort, host: func(c Config) string { return c.IMAPHost }},
+	{label: "_pop3s._tcp", port: pop3TLSPort, host: func(c Config) string { return c.POP3Host }},
+	{label: "_submissions._tcp", port: submissionTLSPort, host: func(c Config) string { return c.SubmissionHost }},
+	{label: "_submission._tcp", port: submissionStartTLSPort, host: func(c Config) string { return c.SubmissionHost }},
+	{label: "_imap._tcp", host: func(c Config) string { return c.IMAPHost }, notOffered: true},
+	{label: "_pop3._tcp", host: func(c Config) string { return c.POP3Host }, notOffered: true},
+	{label: "_autodiscover._tcp", port: autodiscoverPort, host: func(c Config) string { return c.AutoconfigHost }},
+}
+
+// srvPriority and srvWeight are the priority and weight of every discovery
+// record: Concord offers one server per service.
+const (
+	srvPriority = 0
+	srvWeight   = 1
+)
+
+// clientConfigRecords are the autoconfig and autodiscover CNAMEs and the
+// SRV discovery records of an inbox domain. They are optional: mail
+// clients fall back to asking the user for the settings. A service whose
+// host is not configured (empty) gets no SRV record.
+//
+// _imap._tcp and _pop3._tcp (when their TLS twin has a host) point at "." with weight and port 0: the
+// platform serves IMAP and POP3 only over TLS, and a null target tells a
+// client that looks for the plain-text service that there is none
+// (RFC 6186 section 4), so it does not fall back to port 143 or 110.
 func (c Config) clientConfigRecords(domain model.Domain) []model.DNSRecord {
-	out := make([]model.DNSRecord, 0, 2)
+	out := make([]model.DNSRecord, 0, 2+len(srvDiscoveries))
 	for _, label := range []string{autoconfigLabel, autodiscoverLabel} {
 		out = append(out, model.DNSRecord{
 			Purpose: model.DNSClientConfig, Type: model.DNSTypeCNAME,
 			Name: label + "." + domain.Name, Value: c.AutoconfigHost, TTL: c.TTL,
+		})
+	}
+	for _, discovery := range srvDiscoveries {
+		host := discovery.host(c)
+		if host == "" {
+			continue
+		}
+		value := model.FormatSRVValue(srvWeight, discovery.port, host)
+		if discovery.notOffered {
+			value = model.FormatSRVValue(0, 0, model.SRVNullTarget)
+		}
+		out = append(out, model.DNSRecord{
+			Purpose: model.DNSClientConfig, Type: model.DNSTypeSRV,
+			Name: discovery.label + "." + domain.Name, Value: value, Priority: srvPriority, TTL: c.TTL,
 		})
 	}
 	return out
@@ -99,6 +154,16 @@ func (s *Service) planFor(ctx context.Context, domain model.Domain, keys []model
 	}
 	if enabled {
 		plan = append(plan, s.cfg.clientConfigRecords(domain)...)
+	}
+	if s.cfg.TrackingEnabled() {
+		plan = append(plan, s.cfg.trackingRecord(domain))
+	}
+	bimi, _, err := s.bimiPlan(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	if bimi != nil {
+		plan = append(plan, *bimi)
 	}
 	return plan, nil
 }

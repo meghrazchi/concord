@@ -184,16 +184,29 @@ services:
       # The core publishes accepted messages to NATS; concord-worker asks the
       # core to deliver them (DKIM signing and the relay stay in the core).
       CONCORD_DISPATCH_DRIVER: nats
+      CONCORD_INVALIDATION_DRIVER: nats
       CONCORD_NATS_URL: nats://nats:4222
       CONCORD_WORKER_TOKEN: *worker-token
       CONCORD_RELAY_ADDR: mailpit:1025
       CONCORD_RELAY_TLS: none
+      # DEV ONLY VERP keyring (one 32+ byte secret). With it the core serves
+      # DeliveryEventService, which turns delivery results reported to
+      # concord-worker's KumoMTA hook into events and suppressions; test/e2e
+      # posts a hard bounce there. compose.kumomta.yaml uses the same value
+      # to sign return paths.
+      CONCORD_VERP_SECRETS: concord-dev-verp-secret-not-for-prod-0001   # gitleaks:allow
       CONCORD_SCAN_DRIVER: noop
       CONCORD_RESOLVER_DRIVER: system
+      # Compose has no public DNS, so there are no authoritative nameservers
+      # to ask: verification uses the resolver (docs/DNS.md).
+      CONCORD_DNS_VERIFY_MODE: recursive
       # DEV ONLY seed credential (all scopes) and an already-active domain.
       # Syntactically valid: concord_<kind>_<keyid12>_<secret52>.
       CONCORD_DEV_SEED_KEY: concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow
       CONCORD_DEV_SEED_DOMAIN: example.test
+      # A small MCP send budget (recipients per key per hour) so test/e2e can
+      # exhaust it: the agent loop sends two messages of three recipients.
+      CONCORD_MCP_HOURLY_BUDGET: "5"
       # example.test never resolves, so the DNS drift loop would degrade the
       # seed domain and block sending; verify domains on demand instead.
       CONCORD_DNS_RECONCILE: "false"
@@ -231,7 +244,12 @@ services:
       # Retry deferred mail quickly in development.
       CONCORD_WORKER_BACKOFF_MIN: 5s
       CONCORD_WORKER_BACKOFF_MAX: 1m
+      # DEV ONLY bearer secret of the KumoMTA log hook (POST /kumomta/events on
+      # :8080), the same value as compose.kumomta.yaml. Published for test/e2e,
+      # which reports a hard bounce the way KumoMTA would.
+      CONCORD_KUMO_HOOK_SECRET: concord-dev-kumo-hook-secret-not-for-prod-ok   # gitleaks:allow
     ports:
+      - "127.0.0.1:8084:8080"
       - "127.0.0.1:9094:9090"
     depends_on:
       nats: {condition: service_healthy}

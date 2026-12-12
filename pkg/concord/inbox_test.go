@@ -59,6 +59,10 @@ func inboxServer(t *testing.T) (*Client, *inboxRecorder) {
 		"webhook_url": "https://hooks.example.net/in", "strip_replies": true, "created_at": "2026-12-01T10:00:00Z",
 	}
 	appPassword := map[string]any{"id": "apw_1", "mailbox_id": "mbx_1", "label": "Phone", "created_at": "2026-12-01T10:00:00Z", "last_used_at": nil, "revoked_at": nil}
+	dataRequest := map[string]any{
+		"id": "mdr_1", "domain_id": "dom_1", "mailbox_id": "mbx_1", "kind": "export", "status": "completed",
+		"message_count": 3, "size_bytes": 2048, "download_url": inboxSecretCanary, "expires_at": "2026-12-02T10:00:00Z",
+	}
 	inbound := map[string]any{"domain_id": "dom_1", "enabled": true, "shard": "in-1", "updated_at": "2026-12-01T10:00:00Z"}
 	page := func(item any) map[string]any { return map[string]any{"data": []any{item}, "next_cursor": ""} }
 
@@ -81,6 +85,13 @@ func inboxServer(t *testing.T) (*Client, *inboxRecorder) {
 	})
 	mux.HandleFunc("GET /v1/domains/{id}/mailboxes/{sub}/app-passwords", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, page(appPassword)) })
 	mux.HandleFunc("DELETE /v1/domains/{id}/mailboxes/{sub}/app-passwords/{apw}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	share := map[string]any{"mailbox_id": "mbx_1", "grantee_mailbox_id": "mbx_2", "rights": "read", "created_at": "2026-12-01T10:00:00Z"}
+	mux.HandleFunc("GET /v1/domains/{id}/mailboxes/{sub}/shares", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, page(share)) })
+	mux.HandleFunc("PUT /v1/domains/{id}/mailboxes/{sub}/shares/{grantee}", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, share) })
+	mux.HandleFunc("DELETE /v1/domains/{id}/mailboxes/{sub}/shares/{grantee}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	mux.HandleFunc("POST /v1/domains/{id}/mailboxes/{sub}/data-requests", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 202, dataRequest) })
+	mux.HandleFunc("GET /v1/domains/{id}/mailboxes/{sub}/data-requests", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, page(dataRequest)) })
+	mux.HandleFunc("GET /v1/domains/{id}/mailboxes/{sub}/data-requests/{req}", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, dataRequest) })
 	mux.HandleFunc("POST /v1/domains/{id}/aliases", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 201, alias) })
 	mux.HandleFunc("GET /v1/domains/{id}/aliases", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, page(alias)) })
 	mux.HandleFunc("DELETE /v1/domains/{id}/aliases/{sub}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
@@ -416,5 +427,74 @@ func TestAppPasswordMethods(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, client.RevokeAppPassword(ctx, "dom_1", "mbx_1", ""))
 	_, err = client.ListAppPasswords(ctx, "", "mbx_1", nil)
+	require.Error(t, err)
+}
+
+func TestMailboxShareMethods(t *testing.T) {
+	t.Parallel()
+	client, rec := inboxServer(t)
+	ctx := t.Context()
+
+	share, err := client.PutMailboxShare(ctx, "dom_1", "mbx_1", "mbx_2", ShareReadWrite)
+	require.NoError(t, err)
+	assert.Equal(t, "mbx_2", share.GranteeMailboxID)
+	last := rec.last(t)
+	assert.Equal(t, http.MethodPut, last.method)
+	assert.Equal(t, "/v1/domains/dom_1/mailboxes/mbx_1/shares/mbx_2", last.path)
+	assert.Equal(t, map[string]any{"rights": "read_write"}, last.body)
+
+	shares, err := client.ListMailboxShares(ctx, "dom_1", "mbx_1")
+	require.NoError(t, err)
+	require.Len(t, shares, 1)
+	assert.Equal(t, ShareRead, shares[0].Rights)
+
+	require.NoError(t, client.DeleteMailboxShare(ctx, "dom_1", "mbx_1", "mbx_2"))
+	last = rec.last(t)
+	assert.Equal(t, http.MethodDelete, last.method)
+	assert.Equal(t, "/v1/domains/dom_1/mailboxes/mbx_1/shares/mbx_2", last.path)
+
+	before := rec.count()
+	_, err = client.PutMailboxShare(ctx, "dom_1", "mbx_1", "mbx_2", "owner")
+	require.Error(t, err, "rights outside the set are refused before the call")
+	_, err = client.PutMailboxShare(ctx, "dom_1", "mbx_1", "", ShareRead)
+	require.Error(t, err)
+	require.Error(t, client.DeleteMailboxShare(ctx, "dom_1", "mbx_1", ""))
+	_, err = client.ListMailboxShares(ctx, "", "mbx_1")
+	require.Error(t, err)
+	assert.Equal(t, before, rec.count())
+}
+
+func TestMailboxDataRequestMethods(t *testing.T) {
+	t.Parallel()
+	client, rec := inboxServer(t)
+	ctx := t.Context()
+
+	created, err := client.CreateMailboxDataRequest(ctx, "dom_1", "mbx_1", DataRequestExport, IdempotencyKey("k-1"))
+	require.NoError(t, err)
+	assert.Equal(t, "mdr_1", created.ID)
+	last := rec.last(t)
+	assert.Equal(t, "/v1/domains/dom_1/mailboxes/mbx_1/data-requests", last.path)
+	assert.Equal(t, "k-1", last.idemKey)
+	assert.Equal(t, map[string]any{"kind": "export"}, last.body)
+	require.NotNil(t, created.DownloadURL)
+	assert.NotContains(t, created.String(), inboxSecretCanary, "the download link is a credential")
+	assert.NotContains(t, created.GoString(), inboxSecretCanary)
+	assert.NotContains(t, created.LogValue().String(), inboxSecretCanary)
+
+	got, err := client.GetMailboxDataRequest(ctx, "dom_1", "mbx_1", "mdr_1")
+	require.NoError(t, err)
+	assert.Equal(t, "completed", got.Status)
+	assert.Equal(t, "/v1/domains/dom_1/mailboxes/mbx_1/data-requests/mdr_1", rec.last(t).path)
+
+	p, err := client.ListMailboxDataRequests(ctx, "dom_1", "mbx_1", &ListOptions{Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, p.Data, 1)
+	assert.Equal(t, "limit=5", rec.last(t).query)
+
+	_, err = client.CreateMailboxDataRequest(ctx, "dom_1", "mbx_1", "wipe")
+	require.Error(t, err)
+	_, err = client.GetMailboxDataRequest(ctx, "dom_1", "mbx_1", "")
+	require.Error(t, err)
+	_, err = client.ListMailboxDataRequests(ctx, "", "mbx_1", nil)
 	require.Error(t, err)
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/meghrazchi/concord/internal/inbox/attach"
+	"github.com/meghrazchi/concord/internal/inbox/export"
 	"github.com/meghrazchi/concord/internal/inbox/hook"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/search/backend"
@@ -78,6 +79,47 @@ type Config struct {
 	// StalwartSecret is the admin password or API key
 	// (CONCORD_STALWART_SECRET).
 	StalwartSecret string `env:"STALWART_SECRET"`
+
+	// StalwartMasterUser and StalwartMasterSecret are Stalwart's master
+	// user, which `concord-inbox reindex` logs in through to read a
+	// mailbox's stored mail over JMAP without its password
+	// (CONCORD_STALWART_MASTER_USER, CONCORD_STALWART_MASTER_SECRET). The
+	// service itself never reads them.
+	StalwartMasterUser   string `env:"STALWART_MASTER_USER"`
+	StalwartMasterSecret string `env:"STALWART_MASTER_SECRET"`
+
+	// SharedMailboxes makes the reconcile role apply the core's shared
+	// mailbox grants to Stalwart as folder access
+	// (CONCORD_INBOX_SHARED_MAILBOXES). It logs in as each shared mailbox
+	// through the master user above, so it needs it. Off, grants have no
+	// effect on the mail server (and so none in webmail, which opens only
+	// what the server shows).
+	SharedMailboxes bool `env:"INBOX_SHARED_MAILBOXES" envDefault:"false"`
+	// ShareRefresh is how often an account's shares are applied again
+	// although nothing changed (CONCORD_INBOX_SHARE_REFRESH), so folders the
+	// owner created since are shared too.
+	ShareRefresh time.Duration `env:"INBOX_SHARE_REFRESH" envDefault:"1h"`
+
+	// Lifecycle turns on the mailbox lifecycle loop of the reconcile role
+	// (CONCORD_INBOX_LIFECYCLE): the retention purge, erase requests and
+	// exports (docs/COMPLIANCE.md). It destroys mail, so it is off until
+	// set, and it needs the master user above.
+	Lifecycle bool `env:"INBOX_LIFECYCLE" envDefault:"false"`
+	// LifecycleInterval is the time between lifecycle passes
+	// (CONCORD_INBOX_LIFECYCLE_INTERVAL).
+	LifecycleInterval time.Duration `env:"INBOX_LIFECYCLE_INTERVAL" envDefault:"10m"`
+	// LifecycleBatchSize is the messages destroyed per JMAP call
+	// (CONCORD_INBOX_LIFECYCLE_BATCH_SIZE).
+	LifecycleBatchSize int `env:"INBOX_LIFECYCLE_BATCH_SIZE" envDefault:"200"`
+	// Exports selects the store of mailbox export files: none or s3
+	// (CONCORD_INBOX_EXPORTS). With none an export request fails with
+	// export_failed. The s3 store uses the endpoint, region and addressing
+	// of CONCORD_INBOX_S3_* with its own bucket.
+	Exports string `env:"INBOX_EXPORTS" envDefault:"none"`
+	// ExportS3Bucket holds the export files (CONCORD_INBOX_EXPORT_S3_BUCKET).
+	ExportS3Bucket string `env:"INBOX_EXPORT_S3_BUCKET"`
+	// ExportMaxBytes bounds one export file (CONCORD_INBOX_EXPORT_MAX_BYTES).
+	ExportMaxBytes int64 `env:"INBOX_EXPORT_MAX_BYTES" envDefault:"2147483648"`
 
 	// HookSecret authenticates Stalwart's MTA hook calls
 	// (CONCORD_INBOX_HOOK_SECRET).
@@ -180,10 +222,19 @@ func (c *Config) Validate() error {
 	}
 	if c.Reconciles() {
 		errs = append(errs, c.validateStalwart()...)
+		errs = append(errs, c.validateCleanupStores()...)
+		if c.Lifecycle {
+			errs = append(errs, c.validateLifecycle()...)
+		}
+		if c.SharedMailboxes && (c.StalwartMasterUser == "" || c.StalwartMasterSecret == "") {
+			errs = append(errs, config.Invalid("STALWART_MASTER_USER", "and STALWART_MASTER_SECRET must be set when CONCORD_INBOX_SHARED_MAILBOXES is true"))
+		}
 	}
 	if c.Hooks() {
 		errs = append(errs, c.validateHook()...)
 		errs = append(errs, c.validateAttachments()...)
+	}
+	if c.Hooks() || c.Reconciles() {
 		errs = append(errs, c.validateIndexing()...)
 	}
 	errs = append(errs, c.validateRanges()...)
@@ -197,6 +248,58 @@ func (c *Config) validateStalwart() []error {
 	}
 	if c.StalwartSecret == "" {
 		errs = append(errs, config.Invalid("STALWART_SECRET", "must be set"))
+	}
+	return errs
+}
+
+// validateLifecycle checks what the mailbox lifecycle loop needs: the master
+// user to destroy and read mail, and the export store.
+func (c *Config) validateLifecycle() []error {
+	var errs []error
+	if c.StalwartMasterUser == "" || c.StalwartMasterSecret == "" {
+		errs = append(errs, config.Invalid("STALWART_MASTER_USER", "and STALWART_MASTER_SECRET must be set when CONCORD_INBOX_LIFECYCLE is true"))
+	}
+	if c.Exports == export.DriverS3 && c.Env == config.EnvProd && internalEndpoint(c.S3Endpoint) {
+		// The download link is signed for this endpoint and opened by the
+		// person who asked for the export.
+		errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT",
+			"must be reachable from the internet in prod: export download links are signed for it"))
+	}
+	return errs
+}
+
+// validateCleanupStores checks the object stores the reconciler role deletes
+// a purged organization's files from (attachments and exports): the drivers
+// named, a bucket for each s3 one, and the endpoint's form. The role needs
+// the same settings as the roles that write the files, or their files would
+// stay.
+func (c *Config) validateCleanupStores() []error {
+	var errs []error
+	switch c.Exports {
+	case export.DriverNone:
+	case export.DriverS3:
+		if c.ExportS3Bucket == "" {
+			errs = append(errs, config.Invalid("INBOX_EXPORT_S3_BUCKET", "must be set when CONCORD_INBOX_EXPORTS is s3"))
+		}
+	default:
+		errs = append(errs, config.Invalid("INBOX_EXPORTS", "must be none or s3"))
+	}
+	// A role that also runs the hook validates the attachments there.
+	attachmentsHere := !c.Hooks()
+	if attachmentsHere {
+		switch c.Attachments {
+		case attach.DriverNone:
+		case attach.DriverS3:
+			if c.S3Bucket == "" {
+				errs = append(errs, config.Invalid("INBOX_S3_BUCKET", "must be set when CONCORD_INBOX_ATTACHMENTS is s3"))
+			}
+		default:
+			errs = append(errs, config.Invalid("INBOX_ATTACHMENTS", "must be none or s3"))
+		}
+	}
+	usesS3 := c.Exports == export.DriverS3 || (attachmentsHere && c.Attachments == attach.DriverS3)
+	if usesS3 && c.S3Endpoint != "" && !httpURL(c.S3Endpoint) {
+		errs = append(errs, config.Invalid("INBOX_S3_ENDPOINT", "must be an http(s) URL"))
 	}
 	return errs
 }
@@ -224,11 +327,11 @@ func (c *Config) validateHook() []error {
 	return errs
 }
 
-// validateIndexing checks what the hook needs to index: the write key of
-// the meilisearch driver.
+// validateIndexing checks what the hook needs to index and the reconciler
+// needs to erase: the write key of the meilisearch driver.
 func (c *Config) validateIndexing() []error {
 	if c.Search.Driver == backend.DriverMeilisearch && c.Search.IndexKey == "" {
-		return []error{config.Invalid("SEARCH_INDEX_KEY", "required by the hook with CONCORD_SEARCH_DRIVER=meilisearch")}
+		return []error{config.Invalid("SEARCH_INDEX_KEY", "required by the hook and the reconciler with CONCORD_SEARCH_DRIVER=meilisearch")}
 	}
 	return nil
 }
@@ -287,22 +390,26 @@ func (c *Config) validateRanges() []error {
 		{"INBOX_MAX_MESSAGE_BYTES", c.MaxMessageBytes, 1 << 20, 150 << 20},
 		{"INBOX_INDEX_QUEUE_SIZE", int64(c.IndexQueueSize), 1, 1000000},
 		{"INBOX_INDEX_WORKERS", int64(c.IndexWorkers), 1, 256},
+		{"INBOX_LIFECYCLE_BATCH_SIZE", int64(c.LifecycleBatchSize), 1, 1000},
+		{"INBOX_EXPORT_MAX_BYTES", c.ExportMaxBytes, 1 << 20, 50 << 30},
 	} {
 		if n.v < n.lo || n.v > n.h {
 			errs = append(errs, config.Invalid(n.key, fmt.Sprintf("must be between %d and %d", n.lo, n.h)))
 		}
 	}
-	for _, d := range []struct {
+	for _, bound := range []struct {
 		key       string
 		v, lo, hi time.Duration
 	}{
 		{"INBOX_RECONCILE_INTERVAL", c.ReconcileInterval, time.Second, time.Hour},
+		{"INBOX_LIFECYCLE_INTERVAL", c.LifecycleInterval, time.Minute, 24 * time.Hour},
+		{"INBOX_SHARE_REFRESH", c.ShareRefresh, time.Minute, 24 * time.Hour},
 		{"CLAMD_TIMEOUT", c.ClamdTimeout, time.Second, 5 * time.Minute},
 		{"INBOX_ROUTE_TIMEOUT", c.RouteTimeout, time.Second, time.Minute},
 		{"INBOX_INDEX_TIMEOUT", c.IndexTimeout, time.Second, 5 * time.Minute},
 	} {
-		if d.v < d.lo || d.v > d.hi {
-			errs = append(errs, config.Invalid(d.key, fmt.Sprintf("must be between %s and %s", d.lo, d.hi)))
+		if bound.v < bound.lo || bound.v > bound.hi {
+			errs = append(errs, config.Invalid(bound.key, fmt.Sprintf("must be between %s and %s", bound.lo, bound.hi)))
 		}
 	}
 	return errs

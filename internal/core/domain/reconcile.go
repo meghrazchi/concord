@@ -209,13 +209,22 @@ func (r *Reconciler) reconcile(ctx context.Context, domain model.Domain) {
 	// the domain.
 	ctx, cancel := context.WithTimeout(ctx, domain.NextCheckAt.Sub(svc.clock.Now()))
 	defer cancel()
-	_, plan, err := svc.planOf(ctx, domain.OrgID, domain.ID)
+	loaded, keys, err := svc.loadKeys(ctx, domain.OrgID, domain.ID)
+	var plan []model.DNSRecord
+	if err == nil {
+		plan, err = svc.planFor(ctx, loaded, keys)
+	}
 	if err != nil {
 		if !errors.Is(err, model.ErrNotFound) { // a deleted domain needs nothing
 			r.failed(ctx, "check")
 			log.WarnContext(ctx, "dns reconciler could not load the domain", "error", err)
 		}
 		return
+	}
+	// Repair Concord's own _dk records before checking the customer's
+	// CNAMEs through them. The customer's zone is never written here.
+	if err := svc.repairDelegatedKeys(ctx, loaded, keys); err != nil {
+		log.WarnContext(ctx, "dns reconciler could not repair the delegated dkim keys", "error", err)
 	}
 	checks, err := svc.check(ctx, plan, triggerScheduled)
 	if err != nil {
@@ -281,9 +290,12 @@ func (r *Reconciler) store(ctx context.Context, tx ports.Stores, domain model.Do
 	if err := tx.Domains.PutDNSChecks(ctx, domain.OrgID, domain.ID, checks); err != nil {
 		return nil, fmt.Errorf("domain: store checks: %w", err)
 	}
-	_, change, err := svc.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
+	applied, change, err := svc.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
 		_, err := svc.audit.RecordSystem(ctx, tx.Audit, domain.OrgID, e)
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
-	return change, err
+	if err != nil {
+		return nil, err
+	}
+	return change, svc.syncCertificates(ctx, tx, applied, checks)
 }

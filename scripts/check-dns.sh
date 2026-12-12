@@ -15,5 +15,10 @@ if [[ -n "${DNS_PLATFORM_FILE:-}" ]]; then
   DNS_PLATFORM_FILE="$(cd "$(dirname "$DNS_PLATFORM_FILE")" && pwd)/$(basename "$DNS_PLATFORM_FILE")"
   vars=(-v "platform=$DNS_PLATFORM_FILE")
 fi
+# The Mail Core writes the DKIM keys of CNAME-delegated domains below _dk
+# (docs/DNS.md); DNSControl deletes every record it does not know unless it
+# is told to ignore them.
+grep -q 'IGNORE("\*\._dk", "TXT")' deploy/dns/dnsconfig.js \
+  || { echo "deploy/dns/dnsconfig.js must IGNORE(\"*._dk\", \"TXT\"): DNSControl would delete the DKIM keys the Mail Core publishes there" >&2; exit 1; }
 scripts/hooks/tool.sh dnscontrol check --config deploy/dns/dnsconfig.js ${vars[@]+"${vars[@]}"}
 scripts/check-egress-dns.sh ${DNS_PLATFORM_FILE:+--platform "$DNS_PLATFORM_FILE"} "$@"

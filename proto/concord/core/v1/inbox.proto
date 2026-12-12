@@ -42,8 +42,8 @@ service InboxService {
   rpc ListMailboxes(ListMailboxesRequest) returns (ListMailboxesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
-  // UpdateMailbox changes the quota, the active flag or the owner of a
-  // mailbox. Fields left unset keep their value. A change puts the mailbox
+  // UpdateMailbox changes the quota, the active flag, the owner or the
+  // retention of a mailbox. Fields left unset keep their value. A change puts the mailbox
   // back into MAILBOX_STATUS_PROVISIONING until Stalwart has it.
   rpc UpdateMailbox(UpdateMailboxRequest) returns (UpdateMailboxResponse) {}
   // DeleteMailbox deletes a mailbox. Stalwart removes the account and its
@@ -102,6 +102,40 @@ service InboxService {
   // accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
   // inbox:credential scope.
   rpc RevokeAppPassword(RevokeAppPasswordRequest) returns (RevokeAppPasswordResponse) {}
+  // PutMailboxShare lets a mailbox open another mailbox of the same domain
+  // (a shared mailbox), for reading or for reading and changing its mail,
+  // or changes the rights of an existing grant. The same grant again
+  // succeeds and changes nothing. Both mailboxes must be the organization's
+  // and on the named domain (NOT_FOUND otherwise); a shared mailbox has at
+  // most 50 grants and a mailbox holds at most 50 (QUOTA_EXCEEDED). The
+  // mail server applies it at the next reconcile and the webmail proxy
+  // honors it within 30 seconds. Needs inbox:write.
+  rpc PutMailboxShare(PutMailboxShareRequest) returns (PutMailboxShareResponse) {}
+  // DeleteMailboxShare revokes a grant. NOT_FOUND when the pair has none.
+  // Needs inbox:write.
+  rpc DeleteMailboxShare(DeleteMailboxShareRequest) returns (DeleteMailboxShareResponse) {}
+  // ListMailboxShares lists the grants of a shared mailbox, oldest first.
+  rpc ListMailboxShares(ListMailboxSharesRequest) returns (ListMailboxSharesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
+  // export (GDPR export) the mail of a mailbox. The call returns at once
+  // with a pending request; poll GetMailboxDataRequest. An erase deletes
+  // every message from the mail server and the search index and keeps the
+  // mailbox; an export writes an mbox file reachable through
+  // download_url for 24 hours. A request of the same kind that is still
+  // pending is returned instead of a second one. Needs inbox:write.
+  rpc CreateMailboxDataRequest(CreateMailboxDataRequestRequest) returns (CreateMailboxDataRequestResponse) {}
+  // GetMailboxDataRequest returns one erase or export request of a mailbox,
+  // including the download link of a completed export until it expires.
+  rpc GetMailboxDataRequest(GetMailboxDataRequestRequest) returns (GetMailboxDataRequestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListMailboxDataRequests lists a mailbox's erase and export requests,
+  // newest first.
+  rpc ListMailboxDataRequests(ListMailboxDataRequestsRequest) returns (ListMailboxDataRequestsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // MailboxStatus is how far Stalwart has applied a mailbox.
@@ -154,6 +188,9 @@ message Mailbox {
   google.protobuf.Timestamp create_time = 10;
   // Time of the last change.
   google.protobuf.Timestamp update_time = 11;
+  // Days mail is kept before concord-inbox deletes it; 0 keeps mail until
+  // the user deletes it.
+  int32 retention_days = 12;
 }
 
 // Alias delivers one address to mailboxes.
@@ -264,6 +301,181 @@ message RevokeAppPasswordResponse {
   AppPassword app_password = 1;
 }
 
+// MailboxShareRights is what a grantee may do in a shared mailbox. Sending
+// as the shared mailbox is not a right.
+enum MailboxShareRights {
+  // Not set; refused.
+  MAILBOX_SHARE_RIGHTS_UNSPECIFIED = 0;
+  // Read the mail of the shared mailbox.
+  MAILBOX_SHARE_RIGHTS_READ = 1;
+  // Read, and mark, move, copy in and delete mail. Never create, rename or
+  // delete folders, and never send.
+  MAILBOX_SHARE_RIGHTS_READ_WRITE = 2;
+}
+
+// MailboxShare grants one mailbox access to another of the same domain.
+message MailboxShare {
+  // Domain ID ("dom_...") both mailboxes belong to.
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+  // The mailbox that may open it ("mbx_...").
+  string grantee_mailbox_id = 3;
+  // What the grantee may do.
+  MailboxShareRights rights = 4;
+  // When the grant was made or last changed.
+  google.protobuf.Timestamp create_time = 5;
+}
+
+// PutMailboxShareRequest names the grant.
+message PutMailboxShareRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+  // The mailbox that may open it ("mbx_...").
+  string grantee_mailbox_id = 3;
+  // What the grantee may do; must not be UNSPECIFIED.
+  MailboxShareRights rights = 4;
+}
+
+// PutMailboxShareResponse carries the grant.
+message PutMailboxShareResponse {
+  // The grant.
+  MailboxShare share = 1;
+}
+
+// DeleteMailboxShareRequest names the grant to revoke.
+message DeleteMailboxShareRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+  // The grantee ("mbx_...").
+  string grantee_mailbox_id = 3;
+}
+
+// DeleteMailboxShareResponse is empty.
+message DeleteMailboxShareResponse {}
+
+// ListMailboxSharesRequest names a shared mailbox.
+message ListMailboxSharesRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 2;
+}
+
+// ListMailboxSharesResponse lists the grants of a shared mailbox.
+message ListMailboxSharesResponse {
+  // The grants, oldest first (at most 50).
+  repeated MailboxShare shares = 1;
+}
+
+// MailboxDataRequestKind is what a request does to the mail of a mailbox.
+enum MailboxDataRequestKind {
+  // Not set.
+  MAILBOX_DATA_REQUEST_KIND_UNSPECIFIED = 0;
+  // Delete every message from the mail server and the search index.
+  MAILBOX_DATA_REQUEST_KIND_ERASE = 1;
+  // Write every message into an mbox file with a time-limited download.
+  MAILBOX_DATA_REQUEST_KIND_EXPORT = 2;
+}
+
+// MailboxDataRequestStatus is how far a request has been carried out.
+enum MailboxDataRequestStatus {
+  // Not set.
+  MAILBOX_DATA_REQUEST_STATUS_UNSPECIFIED = 0;
+  // Waiting for concord-inbox.
+  MAILBOX_DATA_REQUEST_STATUS_PENDING = 1;
+  // Carried out; an export is downloadable until expire_time.
+  MAILBOX_DATA_REQUEST_STATUS_COMPLETED = 2;
+  // concord-inbox gave up; failure_code says why. Request again.
+  MAILBOX_DATA_REQUEST_STATUS_FAILED = 3;
+  // An export whose file was deleted after its link expired.
+  MAILBOX_DATA_REQUEST_STATUS_EXPIRED = 4;
+}
+
+// MailboxDataRequest is a request to erase or export the mail of a mailbox.
+message MailboxDataRequest {
+  // Request ID ("mdr_...").
+  string id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 3;
+  MailboxDataRequestKind kind = 4;
+  MailboxDataRequestStatus status = 5;
+  // When the request was made.
+  google.protobuf.Timestamp create_time = 6;
+  // When it finished; unset while pending.
+  google.protobuf.Timestamp complete_time = 7;
+  // Messages erased or exported.
+  int64 message_count = 8;
+  // Size of the export file in bytes.
+  int64 size_bytes = 9;
+  // Signed download link of a completed export until expire_time; empty
+  // otherwise. It is a bearer credential: do not log or share it.
+  string download_url = 10;
+  // When the download link stops working and the file is deleted.
+  google.protobuf.Timestamp expire_time = 11;
+  // Stable failure code ("mailbox_missing", "export_failed"); empty unless
+  // status is FAILED.
+  string failure_code = 12;
+}
+
+// CreateMailboxDataRequestRequest names the mailbox and what to do with its mail.
+message CreateMailboxDataRequestRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Erase or export.
+  MailboxDataRequestKind kind = 3;
+  // Optional idempotency key (1-255 printable ASCII characters).
+  string idempotency_key = 4;
+}
+
+// CreateMailboxDataRequestResponse carries the pending request.
+message CreateMailboxDataRequestResponse {
+  // The request.
+  MailboxDataRequest request = 1;
+}
+
+// GetMailboxDataRequestRequest names a request.
+message GetMailboxDataRequestRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Request ID ("mdr_...").
+  string request_id = 3;
+}
+
+// GetMailboxDataRequestResponse carries the request.
+message GetMailboxDataRequestResponse {
+  // The request.
+  MailboxDataRequest request = 1;
+}
+
+// ListMailboxDataRequestsRequest names the mailbox.
+message ListMailboxDataRequestsRequest {
+  // Domain ID ("dom_...").
+  string domain_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Page to return.
+  PageRequest page = 3;
+}
+
+// ListMailboxDataRequestsResponse is one page of requests.
+message ListMailboxDataRequestsResponse {
+  // Requests, newest first.
+  repeated MailboxDataRequest requests = 1;
+  // Where the next page starts.
+  PageResponse page = 2;
+}
+
 // GetInboundSettingsRequest names the domain.
 message GetInboundSettingsRequest {
   // Domain ID ("dom_...").
@@ -357,6 +569,9 @@ message UpdateMailboxRequest {
   optional string owner_user_id = 5;
   // Optional idempotency key (1-255 printable ASCII characters).
   string idempotency_key = 6;
+  // New retention in days (0 keeps mail, at most 3650). Mail older than this
+  // is deleted from the mail server and the search index by concord-inbox.
+  optional int32 retention_days = 7;
 }
 
 // UpdateMailboxResponse carries the changed mailbox.
@@ -526,6 +741,32 @@ service InboxSyncService {
   rpc ResolveRecipient(ResolveRecipientRequest) returns (ResolveRecipientResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // ListDomainMailboxDataWork lists what concord-inbox has to do for a
+  // domain: the pending erase and export requests, and the completed
+  // exports whose link has expired (their file is to be deleted).
+  rpc ListDomainMailboxDataWork(ListDomainMailboxDataWorkRequest) returns (ListDomainMailboxDataWorkResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CompleteMailboxDataRequest records what concord-inbox did with a
+  // request. A request that is not waiting for the outcome is left alone
+  // (applied false), so the call is safe to repeat.
+  rpc CompleteMailboxDataRequest(CompleteMailboxDataRequestRequest) returns (CompleteMailboxDataRequestResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // ListPurgedOrganizations lists, oldest first and at most 50, the
+  // organizations the core purged whose data in other services (search
+  // documents, inbound attachments, mailbox exports) is not yet reported
+  // removed. The core keeps nothing else of such an organization, so this
+  // is the only way concord-inbox learns that one is gone.
+  rpc ListPurgedOrganizations(ListPurgedOrganizationsRequest) returns (ListPurgedOrganizationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // CompleteOrganizationCleanup records that concord-inbox removed the data
+  // of a purged organization. A repeat, or an organization that was never
+  // purged, is left alone (applied false), so the call is safe to repeat.
+  rpc CompleteOrganizationCleanup(CompleteOrganizationCleanupRequest) returns (CompleteOrganizationCleanupResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
 }
 
 // InboundDomain is a domain the inbox serves.
@@ -575,6 +816,28 @@ message ListDomainMailboxesResponse {
   // mail server as the account's secrets, so a revoked app password
   // disappears from it at the next pass.
   repeated MailboxAppPasswordHashes app_passwords = 3;
+  // The grants of the shared mailboxes of this page (mailboxes without any
+  // are left out). The reconciler gives them to the mail server as folder
+  // access, so a revoked grant disappears from it at the next pass. The
+  // grantees are mailboxes of the same domain, whose addresses the
+  // reconciler knows from the domain's mailboxes.
+  repeated MailboxShareGrants mailbox_shares = 4;
+}
+
+// MailboxShareGrants are the grants of one shared mailbox.
+message MailboxShareGrants {
+  // The shared mailbox ("mbx_...").
+  string mailbox_id = 1;
+  // Who may open it.
+  repeated MailboxShareGrant grants = 2;
+}
+
+// MailboxShareGrant is one grantee of a shared mailbox.
+message MailboxShareGrant {
+  // The grantee mailbox ("mbx_...").
+  string grantee_mailbox_id = 1;
+  // What the grantee may do.
+  MailboxShareRights rights = 2;
 }
 
 // MailboxAppPasswordHashes are the hashes of one mailbox's active app
@@ -683,6 +946,12 @@ message ResolveRecipientResponse {
   // RECIPIENT_KIND_MAILBOX; empty for the other kinds. concord-inbox
   // indexes the message for search under it.
   string mailbox_id = 5;
+  // The active mailboxes ("mbx_...") of the organization an alias delivers
+  // to, set for RECIPIENT_KIND_ALIAS (at most 20, no duplicates); empty for
+  // the other kinds and for an alias none of whose targets is an active
+  // mailbox. concord-inbox indexes the message for search under each of
+  // them, as it does for a direct delivery.
+  repeated string alias_mailbox_ids = 6;
 }
 
 // SearchMailRequest is one mail search.
@@ -724,4 +993,79 @@ message MailHit {
   bool starred = 10;
   bool has_attachment = 11;
   int64 size_bytes = 12;
+}
+
+// MailboxDataWork is a request concord-inbox acts on.
+message MailboxDataWork {
+  // The request.
+  MailboxDataRequest request = 1;
+  // The full address of the mailbox it concerns.
+  string address = 2;
+}
+
+// ListDomainMailboxDataWorkRequest names the domain.
+message ListDomainMailboxDataWorkRequest {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Domain ID ("dom_...").
+  string domain_id = 2;
+}
+
+// ListDomainMailboxDataWorkResponse is the work of a domain (at most 50
+// requests, oldest first; the rest comes on later passes).
+message ListDomainMailboxDataWorkResponse {
+  // The work. Secret: a request may carry a download link; never logged.
+  repeated MailboxDataWork work = 1;
+}
+
+// CompleteMailboxDataRequestRequest is the outcome of a request.
+message CompleteMailboxDataRequestRequest {
+  // Owning organization ("org_...").
+  string org_id = 1;
+  // Mailbox ID ("mbx_...").
+  string mailbox_id = 2;
+  // Request ID ("mdr_...").
+  string request_id = 3;
+  // COMPLETED, FAILED, or EXPIRED for an export whose file was deleted.
+  MailboxDataRequestStatus status = 4;
+  // Messages erased or exported.
+  int64 message_count = 5;
+  // Size of the export file in bytes.
+  int64 size_bytes = 6;
+  // Signed download link of a completed export. Secret: never logged.
+  string download_url = 7;
+  // When the link stops working.
+  google.protobuf.Timestamp expire_time = 8;
+  // Failure code of a FAILED request: "mailbox_missing" or "export_failed".
+  string failure_code = 9;
+}
+
+// CompleteMailboxDataRequestResponse says whether the outcome was recorded.
+message CompleteMailboxDataRequestResponse {
+  // False when the request was not waiting for this outcome.
+  bool applied = 1;
+}
+
+// ListPurgedOrganizationsRequest asks for the purged organizations whose
+// cleanup is pending. It has no fields: the core decides the batch.
+message ListPurgedOrganizationsRequest {}
+
+// ListPurgedOrganizationsResponse is one batch of purged organizations.
+message ListPurgedOrganizationsResponse {
+  // Organization IDs ("org_..."), oldest purge first. Empty when nothing is
+  // pending.
+  repeated string org_ids = 1;
+}
+
+// CompleteOrganizationCleanupRequest names the organization whose data is
+// removed.
+message CompleteOrganizationCleanupRequest {
+  // Purged organization ("org_...").
+  string org_id = 1;
+}
+
+// CompleteOrganizationCleanupResponse says whether the cleanup was pending.
+message CompleteOrganizationCleanupResponse {
+  // False when it was already reported or the organization was never purged.
+  bool applied = 1;
 }

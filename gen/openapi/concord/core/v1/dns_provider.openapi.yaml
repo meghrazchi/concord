@@ -343,6 +343,14 @@ components:
       title: ConnectDNSProviderResponse
       additionalProperties: false
       description: ConnectDNSProviderResponse returns the new connection.
+    concord.core.v1.DKIMMode:
+      type: string
+      title: DKIMMode
+      enum:
+        - DKIM_MODE_UNSPECIFIED
+        - DKIM_MODE_DIRECT
+        - DKIM_MODE_DELEGATED
+      description: DKIMMode says where a domain's DKIM key records are published.
     concord.core.v1.DNSApplyAction:
       type: string
       title: DNSApplyAction
@@ -518,11 +526,14 @@ components:
         value:
           type: string
           title: value
-          description: Expected value (TXT content, CNAME target or MX host).
+          description: |-
+            Expected value (TXT content, CNAME target, MX host, or for SRV
+             "<weight> <port> <target>", where target "." means the service is not
+             offered).
         priority:
           type: integer
           title: priority
-          description: MX preference; 0 for other types.
+          description: MX or SRV preference; 0 for other types.
         ttl:
           type: integer
           title: ttl
@@ -576,6 +587,8 @@ components:
         - DNS_RECORD_PURPOSE_MTA_STS
         - DNS_RECORD_PURPOSE_TLS_RPT
         - DNS_RECORD_PURPOSE_CLIENT_CONFIG
+        - DNS_RECORD_PURPOSE_TRACKING
+        - DNS_RECORD_PURPOSE_BIMI
       description: DNSRecordPurpose says why a record is required.
     concord.core.v1.DNSRecordType:
       type: string
@@ -585,6 +598,7 @@ components:
         - DNS_RECORD_TYPE_TXT
         - DNS_RECORD_TYPE_CNAME
         - DNS_RECORD_TYPE_MX
+        - DNS_RECORD_TYPE_SRV
       description: DNSRecordType is the DNS resource record type.
     concord.core.v1.DeleteDNSProviderConnectionRequest:
       type: object
@@ -629,6 +643,31 @@ components:
           title: verify_time
           description: First time the domain became ACTIVE; unset before that.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        dkimMode:
+          title: dkim_mode
+          description: Where the domain's DKIM key records are published.
+          $ref: '#/components/schemas/concord.core.v1.DKIMMode'
+        trackingEnabled:
+          type: boolean
+          title: tracking_enabled
+          description: Whether click and open tracking is on for the domain (off by
+            default).
+        trackingCertificateReady:
+          type: boolean
+          title: tracking_certificate_ready
+          description: |-
+            Whether a certificate for links.<domain> is installed. Platform staff
+             set it; tracking cannot be turned on without it.
+        bimiLogoUrl:
+          type: string
+          title: bimi_logo_url
+          description: HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is
+            set.
+        bimiCertificateUrl:
+          type: string
+          title: bimi_certificate_url
+          description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
+            is set.
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.

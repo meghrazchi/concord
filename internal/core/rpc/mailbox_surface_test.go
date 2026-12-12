@@ -47,7 +47,7 @@ func (mailboxAuth) Authenticate(context.Context, string) (model.Principal, error
 // TestMailboxKindIsLimitedToSMTPSurface is the guard for the class "a
 // credential usable on more surfaces than intended": a mailbox app password
 // is refused as an unknown key on every RPC of the core except the two
-// concord-smtp calls, even when it is valid, and nothing is verified for the
+// concord-smtp calls and the import scan, even when it is valid, and nothing is verified for the
 // refused ones.
 func TestMailboxKindIsLimitedToSMTPSurface(t *testing.T) {
 	t.Parallel()
@@ -74,7 +74,8 @@ func TestMailboxKindIsLimitedToSMTPSurface(t *testing.T) {
 	assert.Equal(t, map[string]bool{
 		corev1connect.CredentialServiceAuthenticateMailboxProcedure: true,
 		corev1connect.MessageServiceSubmitMessageProcedure:          true,
-	}, allowed, "only the SMTP submission calls accept an app password")
+		corev1connect.MailScanServiceScanMessageProcedure:           true,
+	}, allowed, "only the SMTP submission calls and the import scan accept an app password")
 }
 
 // TestMailboxKindRefusedWithoutVerifying checks the refusal comes before the

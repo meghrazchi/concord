@@ -87,6 +87,24 @@ const (
 	// InboxServiceRevokeAppPasswordProcedure is the fully-qualified name of the InboxService's
 	// RevokeAppPassword RPC.
 	InboxServiceRevokeAppPasswordProcedure = "/concord.core.v1.InboxService/RevokeAppPassword"
+	// InboxServicePutMailboxShareProcedure is the fully-qualified name of the InboxService's
+	// PutMailboxShare RPC.
+	InboxServicePutMailboxShareProcedure = "/concord.core.v1.InboxService/PutMailboxShare"
+	// InboxServiceDeleteMailboxShareProcedure is the fully-qualified name of the InboxService's
+	// DeleteMailboxShare RPC.
+	InboxServiceDeleteMailboxShareProcedure = "/concord.core.v1.InboxService/DeleteMailboxShare"
+	// InboxServiceListMailboxSharesProcedure is the fully-qualified name of the InboxService's
+	// ListMailboxShares RPC.
+	InboxServiceListMailboxSharesProcedure = "/concord.core.v1.InboxService/ListMailboxShares"
+	// InboxServiceCreateMailboxDataRequestProcedure is the fully-qualified name of the InboxService's
+	// CreateMailboxDataRequest RPC.
+	InboxServiceCreateMailboxDataRequestProcedure = "/concord.core.v1.InboxService/CreateMailboxDataRequest"
+	// InboxServiceGetMailboxDataRequestProcedure is the fully-qualified name of the InboxService's
+	// GetMailboxDataRequest RPC.
+	InboxServiceGetMailboxDataRequestProcedure = "/concord.core.v1.InboxService/GetMailboxDataRequest"
+	// InboxServiceListMailboxDataRequestsProcedure is the fully-qualified name of the InboxService's
+	// ListMailboxDataRequests RPC.
+	InboxServiceListMailboxDataRequestsProcedure = "/concord.core.v1.InboxService/ListMailboxDataRequests"
 	// InboxSyncServiceListInboundDomainsProcedure is the fully-qualified name of the InboxSyncService's
 	// ListInboundDomains RPC.
 	InboxSyncServiceListInboundDomainsProcedure = "/concord.core.v1.InboxSyncService/ListInboundDomains"
@@ -102,6 +120,18 @@ const (
 	// InboxSyncServiceResolveRecipientProcedure is the fully-qualified name of the InboxSyncService's
 	// ResolveRecipient RPC.
 	InboxSyncServiceResolveRecipientProcedure = "/concord.core.v1.InboxSyncService/ResolveRecipient"
+	// InboxSyncServiceListDomainMailboxDataWorkProcedure is the fully-qualified name of the
+	// InboxSyncService's ListDomainMailboxDataWork RPC.
+	InboxSyncServiceListDomainMailboxDataWorkProcedure = "/concord.core.v1.InboxSyncService/ListDomainMailboxDataWork"
+	// InboxSyncServiceCompleteMailboxDataRequestProcedure is the fully-qualified name of the
+	// InboxSyncService's CompleteMailboxDataRequest RPC.
+	InboxSyncServiceCompleteMailboxDataRequestProcedure = "/concord.core.v1.InboxSyncService/CompleteMailboxDataRequest"
+	// InboxSyncServiceListPurgedOrganizationsProcedure is the fully-qualified name of the
+	// InboxSyncService's ListPurgedOrganizations RPC.
+	InboxSyncServiceListPurgedOrganizationsProcedure = "/concord.core.v1.InboxSyncService/ListPurgedOrganizations"
+	// InboxSyncServiceCompleteOrganizationCleanupProcedure is the fully-qualified name of the
+	// InboxSyncService's CompleteOrganizationCleanup RPC.
+	InboxSyncServiceCompleteOrganizationCleanupProcedure = "/concord.core.v1.InboxSyncService/CompleteOrganizationCleanup"
 )
 
 // InboxServiceClient is a client for the concord.core.v1.InboxService service.
@@ -121,8 +151,8 @@ type InboxServiceClient interface {
 	GetMailbox(context.Context, *connect.Request[v1.GetMailboxRequest]) (*connect.Response[v1.GetMailboxResponse], error)
 	// ListMailboxes lists a domain's mailboxes, newest first.
 	ListMailboxes(context.Context, *connect.Request[v1.ListMailboxesRequest]) (*connect.Response[v1.ListMailboxesResponse], error)
-	// UpdateMailbox changes the quota, the active flag or the owner of a
-	// mailbox. Fields left unset keep their value. A change puts the mailbox
+	// UpdateMailbox changes the quota, the active flag, the owner or the
+	// retention of a mailbox. Fields left unset keep their value. A change puts the mailbox
 	// back into MAILBOX_STATUS_PROVISIONING until Stalwart has it.
 	UpdateMailbox(context.Context, *connect.Request[v1.UpdateMailboxRequest]) (*connect.Response[v1.UpdateMailboxResponse], error)
 	// DeleteMailbox deletes a mailbox. Stalwart removes the account and its
@@ -171,6 +201,34 @@ type InboxServiceClient interface {
 	// accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
 	// inbox:credential scope.
 	RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error)
+	// PutMailboxShare lets a mailbox open another mailbox of the same domain
+	// (a shared mailbox), for reading or for reading and changing its mail,
+	// or changes the rights of an existing grant. The same grant again
+	// succeeds and changes nothing. Both mailboxes must be the organization's
+	// and on the named domain (NOT_FOUND otherwise); a shared mailbox has at
+	// most 50 grants and a mailbox holds at most 50 (QUOTA_EXCEEDED). The
+	// mail server applies it at the next reconcile and the webmail proxy
+	// honors it within 30 seconds. Needs inbox:write.
+	PutMailboxShare(context.Context, *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error)
+	// DeleteMailboxShare revokes a grant. NOT_FOUND when the pair has none.
+	// Needs inbox:write.
+	DeleteMailboxShare(context.Context, *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error)
+	// ListMailboxShares lists the grants of a shared mailbox, oldest first.
+	ListMailboxShares(context.Context, *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error)
+	// CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
+	// export (GDPR export) the mail of a mailbox. The call returns at once
+	// with a pending request; poll GetMailboxDataRequest. An erase deletes
+	// every message from the mail server and the search index and keeps the
+	// mailbox; an export writes an mbox file reachable through
+	// download_url for 24 hours. A request of the same kind that is still
+	// pending is returned instead of a second one. Needs inbox:write.
+	CreateMailboxDataRequest(context.Context, *connect.Request[v1.CreateMailboxDataRequestRequest]) (*connect.Response[v1.CreateMailboxDataRequestResponse], error)
+	// GetMailboxDataRequest returns one erase or export request of a mailbox,
+	// including the download link of a completed export until it expires.
+	GetMailboxDataRequest(context.Context, *connect.Request[v1.GetMailboxDataRequestRequest]) (*connect.Response[v1.GetMailboxDataRequestResponse], error)
+	// ListMailboxDataRequests lists a mailbox's erase and export requests,
+	// newest first.
+	ListMailboxDataRequests(context.Context, *connect.Request[v1.ListMailboxDataRequestsRequest]) (*connect.Response[v1.ListMailboxDataRequestsResponse], error)
 }
 
 // NewInboxServiceClient constructs a client for the concord.core.v1.InboxService service. By
@@ -300,29 +358,74 @@ func NewInboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(inboxServiceMethods.ByName("RevokeAppPassword")),
 			connect.WithClientOptions(opts...),
 		),
+		putMailboxShare: connect.NewClient[v1.PutMailboxShareRequest, v1.PutMailboxShareResponse](
+			httpClient,
+			baseURL+InboxServicePutMailboxShareProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("PutMailboxShare")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteMailboxShare: connect.NewClient[v1.DeleteMailboxShareRequest, v1.DeleteMailboxShareResponse](
+			httpClient,
+			baseURL+InboxServiceDeleteMailboxShareProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("DeleteMailboxShare")),
+			connect.WithClientOptions(opts...),
+		),
+		listMailboxShares: connect.NewClient[v1.ListMailboxSharesRequest, v1.ListMailboxSharesResponse](
+			httpClient,
+			baseURL+InboxServiceListMailboxSharesProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("ListMailboxShares")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		createMailboxDataRequest: connect.NewClient[v1.CreateMailboxDataRequestRequest, v1.CreateMailboxDataRequestResponse](
+			httpClient,
+			baseURL+InboxServiceCreateMailboxDataRequestProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("CreateMailboxDataRequest")),
+			connect.WithClientOptions(opts...),
+		),
+		getMailboxDataRequest: connect.NewClient[v1.GetMailboxDataRequestRequest, v1.GetMailboxDataRequestResponse](
+			httpClient,
+			baseURL+InboxServiceGetMailboxDataRequestProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("GetMailboxDataRequest")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		listMailboxDataRequests: connect.NewClient[v1.ListMailboxDataRequestsRequest, v1.ListMailboxDataRequestsResponse](
+			httpClient,
+			baseURL+InboxServiceListMailboxDataRequestsProcedure,
+			connect.WithSchema(inboxServiceMethods.ByName("ListMailboxDataRequests")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // inboxServiceClient implements InboxServiceClient.
 type inboxServiceClient struct {
-	getInboundSettings    *connect.Client[v1.GetInboundSettingsRequest, v1.GetInboundSettingsResponse]
-	updateInboundSettings *connect.Client[v1.UpdateInboundSettingsRequest, v1.UpdateInboundSettingsResponse]
-	createMailbox         *connect.Client[v1.CreateMailboxRequest, v1.CreateMailboxResponse]
-	getMailbox            *connect.Client[v1.GetMailboxRequest, v1.GetMailboxResponse]
-	listMailboxes         *connect.Client[v1.ListMailboxesRequest, v1.ListMailboxesResponse]
-	updateMailbox         *connect.Client[v1.UpdateMailboxRequest, v1.UpdateMailboxResponse]
-	deleteMailbox         *connect.Client[v1.DeleteMailboxRequest, v1.DeleteMailboxResponse]
-	createAlias           *connect.Client[v1.CreateAliasRequest, v1.CreateAliasResponse]
-	listAliases           *connect.Client[v1.ListAliasesRequest, v1.ListAliasesResponse]
-	deleteAlias           *connect.Client[v1.DeleteAliasRequest, v1.DeleteAliasResponse]
-	createInboundRoute    *connect.Client[v1.CreateInboundRouteRequest, v1.CreateInboundRouteResponse]
-	getInboundRoute       *connect.Client[v1.GetInboundRouteRequest, v1.GetInboundRouteResponse]
-	listInboundRoutes     *connect.Client[v1.ListInboundRoutesRequest, v1.ListInboundRoutesResponse]
-	deleteInboundRoute    *connect.Client[v1.DeleteInboundRouteRequest, v1.DeleteInboundRouteResponse]
-	searchMail            *connect.Client[v1.SearchMailRequest, v1.SearchMailResponse]
-	createAppPassword     *connect.Client[v1.CreateAppPasswordRequest, v1.CreateAppPasswordResponse]
-	listAppPasswords      *connect.Client[v1.ListAppPasswordsRequest, v1.ListAppPasswordsResponse]
-	revokeAppPassword     *connect.Client[v1.RevokeAppPasswordRequest, v1.RevokeAppPasswordResponse]
+	getInboundSettings       *connect.Client[v1.GetInboundSettingsRequest, v1.GetInboundSettingsResponse]
+	updateInboundSettings    *connect.Client[v1.UpdateInboundSettingsRequest, v1.UpdateInboundSettingsResponse]
+	createMailbox            *connect.Client[v1.CreateMailboxRequest, v1.CreateMailboxResponse]
+	getMailbox               *connect.Client[v1.GetMailboxRequest, v1.GetMailboxResponse]
+	listMailboxes            *connect.Client[v1.ListMailboxesRequest, v1.ListMailboxesResponse]
+	updateMailbox            *connect.Client[v1.UpdateMailboxRequest, v1.UpdateMailboxResponse]
+	deleteMailbox            *connect.Client[v1.DeleteMailboxRequest, v1.DeleteMailboxResponse]
+	createAlias              *connect.Client[v1.CreateAliasRequest, v1.CreateAliasResponse]
+	listAliases              *connect.Client[v1.ListAliasesRequest, v1.ListAliasesResponse]
+	deleteAlias              *connect.Client[v1.DeleteAliasRequest, v1.DeleteAliasResponse]
+	createInboundRoute       *connect.Client[v1.CreateInboundRouteRequest, v1.CreateInboundRouteResponse]
+	getInboundRoute          *connect.Client[v1.GetInboundRouteRequest, v1.GetInboundRouteResponse]
+	listInboundRoutes        *connect.Client[v1.ListInboundRoutesRequest, v1.ListInboundRoutesResponse]
+	deleteInboundRoute       *connect.Client[v1.DeleteInboundRouteRequest, v1.DeleteInboundRouteResponse]
+	searchMail               *connect.Client[v1.SearchMailRequest, v1.SearchMailResponse]
+	createAppPassword        *connect.Client[v1.CreateAppPasswordRequest, v1.CreateAppPasswordResponse]
+	listAppPasswords         *connect.Client[v1.ListAppPasswordsRequest, v1.ListAppPasswordsResponse]
+	revokeAppPassword        *connect.Client[v1.RevokeAppPasswordRequest, v1.RevokeAppPasswordResponse]
+	putMailboxShare          *connect.Client[v1.PutMailboxShareRequest, v1.PutMailboxShareResponse]
+	deleteMailboxShare       *connect.Client[v1.DeleteMailboxShareRequest, v1.DeleteMailboxShareResponse]
+	listMailboxShares        *connect.Client[v1.ListMailboxSharesRequest, v1.ListMailboxSharesResponse]
+	createMailboxDataRequest *connect.Client[v1.CreateMailboxDataRequestRequest, v1.CreateMailboxDataRequestResponse]
+	getMailboxDataRequest    *connect.Client[v1.GetMailboxDataRequestRequest, v1.GetMailboxDataRequestResponse]
+	listMailboxDataRequests  *connect.Client[v1.ListMailboxDataRequestsRequest, v1.ListMailboxDataRequestsResponse]
 }
 
 // GetInboundSettings calls concord.core.v1.InboxService.GetInboundSettings.
@@ -415,6 +518,36 @@ func (c *inboxServiceClient) RevokeAppPassword(ctx context.Context, req *connect
 	return c.revokeAppPassword.CallUnary(ctx, req)
 }
 
+// PutMailboxShare calls concord.core.v1.InboxService.PutMailboxShare.
+func (c *inboxServiceClient) PutMailboxShare(ctx context.Context, req *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error) {
+	return c.putMailboxShare.CallUnary(ctx, req)
+}
+
+// DeleteMailboxShare calls concord.core.v1.InboxService.DeleteMailboxShare.
+func (c *inboxServiceClient) DeleteMailboxShare(ctx context.Context, req *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error) {
+	return c.deleteMailboxShare.CallUnary(ctx, req)
+}
+
+// ListMailboxShares calls concord.core.v1.InboxService.ListMailboxShares.
+func (c *inboxServiceClient) ListMailboxShares(ctx context.Context, req *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error) {
+	return c.listMailboxShares.CallUnary(ctx, req)
+}
+
+// CreateMailboxDataRequest calls concord.core.v1.InboxService.CreateMailboxDataRequest.
+func (c *inboxServiceClient) CreateMailboxDataRequest(ctx context.Context, req *connect.Request[v1.CreateMailboxDataRequestRequest]) (*connect.Response[v1.CreateMailboxDataRequestResponse], error) {
+	return c.createMailboxDataRequest.CallUnary(ctx, req)
+}
+
+// GetMailboxDataRequest calls concord.core.v1.InboxService.GetMailboxDataRequest.
+func (c *inboxServiceClient) GetMailboxDataRequest(ctx context.Context, req *connect.Request[v1.GetMailboxDataRequestRequest]) (*connect.Response[v1.GetMailboxDataRequestResponse], error) {
+	return c.getMailboxDataRequest.CallUnary(ctx, req)
+}
+
+// ListMailboxDataRequests calls concord.core.v1.InboxService.ListMailboxDataRequests.
+func (c *inboxServiceClient) ListMailboxDataRequests(ctx context.Context, req *connect.Request[v1.ListMailboxDataRequestsRequest]) (*connect.Response[v1.ListMailboxDataRequestsResponse], error) {
+	return c.listMailboxDataRequests.CallUnary(ctx, req)
+}
+
 // InboxServiceHandler is an implementation of the concord.core.v1.InboxService service.
 type InboxServiceHandler interface {
 	// GetInboundSettings returns whether a domain receives mail.
@@ -432,8 +565,8 @@ type InboxServiceHandler interface {
 	GetMailbox(context.Context, *connect.Request[v1.GetMailboxRequest]) (*connect.Response[v1.GetMailboxResponse], error)
 	// ListMailboxes lists a domain's mailboxes, newest first.
 	ListMailboxes(context.Context, *connect.Request[v1.ListMailboxesRequest]) (*connect.Response[v1.ListMailboxesResponse], error)
-	// UpdateMailbox changes the quota, the active flag or the owner of a
-	// mailbox. Fields left unset keep their value. A change puts the mailbox
+	// UpdateMailbox changes the quota, the active flag, the owner or the
+	// retention of a mailbox. Fields left unset keep their value. A change puts the mailbox
 	// back into MAILBOX_STATUS_PROVISIONING until Stalwart has it.
 	UpdateMailbox(context.Context, *connect.Request[v1.UpdateMailboxRequest]) (*connect.Response[v1.UpdateMailboxResponse], error)
 	// DeleteMailbox deletes a mailbox. Stalwart removes the account and its
@@ -482,6 +615,34 @@ type InboxServiceHandler interface {
 	// accepting it at the next reconcile and concord-smtp at once. Revoking a revoked app password succeeds. Needs the
 	// inbox:credential scope.
 	RevokeAppPassword(context.Context, *connect.Request[v1.RevokeAppPasswordRequest]) (*connect.Response[v1.RevokeAppPasswordResponse], error)
+	// PutMailboxShare lets a mailbox open another mailbox of the same domain
+	// (a shared mailbox), for reading or for reading and changing its mail,
+	// or changes the rights of an existing grant. The same grant again
+	// succeeds and changes nothing. Both mailboxes must be the organization's
+	// and on the named domain (NOT_FOUND otherwise); a shared mailbox has at
+	// most 50 grants and a mailbox holds at most 50 (QUOTA_EXCEEDED). The
+	// mail server applies it at the next reconcile and the webmail proxy
+	// honors it within 30 seconds. Needs inbox:write.
+	PutMailboxShare(context.Context, *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error)
+	// DeleteMailboxShare revokes a grant. NOT_FOUND when the pair has none.
+	// Needs inbox:write.
+	DeleteMailboxShare(context.Context, *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error)
+	// ListMailboxShares lists the grants of a shared mailbox, oldest first.
+	ListMailboxShares(context.Context, *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error)
+	// CreateMailboxDataRequest asks concord-inbox to erase (GDPR erasure) or
+	// export (GDPR export) the mail of a mailbox. The call returns at once
+	// with a pending request; poll GetMailboxDataRequest. An erase deletes
+	// every message from the mail server and the search index and keeps the
+	// mailbox; an export writes an mbox file reachable through
+	// download_url for 24 hours. A request of the same kind that is still
+	// pending is returned instead of a second one. Needs inbox:write.
+	CreateMailboxDataRequest(context.Context, *connect.Request[v1.CreateMailboxDataRequestRequest]) (*connect.Response[v1.CreateMailboxDataRequestResponse], error)
+	// GetMailboxDataRequest returns one erase or export request of a mailbox,
+	// including the download link of a completed export until it expires.
+	GetMailboxDataRequest(context.Context, *connect.Request[v1.GetMailboxDataRequestRequest]) (*connect.Response[v1.GetMailboxDataRequestResponse], error)
+	// ListMailboxDataRequests lists a mailbox's erase and export requests,
+	// newest first.
+	ListMailboxDataRequests(context.Context, *connect.Request[v1.ListMailboxDataRequestsRequest]) (*connect.Response[v1.ListMailboxDataRequestsResponse], error)
 }
 
 // NewInboxServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -607,6 +768,45 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(inboxServiceMethods.ByName("RevokeAppPassword")),
 		connect.WithHandlerOptions(opts...),
 	)
+	inboxServicePutMailboxShareHandler := connect.NewUnaryHandler(
+		InboxServicePutMailboxShareProcedure,
+		svc.PutMailboxShare,
+		connect.WithSchema(inboxServiceMethods.ByName("PutMailboxShare")),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceDeleteMailboxShareHandler := connect.NewUnaryHandler(
+		InboxServiceDeleteMailboxShareProcedure,
+		svc.DeleteMailboxShare,
+		connect.WithSchema(inboxServiceMethods.ByName("DeleteMailboxShare")),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceListMailboxSharesHandler := connect.NewUnaryHandler(
+		InboxServiceListMailboxSharesProcedure,
+		svc.ListMailboxShares,
+		connect.WithSchema(inboxServiceMethods.ByName("ListMailboxShares")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceCreateMailboxDataRequestHandler := connect.NewUnaryHandler(
+		InboxServiceCreateMailboxDataRequestProcedure,
+		svc.CreateMailboxDataRequest,
+		connect.WithSchema(inboxServiceMethods.ByName("CreateMailboxDataRequest")),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceGetMailboxDataRequestHandler := connect.NewUnaryHandler(
+		InboxServiceGetMailboxDataRequestProcedure,
+		svc.GetMailboxDataRequest,
+		connect.WithSchema(inboxServiceMethods.ByName("GetMailboxDataRequest")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxServiceListMailboxDataRequestsHandler := connect.NewUnaryHandler(
+		InboxServiceListMailboxDataRequestsProcedure,
+		svc.ListMailboxDataRequests,
+		connect.WithSchema(inboxServiceMethods.ByName("ListMailboxDataRequests")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.InboxService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case InboxServiceGetInboundSettingsProcedure:
@@ -645,6 +845,18 @@ func NewInboxServiceHandler(svc InboxServiceHandler, opts ...connect.HandlerOpti
 			inboxServiceListAppPasswordsHandler.ServeHTTP(w, r)
 		case InboxServiceRevokeAppPasswordProcedure:
 			inboxServiceRevokeAppPasswordHandler.ServeHTTP(w, r)
+		case InboxServicePutMailboxShareProcedure:
+			inboxServicePutMailboxShareHandler.ServeHTTP(w, r)
+		case InboxServiceDeleteMailboxShareProcedure:
+			inboxServiceDeleteMailboxShareHandler.ServeHTTP(w, r)
+		case InboxServiceListMailboxSharesProcedure:
+			inboxServiceListMailboxSharesHandler.ServeHTTP(w, r)
+		case InboxServiceCreateMailboxDataRequestProcedure:
+			inboxServiceCreateMailboxDataRequestHandler.ServeHTTP(w, r)
+		case InboxServiceGetMailboxDataRequestProcedure:
+			inboxServiceGetMailboxDataRequestHandler.ServeHTTP(w, r)
+		case InboxServiceListMailboxDataRequestsProcedure:
+			inboxServiceListMailboxDataRequestsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -726,6 +938,30 @@ func (UnimplementedInboxServiceHandler) RevokeAppPassword(context.Context, *conn
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.RevokeAppPassword is not implemented"))
 }
 
+func (UnimplementedInboxServiceHandler) PutMailboxShare(context.Context, *connect.Request[v1.PutMailboxShareRequest]) (*connect.Response[v1.PutMailboxShareResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.PutMailboxShare is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) DeleteMailboxShare(context.Context, *connect.Request[v1.DeleteMailboxShareRequest]) (*connect.Response[v1.DeleteMailboxShareResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.DeleteMailboxShare is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) ListMailboxShares(context.Context, *connect.Request[v1.ListMailboxSharesRequest]) (*connect.Response[v1.ListMailboxSharesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.ListMailboxShares is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) CreateMailboxDataRequest(context.Context, *connect.Request[v1.CreateMailboxDataRequestRequest]) (*connect.Response[v1.CreateMailboxDataRequestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.CreateMailboxDataRequest is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) GetMailboxDataRequest(context.Context, *connect.Request[v1.GetMailboxDataRequestRequest]) (*connect.Response[v1.GetMailboxDataRequestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.GetMailboxDataRequest is not implemented"))
+}
+
+func (UnimplementedInboxServiceHandler) ListMailboxDataRequests(context.Context, *connect.Request[v1.ListMailboxDataRequestsRequest]) (*connect.Response[v1.ListMailboxDataRequestsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxService.ListMailboxDataRequests is not implemented"))
+}
+
 // InboxSyncServiceClient is a client for the concord.core.v1.InboxSyncService service.
 type InboxSyncServiceClient interface {
 	// ListInboundDomains lists the domains with inbound mail enabled on one
@@ -744,6 +980,24 @@ type InboxSyncServiceClient interface {
 	// mailbox, an alias (or the catch-all), an inbound route (with what is
 	// needed to post to it), or nothing (the SMTP session answers 550).
 	ResolveRecipient(context.Context, *connect.Request[v1.ResolveRecipientRequest]) (*connect.Response[v1.ResolveRecipientResponse], error)
+	// ListDomainMailboxDataWork lists what concord-inbox has to do for a
+	// domain: the pending erase and export requests, and the completed
+	// exports whose link has expired (their file is to be deleted).
+	ListDomainMailboxDataWork(context.Context, *connect.Request[v1.ListDomainMailboxDataWorkRequest]) (*connect.Response[v1.ListDomainMailboxDataWorkResponse], error)
+	// CompleteMailboxDataRequest records what concord-inbox did with a
+	// request. A request that is not waiting for the outcome is left alone
+	// (applied false), so the call is safe to repeat.
+	CompleteMailboxDataRequest(context.Context, *connect.Request[v1.CompleteMailboxDataRequestRequest]) (*connect.Response[v1.CompleteMailboxDataRequestResponse], error)
+	// ListPurgedOrganizations lists, oldest first and at most 50, the
+	// organizations the core purged whose data in other services (search
+	// documents, inbound attachments, mailbox exports) is not yet reported
+	// removed. The core keeps nothing else of such an organization, so this
+	// is the only way concord-inbox learns that one is gone.
+	ListPurgedOrganizations(context.Context, *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error)
+	// CompleteOrganizationCleanup records that concord-inbox removed the data
+	// of a purged organization. A repeat, or an organization that was never
+	// purged, is left alone (applied false), so the call is safe to repeat.
+	CompleteOrganizationCleanup(context.Context, *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error)
 }
 
 // NewInboxSyncServiceClient constructs a client for the concord.core.v1.InboxSyncService service.
@@ -792,16 +1046,48 @@ func NewInboxSyncServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		listDomainMailboxDataWork: connect.NewClient[v1.ListDomainMailboxDataWorkRequest, v1.ListDomainMailboxDataWorkResponse](
+			httpClient,
+			baseURL+InboxSyncServiceListDomainMailboxDataWorkProcedure,
+			connect.WithSchema(inboxSyncServiceMethods.ByName("ListDomainMailboxDataWork")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		completeMailboxDataRequest: connect.NewClient[v1.CompleteMailboxDataRequestRequest, v1.CompleteMailboxDataRequestResponse](
+			httpClient,
+			baseURL+InboxSyncServiceCompleteMailboxDataRequestProcedure,
+			connect.WithSchema(inboxSyncServiceMethods.ByName("CompleteMailboxDataRequest")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
+		listPurgedOrganizations: connect.NewClient[v1.ListPurgedOrganizationsRequest, v1.ListPurgedOrganizationsResponse](
+			httpClient,
+			baseURL+InboxSyncServiceListPurgedOrganizationsProcedure,
+			connect.WithSchema(inboxSyncServiceMethods.ByName("ListPurgedOrganizations")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		completeOrganizationCleanup: connect.NewClient[v1.CompleteOrganizationCleanupRequest, v1.CompleteOrganizationCleanupResponse](
+			httpClient,
+			baseURL+InboxSyncServiceCompleteOrganizationCleanupProcedure,
+			connect.WithSchema(inboxSyncServiceMethods.ByName("CompleteOrganizationCleanup")),
+			connect.WithIdempotency(connect.IdempotencyIdempotent),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // inboxSyncServiceClient implements InboxSyncServiceClient.
 type inboxSyncServiceClient struct {
-	listInboundDomains  *connect.Client[v1.ListInboundDomainsRequest, v1.ListInboundDomainsResponse]
-	listDomainMailboxes *connect.Client[v1.ListDomainMailboxesRequest, v1.ListDomainMailboxesResponse]
-	listDomainAliases   *connect.Client[v1.ListDomainAliasesRequest, v1.ListDomainAliasesResponse]
-	reportMailboxStatus *connect.Client[v1.ReportMailboxStatusRequest, v1.ReportMailboxStatusResponse]
-	resolveRecipient    *connect.Client[v1.ResolveRecipientRequest, v1.ResolveRecipientResponse]
+	listInboundDomains          *connect.Client[v1.ListInboundDomainsRequest, v1.ListInboundDomainsResponse]
+	listDomainMailboxes         *connect.Client[v1.ListDomainMailboxesRequest, v1.ListDomainMailboxesResponse]
+	listDomainAliases           *connect.Client[v1.ListDomainAliasesRequest, v1.ListDomainAliasesResponse]
+	reportMailboxStatus         *connect.Client[v1.ReportMailboxStatusRequest, v1.ReportMailboxStatusResponse]
+	resolveRecipient            *connect.Client[v1.ResolveRecipientRequest, v1.ResolveRecipientResponse]
+	listDomainMailboxDataWork   *connect.Client[v1.ListDomainMailboxDataWorkRequest, v1.ListDomainMailboxDataWorkResponse]
+	completeMailboxDataRequest  *connect.Client[v1.CompleteMailboxDataRequestRequest, v1.CompleteMailboxDataRequestResponse]
+	listPurgedOrganizations     *connect.Client[v1.ListPurgedOrganizationsRequest, v1.ListPurgedOrganizationsResponse]
+	completeOrganizationCleanup *connect.Client[v1.CompleteOrganizationCleanupRequest, v1.CompleteOrganizationCleanupResponse]
 }
 
 // ListInboundDomains calls concord.core.v1.InboxSyncService.ListInboundDomains.
@@ -829,6 +1115,26 @@ func (c *inboxSyncServiceClient) ResolveRecipient(ctx context.Context, req *conn
 	return c.resolveRecipient.CallUnary(ctx, req)
 }
 
+// ListDomainMailboxDataWork calls concord.core.v1.InboxSyncService.ListDomainMailboxDataWork.
+func (c *inboxSyncServiceClient) ListDomainMailboxDataWork(ctx context.Context, req *connect.Request[v1.ListDomainMailboxDataWorkRequest]) (*connect.Response[v1.ListDomainMailboxDataWorkResponse], error) {
+	return c.listDomainMailboxDataWork.CallUnary(ctx, req)
+}
+
+// CompleteMailboxDataRequest calls concord.core.v1.InboxSyncService.CompleteMailboxDataRequest.
+func (c *inboxSyncServiceClient) CompleteMailboxDataRequest(ctx context.Context, req *connect.Request[v1.CompleteMailboxDataRequestRequest]) (*connect.Response[v1.CompleteMailboxDataRequestResponse], error) {
+	return c.completeMailboxDataRequest.CallUnary(ctx, req)
+}
+
+// ListPurgedOrganizations calls concord.core.v1.InboxSyncService.ListPurgedOrganizations.
+func (c *inboxSyncServiceClient) ListPurgedOrganizations(ctx context.Context, req *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error) {
+	return c.listPurgedOrganizations.CallUnary(ctx, req)
+}
+
+// CompleteOrganizationCleanup calls concord.core.v1.InboxSyncService.CompleteOrganizationCleanup.
+func (c *inboxSyncServiceClient) CompleteOrganizationCleanup(ctx context.Context, req *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error) {
+	return c.completeOrganizationCleanup.CallUnary(ctx, req)
+}
+
 // InboxSyncServiceHandler is an implementation of the concord.core.v1.InboxSyncService service.
 type InboxSyncServiceHandler interface {
 	// ListInboundDomains lists the domains with inbound mail enabled on one
@@ -847,6 +1153,24 @@ type InboxSyncServiceHandler interface {
 	// mailbox, an alias (or the catch-all), an inbound route (with what is
 	// needed to post to it), or nothing (the SMTP session answers 550).
 	ResolveRecipient(context.Context, *connect.Request[v1.ResolveRecipientRequest]) (*connect.Response[v1.ResolveRecipientResponse], error)
+	// ListDomainMailboxDataWork lists what concord-inbox has to do for a
+	// domain: the pending erase and export requests, and the completed
+	// exports whose link has expired (their file is to be deleted).
+	ListDomainMailboxDataWork(context.Context, *connect.Request[v1.ListDomainMailboxDataWorkRequest]) (*connect.Response[v1.ListDomainMailboxDataWorkResponse], error)
+	// CompleteMailboxDataRequest records what concord-inbox did with a
+	// request. A request that is not waiting for the outcome is left alone
+	// (applied false), so the call is safe to repeat.
+	CompleteMailboxDataRequest(context.Context, *connect.Request[v1.CompleteMailboxDataRequestRequest]) (*connect.Response[v1.CompleteMailboxDataRequestResponse], error)
+	// ListPurgedOrganizations lists, oldest first and at most 50, the
+	// organizations the core purged whose data in other services (search
+	// documents, inbound attachments, mailbox exports) is not yet reported
+	// removed. The core keeps nothing else of such an organization, so this
+	// is the only way concord-inbox learns that one is gone.
+	ListPurgedOrganizations(context.Context, *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error)
+	// CompleteOrganizationCleanup records that concord-inbox removed the data
+	// of a purged organization. A repeat, or an organization that was never
+	// purged, is left alone (applied false), so the call is safe to repeat.
+	CompleteOrganizationCleanup(context.Context, *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error)
 }
 
 // NewInboxSyncServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -891,6 +1215,34 @@ func NewInboxSyncServiceHandler(svc InboxSyncServiceHandler, opts ...connect.Han
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	inboxSyncServiceListDomainMailboxDataWorkHandler := connect.NewUnaryHandler(
+		InboxSyncServiceListDomainMailboxDataWorkProcedure,
+		svc.ListDomainMailboxDataWork,
+		connect.WithSchema(inboxSyncServiceMethods.ByName("ListDomainMailboxDataWork")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxSyncServiceCompleteMailboxDataRequestHandler := connect.NewUnaryHandler(
+		InboxSyncServiceCompleteMailboxDataRequestProcedure,
+		svc.CompleteMailboxDataRequest,
+		connect.WithSchema(inboxSyncServiceMethods.ByName("CompleteMailboxDataRequest")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxSyncServiceListPurgedOrganizationsHandler := connect.NewUnaryHandler(
+		InboxSyncServiceListPurgedOrganizationsProcedure,
+		svc.ListPurgedOrganizations,
+		connect.WithSchema(inboxSyncServiceMethods.ByName("ListPurgedOrganizations")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	inboxSyncServiceCompleteOrganizationCleanupHandler := connect.NewUnaryHandler(
+		InboxSyncServiceCompleteOrganizationCleanupProcedure,
+		svc.CompleteOrganizationCleanup,
+		connect.WithSchema(inboxSyncServiceMethods.ByName("CompleteOrganizationCleanup")),
+		connect.WithIdempotency(connect.IdempotencyIdempotent),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.InboxSyncService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case InboxSyncServiceListInboundDomainsProcedure:
@@ -903,6 +1255,14 @@ func NewInboxSyncServiceHandler(svc InboxSyncServiceHandler, opts ...connect.Han
 			inboxSyncServiceReportMailboxStatusHandler.ServeHTTP(w, r)
 		case InboxSyncServiceResolveRecipientProcedure:
 			inboxSyncServiceResolveRecipientHandler.ServeHTTP(w, r)
+		case InboxSyncServiceListDomainMailboxDataWorkProcedure:
+			inboxSyncServiceListDomainMailboxDataWorkHandler.ServeHTTP(w, r)
+		case InboxSyncServiceCompleteMailboxDataRequestProcedure:
+			inboxSyncServiceCompleteMailboxDataRequestHandler.ServeHTTP(w, r)
+		case InboxSyncServiceListPurgedOrganizationsProcedure:
+			inboxSyncServiceListPurgedOrganizationsHandler.ServeHTTP(w, r)
+		case InboxSyncServiceCompleteOrganizationCleanupProcedure:
+			inboxSyncServiceCompleteOrganizationCleanupHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -930,4 +1290,20 @@ func (UnimplementedInboxSyncServiceHandler) ReportMailboxStatus(context.Context,
 
 func (UnimplementedInboxSyncServiceHandler) ResolveRecipient(context.Context, *connect.Request[v1.ResolveRecipientRequest]) (*connect.Response[v1.ResolveRecipientResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.ResolveRecipient is not implemented"))
+}
+
+func (UnimplementedInboxSyncServiceHandler) ListDomainMailboxDataWork(context.Context, *connect.Request[v1.ListDomainMailboxDataWorkRequest]) (*connect.Response[v1.ListDomainMailboxDataWorkResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.ListDomainMailboxDataWork is not implemented"))
+}
+
+func (UnimplementedInboxSyncServiceHandler) CompleteMailboxDataRequest(context.Context, *connect.Request[v1.CompleteMailboxDataRequestRequest]) (*connect.Response[v1.CompleteMailboxDataRequestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.CompleteMailboxDataRequest is not implemented"))
+}
+
+func (UnimplementedInboxSyncServiceHandler) ListPurgedOrganizations(context.Context, *connect.Request[v1.ListPurgedOrganizationsRequest]) (*connect.Response[v1.ListPurgedOrganizationsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.ListPurgedOrganizations is not implemented"))
+}
+
+func (UnimplementedInboxSyncServiceHandler) CompleteOrganizationCleanup(context.Context, *connect.Request[v1.CompleteOrganizationCleanupRequest]) (*connect.Response[v1.CompleteOrganizationCleanupResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.InboxSyncService.CompleteOrganizationCleanup is not implemented"))
 }

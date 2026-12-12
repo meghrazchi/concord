@@ -131,17 +131,40 @@ type DnsProviderConnection struct {
 }
 
 type Domain struct {
-	ID            uuid.UUID
+	ID                       uuid.UUID
+	OrgID                    uuid.UUID
+	Name                     string
+	Status                   string
+	VerifyToken              string
+	DkimSelector             string
+	CreatedAt                time.Time
+	VerifiedAt               *time.Time
+	NextCheckAt              *time.Time
+	LastCheckedAt            *time.Time
+	CheckFailures            int64
+	DkimMode                 string
+	TrackingEnabled          bool
+	TrackingCertificateReady bool
+	BimiLogoUrl              string
+	BimiCertificateUrl       string
+}
+
+type DomainCertificate struct {
+	Host          string
 	OrgID         uuid.UUID
-	Name          string
-	Status        string
-	VerifyToken   string
-	DkimSelector  string
+	DomainID      uuid.UUID
+	Purpose       string
+	ChainPem      *string
+	KeyEnc        []byte
+	NotBefore     *time.Time
+	NotAfter      *time.Time
+	IssuedAt      *time.Time
+	LeaseID       *string
+	LeaseUntil    *time.Time
+	Failures      int64
+	NextAttemptAt *time.Time
+	LastFailure   *string
 	CreatedAt     time.Time
-	VerifiedAt    *time.Time
-	NextCheckAt   *time.Time
-	LastCheckedAt *time.Time
-	CheckFailures int64
 }
 
 type EgressIp struct {
@@ -237,17 +260,44 @@ type IpWarmupDaily struct {
 }
 
 type Mailbox struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	DomainID      uuid.UUID
+	LocalPart     string
+	QuotaBytes    int64
+	OwnerUserID   *uuid.UUID
+	Active        bool
+	Status        string
+	StatusReason  *string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	RetentionDays int64
+}
+
+type MailboxDataRequest struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID
 	DomainID     uuid.UUID
-	LocalPart    string
-	QuotaBytes   int64
-	OwnerUserID  *uuid.UUID
-	Active       bool
+	MailboxID    uuid.UUID
+	Kind         string
 	Status       string
-	StatusReason *string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	RequestedBy  string
+	RequestedAt  time.Time
+	CompletedAt  *time.Time
+	MessageCount int64
+	SizeBytes    int64
+	DownloadUrl  *string
+	ExpiresAt    *time.Time
+	FailureCode  *string
+}
+
+type MailboxShare struct {
+	OrgID            uuid.UUID
+	DomainID         uuid.UUID
+	MailboxID        uuid.UUID
+	GranteeMailboxID uuid.UUID
+	Rights           string
+	CreatedAt        time.Time
 }
 
 type Message struct {
@@ -266,6 +316,7 @@ type Message struct {
 	CreatedAt      time.Time
 	MeteredAt      *time.Time
 	BodyPurgedAt   *time.Time
+	Tracking       *bool
 }
 
 type MessageBlob struct {
@@ -366,13 +417,17 @@ type OrgMember struct {
 }
 
 type Organization struct {
-	ID              uuid.UUID
-	Slug            string
-	Name            string
-	TrustTier       string
-	DailySendQuota  int64
-	CreatedAt       time.Time
-	TxBodyPurgeDays int16
+	ID                        uuid.UUID
+	Slug                      string
+	Name                      string
+	TrustTier                 string
+	DailySendQuota            int64
+	CreatedAt                 time.Time
+	TxBodyPurgeDays           int16
+	SuspendedAt               *time.Time
+	SuspensionCode            *string
+	TrustTierBeforeSuspension *string
+	DeletedAt                 *time.Time
 }
 
 type OutboxMessage struct {
@@ -384,6 +439,12 @@ type OutboxMessage struct {
 	Attempts    int64
 	LeaseUntil  *time.Time
 	CreatedAt   time.Time
+}
+
+type PurgedOrganization struct {
+	OrganizationID        uuid.UUID
+	PurgedAt              time.Time
+	ExternalCleanupDoneAt *time.Time
 }
 
 type SuppressionList struct {
@@ -465,6 +526,32 @@ type UserToken struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	UsedAt    *time.Time
+}
+
+type WebauthnChallenge struct {
+	TokenHash   []byte
+	UserID      *uuid.UUID
+	Purpose     string
+	SessionData []byte
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
+type WebauthnCredential struct {
+	ID               uuid.UUID
+	UserID           uuid.UUID
+	CredentialID     []byte
+	PublicKey        []byte
+	Name             string
+	AttestationType  string
+	Aaguid           []byte
+	Transports       []string
+	SignCount        int64
+	BackupEligible   bool
+	BackupState      bool
+	CreatedAt        time.Time
+	LastUsedAt       *time.Time
+	CloneSuspectedAt *time.Time
 }
 
 type WebhookDelivery struct {

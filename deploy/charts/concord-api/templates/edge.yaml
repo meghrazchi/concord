@@ -1,7 +1,26 @@
 {{- if .Values.edge.enabled }}
 {{- /* The edge role (concord-api --role=edge): the same image, its own
      workload, ServiceAccount, autoscaler, PDB, NetworkPolicy and routes. */}}
-{{- $ctx := dict "root" . "w" .Values.edge "name" (printf "%s-edge" .Chart.Name) "component" "edge" }}
+{{- $edge := deepCopy .Values.edge }}
+{{- $tls := .Values.edge.customerTLS }}
+{{- $serviceName := printf "%s-edge" .Chart.Name }}
+{{- if $tls.enabled }}
+{{- /* Customer-domain TLS: the edge's TLS port, its settings and the ACME
+     account key, added to the workload so they cannot disagree with the
+     routes below. */}}
+{{- if not $tls.acmeEgress }}{{ fail "edge.customerTLS.acmeEgress: name the ACME server's CIDRs" }}{{ end }}
+{{- $_ := set $edge "ports" (append $edge.ports (dict "name" "tls" "port" 443 "containerPort" $tls.tlsPort)) }}
+{{- $_ := set $edge.env "CONCORD_TLS_ADDR" (printf ":%d" ($tls.tlsPort | int)) }}
+{{- $_ := set $edge.env "CONCORD_TLS_PROXY_PROTOCOL" "true" }}
+{{- $_ := set $edge.env "CONCORD_ACME_DIRECTORY_URL" $tls.acmeDirectoryURL }}
+{{- with $tls.acmeEmail }}{{ $_ := set $edge.env "CONCORD_ACME_EMAIL" . }}{{ end }}
+{{- $_ := set $edge.secretEnv "CONCORD_ACME_ACCOUNT_KEY" (dict "secretName" $tls.acmeAccountKey.secretName "key" "key") }}
+{{- $_ := set $edge.externalSecrets.secrets $tls.acmeAccountKey.secretName (dict "remoteKey" $tls.acmeAccountKey.remoteKey "keys" (dict "key" $tls.acmeAccountKey.property)) }}
+{{- range $tls.acmeEgress }}
+{{- $_ := set $edge.networkPolicy "egressTo" (append $edge.networkPolicy.egressTo (dict "cidr" .cidr "except" (.except | default list) "ports" (list 443))) }}
+{{- end }}
+{{- end }}
+{{- $ctx := dict "root" . "w" $edge "name" $serviceName "component" "edge" }}
 {{- $rules := list }}
 {{- with .Values.edge.hosts.unsubscribe }}
 {{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
@@ -9,9 +28,61 @@
 {{- range .Values.edge.hosts.mtaSTS }}
 {{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
 {{- end }}
+{{- range .Values.edge.hosts.tracking }}
+{{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
+{{- end }}
 {{- range .Values.edge.hosts.clientConfig }}
 {{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
 {{- end }}
 {{- $_ := set $ctx "rules" (toJson $rules) }}
 {{ include "concord-lib.component" $ctx }}
+{{- if $tls.enabled }}
+{{- /* Traefik v3 rule syntax: `!` and `&&` combine matchers. */}}
+{{- $customerSNI := "HostSNIRegexp(`^(mta-sts|links|autoconfig|autodiscover)\\..+$`)" }}
+{{- $customerHost := "HostRegexp(`^(mta-sts|links|autoconfig|autodiscover)\\..+$`)" }}
+{{- range $tls.platformHosts }}
+{{- $customerSNI = printf "%s && !HostSNI(`%s`)" $customerSNI . }}
+{{- $customerHost = printf "%s && !Host(`%s`)" $customerHost . }}
+{{- end }}
+---
+# Customer hosts' TLS is not terminated here: the edge presents the host's
+# own certificate, so the connection is passed through with a PROXY
+# protocol v2 header (the client address for the per-address rate limit).
+# Every other SNI keeps going to the terminating routers.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: {{ $serviceName }}-customer-tls
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+spec:
+  entryPoints: [{{ $tls.entryPoint | quote }}]
+  routes:
+    - match: {{ $customerSNI | quote }}
+      services:
+        - name: {{ $serviceName }}
+          port: 443
+          proxyProtocol:
+            version: 2
+  tls:
+    passthrough: true
+---
+# The ACME HTTP-01 challenge of those hosts, on the plain-HTTP entry point;
+# the edge answers it only for a host the Mail Core allows.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ $serviceName }}-acme-challenge
+  labels:
+    {{- include "concord-lib.labels" $ctx | nindent 4 }}
+spec:
+  entryPoints: [{{ $tls.httpEntryPoint | quote }}]
+  routes:
+    - match: {{ printf "%s && PathPrefix(`/.well-known/acme-challenge/`)" $customerHost | quote }}
+      kind: Rule
+      priority: 100
+      services:
+        - name: {{ $serviceName }}
+          port: 80
+{{- end }}
 {{- end }}

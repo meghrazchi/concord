@@ -25,6 +25,11 @@ type SendRequest struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	// Tags label the message for filtering.
 	Tags []string `json:"tags,omitempty"`
+	// Tracking asks for click and open tracking (true; the sending domain
+	// must have turned tracking on, otherwise the call fails with
+	// ErrTrackingNotReady) or switches it off (false). Nil follows the
+	// stream: a message from the transactional endpoint is not tracked.
+	Tracking *bool `json:"tracking,omitempty"`
 }
 
 // LintRequest is a draft to lint (Client.Lint). Recipients are optional.
@@ -130,14 +135,34 @@ type Event struct {
 	OccurredAt time.Time `json:"occurred_at"`
 }
 
+// DKIM modes of a Domain.
+const (
+	DKIMModeDirect    = "direct"
+	DKIMModeDelegated = "delegated"
+)
+
 // Domain is a sending domain.
 type Domain struct {
-	ID           string     `json:"id"`
-	Name         string     `json:"name"`
-	Status       string     `json:"status"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	// DKIMMode is where the DKIM keys are published: DKIMModeDirect (TXT
+	// records in your zone) or DKIMModeDelegated (CNAMEs into Concord's _dk
+	// zone, so a key rotation needs no change in your DNS).
+	DKIMMode     string     `json:"dkim_mode"`
 	DKIMSelector string     `json:"dkim_selector"`
 	CreatedAt    time.Time  `json:"created_at"`
 	VerifiedAt   *time.Time `json:"verified_at"`
+	// TrackingEnabled is whether click and open tracking is on for the
+	// domain (off by default); see Client.SetDomainTracking.
+	TrackingEnabled bool `json:"tracking_enabled"`
+	// TrackingCertificateReady is whether the certificate of the tracking
+	// host links.<domain> is installed; tracking cannot be turned on before.
+	TrackingCertificateReady bool `json:"tracking_certificate_ready"`
+	// BIMILogoURL and BIMICertificateURL are the BIMI settings of the domain
+	// (empty when not set); see Client.SetDomainBIMI.
+	BIMILogoURL        string `json:"bimi_logo_url"`
+	BIMICertificateURL string `json:"bimi_certificate_url"`
 }
 
 // UnmarshalJSON accepts either a full domain object or a bare domain name
@@ -171,6 +196,9 @@ type DNSRecord struct {
 // DNSPlan lists the records to publish for a domain.
 type DNSPlan struct {
 	Records []DNSRecord `json:"records"`
+	// BIMINotice says why the plan has no BIMI record although the domain
+	// has a BIMI logo URL (DMARC is not enforced yet); empty otherwise.
+	BIMINotice string `json:"bimi_notice"`
 }
 
 // DNSCheck is the verification result for one record.

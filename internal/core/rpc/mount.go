@@ -89,6 +89,17 @@ type Services struct {
 	// OAuth serves the console-only OAuthService (behind
 	// ConsoleAuthenticator, like Identity).
 	OAuth corev1connect.OAuthServiceHandler
+	// Organization serves the console-only OrganizationService (behind
+	// ConsoleAuthenticator, like Identity).
+	Organization corev1connect.OrganizationServiceHandler
+
+	// AdminAuthenticator authenticates platform staff tooling
+	// (CONCORD_ADMIN_TOKEN); required when Admin is set. Separate, like the
+	// edge's, so no other token reaches AdminService and the admin token
+	// reaches nothing else.
+	AdminAuthenticator ServiceAuthenticator
+	// Admin serves the staff-only AdminService.
+	Admin corev1connect.AdminServiceHandler
 
 	// EdgeAuthenticator authenticates the edge role of concord-api
 	// (CONCORD_EDGE_TOKEN); required when Edge is set. Like the console's,
@@ -98,6 +109,9 @@ type Services struct {
 	// Edge serves the edge-only EdgeService (one-click unsubscribe and
 	// MTA-STS policies).
 	Edge corev1connect.EdgeServiceHandler
+	// Certificate serves the edge-only CertificateService (per-domain TLS
+	// certificates); it is behind the same EdgeAuthenticator.
+	Certificate corev1connect.CertificateServiceHandler
 
 	// Feedback serves the tenant FeedbackService (DMARC and TLS report
 	// summaries).
@@ -124,6 +138,9 @@ type Services struct {
 	// edge's, so no tenant key and no other service token reaches
 	// MailboxRelayService and the relay token reaches nothing else.
 	RelayAuthenticator ServiceAuthenticator
+	// MailScan serves MailScanService to mailbox app passwords
+	// (DefaultReadMaxBytes per request, like MessageService).
+	MailScan corev1connect.MailScanServiceHandler
 	// Relay serves the relay-only MailboxRelayService (DefaultReadMaxBytes
 	// per request, like MessageService).
 	Relay corev1connect.MailboxRelayServiceHandler
@@ -137,22 +154,34 @@ func (s *Services) validate() error {
 	if (s.Delivery != nil || s.DeliveryEvents != nil) && s.ServiceAuthenticator == nil {
 		return errors.New("rpc: DeliveryService and DeliveryEventService require a ServiceAuthenticator")
 	}
-	if (s.Identity != nil || s.OAuth != nil) && s.ConsoleAuthenticator == nil {
-		return errors.New("rpc: IdentityService and OAuthService require a ConsoleAuthenticator")
+	if (s.Identity != nil || s.OAuth != nil || s.Organization != nil) && s.ConsoleAuthenticator == nil {
+		return errors.New("rpc: IdentityService, OAuthService and OrganizationService require a ConsoleAuthenticator")
+	}
+	return s.validateOperatorServices()
+}
+
+// validateOperatorServices checks the staff, edge and report ingestion
+// handlers, then the inbox and relay ones.
+func (s *Services) validateOperatorServices() error {
+	if s.Admin != nil && s.AdminAuthenticator == nil {
+		return errors.New("rpc: AdminService requires an AdminAuthenticator")
 	}
 	if s.Edge != nil && s.EdgeAuthenticator == nil {
 		return errors.New("rpc: EdgeService requires an EdgeAuthenticator")
 	}
+	if s.Certificate != nil && s.EdgeAuthenticator == nil {
+		return errors.New("rpc: CertificateService requires an EdgeAuthenticator")
+	}
 	if s.FeedbackIngest != nil && s.ReportsAuthenticator == nil {
 		return errors.New("rpc: FeedbackIngestService requires a ReportsAuthenticator")
 	}
+	return s.validateInboxServices()
+}
+
+func (s *Services) validateInboxServices() error {
 	if s.InboxSync != nil && s.InboxAuthenticator == nil {
 		return errors.New("rpc: InboxSyncService requires an InboxAuthenticator")
 	}
-	return s.validateRelay()
-}
-
-func (s *Services) validateRelay() error {
 	if s.Relay != nil && s.RelayAuthenticator == nil {
 		return errors.New("rpc: MailboxRelayService requires a RelayAuthenticator")
 	}
@@ -190,6 +219,9 @@ func Mount(mux *http.ServeMux, services Services, opts ...connect.HandlerOption)
 	if services.Messages != nil {
 		mux.Handle(corev1connect.NewMessageServiceHandler(services.Messages, withLimit(DefaultReadMaxBytes)...))
 	}
+	if services.MailScan != nil {
+		mux.Handle(corev1connect.NewMailScanServiceHandler(services.MailScan, withLimit(DefaultReadMaxBytes)...))
+	}
 	mountServiceOnly(mux, &services, opts)
 	return nil
 }
@@ -210,8 +242,17 @@ func mountServiceOnly(mux *http.ServeMux, services *Services, opts []connect.Han
 	if services.OAuth != nil {
 		mux.Handle(corev1connect.NewOAuthServiceHandler(services.OAuth, withServiceAuth(services.ConsoleAuthenticator, IdentityReadMaxBytes)...))
 	}
+	if services.Organization != nil {
+		mux.Handle(corev1connect.NewOrganizationServiceHandler(services.Organization, withServiceAuth(services.ConsoleAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if services.Admin != nil {
+		mux.Handle(corev1connect.NewAdminServiceHandler(services.Admin, withServiceAuth(services.AdminAuthenticator, IdentityReadMaxBytes)...))
+	}
 	if services.Edge != nil {
 		mux.Handle(corev1connect.NewEdgeServiceHandler(services.Edge, withServiceAuth(services.EdgeAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if services.Certificate != nil {
+		mux.Handle(corev1connect.NewCertificateServiceHandler(services.Certificate, withServiceAuth(services.EdgeAuthenticator, CertificateReadMaxBytes)...))
 	}
 	if services.FeedbackIngest != nil {
 		mux.Handle(corev1connect.NewFeedbackIngestServiceHandler(services.FeedbackIngest,

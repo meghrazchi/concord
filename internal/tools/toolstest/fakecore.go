@@ -108,6 +108,7 @@ type Core struct {
 	sends         []*corev1.SendMessageRequest
 	applyRequests []*corev1.ApplyDNSPlanRequest
 	rotations     []*corev1.RotateDKIMRequest
+	domainUpdates []*corev1.UpdateDomainRequest
 	inboxWrites   []proto.Message
 	bearers       []string
 	listDomains   int
@@ -318,7 +319,7 @@ func (c *Core) SendMessage(_ context.Context, req *connect.Request[corev1.SendMe
 	m := req.Msg
 	all := append(append(append([]string{}, m.GetTo()...), m.GetCc()...), m.GetBcc()...)
 	if c.Budget > 0 && c.sent+len(all) > c.Budget {
-		return nil, reason.NewError(reason.RateLimited, "The key's hourly recipient budget is exhausted.",
+		return nil, reason.NewError(reason.QuotaExceeded, "The key's hourly recipient budget is exhausted.",
 			map[string]string{"retry_after": strconv.Itoa(3600)})
 	}
 	c.sent += len(all)
@@ -460,6 +461,67 @@ func (c *Core) VerifyDomain(_ context.Context, req *connect.Request[corev1.Verif
 		return nil, err
 	}
 	return connect.NewResponse(&corev1.VerifyDomainResponse{Domain: proto.CloneOf(d), Checks: c.Checks[d.GetId()]}), nil
+}
+
+// GetDomain implements DomainService: it requires dns:read.
+func (c *Core) GetDomain(_ context.Context, req *connect.Request[corev1.GetDomainRequest]) (*connect.Response[corev1.GetDomainResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "dns:read"); err != nil {
+		return nil, err
+	}
+	domain, err := c.domain(req.Msg.GetDomainId())
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&corev1.GetDomainResponse{Domain: proto.CloneOf(domain)}), nil
+}
+
+// DomainUpdates returns copies of the recorded UpdateDomain requests.
+func (c *Core) DomainUpdates() []*corev1.UpdateDomainRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]*corev1.UpdateDomainRequest, len(c.domainUpdates))
+	for i, r := range c.domainUpdates {
+		out[i] = proto.CloneOf(r)
+	}
+	return out
+}
+
+// UpdateDomain implements DomainService: it requires dns:write and a change,
+// applies dkim_mode and tracking_enabled to the domain, and refuses turning
+// tracking on while the domain's certificate is not ready (TRACKING_NOT_READY).
+// It does not implement pausing.
+func (c *Core) UpdateDomain(_ context.Context, req *connect.Request[corev1.UpdateDomainRequest]) (*connect.Response[corev1.UpdateDomainResponse], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.authorize(req.Header(), "dns:write"); err != nil {
+		return nil, err
+	}
+	if req.Msg.DkimMode == nil && req.Msg.TrackingEnabled == nil && req.Msg.BimiLogoUrl == nil && req.Msg.BimiCertificateUrl == nil {
+		return nil, reason.Errorf(reason.InvalidArgument, "nothing to update")
+	}
+	domain, err := c.domain(req.Msg.GetDomainId())
+	if err != nil {
+		return nil, err
+	}
+	if req.Msg.GetTrackingEnabled() && !domain.GetTrackingCertificateReady() {
+		return nil, reason.Errorf(reason.TrackingNotReady, "tracking certificate is not installed")
+	}
+	if req.Msg.DkimMode != nil {
+		domain.DkimMode = req.Msg.GetDkimMode()
+	}
+	if req.Msg.TrackingEnabled != nil {
+		domain.TrackingEnabled = req.Msg.GetTrackingEnabled()
+	}
+	if req.Msg.BimiLogoUrl != nil {
+		domain.BimiLogoUrl = req.Msg.GetBimiLogoUrl()
+	}
+	if req.Msg.BimiCertificateUrl != nil {
+		domain.BimiCertificateUrl = req.Msg.GetBimiCertificateUrl()
+	}
+	c.domainUpdates = append(c.domainUpdates, proto.CloneOf(req.Msg))
+	return connect.NewResponse(&corev1.UpdateDomainResponse{Domain: proto.CloneOf(domain)}), nil
 }
 
 // Rotations returns copies of the recorded RotateDKIM requests.
@@ -674,8 +736,11 @@ func (c *Core) Seed() {
 		},
 	}
 	c.Domains = []*corev1.Domain{
-		{Id: "dom_a", Name: "example.com", Status: corev1.DomainStatus_DOMAIN_STATUS_ACTIVE, CreateTime: seededAt, VerifyTime: seededAt},
-		{Id: "dom_b", Name: "example.org", Status: corev1.DomainStatus_DOMAIN_STATUS_PENDING, CreateTime: seededAt},
+		{
+			Id: "dom_a", Name: "example.com", Status: corev1.DomainStatus_DOMAIN_STATUS_ACTIVE, CreateTime: seededAt, VerifyTime: seededAt,
+			DkimMode: corev1.DKIMMode_DKIM_MODE_DIRECT, TrackingCertificateReady: true,
+		},
+		{Id: "dom_b", Name: "example.org", Status: corev1.DomainStatus_DOMAIN_STATUS_PENDING, CreateTime: seededAt, DkimMode: corev1.DKIMMode_DKIM_MODE_DIRECT},
 	}
 	spf := &corev1.DNSRecord{
 		Purpose: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_SPF, Type: corev1.DNSRecordType_DNS_RECORD_TYPE_TXT,

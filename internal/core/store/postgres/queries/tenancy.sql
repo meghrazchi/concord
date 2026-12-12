@@ -12,7 +12,8 @@ INSERT INTO organizations (id, slug, name, trust_tier, daily_send_quota, created
 VALUES (@id, @slug, @name, @trust_tier, @daily_send_quota, @created_at);
 
 -- name: GetOrganization :one
-SELECT id, slug, name, trust_tier, daily_send_quota, created_at
+SELECT id, slug, name, trust_tier, daily_send_quota, created_at, tx_body_purge_days::bigint AS tx_body_purge_days,
+       suspended_at, suspension_code, trust_tier_before_suspension, deleted_at
 FROM organizations
 WHERE id = @id;
 

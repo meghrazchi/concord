@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+// MailScanService scans a raw message for malware with the scanner the core
+// already uses on the send path (ClamAV in production), so a client that
+// brings mail into a mailbox by another route can ask for the same verdict.
+// The first caller is `concordctl mailbox import` (docs/MAILBOX_IMPORT.md).
+//
+// Only a mailbox app password may call it (the import signs in with one):
+// the caller names no tenant, the core scans on behalf of the mailbox's
+// organization and rate limits per mailbox and per organization. A tenant
+// API key is refused with UNAUTHORIZED_SCOPE and a service token as an
+// unknown key (UNAUTHENTICATED).
+// The message is never stored and never logged; the core records only the
+// outcome counts.
+service MailScanService {
+  // ScanMessage scans a raw RFC 5322 message sent as a client stream of
+  // chunks (at most 1 MiB per frame, in order). The total is capped at the
+  // core's message limit (CONCORD_MAX_MESSAGE_BYTES, 25 MiB by default).
+  //
+  // A scan that finishes returns a verdict. A scanner that cannot be reached
+  // is not an error: it returns SCAN_VERDICT_UNAVAILABLE so a client can
+  // tell "do not trust this message yet" from a failed call, and nothing is
+  // ever reported clean without a scan.
+  // Errors: MESSAGE_TOO_LARGE, INVALID_ARGUMENT (empty message or an
+  // oversized frame), RATE_LIMITED (retry_after in the details),
+  // UNAUTHORIZED_SCOPE (a key that is not a mailbox app password).
+  rpc ScanMessage(stream ScanMessageRequest) returns (ScanMessageResponse) {}
+}
+
+// ScanVerdict is the outcome of a scan.
+enum ScanVerdict {
+  // Not set; never returned.
+  SCAN_VERDICT_UNSPECIFIED = 0;
+  // The scanner found no threat.
+  SCAN_VERDICT_CLEAN = 1;
+  // The scanner found a threat; ScanMessageResponse.signature names it.
+  SCAN_VERDICT_INFECTED = 2;
+  // The scanner could not be reached or gave no usable answer. Treat the
+  // message as unscanned.
+  SCAN_VERDICT_UNAVAILABLE = 3;
+}
+
+// ScanMessageRequest is one frame of a ScanMessage stream.
+message ScanMessageRequest {
+  // The next chunk of the raw message (at most 1 MiB per frame).
+  bytes chunk = 1;
+}
+
+// ScanMessageResponse is the verdict of a scan.
+message ScanMessageResponse {
+  // The verdict.
+  ScanVerdict verdict = 1;
+  // The scanner's name for the threat, set only with SCAN_VERDICT_INFECTED.
+  string signature = 2;
+}

@@ -99,7 +99,8 @@ func newFixture(t *testing.T, opts ...opt) *fixture {
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	rec := audit.NewRecorder(ids, clk)
 	doms, err := domain.New(domain.Deps{
-		Domains: stores.Stores().Domains, Tx: stores, Idempotency: stores.Stores().Idempotency, Keys: keys, Resolver: resolver,
+		Credentials: domain.NoInvalidation{},
+		Domains:     stores.Stores().Domains, Tx: stores, Idempotency: stores.Stores().Idempotency, Keys: keys, Resolver: resolver,
 		IDs: ids, Clock: clk, Audit: rec, Logger: logger, KeyGen: testKeys,
 	})
 	require.NoError(t, err)

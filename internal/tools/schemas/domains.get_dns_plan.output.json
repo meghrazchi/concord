@@ -12,17 +12,18 @@
         "status": {"type": "string", "description": "pending, active, degraded_dns, paused or suspended."}
       }
     },
+    "bimi_notice": {"type": "string", "description": "Why the plan has no BIMI record although the domain has a BIMI logo URL (DMARC is not enforced yet); absent otherwise."},
     "records": {
       "type": "array",
       "description": "DNS records to publish.",
       "items": {
         "type": "object",
         "properties": {
-          "purpose": {"type": "string", "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt or client_config."},
-          "type": {"type": "string", "description": "TXT, CNAME or MX."},
+          "purpose": {"type": "string", "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt, client_config, tracking or bimi."},
+          "type": {"type": "string", "description": "TXT, CNAME, MX or SRV."},
           "name": {"type": "string", "description": "Fully qualified record name."},
           "value": {"type": "string", "description": "Expected value."},
-          "priority": {"type": "integer", "description": "MX preference, 0 otherwise."},
+          "priority": {"type": "integer", "description": "MX or SRV priority, 0 otherwise."},
           "ttl": {"type": "integer", "description": "Suggested TTL in seconds."},
           "required": {"type": "boolean", "description": "Whether the domain needs it to become active."}
         }

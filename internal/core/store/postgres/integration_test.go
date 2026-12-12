@@ -72,9 +72,10 @@ var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
 	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations", "usage_daily",
-	"dns_provider_connections", "dns_apply_leases",
+	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
+	"mailbox_data_requests", "mailbox_shares",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -85,10 +86,12 @@ var identityTenantTables = []string{"oauth_grants", "oauth_codes", "oauth_tokens
 // platformTables are the tables without org_id that concord_app is not
 // granted at all (no row-level security): the identity tables, reached
 // only by concord_identity, and the egress inventory, reached only
-// through concord_platform's SECURITY DEFINER functions.
+// through concord_platform's SECURITY DEFINER functions, and the purge
+// records, reached only through concord_org_purger's.
 var platformTables = []string{
 	"identity_events", "user_recovery_codes", "user_sessions", "user_tokens", "users", "oauth_clients",
-	"egress_ips", "ip_warmup_daily",
+	"webauthn_credentials", "webauthn_challenges",
+	"egress_ips", "ip_warmup_daily", "purged_organizations",
 }
 
 func TestRowLevelSecurityIsForcedOnEveryTable(t *testing.T) {
@@ -201,6 +204,7 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	}))
 	require.NoError(t, stores.DNSConnections.AcquireDNSApplyLease(ctx, org.ID, dom.ID, "seed", org.CreatedAt, time.Hour))
 	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
+	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, store.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -552,7 +556,7 @@ func TestDomainClaimRoleIsNarrow(t *testing.T) {
 	}
 }
 
-// seedInbox writes one row of every inbox table (00022, 00024) for dom.
+// seedInbox writes one row of every inbox table (00022, 00024, 00025) for dom.
 func seedInbox(t *testing.T, stores ports.Stores, org model.OrgID, dom model.Domain, now time.Time) {
 	t.Helper()
 	ctx := t.Context()
@@ -567,6 +571,19 @@ func seedInbox(t *testing.T, stores ports.Stores, org model.OrgID, dom model.Dom
 	require.NoError(t, stores.Inbox.CreateAppPassword(ctx, org, model.AppPassword{
 		ID: model.NewAppPasswordID(uuid7(t)), OrgID: org, MailboxID: mailbox.ID, Label: "Phone", KeyID: "abcdefgh",
 		SecretHash: "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2g", CreatedAt: now,
+	}))
+	_, err := stores.Inbox.CreateMailboxDataRequest(ctx, org, model.MailboxDataRequest{
+		ID: model.NewMailboxDataRequestID(uuid7(t)), OrgID: org, DomainID: dom.ID, MailboxID: mailbox.ID,
+		Kind: model.DataRequestExport, Status: model.DataRequestPending, RequestedBy: "key_seed", RequestedAt: now,
+	})
+	require.NoError(t, err)
+	shared := model.Mailbox{
+		ID: model.NewMailboxID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "support", QuotaBytes: model.DefaultMailboxQuota,
+		Active: true, Status: model.MailboxProvisioning, CreatedAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, stores.Inbox.CreateMailbox(ctx, org, shared))
+	require.NoError(t, stores.Inbox.PutMailboxShare(ctx, org, model.MailboxShare{
+		OrgID: org, DomainID: dom.ID, MailboxID: shared.ID, GranteeMailboxID: mailbox.ID, Rights: model.ShareRead, CreatedAt: now,
 	}))
 	require.NoError(t, stores.Inbox.CreateAlias(ctx, org, model.Alias{
 		ID: model.NewAliasID(uuid7(t)), OrgID: org, DomainID: dom.ID, LocalPart: "sales",
@@ -598,7 +615,7 @@ func TestInboxTablesAreTenantScoped(t *testing.T) {
 	require.NoError(t, super.QueryRow(ctx, "SELECT domain_id FROM inbound_settings WHERE org_id = $1", orgAUUID).Scan(&domA))
 
 	require.NoError(t, inTenant(t, app, orgB, func(tx pgx.Tx) error {
-		for _, table := range []string{"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords"} {
+		for _, table := range []string{"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords", "mailbox_data_requests", "mailbox_shares"} {
 			var n int
 			require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE org_id = $1", orgAUUID).Scan(&n))
 			assert.Zero(t, n, "%s: org B reads none of org A's rows", table)

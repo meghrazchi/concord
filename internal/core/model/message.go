@@ -134,6 +134,12 @@ type Message struct {
 	Recipients []Recipient
 	// Tags are caller-supplied tags.
 	Tags []string
+	// Tracking is the sender's choice of click and open tracking for this
+	// message: nil follows the stream (marketing is tracked when its domain
+	// enabled tracking, transactional never is), true asks for tracking and
+	// false switches it off. It never turns tracking on for a domain that
+	// has not enabled it.
+	Tracking *bool
 	// SizeBytes is the size of the assembled message.
 	SizeBytes int64
 	// BlobKey locates the assembled MIME in the ports.BlobStore (empty when

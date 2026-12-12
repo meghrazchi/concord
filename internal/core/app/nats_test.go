@@ -161,3 +161,69 @@ func TestBuildNATSErrors(t *testing.T) {
 	_, err = app.Wire(cfg, d, logging.New(io.Discard, logging.Options{}))
 	require.ErrorContains(t, err, "CONCORD_WORKER_TOKEN", "nats dispatch never serves DeliveryService without the token")
 }
+
+func TestInvalidationConfig(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(t, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "memory", cfg.InvalidationDriver, "development defaults to the in-process bus")
+
+	_, err = load(t, map[string]string{"CONCORD_INVALIDATION_DRIVER": "nats", "CONCORD_NATS_URL": "nats://nats:4222"})
+	require.NoError(t, err, "the bus alone needs only the connection")
+
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"unknown driver": {map[string]string{"CONCORD_INVALIDATION_DRIVER": "x"}, "CONCORD_INVALIDATION_DRIVER"},
+		"nats needs url": {map[string]string{"CONCORD_INVALIDATION_DRIVER": "nats"}, "CONCORD_NATS_URL"},
+		"nats bad url":   {map[string]string{"CONCORD_INVALIDATION_DRIVER": "nats", "CONCORD_NATS_URL": "http://u:hunter2@nats"}, "CONCORD_NATS_URL"},
+		"prod needs nats": {
+			map[string]string{"CONCORD_ENV": "prod", "CONCORD_INVALIDATION_DRIVER": "memory"}, "CONCORD_INVALIDATION_DRIVER: must be nats",
+		},
+	} {
+		_, err := load(t, tc.env)
+		require.ErrorContains(t, err, tc.want, name)
+		assert.NotContains(t, err.Error(), "hunter2", name)
+	}
+}
+
+func TestBuildInvalidationBus(t *testing.T) {
+	t.Parallel()
+	memoryCfg := memoryConfig()
+	drivers, err := app.Build(t.Context(), memoryCfg, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, drivers.Invalidations, "an empty driver is the in-process bus")
+
+	memoryCfg.InvalidationDriver = "x"
+	_, err = app.Build(t.Context(), memoryCfg, nil)
+	require.ErrorContains(t, err, "CONCORD_INVALIDATION_DRIVER")
+
+	srv := natstest.Start(t)
+	natsCfg := natsConfig(srv.ClientURL())
+	natsCfg.InvalidationDriver = "nats"
+	drivers, err = app.Build(t.Context(), natsCfg, nil)
+	require.NoError(t, err)
+	require.NotNil(t, drivers.Invalidations)
+	require.NoError(t, drivers.Close(t.Context()), "one drained connection serves the dispatcher and the bus")
+
+	alone := natsConfig("nats://127.0.0.1:1")
+	alone.DispatchDriver, alone.InvalidationDriver = "", "nats"
+	drivers, err = app.Build(t.Context(), alone, nil)
+	require.NoError(t, err, "NATS connects in the background; the bus works over that connection alone")
+	require.NotNil(t, drivers.Invalidations)
+	_ = drivers.Close(t.Context())
+}
+
+func TestCoreRunsTheCredentialInvalidationLoop(t *testing.T) {
+	t.Parallel()
+	log := logging.New(io.Discard, logging.Options{})
+	d, err := app.Build(t.Context(), memoryConfig(), log)
+	require.NoError(t, err)
+	core, err := app.Wire(memoryConfig(), d, log)
+	require.NoError(t, err)
+	assert.Contains(t, core.LoopNames(), "credential invalidation")
+
+	stop := core.Start(t.Context(), log)
+	require.NoError(t, stop(t.Context()))
+}

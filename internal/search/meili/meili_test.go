@@ -207,6 +207,15 @@ func TestEnsureSettings(t *testing.T) {
 	})
 }
 
+func TestEraseOfAMissingIndexSucceeds(t *testing.T) {
+	t.Parallel()
+	index, _ := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
+		reply(w, 404, `{"code":"index_not_found","type":"invalid_request"}`)
+	})
+	require.NoError(t, index.EraseMailbox(t.Context(), "o1", "m1"))
+	require.NoError(t, index.EraseOrg(t.Context(), "o1"))
+}
+
 func doc() search.Document {
 	return search.Document{
 		Ref:     search.Ref{OrgID: "o1", MailboxID: "m1", MessageID: "x1"},

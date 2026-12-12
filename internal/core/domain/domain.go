@@ -50,6 +50,9 @@ type Deps struct {
 	Domains ports.DomainStore
 	// Tx runs writes atomically with their audit events.
 	Tx ports.Transactor
+	// Credentials ends the cached authentications of the credentials a
+	// domain delete revoked (credential.Service).
+	Credentials CredentialInvalidator
 	// Idempotency reserves idempotency keys of Create.
 	Idempotency ports.IdempotencyStore
 	// Keys seals DKIM private keys. When nil, Create fails with
@@ -76,9 +79,27 @@ type Deps struct {
 	// Events receives status transitions inside their transaction
 	// (NoEvents when nil).
 	Events ports.DomainEvents
+	// KeyZone publishes the DKIM keys of delegated domains in the platform's
+	// _dk zone. Required when Config.DelegatedZone is set; unused otherwise.
+	KeyZone KeyZone
 	// Meter records checks, failing records and transitions; optional (nil
 	// records nothing).
 	Meter metric.Meter
+	// Certificates keeps the per-domain TLS certificate rows in step with
+	// the stored DNS checks, and owns the readiness of the tracking
+	// certificate when it is enabled (certificate.Service). Optional.
+	Certificates CertificateAutomation
+}
+
+// CertificateAutomation is what the domain service needs of per-domain
+// certificate automation (implemented by *certificate.Service).
+type CertificateAutomation interface {
+	// Enabled reports whether automation is on; when it is, it owns the
+	// tracking certificate readiness and staff cannot set it.
+	Enabled() bool
+	// Sync reconciles the certificate rows of the domain with its stored
+	// DNS checks inside the transaction that wrote them.
+	Sync(ctx context.Context, tx ports.Stores, domain model.Domain, checks []model.DNSCheck) error
 }
 
 // NoEvents is the ports.DomainEvents that ignores every transition.
@@ -91,22 +112,26 @@ func (NoEvents) DomainStatusChanged(context.Context, ports.Stores, model.DomainS
 
 // Service is the domain use case. It is safe for concurrent use.
 type Service struct {
-	domains  ports.DomainStore
-	inbox    ports.InboxStore
-	tx       ports.Transactor
-	keys     ports.KeyManager
-	resolver ports.Resolver
-	ids      ports.IDGenerator
-	clock    ports.Clock
-	audit    *audit.Recorder
-	log      *slog.Logger
-	cfg      Config
-	keyGen   KeyGenerator
-	once     audit.Idempotent
-	random   io.Reader
-	platform []string
-	events   ports.DomainEvents
-	metrics  *metrics
+	domains     ports.DomainStore
+	credentials CredentialInvalidator
+	inbox       ports.InboxStore
+	tx          ports.Transactor
+	keys        ports.KeyManager
+	resolver    ports.Resolver
+	ids         ports.IDGenerator
+	clock       ports.Clock
+	audit       *audit.Recorder
+	log         *slog.Logger
+	cfg         Config
+	keyGen      KeyGenerator
+	once        audit.Idempotent
+	random      io.Reader
+	platform    []string
+	events      ports.DomainEvents
+	metrics     *metrics
+	keyZone     KeyZone
+	// certificates is nil without certificate automation.
+	certificates CertificateAutomation
 	// rotating is set once a DKIM rotator exists (NewRotator): manual
 	// rotations need one to ever switch.
 	rotating atomic.Bool
@@ -114,10 +139,13 @@ type Service struct {
 
 // New returns the domain service.
 func New(deps Deps) (*Service, error) {
-	if deps.Domains == nil || deps.Tx == nil || deps.Idempotency == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
-		return nil, errors.New("domain: Domains, Tx, Idempotency, IDs, Clock, Audit and Logger are required")
+	if deps.Domains == nil || deps.Credentials == nil || deps.Tx == nil || deps.Idempotency == nil || deps.IDs == nil || deps.Clock == nil || deps.Audit == nil || deps.Logger == nil {
+		return nil, errors.New("domain: Domains, Credentials, Tx, Idempotency, IDs, Clock, Audit and Logger are required")
 	}
 	cfg := deps.Config.withDefaults()
+	if cfg.DelegationEnabled() && deps.KeyZone == nil {
+		return nil, errors.New("domain: delegated DKIM (Config.DelegatedZone) needs a KeyZone")
+	}
 	if deps.KeyGen == nil {
 		deps.KeyGen = GenerateKeys
 	}
@@ -129,8 +157,8 @@ func New(deps Deps) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{
-		events: deps.Events, metrics: m,
-		domains: deps.Domains, inbox: deps.Inbox, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
+		events: deps.Events, metrics: m, keyZone: deps.KeyZone, certificates: deps.Certificates,
+		domains: deps.Domains, credentials: deps.Credentials, inbox: deps.Inbox, tx: deps.Tx, keys: deps.Keys, resolver: deps.Resolver, ids: deps.IDs, clock: deps.Clock,
 		audit: deps.Audit, log: deps.Logger, cfg: cfg, keyGen: deps.KeyGen, random: rand.Reader,
 		once: audit.Idempotent{Store: deps.Idempotency, Tx: deps.Tx, Clock: deps.Clock},
 	}
@@ -138,6 +166,17 @@ func New(deps Deps) (*Service, error) {
 		s.platform = append(s.platform, registrable(host))
 	}
 	return s, nil
+}
+
+// syncCertificates keeps the certificate rows of domain in step with checks.
+func (s *Service) syncCertificates(ctx context.Context, tx ports.Stores, domain model.Domain, checks []model.DNSCheck) error {
+	if s.certificates == nil {
+		return nil
+	}
+	if err := s.certificates.Sync(ctx, tx, domain, checks); err != nil {
+		return fmt.Errorf("domain: certificates: %w", err)
+	}
+	return nil
 }
 
 // Config returns the effective DNS configuration.
@@ -169,6 +208,7 @@ func (s *Service) Create(ctx context.Context, principal model.Principal, in Crea
 		return model.Domain{}, nil, fmt.Errorf("domain: no key manager configured for DKIM keys: %w", model.ErrUnavailable)
 	}
 	var created model.Domain
+	var createdKeys []model.DKIMKey
 	var plan []model.DNSRecord
 	out, err := s.once.Run(ctx, principal.OrgID, OperationCreate, in.IdempotencyKey, audit.RequestHash(name),
 		func(ctx context.Context, tx ports.Stores) (string, []byte, error) {
@@ -179,7 +219,7 @@ func (s *Service) Create(ctx context.Context, principal model.Principal, in Crea
 			if _, err := s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionCreate}); err != nil {
 				return "", nil, err //nolint:wrapcheck // audit errors are already wrapped
 			}
-			created, plan = d, s.cfg.Plan(d, keys, s.clock.Now())
+			created, createdKeys, plan = d, keys, s.cfg.Plan(d, keys, s.clock.Now())
 			return string(d.ID), nil, nil
 		})
 	if err != nil {
@@ -187,6 +227,13 @@ func (s *Service) Create(ctx context.Context, principal model.Principal, in Crea
 	}
 	if out.Replayed {
 		return s.planOf(ctx, principal.OrgID, model.DomainID(out.ResourceID))
+	}
+	// Publish the keys of a delegated domain now, so its CNAMEs verify as
+	// soon as the customer adds them. A failure is counted; the drift loop
+	// publishes again (repairDelegatedKeys).
+	if err := s.publishDelegatedKeys(ctx, created, createdKeys, sourceSwitch); err != nil {
+		s.log.WarnContext(ctx, "delegated dkim keys not published at creation; the drift loop retries",
+			"org_id", string(principal.OrgID), "domain_id", string(created.ID), "error", err)
 	}
 	return created, plan, nil
 }
@@ -248,7 +295,13 @@ func (s *Service) provisionWithKeys(ctx context.Context, tx ports.Stores, orgID 
 		Status:       model.DomainPending,
 		VerifyToken:  tokenEncoding.EncodeToString(token),
 		DKIMSelector: "c" + now.UTC().Format("200601"),
+		DKIMMode:     model.DKIMModeDirect,
 		CreatedAt:    now,
+	}
+	if s.cfg.DelegationEnabled() {
+		// New domains delegate: the customer publishes their DKIM CNAMEs
+		// once, and rotations never ask for another change.
+		domain.DKIMMode, domain.DKIMSelector = model.DKIMModeDelegated, delegatedSlots[0]
 	}
 	keys, err := s.sealKeys(ctx, domain)
 	if err != nil {
@@ -461,6 +514,9 @@ func (s *Service) storeVerification(ctx context.Context, tx ports.Stores, princi
 			return err //nolint:wrapcheck // audit errors are already wrapped
 		})
 		if err != nil {
+			return model.Domain{}, nil, nil, err
+		}
+		if err := s.syncCertificates(ctx, tx, domain, checks); err != nil {
 			return model.Domain{}, nil, nil, err
 		}
 	}

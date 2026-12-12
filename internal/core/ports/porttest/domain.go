@@ -70,6 +70,80 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		}
 	})
 
+	t.Run("tracking settings", func(t *testing.T) {
+		stores := newStores(t)
+		org, other := newOrg(t, stores), newOrg(t, stores)
+		ctx := t.Context()
+		domain := newDomain(t, org.ID, 0)
+		require.NoError(t, stores.Domains.CreateDomain(ctx, domain.OrgID, domain))
+		got, err := stores.Domains.GetDomain(ctx, org.ID, domain.ID)
+		require.NoError(t, err)
+		assert.False(t, got.TrackingEnabled, "tracking is off by default")
+		assert.False(t, got.TrackingCertificateReady)
+
+		got, err = stores.Domains.SetTrackingCertificateReady(ctx, org.ID, domain.ID, true)
+		require.NoError(t, err)
+		assert.True(t, got.TrackingCertificateReady)
+		got, err = stores.Domains.SetTrackingEnabled(ctx, org.ID, domain.ID, true)
+		require.NoError(t, err)
+		assert.True(t, got.TrackingEnabled)
+
+		for _, get := range []func() (model.Domain, error){
+			func() (model.Domain, error) { return stores.Domains.GetDomain(ctx, org.ID, domain.ID) },
+			func() (model.Domain, error) { return stores.Domains.GetDomainByName(ctx, org.ID, domain.Name) },
+		} {
+			stored, getErr := get()
+			require.NoError(t, getErr)
+			assert.True(t, stored.TrackingEnabled)
+			assert.True(t, stored.TrackingCertificateReady)
+		}
+
+		got, err = stores.Domains.SetTrackingEnabled(ctx, org.ID, domain.ID, false)
+		require.NoError(t, err)
+		assert.False(t, got.TrackingEnabled)
+		assert.True(t, got.TrackingCertificateReady, "the two settings are independent")
+
+		_, err = stores.Domains.SetTrackingEnabled(ctx, other.ID, domain.ID, true)
+		require.ErrorIs(t, err, model.ErrNotFound, "another organization cannot change it")
+		missing := model.NewDomainID(newUUID(t))
+		_, err = stores.Domains.SetTrackingEnabled(ctx, org.ID, missing, true)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = stores.Domains.SetTrackingCertificateReady(ctx, org.ID, missing, true)
+		require.ErrorIs(t, err, model.ErrNotFound)
+	})
+
+	t.Run("bimi settings", func(t *testing.T) {
+		stores := newStores(t)
+		org, other := newOrg(t, stores), newOrg(t, stores)
+		ctx := t.Context()
+		domain := newDomain(t, org.ID, 0)
+		require.NoError(t, stores.Domains.CreateDomain(ctx, domain.OrgID, domain))
+		got, err := stores.Domains.GetDomain(ctx, org.ID, domain.ID)
+		require.NoError(t, err)
+		assert.Empty(t, got.BIMILogoURL, "no BIMI by default")
+		assert.Empty(t, got.BIMICertificateURL)
+
+		const logoURL, certificateURL = "https://brand.example/logo.svg", "https://brand.example/vmc.pem"
+		got, err = stores.Domains.SetBIMI(ctx, org.ID, domain.ID, logoURL, certificateURL)
+		require.NoError(t, err)
+		assert.Equal(t, logoURL, got.BIMILogoURL)
+		assert.Equal(t, certificateURL, got.BIMICertificateURL)
+		stored, err := stores.Domains.GetDomainByName(ctx, org.ID, domain.Name)
+		require.NoError(t, err)
+		assert.Equal(t, logoURL, stored.BIMILogoURL)
+		assert.Equal(t, certificateURL, stored.BIMICertificateURL)
+
+		got, err = stores.Domains.SetBIMI(ctx, org.ID, domain.ID, "", "")
+		require.NoError(t, err)
+		assert.Empty(t, got.BIMILogoURL, "empty removes the setting")
+		assert.Empty(t, got.BIMICertificateURL)
+
+		_, err = stores.Domains.SetBIMI(ctx, other.ID, domain.ID, logoURL, "")
+		require.ErrorIs(t, err, model.ErrNotFound, "another organization cannot change it")
+		_, err = stores.Domains.SetBIMI(ctx, org.ID, model.NewDomainID(newUUID(t)), logoURL, "")
+		require.ErrorIs(t, err, model.ErrNotFound)
+	})
+
 	t.Run("not found", func(t *testing.T) {
 		stores := newStores(t)
 		org := newOrg(t, stores)
@@ -168,6 +242,52 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		stored, err := stores.Domains.GetDomain(ctx, org.ID, domain.ID)
 		require.NoError(t, err)
 		assert.Equal(t, model.DomainActive, stored.Status)
+	})
+
+	t.Run("dkim mode", func(t *testing.T) {
+		stores := newStores(t)
+		orgA, orgB := newOrg(t, stores), newOrg(t, stores)
+		ctx := t.Context()
+		legacy := newDomain(t, orgA.ID, 0)
+		require.NoError(t, stores.Domains.CreateDomain(ctx, legacy.OrgID, legacy))
+		got, err := stores.Domains.GetDomain(ctx, orgA.ID, legacy.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDirect, got.DKIMMode, "a domain created without a mode publishes directly")
+
+		delegated := newDomain(t, orgA.ID, 1)
+		delegated.DKIMMode = model.DKIMModeDelegated
+		require.NoError(t, stores.Domains.CreateDomain(ctx, delegated.OrgID, delegated))
+		got, err = stores.Domains.GetDomain(ctx, orgA.ID, delegated.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDelegated, got.DKIMMode)
+		page, err := stores.Domains.ListDomains(ctx, orgA.ID, model.PageRequest{})
+		require.NoError(t, err)
+		modes := map[model.DomainID]model.DKIMMode{}
+		for i := range page.Items {
+			modes[page.Items[i].ID] = page.Items[i].DKIMMode
+		}
+		assert.Equal(t, map[model.DomainID]model.DKIMMode{legacy.ID: model.DKIMModeDirect, delegated.ID: model.DKIMModeDelegated}, modes)
+
+		got, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, legacy.ID, model.DKIMModeDelegated)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDelegated, got.DKIMMode)
+		got, err = stores.Domains.UpdateDomainStatus(ctx, orgA.ID, legacy.ID, model.DomainActive, at(5))
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDelegated, got.DKIMMode, "a status change keeps the mode")
+		got, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, legacy.ID, model.DKIMModeDirect)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDirect, got.DKIMMode)
+		assert.Equal(t, model.DomainActive, got.Status, "a mode change keeps the status")
+
+		_, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, legacy.ID, "wrong")
+		require.ErrorIs(t, err, model.ErrInvalid)
+		_, err = stores.Domains.SetDKIMMode(ctx, orgA.ID, model.NewDomainID(newUUID(t)), model.DKIMModeDirect)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = stores.Domains.SetDKIMMode(ctx, orgB.ID, legacy.ID, model.DKIMModeDelegated)
+		require.ErrorIs(t, err, model.ErrNotFound, "another organization's domain")
+		got, err = stores.Domains.GetDomain(ctx, orgA.ID, legacy.ID)
+		require.NoError(t, err)
+		assert.Equal(t, model.DKIMModeDirect, got.DKIMMode)
 	})
 
 	t.Run("dns checks", func(t *testing.T) {

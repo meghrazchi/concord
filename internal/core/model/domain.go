@@ -54,6 +54,25 @@ type Domain struct {
 	// selectors (DKIMKey.Selector); the keys, not this field, say which set
 	// signs.
 	DKIMSelector string
+	// DKIMMode is where the domain's DKIM records are published (the empty
+	// value reads as direct, see DKIMMode.Effective).
+	DKIMMode DKIMMode
+	// TrackingEnabled is whether the customer turned click and open tracking
+	// on for the domain (off by default). It can only be turned on once
+	// links.<domain> is verified and TrackingCertificateReady is set.
+	TrackingEnabled bool
+	// TrackingCertificateReady is whether a certificate for links.<domain>
+	// is installed. With CONCORD_EDGE_CERTIFICATES the certificate
+	// automation owns it (set on issuing, cleared on removal); without it
+	// platform staff set it (concordctl) as an override. A customer cannot.
+	TrackingCertificateReady bool
+	// BIMILogoURL is the HTTPS URL of the domain's BIMI logo (SVG Tiny PS),
+	// empty when the customer set none. The core never fetches it.
+	BIMILogoURL string
+	// BIMICertificateURL is the HTTPS URL of the VMC or CMC certificate of
+	// the BIMI logo, empty when none is set. It is only set together with
+	// BIMILogoURL.
+	BIMICertificateURL string
 	// CreatedAt is the creation time.
 	CreatedAt time.Time
 	// VerifiedAt is when the domain first became active (zero before).
@@ -107,9 +126,17 @@ const (
 	DNSMX         DNSRecordPurpose = "mx"
 	DNSMTASTS     DNSRecordPurpose = "mta_sts"
 	DNSTLSRPT     DNSRecordPurpose = "tls_rpt"
-	// DNSClientConfig is the autoconfig and autodiscover CNAME of an inbox
-	// domain (docs/DNS.md "Mail-client autoconfig").
+	// DNSClientConfig is the autoconfig and autodiscover CNAMEs and the SRV
+	// discovery records of an inbox domain (docs/DNS.md "Mail-client autoconfig").
 	DNSClientConfig DNSRecordPurpose = "client_config"
+	// DNSTracking is the links.<domain> CNAME to the platform's tracking
+	// host, which serves click and open tracking (docs/DNS.md "Click and
+	// open tracking").
+	DNSTracking DNSRecordPurpose = "tracking"
+	// DNSBIMI is the default._bimi.<domain> TXT record that points mail
+	// clients at the domain's brand logo; it is in the plan only while DMARC
+	// is enforced (docs/DNS.md "BIMI").
+	DNSBIMI DNSRecordPurpose = "bimi"
 )
 
 // DNSRecordType is a DNS resource record type.
@@ -120,6 +147,9 @@ const (
 	DNSTypeTXT   DNSRecordType = "TXT"
 	DNSTypeCNAME DNSRecordType = "CNAME"
 	DNSTypeMX    DNSRecordType = "MX"
+	// DNSTypeSRV values are "<weight> <port> <target>" (FormatSRVValue); the
+	// priority is DNSRecord.Priority.
+	DNSTypeSRV DNSRecordType = "SRV"
 )
 
 // DNSRecord is one record a customer must publish.
@@ -130,14 +160,20 @@ type DNSRecord struct {
 	Type DNSRecordType
 	// Name is the FQDN owner name.
 	Name string
-	// Value is the expected value.
+	// Value is the expected value; for SRV "<weight> <port> <target>"
+	// (FormatSRVValue).
 	Value string
-	// Priority is the MX preference (0 for other types).
+	// Priority is the MX or SRV priority (0 for other types).
 	Priority uint16
 	// TTL is the suggested TTL in seconds.
 	TTL uint32
 	// Required reports whether activation needs the record.
 	Required bool
+	// DKIMKey is set on the CNAME of a delegated DKIM selector: the TXT
+	// value (v=DKIM1; k=...; p=...) the CNAME's target must serve. It is
+	// what verification compares; it is not published and not stored with
+	// the check.
+	DKIMKey string
 }
 
 // DNSCheckStatus is the outcome of checking one record.
@@ -172,4 +208,26 @@ type MX struct {
 	Host string
 	// Preference is the MX preference (lower is preferred).
 	Preference uint16
+}
+
+// DomainInboxCounts is what hangs off a domain in the hosted-mailbox
+// feature. A domain that still has any of it cannot be deleted: the
+// mailboxes hold mail, and the aliases and routes decide where mail goes.
+type DomainInboxCounts struct {
+	// Mailboxes is the number of mailboxes.
+	Mailboxes int
+	// Aliases is the number of aliases.
+	Aliases int
+	// Routes is the number of inbound routes.
+	Routes int
+}
+
+// InUse reports whether the domain has any mailbox, alias or inbound route.
+func (c DomainInboxCounts) InUse() bool { return c.Mailboxes+c.Aliases+c.Routes > 0 }
+
+// CanPause reports whether a customer may pause sending from a domain in
+// this status: the states that are not already stopped and are not the
+// platform's (suspended).
+func (s DomainStatus) CanPause() bool {
+	return s == DomainPending || s == DomainActive || s == DomainDegradedDNS
 }

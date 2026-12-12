@@ -29,12 +29,19 @@ touches() { $all || grep -Eq "$1" <<<"$changed"; }
 
 # Resources first: a full disk makes Go report "build failed" and Docker
 # fail in unrelated ways, which reads as a code problem.
+# The checks themselves fill the disk (builds, fuzz corpora, containers), so a
+# failed step checks the space again: a disk that ran out mid-run is named as
+# the cause instead of reading as a failed build or fuzz target.
 min_free_gb="${PREFLIGHT_MIN_FREE_GB:-3}"
 cache="$(go env GOCACHE 2>/dev/null || echo "$HOME")"
-free_kb="$(df -Pk "$(dirname "$cache")" | awk 'NR==2 {print $4}')"
-if (( free_kb < min_free_gb * 1024 * 1024 )); then
-  echo "!! preflight: only $((free_kb / 1024)) MiB free on the Go cache's disk (need ${min_free_gb} GiB)." >&2
+free_disk_kb() { df -Pk "$(dirname "$cache")" | awk 'NR==2 {print $4}'; }
+disk_is_low() { (( $(free_disk_kb) < min_free_gb * 1024 * 1024 )); }
+report_low_disk() {
+  echo "!! preflight: only $(( $(free_disk_kb) / 1024 )) MiB free on the Go cache's disk (need ${min_free_gb} GiB)." >&2
   echo "   Free space first, for example: go clean -cache (it is rebuilt on demand)." >&2
+}
+if disk_is_low; then
+  report_low_disk
   exit 1
 fi
 
@@ -42,7 +49,13 @@ failed=()
 step() {
   local name="$1"; shift
   echo ">> preflight: $name"
-  if ! "$@"; then failed+=("$name"); echo "!! preflight: $name FAILED" >&2; fi
+  if ! "$@"; then
+    failed+=("$name"); echo "!! preflight: $name FAILED" >&2
+    if disk_is_low; then
+      report_low_disk
+      echo "   The disk filled up during this run: \"$name\" may have failed for lack of space, not because of the code." >&2
+    fi
+  fi
 }
 
 # Every push: history and commit hygiene.
@@ -52,9 +65,7 @@ commit_messages() {
     grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: .{3,}|^Merge ' <<<"$subject" \
       || { echo "not a Conventional Commit: $subject" >&2; bad=1; }
   done < <(git log --format=%s "$base"..HEAD)
-  if git log --format=%B "$base"..HEAD | grep -Eiq '^co-authored-by:.*(anthropic|claude)|generated with \[?claude'; then
-    echo "a commit carries AI attribution; this repository does not accept it" >&2; bad=1
-  fi
+  git log --format=%B "$base"..HEAD | "$root/scripts/check-no-attribution.sh" - || bad=1
   return "$bad"
 }
 step "commit messages" commit_messages
@@ -87,6 +98,7 @@ if touches '\.go$|^go\.(mod|sum)$|^\.golangci'; then
   step "unit tests (-race)" go test -short -race -shuffle=on -count=1 -covermode=atomic -coverpkg=./... -coverprofile="$unit_cov" ./...
   step "coverage of changed strict packages" "$root/scripts/check-coverage-changed.sh" "$unit_cov" "$base"
   rm -f "$unit_cov"
+  step "MCP conformance (reference client)" go test -tags=conformance -race -count=1 ./cmd/mcp/...
   # Packages this branch changed that build without tags (one definition,
   # shared with CI's stress step).
   fuzz_pkgs="$("$root/scripts/changed-go-packages.sh" "$base")"
@@ -138,6 +150,18 @@ fi
 if touches '_test\.go$|^scripts/check-dead-server-tests\.sh$'; then
   step "tests never dial a closed server's port" "$root/scripts/check-dead-server-tests.sh"
 fi
+if touches '_test\.go$|^scripts/(test-)?check-httptest-client\.sh$'; then
+  step "httptest clients never use the shared default transport" "$root/scripts/check-httptest-client.sh"
+fi
+if touches '^test/load/'; then
+  step "k6 helpers parse the core's /metrics" make -C "$root" load-lib-test
+fi
+if touches '^deploy/(charts|gitops)/|^internal/.*\.go$|^scripts/(test-)?check-bucket-declarations\.sh$'; then
+  step "every bucket is declared with an expiry" "$root/scripts/check-bucket-declarations.sh"
+fi
+if touches '\.sh$'; then
+  step "find exclusions never match the search root" "$root/scripts/check-find-exclusions.sh"
+fi
 if touches '^deploy/|^trivy\.yaml$|^\.trivyignore\.yaml$|Dockerfile|^scripts/(check-trivy-config|build-chart-deps)\.sh$'; then
   step "configuration scan: no finding, every chart scanned (trivy)" "$root/scripts/check-trivy-config.sh"
 fi
@@ -180,7 +204,7 @@ fi
 if touches '^deploy/policies/'; then
   step "kyverno policy tests" "$tool" kyverno test deploy/policies
 fi
-if touches '^deploy/(charts|gitops|policies|observability|infra)/|^deploy/kumomta/egress-inventory\.json$|^scripts/(helm-lint\.sh|check-(endpoints|alertmanager|chart-pins|sso-access)\.sh|endpoint-allowlist\.txt|hooks/tool\.sh)$'; then
+if touches '^deploy/(charts|gitops|policies|observability|infra)/|^deploy/kumomta/egress-inventory\.json$|^scripts/(helm-lint\.sh|check-(endpoints|alertmanager|chart-pins|sso-access|image-policy-identity)\.sh|endpoint-allowlist\.txt|hooks/tool\.sh)$'; then
   # Every chart and every environment as Argo CD renders it: kubeconform,
   # kyverno admission policies, cross-chart settings, in-cluster addresses
   # and Alertmanager routing.

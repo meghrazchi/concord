@@ -166,6 +166,8 @@ func TestServiceValidation(t *testing.T) {
 		"small max size":        {map[string]string{"CONCORD_MAX_MESSAGE_BYTES": "10"}, "CONCORD_MAX_MESSAGE_BYTES"},
 		"seed domain needs key": {map[string]string{"CONCORD_DEV_SEED_DOMAIN": "acme.test"}, "CONCORD_DEV_SEED_DOMAIN"},
 		"unknown resolver":      {map[string]string{"CONCORD_RESOLVER_DRIVER": "x"}, "CONCORD_RESOLVER_DRIVER"},
+		"unknown verify mode":   {map[string]string{"CONCORD_DNS_VERIFY_MODE": "x"}, "CONCORD_DNS_VERIFY_MODE"},
+		"authoritative static":  {map[string]string{"CONCORD_DNS_VERIFY_MODE": "authoritative", "CONCORD_RESOLVER_DRIVER": "static"}, "CONCORD_DNS_VERIFY_MODE"},
 		"prod rules": {map[string]string{
 			"CONCORD_ENV": "prod", "CONCORD_DISPATCH_DRIVER": "inline", "CONCORD_RELAY_ADDR": "x:25", "CONCORD_RELAY_TLS": "none",
 			"CONCORD_KEYS_DRIVER": "local", "CONCORD_KEYS_LOCAL_KEKS": "k", "CONCORD_RESOLVER_DRIVER": "static",
@@ -230,9 +232,9 @@ func TestCommands(t *testing.T) {
 	code, _, _ = runCmd(t, nil, "bootstrap", "-nope")
 	assert.Equal(t, 2, code)
 
-	code, _, errOut = runCmd(t, map[string]string{"CONCORD_KEYS_DRIVER": "openbao"}, "bootstrap", "-slug", "acme")
+	code, _, errOut = runCmd(t, unbuildableKeysEnv(), "bootstrap", "-slug", "acme")
 	assert.Equal(t, service.ExitRuntime, code)
-	assert.Contains(t, errOut, "CONCORD_KEYS_DRIVER")
+	assert.Contains(t, errOut, "CONCORD_KEYS_TRANSIT_*")
 
 	code, out, errOut = runCmd(t, map[string]string{"CONCORD_KEYS_DRIVER": "memory"}, "bootstrap", "-slug", "acme", "-name", "Acme")
 	require.Equal(t, 0, code, errOut)
@@ -267,7 +269,7 @@ func TestMainServesRPC(t *testing.T) {
 	case c := <-code:
 		t.Fatalf("concord-core exited with %d before listening", c)
 	}
-	creds := corev1connect.NewCredentialServiceClient(http.DefaultClient, url)
+	creds := corev1connect.NewCredentialServiceClient(http.DefaultClient, url) // shared-transport-ok: the requests go to the app's real listener, not an httptest server
 	res, err := creds.Authenticate(t.Context(), bearer(&corev1.AuthenticateRequest{}))
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(res.Msg.GetPrincipal().GetOrgId(), "org_"))

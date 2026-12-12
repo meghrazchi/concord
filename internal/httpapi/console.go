@@ -54,6 +54,8 @@ const maxConsoleUserAgent = 256
 type console struct {
 	api    *API
 	client corev1connect.IdentityServiceClient
+	// orgs is the OrganizationService client.
+	orgs corev1connect.OrganizationServiceClient
 	// oauth is the OAuthService client; nil when OAuth is off.
 	oauth  corev1connect.OAuthServiceClient
 	token  string
@@ -70,7 +72,7 @@ func newConsole(a *API, hc connect.HTTPClient, base, token, origin string, now f
 		return nil, errors.New("httpapi: ConsoleOrigin must be an origin such as https://console.example.com")
 	}
 	return &console{
-		api: a, client: corev1connect.NewIdentityServiceClient(hc, base), token: token,
+		api: a, client: corev1connect.NewIdentityServiceClient(hc, base), orgs: corev1connect.NewOrganizationServiceClient(hc, base), token: token,
 		origin: u.Scheme + "://" + u.Host, now: now,
 	}, nil
 }
@@ -83,6 +85,8 @@ func (c *console) routes() []route {
 		{"POST", prefix + "/verify-email/resend", c.guard(false, c.resendVerification)},
 		{"POST", prefix + "/login", c.guard(false, c.login)},
 		{"POST", prefix + "/login/mfa", c.guard(false, c.loginMFA)},
+		{"POST", prefix + "/login/passkey/begin", c.guard(false, c.beginPasskeyLogin)},
+		{"POST", prefix + "/login/passkey/finish", c.guard(false, c.finishPasskeyLogin)},
 		{"POST", prefix + "/logout", c.guard(true, c.logout)},
 		{"POST", prefix + "/password-reset", c.guard(false, c.requestReset)},
 		{"POST", prefix + "/password-reset/complete", c.guard(false, c.completeReset)},
@@ -93,8 +97,15 @@ func (c *console) routes() []route {
 		{"POST", prefix + "/totp/enroll", c.guard(true, c.enrollTOTP)},
 		{"POST", prefix + "/totp/confirm", c.guard(true, c.confirmTOTP)},
 		{"POST", prefix + "/totp/disable", c.guard(true, c.disableTOTP)},
+		{"GET", prefix + "/passkeys", c.guard(true, c.listPasskeys)},
+		{"POST", prefix + "/passkeys/register/begin", c.guard(true, c.beginPasskeyRegistration)},
+		{"POST", prefix + "/passkeys/register/finish", c.guard(true, c.finishPasskeyRegistration)},
+		{"POST", prefix + "/passkeys/{id}/remove", c.guard(true, c.removePasskey)},
 		{"POST", prefix + "/orgs", c.guard(true, c.createOrg)},
 		{"GET", prefix + "/memberships", c.guard(true, c.listMemberships)},
+		{"GET", prefix + "/orgs/{org}", c.guard(true, c.getOrg)},
+		{"PATCH", prefix + "/orgs/{org}", c.guard(true, c.updateOrg)},
+		{"DELETE", prefix + "/orgs/{org}", c.guard(true, c.deleteOrg)},
 		{"GET", prefix + "/orgs/{org}/members", c.guard(true, c.listMembers)},
 		{"PATCH", prefix + "/orgs/{org}/members/{user}", c.guard(true, c.updateMember)},
 		{"DELETE", prefix + "/orgs/{org}/members/{user}", c.guard(true, c.removeMember)},
@@ -360,7 +371,10 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.GetSession() == nil {
-		writeJSON(w, r, http.StatusOK, map[string]any{"mfa_required": true, "mfa_token": res.GetMfaToken()})
+		writeJSON(w, r, http.StatusOK, map[string]any{
+			"mfa_required": true, "mfa_token": res.GetMfaToken(),
+			"totp_available": res.GetTotpAvailable(), "passkey_available": res.GetPasskeyAvailable(),
+		})
 		return
 	}
 	c.setSession(w, res.GetSession())
@@ -431,7 +445,7 @@ func (c *console) session(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, http.StatusOK, map[string]any{
 		"user": map[string]any{
 			"id": u.GetId(), "email": u.GetEmail(), "email_verified": u.GetEmailVerified(),
-			"totp_enabled": u.GetTotpEnabled(), "created_at": ts(u.GetCreateTime()),
+			"totp_enabled": u.GetTotpEnabled(), "passkey_enabled": u.GetPasskeyEnabled(), "created_at": ts(u.GetCreateTime()),
 		},
 		"session":     sessionJSON(res.GetSession()),
 		"memberships": membershipsJSON(res.GetMemberships()),

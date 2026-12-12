@@ -48,6 +48,7 @@ func testKeys() ([]KeyPair, error) {
 type fixture struct {
 	t        testing.TB
 	mem      *memory.Store
+	revoked  *invalidated
 	stores   ports.Stores
 	clock    *clock.Manual
 	ids      *idgen.Generator
@@ -60,6 +61,24 @@ type fixture struct {
 	adminB   model.Principal
 }
 
+// invalidated records the credentials whose cached authentication was ended.
+type invalidated struct {
+	mu  sync.Mutex
+	ids []model.CredentialID
+}
+
+func (i *invalidated) InvalidateCredential(_ context.Context, _ model.OrgID, id model.CredentialID) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.ids = append(i.ids, id)
+}
+
+func (i *invalidated) all() []model.CredentialID {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return append([]model.CredentialID(nil), i.ids...)
+}
+
 type opt func(*Deps)
 
 func newFixture(tb testing.TB, opts ...opt) *fixture {
@@ -70,8 +89,9 @@ func newFixture(tb testing.TB, opts ...opt) *fixture {
 	keyManager, err := keysmemory.New(nil)
 	require.NoError(tb, err)
 	resolver := static.New()
+	revoked := &invalidated{}
 	d := Deps{
-		Domains: store.Stores().Domains, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager, Resolver: resolver,
+		Credentials: revoked, Domains: store.Stores().Domains, Tx: store, Idempotency: store.Stores().Idempotency, Keys: keyManager, Resolver: resolver,
 		IDs: ids, Clock: clk, Audit: audit.NewRecorder(ids, clk), Logger: slog.New(slog.DiscardHandler),
 		KeyGen: testKeys,
 	}
@@ -80,7 +100,7 @@ func newFixture(tb testing.TB, opts ...opt) *fixture {
 	}
 	svc, err := New(d)
 	require.NoError(tb, err)
-	f := &fixture{t: tb, mem: store, stores: store.Stores(), clock: clk, ids: ids, keys: keyManager, resolver: resolver, svc: svc}
+	f := &fixture{t: tb, mem: store, revoked: revoked, stores: store.Stores(), clock: clk, ids: ids, keys: keyManager, resolver: resolver, svc: svc}
 	f.orgA, f.orgB = f.newOrg("acme"), f.newOrg("globex")
 	f.adminA = model.Principal{OrgID: f.orgA, CredentialID: "key_a", Kind: model.CredentialLive, Scopes: model.AllScopes()}
 	f.adminB = model.Principal{OrgID: f.orgB, CredentialID: "key_b", Kind: model.CredentialLive, Scopes: model.AllScopes()}
@@ -107,17 +127,25 @@ func (f *fixture) create(p model.Principal, name string) (model.Domain, []model.
 func (f *fixture) publish(plan []model.DNSRecord) {
 	txt := map[string][]string{}
 	var mxRecords []model.MX
+	srvRecords := map[string][]model.SRV{}
 	mxName := ""
-	for _, r := range plan {
-		switch r.Type {
+	for _, rec := range plan {
+		switch rec.Type {
 		case model.DNSTypeTXT:
-			txt[r.Name] = append(txt[r.Name], r.Value)
+			txt[rec.Name] = append(txt[rec.Name], rec.Value)
 		case model.DNSTypeCNAME:
-			f.resolver.SetCNAME(r.Name, r.Value)
+			f.resolver.SetCNAME(rec.Name, rec.Value)
 		case model.DNSTypeMX:
-			mxRecords = append(mxRecords, model.MX{Host: r.Value, Preference: r.Priority})
-			mxName = r.Name
+			mxRecords = append(mxRecords, model.MX{Host: rec.Value, Preference: rec.Priority})
+			mxName = rec.Name
+		case model.DNSTypeSRV:
+			weight, port, target, err := model.ParseSRVValue(rec.Value)
+			require.NoError(f.t, err)
+			srvRecords[rec.Name] = append(srvRecords[rec.Name], model.SRV{Target: target, Priority: rec.Priority, Weight: weight, Port: port})
 		}
+	}
+	for name, records := range srvRecords {
+		f.resolver.SetSRV(name, records...)
 	}
 	for name, values := range txt {
 		f.resolver.SetTXT(name, values...)
@@ -174,3 +202,11 @@ func splitKey(v string) string {
 }
 
 func pubB64(k []byte) string { return base64.StdEncoding.EncodeToString(k) }
+
+// uuid returns a fresh UUID.
+func (f *fixture) uuid() model.UUID {
+	f.t.Helper()
+	u, err := f.ids.NewUUID()
+	require.NoError(f.t, err)
+	return u
+}

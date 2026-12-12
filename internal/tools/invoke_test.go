@@ -109,17 +109,17 @@ func TestInvokeSendErrors(t *testing.T) {
 	}
 }
 
-func TestInvokeRateLimitedPassthrough(t *testing.T) {
+func TestInvokeBudgetExhaustedPassthrough(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *toolstest.Core) { c.Budget = 1 })
 	res := e.invoke(t, "send.transactional", sendArgs(`["a@example.net","b@example.net"]`, ""))
 	require.True(t, res.IsError)
-	assert.Equal(t, reason.RateLimited, res.Reason)
+	assert.Equal(t, reason.QuotaExceeded, res.Reason)
 	assert.Equal(t, 3600, res.RetryAfter)
 	assert.Contains(t, res.Fix, "budget")
 	audits := e.fake.Audits()
 	require.Len(t, audits, 2)
-	assert.Equal(t, "RATE_LIMITED", audits[1].GetResultReason())
+	assert.Equal(t, "QUOTA_EXCEEDED", audits[1].GetResultReason())
 }
 
 func TestInvokeConfirmation(t *testing.T) {

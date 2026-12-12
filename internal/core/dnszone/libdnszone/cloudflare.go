@@ -5,6 +5,7 @@ import (
 
 	"github.com/libdns/cloudflare"
 
+	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
 )
 
@@ -20,6 +21,11 @@ func Cloudflare() Factory {
 				Description: "A Cloudflare API token (not the global API key) with the Zone:Read and DNS:Edit permissions, restricted to this zone.",
 			}},
 		},
+		// libdns/cloudflare finds an SRV record by name and type only (the
+		// API has no content filter for it), so deleting one SRV record
+		// would delete every SRV record at that name, including the
+		// customer's own. SRV is read but never written.
+		UnwritableTypes: []model.DNSRecordType{model.DNSTypeSRV},
 		New: func(c map[string]string, hc *http.Client) (Provider, error) {
 			return &cloudflare.Provider{APIToken: c["api_token"], HTTPClient: hc}, nil
 		},

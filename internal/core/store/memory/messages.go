@@ -12,6 +12,10 @@ func cloneMessage(m model.Message) model.Message {
 	m.Recipients = slices.Clone(m.Recipients)
 	m.Tags = slices.Clone(m.Tags)
 	m.SubjectSHA256 = slices.Clone(m.SubjectSHA256)
+	if m.Tracking != nil {
+		tracking := *m.Tracking
+		m.Tracking = &tracking
+	}
 	return m
 }
 

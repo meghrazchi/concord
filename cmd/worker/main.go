@@ -21,6 +21,7 @@ import (
 	"github.com/meghrazchi/concord/internal/ops/kumoevents"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
 	"github.com/meghrazchi/concord/internal/worker"
 )
 
@@ -71,7 +72,7 @@ func run(ctx context.Context, args []string, environ map[string]string) int {
 // everywhere when it is off).
 func setup(cfg workerConfig) service.Setup {
 	return func(ctx context.Context, d service.Deps) (http.Handler, error) {
-		hook, err := kumoevents.Setup(cfg.kumo(), worker.NewCoreHTTPClient(cfg.Worker.CoreURL), d.Logger)
+		hook, err := kumoevents.Setup(cfg.kumo(), workload.Wrap(worker.NewCoreHTTPClient(cfg.Worker.CoreURL), cfg.Worker.WorkloadTokenFile), d.Logger)
 		if err != nil {
 			return nil, err
 		}

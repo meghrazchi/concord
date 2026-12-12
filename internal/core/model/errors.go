@@ -28,7 +28,30 @@ var (
 	ErrPermissionDenied = errors.New("permission denied")
 	// ErrUnavailable: a dependency is temporarily unavailable; retry later.
 	ErrUnavailable = errors.New("unavailable")
+	// ErrInconsistent: the authoritative nameservers of a zone gave different
+	// answers for one name (see InconsistentError).
+	ErrInconsistent = errors.New("nameservers disagree")
 )
+
+// InconsistentError reports that the authoritative nameservers of a zone
+// disagree about a name. It matches ErrInconsistent and also ErrUnavailable,
+// so a caller that does not know the distinction treats it as a lookup that
+// cannot be trusted now, never as a missing record.
+type InconsistentError struct {
+	// Servers are the nameserver host names whose answer differs from the
+	// answer most nameservers gave, sorted.
+	Servers []string
+}
+
+func (e *InconsistentError) Error() string {
+	return fmt.Sprintf("nameservers disagree: %d of them differ from the rest", len(e.Servers))
+}
+
+// Is makes errors.Is(err, ErrInconsistent) and errors.Is(err, ErrUnavailable)
+// true.
+func (e *InconsistentError) Is(target error) bool {
+	return target == ErrInconsistent || target == ErrUnavailable
+}
 
 // ValidationError reports which field is invalid and why. It matches
 // ErrInvalid with errors.Is. Messages must not echo secret values.

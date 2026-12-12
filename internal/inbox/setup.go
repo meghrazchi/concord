@@ -15,9 +15,13 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/inbox/attach"
+	"github.com/meghrazchi/concord/internal/inbox/export"
 	"github.com/meghrazchi/concord/internal/inbox/hook"
+	"github.com/meghrazchi/concord/internal/inbox/lifecycle"
+	"github.com/meghrazchi/concord/internal/inbox/mailread/jmap"
 	"github.com/meghrazchi/concord/internal/inbox/mailstore"
 	"github.com/meghrazchi/concord/internal/inbox/mailstore/stalwart"
+	"github.com/meghrazchi/concord/internal/inbox/orgcleanup"
 	"github.com/meghrazchi/concord/internal/inbox/reconcile"
 	"github.com/meghrazchi/concord/internal/inbox/reports"
 	"github.com/meghrazchi/concord/internal/inbox/route"
@@ -25,6 +29,8 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clamav"
 	"github.com/meghrazchi/concord/internal/platform/netguard"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
+	"github.com/meghrazchi/concord/internal/search"
 )
 
 // instrumentation is the OpenTelemetry scope of concord-inbox.
@@ -78,7 +84,7 @@ type Clients struct {
 
 // NewClients builds the core clients; opts are added to both (telemetry).
 func NewClients(cfg *Config, opts ...connect.ClientOption) Clients {
-	httpClient := NewCoreHTTPClient(cfg.CoreURL)
+	httpClient := workload.Wrap(NewCoreHTTPClient(cfg.CoreURL), cfg.WorkloadTokenFile)
 	syncOpts := append([]connect.ClientOption{connect.WithInterceptors(bearer(cfg.InboxToken))}, opts...)
 	ingestOpts := append([]connect.ClientOption{connect.WithInterceptors(bearer(cfg.ReportsToken))}, opts...)
 	return Clients{
@@ -124,6 +130,13 @@ type Parts struct {
 	Hook *hook.Handler
 	// Reconciler drives Stalwart to the core's state.
 	Reconciler *reconcile.Reconciler
+	// Lifecycle runs the retention purge, erase requests and exports; nil
+	// unless the reconcile role has CONCORD_INBOX_LIFECYCLE on.
+	Lifecycle *lifecycle.Worker
+	// OrgCleanup removes what is kept about organizations the core purged
+	// (search documents, attachments, exports); nil unless the role
+	// reconciles.
+	OrgCleanup *orgcleanup.Worker
 	// Scanner is the clamd client.
 	Scanner *clamav.Client
 	// Indexing feeds the search index with delivered messages; nil when
@@ -137,6 +150,13 @@ type Parts struct {
 func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.Store, deps service.Deps) (Parts, error) {
 	meter := deps.Telemetry.Meter(instrumentation)
 	var parts Parts
+	var index search.MailIndex
+	if cfg.Hooks() || cfg.Reconciles() {
+		var err error
+		if index, err = openSearchIndex(cfg, deps.Telemetry.MeterProvider()); err != nil {
+			return Parts{}, err
+		}
+	}
 	if cfg.Hooks() {
 		attachmentStore, err := attachments(ctx, cfg)
 		if err != nil {
@@ -152,7 +172,7 @@ func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.St
 			ReportAddresses: reports.NewAddresses(cfg.ReportDomains), MaxMessageBytes: cfg.MaxMessageBytes,
 			VirusAction: cfg.VirusAction, Logger: deps.Logger, Meter: meter,
 		}
-		if parts.Indexing, err = newIndexing(cfg, deps); err != nil {
+		if parts.Indexing, err = newIndexing(cfg, index, deps); err != nil {
 			return Parts{}, err
 		}
 		if parts.Indexing != nil {
@@ -163,16 +183,111 @@ func Build(ctx context.Context, cfg *Config, clients Clients, store mailstore.St
 		}
 	}
 	if cfg.Reconciles() {
-		reconciler, err := reconcile.New(reconcile.Options{
-			Sync: clients.Sync, Store: store, Shard: cfg.Shard, Interval: cfg.ReconcileInterval,
-			Concurrency: cfg.ReconcileConcurrency, MaxDeletes: cfg.ReconcileMaxDeletes, Logger: deps.Logger, Meter: meter,
-		})
-		if err != nil {
-			return Parts{}, fmt.Errorf("inbox: %w", err)
+		if err := buildReconcileParts(ctx, cfg, clients, store, index, deps, &parts); err != nil {
+			return Parts{}, err
 		}
-		parts.Reconciler = reconciler
 	}
 	return parts, nil
+}
+
+// buildReconcileParts builds what the reconcile role runs into parts: the
+// reconciler and, when turned on, the mailbox lifecycle worker.
+func buildReconcileParts(ctx context.Context, cfg *Config, clients Clients, store mailstore.Store, index search.MailIndex, deps service.Deps, parts *Parts) error {
+	options := reconcile.Options{
+		Sync: clients.Sync, Store: store, Shard: cfg.Shard, Interval: cfg.ReconcileInterval,
+		Concurrency: cfg.ReconcileConcurrency, MaxDeletes: cfg.ReconcileMaxDeletes, Logger: deps.Logger,
+		Meter: deps.Telemetry.Meter(instrumentation),
+	}
+	if index != nil {
+		options.Search = index // a deleted mailbox's documents are erased before its account
+	}
+	if cfg.SharedMailboxes {
+		sharer, err := stalwart.NewSharer(stalwart.SharerConfig{URL: cfg.StalwartURL, MasterUser: cfg.StalwartMasterUser, MasterSecret: cfg.StalwartMasterSecret})
+		if err != nil {
+			return fmt.Errorf("inbox: CONCORD_INBOX_SHARED_MAILBOXES: %w", err)
+		}
+		options.Sharer, options.ShareRefresh = sharer, cfg.ShareRefresh
+	}
+	reconciler, err := reconcile.New(options)
+	if err != nil {
+		return fmt.Errorf("inbox: %w", err)
+	}
+	parts.Reconciler = reconciler
+	if parts.OrgCleanup, err = newOrgCleanup(ctx, cfg, clients, index, deps); err != nil {
+		return err
+	}
+	if cfg.Lifecycle {
+		if parts.Lifecycle, err = newLifecycle(ctx, cfg, clients, index, deps); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newOrgCleanup builds the worker that removes the data of purged
+// organizations: search documents, and the files of the attachment and export
+// stores that are in s3. It opens no connection.
+func newOrgCleanup(ctx context.Context, cfg *Config, clients Clients, index search.MailIndex, deps service.Deps) (*orgcleanup.Worker, error) {
+	options := orgcleanup.Options{Sync: clients.Sync, Logger: deps.Logger, Meter: deps.Telemetry.Meter(instrumentation)}
+	if index != nil {
+		options.Search = index
+	}
+	if cfg.Attachments == attach.DriverS3 {
+		store, err := attach.NewS3(ctx, attach.S3Config{
+			Endpoint: cfg.S3Endpoint, Region: cfg.S3Region, Bucket: cfg.S3Bucket, PathStyle: cfg.S3PathStyle,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_INBOX_ATTACHMENTS: %w", err)
+		}
+		options.Attachments = store
+	}
+	if cfg.Exports == export.DriverS3 {
+		store, err := export.NewS3(ctx, attach.S3Config{
+			Endpoint: cfg.S3Endpoint, Region: cfg.S3Region, Bucket: cfg.ExportS3Bucket, PathStyle: cfg.S3PathStyle,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_INBOX_EXPORTS: %w", err)
+		}
+		options.Exports = store
+	}
+	worker, err := orgcleanup.New(options)
+	if err != nil {
+		return nil, fmt.Errorf("inbox: %w", err)
+	}
+	return worker, nil
+}
+
+// newLifecycle builds the mailbox lifecycle worker: it reads and destroys
+// mail over JMAP as the master user, erases from the search index and stores
+// exports in the configured store. It opens no connection.
+func newLifecycle(ctx context.Context, cfg *Config, clients Clients, index search.MailIndex, deps service.Deps) (*lifecycle.Worker, error) {
+	mail, err := jmap.New(jmap.Config{URL: cfg.StalwartURL, MasterUser: cfg.StalwartMasterUser, MasterSecret: cfg.StalwartMasterSecret})
+	if err != nil {
+		return nil, fmt.Errorf("inbox: CONCORD_STALWART_MASTER_USER and CONCORD_STALWART_MASTER_SECRET: %w", err)
+	}
+	exports := export.Store(export.None{})
+	if cfg.Exports == export.DriverS3 {
+		s3Store, err := export.NewS3(ctx, attach.S3Config{
+			Endpoint: cfg.S3Endpoint, Region: cfg.S3Region, Bucket: cfg.ExportS3Bucket, PathStyle: cfg.S3PathStyle,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_INBOX_EXPORTS: %w", err)
+		}
+		exports = s3Store
+	}
+	options := lifecycle.Options{
+		Sync: clients.Sync, Reader: mail, Destroyer: mail, Exports: exports, Shard: cfg.Shard,
+		Interval: cfg.LifecycleInterval, BatchSize: cfg.LifecycleBatchSize, MaxExportBytes: cfg.ExportMaxBytes,
+		Logger: deps.Logger, Meter: deps.Telemetry.Meter(instrumentation),
+	}
+	if index != nil {
+		options.Search = index
+	}
+	worker, err := lifecycle.New(options)
+	if err != nil {
+		return nil, fmt.Errorf("inbox: %w", err)
+	}
+	return worker, nil
 }
 
 // Setup returns the service.Setup hook of concord-inbox for cfg's role:
@@ -209,14 +324,30 @@ func Setup(cfg Config) service.Setup {
 			}
 			mux.Handle("POST "+hook.Path, parts.Hook)
 		}
-		if parts.Reconciler != nil {
-			deps.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Reconciler.Run))
-		}
-		if parts.Indexing != nil {
-			deps.OnShutdown(startLoop(context.WithoutCancel(ctx), parts.Indexing.Run))
-		}
+		startLoops(ctx, deps, parts)
 		deps.Logger.InfoContext(ctx, "inbox ready", "role", cfg.Role, "shard", cfg.Shard)
 		return mux, nil
+	}
+}
+
+// startLoops starts the background loops of the parts the role runs; each
+// is stopped on shutdown.
+func startLoops(ctx context.Context, deps service.Deps, parts Parts) {
+	loops := []func(context.Context){}
+	if parts.Reconciler != nil {
+		loops = append(loops, parts.Reconciler.Run)
+	}
+	if parts.OrgCleanup != nil {
+		loops = append(loops, parts.OrgCleanup.Run)
+	}
+	if parts.Lifecycle != nil {
+		loops = append(loops, parts.Lifecycle.Run)
+	}
+	if parts.Indexing != nil {
+		loops = append(loops, parts.Indexing.Run)
+	}
+	for _, loop := range loops {
+		deps.OnShutdown(startLoop(context.WithoutCancel(ctx), loop))
 	}
 }
 

@@ -257,7 +257,7 @@ func (r *Rotator) advance(ctx context.Context, ref model.DKIMRotationRef, now ti
 	if len(pending) > 0 && pending[0].PendingVerifiedAt.IsZero() {
 		publish = true // until the records are seen, keep offering them to the provider
 	}
-	if publish && r.pub != nil {
+	if publish {
 		r.publish(ctx, log, domain)
 	}
 	if len(pending) > 0 && !started {
@@ -293,7 +293,7 @@ func (r *Rotator) startDue(ctx context.Context, log *slog.Logger, d model.Domain
 			return 0, nil // another replica (or the customer) got there first
 		}
 		set, err := svc.start(ctx, tx, cur, keys, now)
-		if errors.Is(err, errRotationPending) {
+		if errors.Is(err, errRotationPending) || errors.Is(err, errNoFreeSelector) {
 			return 0, nil
 		}
 		if err != nil {
@@ -322,10 +322,21 @@ func (r *Rotator) done(ctx context.Context, log *slog.Logger, step string, args 
 	log.InfoContext(ctx, "dkim rotation step completed", append([]any{"step", step}, args...)...)
 }
 
-// publish applies the domain's plan through its provider connection. A
-// domain without one is the customer's to publish; a busy apply is retried
-// on the next pass.
+// publish makes the new records visible, in this order:
+//
+//  1. a delegated domain's keys, in Concord's own _dk zone, so a key is
+//     there before anything points at it;
+//  2. the domain's plan through its provider connection (the CNAMEs of a
+//     delegated domain, the TXT records of a direct one). A domain without
+//     a connection is the customer's to publish; a busy apply is retried on
+//     the next pass.
 func (r *Rotator) publish(ctx context.Context, log *slog.Logger, d model.Domain) {
+	if r.svc.cfg.delegates(d) {
+		r.publishDelegatedKeys(ctx, log, d)
+	}
+	if r.pub == nil {
+		return
+	}
 	err := r.pub.PublishDNS(ctx, d.OrgID, d.ID)
 	switch {
 	case err == nil, errors.Is(err, model.ErrNotFound), errors.Is(err, model.ErrConflict):
@@ -333,6 +344,22 @@ func (r *Rotator) publish(ctx context.Context, log *slog.Logger, d model.Domain)
 		r.failed(ctx, stepPublish)
 		// Provider failures are secret-free codes (dnsprovider).
 		log.WarnContext(ctx, "dkim rotation could not publish the dns plan", "error", err)
+	}
+}
+
+// publishDelegatedKeys writes the keys of the delegated domain d (read now:
+// a rotation may have just started) into the _dk zone. A failure is counted
+// by the _dk publish metric (the platform's, unlike the customer's provider
+// failures of stepPublish) and retried on the next pass; the check that
+// decides the switch only passes once the keys are visible through the
+// customer's CNAMEs.
+func (r *Rotator) publishDelegatedKeys(ctx context.Context, log *slog.Logger, d model.Domain) {
+	_, keys, err := r.svc.loadKeys(ctx, d.OrgID, d.ID)
+	if err == nil {
+		err = r.svc.publishDelegatedKeys(ctx, d, keys, sourceRotation)
+	}
+	if err != nil {
+		log.WarnContext(ctx, "dkim rotation could not publish the delegated keys", "error", err)
 	}
 }
 
@@ -421,18 +448,31 @@ func (s *Service) commitRotation(ctx context.Context, d model.Domain,
 // errRotationPending reports a domain that already has a pending key set.
 var errRotationPending = fmt.Errorf("domain: a dkim rotation is already pending: %w", model.ErrConflict)
 
+// errNoFreeSelector reports a delegated domain whose two selector slots are
+// both published: the previous key set is still within its overlap.
+var errNoFreeSelector = fmt.Errorf("domain: both dkim selectors of a delegated domain are in use: %w", model.ErrConflict)
+
 // start adds a pending key set with a new base selector to the locked
 // domain d (keys read in the same transaction) and returns it.
-func (s *Service) start(ctx context.Context, tx ports.Stores, d model.Domain, keys []model.DKIMKey, now time.Time) ([]model.DKIMKey, error) {
+func (s *Service) start(ctx context.Context, tx ports.Stores, domain model.Domain, keys []model.DKIMKey, now time.Time) ([]model.DKIMKey, error) {
 	if len(withStatus(keys, model.DKIMKeyPending)) > 0 {
 		return nil, errRotationPending
 	}
-	set, err := s.sealKeySet(ctx, d, nextSelector(now, keys), now, model.DKIMKeyPending)
+	base := nextSelector(now, keys)
+	if s.cfg.delegates(domain) {
+		// The customer's CNAMEs name a fixed pair of selectors: use the
+		// one that does not sign.
+		var ok bool
+		if base, ok = nextDelegatedBase(keys); !ok {
+			return nil, errNoFreeSelector
+		}
+	}
+	set, err := s.sealKeySet(ctx, domain, base, now, model.DKIMKeyPending)
 	if err != nil {
 		return nil, err
 	}
 	for i := range set {
-		if err := tx.Domains.PutDKIMKey(ctx, d.OrgID, set[i]); err != nil {
+		if err := tx.Domains.PutDKIMKey(ctx, domain.OrgID, set[i]); err != nil {
 			if errors.Is(err, model.ErrConflict) {
 				return nil, errRotationPending
 			}
@@ -650,6 +690,10 @@ func (s *Service) startManual(ctx context.Context, tx ports.Stores, principal mo
 		return fmt.Errorf("domain: dkim keys: %w", err)
 	}
 	if _, err := s.start(ctx, tx, cur, keys, s.clock.Now()); err != nil {
+		if errors.Is(err, errNoFreeSelector) {
+			return model.Reject(reason.AlreadyExists, //nolint:wrapcheck // a rejection is returned as is
+				"The previous DKIM key set of this domain is still published for mail in flight. Rotate again once it has been withdrawn.")
+		}
 		if errors.Is(err, errRotationPending) {
 			return model.Reject(reason.AlreadyExists, //nolint:wrapcheck // a rejection is returned as is
 				"A DKIM rotation of this domain is already in progress. It switches once the pending records in the DNS plan are published.")

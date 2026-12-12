@@ -23,6 +23,7 @@ type checker struct {
 	txtMemo  map[string]lookupResult[[]string]
 	mxMemo   map[string]lookupResult[[]model.MX]
 	cnameMem map[string]lookupResult[string]
+	srvMemo  map[string]lookupResult[[]model.SRV]
 }
 
 type lookupResult[T any] struct {
@@ -36,6 +37,7 @@ func newChecker(r ports.Resolver, cfg Config, now time.Time) *checker {
 		txtMemo:  map[string]lookupResult[[]string]{},
 		mxMemo:   map[string]lookupResult[[]model.MX]{},
 		cnameMem: map[string]lookupResult[string]{},
+		srvMemo:  map[string]lookupResult[[]model.SRV]{},
 	}
 }
 
@@ -65,6 +67,10 @@ func (c *checker) cname(ctx context.Context, name string) (string, error) {
 	return memo(&c.mu, c.cnameMem, name, func() (string, error) { return c.r.LookupCNAME(ctx, name) })
 }
 
+func (c *checker) srv(ctx context.Context, name string) ([]model.SRV, error) {
+	return memo(&c.mu, c.srvMemo, name, func() ([]model.SRV, error) { return c.r.LookupSRV(ctx, name) })
+}
+
 // checkAll verifies every record of plan in order.
 func (c *checker) checkAll(ctx context.Context, plan []model.DNSRecord) []model.DNSCheck {
 	out := make([]model.DNSCheck, 0, len(plan))
@@ -77,16 +83,22 @@ func (c *checker) checkAll(ctx context.Context, plan []model.DNSRecord) []model.
 func (c *checker) check(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
 	var chk model.DNSCheck
 	switch {
+	case rec.Purpose == model.DNSDKIM && rec.Type == model.DNSTypeCNAME && rec.DKIMKey != "":
+		chk = c.checkDelegatedDKIM(ctx, rec)
 	case rec.Type == model.DNSTypeCNAME:
 		chk = c.checkCNAME(ctx, rec)
 	case rec.Type == model.DNSTypeMX:
 		chk = c.checkMX(ctx, rec)
+	case rec.Type == model.DNSTypeSRV:
+		chk = c.checkSRV(ctx, rec)
 	case rec.Purpose == model.DNSSPF:
 		chk = c.checkSPF(ctx, rec)
 	case rec.Purpose == model.DNSDKIM:
-		chk = c.checkTXT(ctx, rec, dkimMatches(rec.Value))
+		chk = c.checkDirectDKIM(ctx, rec)
 	case rec.Purpose == model.DNSDMARC:
 		chk = c.checkDMARC(ctx, rec)
+	case rec.Purpose == model.DNSBIMI:
+		chk = c.checkTXT(ctx, rec, bimiMatches(rec.Value))
 	case rec.Purpose == model.DNSMTASTS:
 		chk = c.checkTXT(ctx, rec, mtastsMatches(rec.Value))
 	case rec.Purpose == model.DNSTLSRPT:
@@ -107,15 +119,30 @@ func lookupFailure(rec model.DNSRecord, err error) model.DNSCheck {
 	if errors.Is(err, model.ErrNotFound) {
 		return model.DNSCheck{Status: model.DNSCheckMissing, Fix: publishFix(rec)}
 	}
+	var inconsistent *model.InconsistentError
+	if errors.As(err, &inconsistent) {
+		return model.DNSCheck{Status: model.DNSCheckMismatch, Fix: inconsistentFix(rec, inconsistent.Servers)}
+	}
 	return model.DNSCheck{
 		Status: model.DNSCheckError,
 		Fix:    fmt.Sprintf("The DNS lookup of %s failed temporarily. Check that the domain's nameservers answer, then verify again.", rec.Name),
 	}
 }
 
+// inconsistentFix explains that the zone's nameservers disagree about a
+// record (a secondary that is stale or out of sync), and which ones differ.
+func inconsistentFix(rec model.DNSRecord, servers []string) string {
+	return fmt.Sprintf("The nameservers of your zone do not give the same answer for %s: %s differ from the others. "+
+		"Make every nameserver serve the same records (check that your DNS provider's nameservers are in sync and that no old nameserver is still listed at your registrar), then verify again.",
+		rec.Name, strings.Join(servers, ", "))
+}
+
 func publishFix(rec model.DNSRecord) string {
 	if rec.Type == model.DNSTypeMX {
 		return fmt.Sprintf("Add an MX record at %s with priority %d pointing to %s.", rec.Name, rec.Priority, rec.Value)
+	}
+	if rec.Type == model.DNSTypeSRV {
+		return fmt.Sprintf("Add an SRV record at %s with priority %d and the value %q (weight, port, target).", rec.Name, rec.Priority, rec.Value)
 	}
 	return fmt.Sprintf("Add a %s record at %s with the value %q.", rec.Type, rec.Name, rec.Value)
 }
@@ -133,6 +160,73 @@ func (c *checker) checkTXT(ctx context.Context, rec model.DNSRecord, match func(
 		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: values}
 	}
 	return model.DNSCheck{Status: model.DNSCheckMismatch, Observed: values, Fix: publishFix(rec)}
+}
+
+// checkDirectDKIM verifies a DKIM key published as a TXT record. A CNAME at
+// the name instead (the customer delegated it, but the domain publishes
+// directly) is a mismatch that says how to resolve it.
+func (c *checker) checkDirectDKIM(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
+	chk := c.checkTXT(ctx, rec, dkimMatches(rec.Value))
+	if chk.Status == model.DNSCheckVerified || chk.Status == model.DNSCheckError {
+		return chk
+	}
+	target, err := c.cname(ctx, rec.Name)
+	if err != nil {
+		return chk
+	}
+	chk.Status = model.DNSCheckMismatch
+	chk.Fix = fmt.Sprintf("%s is a CNAME to %s, but this domain publishes its DKIM keys directly. "+
+		"Either remove the CNAME and add a TXT record there with the value %q, or switch the domain to delegated DKIM (dkim_mode \"delegated\") and keep the CNAME.",
+		rec.Name, target, rec.Value)
+	return chk
+}
+
+// checkDelegatedDKIM verifies a delegated DKIM selector: the customer's
+// CNAME must point into Concord's _dk zone, and the key found through it
+// must be the one in the plan (a stale or missing key is Concord's to
+// repair, and the check says so). A TXT record where the CNAME belongs is a
+// mismatch: a CNAME cannot share its name with other records.
+func (c *checker) checkDelegatedDKIM(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
+	if _, err := c.cname(ctx, rec.Name); err != nil {
+		if !errors.Is(err, model.ErrNotFound) {
+			return lookupFailure(rec, err)
+		}
+		values, txtErr := c.txt(ctx, rec.Name)
+		switch {
+		case txtErr == nil:
+			return model.DNSCheck{
+				Status: model.DNSCheckMismatch, Observed: values,
+				Fix: fmt.Sprintf("%s holds a TXT record, but this domain delegates its DKIM keys. Remove the TXT record and add a CNAME record at %s with the value %q, "+
+					"so Concord can rotate the key without a change in your DNS.", rec.Name, rec.Name, rec.Value),
+			}
+		case errors.Is(txtErr, model.ErrNotFound):
+			return lookupFailure(rec, err)
+		default:
+			return lookupFailure(rec, txtErr)
+		}
+	}
+	if chk := c.checkCNAME(ctx, rec); chk.Status != model.DNSCheckVerified {
+		return chk
+	}
+	values, err := c.txt(ctx, rec.Name)
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		return model.DNSCheck{
+			Status: model.DNSCheckMissing,
+			Fix: fmt.Sprintf("The CNAME at %s is right, but Concord's key record at %s is not published yet. Concord publishes it automatically; verify again in a few minutes.",
+				rec.Name, rec.Value),
+		}
+	case err != nil:
+		return lookupFailure(rec, err)
+	case slices.ContainsFunc(values, dkimMatches(rec.DKIMKey)):
+		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: values}
+	default:
+		return model.DNSCheck{
+			Status: model.DNSCheckMismatch, Observed: values,
+			Fix: fmt.Sprintf("The key served through the CNAME at %s is not the key Concord signs with (a stale record, or a cache that has not expired). Concord repairs its own record automatically; verify again in a few minutes.",
+				rec.Name),
+		}
+	}
 }
 
 func exactMatches(want string) func(string) bool {
@@ -209,6 +303,27 @@ func (c *checker) checkMX(ctx context.Context, rec model.DNSRecord) model.DNSChe
 	for _, m := range records {
 		observed = append(observed, fmt.Sprintf("%d %s", m.Preference, m.Host))
 		found = found || strings.EqualFold(strings.TrimSuffix(m.Host, "."), rec.Value)
+	}
+	if found {
+		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: observed}
+	}
+	return model.DNSCheck{Status: model.DNSCheckMismatch, Observed: observed, Fix: publishFix(rec)}
+}
+
+// checkSRV verifies an SRV record: one of the records at the name must have
+// the expected priority, weight, port and target (the target compared
+// without case or trailing dot).
+func (c *checker) checkSRV(ctx context.Context, rec model.DNSRecord) model.DNSCheck {
+	records, err := c.srv(ctx, rec.Name)
+	if err != nil {
+		return lookupFailure(rec, err)
+	}
+	observed := make([]string, 0, len(records))
+	found := false
+	for _, srv := range records {
+		value := model.FormatSRVValue(srv.Weight, srv.Port, srv.Target)
+		observed = append(observed, fmt.Sprintf("%d %s", srv.Priority, value))
+		found = found || (srv.Priority == rec.Priority && model.SameSRV(value, rec.Value))
 	}
 	if found {
 		return model.DNSCheck{Status: model.DNSCheckVerified, Observed: observed}

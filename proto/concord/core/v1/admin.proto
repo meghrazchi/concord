@@ -1,0 +1,114 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/domain.proto";
+import "concord/core/v1/organization.proto";
+
+// AdminService is the platform staff surface (ADR-026). Only the admin
+// service principal (the service token CONCORD_ADMIN_TOKEN) may call it:
+// tenant credentials, console sessions and the other service tokens are
+// refused. Every call is recorded in the organization's audit log with the
+// service as the actor, and ends the organization's cached
+// authentications on every core replica.
+service AdminService {
+  // SuspendOrganization suspends an organization: every credential,
+  // OAuth token and app password stops authenticating, sending is refused
+  // by policy, and the data is kept. Suspending a suspended organization
+  // changes nothing. Errors: NOT_FOUND; INVALID_ARGUMENT for an unknown
+  // code.
+  rpc SuspendOrganization(SuspendOrganizationRequest) returns (SuspendOrganizationResponse) {}
+  // ResumeOrganization lifts a suspension. A pending deletion still locks
+  // the organization. Errors: NOT_FOUND.
+  rpc ResumeOrganization(ResumeOrganizationRequest) returns (ResumeOrganizationResponse) {}
+  // RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
+  // ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
+  rpc RestoreOrganization(RestoreOrganizationRequest) returns (RestoreOrganizationResponse) {}
+  // SetDomainTrackingCertificate records whether a certificate for the
+  // domain's tracking host (links.<domain>) is installed. It is the staff
+  // override for a platform without certificate automation
+  // (CONCORD_EDGE_CERTIFICATES off); with automation on the core owns the
+  // flag and the call fails with INVALID_ARGUMENT. Customers cannot turn
+  // tracking on without the certificate. Marking it not
+  // ready does not turn tracking off (delivery stops rewriting links at
+  // once, because tracking needs both). The call is audited in the domain's
+  // organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
+  // for a malformed name.
+  rpc SetDomainTrackingCertificate(SetDomainTrackingCertificateRequest) returns (SetDomainTrackingCertificateResponse) {}
+}
+
+// SetDomainTrackingCertificateRequest names the domain and the state.
+message SetDomainTrackingCertificateRequest {
+  // The domain name in lower-case A-label form, for example "acme.com".
+  string domain = 1;
+  // Whether the certificate for links.<domain> is installed.
+  bool ready = 2;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 3;
+}
+
+// SetDomainTrackingCertificateResponse returns the domain.
+message SetDomainTrackingCertificateResponse {
+  // The domain after the change.
+  Domain domain = 1;
+}
+
+// SuspensionCode says why staff suspend an organization.
+enum SuspensionCode {
+  // Not set; refused.
+  SUSPENSION_CODE_UNSPECIFIED = 0;
+  // Abuse or spam.
+  SUSPENSION_CODE_ABUSE = 1;
+  // Unpaid invoices.
+  SUSPENSION_CODE_PAYMENT = 2;
+  // A legal request.
+  SUSPENSION_CODE_LEGAL = 3;
+  // A suspected account compromise.
+  SUSPENSION_CODE_SECURITY = 4;
+  // The customer asked for it.
+  SUSPENSION_CODE_CUSTOMER_REQUEST = 5;
+}
+
+// SuspendOrganizationRequest names the organization and the reason.
+message SuspendOrganizationRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // Why.
+  SuspensionCode code = 2;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 3;
+}
+
+// SuspendOrganizationResponse returns the organization.
+message SuspendOrganizationResponse {
+  // The organization, suspended.
+  Organization organization = 1;
+}
+
+// ResumeOrganizationRequest names the organization.
+message ResumeOrganizationRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 2;
+}
+
+// ResumeOrganizationResponse returns the organization.
+message ResumeOrganizationResponse {
+  // The organization after the change.
+  Organization organization = 1;
+}
+
+// RestoreOrganizationRequest names the organization.
+message RestoreOrganizationRequest {
+  // Organization ID ("org_...").
+  string org_id = 1;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 2;
+}
+
+// RestoreOrganizationResponse returns the organization.
+message RestoreOrganizationResponse {
+  // The organization after the change.
+  Organization organization = 1;
+}

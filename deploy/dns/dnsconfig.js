@@ -66,6 +66,28 @@ function addresses(label, addr, meta) {
   return out;
 }
 
+// mailClientSrv returns the SRV records that let a mail client find the
+// servers of the environment's own domain (docs/DNS.md "Mail-client
+// autoconfig"). Hosts match CONCORD_DNS_IMAP_HOST, _POP3_HOST, _SMTP_HOST and
+// _AUTOCONFIG_HOST.
+function mailClientSrv(envLabel) {
+  function target(host) {
+    return fqdn(under(host, envLabel));
+  }
+  function service(name) {
+    return under(name, envLabel);
+  }
+  return [
+    SRV(service("_imaps._tcp"), 0, 1, 993, target("imap")),
+    SRV(service("_pop3s._tcp"), 0, 1, 995, target("pop")),
+    SRV(service("_submissions._tcp"), 0, 1, 465, target("smtp")),
+    SRV(service("_submission._tcp"), 0, 1, 587, target("smtp")),
+    SRV(service("_imap._tcp"), 0, 0, 0, "."),
+    SRV(service("_pop3._tcp"), 0, 0, 0, "."),
+    SRV(service("_autodiscover._tcp"), 0, 1, 443, target("autoconfig")),
+  ];
+}
+
 // Records of one environment (prod at the apex, staging below "staging").
 function environment(name, env) {
   var inventory = require(env.inventory);
@@ -92,11 +114,22 @@ function environment(name, env) {
   // per customer host (HTTP-01), which a proxy in front would break.
   // autoconfig is the same: customer autoconfig.<domain> and
   // autodiscover.<domain> CNAMEs point at it (mail-client autoconfig).
+  // track is the target of the optional links.<domain> CNAME of customers
+  // that turn on click and open tracking (CONCORD_DNS_TRACKING_HOST); it is
+  // DNS-only for the same reason: one certificate per customer host.
   ["api", "console", "mcp", "unsub"].forEach(function (host) {
     records = records.concat(addresses(under(host, label), env.ingress, CF_PROXY_ON));
   });
   records = records.concat(addresses(under("mta-sts", label), env.ingress, CF_PROXY_OFF));
   records = records.concat(addresses(under("autoconfig", label), env.ingress, CF_PROXY_OFF));
+  records = records.concat(addresses(under("track", label), env.ingress, CF_PROXY_OFF));
+
+  // Mail-client discovery for the environment's own mail domain (RFC 6186,
+  // implicit TLS per RFC 8314), the same records the DNS plan gives an inbox
+  // customer domain (internal/core/domain mailclient.go). _imap and _pop3
+  // point at "." (priority, weight and port 0): no plain-text service is
+  // offered, so a client never falls back to ports 143 and 110.
+  records = records.concat(mailClientSrv(label));
 
   // SMTP submission (465/587) through its own load balancer.
   records = records.concat(addresses(under("smtp", label), env.submission, CF_PROXY_OFF));
@@ -155,6 +188,15 @@ D(ZONE, REG_NONE, DnsProvider(DNS_MAIN), DefaultTTL(PLATFORM.ttl),
   // scripts/check-egress-dns.sh recomputes and compares it.
   TXT("_mta-sts", "v=STSv1; id=" + PLATFORM.mta_sts_id),
   TXT("_smtp._tls", "v=TLSRPTv1; rua=mailto:tlsrpt@" + REPORT_HOST),
+
+  // The _dk subzones hold the DKIM keys of customers' CNAME-delegated
+  // domains (docs/DNS.md "CNAME-delegated DKIM"). The Mail Core writes and
+  // rotates them, per domain, through the provider API
+  // (CONCORD_DNS_DKIM_ZONE): DNSControl must never delete or overwrite
+  // them, so every TXT record below _dk (prod) and _dk.staging is ignored.
+  // Only the core's own credential writes there.
+  IGNORE("*._dk", "TXT"),
+  IGNORE("*._dk.staging", "TXT"),
 
   // Only the listed CAs may issue for the zone; report violations.
   CAA_BUILDER({

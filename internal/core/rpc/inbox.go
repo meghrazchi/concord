@@ -21,6 +21,9 @@ const InboxService = "concord-inbox"
 // *inbox.Service).
 type InboxUseCases interface {
 	AppPasswordUseCases
+	MailboxShareUseCases
+	MailboxDataUseCases
+	PurgedOrganizationUseCases
 	GetSettings(ctx context.Context, p model.Principal, domainID string) (model.InboundSettings, error)
 	UpdateSettings(ctx context.Context, p model.Principal, domainID string, enabled bool, key string) (model.InboundSettings, error)
 	CreateMailbox(ctx context.Context, p model.Principal, in inbox.CreateMailboxInput) (inbox.MailboxView, error)
@@ -94,7 +97,16 @@ func toMailbox(m *inbox.MailboxView) *corev1.Mailbox {
 		QuotaBytes: m.QuotaBytes, OwnerUserId: string(m.OwnerUserID), Active: m.Active,
 		Status: mailboxStatuses[m.Status], StatusReason: m.StatusReason,
 		CreateTime: identTimestamp(m.CreatedAt), UpdateTime: timestamppb.New(m.UpdatedAt),
+		RetentionDays: int32(m.RetentionDays), //nolint:gosec // G115: bounded by model.MaxRetentionDays
 	}
+}
+
+func optionalInt(v *int32) *int {
+	if v == nil {
+		return nil
+	}
+	n := int(*v)
+	return &n
 }
 
 func toMailboxes(items []inbox.MailboxView) []*corev1.Mailbox {
@@ -212,6 +224,7 @@ func (h *InboxHandler) UpdateMailbox(ctx context.Context, req *connect.Request[c
 	in := inbox.UpdateMailboxInput{
 		DomainID: req.Msg.GetDomainId(), MailboxID: req.Msg.GetMailboxId(), IdempotencyKey: req.Msg.GetIdempotencyKey(),
 		QuotaBytes: req.Msg.QuotaBytes, Active: req.Msg.Active, OwnerUserID: req.Msg.OwnerUserId,
+		RetentionDays: optionalInt(req.Msg.RetentionDays),
 	}
 	m, err := h.uc.UpdateMailbox(ctx, p, in)
 	if err != nil {
@@ -389,8 +402,13 @@ func (h *InboxHandler) ListDomainMailboxes(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
+	shares, err := h.uc.ListSharesOfMailboxes(ctx, req.Msg.GetOrgId(), ids)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
 	return connect.NewResponse(&corev1.ListDomainMailboxesResponse{
 		Mailboxes: toMailboxes(page.Items), Page: identPageResponse(page.NextCursor), AppPasswords: toAppPasswordHashes(page.Items, hashes),
+		MailboxShares: toMailboxShareGrants(page.Items, shares),
 	}), nil
 }
 
@@ -444,6 +462,9 @@ func (h *InboxHandler) ResolveRecipient(ctx context.Context, req *connect.Reques
 	}
 	out := &corev1.ResolveRecipientResponse{
 		Kind: recipientKinds[res.Kind], OrgId: string(res.OrgID), DomainId: string(res.DomainID), MailboxId: string(res.MailboxID),
+	}
+	for _, id := range res.AliasMailboxIDs {
+		out.AliasMailboxIds = append(out.AliasMailboxIds, string(id))
 	}
 	if res.Route != nil {
 		out.Route = &corev1.RouteTarget{

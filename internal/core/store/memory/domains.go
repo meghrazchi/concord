@@ -23,6 +23,10 @@ func (s *view) CreateDomain(ctx context.Context, orgID model.OrgID, domain model
 	if err := requireTime("created_at", domain.CreatedAt); err != nil {
 		return err
 	}
+	domain.DKIMMode = domain.DKIMMode.Effective()
+	if !domain.DKIMMode.Valid() {
+		return model.Invalid("dkim_mode", "unknown DKIM mode")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireOrg(domain.OrgID); err != nil {
@@ -143,6 +147,64 @@ func (s *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id mod
 	if status == model.DomainActive && d.VerifiedAt.IsZero() {
 		d.VerifiedAt = changedAt
 	}
+	s.domains[id] = d
+	return d, nil
+}
+
+// SetDKIMMode implements ports.DomainStore.
+func (s *view) SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.DomainID, mode model.DKIMMode) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	if err := s.scope(orgID); err != nil {
+		return model.Domain{}, err
+	}
+	if !mode.Valid() {
+		return model.Domain{}, model.Invalid("dkim_mode", "unknown DKIM mode")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.domain(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	d.DKIMMode = mode
+	s.domains[id] = d
+	return d, nil
+}
+
+// SetTrackingEnabled implements ports.DomainStore.
+func (s *view) SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id model.DomainID, enabled bool) (model.Domain, error) {
+	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) { d.TrackingEnabled = enabled })
+}
+
+// SetBIMI implements ports.DomainStore.
+func (s *view) SetBIMI(ctx context.Context, orgID model.OrgID, id model.DomainID, logoURL, certificateURL string) (model.Domain, error) {
+	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) {
+		d.BIMILogoURL, d.BIMICertificateURL = logoURL, certificateURL
+	})
+}
+
+// SetTrackingCertificateReady implements ports.DomainStore.
+func (s *view) SetTrackingCertificateReady(ctx context.Context, orgID model.OrgID, id model.DomainID, ready bool) (model.Domain, error) {
+	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) { d.TrackingCertificateReady = ready })
+}
+
+// updateDomain applies change to one domain of the tenant.
+func (s *view) updateDomain(ctx context.Context, orgID model.OrgID, id model.DomainID, change func(*model.Domain)) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	if err := s.scope(orgID); err != nil {
+		return model.Domain{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.domain(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	change(&d)
 	s.domains[id] = d
 	return d, nil
 }
@@ -393,4 +455,21 @@ func rotationDue(status model.DomainStatus, keys []model.DKIMKey, query model.DK
 		return true
 	}
 	return status == model.DomainActive && !newestActive.IsZero() && !newestActive.After(query.ActiveBefore)
+}
+
+// DeleteDomain implements ports.DomainStore.
+func (s *view) DeleteDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) error {
+	if err := s.live(ctx); err != nil {
+		return err
+	}
+	if err := s.scope(orgID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.domain(orgID, id); err != nil {
+		return err
+	}
+	s.removeDomain(id)
+	return nil
 }

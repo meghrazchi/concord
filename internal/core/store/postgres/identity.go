@@ -138,11 +138,11 @@ func (s *IdentityStore) CreateUser(ctx context.Context, user model.User) error {
 	})
 }
 
-func toUser(r storedb.GetUserRow) model.User {
+func toUser(r storedb.User) model.User {
 	return model.User{
 		ID: toUserID(r.ID), Email: r.Email, PasswordHash: derefString(r.PasswordHash),
 		EmailVerifiedAt: optionalTime(r.EmailVerifiedAt), TOTPSealed: r.TotpSecretEnc,
-		TOTPEnabledAt: optionalTime(r.TotpEnabledAt), TOTPLastStep: r.TotpLastStep,
+		TOTPEnabledAt: optionalTime(r.TotpEnabledAt), TOTPLastStep: r.TotpLastStep, PasskeyEnabled: r.PasskeyEnabled,
 		PasswordChangedAt: optionalTime(r.PasswordChangedAt), CreatedAt: utc(r.CreatedAt),
 	}
 }
@@ -153,7 +153,7 @@ func (s *IdentityStore) GetUser(ctx context.Context, id model.UserID) (model.Use
 	if err != nil {
 		return model.User{}, err
 	}
-	var row storedb.GetUserRow
+	var row storedb.User
 	err = s.run(ctx, "get user", func(q *storedb.Queries) error {
 		row, err = q.GetUser(ctx, u)
 		return err
@@ -166,7 +166,7 @@ func (s *IdentityStore) GetUser(ctx context.Context, id model.UserID) (model.Use
 
 // GetUserByEmail implements ports.IdentityStore.
 func (s *IdentityStore) GetUserByEmail(ctx context.Context, email string) (model.User, error) {
-	var row storedb.GetUserByEmailRow
+	var row storedb.User
 	err := s.run(ctx, "get user by email", func(q *storedb.Queries) error {
 		var err error
 		row, err = q.GetUserByEmail(ctx, email)
@@ -175,7 +175,7 @@ func (s *IdentityStore) GetUserByEmail(ctx context.Context, email string) (model
 	if err != nil {
 		return model.User{}, err
 	}
-	return toUser(storedb.GetUserRow(row)), nil
+	return toUser(row), nil
 }
 
 // MarkEmailVerified implements ports.IdentityStore.
@@ -265,29 +265,42 @@ func (s *IdentityStore) EnableTOTP(ctx context.Context, id model.UserID, step in
 		if n == 0 {
 			return userConflict(ctx, queries, userUUID, "totp enrollment")
 		}
-		if err := queries.DeleteRecoveryCodes(ctx, userUUID); err != nil {
+		return replaceRecoveryCodes(ctx, queries, userUUID, codeHashes, enabledAt)
+	})
+}
+
+// replaceRecoveryCodes deletes the user's recovery codes and stores
+// codeHashes in their place, inside the caller's transaction.
+func replaceRecoveryCodes(ctx context.Context, queries *storedb.Queries, user uuid.UUID, codeHashes [][]byte, at time.Time) error {
+	if err := queries.DeleteRecoveryCodes(ctx, user); err != nil {
+		return err
+	}
+	for _, h := range codeHashes {
+		if err := queries.InsertRecoveryCode(ctx, storedb.InsertRecoveryCodeParams{UserID: user, CodeHash: h, CreatedAt: at}); err != nil {
 			return err
 		}
-		for _, h := range codeHashes {
-			if err := queries.InsertRecoveryCode(ctx, storedb.InsertRecoveryCodeParams{UserID: userUUID, CodeHash: h, CreatedAt: enabledAt}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // DisableTOTP implements ports.IdentityStore.
 func (s *IdentityStore) DisableTOTP(ctx context.Context, id model.UserID) error {
-	u, err := lookupUUID(id, parseUser, "user")
+	userID, err := lookupUUID(id, parseUser, "user")
 	if err != nil {
 		return err
 	}
-	return s.run(ctx, "disable totp", func(q *storedb.Queries) error {
-		if err := one(q.DisableTOTP(ctx, u)); err != nil {
+	return s.run(ctx, "disable totp", func(queries *storedb.Queries) error {
+		if err := one(queries.DisableTOTP(ctx, userID)); err != nil {
 			return err
 		}
-		return q.DeleteRecoveryCodes(ctx, u)
+		passkeys, err := queries.CountPasskeys(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if passkeys > 0 {
+			return nil // the recovery codes still guard the passkey
+		}
+		return queries.DeleteRecoveryCodes(ctx, userID)
 	})
 }
 

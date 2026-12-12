@@ -72,10 +72,10 @@ claude mcp add --transport http concord https://mcp.concord.example/mcp
 
 ### 🌐 Automated DNS
 
-- **One-click domain setup** through 50+ DNS providers (Cloudflare, Route 53, Google, Azure, DigitalOcean, Hetzner…), Domain Connect, or guided manual records with live verification.
+- **One-click domain setup** through DNS providers (Cloudflare, Route 53, Azure, DigitalOcean, Hetzner today; Google next, more later), Domain Connect, or guided manual records with live verification.
 - **Zero-touch DKIM rotation** every 90 days via CNAME delegation, so customers never touch DNS again.
 - **Drift detection** every 6 h against authoritative servers, before Gmail notices.
-- **Platform DNS as code** with DNSControl: reviewed in PRs and applied by CI. DNSSEC, DANE, MTA-STS, TLS-RPT, and BIMI are built in ([docs/DNS.md](./docs/DNS.md)).
+- **Platform DNS as code** with DNSControl: reviewed in PRs and applied by CI. DNSSEC, DANE, MTA-STS, TLS-RPT, and BIMI (per-domain logo, offered once DMARC is enforced) are built in ([docs/DNS.md](./docs/DNS.md)).
 
 ### 🛡️ Never spam: inbox, platform, and inbound
 
@@ -240,17 +240,17 @@ Nobody runs `kubectl`, edits DNS, or SSHes into a server. The only manual step i
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 Mostly built: no `dev` cluster environment, no image-signature admission yet |
-| 1 | Mail Core, data layer, tenancy | 🟡 Mostly built: no passkeys, no KMS key driver, no partitioning yet |
-| 2 | Transactional API + SMTP submission | 🟡 Mostly built: no 2525 relay, KumoMTA not in gitops, no load tests |
-| 3 | DNS automation + deliverability engine | 🟡 Partly built: DNS runs inside the core, no seed-inbox test, no click and open tracking |
-| 4 | Business inboxes + search | 🟡 Partly built: inbox adapter and ClamAV deployed; no Stalwart in the cluster, no webmail |
-| 5 | MCP + tool calling | 🟡 Mostly built: no proto-derived schemas, no agent-loop e2e test |
+| 0 | Foundations, tooling, CI/CD, GitOps | 🟡 Mostly built: no `dev` OpenTofu environment, no branch protection as code yet |
+| 1 | Mail Core, data layer, tenancy | 🟡 Mostly built: no partitioning yet |
+| 2 | Transactional API + SMTP submission | 🟡 Mostly built: KumoMTA charted but switched off (no local-disk StorageClass, no pool-routed injection) and not yet rolled onto a live mail node, no streaming MIME assembly |
+| 3 | DNS automation + deliverability engine | 🟡 Partly built: DNS runs inside the core, provider writes for Cloudflare, Hetzner, Route 53, DigitalOcean and Azure (not Google Cloud DNS yet), CNAME-delegated DKIM, seed-inbox test built (needs the real seed mailboxes), opt-in click and open tracking built, BIMI in the DNS plan once DMARC is enforced, per-domain customer certificates obtained and renewed by the edge (built, not yet run against a live CA) |
+| 4 | Business inboxes + search | 🟡 Mostly built: Stalwart in the cluster (dev), search, app passwords, import, webmail JMAP proxy, shared mailboxes, Sieve, retention, erase and export; Stalwart backups not running, nothing run against a live Stalwart yet |
+| 5 | MCP + tool calling | 🟢 Built: MCP conformance and the e2e agent loop pass in CI; the private beta remains |
 | 6 | Templates, marketing, scheduler, web UI | ⚪ Not started (only fair-share lanes, unsubscribe and metering) |
 | 7 | Production hardening and launch | ⚪ Early: no backups, DR, chaos or load tests |
 | 8 | Self-hosted AI (on-prem only) | ⚪ |
 
-Latest release: [v0.3.0](https://github.com/meghrazchi/concord/releases/tag/v0.3.0). What each phase still lacks, item by item, is in the status notes of [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
+Latest release: [v0.6.0](https://github.com/meghrazchi/concord/releases/tag/v0.6.0). What each phase still lacks, item by item, is in the status notes of [PLAN.md §6](./PLAN.md#6-implementation-roadmap).
 
 ---
 

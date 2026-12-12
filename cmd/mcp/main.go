@@ -20,6 +20,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/server"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
 	"github.com/meghrazchi/concord/internal/tools"
 	"github.com/meghrazchi/concord/internal/tools/mcpserver"
 	"github.com/meghrazchi/concord/internal/tools/toolsrest"
@@ -96,7 +97,7 @@ func main() {
 
 func setup(cfg Config) service.Setup {
 	return func(_ context.Context, deps service.Deps) (http.Handler, error) {
-		httpClient := &http.Client{Timeout: 30 * time.Second}
+		httpClient := workload.Wrap(&http.Client{Timeout: 30 * time.Second}, cfg.WorkloadTokenFile)
 		core := tools.NewCore(httpClient, cfg.CoreURL)
 		reg, err := tools.NewDefaultRegistry(core)
 		if err != nil {

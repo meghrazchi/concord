@@ -99,9 +99,11 @@ type User struct {
 	// Whether TOTP is on.
 	TotpEnabled bool `protobuf:"varint,4,opt,name=totp_enabled,json=totpEnabled,proto3" json:"totp_enabled,omitempty"`
 	// Creation time.
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// Whether the user has at least one passkey.
+	PasskeyEnabled bool `protobuf:"varint,6,opt,name=passkey_enabled,json=passkeyEnabled,proto3" json:"passkey_enabled,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *User) Reset() {
@@ -167,6 +169,13 @@ func (x *User) GetCreateTime() *timestamppb.Timestamp {
 		return x.CreateTime
 	}
 	return nil
+}
+
+func (x *User) GetPasskeyEnabled() bool {
+	if x != nil {
+		return x.PasskeyEnabled
+	}
+	return false
 }
 
 // Session is a console session (never its token).
@@ -870,9 +879,14 @@ type LoginResponse struct {
 	// Set when login is complete.
 	Session *IssuedSession `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// Set when the second step is required ("cmfa_...").
-	MfaToken      string `protobuf:"bytes,2,opt,name=mfa_token,json=mfaToken,proto3" json:"mfa_token,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MfaToken string `protobuf:"bytes,2,opt,name=mfa_token,json=mfaToken,proto3" json:"mfa_token,omitempty"`
+	// With mfa_token: the user can answer with a TOTP code. A recovery code
+	// is accepted in the second step whenever the user has any second factor.
+	TotpAvailable bool `protobuf:"varint,3,opt,name=totp_available,json=totpAvailable,proto3" json:"totp_available,omitempty"`
+	// With mfa_token: the user can answer with a passkey.
+	PasskeyAvailable bool `protobuf:"varint,4,opt,name=passkey_available,json=passkeyAvailable,proto3" json:"passkey_available,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *LoginResponse) Reset() {
@@ -917,6 +931,20 @@ func (x *LoginResponse) GetMfaToken() string {
 		return x.MfaToken
 	}
 	return ""
+}
+
+func (x *LoginResponse) GetTotpAvailable() bool {
+	if x != nil {
+		return x.TotpAvailable
+	}
+	return false
+}
+
+func (x *LoginResponse) GetPasskeyAvailable() bool {
+	if x != nil {
+		return x.PasskeyAvailable
+	}
+	return false
 }
 
 // LoginMFARequest is the second step.
@@ -3155,6 +3183,824 @@ func (x *AcceptInvitationResponse) GetMembership() *Membership {
 	return nil
 }
 
+// Passkey is a registered WebAuthn credential (never its key material).
+type Passkey struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Passkey ID ("pky_...").
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The label the user gave it.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Registration time.
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// Last sign-in with it; unset if never used.
+	LastUsedTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_used_time,json=lastUsedTime,proto3" json:"last_used_time,omitempty"`
+	// Whether the credential may be synced between devices.
+	BackupEligible bool `protobuf:"varint,5,opt,name=backup_eligible,json=backupEligible,proto3" json:"backup_eligible,omitempty"`
+	// Whether the credential is currently synced.
+	BackupState bool `protobuf:"varint,6,opt,name=backup_state,json=backupState,proto3" json:"backup_state,omitempty"`
+	// Transports the authenticator reported ("internal", "usb", ...).
+	Transports []string `protobuf:"bytes,7,rep,name=transports,proto3" json:"transports,omitempty"`
+	// Set when a signature counter went backwards, so the credential may have
+	// been copied; a flagged passkey no longer signs anyone in.
+	CloneSuspectedTime *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=clone_suspected_time,json=cloneSuspectedTime,proto3" json:"clone_suspected_time,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *Passkey) Reset() {
+	*x = Passkey{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Passkey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Passkey) ProtoMessage() {}
+
+func (x *Passkey) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Passkey.ProtoReflect.Descriptor instead.
+func (*Passkey) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *Passkey) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Passkey) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Passkey) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *Passkey) GetLastUsedTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsedTime
+	}
+	return nil
+}
+
+func (x *Passkey) GetBackupEligible() bool {
+	if x != nil {
+		return x.BackupEligible
+	}
+	return false
+}
+
+func (x *Passkey) GetBackupState() bool {
+	if x != nil {
+		return x.BackupState
+	}
+	return false
+}
+
+func (x *Passkey) GetTransports() []string {
+	if x != nil {
+		return x.Transports
+	}
+	return nil
+}
+
+func (x *Passkey) GetCloneSuspectedTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CloneSuspectedTime
+	}
+	return nil
+}
+
+// BeginPasskeyRegistrationRequest starts adding a passkey.
+type BeginPasskeyRegistrationRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Session token.
+	SessionToken string `protobuf:"bytes,2,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// The account password.
+	Password      string `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyRegistrationRequest) Reset() {
+	*x = BeginPasskeyRegistrationRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyRegistrationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyRegistrationRequest) ProtoMessage() {}
+
+func (x *BeginPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyRegistrationRequest.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyRegistrationRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *BeginPasskeyRegistrationRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *BeginPasskeyRegistrationRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *BeginPasskeyRegistrationRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+// BeginPasskeyRegistrationResponse carries the options for
+// navigator.credentials.create().
+type BeginPasskeyRegistrationResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Single-use challenge token ("cpkc_...") to return with the answer.
+	ChallengeToken string `protobuf:"bytes,1,opt,name=challenge_token,json=challengeToken,proto3" json:"challenge_token,omitempty"`
+	// JSON object {"publicKey": {...}}: WebAuthn PublicKeyCredentialCreationOptions.
+	OptionsJson   []byte `protobuf:"bytes,2,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyRegistrationResponse) Reset() {
+	*x = BeginPasskeyRegistrationResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyRegistrationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyRegistrationResponse) ProtoMessage() {}
+
+func (x *BeginPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyRegistrationResponse.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyRegistrationResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *BeginPasskeyRegistrationResponse) GetChallengeToken() string {
+	if x != nil {
+		return x.ChallengeToken
+	}
+	return ""
+}
+
+func (x *BeginPasskeyRegistrationResponse) GetOptionsJson() []byte {
+	if x != nil {
+		return x.OptionsJson
+	}
+	return nil
+}
+
+// FinishPasskeyRegistrationRequest carries the authenticator's answer.
+type FinishPasskeyRegistrationRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Session token.
+	SessionToken string `protobuf:"bytes,2,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// Token from BeginPasskeyRegistrationResponse.
+	ChallengeToken string `protobuf:"bytes,3,opt,name=challenge_token,json=challengeToken,proto3" json:"challenge_token,omitempty"`
+	// Label for the passkey (default "Passkey", at most 100 bytes).
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// JSON of the PublicKeyCredential returned by navigator.credentials.create().
+	CredentialJson []byte `protobuf:"bytes,5,opt,name=credential_json,json=credentialJson,proto3" json:"credential_json,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyRegistrationRequest) Reset() {
+	*x = FinishPasskeyRegistrationRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyRegistrationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyRegistrationRequest) ProtoMessage() {}
+
+func (x *FinishPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyRegistrationRequest.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyRegistrationRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetChallengeToken() string {
+	if x != nil {
+		return x.ChallengeToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetCredentialJson() []byte {
+	if x != nil {
+		return x.CredentialJson
+	}
+	return nil
+}
+
+// FinishPasskeyRegistrationResponse holds the passkey and the new session.
+type FinishPasskeyRegistrationResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The stored passkey.
+	Passkey *Passkey `protobuf:"bytes,1,opt,name=passkey,proto3" json:"passkey,omitempty"`
+	// The replacement session (every session of the user ended).
+	Session *IssuedSession `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// Recovery codes, shown once. Set only when this passkey is the user's
+	// first second factor; a user who already has TOTP keeps their codes.
+	RecoveryCodes []string `protobuf:"bytes,3,rep,name=recovery_codes,json=recoveryCodes,proto3" json:"recovery_codes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyRegistrationResponse) Reset() {
+	*x = FinishPasskeyRegistrationResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyRegistrationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyRegistrationResponse) ProtoMessage() {}
+
+func (x *FinishPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyRegistrationResponse.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyRegistrationResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *FinishPasskeyRegistrationResponse) GetPasskey() *Passkey {
+	if x != nil {
+		return x.Passkey
+	}
+	return nil
+}
+
+func (x *FinishPasskeyRegistrationResponse) GetSession() *IssuedSession {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *FinishPasskeyRegistrationResponse) GetRecoveryCodes() []string {
+	if x != nil {
+		return x.RecoveryCodes
+	}
+	return nil
+}
+
+// BeginPasskeyLoginRequest starts a passkey sign-in.
+type BeginPasskeyLoginRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Second-step token of a password login; empty for a usernameless sign-in.
+	MfaToken      string `protobuf:"bytes,2,opt,name=mfa_token,json=mfaToken,proto3" json:"mfa_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyLoginRequest) Reset() {
+	*x = BeginPasskeyLoginRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyLoginRequest) ProtoMessage() {}
+
+func (x *BeginPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyLoginRequest.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyLoginRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *BeginPasskeyLoginRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *BeginPasskeyLoginRequest) GetMfaToken() string {
+	if x != nil {
+		return x.MfaToken
+	}
+	return ""
+}
+
+// BeginPasskeyLoginResponse carries the options for
+// navigator.credentials.get().
+type BeginPasskeyLoginResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Single-use challenge token ("cpkc_...") to return with the answer.
+	ChallengeToken string `protobuf:"bytes,1,opt,name=challenge_token,json=challengeToken,proto3" json:"challenge_token,omitempty"`
+	// JSON object {"publicKey": {...}}: WebAuthn PublicKeyCredentialRequestOptions.
+	OptionsJson   []byte `protobuf:"bytes,2,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyLoginResponse) Reset() {
+	*x = BeginPasskeyLoginResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyLoginResponse) ProtoMessage() {}
+
+func (x *BeginPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyLoginResponse.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyLoginResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *BeginPasskeyLoginResponse) GetChallengeToken() string {
+	if x != nil {
+		return x.ChallengeToken
+	}
+	return ""
+}
+
+func (x *BeginPasskeyLoginResponse) GetOptionsJson() []byte {
+	if x != nil {
+		return x.OptionsJson
+	}
+	return nil
+}
+
+// FinishPasskeyLoginRequest carries the authenticator's answer.
+type FinishPasskeyLoginRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Token from BeginPasskeyLoginResponse.
+	ChallengeToken string `protobuf:"bytes,2,opt,name=challenge_token,json=challengeToken,proto3" json:"challenge_token,omitempty"`
+	// The same mfa_token as in BeginPasskeyLoginRequest (empty if it was).
+	MfaToken string `protobuf:"bytes,3,opt,name=mfa_token,json=mfaToken,proto3" json:"mfa_token,omitempty"`
+	// JSON of the PublicKeyCredential returned by navigator.credentials.get().
+	CredentialJson []byte `protobuf:"bytes,4,opt,name=credential_json,json=credentialJson,proto3" json:"credential_json,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyLoginRequest) Reset() {
+	*x = FinishPasskeyLoginRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyLoginRequest) ProtoMessage() {}
+
+func (x *FinishPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyLoginRequest.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyLoginRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *FinishPasskeyLoginRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *FinishPasskeyLoginRequest) GetChallengeToken() string {
+	if x != nil {
+		return x.ChallengeToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeyLoginRequest) GetMfaToken() string {
+	if x != nil {
+		return x.MfaToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeyLoginRequest) GetCredentialJson() []byte {
+	if x != nil {
+		return x.CredentialJson
+	}
+	return nil
+}
+
+// FinishPasskeyLoginResponse holds the session.
+type FinishPasskeyLoginResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new session (it counts as multi-factor).
+	Session       *IssuedSession `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyLoginResponse) Reset() {
+	*x = FinishPasskeyLoginResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyLoginResponse) ProtoMessage() {}
+
+func (x *FinishPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyLoginResponse.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyLoginResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *FinishPasskeyLoginResponse) GetSession() *IssuedSession {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+// ListPasskeysRequest lists the caller's passkeys.
+type ListPasskeysRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Session token.
+	SessionToken  string `protobuf:"bytes,1,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPasskeysRequest) Reset() {
+	*x = ListPasskeysRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPasskeysRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPasskeysRequest) ProtoMessage() {}
+
+func (x *ListPasskeysRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPasskeysRequest.ProtoReflect.Descriptor instead.
+func (*ListPasskeysRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *ListPasskeysRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+// ListPasskeysResponse holds the passkeys, oldest first.
+type ListPasskeysResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The passkeys.
+	Passkeys      []*Passkey `protobuf:"bytes,1,rep,name=passkeys,proto3" json:"passkeys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPasskeysResponse) Reset() {
+	*x = ListPasskeysResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPasskeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPasskeysResponse) ProtoMessage() {}
+
+func (x *ListPasskeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPasskeysResponse.ProtoReflect.Descriptor instead.
+func (*ListPasskeysResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *ListPasskeysResponse) GetPasskeys() []*Passkey {
+	if x != nil {
+		return x.Passkeys
+	}
+	return nil
+}
+
+// DeletePasskeyRequest removes a passkey.
+type DeletePasskeyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Client.
+	Client *ClientInfo `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
+	// Session token.
+	SessionToken string `protobuf:"bytes,2,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// Passkey ID ("pky_...").
+	PasskeyId string `protobuf:"bytes,3,opt,name=passkey_id,json=passkeyId,proto3" json:"passkey_id,omitempty"`
+	// The account password.
+	Password      string `protobuf:"bytes,4,opt,name=password,proto3" json:"password,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePasskeyRequest) Reset() {
+	*x = DeletePasskeyRequest{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePasskeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePasskeyRequest) ProtoMessage() {}
+
+func (x *DeletePasskeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePasskeyRequest.ProtoReflect.Descriptor instead.
+func (*DeletePasskeyRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *DeletePasskeyRequest) GetClient() *ClientInfo {
+	if x != nil {
+		return x.Client
+	}
+	return nil
+}
+
+func (x *DeletePasskeyRequest) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *DeletePasskeyRequest) GetPasskeyId() string {
+	if x != nil {
+		return x.PasskeyId
+	}
+	return ""
+}
+
+func (x *DeletePasskeyRequest) GetPassword() string {
+	if x != nil {
+		return x.Password
+	}
+	return ""
+}
+
+// DeletePasskeyResponse holds the replacement session.
+type DeletePasskeyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The replacement session (every session of the user ended).
+	Session       *IssuedSession `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePasskeyResponse) Reset() {
+	*x = DeletePasskeyResponse{}
+	mi := &file_concord_core_v1_identity_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePasskeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePasskeyResponse) ProtoMessage() {}
+
+func (x *DeletePasskeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_identity_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePasskeyResponse.ProtoReflect.Descriptor instead.
+func (*DeletePasskeyResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_identity_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *DeletePasskeyResponse) GetSession() *IssuedSession {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
 var File_concord_core_v1_identity_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_identity_proto_rawDesc = "" +
@@ -3166,14 +4012,15 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"user_agent\x18\x02 \x01(\tR\tuserAgent\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x03 \x01(\tR\trequestId\"\xb3\x01\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\xdc\x01\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12%\n" +
 	"\x0eemail_verified\x18\x03 \x01(\bR\remailVerified\x12!\n" +
 	"\ftotp_enabled\x18\x04 \x01(\bR\vtotpEnabled\x12;\n" +
 	"\vcreate_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"\xdc\x02\n" +
+	"createTime\x12'\n" +
+	"\x0fpasskey_enabled\x18\x06 \x01(\bR\x0epasskeyEnabled\"\xdc\x02\n" +
 	"\aSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x0e\n" +
 	"\x02ip\x18\x02 \x01(\tR\x02ip\x12\x1d\n" +
@@ -3225,10 +4072,12 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\fLoginRequest\x123\n" +
 	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x1a\n" +
-	"\bpassword\x18\x03 \x01(\tR\bpassword\"f\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"\xba\x01\n" +
 	"\rLoginResponse\x128\n" +
 	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession\x12\x1b\n" +
-	"\tmfa_token\x18\x02 \x01(\tR\bmfaToken\"\x9c\x01\n" +
+	"\tmfa_token\x18\x02 \x01(\tR\bmfaToken\x12%\n" +
+	"\x0etotp_available\x18\x03 \x01(\bR\rtotpAvailable\x12+\n" +
+	"\x11passkey_available\x18\x04 \x01(\bR\x10passkeyAvailable\"\x9c\x01\n" +
 	"\x0fLoginMFARequest\x123\n" +
 	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12\x1b\n" +
 	"\tmfa_token\x18\x02 \x01(\tR\bmfaToken\x12\x12\n" +
@@ -3361,7 +4210,61 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\x18AcceptInvitationResponse\x12;\n" +
 	"\n" +
 	"membership\x18\x01 \x01(\v2\x1b.concord.core.v1.MembershipR\n" +
-	"membership2\xbe\x12\n" +
+	"membership\"\xe6\x02\n" +
+	"\aPasskey\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12;\n" +
+	"\vcreate_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x12@\n" +
+	"\x0elast_used_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\flastUsedTime\x12'\n" +
+	"\x0fbackup_eligible\x18\x05 \x01(\bR\x0ebackupEligible\x12!\n" +
+	"\fbackup_state\x18\x06 \x01(\bR\vbackupState\x12\x1e\n" +
+	"\n" +
+	"transports\x18\a \x03(\tR\n" +
+	"transports\x12L\n" +
+	"\x14clone_suspected_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x12cloneSuspectedTime\"\x97\x01\n" +
+	"\x1fBeginPasskeyRegistrationRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12#\n" +
+	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"n\n" +
+	" BeginPasskeyRegistrationResponse\x12'\n" +
+	"\x0fchallenge_token\x18\x01 \x01(\tR\x0echallengeToken\x12!\n" +
+	"\foptions_json\x18\x02 \x01(\fR\voptionsJson\"\xe2\x01\n" +
+	" FinishPasskeyRegistrationRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12#\n" +
+	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12'\n" +
+	"\x0fchallenge_token\x18\x03 \x01(\tR\x0echallengeToken\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12'\n" +
+	"\x0fcredential_json\x18\x05 \x01(\fR\x0ecredentialJson\"\xb8\x01\n" +
+	"!FinishPasskeyRegistrationResponse\x122\n" +
+	"\apasskey\x18\x01 \x01(\v2\x18.concord.core.v1.PasskeyR\apasskey\x128\n" +
+	"\asession\x18\x02 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession\x12%\n" +
+	"\x0erecovery_codes\x18\x03 \x03(\tR\rrecoveryCodes\"l\n" +
+	"\x18BeginPasskeyLoginRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12\x1b\n" +
+	"\tmfa_token\x18\x02 \x01(\tR\bmfaToken\"g\n" +
+	"\x19BeginPasskeyLoginResponse\x12'\n" +
+	"\x0fchallenge_token\x18\x01 \x01(\tR\x0echallengeToken\x12!\n" +
+	"\foptions_json\x18\x02 \x01(\fR\voptionsJson\"\xbf\x01\n" +
+	"\x19FinishPasskeyLoginRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12'\n" +
+	"\x0fchallenge_token\x18\x02 \x01(\tR\x0echallengeToken\x12\x1b\n" +
+	"\tmfa_token\x18\x03 \x01(\tR\bmfaToken\x12'\n" +
+	"\x0fcredential_json\x18\x04 \x01(\fR\x0ecredentialJson\"V\n" +
+	"\x1aFinishPasskeyLoginResponse\x128\n" +
+	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession\":\n" +
+	"\x13ListPasskeysRequest\x12#\n" +
+	"\rsession_token\x18\x01 \x01(\tR\fsessionToken\"L\n" +
+	"\x14ListPasskeysResponse\x124\n" +
+	"\bpasskeys\x18\x01 \x03(\v2\x18.concord.core.v1.PasskeyR\bpasskeys\"\xab\x01\n" +
+	"\x14DeletePasskeyRequest\x123\n" +
+	"\x06client\x18\x01 \x01(\v2\x1b.concord.core.v1.ClientInfoR\x06client\x12#\n" +
+	"\rsession_token\x18\x02 \x01(\tR\fsessionToken\x12\x1d\n" +
+	"\n" +
+	"passkey_id\x18\x03 \x01(\tR\tpasskeyId\x12\x1a\n" +
+	"\bpassword\x18\x04 \x01(\tR\bpassword\"Q\n" +
+	"\x15DeletePasskeyResponse\x128\n" +
+	"\asession\x18\x01 \x01(\v2\x1e.concord.core.v1.IssuedSessionR\asession2\xe9\x17\n" +
 	"\x0fIdentityService\x12K\n" +
 	"\x06SignUp\x12\x1e.concord.core.v1.SignUpRequest\x1a\x1f.concord.core.v1.SignUpResponse\"\x00\x12o\n" +
 	"\x12ResendVerification\x12*.concord.core.v1.ResendVerificationRequest\x1a+.concord.core.v1.ResendVerificationResponse\"\x00\x12Z\n" +
@@ -3379,7 +4282,13 @@ const file_concord_core_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"EnrollTOTP\x12\".concord.core.v1.EnrollTOTPRequest\x1a#.concord.core.v1.EnrollTOTPResponse\"\x00\x12Z\n" +
 	"\vConfirmTOTP\x12#.concord.core.v1.ConfirmTOTPRequest\x1a$.concord.core.v1.ConfirmTOTPResponse\"\x00\x12Z\n" +
-	"\vDisableTOTP\x12#.concord.core.v1.DisableTOTPRequest\x1a$.concord.core.v1.DisableTOTPResponse\"\x00\x12o\n" +
+	"\vDisableTOTP\x12#.concord.core.v1.DisableTOTPRequest\x1a$.concord.core.v1.DisableTOTPResponse\"\x00\x12\x81\x01\n" +
+	"\x18BeginPasskeyRegistration\x120.concord.core.v1.BeginPasskeyRegistrationRequest\x1a1.concord.core.v1.BeginPasskeyRegistrationResponse\"\x00\x12\x84\x01\n" +
+	"\x19FinishPasskeyRegistration\x121.concord.core.v1.FinishPasskeyRegistrationRequest\x1a2.concord.core.v1.FinishPasskeyRegistrationResponse\"\x00\x12l\n" +
+	"\x11BeginPasskeyLogin\x12).concord.core.v1.BeginPasskeyLoginRequest\x1a*.concord.core.v1.BeginPasskeyLoginResponse\"\x00\x12o\n" +
+	"\x12FinishPasskeyLogin\x12*.concord.core.v1.FinishPasskeyLoginRequest\x1a+.concord.core.v1.FinishPasskeyLoginResponse\"\x00\x12]\n" +
+	"\fListPasskeys\x12$.concord.core.v1.ListPasskeysRequest\x1a%.concord.core.v1.ListPasskeysResponse\"\x00\x12`\n" +
+	"\rDeletePasskey\x12%.concord.core.v1.DeletePasskeyRequest\x1a&.concord.core.v1.DeletePasskeyResponse\"\x00\x12o\n" +
 	"\x12CreateOrganization\x12*.concord.core.v1.CreateOrganizationRequest\x1a+.concord.core.v1.CreateOrganizationResponse\"\x00\x12f\n" +
 	"\x0fListMemberships\x12'.concord.core.v1.ListMembershipsRequest\x1a(.concord.core.v1.ListMembershipsResponse\"\x00\x12Z\n" +
 	"\vListMembers\x12#.concord.core.v1.ListMembersRequest\x1a$.concord.core.v1.ListMembersResponse\"\x00\x12i\n" +
@@ -3403,76 +4312,89 @@ func file_concord_core_v1_identity_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_identity_proto_rawDescData
 }
 
-var file_concord_core_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
+var file_concord_core_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 67)
 var file_concord_core_v1_identity_proto_goTypes = []any{
-	(*ClientInfo)(nil),                    // 0: concord.core.v1.ClientInfo
-	(*User)(nil),                          // 1: concord.core.v1.User
-	(*Session)(nil),                       // 2: concord.core.v1.Session
-	(*IssuedSession)(nil),                 // 3: concord.core.v1.IssuedSession
-	(*Membership)(nil),                    // 4: concord.core.v1.Membership
-	(*Invitation)(nil),                    // 5: concord.core.v1.Invitation
-	(*SignUpRequest)(nil),                 // 6: concord.core.v1.SignUpRequest
-	(*SignUpResponse)(nil),                // 7: concord.core.v1.SignUpResponse
-	(*ResendVerificationRequest)(nil),     // 8: concord.core.v1.ResendVerificationRequest
-	(*ResendVerificationResponse)(nil),    // 9: concord.core.v1.ResendVerificationResponse
-	(*VerifyEmailRequest)(nil),            // 10: concord.core.v1.VerifyEmailRequest
-	(*VerifyEmailResponse)(nil),           // 11: concord.core.v1.VerifyEmailResponse
-	(*LoginRequest)(nil),                  // 12: concord.core.v1.LoginRequest
-	(*LoginResponse)(nil),                 // 13: concord.core.v1.LoginResponse
-	(*LoginMFARequest)(nil),               // 14: concord.core.v1.LoginMFARequest
-	(*LoginMFAResponse)(nil),              // 15: concord.core.v1.LoginMFAResponse
-	(*GetSessionRequest)(nil),             // 16: concord.core.v1.GetSessionRequest
-	(*GetSessionResponse)(nil),            // 17: concord.core.v1.GetSessionResponse
-	(*LogoutRequest)(nil),                 // 18: concord.core.v1.LogoutRequest
-	(*LogoutResponse)(nil),                // 19: concord.core.v1.LogoutResponse
-	(*ListSessionsRequest)(nil),           // 20: concord.core.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),          // 21: concord.core.v1.ListSessionsResponse
-	(*RevokeSessionRequest)(nil),          // 22: concord.core.v1.RevokeSessionRequest
-	(*RevokeSessionResponse)(nil),         // 23: concord.core.v1.RevokeSessionResponse
-	(*ChangePasswordRequest)(nil),         // 24: concord.core.v1.ChangePasswordRequest
-	(*ChangePasswordResponse)(nil),        // 25: concord.core.v1.ChangePasswordResponse
-	(*RequestPasswordResetRequest)(nil),   // 26: concord.core.v1.RequestPasswordResetRequest
-	(*RequestPasswordResetResponse)(nil),  // 27: concord.core.v1.RequestPasswordResetResponse
-	(*CompletePasswordResetRequest)(nil),  // 28: concord.core.v1.CompletePasswordResetRequest
-	(*CompletePasswordResetResponse)(nil), // 29: concord.core.v1.CompletePasswordResetResponse
-	(*EnrollTOTPRequest)(nil),             // 30: concord.core.v1.EnrollTOTPRequest
-	(*EnrollTOTPResponse)(nil),            // 31: concord.core.v1.EnrollTOTPResponse
-	(*ConfirmTOTPRequest)(nil),            // 32: concord.core.v1.ConfirmTOTPRequest
-	(*ConfirmTOTPResponse)(nil),           // 33: concord.core.v1.ConfirmTOTPResponse
-	(*DisableTOTPRequest)(nil),            // 34: concord.core.v1.DisableTOTPRequest
-	(*DisableTOTPResponse)(nil),           // 35: concord.core.v1.DisableTOTPResponse
-	(*CreateOrganizationRequest)(nil),     // 36: concord.core.v1.CreateOrganizationRequest
-	(*CreateOrganizationResponse)(nil),    // 37: concord.core.v1.CreateOrganizationResponse
-	(*ListMembershipsRequest)(nil),        // 38: concord.core.v1.ListMembershipsRequest
-	(*ListMembershipsResponse)(nil),       // 39: concord.core.v1.ListMembershipsResponse
-	(*ListMembersRequest)(nil),            // 40: concord.core.v1.ListMembersRequest
-	(*ListMembersResponse)(nil),           // 41: concord.core.v1.ListMembersResponse
-	(*UpdateMemberRoleRequest)(nil),       // 42: concord.core.v1.UpdateMemberRoleRequest
-	(*UpdateMemberRoleResponse)(nil),      // 43: concord.core.v1.UpdateMemberRoleResponse
-	(*RemoveMemberRequest)(nil),           // 44: concord.core.v1.RemoveMemberRequest
-	(*RemoveMemberResponse)(nil),          // 45: concord.core.v1.RemoveMemberResponse
-	(*CreateInvitationRequest)(nil),       // 46: concord.core.v1.CreateInvitationRequest
-	(*CreateInvitationResponse)(nil),      // 47: concord.core.v1.CreateInvitationResponse
-	(*ListInvitationsRequest)(nil),        // 48: concord.core.v1.ListInvitationsRequest
-	(*ListInvitationsResponse)(nil),       // 49: concord.core.v1.ListInvitationsResponse
-	(*RevokeInvitationRequest)(nil),       // 50: concord.core.v1.RevokeInvitationRequest
-	(*RevokeInvitationResponse)(nil),      // 51: concord.core.v1.RevokeInvitationResponse
-	(*AcceptInvitationRequest)(nil),       // 52: concord.core.v1.AcceptInvitationRequest
-	(*AcceptInvitationResponse)(nil),      // 53: concord.core.v1.AcceptInvitationResponse
-	(*timestamppb.Timestamp)(nil),         // 54: google.protobuf.Timestamp
-	(*PageRequest)(nil),                   // 55: concord.core.v1.PageRequest
-	(*PageResponse)(nil),                  // 56: concord.core.v1.PageResponse
+	(*ClientInfo)(nil),                        // 0: concord.core.v1.ClientInfo
+	(*User)(nil),                              // 1: concord.core.v1.User
+	(*Session)(nil),                           // 2: concord.core.v1.Session
+	(*IssuedSession)(nil),                     // 3: concord.core.v1.IssuedSession
+	(*Membership)(nil),                        // 4: concord.core.v1.Membership
+	(*Invitation)(nil),                        // 5: concord.core.v1.Invitation
+	(*SignUpRequest)(nil),                     // 6: concord.core.v1.SignUpRequest
+	(*SignUpResponse)(nil),                    // 7: concord.core.v1.SignUpResponse
+	(*ResendVerificationRequest)(nil),         // 8: concord.core.v1.ResendVerificationRequest
+	(*ResendVerificationResponse)(nil),        // 9: concord.core.v1.ResendVerificationResponse
+	(*VerifyEmailRequest)(nil),                // 10: concord.core.v1.VerifyEmailRequest
+	(*VerifyEmailResponse)(nil),               // 11: concord.core.v1.VerifyEmailResponse
+	(*LoginRequest)(nil),                      // 12: concord.core.v1.LoginRequest
+	(*LoginResponse)(nil),                     // 13: concord.core.v1.LoginResponse
+	(*LoginMFARequest)(nil),                   // 14: concord.core.v1.LoginMFARequest
+	(*LoginMFAResponse)(nil),                  // 15: concord.core.v1.LoginMFAResponse
+	(*GetSessionRequest)(nil),                 // 16: concord.core.v1.GetSessionRequest
+	(*GetSessionResponse)(nil),                // 17: concord.core.v1.GetSessionResponse
+	(*LogoutRequest)(nil),                     // 18: concord.core.v1.LogoutRequest
+	(*LogoutResponse)(nil),                    // 19: concord.core.v1.LogoutResponse
+	(*ListSessionsRequest)(nil),               // 20: concord.core.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),              // 21: concord.core.v1.ListSessionsResponse
+	(*RevokeSessionRequest)(nil),              // 22: concord.core.v1.RevokeSessionRequest
+	(*RevokeSessionResponse)(nil),             // 23: concord.core.v1.RevokeSessionResponse
+	(*ChangePasswordRequest)(nil),             // 24: concord.core.v1.ChangePasswordRequest
+	(*ChangePasswordResponse)(nil),            // 25: concord.core.v1.ChangePasswordResponse
+	(*RequestPasswordResetRequest)(nil),       // 26: concord.core.v1.RequestPasswordResetRequest
+	(*RequestPasswordResetResponse)(nil),      // 27: concord.core.v1.RequestPasswordResetResponse
+	(*CompletePasswordResetRequest)(nil),      // 28: concord.core.v1.CompletePasswordResetRequest
+	(*CompletePasswordResetResponse)(nil),     // 29: concord.core.v1.CompletePasswordResetResponse
+	(*EnrollTOTPRequest)(nil),                 // 30: concord.core.v1.EnrollTOTPRequest
+	(*EnrollTOTPResponse)(nil),                // 31: concord.core.v1.EnrollTOTPResponse
+	(*ConfirmTOTPRequest)(nil),                // 32: concord.core.v1.ConfirmTOTPRequest
+	(*ConfirmTOTPResponse)(nil),               // 33: concord.core.v1.ConfirmTOTPResponse
+	(*DisableTOTPRequest)(nil),                // 34: concord.core.v1.DisableTOTPRequest
+	(*DisableTOTPResponse)(nil),               // 35: concord.core.v1.DisableTOTPResponse
+	(*CreateOrganizationRequest)(nil),         // 36: concord.core.v1.CreateOrganizationRequest
+	(*CreateOrganizationResponse)(nil),        // 37: concord.core.v1.CreateOrganizationResponse
+	(*ListMembershipsRequest)(nil),            // 38: concord.core.v1.ListMembershipsRequest
+	(*ListMembershipsResponse)(nil),           // 39: concord.core.v1.ListMembershipsResponse
+	(*ListMembersRequest)(nil),                // 40: concord.core.v1.ListMembersRequest
+	(*ListMembersResponse)(nil),               // 41: concord.core.v1.ListMembersResponse
+	(*UpdateMemberRoleRequest)(nil),           // 42: concord.core.v1.UpdateMemberRoleRequest
+	(*UpdateMemberRoleResponse)(nil),          // 43: concord.core.v1.UpdateMemberRoleResponse
+	(*RemoveMemberRequest)(nil),               // 44: concord.core.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),              // 45: concord.core.v1.RemoveMemberResponse
+	(*CreateInvitationRequest)(nil),           // 46: concord.core.v1.CreateInvitationRequest
+	(*CreateInvitationResponse)(nil),          // 47: concord.core.v1.CreateInvitationResponse
+	(*ListInvitationsRequest)(nil),            // 48: concord.core.v1.ListInvitationsRequest
+	(*ListInvitationsResponse)(nil),           // 49: concord.core.v1.ListInvitationsResponse
+	(*RevokeInvitationRequest)(nil),           // 50: concord.core.v1.RevokeInvitationRequest
+	(*RevokeInvitationResponse)(nil),          // 51: concord.core.v1.RevokeInvitationResponse
+	(*AcceptInvitationRequest)(nil),           // 52: concord.core.v1.AcceptInvitationRequest
+	(*AcceptInvitationResponse)(nil),          // 53: concord.core.v1.AcceptInvitationResponse
+	(*Passkey)(nil),                           // 54: concord.core.v1.Passkey
+	(*BeginPasskeyRegistrationRequest)(nil),   // 55: concord.core.v1.BeginPasskeyRegistrationRequest
+	(*BeginPasskeyRegistrationResponse)(nil),  // 56: concord.core.v1.BeginPasskeyRegistrationResponse
+	(*FinishPasskeyRegistrationRequest)(nil),  // 57: concord.core.v1.FinishPasskeyRegistrationRequest
+	(*FinishPasskeyRegistrationResponse)(nil), // 58: concord.core.v1.FinishPasskeyRegistrationResponse
+	(*BeginPasskeyLoginRequest)(nil),          // 59: concord.core.v1.BeginPasskeyLoginRequest
+	(*BeginPasskeyLoginResponse)(nil),         // 60: concord.core.v1.BeginPasskeyLoginResponse
+	(*FinishPasskeyLoginRequest)(nil),         // 61: concord.core.v1.FinishPasskeyLoginRequest
+	(*FinishPasskeyLoginResponse)(nil),        // 62: concord.core.v1.FinishPasskeyLoginResponse
+	(*ListPasskeysRequest)(nil),               // 63: concord.core.v1.ListPasskeysRequest
+	(*ListPasskeysResponse)(nil),              // 64: concord.core.v1.ListPasskeysResponse
+	(*DeletePasskeyRequest)(nil),              // 65: concord.core.v1.DeletePasskeyRequest
+	(*DeletePasskeyResponse)(nil),             // 66: concord.core.v1.DeletePasskeyResponse
+	(*timestamppb.Timestamp)(nil),             // 67: google.protobuf.Timestamp
+	(*PageRequest)(nil),                       // 68: concord.core.v1.PageRequest
+	(*PageResponse)(nil),                      // 69: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_identity_proto_depIdxs = []int32{
-	54, // 0: concord.core.v1.User.create_time:type_name -> google.protobuf.Timestamp
-	54, // 1: concord.core.v1.Session.create_time:type_name -> google.protobuf.Timestamp
-	54, // 2: concord.core.v1.Session.last_seen_time:type_name -> google.protobuf.Timestamp
-	54, // 3: concord.core.v1.Session.idle_expire_time:type_name -> google.protobuf.Timestamp
-	54, // 4: concord.core.v1.Session.expire_time:type_name -> google.protobuf.Timestamp
+	67, // 0: concord.core.v1.User.create_time:type_name -> google.protobuf.Timestamp
+	67, // 1: concord.core.v1.Session.create_time:type_name -> google.protobuf.Timestamp
+	67, // 2: concord.core.v1.Session.last_seen_time:type_name -> google.protobuf.Timestamp
+	67, // 3: concord.core.v1.Session.idle_expire_time:type_name -> google.protobuf.Timestamp
+	67, // 4: concord.core.v1.Session.expire_time:type_name -> google.protobuf.Timestamp
 	2,  // 5: concord.core.v1.IssuedSession.session:type_name -> concord.core.v1.Session
-	54, // 6: concord.core.v1.Membership.create_time:type_name -> google.protobuf.Timestamp
-	54, // 7: concord.core.v1.Invitation.create_time:type_name -> google.protobuf.Timestamp
-	54, // 8: concord.core.v1.Invitation.expire_time:type_name -> google.protobuf.Timestamp
+	67, // 6: concord.core.v1.Membership.create_time:type_name -> google.protobuf.Timestamp
+	67, // 7: concord.core.v1.Invitation.create_time:type_name -> google.protobuf.Timestamp
+	67, // 8: concord.core.v1.Invitation.expire_time:type_name -> google.protobuf.Timestamp
 	0,  // 9: concord.core.v1.SignUpRequest.client:type_name -> concord.core.v1.ClientInfo
 	0,  // 10: concord.core.v1.ResendVerificationRequest.client:type_name -> concord.core.v1.ClientInfo
 	0,  // 11: concord.core.v1.VerifyEmailRequest.client:type_name -> concord.core.v1.ClientInfo
@@ -3498,9 +4420,9 @@ var file_concord_core_v1_identity_proto_depIdxs = []int32{
 	0,  // 31: concord.core.v1.CreateOrganizationRequest.client:type_name -> concord.core.v1.ClientInfo
 	4,  // 32: concord.core.v1.CreateOrganizationResponse.membership:type_name -> concord.core.v1.Membership
 	4,  // 33: concord.core.v1.ListMembershipsResponse.memberships:type_name -> concord.core.v1.Membership
-	55, // 34: concord.core.v1.ListMembersRequest.page:type_name -> concord.core.v1.PageRequest
+	68, // 34: concord.core.v1.ListMembersRequest.page:type_name -> concord.core.v1.PageRequest
 	4,  // 35: concord.core.v1.ListMembersResponse.members:type_name -> concord.core.v1.Membership
-	56, // 36: concord.core.v1.ListMembersResponse.page:type_name -> concord.core.v1.PageResponse
+	69, // 36: concord.core.v1.ListMembersResponse.page:type_name -> concord.core.v1.PageResponse
 	0,  // 37: concord.core.v1.UpdateMemberRoleRequest.client:type_name -> concord.core.v1.ClientInfo
 	4,  // 38: concord.core.v1.UpdateMemberRoleResponse.membership:type_name -> concord.core.v1.Membership
 	0,  // 39: concord.core.v1.RemoveMemberRequest.client:type_name -> concord.core.v1.ClientInfo
@@ -3510,59 +4432,84 @@ var file_concord_core_v1_identity_proto_depIdxs = []int32{
 	0,  // 43: concord.core.v1.RevokeInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
 	0,  // 44: concord.core.v1.AcceptInvitationRequest.client:type_name -> concord.core.v1.ClientInfo
 	4,  // 45: concord.core.v1.AcceptInvitationResponse.membership:type_name -> concord.core.v1.Membership
-	6,  // 46: concord.core.v1.IdentityService.SignUp:input_type -> concord.core.v1.SignUpRequest
-	8,  // 47: concord.core.v1.IdentityService.ResendVerification:input_type -> concord.core.v1.ResendVerificationRequest
-	10, // 48: concord.core.v1.IdentityService.VerifyEmail:input_type -> concord.core.v1.VerifyEmailRequest
-	12, // 49: concord.core.v1.IdentityService.Login:input_type -> concord.core.v1.LoginRequest
-	14, // 50: concord.core.v1.IdentityService.LoginMFA:input_type -> concord.core.v1.LoginMFARequest
-	16, // 51: concord.core.v1.IdentityService.GetSession:input_type -> concord.core.v1.GetSessionRequest
-	18, // 52: concord.core.v1.IdentityService.Logout:input_type -> concord.core.v1.LogoutRequest
-	20, // 53: concord.core.v1.IdentityService.ListSessions:input_type -> concord.core.v1.ListSessionsRequest
-	22, // 54: concord.core.v1.IdentityService.RevokeSession:input_type -> concord.core.v1.RevokeSessionRequest
-	24, // 55: concord.core.v1.IdentityService.ChangePassword:input_type -> concord.core.v1.ChangePasswordRequest
-	26, // 56: concord.core.v1.IdentityService.RequestPasswordReset:input_type -> concord.core.v1.RequestPasswordResetRequest
-	28, // 57: concord.core.v1.IdentityService.CompletePasswordReset:input_type -> concord.core.v1.CompletePasswordResetRequest
-	30, // 58: concord.core.v1.IdentityService.EnrollTOTP:input_type -> concord.core.v1.EnrollTOTPRequest
-	32, // 59: concord.core.v1.IdentityService.ConfirmTOTP:input_type -> concord.core.v1.ConfirmTOTPRequest
-	34, // 60: concord.core.v1.IdentityService.DisableTOTP:input_type -> concord.core.v1.DisableTOTPRequest
-	36, // 61: concord.core.v1.IdentityService.CreateOrganization:input_type -> concord.core.v1.CreateOrganizationRequest
-	38, // 62: concord.core.v1.IdentityService.ListMemberships:input_type -> concord.core.v1.ListMembershipsRequest
-	40, // 63: concord.core.v1.IdentityService.ListMembers:input_type -> concord.core.v1.ListMembersRequest
-	42, // 64: concord.core.v1.IdentityService.UpdateMemberRole:input_type -> concord.core.v1.UpdateMemberRoleRequest
-	44, // 65: concord.core.v1.IdentityService.RemoveMember:input_type -> concord.core.v1.RemoveMemberRequest
-	46, // 66: concord.core.v1.IdentityService.CreateInvitation:input_type -> concord.core.v1.CreateInvitationRequest
-	48, // 67: concord.core.v1.IdentityService.ListInvitations:input_type -> concord.core.v1.ListInvitationsRequest
-	50, // 68: concord.core.v1.IdentityService.RevokeInvitation:input_type -> concord.core.v1.RevokeInvitationRequest
-	52, // 69: concord.core.v1.IdentityService.AcceptInvitation:input_type -> concord.core.v1.AcceptInvitationRequest
-	7,  // 70: concord.core.v1.IdentityService.SignUp:output_type -> concord.core.v1.SignUpResponse
-	9,  // 71: concord.core.v1.IdentityService.ResendVerification:output_type -> concord.core.v1.ResendVerificationResponse
-	11, // 72: concord.core.v1.IdentityService.VerifyEmail:output_type -> concord.core.v1.VerifyEmailResponse
-	13, // 73: concord.core.v1.IdentityService.Login:output_type -> concord.core.v1.LoginResponse
-	15, // 74: concord.core.v1.IdentityService.LoginMFA:output_type -> concord.core.v1.LoginMFAResponse
-	17, // 75: concord.core.v1.IdentityService.GetSession:output_type -> concord.core.v1.GetSessionResponse
-	19, // 76: concord.core.v1.IdentityService.Logout:output_type -> concord.core.v1.LogoutResponse
-	21, // 77: concord.core.v1.IdentityService.ListSessions:output_type -> concord.core.v1.ListSessionsResponse
-	23, // 78: concord.core.v1.IdentityService.RevokeSession:output_type -> concord.core.v1.RevokeSessionResponse
-	25, // 79: concord.core.v1.IdentityService.ChangePassword:output_type -> concord.core.v1.ChangePasswordResponse
-	27, // 80: concord.core.v1.IdentityService.RequestPasswordReset:output_type -> concord.core.v1.RequestPasswordResetResponse
-	29, // 81: concord.core.v1.IdentityService.CompletePasswordReset:output_type -> concord.core.v1.CompletePasswordResetResponse
-	31, // 82: concord.core.v1.IdentityService.EnrollTOTP:output_type -> concord.core.v1.EnrollTOTPResponse
-	33, // 83: concord.core.v1.IdentityService.ConfirmTOTP:output_type -> concord.core.v1.ConfirmTOTPResponse
-	35, // 84: concord.core.v1.IdentityService.DisableTOTP:output_type -> concord.core.v1.DisableTOTPResponse
-	37, // 85: concord.core.v1.IdentityService.CreateOrganization:output_type -> concord.core.v1.CreateOrganizationResponse
-	39, // 86: concord.core.v1.IdentityService.ListMemberships:output_type -> concord.core.v1.ListMembershipsResponse
-	41, // 87: concord.core.v1.IdentityService.ListMembers:output_type -> concord.core.v1.ListMembersResponse
-	43, // 88: concord.core.v1.IdentityService.UpdateMemberRole:output_type -> concord.core.v1.UpdateMemberRoleResponse
-	45, // 89: concord.core.v1.IdentityService.RemoveMember:output_type -> concord.core.v1.RemoveMemberResponse
-	47, // 90: concord.core.v1.IdentityService.CreateInvitation:output_type -> concord.core.v1.CreateInvitationResponse
-	49, // 91: concord.core.v1.IdentityService.ListInvitations:output_type -> concord.core.v1.ListInvitationsResponse
-	51, // 92: concord.core.v1.IdentityService.RevokeInvitation:output_type -> concord.core.v1.RevokeInvitationResponse
-	53, // 93: concord.core.v1.IdentityService.AcceptInvitation:output_type -> concord.core.v1.AcceptInvitationResponse
-	70, // [70:94] is the sub-list for method output_type
-	46, // [46:70] is the sub-list for method input_type
-	46, // [46:46] is the sub-list for extension type_name
-	46, // [46:46] is the sub-list for extension extendee
-	0,  // [0:46] is the sub-list for field type_name
+	67, // 46: concord.core.v1.Passkey.create_time:type_name -> google.protobuf.Timestamp
+	67, // 47: concord.core.v1.Passkey.last_used_time:type_name -> google.protobuf.Timestamp
+	67, // 48: concord.core.v1.Passkey.clone_suspected_time:type_name -> google.protobuf.Timestamp
+	0,  // 49: concord.core.v1.BeginPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 50: concord.core.v1.FinishPasskeyRegistrationRequest.client:type_name -> concord.core.v1.ClientInfo
+	54, // 51: concord.core.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> concord.core.v1.Passkey
+	3,  // 52: concord.core.v1.FinishPasskeyRegistrationResponse.session:type_name -> concord.core.v1.IssuedSession
+	0,  // 53: concord.core.v1.BeginPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	0,  // 54: concord.core.v1.FinishPasskeyLoginRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,  // 55: concord.core.v1.FinishPasskeyLoginResponse.session:type_name -> concord.core.v1.IssuedSession
+	54, // 56: concord.core.v1.ListPasskeysResponse.passkeys:type_name -> concord.core.v1.Passkey
+	0,  // 57: concord.core.v1.DeletePasskeyRequest.client:type_name -> concord.core.v1.ClientInfo
+	3,  // 58: concord.core.v1.DeletePasskeyResponse.session:type_name -> concord.core.v1.IssuedSession
+	6,  // 59: concord.core.v1.IdentityService.SignUp:input_type -> concord.core.v1.SignUpRequest
+	8,  // 60: concord.core.v1.IdentityService.ResendVerification:input_type -> concord.core.v1.ResendVerificationRequest
+	10, // 61: concord.core.v1.IdentityService.VerifyEmail:input_type -> concord.core.v1.VerifyEmailRequest
+	12, // 62: concord.core.v1.IdentityService.Login:input_type -> concord.core.v1.LoginRequest
+	14, // 63: concord.core.v1.IdentityService.LoginMFA:input_type -> concord.core.v1.LoginMFARequest
+	16, // 64: concord.core.v1.IdentityService.GetSession:input_type -> concord.core.v1.GetSessionRequest
+	18, // 65: concord.core.v1.IdentityService.Logout:input_type -> concord.core.v1.LogoutRequest
+	20, // 66: concord.core.v1.IdentityService.ListSessions:input_type -> concord.core.v1.ListSessionsRequest
+	22, // 67: concord.core.v1.IdentityService.RevokeSession:input_type -> concord.core.v1.RevokeSessionRequest
+	24, // 68: concord.core.v1.IdentityService.ChangePassword:input_type -> concord.core.v1.ChangePasswordRequest
+	26, // 69: concord.core.v1.IdentityService.RequestPasswordReset:input_type -> concord.core.v1.RequestPasswordResetRequest
+	28, // 70: concord.core.v1.IdentityService.CompletePasswordReset:input_type -> concord.core.v1.CompletePasswordResetRequest
+	30, // 71: concord.core.v1.IdentityService.EnrollTOTP:input_type -> concord.core.v1.EnrollTOTPRequest
+	32, // 72: concord.core.v1.IdentityService.ConfirmTOTP:input_type -> concord.core.v1.ConfirmTOTPRequest
+	34, // 73: concord.core.v1.IdentityService.DisableTOTP:input_type -> concord.core.v1.DisableTOTPRequest
+	55, // 74: concord.core.v1.IdentityService.BeginPasskeyRegistration:input_type -> concord.core.v1.BeginPasskeyRegistrationRequest
+	57, // 75: concord.core.v1.IdentityService.FinishPasskeyRegistration:input_type -> concord.core.v1.FinishPasskeyRegistrationRequest
+	59, // 76: concord.core.v1.IdentityService.BeginPasskeyLogin:input_type -> concord.core.v1.BeginPasskeyLoginRequest
+	61, // 77: concord.core.v1.IdentityService.FinishPasskeyLogin:input_type -> concord.core.v1.FinishPasskeyLoginRequest
+	63, // 78: concord.core.v1.IdentityService.ListPasskeys:input_type -> concord.core.v1.ListPasskeysRequest
+	65, // 79: concord.core.v1.IdentityService.DeletePasskey:input_type -> concord.core.v1.DeletePasskeyRequest
+	36, // 80: concord.core.v1.IdentityService.CreateOrganization:input_type -> concord.core.v1.CreateOrganizationRequest
+	38, // 81: concord.core.v1.IdentityService.ListMemberships:input_type -> concord.core.v1.ListMembershipsRequest
+	40, // 82: concord.core.v1.IdentityService.ListMembers:input_type -> concord.core.v1.ListMembersRequest
+	42, // 83: concord.core.v1.IdentityService.UpdateMemberRole:input_type -> concord.core.v1.UpdateMemberRoleRequest
+	44, // 84: concord.core.v1.IdentityService.RemoveMember:input_type -> concord.core.v1.RemoveMemberRequest
+	46, // 85: concord.core.v1.IdentityService.CreateInvitation:input_type -> concord.core.v1.CreateInvitationRequest
+	48, // 86: concord.core.v1.IdentityService.ListInvitations:input_type -> concord.core.v1.ListInvitationsRequest
+	50, // 87: concord.core.v1.IdentityService.RevokeInvitation:input_type -> concord.core.v1.RevokeInvitationRequest
+	52, // 88: concord.core.v1.IdentityService.AcceptInvitation:input_type -> concord.core.v1.AcceptInvitationRequest
+	7,  // 89: concord.core.v1.IdentityService.SignUp:output_type -> concord.core.v1.SignUpResponse
+	9,  // 90: concord.core.v1.IdentityService.ResendVerification:output_type -> concord.core.v1.ResendVerificationResponse
+	11, // 91: concord.core.v1.IdentityService.VerifyEmail:output_type -> concord.core.v1.VerifyEmailResponse
+	13, // 92: concord.core.v1.IdentityService.Login:output_type -> concord.core.v1.LoginResponse
+	15, // 93: concord.core.v1.IdentityService.LoginMFA:output_type -> concord.core.v1.LoginMFAResponse
+	17, // 94: concord.core.v1.IdentityService.GetSession:output_type -> concord.core.v1.GetSessionResponse
+	19, // 95: concord.core.v1.IdentityService.Logout:output_type -> concord.core.v1.LogoutResponse
+	21, // 96: concord.core.v1.IdentityService.ListSessions:output_type -> concord.core.v1.ListSessionsResponse
+	23, // 97: concord.core.v1.IdentityService.RevokeSession:output_type -> concord.core.v1.RevokeSessionResponse
+	25, // 98: concord.core.v1.IdentityService.ChangePassword:output_type -> concord.core.v1.ChangePasswordResponse
+	27, // 99: concord.core.v1.IdentityService.RequestPasswordReset:output_type -> concord.core.v1.RequestPasswordResetResponse
+	29, // 100: concord.core.v1.IdentityService.CompletePasswordReset:output_type -> concord.core.v1.CompletePasswordResetResponse
+	31, // 101: concord.core.v1.IdentityService.EnrollTOTP:output_type -> concord.core.v1.EnrollTOTPResponse
+	33, // 102: concord.core.v1.IdentityService.ConfirmTOTP:output_type -> concord.core.v1.ConfirmTOTPResponse
+	35, // 103: concord.core.v1.IdentityService.DisableTOTP:output_type -> concord.core.v1.DisableTOTPResponse
+	56, // 104: concord.core.v1.IdentityService.BeginPasskeyRegistration:output_type -> concord.core.v1.BeginPasskeyRegistrationResponse
+	58, // 105: concord.core.v1.IdentityService.FinishPasskeyRegistration:output_type -> concord.core.v1.FinishPasskeyRegistrationResponse
+	60, // 106: concord.core.v1.IdentityService.BeginPasskeyLogin:output_type -> concord.core.v1.BeginPasskeyLoginResponse
+	62, // 107: concord.core.v1.IdentityService.FinishPasskeyLogin:output_type -> concord.core.v1.FinishPasskeyLoginResponse
+	64, // 108: concord.core.v1.IdentityService.ListPasskeys:output_type -> concord.core.v1.ListPasskeysResponse
+	66, // 109: concord.core.v1.IdentityService.DeletePasskey:output_type -> concord.core.v1.DeletePasskeyResponse
+	37, // 110: concord.core.v1.IdentityService.CreateOrganization:output_type -> concord.core.v1.CreateOrganizationResponse
+	39, // 111: concord.core.v1.IdentityService.ListMemberships:output_type -> concord.core.v1.ListMembershipsResponse
+	41, // 112: concord.core.v1.IdentityService.ListMembers:output_type -> concord.core.v1.ListMembersResponse
+	43, // 113: concord.core.v1.IdentityService.UpdateMemberRole:output_type -> concord.core.v1.UpdateMemberRoleResponse
+	45, // 114: concord.core.v1.IdentityService.RemoveMember:output_type -> concord.core.v1.RemoveMemberResponse
+	47, // 115: concord.core.v1.IdentityService.CreateInvitation:output_type -> concord.core.v1.CreateInvitationResponse
+	49, // 116: concord.core.v1.IdentityService.ListInvitations:output_type -> concord.core.v1.ListInvitationsResponse
+	51, // 117: concord.core.v1.IdentityService.RevokeInvitation:output_type -> concord.core.v1.RevokeInvitationResponse
+	53, // 118: concord.core.v1.IdentityService.AcceptInvitation:output_type -> concord.core.v1.AcceptInvitationResponse
+	89, // [89:119] is the sub-list for method output_type
+	59, // [59:89] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_identity_proto_init() }
@@ -3577,7 +4524,7 @@ func file_concord_core_v1_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_identity_proto_rawDesc), len(file_concord_core_v1_identity_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   54,
+			NumMessages:   67,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -13,14 +13,27 @@ type domainJSON struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`
 	Status     string  `json:"status"`
+	DKIMMode   string  `json:"dkim_mode"`
 	CreatedAt  *string `json:"created_at"`
 	VerifiedAt *string `json:"verified_at"`
+	// TrackingEnabled is whether click and open tracking is on (off by
+	// default); TrackingCertificateReady is whether the certificate of
+	// links.<domain> is installed, which tracking needs.
+	TrackingEnabled          bool `json:"tracking_enabled"`
+	TrackingCertificateReady bool `json:"tracking_certificate_ready"`
+	// BIMILogoURL and BIMICertificateURL are the domain's BIMI settings
+	// (empty when not set); the DNS plan carries the record once DMARC is
+	// enforced.
+	BIMILogoURL        string `json:"bimi_logo_url"`
+	BIMICertificateURL string `json:"bimi_certificate_url"`
 }
 
 func toDomain(d *corev1.Domain) domainJSON {
 	return domainJSON{
 		ID: d.GetId(), Name: d.GetName(), Status: enumName(d.GetStatus().String(), "DOMAIN_STATUS_"),
-		CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
+		DKIMMode: enumName(d.GetDkimMode().String(), "DKIM_MODE_"), CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
+		TrackingEnabled: d.GetTrackingEnabled(), TrackingCertificateReady: d.GetTrackingCertificateReady(),
+		BIMILogoURL: d.GetBimiLogoUrl(), BIMICertificateURL: d.GetBimiCertificateUrl(),
 	}
 }
 
@@ -108,6 +121,71 @@ func (a *API) getDomain(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, http.StatusOK, toDomain(res.GetDomain()))
 }
 
+type updateDomainRequest struct {
+	Paused          *bool   `json:"paused"`
+	DKIMMode        *string `json:"dkim_mode"`
+	TrackingEnabled *bool   `json:"tracking_enabled"`
+	// BIMILogoURL and BIMICertificateURL set the BIMI URLs; an empty string
+	// removes one.
+	BIMILogoURL        *string `json:"bimi_logo_url"`
+	BIMICertificateURL *string `json:"bimi_certificate_url"`
+}
+
+// dkimModeEnum maps the JSON dkim_mode values to the wire enum.
+var dkimModeEnum = map[string]corev1.DKIMMode{
+	"direct":    corev1.DKIMMode_DKIM_MODE_DIRECT,
+	"delegated": corev1.DKIMMode_DKIM_MODE_DELEGATED,
+}
+
+func (a *API) updateDomain(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in updateDomainRequest
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Paused == nil && in.DKIMMode == nil && in.TrackingEnabled == nil && in.BIMILogoURL == nil && in.BIMICertificateURL == nil {
+		invalid(w, r, "paused", "send paused (true pauses sending from the domain, false resumes it), dkim_mode (direct or delegated), tracking_enabled, bimi_logo_url or bimi_certificate_url.")
+		return
+	}
+	req := &corev1.UpdateDomainRequest{
+		DomainId: id, Paused: in.Paused, TrackingEnabled: in.TrackingEnabled,
+		BimiLogoUrl: in.BIMILogoURL, BimiCertificateUrl: in.BIMICertificateURL,
+	}
+	if in.DKIMMode != nil {
+		mode, known := dkimModeEnum[*in.DKIMMode]
+		if !known {
+			invalid(w, r, "dkim_mode", "dkim_mode must be direct or delegated.")
+			return
+		}
+		req.DkimMode = &mode
+	}
+	res, ok := call(a, w, r, req, a.domains.UpdateDomain)
+	if !ok {
+		return
+	}
+	writeJSON(w, r, http.StatusOK, toDomain(res.GetDomain()))
+}
+
+func (a *API) deleteDomain(w http.ResponseWriter, r *http.Request) {
+	if !authorize(w, r) {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, ok := call(a, w, r, &corev1.DeleteDomainRequest{DomainId: id}, a.domains.DeleteDomain); !ok {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *API) getDNSPlan(w http.ResponseWriter, r *http.Request) {
 	if !authorize(w, r) {
 		return
@@ -122,7 +200,10 @@ func (a *API) getDNSPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, r, http.StatusOK, struct {
 		Records []dnsRecordJSON `json:"records"`
-	}{mapSlice(res.GetRecords(), toRecord)})
+		// BIMINotice says why the plan has no BIMI record although the
+		// domain has a BIMI logo URL; empty otherwise.
+		BIMINotice string `json:"bimi_notice"`
+	}{mapSlice(res.GetRecords(), toRecord), res.GetBimiNotice()})
 }
 
 type dnsCheckJSON struct {

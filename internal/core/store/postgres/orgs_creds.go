@@ -59,10 +59,7 @@ func (v *view) GetOrganization(ctx context.Context, id model.OrgID) (model.Organ
 	if err != nil {
 		return model.Organization{}, err
 	}
-	return model.Organization{
-		ID: toOrgID(row.ID), Slug: row.Slug, Name: row.Name, TrustTier: model.TrustTier(row.TrustTier),
-		DailySendQuota: int(row.DailySendQuota), CreatedAt: utc(row.CreatedAt),
-	}, nil
+	return organizationOf(row), nil
 }
 
 // requireOrganization reports ErrNotFound when the tenant's organization row

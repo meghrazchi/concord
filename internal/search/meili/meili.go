@@ -94,10 +94,7 @@ func New(cfg Config) (*Index, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return nil, fmt.Errorf("meili: %w", err)
-	}
+	u, _ := url.Parse(cfg.URL) //nolint:errcheck,gosec // validate parsed the same URL
 	index := &Index{
 		base: u, index: cmp.Or(cfg.Index, DefaultIndex), indexKey: cfg.IndexKey, searchKey: []byte(cfg.SearchKey),
 		keyUID: cfg.SearchKeyUID, ttl: cmp.Or(cfg.TokenTTL, DefaultTokenTTL), taskWait: cfg.TaskTimeout,
@@ -252,7 +249,18 @@ func (ix *Index) EraseMailbox(ctx context.Context, orgID, mailboxID string) erro
 		return fmt.Errorf("%w: erase needs an organization and a mailbox ID", search.ErrInvalidDocument)
 	}
 	filter := search.AttrOrgID + " = " + quote(orgID) + " AND " + search.AttrMailboxID + " = " + quote(mailboxID)
-	return ix.task(ctx, http.MethodPost, "/indexes/"+ix.index+"/documents/delete", map[string]string{"filter": filter}, "meili erase mailbox")
+	return ix.erase(ctx, filter, "meili erase mailbox")
+}
+
+// EraseMailboxBefore implements search.Eraser. The cutoff is a number of
+// Unix seconds formatted here, so no text of the caller reaches the filter.
+func (ix *Index) EraseMailboxBefore(ctx context.Context, orgID, mailboxID string, before time.Time) error {
+	if !search.ValidID(orgID) || !search.ValidID(mailboxID) {
+		return fmt.Errorf("%w: erase needs an organization and a mailbox ID", search.ErrInvalidDocument)
+	}
+	filter := search.AttrOrgID + " = " + quote(orgID) + " AND " + search.AttrMailboxID + " = " + quote(mailboxID) +
+		" AND " + search.AttrReceivedAt + " < " + strconv.FormatInt(before.Unix(), 10)
+	return ix.erase(ctx, filter, "meili erase mailbox before")
 }
 
 // EraseOrg implements search.Eraser.
@@ -261,7 +269,18 @@ func (ix *Index) EraseOrg(ctx context.Context, orgID string) error {
 		return fmt.Errorf("%w: erase needs an organization ID", search.ErrInvalidDocument)
 	}
 	filter := search.AttrOrgID + " = " + quote(orgID)
-	return ix.task(ctx, http.MethodPost, "/indexes/"+ix.index+"/documents/delete", map[string]string{"filter": filter}, "meili erase organization")
+	return ix.erase(ctx, filter, "meili erase organization")
+}
+
+// erase deletes the documents matching filter. An index that does not
+// exist yet holds nothing to erase, so that is success: an erase retried
+// until it succeeds must not be stuck on a deployment that never indexed.
+func (ix *Index) erase(ctx context.Context, filter, op string) error {
+	err := ix.task(ctx, http.MethodPost, "/indexes/"+ix.index+"/documents/delete", map[string]string{"filter": filter}, op)
+	if isCode(err, "index_not_found") {
+		return nil
+	}
+	return err
 }
 
 type searchQuery struct {

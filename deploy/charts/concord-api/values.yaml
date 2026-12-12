@@ -58,8 +58,22 @@ env:
   # origin (docs/MCP_AND_TOOLS.md §6); set by the app-of-apps from
   # oauth.enabled.
   # CONCORD_OAUTH_ENABLED: "true"
+  # Webmail JMAP proxy (/jmap, docs/INBOX.md section 6), off while
+  # CONCORD_WEBMAIL_STALWART_URL is unset. Turn it on together with Stalwart
+  # (the stalwart chart's networkPolicy.jmapClients already admits this
+  # workload): the JMAP address of Stalwart, the Stalwart master user made
+  # for the proxy alone (secretEnv CONCORD_WEBMAIL_MASTER_SECRET) and the
+  # origin clients reach this API at (https in production).
+  # CONCORD_WEBMAIL_STALWART_URL: https://stalwart.concord-mail.svc
+  # CONCORD_WEBMAIL_MASTER_USER: concord-webmail
+  # CONCORD_WEBMAIL_PUBLIC_URL: https://api.example.com
 
 secretEnv:
+  # Stalwart master secret of the webmail proxy; set it with the variables
+  # above, from OpenBao concord/shared/stalwart (key webmail_master_secret):
+  # CONCORD_WEBMAIL_MASTER_SECRET:
+  #   secretName: concord-api-stalwart
+  #   key: webmail_master_secret
   # IdentityService token of the console (the same OpenBao value as the
   # core's CONCORD_CONSOLE_TOKEN).
   CONCORD_CONSOLE_TOKEN:
@@ -171,6 +185,16 @@ networkPolicy:
 # the Mail Core's EdgeService, with CONCORD_EDGE_TOKEN, and holds no
 # database credentials.
 edge:
+  # The projected service account token this workload presents to the Mail
+  # Core in the Concord-Workload-Token header, so the core can check the caller
+  # against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod
+  # template mounts it and sets CONCORD_WORKLOAD_TOKEN_FILE to <mountPath>/token;
+  # kubelet rotates the file and the client re-reads it every minute.
+  workloadToken:
+    enabled: true
+    audience: concord-core
+    expirationSeconds: 600
+    mountPath: /var/run/secrets/concord/workload
   enabled: false
   # Used only when autoscaling is disabled.
   replicaCount: 2
@@ -249,17 +273,62 @@ edge:
     annotations: {}
   podAnnotations: {}
   podLabels: {}
-  # Public hosts: the unsubscribe host and one mta-sts.<domain> per customer
-  # domain that publishes MTA-STS through Concord (docs/OPERATIONS.md
-  # "Edge certificates"). The app-of-apps sets the unsubscribe host.
+  # Customer-domain TLS (ADR-022 addendum "Per-domain certificates",
+  # docs/OPERATIONS.md "Edge certificates"): the edge obtains, renews and
+  # serves the certificate of every verified mta-sts., links., autoconfig.
+  # and autodiscover.<customer domain> host itself, ACME HTTP-01, after the
+  # Mail Core confirms the host (CONCORD_EDGE_CERTIFICATES=true on the
+  # core). Enabling it adds, to this workload:
+  #   - the TLS port (tlsPort), reached by Traefik through an
+  #     IngressRouteTCP in TLS passthrough with PROXY protocol v2, so the
+  #     per-address rate limit sees client addresses;
+  #   - an IngressRoute that sends /.well-known/acme-challenge/ of those
+  #     hosts on the plain-HTTP entry point to the edge;
+  #   - CONCORD_TLS_ADDR, CONCORD_TLS_PROXY_PROTOCOL, CONCORD_ACME_DIRECTORY_URL
+  #     and CONCORD_ACME_EMAIL, and CONCORD_ACME_ACCOUNT_KEY from OpenBao
+  #     through ExternalSecrets (never in git);
+  #   - egress to the ACME server (acmeEgress).
+  # Customer hosts then do not belong in hosts.* below (they would be served
+  # twice); hosts.* keeps the platform's own hosts.
+  customerTLS:
+    enabled: false
+    tlsPort: 8443
+    entryPoint: websecure
+    httpEntryPoint: web
+    acmeDirectoryURL: https://acme-v02.api.letsencrypt.org/directory
+    # Account contact; leave empty for none.
+    acmeEmail: ""
+    # The ACME server's addresses (CIDRs the egress policy opens on 443).
+    # Let's Encrypt publishes no stable list: pin the egress gateway or the
+    # NAT range in deploy/infra and name it here. Required when enabled.
+    acmeEgress: []
+    # The edge's ACME account key (PEM). One key for every replica: every
+    # replica answers every order's HTTP-01 challenge statelessly, so the
+    # key must be the same (OpenBao path below).
+    acmeAccountKey:
+      secretName: concord-edge-acme
+      remoteKey: concord/edge/acme-account
+      property: key
+    # The platform's own hosts that look like customer hosts (the
+    # platform's links.<host>, mta-sts.<host>): excluded from the
+    # passthrough and the challenge route so they stay on the cert-manager
+    # Ingress below.
+    platformHosts: []
+  # Public hosts: the unsubscribe host and the platform's own hosts. A
+  # customer's hosts come from customerTLS above; listing them here is the
+  # manual path (one cert-manager Certificate per host, docs/OPERATIONS.md).
   hosts:
     unsubscribe: ""
     mtaSTS: []
+    # links.<domain> of each customer domain that turned on click and open
+    # tracking (docs/OPERATIONS.md "Edge certificates"): the edge serves
+    # GET /c/{token} and GET /o/{token} on them.
+    tracking: []
     # autoconfig.<domain> and autodiscover.<domain> of each inbox domain
     # that publishes the mail-client CNAMEs through Concord.
     clientConfig: []
   # Ingress for every host above, one cert-manager Certificate per host.
-  # Issuing a customer's mta-sts certificate is ops work, not Go code.
+  # Certificates of the hosts above come from cert-manager.
   ingress:
     enabled: false
     className: traefik
@@ -287,3 +356,14 @@ edge:
       - {app: concord-core, ports: [8080]}
       - {namespace: concord-data, app: valkey, ports: [6379]}
       - {namespace: monitoring, app: otel-agent, ports: [4317]}
+
+# The projected service account token this workload presents to the Mail
+# Core in the Concord-Workload-Token header, so the core can check the caller
+# against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod
+# template mounts it and sets CONCORD_WORKLOAD_TOKEN_FILE to <mountPath>/token;
+# kubelet rotates the file and the client re-reads it every minute.
+workloadToken:
+  enabled: true
+  audience: concord-core
+  expirationSeconds: 600
+  mountPath: /var/run/secrets/concord/workload

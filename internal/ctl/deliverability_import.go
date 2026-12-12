@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,6 +43,10 @@ dmarc+<token>@dmarc.concord.example; it selects the format and the domain.
 Environment:
   CONCORD_CORE_URL       the Mail Core, for example http://localhost:8080
   CONCORD_REPORTS_TOKEN  the report-ingest service token; never printed
+  CONCORD_WORKLOAD_TOKEN_FILE  file with the operator's workload token
+                         (kubectl create token concord-operator --audience
+                         concord-core); needed when the core enforces
+                         workload identity
 
 Prints stored, duplicate (imported before) or dropped (the token or domain
 did not match; not an error) and exits 0; exits 1 when the core refuses
@@ -77,10 +80,7 @@ func runImportReport(ctx context.Context, args []string, sio IO) int {
 		printText(sio.Stderr, "concordctl deliverability import-report: "+err.Error()+"\n")
 		return ExitError
 	}
-	hc := sio.HTTPClient
-	if hc == nil {
-		hc = &http.Client{}
-	}
+	hc := coreHTTPClient(sio)
 	client := corev1connect.NewFeedbackIngestServiceClient(hc, base)
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
@@ -113,16 +113,25 @@ func errorText(err error) string {
 // ingestConfig reads CONCORD_CORE_URL and CONCORD_REPORTS_TOKEN. Errors
 // never contain the token.
 func ingestConfig(sio IO) (base, token string, err error) {
-	raw := lookupEnv(sio, EnvCoreURL)
-	u, perr := url.Parse(raw)
-	if raw == "" || perr != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return "", "", errors.New(EnvCoreURL + " must be the Mail Core's http(s) URL")
+	base, err = parseCoreURL(lookupEnv(sio, EnvCoreURL))
+	if err != nil {
+		return "", "", fmt.Errorf("%s %w", EnvCoreURL, err)
 	}
 	token = lookupEnv(sio, EnvReportsToken)
 	if len(token) < minReportsTokenBytes {
 		return "", "", fmt.Errorf("%s must be set (at least %d bytes)", EnvReportsToken, minReportsTokenBytes)
 	}
-	return strings.TrimSuffix(u.String(), "/"), token, nil
+	return base, token, nil
+}
+
+// parseCoreURL checks the Mail Core's base URL: http or https, a host, no
+// credentials in it.
+func parseCoreURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", errors.New("must be the Mail Core's http(s) URL")
+	}
+	return strings.TrimSuffix(u.String(), "/"), nil
 }
 
 // readReportFile reads at most MaxReportFileBytes.

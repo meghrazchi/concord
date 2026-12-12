@@ -1,0 +1,206 @@
+{{- $p := .Values.ports -}}
+{{- $relay := .Values.relay -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "stalwart.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  serviceName: {{ .Values.fullname }}
+  revisionHistoryLimit: 5
+  # All pods start together (a pod sits on its own node and does not depend
+  # on the others), and a new revision is rolled by hand, one node at a
+  # time, after draining it from MX rotation (concordctl ops roll).
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: OnDelete
+  selector:
+    matchLabels:
+      {{- include "stalwart.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "stalwart.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.externalSecrets.secretsRevision }}
+        concord.io/secrets-revision: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Values.fullname }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Binds the node's own addresses (docs/DEPLOYMENT.md section 7): real
+      # client addresses for the spam filter and per-IP limits, and the MX
+      # records name the nodes. Cluster DNS still resolves Service names.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+      # One pod per mail node (a second would find the ports taken), spread
+      # across locations.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "stalwart.selectorLabels" . | nindent 18 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "stalwart.selectorLabels" . | nindent 14 }}
+      containers:
+        - name: stalwart
+          image: {{ include "stalwart.image" .Values.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/stalwart-mail", "--config", "/opt/stalwart-mail/etc/config.toml"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsUser: {{ .Values.runAsUser }}
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_BIND_SERVICE"]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            # The internal CA, for PostgreSQL and SeaweedFS over TLS.
+            - name: SSL_CERT_FILE
+              value: /etc/concord/ca/ca.crt
+            {{- range $name, $_ := .Values.secrets.env.keys }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secrets.env.secretName }}
+                  key: {{ $name }}
+            {{- end }}
+          # Only the listeners with a name something refers to (the Service,
+          # the probes, the PodMonitor) are declared. With hostNetwork every
+          # listener binds the node's addresses whether declared or not (25,
+          # 993, 995 and 443 included), and no hostPort is needed.
+          ports:
+            - {name: management, containerPort: {{ $p.management }}, protocol: TCP}
+            - {name: metrics, containerPort: {{ $p.metrics }}, protocol: TCP}
+          # The kubelet connects to the node address, where the management
+          # listener binds; it does not verify the certificate.
+          startupProbe:
+            httpGet: {path: /healthz/ready, port: management, scheme: HTTPS}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: management, scheme: HTTPS}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /healthz/live, port: management, scheme: HTTPS}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /opt/stalwart-mail/etc, readOnly: true}
+            - {name: data, mountPath: /opt/stalwart-mail/data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: management-tls, mountPath: /etc/stalwart-tls/management, readOnly: true}
+            {{- if .Values.publicTls.enabled }}
+            - {name: public-tls, mountPath: /etc/stalwart-tls/public, readOnly: true}
+            {{- end }}
+            - {name: arc, mountPath: {{ .Values.secrets.arc.mountPath }}, readOnly: true}
+            - {name: internal-ca, mountPath: /etc/concord/ca, readOnly: true}
+        # The mTLS client of the relay: plain SMTP from Stalwart on the
+        # node's loopback in, TLS 1.3 with the client certificate out.
+        - name: relay-tls-proxy
+          image: {{ include "stalwart.image" $relay.proxy.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- include "stalwart.containerSecurityContext" . | nindent 12 }}
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+          args:
+            - {{ printf "TCP-LISTEN:%d,bind=127.0.0.1,fork,reuseaddr" (int $relay.proxy.port) | quote }}
+            - {{ printf "OPENSSL:%s:%d,cert=/relay-client/tls.crt,key=/relay-client/tls.key,cafile=/etc/concord/ca/ca.crt,verify=1,commonname=%s,openssl-min-proto-version=TLS1.3" $relay.host (int $relay.port) $relay.host | quote }}
+          livenessProbe:
+            tcpSocket: {host: 127.0.0.1, port: {{ $relay.proxy.port }}}
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml $relay.proxy.resources | nindent 12 }}
+          volumeMounts:
+            - {name: relay-client-tls, mountPath: /relay-client, readOnly: true}
+            - {name: internal-ca, mountPath: /etc/concord/ca, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Values.fullname }}
+            defaultMode: 0444
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: management-tls
+          secret:
+            secretName: {{ .Values.managementTls.secretName }}
+            defaultMode: 0440
+        {{- if .Values.publicTls.enabled }}
+        - name: public-tls
+          secret:
+            secretName: {{ .Values.publicTls.secretName }}
+            defaultMode: 0440
+        {{- end }}
+        - name: relay-client-tls
+          secret:
+            secretName: {{ $relay.tls.secretName }}
+            defaultMode: 0444
+        - name: arc
+          secret:
+            secretName: {{ .Values.secrets.arc.secretName }}
+            defaultMode: 0440
+            items:
+              - {key: {{ .Values.secrets.arc.key }}, path: private.pem}
+        # trust-manager's bundle of the concord-internal CA (the namespace is
+        # labelled concord.io/trust-internal-ca).
+        - name: internal-ca
+          configMap:
+            name: concord-internal-ca
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "stalwart.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.persistence.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

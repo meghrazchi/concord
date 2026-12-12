@@ -1,0 +1,236 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// CertificateService decides, stores and records the per-customer-domain TLS
+// certificates of the edge role of concord-api (ADR-022 addendum "Per-domain
+// certificates"). The edge obtains a certificate from an ACME server for
+// exactly one host at a time, and only after the core allowed that host. The
+// core owns the decision, the encrypted storage, the issuance lease, the
+// rate limits and the readiness flag; the edge owns the ACME client and
+// serves the certificate.
+//
+// It is a platform RPC like EdgeService: only the edge service principal (the
+// service token CONCORD_EDGE_TOKEN) may call it, and the per-RPC allow-list
+// admits concord-api-edge alone. Private keys travel only in
+// CompleteCertificateIssuance (edge to core) and GetCertificate (core to
+// edge), inside the mesh, and are never logged.
+service CertificateService {
+  // AuthorizeCertificateHost answers whether the edge may obtain and serve a
+  // certificate for the host: the host is exactly mta-sts.<domain>,
+  // links.<domain>, autoconfig.<domain> or autodiscover.<domain> of a
+  // registered domain whose organization is active, which is active (not
+  // pending, paused or suspended), whose matching CNAME is verified, and
+  // whose purpose is offered by the platform. A refused host also loses any
+  // certificate the core still holds for it. The answer carries the reason
+  // and never tenant data.
+  rpc AuthorizeCertificateHost(AuthorizeCertificateHostRequest) returns (AuthorizeCertificateHostResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+  // GetCertificate returns the stored certificate chain and the decrypted
+  // private key of an authorized host. Errors: NOT_FOUND for a host with no
+  // certificate and for a host that is not authorized (the same answer).
+  rpc GetCertificate(GetCertificateRequest) returns (GetCertificateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // BeginCertificateIssuance takes the issuance lease of an authorized host,
+  // which keeps the edge replicas from ordering the same certificate twice,
+  // after the rate limits of the platform's ACME account allowed one more
+  // order. The outcome says whether the caller may order.
+  rpc BeginCertificateIssuance(BeginCertificateIssuanceRequest) returns (BeginCertificateIssuanceResponse) {}
+  // CompleteCertificateIssuance validates and stores an issued certificate:
+  // the leaf must name exactly the host, the key must match it, and it must
+  // be valid now. The private key is sealed with the core's key manager.
+  // Errors: INVALID_ARGUMENT for a certificate that fails validation;
+  // ALREADY_EXISTS when the lease is not the caller's any more (it expired and
+  // another replica took it); NOT_FOUND when the host is no longer authorized.
+  rpc CompleteCertificateIssuance(CompleteCertificateIssuanceRequest) returns (CompleteCertificateIssuanceResponse) {}
+  // FailCertificateIssuance records a failed order, releases the lease and
+  // schedules the next attempt with exponential backoff. An ACME rate-limit
+  // answer lengthens the backoff to the hour.
+  rpc FailCertificateIssuance(FailCertificateIssuanceRequest) returns (FailCertificateIssuanceResponse) {}
+  // ListCertificateWork lists the hosts that need a certificate: authorized
+  // hosts without one and those whose certificate is within the renewal
+  // window, minus the ones in backoff or leased. It spans every
+  // organization and returns host names and expiry only.
+  rpc ListCertificateWork(ListCertificateWorkRequest) returns (ListCertificateWorkResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// CertificateRefusal says why a host may not have a certificate.
+enum CertificateRefusal {
+  // The host is allowed.
+  CERTIFICATE_REFUSAL_UNSPECIFIED = 0;
+  // The name is not mta-sts., links., autoconfig. or autodiscover. plus a
+  // registered domain, or it is malformed (an IP address, a wildcard, an
+  // upper-case or trailing-dot form).
+  CERTIFICATE_REFUSAL_INVALID_HOST = 1;
+  // No registered domain matches the host.
+  CERTIFICATE_REFUSAL_UNKNOWN_DOMAIN = 2;
+  // The organization is suspended or scheduled for deletion.
+  CERTIFICATE_REFUSAL_ORGANIZATION_INACTIVE = 3;
+  // The domain is pending, paused or suspended.
+  CERTIFICATE_REFUSAL_DOMAIN_INACTIVE = 4;
+  // The CNAME of the host to the platform is not verified.
+  CERTIFICATE_REFUSAL_CNAME_NOT_VERIFIED = 5;
+  // The platform does not offer the purpose (no target host configured).
+  CERTIFICATE_REFUSAL_PURPOSE_DISABLED = 6;
+  // Certificate automation is not enabled on this platform.
+  CERTIFICATE_REFUSAL_AUTOMATION_DISABLED = 7;
+}
+
+// CertificatePurpose is what a host serves.
+enum CertificatePurpose {
+  // Not set.
+  CERTIFICATE_PURPOSE_UNSPECIFIED = 0;
+  // mta-sts.<domain>: the MTA-STS policy.
+  CERTIFICATE_PURPOSE_MTA_STS = 1;
+  // links.<domain>: click and open tracking.
+  CERTIFICATE_PURPOSE_TRACKING = 2;
+  // autoconfig.<domain> or autodiscover.<domain>: mail-client discovery.
+  CERTIFICATE_PURPOSE_CLIENT_CONFIG = 3;
+}
+
+// AuthorizeCertificateHostRequest names the host.
+message AuthorizeCertificateHostRequest {
+  // The host, lower-case A-label form without a trailing dot, at most 253
+  // bytes (the SNI name of the handshake).
+  string host = 1;
+}
+
+// AuthorizeCertificateHostResponse is the decision.
+message AuthorizeCertificateHostResponse {
+  // True when the edge may obtain and serve a certificate for the host.
+  bool allowed = 1;
+  // Why not (unspecified when allowed).
+  CertificateRefusal refusal = 2;
+  // What the host serves (unspecified when refused).
+  CertificatePurpose purpose = 3;
+}
+
+// GetCertificateRequest names the host.
+message GetCertificateRequest {
+  // The host.
+  string host = 1;
+}
+
+// GetCertificateResponse carries the certificate and its private key.
+message GetCertificateResponse {
+  // The certificate chain, leaf first, PEM.
+  string chain_pem = 1;
+  // The PKCS#8 private key, PEM. Never logged.
+  string private_key_pem = 2;
+  // The leaf's expiry.
+  google.protobuf.Timestamp not_after = 3;
+}
+
+// BeginCertificateIssuanceRequest names the host.
+message BeginCertificateIssuanceRequest {
+  // The host.
+  string host = 1;
+}
+
+// IssuanceOutcome is the answer to BeginCertificateIssuance.
+enum IssuanceOutcome {
+  // Not set.
+  ISSUANCE_OUTCOME_UNSPECIFIED = 0;
+  // The caller holds the lease and may order.
+  ISSUANCE_OUTCOME_GRANTED = 1;
+  // The host is not authorized (see the refusal).
+  ISSUANCE_OUTCOME_NOT_AUTHORIZED = 2;
+  // Another replica holds the lease.
+  ISSUANCE_OUTCOME_LEASE_HELD = 3;
+  // The last order failed and the next attempt is not due yet.
+  ISSUANCE_OUTCOME_BACKOFF = 4;
+  // The platform's ACME rate limits are used up for now.
+  ISSUANCE_OUTCOME_RATE_LIMITED = 5;
+  // The certificate is valid and not due for renewal.
+  ISSUANCE_OUTCOME_NOT_NEEDED = 6;
+}
+
+// BeginCertificateIssuanceResponse carries the outcome.
+message BeginCertificateIssuanceResponse {
+  // The outcome.
+  IssuanceOutcome outcome = 1;
+  // The lease the caller presents to Complete or Fail (granted only).
+  string lease_id = 2;
+  // When to try again (backoff, rate limit and held lease).
+  google.protobuf.Timestamp retry_after = 3;
+  // The refusal behind NOT_AUTHORIZED.
+  CertificateRefusal refusal = 4;
+  // The lease's end (granted only): the order must finish before it.
+  google.protobuf.Timestamp lease_until = 5;
+}
+
+// CompleteCertificateIssuanceRequest carries the issued certificate.
+message CompleteCertificateIssuanceRequest {
+  // The host.
+  string host = 1;
+  // The lease of BeginCertificateIssuance.
+  string lease_id = 2;
+  // The certificate chain, leaf first, PEM.
+  string chain_pem = 3;
+  // The PKCS#8 private key, PEM. Never logged.
+  string private_key_pem = 4;
+}
+
+// CompleteCertificateIssuanceResponse carries the stored expiry.
+message CompleteCertificateIssuanceResponse {
+  // The leaf's expiry.
+  google.protobuf.Timestamp not_after = 1;
+}
+
+// IssuanceFailure classifies a failed order. Fixed values: ACME and network
+// text never reaches the core's logs or database.
+enum IssuanceFailure {
+  // Not set; treated as other.
+  ISSUANCE_FAILURE_UNSPECIFIED = 0;
+  // The ACME server refused the order or the challenge failed.
+  ISSUANCE_FAILURE_CHALLENGE_FAILED = 1;
+  // The ACME server rate-limited the account or the name.
+  ISSUANCE_FAILURE_ACME_RATE_LIMITED = 2;
+  // The ACME server could not be reached.
+  ISSUANCE_FAILURE_ACME_UNAVAILABLE = 3;
+  // Anything else.
+  ISSUANCE_FAILURE_OTHER = 4;
+}
+
+// FailCertificateIssuanceRequest reports a failed order.
+message FailCertificateIssuanceRequest {
+  // The host.
+  string host = 1;
+  // The lease of BeginCertificateIssuance.
+  string lease_id = 2;
+  // The classification.
+  IssuanceFailure failure = 3;
+}
+
+// FailCertificateIssuanceResponse says when the next attempt is due.
+message FailCertificateIssuanceResponse {
+  // The earliest next attempt.
+  google.protobuf.Timestamp next_attempt = 1;
+}
+
+// ListCertificateWorkRequest bounds the list.
+message ListCertificateWorkRequest {
+  // The most hosts to return, 1 to 100 (0 means 50).
+  int32 limit = 1;
+}
+
+// CertificateWork is one host that needs a certificate.
+message CertificateWork {
+  // The host.
+  string host = 1;
+  // The current certificate's expiry (unset when there is none).
+  google.protobuf.Timestamp not_after = 2;
+}
+
+// ListCertificateWorkResponse carries the work.
+message ListCertificateWorkResponse {
+  // The hosts, the ones without a certificate first, then the earliest
+  // expiry.
+  repeated CertificateWork work = 1;
+}

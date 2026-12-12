@@ -27,11 +27,11 @@ import (
 // change it with BucketsForUnit.
 
 // durationSeconds are the boundaries of duration histograms in seconds.
-// They include every latency threshold an SLO or alert selects (35 ms send
-// latency, 45 ms search, 250 ms and 500 ms canary and API p99, 1 s and 2.5 s
+// They include every latency threshold an SLO, alert or load test selects
+// (2 ms Authenticate, read by test/load/authenticate.js; 35 ms send latency, 45 ms search, 250 ms and 500 ms canary and API p99, 1 s and 2.5 s
 // transactional end to end, 5 s handoff).
 var durationSeconds = []float64{
-	0.005, 0.01, 0.025, 0.035, 0.045, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75,
+	0.001, 0.002, 0.005, 0.01, 0.025, 0.035, 0.045, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75,
 	1, 2.5, 5, 10, 30, 60, 300,
 }
 

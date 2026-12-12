@@ -54,10 +54,51 @@ env:
   CONCORD_STORE_DRIVER: postgres
   CONCORD_RATELIMIT_DRIVER: valkey
   CONCORD_DISPATCH_DRIVER: nats
-  CONCORD_KEYS_DRIVER: local
+  # Revocations reach every replica's authentication cache over NATS.
+  CONCORD_INVALIDATION_DRIVER: nats
+  # Key-encryption keys stay in OpenBao Transit (docs/OPERATIONS.md "Key
+  # encryption keys"); local and memory are refused when CONCORD_ENV=prod.
+  CONCORD_KEYS_DRIVER: transit
+  CONCORD_KEYS_TRANSIT_ADDR: https://openbao.platform.svc:8200
+  CONCORD_KEYS_TRANSIT_MOUNT: transit
+  CONCORD_KEYS_TRANSIT_KEY_NAME: concord-kek
+  # The Kubernetes auth role (deploy/infra/modules/openbao-transit); the
+  # chart projects the service account token the core logs in with.
+  CONCORD_KEYS_TRANSIT_AUTH_ROLE: concord-core
+  CONCORD_KEYS_TRANSIT_AUTH_MOUNT: kubernetes
+  CONCORD_KEYS_TRANSIT_JWT_PATH: /var/run/secrets/openbao/token
+  CONCORD_KEYS_TRANSIT_TIMEOUT: 5s
+  CONCORD_KEYS_TRANSIT_MAX_ATTEMPTS: "3"
+  # Workload identity (docs/adr/ADR-022 addendum): the core verifies the
+  # projected service account token each adapter sends in
+  # Concord-Workload-Token and allows the call only for the workloads its
+  # per-RPC allow-list lists (internal/core/workloadid). enforce is required
+  # when CONCORD_ENV=prod; off is for compose and local development. In
+  # enforce mode the chart also sets, from the pod and
+  # authorizationPolicy.trustDomain, CONCORD_WORKLOAD_NAMESPACE (the namespace
+  # the adapters run in) and CONCORD_WORKLOAD_TRUST_DOMAIN, and mounts the
+  # core's own service account token and the cluster CA at
+  # /var/run/secrets/concord/kube-api, where it reads the signing keys from
+  # the API server (CONCORD_WORKLOAD_API_URL, CONCORD_WORKLOAD_API_TOKEN_FILE,
+  # CONCORD_WORKLOAD_API_CA_FILE). CONCORD_WORKLOAD_ISSUER is the cluster's
+  # service account issuer (the "iss" of its tokens) and must match
+  # kube-apiserver --service-account-issuer.
+  CONCORD_WORKLOAD_IDENTITY: enforce
+  CONCORD_WORKLOAD_ISSUER: https://kubernetes.default.svc.cluster.local
+  # CONCORD_WORKLOAD_TOKEN_FILE is read by every binary but the core makes no
+  # core calls, so it is never set here.
+  # CONCORD_KEYS_TRANSIT_CA_FILE: an extra CA bundle; the internal CA is
+  # already trusted through trustInternalCA.
+  # CONCORD_KEYS_TRANSIT_TOKEN: a static OpenBao token for development and
+  # tests, a secret (secretEnv); refused when CONCORD_ENV=prod.
   CONCORD_BLOB_DRIVER: s3
   CONCORD_RESOLVER_DRIVER: system
-  # CONCORD_RESOLVER_SERVER: only with CONCORD_RESOLVER_DRIVER=static (development).
+  # CONCORD_DNS_VERIFY_MODE: recursive (default; cached answers of the
+  # resolver) or authoritative (the zone's own nameservers, compared;
+  # docs/DNS.md "Authoritative verification"). Set per environment.
+  # CONCORD_RESOLVER_SERVER: host:port of the validating resolver (Unbound,
+  # docs/DNS.md section 9). Set by the app-of-apps from
+  # network.resolverClusterIP; empty uses the system resolver (development).
   CONCORD_SCAN_DRIVER: clamd
   CONCORD_CLAMD_ADDR: clamav.concord-data.svc:3310
   CONCORD_TRANSPORT_DRIVER: kumomta
@@ -74,6 +115,12 @@ env:
   # CONCORD_S3_SSE_KMS_KEY_ID: ""
   # CONCORD_S3_TIMEOUT: 30s
   # CONCORD_S3_MAX_ATTEMPTS: "3"
+
+  # Virus scan of imported mail (MailScanService, docs/MAILBOX_IMPORT.md):
+  # scans per minute per mailbox and per organization. 0 or unset takes the
+  # defaults shown.
+  # CONCORD_IMPORT_SCAN_MAILBOX_PER_MINUTE: "600"
+  # CONCORD_IMPORT_SCAN_ORG_PER_MINUTE: "3000"
 
   # Content lint and the optional spam scorer (docs/DELIVERABILITY.md,
   # policy v2). 0 or unset takes the defaults shown.
@@ -143,6 +190,24 @@ env:
   # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
   # CONCORD_MTA_STS_ENFORCE_AFTER: 336h
 
+  # Automatic per-domain certificates (docs/OPERATIONS.md "Edge
+  # certificates"): "true" lets the edge ask the core to issue and renew the
+  # certificate of every verified mta-sts., links., autoconfig. and
+  # autodiscover.<customer domain> host, and makes the core own
+  # tracking_certificate_ready (the admin flag then refuses; with "false" it
+  # stays a staff override). Needs the edge's customerTLS in concord-api and
+  # the data-key encryption (CONCORD_KEY_*) the core already uses.
+  # CONCORD_EDGE_CERTIFICATES: "true"
+
+  # Opt-in click and open tracking (docs/DELIVERABILITY.md "Click and open
+  # tracking"). The target of every customer's links.<domain> CNAME (the
+  # platform's DNS-only track.<zone> host, deploy/dns); set it only with the
+  # CONCORD_TRACKING_SECRETS keyring below, the core refuses one without the
+  # other. Tracked links outlive their message by CONCORD_TRACKING_TOKEN_TTL
+  # (default 8760h).
+  # CONCORD_DNS_TRACKING_HOST: track.example.com
+  # CONCORD_TRACKING_TOKEN_TTL: 8760h
+
   # DNS plans and automation (docs/DNS.md).
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
   # CONCORD_DNS_SPF_INCLUDE: _spf.example.com
@@ -155,6 +220,20 @@ env:
   # CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.example.com
   # CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.example.com
   CONCORD_DNS_PROVIDERS: cloudflare,hetzner
+  # CNAME-delegated DKIM (docs/DNS.md "CNAME-delegated DKIM"): new domains
+  # publish their DKIM CNAMEs into this zone once, and the core publishes and
+  # rotates the keys there. The zone is hosted at one of the providers above
+  # and ignored by DNSControl (deploy/dns/dnsconfig.js). Opt-in: set all
+  # three, and add CONCORD_DNS_DKIM_CREDENTIALS (a JSON object of the
+  # provider's credential fields, write access to that zone only, a secret
+  # from OpenBao) to externalSecrets and secretEnv below, in the same pull
+  # request. Staging uses _dk.staging.concord.example.
+  # CONCORD_DNS_DKIM_ZONE: _dk.concord.example
+  # CONCORD_DNS_DKIM_PROVIDER: cloudflare
+  # CONCORD_DNS_DKIM_PROVIDER_ZONE: concord.example
+  # CONCORD_DNS_DKIM_CREDENTIALS:
+  #   secretName: concord-core-dns
+  #   key: dkim_credentials
   # CONCORD_DNS_PROVIDER_TIMEOUT: 20s
   # CONCORD_DNS_RECONCILE: "true"
   # CONCORD_DNS_RECONCILE_POLL_INTERVAL: 30s
@@ -200,6 +279,9 @@ env:
   # CONCORD_BODY_PURGE: "true"
   # CONCORD_BODY_PURGE_INTERVAL: 10m
   # CONCORD_BODY_PURGE_BATCH: "500"
+  # Purge of organizations whose 30-day deletion grace period ended
+  # (docs/COMPLIANCE.md section 3); runs with the other jobs, default on.
+  # CONCORD_ORG_PURGE: "true"
   # CONCORD_DKIM_ROTATION: "true"
   # CONCORD_DKIM_ROTATION_INTERVAL: 1h
   # CONCORD_DKIM_ROTATION_AFTER: 2160h
@@ -240,6 +322,10 @@ secretEnv:
   CONCORD_VALKEY_URL:
     secretName: concord-core-valkey
     key: url
+  # The read-only legacy keyring of the transit driver: it opens ciphertexts
+  # sealed by the local driver before the switch. New data is never sealed
+  # with it. Remove it (and this ExternalSecret key) once every legacy
+  # ciphertext was re-sealed (docs/OPERATIONS.md "Key encryption keys").
   # Key-encryption keys of CONCORD_KEYS_DRIVER=local (newest first).
   CONCORD_KEYS_LOCAL_KEKS:
     secretName: concord-core-keys
@@ -275,6 +361,14 @@ secretEnv:
   # CONCORD_RELAY_TOKEN:
   #   secretName: concord-core-service-tokens
   #   key: relay
+  # AdminService token of platform staff tooling (concordctl admin org
+  # suspend, resume and restore; ADR-026, docs/OPERATIONS.md). Opt-in: add the
+  # key `admin: admin` to concord-core-service-tokens and the OpenBao value
+  # `concord/shared/service-tokens` key `admin` (staff only; no pod other than
+  # the core reads it), then:
+  # CONCORD_ADMIN_TOKEN:
+  #   secretName: concord-core-service-tokens
+  #   key: admin
   # Signed VERP return paths (newest first; docs/OPERATIONS.md).
   CONCORD_VERP_SECRETS:
     secretName: concord-core-keyrings
@@ -283,6 +377,13 @@ secretEnv:
   CONCORD_UNSUBSCRIBE_SECRETS:
     secretName: concord-core-keyrings
     key: unsubscribe
+  # Click and open tracking keyring (newest first). Opt-in: add the key
+  # `tracking: tracking` to concord-core-keyrings below and the OpenBao value
+  # `concord/core/keyrings` key `tracking` (secrets of at least 32 bytes,
+  # comma-separated), set CONCORD_DNS_TRACKING_HOST, then:
+  # CONCORD_TRACKING_SECRETS:
+  #   secretName: concord-core-keyrings
+  #   key: tracking
   # Report address keyring (DMARC/TLS-RPT ingestion).
   CONCORD_REPORT_TOKEN_SECRETS:
     secretName: concord-core-keyrings
@@ -445,6 +546,17 @@ migrations:
 serviceAccount:
   annotations: {}
 
+# Who may mint tokens for the concord-operator service account (rendered when
+# env.CONCORD_WORKLOAD_IDENTITY is enforce; docs/OPERATIONS.md "Workload
+# identity"). staffGroup is the name of the group of the platform staff as the
+# cluster's API server sees it: the "groups" claim of the OIDC identity
+# provider (the one that signs staff in to Grafana and Argo CD). The chart
+# grants that group `create` on serviceaccounts/token of concord-operator in
+# the release namespace and nothing else. Empty renders the Role without a
+# binding, so nobody can mint the token.
+operatorAccess:
+  staffGroup: concord-staff
+
 podAnnotations: {}
 podLabels: {}
 nodeSelector: {}
@@ -483,6 +595,12 @@ networkPolicy:
     - cidr: 0.0.0.0/0
       except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
       ports: [443]
+    # Authoritative DNS verification (CONCORD_DNS_VERIFY_MODE=authoritative)
+    # queries customers' nameservers directly; the core also refuses
+    # non-public nameserver addresses itself.
+    - cidr: 0.0.0.0/0
+      except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
   # Appended per environment (the mail nodes' KumoMTA API port 8000).
   extraEgressTo: []
 

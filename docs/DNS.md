@@ -9,7 +9,7 @@ Concord treats DNS as code. **No record is ever edited by hand** in a provider d
 | Platform zones (`concord.example`) | **DNSControl** | `deploy/dns/dnsconfig.js` | PR → `dnscontrol preview` comment → merge → `dnscontrol push` |
 | Reverse DNS (PTR) for egress IPs | **OpenTofu** (`hcloud_rdns`) | `deploy/infra/modules/mail`, from the egress inventory | PR → `tofu plan` → approved apply |
 | Customer domains | Mail Core drift reconciler (`internal/core/domain.Reconciler`); `concord-dns` for provider writes | `domains` + `domain_dns_records` tables | Console/API/MCP → automated publish or guided manual |
-| Recursive resolution | **Unbound** DaemonSet | `deploy/charts/unbound` | GitOps |
+| Recursive resolution | **Unbound** (two pods, cluster-internal Service) | `deploy/charts/unbound` | GitOps |
 
 ---
 
@@ -46,7 +46,7 @@ concord.example.
 
 **Code defaults.** The names match `domain.DefaultConfig`; production sets `CONCORD_DNS_SPF_INCLUDE=spf.<zone>`, `CONCORD_DNS_RETURN_PATH_HOST=bounce.<zone>`, `CONCORD_DNS_MX_HOSTS=mx1.<zone>,mx2.<zone>`, `CONCORD_DNS_DMARC_RUA=mailto:dmarc@dmarc.<zone>` and `CONCORD_DNS_TLSRPT_RUA=mailto:tlsrpt@dmarc.<zone>`. When the platform domain's MTA-STS policy switches to `enforce` (14 days after its verification), set `mta_sts_mode` and `mta_sts_id` in the platform values; the guard prints the expected id.
 
-**DNSSEC.** Signing is switched on once at the DNS provider and the DS record is published at the registrar (bootstrap step 3). TLSA records for DANE (`_25._tcp.mx1/mx2`), BIMI, the secondary MX `mx-dr` and the `_dk` subzone for CNAME-delegated DKIM are not published yet; each is added here when the component behind it exists.
+**DNSSEC.** Signing is switched on once at the DNS provider and the DS record is published at the registrar (bootstrap step 3). TLSA records for DANE (`_25._tcp.mx1/mx2`), BIMI for the platform's own domain and the secondary MX `mx-dr` are not published yet; each is added here when the component behind it exists. The `_dk` subzone of CNAME-delegated DKIM is written by Concord, not by DNSControl ([below](#cname-delegated-dkim-as-built)).
 
 **Running it.** `make dns-check` runs `dnscontrol check` and the guard offline (pinned DNSControl from `scripts/hooks/tool.sh`). DNSControl reads only files below its working directory, so it always runs from the repository root with `--config deploy/dns/dnsconfig.js`. `creds.json` is never committed (`.gitignore`, gitleaks rule `dnscontrol-creds-file`, `scripts/check-sops-encrypted.sh`); `dns.yml` writes one that references `$CLOUDFLARE_API_TOKEN`, read from OpenBao.
 
@@ -85,7 +85,9 @@ The verification and drift loop of `concord-dns` runs **inside the Mail Core** (
 - **Sending from a degraded domain** ([DELIVERABILITY.md §2](./DELIVERABILITY.md#2-outbound-pre-send-policy-gates-blocking), gate 2) is refused while its last check found a DKIM or return-path record missing or wrong, and allowed with a `domain_dns_degraded` warning when only another record (SPF include, DMARC, ownership) fails or a lookup failed temporarily (`error`), so a resolver outage on our side never turns into a permanent `550`.
 - **Metrics** (no domain names or IDs as labels): `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`, and `concord_policy_warnings_total{warning}`.
 
-Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, authoritative-only queries (the loop uses the configured resolver), and provider auto-repair.
+**Pause, resume and delete.** A customer can pause a domain (`PATCH /v1/domains/{id}`, `{"paused": true}`); the reconciler and `verify` leave a paused domain alone, and resuming sets it `pending` and verifies it again. Deleting a domain (`DELETE /v1/domains/{id}`) is refused with `DOMAIN_IN_USE` while mailboxes, aliases or inbound routes exist, revokes the API keys bound to it and removes its DKIM keys. Concord does not remove records it published in the customer's zone: with a provider connection, remove them there or delete them by hand; the next apply no longer manages them.
+
+Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, and provider auto-repair. Lookups go to the zone's own nameservers when `CONCORD_DNS_VERIFY_MODE=authoritative` ([Authoritative verification](#authoritative-verification-as-built)).
 
 ### Records generated per customer domain
 
@@ -100,14 +102,30 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | MX (inbox only) | `acme.com` | MX | `10 mx1.concord.example`, `20 mx2.concord.example`, `50 mx-dr.concord.example` | inbox |
 | MTA-STS | `_mta-sts.acme.com` + `mta-sts.acme.com` | TXT + CNAME | `v=STSv1; id=<policy id>` / `mta-sts.concord.example` (the edge, see [MTA-STS](#mta-sts-as-built)) | inbox (recommended) |
 | TLS-RPT | `_smtp._tls.acme.com` | TXT | `v=TLSRPTv1; rua=mailto:tlsrpt+<token>@dmarc.concord.example` | recommended |
-| Tracking | `links.acme.com` | CNAME | `track.concord.example` (auto ACME TLS) | optional |
+| Tracking | `links.acme.com` | CNAME | `track.concord.example` (`CONCORD_DNS_TRACKING_HOST`, see [Click and open tracking](#click-and-open-tracking-as-built)) | optional |
 | Client autoconfig | `autoconfig.acme.com`, `autodiscover.acme.com` | CNAME | `autoconfig.concord.example` (Thunderbird and Outlook set themselves up, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
-| Client discovery (not built yet) | `_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 465 smtp.concord.example`, `0 1 443 api.concord.example` (RFC 6186 / 8314 / 8620) | inbox (recommended) |
-| BIMI | `default._bimi.acme.com` | TXT | `v=BIMI1; l=…; a=…` (requires DMARC enforcement) | optional |
+| Client discovery | `_imaps._tcp`, `_pop3s._tcp`, `_submissions._tcp`, `_submission._tcp`, `_imap._tcp`, `_pop3._tcp`, `_autodiscover._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 995 pop.concord.example`, `0 1 465 smtp.concord.example`, `0 1 587 smtp.concord.example`, `0 0 0 .`, `0 0 0 .`, `0 1 443 autoconfig.concord.example` (RFC 6186 / 8314, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
+| BIMI | `default._bimi.acme.com` | TXT | `v=BIMI1; l=https://…/logo.svg; a=https://…/vmc.pem;` (only while DMARC is enforced, [below](#bimi-as-built)) | optional |
+
+### Click and open tracking (as built)
+
+On a platform with `CONCORD_DNS_TRACKING_HOST` and `CONCORD_TRACKING_SECRETS` set, the DNS plan of every domain gains one optional CNAME, `links.<domain>` to that host (the DNS-only `track.<zone>` record in `deploy/dns`). It is never required for activation, a failing check of it never degrades the domain, and, like MX, it is never published automatically by a provider apply: it decides where the domain's links point, so the customer publishes it. A platform without those variables has no such record.
+
+The record only matters when the customer turns tracking on (`PATCH /v1/domains/{id}`, `tracking_enabled`). That needs the CNAME to have verified and the certificate of `links.<domain>` to be installed on the edge, which staff record with `concordctl admin domain tracking-certificate` ([DELIVERABILITY.md §4.10](./DELIVERABILITY.md#410-click-and-open-tracking-opt-in), [OPERATIONS.md](./OPERATIONS.md#edge-certificates)); issuing it per customer domain is still manual (cert-manager through `edge.hosts.tracking`), and automating that is the remaining precondition. Turn tracking off before removing the CNAME: links in mail already sent stop working without it.
+
+### BIMI (as built)
+
+BIMI shows the brand's logo next to mail from the domain in the inboxes that support it. A customer sets, per domain, a logo URL (`bimi_logo_url`, an SVG Tiny PS file over HTTPS) and optionally the URL of the VMC or CMC certificate that proves the mark (`bimi_certificate_url`), with `PATCH /v1/domains/{id}`, the MCP tool `domains.update_settings` or `Client.SetDomainBIMI`. An empty string removes a setting, and removing the logo removes the certificate. Nothing is set by default.
+
+**When the record is in the plan.** With a logo URL, the plan gains the optional TXT record `default._bimi.<domain>`, `v=BIMI1; l=<logo>; a=<certificate>;` (`a=` only when set), only while the domain's DMARC is enforced: exactly one DMARC record with `p=quarantine` or `p=reject` and no `pct` below 100. The core reads that from the stored result of the last verification (the `Observed` values of the `_dmarc` check), so BIMI appears in the plan at the first verification after the customer's DMARC reaches enforcement and leaves it at the first one after DMARC lapses. Otherwise the record is withheld and `GET /v1/domains/{id}/dns-plan` answers with `bimi_notice` (the MCP tool `domains.get_dns_plan` too), which names the reason: DMARC not yet verified, `p=none`, `pct` below 100, or more than one DMARC record. The suggested DMARC record of the plan stays `p=none`; graduating it is the customer's decision ([DELIVERABILITY.md §1](./DELIVERABILITY.md#1-mailbox-provider-requirements-enforced-by-construction)).
+
+**Validation, no network.** Both URLs must be `https` URLs of at most 1024 printable ASCII characters, without quotes, semicolons, backslashes, spaces, user information, port or fragment, whose host is a public name: a domain below a public suffix, not an IP address, `localhost` or a private top-level domain such as `.local` or `.internal` (`domain.ValidateBIMIURL`). A URL that breaks a rule is refused with `400 INVALID_ARGUMENT` naming the field, not its value. The core never fetches the logo or the certificate, so a customer URL gives no way to make Concord connect anywhere (T12 in [THREAT_MODEL.md](./THREAT_MODEL.md)); checking that the logo really is SVG Tiny PS, and the certificate against the domain, is a later step. The mail clients fetch the files themselves.
+
+**Optional, never published for the customer.** The record is never required for activation, a failing check never degrades the domain, and, like MX and tracking, a provider apply reports it as `skip` and never writes it: it is the customer's brand statement. Drift is checked like every other record: the verification and the 6-hourly reconciler compare the published `l=` and `a=` tags with the plan (a missing `a=` equals an empty one) and report `missing` or `mismatch` with the fix. The value can exceed 255 bytes; DNS providers split a long TXT value into strings that resolvers join, which the verifier does too.
 
 ### Mail-client autoconfig (as built)
 
-For a domain with inbound mail enabled (`PATCH /v1/domains/{id}/inbound`, [INBOX.md](./INBOX.md)) the DNS plan gains two optional CNAMEs, `autoconfig.<domain>` and `autodiscover.<domain>`, both to `CONCORD_DNS_AUTOCONFIG_HOST`. They are never required for activation and, like MX, are never published automatically by a provider apply. A domain without inbound mail has neither record.
+For a domain with inbound mail enabled (`PATCH /v1/domains/{id}/inbound`, [INBOX.md](./INBOX.md)) the DNS plan gains two optional CNAMEs, `autoconfig.<domain>` and `autodiscover.<domain>`, both to `CONCORD_DNS_AUTOCONFIG_HOST`, and the SRV records of [SRV records](#srv-records-for-mail-clients). They are never required for activation and, like MX, are never published automatically by a provider apply. A domain without inbound mail has none of these records.
 
 The hosts are served by the edge role of `concord-api` ([API.md §10](./API.md#10-public-edge-endpoints)), which asks the Mail Core for the domain's servers (`EdgeService.GetMailClientConfig`):
 
@@ -117,7 +135,27 @@ The hosts are served by the edge role of `concord-api` ([API.md §10](./API.md#1
 - **No oracle.** The answer is per domain, never per address: the address a client sends is checked only to belong to the host's domain and is otherwise ignored (Outlook's `LoginName` echoes it back, escaped). An unknown domain, one that is not verified or is suspended, and one without inbound mail all get the same `404`, as does an address of another domain.
 - **Input.** The edge reads at most 4 KiB of a POST body and parses it with `encoding/xml` (no entity expansion, no external fetch); anything else than an `Autodiscover` request with an `EMailAddress` is `400`.
 - **Certificates.** Each `autoconfig.<domain>` and `autodiscover.<domain>` needs a certificate, issued per host like MTA-STS ([OPERATIONS.md](./OPERATIONS.md#edge-certificates)): add both to `edge.hosts.clientConfig`.
-- **SRV records** (`_imaps._tcp`, `_submissions._tcp`, `_jmap._tcp`, RFC 6186) are not built yet: the plan and the resolver port know no SRV type. Mail clients that do not use autoconfig still ask the user for the servers.
+
+#### SRV records for mail clients
+
+Clients that do not use autoconfig (Apple Mail, for one) look for the servers with SRV records (RFC 6186, with implicit TLS as RFC 8314 recommends). The plan of an inbox domain carries these seven, all purpose `client_config`, optional (never required for activation), priority 0:
+
+| Name | Weight | Port | Target |
+|---|---|---|---|
+| `_imaps._tcp.<domain>` | 1 | 993 | `CONCORD_DNS_IMAP_HOST` |
+| `_pop3s._tcp.<domain>` | 1 | 995 | `CONCORD_DNS_POP3_HOST` |
+| `_submissions._tcp.<domain>` | 1 | 465 | `CONCORD_DNS_SMTP_HOST` |
+| `_submission._tcp.<domain>` | 1 | 587 | `CONCORD_DNS_SMTP_HOST` |
+| `_imap._tcp.<domain>` | 0 | 0 | `.` |
+| `_pop3._tcp.<domain>` | 0 | 0 | `.` |
+| `_autodiscover._tcp.<domain>` | 1 | 443 | `CONCORD_DNS_AUTOCONFIG_HOST` |
+
+- **Why `_imap` and `_pop3` point at `.`.** The platform serves IMAP and POP3 only over TLS (993 and 995); ports 143 and 110 are closed. A target of `.` is the null target of RFC 2782: RFC 6186 section 4 uses it to say that the plain-text service is not offered, so a client that asks for `_imap._tcp` learns that at once and does not fall back to an unencrypted connection. Weight and port are 0 for such a record.
+- **No host, no record.** A service whose host setting is empty is left out, and so is its `.` record.
+- **Value format.** In the API (`records[].value` and `priority`), in the check results and in the provider drivers an SRV value is `"<weight> <port> <target>"`, for example `1 993 imap.concord.example`, and the priority is the `priority` field, as for MX. The type is `SRV` (`DNS_RECORD_TYPE_SRV`).
+- **Verification.** The record is verified when any SRV record at the name has the expected priority, weight, port and target; the target is compared without case and without the trailing dot. A record with another port or target, or a different priority or weight, is a mismatch with a fix instruction; none at all is missing. The drift loop re-checks them like every optional record: a changed or deleted SRV record updates the stored check but never degrades the domain.
+- **Providers.** SRV is never written by an apply (like MX it is optional and left to the customer), but the drivers read and write it. Hetzner writes SRV records. Cloudflare reads them but refuses to write or delete one (`400`, a validation error on `record`): its API cannot match an SRV record by content, so deleting ours would delete every SRV record at that name, the customer's own included. The in-memory driver writes them.
+- **Platform zone.** `deploy/dns/dnsconfig.js` publishes the same seven records for the platform's own mail domain (the apex for prod, `staging` for staging).
 
 ### Report addresses
 
@@ -139,7 +177,22 @@ Every customer domain gets its own DMARC and TLS-RPT report addresses, so a repo
 
 Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/dnszone`): `DNSProviderService` over ConnectRPC, the REST endpoints in [API.md](./API.md#dns-provider-connections) and the `domains.apply_dns` MCP tool.
 
-- **Providers.** `cloudflare` (an API token with Zone → DNS → Edit on the one zone) and `hetzner` (a Hetzner Cloud API token of the project that holds the zone, read and write). `CONCORD_DNS_PROVIDERS` selects them; `memory` is an in-process provider for development and tests. `GET /v1/dns-providers` lists the enabled providers and the credential fields each needs.
+- **Providers.** `cloudflare`, `hetzner`, `route53`, `digitalocean` and `azure`. `CONCORD_DNS_PROVIDERS` selects them (the default stays `cloudflare,hetzner`; the others are opt-in because each needs its API hosts in the core's egress policy); `memory` is an in-process provider for development and tests. `GET /v1/dns-providers` lists the enabled providers and the credential fields each needs. Every driver uses only the credentials of the connection: none reads environment variables, shared config files or the identity of the host. The minimum permissions the customer grants:
+
+  | Provider | Credential fields | Minimum permissions | API hosts |
+  | :--- | :--- | :--- | :--- |
+  | `cloudflare` | `api_token` | API token with Zone → Zone → Read and Zone → DNS → Edit, restricted to the one zone | `api.cloudflare.com` |
+  | `hetzner` | `api_token` | Hetzner Cloud project token with Read & Write (the token covers the whole project) | `api.hetzner.cloud` |
+  | `route53` | `access_key_id`, `secret_access_key`, `hosted_zone_id` (optional) | An IAM user whose policy allows `route53:ListResourceRecordSets` and `route53:ChangeResourceRecordSets` on `arn:aws:route53:::hostedzone/<zone id>`. With `hosted_zone_id` set nothing else is needed. Without it the user also needs `route53:ListHostedZonesByName` (it cannot be limited to one zone), which is why the field is recommended | `route53.amazonaws.com` |
+  | `digitalocean` | `api_token` | Personal access token with the custom scopes `domain:read`, `domain:create`, `domain:update`, `domain:delete`. DigitalOcean cannot limit a token to one domain, so use a team that holds only the domains Concord manages | `api.digitalocean.com` |
+  | `azure` | `subscription_id`, `resource_group`, `tenant_id`, `client_id`, `client_secret` | A service principal with the built-in role **DNS Zone Contributor** assigned on the one DNS zone resource (not the subscription or the resource group), and a client secret | `login.microsoftonline.com`, `management.azure.com` |
+
+  Limits of the provider modules, enforced by the drivers so a record is refused before anything is sent rather than half written:
+
+  - `digitalocean`: MX and SRV records are read (without priority, weight and port, which the module drops) but never written; the module also deletes by record ID, which the driver looks up first. The other types behave as for Hetzner. Concord's apply does not write MX or SRV, so a DigitalOcean zone is fully automated except for the optional records.
+  - `azure`: a TXT value longer than 255 characters is refused with `400` (a validation error on `record`), because the module writes one string per value and Azure rejects longer strings. An RSA DKIM key in `direct` mode is longer; use `dkim_mode: delegated` (CNAMEs, which fit) or publish the key by hand. A TXT value that Azure stores as several strings reads back as several records.
+  - `route53`: SDK retries are limited to 3 attempts per request and the operation shares `CONCORD_DNS_PROVIDER_TIMEOUT`; TXT values are split into 255-byte strings by the module. Route 53 keeps one TTL per record set, so an append can change the TTL of the other values of that set.
+  - `googleclouddns` is not offered, see the end of this section.
 - **Connect.** `POST /v1/domains/{id}/dns-connection` with `{"provider", "zone"?, "credentials"}`. The zone defaults to the registrable domain (`acme.com` for `mail.acme.com`) and must be the domain or a parent. Concord reads the zone once to prove the token works, then seals the credentials with the key manager (bound to the organization, connection and provider) and stores them in `dns_provider_connections` (one connection per domain, row-level security like every tenant table). Credentials are **write-only**: never returned, logged, or put in errors. Needs `CONCORD_KEYS_DRIVER`.
 - **Apply.** `POST /v1/domains/{id}/dns-connection/apply` (`{"dry_run": true}` to preview) reads the zone, computes one change per plan record and, unless it is a dry run, deletes the stale records Concord owns and appends the missing ones, then verifies the domain. Running it again changes nothing.
 
@@ -154,16 +207,49 @@ Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/d
 - **Failures** carry a stable code, never provider text: `auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` (400), `rate_limited` (429), `timeout`, `provider_unavailable`, `change_incomplete` (503), as the problem's `dns_provider_error`. The connection records the last code (`status: failing`) until a later call succeeds.
 - **Egress.** The core calls the providers' HTTPS APIs at the fixed endpoints of the drivers; the read and writes of one request share `CONCORD_DNS_PROVIDER_TIMEOUT` (default 20 s, at most 25 s).
 
-Not built yet: Domain Connect, CNAME-delegated DKIM, provider auto-repair from the drift loop, and Route 53, Google Cloud DNS, Azure and DigitalOcean.
+Not built yet: Domain Connect, provider auto-repair of the customer's zone from the drift loop, and Google Cloud DNS.
+
+**Why not Google Cloud DNS (yet).** `libdns/googleclouddns` v1.2.0 (MIT, compatible with libdns v1.1.1) takes its credentials only as the *path of a key file* and otherwise falls back to the host's Application Default Credentials. Using it would mean writing a customer's service account key to disk for each call (the core runs with a read-only root file system) or letting a connection act with the core's own identity; both break the rule that a provider credential exists only in memory, opened from the sealed connection for one call. It also lists zones with `context.Background()`, so the operation timeout would not apply. The driver can be added when the module accepts the key as content (an upstream change), without touching the port. Until then a Google-hosted zone uses the manual write mode.
 
 ### Verification rules
 
-- Query the **authoritative nameservers directly** (resolve NS, then query each with `RD=0`). Never trust caches, and require consistency across all NS.
+- Query the **authoritative nameservers directly** (resolve NS, then query each with `RD=0`). Never trust caches, and require consistency across all NS ([Authoritative verification](#authoritative-verification-as-built)).
 - SPF: parse, recursively count lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) to ≤ 10, and detect duplicate SPF records and `+all`.
-- DKIM: fetch through the CNAME, parse `p=`, confirm the key matches the active keypair, and verify a signed test message.
+- DKIM: a delegated domain must have the CNAME, and the key is fetched through it; a direct domain must have the TXT. Parse `p=` and confirm it matches the expected key. A TXT where a CNAME is expected (or the reverse) is a mismatch with a fix hint ([CNAME-delegated DKIM](#cname-delegated-dkim-as-built)). A signed test message is not built yet.
 - DMARC: parse the policy and alignment, confirm the `rua` authorization record exists for external report destinations (RFC 7489 §7.1).
+- SRV (mail-client discovery): any SRV record at the name with the planned priority, weight, port and target (case and trailing dot ignored); optional, so a difference never degrades the domain.
 - MTA-STS: the `_mta-sts` TXT must be `v=STSv1` with the `id` of the policy the edge serves now; a stale id is a mismatch (see [MTA-STS](#mta-sts-as-built)). Not built yet: an HTTPS fetch of the policy through the customer's CNAME.
 - FCrDNS for every egress IP: PTR → A must equal the IP, and the PTR must equal the KumoMTA EHLO name (checked every 30 min by `deliverability.yml`).
+
+### Authoritative verification (as built)
+
+`CONCORD_DNS_VERIFY_MODE` selects where verification, the drift loop and the DKIM switch look records up:
+
+| Mode | Where | Used by |
+| :--- | :--- | :--- |
+| `authoritative` | The nameservers of the record's zone, asked directly | staging and prod (`deploy/gitops/envs`) |
+| `recursive` (default) | The configured resolver (Unbound), so cached answers | dev and compose, which have no public DNS to ask; `CONCORD_RESOLVER_DRIVER=static` |
+
+The driver is `internal/core/resolver/authoritative`, a `ports.Resolver` that wraps the system resolver: the domain code does not know which one it has, and `miekg/dns` is confined to the driver. For each lookup:
+
+1. **Zone cut.** Walk up from the name and ask the recursive resolver for NS records; the first name that has them is the zone. (The recursive resolver also answers the nameservers' A and AAAA records, so DNSSEC validation and `qname-minimisation` apply to discovery.)
+2. **Nameservers.** At most 8 NS hosts (first in name order); one address each, IPv4 preferred. An address that is not public (loopback, RFC 1918, CGNAT, link-local and metadata, unique-local, multicast, reserved; `internal/platform/netguard`) is refused before and again while connecting, and counts as a failed server.
+3. **Query.** Every nameserver in parallel, `RD=0`, EDNS0 (1232 bytes), UDP with a TCP retry when the answer is truncated. The ID is random, a response must echo the one question and be authoritative (`AA`) with `NOERROR` or `NXDOMAIN`; a wrong ID or question is skipped (up to 4 stray datagrams), `SERVFAIL`, `REFUSED`, a referral or a response over 16 KiB or 64 records per section fails that server.
+4. **CNAMEs.** A CNAME inside the answer is followed; one that leaves the zone is followed by starting again at step 1 for the target, which is how a delegated DKIM selector reaches Concord's `_dk` zone. `LookupCNAME` returns the first hop. At most 8 hops; a loop stops with a temporary error.
+5. **Compare.** Answers are compared without TTLs and in any record order. NXDOMAIN and "no such type" both count as absent.
+
+| Result | What the caller sees |
+| :--- | :--- |
+| All answering servers agree | That answer (a partial result is counted when some servers failed) |
+| They disagree | `inconsistent`: the check is a **mismatch** that names the servers that differ from the majority and says to make every nameserver serve the same records |
+| Some fail or time out, at least one answers | The answers of those that did, `concord_dns_authoritative_partial_total` |
+| All fail, or none could be queried | `model.ErrUnavailable`: the check is `error` (temporary), never `missing`, so the domain does not degrade |
+
+**Bounds** (a domain name is customer input, so the driver must not become an SSRF or reflection tool): 100 queries per lookup (the recursive calls and every nameserver query, TCP retries included), 3 s per query, 15 s per lookup and the caller's deadline, 8 CNAME hops, 8 nameservers per zone. Hitting one is counted in `concord_dns_authoritative_limit_total{limit}` and ends the lookup with a temporary error. Names are ASCII letters, digits, hyphens, underscores and dots only (internationalized names in punycode).
+
+**Network.** The core needs UDP and TCP 53 to public addresses; `deploy/charts/concord-core` allows exactly that and excludes the private, CGNAT, link-local and loopback ranges. KumoMTA and the other services are unchanged.
+
+**Known limits.** The zone cut comes from the recursive resolver's NS answer, so a name that is itself a CNAME whose target is a zone apex can pick the target's zone; the authoritative answer is then lame (not `AA`) and the lookup is temporary. A nameserver that is slow to sync after a change shows as `inconsistent` until it catches up; the drift loop retries with its normal backoff. DNSSEC is not validated on the authoritative answers (only on discovery).
 
 ### MTA-STS (as built)
 
@@ -182,8 +268,23 @@ max_age: 86400
 - **max_age.** 86400 (1 day) in `testing`, so a sender's cached copy picks up the switch within a day; 1209600 (14 days) in `enforce`. The edge caches responses for at most 300 seconds.
 - **MX.** `CONCORD_DNS_MX_HOSTS` (the platform's inbound hosts, also used for the MX records of the plan); the defaults are `mx1`/`mx2.concord.example`.
 - **id.** The first 20 hex characters of SHA-256 of the policy text, so it changes exactly when the policy does: when the mode switches to `enforce` or the MX hosts change. The DNS plan always shows the current id, and verification reports a stale `_mta-sts` TXT as a mismatch, so the drift loop tells the customer to republish it. Until they do, senders keep their cached policy for at most `max_age`.
-- **Certificates.** The policy host needs a certificate valid for `mta-sts.<domain>`. It is issued by cert-manager through the edge ingress (one Certificate per host), as ops work rather than Go code: [OPERATIONS.md](./OPERATIONS.md#edge-certificates).
+- **Certificates.** The policy host needs a certificate valid for exactly `mta-sts.<domain>`. Once the `mta-sts` CNAME verifies, the edge obtains and renews it itself (ACME HTTP-01, after the core confirms the host) and serves it; there is no step for staff: [OPERATIONS.md](./OPERATIONS.md#edge-certificates). The same holds for `links.<domain>` (tracking), `autoconfig.<domain>` and `autodiscover.<domain>`: the CNAME check is what authorizes the certificate, so a record that stops verifying also stops it, and the certificate is removed. A platform without automation (`CONCORD_EDGE_CERTIFICATES` off) issues them with cert-manager as before.
 - **Platform zone.** `mta-sts.concord.example` itself is served when the platform domain is a verified domain of the platform's own organization; its `_mta-sts` TXT comes from the same plan.
+
+### CNAME-delegated DKIM (as built)
+
+A domain has a DKIM mode, `direct` or `delegated` (`dkim_mode` on the domain; `PATCH /v1/domains/{id}` with `{"dkim_mode": "delegated"}` switches it). In `direct` mode the customer publishes the TXT keys and every rotation needs a DNS change. In `delegated` mode the customer publishes CNAMEs once and Concord publishes and rotates the TXT keys in its own zone.
+
+- **Default.** A new domain is `delegated` when `CONCORD_DNS_DKIM_ZONE` is set, otherwise `direct`. Existing domains stay `direct`. Delegated needs the zone: without it the API answers `400 INVALID_ARGUMENT`.
+- **Records.** The customer CNAME is `<selector>._domainkey.<domain>` to `<selector>.<label>._dk.<zone>`; Concord publishes the TXT at that target. `<zone>` is the platform's `_dk` zone (for example `_dk.concord.example`; staging uses `_dk.staging.concord.example`).
+- **Selector slots.** Delegated selectors are fixed slots, `c1`/`c1e` and `c2`/`c2e` (RSA and Ed25519). A rotation alternates to the free slot, so the plan lists all four CNAMEs once: the pair that signs is required, the other pair is a standby (not required) that makes the next rotation need no customer change. A domain switched from `direct` keeps its current selectors as required and gets `c1` as standby. A manual rotation is refused with `409 ALREADY_EXISTS` while both slots hold a published key.
+- **Label encoding.** `<label>` is a pure function of the domain name, at most 63 octets, and collision-free. The name is lower-cased and trailing dots are trimmed. If it has at least two labels, each of only `a-z0-9`, and the dots replaced by hyphens fit in 63 octets, the label is that readable form (`acme.com` is `acme-com`). Every other name (a hyphen, an IDN `xn--` label, a single label, a name that is too long) gets 32 characters of lower-case base32 of its SHA-256 (160 bits), which contains no hyphen. The readable form always has a hyphen and is reversible (a hyphen can only be a separator), so a readable label never equals a hashed one, and `a-b.com` (hashed) never collides with `a.b-com` (hashed) or `a-b-com`. `FuzzDelegatedLabel` and `TestDelegatedLabelHasNoCollisions` guard the length, the character set, determinism and collision-freedom.
+- **Publishing.** The core writes the `_dk` TXT records through the libdns provider abstraction (`CONCORD_DNS_DKIM_PROVIDER`, `CONCORD_DNS_DKIM_PROVIDER_ZONE`, `CONCORD_DNS_DKIM_CREDENTIALS`, a secret). It only touches TXT records exactly one label below `<selector>.<label>`'s scope, reads back every write and undoes a partial one. DNSControl must not delete them: `deploy/dns/dnsconfig.js` has `IGNORE("*._dk", "TXT")` (and the staging equivalent), and `scripts/check-dns.sh` fails without it.
+- **Rotation order.** The new key is published in the `_dk` zone first. Signing switches only after the verifier has seen the key through the customer's CNAME twice, 2x the TTL apart. The old key stays published for the 7-day overlap and is withdrawn when it is erased.
+- **Verifier.** CNAME expected: missing is `missing` (with a hint to remove a TXT if one exists, which is a `mismatch`); a CNAME to another target is a `mismatch`; a right CNAME with no key behind it is `missing` (Concord publishes it; verify again in a few minutes); a different `p=` is a stale `mismatch`; a temporary lookup failure is an error. Direct mode where a CNAME exists is a `mismatch` with a hint to switch to `delegated`.
+- **Drift loop.** The reconciler checks Concord's own `_dk` records first and repairs them through the provider only when they are missing or differ. It never writes the customer's zone.
+- **Switching a live domain.** Switching `direct` to `delegated` publishes the keys at once, but the required DKIM check fails until the customer replaces the TXT with the CNAME, so the domain can degrade in between. Swap the records immediately, then verify. Switching back withdraws the keys. Deleting a domain withdraws them too.
+- **Metrics.** `concord_dkim_delegated_publishes_total{source}` and `concord_dkim_delegated_publish_failures_total{source}` (`rotation`, `drift`, `switch`; no domain names). The alert `ConcordDelegatedDKIMPublishFailing` has the runbook [delegated-dkim](./runbooks/delegated-dkim.md).
 
 ### DKIM rotation (automatic, zero downtime)
 
@@ -207,13 +308,13 @@ Every step is audited in the domain's transaction (`domain.dkim_rotation.start`,
 - **Metrics** (no domain names or IDs as labels): `concord_dkim_rotations_total{step}` (`started`, `switched`, `retired`), `concord_dkim_rotation_failures_total{step}` (`list`, `load`, `started`, `publish`, `check`, `switched`, `retired`), and `concord_dkim_rotation_duration_seconds`, the duration of one pass.
 - **Key compromise.** `RotateDKIM` starts an immediate rotation; see [OPERATIONS.md](./OPERATIONS.md) for the runbook.
 
-Not built yet: CNAME-delegated DKIM (`<selector>._domainkey.<domain>` CNAMEs to Concord's zone, so a rotation needs no customer change), a signed test message before the switch, a webhook event for rotation steps, and an emergency mode that withdraws a compromised key before its 7 days.
+Not built yet: a signed test message before the switch, a webhook event for rotation steps, and an emergency mode that withdraws a compromised key before its 7 days.
 
 ---
 
 ## 3. Resolution path (outbound & verification)
 
-- **KumoMTA and Go services** resolve through **Unbound** (node-local DaemonSet): DNSSEC validation, `harden-dnssec-stripped`, `qname-minimisation`, `aggressive-nsec`, `prefetch`, and `use-caps-for-id`.
+- **KumoMTA and the Mail Core** resolve through **Unbound** (`deploy/charts/unbound`, two pods behind a cluster-internal Service whose address is pinned in `apps.yaml`; a node-local DaemonSet could not serve KumoMTA's `hostNetwork` pods by one address; the core reads `CONCORD_RESOLVER_SERVER`, KumoMTA `KUMO_RESOLVER_SERVERS` with DNSSEC validation on): DNSSEC validation, `harden-dnssec-stripped`, `qname-minimisation`, `aggressive-nsec`, `prefetch`, and `use-caps-for-id`.
 - **DANE:** KumoMTA enforces TLSA for destinations that publish DNSSEC-signed TLSA records. MTA-STS is honored otherwise.
 - **DNSBL queries** use a dedicated resolver path (not public resolvers, which Spamhaus blocks) with a registered DQS key where required.
 
@@ -225,7 +326,7 @@ Not built yet: CNAME-delegated DKIM (`<selector>._domainkey.<domain>` CNAMEs to 
 | :--- | :--- |
 | `dns.yml` | `check` (offline: `dnscontrol check` and the egress cross-check) on every PR; with `vars.DNS_ENABLED`: `preview` on PRs (posted as a comment, environment `dns-plan`) and on `main`, then `push` (environment `dns-prod`, approval required). Credentials from OpenBao through GitHub OIDC |
 | `infra.yml` | Egress Floating IPs and their PTRs (`deploy/infra/modules/mail`), with the rest of the infrastructure ([DEPLOYMENT.md §7](./DEPLOYMENT.md#7-mail-nodes-special-requirements)) |
-| `deliverability.yml` | Every 30 min (when `vars.DELIVERABILITY_ENABLED` is `true`): DNSBL status of every egress IP, platform auth records (SPF, DMARC, DKIM, report authorization and mailbox, MTA-STS, TLS-RPT), FCrDNS, and the MTA-STS certificate's expiry. TLSA and BIMI are not checked yet |
-| Mail Core runtime | 6 h drift loop for customer domains (`internal/core/domain.Reconciler`, through the configured validating recursive resolver). Metrics: `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`. Planned: `email.domain.dns_degraded` webhooks and the `concord_domain_dns_status{status}` gauge |
+| `deliverability.yml` | Every 30 min (when `vars.DELIVERABILITY_ENABLED` is `true`): DNSBL status of every egress IP, platform auth records (SPF, DMARC, DKIM, report authorization and mailbox, MTA-STS, TLS-RPT), FCrDNS, and the MTA-STS certificate's expiry. TLSA and the platform's own BIMI are not checked yet |
+| Mail Core runtime | 6 h drift loop for customer domains (`internal/core/domain.Reconciler`; the zone's own nameservers when `CONCORD_DNS_VERIFY_MODE=authoritative`, else the configured validating recursive resolver). Metrics: `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`, and for authoritative lookups `concord_dns_authoritative_queries_total{outcome}`, `concord_dns_authoritative_query_duration_seconds{outcome}`, `concord_dns_authoritative_inconsistent_total`, `concord_dns_authoritative_all_failed_total`, `concord_dns_authoritative_partial_total`, `concord_dns_authoritative_limit_total{limit}`. Planned: `email.domain.dns_degraded` webhooks and the `concord_domain_dns_status{status}` gauge |
 
 Provider integrations are tested with a shared **libdns contract test suite** run against a local PowerDNS container in CI, plus a nightly job against real sandbox zones for Cloudflare and Route 53.

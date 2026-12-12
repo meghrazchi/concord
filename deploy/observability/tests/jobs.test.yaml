@@ -25,6 +25,25 @@ tests:
         alertname: ConcordDKIMRotationPublishFailing
         exp_alerts: []
 
+  - name: a sustained _dk publish failure warns, a single one does not
+    interval: 10m
+    input_series:
+      - series: 'concord_dkim_delegated_publish_failures_total{source="rotation"}'
+        values: '0 1 1 1 1 1 1 1'
+      - series: 'concord_dkim_delegated_publish_failures_total{source="drift"}'
+        values: '0 0 1 1 2 3 4 5 6'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordDelegatedDKIMPublishFailing
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: ConcordDelegatedDKIMPublishFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, source: drift}
+            exp_annotations:
+              summary: Publishing delegated DKIM keys to the platform _dk zone keeps failing (source drift).
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/delegated-dkim.md
+
   - name: rate limiter errors warn after five minutes
     interval: 1m
     input_series:
@@ -43,3 +62,86 @@ tests:
             exp_annotations:
               summary: The valkey rate limiter is answering with errors.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/valkey-failover.md
+
+  - name: an unsubscribed core replica warns after five minutes; publish errors warn at once
+    interval: 1m
+    input_series:
+      - series: 'concord_credential_invalidation_subscribed{pod="core-0"}'
+        values: '1x10 0x20'
+      - series: 'concord_credential_invalidation_subscribed{pod="core-1"}'
+        values: '1x30'
+      - series: 'concord_credential_invalidations_published_total{result="ok"}'
+        values: '0+5x30'
+      - series: 'concord_credential_invalidations_published_total{result="error"}'
+        values: '0x20 0+1x10'
+      - series: 'concord_oauth_invalidation_subscribed{pod="core-0"}'
+        values: '1x10 0x20'
+      - series: 'concord_oauth_invalidation_subscribed{pod="core-1"}'
+        values: '1x30'
+      - series: 'concord_oauth_invalidations_published_total{result="ok"}'
+        values: '0+5x30'
+      - series: 'concord_oauth_invalidations_published_total{result="error"}'
+        values: '0x20 0+1x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ConcordCredentialInvalidationDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ConcordCredentialInvalidationDown
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: A core replica is not subscribed to credential cache invalidations; revoked keys can work for up to 30 s elsewhere.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+      - eval_time: 19m
+        alertname: ConcordCredentialInvalidationPublishFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordCredentialInvalidationPublishFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Credential revocations could not be published to the other core replicas; they rely on the 30 s cache TTL.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+      - eval_time: 12m
+        alertname: ConcordOAuthInvalidationDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ConcordOAuthInvalidationDown
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: A core replica is not subscribed to OAuth token cache invalidations; revoked OAuth tokens can work for up to 30 s elsewhere.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+      - eval_time: 19m
+        alertname: ConcordOAuthInvalidationPublishFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ConcordOAuthInvalidationPublishFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: OAuth token revocations could not be published to the other core replicas; they rely on the 30 s cache TTL.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/credential-invalidation.md
+
+  - name: organization purge failures warn only when they persist for six hours
+    interval: 30m
+    input_series:
+      # One failure, then recovery: increase over 6h is positive for a while
+      # but the alert must not fire before it has held for six hours.
+      - series: 'concord_organization_purge_failures_total{pod="core-0"}'
+        values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      # Failing on every hourly pass.
+      - series: 'concord_organization_purge_failures_total{pod="core-1"}'
+        values: '0+1x24'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: ConcordOrganizationPurgeFailing
+        exp_alerts: []
+      - eval_time: 10h
+        alertname: ConcordOrganizationPurgeFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Deleted organizations are not being purged after their 30-day grace period; their data is kept past it.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md

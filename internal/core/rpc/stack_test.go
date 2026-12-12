@@ -75,6 +75,7 @@ type identStack struct {
 	rep          *reputation.Service
 	dnsProviders corev1connect.DNSProviderServiceClient
 	zones        *dnszonememory.Provider
+	identityURL  string // base URL of the identity mux
 	logs         *bytes.Buffer
 }
 
@@ -91,14 +92,15 @@ func newIdentStack(t *testing.T) *identStack {
 	require.NoError(t, err)
 	rec := auditSvc.Recorder()
 	creds, err := credential.New(credential.Deps{
-		Credentials: stores.Credentials, Domains: stores.Domains, Idempotency: stores.Idempotency, Tx: store, Keys: keyManager,
+		Credentials: stores.Credentials, Organizations: stores.Organizations, Domains: stores.Domains, Idempotency: stores.Idempotency, Tx: store, Keys: keyManager,
 		IDs: ids, Clock: clk, Audit: rec, Logger: log,
 		Config: credential.Config{Argon2: credential.Params{Memory: 64, Time: 1, Threads: 1}},
 	})
 	require.NoError(t, err)
 	resolver := static.New()
 	doms, err := domain.New(domain.Deps{
-		Domains: stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: keyManager, Resolver: resolver, IDs: ids, Clock: clk,
+		Credentials: creds,
+		Domains:     stores.Domains, Tx: store, Idempotency: stores.Idempotency, Keys: keyManager, Resolver: resolver, IDs: ids, Clock: clk,
 		Audit: rec, Logger: log, KeyGen: identTestKeys,
 	})
 	require.NoError(t, err)
@@ -159,6 +161,7 @@ func newIdentStack(t *testing.T) *identStack {
 		rep:          rep,
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(srv.Client(), srv.URL),
 		zones:        zones,
+		identityURL:  srv.URL,
 		logs:         dnsLogs,
 	}
 	deps := tenancy.Deps{

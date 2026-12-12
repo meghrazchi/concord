@@ -1,0 +1,76 @@
+# promtool unit tests for ../rules/alerts/concord-webmail.yaml.
+rule_files:
+  - ../rules/alerts/concord-webmail.yaml
+evaluation_interval: 1m
+tests:
+  - name: a mostly failing upstream warns after fifteen minutes
+    interval: 1m
+    input_series:
+      - series: 'concord_webmail_requests_total{service="concord-api",endpoint="api",outcome="ok"}'
+        values: '0+10x40'
+      - series: 'concord_webmail_requests_total{service="concord-api",endpoint="api",outcome="upstream_error"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ConcordWebmailUpstreamFailing
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: ConcordWebmailUpstreamFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: More than 20% of webmail requests fail because Stalwart or the Mail Core cannot answer.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webmail-proxy.md
+
+  - name: healthy traffic, a client's own mistakes and an idle proxy fire nothing
+    interval: 1m
+    input_series:
+      - series: 'concord_webmail_requests_total{service="concord-api",endpoint="api",outcome="ok"}'
+        values: '0+10x40'
+      - series: 'concord_webmail_requests_total{service="concord-api",endpoint="api",outcome="unauthenticated"}'
+        values: '0+50x40'
+      - series: 'concord_webmail_requests_total{service="concord-api",endpoint="api",outcome="rejected"}'
+        values: '0+50x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ConcordWebmailUpstreamFailing
+        exp_alerts: []
+
+  - name: one failing request on a quiet system does not page
+    interval: 1m
+    input_series:
+      - series: 'concord_webmail_requests_total{service="concord-api",endpoint="api",outcome="upstream_error"}'
+        values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'concord_webmail_requests_total{service="concord-api",endpoint="api",outcome="ok"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: ConcordWebmailUpstreamFailing
+        exp_alerts: []
+
+  - name: sustained requests for another account warn
+    interval: 1m
+    input_series:
+      - series: 'concord_webmail_rejections_total{service="concord-api",kind="wrong_account"}'
+        values: '0+3x80'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ConcordWebmailRefusedRequests
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: ConcordWebmailRefusedRequests
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, kind: wrong_account}
+            exp_annotations:
+              summary: Webmail requests keep naming another account or sending as another address; a client is being probed or has a bug.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/webmail-proxy.md
+
+  - name: ordinary refusals (size, limits, methods) do not warn
+    interval: 1m
+    input_series:
+      - series: 'concord_webmail_rejections_total{service="concord-api",kind="too_large"}'
+        values: '0+30x80'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: ConcordWebmailRefusedRequests
+        exp_alerts: []

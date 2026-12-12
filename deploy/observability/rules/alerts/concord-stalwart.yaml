@@ -1,0 +1,168 @@
+# Cause-based alerts for Stalwart (the mailbox server on the mail nodes) and
+# its backups: the queue, the relay to concord-smtp, the PostgreSQL and
+# SeaweedFS stores, the node-local cache volume, and the age of the database
+# backup, the blob copy and its restore test (docs/OPERATIONS.md section 3).
+#
+# stalwart_* come from Stalwart's own Prometheus endpoint (the PodMonitor
+# stalwart in ../scrape; names follow its metrics reference and are
+# allow-listed in ../../external-metrics.txt). The backup alerts read
+# CloudNativePG's exporter and kube-state-metrics, so they stay silent in an
+# environment that runs no such backup (the CronJob series do not exist).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-stalwart
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-stalwart
+      rules:
+        - alert: StalwartInstanceDown
+          expr: up{job="stalwart"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: Stalwart on {{ $labels.instance }} is not answering its metrics endpoint; that mail node serves no mailboxes and takes no inbound mail.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-mx.md
+        - alert: StalwartQueueBacklog
+          # The queue holds mail waiting for local delivery and the mail of
+          # mailbox users waiting for the relay. It is normally near zero.
+          expr: max(stalwart_queue_messages) > 1000
+          for: 30m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: Stalwart's queue has held over 1,000 messages for 30 minutes.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-queue.md
+        - alert: StalwartRelayDeliveryFailing
+          # Stalwart delivers nothing to the internet: every non-local
+          # message goes to concord-smtp's relay. A refused TLS handshake, no
+          # greeting or an EHLO refusal is the relay or its certificate, not
+          # a message (policy refusals, 5xx replies, are not counted).
+          # One `or` branch per counter: a counter Stalwart has not yet
+          # incremented has no series, and adding vectors would drop the rest.
+          expr: |
+            sum(increase(stalwart_delivery_implicit_tls_error_total[15m])) > 0
+              or sum(increase(stalwart_delivery_start_tls_error_total[15m])) > 0
+              or sum(increase(stalwart_delivery_greeting_failed_total[15m])) > 0
+              or sum(increase(stalwart_delivery_ehlo_rejected_total[15m])) > 0
+          for: 15m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: Stalwart cannot hand mail to concord-smtp's relay; mailbox users' sent mail is queuing.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-queue.md
+        - alert: StalwartDatabaseErrors
+          expr: |
+            sum(increase(stalwart_store_postgresql_error_total[10m])) > 0
+              or sum(increase(stalwart_store_pool_error_total[10m])) > 0
+          for: 10m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: Stalwart's PostgreSQL store keeps failing; mail is deferred with 451 and mailboxes may not open.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-store.md
+        - alert: StalwartBlobStoreErrors
+          expr: sum(increase(stalwart_store_s3_error_total[10m])) > 0
+          for: 10m
+          labels:
+            severity: critical
+            priority: P2
+          annotations:
+            summary: Stalwart's blob store (SeaweedFS) keeps failing; messages cannot be stored or read.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-store.md
+        - alert: StalwartDataCorruption
+          # Any: a blob that does not decrypt or decode, or a row that
+          # violates an invariant, is lost data until proven otherwise.
+          expr: |
+            sum(increase(stalwart_store_data_corruption_total[10m])) > 0
+              or sum(increase(stalwart_store_decompress_error_total[10m])) > 0
+              or sum(increase(stalwart_store_deserialize_error_total[10m])) > 0
+              or sum(increase(stalwart_queue_blob_not_found_total[10m])) > 0
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: Stalwart reports corrupted or missing stored data.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-store.md
+        - alert: StalwartCacheVolumeFilling
+          # The node-local cache volume (cache and queue spool); a full disk
+          # stops delivery.
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace="concord-mail",persistentvolumeclaim=~"data-stalwart-.*"}
+              / kubelet_volume_stats_capacity_bytes{namespace="concord-mail",persistentvolumeclaim=~"data-stalwart-.*"} < 0.15
+          for: 15m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The cache volume {{ $labels.persistentvolumeclaim }} of Stalwart has under 15% free.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-store.md
+    - name: concord-stalwart-backups
+      rules:
+        - alert: StalwartDatabaseBackupStale
+          # A base backup every day; 36 hours means one was missed. The
+          # off-site RPO (5 minutes) is held by the WAL archive, below.
+          expr: time() - max(cnpg_collector_last_available_backup_timestamp{namespace="concord-data",pod=~"stalwart-db-.*"}) > 36 * 3600
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Stalwart's PostgreSQL has no base backup newer than 36 hours.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+        - alert: StalwartDatabaseWALArchiveBacklog
+          expr: max(cnpg_collector_pg_wal_archive_status{namespace="concord-data",pod=~"stalwart-db-.*",value="ready"}) > 100
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Stalwart's PostgreSQL has over 100 WAL files waiting to be archived off-site; the point-in-time recovery window is falling behind.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+        - alert: StalwartBlobBackupStale
+          # Every 15 minutes (the off-site RPO); an hour is four missed runs,
+          # or none yet.
+          expr: |
+            (time() - kube_cronjob_status_last_successful_time{namespace="concord-mail",cronjob="stalwart-blob-backup"} > 3600)
+              or
+            (kube_cronjob_info{namespace="concord-mail",cronjob="stalwart-blob-backup"}
+              unless kube_cronjob_status_last_successful_time{namespace="concord-mail",cronjob="stalwart-blob-backup"})
+          for: 30m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Stalwart's blob bucket has not been copied off-site for over an hour.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+        - alert: StalwartBlobRestoreTestStale
+          # A backup not restored in 30 days counts as missing
+          # (docs/OPERATIONS.md section 3). The test runs weekly.
+          expr: |
+            (time() - kube_cronjob_status_last_successful_time{namespace="concord-mail",cronjob="stalwart-blob-restore-test"} > 30 * 86400)
+              or
+            (kube_cronjob_info{namespace="concord-mail",cronjob="stalwart-blob-restore-test"}
+              unless kube_cronjob_status_last_successful_time{namespace="concord-mail",cronjob="stalwart-blob-restore-test"})
+          for: 6h
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: The off-site copy of Stalwart's blobs has not passed a restore test in 30 days.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+        - alert: StalwartBlobBackupJobFailing
+          expr: sum(kube_job_status_failed{namespace="concord-mail",job_name=~"stalwart-blob-(backup|restore-test)-.*"}) > 0
+          for: 15m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: A Stalwart blob backup or restore-test job has failed.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md

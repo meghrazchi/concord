@@ -86,6 +86,19 @@ func RunMessageStoreSuite(t *testing.T, newStores Factory) {
 		assert.ElementsMatch(t, message.Recipients, got.Recipients)
 	})
 
+	t.Run("tracking override round trips", func(t *testing.T) {
+		s := newStores(t)
+		org := newOrg(t, s)
+		for _, want := range []*bool{nil, new(true), new(false)} {
+			message := newMessage(t, org.ID)
+			message.Tracking = want
+			require.NoError(t, s.Messages.CreateMessage(t.Context(), message.OrgID, message))
+			got, err := s.Messages.GetMessage(t.Context(), org.ID, message.ID)
+			require.NoError(t, err)
+			assert.Equal(t, want, got.Tracking)
+		}
+	})
+
 	t.Run("not found, conflict and invalid", func(t *testing.T) {
 		stores := newStores(t)
 		org := newOrg(t, stores)

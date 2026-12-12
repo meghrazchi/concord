@@ -18,13 +18,14 @@ type Kind string
 // Token kinds. The value is the prefix, followed by 43 characters of
 // unpadded base64url encoding 32 random bytes.
 const (
-	KindSession      Kind = "cses_"
-	KindVerifyEmail  Kind = "cver_"
-	KindResetPass    Kind = "crst_"
-	KindMFALogin     Kind = "cmfa_"
-	KindInvitation   Kind = "cinv_"
-	tokenRandomBytes      = 32
-	tokenEncodedLen       = 43 // base64.RawURLEncoding.EncodedLen(32)
+	KindSession         Kind = "cses_"
+	KindVerifyEmail     Kind = "cver_"
+	KindResetPass       Kind = "crst_"
+	KindMFALogin        Kind = "cmfa_"
+	KindInvitation      Kind = "cinv_"
+	KindPasskeyCeremony Kind = "cpkc_"
+	tokenRandomBytes         = 32
+	tokenEncodedLen          = 43 // base64.RawURLEncoding.EncodedLen(32)
 )
 
 // strict rejects non-canonical encodings (set padding bits), so exactly one

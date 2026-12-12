@@ -147,6 +147,11 @@ message SendMessageRequest {
   // Stream; UNSPECIFIED means transactional. The credential's scopes must
   // allow it (send:tx or send:mkt).
   Stream stream = 11;
+  // Click and open tracking for this message: unset follows the stream
+  // (marketing is tracked when the domain turned tracking on, transactional
+  // is not), true asks for it, false switches it off. true on a domain that
+  // has not turned tracking on is refused (INVALID_ARGUMENT).
+  optional bool tracking = 12;
 }
 
 // SendMessageResponse reports the intake result.

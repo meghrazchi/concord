@@ -22,10 +22,15 @@ resources:
   - ../../observability/rules/alerts/concord-content.yaml
   - ../../observability/rules/alerts/concord-deliverability.yaml
   - ../../observability/rules/alerts/concord-delivery.yaml
+  - ../../observability/rules/alerts/concord-edge-certificates.yaml
   - ../../observability/rules/alerts/concord-inbox.yaml
   - ../../observability/rules/alerts/concord-jobs.yaml
+  - ../../observability/rules/alerts/concord-keys.yaml
   - ../../observability/rules/alerts/concord-search.yaml
   - ../../observability/rules/alerts/concord-smtp.yaml
+  - ../../observability/rules/alerts/concord-stalwart.yaml
+  - ../../observability/rules/alerts/concord-webmail.yaml
+  - ../../observability/rules/alerts/concord-workload-identity.yaml
   - ../../observability/rules/alerts/dependencies.yaml
   - slo
   - collector.yaml

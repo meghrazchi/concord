@@ -167,24 +167,33 @@ const (
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS DNSRecordPurpose = 7
 	// SMTP TLS reporting record.
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT DNSRecordPurpose = 8
-	// Autoconfig and autodiscover CNAMEs that let mail clients configure
-	// themselves (inbox domains only).
+	// Autoconfig and autodiscover CNAMEs and SRV records (RFC 6186) that let
+	// mail clients configure themselves (inbox domains only).
 	DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG DNSRecordPurpose = 9
+	// CNAME links.<domain> to the platform's click and open tracking host
+	// (optional; needed only to turn tracking on).
+	DNSRecordPurpose_DNS_RECORD_PURPOSE_TRACKING DNSRecordPurpose = 10
+	// BIMI record default._bimi.<domain> (optional). It is in the plan only
+	// while the domain's DMARC policy is enforced (quarantine or reject at
+	// pct=100) and the customer set a BIMI logo URL.
+	DNSRecordPurpose_DNS_RECORD_PURPOSE_BIMI DNSRecordPurpose = 11
 )
 
 // Enum value maps for DNSRecordPurpose.
 var (
 	DNSRecordPurpose_name = map[int32]string{
-		0: "DNS_RECORD_PURPOSE_UNSPECIFIED",
-		1: "DNS_RECORD_PURPOSE_OWNERSHIP",
-		2: "DNS_RECORD_PURPOSE_SPF",
-		3: "DNS_RECORD_PURPOSE_DKIM",
-		4: "DNS_RECORD_PURPOSE_DMARC",
-		5: "DNS_RECORD_PURPOSE_RETURN_PATH",
-		6: "DNS_RECORD_PURPOSE_MX",
-		7: "DNS_RECORD_PURPOSE_MTA_STS",
-		8: "DNS_RECORD_PURPOSE_TLS_RPT",
-		9: "DNS_RECORD_PURPOSE_CLIENT_CONFIG",
+		0:  "DNS_RECORD_PURPOSE_UNSPECIFIED",
+		1:  "DNS_RECORD_PURPOSE_OWNERSHIP",
+		2:  "DNS_RECORD_PURPOSE_SPF",
+		3:  "DNS_RECORD_PURPOSE_DKIM",
+		4:  "DNS_RECORD_PURPOSE_DMARC",
+		5:  "DNS_RECORD_PURPOSE_RETURN_PATH",
+		6:  "DNS_RECORD_PURPOSE_MX",
+		7:  "DNS_RECORD_PURPOSE_MTA_STS",
+		8:  "DNS_RECORD_PURPOSE_TLS_RPT",
+		9:  "DNS_RECORD_PURPOSE_CLIENT_CONFIG",
+		10: "DNS_RECORD_PURPOSE_TRACKING",
+		11: "DNS_RECORD_PURPOSE_BIMI",
 	}
 	DNSRecordPurpose_value = map[string]int32{
 		"DNS_RECORD_PURPOSE_UNSPECIFIED":   0,
@@ -197,6 +206,8 @@ var (
 		"DNS_RECORD_PURPOSE_MTA_STS":       7,
 		"DNS_RECORD_PURPOSE_TLS_RPT":       8,
 		"DNS_RECORD_PURPOSE_CLIENT_CONFIG": 9,
+		"DNS_RECORD_PURPOSE_TRACKING":      10,
+		"DNS_RECORD_PURPOSE_BIMI":          11,
 	}
 )
 
@@ -239,6 +250,9 @@ const (
 	DNSRecordType_DNS_RECORD_TYPE_CNAME DNSRecordType = 2
 	// MX record.
 	DNSRecordType_DNS_RECORD_TYPE_MX DNSRecordType = 3
+	// SRV record: the value is "<weight> <port> <target>" and priority holds
+	// the SRV priority.
+	DNSRecordType_DNS_RECORD_TYPE_SRV DNSRecordType = 4
 )
 
 // Enum value maps for DNSRecordType.
@@ -248,12 +262,14 @@ var (
 		1: "DNS_RECORD_TYPE_TXT",
 		2: "DNS_RECORD_TYPE_CNAME",
 		3: "DNS_RECORD_TYPE_MX",
+		4: "DNS_RECORD_TYPE_SRV",
 	}
 	DNSRecordType_value = map[string]int32{
 		"DNS_RECORD_TYPE_UNSPECIFIED": 0,
 		"DNS_RECORD_TYPE_TXT":         1,
 		"DNS_RECORD_TYPE_CNAME":       2,
 		"DNS_RECORD_TYPE_MX":          3,
+		"DNS_RECORD_TYPE_SRV":         4,
 	}
 )
 
@@ -349,6 +365,62 @@ func (DNSCheckStatus) EnumDescriptor() ([]byte, []int) {
 	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{4}
 }
 
+// DKIMMode says where a domain's DKIM key records are published.
+type DKIMMode int32
+
+const (
+	// Not set.
+	DKIMMode_DKIM_MODE_UNSPECIFIED DKIMMode = 0
+	// The customer publishes each key as a TXT record at
+	// <selector>._domainkey.<domain>; a rotation adds records to their zone.
+	DKIMMode_DKIM_MODE_DIRECT DKIMMode = 1
+	// The customer publishes one CNAME per selector, once, pointing into
+	// Concord's _dk zone; Concord publishes and rotates the keys there, so a
+	// rotation needs no change in the customer's DNS.
+	DKIMMode_DKIM_MODE_DELEGATED DKIMMode = 2
+)
+
+// Enum value maps for DKIMMode.
+var (
+	DKIMMode_name = map[int32]string{
+		0: "DKIM_MODE_UNSPECIFIED",
+		1: "DKIM_MODE_DIRECT",
+		2: "DKIM_MODE_DELEGATED",
+	}
+	DKIMMode_value = map[string]int32{
+		"DKIM_MODE_UNSPECIFIED": 0,
+		"DKIM_MODE_DIRECT":      1,
+		"DKIM_MODE_DELEGATED":   2,
+	}
+)
+
+func (x DKIMMode) Enum() *DKIMMode {
+	p := new(DKIMMode)
+	*p = x
+	return p
+}
+
+func (x DKIMMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DKIMMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_concord_core_v1_domain_proto_enumTypes[5].Descriptor()
+}
+
+func (DKIMMode) Type() protoreflect.EnumType {
+	return &file_concord_core_v1_domain_proto_enumTypes[5]
+}
+
+func (x DKIMMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DKIMMode.Descriptor instead.
+func (DKIMMode) EnumDescriptor() ([]byte, []int) {
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{5}
+}
+
 // Domain is a sending domain owned by one organization.
 type Domain struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -361,9 +433,20 @@ type Domain struct {
 	// Creation time.
 	CreateTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
 	// First time the domain became ACTIVE; unset before that.
-	VerifyTime    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=verify_time,json=verifyTime,proto3" json:"verify_time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	VerifyTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=verify_time,json=verifyTime,proto3" json:"verify_time,omitempty"`
+	// Where the domain's DKIM key records are published.
+	DkimMode DKIMMode `protobuf:"varint,6,opt,name=dkim_mode,json=dkimMode,proto3,enum=concord.core.v1.DKIMMode" json:"dkim_mode,omitempty"`
+	// Whether click and open tracking is on for the domain (off by default).
+	TrackingEnabled bool `protobuf:"varint,7,opt,name=tracking_enabled,json=trackingEnabled,proto3" json:"tracking_enabled,omitempty"`
+	// Whether a certificate for links.<domain> is installed. Platform staff
+	// set it; tracking cannot be turned on without it.
+	TrackingCertificateReady bool `protobuf:"varint,8,opt,name=tracking_certificate_ready,json=trackingCertificateReady,proto3" json:"tracking_certificate_ready,omitempty"`
+	// HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is set.
+	BimiLogoUrl string `protobuf:"bytes,9,opt,name=bimi_logo_url,json=bimiLogoUrl,proto3" json:"bimi_logo_url,omitempty"`
+	// HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set.
+	BimiCertificateUrl string `protobuf:"bytes,10,opt,name=bimi_certificate_url,json=bimiCertificateUrl,proto3" json:"bimi_certificate_url,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Domain) Reset() {
@@ -431,6 +514,41 @@ func (x *Domain) GetVerifyTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Domain) GetDkimMode() DKIMMode {
+	if x != nil {
+		return x.DkimMode
+	}
+	return DKIMMode_DKIM_MODE_UNSPECIFIED
+}
+
+func (x *Domain) GetTrackingEnabled() bool {
+	if x != nil {
+		return x.TrackingEnabled
+	}
+	return false
+}
+
+func (x *Domain) GetTrackingCertificateReady() bool {
+	if x != nil {
+		return x.TrackingCertificateReady
+	}
+	return false
+}
+
+func (x *Domain) GetBimiLogoUrl() string {
+	if x != nil {
+		return x.BimiLogoUrl
+	}
+	return ""
+}
+
+func (x *Domain) GetBimiCertificateUrl() string {
+	if x != nil {
+		return x.BimiCertificateUrl
+	}
+	return ""
+}
+
 // DNSRecord is one record the customer must publish.
 type DNSRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -440,9 +558,11 @@ type DNSRecord struct {
 	Type DNSRecordType `protobuf:"varint,2,opt,name=type,proto3,enum=concord.core.v1.DNSRecordType" json:"type,omitempty"`
 	// Fully qualified owner name, for example "s1._domainkey.acme.com".
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Expected value (TXT content, CNAME target or MX host).
+	// Expected value (TXT content, CNAME target, MX host, or for SRV
+	// "<weight> <port> <target>", where target "." means the service is not
+	// offered).
 	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
-	// MX preference; 0 for other types.
+	// MX or SRV preference; 0 for other types.
 	Priority uint32 `protobuf:"varint,5,opt,name=priority,proto3" json:"priority,omitempty"`
 	// Suggested TTL in seconds.
 	Ttl uint32 `protobuf:"varint,6,opt,name=ttl,proto3" json:"ttl,omitempty"`
@@ -968,7 +1088,10 @@ type GetDNSPlanResponse struct {
 	// The domain.
 	Domain *Domain `protobuf:"bytes,1,opt,name=domain,proto3" json:"domain,omitempty"`
 	// Records, in a stable order.
-	Records       []*DNSRecord `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	Records []*DNSRecord `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	// Why the BIMI record is not in the records although the domain has a BIMI
+	// logo URL (DMARC is not enforced yet, or not observed); empty otherwise.
+	BimiNotice    string `protobuf:"bytes,3,opt,name=bimi_notice,json=bimiNotice,proto3" json:"bimi_notice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1015,6 +1138,13 @@ func (x *GetDNSPlanResponse) GetRecords() []*DNSRecord {
 		return x.Records
 	}
 	return nil
+}
+
+func (x *GetDNSPlanResponse) GetBimiNotice() string {
+	if x != nil {
+		return x.BimiNotice
+	}
+	return ""
 }
 
 // VerifyDomainRequest identifies the domain to check.
@@ -1127,6 +1257,238 @@ func (x *VerifyDomainResponse) GetChecks() []*DNSRecordCheck {
 	return nil
 }
 
+// UpdateDomainRequest changes a domain.
+type UpdateDomainRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Domain ID ("dom_...").
+	DomainId string `protobuf:"bytes,1,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
+	// true pauses sending from the domain, false resumes it; unset leaves it
+	// (and, being the only field, is refused as an empty update).
+	Paused *bool `protobuf:"varint,2,opt,name=paused,proto3,oneof" json:"paused,omitempty"`
+	// Where the DKIM keys are published. Switching changes the DNS plan at
+	// once: DKIM_MODE_DELEGATED needs the platform's _dk zone (otherwise
+	// INVALID_ARGUMENT) and replaces each DKIM TXT record of the plan with a
+	// CNAME; DKIM_MODE_DIRECT does the reverse. Unset leaves it.
+	DkimMode *DKIMMode `protobuf:"varint,3,opt,name=dkim_mode,json=dkimMode,proto3,enum=concord.core.v1.DKIMMode,oneof" json:"dkim_mode,omitempty"`
+	// Turns click and open tracking on (true) or off (false); unset leaves it.
+	// Turning it on needs the links.<domain> CNAME verified and the
+	// certificate installed (otherwise FAILED_PRECONDITION with reason
+	// TRACKING_HOST_NOT_VERIFIED or TRACKING_CERTIFICATE_NOT_READY) and a
+	// platform that offers tracking (INVALID_ARGUMENT otherwise).
+	TrackingEnabled *bool `protobuf:"varint,4,opt,name=tracking_enabled,json=trackingEnabled,proto3,oneof" json:"tracking_enabled,omitempty"`
+	// Sets the BIMI logo URL (HTTPS, at most 1024 bytes, no quotes or
+	// semicolons, a public host name); an empty string removes it, and with
+	// it the certificate URL. Unset leaves it. The core does not fetch it.
+	// INVALID_ARGUMENT for a URL that does not meet these rules.
+	BimiLogoUrl *string `protobuf:"bytes,5,opt,name=bimi_logo_url,json=bimiLogoUrl,proto3,oneof" json:"bimi_logo_url,omitempty"`
+	// Sets the BIMI VMC or CMC certificate URL under the same rules; an empty
+	// string removes it. It needs a logo URL (set or sent together).
+	BimiCertificateUrl *string `protobuf:"bytes,6,opt,name=bimi_certificate_url,json=bimiCertificateUrl,proto3,oneof" json:"bimi_certificate_url,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *UpdateDomainRequest) Reset() {
+	*x = UpdateDomainRequest{}
+	mi := &file_concord_core_v1_domain_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateDomainRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateDomainRequest) ProtoMessage() {}
+
+func (x *UpdateDomainRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_domain_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateDomainRequest.ProtoReflect.Descriptor instead.
+func (*UpdateDomainRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *UpdateDomainRequest) GetDomainId() string {
+	if x != nil {
+		return x.DomainId
+	}
+	return ""
+}
+
+func (x *UpdateDomainRequest) GetPaused() bool {
+	if x != nil && x.Paused != nil {
+		return *x.Paused
+	}
+	return false
+}
+
+func (x *UpdateDomainRequest) GetDkimMode() DKIMMode {
+	if x != nil && x.DkimMode != nil {
+		return *x.DkimMode
+	}
+	return DKIMMode_DKIM_MODE_UNSPECIFIED
+}
+
+func (x *UpdateDomainRequest) GetTrackingEnabled() bool {
+	if x != nil && x.TrackingEnabled != nil {
+		return *x.TrackingEnabled
+	}
+	return false
+}
+
+func (x *UpdateDomainRequest) GetBimiLogoUrl() string {
+	if x != nil && x.BimiLogoUrl != nil {
+		return *x.BimiLogoUrl
+	}
+	return ""
+}
+
+func (x *UpdateDomainRequest) GetBimiCertificateUrl() string {
+	if x != nil && x.BimiCertificateUrl != nil {
+		return *x.BimiCertificateUrl
+	}
+	return ""
+}
+
+// UpdateDomainResponse returns the domain after the change.
+type UpdateDomainResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The domain.
+	Domain        *Domain `protobuf:"bytes,1,opt,name=domain,proto3" json:"domain,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateDomainResponse) Reset() {
+	*x = UpdateDomainResponse{}
+	mi := &file_concord_core_v1_domain_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateDomainResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateDomainResponse) ProtoMessage() {}
+
+func (x *UpdateDomainResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_domain_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateDomainResponse.ProtoReflect.Descriptor instead.
+func (*UpdateDomainResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *UpdateDomainResponse) GetDomain() *Domain {
+	if x != nil {
+		return x.Domain
+	}
+	return nil
+}
+
+// DeleteDomainRequest identifies the domain to delete.
+type DeleteDomainRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Domain ID ("dom_...").
+	DomainId      string `protobuf:"bytes,1,opt,name=domain_id,json=domainId,proto3" json:"domain_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteDomainRequest) Reset() {
+	*x = DeleteDomainRequest{}
+	mi := &file_concord_core_v1_domain_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteDomainRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteDomainRequest) ProtoMessage() {}
+
+func (x *DeleteDomainRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_domain_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteDomainRequest.ProtoReflect.Descriptor instead.
+func (*DeleteDomainRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *DeleteDomainRequest) GetDomainId() string {
+	if x != nil {
+		return x.DomainId
+	}
+	return ""
+}
+
+// DeleteDomainResponse is empty.
+type DeleteDomainResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteDomainResponse) Reset() {
+	*x = DeleteDomainResponse{}
+	mi := &file_concord_core_v1_domain_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteDomainResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteDomainResponse) ProtoMessage() {}
+
+func (x *DeleteDomainResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_domain_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteDomainResponse.ProtoReflect.Descriptor instead.
+func (*DeleteDomainResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{16}
+}
+
 // DKIMKey describes one DKIM key of a domain (never the private key).
 type DKIMKey struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1148,7 +1510,7 @@ type DKIMKey struct {
 
 func (x *DKIMKey) Reset() {
 	*x = DKIMKey{}
-	mi := &file_concord_core_v1_domain_proto_msgTypes[13]
+	mi := &file_concord_core_v1_domain_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1160,7 +1522,7 @@ func (x *DKIMKey) String() string {
 func (*DKIMKey) ProtoMessage() {}
 
 func (x *DKIMKey) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_domain_proto_msgTypes[13]
+	mi := &file_concord_core_v1_domain_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1173,7 +1535,7 @@ func (x *DKIMKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DKIMKey.ProtoReflect.Descriptor instead.
 func (*DKIMKey) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{13}
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DKIMKey) GetSelector() string {
@@ -1231,7 +1593,7 @@ type RotateDKIMRequest struct {
 
 func (x *RotateDKIMRequest) Reset() {
 	*x = RotateDKIMRequest{}
-	mi := &file_concord_core_v1_domain_proto_msgTypes[14]
+	mi := &file_concord_core_v1_domain_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1243,7 +1605,7 @@ func (x *RotateDKIMRequest) String() string {
 func (*RotateDKIMRequest) ProtoMessage() {}
 
 func (x *RotateDKIMRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_domain_proto_msgTypes[14]
+	mi := &file_concord_core_v1_domain_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1256,7 +1618,7 @@ func (x *RotateDKIMRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotateDKIMRequest.ProtoReflect.Descriptor instead.
 func (*RotateDKIMRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{14}
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RotateDKIMRequest) GetDomainId() string {
@@ -1289,7 +1651,7 @@ type RotateDKIMResponse struct {
 
 func (x *RotateDKIMResponse) Reset() {
 	*x = RotateDKIMResponse{}
-	mi := &file_concord_core_v1_domain_proto_msgTypes[15]
+	mi := &file_concord_core_v1_domain_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1301,7 +1663,7 @@ func (x *RotateDKIMResponse) String() string {
 func (*RotateDKIMResponse) ProtoMessage() {}
 
 func (x *RotateDKIMResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_domain_proto_msgTypes[15]
+	mi := &file_concord_core_v1_domain_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1314,7 +1676,7 @@ func (x *RotateDKIMResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotateDKIMResponse.ProtoReflect.Descriptor instead.
 func (*RotateDKIMResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{15}
+	return file_concord_core_v1_domain_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RotateDKIMResponse) GetDomain() *Domain {
@@ -1342,7 +1704,7 @@ var File_concord_core_v1_domain_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\n" +
-	"\x1cconcord/core/v1/domain.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdd\x01\n" +
+	"\x1cconcord/core/v1/domain.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/common.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd4\x03\n" +
 	"\x06Domain\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x125\n" +
@@ -1350,7 +1712,13 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\vcreate_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12;\n" +
 	"\vverify_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"verifyTime\"\xf0\x01\n" +
+	"verifyTime\x126\n" +
+	"\tdkim_mode\x18\x06 \x01(\x0e2\x19.concord.core.v1.DKIMModeR\bdkimMode\x12)\n" +
+	"\x10tracking_enabled\x18\a \x01(\bR\x0ftrackingEnabled\x12<\n" +
+	"\x1atracking_certificate_ready\x18\b \x01(\bR\x18trackingCertificateReady\x12\"\n" +
+	"\rbimi_logo_url\x18\t \x01(\tR\vbimiLogoUrl\x120\n" +
+	"\x14bimi_certificate_url\x18\n" +
+	" \x01(\tR\x12bimiCertificateUrl\"\xf0\x01\n" +
 	"\tDNSRecord\x12;\n" +
 	"\apurpose\x18\x01 \x01(\x0e2!.concord.core.v1.DNSRecordPurposeR\apurpose\x122\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1e.concord.core.v1.DNSRecordTypeR\x04type\x12\x12\n" +
@@ -1382,16 +1750,36 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\adomains\x18\x01 \x03(\v2\x17.concord.core.v1.DomainR\adomains\x121\n" +
 	"\x04page\x18\x02 \x01(\v2\x1d.concord.core.v1.PageResponseR\x04page\"0\n" +
 	"\x11GetDNSPlanRequest\x12\x1b\n" +
-	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\"{\n" +
+	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\"\x9c\x01\n" +
 	"\x12GetDNSPlanResponse\x12/\n" +
 	"\x06domain\x18\x01 \x01(\v2\x17.concord.core.v1.DomainR\x06domain\x124\n" +
-	"\arecords\x18\x02 \x03(\v2\x1a.concord.core.v1.DNSRecordR\arecords\"[\n" +
+	"\arecords\x18\x02 \x03(\v2\x1a.concord.core.v1.DNSRecordR\arecords\x12\x1f\n" +
+	"\vbimi_notice\x18\x03 \x01(\tR\n" +
+	"bimiNotice\"[\n" +
 	"\x13VerifyDomainRequest\x12\x1b\n" +
 	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"\x80\x01\n" +
 	"\x14VerifyDomainResponse\x12/\n" +
 	"\x06domain\x18\x01 \x01(\v2\x17.concord.core.v1.DomainR\x06domain\x127\n" +
-	"\x06checks\x18\x02 \x03(\v2\x1f.concord.core.v1.DNSRecordCheckR\x06checks\"\xb6\x02\n" +
+	"\x06checks\x18\x02 \x03(\v2\x1f.concord.core.v1.DNSRecordCheckR\x06checks\"\xf5\x02\n" +
+	"\x13UpdateDomainRequest\x12\x1b\n" +
+	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\x12\x1b\n" +
+	"\x06paused\x18\x02 \x01(\bH\x00R\x06paused\x88\x01\x01\x12;\n" +
+	"\tdkim_mode\x18\x03 \x01(\x0e2\x19.concord.core.v1.DKIMModeH\x01R\bdkimMode\x88\x01\x01\x12.\n" +
+	"\x10tracking_enabled\x18\x04 \x01(\bH\x02R\x0ftrackingEnabled\x88\x01\x01\x12'\n" +
+	"\rbimi_logo_url\x18\x05 \x01(\tH\x03R\vbimiLogoUrl\x88\x01\x01\x125\n" +
+	"\x14bimi_certificate_url\x18\x06 \x01(\tH\x04R\x12bimiCertificateUrl\x88\x01\x01B\t\n" +
+	"\a_pausedB\f\n" +
+	"\n" +
+	"_dkim_modeB\x13\n" +
+	"\x11_tracking_enabledB\x10\n" +
+	"\x0e_bimi_logo_urlB\x17\n" +
+	"\x15_bimi_certificate_url\"G\n" +
+	"\x14UpdateDomainResponse\x12/\n" +
+	"\x06domain\x18\x01 \x01(\v2\x17.concord.core.v1.DomainR\x06domain\"2\n" +
+	"\x13DeleteDomainRequest\x12\x1b\n" +
+	"\tdomain_id\x18\x01 \x01(\tR\bdomainId\"\x16\n" +
+	"\x14DeleteDomainResponse\"\xb6\x02\n" +
 	"\aDKIMKey\x12\x1a\n" +
 	"\bselector\x18\x01 \x01(\tR\bselector\x12\x1c\n" +
 	"\talgorithm\x18\x02 \x01(\tR\talgorithm\x126\n" +
@@ -1419,7 +1807,7 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\x14DOMAIN_STATUS_ACTIVE\x10\x02\x12\x1e\n" +
 	"\x1aDOMAIN_STATUS_DEGRADED_DNS\x10\x03\x12\x18\n" +
 	"\x14DOMAIN_STATUS_PAUSED\x10\x04\x12\x1b\n" +
-	"\x17DOMAIN_STATUS_SUSPENDED\x10\x05*\xd4\x02\n" +
+	"\x17DOMAIN_STATUS_SUSPENDED\x10\x05*\x92\x03\n" +
 	"\x10DNSRecordPurpose\x12\"\n" +
 	"\x1eDNS_RECORD_PURPOSE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cDNS_RECORD_PURPOSE_OWNERSHIP\x10\x01\x12\x1a\n" +
@@ -1430,26 +1818,36 @@ const file_concord_core_v1_domain_proto_rawDesc = "" +
 	"\x15DNS_RECORD_PURPOSE_MX\x10\x06\x12\x1e\n" +
 	"\x1aDNS_RECORD_PURPOSE_MTA_STS\x10\a\x12\x1e\n" +
 	"\x1aDNS_RECORD_PURPOSE_TLS_RPT\x10\b\x12$\n" +
-	" DNS_RECORD_PURPOSE_CLIENT_CONFIG\x10\t*|\n" +
+	" DNS_RECORD_PURPOSE_CLIENT_CONFIG\x10\t\x12\x1f\n" +
+	"\x1bDNS_RECORD_PURPOSE_TRACKING\x10\n" +
+	"\x12\x1b\n" +
+	"\x17DNS_RECORD_PURPOSE_BIMI\x10\v*\x95\x01\n" +
 	"\rDNSRecordType\x12\x1f\n" +
 	"\x1bDNS_RECORD_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13DNS_RECORD_TYPE_TXT\x10\x01\x12\x19\n" +
 	"\x15DNS_RECORD_TYPE_CNAME\x10\x02\x12\x16\n" +
-	"\x12DNS_RECORD_TYPE_MX\x10\x03*\xc8\x01\n" +
+	"\x12DNS_RECORD_TYPE_MX\x10\x03\x12\x17\n" +
+	"\x13DNS_RECORD_TYPE_SRV\x10\x04*\xc8\x01\n" +
 	"\x0eDNSCheckStatus\x12 \n" +
 	"\x1cDNS_CHECK_STATUS_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18DNS_CHECK_STATUS_PENDING\x10\x01\x12\x1d\n" +
 	"\x19DNS_CHECK_STATUS_VERIFIED\x10\x02\x12\x1c\n" +
 	"\x18DNS_CHECK_STATUS_MISSING\x10\x03\x12\x1d\n" +
 	"\x19DNS_CHECK_STATUS_MISMATCH\x10\x04\x12\x1a\n" +
-	"\x16DNS_CHECK_STATUS_ERROR\x10\x052\xb1\x04\n" +
+	"\x16DNS_CHECK_STATUS_ERROR\x10\x05*T\n" +
+	"\bDKIMMode\x12\x19\n" +
+	"\x15DKIM_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10DKIM_MODE_DIRECT\x10\x01\x12\x17\n" +
+	"\x13DKIM_MODE_DELEGATED\x10\x022\xef\x05\n" +
 	"\rDomainService\x12]\n" +
 	"\fCreateDomain\x12$.concord.core.v1.CreateDomainRequest\x1a%.concord.core.v1.CreateDomainResponse\"\x00\x12T\n" +
 	"\tGetDomain\x12!.concord.core.v1.GetDomainRequest\x1a\".concord.core.v1.GetDomainResponse\"\x00\x12Z\n" +
 	"\vListDomains\x12#.concord.core.v1.ListDomainsRequest\x1a$.concord.core.v1.ListDomainsResponse\"\x00\x12W\n" +
 	"\n" +
 	"GetDNSPlan\x12\".concord.core.v1.GetDNSPlanRequest\x1a#.concord.core.v1.GetDNSPlanResponse\"\x00\x12]\n" +
-	"\fVerifyDomain\x12$.concord.core.v1.VerifyDomainRequest\x1a%.concord.core.v1.VerifyDomainResponse\"\x00\x12W\n" +
+	"\fVerifyDomain\x12$.concord.core.v1.VerifyDomainRequest\x1a%.concord.core.v1.VerifyDomainResponse\"\x00\x12]\n" +
+	"\fUpdateDomain\x12$.concord.core.v1.UpdateDomainRequest\x1a%.concord.core.v1.UpdateDomainResponse\"\x00\x12]\n" +
+	"\fDeleteDomain\x12$.concord.core.v1.DeleteDomainRequest\x1a%.concord.core.v1.DeleteDomainResponse\"\x00\x12W\n" +
 	"\n" +
 	"RotateDKIM\x12\".concord.core.v1.RotateDKIMRequest\x1a#.concord.core.v1.RotateDKIMResponse\"\x00B\xba\x01\n" +
 	"\x13com.concord.core.v1B\vDomainProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
@@ -1466,77 +1864,89 @@ func file_concord_core_v1_domain_proto_rawDescGZIP() []byte {
 	return file_concord_core_v1_domain_proto_rawDescData
 }
 
-var file_concord_core_v1_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_concord_core_v1_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_concord_core_v1_domain_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_concord_core_v1_domain_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_concord_core_v1_domain_proto_goTypes = []any{
 	(DKIMKeyStatus)(0),            // 0: concord.core.v1.DKIMKeyStatus
 	(DomainStatus)(0),             // 1: concord.core.v1.DomainStatus
 	(DNSRecordPurpose)(0),         // 2: concord.core.v1.DNSRecordPurpose
 	(DNSRecordType)(0),            // 3: concord.core.v1.DNSRecordType
 	(DNSCheckStatus)(0),           // 4: concord.core.v1.DNSCheckStatus
-	(*Domain)(nil),                // 5: concord.core.v1.Domain
-	(*DNSRecord)(nil),             // 6: concord.core.v1.DNSRecord
-	(*DNSRecordCheck)(nil),        // 7: concord.core.v1.DNSRecordCheck
-	(*CreateDomainRequest)(nil),   // 8: concord.core.v1.CreateDomainRequest
-	(*CreateDomainResponse)(nil),  // 9: concord.core.v1.CreateDomainResponse
-	(*GetDomainRequest)(nil),      // 10: concord.core.v1.GetDomainRequest
-	(*GetDomainResponse)(nil),     // 11: concord.core.v1.GetDomainResponse
-	(*ListDomainsRequest)(nil),    // 12: concord.core.v1.ListDomainsRequest
-	(*ListDomainsResponse)(nil),   // 13: concord.core.v1.ListDomainsResponse
-	(*GetDNSPlanRequest)(nil),     // 14: concord.core.v1.GetDNSPlanRequest
-	(*GetDNSPlanResponse)(nil),    // 15: concord.core.v1.GetDNSPlanResponse
-	(*VerifyDomainRequest)(nil),   // 16: concord.core.v1.VerifyDomainRequest
-	(*VerifyDomainResponse)(nil),  // 17: concord.core.v1.VerifyDomainResponse
-	(*DKIMKey)(nil),               // 18: concord.core.v1.DKIMKey
-	(*RotateDKIMRequest)(nil),     // 19: concord.core.v1.RotateDKIMRequest
-	(*RotateDKIMResponse)(nil),    // 20: concord.core.v1.RotateDKIMResponse
-	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
-	(*PageRequest)(nil),           // 22: concord.core.v1.PageRequest
-	(*PageResponse)(nil),          // 23: concord.core.v1.PageResponse
+	(DKIMMode)(0),                 // 5: concord.core.v1.DKIMMode
+	(*Domain)(nil),                // 6: concord.core.v1.Domain
+	(*DNSRecord)(nil),             // 7: concord.core.v1.DNSRecord
+	(*DNSRecordCheck)(nil),        // 8: concord.core.v1.DNSRecordCheck
+	(*CreateDomainRequest)(nil),   // 9: concord.core.v1.CreateDomainRequest
+	(*CreateDomainResponse)(nil),  // 10: concord.core.v1.CreateDomainResponse
+	(*GetDomainRequest)(nil),      // 11: concord.core.v1.GetDomainRequest
+	(*GetDomainResponse)(nil),     // 12: concord.core.v1.GetDomainResponse
+	(*ListDomainsRequest)(nil),    // 13: concord.core.v1.ListDomainsRequest
+	(*ListDomainsResponse)(nil),   // 14: concord.core.v1.ListDomainsResponse
+	(*GetDNSPlanRequest)(nil),     // 15: concord.core.v1.GetDNSPlanRequest
+	(*GetDNSPlanResponse)(nil),    // 16: concord.core.v1.GetDNSPlanResponse
+	(*VerifyDomainRequest)(nil),   // 17: concord.core.v1.VerifyDomainRequest
+	(*VerifyDomainResponse)(nil),  // 18: concord.core.v1.VerifyDomainResponse
+	(*UpdateDomainRequest)(nil),   // 19: concord.core.v1.UpdateDomainRequest
+	(*UpdateDomainResponse)(nil),  // 20: concord.core.v1.UpdateDomainResponse
+	(*DeleteDomainRequest)(nil),   // 21: concord.core.v1.DeleteDomainRequest
+	(*DeleteDomainResponse)(nil),  // 22: concord.core.v1.DeleteDomainResponse
+	(*DKIMKey)(nil),               // 23: concord.core.v1.DKIMKey
+	(*RotateDKIMRequest)(nil),     // 24: concord.core.v1.RotateDKIMRequest
+	(*RotateDKIMResponse)(nil),    // 25: concord.core.v1.RotateDKIMResponse
+	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
+	(*PageRequest)(nil),           // 27: concord.core.v1.PageRequest
+	(*PageResponse)(nil),          // 28: concord.core.v1.PageResponse
 }
 var file_concord_core_v1_domain_proto_depIdxs = []int32{
 	1,  // 0: concord.core.v1.Domain.status:type_name -> concord.core.v1.DomainStatus
-	21, // 1: concord.core.v1.Domain.create_time:type_name -> google.protobuf.Timestamp
-	21, // 2: concord.core.v1.Domain.verify_time:type_name -> google.protobuf.Timestamp
-	2,  // 3: concord.core.v1.DNSRecord.purpose:type_name -> concord.core.v1.DNSRecordPurpose
-	3,  // 4: concord.core.v1.DNSRecord.type:type_name -> concord.core.v1.DNSRecordType
-	6,  // 5: concord.core.v1.DNSRecordCheck.record:type_name -> concord.core.v1.DNSRecord
-	4,  // 6: concord.core.v1.DNSRecordCheck.status:type_name -> concord.core.v1.DNSCheckStatus
-	21, // 7: concord.core.v1.DNSRecordCheck.check_time:type_name -> google.protobuf.Timestamp
-	5,  // 8: concord.core.v1.CreateDomainResponse.domain:type_name -> concord.core.v1.Domain
-	6,  // 9: concord.core.v1.CreateDomainResponse.records:type_name -> concord.core.v1.DNSRecord
-	5,  // 10: concord.core.v1.GetDomainResponse.domain:type_name -> concord.core.v1.Domain
-	22, // 11: concord.core.v1.ListDomainsRequest.page:type_name -> concord.core.v1.PageRequest
-	5,  // 12: concord.core.v1.ListDomainsResponse.domains:type_name -> concord.core.v1.Domain
-	23, // 13: concord.core.v1.ListDomainsResponse.page:type_name -> concord.core.v1.PageResponse
-	5,  // 14: concord.core.v1.GetDNSPlanResponse.domain:type_name -> concord.core.v1.Domain
-	6,  // 15: concord.core.v1.GetDNSPlanResponse.records:type_name -> concord.core.v1.DNSRecord
-	5,  // 16: concord.core.v1.VerifyDomainResponse.domain:type_name -> concord.core.v1.Domain
-	7,  // 17: concord.core.v1.VerifyDomainResponse.checks:type_name -> concord.core.v1.DNSRecordCheck
-	0,  // 18: concord.core.v1.DKIMKey.status:type_name -> concord.core.v1.DKIMKeyStatus
-	21, // 19: concord.core.v1.DKIMKey.create_time:type_name -> google.protobuf.Timestamp
-	21, // 20: concord.core.v1.DKIMKey.activate_time:type_name -> google.protobuf.Timestamp
-	21, // 21: concord.core.v1.DKIMKey.retire_time:type_name -> google.protobuf.Timestamp
-	5,  // 22: concord.core.v1.RotateDKIMResponse.domain:type_name -> concord.core.v1.Domain
-	18, // 23: concord.core.v1.RotateDKIMResponse.keys:type_name -> concord.core.v1.DKIMKey
-	6,  // 24: concord.core.v1.RotateDKIMResponse.records:type_name -> concord.core.v1.DNSRecord
-	8,  // 25: concord.core.v1.DomainService.CreateDomain:input_type -> concord.core.v1.CreateDomainRequest
-	10, // 26: concord.core.v1.DomainService.GetDomain:input_type -> concord.core.v1.GetDomainRequest
-	12, // 27: concord.core.v1.DomainService.ListDomains:input_type -> concord.core.v1.ListDomainsRequest
-	14, // 28: concord.core.v1.DomainService.GetDNSPlan:input_type -> concord.core.v1.GetDNSPlanRequest
-	16, // 29: concord.core.v1.DomainService.VerifyDomain:input_type -> concord.core.v1.VerifyDomainRequest
-	19, // 30: concord.core.v1.DomainService.RotateDKIM:input_type -> concord.core.v1.RotateDKIMRequest
-	9,  // 31: concord.core.v1.DomainService.CreateDomain:output_type -> concord.core.v1.CreateDomainResponse
-	11, // 32: concord.core.v1.DomainService.GetDomain:output_type -> concord.core.v1.GetDomainResponse
-	13, // 33: concord.core.v1.DomainService.ListDomains:output_type -> concord.core.v1.ListDomainsResponse
-	15, // 34: concord.core.v1.DomainService.GetDNSPlan:output_type -> concord.core.v1.GetDNSPlanResponse
-	17, // 35: concord.core.v1.DomainService.VerifyDomain:output_type -> concord.core.v1.VerifyDomainResponse
-	20, // 36: concord.core.v1.DomainService.RotateDKIM:output_type -> concord.core.v1.RotateDKIMResponse
-	31, // [31:37] is the sub-list for method output_type
-	25, // [25:31] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	26, // 1: concord.core.v1.Domain.create_time:type_name -> google.protobuf.Timestamp
+	26, // 2: concord.core.v1.Domain.verify_time:type_name -> google.protobuf.Timestamp
+	5,  // 3: concord.core.v1.Domain.dkim_mode:type_name -> concord.core.v1.DKIMMode
+	2,  // 4: concord.core.v1.DNSRecord.purpose:type_name -> concord.core.v1.DNSRecordPurpose
+	3,  // 5: concord.core.v1.DNSRecord.type:type_name -> concord.core.v1.DNSRecordType
+	7,  // 6: concord.core.v1.DNSRecordCheck.record:type_name -> concord.core.v1.DNSRecord
+	4,  // 7: concord.core.v1.DNSRecordCheck.status:type_name -> concord.core.v1.DNSCheckStatus
+	26, // 8: concord.core.v1.DNSRecordCheck.check_time:type_name -> google.protobuf.Timestamp
+	6,  // 9: concord.core.v1.CreateDomainResponse.domain:type_name -> concord.core.v1.Domain
+	7,  // 10: concord.core.v1.CreateDomainResponse.records:type_name -> concord.core.v1.DNSRecord
+	6,  // 11: concord.core.v1.GetDomainResponse.domain:type_name -> concord.core.v1.Domain
+	27, // 12: concord.core.v1.ListDomainsRequest.page:type_name -> concord.core.v1.PageRequest
+	6,  // 13: concord.core.v1.ListDomainsResponse.domains:type_name -> concord.core.v1.Domain
+	28, // 14: concord.core.v1.ListDomainsResponse.page:type_name -> concord.core.v1.PageResponse
+	6,  // 15: concord.core.v1.GetDNSPlanResponse.domain:type_name -> concord.core.v1.Domain
+	7,  // 16: concord.core.v1.GetDNSPlanResponse.records:type_name -> concord.core.v1.DNSRecord
+	6,  // 17: concord.core.v1.VerifyDomainResponse.domain:type_name -> concord.core.v1.Domain
+	8,  // 18: concord.core.v1.VerifyDomainResponse.checks:type_name -> concord.core.v1.DNSRecordCheck
+	5,  // 19: concord.core.v1.UpdateDomainRequest.dkim_mode:type_name -> concord.core.v1.DKIMMode
+	6,  // 20: concord.core.v1.UpdateDomainResponse.domain:type_name -> concord.core.v1.Domain
+	0,  // 21: concord.core.v1.DKIMKey.status:type_name -> concord.core.v1.DKIMKeyStatus
+	26, // 22: concord.core.v1.DKIMKey.create_time:type_name -> google.protobuf.Timestamp
+	26, // 23: concord.core.v1.DKIMKey.activate_time:type_name -> google.protobuf.Timestamp
+	26, // 24: concord.core.v1.DKIMKey.retire_time:type_name -> google.protobuf.Timestamp
+	6,  // 25: concord.core.v1.RotateDKIMResponse.domain:type_name -> concord.core.v1.Domain
+	23, // 26: concord.core.v1.RotateDKIMResponse.keys:type_name -> concord.core.v1.DKIMKey
+	7,  // 27: concord.core.v1.RotateDKIMResponse.records:type_name -> concord.core.v1.DNSRecord
+	9,  // 28: concord.core.v1.DomainService.CreateDomain:input_type -> concord.core.v1.CreateDomainRequest
+	11, // 29: concord.core.v1.DomainService.GetDomain:input_type -> concord.core.v1.GetDomainRequest
+	13, // 30: concord.core.v1.DomainService.ListDomains:input_type -> concord.core.v1.ListDomainsRequest
+	15, // 31: concord.core.v1.DomainService.GetDNSPlan:input_type -> concord.core.v1.GetDNSPlanRequest
+	17, // 32: concord.core.v1.DomainService.VerifyDomain:input_type -> concord.core.v1.VerifyDomainRequest
+	19, // 33: concord.core.v1.DomainService.UpdateDomain:input_type -> concord.core.v1.UpdateDomainRequest
+	21, // 34: concord.core.v1.DomainService.DeleteDomain:input_type -> concord.core.v1.DeleteDomainRequest
+	24, // 35: concord.core.v1.DomainService.RotateDKIM:input_type -> concord.core.v1.RotateDKIMRequest
+	10, // 36: concord.core.v1.DomainService.CreateDomain:output_type -> concord.core.v1.CreateDomainResponse
+	12, // 37: concord.core.v1.DomainService.GetDomain:output_type -> concord.core.v1.GetDomainResponse
+	14, // 38: concord.core.v1.DomainService.ListDomains:output_type -> concord.core.v1.ListDomainsResponse
+	16, // 39: concord.core.v1.DomainService.GetDNSPlan:output_type -> concord.core.v1.GetDNSPlanResponse
+	18, // 40: concord.core.v1.DomainService.VerifyDomain:output_type -> concord.core.v1.VerifyDomainResponse
+	20, // 41: concord.core.v1.DomainService.UpdateDomain:output_type -> concord.core.v1.UpdateDomainResponse
+	22, // 42: concord.core.v1.DomainService.DeleteDomain:output_type -> concord.core.v1.DeleteDomainResponse
+	25, // 43: concord.core.v1.DomainService.RotateDKIM:output_type -> concord.core.v1.RotateDKIMResponse
+	36, // [36:44] is the sub-list for method output_type
+	28, // [28:36] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_domain_proto_init() }
@@ -1545,13 +1955,14 @@ func file_concord_core_v1_domain_proto_init() {
 		return
 	}
 	file_concord_core_v1_common_proto_init()
+	file_concord_core_v1_domain_proto_msgTypes[13].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_domain_proto_rawDesc), len(file_concord_core_v1_domain_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   16,
+			NumEnums:      6,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

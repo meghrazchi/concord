@@ -26,7 +26,7 @@ swaks --server smtp.concord.example --port 465 --tlsc \
 
 ## 2. What the server does with a message
 
-1. Authenticates the key through the core (cached for 60 s; revocation is pushed immediately).
+1. Authenticates the key through the core (each core replica caches a success for 30 s; a revocation is pushed to every replica over NATS, and a replica that lost its subscription serves a cached key for 5 s at most).
 2. Checks that `MAIL FROM` **and** the `From:` header are on a verified domain of the key's organization (and match `allowed_from` if set).
 3. Streams `DATA` to the core without buffering the whole message in memory. Bare `LF` or `CR` line endings are rejected (SMTP smuggling defence).
 4. The core removes caller-supplied `DKIM-Signature`, `Received`, `Return-Path`, and `Authentication-Results` headers, adds `Message-ID` and `Date` if missing, scans attachments, applies the policy gates, and queues the message.
@@ -76,7 +76,7 @@ Your client must queue and retry on `4xx`. Most libraries and MTAs do.
 
 ## 6. Mailbox users (IMAP clients and webmail)
 
-A mailbox user's mail client submits to the same host and ports with the mailbox address and an app password. Webmail sends through Stalwart, which relays to `concord-smtp:2525` ([§9](#9-mailbox-relay-port-2525)). Both paths run the same policy; the `From:` address must be the mailbox or an alias the user may send as.
+A mailbox user's mail client submits to the same host and ports with the mailbox address and an app password. Webmail sends through Stalwart (JMAP `EmailSubmission` by way of the [JMAP proxy](./INBOX.md#the-jmap-proxy)), which relays to `concord-smtp:2525` ([§9](#9-mailbox-relay-port-2525)). Both paths run the same policy; the `From:` address must be the mailbox or an alias the user may send as.
 
 App passwords are created with `POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` ([INBOX.md §3](./INBOX.md#app-passwords)). `concord-smtp` recognizes the login by the `@` in the AUTH user name, checks the password shape locally (36 characters, `a-z` and `2-7`) and asks the core, which verifies the Argon2id hash. It has the scope `send:tx` only, and the core accepts it for SMTP submission only (the principal kind is `mailbox`; any other API answers `401`). A wrong or revoked password gives the same `535 5.7.8` as a wrong key and counts toward the lockout. The core refuses a message whose header or envelope `From:` is neither the mailbox nor an alias of the same organization targeting it (`550 5.7.1`, reason `UNAUTHORIZED_SCOPE`). The mailbox's connection slot is the app password, so each device has its own.
 
@@ -143,6 +143,6 @@ The relay reuses the session limits of the public ports: message size, recipient
 
 The reply codes are those of §4.
 
-**Cluster.** The `concord-smtp` chart (`relay.enabled`) serves the relay on its own `ClusterIP` Service, never on the public load balancer Service, and its NetworkPolicy allows only the peers in `relay.allowedFrom` (the Stalwart pods or mail nodes). The certificate comes from cert-manager, the client CA is the internal CA, and the token from OpenBao (`concord/shared/service-tokens`, key `relay`).
+**Cluster.** The `concord-smtp` chart (`relay.enabled`) serves the relay on its own `ClusterIP` Service, never on the public load balancer Service, and its NetworkPolicy allows only the peers in `relay.allowedFrom` (the Stalwart pods or mail nodes). The certificate comes from cert-manager, the client CA is the internal CA, and the token from OpenBao (`concord/shared/service-tokens`, key `relay`). The Stalwart chart's client certificate (cert-manager, internal CA, SPIFFE ID in the URI SAN) is presented by a TLS proxy beside Stalwart, because Stalwart 0.11 has no client certificate for a relay host ([INBOX.md](./INBOX.md#stalwart-in-the-cluster)); the app-of-apps derives `relay.allowedClients`, `relay.allowedFrom` and the certificate's identity from one setting (`mail.trustDomain`) whenever Stalwart is enabled.
 
 **Observability.** `concord_smtp_relay_connections_total{outcome}` counts TLS handshakes (`accepted`, `no_certificate`, `untrusted_certificate`, `identity_not_allowed`) and `concord_smtp_relay_messages_total{outcome}` the relayed messages (`accepted`, `deferred` for 4xx, `rejected`). Neither carries an identity, address or organization. Relayed mail is not counted in `concord_smtp_messages_total`, which stays the signal of public submission. Alerts: `ConcordSMTPRelayClientsRefused`, `ConcordSMTPRelayMessagesFailing` ([runbook](./runbooks/smtp-submission.md)).

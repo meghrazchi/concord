@@ -23,10 +23,13 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [ip-warmup.md](./ip-warmup.md) | P3/P2 | Adding an egress IP, a stalled warmup, sends waiting on warmup caps |
 | [core-degraded.md](./core-degraded.md) | P1 | Mail Core availability or latency SLO burn |
 | [delivery-queue.md](./delivery-queue.md) | P1/P2 | Core errors from the worker, outbox give-ups, dead letters, slow handoff |
+| [credential-invalidation.md](./credential-invalidation.md) | P2 | A core replica is not receiving credential or OAuth token cache invalidations, or revocations cannot be published |
+| [workload-identity.md](./workload-identity.md) | P2 | The Mail Core refuses calls by workload identity (no or invalid token, caller not on the allow-list) or cannot read the cluster signing keys |
 | [webhook-dispatch.md](./webhook-dispatch.md) | P2/P3 | Webhook deliveries failing inside Concord |
 | [smtp-submission.md](./smtp-submission.md) | P1/P3 | SMTP submission 4xx, failing probe, AUTH spikes, connection caps, rejected PROXY headers |
 | [mcp-degraded.md](./mcp-degraded.md) | P2 | Tool calls failing server-side, failing MCP probe |
 | [dkim-rotation.md](./dkim-rotation.md) | P2/P3 | DKIM key rotation failing |
+| [delegated-dkim.md](./delegated-dkim.md) | P2 | Publishing delegated DKIM keys to the platform `_dk` zone failing |
 | [background-jobs.md](./background-jobs.md) | P2/P3 | Reputation, body purge or usage metering jobs failing |
 | [feedback-reports.md](./feedback-reports.md) | P3 | DMARC and TLS-RPT reports dropped |
 | [unsubscribe-failing.md](./unsubscribe-failing.md) | P2 | One-click unsubscribe failing |
@@ -39,12 +42,18 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [nats-quorum.md](./nats-quorum.md) | P2 | JetStream quorum loss, outbox fallback active |
 | [valkey-failover.md](./valkey-failover.md) | P2 | Failover, memory pressure, limiter in fallback mode |
 | [kumomta-queue.md](./kumomta-queue.md) | P1/P2 | Queue growth, ISP deferrals, spool disk, node drain |
-| [stalwart-mx.md](./stalwart-mx.md) | P1 | Inbound rejections, IMAP outage, shard recovery |
-| [inbox-reconcile.md](./inbox-reconcile.md) | P2/P3 | concord-inbox reconciler stalled, failing, or holding back deletes |
+| [stalwart-mx.md](./stalwart-mx.md) | P1 | Inbound rejections, a mail node down, IMAP outage, restore, ARC key |
+| [stalwart-queue.md](./stalwart-queue.md) | P2/P3 | Stalwart queue backlog, relay to `concord-smtp` failing |
+| [stalwart-store.md](./stalwart-store.md) | P1/P2/P3 | Stalwart PostgreSQL or blob store errors, corruption, cache volume full |
+| [stalwart-backup.md](./stalwart-backup.md) | P2/P3 | Stalwart database or blob backup stale, failing, or not restore-tested |
+| [inbox-reconcile.md](./inbox-reconcile.md) | P2/P3 | concord-inbox reconciler stalled, failing, or holding back deletes; purged-organization cleanup stalled or failing |
 | [inbox-hook.md](./inbox-hook.md) | P2/P3 | Inbound MTA hook deferring mail, route deliveries failing, reports retrying |
+| [webmail-proxy.md](./webmail-proxy.md) | P2/P3 | Webmail JMAP proxy failing against Stalwart or the core, requests for other accounts |
 | [clamav-down.md](./clamav-down.md) | P2 | Scanner pool unhealthy, stale signatures |
 | [dns-drift.md](./dns-drift.md) | P1/P2 | Platform record drift, mass domain degradation, DNSSEC/DANE failure |
 | [cert-expiry.md](./cert-expiry.md) | P2 | Renewal failure, TLSA mismatch |
+| [edge-certificates.md](./edge-certificates.md) | P2/P3 | Per-domain customer certificates: renewal expiring, orders failing, ACME rate limit, handshake errors |
+| [keys-transit.md](./keys-transit.md) | P1/P2 | OpenBao Transit (the key encryption key) down, sealed or refusing the core |
 | [key-compromise.md](./key-compromise.md) | P1 | DKIM key, KEK, API key, or CI credential compromise |
 | [region-loss.md](./region-loss.md) | P1 | Primary region unavailable |
 | [deploy-rollback.md](./deploy-rollback.md) | P1/P2 | Failed canary, bad migration |

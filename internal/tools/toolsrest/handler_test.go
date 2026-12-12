@@ -19,8 +19,9 @@ import (
 )
 
 type env struct {
-	fake *toolstest.Core
-	url  string
+	fake   *toolstest.Core
+	url    string
+	client *http.Client // the test server's own client, never the default
 }
 
 func newEnv(t *testing.T, configure func(*toolstest.Core), cfg toolsrest.Config) *env {
@@ -31,7 +32,7 @@ func newEnv(t *testing.T, configure func(*toolstest.Core), cfg toolsrest.Config)
 		configure(fake)
 	}
 	coreSrv := fake.Serve(t)
-	core := tools.NewCore(http.DefaultClient, coreSrv.URL)
+	core := tools.NewCore(coreSrv.Client(), coreSrv.URL)
 	reg, err := tools.NewDefaultRegistry(core)
 	require.NoError(t, err)
 	inv := tools.NewInvoker(reg, core.Audit, tools.InvokerOptions{})
@@ -41,7 +42,7 @@ func newEnv(t *testing.T, configure func(*toolstest.Core), cfg toolsrest.Config)
 	mux.Handle("/v1/tools/", h)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{fake: fake, url: srv.URL}
+	return &env{fake: fake, url: srv.URL, client: srv.Client()}
 }
 
 type response struct {
@@ -51,7 +52,7 @@ type response struct {
 	raw    []byte
 }
 
-func send(t *testing.T, method, url, key, ctype, body string, hdr ...string) response {
+func send(t *testing.T, client *http.Client, method, url, key, ctype, body string, hdr ...string) response {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 	require.NoError(t, err)
@@ -64,7 +65,7 @@ func send(t *testing.T, method, url, key, ctype, body string, hdr ...string) res
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
@@ -84,12 +85,12 @@ func TestListTools(t *testing.T) {
 		names  []string
 		field  string
 	}{
-		{"", []string{"domains_get_dns_plan", "domains_verify_dns"}, "name"},
-		{"anthropic", []string{"domains_get_dns_plan", "domains_verify_dns"}, "name"},
-		{"jsonschema", []string{"domains.get_dns_plan", "domains.verify_dns"}, "name"},
+		{"", []string{"domains_get", "domains_get_dns_plan", "domains_verify_dns"}, "name"},
+		{"anthropic", []string{"domains_get", "domains_get_dns_plan", "domains_verify_dns"}, "name"},
+		{"jsonschema", []string{"domains.get", "domains.get_dns_plan", "domains.verify_dns"}, "name"},
 	}
 	for _, tc := range cases {
-		r := send(t, http.MethodGet, env.url+"/v1/tools?format="+tc.format, dnsKey, "", "")
+		r := send(t, env.client, http.MethodGet, env.url+"/v1/tools?format="+tc.format, dnsKey, "", "")
 		require.Equal(t, http.StatusOK, r.status, string(r.raw))
 		assert.Equal(t, "application/json", r.header.Get("Content-Type"))
 		assert.Equal(t, "no-store", r.header.Get("Cache-Control"))
@@ -103,18 +104,18 @@ func TestListTools(t *testing.T) {
 		assert.Equal(t, tc.names, names, tc.format)
 	}
 
-	resp := send(t, http.MethodGet, env.url+"/v1/tools?format=openai", dnsKey, "", "")
+	resp := send(t, env.client, http.MethodGet, env.url+"/v1/tools?format=openai", dnsKey, "", "")
 	var list []map[string]any
 	require.NoError(t, json.Unmarshal(resp.raw, &list))
-	require.Len(t, list, 2)
-	assert.Equal(t, "domains_get_dns_plan", list[0]["function"].(map[string]any)["name"])
+	require.Len(t, list, 3)
+	assert.Equal(t, "domains_get", list[0]["function"].(map[string]any)["name"])
 
-	resp = send(t, http.MethodGet, env.url+"/v1/tools?format=xml", dnsKey, "", "")
+	resp = send(t, env.client, http.MethodGet, env.url+"/v1/tools?format=xml", dnsKey, "", "")
 	assert.Equal(t, http.StatusBadRequest, resp.status)
 	assert.Equal(t, "format", resp.body["field"])
 	assert.Equal(t, "application/problem+json", resp.header.Get("Content-Type"))
 
-	resp = send(t, http.MethodGet, env.url+"/v1/tools", "", "", "", "X-Request-Id", "my-req-1")
+	resp = send(t, env.client, http.MethodGet, env.url+"/v1/tools", "", "", "", "X-Request-Id", "my-req-1")
 	assert.Equal(t, http.StatusUnauthorized, resp.status)
 	assert.Equal(t, "UNAUTHENTICATED", resp.body["reason"])
 	assert.Equal(t, "https://docs.concord.example/errors/unauthenticated", resp.body["type"])
@@ -122,12 +123,12 @@ func TestListTools(t *testing.T) {
 	assert.Equal(t, "my-req-1", resp.header.Get("X-Request-Id"))
 
 	// A request ID that is not a plain token is replaced, never echoed.
-	resp = send(t, http.MethodGet, env.url+"/v1/tools", "", "", "", "X-Request-Id", "bad id <script>")
+	resp = send(t, env.client, http.MethodGet, env.url+"/v1/tools", "", "", "", "X-Request-Id", "bad id <script>")
 	rid, _ := resp.body["request_id"].(string)
 	assert.Regexp(t, `^req_[0-9a-f]{32}$`, rid)
 	assert.NotContains(t, string(resp.raw), "script")
 
-	resp = send(t, http.MethodDelete, env.url+"/v1/tools", dnsKey, "", "")
+	resp = send(t, env.client, http.MethodDelete, env.url+"/v1/tools", dnsKey, "", "")
 	assert.Equal(t, http.StatusMethodNotAllowed, resp.status)
 	assert.Equal(t, "GET", resp.header.Get("Allow"))
 }
@@ -138,28 +139,28 @@ func TestInvoke(t *testing.T) {
 	key := env.fake.AddKey(t, authn.KindLive, toolstest.AllToolScopes...)
 	const contentTypeJSON = "application/json"
 
-	resp := send(t, http.MethodPost, env.url+"/v1/tools/domains.verify_dns:invoke", key, contentTypeJSON, `{"input":{"domain":"example.org"}}`)
+	resp := send(t, env.client, http.MethodPost, env.url+"/v1/tools/domains.verify_dns:invoke", key, contentTypeJSON, `{"input":{"domain":"example.org"}}`)
 	require.Equal(t, http.StatusOK, resp.status, string(resp.raw))
 	assert.Equal(t, false, resp.body["is_error"])
 	assert.Equal(t, "dom_b", resp.body["content"].(map[string]any)["domain"].(map[string]any)["id"])
 
-	resp = send(t, http.MethodPost, env.url+"/v1/tools/suppressions_check:invoke", key, "application/json; charset=utf-8", `{"input":{"email":"gone@example.net"}}`)
+	resp = send(t, env.client, http.MethodPost, env.url+"/v1/tools/suppressions_check:invoke", key, "application/json; charset=utf-8", `{"input":{"email":"gone@example.net"}}`)
 	require.Equal(t, http.StatusOK, resp.status)
 	assert.Equal(t, true, resp.body["content"].(map[string]any)["suppressed"])
 
 	send1 := `{"input":{"from":"app@example.com","to":["a@example.net"],"subject":"s","text":"t","idempotency_key":"k"}}`
-	resp = send(t, http.MethodPost, env.url+"/v1/tools/send.transactional:invoke", key, contentTypeJSON, send1)
+	resp = send(t, env.client, http.MethodPost, env.url+"/v1/tools/send.transactional:invoke", key, contentTypeJSON, send1)
 	require.Equal(t, false, resp.body["is_error"], string(resp.raw))
 	send2 := strings.Replace(send1, `"k"`, `"k2"`, 1)
-	resp = send(t, http.MethodPost, env.url+"/v1/tools/send.transactional:invoke", key, contentTypeJSON, send2)
+	resp = send(t, env.client, http.MethodPost, env.url+"/v1/tools/send.transactional:invoke", key, contentTypeJSON, send2)
 	require.Equal(t, http.StatusOK, resp.status)
 	assert.Equal(t, true, resp.body["is_error"])
-	assert.Equal(t, "RATE_LIMITED", resp.body["reason"])
+	assert.Equal(t, "QUOTA_EXCEEDED", resp.body["reason"])
 	assert.InDelta(t, 3600, resp.body["retry_after"], 0)
 	assert.Equal(t, "3600", resp.header.Get("Retry-After"))
 	assert.Equal(t, resp.body["fix"], resp.body["content"])
 
-	resp = send(t, http.MethodPost, env.url+"/v1/tools/suppressions.check:invoke", key, contentTypeJSON, `{"input":null}`)
+	resp = send(t, env.client, http.MethodPost, env.url+"/v1/tools/suppressions.check:invoke", key, contentTypeJSON, `{"input":null}`)
 	assert.Equal(t, "INVALID_ARGUMENT", resp.body["reason"], "required email missing")
 
 	audits := env.fake.Audits()
@@ -193,7 +194,7 @@ func TestInvokeTransportErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r := send(t, tc.method, env.url+tc.path, tc.key, tc.ctype, tc.body)
+			r := send(t, env.client, tc.method, env.url+tc.path, tc.key, tc.ctype, tc.body)
 			assert.Equal(t, tc.status, r.status, string(r.raw))
 			assert.Equal(t, tc.reason, r.body["reason"])
 			assert.InDelta(t, tc.status, r.body["status"], 0)
@@ -204,7 +205,7 @@ func TestInvokeTransportErrors(t *testing.T) {
 func TestAuthUnavailable(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, func(c *toolstest.Core) { c.AuthErr = reason.Errorf(reason.Unavailable, "") }, toolsrest.Config{})
-	r := send(t, http.MethodGet, e.url+"/v1/tools", toolstest.NewKey(t, authn.KindLive), "", "")
+	r := send(t, e.client, http.MethodGet, e.url+"/v1/tools", toolstest.NewKey(t, authn.KindLive), "", "")
 	assert.Equal(t, http.StatusServiceUnavailable, r.status)
 	assert.Equal(t, "1", r.header.Get("Retry-After"))
 	assert.Equal(t, "UNAVAILABLE", r.body["reason"])

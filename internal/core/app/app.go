@@ -9,7 +9,7 @@
 //	CONCORD_RATELIMIT_DRIVER  memory (default) | valkey
 //	CONCORD_DISPATCH_DRIVER   unset (disabled) | inline | nats
 //	CONCORD_TRANSPORT_DRIVER  smtp (default) | kumomta (the core's next hop with inline or nats dispatch)
-//	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | openbao (not yet available)
+//	CONCORD_KEYS_DRIVER       unset (disabled) | memory | local | transit (OpenBao Transit; required in prod)
 //	CONCORD_BLOB_DRIVER       memory (default) | postgres | s3
 //	CONCORD_RESOLVER_DRIVER   system (default) | static
 //	CONCORD_SCAN_DRIVER       noop (default) | clamd
@@ -44,6 +44,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgxpool"
+	natsgo "github.com/nats-io/nats.go"
 	"go.opentelemetry.io/otel/metric"
 
 	blobmemory "github.com/meghrazchi/concord/internal/core/blob/memory"
@@ -51,8 +52,11 @@ import (
 	blobs3 "github.com/meghrazchi/concord/internal/core/blob/s3"
 	dispatchnats "github.com/meghrazchi/concord/internal/core/dispatch/nats"
 	"github.com/meghrazchi/concord/internal/core/domain"
+	invmemory "github.com/meghrazchi/concord/internal/core/invalidation/memory"
+	invnats "github.com/meghrazchi/concord/internal/core/invalidation/nats"
 	keyslocal "github.com/meghrazchi/concord/internal/core/keys/local"
 	keysmemory "github.com/meghrazchi/concord/internal/core/keys/memory"
+	keystransit "github.com/meghrazchi/concord/internal/core/keys/transit"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/outbox"
 	"github.com/meghrazchi/concord/internal/core/ports"
@@ -60,6 +64,7 @@ import (
 	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
 	repmemory "github.com/meghrazchi/concord/internal/core/repstore/memory"
 	repvalkey "github.com/meghrazchi/concord/internal/core/repstore/valkey"
+	"github.com/meghrazchi/concord/internal/core/resolver/authoritative"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
 	"github.com/meghrazchi/concord/internal/core/retention"
@@ -84,14 +89,15 @@ const ServiceName = "concord-core"
 // Known driver names. Names listed here but not handled by a build function
 // are reserved for drivers that are planned but not implemented yet.
 var (
-	storeDrivers     = []string{memory.Name, storepg.Name}
-	rateLimitDrivers = []string{ratememory.Name, ratevalkey.Name}
-	dispatchDrivers  = []string{dispatchInline, dispatchnats.Name}
-	keysDrivers      = []string{keysmemory.Name, keyslocal.Name, "openbao"}
-	resolverDrivers  = []string{resolverSystem, resolverStatic}
-	scanDrivers      = []string{scanNoop, scanClamd}
-	blobDrivers      = []string{blobmemory.Name, blobpg.Name, blobs3.Name}
-	transportDrivers = []string{transportSMTP, kumomta.Name}
+	storeDrivers        = []string{memory.Name, storepg.Name}
+	rateLimitDrivers    = []string{ratememory.Name, ratevalkey.Name}
+	dispatchDrivers     = []string{dispatchInline, dispatchnats.Name}
+	invalidationDrivers = []string{invmemory.Name, invnats.Name}
+	keysDrivers         = []string{keysmemory.Name, keyslocal.Name, keystransit.Name}
+	resolverDrivers     = []string{resolverSystem, resolverStatic}
+	scanDrivers         = []string{scanNoop, scanClamd}
+	blobDrivers         = []string{blobmemory.Name, blobpg.Name, blobs3.Name}
+	transportDrivers    = []string{transportSMTP, kumomta.Name}
 )
 
 // Driver names defined by this package (the drivers have no Name constant).
@@ -100,8 +106,11 @@ const (
 	transportSMTP  = "smtp"
 	resolverSystem = "system"
 	resolverStatic = "static"
-	scanNoop       = "noop"
-	scanClamd      = "clamd"
+	// DNS verification modes (CONCORD_DNS_VERIFY_MODE).
+	dnsVerifyRecursive     = "recursive"
+	dnsVerifyAuthoritative = "authoritative"
+	scanNoop               = "noop"
+	scanClamd              = "clamd"
 )
 
 // Config is the Mail Core configuration.
@@ -112,6 +121,10 @@ type Config struct {
 	StoreDriver string `env:"STORE_DRIVER" envDefault:"memory"`
 	// RateLimitDriver selects the RateLimiter (CONCORD_RATELIMIT_DRIVER).
 	RateLimitDriver string `env:"RATELIMIT_DRIVER" envDefault:"memory"`
+	// InvalidationDriver selects the CredentialInvalidationBus
+	// (CONCORD_INVALIDATION_DRIVER): memory reaches this process only, nats
+	// reaches every core replica (needs CONCORD_NATS_URL; required in prod).
+	InvalidationDriver string `env:"INVALIDATION_DRIVER" envDefault:"memory"`
 	// DispatchDriver selects the Dispatcher (CONCORD_DISPATCH_DRIVER); empty
 	// disables dispatch.
 	DispatchDriver string `env:"DISPATCH_DRIVER"`
@@ -128,6 +141,13 @@ type Config struct {
 	// ResolverServer is an optional host:port of the recursive resolver
 	// (CONCORD_RESOLVER_SERVER), for example a local Unbound.
 	ResolverServer string `env:"RESOLVER_SERVER"`
+	// DNSVerifyMode selects where DNS verification and drift checks look
+	// records up (CONCORD_DNS_VERIFY_MODE): recursive asks the configured
+	// resolver (cached answers; the only mode without public DNS, such as
+	// compose), authoritative asks the zone's own nameservers and compares
+	// them (docs/DNS.md "Authoritative verification"). Needs
+	// CONCORD_RESOLVER_DRIVER=system.
+	DNSVerifyMode string `env:"DNS_VERIFY_MODE" envDefault:"recursive"`
 	// ScanDriver selects the malware Scanner (CONCORD_SCAN_DRIVER).
 	ScanDriver string `env:"SCAN_DRIVER" envDefault:"noop"`
 	// ClamdAddr is the clamd address for CONCORD_SCAN_DRIVER=clamd
@@ -137,6 +157,11 @@ type Config struct {
 	// (CONCORD_KEYS_LOCAL_KEKS, "id:base64key,..." with the current key
 	// first). Never logged.
 	KeysLocalKEKs string `env:"KEYS_LOCAL_KEKS"`
+	// KeysTransitEnv holds the variables of CONCORD_KEYS_DRIVER=transit.
+	KeysTransitEnv
+	// WorkloadEnv holds the variables of the workload identity check
+	// (CONCORD_WORKLOAD_*).
+	WorkloadEnv
 
 	// TransportDriver selects the core's next hop (inline or nats dispatch)
 	// (CONCORD_TRANSPORT_DRIVER): smtp relays to CONCORD_RELAY_ADDR, kumomta
@@ -261,6 +286,28 @@ type Config struct {
 	// host (CONCORD_UNSUBSCRIBE_BASE_URL, for example
 	// https://unsub.concord.example; https required when CONCORD_ENV=prod).
 	UnsubscribeBaseURL string `env:"UNSUBSCRIBE_BASE_URL"`
+	// TrackingSecrets is the keyring of the click and open tracking tokens
+	// (CONCORD_TRACKING_SECRETS, comma-separated, each at least 32 bytes,
+	// the sealing secret first). With CONCORD_DNS_TRACKING_HOST it turns
+	// tracking on for the platform: domains can opt in, and the core rewrites
+	// the HTML of tracked messages at delivery. Empty offers no tracking.
+	TrackingSecrets string `env:"TRACKING_SECRETS"`
+	// TrackingTokenTTL is how long the links and pixels of a message work
+	// (CONCORD_TRACKING_TOKEN_TTL); 0 uses the default (8760h, one year).
+	TrackingTokenTTL time.Duration `env:"TRACKING_TOKEN_TTL"`
+	// DNSTrackingHost is the target of the optional links.<domain> CNAME
+	// (CONCORD_DNS_TRACKING_HOST, for example track.concord.example), the
+	// edge host that serves /c/{token} and /o/{token}. Empty offers no
+	// tracking.
+	DNSTrackingHost string `env:"DNS_TRACKING_HOST"`
+	// EdgeCertificates turns on automated per-customer-domain TLS
+	// certificates (CONCORD_EDGE_CERTIFICATES, docs/OPERATIONS.md "Edge
+	// certificates"): the edge obtains and renews a certificate for each
+	// verified mta-sts., links., autoconfig. and autodiscover. host of a
+	// customer domain and serves it, and the core owns the tracking
+	// certificate readiness. It needs CONCORD_EDGE_TOKEN and envelope
+	// encryption (the key manager seals the private keys).
+	EdgeCertificates bool `env:"EDGE_CERTIFICATES"`
 	// MTASTSEnforceAfter is how long after verification a domain's MTA-STS
 	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); 0 uses
 	// the default (336h).
@@ -299,6 +346,8 @@ type Config struct {
 	FeedbackEnv
 	// InboxEnv holds the inbox settings.
 	InboxEnv
+	// OrganizationEnv holds the organization life cycle settings.
+	OrganizationEnv
 	// ContentEnv holds the content lint and spam score settings.
 	ContentEnv
 
@@ -316,6 +365,22 @@ type Config struct {
 	// also needs CONCORD_KEYS_DRIVER (credentials are sealed). The core then
 	// calls the providers' APIs over HTTPS (egress).
 	DNSProviders string `env:"DNS_PROVIDERS" envDefault:"cloudflare,hetzner"`
+	// DNSDKIMZone turns on CNAME-delegated DKIM (CONCORD_DNS_DKIM_ZONE, for
+	// example _dk.concord.example): new domains publish CNAMEs into it, and
+	// the core publishes and rotates their keys there. The zone must be
+	// hosted at one of CONCORD_DNS_PROVIDERS, and DNSControl must not manage
+	// it (deploy/dns). Empty keeps every domain on direct TXT keys.
+	DNSDKIMZone string `env:"DNS_DKIM_ZONE"`
+	// DNSDKIMProvider is the provider driver that hosts the platform zone
+	// (CONCORD_DNS_DKIM_PROVIDER, one of CONCORD_DNS_PROVIDERS).
+	DNSDKIMProvider string `env:"DNS_DKIM_PROVIDER"`
+	// DNSDKIMProviderZone is the provider zone that holds DNSDKIMZone
+	// (CONCORD_DNS_DKIM_PROVIDER_ZONE); empty uses the registrable domain.
+	DNSDKIMProviderZone string `env:"DNS_DKIM_PROVIDER_ZONE"`
+	// DNSDKIMCredentials are the provider credentials of the platform zone,
+	// a JSON object like {"api_token":"..."} (CONCORD_DNS_DKIM_CREDENTIALS,
+	// a secret, never logged). Write access to the one zone only.
+	DNSDKIMCredentials string `env:"DNS_DKIM_CREDENTIALS"`
 	// DNSProviderTimeout bounds one request's DNS provider calls
 	// (CONCORD_DNS_PROVIDER_TIMEOUT, 1s-25s, default 20s).
 	DNSProviderTimeout time.Duration `env:"DNS_PROVIDER_TIMEOUT" envDefault:"20s"`
@@ -466,6 +531,91 @@ type S3Env struct {
 	// S3MaxAttempts bounds the attempts of one request
 	// (CONCORD_S3_MAX_ATTEMPTS, 1 to 10).
 	S3MaxAttempts int `env:"S3_MAX_ATTEMPTS" envDefault:"3"`
+}
+
+// KeysTransitEnv holds the variables of CONCORD_KEYS_DRIVER=transit, the
+// OpenBao Transit key encryption key (docs/OPERATIONS.md "Key encryption
+// keys"). With this driver CONCORD_KEYS_LOCAL_KEKS is optional: set, it is
+// the read-only keyring that opens ciphertexts sealed by the local driver.
+type KeysTransitEnv struct {
+	// KeysTransitAddr is OpenBao's base URL (CONCORD_KEYS_TRANSIT_ADDR);
+	// https is required when CONCORD_ENV=prod.
+	KeysTransitAddr string `env:"KEYS_TRANSIT_ADDR"`
+	// KeysTransitMount is the Transit engine's mount (CONCORD_KEYS_TRANSIT_MOUNT).
+	KeysTransitMount string `env:"KEYS_TRANSIT_MOUNT" envDefault:"transit"`
+	// KeysTransitKeyName is the Transit key that wraps data keys
+	// (CONCORD_KEYS_TRANSIT_KEY_NAME).
+	KeysTransitKeyName string `env:"KEYS_TRANSIT_KEY_NAME"`
+	// KeysTransitAuthRole is the Kubernetes auth role to log in as
+	// (CONCORD_KEYS_TRANSIT_AUTH_ROLE).
+	KeysTransitAuthRole string `env:"KEYS_TRANSIT_AUTH_ROLE"`
+	// KeysTransitAuthMount is the Kubernetes auth mount
+	// (CONCORD_KEYS_TRANSIT_AUTH_MOUNT).
+	KeysTransitAuthMount string `env:"KEYS_TRANSIT_AUTH_MOUNT" envDefault:"kubernetes"`
+	// KeysTransitJWTPath is the service account token file
+	// (CONCORD_KEYS_TRANSIT_JWT_PATH).
+	KeysTransitJWTPath string `env:"KEYS_TRANSIT_JWT_PATH" envDefault:"/var/run/secrets/kubernetes.io/serviceaccount/token"`
+	// KeysTransitCAFile adds a PEM bundle to the trusted roots
+	// (CONCORD_KEYS_TRANSIT_CA_FILE).
+	KeysTransitCAFile string `env:"KEYS_TRANSIT_CA_FILE"`
+	// KeysTransitToken is a static OpenBao token for development and tests
+	// (CONCORD_KEYS_TRANSIT_TOKEN); refused when CONCORD_ENV=prod. Never logged.
+	KeysTransitToken string `env:"KEYS_TRANSIT_TOKEN"`
+	// KeysTransitTimeout bounds one request to OpenBao
+	// (CONCORD_KEYS_TRANSIT_TIMEOUT).
+	KeysTransitTimeout time.Duration `env:"KEYS_TRANSIT_TIMEOUT" envDefault:"5s"`
+	// KeysTransitMaxAttempts bounds the attempts of one request
+	// (CONCORD_KEYS_TRANSIT_MAX_ATTEMPTS, 1 to 10).
+	KeysTransitMaxAttempts int `env:"KEYS_TRANSIT_MAX_ATTEMPTS" envDefault:"3"`
+}
+
+// transitConfig is the configuration of the transit keys driver. legacy opens
+// ciphertexts of the local driver while migrating.
+func (c *KeysTransitEnv) transitConfig(legacy ports.KeyManager) keystransit.Config {
+	return keystransit.Config{
+		Address: c.KeysTransitAddr, Mount: c.KeysTransitMount, KeyName: c.KeysTransitKeyName,
+		AuthRole: c.KeysTransitAuthRole, AuthMount: c.KeysTransitAuthMount, JWTPath: c.KeysTransitJWTPath,
+		StaticToken: c.KeysTransitToken, CAFile: c.KeysTransitCAFile,
+		Timeout: c.KeysTransitTimeout, MaxAttempts: c.KeysTransitMaxAttempts, Legacy: legacy,
+	}
+}
+
+// validateKeys checks the key manager's variables and the production rule:
+// the local keyring keeps key encryption keys in configuration, so prod
+// requires the transit driver (docs/THREAT_MODEL.md).
+func (c *Config) validateKeys() []error {
+	var errs []error
+	switch c.KeysDriver {
+	case keyslocal.Name:
+		if strings.TrimSpace(c.KeysLocalKEKs) == "" {
+			errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is required when CONCORD_KEYS_DRIVER=local"))
+		}
+		if c.Env == config.EnvProd {
+			errs = append(errs, config.Invalid("KEYS_DRIVER", "local is not allowed when CONCORD_ENV=prod (key encryption keys must stay in OpenBao: use transit)"))
+		}
+	case keystransit.Name:
+		errs = append(errs, c.validateTransit()...)
+	}
+	return errs
+}
+
+func (c *Config) validateTransit() []error {
+	var errs []error
+	if c.KeysTransitToken != "" && c.Env == config.EnvProd {
+		errs = append(errs, config.Invalid("KEYS_TRANSIT_TOKEN", "is not allowed when CONCORD_ENV=prod (log in with the Kubernetes auth role)"))
+	}
+	if c.Env == config.EnvProd && !strings.HasPrefix(strings.ToLower(c.KeysTransitAddr), "https://") {
+		errs = append(errs, config.Invalid("KEYS_TRANSIT_ADDR", "must use https when CONCORD_ENV=prod"))
+	}
+	if err := c.transitConfig(nil).Validate(); err != nil {
+		errs = append(errs, config.Invalid("KEYS_TRANSIT_*", strings.TrimPrefix(err.Error(), keystransit.ErrConfig.Error()+": ")))
+	}
+	if strings.TrimSpace(c.KeysLocalKEKs) != "" {
+		if _, err := keyslocal.ParseKeyring(c.KeysLocalKEKs); err != nil {
+			errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is not a valid keyring (the legacy keyring of the transit driver)"))
+		}
+	}
+	return errs
 }
 
 // s3Config is the configuration of the s3 blob driver.
@@ -714,6 +864,7 @@ func (c *Config) Validate() error {
 		{"STORE_DRIVER", c.StoreDriver, storeDrivers, false, ""},
 		{"RATELIMIT_DRIVER", c.RateLimitDriver, rateLimitDrivers, false, " (limits would be per instance)"},
 		{"DISPATCH_DRIVER", c.DispatchDriver, dispatchDrivers, true, ""},
+		{"INVALIDATION_DRIVER", c.InvalidationDriver, invalidationDrivers, true, ""},
 		{"KEYS_DRIVER", c.KeysDriver, keysDrivers, true, " (keys are lost on restart)"},
 		{"BLOB_DRIVER", c.BlobDriver, blobDrivers, false, " (content is lost on restart)"},
 		{"RESOLVER_DRIVER", c.ResolverDriver, resolverDrivers, false, ""},
@@ -735,6 +886,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, config.Invalid(check.variable, "memory is not allowed when CONCORD_ENV=prod"+check.prodReason))
 		}
 	}
+	errs = append(errs, c.validateInvalidation()...)
 	errs = append(errs, c.validateDatabase()...)
 	errs = append(errs, c.validateValkey()...)
 	errs = append(errs, c.validateS3()...)
@@ -745,13 +897,27 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateBodyPurge()...)
 	errs = append(errs, c.validateRotation()...)
 	errs = append(errs, c.validateDNSProviders()...)
+	errs = append(errs, c.validateDKIMZone()...)
 	errs = append(errs, c.validateEdge()...)
+	errs = append(errs, c.validateTracking()...)
 	errs = append(errs, c.validateReputation()...)
 	errs = append(errs, c.validateContent()...)
 	errs = append(errs, c.validateOAuth()...)
 	errs = append(errs, c.validateFeedback()...)
 	errs = append(errs, c.validateInbox()...)
+	errs = append(errs, c.validateOrganization()...)
 	return errors.Join(errs...)
+}
+
+// validateDNSVerifyMode checks CONCORD_DNS_VERIFY_MODE (empty is recursive).
+func (c *Config) validateDNSVerifyMode() []error {
+	switch {
+	case c.DNSVerifyMode != "" && c.DNSVerifyMode != dnsVerifyRecursive && c.DNSVerifyMode != dnsVerifyAuthoritative:
+		return []error{config.Invalid("DNS_VERIFY_MODE", "must be one of: "+dnsVerifyRecursive+", "+dnsVerifyAuthoritative)}
+	case c.DNSVerifyMode == dnsVerifyAuthoritative && c.ResolverDriver == resolverStatic:
+		return []error{config.Invalid("DNS_VERIFY_MODE", "authoritative needs CONCORD_RESOLVER_DRIVER=system")}
+	}
+	return nil
 }
 
 // validateServices checks the variables of the selected drivers and the
@@ -759,13 +925,13 @@ func (c *Config) Validate() error {
 func (c *Config) validateServices() []error {
 	var errs []error
 	prod := c.Env == config.EnvProd
-	if c.KeysDriver == keyslocal.Name && strings.TrimSpace(c.KeysLocalKEKs) == "" {
-		errs = append(errs, config.Invalid("KEYS_LOCAL_KEKS", "is required when CONCORD_KEYS_DRIVER=local"))
-	}
+	errs = append(errs, c.validateKeys()...)
+	errs = append(errs, c.validateWorkloadIdentity()...)
 	if c.ScanDriver == scanClamd && strings.TrimSpace(c.ClamdAddr) == "" {
 		errs = append(errs, config.Invalid("CLAMD_ADDR", "is required when CONCORD_SCAN_DRIVER=clamd"))
 	}
 	errs = append(errs, c.validateDispatch()...)
+	errs = append(errs, c.validateDNSVerifyMode()...)
 	if prod && c.ResolverDriver == resolverStatic {
 		errs = append(errs, config.Invalid("RESOLVER_DRIVER", "static is not allowed when CONCORD_ENV=prod"))
 	}
@@ -828,6 +994,23 @@ func (c *Config) natsStreams() mailq.StreamConfig {
 		Replicas: c.NATSReplicas, Storage: c.NATSStorage, DuplicateWindow: c.NATSDuplicateWindow,
 		TxMaxAge: c.NATSTxMaxAge, MktMaxAge: c.NATSMktMaxAge, MaxBytes: c.NATSMaxBytes,
 	}
+}
+
+// validateInvalidation refuses the in-process bus in production, where a
+// revoked key would keep working on the other replicas until its cache entry
+// expires, and checks the NATS connection of the nats bus (with the nats
+// dispatcher validateNATS already did). Empty means memory.
+func (c *Config) validateInvalidation() []error {
+	if c.Env == config.EnvProd && c.InvalidationDriver != invnats.Name {
+		return []error{config.Invalid("INVALIDATION_DRIVER", "must be nats when CONCORD_ENV=prod (a revoked key would keep working on the other replicas until its cache entry expires)")}
+	}
+	if c.InvalidationDriver != invnats.Name || c.DispatchDriver == dispatchnats.Name {
+		return nil
+	}
+	if err := c.natsConn().Validate(c.Env == config.EnvProd); err != nil {
+		return []error{config.Invalid("NATS_URL", err.Error())}
+	}
+	return nil
 }
 
 // validateNATS checks the CONCORD_NATS_* variables and the worker token.
@@ -961,6 +1144,14 @@ type Drivers struct {
 	RateLimiterPinger ports.Pinger
 	// Dispatcher is nil when dispatch is disabled.
 	Dispatcher ports.Dispatcher
+	// Invalidations carries credential cache invalidations between replicas.
+	Invalidations ports.CredentialInvalidationBus
+	// OAuthInvalidations carries OAuth access token cache invalidations
+	// between replicas, on the same driver as Invalidations.
+	OAuthInvalidations ports.OAuthInvalidationBus
+	// natsConnection is the NATS connection shared by the nats Dispatcher and the
+	// nats invalidation bus; nil until one of them needs it.
+	natsConnection *natsgo.Conn
 	// Keys is nil when envelope encryption is disabled.
 	Keys ports.KeyManager
 	// Blobs stores raw message content.
@@ -1037,13 +1228,13 @@ func buildDrivers(ctx context.Context, cfg Config, logger *slog.Logger, meter me
 	if err := buildRateLimiter(cfg, &drivers); err != nil {
 		return Drivers{}, err
 	}
-	if drivers.Keys, err = buildKeys(cfg.KeysDriver, cfg.KeysLocalKEKs); err != nil {
+	if drivers.Keys, err = buildKeys(cfg, meter); err != nil {
 		return Drivers{}, err
 	}
 	if err := drivers.addBlobs(ctx, cfg, pool, meter); err != nil {
 		return Drivers{}, err
 	}
-	if drivers.Resolver, err = buildResolver(cfg); err != nil {
+	if drivers.Resolver, err = buildResolver(cfg, meter); err != nil {
 		return Drivers{}, err
 	}
 	if drivers.Scanner, err = buildScanner(cfg); err != nil {
@@ -1056,7 +1247,7 @@ func buildDrivers(ctx context.Context, cfg Config, logger *slog.Logger, meter me
 		return Drivers{}, err
 	}
 	// Last, so no later failure leaks the NATS connection.
-	if err := drivers.addDispatch(cfg, logger); err != nil {
+	if err := drivers.addMessaging(cfg, logger); err != nil {
 		return Drivers{}, err
 	}
 	return drivers, nil
@@ -1074,23 +1265,70 @@ func (d *Drivers) addDispatch(cfg Config, logger *slog.Logger) error {
 	return checkPlanned("CONCORD_DISPATCH_DRIVER", cfg.DispatchDriver, dispatchDrivers)
 }
 
-// addNATS connects to NATS (retrying in the background when unreachable)
-// and installs the nats Dispatcher; Close drains the connection before the
-// previous Close runs.
+// addNATS installs the nats Dispatcher over the shared NATS connection.
 func (d *Drivers) addNATS(cfg Config, logger *slog.Logger) error {
-	nc, err := mailq.Connect(cfg.natsConn(), logger)
+	nc, err := d.connectNATS(cfg, logger)
 	if err != nil {
-		return fmt.Errorf("CONCORD_NATS_URL: %w", err)
+		return err
 	}
 	disp, err := dispatchnats.New(nc, dispatchnats.Config{Streams: cfg.natsStreams(), PublishTimeout: cfg.NATSPublishTimeout}, logger)
 	if err != nil {
-		nc.Close()
 		return fmt.Errorf("CONCORD_NATS_*: %w", err)
 	}
 	d.Dispatcher = disp
-	prev := d.Close
-	d.Close = func(ctx context.Context) error { return errors.Join(disp.Close(ctx), prev(ctx)) }
 	return nil
+}
+
+// addInvalidation builds the credential and OAuth invalidation buses:
+// in-process for memory, over the shared NATS connection for nats.
+func (d *Drivers) addInvalidation(cfg Config, logger *slog.Logger) error {
+	switch cfg.InvalidationDriver {
+	case "", invmemory.Name:
+		bus := invmemory.New()
+		d.Invalidations, d.OAuthInvalidations = bus, bus.OAuth()
+		return nil
+	case invnats.Name:
+		nc, err := d.connectNATS(cfg, logger)
+		if err != nil {
+			return err
+		}
+		bus, err := invnats.New(nc, invnats.Config{})
+		if err != nil {
+			return fmt.Errorf("CONCORD_INVALIDATION_DRIVER: %w", err)
+		}
+		d.Invalidations, d.OAuthInvalidations = bus, bus.OAuth()
+		return nil
+	}
+	return checkPlanned("CONCORD_INVALIDATION_DRIVER", cfg.InvalidationDriver, invalidationDrivers)
+}
+
+// addMessaging builds the drivers that use NATS. When one fails the
+// connection opened for the others is closed.
+func (d *Drivers) addMessaging(cfg Config, logger *slog.Logger) error {
+	err := d.addDispatch(cfg, logger)
+	if err == nil {
+		err = d.addInvalidation(cfg, logger)
+	}
+	if err != nil && d.natsConnection != nil {
+		d.natsConnection.Close()
+	}
+	return err
+}
+
+// connectNATS connects to NATS once (retrying in the background when
+// unreachable); Close drains the connection before the previous Close runs.
+func (d *Drivers) connectNATS(cfg Config, logger *slog.Logger) (*natsgo.Conn, error) {
+	if d.natsConnection != nil {
+		return d.natsConnection, nil
+	}
+	nc, err := mailq.Connect(cfg.natsConn(), logger)
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_NATS_URL: %w", err)
+	}
+	d.natsConnection = nc
+	prev := d.Close
+	d.Close = func(ctx context.Context) error { return errors.Join(mailq.Drain(ctx, nc), prev(ctx)) }
+	return nc, nil
 }
 
 // buildRateLimiter sets d.RateLimiter, the reputation store of the same
@@ -1126,8 +1364,8 @@ func buildRateLimiter(cfg Config, drivers *Drivers) error {
 	}
 }
 
-func buildKeys(name, keks string) (ports.KeyManager, error) {
-	switch name {
+func buildKeys(cfg Config, meter metric.Meter) (ports.KeyManager, error) {
+	switch name := cfg.KeysDriver; name {
 	case keysmemory.Name:
 		k, err := keysmemory.New(nil)
 		if err != nil {
@@ -1135,19 +1373,48 @@ func buildKeys(name, keks string) (ports.KeyManager, error) {
 		}
 		return k, nil
 	case keyslocal.Name:
-		k, err := keyslocal.New(keks)
+		k, err := keyslocal.New(cfg.KeysLocalKEKs)
 		if err != nil {
 			return nil, fmt.Errorf("CONCORD_KEYS_LOCAL_KEKS: %w", err)
 		}
 		return k, nil
+	case keystransit.Name:
+		return buildTransitKeys(cfg, meter)
 	}
-	return nil, checkPlanned("CONCORD_KEYS_DRIVER", name, keysDrivers)
+	return nil, checkPlanned("CONCORD_KEYS_DRIVER", cfg.KeysDriver, keysDrivers)
 }
 
-func buildResolver(cfg Config) (ports.Resolver, error) {
+// buildTransitKeys returns the transit key manager. A configured local
+// keyring becomes its read-only legacy keyring, so ciphertexts sealed before
+// the switch keep opening.
+func buildTransitKeys(cfg Config, meter metric.Meter) (ports.KeyManager, error) {
+	var legacy ports.KeyManager
+	if strings.TrimSpace(cfg.KeysLocalKEKs) != "" {
+		old, err := keyslocal.New(cfg.KeysLocalKEKs)
+		if err != nil {
+			return nil, fmt.Errorf("CONCORD_KEYS_LOCAL_KEKS: %w", err)
+		}
+		legacy = old
+	}
+	k, err := keystransit.New(cfg.transitConfig(legacy), meter)
+	if err != nil {
+		return nil, fmt.Errorf("CONCORD_KEYS_TRANSIT_*: %w", err)
+	}
+	return k, nil
+}
+
+func buildResolver(cfg Config, meter metric.Meter) (ports.Resolver, error) {
 	switch cfg.ResolverDriver {
 	case "", resolverSystem:
-		return system.New(system.Config{Server: cfg.ResolverServer}), nil
+		recursive := system.New(system.Config{Server: cfg.ResolverServer})
+		if cfg.DNSVerifyMode == dnsVerifyAuthoritative {
+			verifier, err := authoritative.New(authoritative.Config{Recursive: recursive, Meter: meter})
+			if err != nil {
+				return nil, fmt.Errorf("CONCORD_DNS_VERIFY_MODE=authoritative: %w", err)
+			}
+			return verifier, nil
+		}
+		return recursive, nil
 	case resolverStatic:
 		return static.New(), nil
 	}
@@ -1238,7 +1505,11 @@ func Setup(cfg Config) service.Setup {
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, drivers.Close(context.WithoutCancel(ctx)))
 		}
-		drivers.Meter, drivers.RPCInterceptors = meter, interceptors
+		workloadChecks, err := workloadInterceptors(cfg, meter, deps.Logger)
+		if err != nil {
+			return fail(err)
+		}
+		drivers.Meter, drivers.RPCInterceptors = meter, slices.Concat(interceptors, workloadChecks)
 		if drivers.Search, err = openSearch(cfg, meterProvider(deps)); err != nil {
 			return fail(err)
 		}

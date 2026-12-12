@@ -83,6 +83,25 @@
           "200": { "description": "The domain", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Domain" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
+      },
+      "patch": {
+        "operationId": "updateDomain", "summary": "Pause or resume sending from a domain, switch its DKIM mode, or turn click and open tracking on or off (dns:write)",
+        "description": "`paused: true` stops sending from the domain and its scheduled DNS checks; the DNS records, DKIM keys, mailboxes and keys stay. `paused: false` resumes: the domain becomes `pending` and is checked at once, so it is `active` again when its records are still published. `dkim_mode` switches where the DKIM keys are published: `delegated` replaces each DKIM TXT record of the DNS plan with a CNAME into Concord's `_dk` zone (`400 INVALID_ARGUMENT` when the platform has none), `direct` goes back to TXT records. `tracking_enabled: true` turns on click and open tracking for the domain; it needs the optional `links.<domain>` CNAME of the DNS plan verified and the certificate for that host installed (`422 TRACKING_NOT_READY` otherwise), and `false` always works. `bimi_logo_url` and `bimi_certificate_url` set the BIMI URLs (`400 INVALID_ARGUMENT` for a URL that is not https, too long, or not on a public host name); the DNS plan then carries `default._bimi.<domain>` once DMARC is enforced (p=quarantine or reject, pct=100), and `bimi_notice` of the plan says why it does not. Send at least one field. All are idempotent. A domain the platform suspended cannot be changed (`403`).",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateDomainRequest" } } } },
+        "responses": {
+          "200": { "description": "The domain after the change", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Domain" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDomain", "summary": "Delete a domain and revoke the keys bound to it (dns:write)",
+        "description": "Deletes the domain with its DNS checks, DKIM keys, DNS provider connection and inbound settings, and revokes the keys bound to it at once. Refused with `409 DOMAIN_IN_USE` while the domain has mailboxes, aliases or inbound routes: delete those first. The records published in your DNS zone stay there; remove them at your DNS provider. The message history and suppressions belong to the organization and stay.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
       }
     },
     "/v1/domains/{id}/dns-plan": {
@@ -229,8 +248,8 @@
         }
       },
       "patch": {
-        "operationId": "updateMailbox", "summary": "Change a mailbox's quota, active flag or owner (inbox:write)",
-        "description": "Absent fields keep their value; `owner_user_id: \"\"` clears the owner. A change puts the mailbox back into `provisioning` until Stalwart has it.",
+        "operationId": "updateMailbox", "summary": "Change a mailbox's quota, active flag, owner or retention (inbox:write)",
+        "description": "Absent fields keep their value; `owner_user_id: \"\"` clears the owner. `retention_days` (0 keeps mail, at most 3650) makes concord-inbox delete mail older than that many days from the mail server and the search index, at most a few minutes after it becomes due. A change puts the mailbox back into `provisioning` until Stalwart has it.",
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateMailboxRequest" } } } },
         "responses": {
@@ -276,6 +295,69 @@
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/AppPasswordId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
         "responses": {
           "204": { "description": "Revoked" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/shares": {
+      "get": {
+        "operationId": "listMailboxShares", "summary": "List who may open a shared mailbox (inbox:read)",
+        "description": "The grants of the mailbox, oldest first (at most 50): the other mailboxes of the same domain that may open it.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }],
+        "responses": {
+          "200": { "description": "The grants", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxSharePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}": {
+      "put": {
+        "operationId": "putMailboxShare", "summary": "Let a mailbox open another mailbox (inbox:write)",
+        "description": "Shares the mailbox `mailbox_id` with the mailbox `grantee_mailbox_id`, or changes the rights of an existing grant; the same grant again succeeds and changes nothing. Both mailboxes must be the organization's and on this domain (404 `NOT_FOUND` otherwise, so a grant never crosses an organization or a domain). A mailbox has at most 50 grants and holds at most 50 (429 `QUOTA_EXCEEDED`). `read` lets the grantee read the mail; `read_write` also lets it mark, move, copy in and delete mail, never create, rename or delete folders, and never send as the shared mailbox. Concord applies it to the mail server at the next reconcile, and the webmail proxy lets the grantee open the mailbox within 30 seconds. Each change is audited.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/GranteeMailboxId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PutMailboxShareRequest" } } } },
+        "responses": {
+          "200": { "description": "The grant", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxShare" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMailboxShare", "summary": "Revoke a mailbox's access to a shared mailbox (inbox:write)",
+        "description": "404 `NOT_FOUND` when the pair has no grant. The webmail proxy stops opening the mailbox within 30 seconds and the mail server at the next reconcile.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/GranteeMailboxId" }],
+        "responses": {
+          "204": { "description": "Revoked" },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests": {
+      "post": {
+        "operationId": "createMailboxDataRequest", "summary": "Erase or export a mailbox's mail (inbox:write)",
+        "description": "GDPR erasure and export of the mail stored in a mailbox. The call returns `202` with a `pending` request; poll `GET .../data-requests/{request_id}`. `erase` deletes every message from the mail server and the search index and keeps the mailbox, its address and its settings. `export` writes every message into one mbox file (mboxrd) and returns, once `completed`, a signed `download_url` valid for 24 hours; the file is deleted after that. A request of the same kind that is still pending is returned instead of a second one. Each request is audited.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateMailboxDataRequest" } } } },
+        "responses": {
+          "202": { "description": "Accepted", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxDataRequest" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listMailboxDataRequests", "summary": "List a mailbox's erase and export requests (inbox:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of requests, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxDataRequestPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests/{request_id}": {
+      "get": {
+        "operationId": "getMailboxDataRequest", "summary": "Get an erase or export request (inbox:read)",
+        "description": "A completed export carries its `download_url` until `expires_at`; it is a bearer credential, so do not log or share it.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/MailboxId" }, { "$ref": "#/components/parameters/DataRequestId" }],
+        "responses": {
+          "200": { "description": "The request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MailboxDataRequest" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
       }
@@ -551,8 +633,10 @@
     "/console/v1/signup": {"post": {"operationId": "consoleSignUp", "summary": "Create an account (same answer whether or not the address is taken)", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}, "password": {"type": "string"}}}}}}, "responses": {"202": {"description": "Check your inbox"}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/verify-email": {"post": {"operationId": "consoleVerifyEmail", "summary": "Confirm the address with the e-mailed token", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"token": {"type": "string"}}}}}}, "responses": {"204": {"description": "Confirmed"}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/verify-email/resend": {"post": {"operationId": "consoleResendVerification", "summary": "E-mail a new verification link", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}}}}}}, "responses": {"202": {"description": "Check your inbox"}, "default": {"$ref": "#/components/responses/Problem"}}}},
-    "/console/v1/login": {"post": {"operationId": "consoleLogin", "summary": "Password step; sets the session cookie or returns mfa_token", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}, "password": {"type": "string"}}}}}}, "responses": {"200": {"description": "Signed in, or second step required", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
-    "/console/v1/login/mfa": {"post": {"operationId": "consoleLoginMFA", "summary": "Second step with a TOTP or recovery code; sets the session cookie", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"mfa_token": {"type": "string"}, "code": {"type": "string"}, "recovery_code": {"type": "string"}}}}}}, "responses": {"200": {"description": "Signed in", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/login": {"post": {"operationId": "consoleLogin", "summary": "Password step; sets the session cookie or returns mfa_token (with totp_available and passkey_available)", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}, "password": {"type": "string"}}}}}}, "responses": {"200": {"description": "Signed in, or second step required", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/login/mfa": {"post": {"operationId": "consoleLoginMFA", "summary": "Second step with a TOTP or recovery code (or a passkey: login/passkey/begin and finish); sets the session cookie", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"mfa_token": {"type": "string"}, "code": {"type": "string"}, "recovery_code": {"type": "string"}}}}}}, "responses": {"200": {"description": "Signed in", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/login/passkey/begin": {"post": {"operationId": "consoleBeginPasskeyLogin", "summary": "Start a passkey sign-in", "description": "Without `mfa_token` the sign-in is usernameless (the authenticator offers its passkeys for this site). With the `mfa_token` of a password login that returned `passkey_available`, it is that login\u0027s second step and only the user\u0027s own passkeys are offered. `options` is the object to pass to `navigator.credentials.get()` after `PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey)`. The challenge lasts 5 minutes and answers once. User verification is required.", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"mfa_token": {"type": "string"}}}}}}, "responses": {"200": {"description": "WebAuthn request options and a single-use challenge token", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/login/passkey/finish": {"post": {"operationId": "consoleFinishPasskeyLogin", "summary": "Finish a passkey sign-in; sets the session cookie", "description": "Every failure (unknown, replayed or expired challenge, a credential of another user, a bad signature, a passkey flagged after its signature counter went backwards) is the same 401 `UNAUTHENTICATED`.", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"challenge_token": {"type": "string"}, "mfa_token": {"type": "string"}, "credential": {"type": "object", "description": "The PublicKeyCredential JSON of the browser (its toJSON())."}}}}}}, "responses": {"200": {"description": "Signed in; the session counts as multi-factor", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/logout": {"post": {"operationId": "consoleLogout", "summary": "End this session", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "responses": {"204": {"description": "Signed out"}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/password-reset": {"post": {"operationId": "consoleRequestPasswordReset", "summary": "E-mail a reset link (same answer for unknown addresses)", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}}}}}}, "responses": {"202": {"description": "Check your inbox"}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/password-reset/complete": {"post": {"operationId": "consoleCompletePasswordReset", "summary": "Set a new password with the reset token; ends every session", "tags": ["console"], "security": [], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"token": {"type": "string"}, "new_password": {"type": "string"}}}}}}, "responses": {"204": {"description": "Password set"}, "default": {"$ref": "#/components/responses/Problem"}}}},
@@ -563,24 +647,38 @@
     "/console/v1/totp/enroll": {"post": {"operationId": "consoleEnrollTOTP", "summary": "Start TOTP enrollment (password required)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"password": {"type": "string"}}}}}}, "responses": {"200": {"description": "Secret and otpauth URI", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/totp/confirm": {"post": {"operationId": "consoleConfirmTOTP", "summary": "Turn TOTP on; returns recovery codes once and rotates the session", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"code": {"type": "string"}}}}}}, "responses": {"200": {"description": "Enabled", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/totp/disable": {"post": {"operationId": "consoleDisableTOTP", "summary": "Turn TOTP off (password and a code required); rotates the session", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"password": {"type": "string"}, "code": {"type": "string"}, "recovery_code": {"type": "string"}}}}}}, "responses": {"200": {"description": "Disabled", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/passkeys": {"get": {"operationId": "consoleListPasskeys", "summary": "This user\u0027s passkeys", "tags": ["console"], "security": [{"consoleSession": []}], "responses": {"200": {"description": "Passkeys, oldest first (never key material)", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/passkeys/register/begin": {"post": {"operationId": "consoleBeginPasskeyRegistration", "summary": "Start adding a passkey (password required)", "description": "The address must be confirmed. `options` is the object to pass to `navigator.credentials.create()` after `PublicKeyCredential.parseCreationOptionsFromJSON(options.publicKey)`. Credentials are discoverable and user verification is required. A user has at most 10 passkeys (429 `QUOTA_EXCEEDED`).", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"password": {"type": "string"}}}}}}, "responses": {"200": {"description": "WebAuthn creation options and a single-use challenge token", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/passkeys/register/finish": {"post": {"operationId": "consoleFinishPasskeyRegistration", "summary": "Store the passkey; ends every session and sets a new cookie", "description": "The challenge must have been issued to this user and answers once; a refused answer is 400 `INVALID_ARGUMENT` and spends it.", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"challenge_token": {"type": "string"}, "name": {"type": "string", "maxLength": 100}, "credential": {"type": "object", "description": "The PublicKeyCredential JSON of the browser (its toJSON())."}}}}}}, "responses": {"201": {"description": "Added. `recovery_codes` (10 single-use codes, shown once) is present only when this passkey is the first second factor of the user.", "content": {"application/json": {"schema": {"type": "object", "properties": {"recovery_codes": {"type": "array", "items": {"type": "string"}}}}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/passkeys/{id}/remove": {"post": {"operationId": "consoleRemovePasskey", "summary": "Remove a passkey (password required); ends every session and sets a new cookie", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/Id"}, {"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"password": {"type": "string"}}}}}}, "responses": {"200": {"description": "Removed", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/orgs": {"post": {"operationId": "consoleCreateOrganization", "summary": "Create an organization owned by this user", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"slug": {"type": "string"}, "name": {"type": "string"}}}}}}, "responses": {"201": {"description": "Created", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/memberships": {"get": {"operationId": "consoleListMemberships", "summary": "This user's organizations and roles", "tags": ["console"], "security": [{"consoleSession": []}], "responses": {"200": {"description": "Memberships", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/console/v1/orgs/{org}": {"get": {"operationId": "consoleGetOrganization", "summary": "The organization (member:read)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "The organization: id, slug, name, tx_body_purge_days, suspended and purge_at (set while a deletion is pending)", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}, "patch": {"operationId": "consoleUpdateOrganization", "summary": "Change the name or the transactional body retention (org:write: owner and admin)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 100}, "tx_body_purge_days": {"type": "integer", "minimum": 0, "maximum": 90}}}}}}, "responses": {"200": {"description": "Updated", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}, "delete": {"operationId": "consoleDeleteOrganization", "summary": "Delete the organization (owner only)", "description": "Locks the organization at once: every key stops authenticating and sending is refused. Its data is purged 30 days later (`purge_at`); platform staff can restore it until then. Asking again keeps the first time. The owner confirms with `confirm=<slug>`.", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "confirm", "in": "query", "required": true, "schema": {"type": "string"}, "description": "The organization's slug."}, {"$ref": "#/components/parameters/CSRFToken"}], "responses": {"202": {"description": "Deletion requested; purge_at is the end of the grace period", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/orgs/{org}/members": {"get": {"operationId": "consoleListMembers", "summary": "List members (member:read)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/Limit"}, {"$ref": "#/components/parameters/Cursor"}], "responses": {"200": {"description": "Members", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/orgs/{org}/members/{user}": {"patch": {"operationId": "consoleUpdateMemberRole", "summary": "Change a member's role (member:write)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "user", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"role": {"type": "string"}}}}}}, "responses": {"200": {"description": "Updated", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}, "delete": {"operationId": "consoleRemoveMember", "summary": "Remove a member (member:write, or oneself)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "user", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/CSRFToken"}], "responses": {"204": {"description": "Removed"}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/orgs/{org}/invitations": {"post": {"operationId": "consoleCreateInvitation", "summary": "Invite an address (member:write); the token is only e-mailed", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"email": {"type": "string"}, "role": {"type": "string"}}}}}}, "responses": {"201": {"description": "Invited", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}, "get": {"operationId": "consoleListInvitations", "summary": "Pending invitations (member:read)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "Invitations", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
     "/console/v1/orgs/{org}/invitations/{id}": {"delete": {"operationId": "consoleRevokeInvitation", "summary": "Withdraw an invitation (member:write)", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}}, {"$ref": "#/components/parameters/Id"}, {"$ref": "#/components/parameters/CSRFToken"}], "responses": {"204": {"description": "Revoked"}, "default": {"$ref": "#/components/responses/Problem"}}}},
-    "/console/v1/invitations/accept": {"post": {"operationId": "consoleAcceptInvitation", "summary": "Join with an invitation token addressed to this user", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"token": {"type": "string"}}}}}}, "responses": {"200": {"description": "Joined", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}}
+    "/console/v1/invitations/accept": {"post": {"operationId": "consoleAcceptInvitation", "summary": "Join with an invitation token addressed to this user", "tags": ["console"], "security": [{"consoleSession": []}], "parameters": [{"$ref": "#/components/parameters/CSRFToken"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"token": {"type": "string"}}}}}}, "responses": {"200": {"description": "Joined", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/.well-known/jmap": {"get": {"operationId": "webmailWellKnown", "summary": "JMAP autodiscovery (RFC 8620): redirects to the session resource; served only when the webmail proxy is on", "tags": ["webmail"], "security": [], "responses": {"307": {"description": "Redirect to /jmap/session"}}}},
+    "/jmap/session": {"get": {"operationId": "webmailGetSession", "summary": "The JMAP session of the signed-in mailbox, with this proxy's URLs; only its own account", "tags": ["webmail"], "security": [{"mailboxBasic": []}], "responses": {"200": {"description": "A JMAP session resource (RFC 8620 section 2)", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/jmap/api": {"post": {"operationId": "webmailJMAPRequest", "summary": "Run a JMAP request against the signed-in mailbox. At most 16 method calls and 256 KiB; every accountId must be the mailbox's account; Sieve, Identity/set and other capabilities are refused. EmailSubmission/set queues the message in the mail server, which relays it to the Mail Core: the sender is authorized and every policy gate runs there", "tags": ["webmail"], "security": [{"mailboxBasic": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["using", "methodCalls"], "properties": {"using": {"type": "array", "items": {"type": "string"}}, "methodCalls": {"type": "array", "items": {"type": "array"}}, "createdIds": {"type": "object"}}}}}}, "responses": {"200": {"description": "A JMAP response (RFC 8620 section 3.4)", "content": {"application/json": {"schema": {"type": "object"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/jmap/download/{account_id}/{blob_id}/{name}": {"get": {"operationId": "webmailDownloadBlob", "summary": "Download a blob of the mailbox; always served as an attachment of type application/octet-stream", "tags": ["webmail"], "security": [{"mailboxBasic": []}], "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "blob_id", "in": "path", "required": true, "schema": {"type": "string"}}, {"name": "name", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"200": {"description": "The blob", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}, "default": {"$ref": "#/components/responses/Problem"}}}},
+    "/jmap/upload/{account_id}": {"post": {"operationId": "webmailUploadBlob", "summary": "JMAP upload; not available yet (501)", "tags": ["webmail"], "security": [{"mailboxBasic": []}], "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}], "responses": {"default": {"$ref": "#/components/responses/Problem"}}}},
+    "/jmap/eventsource": {"get": {"operationId": "webmailEventSource", "summary": "JMAP push event source; not available yet (501)", "tags": ["webmail"], "security": [{"mailboxBasic": []}], "responses": {"default": {"$ref": "#/components/responses/Problem"}}}}
   },
   "components": {
     "securitySchemes": {
       "bearer": { "type": "http", "scheme": "bearer", "description": "A Concord key: concord_<kind>_<keyid>_<secret>." },
+      "mailboxBasic": { "type": "http", "scheme": "basic", "description": "HTTP Basic with a mailbox address and one of its app passwords (docs/INBOX.md section 3). The Mail Core verifies it; it opens only that mailbox's JMAP and no other API." },
       "consoleSession": { "type": "apiKey", "in": "cookie", "name": "__Host-concord_session", "description": "Console session cookie (HttpOnly, Secure, SameSite=Lax). Unsafe requests also need an Origin of the console and the X-CSRF-Token header." }
     },
     "parameters": {
       "IdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "maxLength": 255 } },
       "OptionalIdempotencyKey": { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "type": "string", "maxLength": 255 } },
       "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "GranteeMailboxId": { "name": "grantee_mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "The mailbox that may open the shared mailbox (mbx_...)." },
       "MailboxId": { "name": "mailbox_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox ID (mbx_...)." },
+      "DataRequestId": { "name": "request_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Mailbox data request ID (mdr_...)." },
       "AppPasswordId": { "name": "app_password_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "App password ID (apw_...)." },
       "AliasId": { "name": "alias_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Alias ID (als_...)." },
       "RouteId": { "name": "route_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Inbound route ID (rte_...)." },
@@ -608,7 +706,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "TRACKING_NOT_READY", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -627,7 +725,8 @@
           "subject": { "type": "string", "maxLength": 998 },
           "text": { "type": "string" }, "html": { "type": "string" },
           "headers": { "type": "object", "additionalProperties": { "type": "string" } },
-          "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 }
+          "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
+          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." }
         }
       },
       "SendResponse": {
@@ -700,7 +799,8 @@
         "type": "object",
         "properties": {
           "id": { "type": "string" }, "type": { "type": "string" }, "recipient": { "type": "string" },
-          "smtp_code": { "type": ["integer", "null"] }, "detail": { "type": "string" },
+          "smtp_code": { "type": ["integer", "null"] },
+          "detail": { "type": "string", "description": "Context of the event. For `opened` and `clicked` it is `class=human|likely_bot|prefetch` (and ` link=<n>` for a click): a `likely_bot` or `prefetch` open is a machine open, such as Apple Mail Privacy Protection or a link scanner, not proof that a person read the message." },
           "occurred_at": { "type": ["string", "null"], "format": "date-time" }
         }
       },
@@ -717,8 +817,13 @@
         "properties": {
           "id": { "type": "string" }, "name": { "type": "string" },
           "status": { "type": "string", "enum": ["pending", "active", "degraded_dns", "paused", "suspended"] },
+          "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published: `direct` TXT records in your zone, or `delegated` CNAMEs into Concord's `_dk` zone, so a key rotation needs no change in your DNS." },
           "created_at": { "type": ["string", "null"], "format": "date-time" },
-          "verified_at": { "type": ["string", "null"], "format": "date-time" }
+          "verified_at": { "type": ["string", "null"], "format": "date-time" },
+          "tracking_enabled": { "type": "boolean", "description": "Whether click and open tracking is on for the domain. Off by default; see `PATCH /v1/domains/{id}`." },
+          "tracking_certificate_ready": { "type": "boolean", "description": "Whether the certificate of `links.<domain>` is installed. Concord sets it; tracking can be turned on only while it is true." },
+          "bimi_logo_url": { "type": "string", "description": "HTTPS URL of the domain's BIMI logo (SVG Tiny PS); empty when none is set. The DNS plan carries the `default._bimi.<domain>` record only while DMARC is enforced." },
+          "bimi_certificate_url": { "type": "string", "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set." }
         }
       },
       "CreatedDomain": {
@@ -734,8 +839,8 @@
       "DNSRecord": {
         "type": "object",
         "properties": {
-          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt", "client_config"] },
-          "type": { "type": "string", "enum": ["TXT", "CNAME", "MX"] },
+          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt", "client_config"], "description": "The optional `tracking` (links.<domain> CNAME) and `bimi` (default._bimi.<domain> TXT, only while DMARC is enforced) purposes also occur; clients must tolerate purposes they do not know." },
+          "type": { "type": "string", "enum": ["TXT", "CNAME", "MX", "SRV"] },
           "name": { "type": "string" }, "value": { "type": "string" },
           "priority": { "type": "integer" }, "ttl": { "type": "integer" }, "required": { "type": "boolean" }
         }
@@ -761,7 +866,10 @@
       },
       "DNSPlan": {
         "type": "object", "required": ["records"],
-        "properties": { "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } } }
+        "properties": {
+          "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } },
+          "bimi_notice": { "type": "string", "description": "Why the plan has no BIMI record although the domain has a BIMI logo URL (DMARC is not enforced yet); empty otherwise." }
+        }
       },
       "VerifyResponse": {
         "type": "object",
@@ -949,6 +1057,16 @@
           "updated_at": { "type": ["string", "null"], "format": "date-time" }
         }
       },
+      "UpdateDomainRequest": {
+        "type": "object", "minProperties": 1, "additionalProperties": false,
+        "properties": {
+          "paused": { "type": "boolean", "description": "true pauses sending from the domain, false resumes it." },
+          "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published. The DNS plan changes at once; verify again after replacing the records." },
+          "tracking_enabled": { "type": "boolean", "description": "true turns click and open tracking on, false turns it off. Turning it on needs the `links.<domain>` CNAME verified and its certificate installed (`422 TRACKING_NOT_READY` otherwise)." },
+          "bimi_logo_url": { "type": "string", "maxLength": 1024, "description": "HTTPS URL of the BIMI logo (SVG Tiny PS) on a public host name, without quotes, semicolons, port or fragment. An empty string removes it (and the certificate URL). Concord does not fetch it." },
+          "bimi_certificate_url": { "type": "string", "maxLength": 1024, "description": "HTTPS URL of the BIMI VMC or CMC certificate under the same rules; an empty string removes it. Needs a logo URL." }
+        }
+      },
       "UpdateInboundSettingsRequest": {
         "type": "object", "required": ["enabled"], "additionalProperties": false,
         "properties": { "enabled": { "type": "boolean" } }
@@ -964,6 +1082,7 @@
           "active": { "type": "boolean", "description": "Whether the mailbox receives mail and accepts logins." },
           "status": { "$ref": "#/components/schemas/MailboxStatus" },
           "status_reason": { "type": ["string", "null"], "description": "rejected, conflict or unavailable while status is failed." },
+          "retention_days": { "type": "integer", "format": "int32", "minimum": 0, "maximum": 3650, "description": "Days mail is kept; 0 keeps it until the user deletes it." },
           "created_at": { "type": ["string", "null"], "format": "date-time" },
           "updated_at": { "type": ["string", "null"], "format": "date-time" }
         }
@@ -997,6 +1116,23 @@
           "next_cursor": { "type": ["string", "null"] },
           "estimated_total": { "type": "integer", "format": "int32", "description": "The engine's estimate of all matches (at most 1000)." }
         }
+      },
+      "MailboxShare": {
+        "type": "object", "required": ["mailbox_id", "grantee_mailbox_id", "rights"],
+        "properties": {
+          "mailbox_id": { "type": "string", "description": "The shared mailbox (mbx_...)." },
+          "grantee_mailbox_id": { "type": "string", "description": "The mailbox that may open it (mbx_...)." },
+          "rights": { "type": "string", "enum": ["read", "read_write"] },
+          "created_at": { "type": ["string", "null"], "format": "date-time", "description": "When the grant was made or last changed." }
+        }
+      },
+      "MailboxSharePage": {
+        "type": "object", "required": ["data"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/MailboxShare" } } }
+      },
+      "PutMailboxShareRequest": {
+        "type": "object", "required": ["rights"], "additionalProperties": false,
+        "properties": { "rights": { "type": "string", "enum": ["read", "read_write"], "description": "`read`: read the mail. `read_write`: also mark, move, copy in and delete mail. Sending as the shared mailbox is never granted." } }
       },
       "AppPassword": {
         "type": "object", "required": ["id", "mailbox_id", "label"],
@@ -1034,8 +1170,33 @@
         "properties": {
           "quota_bytes": { "type": "integer", "format": "int64", "minimum": 1, "description": "1 MiB to 1 TiB." },
           "active": { "type": "boolean" },
-          "owner_user_id": { "type": "string", "maxLength": 128, "description": "usr_..., or empty to clear the owner." }
+          "owner_user_id": { "type": "string", "maxLength": 128, "description": "usr_..., or empty to clear the owner." },
+          "retention_days": { "type": "integer", "format": "int32", "minimum": 0, "maximum": 3650, "description": "Delete mail older than this many days; 0 keeps mail." }
         }
+      },
+      "CreateMailboxDataRequest": {
+        "type": "object", "required": ["kind"], "additionalProperties": false,
+        "properties": { "kind": { "type": "string", "enum": ["erase", "export"] } }
+      },
+      "MailboxDataRequest": {
+        "type": "object", "required": ["id", "domain_id", "mailbox_id", "kind", "status", "message_count", "size_bytes"],
+        "properties": {
+          "id": { "type": "string", "description": "mdr_..." },
+          "domain_id": { "type": "string" }, "mailbox_id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["erase", "export"] },
+          "status": { "type": "string", "enum": ["pending", "completed", "failed", "expired"], "description": "`expired`: an export whose file was deleted." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" },
+          "message_count": { "type": "integer", "format": "int64", "description": "Messages erased or exported." },
+          "size_bytes": { "type": "integer", "format": "int64", "description": "Size of the export file." },
+          "download_url": { "type": ["string", "null"], "description": "Signed link of a completed export until expires_at." },
+          "expires_at": { "type": ["string", "null"], "format": "date-time" },
+          "failure_code": { "type": ["string", "null"], "enum": ["mailbox_missing", "export_failed", null], "description": "Set while status is failed; request again." }
+        }
+      },
+      "MailboxDataRequestPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/MailboxDataRequest" } }, "next_cursor": { "type": ["string", "null"] } }
       },
       "Alias": {
         "type": "object", "required": ["id", "domain_id", "local_part", "address", "targets"],

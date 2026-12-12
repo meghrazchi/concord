@@ -51,7 +51,62 @@ service EdgeService {
   rpc GetMailClientConfig(GetMailClientConfigRequest) returns (GetMailClientConfigResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // RecordClick resolves the click token of GET https://links.<domain>/c/{token}
+  // and returns the destination sealed inside it. The destination can only be
+  // one the core put into the message: the token is authenticated, so no
+  // request can name another URL. Unless the domain has turned tracking off,
+  // or the recipient is suppressed, a "clicked" event (webhook
+  // email.clicked) is recorded in a tenant transaction. Errors: NOT_FOUND
+  // for a token that is malformed, forged, expired, not a click token,
+  // presented on a host that is not the message's tracking host, or of a
+  // suspended domain (the same answer for each: the edge answers 404 and
+  // never redirects); UNAUTHENTICATED without the edge token; UNAVAILABLE
+  // when the store is down.
+  rpc RecordClick(RecordClickRequest) returns (RecordClickResponse) {}
+  // RecordOpen resolves the open token of GET https://links.<domain>/o/{token}
+  // and, unless the domain has turned tracking off or the recipient is
+  // suppressed, records an "opened" event (webhook email.opened). Machine
+  // opens are recorded and marked in the event detail. Errors: as
+  // RecordClick.
+  rpc RecordOpen(RecordOpenRequest) returns (RecordOpenResponse) {}
 }
+
+// TrackingRequest is what the edge saw of one tracking request.
+message TrackingRequest {
+  // The token: the last path segment of the tracking URL, at most 1024
+  // bytes.
+  string token = 1;
+  // The Host of the request, for example "links.acme.com". The core checks
+  // it against the message's sending domain.
+  string host = 2;
+  // The request's User-Agent, at most 512 bytes. The core classifies it and
+  // drops it: it is never stored or logged.
+  string user_agent = 3;
+  // True when the request declared itself a prefetch (Purpose,
+  // Sec-Purpose or X-Moz header).
+  bool declared_prefetch = 4;
+}
+
+// RecordClickRequest carries the click request.
+message RecordClickRequest {
+  // The request.
+  TrackingRequest request = 1;
+}
+
+// RecordClickResponse carries the destination.
+message RecordClickResponse {
+  // The absolute http(s) URL to redirect to.
+  string url = 1;
+}
+
+// RecordOpenRequest carries the open request.
+message RecordOpenRequest {
+  // The request.
+  TrackingRequest request = 1;
+}
+
+// RecordOpenResponse is empty.
+message RecordOpenResponse {}
 
 // CheckUnsubscribeTokenRequest carries the token of an unsubscribe URL.
 message CheckUnsubscribeTokenRequest {

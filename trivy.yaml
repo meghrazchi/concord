@@ -12,6 +12,6 @@ scan:
     # workloads), and only for a named environment; helm-check renders it
     # for every environment with kubeconform and the Kyverno policies.
     - deploy/gitops/apps
-  skip-files:
-    # Kyverno test fixtures: resources that break the policies on purpose.
-    - deploy/policies/tests/resources.yaml
+    # Kyverno test fixtures (every subdirectory): resources that break the
+    # policies on purpose, or stand in for images the policies must ignore.
+    - deploy/policies/tests

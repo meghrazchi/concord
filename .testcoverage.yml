@@ -21,7 +21,16 @@ override:
   # of message bodies (ADR-011).
   - path: internal/core/keys/local
     threshold: 95
+  # The OpenBao Transit key encryption key: wraps every data key of the core.
+  - path: internal/core/keys/transit
+    threshold: 95
   - path: internal/core/blob/envelope
+    threshold: 95
+  # Workload identity: who may call the core (docs/THREAT_MODEL.md T15, T26;
+  # ADR-022 addendum) and the client side that presents the token.
+  - path: internal/core/workloadid
+    threshold: 95
+  - path: internal/platform/workload
     threshold: 95
   - path: internal/smtpd
     threshold: 95
@@ -33,8 +42,24 @@ override:
     threshold: 95
   - path: internal/core/dnszone/libdnszone
     threshold: 95
+  # Authoritative DNS verifier: queries nameservers a customer's zone names
+  # (SSRF and reflection guard, spoofed responses; docs/DNS.md, T12).
+  - path: internal/core/resolver/authoritative
+    threshold: 90
   # One-click unsubscribe tokens: forgery and enumeration (docs/THREAT_MODEL.md).
   - path: internal/core/unsubscribe
+    threshold: 95
+  # Per-domain certificates: the issuance decision (never issue for a host
+  # the core does not confirm) and the edge that orders, stores and serves
+  # them (docs/THREAT_MODEL.md, ADR-022 addendum).
+  - path: internal/core/certificate
+    threshold: 95
+  - path: internal/edgecert
+    threshold: 95
+  # Click and open tracking tokens, the HTML rewriter and the use case
+  # behind the edge's /c and /o routes: token forgery, open redirect and
+  # tenant isolation (docs/THREAT_MODEL.md).
+  - path: internal/core/tracking
     threshold: 95
   # Report address tokens and the DMARC / TLS-RPT parsers: tenant mapping
   # of untrusted reports (docs/THREAT_MODEL.md, docs/DELIVERABILITY.md).
@@ -45,6 +70,11 @@ override:
   - path: internal/search/query
     threshold: 95
   - path: internal/search/meili
+    threshold: 95
+  # The webmail JMAP proxy's request and session rules: the master user can
+  # open any account, so these keep a request to the mailbox the core
+  # authorized (docs/THREAT_MODEL.md T45).
+  - path: internal/webmail
     threshold: 95
   # Client-side envelope encryption of stored message content (ADR-011).
   - path: internal/core/blob/envelope
@@ -63,6 +93,8 @@ exclude:
     - ^examples/
     - (^|/)pgtest/
     - (^|/)natstest/
+    - (^|/)imaptest/
+    - (^|/)acmetest/
 
 # Diff gate (total may not drop > 0.5 points vs main): enable in Phase 0 once the `coverage`
 # job on main uploads a baseline profile artifact that PR runs download as `base.out`:

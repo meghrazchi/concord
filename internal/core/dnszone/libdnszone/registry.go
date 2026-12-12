@@ -60,6 +60,14 @@ type Factory struct {
 	EncodeTXT func(string) string
 	// DecodeTXT is the inverse of EncodeTXT.
 	DecodeTXT func(string) string
+	// UnwritableTypes are record types the provider's module cannot write
+	// safely. The driver reads them but refuses to append or delete them
+	// with model.ErrInvalid, so nothing wrong is ever written.
+	UnwritableTypes []model.DNSRecordType
+	// MaxTXTValueLength is the longest TXT value the provider's module can
+	// write (after EncodeTXT); zero means no limit. A longer value is refused
+	// with model.ErrInvalid before anything is sent.
+	MaxTXTValueLength int
 }
 
 // Options configures a Registry.
@@ -342,16 +350,18 @@ func (c *client) fromLibdns(zone string, r libdns.Record) model.ZoneRecord {
 		out.Value = resourceRecord.Data
 		return out
 	}
-	switch v := parsed.(type) {
+	switch typed := parsed.(type) {
 	case libdns.TXT:
-		out.Value = v.Text
+		out.Value = typed.Text
 		if c.f.DecodeTXT != nil {
-			out.Value = c.f.DecodeTXT(v.Text)
+			out.Value = c.f.DecodeTXT(typed.Text)
 		}
 	case libdns.CNAME:
-		out.Value = strings.ToLower(strings.TrimSuffix(v.Target, "."))
+		out.Value = strings.ToLower(strings.TrimSuffix(typed.Target, "."))
 	case libdns.MX:
-		out.Value, out.Priority = strings.ToLower(strings.TrimSuffix(v.Target, ".")), v.Preference
+		out.Value, out.Priority = strings.ToLower(strings.TrimSuffix(typed.Target, ".")), typed.Preference
+	case libdns.SRV:
+		out.Value, out.Priority = model.FormatSRVValue(typed.Weight, typed.Port, typed.Target), typed.Priority
 	default:
 		out.Value = resourceRecord.Data
 	}
@@ -368,20 +378,57 @@ func (c *client) toLibdns(zone string, records []model.ZoneRecord) ([]libdns.Rec
 		}
 		rel := libdns.RelativeName(name+".", z+".")
 		ttl := time.Duration(record.TTL) * time.Second
+		if slices.Contains(c.f.UnwritableTypes, record.Type) {
+			return nil, model.Invalid("record", string(record.Type)+" records cannot be written through this provider; publish them at the provider by hand")
+		}
 		switch record.Type {
 		case model.DNSTypeTXT:
 			text := record.Value
 			if c.f.EncodeTXT != nil {
 				text = c.f.EncodeTXT(text)
 			}
+			if c.f.MaxTXTValueLength > 0 && len(text) > c.f.MaxTXTValueLength {
+				return nil, model.Invalid("record", fmt.Sprintf("a TXT value longer than %d characters cannot be written through this provider; publish it at the provider by hand", c.f.MaxTXTValueLength))
+			}
 			out = append(out, libdns.TXT{Name: rel, TTL: ttl, Text: text})
 		case model.DNSTypeCNAME:
 			out = append(out, libdns.CNAME{Name: rel, TTL: ttl, Target: strings.TrimSuffix(record.Value, ".") + "."})
 		case model.DNSTypeMX:
 			out = append(out, libdns.MX{Name: rel, TTL: ttl, Preference: record.Priority, Target: strings.TrimSuffix(record.Value, ".") + "."})
+		case model.DNSTypeSRV:
+			srv, err := toLibdnsSRV(rel, ttl, record)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, srv)
 		default:
-			return nil, model.Invalid("record", "type must be TXT, CNAME or MX")
+			return nil, model.Invalid("record", "type must be TXT, CNAME, MX or SRV")
 		}
 	}
 	return out, nil
+}
+
+// toLibdnsSRV converts an SRV record at the zone-relative name
+// "_service._proto[.base]" (libdns keeps service, transport and base name
+// apart; a base of "@" is the zone itself).
+func toLibdnsSRV(relativeName string, ttl time.Duration, record model.ZoneRecord) (libdns.SRV, error) {
+	labels := strings.SplitN(relativeName, ".", 3)
+	if len(labels) < 2 || !strings.HasPrefix(labels[0], "_") || !strings.HasPrefix(labels[1], "_") {
+		return libdns.SRV{}, model.Invalid("record", "an SRV name is _service._proto.<name>")
+	}
+	weight, port, target, err := model.ParseSRVValue(record.Value)
+	if err != nil {
+		return libdns.SRV{}, err //nolint:wrapcheck // a model.ErrInvalid for the caller
+	}
+	if target != model.SRVNullTarget {
+		target += "."
+	}
+	base := "@"
+	if len(labels) == 3 {
+		base = labels[2]
+	}
+	return libdns.SRV{
+		Service: strings.TrimPrefix(labels[0], "_"), Transport: strings.TrimPrefix(labels[1], "_"), Name: base,
+		TTL: ttl, Priority: record.Priority, Weight: weight, Port: port, Target: target,
+	}, nil
 }

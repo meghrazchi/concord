@@ -75,6 +75,24 @@ const (
 	// IdentityServiceDisableTOTPProcedure is the fully-qualified name of the IdentityService's
 	// DisableTOTP RPC.
 	IdentityServiceDisableTOTPProcedure = "/concord.core.v1.IdentityService/DisableTOTP"
+	// IdentityServiceBeginPasskeyRegistrationProcedure is the fully-qualified name of the
+	// IdentityService's BeginPasskeyRegistration RPC.
+	IdentityServiceBeginPasskeyRegistrationProcedure = "/concord.core.v1.IdentityService/BeginPasskeyRegistration"
+	// IdentityServiceFinishPasskeyRegistrationProcedure is the fully-qualified name of the
+	// IdentityService's FinishPasskeyRegistration RPC.
+	IdentityServiceFinishPasskeyRegistrationProcedure = "/concord.core.v1.IdentityService/FinishPasskeyRegistration"
+	// IdentityServiceBeginPasskeyLoginProcedure is the fully-qualified name of the IdentityService's
+	// BeginPasskeyLogin RPC.
+	IdentityServiceBeginPasskeyLoginProcedure = "/concord.core.v1.IdentityService/BeginPasskeyLogin"
+	// IdentityServiceFinishPasskeyLoginProcedure is the fully-qualified name of the IdentityService's
+	// FinishPasskeyLogin RPC.
+	IdentityServiceFinishPasskeyLoginProcedure = "/concord.core.v1.IdentityService/FinishPasskeyLogin"
+	// IdentityServiceListPasskeysProcedure is the fully-qualified name of the IdentityService's
+	// ListPasskeys RPC.
+	IdentityServiceListPasskeysProcedure = "/concord.core.v1.IdentityService/ListPasskeys"
+	// IdentityServiceDeletePasskeyProcedure is the fully-qualified name of the IdentityService's
+	// DeletePasskey RPC.
+	IdentityServiceDeletePasskeyProcedure = "/concord.core.v1.IdentityService/DeletePasskey"
 	// IdentityServiceCreateOrganizationProcedure is the fully-qualified name of the IdentityService's
 	// CreateOrganization RPC.
 	IdentityServiceCreateOrganizationProcedure = "/concord.core.v1.IdentityService/CreateOrganization"
@@ -116,7 +134,9 @@ type IdentityServiceClient interface {
 	// Login is the password step. It returns a session, or a short-lived token
 	// for LoginMFA when the user has a second factor.
 	Login(context.Context, *connect.Request[v1.LoginRequest]) (*connect.Response[v1.LoginResponse], error)
-	// LoginMFA is the second step, with a TOTP or a recovery code.
+	// LoginMFA is the second step, with a TOTP or a recovery code. A passkey
+	// is the other second factor: BeginPasskeyLogin and FinishPasskeyLogin
+	// with the mfa_token.
 	LoginMFA(context.Context, *connect.Request[v1.LoginMFARequest]) (*connect.Response[v1.LoginMFAResponse], error)
 	// GetSession resolves a session token to its user and extends its idle
 	// expiry.
@@ -141,6 +161,22 @@ type IdentityServiceClient interface {
 	ConfirmTOTP(context.Context, *connect.Request[v1.ConfirmTOTPRequest]) (*connect.Response[v1.ConfirmTOTPResponse], error)
 	// DisableTOTP turns TOTP off.
 	DisableTOTP(context.Context, *connect.Request[v1.DisableTOTPRequest]) (*connect.Response[v1.DisableTOTPResponse], error)
+	// BeginPasskeyRegistration starts adding a passkey (needs the password).
+	BeginPasskeyRegistration(context.Context, *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error)
+	// FinishPasskeyRegistration verifies the authenticator's answer, stores the
+	// passkey and rotates the session.
+	FinishPasskeyRegistration(context.Context, *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error)
+	// BeginPasskeyLogin starts a passkey sign-in: usernameless, or the second
+	// step of a password login when mfa_token is set.
+	BeginPasskeyLogin(context.Context, *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error)
+	// FinishPasskeyLogin verifies the authenticator's answer and returns a
+	// session that counts as multi-factor.
+	FinishPasskeyLogin(context.Context, *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error)
+	// ListPasskeys lists the caller's passkeys.
+	ListPasskeys(context.Context, *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error)
+	// DeletePasskey removes one of the caller's passkeys (needs the password)
+	// and rotates the session.
+	DeletePasskey(context.Context, *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error)
 	// CreateOrganization creates an organization owned by the caller.
 	CreateOrganization(context.Context, *connect.Request[v1.CreateOrganizationRequest]) (*connect.Response[v1.CreateOrganizationResponse], error)
 	// ListMemberships lists the caller's organizations and roles.
@@ -264,6 +300,42 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(identityServiceMethods.ByName("DisableTOTP")),
 			connect.WithClientOptions(opts...),
 		),
+		beginPasskeyRegistration: connect.NewClient[v1.BeginPasskeyRegistrationRequest, v1.BeginPasskeyRegistrationResponse](
+			httpClient,
+			baseURL+IdentityServiceBeginPasskeyRegistrationProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("BeginPasskeyRegistration")),
+			connect.WithClientOptions(opts...),
+		),
+		finishPasskeyRegistration: connect.NewClient[v1.FinishPasskeyRegistrationRequest, v1.FinishPasskeyRegistrationResponse](
+			httpClient,
+			baseURL+IdentityServiceFinishPasskeyRegistrationProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("FinishPasskeyRegistration")),
+			connect.WithClientOptions(opts...),
+		),
+		beginPasskeyLogin: connect.NewClient[v1.BeginPasskeyLoginRequest, v1.BeginPasskeyLoginResponse](
+			httpClient,
+			baseURL+IdentityServiceBeginPasskeyLoginProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("BeginPasskeyLogin")),
+			connect.WithClientOptions(opts...),
+		),
+		finishPasskeyLogin: connect.NewClient[v1.FinishPasskeyLoginRequest, v1.FinishPasskeyLoginResponse](
+			httpClient,
+			baseURL+IdentityServiceFinishPasskeyLoginProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("FinishPasskeyLogin")),
+			connect.WithClientOptions(opts...),
+		),
+		listPasskeys: connect.NewClient[v1.ListPasskeysRequest, v1.ListPasskeysResponse](
+			httpClient,
+			baseURL+IdentityServiceListPasskeysProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("ListPasskeys")),
+			connect.WithClientOptions(opts...),
+		),
+		deletePasskey: connect.NewClient[v1.DeletePasskeyRequest, v1.DeletePasskeyResponse](
+			httpClient,
+			baseURL+IdentityServiceDeletePasskeyProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("DeletePasskey")),
+			connect.WithClientOptions(opts...),
+		),
 		createOrganization: connect.NewClient[v1.CreateOrganizationRequest, v1.CreateOrganizationResponse](
 			httpClient,
 			baseURL+IdentityServiceCreateOrganizationProcedure,
@@ -323,30 +395,36 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 
 // identityServiceClient implements IdentityServiceClient.
 type identityServiceClient struct {
-	signUp                *connect.Client[v1.SignUpRequest, v1.SignUpResponse]
-	resendVerification    *connect.Client[v1.ResendVerificationRequest, v1.ResendVerificationResponse]
-	verifyEmail           *connect.Client[v1.VerifyEmailRequest, v1.VerifyEmailResponse]
-	login                 *connect.Client[v1.LoginRequest, v1.LoginResponse]
-	loginMFA              *connect.Client[v1.LoginMFARequest, v1.LoginMFAResponse]
-	getSession            *connect.Client[v1.GetSessionRequest, v1.GetSessionResponse]
-	logout                *connect.Client[v1.LogoutRequest, v1.LogoutResponse]
-	listSessions          *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
-	revokeSession         *connect.Client[v1.RevokeSessionRequest, v1.RevokeSessionResponse]
-	changePassword        *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
-	requestPasswordReset  *connect.Client[v1.RequestPasswordResetRequest, v1.RequestPasswordResetResponse]
-	completePasswordReset *connect.Client[v1.CompletePasswordResetRequest, v1.CompletePasswordResetResponse]
-	enrollTOTP            *connect.Client[v1.EnrollTOTPRequest, v1.EnrollTOTPResponse]
-	confirmTOTP           *connect.Client[v1.ConfirmTOTPRequest, v1.ConfirmTOTPResponse]
-	disableTOTP           *connect.Client[v1.DisableTOTPRequest, v1.DisableTOTPResponse]
-	createOrganization    *connect.Client[v1.CreateOrganizationRequest, v1.CreateOrganizationResponse]
-	listMemberships       *connect.Client[v1.ListMembershipsRequest, v1.ListMembershipsResponse]
-	listMembers           *connect.Client[v1.ListMembersRequest, v1.ListMembersResponse]
-	updateMemberRole      *connect.Client[v1.UpdateMemberRoleRequest, v1.UpdateMemberRoleResponse]
-	removeMember          *connect.Client[v1.RemoveMemberRequest, v1.RemoveMemberResponse]
-	createInvitation      *connect.Client[v1.CreateInvitationRequest, v1.CreateInvitationResponse]
-	listInvitations       *connect.Client[v1.ListInvitationsRequest, v1.ListInvitationsResponse]
-	revokeInvitation      *connect.Client[v1.RevokeInvitationRequest, v1.RevokeInvitationResponse]
-	acceptInvitation      *connect.Client[v1.AcceptInvitationRequest, v1.AcceptInvitationResponse]
+	signUp                    *connect.Client[v1.SignUpRequest, v1.SignUpResponse]
+	resendVerification        *connect.Client[v1.ResendVerificationRequest, v1.ResendVerificationResponse]
+	verifyEmail               *connect.Client[v1.VerifyEmailRequest, v1.VerifyEmailResponse]
+	login                     *connect.Client[v1.LoginRequest, v1.LoginResponse]
+	loginMFA                  *connect.Client[v1.LoginMFARequest, v1.LoginMFAResponse]
+	getSession                *connect.Client[v1.GetSessionRequest, v1.GetSessionResponse]
+	logout                    *connect.Client[v1.LogoutRequest, v1.LogoutResponse]
+	listSessions              *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
+	revokeSession             *connect.Client[v1.RevokeSessionRequest, v1.RevokeSessionResponse]
+	changePassword            *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
+	requestPasswordReset      *connect.Client[v1.RequestPasswordResetRequest, v1.RequestPasswordResetResponse]
+	completePasswordReset     *connect.Client[v1.CompletePasswordResetRequest, v1.CompletePasswordResetResponse]
+	enrollTOTP                *connect.Client[v1.EnrollTOTPRequest, v1.EnrollTOTPResponse]
+	confirmTOTP               *connect.Client[v1.ConfirmTOTPRequest, v1.ConfirmTOTPResponse]
+	disableTOTP               *connect.Client[v1.DisableTOTPRequest, v1.DisableTOTPResponse]
+	beginPasskeyRegistration  *connect.Client[v1.BeginPasskeyRegistrationRequest, v1.BeginPasskeyRegistrationResponse]
+	finishPasskeyRegistration *connect.Client[v1.FinishPasskeyRegistrationRequest, v1.FinishPasskeyRegistrationResponse]
+	beginPasskeyLogin         *connect.Client[v1.BeginPasskeyLoginRequest, v1.BeginPasskeyLoginResponse]
+	finishPasskeyLogin        *connect.Client[v1.FinishPasskeyLoginRequest, v1.FinishPasskeyLoginResponse]
+	listPasskeys              *connect.Client[v1.ListPasskeysRequest, v1.ListPasskeysResponse]
+	deletePasskey             *connect.Client[v1.DeletePasskeyRequest, v1.DeletePasskeyResponse]
+	createOrganization        *connect.Client[v1.CreateOrganizationRequest, v1.CreateOrganizationResponse]
+	listMemberships           *connect.Client[v1.ListMembershipsRequest, v1.ListMembershipsResponse]
+	listMembers               *connect.Client[v1.ListMembersRequest, v1.ListMembersResponse]
+	updateMemberRole          *connect.Client[v1.UpdateMemberRoleRequest, v1.UpdateMemberRoleResponse]
+	removeMember              *connect.Client[v1.RemoveMemberRequest, v1.RemoveMemberResponse]
+	createInvitation          *connect.Client[v1.CreateInvitationRequest, v1.CreateInvitationResponse]
+	listInvitations           *connect.Client[v1.ListInvitationsRequest, v1.ListInvitationsResponse]
+	revokeInvitation          *connect.Client[v1.RevokeInvitationRequest, v1.RevokeInvitationResponse]
+	acceptInvitation          *connect.Client[v1.AcceptInvitationRequest, v1.AcceptInvitationResponse]
 }
 
 // SignUp calls concord.core.v1.IdentityService.SignUp.
@@ -424,6 +502,36 @@ func (c *identityServiceClient) DisableTOTP(ctx context.Context, req *connect.Re
 	return c.disableTOTP.CallUnary(ctx, req)
 }
 
+// BeginPasskeyRegistration calls concord.core.v1.IdentityService.BeginPasskeyRegistration.
+func (c *identityServiceClient) BeginPasskeyRegistration(ctx context.Context, req *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error) {
+	return c.beginPasskeyRegistration.CallUnary(ctx, req)
+}
+
+// FinishPasskeyRegistration calls concord.core.v1.IdentityService.FinishPasskeyRegistration.
+func (c *identityServiceClient) FinishPasskeyRegistration(ctx context.Context, req *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error) {
+	return c.finishPasskeyRegistration.CallUnary(ctx, req)
+}
+
+// BeginPasskeyLogin calls concord.core.v1.IdentityService.BeginPasskeyLogin.
+func (c *identityServiceClient) BeginPasskeyLogin(ctx context.Context, req *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error) {
+	return c.beginPasskeyLogin.CallUnary(ctx, req)
+}
+
+// FinishPasskeyLogin calls concord.core.v1.IdentityService.FinishPasskeyLogin.
+func (c *identityServiceClient) FinishPasskeyLogin(ctx context.Context, req *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error) {
+	return c.finishPasskeyLogin.CallUnary(ctx, req)
+}
+
+// ListPasskeys calls concord.core.v1.IdentityService.ListPasskeys.
+func (c *identityServiceClient) ListPasskeys(ctx context.Context, req *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error) {
+	return c.listPasskeys.CallUnary(ctx, req)
+}
+
+// DeletePasskey calls concord.core.v1.IdentityService.DeletePasskey.
+func (c *identityServiceClient) DeletePasskey(ctx context.Context, req *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error) {
+	return c.deletePasskey.CallUnary(ctx, req)
+}
+
 // CreateOrganization calls concord.core.v1.IdentityService.CreateOrganization.
 func (c *identityServiceClient) CreateOrganization(ctx context.Context, req *connect.Request[v1.CreateOrganizationRequest]) (*connect.Response[v1.CreateOrganizationResponse], error) {
 	return c.createOrganization.CallUnary(ctx, req)
@@ -481,7 +589,9 @@ type IdentityServiceHandler interface {
 	// Login is the password step. It returns a session, or a short-lived token
 	// for LoginMFA when the user has a second factor.
 	Login(context.Context, *connect.Request[v1.LoginRequest]) (*connect.Response[v1.LoginResponse], error)
-	// LoginMFA is the second step, with a TOTP or a recovery code.
+	// LoginMFA is the second step, with a TOTP or a recovery code. A passkey
+	// is the other second factor: BeginPasskeyLogin and FinishPasskeyLogin
+	// with the mfa_token.
 	LoginMFA(context.Context, *connect.Request[v1.LoginMFARequest]) (*connect.Response[v1.LoginMFAResponse], error)
 	// GetSession resolves a session token to its user and extends its idle
 	// expiry.
@@ -506,6 +616,22 @@ type IdentityServiceHandler interface {
 	ConfirmTOTP(context.Context, *connect.Request[v1.ConfirmTOTPRequest]) (*connect.Response[v1.ConfirmTOTPResponse], error)
 	// DisableTOTP turns TOTP off.
 	DisableTOTP(context.Context, *connect.Request[v1.DisableTOTPRequest]) (*connect.Response[v1.DisableTOTPResponse], error)
+	// BeginPasskeyRegistration starts adding a passkey (needs the password).
+	BeginPasskeyRegistration(context.Context, *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error)
+	// FinishPasskeyRegistration verifies the authenticator's answer, stores the
+	// passkey and rotates the session.
+	FinishPasskeyRegistration(context.Context, *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error)
+	// BeginPasskeyLogin starts a passkey sign-in: usernameless, or the second
+	// step of a password login when mfa_token is set.
+	BeginPasskeyLogin(context.Context, *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error)
+	// FinishPasskeyLogin verifies the authenticator's answer and returns a
+	// session that counts as multi-factor.
+	FinishPasskeyLogin(context.Context, *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error)
+	// ListPasskeys lists the caller's passkeys.
+	ListPasskeys(context.Context, *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error)
+	// DeletePasskey removes one of the caller's passkeys (needs the password)
+	// and rotates the session.
+	DeletePasskey(context.Context, *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error)
 	// CreateOrganization creates an organization owned by the caller.
 	CreateOrganization(context.Context, *connect.Request[v1.CreateOrganizationRequest]) (*connect.Response[v1.CreateOrganizationResponse], error)
 	// ListMemberships lists the caller's organizations and roles.
@@ -625,6 +751,42 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 		connect.WithSchema(identityServiceMethods.ByName("DisableTOTP")),
 		connect.WithHandlerOptions(opts...),
 	)
+	identityServiceBeginPasskeyRegistrationHandler := connect.NewUnaryHandler(
+		IdentityServiceBeginPasskeyRegistrationProcedure,
+		svc.BeginPasskeyRegistration,
+		connect.WithSchema(identityServiceMethods.ByName("BeginPasskeyRegistration")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceFinishPasskeyRegistrationHandler := connect.NewUnaryHandler(
+		IdentityServiceFinishPasskeyRegistrationProcedure,
+		svc.FinishPasskeyRegistration,
+		connect.WithSchema(identityServiceMethods.ByName("FinishPasskeyRegistration")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceBeginPasskeyLoginHandler := connect.NewUnaryHandler(
+		IdentityServiceBeginPasskeyLoginProcedure,
+		svc.BeginPasskeyLogin,
+		connect.WithSchema(identityServiceMethods.ByName("BeginPasskeyLogin")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceFinishPasskeyLoginHandler := connect.NewUnaryHandler(
+		IdentityServiceFinishPasskeyLoginProcedure,
+		svc.FinishPasskeyLogin,
+		connect.WithSchema(identityServiceMethods.ByName("FinishPasskeyLogin")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceListPasskeysHandler := connect.NewUnaryHandler(
+		IdentityServiceListPasskeysProcedure,
+		svc.ListPasskeys,
+		connect.WithSchema(identityServiceMethods.ByName("ListPasskeys")),
+		connect.WithHandlerOptions(opts...),
+	)
+	identityServiceDeletePasskeyHandler := connect.NewUnaryHandler(
+		IdentityServiceDeletePasskeyProcedure,
+		svc.DeletePasskey,
+		connect.WithSchema(identityServiceMethods.ByName("DeletePasskey")),
+		connect.WithHandlerOptions(opts...),
+	)
 	identityServiceCreateOrganizationHandler := connect.NewUnaryHandler(
 		IdentityServiceCreateOrganizationProcedure,
 		svc.CreateOrganization,
@@ -711,6 +873,18 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 			identityServiceConfirmTOTPHandler.ServeHTTP(w, r)
 		case IdentityServiceDisableTOTPProcedure:
 			identityServiceDisableTOTPHandler.ServeHTTP(w, r)
+		case IdentityServiceBeginPasskeyRegistrationProcedure:
+			identityServiceBeginPasskeyRegistrationHandler.ServeHTTP(w, r)
+		case IdentityServiceFinishPasskeyRegistrationProcedure:
+			identityServiceFinishPasskeyRegistrationHandler.ServeHTTP(w, r)
+		case IdentityServiceBeginPasskeyLoginProcedure:
+			identityServiceBeginPasskeyLoginHandler.ServeHTTP(w, r)
+		case IdentityServiceFinishPasskeyLoginProcedure:
+			identityServiceFinishPasskeyLoginHandler.ServeHTTP(w, r)
+		case IdentityServiceListPasskeysProcedure:
+			identityServiceListPasskeysHandler.ServeHTTP(w, r)
+		case IdentityServiceDeletePasskeyProcedure:
+			identityServiceDeletePasskeyHandler.ServeHTTP(w, r)
 		case IdentityServiceCreateOrganizationProcedure:
 			identityServiceCreateOrganizationHandler.ServeHTTP(w, r)
 		case IdentityServiceListMembershipsProcedure:
@@ -796,6 +970,30 @@ func (UnimplementedIdentityServiceHandler) ConfirmTOTP(context.Context, *connect
 
 func (UnimplementedIdentityServiceHandler) DisableTOTP(context.Context, *connect.Request[v1.DisableTOTPRequest]) (*connect.Response[v1.DisableTOTPResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.DisableTOTP is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) BeginPasskeyRegistration(context.Context, *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.BeginPasskeyRegistration is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) FinishPasskeyRegistration(context.Context, *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.FinishPasskeyRegistration is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) BeginPasskeyLogin(context.Context, *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.BeginPasskeyLogin is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) FinishPasskeyLogin(context.Context, *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.FinishPasskeyLogin is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) ListPasskeys(context.Context, *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.ListPasskeys is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) DeletePasskey(context.Context, *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.IdentityService.DeletePasskey is not implemented"))
 }
 
 func (UnimplementedIdentityServiceHandler) CreateOrganization(context.Context, *connect.Request[v1.CreateOrganizationRequest]) (*connect.Response[v1.CreateOrganizationResponse], error) {

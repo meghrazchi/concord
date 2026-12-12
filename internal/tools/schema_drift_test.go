@@ -73,6 +73,12 @@ var toolRequests = map[string]toolRequest{
 		toolOnly:   map[string]string{"confirm": reasonConfirm},
 		handlerSet: map[string]string{"idempotency_key": reasonGeneratedKey},
 	},
+	"domains.get": {message: &corev1.GetDomainRequest{}, renamed: domainArgument},
+	"domains.update_settings": {
+		message: &corev1.UpdateDomainRequest{}, renamed: domainArgument,
+		toolOnly:   map[string]string{"confirm": reasonConfirm},
+		handlerSet: map[string]string{"paused": "pausing and resuming sending is a staff and console decision and is not exposed to agents"},
+	},
 	"domains.rotate_dkim": {
 		message: &corev1.RotateDKIMRequest{}, renamed: domainArgument,
 		toolOnly:   map[string]string{"confirm": reasonConfirm},
@@ -213,13 +219,22 @@ func expectType(argument string, node schemaNode, want string) []string {
 	return []string{fmt.Sprintf("argument %q has type %q, proto expects %q", argument, node.Type, want)}
 }
 
+// enumsWithAllAlias are the proto enums whose unset value means "every
+// value", which a tool exposes as the argument value "all".
+var enumsWithAllAlias = map[protoreflect.Name]bool{"Stream": true}
+
 // enumProblems requires the schema enum to list every non-zero proto value
-// (lower case, enum prefix removed) and nothing else, plus the "all" alias
-// for the unset value.
+// (lower case, common prefix removed) and nothing else, plus the "all" alias
+// for the unset value of the enums in enumsWithAllAlias.
 func enumProblems(argument string, node schemaNode, enum protoreflect.EnumDescriptor) []string {
-	want := []string{"all"}
-	prefix := strings.ToUpper(string(enum.Name())) + "_"
 	values := enum.Values()
+	// The prefix is the unset value's name without "UNSPECIFIED": STREAM_,
+	// DKIM_MODE_.
+	prefix := strings.TrimSuffix(string(values.Get(0).Name()), "UNSPECIFIED")
+	want := []string{}
+	if enumsWithAllAlias[enum.Name()] {
+		want = append(want, "all")
+	}
 	for i := 1; i < values.Len(); i++ {
 		want = append(want, strings.ToLower(strings.TrimPrefix(string(values.Get(i).Name()), prefix)))
 	}

@@ -63,6 +63,71 @@ type OrganizationStore interface {
 	CreateOrganization(ctx context.Context, org model.Organization) error
 	// GetOrganization returns the organization. Errors: ErrNotFound.
 	GetOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+	// UpdateOrganization applies the non-nil fields of update and returns
+	// the organization. Errors: ErrNotFound; ErrInvalid for an empty or
+	// longer than model.MaxOrganizationNameLen name or retention days
+	// outside 0 to model.MaxBodyRetentionDays.
+	UpdateOrganization(ctx context.Context, id model.OrgID, update model.OrganizationUpdate) (model.Organization, error)
+	// SuspendOrganization suspends the organization and returns it: the
+	// trust tier becomes suspended (the tier it had is remembered), and
+	// SuspendedAt and the code are recorded. Suspending a suspended
+	// organization changes nothing (the first time and code stay).
+	// Errors: ErrNotFound; ErrInvalid for an unknown code or a zero at.
+	SuspendOrganization(ctx context.Context, id model.OrgID, code model.SuspensionCode, at time.Time) (model.Organization, error)
+	// ResumeOrganization lifts a suspension and returns the organization:
+	// the remembered trust tier is restored unless a deletion request still
+	// holds the organization. Resuming an organization that is not
+	// suspended changes nothing. Errors: ErrNotFound.
+	ResumeOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+	// MarkOrganizationDeleted records the owner's deletion request at at and
+	// locks the organization like a suspension does; it keeps its data until
+	// PurgeOrganization removes it model.DeletionGracePeriod later. Marking
+	// a pending deletion again keeps the original time, so the grace period
+	// is never extended. Errors: ErrNotFound; ErrInvalid for a zero at.
+	MarkOrganizationDeleted(ctx context.Context, id model.OrgID, at time.Time) (model.Organization, error)
+	// RestoreOrganization cancels a pending deletion and returns the
+	// organization; the trust tier returns unless a suspension holds it.
+	// Restoring an organization with no pending deletion changes nothing.
+	// Errors: ErrNotFound.
+	RestoreOrganization(ctx context.Context, id model.OrgID) (model.Organization, error)
+}
+
+// MaxOrganizationPurgeBatch bounds the organizations one
+// ListPurgeableOrganizations call returns.
+const MaxOrganizationPurgeBatch = 100
+
+// OrganizationPurgeStore lists and removes the organizations whose deletion
+// grace period has passed (docs/COMPLIANCE.md §3). It serves the purge job,
+// a platform worker spanning every organization.
+type OrganizationPurgeStore interface {
+	// ListPurgeableOrganizations returns up to limit organizations whose
+	// deletion was requested at or before deletedBefore, oldest first. It
+	// changes nothing. Errors: ErrInvalid for limit <= 0 or a zero
+	// deletedBefore.
+	ListPurgeableOrganizations(ctx context.Context, deletedBefore time.Time, limit int) ([]model.OrgID, error)
+	// ListBodies returns up to limit messages of the organization that still
+	// have a body (BlobKey set), by ID, so the purge can delete the bodies
+	// from the blob store and mark them purged (RetentionStore) before the
+	// rows go. It changes nothing. Errors: ErrInvalid for limit <= 0.
+	ListBodies(ctx context.Context, id model.OrgID, limit int) ([]model.PurgeCandidate, error)
+	// PurgeOrganization deletes the organization and every row of it,
+	// message bodies stored in the database included, except its audit
+	// log and the identity event trail, which outlive it. It deletes
+	// nothing unless the organization's deletion was requested at or before
+	// deletedBefore, and reports whether it deleted the organization: a
+	// restored or already purged organization is false, not an error.
+	// Errors: ErrInvalid for a zero deletedBefore.
+	PurgeOrganization(ctx context.Context, id model.OrgID, deletedBefore time.Time) (bool, error)
+	// ListPurgedOrganizations returns up to limit purged organizations
+	// whose external data (what services other than the core keep about
+	// them) is not yet reported removed, oldest purge first. PurgeOrganization
+	// records an organization here in the transaction that deletes it, so
+	// none is missed. It changes nothing. Errors: ErrInvalid for limit <= 0.
+	ListPurgedOrganizations(ctx context.Context, limit int) ([]model.OrgID, error)
+	// CompleteOrganizationCleanup records that the external data of a purged
+	// organization is removed, and reports whether it was pending: a repeat
+	// or an organization that was never purged is false, not an error.
+	CompleteOrganizationCleanup(ctx context.Context, id model.OrgID) (bool, error)
 }
 
 // CredentialStore persists API, SMTP and MCP credentials.
@@ -86,6 +151,11 @@ type CredentialStore interface {
 	// TouchCredential records a successful authentication at at (LastUsedAt
 	// never moves backwards). Errors: ErrNotFound.
 	TouchCredential(ctx context.Context, orgID model.OrgID, id model.CredentialID, at time.Time) error
+	// RevokeDomainCredentials revokes, at at, every credential of orgID
+	// that is bound to the domain and not revoked yet, and returns their
+	// IDs (empty when there is none), so the caller can invalidate their
+	// cached authentications once the transaction commits.
+	RevokeDomainCredentials(ctx context.Context, orgID model.OrgID, domainID model.DomainID, at time.Time) ([]model.CredentialID, error)
 	// ListCredentials returns orgID's credentials, newest first. Revoked
 	// credentials are included only when includeRevoked is true.
 	ListCredentials(ctx context.Context, orgID model.OrgID, includeRevoked bool, page model.PageRequest) (model.Page[model.Credential], error)
@@ -115,7 +185,8 @@ type DomainStore interface {
 	// whichever organization owns it. It serves the MTA-STS policy host of
 	// the edge, a platform lookup in which the tenant is unknown until the
 	// domain is found; inside InTenantTx it only sees that organization's
-	// domains. Errors: ErrNotFound.
+	// domains. The result's DKIMMode is not read (empty): reload the domain
+	// with GetDomain for it. Errors: ErrNotFound.
 	LookupDomainByName(ctx context.Context, name string) (model.Domain, error)
 	// ListDomains returns orgID's domains, newest first.
 	ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error)
@@ -123,6 +194,22 @@ type DomainStore interface {
 	// transition to model.DomainActive sets VerifiedAt to at. Errors:
 	// ErrNotFound; ErrInvalid for an unknown status.
 	UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error)
+	// SetDKIMMode sets where the domain's DKIM records are published and
+	// returns the domain. Errors: ErrNotFound; ErrInvalid for an unknown
+	// mode.
+	SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.DomainID, mode model.DKIMMode) (model.Domain, error)
+	// SetTrackingEnabled turns click and open tracking on or off for the
+	// domain and returns it. It does not check the preconditions of turning
+	// it on (the domain service does). Errors: ErrNotFound.
+	SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id model.DomainID, enabled bool) (model.Domain, error)
+	// SetBIMI sets the domain's BIMI logo and certificate URLs (empty means
+	// not set) and returns the domain. It does not validate them (the domain
+	// service does). Errors: ErrNotFound.
+	SetBIMI(ctx context.Context, orgID model.OrgID, id model.DomainID, logoURL, certificateURL string) (model.Domain, error)
+	// SetTrackingCertificateReady records whether a certificate for the
+	// domain's tracking host is installed and returns the domain. It serves
+	// platform staff. Errors: ErrNotFound.
+	SetTrackingCertificateReady(ctx context.Context, orgID model.OrgID, id model.DomainID, ready bool) (model.Domain, error)
 	// PutDNSChecks replaces the stored check results of a domain. Errors:
 	// ErrNotFound.
 	PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID, checks []model.DNSCheck) error
@@ -142,6 +229,12 @@ type DomainStore interface {
 	// ListDKIMKeys returns the domain's keys ordered by CreatedAt, then
 	// selector, then algorithm (empty when none). Errors: ErrNotFound.
 	ListDKIMKeys(ctx context.Context, orgID model.OrgID, id model.DomainID) ([]model.DKIMKey, error)
+	// DeleteDomain deletes the domain with everything that hangs off it:
+	// DNS checks, DKIM keys, the DNS provider connection, inbound settings,
+	// received DMARC and TLS reports. Suppressions are organization-wide
+	// and stay; so does the message ledger. The name becomes free for any
+	// organization. Errors: ErrNotFound.
+	DeleteDomain(ctx context.Context, orgID model.OrgID, id model.DomainID) error
 	// ClaimDomainChecks leases up to limit domains that are due for a DNS
 	// check at now: status pending (created at or after pendingSince),
 	// active or degraded_dns, with NextCheckAt zero or not after now. Never
@@ -150,8 +243,9 @@ type DomainStore interface {
 	// domains. Concurrent claims never return the same domain while its
 	// lease runs. It serves the DNS reconciler, a platform worker, and spans
 	// every organization (inside InTenantTx it only sees that
-	// organization's domains). Errors: ErrInvalid for limit <= 0, lease <=
-	// 0 or a zero now.
+	// organization's domains). The domains' DKIMMode is not read (empty):
+	// reload a domain with GetDomain for it. Errors: ErrInvalid for limit
+	// <= 0, lease <= 0 or a zero now.
 	ClaimDomainChecks(ctx context.Context, now time.Time, lease time.Duration, pendingSince time.Time, limit int) ([]model.Domain, error)
 	// ListDKIMRotationDue returns up to q.Limit domains, ordered by ID and
 	// after q.After, that have DKIM rotation work (model.DKIMRotationQuery):
@@ -637,7 +731,7 @@ type InboxStore interface {
 	GetMailboxByLocalPart(ctx context.Context, orgID model.OrgID, domainID model.DomainID, localPart string) (model.Mailbox, error)
 	// ListMailboxes lists a domain's mailboxes, newest first.
 	ListMailboxes(ctx context.Context, orgID model.OrgID, domainID model.DomainID, page model.PageRequest) (model.Page[model.Mailbox], error)
-	// UpdateMailbox replaces the quota, owner and active flag of a mailbox,
+	// UpdateMailbox replaces the quota, owner, active flag and retention of a mailbox,
 	// sets its status to provisioning (no reason) and UpdatedAt to
 	// m.UpdatedAt, and returns it. Other fields of m are ignored. Errors:
 	// ErrNotFound; ErrInvalid.
@@ -672,6 +766,9 @@ type InboxStore interface {
 	ListInboundRoutes(ctx context.Context, orgID model.OrgID, domainID model.DomainID, page model.PageRequest) (model.Page[model.InboundRoute], error)
 	// CountInboundRoutes returns the number of a domain's routes.
 	CountInboundRoutes(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (int, error)
+	// CountDomainInboxObjects returns how many mailboxes, aliases and
+	// inbound routes a domain has.
+	CountDomainInboxObjects(ctx context.Context, orgID model.OrgID, domainID model.DomainID) (model.DomainInboxCounts, error)
 	// DeleteInboundRoute deletes a route. Errors: ErrNotFound.
 	DeleteInboundRoute(ctx context.Context, orgID model.OrgID, domainID model.DomainID, id model.InboundRouteID) error
 
@@ -711,6 +808,105 @@ type InboxStore interface {
 	// mailbox. It carries the hashes the inbox reconciler gives the mail
 	// server.
 	ListActiveAppPasswords(ctx context.Context, orgID model.OrgID, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.AppPassword, error)
+
+	// PutMailboxShare stores a grant of one mailbox to another, or changes
+	// the rights of the existing grant of that pair (model.CheckMailboxShare).
+	// The grant is stored only when both mailboxes belong to orgID and to
+	// the domain the share names, in the statement that stores it. Errors:
+	// ErrNotFound when either mailbox is not on that domain of orgID;
+	// ErrInvalid.
+	PutMailboxShare(ctx context.Context, orgID model.OrgID, share model.MailboxShare) error
+	// DeleteMailboxShare removes a grant. Errors: ErrNotFound.
+	DeleteMailboxShare(ctx context.Context, orgID model.OrgID, mailboxID, granteeID model.MailboxID) error
+	// ListMailboxShares returns the grants of a shared mailbox (at most
+	// model.MaxSharesPerMailbox), oldest first.
+	ListMailboxShares(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) ([]model.MailboxShare, error)
+	// ListSharesGrantedTo returns the grants a mailbox holds (at most
+	// model.MaxSharesPerGrantee): the mailboxes it may open besides its own.
+	ListSharesGrantedTo(ctx context.Context, orgID model.OrgID, granteeID model.MailboxID) ([]model.MailboxShare, error)
+	// ListSharesOfMailboxes returns the grants of the given shared mailboxes
+	// (at most 1000 mailboxes), keyed by shared mailbox. It carries what the
+	// inbox reconciler gives the mail server.
+	ListSharesOfMailboxes(ctx context.Context, orgID model.OrgID, mailboxIDs []model.MailboxID) (map[model.MailboxID][]model.MailboxShare, error)
+	// LockMailboxShares locks the mailbox until the transaction ends, so
+	// concurrent grants of one mailbox run one after the other and a count
+	// taken after it cannot go stale. Errors: ErrNotFound.
+	LockMailboxShares(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) error
+	// CountMailboxShares returns the number of grants of a shared mailbox.
+	CountMailboxShares(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID) (int, error)
+	// CountSharesGrantedTo returns the number of grants a mailbox holds.
+	CountSharesGrantedTo(ctx context.Context, orgID model.OrgID, granteeID model.MailboxID) (int, error)
+
+	// CreateMailboxDataRequest stores a request to erase or export a
+	// mailbox's mail (model.CheckMailboxDataRequest), or returns the
+	// request of the same kind that is still pending for the mailbox
+	// unchanged, so a repeated request is one request. Errors: ErrNotFound
+	// when the mailbox is not orgID's or not on the request's domain;
+	// ErrInvalid.
+	CreateMailboxDataRequest(ctx context.Context, orgID model.OrgID, r model.MailboxDataRequest) (model.MailboxDataRequest, error)
+	// GetMailboxDataRequest returns a request of a mailbox. Errors:
+	// ErrNotFound.
+	GetMailboxDataRequest(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, id model.MailboxDataRequestID) (model.MailboxDataRequest, error)
+	// ListMailboxDataRequests lists a mailbox's requests, newest first.
+	ListMailboxDataRequests(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, page model.PageRequest) (model.Page[model.MailboxDataRequest], error)
+	// ListDomainMailboxDataWork returns the requests of a domain that
+	// concord-inbox has to act on, oldest first, at most limit: the pending
+	// ones and the completed exports whose ExpiresAt is not after now.
+	ListDomainMailboxDataWork(ctx context.Context, orgID model.OrgID, domainID model.DomainID, now time.Time, limit int) ([]model.MailboxDataRequest, error)
+	// CompleteMailboxDataRequest records the outcome of a request
+	// (model.CheckMailboxDataResult) at the given time and reports whether
+	// it did: a pending request becomes completed or failed, a completed
+	// export becomes expired (its link is dropped), and a request in any
+	// other state is left alone (false). Errors: ErrNotFound; ErrInvalid.
+	CompleteMailboxDataRequest(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, id model.MailboxDataRequestID, r model.MailboxDataResult, at time.Time) (bool, error)
+}
+
+// CertificateStore keeps the TLS certificates of customer-domain hosts
+// (mta-sts., links., autoconfig. and autodiscover.<domain>) that the edge
+// obtains from an ACME server (ADR-022 addendum "Per-domain certificates").
+// A row exists while the host is wanted; it carries the chain, the private
+// key sealed by the caller (model.CertificateKeyAAD), the issuance lease
+// that keeps edge replicas from ordering the same host twice, and the
+// failure backoff. Rows hang off their domain: deleting the domain, or its
+// organization, deletes them. Callers pass every time; drivers read no
+// clock. The contract suite is porttest.RunCertificateStoreSuite.
+type CertificateStore interface {
+	// WantCertificate records that host (purpose) of the domain needs a
+	// certificate. It changes nothing when the host is already wanted for
+	// that domain. Errors: ErrNotFound when the domain does not exist in
+	// orgID; ErrConflict when the host is wanted by another domain;
+	// ErrInvalid for an empty host or an unknown purpose.
+	WantCertificate(ctx context.Context, orgID model.OrgID, domainID model.DomainID, host string, purpose model.CertificatePurpose, at time.Time) error
+	// GetCertificate returns the state of the host. Errors: ErrNotFound.
+	GetCertificate(ctx context.Context, orgID model.OrgID, host string) (model.Certificate, error)
+	// ListCertificates returns the hosts of a domain ordered by host (empty
+	// when none). Errors: ErrNotFound when the domain does not exist.
+	ListCertificates(ctx context.Context, orgID model.OrgID, domainID model.DomainID) ([]model.Certificate, error)
+	// LeaseCertificate takes the issuance lease of the host until until,
+	// when no unexpired lease exists at now. Errors: ErrNotFound; ErrConflict
+	// when another lease is held.
+	LeaseCertificate(ctx context.Context, orgID model.OrgID, host, leaseID string, now, until time.Time) error
+	// SaveCertificate stores an issued certificate, clears the failure state
+	// and releases the lease, only while leaseID is the host's unexpired
+	// lease at issued.At. Errors: ErrNotFound; ErrConflict when it is not;
+	// ErrInvalid for an empty chain or key or a zero validity.
+	SaveCertificate(ctx context.Context, orgID model.OrgID, host, leaseID string, issued model.IssuedCertificate) error
+	// FailCertificate records a failed order (Failures + 1, the
+	// classification, NextAttemptAt) and releases the lease, only while
+	// leaseID is the host's lease. Errors: ErrNotFound; ErrConflict when it
+	// is not; ErrInvalid for an unknown classification.
+	FailCertificate(ctx context.Context, orgID model.OrgID, host, leaseID string, failure model.CertificateFailureRecord) error
+	// DeleteCertificate removes the host's row and certificate. Deleting a
+	// host that is not there succeeds.
+	DeleteCertificate(ctx context.Context, orgID model.OrgID, host string) error
+	// ListCertificateWork returns up to limit hosts that need an order at
+	// now: no certificate yet, or one that expires at or before renewBefore;
+	// not in backoff (NextAttemptAt not after now) and not leased. Hosts
+	// without a certificate come first, then the earliest expiry, then by
+	// host. It spans every organization (inside InTenantTx it only sees that
+	// organization's rows) and serves the edge's reconciler. Errors:
+	// ErrInvalid for limit <= 0.
+	ListCertificateWork(ctx context.Context, now, renewBefore time.Time, limit int) ([]model.CertificateWork, error)
 }
 
 // Stores groups every store port. A driver usually implements all of them
@@ -727,9 +923,14 @@ type Stores struct {
 	Webhooks       WebhookStore
 	Usage          UsageStore
 	DNSConnections DNSConnectionStore
-	Retention      RetentionStore
-	Feedback       FeedbackStore
-	Inbox          InboxStore
+	// Certificates keeps the per-domain TLS certificates of the edge.
+	Certificates CertificateStore
+	Retention    RetentionStore
+	Feedback     FeedbackStore
+	Inbox        InboxStore
+	// OrganizationPurge removes organizations whose deletion grace period
+	// has passed.
+	OrganizationPurge OrganizationPurgeStore
 }
 
 // Transactor runs units of work atomically (the data-access skill's
@@ -787,6 +988,20 @@ type BlobStore interface {
 	Delete(ctx context.Context, orgID model.OrgID, key string) error
 }
 
+// BlobOrganizationEraser is implemented by BlobStore drivers that keep their
+// objects outside the database and can remove everything stored for one
+// organization (the organization purge, docs/COMPLIANCE.md §3). The
+// PostgreSQL driver does not: its rows go with the organization.
+type BlobOrganizationEraser interface {
+	// DeleteOrganization removes every blob of orgID, including any no
+	// message points at (a content write whose ledger transaction failed),
+	// and returns how many it removed. It is idempotent: an organization
+	// with no blobs returns 0 and no error, and a rerun after a failure
+	// removes the rest. Errors: ErrInvalid for a malformed orgID;
+	// ErrUnavailable when the backend cannot be reached.
+	DeleteOrganization(ctx context.Context, orgID model.OrgID) (int, error)
+}
+
 // Pinger is implemented by drivers that can check their backend; the
 // composition root registers it as a readiness check.
 type Pinger interface {
@@ -801,6 +1016,43 @@ type Dispatcher interface {
 	// It must be durable when it returns nil. Errors: ErrUnavailable when the
 	// queue cannot accept the message (the caller falls back to the outbox).
 	Dispatch(ctx context.Context, orgID model.OrgID, id model.MessageID, stream model.Stream) error
+}
+
+// CredentialInvalidationBus carries cache invalidations between the Mail
+// Core replicas (ADR-013; docs/THREAT_MODEL.md has the revocation latency): a replica
+// that changes what an authenticated principal may do publishes it, and every
+// replica (the publisher included) evicts the matching cache entries. The
+// messages carry opaque IDs only. It is best effort by design: the cache TTL
+// bounds what a lost message costs, and Subscribe reports when messages may
+// have been missed so the subscriber can drop its cache.
+type CredentialInvalidationBus interface {
+	// Publish sends inv to every subscriber. Errors: ErrInvalid for an
+	// invalid message; ErrUnavailable when the bus cannot take it.
+	Publish(ctx context.Context, inv model.CredentialInvalidation) error
+	// Subscribe delivers every invalidation to handle until the returned
+	// Closer is closed. It returns only once the subscription is active
+	// (messages published afterwards reach handle). onHealth(true) reports
+	// the subscription is live; onHealth(false) reports it dropped and
+	// onHealth(true) again that it is back, in which case messages may have
+	// been lost in between. Callbacks run on the driver's goroutines and
+	// must not block. Errors: ErrUnavailable.
+	Subscribe(ctx context.Context, handle func(model.CredentialInvalidation), onHealth func(healthy bool)) (io.Closer, error)
+}
+
+// OAuthInvalidationBus is CredentialInvalidationBus for cached OAuth access
+// tokens: it carries model.OAuthInvalidation on its own channel (NATS subject
+// core.oauth.invalidate), so a replica that predates it never sees a message
+// it cannot read. The delivery guarantees and the Subscribe contract are those
+// of CredentialInvalidationBus.
+type OAuthInvalidationBus interface {
+	// Publish sends inv to every subscriber. Errors: ErrInvalid for an
+	// invalid message; ErrUnavailable when the bus cannot take it.
+	Publish(ctx context.Context, inv model.OAuthInvalidation) error
+	// Subscribe delivers every invalidation to handle until the returned
+	// Closer is closed; see CredentialInvalidationBus.Subscribe. A message
+	// that cannot be decoded reaches handle as the zero value, which fails
+	// Validate.
+	Subscribe(ctx context.Context, handle func(model.OAuthInvalidation), onHealth func(healthy bool)) (io.Closer, error)
 }
 
 // KeyManager envelope-encrypts secrets at rest (DKIM keys, provider tokens,
@@ -867,7 +1119,8 @@ type DNSZoneClient interface {
 	DeleteRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
 	// AppendRecords adds records to zone next to the existing ones of the
 	// same name and type. Errors: ErrInvalid for a record outside zone or
-	// an unsupported type (only TXT, CNAME and MX are written).
+	// an unsupported type (TXT, CNAME, MX and SRV are written; a driver
+	// whose provider cannot write one of them refuses it with ErrInvalid).
 	AppendRecords(ctx context.Context, zone string, records []model.ZoneRecord) error
 }
 
@@ -894,6 +1147,21 @@ type Resolver interface {
 	// LookupCNAME returns the CNAME target without trailing dot. Errors: as
 	// LookupTXT.
 	LookupCNAME(ctx context.Context, name string) (string, error)
+	// LookupSRV returns the SRV records at name (the full owner name, for
+	// example "_imaps._tcp.acme.com"), targets without trailing dot and
+	// the null target as ".". Errors: as LookupTXT.
+	LookupSRV(ctx context.Context, name string) ([]model.SRV, error)
+}
+
+// NameserverResolver finds the authoritative nameservers of a zone through
+// the configured recursive resolver. The authoritative verifier starts from
+// it (docs/DNS.md "Authoritative verification").
+type NameserverResolver interface {
+	// LookupNS returns the NS host names (without trailing dot) published at
+	// name. Errors: ErrNotFound when name is not a zone apex (NXDOMAIN or no
+	// NS records); ErrUnavailable for temporary failures; ErrInvalid for a
+	// malformed name.
+	LookupNS(ctx context.Context, name string) ([]string, error)
 }
 
 // HostResolver resolves host names to addresses for outbound connections to

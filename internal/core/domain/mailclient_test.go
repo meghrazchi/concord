@@ -51,18 +51,20 @@ func TestPlanHasMailClientRecordsOnlyForInboxDomains(t *testing.T) {
 	_, plan, err = fixture.svc.GetDNSPlan(t.Context(), fixture.adminA, string(acme.ID))
 	require.NoError(t, err)
 	records := clientConfigRecords(plan)
-	require.Len(t, records, 2)
+	require.Len(t, records, 9, "two CNAMEs and seven SRV records")
 	assert.Equal(t, "autoconfig.acme.test", records[0].Name)
 	assert.Equal(t, "autodiscover.acme.test", records[1].Name)
-	for _, rec := range records {
+	for _, rec := range records[:2] {
 		assert.Equal(t, model.DNSTypeCNAME, rec.Type)
 		assert.Equal(t, "autoconfig.concord.example", rec.Value)
-		assert.False(t, rec.Required, "mail clients fall back to manual setup")
+	}
+	for _, rec := range records {
+		assert.False(t, rec.Required, "mail clients fall back to manual setup: %s", rec.Name)
 	}
 
 	_, applied, _, err := fixture.svc.ApplyPlan(t.Context(), acme.OrgID, acme.ID)
 	require.NoError(t, err)
-	assert.Len(t, clientConfigRecords(applied), 2, "apply and verification see the same plan")
+	assert.Len(t, clientConfigRecords(applied), 9, "apply and verification see the same plan")
 }
 
 func TestPlanWithoutInboxStoreHasNoMailClientRecords(t *testing.T) {

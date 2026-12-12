@@ -193,13 +193,16 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// redirect sends every request to srv, whatever its host.
-type redirect struct{ target *url.URL }
+// redirect sends every request to srv, whatever its host, over srv's own transport.
+type redirect struct {
+	target *url.URL
+	base   http.RoundTripper
+}
 
 func (r redirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	out.URL.Scheme, out.URL.Host = r.target.Scheme, r.target.Host
-	return http.DefaultTransport.RoundTrip(out)
+	return r.base.RoundTrip(out)
 }
 
 func serveCloudflare(t *testing.T, f *fakeCloudflare) http.RoundTripper {
@@ -210,5 +213,5 @@ func serveCloudflare(t *testing.T, f *fakeCloudflare) http.RoundTripper {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return redirect{target: u}
+	return redirect{target: u, base: srv.Client().Transport}
 }

@@ -108,7 +108,7 @@ With `CONCORD_CONTENT_SCORER_DRIVER=rspamd` the core also asks Rspamd (`/checkv2
 
 `concord_content_lint_findings_total{rule}`, `concord_content_lint_verdicts_total{verdict,tier}`, `concord_content_spam_verdicts_total{verdict,tier}` and `concord_content_lint_duration_seconds`, with no organization label. Only sends are counted, not lint requests.
 
-Tracking domains must be the customer's own CNAME (`links.<domain>`), never a shared domain.
+Tracking domains must be the customer's own CNAME (`links.<domain>`), never a shared domain ([§4.10](#410-click-and-open-tracking-opt-in)).
 
 ---
 
@@ -256,6 +256,26 @@ With `CONCORD_DNSBL_ZONES` set (for example `spamhaus,barracuda,spamcop`; Spamha
 
 Metrics (no organization label): `concord_ip_dnsbl_listed{ip,rbl}` (1 listed, 0 clean), `concord_dnsbl_checks_total{rbl,status}` and `concord_dnsbl_quarantines_total{pool}`. Runbook: [ip-blocklisted.md](./runbooks/ip-blocklisted.md).
 
+### 4.10 Click and open tracking (opt-in)
+
+Tracking is off for every domain and every message until a customer turns it on. It exists to give senders click and open signals without a shared tracking domain, which mailbox providers and spam filters treat as a reputation risk (§3 `URL_SHORTENER`), so the links always point at the customer's own `links.<domain>`.
+
+- **Opt-in, in three steps.** A domain can turn tracking on (`PATCH /v1/domains/{id}` with `tracking_enabled: true`) only when `links.<domain>` (a CNAME to the platform's tracking host, `CONCORD_DNS_TRACKING_HOST`) has verified in the DNS plan and the certificate for that host is installed (`tracking_certificate_ready`); otherwise the call fails with `422 TRACKING_NOT_READY` naming the missing step. The certificate is automatic: when the `links.<domain>` CNAME verifies, the edge obtains the certificate for exactly that host (ACME HTTP-01, after the core confirms the host) and the core sets `tracking_certificate_ready`; it is cleared when the certificate is removed or lapses ([OPERATIONS.md](./OPERATIONS.md#edge-certificates)). On a platform without `CONCORD_EDGE_CERTIFICATES` staff still set the flag by hand (`concordctl admin domain tracking-certificate --ready <domain>`, audited as `domain.tracking_certificate`); with automation on that command is refused. Just after the CNAME verifies, `422 TRACKING_NOT_READY` says the certificate is being issued; try again in a few minutes. A message can still opt out (`tracking: false`), and a transactional message is tracked only when it asks for it (`tracking: true`). Platforms without `CONCORD_TRACKING_SECRETS` and `CONCORD_DNS_TRACKING_HOST` offer none of this.
+- **Rewrite at delivery.** After the policy decision and before DKIM signing, the core rewrites the `http` and `https` links of the HTML part to `https://links.<domain>/c/{token}` and adds a 1x1 pixel `https://links.<domain>/o/{token}` before `</body>` (`internal/core/tracking`). Content lint and policy see the original message, so rewriting can never move a verdict. Because the tokens differ per recipient, a tracked message is signed and handed over once per recipient, like one with the platform's unsubscribe headers (the two combine: the unsubscribe headers are prepended first, then the rewrite, then the signature, so a changed link breaks DKIM).
+- **Never rewritten.** `mailto:` and `tel:` links, other schemes, fragments, the platform's own unsubscribe URLs and the URLs of the message's `List-Unsubscribe`, links whose URL contains `unsubscribe`, `opt-out`, `optout` or `opt_out`, links marked `data-concord-no-track`, links over 512 bytes or not printable ASCII, and the plain-text part. A message beyond 512 KiB of HTML, more than 1024 links, malformed MIME, an unknown charset or a nesting deeper than 8 is sent as it is: tracking degrades, delivery does not. Multipart structure, preambles, epilogues and transfer encodings are preserved; a part whose lines grow beyond 990 bytes is re-encoded as quoted-printable.
+- **Token.** AES-256-GCM with a synthetic IV, base64url, at most 1024 bytes, under the keyring `CONCORD_TRACKING_SECRETS` (the first secret seals, every secret opens). It holds the kind (click or open), the organization and message IDs, the recipient position, the link position, an expiry (`CONCORD_TRACKING_TOKEN_TTL`, default 365 days) and, for a click, the destination URL itself. The destination is inside the authenticated token, so nothing a request can change selects it: there is no redirect parameter and no stored URL to tamper with. The core reads no address from it, and recipients are found by position, like unsubscribe tokens.
+- **Edge.** The edge role serves `GET /c/{token}` (a `302` to the sealed destination) and `GET /o/{token}` (a 43-byte GIF, always, so an invalid token reveals nothing) on `links.<domain>` hosts and asks the core (`EdgeService.RecordClick` and `RecordOpen`) to open the token. An invalid, expired or forged token, or one used on another host, is the uniform `404`; the edge also refuses to redirect to anything but an absolute `http` or `https` URL. The edge holds no tenant state.
+- **Events.** In one tenant transaction the core records `opened` or `clicked` (which enqueues `email.opened` or `email.clicked`) with the detail `class=<human|likely_bot|prefetch>` (and, for a click, `link=<n>`); it stores no IP address, no User-Agent and no URL. A scanner that follows links or an Apple Mail Privacy Protection fetch is classed `likely_bot` or `prefetch` and recorded as a machine open, not dropped, so senders can filter them. A domain that turned tracking off, a recipient who is suppressed (including by unsubscribing), a deleted message or a suspended domain records nothing; the click still redirects (the link was authentic), but a suspended domain's links are `404`.
+- **Retention.** Events are rows of `email_events` and follow its 13 months ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)). Nothing else is stored.
+- **Metrics** (no domain, organization or recipient labels): `concord_tracking_rewrites_total{outcome}` (`rewritten`, `no_html`, `skipped`, `malformed`), `concord_tracking_links_rewritten_total`, `concord_tracking_token_failures_total{reason}` (`invalid`, `expired`, `wrong_kind`, `host_mismatch`, `domain_suspended`) and `concord_tracking_events_total{kind,class,outcome}`; the machine share of opens is the non-`human` classes. No alert is defined: a rise in token failures is a scanner or an attacker guessing, which the edge rate limit absorbs, and nothing an operator can fix.
+- **Known limits.** Apple Mail opens are always classed `prefetch`, so open counts understate human opens. Removing the `links.<domain>` CNAME after turning tracking on breaks the links of mail already sent (the domain should turn tracking off first; automation removes the certificate when the CNAME stops verifying, so old links then fail TLS until the record returns). A click token cannot be revoked before it expires except by removing its secret from the keyring. There is no per-event de-duplication beyond the edge's rate limit.
+
+Gate 10 and the other policy gates are unaffected, and tracking never changes a verdict. Consent for tracking is the sender's duty ([COMPLIANCE.md §4](./COMPLIANCE.md#4-anti-spam-law-and-acceptable-use)).
+
+### 4.11 BIMI (opt-in, behind DMARC enforcement)
+
+BIMI puts the brand logo next to a domain's mail in the inboxes that support it, and those inboxes show it only for mail whose DMARC policy is enforced. A customer sets a logo URL and optionally a VMC or CMC certificate URL per domain (`PATCH /v1/domains/{id}`, `bimi_logo_url` and `bimi_certificate_url`); the DNS plan then offers `default._bimi.<domain>` only while the domain's observed DMARC record is `p=quarantine` or `p=reject` with no `pct` below 100, and `bimi_notice` of the plan says why it is withheld otherwise. That keeps the plan from suggesting a record the mailbox providers would ignore, and ties the logo to the work that matters first: moving DMARC off `p=none` once the reports show only legitimate sources ([§4.8](#48-dmarc-and-tls-rpt-reports)). The core validates the URLs (https, bounded, no quotes or semicolons, a public host name) and never fetches them; the record is checked for drift like the other optional records and never degrades a domain. Details in [DNS.md](./DNS.md#bimi-as-built).
+
 ---
 
 ## 5. Abuse prevention (platform never sends spam)
@@ -298,7 +318,37 @@ Metrics (no organization label): `concord_ip_dnsbl_listed{ip,rbl}` (1 listed, 0 
 
 The CI checks run from `.github/workflows/deliverability.yml` only while the repository variable `DELIVERABILITY_ENABLED` is `true` (they need the live platform zone and the `SPAMHAUS_DQS_KEY` secret); a failure on the schedule pages on-call. Each `concordctl deliverability` check exits 0 when everything passed, 1 when it found a problem or could not check (checks fail closed) and 2 on a usage error. Pull requests that change the workflow or the commands run their tests instead.
 
-**The seed-inbox test is a stub.** It needs provisioned seed mailboxes and their IMAP credentials, which do not exist yet, so `concordctl deliverability seed-test` always exits 1: a pipeline that depends on it can never pass by accident. Its job has its own switch, `vars.SEED_INBOX_ENABLED`, so enabling the other checks does not page every 30 minutes for the stub. TLSA and BIMI are not audited yet.
+**The seed-inbox test** (`concordctl deliverability seed-test`, [`internal/seedtest`](../internal/seedtest)) needs the provisioned seed mailboxes ([bootstrap runbook](./runbooks/bootstrap.md)) and one sender credential per pool. Its job has its own switch, `vars.SEED_INBOX_ENABLED`, so enabling the other checks does not page every 30 minutes before the seed mailboxes exist. TLSA and BIMI are not audited yet.
+
+**Running the seed-inbox test.**
+
+- **Sending.** One message per pool, submitted over SMTP (port 465 implicit TLS, or 587 with STARTTLS; [SMTP.md](./SMTP.md)) from `seed-<pool>@<seed domain>`, a platform-owned domain that is verified in each sending organization, to every seed address at once. The subject carries a unique tag (`seed-<pool>-<16 hex>`). **The credential decides the pool** (§4.1: tier and stream), so each pool is sent with its own key from an organization in the right tier: `tx` and `probation` use the transactional stream, `mkt` adds `X-Concord-Stream: marketing`. Marketing mail has no REST send endpoint, which is why the test uses SMTP.
+- **Reading.** Each seed is polled over IMAP with implicit TLS (there is no plaintext mode) every `--poll-interval` until `--timeout`. The tag is searched in INBOX first, then the junk folders, then every other folder except Sent, Drafts, Trash, All Mail and Flagged. A junk folder is one with the `\Junk` attribute or a name containing `spam`, `junk` or `bulk` (Gmail `[Gmail]/Spam`, Outlook `Junk Email`, Yahoo `Bulk`). IMAP does not expose Gmail's category tabs: a Promotions message reads as `inbox`.
+- **Authentication.** The topmost `Authentication-Results` header with a DMARC result is read (with `authserv_id` set for a seed, only headers of that server count). The report holds `spf`, `dkim`, `dmarc` and `arc` as result words (`missing` when absent), `dkim_domain` (the `d=` of the aligned passing signature) and `dkim_aligned` (relaxed: same organizational domain as the From domain). Authentication **passes** when SPF, DKIM and DMARC are `pass` and `dkim_aligned` is true.
+- **Cleanup.** Found test messages are deleted from the seed mailboxes (`--delete`, on by default; `--delete=false` keeps them for debugging).
+
+Configuration (secrets from repository secrets, never printed; the report names seeds by their `name`, not their address):
+
+| Setting | Where | Meaning |
+| :--- | :--- | :--- |
+| `SEED_IMAP_CREDENTIALS` | secret | JSON array `[{"name","host","port","user","password","address","authserv_id"}]`; `port` defaults to 993, `address` (the recipient) to `user` |
+| `SEED_SMTP_CREDENTIALS` | secret | JSON object `{"tx":{"username","password"},"mkt":{...},"probation":{...}}`, the submission login of each pool |
+| `SEED_SMTP_ADDRESS`, `--smtp-address` | variable | `host:port` of SMTP submission |
+| `SEED_FROM_DOMAIN`, `--from-domain` | variable | the seed sending domain |
+| `--pools` | flag | default `tx,mkt,probation` |
+| `--timeout`, `--poll-interval` | flags | default 5 m and 10 s |
+| `--max-bad-fraction` | flag | default 0.25 |
+| `--delete` | flag | default true |
+
+**Report and exit code.** The JSON report goes to stdout: per pool the `tag`, `stream`, `send_error` and `bad_fraction`, and per seed `folder` (`inbox`, `spam`, `missing`, `other:<name>`), `latency_ms` (from the end of submission to the poll that found it, so up to one poll interval too long), `auth`, `auth_passed`, `deleted` and `error`; plus `passed` and `failures`. Failures are also printed to stderr as `FAIL` lines. The exit code is 0 when every pool passed, 1 when a pool failed, and 2 for a usage or configuration error. A pool fails when
+
+1. its message could not be sent;
+2. a message that arrived is not authentication-pass and aligned, **whatever the threshold**; or
+3. the share of its seeds with the message in `spam` or `missing` is **above** `--max-bad-fraction`. The default 0.25 means one bad seed of three fails a pool, one of five does not. A message in `other:<name>` is reported but is not counted.
+
+**When it fails.** `send_error`: the sender credential or the seed domain is wrong, or policy refused the message (see the reason in the error; [API.md](./API.md) lists them). Authentication not pass: the DNS records or the DKIM key drifted ([dns-drift.md](./runbooks/dns-drift.md), [dkim-rotation.md](./runbooks/dkim-rotation.md)). `spam` at one provider: check that provider's postmaster programme and the pool's IPs ([ip-blocklisted.md](./runbooks/ip-blocklisted.md)); `spam` everywhere: the content or domain reputation, or a blocklisting. `missing` with an `error`: the seed is unreachable or its app password expired, which is a seed problem and not a placement problem; renew it ([bootstrap.md](./runbooks/bootstrap.md)). `missing` without an error: the message was delayed beyond the deadline or silently dropped; check the message's events and the queue ([delivery-queue.md](./runbooks/delivery-queue.md)).
+
+TLSA and BIMI are not audited yet.
 
 ---
 

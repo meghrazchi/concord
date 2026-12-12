@@ -1,0 +1,20 @@
+# Renders every optional part (scripts/helm-lint.sh lints and renders each
+# ci/ values file): the public certificate and the off-site blob backup.
+config:
+  hostname: mx1.example.test
+  arc:
+    domain: example.test
+relay:
+  clientIdentity: spiffe://concord.internal/ns/concord-mail/sa/stalwart
+publicTls:
+  enabled: true
+  dnsNames: [mx1.example.test, imap.example.test, pop.example.test]
+blobBackup:
+  enabled: true
+  destination:
+    endpoint: https://objects.example.test
+    region: eu-central
+    bucket: concord-example-blobs
+networkPolicy:
+  managementPeers:
+    - cidr: 10.0.1.0/24

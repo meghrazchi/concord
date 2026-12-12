@@ -1,0 +1,152 @@
+# KumoMTA (ADR-002): the outbound engine of the send path. The Mail Core has
+# applied every policy gate and DKIM-signed the message before it injects it
+# over HTTPS; KumoMTA only routes, shapes, delivers and reports the result to
+# concord-worker's log hook. It never signs (re-signing would break
+# alignment with the customer's d=), so no DKIM key is mounted here: the
+# signing keys stay with the core (docs/DELIVERABILITY.md section 4.5).
+#
+# It runs as a StatefulSet on the mail pool (docs/DEPLOYMENT.md section 7):
+# hostNetwork (the egress address, its PTR and the EHLO name are the node's
+# Floating IPs), one pod per mail node, the `concord.io/mail=true:NoSchedule`
+# taint tolerated, a local-disk spool, and `OnDelete` updates: a new revision
+# is rolled one node at a time, after draining the node (docs/OPERATIONS.md,
+# "Rolling KumoMTA").
+#
+# The policy is deploy/kumomta (init.lua, shaping.toml, egress.toml), linked
+# into files/, so the compose stack and the cluster run the same files.
+# Environment overlays: deploy/gitops/envs/<env>/kumomta.values.yaml and the
+# generated kumomta-egress.values.yaml. The app-of-apps (deploy/gitops/apps)
+# sets resolver.servers from network.resolverClusterIP.
+fullname: kumomta
+
+# One pod per mail node.
+replicaCount: 2
+
+image:
+  repository: ghcr.io/kumocorp/kumomta
+  # The tag of deploy/compose/compose.kumomta.yaml; amd64 and arm64 (the
+  # index digest).
+  tag: 2026.09.29-b90d8bc1
+  digest: sha256:44b4b1da88c506630ac2fa6a064db60b2afe23fca862a52823223045564a839c
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# kumod runs as this user and group directly: the image starts as root and
+# drops to `kumod` (--user), which a non-root container cannot do, and
+# nothing here needs root (the spool is writable through fsGroup, the egress
+# addresses are bound, not created, and the HTTP listener is above 1024).
+runAsUser: 10001
+runAsGroup: 10001
+
+# The mail pool: scheduled only there (node affinity), and the taint that
+# keeps every other workload off it is tolerated.
+nodeAffinity:
+  poolLabel: concord.io/pool
+  pool: mail
+tolerations:
+  - {key: concord.io/mail, operator: Equal, value: "true", effect: NoSchedule}
+
+# The spool (RocksDB: queued messages and their metadata) on a local-disk
+# PersistentVolume, never network storage (docs/DEPLOYMENT.md section 7): the
+# volume follows its node, so a restarted pod finds its queue again.
+# storageClassName names a local-disk class and is required whenever
+# egress.byNode is set (the chart fails to render otherwise): an empty value
+# would fall back to the cluster's default class, which may be network storage.
+persistence:
+  storageClassName: ""
+  size: 20Gi
+
+ports:
+  # The HTTP injection API (/api/inject/v1) and its metrics, over TLS.
+  http: 8000
+
+# Public egress. The sources and pools are generated from the environment's
+# egress inventory (docs/DELIVERABILITY.md section 4.2) into the per-node
+# files below, because a Floating IP is configured on one mail node only and
+# a pod can bind only its own node's addresses. With byNode empty, the
+# development file deploy/kumomta/egress.toml (one unbound source) serves
+# every pod. With byNode set, each pod loads the file of its node and refuses
+# to start without one, so a node nobody generated sources for never sends
+# from the node's own address.
+egress:
+  # node name -> egress.toml content (kumomta-egress.values.yaml).
+  byNode: {}
+
+# KumoMTA resolves MX and TLSA records (DANE) through the platform's
+# validating resolver (deploy/charts/unbound). Addresses, because KumoMTA
+# takes IP:port, set by the app-of-apps from network.resolverClusterIP.
+# Empty: the system resolver (development only).
+resolver:
+  servers: []
+
+# Where the delivery results go: concord-worker's log hook, in the cluster.
+hook:
+  url: http://concord-worker.concord.svc/kumomta/events
+
+# The injection listener's certificate from the internal CA, for the Service
+# name concord-core connects to (CONCORD_KUMOMTA_URL).
+tls:
+  secretName: kumomta-http-tls
+  issuerRef:
+    kind: ClusterIssuer
+    name: concord-internal
+
+# Secrets from OpenBao (external-secrets), never from values: the same
+# concord/shared/kumomta path concord-core (inject_token) and concord-worker
+# (hook_secret) read.
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  remoteKey: concord/shared/kumomta
+  # Bump after rotating a value in OpenBao: the secrets reach the pod as
+  # environment variables, so the pods must be replaced to read it.
+  secretsRevision: ""
+
+secrets:
+  env:
+    secretName: kumomta-env
+    # Environment variable -> OpenBao property.
+    keys:
+      KUMO_INJECT_TOKEN: inject_token
+      KUMO_HOOK_SECRET: hook_secret
+
+resources:
+  requests:
+    cpu: "1"
+    memory: 2Gi
+  limits:
+    memory: 6Gi
+
+# Time to stop accepting injections and let the delivery connections finish.
+terminationGracePeriodSeconds: 120
+
+# One pod may be unavailable: its node's addresses stop sending, the other
+# node's carry on, and the core retries an injection that failed.
+podDisruptionBudget:
+  maxUnavailable: 1
+
+podAnnotations: {}
+podLabels: {}
+
+# Who may connect. KumoMTA runs with hostNetwork, which Cilium's
+# NetworkPolicy selects only with its host firewall (docs/DEPLOYMENT.md
+# section 7): the policy states the intent, and what actually keeps the
+# injection API in the cluster is that it binds the node's private address
+# (HOST_IP), that the Hetzner firewall (deploy/infra modules/firewall) opens
+# no port 8000, and that every request needs the bearer token over TLS.
+networkPolicy:
+  enabled: true
+  # The callers of the injection API: the Mail Core only.
+  injectClients:
+    - {namespace: concord, app: concord-core}
+  egress:
+    # The log hook (the worker's container port) and the resolver (the pod
+    # port behind the Service).
+    hook: {namespace: concord, app: concord-worker, port: 8080}
+    resolver: {namespace: platform, app: unbound, port: 5353}
+  # Outbound SMTP to the internet's MXs, never a cluster or metadata range.
+  internetExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]

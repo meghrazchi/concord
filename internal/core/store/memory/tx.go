@@ -63,12 +63,15 @@ func (st *state) clone() *state {
 		whDeliveries: make(map[model.WebhookDeliveryID]model.WebhookDelivery, len(st.whDeliveries)),
 		dnsConns:     make(map[model.DomainID]model.DNSConnection, len(st.dnsConns)),
 		dnsLeases:    maps.Clone(st.dnsLeases),
+		certificates: maps.Clone(st.certificates),
 
 		unmeteredMsgs:   slices.Clone(st.unmeteredMsgs),
 		unmeteredEvents: slices.Clone(st.unmeteredEvents),
 		usage:           maps.Clone(st.usage),
 
 		txBodyPurgeDays: maps.Clone(st.txBodyPurgeDays),
+		purgedOrgs:      clonePurgeRecords(st.purgedOrgs),
+		purgeSeq:        st.purgeSeq,
 		feedback:        maps.Clone(st.feedback),
 		feedbackKeys:    maps.Clone(st.feedbackKeys),
 		inbox:           st.inbox.clone(),

@@ -1,0 +1,207 @@
+# promtool unit tests for ../rules/alerts/concord-stalwart.yaml.
+rule_files:
+  - ../rules/alerts/concord-stalwart.yaml
+evaluation_interval: 1m
+tests:
+  - name: a mail node that stops answering its metrics pages after five minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="stalwart",instance="10.0.1.10:9090"}'
+        values: '1x10 0x20'
+      - series: 'up{job="stalwart",instance="10.0.1.11:9090"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: StalwartInstanceDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StalwartInstanceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P2, job: stalwart, instance: "10.0.1.10:9090"}
+            exp_annotations:
+              summary: Stalwart on 10.0.1.10:9090 is not answering its metrics endpoint; that mail node serves no mailboxes and takes no inbound mail.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-mx.md
+
+  - name: a queue over 1000 messages warns after thirty minutes; a short spike does not
+    interval: 1m
+    input_series:
+      - series: 'stalwart_queue_messages{instance="10.0.1.10:9090"}'
+        values: '0 0 0 0 0 5000 5000 5000 0x60'
+      - series: 'stalwart_queue_messages{instance="10.0.1.11:9090"}'
+        values: '0x10 1500x80'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: StalwartQueueBacklog
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: StalwartQueueBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Stalwart's queue has held over 1,000 messages for 30 minutes.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-queue.md
+
+  - name: relay handshake failures page after fifteen minutes; policy rejections do not
+    interval: 1m
+    input_series:
+      - series: 'stalwart_delivery_implicit_tls_error_total{instance="10.0.1.10:9090"}'
+        values: '0x5 0+1x40'
+      - series: 'stalwart_delivery_message_rejected_total{instance="10.0.1.11:9090"}'
+        values: '0+10x45'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StalwartRelayDeliveryFailing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: StalwartRelayDeliveryFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P2}
+            exp_annotations:
+              summary: Stalwart cannot hand mail to concord-smtp's relay; mailbox users' sent mail is queuing.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-queue.md
+
+  - name: store errors page per store
+    interval: 1m
+    input_series:
+      - series: 'stalwart_store_postgresql_error_total{instance="10.0.1.10:9090"}'
+        values: '0x5 0+1x40'
+      - series: 'stalwart_store_s3_error_total{instance="10.0.1.10:9090"}'
+        values: '0x5 3x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StalwartDatabaseErrors
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: StalwartDatabaseErrors
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P2}
+            exp_annotations:
+              summary: Stalwart's PostgreSQL store keeps failing; mail is deferred with 451 and mailboxes may not open.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-store.md
+      - eval_time: 40m
+        alertname: StalwartBlobStoreErrors
+        exp_alerts: []
+
+  - name: any corruption pages at once, even when only one counter exists
+    interval: 1m
+    input_series:
+      - series: 'stalwart_store_data_corruption_total{instance="10.0.1.10:9090"}'
+        values: '0x5 1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: StalwartDataCorruption
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: StalwartDataCorruption
+        exp_alerts:
+          - exp_labels: {severity: critical, priority: P1}
+            exp_annotations:
+              summary: Stalwart reports corrupted or missing stored data.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-store.md
+
+  - name: a cache volume under 15 percent free warns after fifteen minutes
+    interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="concord-mail",persistentvolumeclaim="data-stalwart-0"}'
+        values: '5000x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="concord-mail",persistentvolumeclaim="data-stalwart-0"}'
+        values: '20000x30'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="concord-mail",persistentvolumeclaim="data-stalwart-1"}'
+        values: '1000x30'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="concord-mail",persistentvolumeclaim="data-stalwart-1"}'
+        values: '20000x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: StalwartCacheVolumeFilling
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: StalwartCacheVolumeFilling
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3, namespace: concord-mail, persistentvolumeclaim: data-stalwart-1}
+            exp_annotations:
+              summary: The cache volume data-stalwart-1 of Stalwart has under 15% free.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-store.md
+
+  - name: a database without a base backup for 36 hours warns, only for the Stalwart cluster; a WAL backlog warns
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_last_available_backup_timestamp{namespace="concord-data",pod="stalwart-db-1"}'
+        values: '0x2400'
+      - series: 'cnpg_collector_last_available_backup_timestamp{namespace="concord-data",pod="concord-1"}'
+        values: '0x2400'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="concord-data",pod="stalwart-db-1",value="ready"}'
+        values: '0x200 500x2200'
+    alert_rule_test:
+      - eval_time: 10h
+        alertname: StalwartDatabaseBackupStale
+        exp_alerts: []
+      - eval_time: 38h
+        alertname: StalwartDatabaseBackupStale
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Stalwart's PostgreSQL has no base backup newer than 36 hours.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+      - eval_time: 38h
+        alertname: StalwartDatabaseWALArchiveBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: Stalwart's PostgreSQL has over 100 WAL files waiting to be archived off-site; the point-in-time recovery window is falling behind.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+
+  - name: blob copy and restore test age; an environment without the CronJobs stays silent
+    interval: 1m
+    input_series:
+      # Last success at t=0 of the series, in epoch seconds; the series
+      # clock starts at 0, so "now" is the evaluation time.
+      - series: 'kube_cronjob_info{namespace="concord-mail",cronjob="stalwart-blob-backup"}'
+        values: '1x800'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="concord-mail",cronjob="stalwart-blob-backup"}'
+        values: '0x800'
+      - series: 'kube_cronjob_info{namespace="concord-mail",cronjob="stalwart-blob-restore-test"}'
+        values: '1x800'
+      - series: 'kube_job_status_failed{namespace="concord-mail",job_name="stalwart-blob-backup-29001"}'
+        values: '0x5 1x700'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: StalwartBlobBackupStale
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: StalwartBlobBackupStale
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, namespace: concord-mail, cronjob: stalwart-blob-backup}
+            exp_annotations:
+              summary: Stalwart's blob bucket has not been copied off-site for over an hour.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+      # A restore-test CronJob that has never succeeded alerts after its grace.
+      - eval_time: 12h
+        alertname: StalwartBlobRestoreTestStale
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2, namespace: concord-mail, cronjob: stalwart-blob-restore-test}
+            exp_annotations:
+              summary: The off-site copy of Stalwart's blobs has not passed a restore test in 30 days.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+      - eval_time: 3h
+        alertname: StalwartBlobBackupJobFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: A Stalwart blob backup or restore-test job has failed.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/stalwart-backup.md
+
+  - name: nothing alerts where the backup CronJobs do not exist
+    interval: 1m
+    input_series:
+      - series: 'up{job="concord-core"}'
+        values: '1x2900'
+    alert_rule_test:
+      - eval_time: 48h
+        alertname: StalwartBlobBackupStale
+        exp_alerts: []
+      - eval_time: 48h
+        alertname: StalwartBlobRestoreTestStale
+        exp_alerts: []
+      - eval_time: 48h
+        alertname: StalwartDatabaseBackupStale
+        exp_alerts: []

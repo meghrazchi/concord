@@ -58,6 +58,9 @@ func RunInboxStoreSuite(t *testing.T, newDriver TxFactory) {
 		"Aliases":                inboxAliases,
 		"InboundRoutes":          inboxInboundRoutes,
 		"AppPasswords":           inboxAppPasswords,
+		"MailboxShares":          inboxMailboxShares,
+		"MailboxRetention":       inboxMailboxRetention,
+		"MailboxDataRequests":    inboxMailboxDataRequests,
 		"RacingAddressClaims":    inboxRacingAddressClaims,
 		"TenantTransaction":      inboxTenantTransaction,
 	} {

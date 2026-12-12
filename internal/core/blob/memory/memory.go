@@ -30,7 +30,10 @@ type Store struct {
 	blobs map[blobKey][]byte
 }
 
-var _ ports.BlobStore = (*Store)(nil)
+var (
+	_ ports.BlobStore              = (*Store)(nil)
+	_ ports.BlobOrganizationEraser = (*Store)(nil)
+)
 
 // New returns an empty store.
 func New() *Store { return &Store{blobs: make(map[blobKey][]byte)} }
@@ -94,6 +97,26 @@ func (s *Store) Delete(ctx context.Context, orgID model.OrgID, key string) error
 	}
 	delete(s.blobs, k)
 	return nil
+}
+
+// DeleteOrganization implements ports.BlobOrganizationEraser.
+func (s *Store) DeleteOrganization(ctx context.Context, orgID model.OrgID) (int, error) {
+	if err := ctxErr(ctx); err != nil {
+		return 0, err
+	}
+	if _, err := model.ParseOrgID(string(orgID)); err != nil {
+		return 0, fmt.Errorf("blob memory: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	for k := range s.blobs {
+		if k.org == orgID {
+			delete(s.blobs, k)
+			removed++
+		}
+	}
+	return removed, nil
 }
 
 func checkPut(ctx context.Context, orgID model.OrgID, key string, maxBytes int64) error {

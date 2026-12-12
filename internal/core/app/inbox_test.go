@@ -13,6 +13,7 @@ import (
 	corev1 "github.com/meghrazchi/concord/gen/concord/core/v1"
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/app"
+	"github.com/meghrazchi/concord/internal/platform/authn"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/logging"
 )
@@ -232,5 +233,44 @@ func TestRelayConfigValidation(t *testing.T) {
 	cfg := memoryConfig()
 	cfg.TransportDriver = "smtp"
 	cfg.RelayToken = testRelayToken
+	require.NoError(t, cfg.Validate())
+}
+
+// TestMailScanWired: MailScanService is served with the inbox. A tenant key
+// reaches the use case and is refused there (only a mailbox app password may
+// scan), and an unknown app password is refused like any unknown key.
+func TestMailScanWired(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	core, _ := wired(t, cfg)
+	require.NoError(t, core.Seed(t.Context(), cfg, logging.New(io.Discard, logging.Options{})))
+	srv := httptest.NewServer(core.Handler)
+	t.Cleanup(srv.Close)
+	client := corev1connect.NewMailScanServiceClient(srv.Client(), srv.URL)
+	scan := func(token string) error {
+		stream := client.ScanMessage(t.Context())
+		stream.RequestHeader().Set("Authorization", "Bearer "+token)
+		_ = stream.Send(&corev1.ScanMessageRequest{Chunk: []byte("hello")})
+		_, err := stream.CloseAndReceive()
+		return err
+	}
+
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(scan(seedKey)), "a tenant key is not a mailbox")
+	assert.Equal(t, connect.CodeUnauthenticated,
+		connect.CodeOf(scan(authn.MailboxBearer("nobody@example.org", "abcdefgh234567abcdefgh234567abcdef"))))
+}
+
+func TestImportScanConfigValidation(t *testing.T) {
+	t.Parallel()
+	cfg := memoryConfig()
+	cfg.TransportDriver = "smtp"
+	cfg.ImportScanMailboxPerMinute = -1
+	err := cfg.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CONCORD_IMPORT_SCAN_MAILBOX_PER_MINUTE")
+
+	cfg = memoryConfig()
+	cfg.TransportDriver = "smtp"
+	cfg.ImportScanOrgPerMinute = 5
 	require.NoError(t, cfg.Validate())
 }

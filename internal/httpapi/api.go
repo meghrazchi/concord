@@ -74,6 +74,9 @@ type Options struct {
 	// trusts no header: the peer is the client (every per-address limit
 	// then applies to the proxy as a whole).
 	TrustedProxies []netip.Prefix
+	// Webmail serves the JMAP proxy for webmail clients under WebmailPrefix
+	// (docs/INBOX.md section 6); nil disables it.
+	Webmail *WebmailOptions
 }
 
 func (o Options) withDefaults() Options {
@@ -125,10 +128,8 @@ func New(opts Options) (*API, error) {
 	if err != nil || (coreEndpoint.Scheme != "http" && coreEndpoint.Scheme != "https") || coreEndpoint.Host == "" {
 		return nil, errors.New("httpapi: CoreURL must be an absolute http(s) URL")
 	}
-	for k := range opts.Extra {
-		if k != ToolsPrefix {
-			return nil, fmt.Errorf("httpapi: unsupported Extra mount %q", k)
-		}
+	if err := validateExtra(opts.Extra); err != nil {
+		return nil, err
 	}
 	opts = opts.withDefaults()
 	httpClient := opts.HTTPClient
@@ -164,6 +165,9 @@ func New(opts Options) (*API, error) {
 	} else if opts.OAuth {
 		return nil, errors.New("httpapi: OAuth requires ConsoleToken (consent runs in a console session)")
 	}
+	if err := api.addWebmail(opts); err != nil {
+		return nil, err
+	}
 	for _, rt := range api.routes {
 		api.mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
 	}
@@ -183,6 +187,16 @@ func New(opts Options) (*API, error) {
 	return api, nil
 }
 
+// validateExtra refuses an Extra mount other than ToolsPrefix.
+func validateExtra(extra map[string]http.Handler) error {
+	for k := range extra {
+		if k != ToolsPrefix {
+			return fmt.Errorf("httpapi: unsupported Extra mount %q", k)
+		}
+	}
+	return nil
+}
+
 // Routes lists the registered routes as "METHOD /path" (tools excluded).
 func (a *API) Routes() []string {
 	out := mapSlice(a.routes, func(r route) string { return r.method + " " + r.path })
@@ -200,6 +214,8 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/domains", a.createDomain},
 		{"GET", "/v1/domains", a.listDomains},
 		{"GET", "/v1/domains/{id}", a.getDomain},
+		{"PATCH", "/v1/domains/{id}", a.updateDomain},
+		{"DELETE", "/v1/domains/{id}", a.deleteDomain},
 		{"GET", "/v1/domains/{id}/dns-plan", a.getDNSPlan},
 		{"GET", "/v1/domains/{id}/dmarc", a.getDMARCSummary},
 		{"GET", "/v1/domains/{id}/tls-reports", a.getTLSReportSummary},
@@ -219,6 +235,12 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords", a.createAppPassword},
 		{"GET", "/v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords", a.listAppPasswords},
 		{"DELETE", "/v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id}", a.revokeAppPassword},
+		{"GET", "/v1/domains/{id}/mailboxes/{mailbox_id}/shares", a.listMailboxShares},
+		{"PUT", "/v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}", a.putMailboxShare},
+		{"DELETE", "/v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}", a.deleteMailboxShare},
+		{"POST", "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests", a.createMailboxDataRequest},
+		{"GET", "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests", a.listMailboxDataRequests},
+		{"GET", "/v1/domains/{id}/mailboxes/{mailbox_id}/data-requests/{request_id}", a.getMailboxDataRequest},
 		{"POST", "/v1/domains/{id}/aliases", a.createAlias},
 		{"GET", "/v1/domains/{id}/aliases", a.listAliases},
 		{"DELETE", "/v1/domains/{id}/aliases/{alias_id}", a.deleteAlias},

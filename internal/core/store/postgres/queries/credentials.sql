@@ -31,3 +31,17 @@ WHERE org_id = @org_id
   AND (created_at, id) < (@before_created_at::timestamptz, @before_id::uuid)
 ORDER BY created_at DESC, id DESC
 LIMIT @row_limit;
+
+-- name: RevokeDomainCredentials :many
+-- Only the live credentials bound to the domain; an earlier revocation
+-- keeps its time. At most row_limit per call; the caller repeats until a
+-- call returns fewer rows.
+UPDATE credentials
+SET revoked_at = @revoked_at::timestamptz
+WHERE id IN (
+    SELECT live.id FROM credentials AS live
+    WHERE live.org_id = @org_id AND live.domain_id = @domain_id AND live.revoked_at IS NULL
+    ORDER BY live.id
+    LIMIT @row_limit
+)
+RETURNING id;

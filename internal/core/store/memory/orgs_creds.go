@@ -45,11 +45,7 @@ func (s *view) GetOrganization(ctx context.Context, id model.OrgID) (model.Organ
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	org, ok := s.orgs[id]
-	if !ok {
-		return model.Organization{}, notFound("organization")
-	}
-	return org, nil
+	return s.organization(id)
 }
 
 func cloneCredential(c model.Credential) model.Credential {
@@ -146,6 +142,31 @@ func (s *view) RevokeCredential(ctx context.Context, orgID model.OrgID, id model
 		s.creds[id] = c
 	}
 	return cloneCredential(c), nil
+}
+
+// RevokeDomainCredentials implements ports.CredentialStore.
+func (s *view) RevokeDomainCredentials(ctx context.Context, orgID model.OrgID, domainID model.DomainID, revokedAt time.Time) ([]model.CredentialID, error) {
+	if err := s.live(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.scope(orgID); err != nil {
+		return nil, err
+	}
+	if err := requireTime("revoked_at", revokedAt); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	revoked := make([]model.CredentialID, 0)
+	for id := range s.creds {
+		if c := s.creds[id]; c.OrgID == orgID && c.DomainID == domainID && !c.Revoked() {
+			c.RevokedAt = revokedAt
+			s.creds[id] = c
+			revoked = append(revoked, id)
+		}
+	}
+	slices.Sort(revoked)
+	return revoked, nil
 }
 
 // TouchCredential implements ports.CredentialStore.

@@ -168,39 +168,72 @@ type listedPrincipal struct {
 	Roles       stringOrList `json:"roles"`
 }
 
+// orgMark separates the reference of a description from the organization
+// that owns the account.
+const orgMark = " org="
+
+// pendingEraseMark ends the reference part of the description of the
+// tombstone of a deleted mailbox.
+const pendingEraseMark = " pending-erase"
+
 // secretsMark separates the reference of a description from the digest of
 // the account's secrets.
 const secretsMark = " secrets="
 
-// describe returns the description of principal: the marker, its reference
-// and, when it has secrets, their digest.
+// sharesMark separates the digest of the account's secrets from the digest
+// of the shares applied to it (it ends the description).
+const sharesMark = " shares="
+
+// describe returns the description of principal: the marker, its reference,
+// its organization when it has one and, when it has secrets, their digest.
 func describe(principal *mailstore.Principal) string {
-	d := mailstore.Marker + principal.Ref
-	if principal.SecretsDigest != "" {
-		d += secretsMark + principal.SecretsDigest
+	description := mailstore.Marker + principal.Ref
+	if principal.OrgID != "" {
+		description += orgMark + principal.OrgID
 	}
-	return d
+	if principal.PendingErase {
+		description += pendingEraseMark
+	}
+	if principal.SecretsDigest != "" {
+		description += secretsMark + principal.SecretsDigest
+	}
+	if principal.SharesDigest != "" {
+		description += sharesMark + principal.SharesDigest
+	}
+	return description
 }
 
-// parseDescription splits a managed description into reference and secrets
-// digest; managed is false for a description that is not Concord's.
-func parseDescription(description string) (ref, digest string, managed bool) {
+// parsedDescription is what a managed description says.
+type parsedDescription struct {
+	ref, orgID                  string
+	secretsDigest, sharesDigest string
+	pendingErase                bool
+}
+
+// parseDescription splits a managed description into reference,
+// organization and digests; managed is false for a description that is not
+// Concord's.
+func parseDescription(description string) (parsed parsedDescription, managed bool) {
 	rest, managed := strings.CutPrefix(description, mailstore.Marker)
 	if !managed {
-		return "", "", false
+		return parsedDescription{}, false
 	}
-	ref, digest, _ = strings.Cut(rest, secretsMark)
-	return ref, digest, true
+	rest, parsed.sharesDigest, _ = strings.Cut(rest, sharesMark)
+	rest, parsed.secretsDigest, _ = strings.Cut(rest, secretsMark)
+	rest, parsed.pendingErase = strings.CutSuffix(rest, pendingEraseMark)
+	parsed.ref, parsed.orgID, _ = strings.Cut(rest, orgMark)
+	return parsed, true
 }
 
 func (l *listedPrincipal) toModel() (mailstore.Principal, bool) {
-	ref, digest, managed := parseDescription(l.Description)
+	parsed, managed := parseDescription(l.Description)
 	kind, known := kindOf(l.Type)
 	if !managed || !known {
 		return mailstore.Principal{}, false
 	}
 	p := mailstore.Principal{
-		Kind: kind, Name: l.Name, Ref: ref, Emails: l.Emails, Members: l.Members, SecretsDigest: digest,
+		Kind: kind, Name: l.Name, Ref: parsed.ref, OrgID: parsed.orgID, PendingErase: parsed.pendingErase, Emails: l.Emails, Members: l.Members,
+		SecretsDigest: parsed.secretsDigest, SharesDigest: parsed.sharesDigest,
 		Login: kind == mailstore.KindAccount && slices.Contains(l.Roles, userRole),
 	}
 	if kind == mailstore.KindAccount {

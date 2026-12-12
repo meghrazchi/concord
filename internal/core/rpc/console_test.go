@@ -291,6 +291,30 @@ func (errUC) LoginMFA(context.Context, identity.Client, string, string, string) 
 	return identity.NewSession{}, model.ErrNotFound
 }
 
+func (errUC) BeginPasskeyRegistration(context.Context, identity.Client, string, string) (identity.PasskeyCeremony, error) {
+	return identity.PasskeyCeremony{}, model.ErrNotFound
+}
+
+func (errUC) FinishPasskeyRegistration(context.Context, identity.Client, string, string, string, []byte) (identity.PasskeyAdded, error) {
+	return identity.PasskeyAdded{}, model.ErrNotFound
+}
+
+func (errUC) BeginPasskeyLogin(context.Context, identity.Client, string) (identity.PasskeyCeremony, error) {
+	return identity.PasskeyCeremony{}, model.ErrNotFound
+}
+
+func (errUC) FinishPasskeyLogin(context.Context, identity.Client, string, string, []byte) (identity.NewSession, error) {
+	return identity.NewSession{}, model.ErrNotFound
+}
+
+func (errUC) ListPasskeys(context.Context, string) ([]model.Passkey, error) {
+	return nil, model.ErrNotFound
+}
+
+func (errUC) DeletePasskey(context.Context, identity.Client, string, model.PasskeyID, string) (identity.NewSession, error) {
+	return identity.NewSession{}, model.ErrNotFound
+}
+
 func (errUC) Authenticate(context.Context, string) (identity.Current, error) {
 	return identity.Current{}, model.ErrNotFound
 }
@@ -415,6 +439,30 @@ func TestIdentityServiceErrors(t *testing.T) {
 		},
 		"CompletePasswordReset": func(ctx context.Context) error {
 			_, e := handler.CompletePasswordReset(ctx, connect.NewRequest(&corev1.CompletePasswordResetRequest{}))
+			return e
+		},
+		"BeginPasskeyRegistration": func(ctx context.Context) error {
+			_, e := handler.BeginPasskeyRegistration(ctx, connect.NewRequest(&corev1.BeginPasskeyRegistrationRequest{}))
+			return e
+		},
+		"FinishPasskeyRegistration": func(ctx context.Context) error {
+			_, e := handler.FinishPasskeyRegistration(ctx, connect.NewRequest(&corev1.FinishPasskeyRegistrationRequest{}))
+			return e
+		},
+		"BeginPasskeyLogin": func(ctx context.Context) error {
+			_, e := handler.BeginPasskeyLogin(ctx, connect.NewRequest(&corev1.BeginPasskeyLoginRequest{}))
+			return e
+		},
+		"FinishPasskeyLogin": func(ctx context.Context) error {
+			_, e := handler.FinishPasskeyLogin(ctx, connect.NewRequest(&corev1.FinishPasskeyLoginRequest{}))
+			return e
+		},
+		"ListPasskeys": func(ctx context.Context) error {
+			_, e := handler.ListPasskeys(ctx, connect.NewRequest(&corev1.ListPasskeysRequest{}))
+			return e
+		},
+		"DeletePasskey": func(ctx context.Context) error {
+			_, e := handler.DeletePasskey(ctx, connect.NewRequest(&corev1.DeletePasskeyRequest{}))
 			return e
 		},
 		"EnrollTOTP": func(ctx context.Context) error {

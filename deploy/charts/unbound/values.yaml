@@ -1,0 +1,91 @@
+# Unbound, the recursive resolver with DNSSEC validation that every
+# deliverability lookup goes through (docs/DNS.md section 9): the Mail Core's
+# DNS checks and DNSBL watchdog (CONCORD_RESOLVER_SERVER) and KumoMTA's MX
+# and TLSA lookups for DANE (KUMO_RESOLVER_SERVERS). Public resolvers are not
+# used: they validate for someone else's cache, and Spamhaus refuses them.
+#
+# Cluster-internal only. The Service is a ClusterIP, its address pinned
+# (service.clusterIP) so that KumoMTA, which runs with hostNetwork and needs
+# a resolver address rather than a name, can reach it. Unbound answers only
+# the cluster's pods and the nodes (accessControl) and refuses everyone else.
+# The app-of-apps (deploy/gitops/apps) sets service.clusterIP and
+# accessControl from network.resolverClusterIP, network.podCIDR and
+# network.nodesSubnet, so they cannot disagree with the clients.
+fullname: unbound
+
+replicaCount: 2
+
+image:
+  repository: docker.io/klutchell/unbound
+  tag: v1.26.3
+  # The index digest (amd64, arm64 and arm).
+  digest: sha256:708f2bb58bf9e3939f01b2a56007fbf07a306b966188a651b783d9816135d1cc
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Unbound runs as the image's unbound user (uid 101, gid 102) and listens on
+# 5353, so it needs no capability; the Service maps 53 to it. The root
+# filesystem is read-only; the root hints and the root trust anchor are the
+# ones of the image.
+runAsUser: 101
+runAsGroup: 102
+port: 5353
+
+service:
+  # The Service address; it must be inside the cluster's service CIDR. Set
+  # per environment by the app-of-apps. Empty lets Kubernetes pick one (the
+  # clients that need an address, KumoMTA, then have none: the chart fails).
+  clusterIP: ""
+  port: 53
+
+# Clients that may query (CIDRs); everything else is refused. The private
+# ranges are the default; the app-of-apps narrows them to the pod network and
+# the nodes subnet. 0.0.0.0/0 and ::/0 are refused (an open resolver is an
+# amplification vector).
+accessControl: [10.0.0.0/8]
+
+# Unbound's settings (docs/DNS.md section 9).
+config:
+  # Per-thread caches; the pod limit below bounds the total.
+  threads: 2
+  msgCacheSize: 64m
+  rrsetCacheSize: 128m
+  # Replies that point a public name at a private address are dropped (DNS
+  # rebinding). 127.0.0.0/8 is not listed: DNSBLs answer with 127.0.0.x.
+  privateAddresses:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+terminationGracePeriodSeconds: 15
+
+# One pod may be unavailable: the other answers, and the clients retry.
+podDisruptionBudget:
+  maxUnavailable: 1
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+
+networkPolicy:
+  enabled: true
+  # Who may query: pods by namespace and app, and addresses (the mail nodes'
+  # hostNetwork KumoMTA is matched by the nodes subnet, which the app-of-apps
+  # appends).
+  clients:
+    - {namespace: concord, app: concord-core}
+  extraClientCIDRs: []
+  # Recursion reaches the root, TLD and authoritative servers over the
+  # internet on port 53, UDP and TCP (large DNSSEC answers fall back to TCP);
+  # never a cluster or metadata range.
+  internetExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]

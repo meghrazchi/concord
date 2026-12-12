@@ -41,6 +41,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.CreateDomainResponse'
+  /concord.core.v1.DomainService/DeleteDomain:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: DeleteDomain
+      description: |-
+        DeleteDomain deletes a domain with its DNS checks, DKIM keys, DNS
+         provider connection and inbound settings, and revokes the credentials
+         bound to it (dns:write). The records published in the customer's DNS
+         zone stay there. Errors: NOT_FOUND; FAILED_PRECONDITION (DOMAIN_IN_USE)
+         while the domain has mailboxes, aliases or inbound routes.
+      operationId: concord.core.v1.DomainService.DeleteDomain
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.DeleteDomainRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.DeleteDomainResponse'
   /concord.core.v1.DomainService/GetDNSPlan:
     post:
       tags:
@@ -194,6 +235,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/concord.core.v1.RotateDKIMResponse'
+  /concord.core.v1.DomainService/UpdateDomain:
+    post:
+      tags:
+        - concord.core.v1.DomainService
+      summary: UpdateDomain
+      description: |-
+        UpdateDomain pauses or resumes sending from a domain, and switches how
+         its DKIM keys are published, turns click and open tracking on or off and
+         sets its BIMI logo and certificate URLs (dns:write). Pausing stops sending and the
+         scheduled DNS checks; records, keys, mailboxes and credentials stay.
+         Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
+         again when its records are still published. Both are idempotent.
+         Switching the DKIM mode is idempotent too; the next check reports the
+         records still to change. Errors: NOT_FOUND; INVALID_ARGUMENT for an empty
+         update or delegated DKIM on a platform without a _dk zone;
+         PERMISSION_DENIED for a domain the platform suspended.
+      operationId: concord.core.v1.DomainService.UpdateDomain
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/concord.core.v1.UpdateDomainRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/concord.core.v1.UpdateDomainResponse'
   /concord.core.v1.DomainService/VerifyDomain:
     post:
       tags:
@@ -305,6 +392,14 @@ components:
         - DKIM_KEY_STATUS_ACTIVE
         - DKIM_KEY_STATUS_RETIRED
       description: DKIMKeyStatus is the rotation state of a DKIM key.
+    concord.core.v1.DKIMMode:
+      type: string
+      title: DKIMMode
+      enum:
+        - DKIM_MODE_UNSPECIFIED
+        - DKIM_MODE_DIRECT
+        - DKIM_MODE_DELEGATED
+      description: DKIMMode says where a domain's DKIM key records are published.
     concord.core.v1.DNSCheckStatus:
       type: string
       title: DNSCheckStatus
@@ -334,11 +429,14 @@ components:
         value:
           type: string
           title: value
-          description: Expected value (TXT content, CNAME target or MX host).
+          description: |-
+            Expected value (TXT content, CNAME target, MX host, or for SRV
+             "<weight> <port> <target>", where target "." means the service is not
+             offered).
         priority:
           type: integer
           title: priority
-          description: MX preference; 0 for other types.
+          description: MX or SRV preference; 0 for other types.
         ttl:
           type: integer
           title: ttl
@@ -392,6 +490,8 @@ components:
         - DNS_RECORD_PURPOSE_MTA_STS
         - DNS_RECORD_PURPOSE_TLS_RPT
         - DNS_RECORD_PURPOSE_CLIENT_CONFIG
+        - DNS_RECORD_PURPOSE_TRACKING
+        - DNS_RECORD_PURPOSE_BIMI
       description: DNSRecordPurpose says why a record is required.
     concord.core.v1.DNSRecordType:
       type: string
@@ -401,7 +501,23 @@ components:
         - DNS_RECORD_TYPE_TXT
         - DNS_RECORD_TYPE_CNAME
         - DNS_RECORD_TYPE_MX
+        - DNS_RECORD_TYPE_SRV
       description: DNSRecordType is the DNS resource record type.
+    concord.core.v1.DeleteDomainRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+      title: DeleteDomainRequest
+      additionalProperties: false
+      description: DeleteDomainRequest identifies the domain to delete.
+    concord.core.v1.DeleteDomainResponse:
+      type: object
+      title: DeleteDomainResponse
+      additionalProperties: false
+      description: DeleteDomainResponse is empty.
     concord.core.v1.Domain:
       type: object
       properties:
@@ -426,6 +542,31 @@ components:
           title: verify_time
           description: First time the domain became ACTIVE; unset before that.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        dkimMode:
+          title: dkim_mode
+          description: Where the domain's DKIM key records are published.
+          $ref: '#/components/schemas/concord.core.v1.DKIMMode'
+        trackingEnabled:
+          type: boolean
+          title: tracking_enabled
+          description: Whether click and open tracking is on for the domain (off by
+            default).
+        trackingCertificateReady:
+          type: boolean
+          title: tracking_certificate_ready
+          description: |-
+            Whether a certificate for links.<domain> is installed. Platform staff
+             set it; tracking cannot be turned on without it.
+        bimiLogoUrl:
+          type: string
+          title: bimi_logo_url
+          description: HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is
+            set.
+        bimiCertificateUrl:
+          type: string
+          title: bimi_certificate_url
+          description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
+            is set.
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.
@@ -463,6 +604,12 @@ components:
             $ref: '#/components/schemas/concord.core.v1.DNSRecord'
           title: records
           description: Records, in a stable order.
+        bimiNotice:
+          type: string
+          title: bimi_notice
+          description: |-
+            Why the BIMI record is not in the records although the domain has a BIMI
+             logo URL (DMARC is not enforced yet, or not observed); empty otherwise.
       title: GetDNSPlanResponse
       additionalProperties: false
       description: GetDNSPlanResponse lists the records to publish.
@@ -579,6 +726,73 @@ components:
       description: |-
         RotateDKIMResponse returns the domain's keys and DNS plan after the
          rotation started.
+    concord.core.v1.UpdateDomainRequest:
+      type: object
+      properties:
+        domainId:
+          type: string
+          title: domain_id
+          description: Domain ID ("dom_...").
+        paused:
+          type:
+            - boolean
+            - "null"
+          title: paused
+          description: |-
+            true pauses sending from the domain, false resumes it; unset leaves it
+             (and, being the only field, is refused as an empty update).
+        dkimMode:
+          oneOf:
+            - $ref: '#/components/schemas/concord.core.v1.DKIMMode'
+            - type: "null"
+          title: dkim_mode
+          description: |-
+            Where the DKIM keys are published. Switching changes the DNS plan at
+             once: DKIM_MODE_DELEGATED needs the platform's _dk zone (otherwise
+             INVALID_ARGUMENT) and replaces each DKIM TXT record of the plan with a
+             CNAME; DKIM_MODE_DIRECT does the reverse. Unset leaves it.
+        trackingEnabled:
+          type:
+            - boolean
+            - "null"
+          title: tracking_enabled
+          description: |-
+            Turns click and open tracking on (true) or off (false); unset leaves it.
+             Turning it on needs the links.<domain> CNAME verified and the
+             certificate installed (otherwise FAILED_PRECONDITION with reason
+             TRACKING_HOST_NOT_VERIFIED or TRACKING_CERTIFICATE_NOT_READY) and a
+             platform that offers tracking (INVALID_ARGUMENT otherwise).
+        bimiLogoUrl:
+          type:
+            - string
+            - "null"
+          title: bimi_logo_url
+          description: |-
+            Sets the BIMI logo URL (HTTPS, at most 1024 bytes, no quotes or
+             semicolons, a public host name); an empty string removes it, and with
+             it the certificate URL. Unset leaves it. The core does not fetch it.
+             INVALID_ARGUMENT for a URL that does not meet these rules.
+        bimiCertificateUrl:
+          type:
+            - string
+            - "null"
+          title: bimi_certificate_url
+          description: |-
+            Sets the BIMI VMC or CMC certificate URL under the same rules; an empty
+             string removes it. It needs a logo URL (set or sent together).
+      title: UpdateDomainRequest
+      additionalProperties: false
+      description: UpdateDomainRequest changes a domain.
+    concord.core.v1.UpdateDomainResponse:
+      type: object
+      properties:
+        domain:
+          title: domain
+          description: The domain.
+          $ref: '#/components/schemas/concord.core.v1.Domain'
+      title: UpdateDomainResponse
+      additionalProperties: false
+      description: UpdateDomainResponse returns the domain after the change.
     concord.core.v1.VerifyDomainRequest:
       type: object
       properties:

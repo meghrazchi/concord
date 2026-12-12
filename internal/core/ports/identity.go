@@ -55,8 +55,9 @@ type IdentityStore interface {
 	// pending secret exists or TOTP is already enabled; ErrInvalid for a
 	// zero at or a hash that is not model.TokenHashLen bytes.
 	EnableTOTP(ctx context.Context, id model.UserID, step int64, at time.Time, codeHashes [][]byte) error
-	// DisableTOTP clears the secret, TOTPEnabledAt, TOTPLastStep and the
-	// recovery codes. Errors: ErrNotFound.
+	// DisableTOTP clears the secret, TOTPEnabledAt and TOTPLastStep, and
+	// the recovery codes unless the user has a passkey (the codes are then
+	// still the way back in when the passkey is lost). Errors: ErrNotFound.
 	DisableTOTP(ctx context.Context, id model.UserID) error
 	// AdvanceTOTPStep records step as the last accepted TOTP step only if
 	// it is greater than the stored one (atomic compare-and-set), so a code
@@ -105,6 +106,49 @@ type IdentityStore interface {
 	// of concurrent calls exactly one succeeds. Errors: ErrNotFound for an
 	// unknown, used, expired or other-purpose token.
 	ConsumeToken(ctx context.Context, purpose model.TokenPurpose, hash []byte, now time.Time) (model.IdentityToken, error)
+
+	// CreatePasskey stores p and sets the user's PasskeyEnabled, atomically
+	// (the user's row is locked, so concurrent calls cannot exceed the
+	// limit). Errors: ErrNotFound when the user does not exist; ErrConflict
+	// when the ID or the credential ID exists, or the user already has
+	// model.MaxPasskeysPerUser passkeys; ErrInvalid for an empty ID, a
+	// credential ID, public key or name that is empty (or a name longer than
+	// model.MaxPasskeyNameLen), a zero CreatedAt, or a recovery code hash
+	// that is not model.TokenHashLen bytes. A non-empty recoveryCodeHashes
+	// replaces the user's recovery codes in the same transaction: the
+	// caller passes it when this passkey is the user's first second factor.
+	CreatePasskey(ctx context.Context, p model.Passkey, recoveryCodeHashes [][]byte) error
+	// GetPasskeyByCredentialID returns the passkey whose authenticator
+	// credential ID is credentialID, whoever owns it. Errors: ErrNotFound.
+	GetPasskeyByCredentialID(ctx context.Context, credentialID []byte) (model.Passkey, error)
+	// ListPasskeys returns the user's passkeys, oldest first, at most
+	// model.MaxPasskeysPerUser.
+	ListPasskeys(ctx context.Context, userID model.UserID) ([]model.Passkey, error)
+	// DeletePasskey removes one of the user's passkeys and, when it was the
+	// last, clears the user's PasskeyEnabled, atomically. Errors:
+	// ErrNotFound, also when the passkey belongs to another user.
+	DeletePasskey(ctx context.Context, userID model.UserID, id model.PasskeyID) error
+	// RecordPasskeyUse records a successful sign-in at at: it sets
+	// LastUsedAt and BackupState and advances SignCount to signCount only
+	// if signCount is greater than the stored one, or both are zero
+	// (authenticators without a counter report 0). It is an atomic
+	// compare-and-set, so a replayed or cloned authenticator is refused.
+	// Errors: ErrNotFound; ErrConflict when the counter did not advance.
+	RecordPasskeyUse(ctx context.Context, id model.PasskeyID, signCount uint32, backupState bool, at time.Time) error
+	// FlagPasskeyClone records at as CloneSuspectedAt, keeping the first
+	// time. Errors: ErrNotFound.
+	FlagPasskeyClone(ctx context.Context, id model.PasskeyID, at time.Time) error
+	// CreatePasskeyChallenge stores c and deletes every challenge that
+	// expired before c.CreatedAt. Errors: ErrNotFound when UserID is set and
+	// does not exist; ErrConflict when the hash exists; ErrInvalid for an
+	// unknown purpose, a hash that is not model.TokenHashLen bytes, empty
+	// SessionData or a zero CreatedAt or ExpiresAt.
+	CreatePasskeyChallenge(ctx context.Context, c model.PasskeyChallenge) error
+	// ConsumePasskeyChallenge deletes the challenge of purpose with hash and
+	// returns it, atomically: of concurrent calls exactly one succeeds, so a
+	// challenge answers once. Errors: ErrNotFound for an unknown, used,
+	// expired (at now) or other-purpose challenge.
+	ConsumePasskeyChallenge(ctx context.Context, purpose model.PasskeyPurpose, hash []byte, now time.Time) (model.PasskeyChallenge, error)
 
 	// CreateOrganization stores org and owner (its first membership, for
 	// org.ID) atomically: either both exist afterwards or neither does.

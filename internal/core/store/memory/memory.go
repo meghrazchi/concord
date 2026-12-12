@@ -67,11 +67,19 @@ type state struct {
 	dnsConns map[model.DomainID]model.DNSConnection
 	// dnsLeases are the apply leases, keyed by domain.
 	dnsLeases map[model.DomainID]dnsLease
+	// certificates are the per-domain TLS certificates, keyed by host.
+	certificates map[string]model.Certificate
 
 	// txBodyPurgeDays is the transactional body retention of the
 	// organizations that set one (organizations.tx_body_purge_days); the
 	// others use model.DefaultTxBodyPurgeDays.
 	txBodyPurgeDays map[model.OrgID]int
+
+	// purgedOrgs records each purged organization in purge order
+	// (purged_organizations); done marks the ones whose external data is
+	// removed.
+	purgedOrgs map[model.OrgID]*purgeRecord
+	purgeSeq   int
 
 	// feedback holds the ingested reports (never changed once stored, so
 	// a shallow clone is a copy); feedbackKeys their idempotency
@@ -118,9 +126,11 @@ func newState() *state {
 		whDeliveries: map[model.WebhookDeliveryID]model.WebhookDelivery{},
 		usage:        map[usageKey]model.UsageCounters{},
 		dnsConns:     map[model.DomainID]model.DNSConnection{},
+		certificates: map[string]model.Certificate{},
 		dnsLeases:    map[model.DomainID]dnsLease{},
 
 		txBodyPurgeDays: map[model.OrgID]int{},
+		purgedOrgs:      map[model.OrgID]*purgeRecord{},
 		feedback:        map[model.UUID]*feedbackEntry{},
 		feedbackKeys:    map[feedbackKey]model.UUID{},
 		inbox:           newInboxTables(),
@@ -180,6 +190,7 @@ var (
 	_ ports.WebhookStore       = (*Store)(nil)
 	_ ports.UsageStore         = (*Store)(nil)
 	_ ports.DNSConnectionStore = (*Store)(nil)
+	_ ports.CertificateStore   = (*Store)(nil)
 	_ ports.RetentionStore     = (*Store)(nil)
 	_ ports.FeedbackStore      = (*Store)(nil)
 	_ ports.InboxStore         = (*Store)(nil)
@@ -201,8 +212,8 @@ func (s *Store) Stores() ports.Stores { return s.stores() }
 func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
-		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s,
-		Retention: s, Feedback: s, Inbox: s,
+		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
+		Retention: s, Feedback: s, Inbox: s, OrganizationPurge: s,
 	}
 }
 

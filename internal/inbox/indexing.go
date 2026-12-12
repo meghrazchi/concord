@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/meghrazchi/concord/internal/inbox/searchindex"
 	"github.com/meghrazchi/concord/internal/platform/service"
 	"github.com/meghrazchi/concord/internal/search"
@@ -29,17 +31,28 @@ type Indexing struct {
 	logger  *slog.Logger
 }
 
-// newIndexing builds the pipeline of cfg, or returns nil when search is
-// turned off (CONCORD_SEARCH_DRIVER=none). It opens no connection.
-func newIndexing(cfg *Config, deps service.Deps) (*Indexing, error) {
+// openSearchIndex opens the search backend of cfg, or returns nil when
+// search is turned off (CONCORD_SEARCH_DRIVER=none). It opens no connection.
+// The hook indexes into it and the reconciler erases from it, so one process
+// running both roles shares one backend (it matters for the memory driver).
+func openSearchIndex(cfg *Config, meters metric.MeterProvider) (search.MailIndex, error) {
 	if !cfg.Search.Enabled() {
-		return nil, nil //nolint:nilnil // search is off: nothing to index into
+		return nil, nil //nolint:nilnil // search is off: nothing to index into or erase from
 	}
-	meters := deps.Telemetry.MeterProvider()
 	index, err := backend.Open(cfg.Search, backend.Options{Env: cfg.Env, MeterProvider: meters})
 	if err != nil {
 		return nil, fmt.Errorf("inbox: search: %w", err)
 	}
+	return index, nil
+}
+
+// newIndexing builds the pipeline over index, or returns nil when search is
+// turned off (index is nil). It opens no connection.
+func newIndexing(cfg *Config, index search.MailIndex, deps service.Deps) (*Indexing, error) {
+	if index == nil {
+		return nil, nil //nolint:nilnil // search is off: nothing to index into
+	}
+	meters := deps.Telemetry.MeterProvider()
 	options := cfg.Search.IndexerOptions()
 	options.MeterProvider, options.Logger = meters, deps.Logger
 	batcher, err := indexer.New(index, options)

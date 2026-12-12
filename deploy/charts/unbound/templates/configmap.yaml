@@ -1,0 +1,61 @@
+{{- include "unbound.validate" . -}}
+{{- $c := .Values.config -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.fullname }}
+  labels:
+    {{- include "unbound.labels" . | nindent 4 }}
+data:
+  unbound.conf: |
+    server:
+        # Not daemonized, not chrooted, no setuid: the container runs as the
+        # unbound user already; it logs to stderr and writes no file.
+        do-daemonize: no
+        username: ""
+        chroot: ""
+        pidfile: ""
+        logfile: ""
+        use-syslog: no
+        verbosity: 1
+        # Query names identify what customers send to (never logged).
+        log-queries: no
+        log-replies: no
+        directory: "/var/unbound"
+
+        interface: 0.0.0.0
+        port: {{ .Values.port }}
+        do-ip4: yes
+        do-ip6: no
+        do-udp: yes
+        do-tcp: yes
+        edns-buffer-size: 1232
+        num-threads: {{ $c.threads }}
+        msg-cache-size: {{ $c.msgCacheSize }}
+        rrset-cache-size: {{ $c.rrsetCacheSize }}
+
+        # Who may query.
+        {{- range .Values.accessControl }}
+        access-control: {{ . }} allow
+        {{- end }}
+        access-control: 0.0.0.0/0 refuse
+
+        # DNSSEC: validate, never trust an answer whose signatures were
+        # stripped, and protect the lookup path against spoofing.
+        root-hints: /var/unbound/root.hints
+        trust-anchor-file: /var/unbound/root.key
+        harden-glue: yes
+        harden-dnssec-stripped: yes
+        harden-below-nxdomain: yes
+        harden-referral-path: yes
+        qname-minimisation: yes
+        aggressive-nsec: yes
+        use-caps-for-id: yes
+        prefetch: yes
+        prefetch-key: yes
+        val-log-level: 1
+        hide-identity: yes
+        hide-version: yes
+        {{- range $c.privateAddresses }}
+        private-address: {{ . }}
+        {{- end }}

@@ -63,3 +63,10 @@ enabled:
   concord-worker: true
   concord-mcp: true
   clamav: true
+  # Stalwart and what it needs (docs/INBOX.md, "Enabling Stalwart"): its
+  # PostgreSQL, the inbox hook and reconciler, and (derived here from
+  # stalwart) concord-smtp's mailbox relay and the core's relay token. Dev
+  # has no off-site bucket, so no backup plugin.
+  stalwart-db: true
+  stalwart: true
+  concord-inbox: true

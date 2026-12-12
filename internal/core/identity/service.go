@@ -26,6 +26,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-webauthn/webauthn/webauthn"
+
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -82,6 +84,9 @@ type Config struct {
 	MFATTL time.Duration
 	// InviteTTL is the lifetime of an invitation (default 7 days).
 	InviteTTL time.Duration
+	// PasskeyChallengeTTL is how long a passkey ceremony may take between
+	// its two steps (default 5m).
+	PasskeyChallengeTTL time.Duration
 	// Argon2 are the password hashing parameters (default
 	// credential.DefaultParams).
 	Argon2 credential.Params
@@ -105,6 +110,7 @@ func (c Config) withDefaults() Config {
 	def(&c.ResetTTL, 30*time.Minute)
 	def(&c.MFATTL, 5*time.Minute)
 	def(&c.InviteTTL, 7*24*time.Hour)
+	def(&c.PasskeyChallengeTTL, 5*time.Minute)
 	if c.Argon2 == (credential.Params{}) {
 		c.Argon2 = credential.DefaultParams
 	}
@@ -155,6 +161,7 @@ type Service struct {
 	dummyHash string
 	bg        sync.WaitGroup
 	slots     chan struct{}
+	passkeys  *webauthn.WebAuthn
 }
 
 // New returns a Service. It hashes a random password once, so a login for
@@ -176,7 +183,11 @@ func New(deps Deps, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("identity: dummy hash: %w", err)
 	}
-	return &Service{d: deps, cfg: cfg, dummyHash: h, slots: make(chan struct{}, maxBackground)}, nil
+	passkeys, err := newRelyingParty(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{d: deps, cfg: cfg, dummyHash: h, slots: make(chan struct{}, maxBackground), passkeys: passkeys}, nil
 }
 
 // later runs step after the caller has been answered, detached from the
@@ -323,7 +334,7 @@ func (s *Service) event(ctx context.Context, c Client, user model.UserID, org mo
 // logged, not returned, so the caller still sees the generic answer.
 func (s *Service) failed(ctx context.Context, c Client, user model.UserID, action string, err error) error {
 	result := string(reason.Unauthenticated)
-	if r, _, ok := reasonOf(err); ok {
+	if r, ok := reasonOf(err); ok {
 		result = string(r)
 	}
 	if aerr := s.event(ctx, c, user, "", action, result); aerr != nil {
@@ -332,12 +343,12 @@ func (s *Service) failed(ctx context.Context, c Client, user model.UserID, actio
 	return err
 }
 
-func reasonOf(err error) (reason.Reason, map[string]string, bool) {
+func reasonOf(err error) (reason.Reason, bool) {
 	var rej *model.RejectionError
 	if errors.As(err, &rej) {
-		return rej.Reason, rej.Metadata, true
+		return rej.Reason, true
 	}
-	return "", nil, false
+	return "", false
 }
 
 // mail sends m unless the per-address mail limit is spent; failures are
@@ -618,6 +629,9 @@ type LoginResult struct {
 	Session *NewSession
 	// MFAToken is set when the second step is required.
 	MFAToken string
+	// TOTPAvailable and PasskeyAvailable say which second factors the user
+	// can present for MFAToken (set with it).
+	TOTPAvailable, PasskeyAvailable bool
 }
 
 // burnHash spends the Argon2id work of one password check, so a login for
@@ -670,7 +684,7 @@ func (s *Service) Login(ctx context.Context, client Client, email, password stri
 	if verr != nil || !ok || user.PasswordHash == "" {
 		return LoginResult{}, s.failed(ctx, client, user.ID, "identity.login", model.ErrUnauthenticated)
 	}
-	if user.TOTPEnabled() {
+	if user.MFAEnabled() {
 		tok, _, err := s.issueToken(ctx, KindMFALogin, model.TokenMFALogin, user.ID, s.cfg.MFATTL)
 		if err != nil {
 			return LoginResult{}, err
@@ -678,7 +692,7 @@ func (s *Service) Login(ctx context.Context, client Client, email, password stri
 		if err := s.event(ctx, client, user.ID, "", "identity.login", "MFA_REQUIRED"); err != nil {
 			return LoginResult{}, err
 		}
-		return LoginResult{MFAToken: tok}, nil
+		return LoginResult{MFAToken: tok, TOTPAvailable: user.TOTPEnabled(), PasskeyAvailable: user.PasskeyEnabled}, nil
 	}
 	ns, err := s.newSession(ctx, client, user.ID, time.Time{})
 	if err != nil {
@@ -723,7 +737,9 @@ func (s *Service) LoginMFA(ctx context.Context, client Client, mfaToken, code, r
 }
 
 // secondFactor checks a TOTP code (advancing the replay step) or consumes a
-// recovery code, under the per-user second-factor limit.
+// recovery code, under the per-user second-factor limit. A recovery code is
+// accepted for any user with a second factor (TOTP or a passkey), so a lost
+// passkey is not a lockout; a TOTP code needs TOTP.
 func (s *Service) secondFactor(ctx context.Context, client Client, user model.UserID, code, recoveryCode, action string) error {
 	if err := s.limit(ctx, "mfa:usr:"+string(user), limitMFA); err != nil {
 		return s.failed(ctx, client, user, action, err)
@@ -732,7 +748,7 @@ func (s *Service) secondFactor(ctx context.Context, client Client, user model.Us
 	if err != nil {
 		return fmt.Errorf("identity: user: %w", err)
 	}
-	if !account.TOTPEnabled() {
+	if !account.MFAEnabled() || (code != "" && !account.TOTPEnabled()) {
 		return s.failed(ctx, client, user, action, model.ErrUnauthenticated)
 	}
 	now := s.d.Clock.Now()
@@ -746,7 +762,7 @@ func (s *Service) secondFactor(ctx context.Context, client Client, user model.Us
 		} else if err != nil {
 			return fmt.Errorf("identity: recovery code: %w", err)
 		}
-		return s.event(ctx, client, user, "", "identity.recovery_code_used", audit.ResultOK)
+		return s.event(ctx, client, user, "", actionRecoveryCodeUsed, audit.ResultOK)
 	}
 	secret, err := s.openTOTP(ctx, account)
 	if err != nil {
@@ -1108,14 +1124,9 @@ func (s *Service) ConfirmTOTP(ctx context.Context, client Client, token, code st
 	if !ok {
 		return nil, NewSession{}, s.failed(ctx, client, user.ID, "identity.totp_enable", model.Invalid("code", "is not the current code"))
 	}
-	codes := make([]string, 0, RecoveryCodeCount)
-	hashes := make([][]byte, 0, RecoveryCodeCount)
-	for range RecoveryCodeCount {
-		code, h, err := newRecoveryCode(s.d.Rand)
-		if err != nil {
-			return nil, NewSession{}, err
-		}
-		codes, hashes = append(codes, code), append(hashes, h)
+	codes, hashes, err := s.newRecoveryCodes()
+	if err != nil {
+		return nil, NewSession{}, err
 	}
 	if err := s.d.Store.EnableTOTP(ctx, user.ID, step, now, hashes); err != nil {
 		return nil, NewSession{}, fmt.Errorf("identity: enable totp: %w", err)
@@ -1125,6 +1136,21 @@ func (s *Service) ConfirmTOTP(ctx context.Context, client Client, token, code st
 		return nil, NewSession{}, err
 	}
 	return codes, ns, s.event(ctx, client, user.ID, "", "identity.totp_enable", audit.ResultOK)
+}
+
+// newRecoveryCodes draws RecoveryCodeCount codes and their hashes. The codes
+// are shown to the user once; only the hashes are stored.
+func (s *Service) newRecoveryCodes() (codes []string, hashes [][]byte, err error) {
+	codes = make([]string, 0, RecoveryCodeCount)
+	hashes = make([][]byte, 0, RecoveryCodeCount)
+	for range RecoveryCodeCount {
+		code, hash, err := newRecoveryCode(s.d.Rand)
+		if err != nil {
+			return nil, nil, err
+		}
+		codes, hashes = append(codes, code), append(hashes, hash)
+	}
+	return codes, hashes, nil
 }
 
 // DisableTOTP turns TOTP off after checking the password and a TOTP or

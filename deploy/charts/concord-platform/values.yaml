@@ -65,6 +65,12 @@ networkPolicy:
 # Namespace of the data stores (CloudNativePG, NATS, Valkey, ...).
 dataNamespace: concord-data
 
+# Namespace of the mail pool (Stalwart; docs/DEPLOYMENT.md section 4). The
+# ClusterSecretStore admits it either way. Empty: not created; the
+# app-of-apps sets it (mail.namespace) in an environment that enables
+# stalwart.
+mailNamespace: ""
+
 # Namespace of the observability stack (OpenTelemetry collectors,
 # VictoriaMetrics, Loki, Tempo, Grafana, Alertmanager; deploy/gitops). Its
 # ExternalSecrets (S3 credentials, Alertmanager receivers, Grafana SSO) read
@@ -92,6 +98,10 @@ internalCA:
       dnsNames: [nats, nats.concord-data.svc, nats.concord-data.svc.cluster.local, "*.nats-headless.concord-data.svc.cluster.local"]
     - name: concord-db-server-tls
       dnsNames: [concord-rw, concord-rw.concord-data.svc, concord-r, concord-r.concord-data.svc, concord-ro, concord-ro.concord-data.svc]
+    # Stalwart's PostgreSQL cluster (stalwart-db, a CloudNativePG cluster of
+    # its own: docs/INBOX.md).
+    - name: stalwart-db-server-tls
+      dnsNames: [stalwart-db-rw, stalwart-db-rw.concord-data.svc, stalwart-db-r, stalwart-db-r.concord-data.svc, stalwart-db-ro, stalwart-db-ro.concord-data.svc]
     # The S3 HTTPS port of the SeaweedFS filers (CONCORD_S3_ENDPOINT).
     - name: seaweedfs-s3-tls
       dnsNames: [seaweedfs-filer, seaweedfs-filer.concord-data.svc, seaweedfs-filer.concord-data.svc.cluster.local]
@@ -114,7 +124,20 @@ dataSecrets:
   # SeaweedFS S3 identities (JSON): concord-core may read, write, list and
   # delete in concord-blobs only; its keys are concord/core/s3. loki and
   # tempo likewise in concord-loki and concord-tempo only (keys
-  # concord/monitoring/loki-s3 and tempo-s3).
+  # concord/monitoring/loki-s3 and tempo-s3). concord-inbox likewise in
+  # concord-inbound and concord-mailbox-exports only (keys
+  # concord/inbox/s3), once its S3 settings are enabled.
   seaweedfs-s3-config:
     remoteKey: concord/data/seaweedfs
     keys: {seaweedfs_s3_config: s3_config}
+  # Stalwart's database owner (CloudNativePG bootstrap secret of stalwart-db;
+  # the same OpenBao values Stalwart reads as db_user and db_password).
+  stalwart-db-credentials:
+    type: kubernetes.io/basic-auth
+    remoteKey: concord/shared/stalwart
+    keys: {username: db_user, password: db_password}
+  # stalwart-db's backup credentials (barman object store at the off-site
+  # provider; a key that can write but not delete).
+  stalwart-db-backup-s3:
+    remoteKey: concord/data/stalwart-backup
+    keys: {ACCESS_KEY_ID: access_key_id, ACCESS_SECRET_KEY: secret_access_key}

@@ -24,8 +24,15 @@ type DomainUseCases interface {
 	List(ctx context.Context, p model.Principal, page model.PageRequest) (model.Page[model.Domain], error)
 	// GetDNSPlan returns a domain's records.
 	GetDNSPlan(ctx context.Context, p model.Principal, id string) (model.Domain, []model.DNSRecord, error)
+	// BIMINotice says why a domain's plan has no BIMI record although it
+	// has a logo URL.
+	BIMINotice(ctx context.Context, d model.Domain) (string, error)
 	// Verify checks a domain's records.
 	Verify(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DNSCheck, error)
+	// Update pauses or resumes a domain.
+	Update(ctx context.Context, p model.Principal, id string, update domain.Update) (model.Domain, error)
+	// Delete deletes a domain.
+	Delete(ctx context.Context, p model.Principal, id string) error
 	// RotateDKIM starts a DKIM key rotation.
 	RotateDKIM(ctx context.Context, p model.Principal, id, idempotencyKey string) (model.Domain, []model.DKIMKey, []model.DNSRecord, error)
 }
@@ -71,6 +78,42 @@ func (h *DomainHandler) GetDomain(ctx context.Context, req *connect.Request[core
 	return connect.NewResponse(&corev1.GetDomainResponse{Domain: identDomain(&d)}), nil
 }
 
+// UpdateDomain pauses or resumes sending from a domain and changes its DKIM
+// mode, tracking and BIMI settings.
+func (h *DomainHandler) UpdateDomain(ctx context.Context, req *connect.Request[corev1.UpdateDomainRequest]) (*connect.Response[corev1.UpdateDomainResponse], error) {
+	const proc = corev1connect.DomainServiceUpdateDomainProcedure
+	principal, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	update := domain.Update{
+		Paused: req.Msg.Paused, Tracking: req.Msg.TrackingEnabled,
+		BIMI: domain.BIMISettings{LogoURL: req.Msg.BimiLogoUrl, CertificateURL: req.Msg.BimiCertificateUrl},
+	}
+	if req.Msg.DkimMode != nil {
+		mode := modelDKIMMode(req.Msg.GetDkimMode())
+		update.DKIMMode = &mode
+	}
+	d, err := h.uc.Update(ctx, principal, req.Msg.GetDomainId(), update)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.UpdateDomainResponse{Domain: identDomain(&d)}), nil
+}
+
+// DeleteDomain deletes a domain and revokes its credentials.
+func (h *DomainHandler) DeleteDomain(ctx context.Context, req *connect.Request[corev1.DeleteDomainRequest]) (*connect.Response[corev1.DeleteDomainResponse], error) {
+	const proc = corev1connect.DomainServiceDeleteDomainProcedure
+	p, err := RequirePrincipal(ctx, model.ScopeDNSWrite)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	if err := h.uc.Delete(ctx, p, req.Msg.GetDomainId()); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.DeleteDomainResponse{}), nil
+}
+
 // ListDomains lists the organization's domains.
 func (h *DomainHandler) ListDomains(ctx context.Context, req *connect.Request[corev1.ListDomainsRequest]) (*connect.Response[corev1.ListDomainsResponse], error) {
 	const proc = corev1connect.DomainServiceListDomainsProcedure
@@ -100,7 +143,11 @@ func (h *DomainHandler) GetDNSPlan(ctx context.Context, req *connect.Request[cor
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	return connect.NewResponse(&corev1.GetDNSPlanResponse{Domain: identDomain(&d), Records: identRecords(plan)}), nil
+	bimiNotice, err := h.uc.BIMINotice(ctx, d)
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.GetDNSPlanResponse{Domain: identDomain(&d), Records: identRecords(plan), BimiNotice: bimiNotice}), nil
 }
 
 // VerifyDomain checks the records now.

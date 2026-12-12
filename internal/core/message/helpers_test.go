@@ -81,11 +81,12 @@ func newFixture(t *testing.T, opts ...option) *fixture {
 	t.Helper()
 	created := &fixture{store: memory.New(), blobs: blobmemory.New(), clock: clock.NewManual(epoch), scanner: noop.New()}
 	ctx := t.Context()
-	for _, o := range []model.Organization{
+	orgs := []model.Organization{
 		{ID: orgA, Slug: "acme", Name: "Acme", TrustTier: model.TrustVerified, DailySendQuota: 1000, CreatedAt: epoch},
 		{ID: orgB, Slug: "globex", Name: "Globex", TrustTier: model.TrustVerified, DailySendQuota: 1000, CreatedAt: epoch},
-	} {
-		require.NoError(t, created.store.CreateOrganization(ctx, o))
+	}
+	for i := range orgs {
+		require.NoError(t, created.store.CreateOrganization(ctx, orgs[i]))
 	}
 	domains := []model.Domain{
 		{ID: domA, OrgID: orgA, Name: "acme.com", Status: model.DomainActive, CreatedAt: epoch},

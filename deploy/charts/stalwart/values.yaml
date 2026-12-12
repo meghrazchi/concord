@@ -1,0 +1,266 @@
+# Stalwart Mail Server (ADR-002, docs/INBOX.md): inbound MX, IMAP, POP3,
+# JMAP and the spam filter, unmodified from its upstream image. Mailboxes,
+# aliases and domains are never configured here: concord-inbox's reconciler
+# creates them through the management API from the Mail Core's state.
+#
+# It runs as a StatefulSet on the mail pool (docs/DEPLOYMENT.md section 7):
+# hostNetwork, one pod per mail node (required anti-affinity), the
+# `concord.io/mail=true:NoSchedule` taint tolerated, and `OnDelete` updates
+# that `concordctl ops roll` drives one node at a time after draining it from
+# MX rotation. State lives elsewhere: PostgreSQL (stalwart-db, a CloudNativePG
+# cluster of its own) and SeaweedFS (bucket stalwart-blobs); the local volume
+# is only a cache, so a replaced node serves the same mailboxes.
+#
+# Environment overlays live in deploy/gitops/envs/<env>/stalwart.values.yaml;
+# the app-of-apps (deploy/gitops/apps) sets relay.clientIdentity and
+# managementPeers from network.nodesSubnet and the mail trust domain.
+fullname: stalwart
+
+replicaCount: 2
+
+image:
+  repository: docker.io/stalwartlabs/mail-server
+  # The 0.11 line; amd64 and arm64 (the index digest).
+  tag: v0.11.8
+  digest: sha256:a5ce0615640b29a01c0a55b9fff6dd2c9dfa261ec87862c22e4db7e0254cdb1f
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Stalwart binds ports below 1024 as root with only NET_BIND_SERVICE
+# (Kubernetes grants no ambient capabilities to a non-root user), the one
+# deviation from the non-root rule of the `concord` namespace; the mail pool
+# is outside that policy (deploy/policies, docs/DEPLOYMENT.md section 4).
+# Every other capability is dropped, the root filesystem is read-only and
+# privilege escalation is off.
+runAsUser: 0
+
+# The mail pool.
+nodeSelector:
+  concord.io/pool: mail
+tolerations:
+  - {key: concord.io/mail, operator: Equal, value: "true", effect: NoSchedule}
+
+# Local cache volume (a local-disk PersistentVolume, never network storage:
+# docs/DEPLOYMENT.md section 7). Stalwart's data is not here.
+persistence:
+  storageClassName: ""
+  size: 20Gi
+
+# Settings of config.toml. Secrets are never here: they are read from the
+# container environment (secrets below) and files (secretFiles).
+config:
+  # The MX name in the SMTP banner and EHLO. Per environment.
+  hostname: mx1.concord.example
+  # PostgreSQL (database "stalwart", never the Mail Core's), the CloudNativePG
+  # cluster stalwart-db, verified against the concord-internal CA.
+  postgres:
+    host: stalwart-db-rw.concord-data.svc
+    port: 5432
+    database: stalwart
+    user: stalwart
+    maxConnections: 20
+  # Message blobs in SeaweedFS over HTTPS (certificate seaweedfs-s3-tls of
+  # the concord-internal CA); path style.
+  s3:
+    endpoint: https://seaweedfs-filer.concord-data.svc:8443
+    bucket: stalwart-blobs
+    region: us-east-1
+  # Stalwart's MTA hook: concord-inbox (ClamAV verdict, inbound routes,
+  # report forwarding, unknown-recipient removal). A hook failure tempfails
+  # (451) so no mail is accepted unscanned.
+  hookURL: http://concord-inbox.concord.svc/v1/inbox/mta-hook
+  # Largest message (matches concord-inbox's CONCORD_INBOX_MAX_MESSAGE_BYTES
+  # and clamd's StreamMaxLength).
+  maxMessageBytes: 26214400
+  # ARC (RFC 8617): Stalwart verifies the chain of what it receives and seals
+  # the messages it forwards, so a receiver downstream of a mailbox
+  # forwarding rule can trust the original authentication results. The
+  # signing key is an Ed25519 key in OpenBao (secrets.arc); its public half is
+  # published at <selector>._domainkey.<domain> from deploy/dns
+  # (docs/runbooks/stalwart-mx.md, "ARC key").
+  arc:
+    domain: concord.example
+    selector: arc
+  metrics:
+    user: prometheus
+
+# The management API (the reconciler) and the Prometheus endpoint bind to the
+# node's private address only (HOST_IP, the kubelet's node IP inside the nodes
+# subnet), never to the public one; the Hetzner firewall opens only the mail
+# ports (deploy/infra modules/firewall).
+ports:
+  smtp: 25
+  imaps: 993
+  pop3s: 995
+  https: 443
+  management: 8443
+  metrics: 9090
+
+# Public TLS for MX, IMAP, POP3 and JMAP: a certificate for the mail host
+# names from cert-manager (DNS-01, as concord-smtp's). Off: the management
+# certificate of the internal CA serves every listener (development only; a
+# mail client or sending MTA does not trust it).
+publicTls:
+  enabled: false
+  secretName: stalwart-public-tls
+  dnsNames: []
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-dns01
+
+# The management listener's certificate, from the internal CA, for the
+# Service name the reconciler and the scraper connect to.
+managementTls:
+  secretName: stalwart-management-tls
+  issuerRef:
+    kind: ClusterIssuer
+    name: concord-internal
+
+# Outbound relay (docs/SMTP.md section 9). Every message from a mailbox user
+# (JMAP, IMAP-client sends) goes to concord-smtp's relay listener on 2525, so
+# it passes the Mail Core's policy. That listener is implicit TLS 1.3 with a
+# required client certificate and no AUTH. Stalwart 0.11 has no client
+# certificate for a relay host, so a TLS proxy beside it (loopback only)
+# presents one: Stalwart relays to 127.0.0.1:<proxy.port> in plain SMTP and
+# the proxy speaks mTLS to the relay Service.
+relay:
+  # The SPIFFE ID (URI SAN) of the client certificate; concord-smtp's
+  # relay.allowedClients lists the same value. Set by the app-of-apps from
+  # mail.trustDomain.
+  clientIdentity: spiffe://concord.internal/ns/concord-mail/sa/stalwart
+  host: concord-smtp-relay.concord.svc
+  port: 2525
+  # The client certificate, from the internal CA (usage client auth).
+  tls:
+    secretName: stalwart-relay-client-tls
+    issuerRef:
+      kind: ClusterIssuer
+      name: concord-internal
+    duration: 2160h
+    renewBefore: 720h
+  proxy:
+    image:
+      repository: docker.io/alpine/socat
+      tag: 1.8.0.3
+      digest: sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    # Loopback port of the mail node. Stalwart is the proxy's only client.
+    port: 2526
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        memory: 64Mi
+
+# Secrets from OpenBao (external-secrets), never from values. All keys are
+# under concord/shared/stalwart.
+externalSecrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: openbao
+  refreshInterval: 1h
+  remoteKey: concord/shared/stalwart
+  # Bump after rotating a value in OpenBao: the secrets reach the pod as
+  # environment variables, so the pods must be replaced to read it.
+  secretsRevision: ""
+
+# Kubernetes Secret names and the OpenBao property of each key.
+secrets:
+  # Environment variables of the Stalwart container.
+  env:
+    secretName: stalwart-env
+    keys:
+      STALWART_DB_PASSWORD: db_password
+      STALWART_ADMIN_SECRET: admin_secret
+      STALWART_HOOK_SECRET: hook_secret
+      STALWART_S3_ACCESS_KEY: s3_access_key
+      STALWART_S3_SECRET: s3_secret_key
+      STALWART_METRICS_SECRET: metrics_secret
+  # The ARC signing key (PEM), mounted as a file.
+  arc:
+    secretName: stalwart-arc
+    key: arc_private_key
+    mountPath: /etc/stalwart-arc
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 4Gi
+
+terminationGracePeriodSeconds: 60
+
+# One pod may be unavailable: the other MX answers (priority 10/20) and a
+# sender retries for days (docs/runbooks/stalwart-mx.md).
+podDisruptionBudget:
+  maxUnavailable: 1
+
+podAnnotations: {}
+podLabels: {}
+
+# Who may connect. Stalwart runs with hostNetwork, which Cilium's
+# NetworkPolicy does not select unless the host firewall is on (see
+# docs/DEPLOYMENT.md section 7); the policy states the intent, and the
+# Hetzner firewall (deploy/infra) is what closes every other port on the
+# nodes' public addresses.
+networkPolicy:
+  enabled: true
+  # Namespace and pod labels of the callers of the management API (the
+  # reconciler only), of JMAP on 443 (the API) and of the metrics scraper.
+  managementClients:
+    - {namespace: concord, app: concord-inbox-reconciler}
+  jmapClients:
+    - {namespace: concord, app: concord-api}
+  metricsClients:
+    - {namespace: monitoring, app: vmagent}
+  # Hook, relay, PostgreSQL and S3 peers. The relay and the hook are matched
+  # by pod label and port.
+  egress:
+    inbox: {namespace: concord, app: concord-inbox, port: 8080}
+    relay: {namespace: concord, app: concord-smtp, port: 2525}
+    postgres: {namespace: concord-data, clusterLabel: stalwart-db, port: 5432}
+    s3: {namespace: concord-data, app: seaweedfs, port: 8443}
+  # The management API of the reconciler is also reached by node address
+  # (hostNetwork); the app-of-apps appends the nodes subnet here.
+  managementPeers: []
+
+# Off-site copy of the blob bucket (docs/OPERATIONS.md section 3). rclone
+# copies stalwart-blobs to a versioned, object-locked bucket at the second
+# provider every `schedule`, and never deletes there (`copy`, not `sync`): a
+# message purged here is gone from the copy by the bucket's expiry, not by
+# this job. The restore test downloads a random sample from the copy and
+# compares it byte for byte with the primary. Off until the off-site bucket
+# and its credentials exist.
+blobBackup:
+  enabled: false
+  image:
+    repository: docker.io/rclone/rclone
+    tag: 1.70.3
+    digest: sha256:34c729127386abec1c610b2aa024e39b4498dc2b4a72a0798ae21fbdc1b0493b
+  # Every 15 minutes: the off-site RPO of docs/OPERATIONS.md.
+  schedule: "*/15 * * * *"
+  # Weekly, so a missed run does not breach the 30-day restore-test limit.
+  restoreTestSchedule: "0 3 * * 0"
+  restoreTestSample: 1000
+  # The off-site bucket. The access keys come from OpenBao
+  # concord/data/stalwart-backup (properties access_key_id and
+  # secret_access_key), the primary's read-only identity from
+  # concord/shared/stalwart (s3_backup_access_key, s3_backup_secret_key).
+  destination:
+    endpoint: ""
+    region: ""
+    bucket: ""
+    # A path in the bucket, so the copy of other systems stays apart.
+    prefix: stalwart-blobs
+  secretName: stalwart-blob-backup
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  # HTTPS to the off-site store on the internet, never a private range.
+  internetExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]

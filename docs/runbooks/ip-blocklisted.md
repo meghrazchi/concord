@@ -42,5 +42,5 @@ Mail from the listed IP is rejected or sent to spam by receivers that use the li
 
 - `concord_ip_dnsbl_listed == 0` for the IP on all lists for 1 h; `concord-core egress blocklist` exits 0.
 - `concord-core egress list` shows the IP `warming`.
-- Seed-inbox test for the pool shows Inbox placement (once the seed test exists; [DELIVERABILITY.md §7](../DELIVERABILITY.md#7-continuous-verification-deliverabilityyml--runtime)).
+- Seed-inbox test for the pool shows Inbox placement (`concordctl deliverability seed-test`; [DELIVERABILITY.md §7](../DELIVERABILITY.md#7-continuous-verification-deliverabilityyml--runtime)).
 - Bounce and deferral ratios for the pool are back under threshold.

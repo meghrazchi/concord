@@ -1,0 +1,40 @@
+# Cause-based alerts for the key encryption key: the OpenBao Transit engine
+# that wraps every data key of the Mail Core (docs/OPERATIONS.md "Key
+# encryption keys"). While it is unreachable the core can neither seal new
+# secrets and message bodies nor open stored ones.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-keys
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-keys
+      rules:
+        - alert: ConcordKeysTransitUnavailable
+          # Server errors and network failures, after the driver's own retries
+          # (CONCORD_KEYS_TRANSIT_MAX_ATTEMPTS): half the requests failing for
+          # five minutes means OpenBao or the path to it is down.
+          expr: |
+            sum(rate(concord_keys_transit_request_duration_seconds_count{outcome=~"server_error|network_error"}[5m]))
+              / sum(rate(concord_keys_transit_request_duration_seconds_count[5m])) > 0.5
+          for: 5m
+          labels:
+            severity: critical
+            priority: P1
+          annotations:
+            summary: OpenBao Transit is failing most requests; secrets and message content cannot be sealed or opened.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/keys-transit.md
+        - alert: ConcordKeysTransitRejected
+          # 4xx answers are never retried: a refused token, a policy that lost
+          # a path, a missing mount or key, or a wrapped key Transit rejects.
+          expr: sum by (operation) (increase(concord_keys_transit_request_duration_seconds_count{outcome=~"client_error|invalid_response"}[15m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: OpenBao rejects the core's {{ $labels.operation }} requests (permissions, mount, key or login configuration).
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/keys-transit.md

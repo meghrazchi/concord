@@ -58,6 +58,8 @@ func RunIdentityStoreSuite(t *testing.T, newStore IdentityFactory) {
 	t.Run("totp and recovery codes", func(t *testing.T) { runIdentityTOTP(t, newStore) })
 	t.Run("sessions", func(t *testing.T) { runIdentitySessions(t, newStore) })
 	t.Run("tokens", func(t *testing.T) { runIdentityTokens(t, newStore) })
+	t.Run("passkeys", func(t *testing.T) { runIdentityPasskeys(t, newStore) })
+	t.Run("passkey challenges", func(t *testing.T) { runIdentityPasskeyChallenges(t, newStore) })
 	t.Run("create organization", func(t *testing.T) { runIdentityCreateOrganization(t, newStore) })
 	t.Run("memberships", func(t *testing.T) { runIdentityMembers(t, newStore) })
 	t.Run("member actors", func(t *testing.T) { runIdentityMemberActors(t, newStore) })

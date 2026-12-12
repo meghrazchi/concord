@@ -1,0 +1,69 @@
+# Alerts for the per-domain certificates the edge obtains and serves
+# (docs/adr/ADR-022 addendum, docs/runbooks/edge-certificates.md). No rule
+# selects by host or domain: the metrics carry none (a customer's domain is
+# its own data); the runbook finds the host in the edge log and the admin
+# domain view.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: concord-edge-certificates
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: concord
+spec:
+  groups:
+    - name: concord-edge-certificates
+      rules:
+        - alert: ConcordEdgeCertificateExpiringSoon
+          # Renewal starts 30 days before expiry and retries with backoff, so a
+          # certificate within 14 days of expiry means renewals have failed
+          # for two weeks. The gauge counts work-list items, per replica.
+          expr: max(concord_edge_certificates_expiring_soon) > 0
+          for: 1h
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: A customer certificate expires within 14 days and renewal keeps failing.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md
+        - alert: ConcordEdgeCertificateOrdersFailing
+          # Mostly failing for an hour, with enough orders to mean something
+          # (a customer who removed a CNAME fails alone and is expected).
+          expr: |
+            sum(increase(concord_edge_certificate_orders_total{outcome="failed"}[1h])) >= 5
+            and
+            sum(increase(concord_edge_certificate_orders_total{outcome="failed"}[1h]))
+              > sum(increase(concord_edge_certificate_orders_total{outcome="issued"}[1h]))
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: Most certificate orders of the edge fail; new customer hosts get no certificate.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md
+        - alert: ConcordEdgeAcmeRateLimited
+          # The ACME server's own rate limit; the core backs the host off for
+          # at least an hour, but a burst of onboarding can exhaust a week's
+          # allowance for the account.
+          expr: sum(increase(concord_edge_acme_rate_limited_total[1h])) > 0
+          for: 10m
+          labels:
+            severity: warning
+            priority: P3
+          annotations:
+            summary: The ACME server is rate limiting the edge's certificate orders.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md
+        - alert: ConcordEdgeHandshakeErrors
+          # A handshake error is the core unreachable or the store unreadable
+          # for a host the edge should serve (not a refused name, which is
+          # normal internet noise).
+          expr: |
+            sum(rate(concord_edge_certificate_handshakes_total{result="error"}[10m]))
+              / sum(rate(concord_edge_certificate_handshakes_total{result=~"served|error"}[10m])) > 0.05
+          for: 15m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: TLS handshakes for customer hosts fail with errors; the edge cannot load certificates.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/edge-certificates.md

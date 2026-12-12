@@ -1,0 +1,20 @@
+# The Kyverno CLI cannot check a cosign signature offline (it needs the
+# registry and Sigstore), so what it proves here is the matching: images that
+# are not Concord's are left to the
+# other policies. That the signature identity is the release workflow's is
+# guarded by scripts/check-image-policy-identity.sh; a real unsigned image is
+# rejected by `make verify-images` and by the admission webhook on a cluster.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: concord-image-signatures
+policies:
+  - ../../signed-images/verify-image-signatures.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: verify-image-signatures
+    isImageValidatingPolicy: true
+    kind: Pod
+    resources: [third-party-image]
+    result: pass

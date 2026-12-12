@@ -1,0 +1,10 @@
+# Dev has no off-site bucket (deploy/infra has no dev environment), so
+# stalwart-db takes no backups here, and a restore is not rehearsed here:
+# staging is where the drill runs (docs/OPERATIONS.md section 3).
+cluster:
+  instances: 1
+  storage:
+    size: 10Gi
+  plugins: []
+backups:
+  enabled: false

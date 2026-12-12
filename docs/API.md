@@ -19,7 +19,7 @@ Authorization: Bearer concord_live_8f92a1…
 | `concord_oat_` | OAuth 2.1 access token of an MCP client, for `/mcp` only ([MCP_AND_TOOLS.md §6](./MCP_AND_TOOLS.md#6-oauth-21-authorization-as-built)); 1 h, bound to the MCP resource | Yes, within its grant's budget |
 
 - A key belongs to one organization and carries scopes (`send:tx`, `send:mkt`, `mail:read`, `dns:read`, `inbox:read`, `inbox:write`, `inbox:credential`, …), an optional domain binding, and an optional `allowed_from` address.
-- The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect in under a second.
+- The secret is shown once at creation. Rotate by creating a second key, deploying it, and revoking the first; revocation takes effect at once on the replica that handled it and, through the NATS invalidation bus, within milliseconds on the others (at most 30 s if a message is lost; [runbook](./runbooks/credential-invalidation.md)).
 - The console uses a session cookie, not API keys ([§9](#9-console-endpoints)).
 - `concord_ort_` (OAuth refresh token) and `concord_oac_` (authorization code) are never accepted as bearer tokens; `concord_oat_` access tokens are refused by the REST API and `/v1/tools`. OAuth clients (`ocl_…`) and grants (`ogr_…`) are identified by these prefixes in the console and the audit log.
 
@@ -33,12 +33,12 @@ Authorization: Bearer concord_live_8f92a1…
 | Rate limits | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` on every response; `429` adds `Retry-After` |
 | Tracing | `X-Request-Id` on every response. Send `traceparent` to join your own trace |
 | Versioning | `/v1` changes only for breaking changes. Deprecated endpoints send `Deprecation` and `Sunset` headers for at least 12 months |
-| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Every addition is a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt` |
+| Enums | Response enums may gain values within `/v1` (for example a new DNS record `purpose`). Treat an unknown value as "other" rather than failing. Declare a response enum that is meant to grow with `x-extensible-enum`; a closed `enum` makes every addition a reviewed entry in `internal/httpapi/openapi-breaking-exceptions.txt`. The problem `reason` already does (a new code needs no entry) |
 | Limits | 1 MB JSON body; 50 recipients per send call; 40 MB per attachment upload; 25 MB total message size by default |
 
 ### Errors
 
-Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on; `detail` is for people.
+Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on; `detail` is for people. The set of codes grows over time (the OpenAPI document declares them as `x-extensible-enum`, not a closed `enum`), so a client must treat a `reason` it does not know as a failure of the HTTP status's class and never fail to parse it.
 
 ```json
 {
@@ -55,9 +55,9 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
 | 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
-| 409 | `IDEMPOTENCY_CONFLICT` | No |
+| 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
-| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
+| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
@@ -86,7 +86,8 @@ curl -s https://api.concord.example/v1/send/transactional \
 
 - Use `template_slug` + `variables`, or `subject` with `text` and/or `html`. A `text` part is generated from `html` if you omit it.
 - `202` means the message passed every policy gate and is durably queued. Delivery is asynchronous: follow it with webhooks or `GET /v1/messages/{id}/events`.
-- Mixed results across recipients are reported per recipient in the response (`accepted[]`, `rejected[]` with reasons). Suppressed recipients do not fail the whole call.
+- Mixed results across recipients are reported per recipient in the response (`accepted[]`, `rejected[]` with reasons). Suppressed recipients do not fail the whole call; when no recipient can receive the message (every one is suppressed), the call is refused with `422 SUPPRESSED`.
+- `tracking` (optional boolean) is the message's own choice about click and open tracking. `true` asks for it and is refused with `422 TRACKING_NOT_READY` unless the sending domain turned tracking on; `false` switches it off for this message. Without it a marketing message is tracked when the domain turned tracking on and a transactional message never is. Test keys never track. The choice is part of the idempotent request: replaying a key with a different `tracking` is `IDEMPOTENCY_CONFLICT`.
 - Attachments: upload with `POST /v1/attachments` (streamed, scanned), then pass `attachment_ids`.
 - Marketing mail is sent through campaigns, not this endpoint.
 
@@ -111,6 +112,13 @@ curl -s https://api.concord.example/v1/messages/lint \
 3. Verification runs automatically; `POST /v1/domains/{id}/verify` forces a check. The domain becomes `active` when ownership, SPF, DKIM, DMARC, and the return path verify.
 
 Details and the full record list are in [DNS.md](./DNS.md).
+
+Pause, resume, switch the DKIM mode of, and delete a domain:
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `PATCH /v1/domains/{id}` | `dns:write` | `{"paused": true}` stops sending from the domain; `{"paused": false}` sets it `pending` and verifies it again. `{"dkim_mode": "delegated"}` switches the DKIM records to CNAMEs into Concord's `_dk` zone, `"direct"` back to TXT records ([DNS.md](./DNS.md#cname-delegated-dkim-as-built)); the DNS plan changes at once, and `400 INVALID_ARGUMENT` answers `delegated` on a platform without a `_dk` zone. `{"tracking_enabled": true}` turns on click and open tracking for the domain ([DELIVERABILITY.md §4.10](./DELIVERABILITY.md#410-click-and-open-tracking-opt-in)): it needs the optional `links.<domain>` CNAME of the DNS plan verified and its certificate installed (the platform issues it by itself a few minutes after the CNAME verifies), otherwise `422 TRACKING_NOT_READY`; `false` always works. The domain object carries `tracking_enabled` and `tracking_certificate_ready`, both `false` by default. `{"bimi_logo_url": "https://…/logo.svg", "bimi_certificate_url": "https://…/vmc.pem"}` sets the BIMI logo (SVG Tiny PS) and the optional VMC or CMC certificate; an empty string removes one, and removing the logo removes the certificate. Both must be https URLs of at most 1024 characters on a public host name, without quotes, semicolons, port or fragment, otherwise `400 INVALID_ARGUMENT` names the field; Concord never fetches them. The domain object carries `bimi_logo_url` and `bimi_certificate_url` (empty when not set). The DNS plan has the `bimi` record (`default._bimi.<domain>`) only while the domain's DMARC is enforced, and `bimi_notice` of `GET /v1/domains/{id}/dns-plan` says why it is missing ([DNS.md](./DNS.md#bimi-as-built)). `paused`, `dkim_mode`, `tracking_enabled`, `bimi_logo_url` and `bimi_certificate_url` are the only fields a customer can change; send at least one. Repeating the same value changes nothing. `403` for a `suspended` domain (suspension is a staff action) |
+| `DELETE /v1/domains/{id}` | `dns:write` | `204`. Revokes every API key bound to the domain, removes the domain and its DKIM keys, and is audited (`domain.delete`). `409 DOMAIN_IN_USE` while the domain still has mailboxes, aliases or inbound routes: delete those first. Records already published in the customer's DNS zone are not removed ([DNS.md](./DNS.md)) |
 
 DKIM keys rotate automatically every 90 days ([DNS.md §2](./DNS.md#dkim-rotation-automatic-zero-downtime)). To rotate now, for example after a suspected key leak:
 
@@ -142,11 +150,17 @@ A verified domain can receive mail. Mailboxes, aliases and routes live under the
 | `POST /v1/domains/{id}/mailboxes` | `inbox:write` | `{"local_part":"ana","quota_bytes":5368709120,"owner_user_id":"usr_…"}`; `quota_bytes` is 1 MiB to 1 TiB (`0` or absent means 10 GiB), `owner_user_id` is optional. `201`. The mailbox starts with `status` `provisioning` and becomes `active` once the mail server has it, or `failed` with a `status_reason` (retried automatically). `409 ALREADY_EXISTS` when a mailbox or alias already has the address |
 | `GET /v1/domains/{id}/mailboxes` | `inbox:read` | List mailboxes, newest first (`limit`, `cursor`) |
 | `GET /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:read` | One mailbox |
-| `PATCH /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | Any of `quota_bytes`, `active`, `owner_user_id` (`""` clears the owner); only the fields you send change |
+| `PATCH /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | Any of `quota_bytes`, `active`, `owner_user_id` (`""` clears the owner), `retention_days` (0 to 3650, `0` keeps mail; concord-inbox deletes older mail from the mail server and the search index); only the fields you send change |
 | `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}` | `inbox:write` | `204`; deletes the mailbox and its stored mail ([INBOX.md §9](./INBOX.md#9-retention-and-deletion)) |
+| `POST /v1/domains/{id}/mailboxes/{mailbox_id}/data-requests` | `inbox:write` | `{"kind":"erase"}` deletes every message of the mailbox from the mail server and the search index (the mailbox stays); `{"kind":"export"}` writes them into one mbox file. `202` with a `pending` request; a request of the same kind that is still pending is returned instead. `Idempotency-Key` optional ([COMPLIANCE.md](./COMPLIANCE.md#mailbox-retention-erasure-and-export)) |
+| `GET /v1/domains/{id}/mailboxes/{mailbox_id}/data-requests` | `inbox:read` | List the mailbox's requests, newest first (`limit`, `cursor`) |
+| `GET /v1/domains/{id}/mailboxes/{mailbox_id}/data-requests/{request_id}` | `inbox:read` | `status` is `pending`, `completed`, `failed` (`failure_code` `mailbox_missing` or `export_failed`) or `expired`; a completed export carries `message_count`, `size_bytes`, a signed `download_url` and `expires_at` (24 hours). The URL is a bearer credential: do not log or share it |
 | `POST /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` | `inbox:credential` | `{"label":"Pixel 9"}` (1 to 64 characters). `201` with `{"app_password":{...},"secret":"..."}`; the secret is shown once (a retry with the same `Idempotency-Key` returns it again). `429 QUOTA_EXCEEDED` at 20 active passwords ([INBOX.md §3](./INBOX.md#app-passwords)) |
 | `GET /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords` | `inbox:read` | List app passwords, newest first (`limit`, `cursor`); never a secret or hash |
 | `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/app-passwords/{app_password_id}` | `inbox:credential` | Revokes it; returns the app password with `revoked_at`. Revoking twice is not an error |
+| `PUT /v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}` | `inbox:write` | `{"rights":"read"}` or `{"rights":"read_write"}`: lets the grantee mailbox of the same domain open this one, or changes the rights of an existing grant (idempotent). `200` with the share (`mailbox_id`, `grantee_mailbox_id`, `rights`, `created_at`). `404` for a mailbox of another domain or organization, `400` for itself, `429 QUOTA_EXCEEDED` at 50 grants per shared mailbox or 50 shared mailboxes per grantee ([INBOX.md](./INBOX.md#shared-mailboxes)) |
+| `GET /v1/domains/{id}/mailboxes/{mailbox_id}/shares` | `inbox:read` | List who may open the mailbox (at most 50, one page) |
+| `DELETE /v1/domains/{id}/mailboxes/{mailbox_id}/shares/{grantee_mailbox_id}` | `inbox:write` | Revokes the grant; `204`. `404` when there is none. The webmail proxy stops serving it within 30 seconds |
 | `POST /v1/domains/{id}/aliases` | `inbox:write` | `{"local_part":"sales","targets":["ana@acme.com"]}`; 1 to 20 targets, each a mailbox of your organization. `local_part` `"*"` is the domain's catch-all. `201` |
 | `GET /v1/domains/{id}/aliases` | `inbox:read` | List aliases, newest first (`limit`, `cursor`) |
 | `DELETE /v1/domains/{id}/aliases/{alias_id}` | `inbox:write` | `204` |
@@ -156,6 +170,12 @@ A verified domain can receive mail. Mailboxes, aliases and routes live under the
 | Endpoint | Scope | Notes |
 | :--- | :--- | :--- |
 | `GET /v1/mail/search?q=…` | `mail:search` | Searches the mail delivered to the active mailboxes of your organization that the credential may read (a domain-bound key: its domain's; an OAuth user: the mailboxes they own). `q` is the [search language](./INBOX.md#7-search) (words, `"phrases"`, `from:`, `to:`, `subject:`, `in:`, `has:attachment`, `is:unread`, `after:`, `larger:`, `OR`, `-`, parentheses); empty lists the newest mail. `limit` (1 to 100, default 50) and `cursor` page through the first 1,000 results; a cursor is valid only for the same `q`. Returns `{"data":[{"mailbox_id","message_id","thread_id","folder","from_name","from_address","subject","received_at","unread","starred","has_attachment","size_bytes"}],"next_cursor","estimated_total"}`; message bodies are never returned. `400 INVALID_ARGUMENT` with `field` `query` and a `detail` that names the problem and its position for a malformed query, `403 UNAUTHORIZED_SCOPE` without the scope, `503 UNAVAILABLE` while the search engine is down or not configured |
+
+### Webmail JMAP
+
+`MailScanService.ScanMessage` (ConnectRPC only, no REST route) scans a raw message for malware for `concordctl mailbox import`: a client stream of chunks of at most 1 MiB, up to the message limit (25 MiB), answered with `SCAN_VERDICT_CLEAN`, `SCAN_VERDICT_INFECTED` (with the `signature`) or `SCAN_VERDICT_UNAVAILABLE` when the scanner cannot answer. Only a mailbox app password may call it (bearer `concord_mbx_...`, the same token concord-smtp forwards); a tenant key gets `UNAUTHORIZED_SCOPE`. Failures: `MESSAGE_TOO_LARGE`, `INVALID_ARGUMENT` (empty message), `RATE_LIMITED` (600 scans per minute per mailbox and 3000 per organization by default, with `retry_after`), `UNAVAILABLE`. Nothing is stored or logged. See [MAILBOX_IMPORT.md](./MAILBOX_IMPORT.md#virus-scan).
+
+`concord-api` also serves the JMAP proxy of the webmail under `/jmap` (when `CONCORD_WEBMAIL_STALWART_URL` is set): `GET /jmap/session`, `POST /jmap/api`, `GET /jmap/download/{account_id}/{blob_id}/{name}`, `GET /.well-known/jmap`, and `501` placeholders for upload and event source. It is the one part of the API that does not use `Authorization: Bearer`: a client signs in with HTTP Basic, the mailbox address and one of its app passwords, and gets access to that mailbox's JMAP only (the core refuses the same credential on every other endpoint). The bodies are JMAP (RFC 8620, 8621), not Concord JSON; failures are `problem+json` with the usual reasons (`UNAUTHENTICATED` with `WWW-Authenticate: Basic`, `UNAUTHORIZED_SCOPE` for a request that names another account, `MESSAGE_TOO_LARGE`, `RATE_LIMITED`, `UNAVAILABLE`). Details, limits and what is refused: [INBOX.md, The JMAP proxy](./INBOX.md#the-jmap-proxy).
 
 ### Inbound routes
 
@@ -227,7 +247,7 @@ Verify: compute `HMAC-SHA256(secret, t + "." + raw_body)`, using the whole `whse
 | `email.queued`, `email.sent`, `email.delivered` | Accepted, handed to the remote server, accepted by the remote server |
 | `email.deferred`, `email.bounced` | Temporary failure (will retry); permanent failure (address suppressed if hard) |
 | `email.complained`, `email.unsubscribed` | Feedback-loop complaint; one-click or link unsubscribe |
-| `email.opened`, `email.clicked` | Tracking events, with `bot_or_mpp: true` when a scanner or privacy proxy caused them |
+| `email.opened`, `email.clicked` | Tracking events of a domain that turned tracking on. `data.detail` is `class=human`, `class=likely_bot` or `class=prefetch` (and, for a click, `link=<n>`, the position of the link): a `likely_bot` or `prefetch` open is a machine open, such as Apple Mail Privacy Protection or a link scanner, so do not read it as a person reading the message. The same events are in `GET /v1/messages/{id}/events`. No address of the client, no User-Agent and no URL is in them |
 | `email.inbound_parsed` | An inbound route matched ([INBOX.md](./INBOX.md)) |
 | `domain.verified`, `domain.dns_degraded` | A domain became active (first verification or recovery from drift); a required DNS record stopped matching. `data` has `domain_id`, `domain`, `status` and `previous_status` |
 | `sending.paused`, `sending.resumed` | A circuit breaker opened (sending refused), or left the open state (half-open at a reduced rate, or reset by an operator). `data` has `scope`, `state`, `previous_state`, `cause`, `review_required`, `stream` (not for a volume hold), `domain_id` (domain scope) and, for a pause that ends by itself, `cooldown_until` |
@@ -365,16 +385,19 @@ Sandbox data is isolated from live data and purged after 7 days.
 | :--- | :--- |
 | `POST /console/v1/signup` | Create an account (`email`, `password` of 12 to 128 characters); a verification link is e-mailed |
 | `POST /console/v1/verify-email`, `POST /console/v1/verify-email/resend` | Confirm the address with the e-mailed token; send a new link |
-| `POST /console/v1/login`, `POST /console/v1/login/mfa` | Password step; with TOTP on it returns `mfa_token` (5 minutes, single use) for the second step with a `code` or a `recovery_code` |
+| `POST /console/v1/login`, `POST /console/v1/login/mfa` | Password step; with TOTP or a passkey on it returns `mfa_token` (5 minutes, single use) with `totp_available` and `passkey_available`, for the second step with a `code` or a `recovery_code` (TOTP) or a passkey (`login/passkey/*` below) |
+| `POST /console/v1/login/passkey/begin`, `POST /console/v1/login/passkey/finish` | Passkey sign-in. Begin takes an optional `mfa_token` and returns `challenge_token` and `options`; finish takes `challenge_token`, the same `mfa_token` and the browser's `credential`, and sets the session cookie. See [Passkeys](#passkeys-webauthn) |
 | `POST /console/v1/logout` | End this session |
 | `GET /console/v1/session` | User, session, memberships and `csrf_token` |
 | `GET /console/v1/sessions`, `DELETE /console/v1/sessions/{id}` | List and end this user's sessions |
 | `POST /console/v1/password` | Change the password (current password required) |
 | `POST /console/v1/password-reset`, `POST /console/v1/password-reset/complete` | E-mail a reset link (30 minutes, single use); set a new password with it |
 | `POST /console/v1/totp/enroll`, `/totp/confirm`, `/totp/disable` | TOTP (RFC 6238, 6 digits, 30 s): enrolling needs the password, confirming returns 10 recovery codes once, disabling needs the password and a code |
+| `GET /console/v1/passkeys`, `POST /console/v1/passkeys/register/begin`, `POST /console/v1/passkeys/register/finish`, `POST /console/v1/passkeys/{id}/remove` | Passkeys: list, add (password required) and remove (password required); adding or removing ends every session and returns a new cookie. The first passkey of a user with no second factor also returns 10 single-use `recovery_codes` once (a user who already has TOTP keeps theirs); a recovery code signs in at the second step of a password login for any user with a second factor, so a lost passkey is not a lockout |
 | `POST /console/v1/orgs`, `GET /console/v1/memberships` | Create an organization (you become its owner; a confirmed address is required); list yours |
 | `GET /console/v1/orgs/{org}/members`, `PATCH` and `DELETE /console/v1/orgs/{org}/members/{user}` | List members (`member:read`), change a role or remove a member (`member:write`; anyone may leave) |
 | `POST`, `GET /console/v1/orgs/{org}/invitations`, `DELETE /console/v1/orgs/{org}/invitations/{id}` | Invite an address with a role (the token is only e-mailed, valid 7 days), list and withdraw invitations |
+| `GET`, `PATCH`, `DELETE /console/v1/orgs/{org}` | Read the organization (`member:read`), change its name and `tx_body_purge_days` (`org:write`), delete it (owner only, `?confirm=<slug>` required). Delete answers `202` with `purge_at`: the organization is locked at once and its data is purged after 30 days ([COMPLIANCE.md §3](./COMPLIANCE.md#3-data-retention-schedule)) |
 | `POST /console/v1/invitations/accept` | Join with an invitation addressed to your confirmed address |
 | `GET /console/v1/oauth/grants`, `DELETE /console/v1/oauth/grants/{id}` | The MCP clients you authorized (client name, organization, scopes, resource, last use) and revoking one with all its tokens; served with `CONCORD_OAUTH_ENABLED` |
 
@@ -392,7 +415,17 @@ With `CONCORD_OAUTH_ENABLED`, the console origin also serves the OAuth 2.1 autho
 
 Permissions are the same scopes API keys carry (`model.Role.Scopes`), so a console member and a key are checked by one rule. A member may assign or change only roles their own role can manage. An organization the caller does not belong to answers `404`; a missing permission answers `403`.
 
-Passkeys (WebAuthn) are not offered yet: they need a WebAuthn library and a credential table, planned as a follow-up (`users.passkey_enabled` is reserved for it).
+### Passkeys (WebAuthn)
+
+Passkeys are public-key credentials the user keeps in a platform authenticator, a security key or a password manager. They are for the console and webmail only; mail clients use [app passwords](./INBOX.md).
+
+- **Relying party.** The relying party ID is the host name of `CONCORD_CONSOLE_URL` and the only accepted origin is its origin, so `CONCORD_CONSOLE_URL` must be the URL the console is served from (the same origin as `CONCORD_CONSOLE_ORIGIN`). A passkey registered for one host does not work on another. The URL needs a DNS host name; an IP address cannot be a relying party ID and the core refuses to start with one.
+- **Policy.** User verification (PIN or biometrics) is always required and credentials are discoverable, so one passkey is two factors and a passkey sign-in needs no second step. Its session counts as multi-factor (`session.mfa` is true), the same as one that went through a TOTP code. No attestation is requested: the platform does not restrict which authenticators a user may own. A user has at most 10 passkeys.
+- **MFA.** A user with a passkey, TOTP or both must pass a second step after the password: login answers `mfa_required` with `totp_available` and `passkey_available`. A passkey answers it through `login/passkey/begin` with the `mfa_token` (only the user's own passkeys are offered) and `login/passkey/finish` with the same `mfa_token`, which is then spent. Without a password step, `login/passkey/begin` with no `mfa_token` is a usernameless sign-in: the authenticator offers the passkeys it holds for this site.
+- **Ceremonies.** `begin` returns `challenge_token` (`cpkc_...`, opaque) and `options`, a JSON object `{"publicKey": {...}}`: pass `options.publicKey` to `PublicKeyCredential.parseCreationOptionsFromJSON` (registration) or `parseRequestOptionsFromJSON` (sign-in), call `navigator.credentials.create()` or `get()`, and send the result's `toJSON()` as `credential` to `finish`. A challenge lives 5 minutes and answers once, also when the answer is refused; it can only be finished by the user it was issued to. A refused registration is `400 INVALID_ARGUMENT`; every failed sign-in is the same `401 UNAUTHENTICATED`.
+- **Adding and removing.** Both need the password, need a confirmed address (adding), end every session of the user and return a new cookie, like turning TOTP on or off. The list never shows key material.
+- **Cloned authenticators.** Every successful sign-in advances the credential's signature counter. A counter that does not advance (authenticators that always report 0 are exempt) means the credential was probably copied: the sign-in is refused, the passkey is flagged (`clone_suspected_at`) and no longer signs anyone in, and the user is expected to remove it and register again. Each event is in the identity audit trail.
+- **Audit.** The identity trail records `identity.passkey_add`, `identity.passkey_remove`, `identity.passkey_use` (also its failures, with the reason) and `identity.passkey_clone_suspected`. It never holds a credential, key or address.
 
 ## 10. Public edge endpoints
 
@@ -402,12 +435,15 @@ Passkeys (WebAuthn) are not offered yet: they need a WebAuthn library and a cred
 | :--- | :--- | :--- |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /u/{token}` | RFC 8058 one-click unsubscribe. The body must be `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded` or `multipart/form-data`), otherwise `400`. Suppresses the recipient for the token's stream and answers `200` with a short HTML page; a repeat answers the same and changes nothing |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /u/{token}` | A confirmation page whose button posts the one-click form. It never unsubscribes: link scanners and previews follow GET links |
+| `links.<domain>` | `GET /c/{token}` | Click tracking, only for a domain that turned tracking on. `302` to the destination sealed inside the token, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. A malformed, forged, expired or foreign token, or a host that is not `links.` plus the message's domain, gets the uniform `404` and never a redirect. `HEAD` answers `200` and records nothing |
+| `links.<domain>` | `GET /o/{token}` | Open tracking pixel: always a `200` with a 43-byte transparent GIF and `Cache-Control: no-store, no-cache, max-age=0`, even for a token that is not valid (so a broken token reveals nothing) |
 | `mta-sts.<domain>` | `GET /.well-known/mta-sts.txt` | The domain's MTA-STS policy (`text/plain`, `Cache-Control: public, max-age=300` at most), [DNS.md](./DNS.md#mta-sts-as-built) |
 | `autoconfig.<domain>` | `GET /.well-known/autoconfig/mail/config-v1.1.xml`, `GET /mail/config-v1.1.xml` | Thunderbird autoconfig of a domain with inbound mail (`application/xml`), [DNS.md](./DNS.md#mail-client-autoconfig-as-built) |
 | `autodiscover.<domain>` | `POST /autodiscover/autodiscover.xml`, `GET /autodiscover/autodiscover.json/v1.0/{email}` | Outlook autodiscover (POX document, or the v2 JSON redirect to it); a body that is not an `Autodiscover` request with an `EMailAddress` is `400` |
 
 - **Uniform 404.** An unknown host, path or method, a malformed or forged token, a token of a deleted message, and an unknown or unverified domain all get the same `404` with the same `text/plain` body. Malformed tokens and hosts are refused before the core is called.
 - **Errors.** Plain text, not problem+json (the callers are mail clients and browsers): `400` for a wrong one-click body, `413`-sized bodies (over 4 KiB) are refused as `400`, `429` with `Retry-After` when rate limited, `503` with `Retry-After: 5` when the core is unreachable or the edge token is wrong (never a `404`, so a misconfiguration cannot be probed or mistaken for an unknown token).
+- **Tracking.** The `links.<domain>` routes have their own per-address limit (50 requests per second, burst 500, counted apart from the one below), because a newsletter sent in one go is opened in a burst. They never log or store the client's address or User-Agent: the edge passes the User-Agent to the core, which keeps only its coarse class. A recipient who is suppressed or unsubscribed still follows the link, but no event is recorded.
 - **Rate limit.** Per client address, 2 requests per second with a burst of 20, with `RateLimit-*` headers. The client address is the one the trusted ingress reports (`CONCORD_TRUSTED_PROXIES`, required in production). Every edge replica counts in Valkey, so the limit is per client, not per replica (20 requests per 10-second window there); if Valkey fails, each replica falls back to its own in-memory token bucket.
 - **Headers.** Every response carries `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy` and `Cross-Origin-Opener-Policy: same-origin` and `X-Request-Id`. Pages have a `default-src 'none'` CSP that allows only their own inline style (by hash) and `form-action 'self'`, and `Cache-Control: no-store`. No cookies, no scripts.
 - **Privacy.** Tokens are never logged (the access log records the route pattern, not the path), and the pages show no address.

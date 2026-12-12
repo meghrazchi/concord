@@ -46,8 +46,9 @@ type Resolver struct {
 }
 
 var (
-	_ ports.Resolver     = (*Resolver)(nil)
-	_ ports.HostResolver = (*Resolver)(nil)
+	_ ports.Resolver           = (*Resolver)(nil)
+	_ ports.HostResolver       = (*Resolver)(nil)
+	_ ports.NameserverResolver = (*Resolver)(nil)
 )
 
 // New returns a resolver configured by cfg.
@@ -151,6 +152,31 @@ func (r *Resolver) LookupCNAME(ctx context.Context, name string) (string, error)
 	return strings.TrimSuffix(target, "."), nil
 }
 
+// LookupSRV implements ports.Resolver. The name is looked up as given (an
+// empty service and protocol make the Go resolver query it as is), so a
+// record whose target is "." (service not offered) is returned as that.
+func (r *Resolver) LookupSRV(ctx context.Context, name string) ([]model.SRV, error) {
+	q, err := fqdn(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	_, records, err := r.r.LookupSRV(ctx, "", "", q)
+	if err != nil && len(records) == 0 {
+		return nil, r.mapErr(ctx, err)
+	}
+	out := make([]model.SRV, 0, len(records))
+	for _, rec := range records {
+		out = append(out, model.SRV{Target: model.NormalizeSRVTarget(rec.Target), Priority: rec.Priority, Weight: rec.Weight, Port: rec.Port})
+	}
+	if len(out) == 0 {
+		return nil, model.ErrNotFound
+	}
+	slices.SortStableFunc(out, func(a, b model.SRV) int { return int(a.Priority) - int(b.Priority) })
+	return out, nil
+}
+
 // LookupIP implements ports.HostResolver: the IPv4 and IPv6 addresses of
 // host, unmapped (an IPv4-mapped IPv6 answer becomes IPv4).
 func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -171,4 +197,28 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, err
 		addrs[i] = addrs[i].Unmap()
 	}
 	return addrs, nil
+}
+
+// LookupNS implements ports.NameserverResolver: the NS host names published
+// at name, without trailing dot. A name that is not a zone apex is
+// model.ErrNotFound.
+func (r *Resolver) LookupNS(ctx context.Context, name string) ([]string, error) {
+	q, err := fqdn(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	records, err := r.r.LookupNS(ctx, q)
+	if err != nil && len(records) == 0 {
+		return nil, r.mapErr(ctx, err)
+	}
+	out := make([]string, 0, len(records))
+	for _, rec := range records {
+		out = append(out, strings.TrimSuffix(rec.Host, "."))
+	}
+	if len(out) == 0 {
+		return nil, model.ErrNotFound
+	}
+	return out, nil
 }

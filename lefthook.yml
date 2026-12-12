@@ -23,12 +23,21 @@ pre-commit:
       glob: "*.go"
       run: scripts/hooks/tool.sh golangci-lint run --new-from-rev=HEAD --fix
       stage_fixed: true
+    go-mod-tidy:
+      # A new direct import of a module listed as indirect leaves go.mod
+      # untidy; preflight catches it only at push time.
+      glob: "{*.go,go.mod,go.sum}"
+      run: |
+        go mod tidy -diff || { echo "go.mod or go.sum is not tidy, run go mod tidy and stage the result"; exit 1; }
     buf:
       glob: "*.proto"
       run: go tool buf format -w && go tool buf lint
       stage_fixed: true
     gitleaks:
       run: scripts/hooks/tool.sh gitleaks git --staged --redact --no-banner --exit-code 1
+    shellcheck:
+      glob: "*.sh"
+      run: scripts/hooks/tool.sh shellcheck --severity=warning {staged_files}
     markdownlint:
       glob: "*.md"
       run: scripts/hooks/tool.sh markdownlint {staged_files}
@@ -52,9 +61,8 @@ commit-msg:
         head -1 {1} | grep -Eq '^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: .{3,}|^Merge ' \
           || { echo "Commit message must follow Conventional Commits"; exit 1; }
     no-ai-attribution:
-      run: |
-        ! grep -Eiq '^co-authored-by:.*(anthropic|claude)|generated with \[?claude' {1} \
-          || { echo "Remove the AI attribution line from the commit message"; exit 1; }
+      # No agent, AI model, bot or tool is credited as a contributor.
+      run: scripts/check-no-attribution.sh {1}
 
 pre-push:
   commands:

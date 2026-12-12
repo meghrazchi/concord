@@ -71,3 +71,16 @@ spec:
           annotations:
             summary: concord-inbox is dropping delivered messages from the search index (its indexing queue is full); they are delivered but not searchable.
             runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md
+        - alert: ConcordInboxSearchEraseFailing
+          # A deleted mailbox's account stays on the mail server until its
+          # search documents are erased, and the reconciler retries every pass
+          # with a growing delay. Documents of a deleted mailbox that stay
+          # indexed are a retention and erasure failure (docs/COMPLIANCE.md).
+          expr: sum(increase(concord_inbox_search_erases_total{outcome="failed"}[30m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+            priority: P2
+          annotations:
+            summary: concord-inbox cannot erase deleted mailboxes from the search index; their documents stay indexed and the mailboxes' accounts are kept until it succeeds.
+            runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/search.md

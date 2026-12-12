@@ -130,6 +130,16 @@ func (r *Recorder) RecordUser(ctx context.Context, store ports.AuditStore, orgID
 	return r.append(ctx, store, orgID, model.ActorUser, string(userID), e)
 }
 
+// RecordService appends e for orgID with a platform service as the actor:
+// the staff AdminService acts for no organization member, so the event names
+// the service (for example "admin") with the system actor type.
+func (r *Recorder) RecordService(ctx context.Context, store ports.AuditStore, orgID model.OrgID, service string, e Entry) (model.AuditEvent, error) {
+	if orgID == "" || service == "" {
+		return model.AuditEvent{}, model.ErrUnauthenticated
+	}
+	return r.append(ctx, store, orgID, model.ActorSystem, service, e)
+}
+
 func (r *Recorder) append(ctx context.Context, store ports.AuditStore, orgID model.OrgID, actor model.ActorType, actorID string, entry Entry) (model.AuditEvent, error) {
 	if err := entry.Validate(); err != nil {
 		return model.AuditEvent{}, err

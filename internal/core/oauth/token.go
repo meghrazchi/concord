@@ -141,7 +141,7 @@ func (s *Service) exchange(ctx context.Context, caller identity.Client, client m
 // reused handles a replayed code or refresh token: the store already
 // revoked the grant; this clears the cache, counts, logs and audits it.
 func (s *Service) reused(ctx context.Context, c identity.Client, client model.OAuthClient, grant model.OAuthGrant, event, action string) {
-	s.cache.invalidateGrant(grant.ID)
+	s.invalidateGrant(ctx, grant.ID)
 	s.count(ctx, event)
 	s.d.Logger.WarnContext(ctx, "oauth credential replayed; grant revoked", "event", event, "grant_id", string(grant.ID), "client_id", string(client.ID))
 	s.bestEffort(ctx, action, s.auditGrant(ctx, grant, c, action, string(reason.Unauthenticated)))
@@ -167,16 +167,36 @@ func redeemable(code model.OAuthCode, grant model.OAuthGrant, client model.OAuth
 // and returns the role; a user who left (or lost every scope) no longer
 // gets tokens.
 func (s *Service) member(ctx context.Context, g model.OAuthGrant) (model.Role, error) {
-	m, err := s.d.Members.GetMembership(ctx, g.OrgID, g.UserID)
+	membership, err := s.d.Members.GetMembership(ctx, g.OrgID, g.UserID)
 	if errors.Is(err, model.ErrNotFound) {
 		return "", errBadGrant
 	} else if err != nil {
 		return "", fmt.Errorf("oauth: membership: %w", err)
 	}
-	if len(grantable(m.Role, g.Scopes)) == 0 {
+	if len(grantable(membership.Role, g.Scopes)) == 0 {
 		return "", errBadGrant
 	}
-	return m.Role, nil
+	if err := s.requireUsableOrganization(ctx, g.OrgID); err != nil {
+		return "", err
+	}
+	return membership.Role, nil
+}
+
+// requireUsableOrganization refuses the grant of an organization that is
+// suspended or has a pending deletion (errBadGrant, like a user who left).
+// Cached access tokens do not see a lock by themselves: the organization
+// service calls InvalidateOrg when it locks an organization.
+func (s *Service) requireUsableOrganization(ctx context.Context, org model.OrgID) error {
+	o, err := s.d.Organizations.GetOrganization(ctx, org)
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		return errBadGrant
+	case err != nil:
+		return fmt.Errorf("oauth: organization: %w", err)
+	case o.Locked():
+		return errBadGrant
+	}
+	return nil
 }
 
 // mint creates an access and a refresh token for grant, neither outliving
@@ -292,7 +312,7 @@ func (s *Service) refresh(ctx context.Context, caller identity.Client, client mo
 		if _, rerr := s.d.Store.RevokeOAuthGrant(ctx, grant.UserID, grant.ID, now, model.OAuthRevokedByUser); rerr != nil {
 			s.d.Logger.WarnContext(ctx, "oauth: revoking a former member's grant failed", "grant_id", string(grant.ID), "error", rerr)
 		}
-		s.cache.invalidateGrant(grant.ID)
+		s.invalidateGrant(ctx, grant.ID)
 		return Tokens{}, err
 	}
 	s.count(ctx, "token_refreshed")
@@ -330,11 +350,11 @@ func (s *Service) Revoke(ctx context.Context, caller identity.Client, clientID, 
 	} else if err != nil {
 		return fmt.Errorf("oauth: revoke: %w", err)
 	}
-	s.cache.invalidateHash(hash)
 	if authn.IsOAuthAccessToken(token) {
+		s.invalidateToken(ctx, token, grant.ID)
 		s.count(ctx, "access_token_revoked")
 	} else {
-		s.cache.invalidateGrant(grant.ID)
+		s.invalidateGrant(ctx, grant.ID)
 		s.count(ctx, "grant_revoked_by_client")
 	}
 	s.bestEffort(ctx, ActionTokenRevoke, s.auditGrant(ctx, grant, caller, ActionTokenRevoke, ""))
@@ -347,7 +367,9 @@ func (s *Service) Revoke(ctx context.Context, caller identity.Client, clientID, 
 // token whose user left the organization are all model.ErrUnauthenticated.
 // The principal carries the token's scopes narrowed to what the user's role
 // still allows. Successful results are cached for CacheTTL (never past the
-// token's expiry); revocations through this Service clear them at once.
+// token's expiry); a revocation, a grant or client ending, or an organization
+// suspension evicts them at once here and on the other replicas
+// (invalidation.go).
 func (s *Service) AuthenticateAccessToken(ctx context.Context, token, audience string) (model.Principal, error) {
 	hash, err := authn.ParseOAuthToken(authn.OAuthAccess, token)
 	if err != nil {
@@ -358,7 +380,9 @@ func (s *Service) AuthenticateAccessToken(ctx context.Context, token, audience s
 		return model.Principal{}, model.ErrUnauthenticated
 	}
 	now := s.d.Clock.Now()
-	principal, resource, ok := s.cache.get(hash, now)
+	key := s.cacheKey(token)
+	cached, ok := s.cache.get(key, now)
+	principal, resource := cached.principal, cached.resource
 	if !ok {
 		gen := s.cache.generation()
 		access, err := s.d.Store.GetOAuthAccessToken(ctx, hash, now)
@@ -377,7 +401,10 @@ func (s *Service) AuthenticateAccessToken(ctx context.Context, token, audience s
 		principal = access.Principal()
 		principal.Scopes = grantable(role, principal.Scopes)
 		resource = access.Grant.Resource
-		s.cache.put(hash, principal, resource, now, minTime(now.Add(s.cfg.CacheTTL), access.Token.ExpiresAt), gen)
+		s.cache.put(key, cacheEntry{
+			principal: principal, clientID: access.Grant.ClientID, resource: resource,
+			cachedAt: now, expires: minTime(now.Add(s.cfg.CacheTTL), access.Token.ExpiresAt),
+		}, now, gen)
 	}
 	if subtle.ConstantTimeCompare([]byte(resource), []byte(aud)) != 1 {
 		return model.Principal{}, model.ErrUnauthenticated

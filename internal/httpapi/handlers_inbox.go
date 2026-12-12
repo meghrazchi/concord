@@ -16,6 +16,7 @@ const (
 	maxAliasTargetLen  = 254
 	maxRoutePatternLen = 64
 	maxRouteURLLen     = 2048
+	maxRetentionDays   = 3650
 )
 
 type inboundSettingsJSON struct {
@@ -32,17 +33,18 @@ func toInboundSettings(s *corev1.InboundSettings) inboundSettingsJSON {
 }
 
 type mailboxJSON struct {
-	ID           string  `json:"id"`
-	DomainID     string  `json:"domain_id"`
-	LocalPart    string  `json:"local_part"`
-	Address      string  `json:"address"`
-	QuotaBytes   int64   `json:"quota_bytes"`
-	OwnerUserID  *string `json:"owner_user_id"`
-	Active       bool    `json:"active"`
-	Status       string  `json:"status"`
-	StatusReason *string `json:"status_reason"`
-	CreatedAt    *string `json:"created_at"`
-	UpdatedAt    *string `json:"updated_at"`
+	ID            string  `json:"id"`
+	DomainID      string  `json:"domain_id"`
+	LocalPart     string  `json:"local_part"`
+	Address       string  `json:"address"`
+	QuotaBytes    int64   `json:"quota_bytes"`
+	OwnerUserID   *string `json:"owner_user_id"`
+	Active        bool    `json:"active"`
+	Status        string  `json:"status"`
+	StatusReason  *string `json:"status_reason"`
+	RetentionDays int32   `json:"retention_days"`
+	CreatedAt     *string `json:"created_at"`
+	UpdatedAt     *string `json:"updated_at"`
 }
 
 func toMailbox(m *corev1.Mailbox) mailboxJSON {
@@ -50,7 +52,7 @@ func toMailbox(m *corev1.Mailbox) mailboxJSON {
 		ID: m.GetId(), DomainID: m.GetDomainId(), LocalPart: m.GetLocalPart(), Address: m.GetAddress(),
 		QuotaBytes: m.GetQuotaBytes(), OwnerUserID: nonEmpty(m.GetOwnerUserId()), Active: m.GetActive(),
 		Status: enumName(m.GetStatus().String(), "MAILBOX_STATUS_"), StatusReason: nonEmpty(m.GetStatusReason()),
-		CreatedAt: rfc3339(m.GetCreateTime()), UpdatedAt: rfc3339(m.GetUpdateTime()),
+		RetentionDays: m.GetRetentionDays(), CreatedAt: rfc3339(m.GetCreateTime()), UpdatedAt: rfc3339(m.GetUpdateTime()),
 	}
 }
 
@@ -256,6 +258,25 @@ type updateMailboxRequest struct {
 	QuotaBytes  *int64  `json:"quota_bytes"`
 	Active      *bool   `json:"active"`
 	OwnerUserID *string `json:"owner_user_id"`
+	// RetentionDays keeps mail that many days (0 keeps it until the user
+	// deletes it).
+	RetentionDays *int32 `json:"retention_days"`
+}
+
+// problem names the first invalid field of the request and says why; the
+// message is empty when the request is acceptable.
+func (in updateMailboxRequest) problem() (field, message string) {
+	switch {
+	case in.QuotaBytes == nil && in.Active == nil && in.OwnerUserID == nil && in.RetentionDays == nil:
+		return "", "Set at least one of quota_bytes, active, owner_user_id or retention_days."
+	case in.RetentionDays != nil && (*in.RetentionDays < 0 || *in.RetentionDays > maxRetentionDays):
+		return "retention_days", "retention_days must be 0 (keep mail) or between 1 and 3650."
+	case in.QuotaBytes != nil && *in.QuotaBytes <= 0:
+		return "quota_bytes", "quota_bytes must be a positive number of bytes."
+	case in.OwnerUserID != nil && !validOwner(*in.OwnerUserID):
+		return "owner_user_id", "owner_user_id must be a user ID (usr_...) or empty to clear it."
+	}
+	return "", ""
 }
 
 func (a *API) updateMailbox(w http.ResponseWriter, r *http.Request) {
@@ -274,19 +295,12 @@ func (a *API) updateMailbox(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	switch {
-	case in.QuotaBytes == nil && in.Active == nil && in.OwnerUserID == nil:
-		invalid(w, r, "", "Set at least one of quota_bytes, active or owner_user_id.")
-		return
-	case in.QuotaBytes != nil && *in.QuotaBytes <= 0:
-		invalid(w, r, "quota_bytes", "quota_bytes must be a positive number of bytes.")
-		return
-	case in.OwnerUserID != nil && !validOwner(*in.OwnerUserID):
-		invalid(w, r, "owner_user_id", "owner_user_id must be a user ID (usr_...) or empty to clear it.")
+	if field, message := in.problem(); message != "" {
+		invalid(w, r, field, message)
 		return
 	}
 	res, ok := call(a, w, r, &corev1.UpdateMailboxRequest{
-		DomainId: id, MailboxId: mbx, QuotaBytes: in.QuotaBytes, Active: in.Active, OwnerUserId: in.OwnerUserID, IdempotencyKey: key,
+		DomainId: id, MailboxId: mbx, QuotaBytes: in.QuotaBytes, Active: in.Active, OwnerUserId: in.OwnerUserID, RetentionDays: in.RetentionDays, IdempotencyKey: key,
 	}, a.inbox.UpdateMailbox)
 	if !ok {
 		return

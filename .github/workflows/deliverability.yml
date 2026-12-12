@@ -11,6 +11,7 @@ on:
       - .github/workflows/deliverability.yml
       - cmd/concordctl/**
       - internal/ctl/**
+      - internal/seedtest/**
       - internal/platform/dnsbl/**
       - deploy/kumomta/egress-inventory.json
   workflow_dispatch:
@@ -36,7 +37,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - name: Command tests
-        run: go test -race ./internal/ctl/ ./internal/platform/dnsbl/
+        run: go test -race ./internal/ctl/ ./internal/seedtest/ ./internal/platform/dnsbl/
       - name: Commands are wired
         run: go run ./cmd/concordctl deliverability help
 
@@ -67,9 +68,10 @@ jobs:
         if: success() || failure()
         run: go run ./cmd/concordctl deliverability tls-expiry --min-days 14 --zone concord.example
 
-  # The seed-inbox test is a stub that fails closed until seed mailboxes
-  # exist (docs/DELIVERABILITY.md §7), so it has its own switch: turning the
-  # checks on must not page every 30 minutes for the stub.
+  # The seed-inbox test needs the provisioned seed mailboxes and a sender
+  # credential per pool (docs/DELIVERABILITY.md §7), so it has its own switch:
+  # turning the other checks on must not page every 30 minutes before the
+  # seed mailboxes exist.
   seed-inbox:
     if: vars.DELIVERABILITY_ENABLED == 'true' && vars.SEED_INBOX_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -84,8 +86,10 @@ jobs:
         with: { go-version-file: go.mod }
       - name: Send through each pool to seed mailboxes and assert Inbox + spf/dkim/dmarc=pass
         env:
-          CONCORD_API_KEY: ${{ secrets.SEED_SENDER_API_KEY }}
           SEED_IMAP_CREDENTIALS: ${{ secrets.SEED_IMAP_CREDENTIALS }}
+          SEED_SMTP_CREDENTIALS: ${{ secrets.SEED_SMTP_CREDENTIALS }}
+          SEED_SMTP_ADDRESS: ${{ vars.SEED_SMTP_ADDRESS }}
+          SEED_FROM_DOMAIN: ${{ vars.SEED_FROM_DOMAIN }}
         run: go run ./cmd/concordctl deliverability seed-test --pools tx,mkt,probation --timeout 5m
 
   notify:

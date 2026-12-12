@@ -106,6 +106,22 @@ var domainStatuses = map[model.DomainStatus]corev1.DomainStatus{
 	model.DomainSuspended:   corev1.DomainStatus_DOMAIN_STATUS_SUSPENDED,
 }
 
+var dkimModes = map[model.DKIMMode]corev1.DKIMMode{
+	model.DKIMModeDirect:    corev1.DKIMMode_DKIM_MODE_DIRECT,
+	model.DKIMModeDelegated: corev1.DKIMMode_DKIM_MODE_DELEGATED,
+}
+
+// modelDKIMMode is the model mode of a request's mode; unknown values map to
+// the empty mode, which the domain service refuses.
+func modelDKIMMode(mode corev1.DKIMMode) model.DKIMMode {
+	for m, wire := range dkimModes {
+		if wire == mode {
+			return m
+		}
+	}
+	return ""
+}
+
 func identDomain(d *model.Domain) *corev1.Domain {
 	return &corev1.Domain{
 		Id:         string(d.ID),
@@ -113,6 +129,10 @@ func identDomain(d *model.Domain) *corev1.Domain {
 		Status:     domainStatuses[d.Status],
 		CreateTime: identTimestamp(d.CreatedAt),
 		VerifyTime: identTimestamp(d.VerifiedAt),
+		DkimMode:   dkimModes[d.DKIMMode.Effective()],
+
+		TrackingEnabled: d.TrackingEnabled, TrackingCertificateReady: d.TrackingCertificateReady,
+		BimiLogoUrl: d.BIMILogoURL, BimiCertificateUrl: d.BIMICertificateURL,
 	}
 }
 
@@ -126,12 +146,15 @@ var recordPurposes = map[model.DNSRecordPurpose]corev1.DNSRecordPurpose{
 	model.DNSMTASTS:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS,
 	model.DNSTLSRPT:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT,
 	model.DNSClientConfig: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG,
+	model.DNSTracking:     corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TRACKING,
+	model.DNSBIMI:         corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_BIMI,
 }
 
 var recordTypes = map[model.DNSRecordType]corev1.DNSRecordType{
 	model.DNSTypeTXT:   corev1.DNSRecordType_DNS_RECORD_TYPE_TXT,
 	model.DNSTypeCNAME: corev1.DNSRecordType_DNS_RECORD_TYPE_CNAME,
 	model.DNSTypeMX:    corev1.DNSRecordType_DNS_RECORD_TYPE_MX,
+	model.DNSTypeSRV:   corev1.DNSRecordType_DNS_RECORD_TYPE_SRV,
 }
 
 var checkStatuses = map[model.DNSCheckStatus]corev1.DNSCheckStatus{

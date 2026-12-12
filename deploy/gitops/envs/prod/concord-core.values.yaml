@@ -6,6 +6,12 @@ image:
   tag: ""
 
 env:
+  # Key-encryption keys live in OpenBao Transit; local keys are refused in prod
+  # (docs/OPERATIONS.md "Key encryption keys").
+  CONCORD_KEYS_DRIVER: transit
+  # The core allows only the workloads its per-RPC allow-list lists
+  # (docs/adr/ADR-022 addendum); off is refused when CONCORD_ENV=prod.
+  CONCORD_WORKLOAD_IDENTITY: enforce
   CONCORD_DNS_MX_HOSTS: mx1.concord.example,mx2.concord.example
   CONCORD_DNS_RETURN_PATH_HOST: bounces.concord.example
   CONCORD_DNS_AUTOCONFIG_HOST: autoconfig.concord.example
@@ -15,4 +21,6 @@ env:
   CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.concord.example
   CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.concord.example
   CONCORD_IDENTITY_MAIL_FROM: no-reply@concord.example
+  # Verify records against the zone's own nameservers (docs/DNS.md).
+  CONCORD_DNS_VERIFY_MODE: authoritative
   CONCORD_DNSBL_ZONES: zen.dqs.spamhaus.net,b.barracudacentral.org
