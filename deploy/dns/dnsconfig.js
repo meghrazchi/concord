@@ -114,11 +114,15 @@ function environment(name, env) {
   // per customer host (HTTP-01), which a proxy in front would break.
   // autoconfig is the same: customer autoconfig.<domain> and
   // autodiscover.<domain> CNAMEs point at it (mail-client autoconfig).
+  // track is the target of the optional links.<domain> CNAME of customers
+  // that turn on click and open tracking (CONCORD_DNS_TRACKING_HOST); it is
+  // DNS-only for the same reason: one certificate per customer host.
   ["api", "console", "mcp", "unsub"].forEach(function (host) {
     records = records.concat(addresses(under(host, label), env.ingress, CF_PROXY_ON));
   });
   records = records.concat(addresses(under("mta-sts", label), env.ingress, CF_PROXY_OFF));
   records = records.concat(addresses(under("autoconfig", label), env.ingress, CF_PROXY_OFF));
+  records = records.concat(addresses(under("track", label), env.ingress, CF_PROXY_OFF));
 
   // Mail-client discovery for the environment's own mail domain (RFC 6186,
   // implicit TLS per RFC 8314), the same records the DNS plan gives an inbox

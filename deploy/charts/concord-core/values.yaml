@@ -190,6 +190,15 @@ env:
   # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
   # CONCORD_MTA_STS_ENFORCE_AFTER: 336h
 
+  # Opt-in click and open tracking (docs/DELIVERABILITY.md "Click and open
+  # tracking"). The target of every customer's links.<domain> CNAME (the
+  # platform's DNS-only track.<zone> host, deploy/dns); set it only with the
+  # CONCORD_TRACKING_SECRETS keyring below, the core refuses one without the
+  # other. Tracked links outlive their message by CONCORD_TRACKING_TOKEN_TTL
+  # (default 8760h).
+  # CONCORD_DNS_TRACKING_HOST: track.example.com
+  # CONCORD_TRACKING_TOKEN_TTL: 8760h
+
   # DNS plans and automation (docs/DNS.md).
   # CONCORD_DNS_MX_HOSTS: mx1.example.com,mx2.example.com
   # CONCORD_DNS_SPF_INCLUDE: _spf.example.com
@@ -359,6 +368,13 @@ secretEnv:
   CONCORD_UNSUBSCRIBE_SECRETS:
     secretName: concord-core-keyrings
     key: unsubscribe
+  # Click and open tracking keyring (newest first). Opt-in: add the key
+  # `tracking: tracking` to concord-core-keyrings below and the OpenBao value
+  # `concord/core/keyrings` key `tracking` (secrets of at least 32 bytes,
+  # comma-separated), set CONCORD_DNS_TRACKING_HOST, then:
+  # CONCORD_TRACKING_SECRETS:
+  #   secretName: concord-core-keyrings
+  #   key: tracking
   # Report address keyring (DMARC/TLS-RPT ingestion).
   CONCORD_REPORT_TOKEN_SECRETS:
     secretName: concord-core-keyrings

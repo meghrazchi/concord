@@ -279,6 +279,10 @@ edge:
   hosts:
     unsubscribe: ""
     mtaSTS: []
+    # links.<domain> of each customer domain that turned on click and open
+    # tracking (docs/OPERATIONS.md "Edge certificates"): the edge serves
+    # GET /c/{token} and GET /o/{token} on them.
+    tracking: []
     # autoconfig.<domain> and autodiscover.<domain> of each inbox domain
     # that publishes the mail-client CNAMEs through Concord.
     clientConfig: []
