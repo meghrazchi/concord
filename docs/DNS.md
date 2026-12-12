@@ -87,7 +87,7 @@ The verification and drift loop of `concord-dns` runs **inside the Mail Core** (
 
 **Pause, resume and delete.** A customer can pause a domain (`PATCH /v1/domains/{id}`, `{"paused": true}`); the reconciler and `verify` leave a paused domain alone, and resuming sets it `pending` and verifies it again. Deleting a domain (`DELETE /v1/domains/{id}`) is refused with `DOMAIN_IN_USE` while mailboxes, aliases or inbound routes exist, revokes the API keys bound to it and removes its DKIM keys. Concord does not remove records it published in the customer's zone: with a provider connection, remove them there or delete them by hand; the next apply no longer manages them.
 
-Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, authoritative-only queries (the loop uses the configured resolver), and provider auto-repair.
+Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domain_dns_status{status}` gauge, and provider auto-repair. Lookups go to the zone's own nameservers when `CONCORD_DNS_VERIFY_MODE=authoritative` ([Authoritative verification](#authoritative-verification-as-built)).
 
 ### Records generated per customer domain
 
@@ -180,13 +180,43 @@ Not built yet: Domain Connect, provider auto-repair of the customer's zone from 
 
 ### Verification rules
 
-- Query the **authoritative nameservers directly** (resolve NS, then query each with `RD=0`). Never trust caches, and require consistency across all NS.
+- Query the **authoritative nameservers directly** (resolve NS, then query each with `RD=0`). Never trust caches, and require consistency across all NS ([Authoritative verification](#authoritative-verification-as-built)).
 - SPF: parse, recursively count lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) to ≤ 10, and detect duplicate SPF records and `+all`.
 - DKIM: a delegated domain must have the CNAME, and the key is fetched through it; a direct domain must have the TXT. Parse `p=` and confirm it matches the expected key. A TXT where a CNAME is expected (or the reverse) is a mismatch with a fix hint ([CNAME-delegated DKIM](#cname-delegated-dkim-as-built)). A signed test message is not built yet.
 - DMARC: parse the policy and alignment, confirm the `rua` authorization record exists for external report destinations (RFC 7489 §7.1).
 - SRV (mail-client discovery): any SRV record at the name with the planned priority, weight, port and target (case and trailing dot ignored); optional, so a difference never degrades the domain.
 - MTA-STS: the `_mta-sts` TXT must be `v=STSv1` with the `id` of the policy the edge serves now; a stale id is a mismatch (see [MTA-STS](#mta-sts-as-built)). Not built yet: an HTTPS fetch of the policy through the customer's CNAME.
 - FCrDNS for every egress IP: PTR → A must equal the IP, and the PTR must equal the KumoMTA EHLO name (checked every 30 min by `deliverability.yml`).
+
+### Authoritative verification (as built)
+
+`CONCORD_DNS_VERIFY_MODE` selects where verification, the drift loop and the DKIM switch look records up:
+
+| Mode | Where | Used by |
+| :--- | :--- | :--- |
+| `authoritative` | The nameservers of the record's zone, asked directly | staging and prod (`deploy/gitops/envs`) |
+| `recursive` (default) | The configured resolver (Unbound), so cached answers | dev and compose, which have no public DNS to ask; `CONCORD_RESOLVER_DRIVER=static` |
+
+The driver is `internal/core/resolver/authoritative`, a `ports.Resolver` that wraps the system resolver: the domain code does not know which one it has, and `miekg/dns` is confined to the driver. For each lookup:
+
+1. **Zone cut.** Walk up from the name and ask the recursive resolver for NS records; the first name that has them is the zone. (The recursive resolver also answers the nameservers' A and AAAA records, so DNSSEC validation and `qname-minimisation` apply to discovery.)
+2. **Nameservers.** At most 8 NS hosts (first in name order); one address each, IPv4 preferred. An address that is not public (loopback, RFC 1918, CGNAT, link-local and metadata, unique-local, multicast, reserved; `internal/platform/netguard`) is refused before and again while connecting, and counts as a failed server.
+3. **Query.** Every nameserver in parallel, `RD=0`, EDNS0 (1232 bytes), UDP with a TCP retry when the answer is truncated. The ID is random, a response must echo the one question and be authoritative (`AA`) with `NOERROR` or `NXDOMAIN`; a wrong ID or question is skipped (up to 4 stray datagrams), `SERVFAIL`, `REFUSED`, a referral or a response over 16 KiB or 64 records per section fails that server.
+4. **CNAMEs.** A CNAME inside the answer is followed; one that leaves the zone is followed by starting again at step 1 for the target, which is how a delegated DKIM selector reaches Concord's `_dk` zone. `LookupCNAME` returns the first hop. At most 8 hops; a loop stops with a temporary error.
+5. **Compare.** Answers are compared without TTLs and in any record order. NXDOMAIN and "no such type" both count as absent.
+
+| Result | What the caller sees |
+| :--- | :--- |
+| All answering servers agree | That answer (a partial result is counted when some servers failed) |
+| They disagree | `inconsistent`: the check is a **mismatch** that names the servers that differ from the majority and says to make every nameserver serve the same records |
+| Some fail or time out, at least one answers | The answers of those that did, `concord_dns_authoritative_partial_total` |
+| All fail, or none could be queried | `model.ErrUnavailable`: the check is `error` (temporary), never `missing`, so the domain does not degrade |
+
+**Bounds** (a domain name is customer input, so the driver must not become an SSRF or reflection tool): 100 queries per lookup (the recursive calls and every nameserver query, TCP retries included), 3 s per query, 15 s per lookup and the caller's deadline, 8 CNAME hops, 8 nameservers per zone. Hitting one is counted in `concord_dns_authoritative_limit_total{limit}` and ends the lookup with a temporary error. Names are ASCII letters, digits, hyphens, underscores and dots only (internationalized names in punycode).
+
+**Network.** The core needs UDP and TCP 53 to public addresses; `deploy/charts/concord-core` allows exactly that and excludes the private, CGNAT, link-local and loopback ranges. KumoMTA and the other services are unchanged.
+
+**Known limits.** The zone cut comes from the recursive resolver's NS answer, so a name that is itself a CNAME whose target is a zone apex can pick the target's zone; the authoritative answer is then lame (not `AA`) and the lookup is temporary. A nameserver that is slow to sync after a change shows as `inconsistent` until it catches up; the drift loop retries with its normal backoff. DNSSEC is not validated on the authoritative answers (only on discovery).
 
 ### MTA-STS (as built)
 
@@ -264,6 +294,6 @@ Not built yet: a signed test message before the switch, a webhook event for rota
 | `dns.yml` | `check` (offline: `dnscontrol check` and the egress cross-check) on every PR; with `vars.DNS_ENABLED`: `preview` on PRs (posted as a comment, environment `dns-plan`) and on `main`, then `push` (environment `dns-prod`, approval required). Credentials from OpenBao through GitHub OIDC |
 | `infra.yml` | Egress Floating IPs and their PTRs (`deploy/infra/modules/mail`), with the rest of the infrastructure ([DEPLOYMENT.md §7](./DEPLOYMENT.md#7-mail-nodes-special-requirements)) |
 | `deliverability.yml` | Every 30 min (when `vars.DELIVERABILITY_ENABLED` is `true`): DNSBL status of every egress IP, platform auth records (SPF, DMARC, DKIM, report authorization and mailbox, MTA-STS, TLS-RPT), FCrDNS, and the MTA-STS certificate's expiry. TLSA and BIMI are not checked yet |
-| Mail Core runtime | 6 h drift loop for customer domains (`internal/core/domain.Reconciler`, through the configured validating recursive resolver). Metrics: `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`. Planned: `email.domain.dns_degraded` webhooks and the `concord_domain_dns_status{status}` gauge |
+| Mail Core runtime | 6 h drift loop for customer domains (`internal/core/domain.Reconciler`; the zone's own nameservers when `CONCORD_DNS_VERIFY_MODE=authoritative`, else the configured validating recursive resolver). Metrics: `concord_domain_dns_checks_total{trigger,outcome}`, `concord_domain_dns_record_failures_total{purpose,status}`, `concord_domain_status_transitions_total{from,to,trigger}`, `concord_domain_dns_check_duration_seconds{trigger}`, `concord_domain_reconcile_errors_total{stage}`, and for authoritative lookups `concord_dns_authoritative_queries_total{outcome}`, `concord_dns_authoritative_query_duration_seconds{outcome}`, `concord_dns_authoritative_inconsistent_total`, `concord_dns_authoritative_all_failed_total`, `concord_dns_authoritative_partial_total`, `concord_dns_authoritative_limit_total{limit}`. Planned: `email.domain.dns_degraded` webhooks and the `concord_domain_dns_status{status}` gauge |
 
 Provider integrations are tested with a shared **libdns contract test suite** run against a local PowerDNS container in CI, plus a nightly job against real sandbox zones for Cloudflare and Route 53.
