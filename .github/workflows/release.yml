@@ -2,7 +2,8 @@
 # VERSION and CHANGELOG.md and is merged into main by pull request. On that push to main this
 # workflow creates the annotated tag vX.Y.Z and the GitHub release, then builds, signs and
 # attests images and the CLI in the same run (tags created with GITHUB_TOKEN do not trigger
-# other workflows), opens the back-merge pull request into develop, and calls deploy.yml.
+# other workflows), merges main back into develop (scripts/release-back-merge.sh), and calls
+# deploy.yml.
 name: release
 
 on:
@@ -65,26 +66,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
-      pull-requests: write
+      contents: write
     steps:
-      - name: Open the main -> develop back-merge pull request
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      # GitHub Actions may not open pull requests in this repository, so the
+      # back-merge is a merge commit pushed to develop (main already passed CI
+      # on the release pull request). A conflict fails the job, naming the
+      # files, and leaves develop untouched.
+      - name: Merge main into develop
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.tag.outputs.tag_name }}
         run: |
-          # An open back-merge is enough; otherwise a missing one fails the
-          # job (a warning went unread and develop fell behind main).
-          if [ -n "$(gh pr list --repo "${GITHUB_REPOSITORY}" --base develop --head main --state open --json number -q '.[].number')" ]; then
-            echo "A main -> develop pull request is already open."
-            exit 0
-          fi
-          if ! gh pr create --repo "${GITHUB_REPOSITORY}" --base develop --head main \
-              --title "chore(release): back-merge ${TAG} into develop" \
-              --body "Git flow back-merge after releasing ${TAG}. Merge with a merge commit (not squash)."; then
-            echo "::error::Could not open the back-merge PR. Allow GitHub Actions to create pull requests (Settings > Actions > General), or run: git switch develop && git merge --no-ff main && git push"
-            exit 1
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          ./scripts/release-back-merge.sh "${TAG}" origin
 
   images:
     needs: tag
