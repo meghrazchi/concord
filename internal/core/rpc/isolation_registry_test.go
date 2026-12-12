@@ -94,6 +94,7 @@ var exemptServices = map[string]serviceExemption{
 	"concord.core.v1.FeedbackIngestService": {reason: reasonServiceToken + ": the report mailbox importing DMARC and TLS reports"},
 	"concord.core.v1.InboxSyncService":      {reason: reasonServiceToken + ": concord-inbox reconciling mailboxes"},
 	"concord.core.v1.EdgeService":           {reason: reasonServiceToken + ": public edge routes (unsubscribe, MTA-STS, mail client config); unsubscribe tokens are signed per organization"},
+	"concord.core.v1.CertificateService":    {reason: reasonServiceToken + ": the edge obtaining per-domain certificates; the host names its domain, and each decision and key is bound to that domain's organization", test: "internal/core/certificate:TestDecideRefusesEveryCaseThatMustNotIssue"},
 	"concord.core.v1.IdentityService":       {reason: reasonConsole + " (sign-in, sessions, members and invitations)", test: "internal/core/rpc:TestCrossTenantConsoleOrgAccess"},
 	"concord.core.v1.OAuthService":          {reason: reasonConsole + " (grants belong to a user)", test: "internal/core/oauth:TestCrossTenantIsolation"},
 	"concord.core.v1.OrganizationService":   {reason: reasonConsole + " (get, update, delete)", test: "internal/core/rpc:TestCrossTenantConsoleOrgAccess"},

@@ -109,6 +109,9 @@ type Services struct {
 	// Edge serves the edge-only EdgeService (one-click unsubscribe and
 	// MTA-STS policies).
 	Edge corev1connect.EdgeServiceHandler
+	// Certificate serves the edge-only CertificateService (per-domain TLS
+	// certificates); it is behind the same EdgeAuthenticator.
+	Certificate corev1connect.CertificateServiceHandler
 
 	// Feedback serves the tenant FeedbackService (DMARC and TLS report
 	// summaries).
@@ -165,6 +168,9 @@ func (s *Services) validateOperatorServices() error {
 	}
 	if s.Edge != nil && s.EdgeAuthenticator == nil {
 		return errors.New("rpc: EdgeService requires an EdgeAuthenticator")
+	}
+	if s.Certificate != nil && s.EdgeAuthenticator == nil {
+		return errors.New("rpc: CertificateService requires an EdgeAuthenticator")
 	}
 	if s.FeedbackIngest != nil && s.ReportsAuthenticator == nil {
 		return errors.New("rpc: FeedbackIngestService requires a ReportsAuthenticator")
@@ -244,6 +250,9 @@ func mountServiceOnly(mux *http.ServeMux, services *Services, opts []connect.Han
 	}
 	if services.Edge != nil {
 		mux.Handle(corev1connect.NewEdgeServiceHandler(services.Edge, withServiceAuth(services.EdgeAuthenticator, IdentityReadMaxBytes)...))
+	}
+	if services.Certificate != nil {
+		mux.Handle(corev1connect.NewCertificateServiceHandler(services.Certificate, withServiceAuth(services.EdgeAuthenticator, CertificateReadMaxBytes)...))
 	}
 	if services.FeedbackIngest != nil {
 		mux.Handle(corev1connect.NewFeedbackIngestServiceHandler(services.FeedbackIngest,
