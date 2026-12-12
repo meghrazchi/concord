@@ -102,6 +102,9 @@ enum DNSRecordPurpose {
   // Autoconfig and autodiscover CNAMEs and SRV records (RFC 6186) that let
   // mail clients configure themselves (inbox domains only).
   DNS_RECORD_PURPOSE_CLIENT_CONFIG = 9;
+  // CNAME links.<domain> to the platform's click and open tracking host
+  // (optional; needed only to turn tracking on).
+  DNS_RECORD_PURPOSE_TRACKING = 10;
 }
 
 // DNSRecordType is the DNS resource record type.
@@ -149,6 +152,11 @@ message Domain {
   google.protobuf.Timestamp verify_time = 5;
   // Where the domain's DKIM key records are published.
   DKIMMode dkim_mode = 6;
+  // Whether click and open tracking is on for the domain (off by default).
+  bool tracking_enabled = 7;
+  // Whether a certificate for links.<domain> is installed. Platform staff
+  // set it; tracking cannot be turned on without it.
+  bool tracking_certificate_ready = 8;
 }
 
 // DKIMMode says where a domain's DKIM key records are published.
@@ -282,6 +290,12 @@ message UpdateDomainRequest {
   // INVALID_ARGUMENT) and replaces each DKIM TXT record of the plan with a
   // CNAME; DKIM_MODE_DIRECT does the reverse. Unset leaves it.
   optional DKIMMode dkim_mode = 3;
+  // Turns click and open tracking on (true) or off (false); unset leaves it.
+  // Turning it on needs the links.<domain> CNAME verified and the
+  // certificate installed (otherwise FAILED_PRECONDITION with reason
+  // TRACKING_HOST_NOT_VERIFIED or TRACKING_CERTIFICATE_NOT_READY) and a
+  // platform that offers tracking (INVALID_ARGUMENT otherwise).
+  optional bool tracking_enabled = 4;
 }
 
 // UpdateDomainResponse returns the domain after the change.

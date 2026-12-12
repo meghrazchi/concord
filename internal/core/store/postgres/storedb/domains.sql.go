@@ -160,7 +160,7 @@ func (q *Queries) DomainExists(ctx context.Context, arg DomainExistsParams) (boo
 
 const getDomain = `-- name: GetDomain :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
 FROM domains
 WHERE org_id = $1 AND id = $2
 `
@@ -186,13 +186,15 @@ func (q *Queries) GetDomain(ctx context.Context, arg GetDomainParams) (Domain, e
 		&i.LastCheckedAt,
 		&i.CheckFailures,
 		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
 	)
 	return i, err
 }
 
 const getDomainByName = `-- name: GetDomainByName :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
 FROM domains
 WHERE org_id = $1 AND name = $2::citext
 `
@@ -218,6 +220,8 @@ func (q *Queries) GetDomainByName(ctx context.Context, arg GetDomainByNameParams
 		&i.LastCheckedAt,
 		&i.CheckFailures,
 		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
 	)
 	return i, err
 }
@@ -376,7 +380,7 @@ func (q *Queries) ListDNSChecks(ctx context.Context, arg ListDNSChecksParams) ([
 
 const listDomains = `-- name: ListDomains :many
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
 FROM domains
 WHERE org_id = $1
   AND (created_at, id) < ($2::timestamptz, $3::uuid)
@@ -418,6 +422,8 @@ func (q *Queries) ListDomains(ctx context.Context, arg ListDomainsParams) ([]Dom
 			&i.LastCheckedAt,
 			&i.CheckFailures,
 			&i.DkimMode,
+			&i.TrackingEnabled,
+			&i.TrackingCertificateReady,
 		); err != nil {
 			return nil, err
 		}
@@ -431,7 +437,7 @@ func (q *Queries) ListDomains(ctx context.Context, arg ListDomainsParams) ([]Dom
 
 const lockDomain = `-- name: LockDomain :one
 SELECT id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-       next_check_at, last_checked_at, check_failures, dkim_mode
+       next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
 FROM domains
 WHERE org_id = $1 AND id = $2
 FOR NO KEY UPDATE
@@ -460,6 +466,8 @@ func (q *Queries) LockDomain(ctx context.Context, arg LockDomainParams) (Domain,
 		&i.LastCheckedAt,
 		&i.CheckFailures,
 		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
 	)
 	return i, err
 }
@@ -592,7 +600,7 @@ UPDATE domains
 SET dkim_mode = $1::text
 WHERE org_id = $2 AND id = $3
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
 `
 
 type SetDomainDKIMModeParams struct {
@@ -617,6 +625,80 @@ func (q *Queries) SetDomainDKIMMode(ctx context.Context, arg SetDomainDKIMModePa
 		&i.LastCheckedAt,
 		&i.CheckFailures,
 		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
+	)
+	return i, err
+}
+
+const setDomainTrackingCertificateReady = `-- name: SetDomainTrackingCertificateReady :one
+UPDATE domains
+SET tracking_certificate_ready = $1::boolean
+WHERE org_id = $2 AND id = $3
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
+`
+
+type SetDomainTrackingCertificateReadyParams struct {
+	TrackingCertificateReady bool
+	OrgID                    uuid.UUID
+	ID                       uuid.UUID
+}
+
+func (q *Queries) SetDomainTrackingCertificateReady(ctx context.Context, arg SetDomainTrackingCertificateReadyParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, setDomainTrackingCertificateReady, arg.TrackingCertificateReady, arg.OrgID, arg.ID)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
+	)
+	return i, err
+}
+
+const setDomainTrackingEnabled = `-- name: SetDomainTrackingEnabled :one
+UPDATE domains
+SET tracking_enabled = $1::boolean
+WHERE org_id = $2 AND id = $3
+RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
+`
+
+type SetDomainTrackingEnabledParams struct {
+	TrackingEnabled bool
+	OrgID           uuid.UUID
+	ID              uuid.UUID
+}
+
+func (q *Queries) SetDomainTrackingEnabled(ctx context.Context, arg SetDomainTrackingEnabledParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, setDomainTrackingEnabled, arg.TrackingEnabled, arg.OrgID, arg.ID)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Name,
+		&i.Status,
+		&i.VerifyToken,
+		&i.DkimSelector,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.NextCheckAt,
+		&i.LastCheckedAt,
+		&i.CheckFailures,
+		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
 	)
 	return i, err
 }
@@ -627,7 +709,7 @@ SET status = $1::text,
     verified_at = CASE WHEN $1::text = 'active' AND verified_at IS NULL THEN $2::timestamptz ELSE verified_at END
 WHERE org_id = $3 AND id = $4
 RETURNING id, org_id, name, status, verify_token, dkim_selector, created_at, verified_at,
-          next_check_at, last_checked_at, check_failures, dkim_mode
+          next_check_at, last_checked_at, check_failures, dkim_mode, tracking_enabled, tracking_certificate_ready
 `
 
 type UpdateDomainStatusParams struct {
@@ -658,6 +740,8 @@ func (q *Queries) UpdateDomainStatus(ctx context.Context, arg UpdateDomainStatus
 		&i.LastCheckedAt,
 		&i.CheckFailures,
 		&i.DkimMode,
+		&i.TrackingEnabled,
+		&i.TrackingCertificateReady,
 	)
 	return i, err
 }

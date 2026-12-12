@@ -15,13 +15,15 @@ import (
 
 func toDomain(row *storedb.Domain) model.Domain {
 	return model.Domain{
-		ID:            model.NewDomainID(model.UUID(row.ID)),
-		OrgID:         toOrgID(row.OrgID),
-		Name:          row.Name,
-		Status:        model.DomainStatus(row.Status),
-		VerifyToken:   row.VerifyToken,
-		DKIMSelector:  row.DkimSelector,
-		DKIMMode:      model.DKIMMode(row.DkimMode),
+		ID:           model.NewDomainID(model.UUID(row.ID)),
+		OrgID:        toOrgID(row.OrgID),
+		Name:         row.Name,
+		Status:       model.DomainStatus(row.Status),
+		VerifyToken:  row.VerifyToken,
+		DKIMSelector: row.DkimSelector,
+		DKIMMode:     model.DKIMMode(row.DkimMode),
+
+		TrackingEnabled: row.TrackingEnabled, TrackingCertificateReady: row.TrackingCertificateReady,
 		CreatedAt:     utc(row.CreatedAt),
 		VerifiedAt:    optionalTime(row.VerifiedAt),
 		NextCheckAt:   optionalTime(row.NextCheckAt),
@@ -218,6 +220,42 @@ func (v *view) SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.Doma
 	var row storedb.Domain
 	err = v.tenantCall(ctx, "set dkim mode", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.SetDomainDKIMMode(ctx, storedb.SetDomainDKIMModeParams{DkimMode: string(mode), OrgID: org, ID: dom})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
+// SetTrackingEnabled implements ports.DomainStore.
+func (v *view) SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id model.DomainID, enabled bool) (model.Domain, error) {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "set domain tracking", orgID, true, func(q *storedb.Queries) error {
+		row, err = q.SetDomainTrackingEnabled(ctx, storedb.SetDomainTrackingEnabledParams{TrackingEnabled: enabled, OrgID: org, ID: dom})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
+// SetTrackingCertificateReady implements ports.DomainStore.
+func (v *view) SetTrackingCertificateReady(ctx context.Context, orgID model.OrgID, id model.DomainID, ready bool) (model.Domain, error) {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "set domain tracking certificate", orgID, true, func(q *storedb.Queries) error {
+		row, err = q.SetDomainTrackingCertificateReady(ctx, storedb.SetDomainTrackingCertificateReadyParams{
+			TrackingCertificateReady: ready, OrgID: org, ID: dom,
+		})
 		return err
 	})
 	if err != nil {

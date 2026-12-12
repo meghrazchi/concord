@@ -458,7 +458,12 @@ type SendMessageRequest struct {
 	IdempotencyKey string `protobuf:"bytes,10,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// Stream; UNSPECIFIED means transactional. The credential's scopes must
 	// allow it (send:tx or send:mkt).
-	Stream        Stream `protobuf:"varint,11,opt,name=stream,proto3,enum=concord.core.v1.Stream" json:"stream,omitempty"`
+	Stream Stream `protobuf:"varint,11,opt,name=stream,proto3,enum=concord.core.v1.Stream" json:"stream,omitempty"`
+	// Click and open tracking for this message: unset follows the stream
+	// (marketing is tracked when the domain turned tracking on, transactional
+	// is not), true asks for it, false switches it off. true on a domain that
+	// has not turned tracking on is refused (INVALID_ARGUMENT).
+	Tracking      *bool `protobuf:"varint,12,opt,name=tracking,proto3,oneof" json:"tracking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -568,6 +573,13 @@ func (x *SendMessageRequest) GetStream() Stream {
 		return x.Stream
 	}
 	return Stream_STREAM_UNSPECIFIED
+}
+
+func (x *SendMessageRequest) GetTracking() bool {
+	if x != nil && x.Tracking != nil {
+		return *x.Tracking
+	}
+	return false
 }
 
 // SendMessageResponse reports the intake result.
@@ -1709,7 +1721,7 @@ const file_concord_core_v1_message_proto_rawDesc = "" +
 	"\x0fRecipientResult\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x128\n" +
 	"\x06status\x18\x02 \x01(\x0e2 .concord.core.v1.RecipientStatusR\x06status\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xbd\x02\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xeb\x02\n" +
 	"\x12SendMessageRequest\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x03(\tR\x02to\x12\x0e\n" +
@@ -1722,7 +1734,9 @@ const file_concord_core_v1_message_proto_rawDesc = "" +
 	"\x04tags\x18\t \x03(\tR\x04tags\x12'\n" +
 	"\x0fidempotency_key\x18\n" +
 	" \x01(\tR\x0eidempotencyKey\x12/\n" +
-	"\x06stream\x18\v \x01(\x0e2\x17.concord.core.v1.StreamR\x06stream\"v\n" +
+	"\x06stream\x18\v \x01(\x0e2\x17.concord.core.v1.StreamR\x06stream\x12\x1f\n" +
+	"\btracking\x18\f \x01(\bH\x00R\btracking\x88\x01\x01B\v\n" +
+	"\t_tracking\"v\n" +
 	"\x13SendMessageResponse\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x01 \x01(\tR\tmessageId\x12@\n" +
@@ -1949,6 +1963,7 @@ func file_concord_core_v1_message_proto_init() {
 		return
 	}
 	file_concord_core_v1_common_proto_init()
+	file_concord_core_v1_message_proto_msgTypes[2].OneofWrappers = []any{}
 	file_concord_core_v1_message_proto_msgTypes[5].OneofWrappers = []any{
 		(*SubmitMessageRequest_Envelope)(nil),
 		(*SubmitMessageRequest_Chunk)(nil),

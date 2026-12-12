@@ -35,6 +35,11 @@ type Config struct {
 	// are told to use (CONCORD_DNS_IMAP_HOST, CONCORD_DNS_POP3_HOST,
 	// CONCORD_DNS_SMTP_HOST).
 	IMAPHost, POP3Host, SubmissionHost string
+	// TrackingHost is the target of the optional links.<domain> CNAME that
+	// serves click and open tracking (CONCORD_DNS_TRACKING_HOST). Empty
+	// means the platform offers no tracking: the plan has no such record and
+	// a domain cannot turn tracking on.
+	TrackingHost string
 	// TTL is the suggested TTL of every record in seconds.
 	TTL uint32
 	// ReportAddresses, when set, gives every domain its own report
@@ -118,6 +123,7 @@ func (c Config) withDefaults() Config {
 	c.SPFInclude = strings.ToLower(strings.TrimSuffix(c.SPFInclude, "."))
 	c.ReturnPathHost = strings.ToLower(strings.TrimSuffix(c.ReturnPathHost, "."))
 	c.MTASTSHost = strings.ToLower(strings.TrimSuffix(c.MTASTSHost, "."))
+	c.TrackingHost = strings.ToLower(strings.TrimSuffix(c.TrackingHost, "."))
 	c.DelegatedZone = strings.ToLower(strings.TrimSuffix(c.DelegatedZone, "."))
 	return c
 }

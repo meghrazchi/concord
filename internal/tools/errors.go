@@ -51,7 +51,7 @@ func (e *ToolError) Error() string { return string(e.Reason) + ": " + e.Fix }
 var exposeCoreMessage = map[reason.Reason]bool{
 	reason.InvalidArgument: true, reason.InvalidRecipient: true, reason.MessageTooLarge: true,
 	reason.NotFound: true, reason.AlreadyExists: true, reason.IdempotencyConflict: true,
-	reason.DomainNotVerified: true, reason.DomainNotAligned: true, reason.DomainInUse: true, reason.Suppressed: true,
+	reason.DomainNotVerified: true, reason.DomainNotAligned: true, reason.DomainInUse: true, reason.TrackingNotReady: true, reason.Suppressed: true,
 	reason.QuotaExceeded: true, reason.RateLimited: true, reason.SendingPaused: true,
 	reason.MalwareDetected: true, reason.ContentRejected: true, reason.ComplianceMissing: true,
 	reason.SpamScoreTooHigh: true, reason.UnauthorizedScope: true,

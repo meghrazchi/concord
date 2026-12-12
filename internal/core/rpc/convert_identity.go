@@ -130,6 +130,8 @@ func identDomain(d *model.Domain) *corev1.Domain {
 		CreateTime: identTimestamp(d.CreatedAt),
 		VerifyTime: identTimestamp(d.VerifiedAt),
 		DkimMode:   dkimModes[d.DKIMMode.Effective()],
+
+		TrackingEnabled: d.TrackingEnabled, TrackingCertificateReady: d.TrackingCertificateReady,
 	}
 }
 
@@ -143,6 +145,7 @@ var recordPurposes = map[model.DNSRecordPurpose]corev1.DNSRecordPurpose{
 	model.DNSMTASTS:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_MTA_STS,
 	model.DNSTLSRPT:       corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TLS_RPT,
 	model.DNSClientConfig: corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_CLIENT_CONFIG,
+	model.DNSTracking:     corev1.DNSRecordPurpose_DNS_RECORD_PURPOSE_TRACKING,
 }
 
 var recordTypes = map[model.DNSRecordType]corev1.DNSRecordType{

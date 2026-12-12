@@ -43,6 +43,10 @@ type Update struct {
 	// DKIMMode is the wanted DKIM mode; nil leaves it. Delegated needs the
 	// platform's _dk zone (Config.DelegatedZone).
 	DKIMMode *model.DKIMMode
+	// Tracking turns click and open tracking on (true) or off (false); nil
+	// leaves it. Turning it on needs the verified links.<domain> CNAME and
+	// the installed certificate (reason TRACKING_NOT_READY).
+	Tracking *bool
 }
 
 // Update applies a change to a domain. Requires dns:write.
@@ -63,7 +67,7 @@ func (s *Service) Update(ctx context.Context, principal model.Principal, rawID s
 	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.Domain{}, err
 	}
-	if update.Paused == nil && update.DKIMMode == nil {
+	if update.Paused == nil && update.DKIMMode == nil && update.Tracking == nil {
 		return model.Domain{}, fmt.Errorf("domain: %w", model.Invalid("paused", "change at least one field"))
 	}
 	if update.DKIMMode != nil {
@@ -75,10 +79,8 @@ func (s *Service) Update(ctx context.Context, principal model.Principal, rawID s
 	if err != nil {
 		return model.Domain{}, err
 	}
-	if update.DKIMMode != nil {
-		if target, err = s.switchDKIMMode(ctx, principal, target.ID, *update.DKIMMode); err != nil {
-			return model.Domain{}, err
-		}
+	if target, err = s.applySettings(ctx, principal, target, update); err != nil {
+		return model.Domain{}, err
 	}
 	if update.Paused == nil {
 		return target, nil
@@ -106,6 +108,23 @@ func (s *Service) Update(ctx context.Context, principal model.Principal, rawID s
 		return updated, nil
 	}
 	return verified, nil
+}
+
+// applySettings applies the settings of update that are not the paused
+// state: the DKIM mode, then tracking.
+func (s *Service) applySettings(ctx context.Context, principal model.Principal, target model.Domain, update Update) (model.Domain, error) {
+	var err error
+	if update.DKIMMode != nil {
+		if target, err = s.switchDKIMMode(ctx, principal, target.ID, *update.DKIMMode); err != nil {
+			return model.Domain{}, err
+		}
+	}
+	if update.Tracking != nil {
+		if target, err = s.switchTracking(ctx, principal, target.ID, *update.Tracking); err != nil {
+			return model.Domain{}, err
+		}
+	}
+	return target, nil
 }
 
 // checkDKIMMode rejects a mode that is unknown or that this platform cannot

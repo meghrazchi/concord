@@ -19,7 +19,7 @@ func TestTableIsComplete(t *testing.T) {
 	want := []reason.Reason{
 		"UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT",
 		"MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED",
-		"DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED",
+		"DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "TRACKING_NOT_READY", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED",
 		"MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH",
 		"UNAVAILABLE", "INTERNAL",
 	}
@@ -62,6 +62,7 @@ func TestDocumentedMappings(t *testing.T) {
 		{reason.DomainNotVerified, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
 		{reason.DomainNotAligned, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
 		{reason.DomainInUse, 409, 554, "5.0.0", connect.CodeFailedPrecondition},
+		{reason.TrackingNotReady, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
 		{reason.Suppressed, 422, 550, "5.7.1", connect.CodeFailedPrecondition},
 		{reason.QuotaExceeded, 429, 451, "4.7.1", connect.CodeResourceExhausted},
 		{reason.RateLimited, 429, 451, "4.7.1", connect.CodeResourceExhausted},

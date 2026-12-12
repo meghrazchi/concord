@@ -141,8 +141,18 @@ const AdminService = "concord-admin"
 // AdminHandler implements corev1connect.AdminServiceHandler. It is mounted
 // behind the service interceptor over the admin authenticator only.
 type AdminHandler struct {
-	uc  OrganizationUseCases
-	log *slog.Logger
+	uc       OrganizationUseCases
+	tracking TrackingCertificateUseCases
+	log      *slog.Logger
+}
+
+// TrackingCertificateUseCases is what AdminService needs to record that the
+// certificate of a domain's tracking host is installed (implemented by
+// *domain.Service).
+type TrackingCertificateUseCases interface {
+	// SetTrackingCertificate records the state for the domain named name,
+	// audited with service as the actor.
+	SetTrackingCertificate(ctx context.Context, name string, ready bool, service, requestID string) (model.Domain, error)
 }
 
 var _ corev1connect.AdminServiceHandler = (*AdminHandler)(nil)
@@ -150,6 +160,34 @@ var _ corev1connect.AdminServiceHandler = (*AdminHandler)(nil)
 // NewAdminHandler returns the AdminService handler (log may be nil).
 func NewAdminHandler(uc OrganizationUseCases, log *slog.Logger) *AdminHandler {
 	return &AdminHandler{uc: uc, log: orDiscard(log)}
+}
+
+// WithTrackingCertificates turns on SetDomainTrackingCertificate; without it
+// the call answers NOT_FOUND. It returns h.
+func (h *AdminHandler) WithTrackingCertificates(uc TrackingCertificateUseCases) *AdminHandler {
+	h.tracking = uc
+	return h
+}
+
+// SetDomainTrackingCertificate records whether the certificate of a domain's
+// tracking host is installed.
+func (h *AdminHandler) SetDomainTrackingCertificate(ctx context.Context, req *connect.Request[corev1.SetDomainTrackingCertificateRequest]) (*connect.Response[corev1.SetDomainTrackingCertificateResponse], error) {
+	const proc = corev1connect.AdminServiceSetDomainTrackingCertificateProcedure
+	svc, err := RequireServicePrincipal(ctx)
+	if err == nil && svc.Name != AdminService {
+		err = model.ErrPermissionDenied
+	}
+	if err == nil && h.tracking == nil {
+		err = model.ErrNotFound
+	}
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	got, err := h.tracking.SetTrackingCertificate(ctx, req.Msg.GetDomain(), req.Msg.GetReady(), svc.Name, req.Msg.GetRequestId())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.SetDomainTrackingCertificateResponse{Domain: identDomain(&got)}), nil
 }
 
 // admit admits the admin service only and parses the organization ID.

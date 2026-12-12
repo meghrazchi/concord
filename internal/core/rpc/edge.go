@@ -10,6 +10,7 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/core/domain"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/tracking"
 )
 
 // EdgeService is the service principal allowed to call EdgeService (the
@@ -40,6 +41,15 @@ type MailClientUseCases interface {
 	MailClientServersFor(ctx context.Context, name string) ([]domain.MailClientServer, error)
 }
 
+// TrackingUseCases is what the edge handler needs for click and open
+// tracking (implemented by *tracking.Service).
+type TrackingUseCases interface {
+	// Click resolves a click token to its destination and records the click.
+	Click(ctx context.Context, req tracking.Request) (string, error)
+	// Open records an open.
+	Open(ctx context.Context, req tracking.Request) error
+}
+
 // EdgeHandler implements corev1connect.EdgeServiceHandler. It is mounted
 // behind the service interceptor over the edge authenticator, never the
 // tenant one.
@@ -47,6 +57,7 @@ type EdgeHandler struct {
 	unsub  UnsubscribeUseCases
 	mtasts MTASTSUseCases
 	client MailClientUseCases
+	track  TrackingUseCases
 	log    *slog.Logger
 }
 
@@ -57,6 +68,14 @@ var _ corev1connect.EdgeServiceHandler = (*EdgeHandler)(nil)
 // issued, so every token is unknown); log may be nil.
 func NewEdgeHandler(unsub UnsubscribeUseCases, mtasts MTASTSUseCases, client MailClientUseCases, log *slog.Logger) *EdgeHandler {
 	return &EdgeHandler{unsub: unsub, mtasts: mtasts, client: client, log: orDiscard(log)}
+}
+
+// WithTracking turns on RecordClick and RecordOpen. Without it (tracking is
+// not configured: no token was ever issued) both answer NOT_FOUND. It
+// returns h.
+func (h *EdgeHandler) WithTracking(track TrackingUseCases) *EdgeHandler {
+	h.track = track
+	return h
 }
 
 // requireEdge admits only the edge service principal. The service
@@ -150,4 +169,42 @@ func (h *EdgeHandler) GetMailClientConfig(ctx context.Context, req *connect.Requ
 		})
 	}
 	return connect.NewResponse(&corev1.GetMailClientConfigResponse{Servers: out}), nil
+}
+
+// trackingRequest converts the wire request.
+func trackingRequest(in *corev1.TrackingRequest) tracking.Request {
+	return tracking.Request{
+		Token: in.GetToken(), Host: in.GetHost(), UserAgent: in.GetUserAgent(), DeclaredPrefetch: in.GetDeclaredPrefetch(),
+	}
+}
+
+// RecordClick resolves a click token and records the click for the edge.
+func (h *EdgeHandler) RecordClick(ctx context.Context, req *connect.Request[corev1.RecordClickRequest]) (*connect.Response[corev1.RecordClickResponse], error) {
+	const proc = corev1connect.EdgeServiceRecordClickProcedure
+	if err := requireEdge(ctx); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	if h.track == nil {
+		return nil, identFail(ctx, h.log, proc, model.ErrNotFound)
+	}
+	url, err := h.track.Click(ctx, trackingRequest(req.Msg.GetRequest()))
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.RecordClickResponse{Url: url}), nil
+}
+
+// RecordOpen records an open for the edge.
+func (h *EdgeHandler) RecordOpen(ctx context.Context, req *connect.Request[corev1.RecordOpenRequest]) (*connect.Response[corev1.RecordOpenResponse], error) {
+	const proc = corev1connect.EdgeServiceRecordOpenProcedure
+	if err := requireEdge(ctx); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	if h.track == nil {
+		return nil, identFail(ctx, h.log, proc, model.ErrNotFound)
+	}
+	if err := h.track.Open(ctx, trackingRequest(req.Msg.GetRequest())); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.RecordOpenResponse{}), nil
 }

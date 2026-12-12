@@ -35,6 +35,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/rpc"
 	"github.com/meghrazchi/concord/internal/core/suppression"
 	"github.com/meghrazchi/concord/internal/core/tenancy"
+	"github.com/meghrazchi/concord/internal/core/tracking"
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/transport/kumomta"
 	smtptransport "github.com/meghrazchi/concord/internal/core/transport/smtp"
@@ -163,7 +164,11 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	notify, deliverer, err := core.addRelay(cfg, drivers, ids, clk, log, unsubHeaders)
+	rewriter, trackingSvc, err := buildTracking(cfg, drivers, ids, clk, log)
+	if err != nil {
+		return nil, err
+	}
+	notify, deliverer, err := core.addRelay(cfg, drivers, ids, clk, log, unsubHeaders, rewriter)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +198,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := addEdgeService(cfg, &services, drivers, doms, unsubCodec, ids, clk, rec, log); err != nil {
+	if err := addEdgeService(cfg, &services, drivers, doms, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -400,13 +405,13 @@ func mountServices(cfg Config, services rpc.Services, deliverer *delivery.Dispat
 // each entry to JetStream (falling back to retries while NATS cannot
 // acknowledge) and concord-worker delivers it through DeliveryService.
 func (c *Core) addRelay(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
-	unsub *unsubscribe.Headers,
+	unsub *unsubscribe.Headers, rewriter *tracking.Rewriter,
 ) (func(), *delivery.Dispatcher, error) {
 	var wakers []func()
 	var deliverer *delivery.Dispatcher
 	if cfg.DispatchDriver == dispatchInline || cfg.DispatchDriver == dispatchnats.Name {
 		var err error
-		if deliverer, err = buildDelivery(cfg, drivers, ids, clk, log, unsub); err != nil {
+		if deliverer, err = buildDelivery(cfg, drivers, ids, clk, log, unsub, rewriter); err != nil {
 			return nil, nil, err
 		}
 		var target ports.Dispatcher = deliverer
@@ -520,7 +525,7 @@ func buildWebhooks(cfg Config, drivers Drivers, hosts ports.HostResolver, ids po
 // dispatch: it DKIM-signs each message and hands it to the transport
 // (SMTP to CONCORD_RELAY_ADDR, or KumoMTA's injection API).
 func buildDelivery(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock.Clock, log *slog.Logger,
-	unsub *unsubscribe.Headers,
+	unsub *unsubscribe.Headers, rewriter *tracking.Rewriter,
 ) (*delivery.Dispatcher, error) {
 	if drivers.Keys == nil {
 		return nil, fmt.Errorf("CONCORD_DISPATCH_DRIVER=%s: CONCORD_KEYS_DRIVER is required (DKIM keys are sealed)", cfg.DispatchDriver)
@@ -535,7 +540,7 @@ func buildDelivery(cfg Config, drivers Drivers, ids ports.IDGenerator, clk clock
 		Organizations: s.Organizations,
 		Blobs:         drivers.Blobs, Signer: dkim.NewSigner(s.Domains, drivers.Keys), Transport: next,
 		IDs: ids, Clock: clk, Logger: log, MaxMessageBytes: cfg.MaxMessageBytes,
-		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Meter: drivers.Meter,
+		AllowUnsigned: cfg.Env != config.EnvProd, Unsubscribe: unsub, Tracking: rewriter, Meter: drivers.Meter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: delivery: %w", err)
@@ -730,6 +735,7 @@ func buildDomains(cfg Config, drivers Drivers, ids ports.IDGenerator, clk ports.
 		TLSRPTRUA: cfg.DNSTLSRPTRUA, MXHosts: cfg.mxHosts(), MTASTSEnforceAfter: cfg.MTASTSEnforceAfter,
 		AutoconfigHost: strings.TrimSpace(cfg.DNSAutoconfigHost), IMAPHost: strings.TrimSpace(cfg.DNSIMAPHost),
 		POP3Host: strings.TrimSpace(cfg.DNSPOP3Host), SubmissionHost: strings.TrimSpace(cfg.DNSSubmissionHost),
+		TrackingHost: strings.TrimSpace(cfg.DNSTrackingHost),
 	}
 	if tokens != nil {
 		domCfg.ReportAddresses = tokens

@@ -87,6 +87,7 @@ var (
 	ErrDomainNotVerified   = &Error{Reason: "DOMAIN_NOT_VERIFIED"}  // ErrDomainNotVerified: sender domain not active.
 	ErrDomainNotAligned    = &Error{Reason: "DOMAIN_NOT_ALIGNED"}   // ErrDomainNotAligned: From does not align.
 	ErrDomainInUse         = &Error{Reason: "DOMAIN_IN_USE"}        // ErrDomainInUse: domain still has mailboxes, aliases or routes.
+	ErrTrackingNotReady    = &Error{Reason: "TRACKING_NOT_READY"}   // ErrTrackingNotReady: tracking host not verified or certificate not installed.
 	ErrSuppressed          = &Error{Reason: "SUPPRESSED"}           // ErrSuppressed: recipient is suppressed.
 	ErrQuotaExceeded       = &Error{Reason: "QUOTA_EXCEEDED"}       // ErrQuotaExceeded: plan quota used up.
 	ErrRateLimited         = &Error{Reason: "RATE_LIMITED"}         // ErrRateLimited: slow down and retry.

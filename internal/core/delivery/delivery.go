@@ -27,6 +27,7 @@ import (
 	"github.com/meghrazchi/concord/internal/core/dkim"
 	"github.com/meghrazchi/concord/internal/core/model"
 	"github.com/meghrazchi/concord/internal/core/ports"
+	"github.com/meghrazchi/concord/internal/core/tracking"
 	"github.com/meghrazchi/concord/internal/core/transport"
 	"github.com/meghrazchi/concord/internal/core/unsubscribe"
 )
@@ -130,6 +131,11 @@ type Deps struct {
 	// message is then signed and sent once per recipient, each with its own
 	// token. Nil refuses such messages with ErrNoUnsubscribe.
 	Unsubscribe *unsubscribe.Headers
+	// Tracking puts click and open tracking into the HTML of messages of
+	// domains that turned it on (and of messages that did not opt out); such
+	// a message is sent once per recipient, each copy with its own tokens,
+	// and signed after the rewrite. Nil never rewrites.
+	Tracking *tracking.Rewriter
 	// Meter records concord_tx_e2e_duration_seconds; nil records nothing.
 	Meter metric.Meter
 }
@@ -273,12 +279,14 @@ func (d *Dispatcher) observeHandoff(ctx context.Context, message *model.Message,
 func (d *Dispatcher) send(ctx context.Context, message *model.Message, domain model.Domain, content []byte,
 	recipients []string, sandbox bool,
 ) ([]model.Event, error) {
+	platformUnsubscribe := !sandbox && message.Stream == model.StreamMarketing && !unsubscribe.HasListUnsubscribe(content)
+	if platformUnsubscribe && d.d.Unsubscribe == nil {
+		return nil, ErrNoUnsubscribe
+	}
+	tracked := !sandbox && d.tracked(message, domain)
 	switch {
-	case !sandbox && message.Stream == model.StreamMarketing && !unsubscribe.HasListUnsubscribe(content):
-		if d.d.Unsubscribe == nil {
-			return nil, ErrNoUnsubscribe
-		}
-		return d.liveEach(ctx, message, domain, content)
+	case platformUnsubscribe || tracked:
+		return d.liveEach(ctx, message, domain, content, d.prepare(message, domain, platformUnsubscribe, tracked))
 	case sandbox:
 		if _, err := d.sign(ctx, message, domain, content, true); err != nil {
 			return nil, err
@@ -290,6 +298,49 @@ func (d *Dispatcher) send(ctx context.Context, message *model.Message, domain mo
 			return nil, err
 		}
 		return d.live(ctx, message, domain.Name, signed)
+	}
+}
+
+// tracked reports whether click and open tracking applies to message: the
+// platform offers it, the domain turned it on and has its certificate, and
+// the sender did not switch it off. Without a choice of its own, a marketing
+// message is tracked and a transactional one is not.
+func (d *Dispatcher) tracked(message *model.Message, domain model.Domain) bool {
+	if d.d.Tracking == nil || !domain.TrackingEnabled || !domain.TrackingCertificateReady {
+		return false
+	}
+	if message.Tracking != nil {
+		return *message.Tracking
+	}
+	return message.Stream == model.StreamMarketing
+}
+
+// prepare returns the function that makes the copy of the message for the
+// recipient at a position: the platform's one-click unsubscribe headers when
+// the message has none of its own, then the tracking rewrite (so it can see
+// the List-Unsubscribe URLs and leave them alone). A message the rewrite
+// cannot change safely is sent as it is.
+func (d *Dispatcher) prepare(message *model.Message, domain model.Domain, withUnsubscribe, withTracking bool) func(context.Context, []byte, int) ([]byte, error) {
+	return func(ctx context.Context, msg []byte, position int) ([]byte, error) {
+		var err error
+		if withUnsubscribe {
+			msg, err = d.d.Unsubscribe.Prepend(msg, unsubscribe.Token{
+				OrgID: message.OrgID, MessageID: message.ID, Recipient: position, Stream: message.Stream,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("delivery: unsubscribe headers: %w", err)
+			}
+		}
+		if !withTracking {
+			return msg, nil
+		}
+		res, err := d.d.Tracking.Rewrite(ctx, msg, tracking.Target{
+			OrgID: message.OrgID, MessageID: message.ID, Recipient: position, Host: tracking.Host(domain.Name),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("delivery: tracking: %w", err)
+		}
+		return res.Message, nil
 	}
 }
 
@@ -437,13 +488,16 @@ func (d *Dispatcher) live(ctx context.Context, message *model.Message, domain st
 // failed after earlier recipients of the same attempt were sent.
 const transportDeferredDetail = "transport unavailable; retrying"
 
-// liveEach sends a marketing message without its own List-Unsubscribe once
-// per pending recipient, each copy with the platform's one-click headers
-// naming that recipient (RFC 8058) and signed with DKIM over them. A
+// liveEach sends a message once per pending recipient, each copy made by
+// prepare for the recipient's position (the platform's one-click headers
+// naming that recipient (RFC 8058), tracking links and pixel, or both) and
+// signed with DKIM over the result. A
 // transport or signing failure before the first send fails the attempt
 // like live; after it, the recipients already sent are recorded and the
 // rest are deferred, so a retry never sends a copy twice.
-func (d *Dispatcher) liveEach(ctx context.Context, message *model.Message, domain model.Domain, content []byte) ([]model.Event, error) {
+func (d *Dispatcher) liveEach(ctx context.Context, message *model.Message, domain model.Domain, content []byte,
+	prepare func(context.Context, []byte, int) ([]byte, error),
+) ([]model.Event, error) {
 	env, err := d.envelope(ctx, message, domain.Name)
 	if err != nil {
 		return nil, err
@@ -452,11 +506,9 @@ func (d *Dispatcher) liveEach(ctx context.Context, message *model.Message, domai
 	defer cancel()
 	results := make([]transport.Result, 0, len(env.To))
 	for i := range env.To {
-		msg, err := d.d.Unsubscribe.Prepend(content, unsubscribe.Token{
-			OrgID: message.OrgID, MessageID: message.ID, Recipient: env.Positions[i], Stream: message.Stream,
-		})
+		msg, err := prepare(ctx, content, env.Positions[i])
 		if err != nil {
-			return nil, fmt.Errorf("delivery: unsubscribe headers: %w", err)
+			return nil, err
 		}
 		signed, err := d.sign(ctx, message, domain, msg, false)
 		if err == nil {
