@@ -124,13 +124,14 @@ func TestConformanceListAndCall(t *testing.T) {
 	assert.Contains(t, init.Instructions, "untrusted_content")
 	assert.Equal(t, []string{
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
-		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns", "emails.search",
+		"domains.apply_dns", "domains.get", "domains.get_dns_plan", "domains.rotate_dkim", "domains.update_settings", "domains.verify_dns",
+		"emails.search",
 		"inbox.create_alias", "inbox.create_mailbox", "inbox.list_aliases", "inbox.list_inbound_routes", "inbox.list_mailboxes",
 		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "usage.get",
 	}, toolNames(t, all))
 
 	dnsOnly := connectClient(t, testEnv, testEnv.fake.AddKey(t, authn.KindLive, "dns:read"), nil)
-	assert.Equal(t, []string{"domains.get_dns_plan", "domains.verify_dns"}, toolNames(t, dnsOnly), "filtered by scope")
+	assert.Equal(t, []string{"domains.get", "domains.get_dns_plan", "domains.verify_dns"}, toolNames(t, dnsOnly), "filtered by scope")
 	res, err := dnsOnly.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: map[string]any{}})
 	require.Error(t, err, "hidden tools cannot be called")
 	assert.Nil(t, res)

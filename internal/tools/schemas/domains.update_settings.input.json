@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["domain"],
+  "properties": {
+    "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "description": "Domain name (for example acme.com) or domain ID (dom_...)."
+    },
+    "dkim_mode": {
+      "type": "string",
+      "enum": ["direct", "delegated"],
+      "description": "Where the DKIM keys are published: direct (the customer publishes each key as a TXT record) or delegated (the customer publishes one CNAME per selector once and Concord publishes and rotates the keys). Switching changes the DNS plan at once and needs the user's confirmation. Omit to leave it."
+    },
+    "tracking_enabled": {
+      "type": "boolean",
+      "description": "true turns click and open tracking on (needs the links.<domain> CNAME verified and its certificate installed, and the user's confirmation), false turns it off. Omit to leave it."
+    },
+    "confirm": {
+      "type": "boolean",
+      "description": "Set true only after the user explicitly confirmed a DKIM mode switch or turning tracking on."
+    }
+  }
+}
