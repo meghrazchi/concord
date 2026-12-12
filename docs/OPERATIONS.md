@@ -161,7 +161,7 @@ The core checks which workload calls it, on top of the Istio `AuthorizationPolic
   concordctl admin suspend --code abuse org_...
   ```
 
-  Creating the token needs the RBAC right `create` on `serviceaccounts/token` of `concord-operator`: grant it to the staff group in `deploy/gitops` and nowhere else. The token expires on its own; the staff service token (`CONCORD_ADMIN_TOKEN`) is still needed for the call itself.
+  Creating the token needs the RBAC right `create` on `serviceaccounts/token` of `concord-operator`. The core chart renders it (`deploy/charts/concord-core/templates/operator-access.yaml`): the Role `concord-operator-token-minter` allows `create` on `serviceaccounts/token` for `resourceNames: [concord-operator]` in the release namespace and nothing else, and a RoleBinding gives it to the group `operatorAccess.staffGroup` (default `concord-staff`; set it per environment in `deploy/gitops/envs/<env>/concord-core.values.yaml` to the group name your OIDC identity provider puts in the `groups` claim the API server reads). Do not bind it to anyone else. The token expires on its own; the staff service token (`CONCORD_ADMIN_TOKEN`) is still needed for the call itself.
 
 ## 3. Backup, restore & disaster recovery
 

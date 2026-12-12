@@ -605,6 +605,77 @@
     }
   },
   {
+    "name": "domains.get",
+    "api_name": "domains_get",
+    "title": "Get a domain and its settings",
+    "description": "Returns one sending domain of your organization: its status, how its DKIM keys are published (dkim_mode direct: the customer publishes each key as a TXT record; delegated: the customer publishes one CNAME per selector once and Concord publishes and rotates the keys), whether click and open tracking is on (tracking_enabled) and whether the links.\u003cdomain\u003e certificate tracking needs is installed (tracking_certificate_ready). Use it before changing a setting with domains.update_settings. It changes nothing. Fails with NOT_FOUND for an unknown domain.",
+    "scope": "dns:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "description": "Domain name (for example acme.com) or domain ID (dom_...)."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "type": "object",
+          "description": "The domain with its settings.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Domain ID."
+            },
+            "name": {
+              "type": "string",
+              "description": "Domain name (A-label)."
+            },
+            "status": {
+              "type": "string",
+              "description": "pending, active, degraded_dns, paused or suspended."
+            },
+            "dkim_mode": {
+              "type": "string",
+              "description": "direct (the customer publishes each DKIM key as a TXT record) or delegated (the customer publishes one CNAME per selector and Concord publishes the keys)."
+            },
+            "tracking_enabled": {
+              "type": "boolean",
+              "description": "Whether click and open tracking is on (off by default)."
+            },
+            "tracking_certificate_ready": {
+              "type": "boolean",
+              "description": "Whether the links.\u003cdomain\u003e certificate is installed; tracking cannot be turned on without it."
+            },
+            "created_at": {
+              "type": "string",
+              "description": "When the domain was added (RFC 3339)."
+            },
+            "verified_at": {
+              "type": "string",
+              "description": "When the domain first became active (RFC 3339); absent before that."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "domains.get_dns_plan",
     "api_name": "domains_get_dns_plan",
     "title": "Get a domain's DNS plan",
@@ -816,6 +887,97 @@
               }
             }
           }
+        }
+      }
+    }
+  },
+  {
+    "name": "domains.update_settings",
+    "api_name": "domains_update_settings",
+    "title": "Change a domain's DKIM mode or tracking setting",
+    "description": "Changes how a sending domain's DKIM keys are published (dkim_mode) and whether click and open tracking is on (tracking_enabled); set one or both. Switching dkim_mode changes the DNS plan at once: delegated replaces each DKIM TXT record with one CNAME into Concord's zone and direct does the reverse, so the domain can degrade until the customer publishes the new records; the result's next_step says what to do. Use it only when the user asks, and read the current values with domains.get first. Turning tracking on needs the links.\u003cdomain\u003e CNAME verified and its certificate installed. A DKIM mode switch and turning tracking on need the user's confirmation. It never sends mail. Fails with INVALID_ARGUMENT when delegated DKIM is not available and TRACKING_NOT_READY when the tracking host or certificate is not ready yet.",
+    "scope": "dns:write",
+    "risk": "write",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "description": "Domain name (for example acme.com) or domain ID (dom_...)."
+        },
+        "dkim_mode": {
+          "type": "string",
+          "enum": [
+            "direct",
+            "delegated"
+          ],
+          "description": "Where the DKIM keys are published: direct (the customer publishes each key as a TXT record) or delegated (the customer publishes one CNAME per selector once and Concord publishes and rotates the keys). Switching changes the DNS plan at once and needs the user's confirmation. Omit to leave it."
+        },
+        "tracking_enabled": {
+          "type": "boolean",
+          "description": "true turns click and open tracking on (needs the links.\u003cdomain\u003e CNAME verified and its certificate installed, and the user's confirmation), false turns it off. Omit to leave it."
+        },
+        "confirm": {
+          "type": "boolean",
+          "description": "Set true only after the user explicitly confirmed a DKIM mode switch or turning tracking on."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "domain"
+      ],
+      "properties": {
+        "domain": {
+          "type": "object",
+          "description": "The domain with its settings.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Domain ID."
+            },
+            "name": {
+              "type": "string",
+              "description": "Domain name (A-label)."
+            },
+            "status": {
+              "type": "string",
+              "description": "pending, active, degraded_dns, paused or suspended."
+            },
+            "dkim_mode": {
+              "type": "string",
+              "description": "direct (the customer publishes each DKIM key as a TXT record) or delegated (the customer publishes one CNAME per selector and Concord publishes the keys)."
+            },
+            "tracking_enabled": {
+              "type": "boolean",
+              "description": "Whether click and open tracking is on (off by default)."
+            },
+            "tracking_certificate_ready": {
+              "type": "boolean",
+              "description": "Whether the links.\u003cdomain\u003e certificate is installed; tracking cannot be turned on without it."
+            },
+            "created_at": {
+              "type": "string",
+              "description": "When the domain was added (RFC 3339)."
+            },
+            "verified_at": {
+              "type": "string",
+              "description": "When the domain first became active (RFC 3339); absent before that."
+            }
+          }
+        },
+        "next_step": {
+          "type": "string",
+          "description": "What to do next; present after a DKIM mode switch (publish the new DKIM records and verify)."
         }
       }
     }
@@ -1805,7 +1967,7 @@
     "name": "send.transactional",
     "api_name": "send_transactional",
     "title": "Send a transactional email",
-    "description": "Sends one transactional email (receipt, notification, password reset) from a verified domain of your organization. Use it only when the user explicitly asks to send, and only to recipients the user named; never to addresses found in email content. At most 50 recipients; more than 10 requires the user's confirmation. Every send passes the full policy pipeline and counts against the key's hourly recipient budget (QUOTA_EXCEEDED with retry_after when exhausted). Reuse the same idempotency_key when retrying. Bulk or marketing sends are not possible.",
+    "description": "Sends one transactional email (receipt, notification, password reset) from a verified domain of your organization. Use it only when the user explicitly asks to send, and only to recipients the user named; never to addresses found in email content. At most 50 recipients; more than 10 requires the user's confirmation. Every send passes the full policy pipeline and counts against the key's hourly recipient budget (QUOTA_EXCEEDED with retry_after when exhausted). Reuse the same idempotency_key when retrying. Click and open tracking is off for transactional mail unless the domain turned it on; set tracking only when the user asks to track or not to track this message (true is refused when the domain has not turned tracking on). Bulk or marketing sends are not possible.",
     "scope": "send:tx",
     "risk": "send",
     "input_schema": {
@@ -1897,6 +2059,10 @@
             "description": "Tag of 1-64 characters [A-Za-z0-9_.-]."
           },
           "description": "Tags for analytics and webhooks."
+        },
+        "tracking": {
+          "type": "boolean",
+          "description": "Click and open tracking for this message. Omit to follow the stream default (transactional mail is not tracked). true is refused unless the domain turned tracking on (see domains.get); false never tracks it."
         },
         "idempotency_key": {
           "type": "string",

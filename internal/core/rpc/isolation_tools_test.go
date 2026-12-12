@@ -106,6 +106,8 @@ func toolCases() map[string]toolCase {
 		"domains.apply_dns":            domainTool(map[string]any{"dry_run": false, "confirm": true}),
 		"domains.get_dns_plan":         domainTool(nil),
 		"domains.rotate_dkim":          domainTool(confirmed),
+		"domains.get":                  domainTool(nil),
+		"domains.update_settings":      domainTool(map[string]any{"tracking_enabled": true, "confirm": true}),
 		"domains.verify_dns":           domainTool(nil),
 		"inbox.list_aliases":           domainTool(nil),
 		"inbox.list_inbound_routes":    domainTool(nil),

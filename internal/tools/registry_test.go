@@ -116,7 +116,8 @@ func TestRegistryQueries(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
-		"domains.apply_dns", "domains.get_dns_plan", "domains.rotate_dkim", "domains.verify_dns", "emails.search",
+		"domains.apply_dns", "domains.get", "domains.get_dns_plan", "domains.rotate_dkim", "domains.update_settings", "domains.verify_dns",
+		"emails.search",
 		"inbox.create_alias", "inbox.create_mailbox", "inbox.list_aliases", "inbox.list_inbound_routes", "inbox.list_mailboxes",
 		"messages.get_status", "messages.lint", "send.transactional", "suppressions.check", "usage.get",
 	}, names)
@@ -133,8 +134,8 @@ func TestRegistryQueries(t *testing.T) {
 	assert.False(t, ok)
 
 	visible := reg.Visible(tools.Principal{Scopes: []string{"dns:read", "unrelated"}})
-	require.Len(t, visible, 2)
-	assert.Equal(t, "domains.get_dns_plan", visible[0].Name)
+	require.Len(t, visible, 3)
+	assert.Equal(t, "domains.get", visible[0].Name)
 	assert.Empty(t, reg.Visible(tools.Principal{}), "default deny")
 
 	for _, p := range tools.Planned {

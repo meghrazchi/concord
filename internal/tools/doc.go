@@ -28,9 +28,9 @@
 // proto responses and are covered by the golden files and invoke tests.
 //
 // Tools available (backed by existing RPCs): send.transactional,
-// messages.get_status, messages.lint, domains.get_dns_plan, domains.verify_dns,
-// domains.apply_dns, domains.rotate_dkim, suppressions.check, usage.get and
-// deliverability.health. The rest of the documented catalog (emails.search,
+// messages.get_status, messages.lint, domains.get, domains.update_settings,
+// domains.get_dns_plan, domains.verify_dns, domains.apply_dns,
+// domains.rotate_dkim, suppressions.check, usage.get and deliverability.health. The rest of the documented catalog (emails.search,
 // emails.get_thread, emails.create_draft, templates.validate,
 // campaigns.create_draft) is planned and not registered until the Mail
 // Core exposes the RPCs behind them (Planned).
