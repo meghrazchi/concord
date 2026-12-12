@@ -290,9 +290,12 @@ func (r *Reconciler) store(ctx context.Context, tx ports.Stores, domain model.Do
 	if err := tx.Domains.PutDNSChecks(ctx, domain.OrgID, domain.ID, checks); err != nil {
 		return nil, fmt.Errorf("domain: store checks: %w", err)
 	}
-	_, change, err := svc.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
+	applied, change, err := svc.apply(ctx, tx, cur, checks, func(ctx context.Context, e audit.Entry) error {
 		_, err := svc.audit.RecordSystem(ctx, tx.Audit, domain.OrgID, e)
 		return err //nolint:wrapcheck // audit errors are already wrapped
 	})
-	return change, err
+	if err != nil {
+		return nil, err
+	}
+	return change, svc.syncCertificates(ctx, tx, applied, checks)
 }
