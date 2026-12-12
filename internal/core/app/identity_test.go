@@ -47,7 +47,7 @@ func TestConsoleConfig(t *testing.T) {
 	}
 	if err != nil {
 		assert.NotContains(t, err.Error(), "CONSOLE", "the console settings are complete")
-		assert.NotContains(t, err.Error(), "IDENTITY", "the console settings are complete")
+		assert.NotContains(t, err.Error(), "CONCORD_IDENTITY_", "the console settings are complete")
 	}
 	for name, tc := range map[string]struct {
 		env  map[string]string

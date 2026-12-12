@@ -29,6 +29,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clamav"
 	"github.com/meghrazchi/concord/internal/platform/netguard"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
 	"github.com/meghrazchi/concord/internal/search"
 )
 
@@ -83,7 +84,7 @@ type Clients struct {
 
 // NewClients builds the core clients; opts are added to both (telemetry).
 func NewClients(cfg *Config, opts ...connect.ClientOption) Clients {
-	httpClient := NewCoreHTTPClient(cfg.CoreURL)
+	httpClient := workload.Wrap(NewCoreHTTPClient(cfg.CoreURL), cfg.WorkloadTokenFile)
 	syncOpts := append([]connect.ClientOption{connect.WithInterceptors(bearer(cfg.InboxToken))}, opts...)
 	ingestOpts := append([]connect.ClientOption{connect.WithInterceptors(bearer(cfg.ReportsToken))}, opts...)
 	return Clients{

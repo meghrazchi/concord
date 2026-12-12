@@ -64,7 +64,8 @@ Message-ID, so nothing is duplicated.
 Imported mail is appended directly to the mailbox, so it does not pass the
 inbound spam checks. Every message is first scanned for malware by the Mail
 Core (--core-url or CONCORD_CORE_URL, authenticated with the destination
-mailbox app password). An infected message is not copied and is listed in
+mailbox app password, and CONCORD_WORKLOAD_TOKEN_FILE when the core
+enforces workload identity: see "concordctl admin"). An infected message is not copied and is listed in
 the report. If the scan cannot answer, the import stops before copying the
 message; --allow-unscanned copies such messages anyway and lists them.
 
@@ -395,7 +396,7 @@ func runImport(ctx context.Context, setup importSetup, sio IO) int {
 
 	var scanner mailimport.Scanner // stays nil without a core URL: every message is then unscanned
 	if setup.coreURL != "" {
-		scanner = newCoreScanner(sio.HTTPClient, setup.coreURL, setup.destination.Username, setup.destination.Password)
+		scanner = newCoreScanner(coreHTTPClient(sio), setup.coreURL, setup.destination.Username, setup.destination.Password)
 	}
 	if setup.options.AllowUnscanned && scanner == nil {
 		printText(sio.Stderr, "warning: --allow-unscanned without a Mail Core URL: no message will be scanned for malware\n")

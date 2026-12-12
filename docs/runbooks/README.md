@@ -24,6 +24,7 @@ One runbook per alert or operational event. Every alert rule carries a `runbook_
 | [core-degraded.md](./core-degraded.md) | P1 | Mail Core availability or latency SLO burn |
 | [delivery-queue.md](./delivery-queue.md) | P1/P2 | Core errors from the worker, outbox give-ups, dead letters, slow handoff |
 | [credential-invalidation.md](./credential-invalidation.md) | P2 | A core replica is not receiving credential or OAuth token cache invalidations, or revocations cannot be published |
+| [workload-identity.md](./workload-identity.md) | P2 | The Mail Core refuses calls by workload identity (no or invalid token, caller not on the allow-list) or cannot read the cluster signing keys |
 | [webhook-dispatch.md](./webhook-dispatch.md) | P2/P3 | Webhook deliveries failing inside Concord |
 | [smtp-submission.md](./smtp-submission.md) | P1/P3 | SMTP submission 4xx, failing probe, AUTH spikes, connection caps, rejected PROXY headers |
 | [mcp-degraded.md](./mcp-degraded.md) | P2 | Tool calls failing server-side, failing MCP probe |

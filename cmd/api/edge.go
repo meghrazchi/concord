@@ -13,6 +13,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/config"
 	pvalkey "github.com/meghrazchi/concord/internal/platform/ratelimit/valkey"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
 )
 
 // edgeServiceName is the default CONCORD_SERVICE_NAME of the edge role.
@@ -151,7 +152,7 @@ func setupEdge(cfg edgeConfig) service.Setup {
 		}
 		opts := httpapi.EdgeOptions{
 			CoreURL: cfg.CoreURL, Token: cfg.EdgeToken, UnsubscribeHost: host,
-			HTTPClient: &http.Client{Timeout: httpapi.DefaultEdgeCoreTimeout}, Logger: deps.Logger, TrustedProxies: proxies,
+			HTTPClient: workload.Wrap(&http.Client{Timeout: httpapi.DefaultEdgeCoreTimeout}, cfg.WorkloadTokenFile), Logger: deps.Logger, TrustedProxies: proxies,
 		}
 		if deps.Telemetry != nil {
 			opts.Meter = deps.Telemetry.Meter(edgeServiceName)

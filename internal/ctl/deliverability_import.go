@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,6 +43,10 @@ dmarc+<token>@dmarc.concord.example; it selects the format and the domain.
 Environment:
   CONCORD_CORE_URL       the Mail Core, for example http://localhost:8080
   CONCORD_REPORTS_TOKEN  the report-ingest service token; never printed
+  CONCORD_WORKLOAD_TOKEN_FILE  file with the operator's workload token
+                         (kubectl create token concord-operator --audience
+                         concord-core); needed when the core enforces
+                         workload identity
 
 Prints stored, duplicate (imported before) or dropped (the token or domain
 did not match; not an error) and exits 0; exits 1 when the core refuses
@@ -77,10 +80,7 @@ func runImportReport(ctx context.Context, args []string, sio IO) int {
 		printText(sio.Stderr, "concordctl deliverability import-report: "+err.Error()+"\n")
 		return ExitError
 	}
-	hc := sio.HTTPClient
-	if hc == nil {
-		hc = &http.Client{}
-	}
+	hc := coreHTTPClient(sio)
 	client := corev1connect.NewFeedbackIngestServiceClient(hc, base)
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()

@@ -237,6 +237,12 @@ spec:
         - name: SSL_CERT_DIR
           value: /etc/ssl/certs:/etc/concord/ca
         {{- end }}
+        {{- if include "concord-lib.workloadTokenEnabled" $w }}
+        # The projected token this workload presents to the Mail Core
+        # (internal/platform/workload, ADR-022 addendum).
+        - name: CONCORD_WORKLOAD_TOKEN_FILE
+          value: {{ printf "%s/token" (include "concord-lib.workloadTokenPath" $w) | quote }}
+        {{- end }}
         {{- with .extraEnv }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -290,6 +296,11 @@ spec:
           mountPath: {{ .mountPath }}
           readOnly: true
         {{- end }}
+        {{- if include "concord-lib.workloadTokenEnabled" $w }}
+        - name: workload-token
+          mountPath: {{ include "concord-lib.workloadTokenPath" $w | quote }}
+          readOnly: true
+        {{- end }}
         {{- with .extraVolumeMounts }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -309,7 +320,31 @@ spec:
         secretName: {{ .secretName | quote }}
         defaultMode: 0440
     {{- end }}
+    {{- if include "concord-lib.workloadTokenEnabled" $w }}
+    # The service account token the Mail Core verifies to learn which
+    # workload calls it: audience concord-core, rotated by the kubelet. The
+    # pods do not mount the default token (automountServiceAccountToken is
+    # false).
+    - name: workload-token
+      projected:
+        defaultMode: 0440
+        sources:
+          - serviceAccountToken:
+              audience: {{ $w.workloadToken.audience | default "concord-core" | quote }}
+              expirationSeconds: {{ $w.workloadToken.expirationSeconds | default 600 }}
+              path: token
+    {{- end }}
     {{- with .extraVolumes }}
     {{- . | nindent 4 }}
     {{- end }}
+{{- end -}}
+
+{{- /* Whether the workload presents a projected service account token to the
+     Mail Core (a workload that calls the core), and where it is mounted. */}}
+{{- define "concord-lib.workloadTokenEnabled" -}}
+{{- if and .workloadToken .workloadToken.enabled }}true{{ end -}}
+{{- end -}}
+
+{{- define "concord-lib.workloadTokenPath" -}}
+{{- .workloadToken.mountPath | default "/var/run/secrets/concord/workload" -}}
 {{- end -}}

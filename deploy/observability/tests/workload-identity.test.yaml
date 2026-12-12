@@ -1,0 +1,58 @@
+# promtool unit tests for ../rules/alerts/concord-workload-identity.yaml.
+rule_files:
+  - ../rules/alerts/concord-workload-identity.yaml
+evaluation_interval: 1m
+tests:
+  - name: a refused call names the procedure and the caller after five minutes; no refusals stay quiet
+    interval: 1m
+    input_series:
+      - series: 'concord_workload_refusals_total{procedure="/concord.core.v1.DeliveryService/DeliverMessage",caller="concord-api",reason="not_allowed"}'
+        values: '0x3 0+1x20'
+      - series: 'concord_workload_refusals_total{procedure="/concord.core.v1.UsageService/GetUsage",caller="concord-api",reason="not_allowed"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ConcordWorkloadCallRefused
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ConcordWorkloadCallRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              priority: P2
+              caller: concord-api
+              procedure: /concord.core.v1.DeliveryService/DeliverMessage
+              reason: not_allowed
+            exp_annotations:
+              summary: The Mail Core refused /concord.core.v1.DeliveryService/DeliverMessage from concord-api (not_allowed); the caller is not on the allow-list or has no valid workload token.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/workload-identity.md
+
+  - name: calls without a token are refusals too, while an unreachable API server has its own alert
+    interval: 1m
+    input_series:
+      - series: 'concord_workload_refusals_total{procedure="/concord.core.v1.MessageService/SendMessage",caller="unknown",reason="missing_token"}'
+        values: '0+2x20'
+      - series: 'concord_workload_refusals_total{procedure="/concord.core.v1.MessageService/SendMessage",caller="unknown",reason="keys_unavailable"}'
+        values: '0x5 0+3x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ConcordWorkloadCallRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              priority: P2
+              caller: unknown
+              procedure: /concord.core.v1.MessageService/SendMessage
+              reason: missing_token
+            exp_annotations:
+              summary: The Mail Core refused /concord.core.v1.MessageService/SendMessage from unknown (missing_token); the caller is not on the allow-list or has no valid workload token.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/workload-identity.md
+      - eval_time: 15m
+        alertname: ConcordWorkloadKeysUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              priority: P2
+            exp_annotations:
+              summary: The Mail Core cannot read the cluster's service account signing keys; calls with a not-yet-seen signing key fail.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/workload-identity.md

@@ -19,6 +19,7 @@ import (
 	"github.com/meghrazchi/concord/internal/platform/clock"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
+	"github.com/meghrazchi/concord/internal/platform/workload"
 )
 
 // ServiceName is the default CONCORD_SERVICE_NAME of the binary.
@@ -323,7 +324,7 @@ func Setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, config.Invalid("SMTP_PROXY_TRUSTED_CIDRS", err.Error())
 		}
-		httpClient := NewCoreHTTPClient(cfg.CoreURL)
+		httpClient := workload.Wrap(NewCoreHTTPClient(cfg.CoreURL), cfg.WorkloadTokenFile)
 		relay, err := cfg.RelayOptions(clk, deps.Logger, tlsCfg,
 			corev1connect.NewMailboxRelayServiceClient(httpClient, cfg.CoreURL, connect.WithInterceptors(otel)))
 		if err != nil {

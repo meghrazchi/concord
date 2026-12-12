@@ -1540,6 +1540,52 @@
               }
             }
           }
+        },
+        "workloadToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "audience": {
+              "type": "string",
+              "enum": [
+                "concord-core"
+              ]
+            },
+            "expirationSeconds": {
+              "type": "integer",
+              "minimum": 600
+            },
+            "mountPath": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "workloadToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "audience": {
+          "type": "string",
+          "enum": [
+            "concord-core"
+          ]
+        },
+        "expirationSeconds": {
+          "type": "integer",
+          "minimum": 600
+        },
+        "mountPath": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }

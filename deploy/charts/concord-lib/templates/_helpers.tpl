@@ -108,6 +108,22 @@ valueFrom:
 {{- if and $w.autoscaling $w.autoscaling.enabled $w.keda $w.keda.enabled -}}
 {{- fail (printf "%s: enable autoscaling (HPA) or keda, not both" $name) -}}
 {{- end -}}
+{{- /* A workload that calls the Mail Core presents a projected service
+     account token (workloadToken); the production core refuses calls
+     without one. A token must outlive the kubelet's rotation (at least 10
+     minutes) and be minted for the core only. */ -}}
+{{- if hasKey $w "workloadToken" -}}
+{{- $token := $w.workloadToken | default dict -}}
+{{- if and (not $token.enabled) (eq (toString ($w.env.CONCORD_ENV | default "")) "prod") -}}
+{{- fail (printf "%s: workloadToken.enabled must be true when CONCORD_ENV=prod (the core enforces workload identity)" $name) -}}
+{{- end -}}
+{{- if lt (int ($token.expirationSeconds | default 600)) 600 -}}
+{{- fail (printf "%s: workloadToken.expirationSeconds must be at least 600 (the kubelet refuses less)" $name) -}}
+{{- end -}}
+{{- if ne ($token.audience | default "concord-core") "concord-core" -}}
+{{- fail (printf "%s: workloadToken.audience must be concord-core" $name) -}}
+{{- end -}}
+{{- end -}}
 {{- /* Secrets never travel as plain values. */ -}}
 {{- range $k, $v := $w.env -}}
 {{- if regexMatch "_(TOKEN|SECRET|SECRETS|SECRET_PREVIOUS|PASSWORD|KEY|KEKS|DATABASE_URL)$|^CONCORD_VALKEY_URL$|^AWS_SECRET_ACCESS_KEY$" $k -}}

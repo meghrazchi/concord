@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -40,6 +39,10 @@ every core replica at once.
 Environment:
   CONCORD_CORE_URL     the Mail Core, for example http://localhost:8080
   CONCORD_ADMIN_TOKEN  the staff service token; never printed
+  CONCORD_WORKLOAD_TOKEN_FILE  file with the operator's workload token
+                       (kubectl create token concord-operator --audience
+                       concord-core); needed when the core enforces
+                       workload identity
 `
 
 var suspensionCodes = map[string]corev1.SuspensionCode{
@@ -96,10 +99,7 @@ func runAdminOrg(ctx context.Context, action string, args []string, sio IO) int 
 	if err != nil {
 		return adminUsageError(sio, action, err.Error())
 	}
-	hc := sio.HTTPClient
-	if hc == nil {
-		hc = &http.Client{}
-	}
+	hc := coreHTTPClient(sio)
 	client := corev1connect.NewAdminServiceClient(hc, base)
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()

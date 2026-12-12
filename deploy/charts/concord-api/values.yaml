@@ -185,6 +185,16 @@ networkPolicy:
 # the Mail Core's EdgeService, with CONCORD_EDGE_TOKEN, and holds no
 # database credentials.
 edge:
+  # The projected service account token this workload presents to the Mail
+  # Core in the Concord-Workload-Token header, so the core can check the caller
+  # against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod
+  # template mounts it and sets CONCORD_WORKLOAD_TOKEN_FILE to <mountPath>/token;
+  # kubelet rotates the file and the client re-reads it every minute.
+  workloadToken:
+    enabled: true
+    audience: concord-core
+    expirationSeconds: 600
+    mountPath: /var/run/secrets/concord/workload
   enabled: false
   # Used only when autoscaling is disabled.
   replicaCount: 2
@@ -301,3 +311,14 @@ edge:
       - {app: concord-core, ports: [8080]}
       - {namespace: concord-data, app: valkey, ports: [6379]}
       - {namespace: monitoring, app: otel-agent, ports: [4317]}
+
+# The projected service account token this workload presents to the Mail
+# Core in the Concord-Workload-Token header, so the core can check the caller
+# against its per-RPC allow-list (docs/adr/ADR-022 addendum). The pod
+# template mounts it and sets CONCORD_WORKLOAD_TOKEN_FILE to <mountPath>/token;
+# kubelet rotates the file and the client re-reads it every minute.
+workloadToken:
+  enabled: true
+  audience: concord-core
+  expirationSeconds: 600
+  mountPath: /var/run/secrets/concord/workload
