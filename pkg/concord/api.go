@@ -180,6 +180,29 @@ func (c *Client) SetDomainTracking(ctx context.Context, domainID string, enabled
 	return &out, nil
 }
 
+// SetDomainBIMI sets the BIMI logo URL (SVG Tiny PS) and the optional
+// VMC or CMC certificate URL of a domain (PATCH /v1/domains/{id}); an empty
+// string removes a setting, and removing the logo removes the certificate.
+// Both must be https URLs on a public host name (otherwise 400
+// INVALID_ARGUMENT). Concord does not fetch them. The DNS plan carries the
+// default._bimi.<domain> record only once DMARC is enforced
+// (p=quarantine or p=reject at pct=100); DNSPlan.BIMINotice says why
+// otherwise. Idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainBIMI(ctx context.Context, domainID, logoURL, certificateURL string) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		LogoURL        string `json:"bimi_logo_url"`
+		CertificateURL string `json:"bimi_certificate_url"`
+	}{logoURL, certificateURL}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // DeleteDomain deletes a domain and revokes the keys bound to it
 // (DELETE /v1/domains/{id}). It fails with ErrDomainInUse while the domain
 // has mailboxes, aliases or inbound routes. The records published in your DNS

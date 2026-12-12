@@ -202,6 +202,10 @@ type DomainStore interface {
 	// domain and returns it. It does not check the preconditions of turning
 	// it on (the domain service does). Errors: ErrNotFound.
 	SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id model.DomainID, enabled bool) (model.Domain, error)
+	// SetBIMI sets the domain's BIMI logo and certificate URLs (empty means
+	// not set) and returns the domain. It does not validate them (the domain
+	// service does). Errors: ErrNotFound.
+	SetBIMI(ctx context.Context, orgID model.OrgID, id model.DomainID, logoURL, certificateURL string) (model.Domain, error)
 	// SetTrackingCertificateReady records whether a certificate for the
 	// domain's tracking host is installed and returns the domain. It serves
 	// platform staff. Errors: ErrNotFound.

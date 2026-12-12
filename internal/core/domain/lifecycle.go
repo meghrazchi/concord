@@ -47,6 +47,15 @@ type Update struct {
 	// leaves it. Turning it on needs the verified links.<domain> CNAME and
 	// the installed certificate (reason TRACKING_NOT_READY).
 	Tracking *bool
+	// BIMI sets the BIMI logo and certificate URLs. They are validated and
+	// stored, never fetched; the plan carries the BIMI record only while
+	// DMARC is enforced.
+	BIMI BIMISettings
+}
+
+// empty reports whether update changes nothing.
+func (u Update) empty() bool {
+	return u.Paused == nil && u.DKIMMode == nil && u.Tracking == nil && !u.BIMI.set()
 }
 
 // Update applies a change to a domain. Requires dns:write.
@@ -67,7 +76,7 @@ func (s *Service) Update(ctx context.Context, principal model.Principal, rawID s
 	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.Domain{}, err
 	}
-	if update.Paused == nil && update.DKIMMode == nil && update.Tracking == nil {
+	if update.empty() {
 		return model.Domain{}, fmt.Errorf("domain: %w", model.Invalid("paused", "change at least one field"))
 	}
 	if update.DKIMMode != nil {
@@ -121,6 +130,11 @@ func (s *Service) applySettings(ctx context.Context, principal model.Principal, 
 	}
 	if update.Tracking != nil {
 		if target, err = s.switchTracking(ctx, principal, target.ID, *update.Tracking); err != nil {
+			return model.Domain{}, err
+		}
+	}
+	if update.BIMI.set() {
+		if target, err = s.switchBIMI(ctx, principal, target.ID, update.BIMI); err != nil {
 			return model.Domain{}, err
 		}
 	}

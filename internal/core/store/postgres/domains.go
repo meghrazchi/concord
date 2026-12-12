@@ -24,6 +24,7 @@ func toDomain(row *storedb.Domain) model.Domain {
 		DKIMMode:     model.DKIMMode(row.DkimMode),
 
 		TrackingEnabled: row.TrackingEnabled, TrackingCertificateReady: row.TrackingCertificateReady,
+		BIMILogoURL: row.BimiLogoUrl, BIMICertificateURL: row.BimiCertificateUrl,
 		CreatedAt:     utc(row.CreatedAt),
 		VerifiedAt:    optionalTime(row.VerifiedAt),
 		NextCheckAt:   optionalTime(row.NextCheckAt),
@@ -237,6 +238,23 @@ func (v *view) SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id mod
 	var row storedb.Domain
 	err = v.tenantCall(ctx, "set domain tracking", orgID, true, func(q *storedb.Queries) error {
 		row, err = q.SetDomainTrackingEnabled(ctx, storedb.SetDomainTrackingEnabledParams{TrackingEnabled: enabled, OrgID: org, ID: dom})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
+// SetBIMI implements ports.DomainStore.
+func (v *view) SetBIMI(ctx context.Context, orgID model.OrgID, id model.DomainID, logoURL, certificateURL string) (model.Domain, error) {
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "set domain bimi", orgID, true, func(q *storedb.Queries) error {
+		row, err = q.SetDomainBIMI(ctx, storedb.SetDomainBIMIParams{BimiLogoUrl: logoURL, BimiCertificateUrl: certificateURL, OrgID: org, ID: dom})
 		return err
 	})
 	if err != nil {

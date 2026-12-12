@@ -145,6 +145,8 @@ type Domain struct {
 	DkimMode                 string
 	TrackingEnabled          bool
 	TrackingCertificateReady bool
+	BimiLogoUrl              string
+	BimiCertificateUrl       string
 }
 
 type DomainCertificate struct {

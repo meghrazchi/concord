@@ -421,6 +421,9 @@ type recordOut struct {
 type planOutput struct {
 	Domain  domainOut   `json:"domain"`
 	Records []recordOut `json:"records"`
+	// BIMINotice says why the plan has no BIMI record although the domain
+	// has a BIMI logo URL.
+	BIMINotice string `json:"bimi_notice,omitempty"`
 }
 
 type checkOut struct {
@@ -513,7 +516,8 @@ func domainsGetDNSPlan(client corev1connect.DomainServiceClient) Tool {
 		Name:  "domains.get_dns_plan",
 		Title: "Get a domain's DNS plan",
 		Description: "Returns the DNS records (ownership, SPF, DKIM, DMARC, return path, …) that must be " +
-			"published for a sending domain of your organization. Use it to tell the user exactly what to add " +
+			"published for a sending domain of your organization; bimi_notice says why the BIMI record is " +
+			"not in the plan yet. Use it to tell the user exactly what to add " +
 			"at their DNS provider. Read-only.",
 		Scope:        ScopeDNSRead,
 		Risk:         RiskRead,
@@ -532,7 +536,7 @@ func domainsGetDNSPlan(client corev1connect.DomainServiceClient) Tool {
 			if err != nil {
 				return nil, err //nolint:wrapcheck // mapped to a reason by AsToolError
 			}
-			out := planOutput{Domain: toDomainOut(resp.Msg.GetDomain()), Records: []recordOut{}}
+			out := planOutput{Domain: toDomainOut(resp.Msg.GetDomain()), Records: []recordOut{}, BIMINotice: resp.Msg.GetBimiNotice()}
 			for _, r := range resp.Msg.GetRecords() {
 				out.Records = append(out.Records, toRecordOut(r))
 			}

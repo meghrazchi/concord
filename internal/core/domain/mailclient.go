@@ -158,6 +158,13 @@ func (s *Service) planFor(ctx context.Context, domain model.Domain, keys []model
 	if s.cfg.TrackingEnabled() {
 		plan = append(plan, s.cfg.trackingRecord(domain))
 	}
+	bimi, _, err := s.bimiPlan(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	if bimi != nil {
+		plan = append(plan, *bimi)
+	}
 	return plan, nil
 }
 

@@ -112,6 +112,38 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		require.ErrorIs(t, err, model.ErrNotFound)
 	})
 
+	t.Run("bimi settings", func(t *testing.T) {
+		stores := newStores(t)
+		org, other := newOrg(t, stores), newOrg(t, stores)
+		ctx := t.Context()
+		domain := newDomain(t, org.ID, 0)
+		require.NoError(t, stores.Domains.CreateDomain(ctx, domain.OrgID, domain))
+		got, err := stores.Domains.GetDomain(ctx, org.ID, domain.ID)
+		require.NoError(t, err)
+		assert.Empty(t, got.BIMILogoURL, "no BIMI by default")
+		assert.Empty(t, got.BIMICertificateURL)
+
+		const logoURL, certificateURL = "https://brand.example/logo.svg", "https://brand.example/vmc.pem"
+		got, err = stores.Domains.SetBIMI(ctx, org.ID, domain.ID, logoURL, certificateURL)
+		require.NoError(t, err)
+		assert.Equal(t, logoURL, got.BIMILogoURL)
+		assert.Equal(t, certificateURL, got.BIMICertificateURL)
+		stored, err := stores.Domains.GetDomainByName(ctx, org.ID, domain.Name)
+		require.NoError(t, err)
+		assert.Equal(t, logoURL, stored.BIMILogoURL)
+		assert.Equal(t, certificateURL, stored.BIMICertificateURL)
+
+		got, err = stores.Domains.SetBIMI(ctx, org.ID, domain.ID, "", "")
+		require.NoError(t, err)
+		assert.Empty(t, got.BIMILogoURL, "empty removes the setting")
+		assert.Empty(t, got.BIMICertificateURL)
+
+		_, err = stores.Domains.SetBIMI(ctx, other.ID, domain.ID, logoURL, "")
+		require.ErrorIs(t, err, model.ErrNotFound, "another organization cannot change it")
+		_, err = stores.Domains.SetBIMI(ctx, org.ID, model.NewDomainID(newUUID(t)), logoURL, "")
+		require.ErrorIs(t, err, model.ErrNotFound)
+	})
+
 	t.Run("not found", func(t *testing.T) {
 		stores := newStores(t)
 		org := newOrg(t, stores)

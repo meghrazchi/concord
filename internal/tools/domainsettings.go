@@ -25,6 +25,8 @@ type domainSettingsOut struct {
 	DKIMMode                 string `json:"dkim_mode"`
 	TrackingEnabled          bool   `json:"tracking_enabled"`
 	TrackingCertificateReady bool   `json:"tracking_certificate_ready"`
+	BIMILogoURL              string `json:"bimi_logo_url"`
+	BIMICertificateURL       string `json:"bimi_certificate_url"`
 	CreatedAt                string `json:"created_at,omitempty"`
 	VerifiedAt               string `json:"verified_at,omitempty"`
 }
@@ -34,6 +36,7 @@ func toDomainSettingsOut(d *corev1.Domain) domainSettingsOut {
 		ID: d.GetId(), Name: d.GetName(), Status: enumName(d.GetStatus().String(), "DOMAIN_STATUS_"),
 		DKIMMode:        enumName(d.GetDkimMode().String(), "DKIM_MODE_"),
 		TrackingEnabled: d.GetTrackingEnabled(), TrackingCertificateReady: d.GetTrackingCertificateReady(),
+		BIMILogoURL: d.GetBimiLogoUrl(), BIMICertificateURL: d.GetBimiCertificateUrl(),
 		CreatedAt: timeString(d.GetCreateTime()), VerifiedAt: timeString(d.GetVerifyTime()),
 	}
 }
@@ -48,7 +51,7 @@ func domainsGet(client corev1connect.DomainServiceClient) Tool {
 			"(dkim_mode direct: the customer publishes each key as a TXT record; delegated: the customer " +
 			"publishes one CNAME per selector once and Concord publishes and rotates the keys), whether click and " +
 			"open tracking is on (tracking_enabled) and whether the links.<domain> certificate tracking needs is " +
-			"installed (tracking_certificate_ready). Use it before changing a setting with domains.update_settings. " +
+			"installed (tracking_certificate_ready), and its BIMI logo and certificate URLs. Use it before changing a setting with domains.update_settings. " +
 			"It changes nothing. Fails with NOT_FOUND for an unknown domain.",
 		Scope:        ScopeDNSRead,
 		Risk:         RiskRead,
@@ -80,7 +83,11 @@ type updateDomainSettingsInput struct {
 	Domain          string  `json:"domain"`
 	DKIMMode        *string `json:"dkim_mode"`
 	TrackingEnabled *bool   `json:"tracking_enabled"`
-	Confirm         bool    `json:"confirm"`
+	// BIMILogoURL and BIMICertificateURL set the BIMI URLs; an empty string
+	// removes one.
+	BIMILogoURL        *string `json:"bimi_logo_url"`
+	BIMICertificateURL *string `json:"bimi_certificate_url"`
+	Confirm            bool    `json:"confirm"`
 }
 
 type updateDomainSettingsOutput struct {
@@ -113,8 +120,8 @@ func updateDomainSettingsValidate(input json.RawMessage) error {
 	if err := decodeInput(input, &in); err != nil {
 		return err
 	}
-	if in.DKIMMode == nil && in.TrackingEnabled == nil {
-		return NewToolError(ReasonInvalidArgument, "Provide dkim_mode, tracking_enabled or both.")
+	if in.DKIMMode == nil && in.TrackingEnabled == nil && in.BIMILogoURL == nil && in.BIMICertificateURL == nil {
+		return NewToolError(ReasonInvalidArgument, "Provide dkim_mode, tracking_enabled, bimi_logo_url or bimi_certificate_url.")
 	}
 	return nil
 }
@@ -142,9 +149,12 @@ func updateDomainSettingsConfirmation(input json.RawMessage) string {
 func domainsUpdateSettings(client corev1connect.DomainServiceClient) Tool {
 	return Tool{
 		Name:  "domains.update_settings",
-		Title: "Change a domain's DKIM mode or tracking setting",
-		Description: "Changes how a sending domain's DKIM keys are published (dkim_mode) and whether click and open " +
-			"tracking is on (tracking_enabled); set one or both. Switching dkim_mode changes the DNS plan at once: " +
+		Title: "Change a domain's DKIM mode, tracking or BIMI setting",
+		Description: "Changes how a sending domain's DKIM keys are published (dkim_mode), whether click and open " +
+			"tracking is on (tracking_enabled) and the BIMI logo and certificate URLs (bimi_logo_url, " +
+			"bimi_certificate_url: https URLs on a public host, an empty string removes one; Concord does not fetch " +
+			"them, and the DNS plan carries the BIMI record only once the domain's DMARC is enforced); set any of " +
+			"them. Switching dkim_mode changes the DNS plan at once: " +
 			"delegated replaces each DKIM TXT record with one CNAME into Concord's zone and direct does the reverse, " +
 			"so the domain can degrade until the customer publishes the new records; the result's next_step says " +
 			"what to do. Use it only when the user asks, and read the current values with domains.get first. " +
@@ -167,7 +177,10 @@ func domainsUpdateSettings(client corev1connect.DomainServiceClient) Tool {
 			if err != nil {
 				return nil, err
 			}
-			req := &corev1.UpdateDomainRequest{DomainId: id, TrackingEnabled: in.TrackingEnabled}
+			req := &corev1.UpdateDomainRequest{
+				DomainId: id, TrackingEnabled: in.TrackingEnabled,
+				BimiLogoUrl: in.BIMILogoURL, BimiCertificateUrl: in.BIMICertificateURL,
+			}
 			if in.DKIMMode != nil {
 				mode, ok := dkimModeEnum(*in.DKIMMode)
 				if !ok {

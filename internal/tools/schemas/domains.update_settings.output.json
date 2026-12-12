@@ -13,6 +13,8 @@
         "dkim_mode": {"type": "string", "description": "direct (the customer publishes each DKIM key as a TXT record) or delegated (the customer publishes one CNAME per selector and Concord publishes the keys)."},
         "tracking_enabled": {"type": "boolean", "description": "Whether click and open tracking is on (off by default)."},
         "tracking_certificate_ready": {"type": "boolean", "description": "Whether the links.<domain> certificate is installed; tracking cannot be turned on without it."},
+        "bimi_logo_url": {"type": "string", "description": "HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is set."},
+        "bimi_certificate_url": {"type": "string", "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set."},
         "created_at": {"type": "string", "description": "When the domain was added (RFC 3339)."},
         "verified_at": {"type": "string", "description": "When the domain first became active (RFC 3339); absent before that."}
       }

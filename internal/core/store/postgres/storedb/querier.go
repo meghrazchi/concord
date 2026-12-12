@@ -316,6 +316,7 @@ type Querier interface {
 	RotateOAuthRefreshToken(ctx context.Context, arg RotateOAuthRefreshTokenParams) (uuid.UUID, error)
 	SaveCertificate(ctx context.Context, arg SaveCertificateParams) (int64, error)
 	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
+	SetDomainBIMI(ctx context.Context, arg SetDomainBIMIParams) (Domain, error)
 	SetDomainDKIMMode(ctx context.Context, arg SetDomainDKIMModeParams) (Domain, error)
 	SetDomainTrackingCertificateReady(ctx context.Context, arg SetDomainTrackingCertificateReadyParams) (Domain, error)
 	SetDomainTrackingEnabled(ctx context.Context, arg SetDomainTrackingEnabledParams) (Domain, error)

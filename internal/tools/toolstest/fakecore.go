@@ -498,7 +498,7 @@ func (c *Core) UpdateDomain(_ context.Context, req *connect.Request[corev1.Updat
 	if err := c.authorize(req.Header(), "dns:write"); err != nil {
 		return nil, err
 	}
-	if req.Msg.DkimMode == nil && req.Msg.TrackingEnabled == nil {
+	if req.Msg.DkimMode == nil && req.Msg.TrackingEnabled == nil && req.Msg.BimiLogoUrl == nil && req.Msg.BimiCertificateUrl == nil {
 		return nil, reason.Errorf(reason.InvalidArgument, "nothing to update")
 	}
 	domain, err := c.domain(req.Msg.GetDomainId())
@@ -513,6 +513,12 @@ func (c *Core) UpdateDomain(_ context.Context, req *connect.Request[corev1.Updat
 	}
 	if req.Msg.TrackingEnabled != nil {
 		domain.TrackingEnabled = req.Msg.GetTrackingEnabled()
+	}
+	if req.Msg.BimiLogoUrl != nil {
+		domain.BimiLogoUrl = req.Msg.GetBimiLogoUrl()
+	}
+	if req.Msg.BimiCertificateUrl != nil {
+		domain.BimiCertificateUrl = req.Msg.GetBimiCertificateUrl()
 	}
 	c.domainUpdates = append(c.domainUpdates, proto.CloneOf(req.Msg))
 	return connect.NewResponse(&corev1.UpdateDomainResponse{Domain: proto.CloneOf(domain)}), nil

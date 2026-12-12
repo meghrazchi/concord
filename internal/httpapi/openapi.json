@@ -86,7 +86,7 @@
       },
       "patch": {
         "operationId": "updateDomain", "summary": "Pause or resume sending from a domain, switch its DKIM mode, or turn click and open tracking on or off (dns:write)",
-        "description": "`paused: true` stops sending from the domain and its scheduled DNS checks; the DNS records, DKIM keys, mailboxes and keys stay. `paused: false` resumes: the domain becomes `pending` and is checked at once, so it is `active` again when its records are still published. `dkim_mode` switches where the DKIM keys are published: `delegated` replaces each DKIM TXT record of the DNS plan with a CNAME into Concord's `_dk` zone (`400 INVALID_ARGUMENT` when the platform has none), `direct` goes back to TXT records. `tracking_enabled: true` turns on click and open tracking for the domain; it needs the optional `links.<domain>` CNAME of the DNS plan verified and the certificate for that host installed (`422 TRACKING_NOT_READY` otherwise), and `false` always works. Send at least one field. All are idempotent. A domain the platform suspended cannot be changed (`403`).",
+        "description": "`paused: true` stops sending from the domain and its scheduled DNS checks; the DNS records, DKIM keys, mailboxes and keys stay. `paused: false` resumes: the domain becomes `pending` and is checked at once, so it is `active` again when its records are still published. `dkim_mode` switches where the DKIM keys are published: `delegated` replaces each DKIM TXT record of the DNS plan with a CNAME into Concord's `_dk` zone (`400 INVALID_ARGUMENT` when the platform has none), `direct` goes back to TXT records. `tracking_enabled: true` turns on click and open tracking for the domain; it needs the optional `links.<domain>` CNAME of the DNS plan verified and the certificate for that host installed (`422 TRACKING_NOT_READY` otherwise), and `false` always works. `bimi_logo_url` and `bimi_certificate_url` set the BIMI URLs (`400 INVALID_ARGUMENT` for a URL that is not https, too long, or not on a public host name); the DNS plan then carries `default._bimi.<domain>` once DMARC is enforced (p=quarantine or reject, pct=100), and `bimi_notice` of the plan says why it does not. Send at least one field. All are idempotent. A domain the platform suspended cannot be changed (`403`).",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateDomainRequest" } } } },
         "responses": {
@@ -821,7 +821,9 @@
           "created_at": { "type": ["string", "null"], "format": "date-time" },
           "verified_at": { "type": ["string", "null"], "format": "date-time" },
           "tracking_enabled": { "type": "boolean", "description": "Whether click and open tracking is on for the domain. Off by default; see `PATCH /v1/domains/{id}`." },
-          "tracking_certificate_ready": { "type": "boolean", "description": "Whether the certificate of `links.<domain>` is installed. Concord sets it; tracking can be turned on only while it is true." }
+          "tracking_certificate_ready": { "type": "boolean", "description": "Whether the certificate of `links.<domain>` is installed. Concord sets it; tracking can be turned on only while it is true." },
+          "bimi_logo_url": { "type": "string", "description": "HTTPS URL of the domain's BIMI logo (SVG Tiny PS); empty when none is set. The DNS plan carries the `default._bimi.<domain>` record only while DMARC is enforced." },
+          "bimi_certificate_url": { "type": "string", "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set." }
         }
       },
       "CreatedDomain": {
@@ -837,7 +839,7 @@
       "DNSRecord": {
         "type": "object",
         "properties": {
-          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt", "client_config"] },
+          "purpose": { "type": "string", "enum": ["ownership", "spf", "dkim", "dmarc", "return_path", "mx", "mta_sts", "tls_rpt", "client_config"], "description": "The optional `tracking` (links.<domain> CNAME) and `bimi` (default._bimi.<domain> TXT, only while DMARC is enforced) purposes also occur; clients must tolerate purposes they do not know." },
           "type": { "type": "string", "enum": ["TXT", "CNAME", "MX", "SRV"] },
           "name": { "type": "string" }, "value": { "type": "string" },
           "priority": { "type": "integer" }, "ttl": { "type": "integer" }, "required": { "type": "boolean" }
@@ -864,7 +866,10 @@
       },
       "DNSPlan": {
         "type": "object", "required": ["records"],
-        "properties": { "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } } }
+        "properties": {
+          "records": { "type": "array", "items": { "$ref": "#/components/schemas/DNSRecord" } },
+          "bimi_notice": { "type": "string", "description": "Why the plan has no BIMI record although the domain has a BIMI logo URL (DMARC is not enforced yet); empty otherwise." }
+        }
       },
       "VerifyResponse": {
         "type": "object",
@@ -1057,7 +1062,9 @@
         "properties": {
           "paused": { "type": "boolean", "description": "true pauses sending from the domain, false resumes it." },
           "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published. The DNS plan changes at once; verify again after replacing the records." },
-          "tracking_enabled": { "type": "boolean", "description": "true turns click and open tracking on, false turns it off. Turning it on needs the `links.<domain>` CNAME verified and its certificate installed (`422 TRACKING_NOT_READY` otherwise)." }
+          "tracking_enabled": { "type": "boolean", "description": "true turns click and open tracking on, false turns it off. Turning it on needs the `links.<domain>` CNAME verified and its certificate installed (`422 TRACKING_NOT_READY` otherwise)." },
+          "bimi_logo_url": { "type": "string", "maxLength": 1024, "description": "HTTPS URL of the BIMI logo (SVG Tiny PS) on a public host name, without quotes, semicolons, port or fragment. An empty string removes it (and the certificate URL). Concord does not fetch it." },
+          "bimi_certificate_url": { "type": "string", "maxLength": 1024, "description": "HTTPS URL of the BIMI VMC or CMC certificate under the same rules; an empty string removes it. Needs a logo URL." }
         }
       },
       "UpdateInboundSettingsRequest": {

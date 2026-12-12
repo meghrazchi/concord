@@ -272,6 +272,10 @@ Tracking is off for every domain and every message until a customer turns it on.
 
 Gate 10 and the other policy gates are unaffected, and tracking never changes a verdict. Consent for tracking is the sender's duty ([COMPLIANCE.md §4](./COMPLIANCE.md#4-anti-spam-law-and-acceptable-use)).
 
+### 4.11 BIMI (opt-in, behind DMARC enforcement)
+
+BIMI puts the brand logo next to a domain's mail in the inboxes that support it, and those inboxes show it only for mail whose DMARC policy is enforced. A customer sets a logo URL and optionally a VMC or CMC certificate URL per domain (`PATCH /v1/domains/{id}`, `bimi_logo_url` and `bimi_certificate_url`); the DNS plan then offers `default._bimi.<domain>` only while the domain's observed DMARC record is `p=quarantine` or `p=reject` with no `pct` below 100, and `bimi_notice` of the plan says why it is withheld otherwise. That keeps the plan from suggesting a record the mailbox providers would ignore, and ties the logo to the work that matters first: moving DMARC off `p=none` once the reports show only legitimate sources ([§4.8](#48-dmarc-and-tls-rpt-reports)). The core validates the URLs (https, bounded, no quotes or semicolons, a public host name) and never fetches them; the record is checked for drift like the other optional records and never degrades a domain. Details in [DNS.md](./DNS.md#bimi-as-built).
+
 ---
 
 ## 5. Abuse prevention (platform never sends spam)
