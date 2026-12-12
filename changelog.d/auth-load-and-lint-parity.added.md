@@ -1,3 +1,0 @@
-- A nightly k6 scenario (`make load-authenticate`) measures the core's `Authenticate` RPC against its p99 < 2 ms budget, and the nightly send run now also checks the core-side `SendMessage` p99 < 35 ms from the core's own histogram.
-- `make lint` and the pre-commit hook run shellcheck, matching CI.
-- `make dev` waits at most 60 s for the stack to become ready (`DEV_READY_TIMEOUT`), excluding image builds.

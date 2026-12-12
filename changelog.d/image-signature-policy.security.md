@@ -1,1 +1,0 @@
-- Staging and prod now reject Concord images that lack a keyless cosign signature from this repository's release workflow: a Kyverno `ImageValidatingPolicy` (`deploy/policies/signed-images`) fails closed at admission. Dev, which runs locally built images, is unaffected.

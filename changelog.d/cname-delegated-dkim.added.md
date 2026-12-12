@@ -1,1 +1,0 @@
-- CNAME-delegated DKIM. A domain has a `dkim_mode` (`direct` or `delegated`, switchable with `PATCH /v1/domains/{id}`). The customer publishes CNAMEs once and Concord publishes and rotates the keys in its own `_dk` zone (`CONCORD_DNS_DKIM_ZONE`), so a rotation needs no customer DNS change. The verifier, drift loop, SDK, metrics, alert and runbook follow it.
