@@ -1,0 +1,1 @@
+- The release workflow merges `main` back into `develop` itself (a merge commit pushed by `scripts/release-back-merge.sh`) rather than opening a pull request, so a release no longer depends on GitHub Actions being allowed to create pull requests. A conflict fails the `back-merge` job, names the files and leaves `develop` untouched.
