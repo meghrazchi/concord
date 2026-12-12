@@ -190,6 +190,15 @@ env:
   # CONCORD_UNSUBSCRIBE_BASE_URL: https://unsub.example.com
   # CONCORD_MTA_STS_ENFORCE_AFTER: 336h
 
+  # Automatic per-domain certificates (docs/OPERATIONS.md "Edge
+  # certificates"): "true" lets the edge ask the core to issue and renew the
+  # certificate of every verified mta-sts., links., autoconfig. and
+  # autodiscover.<customer domain> host, and makes the core own
+  # tracking_certificate_ready (the admin flag then refuses; with "false" it
+  # stays a staff override). Needs the edge's customerTLS in concord-api and
+  # the data-key encryption (CONCORD_KEY_*) the core already uses.
+  # CONCORD_EDGE_CERTIFICATES: "true"
+
   # Opt-in click and open tracking (docs/DELIVERABILITY.md "Click and open
   # tracking"). The target of every customer's links.<domain> CNAME (the
   # platform's DNS-only track.<zone> host, deploy/dns); set it only with the

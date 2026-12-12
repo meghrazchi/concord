@@ -55,4 +55,6 @@ spec:
     - {group: external-secrets.io, kind: ExternalSecret}
     - {group: cert-manager.io, kind: Certificate}
     - {group: traefik.io, kind: Middleware}
+    - {group: traefik.io, kind: IngressRoute}
+    - {group: traefik.io, kind: IngressRouteTCP}
     - {group: security.istio.io, kind: AuthorizationPolicy}
