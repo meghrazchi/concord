@@ -217,3 +217,45 @@ func FuzzQueryName(f *testing.F) {
 		assert.LessOrEqual(t, len(canonical), maxNameLength+1)
 	})
 }
+
+func TestEveryLookupReportsFailuresAndTiesAreOrdered(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t, nil) // no zone at all: every lookup is not found
+	ctx := t.Context()
+	_, err := env.resolver.LookupMX(ctx, "acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = env.resolver.LookupSRV(ctx, "_imaps._tcp.acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = env.resolver.LookupCNAME(ctx, "acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
+
+	env.recursive.errs["ip:ns1.dns.test"] = model.ErrUnavailable
+	env.recursive.errs["ns:acme.test."] = model.ErrUnavailable
+	_, err = env.resolver.LookupIP(ctx, "ns1.dns.test")
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	_, err = env.resolver.LookupNS(ctx, "acme.test.")
+	require.ErrorIs(t, err, model.ErrUnavailable)
+
+	ordered := newEnv(t, nil)
+	ns := startNS(t, "ns1.dns.test", nil,
+		`acme.test. 60 IN MX 10 b.concord.example.`, `acme.test. 60 IN MX 10 a.concord.example.`,
+		`_s._tcp.acme.test. 60 IN SRV 5 1 25 z.concord.example.`, `_s._tcp.acme.test. 60 IN SRV 5 1 25 y.concord.example.`)
+	ordered.recursive.addZone("acme.test.", ns)
+	mx, err := ordered.resolver.LookupMX(ctx, "acme.test")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a.concord.example", "b.concord.example"}, []string{mx[0].Host, mx[1].Host})
+	srv, err := ordered.resolver.LookupSRV(ctx, "_s._tcp.acme.test")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"y.concord.example", "z.concord.example"}, []string{srv[0].Target, srv[1].Target})
+}
+
+func TestRecordsOfAnotherTypeAreNotValues(t *testing.T) {
+	t.Parallel()
+	// A response whose answer holds only unrelated types yields no values.
+	query := askForTXT("acme.test.")
+	ans, err := parseAnswer(replyTo(query, func(m *dns.Msg) {
+		m.Answer = []dns.RR{mustRR(t, `acme.test. 60 IN A 192.0.2.1`)}
+	}), "acme.test.", dns.TypeTXT)
+	require.NoError(t, err)
+	assert.True(t, ans.absent)
+}
