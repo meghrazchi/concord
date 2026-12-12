@@ -1,1 +1,0 @@
-- The k6 load test no longer fails on a single in-budget `503 UNAVAILABLE` (a dependency failing closed): its checks accept that documented answer, and the 5xx budget is enforced only by the SLO threshold.

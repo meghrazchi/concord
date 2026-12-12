@@ -1,1 +1,0 @@
-- MCP and tool-calling tools for domain settings: `domains.get` reads a domain with its `dkim_mode`, `tracking_enabled` and `tracking_certificate_ready`, and `domains.update_settings` changes `dkim_mode` and `tracking_enabled` (`dns:write`, always confirmed by the user for a DKIM mode switch or turning tracking on). `send.transactional` takes an optional `tracking` boolean.

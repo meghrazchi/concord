@@ -1,1 +1,0 @@
-- The core chart renders the RBAC for minting `concord-operator` tokens: a Role allowing `create` on `serviceaccounts/token` for that one service account, bound to the staff group `operatorAccess.staffGroup` (default `concord-staff`), when workload identity is enforced.

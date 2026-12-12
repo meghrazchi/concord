@@ -1,1 +1,0 @@
-- The `reason` of REST problem documents is now declared as an extensible enum (`x-extensible-enum`) in the OpenAPI document, with the same known codes. New reason codes are no longer a breaking change for generated clients; clients must tolerate reason codes they do not know.

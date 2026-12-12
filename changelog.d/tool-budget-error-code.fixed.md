@@ -1,1 +1,0 @@
-- Tool layer: the `send.transactional` description and `docs/MCP_AND_TOOLS.md` now say that an exhausted send budget returns `QUOTA_EXCEEDED` with `retry_after`, which is what the Mail Core returns; they said `RATE_LIMITED`.

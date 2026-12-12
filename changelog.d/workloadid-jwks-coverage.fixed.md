@@ -1,1 +1,0 @@
-- The core's cluster key cache shares one refresh among concurrent lookups, and its coverage no longer depends on goroutine timing.

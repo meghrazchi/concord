@@ -1,1 +1,0 @@
-- Commits refuse every co-author trailer and "Generated with/by" line, so no agent, bot or tool is listed as a contributor.
