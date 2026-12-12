@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS domain_certificates (
     issued_at       timestamptz,
     lease_id        text CHECK (lease_id IS NULL OR pg_catalog.octet_length(lease_id) BETWEEN 1 AND 64),
     lease_until     timestamptz,
-    failures        integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+    failures        bigint NOT NULL DEFAULT 0 CHECK (failures >= 0),
     next_attempt_at timestamptz,
     last_failure    text CHECK (last_failure IS NULL OR last_failure IN (
                         'challenge_failed', 'acme_rate_limited', 'acme_unavailable', 'other')),

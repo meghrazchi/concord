@@ -159,7 +159,7 @@ type DomainCertificate struct {
 	IssuedAt      *time.Time
 	LeaseID       *string
 	LeaseUntil    *time.Time
-	Failures      int32
+	Failures      int64
 	NextAttemptAt *time.Time
 	LastFailure   *string
 	CreatedAt     time.Time
