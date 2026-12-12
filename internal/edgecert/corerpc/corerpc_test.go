@@ -16,6 +16,7 @@ import (
 	"github.com/meghrazchi/concord/gen/concord/core/v1/corev1connect"
 	"github.com/meghrazchi/concord/internal/edgecert"
 	"github.com/meghrazchi/concord/internal/edgecert/corerpc"
+	"github.com/meghrazchi/concord/internal/platform/testnet"
 )
 
 const edgeToken = "test-edge-token-for-the-core-client-test"
@@ -162,11 +163,8 @@ func TestCompleteFailAndWork(t *testing.T) {
 
 func TestCallsSurfaceTransportErrors(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.NotFoundHandler())
-	url := server.URL
-	client, err := corerpc.New(server.Client(), url, edgeToken)
+	client, err := corerpc.New(testnet.RefusingHTTPClient(), testnet.DeadURL(t), edgeToken)
 	require.NoError(t, err)
-	server.Close()
 
 	ctx := t.Context()
 	_, err = client.Authorize(ctx, "links.acme.example")

@@ -205,15 +205,31 @@ func (m *Manager) Authorized(ctx context.Context, host string) bool {
 		return false
 	}
 	now := m.clock.Now()
-	m.mu.Lock()
-	entry, ok := m.decisions[host]
-	m.mu.Unlock()
-	if ok && now.Before(entry.until) {
-		return entry.allowed
+	if allowed, cached := m.cachedDecision(host, now); cached {
+		return allowed
 	}
-	answer, err, _ := m.lookups.Do(host, func() (any, error) { return m.lookup(ctx, host, now), nil })
+	answer, err, _ := m.lookups.Do(host, func() (any, error) {
+		// A caller that missed the cache may reach here after an earlier
+		// flight for host finished and cached its answer: reuse it rather
+		// than asking the core again.
+		if allowed, cached := m.cachedDecision(host, now); cached {
+			return allowed, nil
+		}
+		return m.lookup(ctx, host, now), nil
+	})
 	allowed, isBool := answer.(bool)
 	return err == nil && isBool && allowed
+}
+
+// cachedDecision returns the live cached decision for host, if there is one.
+func (m *Manager) cachedDecision(host string, now time.Time) (allowed, cached bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.decisions[host]
+	if !ok || !now.Before(entry.until) {
+		return false, false
+	}
+	return entry.allowed, true
 }
 
 // lookup asks the core, within the lookup rate limit, and caches the answer
