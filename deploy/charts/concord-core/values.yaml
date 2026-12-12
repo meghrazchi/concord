@@ -537,6 +537,17 @@ migrations:
 serviceAccount:
   annotations: {}
 
+# Who may mint tokens for the concord-operator service account (rendered when
+# env.CONCORD_WORKLOAD_IDENTITY is enforce; docs/OPERATIONS.md "Workload
+# identity"). staffGroup is the name of the group of the platform staff as the
+# cluster's API server sees it: the "groups" claim of the OIDC identity
+# provider (the one that signs staff in to Grafana and Argo CD). The chart
+# grants that group `create` on serviceaccounts/token of concord-operator in
+# the release namespace and nothing else. Empty renders the Role without a
+# binding, so nobody can mint the token.
+operatorAccess:
+  staffGroup: concord-staff
+
 podAnnotations: {}
 podLabels: {}
 nodeSelector: {}
