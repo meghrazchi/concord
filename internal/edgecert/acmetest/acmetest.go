@@ -41,6 +41,14 @@ type Server struct {
 	RateLimit bool
 	// Unavailable makes every request fail with a 503.
 	Unavailable bool
+	// Reject makes every request whose path starts with it (for example
+	// "/finalize/") fail with a 403 problem.
+	Reject string
+	// PreAuthorized makes authorizations start out valid (the CA already
+	// trusts the account for the host).
+	PreAuthorized bool
+	// NoHTTP01 makes authorizations offer only a dns-01 challenge.
+	NoHTTP01 bool
 	// Lifetime is the validity of issued leaves (90 days by default).
 	Lifetime time.Duration
 	// Now is the time certificates are issued at (time.Now by default).
@@ -118,6 +126,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Replay-Nonce", "nonce-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	if s.Reject != "" && strings.HasPrefix(r.URL.Path, s.Reject) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"type":"urn:ietf:params:acme:error:unauthorized","detail":"refused"}`)) //nolint:errcheck,gosec // test server: a failed write surfaces as a client error
+		return
+	}
 	base := s.srv.URL
 	switch {
 	case r.URL.Path == "/dir":
@@ -226,13 +240,20 @@ func (s *Server) authorization(w http.ResponseWriter, id string) {
 		return
 	}
 	authzStatus := "pending"
+	if s.PreAuthorized {
+		ord.authz, ord.status = "valid", "ready"
+	}
 	switch ord.authz {
 	case "valid", "invalid":
 		authzStatus = ord.authz
 	}
+	challengeType := "http-01"
+	if s.NoHTTP01 {
+		challengeType = "dns-01"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": authzStatus, "identifier": map[string]string{"type": "dns", "value": ord.host},
-		"challenges": []map[string]string{{"type": "http-01", "url": s.srv.URL + "/chall/" + id, "token": "token-" + id, "status": authzStatus}},
+		"challenges": []map[string]string{{"type": challengeType, "url": s.srv.URL + "/chall/" + id, "token": "token-" + id, "status": authzStatus}},
 	})
 }
 

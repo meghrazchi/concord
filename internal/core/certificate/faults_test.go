@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/meghrazchi/concord/internal/core/certificate"
 	"github.com/meghrazchi/concord/internal/core/model"
@@ -91,15 +93,20 @@ func (failingWork) ListCertificateWork(context.Context, time.Time, time.Time, in
 // rebuild returns a service over env's store with some dependencies replaced.
 func (env *world) rebuild(mutate func(*certificate.Deps)) *certificate.Service {
 	env.t.Helper()
+	svc, err := env.rebuildErr(mutate)
+	require.NoError(env.t, err)
+	return svc
+}
+
+func (env *world) rebuildErr(mutate func(*certificate.Deps)) (*certificate.Service, error) {
+	env.t.Helper()
 	deps := certificate.Deps{
 		Domains: env.store, Organizations: env.store, Certificates: env.store, Tx: env.store, Keys: env.keys,
 		Limiter: env.limiter(), Clock: env.clock, Logger: slog.New(slog.DiscardHandler),
 		Config: certificate.Config{Enabled: true, MTASTSHost: platformTarget, TrackingHost: platformTarget, AutoconfigHost: platformTarget},
 	}
 	mutate(&deps)
-	svc, err := certificate.New(deps)
-	require.NoError(env.t, err)
-	return svc
+	return certificate.New(deps)
 }
 
 func TestDecideReportsInfrastructureFailures(t *testing.T) {
@@ -294,8 +301,61 @@ func TestSyncReportsInfrastructureFailures(t *testing.T) {
 		require.NoError(t, tx.Certificates.WantCertificate(ctx, env.org.ID, env.domain.ID, "mta-sts.acme.example", model.CertificateMTASTS, epoch))
 		failing.Certificates = failingCerts{CertificateStore: tx.Certificates, del: true}
 		require.Error(t, env.svc.Sync(ctx, failing, env.domain, nil))
+
+		// The readiness flag: reading the domain fails, then writing it fails.
+		failing = tx
+		failing.Domains = failingReadiness{DomainStore: tx.Domains, get: true}
+		require.Error(t, env.svc.Sync(ctx, failing, env.domain, nil))
+		_, err = tx.Domains.SetTrackingCertificateReady(ctx, env.org.ID, env.domain.ID, true)
+		require.NoError(t, err)
+		failing.Domains = failingReadiness{DomainStore: tx.Domains, set: true}
+		require.Error(t, env.svc.Sync(ctx, failing, env.domain, nil), "readiness without a valid links certificate must be cleared")
 		return nil
 	}))
+}
+
+type failingReadiness struct {
+	ports.DomainStore
+	get, set bool
+}
+
+func (f failingReadiness) GetDomain(ctx context.Context, org model.OrgID, id model.DomainID) (model.Domain, error) {
+	if f.get {
+		return model.Domain{}, errBoom
+	}
+	return f.DomainStore.GetDomain(ctx, org, id)
+}
+
+func (f failingReadiness) SetTrackingCertificateReady(ctx context.Context, org model.OrgID, id model.DomainID, ready bool) (model.Domain, error) {
+	if f.set {
+		return model.Domain{}, errBoom
+	}
+	return f.DomainStore.SetTrackingCertificateReady(ctx, org, id, ready)
+}
+
+// failingMeter fails the nth instrument it is asked for.
+type failingMeter struct {
+	metric.Meter
+	failAt, calls int
+}
+
+func (m *failingMeter) Int64Counter(name string, options ...metric.Int64CounterOption) (metric.Int64Counter, error) {
+	m.calls++
+	if m.calls == m.failAt {
+		return nil, errBoom
+	}
+	return m.Meter.Int64Counter(name, options...)
+}
+
+func TestNewReportsInstrumentFailures(t *testing.T) {
+	t.Parallel()
+	env := newWorld(t)
+	for failAt := 1; failAt <= 2; failAt++ {
+		_, err := env.rebuildErr(func(d *certificate.Deps) {
+			d.Meter = &failingMeter{Meter: noop.NewMeterProvider().Meter("test"), failAt: failAt}
+		})
+		require.ErrorIs(t, err, errBoom, "instrument %d", failAt)
+	}
 }
 
 type failingCerts struct {

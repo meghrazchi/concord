@@ -284,3 +284,38 @@ func TestTLSConfigRefusesOldProtocols(t *testing.T) {
 	assert.NotNil(t, cfg.GetCertificate)
 	assert.True(t, bytes.Contains([]byte(strings.Join(cfg.NextProtos, ",")), []byte("http/1.1")))
 }
+
+// acceptSignal tells the test that the server accepted a connection.
+type acceptSignal struct {
+	net.Listener
+	accepted chan struct{}
+}
+
+func (l *acceptSignal) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		select {
+		case l.accepted <- struct{}{}:
+		default:
+		}
+	}
+	return conn, err
+}
+
+func TestServeReportsAConnectionThatOutlivesTheGracePeriod(t *testing.T) {
+	t.Parallel()
+	rig := newRig(t, newFakeCore(host))
+	inner, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	listener := &acceptSignal{Listener: inner, accepted: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- rig.manager.Serve(ctx, listener, http.NotFoundHandler(), time.Millisecond) }()
+
+	raw, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", inner.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	<-listener.accepted // the server now holds a connection that never finishes its handshake
+	cancel()
+	require.ErrorContains(t, <-done, "shutdown")
+}

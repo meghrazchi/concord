@@ -2,6 +2,7 @@ package acmeissuer_test
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -87,6 +88,10 @@ func TestKeyAuthorizationIsStatelessAndTiedToTheAccountKey(t *testing.T) {
 	assert.Contains(t, a, "tok.")
 }
 
+func passChallenge(server *acmetest.Server) {
+	server.CheckChallenge = func(string, string) bool { return true }
+}
+
 func TestObtainClassifiesFailures(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -97,6 +102,13 @@ func TestObtainClassifiesFailures(t *testing.T) {
 		{"rate limit", func(s *acmetest.Server) { s.RateLimit = true }, edgecert.FailureACMERateLimited},
 		{"challenge fails", func(s *acmetest.Server) { s.CheckChallenge = func(string, string) bool { return false } }, edgecert.FailureChallenge},
 		{"server down", func(s *acmetest.Server) { s.Unavailable = true }, edgecert.FailureACMEUnavailable},
+		{"no http-01 offered", func(s *acmetest.Server) { s.NoHTTP01 = true }, edgecert.FailureACMEUnavailable},
+		{"order refused", func(s *acmetest.Server) { s.Reject = "/order" }, edgecert.FailureChallenge},
+		{"authorization refused", func(s *acmetest.Server) { s.Reject = "/authz/" }, edgecert.FailureChallenge},
+		{"challenge refused", func(s *acmetest.Server) { s.Reject = "/chall/" }, edgecert.FailureChallenge},
+		{"account refused", func(s *acmetest.Server) { s.Reject = "/acct" }, edgecert.FailureChallenge},
+		{"order poll refused", func(s *acmetest.Server) { passChallenge(s); s.Reject = "/order/" }, edgecert.FailureChallenge},
+		{"finalize refused", func(s *acmetest.Server) { passChallenge(s); s.Reject = "/finalize/" }, edgecert.FailureChallenge},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,4 +167,31 @@ func TestParseAccountKey(t *testing.T) {
 	rsaDER := mustRSA(t)
 	_, err = acmeissuer.ParseAccountKey(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: rsaDER})))
 	require.Error(t, err, "only ECDSA account keys")
+}
+
+func TestObtainSkipsAnAuthorizationThatIsAlreadyValid(t *testing.T) {
+	t.Parallel()
+	server := acmetest.New(t)
+	server.PreAuthorized = true
+	bundle, err := newIssuer(t, server).Obtain(t.Context(), "links.acme.example")
+	require.NoError(t, err)
+	assert.NotEmpty(t, bundle.ChainPEM)
+}
+
+func TestNewDefaultsTheOrderTimeout(t *testing.T) {
+	t.Parallel()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	_, err = acmeissuer.New(acmeissuer.Config{DirectoryURL: "https://acme.example/dir", AccountKey: key})
+	require.NoError(t, err)
+}
+
+func TestKeyAuthorizationRefusesAnUnsupportedAccountKey(t *testing.T) {
+	t.Parallel()
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	issuer, err := acmeissuer.New(acmeissuer.Config{DirectoryURL: "https://acme.example/dir", AccountKey: edKey})
+	require.NoError(t, err)
+	_, err = issuer.KeyAuthorization("tok")
+	require.Error(t, err)
 }
