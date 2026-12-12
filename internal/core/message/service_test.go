@@ -596,3 +596,54 @@ type corruptIdem struct{ ports.IdempotencyStore }
 func (corruptIdem) Reserve(context.Context, model.OrgID, string, string, model.RequestHash, time.Time, time.Duration) (model.IdempotencyRecord, bool, error) {
 	return model.IdempotencyRecord{State: model.IdempotencyCompleted, Response: []byte("{")}, false, nil
 }
+
+func TestTrackingChoice(t *testing.T) {
+	t.Parallel()
+	asked, declined := true, false
+
+	t.Run("a message opts out and the choice is stored", func(t *testing.T) {
+		t.Parallel()
+		fixture := newFixture(t)
+		req := request()
+		req.Tracking = &declined
+		res, err := fixture.svc.SendMessage(ctxA(t), req)
+		require.NoError(t, err)
+		stored, err := fixture.svc.GetMessage(ctxA(t), string(res.MessageID))
+		require.NoError(t, err)
+		require.NotNil(t, stored.Tracking)
+		assert.False(t, *stored.Tracking)
+
+		plain, err := fixture.svc.SendMessage(ctxA(t), func() *message.SendRequest { r := request(); r.IdempotencyKey = "other"; return r }())
+		require.NoError(t, err)
+		stored, err = fixture.svc.GetMessage(ctxA(t), string(plain.MessageID))
+		require.NoError(t, err)
+		assert.Nil(t, stored.Tracking, "no choice is stored as no choice")
+	})
+
+	t.Run("asking for tracking needs the domain to have turned it on", func(t *testing.T) {
+		t.Parallel()
+		fixture := newFixture(t)
+		req := request()
+		req.Tracking = &asked
+		_, err := fixture.svc.SendMessage(ctxA(t), req)
+		requireReason(t, err, reason.TrackingNotReady)
+		assert.Empty(t, fixture.outbox(t), "nothing was queued")
+
+		_, err = fixture.store.SetTrackingEnabled(t.Context(), orgA, domA, true)
+		require.NoError(t, err)
+		_, err = fixture.svc.SendMessage(ctxA(t), req)
+		require.NoError(t, err)
+	})
+
+	t.Run("the choice is part of the idempotent request", func(t *testing.T) {
+		t.Parallel()
+		fixture := newFixture(t)
+		first := request()
+		_, err := fixture.svc.SendMessage(ctxA(t), first)
+		require.NoError(t, err)
+		changed := request()
+		changed.Tracking = &declined
+		_, err = fixture.svc.SendMessage(ctxA(t), changed)
+		requireReason(t, err, reason.IdempotencyConflict)
+	})
+}

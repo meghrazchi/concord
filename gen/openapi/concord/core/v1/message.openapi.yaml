@@ -612,6 +612,16 @@ components:
             Stream; UNSPECIFIED means transactional. The credential's scopes must
              allow it (send:tx or send:mkt).
           $ref: '#/components/schemas/concord.core.v1.Stream'
+        tracking:
+          type:
+            - boolean
+            - "null"
+          title: tracking
+          description: |-
+            Click and open tracking for this message: unset follows the stream
+             (marketing is tracked when the domain turned tracking on, transactional
+             is not), true asks for it, false switches it off. true on a domain that
+             has not turned tracking on is refused (INVALID_ARGUMENT).
       title: SendMessageRequest
       additionalProperties: false
       description: |-

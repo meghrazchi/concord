@@ -41,6 +41,9 @@ const fallbackMetric = "concord_edge_ratelimit_fallback_total"
 // fallback neither fails open (every client keeps a bucket per replica) nor
 // takes the edge down; it is counted so an alert can fire.
 type edgeLimiter struct {
+	// scope is put before the client address in the limiter's keys, so two
+	// limiters with different limits never share a counter.
+	scope     string
 	shared    SharedLimiter
 	window    pvalkey.Limit
 	local     *limiter
@@ -48,7 +51,7 @@ type edgeLimiter struct {
 	fallbacks metric.Int64Counter
 }
 
-func newEdgeLimiter(cfg RateLimit, now func() time.Time, shared SharedLimiter, meter metric.Meter) (*edgeLimiter, error) {
+func newEdgeLimiter(scope string, cfg RateLimit, now func() time.Time, shared SharedLimiter, meter metric.Meter) (*edgeLimiter, error) {
 	if meter == nil {
 		meter = noop.NewMeterProvider().Meter("edge")
 	}
@@ -59,7 +62,7 @@ func newEdgeLimiter(cfg RateLimit, now func() time.Time, shared SharedLimiter, m
 		return nil, fmt.Errorf("httpapi: edge metric: %w", err)
 	}
 	return &edgeLimiter{
-		shared: shared, window: sharedWindow(cfg), local: newLimiter(cfg, now), now: now, fallbacks: fallbacks,
+		scope: scope, shared: shared, window: sharedWindow(cfg), local: newLimiter(cfg, now), now: now, fallbacks: fallbacks,
 	}, nil
 }
 
@@ -109,9 +112,17 @@ func (l *edgeLimiter) fromShared(d pvalkey.Decision) decision {
 
 // edgeRateLimit charges every request to its client address (the edge has
 // no credentials) and answers 429 with Retry-After.
-func edgeRateLimit(l *edgeLimiter, next http.Handler) http.Handler {
+//
+// Requests to a tracking host (links.<domain>) have their own, higher limit:
+// mail providers fetch the open pixel of every message for all their users
+// from a handful of proxy addresses.
+func edgeRateLimit(general, tracking *edgeLimiter, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		d := l.allow(r.Context(), remoteHost(r))
+		l := general
+		if isTrackingHost(r.Host) {
+			l = tracking
+		}
+		d := l.allow(r.Context(), l.scope+remoteHost(r))
 		h := w.Header()
 		h.Set("RateLimit-Limit", strconv.Itoa(d.limit))
 		h.Set("RateLimit-Remaining", strconv.Itoa(d.remaining))

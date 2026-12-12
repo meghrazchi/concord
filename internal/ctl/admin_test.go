@@ -29,6 +29,17 @@ type fakeAdmin struct {
 	method string
 	orgID  string
 	code   corev1.SuspensionCode
+	domain string
+	ready  bool
+}
+
+func (f *fakeAdmin) SetDomainTrackingCertificate(_ context.Context, r *connect.Request[corev1.SetDomainTrackingCertificateRequest]) (*connect.Response[corev1.SetDomainTrackingCertificateResponse], error) {
+	f.note("tracking-certificate", "", r.Header())
+	f.domain, f.ready = r.Msg.GetDomain(), r.Msg.GetReady()
+	if f.err != nil {
+		return nil, f.err
+	}
+	return connect.NewResponse(&corev1.SetDomainTrackingCertificateResponse{Domain: &corev1.Domain{Name: r.Msg.GetDomain(), TrackingCertificateReady: r.Msg.GetReady()}}), nil
 }
 
 func (f *fakeAdmin) note(method, org string, h http.Header) {
@@ -154,4 +165,46 @@ func TestAdminOrgUsageErrors(t *testing.T) {
 	}
 	code, _, _ := runAdmin(t, good, "org", "resume", "-h")
 	assert.Equal(t, ctl.ExitOK, code)
+}
+
+func TestAdminTrackingCertificate(t *testing.T) {
+	t.Parallel()
+	core := &fakeAdmin{}
+	env := map[string]string{"CONCORD_CORE_URL": adminServer(t, core), "CONCORD_ADMIN_TOKEN": adminToken}
+
+	code, out, errOut := runAdmin(t, env, "domain", "tracking-certificate", "--ready", "Acme.com")
+	require.Equal(t, ctl.ExitOK, code, errOut)
+	assert.Equal(t, "acme.com: tracking certificate ready=true\n", out)
+	assert.Equal(t, "acme.com", core.domain)
+	assert.True(t, core.ready)
+	assert.Equal(t, "Bearer "+adminToken, core.auth)
+
+	code, out, _ = runAdmin(t, env, "domain", "tracking-certificate", "--ready=false", "acme.com")
+	require.Equal(t, ctl.ExitOK, code)
+	assert.Contains(t, out, "ready=false")
+}
+
+func TestAdminTrackingCertificateFailures(t *testing.T) {
+	t.Parallel()
+	core := &fakeAdmin{err: connect.NewError(connect.CodeNotFound, assert.AnError)}
+	env := map[string]string{"CONCORD_CORE_URL": adminServer(t, core), "CONCORD_ADMIN_TOKEN": adminToken}
+
+	code, _, errOut := runAdmin(t, env, "domain", "tracking-certificate", "acme.com")
+	assert.Equal(t, ctl.ExitError, code)
+	assert.Contains(t, errOut, "not_found")
+	assert.NotContains(t, errOut, adminToken)
+
+	code, _, errOut = runAdmin(t, env, "domain", "tracking-certificate")
+	assert.Equal(t, ctl.ExitUsage, code)
+	assert.Contains(t, errOut, "exactly one domain")
+
+	code, _, _ = runAdmin(t, env, "domain", "tracking-certificate", "--bogus", "acme.com")
+	assert.Equal(t, ctl.ExitUsage, code)
+
+	code, _, _ = runAdmin(t, env, "domain", "tracking-certificate", "-h")
+	assert.Equal(t, ctl.ExitOK, code)
+
+	code, _, errOut = runAdmin(t, map[string]string{"CONCORD_CORE_URL": env["CONCORD_CORE_URL"]}, "domain", "tracking-certificate", "acme.com")
+	assert.Equal(t, ctl.ExitUsage, code)
+	assert.Contains(t, errOut, "CONCORD_ADMIN_TOKEN")
 }

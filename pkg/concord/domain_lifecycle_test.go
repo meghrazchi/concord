@@ -72,3 +72,30 @@ func TestDeleteDomainInUseIsErrDomainInUse(t *testing.T) {
 	require.ErrorIs(t, err, ErrDomainInUse)
 	assert.Empty(t, sleeps.d, "a conflict is not retried")
 }
+
+func TestSetDomainTracking(t *testing.T) {
+	t.Parallel()
+	for _, enabled := range []bool{true, false} {
+		var gotBody map[string]any
+		client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodPatch, r.Method)
+			assert.Equal(t, "/v1/domains/dom_1", r.URL.Path)
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+			writeJSON(w, http.StatusOK, map[string]any{
+				"id": "dom_1", "name": "acme.example", "status": "active",
+				"tracking_enabled": enabled, "tracking_certificate_ready": true,
+			})
+		}))
+		got, err := client.SetDomainTracking(t.Context(), "dom_1", enabled)
+		require.NoError(t, err)
+		assert.Equal(t, enabled, got.TrackingEnabled)
+		assert.True(t, got.TrackingCertificateReady)
+		assert.Equal(t, map[string]any{"tracking_enabled": enabled}, gotBody, "false is sent, not omitted")
+	}
+
+	client, _ := newClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("no request is made without an id")
+	}))
+	_, err := client.SetDomainTracking(t.Context(), "", true)
+	require.Error(t, err)
+}

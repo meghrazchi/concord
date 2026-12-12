@@ -31,11 +31,11 @@ func (q *Queries) CountMessages(ctx context.Context, arg CountMessagesParams) (i
 const createMessage = `-- name: CreateMessage :exec
 INSERT INTO messages (
     id, org_id, domain_id, credential_id, stream, source, idempotency_key, from_address,
-    subject_sha256, tags, size_bytes, blob_key, created_at)
+    subject_sha256, tags, size_bytes, blob_key, tracking, created_at)
 VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11, $12,
-    $13)
+    $13, $14)
 `
 
 type CreateMessageParams struct {
@@ -51,6 +51,7 @@ type CreateMessageParams struct {
 	Tags           []string
 	SizeBytes      int64
 	BlobKey        *string
+	Tracking       *bool
 	CreatedAt      time.Time
 }
 
@@ -68,6 +69,7 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) er
 		arg.Tags,
 		arg.SizeBytes,
 		arg.BlobKey,
+		arg.Tracking,
 		arg.CreatedAt,
 	)
 	return err
@@ -75,7 +77,7 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) er
 
 const getMessage = `-- name: GetMessage :one
 SELECT id, org_id, domain_id, credential_id, stream, source, idempotency_key, from_address,
-       subject_sha256, tags, size_bytes, blob_key, created_at, body_purged_at
+       subject_sha256, tags, size_bytes, blob_key, created_at, body_purged_at, tracking
 FROM messages
 WHERE org_id = $1 AND id = $2
 `
@@ -100,6 +102,7 @@ type GetMessageRow struct {
 	BlobKey        *string
 	CreatedAt      time.Time
 	BodyPurgedAt   *time.Time
+	Tracking       *bool
 }
 
 func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMessageRow, error) {
@@ -120,6 +123,7 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (GetMess
 		&i.BlobKey,
 		&i.CreatedAt,
 		&i.BodyPurgedAt,
+		&i.Tracking,
 	)
 	return i, err
 }

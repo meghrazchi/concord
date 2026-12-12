@@ -173,6 +173,35 @@ func (s *view) SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.Doma
 	return d, nil
 }
 
+// SetTrackingEnabled implements ports.DomainStore.
+func (s *view) SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id model.DomainID, enabled bool) (model.Domain, error) {
+	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) { d.TrackingEnabled = enabled })
+}
+
+// SetTrackingCertificateReady implements ports.DomainStore.
+func (s *view) SetTrackingCertificateReady(ctx context.Context, orgID model.OrgID, id model.DomainID, ready bool) (model.Domain, error) {
+	return s.updateDomain(ctx, orgID, id, func(d *model.Domain) { d.TrackingCertificateReady = ready })
+}
+
+// updateDomain applies change to one domain of the tenant.
+func (s *view) updateDomain(ctx context.Context, orgID model.OrgID, id model.DomainID, change func(*model.Domain)) (model.Domain, error) {
+	if err := s.live(ctx); err != nil {
+		return model.Domain{}, err
+	}
+	if err := s.scope(orgID); err != nil {
+		return model.Domain{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, err := s.domain(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	change(&d)
+	s.domains[id] = d
+	return d, nil
+}
+
 func cloneChecks(in []model.DNSCheck) []model.DNSCheck {
 	out := slices.Clone(in)
 	for i := range out {

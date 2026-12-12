@@ -57,6 +57,14 @@ type Domain struct {
 	// DKIMMode is where the domain's DKIM records are published (the empty
 	// value reads as direct, see DKIMMode.Effective).
 	DKIMMode DKIMMode
+	// TrackingEnabled is whether the customer turned click and open tracking
+	// on for the domain (off by default). It can only be turned on once
+	// links.<domain> is verified and TrackingCertificateReady is set.
+	TrackingEnabled bool
+	// TrackingCertificateReady is whether a certificate for links.<domain>
+	// is installed. Platform staff set it (concordctl) until per-domain
+	// certificate automation exists; a customer cannot.
+	TrackingCertificateReady bool
 	// CreatedAt is the creation time.
 	CreatedAt time.Time
 	// VerifiedAt is when the domain first became active (zero before).
@@ -113,6 +121,10 @@ const (
 	// DNSClientConfig is the autoconfig and autodiscover CNAMEs and the SRV
 	// discovery records of an inbox domain (docs/DNS.md "Mail-client autoconfig").
 	DNSClientConfig DNSRecordPurpose = "client_config"
+	// DNSTracking is the links.<domain> CNAME to the platform's tracking
+	// host, which serves click and open tracking (docs/DNS.md "Click and
+	// open tracking").
+	DNSTracking DNSRecordPurpose = "tracking"
 )
 
 // DNSRecordType is a DNS resource record type.

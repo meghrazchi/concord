@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package concord.core.v1;
 
+import "concord/core/v1/domain.proto";
 import "concord/core/v1/organization.proto";
 
 // AdminService is the platform staff surface (ADR-026). Only the admin
@@ -23,6 +24,31 @@ service AdminService {
   // RestoreOrganization cancels a pending deletion. Errors: NOT_FOUND;
   // ALREADY_EXISTS (CONFLICT) once the 30-day grace period has ended.
   rpc RestoreOrganization(RestoreOrganizationRequest) returns (RestoreOrganizationResponse) {}
+  // SetDomainTrackingCertificate records whether a certificate for the
+  // domain's tracking host (links.<domain>) is installed. Until per-domain
+  // certificate automation exists, staff install the certificate and call
+  // this; customers cannot turn tracking on without it. Marking it not
+  // ready does not turn tracking off (delivery stops rewriting links at
+  // once, because tracking needs both). The call is audited in the domain's
+  // organization. Errors: NOT_FOUND for an unknown domain; INVALID_ARGUMENT
+  // for a malformed name.
+  rpc SetDomainTrackingCertificate(SetDomainTrackingCertificateRequest) returns (SetDomainTrackingCertificateResponse) {}
+}
+
+// SetDomainTrackingCertificateRequest names the domain and the state.
+message SetDomainTrackingCertificateRequest {
+  // The domain name in lower-case A-label form, for example "acme.com".
+  string domain = 1;
+  // Whether the certificate for links.<domain> is installed.
+  bool ready = 2;
+  // Adapter request ID for the audit log (optional).
+  string request_id = 3;
+}
+
+// SetDomainTrackingCertificateResponse returns the domain.
+message SetDomainTrackingCertificateResponse {
+  // The domain after the change.
+  Domain domain = 1;
 }
 
 // SuspensionCode says why staff suspend an organization.

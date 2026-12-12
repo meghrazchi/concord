@@ -9,6 +9,9 @@
 {{- range .Values.edge.hosts.mtaSTS }}
 {{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
 {{- end }}
+{{- range .Values.edge.hosts.tracking }}
+{{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
+{{- end }}
 {{- range .Values.edge.hosts.clientConfig }}
 {{- $rules = append $rules (dict "host" . "paths" (list "/")) }}
 {{- end }}

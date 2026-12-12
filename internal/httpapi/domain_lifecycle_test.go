@@ -83,6 +83,40 @@ func TestUpdateDomainSwitchesTheDKIMMode(t *testing.T) {
 	assert.Equal(t, calls, core.callCount(), "invalid requests never reach the core")
 }
 
+func TestUpdateDomainSwitchesTracking(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	for _, enabled := range []bool{true, false} {
+		body := `{"tracking_enabled":false}`
+		if enabled {
+			body = `{"tracking_enabled":true}`
+		}
+		recorder := do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1", body: body})
+		require.Equal(t, 200, recorder.Code, recorder.Body.String())
+		req := core.last().msg.(*corev1.UpdateDomainRequest)
+		require.NotNil(t, req.TrackingEnabled, "false is sent, not dropped")
+		assert.Equal(t, enabled, req.GetTrackingEnabled())
+		assert.Nil(t, req.Paused, "only tracking is sent")
+		got := decode(t, recorder)
+		assert.Equal(t, false, got["tracking_enabled"], "the domain carries its tracking state")
+		assert.Equal(t, false, got["tracking_certificate_ready"])
+	}
+
+	calls := core.callCount()
+	recorder := do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1", body: `{"tracking_enabled":"yes"}`})
+	assert.Equal(t, 400, recorder.Code)
+	assert.Equal(t, calls, core.callCount(), "invalid requests never reach the core")
+}
+
+func TestTrackingNotReadyIsA422WithTheReason(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	core.setFail(reason.NewError(reason.TrackingNotReady, "publish the CNAME", nil))
+	recorder := do(t, api, reqSpec{method: "PATCH", path: "/v1/domains/dom_1", body: `{"tracking_enabled":true}`})
+	require.Equal(t, 422, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "TRACKING_NOT_READY", decode(t, recorder)["reason"])
+}
+
 func TestDeleteDomainEndpoint(t *testing.T) {
 	t.Parallel()
 	api, core := newAPI(t, nil)
@@ -107,4 +141,20 @@ func TestDeleteDomainInUseIsA409WithTheReason(t *testing.T) {
 	body := decode(t, recorder)
 	assert.Equal(t, "DOMAIN_IN_USE", body["reason"])
 	assert.Contains(t, body["detail"], "Delete them first")
+}
+
+func TestSendCarriesTheTrackingChoice(t *testing.T) {
+	t.Parallel()
+	api, core := newAPI(t, nil)
+	headers := map[string]string{"Idempotency-Key": "k-1"}
+	base := `{"from":"a@example.com","to":["ok@example.org"],"subject":"hi","text":"t"`
+
+	for body, want := range map[string]*bool{base + `}`: nil, base + `,"tracking":true}`: new(true), base + `,"tracking":false}`: new(false)} {
+		recorder := do(t, api, reqSpec{method: "POST", path: "/v1/send/transactional", headers: headers, body: body})
+		require.Equal(t, 202, recorder.Code, recorder.Body.String())
+		assert.Equal(t, want, core.last().msg.(*corev1.SendMessageRequest).Tracking, body)
+	}
+
+	recorder := do(t, api, reqSpec{method: "POST", path: "/v1/send/transactional", headers: headers, body: base + `,"tracking":"yes"}`})
+	assert.Equal(t, 400, recorder.Code)
 }

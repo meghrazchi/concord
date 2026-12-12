@@ -50,6 +50,10 @@ type SendRequest struct {
 	IdempotencyKey string
 	// Stream is the stream; StreamAll means transactional.
 	Stream model.Stream
+	// Tracking is the sender's choice of click and open tracking: nil
+	// follows the stream, true asks for it (refused when the sending domain
+	// has not turned tracking on), false switches it off.
+	Tracking *bool
 }
 
 // fixedHeaders is the allow-list of named headers, by lower-case name, with
@@ -81,6 +85,7 @@ type composed struct {
 	headers    []Header
 	tags       []string
 	stream     model.Stream
+	tracking   *bool
 }
 
 func (c *composed) header(canonical string) string {
@@ -299,6 +304,6 @@ func compose(req *SendRequest) (*composed, error) {
 	}
 	return &composed{
 		fromName: fromName, from: from, recipients: rcpts, subject: req.Subject,
-		text: req.Text, html: req.HTML, headers: headers, tags: tags, stream: stream,
+		text: req.Text, html: req.HTML, headers: headers, tags: tags, stream: stream, tracking: req.Tracking,
 	}, nil
 }

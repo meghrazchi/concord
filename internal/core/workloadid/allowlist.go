@@ -14,8 +14,8 @@ type Workload string
 const (
 	// API is concord-api: the REST API, the console and /v1/tools.
 	API Workload = "concord-api"
-	// APIEdge is the edge role of concord-api: unsubscribe, MTA-STS and mail
-	// client configuration routes.
+	// APIEdge is the edge role of concord-api: unsubscribe, MTA-STS, mail
+	// client configuration and click and open tracking routes.
 	APIEdge Workload = "concord-api-edge"
 	// MCP is concord-mcp: the agent tool server.
 	MCP Workload = "concord-mcp"
@@ -50,9 +50,10 @@ var OutsideMesh = []Workload{Operator}
 // credentials, which still apply to every call that passes.
 var allowList = map[string][]Workload{
 	// AdminService
-	corev1connect.AdminServiceSuspendOrganizationProcedure: {Operator},
-	corev1connect.AdminServiceResumeOrganizationProcedure:  {Operator},
-	corev1connect.AdminServiceRestoreOrganizationProcedure: {Operator},
+	corev1connect.AdminServiceSuspendOrganizationProcedure:          {Operator},
+	corev1connect.AdminServiceResumeOrganizationProcedure:           {Operator},
+	corev1connect.AdminServiceRestoreOrganizationProcedure:          {Operator},
+	corev1connect.AdminServiceSetDomainTrackingCertificateProcedure: {Operator},
 
 	// AuditService
 	corev1connect.AuditServiceRecordEventProcedure: {API, MCP},
@@ -93,6 +94,8 @@ var allowList = map[string][]Workload{
 	corev1connect.EdgeServiceUnsubscribeProcedure:           {APIEdge},
 	corev1connect.EdgeServiceGetMTASTSPolicyProcedure:       {APIEdge},
 	corev1connect.EdgeServiceGetMailClientConfigProcedure:   {APIEdge},
+	corev1connect.EdgeServiceRecordClickProcedure:           {APIEdge},
+	corev1connect.EdgeServiceRecordOpenProcedure:            {APIEdge},
 
 	// FeedbackService
 	corev1connect.FeedbackServiceGetDMARCSummaryProcedure:     {API, MCP},

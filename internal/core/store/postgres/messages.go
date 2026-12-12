@@ -72,7 +72,7 @@ func messageParams(orgID model.OrgID, message *model.Message) (storedb.CreateMes
 		ID: id, OrgID: org, DomainID: domain, CredentialID: cred, Stream: string(message.Stream),
 		Source: nullString(string(message.Source)), IdempotencyKey: nullString(message.IdempotencyKey), FromAddress: message.From,
 		SubjectSha256: message.SubjectSHA256, Tags: tags, SizeBytes: message.SizeBytes, BlobKey: nullString(message.BlobKey),
-		CreatedAt: message.CreatedAt,
+		Tracking: message.Tracking, CreatedAt: message.CreatedAt,
 	}, rcpts, nil
 }
 
@@ -153,7 +153,7 @@ func (v *view) GetMessage(ctx context.Context, orgID model.OrgID, id model.Messa
 		Stream: model.Stream(row.Stream), Source: model.MessageSource(derefString(row.Source)),
 		IdempotencyKey: derefString(row.IdempotencyKey), From: row.FromAddress, SubjectSHA256: row.SubjectSha256,
 		SizeBytes: row.SizeBytes, BlobKey: derefString(row.BlobKey), CreatedAt: utc(row.CreatedAt),
-		BodyPurgedAt: optionalTime(row.BodyPurgedAt),
+		BodyPurgedAt: optionalTime(row.BodyPurgedAt), Tracking: row.Tracking,
 	}
 	if len(row.Tags) > 0 {
 		message.Tags = row.Tags

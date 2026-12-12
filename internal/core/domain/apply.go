@@ -150,7 +150,7 @@ type ZoneDiff struct {
 }
 
 // Applied purposes. MX, MTA-STS, TLS-RPT and the mail-client records change how the customer
-// receives mail and are never published automatically.
+// receives mail, and the tracking host decides where its links point; none is published automatically.
 func applied(p model.DNSRecordPurpose) bool {
 	switch p {
 	case model.DNSOwnership, model.DNSSPF, model.DNSDKIM, model.DNSReturnPath, model.DNSDMARC:
@@ -253,7 +253,7 @@ func (s *Service) diffRecord(ctx context.Context, rec model.DNSRecord, existing 
 	}
 	if !applied(rec.Purpose) {
 		change.Action, change.Reason = model.DNSApplySkip, ReasonOptional
-		change.Detail = "Optional record for receiving mail through Concord; it is never published automatically. Add it yourself if you need it."
+		change.Detail = "Optional record (receiving mail through Concord, or click and open tracking); it is never published automatically. Add it yourself if you need it."
 		return change, nil, nil
 	}
 	if rec.Type == model.DNSTypeTXT {

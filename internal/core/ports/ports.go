@@ -198,6 +198,14 @@ type DomainStore interface {
 	// returns the domain. Errors: ErrNotFound; ErrInvalid for an unknown
 	// mode.
 	SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.DomainID, mode model.DKIMMode) (model.Domain, error)
+	// SetTrackingEnabled turns click and open tracking on or off for the
+	// domain and returns it. It does not check the preconditions of turning
+	// it on (the domain service does). Errors: ErrNotFound.
+	SetTrackingEnabled(ctx context.Context, orgID model.OrgID, id model.DomainID, enabled bool) (model.Domain, error)
+	// SetTrackingCertificateReady records whether a certificate for the
+	// domain's tracking host is installed and returns the domain. It serves
+	// platform staff. Errors: ErrNotFound.
+	SetTrackingCertificateReady(ctx context.Context, orgID model.OrgID, id model.DomainID, ready bool) (model.Domain, error)
 	// PutDNSChecks replaces the stored check results of a domain. Errors:
 	// ErrNotFound.
 	PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID, checks []model.DNSCheck) error

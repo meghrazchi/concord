@@ -102,10 +102,16 @@ Not yet built: the `degraded_dns → paused` step after 72 h, the `concord_domai
 | MX (inbox only) | `acme.com` | MX | `10 mx1.concord.example`, `20 mx2.concord.example`, `50 mx-dr.concord.example` | inbox |
 | MTA-STS | `_mta-sts.acme.com` + `mta-sts.acme.com` | TXT + CNAME | `v=STSv1; id=<policy id>` / `mta-sts.concord.example` (the edge, see [MTA-STS](#mta-sts-as-built)) | inbox (recommended) |
 | TLS-RPT | `_smtp._tls.acme.com` | TXT | `v=TLSRPTv1; rua=mailto:tlsrpt+<token>@dmarc.concord.example` | recommended |
-| Tracking | `links.acme.com` | CNAME | `track.concord.example` (auto ACME TLS) | optional |
+| Tracking | `links.acme.com` | CNAME | `track.concord.example` (`CONCORD_DNS_TRACKING_HOST`, see [Click and open tracking](#click-and-open-tracking-as-built)) | optional |
 | Client autoconfig | `autoconfig.acme.com`, `autodiscover.acme.com` | CNAME | `autoconfig.concord.example` (Thunderbird and Outlook set themselves up, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
 | Client discovery | `_imaps._tcp`, `_pop3s._tcp`, `_submissions._tcp`, `_submission._tcp`, `_imap._tcp`, `_pop3._tcp`, `_autodiscover._tcp` | SRV | `0 1 993 imap.concord.example`, `0 1 995 pop.concord.example`, `0 1 465 smtp.concord.example`, `0 1 587 smtp.concord.example`, `0 0 0 .`, `0 0 0 .`, `0 1 443 autoconfig.concord.example` (RFC 6186 / 8314, [below](#mail-client-autoconfig-as-built)) | inbox (recommended) |
 | BIMI | `default._bimi.acme.com` | TXT | `v=BIMI1; l=…; a=…` (requires DMARC enforcement) | optional |
+
+### Click and open tracking (as built)
+
+On a platform with `CONCORD_DNS_TRACKING_HOST` and `CONCORD_TRACKING_SECRETS` set, the DNS plan of every domain gains one optional CNAME, `links.<domain>` to that host (the DNS-only `track.<zone>` record in `deploy/dns`). It is never required for activation, a failing check of it never degrades the domain, and, like MX, it is never published automatically by a provider apply: it decides where the domain's links point, so the customer publishes it. A platform without those variables has no such record.
+
+The record only matters when the customer turns tracking on (`PATCH /v1/domains/{id}`, `tracking_enabled`). That needs the CNAME to have verified and the certificate of `links.<domain>` to be installed on the edge, which staff record with `concordctl admin domain tracking-certificate` ([DELIVERABILITY.md §4.10](./DELIVERABILITY.md#410-click-and-open-tracking-opt-in), [OPERATIONS.md](./OPERATIONS.md#edge-certificates)); issuing it per customer domain is still manual (cert-manager through `edge.hosts.tracking`), and automating that is the remaining precondition. Turn tracking off before removing the CNAME: links in mail already sent stop working without it.
 
 ### Mail-client autoconfig (as built)
 

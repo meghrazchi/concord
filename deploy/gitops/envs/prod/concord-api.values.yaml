@@ -7,6 +7,10 @@ image:
 
 edge:
   hosts:
+    # links.<domain> of each customer domain that turned on click and open
+    # tracking, added by pull request after its CNAME is verified and before
+    # the certificate is marked ready (docs/OPERATIONS.md "Edge certificates").
+    tracking: []
     # One mta-sts.<domain> per customer domain that publishes MTA-STS
     # through Concord, added by pull request after its CNAME is verified
     # (docs/OPERATIONS.md "Edge certificates").

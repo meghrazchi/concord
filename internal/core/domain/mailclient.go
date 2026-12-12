@@ -155,6 +155,9 @@ func (s *Service) planFor(ctx context.Context, domain model.Domain, keys []model
 	if enabled {
 		plan = append(plan, s.cfg.clientConfigRecords(domain)...)
 	}
+	if s.cfg.TrackingEnabled() {
+		plan = append(plan, s.cfg.trackingRecord(domain))
+	}
 	return plan, nil
 }
 

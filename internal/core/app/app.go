@@ -286,6 +286,20 @@ type Config struct {
 	// host (CONCORD_UNSUBSCRIBE_BASE_URL, for example
 	// https://unsub.concord.example; https required when CONCORD_ENV=prod).
 	UnsubscribeBaseURL string `env:"UNSUBSCRIBE_BASE_URL"`
+	// TrackingSecrets is the keyring of the click and open tracking tokens
+	// (CONCORD_TRACKING_SECRETS, comma-separated, each at least 32 bytes,
+	// the sealing secret first). With CONCORD_DNS_TRACKING_HOST it turns
+	// tracking on for the platform: domains can opt in, and the core rewrites
+	// the HTML of tracked messages at delivery. Empty offers no tracking.
+	TrackingSecrets string `env:"TRACKING_SECRETS"`
+	// TrackingTokenTTL is how long the links and pixels of a message work
+	// (CONCORD_TRACKING_TOKEN_TTL); 0 uses the default (8760h, one year).
+	TrackingTokenTTL time.Duration `env:"TRACKING_TOKEN_TTL"`
+	// DNSTrackingHost is the target of the optional links.<domain> CNAME
+	// (CONCORD_DNS_TRACKING_HOST, for example track.concord.example), the
+	// edge host that serves /c/{token} and /o/{token}. Empty offers no
+	// tracking.
+	DNSTrackingHost string `env:"DNS_TRACKING_HOST"`
 	// MTASTSEnforceAfter is how long after verification a domain's MTA-STS
 	// policy stays in mode testing (CONCORD_MTA_STS_ENFORCE_AFTER); 0 uses
 	// the default (336h).
@@ -877,6 +891,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateDNSProviders()...)
 	errs = append(errs, c.validateDKIMZone()...)
 	errs = append(errs, c.validateEdge()...)
+	errs = append(errs, c.validateTracking()...)
 	errs = append(errs, c.validateReputation()...)
 	errs = append(errs, c.validateContent()...)
 	errs = append(errs, c.validateOAuth()...)

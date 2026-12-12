@@ -489,6 +489,7 @@ components:
         - DNS_RECORD_PURPOSE_MTA_STS
         - DNS_RECORD_PURPOSE_TLS_RPT
         - DNS_RECORD_PURPOSE_CLIENT_CONFIG
+        - DNS_RECORD_PURPOSE_TRACKING
       description: DNSRecordPurpose says why a record is required.
     concord.core.v1.DNSRecordType:
       type: string
@@ -543,6 +544,17 @@ components:
           title: dkim_mode
           description: Where the domain's DKIM key records are published.
           $ref: '#/components/schemas/concord.core.v1.DKIMMode'
+        trackingEnabled:
+          type: boolean
+          title: tracking_enabled
+          description: Whether click and open tracking is on for the domain (off by
+            default).
+        trackingCertificateReady:
+          type: boolean
+          title: tracking_certificate_ready
+          description: |-
+            Whether a certificate for links.<domain> is installed. Platform staff
+             set it; tracking cannot be turned on without it.
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.
@@ -721,6 +733,17 @@ components:
              once: DKIM_MODE_DELEGATED needs the platform's _dk zone (otherwise
              INVALID_ARGUMENT) and replaces each DKIM TXT record of the plan with a
              CNAME; DKIM_MODE_DIRECT does the reverse. Unset leaves it.
+        trackingEnabled:
+          type:
+            - boolean
+            - "null"
+          title: tracking_enabled
+          description: |-
+            Turns click and open tracking on (true) or off (false); unset leaves it.
+             Turning it on needs the links.<domain> CNAME verified and the
+             certificate installed (otherwise FAILED_PRECONDITION with reason
+             TRACKING_HOST_NOT_VERIFIED or TRACKING_CERTIFICATE_NOT_READY) and a
+             platform that offers tracking (INVALID_ARGUMENT otherwise).
       title: UpdateDomainRequest
       additionalProperties: false
       description: UpdateDomainRequest changes a domain.

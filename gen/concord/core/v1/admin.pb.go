@@ -86,6 +86,116 @@ func (SuspensionCode) EnumDescriptor() ([]byte, []int) {
 	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{0}
 }
 
+// SetDomainTrackingCertificateRequest names the domain and the state.
+type SetDomainTrackingCertificateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The domain name in lower-case A-label form, for example "acme.com".
+	Domain string `protobuf:"bytes,1,opt,name=domain,proto3" json:"domain,omitempty"`
+	// Whether the certificate for links.<domain> is installed.
+	Ready bool `protobuf:"varint,2,opt,name=ready,proto3" json:"ready,omitempty"`
+	// Adapter request ID for the audit log (optional).
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetDomainTrackingCertificateRequest) Reset() {
+	*x = SetDomainTrackingCertificateRequest{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetDomainTrackingCertificateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetDomainTrackingCertificateRequest) ProtoMessage() {}
+
+func (x *SetDomainTrackingCertificateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetDomainTrackingCertificateRequest.ProtoReflect.Descriptor instead.
+func (*SetDomainTrackingCertificateRequest) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *SetDomainTrackingCertificateRequest) GetDomain() string {
+	if x != nil {
+		return x.Domain
+	}
+	return ""
+}
+
+func (x *SetDomainTrackingCertificateRequest) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *SetDomainTrackingCertificateRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// SetDomainTrackingCertificateResponse returns the domain.
+type SetDomainTrackingCertificateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The domain after the change.
+	Domain        *Domain `protobuf:"bytes,1,opt,name=domain,proto3" json:"domain,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetDomainTrackingCertificateResponse) Reset() {
+	*x = SetDomainTrackingCertificateResponse{}
+	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetDomainTrackingCertificateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetDomainTrackingCertificateResponse) ProtoMessage() {}
+
+func (x *SetDomainTrackingCertificateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetDomainTrackingCertificateResponse.ProtoReflect.Descriptor instead.
+func (*SetDomainTrackingCertificateResponse) Descriptor() ([]byte, []int) {
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *SetDomainTrackingCertificateResponse) GetDomain() *Domain {
+	if x != nil {
+		return x.Domain
+	}
+	return nil
+}
+
 // SuspendOrganizationRequest names the organization and the reason.
 type SuspendOrganizationRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -101,7 +211,7 @@ type SuspendOrganizationRequest struct {
 
 func (x *SuspendOrganizationRequest) Reset() {
 	*x = SuspendOrganizationRequest{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -113,7 +223,7 @@ func (x *SuspendOrganizationRequest) String() string {
 func (*SuspendOrganizationRequest) ProtoMessage() {}
 
 func (x *SuspendOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[0]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -126,7 +236,7 @@ func (x *SuspendOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*SuspendOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{0}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *SuspendOrganizationRequest) GetOrgId() string {
@@ -161,7 +271,7 @@ type SuspendOrganizationResponse struct {
 
 func (x *SuspendOrganizationResponse) Reset() {
 	*x = SuspendOrganizationResponse{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -173,7 +283,7 @@ func (x *SuspendOrganizationResponse) String() string {
 func (*SuspendOrganizationResponse) ProtoMessage() {}
 
 func (x *SuspendOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[1]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -186,7 +296,7 @@ func (x *SuspendOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*SuspendOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{1}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SuspendOrganizationResponse) GetOrganization() *Organization {
@@ -209,7 +319,7 @@ type ResumeOrganizationRequest struct {
 
 func (x *ResumeOrganizationRequest) Reset() {
 	*x = ResumeOrganizationRequest{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -221,7 +331,7 @@ func (x *ResumeOrganizationRequest) String() string {
 func (*ResumeOrganizationRequest) ProtoMessage() {}
 
 func (x *ResumeOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[2]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -234,7 +344,7 @@ func (x *ResumeOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*ResumeOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{2}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ResumeOrganizationRequest) GetOrgId() string {
@@ -262,7 +372,7 @@ type ResumeOrganizationResponse struct {
 
 func (x *ResumeOrganizationResponse) Reset() {
 	*x = ResumeOrganizationResponse{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -274,7 +384,7 @@ func (x *ResumeOrganizationResponse) String() string {
 func (*ResumeOrganizationResponse) ProtoMessage() {}
 
 func (x *ResumeOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[3]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -287,7 +397,7 @@ func (x *ResumeOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*ResumeOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{3}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ResumeOrganizationResponse) GetOrganization() *Organization {
@@ -310,7 +420,7 @@ type RestoreOrganizationRequest struct {
 
 func (x *RestoreOrganizationRequest) Reset() {
 	*x = RestoreOrganizationRequest{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -322,7 +432,7 @@ func (x *RestoreOrganizationRequest) String() string {
 func (*RestoreOrganizationRequest) ProtoMessage() {}
 
 func (x *RestoreOrganizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[4]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -335,7 +445,7 @@ func (x *RestoreOrganizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreOrganizationRequest.ProtoReflect.Descriptor instead.
 func (*RestoreOrganizationRequest) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{4}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RestoreOrganizationRequest) GetOrgId() string {
@@ -363,7 +473,7 @@ type RestoreOrganizationResponse struct {
 
 func (x *RestoreOrganizationResponse) Reset() {
 	*x = RestoreOrganizationResponse{}
-	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -375,7 +485,7 @@ func (x *RestoreOrganizationResponse) String() string {
 func (*RestoreOrganizationResponse) ProtoMessage() {}
 
 func (x *RestoreOrganizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_concord_core_v1_admin_proto_msgTypes[5]
+	mi := &file_concord_core_v1_admin_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -388,7 +498,7 @@ func (x *RestoreOrganizationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreOrganizationResponse.ProtoReflect.Descriptor instead.
 func (*RestoreOrganizationResponse) Descriptor() ([]byte, []int) {
-	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{5}
+	return file_concord_core_v1_admin_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RestoreOrganizationResponse) GetOrganization() *Organization {
@@ -402,7 +512,14 @@ var File_concord_core_v1_admin_proto protoreflect.FileDescriptor
 
 const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\n" +
-	"\x1bconcord/core/v1/admin.proto\x12\x0fconcord.core.v1\x1a\"concord/core/v1/organization.proto\"\x87\x01\n" +
+	"\x1bconcord/core/v1/admin.proto\x12\x0fconcord.core.v1\x1a\x1cconcord/core/v1/domain.proto\x1a\"concord/core/v1/organization.proto\"r\n" +
+	"#SetDomainTrackingCertificateRequest\x12\x16\n" +
+	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x14\n" +
+	"\x05ready\x18\x02 \x01(\bR\x05ready\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"W\n" +
+	"$SetDomainTrackingCertificateResponse\x12/\n" +
+	"\x06domain\x18\x01 \x01(\v2\x17.concord.core.v1.DomainR\x06domain\"\x87\x01\n" +
 	"\x1aSuspendOrganizationRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x123\n" +
 	"\x04code\x18\x02 \x01(\x0e2\x1f.concord.core.v1.SuspensionCodeR\x04code\x12\x1d\n" +
@@ -428,11 +545,12 @@ const file_concord_core_v1_admin_proto_rawDesc = "" +
 	"\x17SUSPENSION_CODE_PAYMENT\x10\x02\x12\x19\n" +
 	"\x15SUSPENSION_CODE_LEGAL\x10\x03\x12\x1c\n" +
 	"\x18SUSPENSION_CODE_SECURITY\x10\x04\x12$\n" +
-	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\xe7\x02\n" +
+	" SUSPENSION_CODE_CUSTOMER_REQUEST\x10\x052\xf7\x03\n" +
 	"\fAdminService\x12r\n" +
 	"\x13SuspendOrganization\x12+.concord.core.v1.SuspendOrganizationRequest\x1a,.concord.core.v1.SuspendOrganizationResponse\"\x00\x12o\n" +
 	"\x12ResumeOrganization\x12*.concord.core.v1.ResumeOrganizationRequest\x1a+.concord.core.v1.ResumeOrganizationResponse\"\x00\x12r\n" +
-	"\x13RestoreOrganization\x12+.concord.core.v1.RestoreOrganizationRequest\x1a,.concord.core.v1.RestoreOrganizationResponse\"\x00B\xb9\x01\n" +
+	"\x13RestoreOrganization\x12+.concord.core.v1.RestoreOrganizationRequest\x1a,.concord.core.v1.RestoreOrganizationResponse\"\x00\x12\x8d\x01\n" +
+	"\x1cSetDomainTrackingCertificate\x124.concord.core.v1.SetDomainTrackingCertificateRequest\x1a5.concord.core.v1.SetDomainTrackingCertificateResponse\"\x00B\xb9\x01\n" +
 	"\x13com.concord.core.v1B\n" +
 	"AdminProtoP\x01Z8github.com/meghrazchi/concord/gen/concord/core/v1;corev1\xa2\x02\x03CCX\xaa\x02\x0fConcord.Core.V1\xca\x02\x0fConcord\\Core\\V1\xe2\x02\x1bConcord\\Core\\V1\\GPBMetadata\xea\x02\x11Concord::Core::V1b\x06proto3"
 
@@ -449,33 +567,39 @@ func file_concord_core_v1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_concord_core_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_concord_core_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_concord_core_v1_admin_proto_goTypes = []any{
-	(SuspensionCode)(0),                 // 0: concord.core.v1.SuspensionCode
-	(*SuspendOrganizationRequest)(nil),  // 1: concord.core.v1.SuspendOrganizationRequest
-	(*SuspendOrganizationResponse)(nil), // 2: concord.core.v1.SuspendOrganizationResponse
-	(*ResumeOrganizationRequest)(nil),   // 3: concord.core.v1.ResumeOrganizationRequest
-	(*ResumeOrganizationResponse)(nil),  // 4: concord.core.v1.ResumeOrganizationResponse
-	(*RestoreOrganizationRequest)(nil),  // 5: concord.core.v1.RestoreOrganizationRequest
-	(*RestoreOrganizationResponse)(nil), // 6: concord.core.v1.RestoreOrganizationResponse
-	(*Organization)(nil),                // 7: concord.core.v1.Organization
+	(SuspensionCode)(0),                          // 0: concord.core.v1.SuspensionCode
+	(*SetDomainTrackingCertificateRequest)(nil),  // 1: concord.core.v1.SetDomainTrackingCertificateRequest
+	(*SetDomainTrackingCertificateResponse)(nil), // 2: concord.core.v1.SetDomainTrackingCertificateResponse
+	(*SuspendOrganizationRequest)(nil),           // 3: concord.core.v1.SuspendOrganizationRequest
+	(*SuspendOrganizationResponse)(nil),          // 4: concord.core.v1.SuspendOrganizationResponse
+	(*ResumeOrganizationRequest)(nil),            // 5: concord.core.v1.ResumeOrganizationRequest
+	(*ResumeOrganizationResponse)(nil),           // 6: concord.core.v1.ResumeOrganizationResponse
+	(*RestoreOrganizationRequest)(nil),           // 7: concord.core.v1.RestoreOrganizationRequest
+	(*RestoreOrganizationResponse)(nil),          // 8: concord.core.v1.RestoreOrganizationResponse
+	(*Domain)(nil),                               // 9: concord.core.v1.Domain
+	(*Organization)(nil),                         // 10: concord.core.v1.Organization
 }
 var file_concord_core_v1_admin_proto_depIdxs = []int32{
-	0, // 0: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
-	7, // 1: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	7, // 2: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	7, // 3: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
-	1, // 4: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
-	3, // 5: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
-	5, // 6: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
-	2, // 7: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
-	4, // 8: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
-	6, // 9: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
-	7, // [7:10] is the sub-list for method output_type
-	4, // [4:7] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	9,  // 0: concord.core.v1.SetDomainTrackingCertificateResponse.domain:type_name -> concord.core.v1.Domain
+	0,  // 1: concord.core.v1.SuspendOrganizationRequest.code:type_name -> concord.core.v1.SuspensionCode
+	10, // 2: concord.core.v1.SuspendOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	10, // 3: concord.core.v1.ResumeOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	10, // 4: concord.core.v1.RestoreOrganizationResponse.organization:type_name -> concord.core.v1.Organization
+	3,  // 5: concord.core.v1.AdminService.SuspendOrganization:input_type -> concord.core.v1.SuspendOrganizationRequest
+	5,  // 6: concord.core.v1.AdminService.ResumeOrganization:input_type -> concord.core.v1.ResumeOrganizationRequest
+	7,  // 7: concord.core.v1.AdminService.RestoreOrganization:input_type -> concord.core.v1.RestoreOrganizationRequest
+	1,  // 8: concord.core.v1.AdminService.SetDomainTrackingCertificate:input_type -> concord.core.v1.SetDomainTrackingCertificateRequest
+	4,  // 9: concord.core.v1.AdminService.SuspendOrganization:output_type -> concord.core.v1.SuspendOrganizationResponse
+	6,  // 10: concord.core.v1.AdminService.ResumeOrganization:output_type -> concord.core.v1.ResumeOrganizationResponse
+	8,  // 11: concord.core.v1.AdminService.RestoreOrganization:output_type -> concord.core.v1.RestoreOrganizationResponse
+	2,  // 12: concord.core.v1.AdminService.SetDomainTrackingCertificate:output_type -> concord.core.v1.SetDomainTrackingCertificateResponse
+	9,  // [9:13] is the sub-list for method output_type
+	5,  // [5:9] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_concord_core_v1_admin_proto_init() }
@@ -483,6 +607,7 @@ func file_concord_core_v1_admin_proto_init() {
 	if File_concord_core_v1_admin_proto != nil {
 		return
 	}
+	file_concord_core_v1_domain_proto_init()
 	file_concord_core_v1_organization_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -490,7 +615,7 @@ func file_concord_core_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_concord_core_v1_admin_proto_rawDesc), len(file_concord_core_v1_admin_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -25,6 +25,11 @@ type SendRequest struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	// Tags label the message for filtering.
 	Tags []string `json:"tags,omitempty"`
+	// Tracking asks for click and open tracking (true; the sending domain
+	// must have turned tracking on, otherwise the call fails with
+	// ErrTrackingNotReady) or switches it off (false). Nil follows the
+	// stream: a message from the transactional endpoint is not tracked.
+	Tracking *bool `json:"tracking,omitempty"`
 }
 
 // LintRequest is a draft to lint (Client.Lint). Recipients are optional.
@@ -148,6 +153,12 @@ type Domain struct {
 	DKIMSelector string     `json:"dkim_selector"`
 	CreatedAt    time.Time  `json:"created_at"`
 	VerifiedAt   *time.Time `json:"verified_at"`
+	// TrackingEnabled is whether click and open tracking is on for the
+	// domain (off by default); see Client.SetDomainTracking.
+	TrackingEnabled bool `json:"tracking_enabled"`
+	// TrackingCertificateReady is whether the certificate of the tracking
+	// host links.<domain> is installed; tracking cannot be turned on before.
+	TrackingCertificateReady bool `json:"tracking_certificate_ready"`
 }
 
 // UnmarshalJSON accepts either a full domain object or a bare domain name

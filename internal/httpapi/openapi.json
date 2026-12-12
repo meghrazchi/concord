@@ -85,8 +85,8 @@
         }
       },
       "patch": {
-        "operationId": "updateDomain", "summary": "Pause or resume sending from a domain, or switch its DKIM mode (dns:write)",
-        "description": "`paused: true` stops sending from the domain and its scheduled DNS checks; the DNS records, DKIM keys, mailboxes and keys stay. `paused: false` resumes: the domain becomes `pending` and is checked at once, so it is `active` again when its records are still published. `dkim_mode` switches where the DKIM keys are published: `delegated` replaces each DKIM TXT record of the DNS plan with a CNAME into Concord's `_dk` zone (`400 INVALID_ARGUMENT` when the platform has none), `direct` goes back to TXT records. Send at least one field. All are idempotent. A domain the platform suspended cannot be changed (`403`).",
+        "operationId": "updateDomain", "summary": "Pause or resume sending from a domain, switch its DKIM mode, or turn click and open tracking on or off (dns:write)",
+        "description": "`paused: true` stops sending from the domain and its scheduled DNS checks; the DNS records, DKIM keys, mailboxes and keys stay. `paused: false` resumes: the domain becomes `pending` and is checked at once, so it is `active` again when its records are still published. `dkim_mode` switches where the DKIM keys are published: `delegated` replaces each DKIM TXT record of the DNS plan with a CNAME into Concord's `_dk` zone (`400 INVALID_ARGUMENT` when the platform has none), `direct` goes back to TXT records. `tracking_enabled: true` turns on click and open tracking for the domain; it needs the optional `links.<domain>` CNAME of the DNS plan verified and the certificate for that host installed (`422 TRACKING_NOT_READY` otherwise), and `false` always works. Send at least one field. All are idempotent. A domain the platform suspended cannot be changed (`403`).",
         "parameters": [{ "$ref": "#/components/parameters/Id" }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateDomainRequest" } } } },
         "responses": {
@@ -706,7 +706,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "TRACKING_NOT_READY", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -725,7 +725,8 @@
           "subject": { "type": "string", "maxLength": 998 },
           "text": { "type": "string" }, "html": { "type": "string" },
           "headers": { "type": "object", "additionalProperties": { "type": "string" } },
-          "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 }
+          "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
+          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." }
         }
       },
       "SendResponse": {
@@ -798,7 +799,8 @@
         "type": "object",
         "properties": {
           "id": { "type": "string" }, "type": { "type": "string" }, "recipient": { "type": "string" },
-          "smtp_code": { "type": ["integer", "null"] }, "detail": { "type": "string" },
+          "smtp_code": { "type": ["integer", "null"] },
+          "detail": { "type": "string", "description": "Context of the event. For `opened` and `clicked` it is `class=human|likely_bot|prefetch` (and ` link=<n>` for a click): a `likely_bot` or `prefetch` open is a machine open, such as Apple Mail Privacy Protection or a link scanner, not proof that a person read the message." },
           "occurred_at": { "type": ["string", "null"], "format": "date-time" }
         }
       },
@@ -817,7 +819,9 @@
           "status": { "type": "string", "enum": ["pending", "active", "degraded_dns", "paused", "suspended"] },
           "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published: `direct` TXT records in your zone, or `delegated` CNAMEs into Concord's `_dk` zone, so a key rotation needs no change in your DNS." },
           "created_at": { "type": ["string", "null"], "format": "date-time" },
-          "verified_at": { "type": ["string", "null"], "format": "date-time" }
+          "verified_at": { "type": ["string", "null"], "format": "date-time" },
+          "tracking_enabled": { "type": "boolean", "description": "Whether click and open tracking is on for the domain. Off by default; see `PATCH /v1/domains/{id}`." },
+          "tracking_certificate_ready": { "type": "boolean", "description": "Whether the certificate of `links.<domain>` is installed. Concord sets it; tracking can be turned on only while it is true." }
         }
       },
       "CreatedDomain": {
@@ -1052,7 +1056,8 @@
         "type": "object", "minProperties": 1, "additionalProperties": false,
         "properties": {
           "paused": { "type": "boolean", "description": "true pauses sending from the domain, false resumes it." },
-          "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published. The DNS plan changes at once; verify again after replacing the records." }
+          "dkim_mode": { "type": "string", "enum": ["direct", "delegated"], "description": "Where the DKIM keys are published. The DNS plan changes at once; verify again after replacing the records." },
+          "tracking_enabled": { "type": "boolean", "description": "true turns click and open tracking on, false turns it off. Turning it on needs the `links.<domain>` CNAME verified and its certificate installed (`422 TRACKING_NOT_READY` otherwise)." }
         }
       },
       "UpdateInboundSettingsRequest": {

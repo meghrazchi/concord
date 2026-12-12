@@ -132,7 +132,7 @@ func (h *messageHandler) SendMessage(ctx context.Context, req *connect.Request[c
 	res, err := h.svc.SendMessage(ctx, &message.SendRequest{
 		From: in.GetFrom(), To: in.GetTo(), Cc: in.GetCc(), Bcc: in.GetBcc(), Subject: in.GetSubject(),
 		Text: in.GetText(), HTML: in.GetHtml(), Headers: headers, Tags: in.GetTags(),
-		IdempotencyKey: in.GetIdempotencyKey(), Stream: stream,
+		IdempotencyKey: in.GetIdempotencyKey(), Stream: stream, Tracking: in.Tracking,
 	})
 	if err != nil {
 		return nil, h.fail(ctx, "SendMessage", err)

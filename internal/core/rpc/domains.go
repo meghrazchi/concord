@@ -83,7 +83,7 @@ func (h *DomainHandler) UpdateDomain(ctx context.Context, req *connect.Request[c
 	if err != nil {
 		return nil, identFail(ctx, h.log, proc, err)
 	}
-	update := domain.Update{Paused: req.Msg.Paused}
+	update := domain.Update{Paused: req.Msg.Paused, Tracking: req.Msg.TrackingEnabled}
 	if req.Msg.DkimMode != nil {
 		mode := modelDKIMMode(req.Msg.GetDkimMode())
 		update.DKIMMode = &mode

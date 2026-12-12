@@ -125,6 +125,7 @@ type intake struct {
 	recipients []recipient
 	subject    string
 	tags       []string
+	tracking   *bool
 	policy     policy.Input // without Content
 	content    func(id model.MessageID, now time.Time) []byte
 }
@@ -161,6 +162,7 @@ type canonicalSend struct {
 	Headers  []Header `json:"headers"`
 	Tags     []string `json:"tags"`
 	Stream   string   `json:"stream"`
+	Tracking *bool    `json:"tracking,omitempty"`
 }
 
 // SendMessage accepts a structured message. It requires the stream's scope
@@ -181,14 +183,14 @@ func (s *Service) SendMessage(ctx context.Context, req *SendRequest) (Result, er
 	hash, err := hashOf(canonicalSend{
 		FromName: draft.fromName, From: draft.from, To: draft.addresses(model.RecipientTo), Cc: draft.addresses(model.RecipientCc),
 		Bcc: draft.addresses(model.RecipientBcc), Subject: draft.subject, Text: draft.text, HTML: draft.html,
-		Headers: draft.headers, Tags: draft.tags, Stream: string(draft.stream),
+		Headers: draft.headers, Tags: draft.tags, Stream: string(draft.stream), Tracking: draft.tracking,
 	})
 	if err != nil {
 		return Result{}, err
 	}
 	in := intake{
 		principal: principal, source: sourceFor(principal, false), stream: draft.stream, key: req.IdempotencyKey, hash: hash,
-		from: draft.from, recipients: draft.recipients, subject: draft.subject, tags: draft.tags,
+		from: draft.from, recipients: draft.recipients, subject: draft.subject, tags: draft.tags, tracking: draft.tracking,
 		policy: policy.Input{
 			Principal: principal, Stream: draft.stream, From: draft.from,
 			ListUnsubscribe: draft.header("List-Unsubscribe"), ListUnsubscribePost: draft.header("List-Unsubscribe-Post"),
@@ -314,6 +316,13 @@ func (s *Service) process(ctx context.Context, in *intake, rec model.Idempotency
 			Message: "no recipient can receive this message; the first was refused with " + string(first.Reason),
 		}
 	}
+	if in.tracking != nil && *in.tracking && !decision.Domain.TrackingEnabled {
+		return Result{}, &model.RejectionError{
+			Reason: reason.TrackingNotReady,
+			Message: "tracking was requested but the sending domain has not turned click and open tracking on; " +
+				"turn it on for the domain (tracking_enabled) or send with tracking false",
+		}
+	}
 	key := BlobKey(id)
 	if _, err := s.d.Blobs.Put(ctx, in.principal.OrgID, key, bytesReader(content), s.d.MaxMessageBytes); err != nil {
 		return Result{}, fmt.Errorf("message: storing content: %w", err)
@@ -353,7 +362,7 @@ func (s *Service) ledger(in *intake, id model.MessageID, now time.Time, decision
 	message := model.Message{
 		ID: id, OrgID: in.principal.OrgID, DomainID: decision.Domain.ID, CredentialID: in.principal.CredentialID,
 		Stream: in.stream, Source: in.source, IdempotencyKey: in.key, From: in.from,
-		SubjectSHA256: subject[:], Tags: in.tags, SizeBytes: size, BlobKey: BlobKey(id), CreatedAt: now,
+		SubjectSHA256: subject[:], Tags: in.tags, SizeBytes: size, BlobKey: BlobKey(id), Tracking: in.tracking, CreatedAt: now,
 		Recipients: make([]model.Recipient, len(in.recipients)),
 	}
 	events := make([]model.Event, len(in.recipients))

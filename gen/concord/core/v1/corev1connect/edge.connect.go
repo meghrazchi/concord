@@ -44,6 +44,10 @@ const (
 	// EdgeServiceGetMailClientConfigProcedure is the fully-qualified name of the EdgeService's
 	// GetMailClientConfig RPC.
 	EdgeServiceGetMailClientConfigProcedure = "/concord.core.v1.EdgeService/GetMailClientConfig"
+	// EdgeServiceRecordClickProcedure is the fully-qualified name of the EdgeService's RecordClick RPC.
+	EdgeServiceRecordClickProcedure = "/concord.core.v1.EdgeService/RecordClick"
+	// EdgeServiceRecordOpenProcedure is the fully-qualified name of the EdgeService's RecordOpen RPC.
+	EdgeServiceRecordOpenProcedure = "/concord.core.v1.EdgeService/RecordOpen"
 )
 
 // EdgeServiceClient is a client for the concord.core.v1.EdgeService service.
@@ -77,6 +81,24 @@ type EdgeServiceClient interface {
 	// for each, so the call is no oracle for which domains exist);
 	// UNAUTHENTICATED without the edge token.
 	GetMailClientConfig(context.Context, *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error)
+	// RecordClick resolves the click token of GET https://links.<domain>/c/{token}
+	// and returns the destination sealed inside it. The destination can only be
+	// one the core put into the message: the token is authenticated, so no
+	// request can name another URL. Unless the domain has turned tracking off,
+	// or the recipient is suppressed, a "clicked" event (webhook
+	// email.clicked) is recorded in a tenant transaction. Errors: NOT_FOUND
+	// for a token that is malformed, forged, expired, not a click token,
+	// presented on a host that is not the message's tracking host, or of a
+	// suspended domain (the same answer for each: the edge answers 404 and
+	// never redirects); UNAUTHENTICATED without the edge token; UNAVAILABLE
+	// when the store is down.
+	RecordClick(context.Context, *connect.Request[v1.RecordClickRequest]) (*connect.Response[v1.RecordClickResponse], error)
+	// RecordOpen resolves the open token of GET https://links.<domain>/o/{token}
+	// and, unless the domain has turned tracking off or the recipient is
+	// suppressed, records an "opened" event (webhook email.opened). Machine
+	// opens are recorded and marked in the event detail. Errors: as
+	// RecordClick.
+	RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error)
 }
 
 // NewEdgeServiceClient constructs a client for the concord.core.v1.EdgeService service. By default,
@@ -118,6 +140,18 @@ func NewEdgeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		recordClick: connect.NewClient[v1.RecordClickRequest, v1.RecordClickResponse](
+			httpClient,
+			baseURL+EdgeServiceRecordClickProcedure,
+			connect.WithSchema(edgeServiceMethods.ByName("RecordClick")),
+			connect.WithClientOptions(opts...),
+		),
+		recordOpen: connect.NewClient[v1.RecordOpenRequest, v1.RecordOpenResponse](
+			httpClient,
+			baseURL+EdgeServiceRecordOpenProcedure,
+			connect.WithSchema(edgeServiceMethods.ByName("RecordOpen")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -127,6 +161,8 @@ type edgeServiceClient struct {
 	unsubscribe           *connect.Client[v1.UnsubscribeRequest, v1.UnsubscribeResponse]
 	getMTASTSPolicy       *connect.Client[v1.GetMTASTSPolicyRequest, v1.GetMTASTSPolicyResponse]
 	getMailClientConfig   *connect.Client[v1.GetMailClientConfigRequest, v1.GetMailClientConfigResponse]
+	recordClick           *connect.Client[v1.RecordClickRequest, v1.RecordClickResponse]
+	recordOpen            *connect.Client[v1.RecordOpenRequest, v1.RecordOpenResponse]
 }
 
 // CheckUnsubscribeToken calls concord.core.v1.EdgeService.CheckUnsubscribeToken.
@@ -147,6 +183,16 @@ func (c *edgeServiceClient) GetMTASTSPolicy(ctx context.Context, req *connect.Re
 // GetMailClientConfig calls concord.core.v1.EdgeService.GetMailClientConfig.
 func (c *edgeServiceClient) GetMailClientConfig(ctx context.Context, req *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error) {
 	return c.getMailClientConfig.CallUnary(ctx, req)
+}
+
+// RecordClick calls concord.core.v1.EdgeService.RecordClick.
+func (c *edgeServiceClient) RecordClick(ctx context.Context, req *connect.Request[v1.RecordClickRequest]) (*connect.Response[v1.RecordClickResponse], error) {
+	return c.recordClick.CallUnary(ctx, req)
+}
+
+// RecordOpen calls concord.core.v1.EdgeService.RecordOpen.
+func (c *edgeServiceClient) RecordOpen(ctx context.Context, req *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error) {
+	return c.recordOpen.CallUnary(ctx, req)
 }
 
 // EdgeServiceHandler is an implementation of the concord.core.v1.EdgeService service.
@@ -180,6 +226,24 @@ type EdgeServiceHandler interface {
 	// for each, so the call is no oracle for which domains exist);
 	// UNAUTHENTICATED without the edge token.
 	GetMailClientConfig(context.Context, *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error)
+	// RecordClick resolves the click token of GET https://links.<domain>/c/{token}
+	// and returns the destination sealed inside it. The destination can only be
+	// one the core put into the message: the token is authenticated, so no
+	// request can name another URL. Unless the domain has turned tracking off,
+	// or the recipient is suppressed, a "clicked" event (webhook
+	// email.clicked) is recorded in a tenant transaction. Errors: NOT_FOUND
+	// for a token that is malformed, forged, expired, not a click token,
+	// presented on a host that is not the message's tracking host, or of a
+	// suspended domain (the same answer for each: the edge answers 404 and
+	// never redirects); UNAUTHENTICATED without the edge token; UNAVAILABLE
+	// when the store is down.
+	RecordClick(context.Context, *connect.Request[v1.RecordClickRequest]) (*connect.Response[v1.RecordClickResponse], error)
+	// RecordOpen resolves the open token of GET https://links.<domain>/o/{token}
+	// and, unless the domain has turned tracking off or the recipient is
+	// suppressed, records an "opened" event (webhook email.opened). Machine
+	// opens are recorded and marked in the event detail. Errors: as
+	// RecordClick.
+	RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error)
 }
 
 // NewEdgeServiceHandler builds an HTTP handler from the service implementation. It returns the path
@@ -217,6 +281,18 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	edgeServiceRecordClickHandler := connect.NewUnaryHandler(
+		EdgeServiceRecordClickProcedure,
+		svc.RecordClick,
+		connect.WithSchema(edgeServiceMethods.ByName("RecordClick")),
+		connect.WithHandlerOptions(opts...),
+	)
+	edgeServiceRecordOpenHandler := connect.NewUnaryHandler(
+		EdgeServiceRecordOpenProcedure,
+		svc.RecordOpen,
+		connect.WithSchema(edgeServiceMethods.ByName("RecordOpen")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/concord.core.v1.EdgeService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case EdgeServiceCheckUnsubscribeTokenProcedure:
@@ -227,6 +303,10 @@ func NewEdgeServiceHandler(svc EdgeServiceHandler, opts ...connect.HandlerOption
 			edgeServiceGetMTASTSPolicyHandler.ServeHTTP(w, r)
 		case EdgeServiceGetMailClientConfigProcedure:
 			edgeServiceGetMailClientConfigHandler.ServeHTTP(w, r)
+		case EdgeServiceRecordClickProcedure:
+			edgeServiceRecordClickHandler.ServeHTTP(w, r)
+		case EdgeServiceRecordOpenProcedure:
+			edgeServiceRecordOpenHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -250,4 +330,12 @@ func (UnimplementedEdgeServiceHandler) GetMTASTSPolicy(context.Context, *connect
 
 func (UnimplementedEdgeServiceHandler) GetMailClientConfig(context.Context, *connect.Request[v1.GetMailClientConfigRequest]) (*connect.Response[v1.GetMailClientConfigResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.GetMailClientConfig is not implemented"))
+}
+
+func (UnimplementedEdgeServiceHandler) RecordClick(context.Context, *connect.Request[v1.RecordClickRequest]) (*connect.Response[v1.RecordClickResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.RecordClick is not implemented"))
+}
+
+func (UnimplementedEdgeServiceHandler) RecordOpen(context.Context, *connect.Request[v1.RecordOpenRequest]) (*connect.Response[v1.RecordOpenResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("concord.core.v1.EdgeService.RecordOpen is not implemented"))
 }

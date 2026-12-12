@@ -23,6 +23,7 @@ const EnvAdminToken = "CONCORD_ADMIN_TOKEN"
 const minAdminTokenBytes = 32
 
 const adminUsage = `Usage: concordctl admin org <suspend|resume|restore> [flags] <org_id>
+       concordctl admin domain tracking-certificate --ready=<true|false> <domain>
 
 Platform staff actions on an organization (ADR-026, docs/OPERATIONS.md).
 Every action is recorded in the organization's audit log and takes effect on
@@ -35,6 +36,12 @@ every core replica at once.
   resume                 Lift a suspension (a pending deletion still locks it).
   restore                Cancel a pending deletion, within the 30-day grace
                          period.
+
+  domain tracking-certificate
+                         Mark whether the TLS certificate for the domain's
+                         links.<domain> tracking host is installed. Click and
+                         open tracking can be enabled on the domain only
+                         while it is set (docs/DELIVERABILITY.md).
 
 Environment:
   CONCORD_CORE_URL     the Mail Core, for example http://localhost:8080
@@ -54,6 +61,9 @@ var suspensionCodes = map[string]corev1.SuspensionCode{
 }
 
 func runAdmin(ctx context.Context, args []string, sio IO) int {
+	if len(args) >= 2 && args[0] == "domain" && args[1] == "tracking-certificate" {
+		return runAdminTrackingCertificate(ctx, args[2:], sio)
+	}
 	if len(args) < 2 || args[0] != "org" {
 		printText(sio.Stderr, adminUsage)
 		return ExitUsage
@@ -72,7 +82,7 @@ func runAdmin(ctx context.Context, args []string, sio IO) int {
 }
 
 func adminUsageError(sio IO, action, msg string) int {
-	printText(sio.Stderr, "concordctl admin org "+action+": "+msg+"\n")
+	printText(sio.Stderr, "concordctl admin "+action+": "+msg+"\n")
 	return ExitUsage
 }
 
@@ -89,15 +99,15 @@ func runAdminOrg(ctx context.Context, action string, args []string, sio IO) int 
 		return ExitUsage
 	}
 	if flags.NArg() != 1 {
-		return adminUsageError(sio, action, "give exactly one organization ID")
+		return adminUsageError(sio, "org "+action, "give exactly one organization ID")
 	}
 	orgID := strings.TrimSpace(flags.Arg(0))
 	if (*code != "") != (action == "suspend") {
-		return adminUsageError(sio, action, "--code is required for suspend and not allowed otherwise")
+		return adminUsageError(sio, "org "+action, "--code is required for suspend and not allowed otherwise")
 	}
 	base, token, err := adminConfig(sio)
 	if err != nil {
-		return adminUsageError(sio, action, err.Error())
+		return adminUsageError(sio, "org "+action, err.Error())
 	}
 	hc := coreHTTPClient(sio)
 	client := corev1connect.NewAdminServiceClient(hc, base)
@@ -109,7 +119,7 @@ func runAdminOrg(ctx context.Context, action string, args []string, sio IO) int 
 	case "suspend":
 		suspension, ok := suspensionCodes[*code]
 		if !ok {
-			return adminUsageError(sio, action, "--code must be abuse, payment, legal, security or customer_request")
+			return adminUsageError(sio, "org "+action, "--code must be abuse, payment, legal, security or customer_request")
 		}
 		call = func() (*corev1.Organization, error) {
 			req := connect.NewRequest(&corev1.SuspendOrganizationRequest{OrgId: orgID, Code: suspension})
@@ -174,4 +184,41 @@ func adminConfig(sio IO) (base, token string, err error) {
 		return "", "", fmt.Errorf("%s must be set (at least %d bytes)", EnvAdminToken, minAdminTokenBytes)
 	}
 	return base, token, nil
+}
+
+// runAdminTrackingCertificate records whether the links.<domain> certificate
+// is installed.
+func runAdminTrackingCertificate(ctx context.Context, args []string, sio IO) int {
+	const command = "domain tracking-certificate"
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.Usage = func() { printText(sio.Stderr, adminUsage) }
+	ready := flags.Bool("ready", false, "the certificate is installed")
+	timeout := flags.Duration("timeout", 30*time.Second, "timeout of the call")
+	flags.SetOutput(sio.Stderr)
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return ExitOK
+		}
+		return ExitUsage
+	}
+	if flags.NArg() != 1 {
+		return adminUsageError(sio, command, "give exactly one domain name")
+	}
+	name := strings.ToLower(strings.TrimSpace(flags.Arg(0)))
+	base, token, err := adminConfig(sio)
+	if err != nil {
+		return adminUsageError(sio, command, err.Error())
+	}
+	client := corev1connect.NewAdminServiceClient(coreHTTPClient(sio), base)
+	ctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+	req := connect.NewRequest(&corev1.SetDomainTrackingCertificateRequest{Domain: name, Ready: *ready})
+	authn.SetBearerToken(req.Header(), token)
+	res, err := client.SetDomainTrackingCertificate(ctx, req)
+	if err != nil {
+		printText(sio.Stderr, fmt.Sprintf("concordctl admin %s: the core refused: %s\n", command, errorText(err)))
+		return ExitError
+	}
+	printText(sio.Stdout, fmt.Sprintf("%s: tracking certificate ready=%t\n", res.Msg.GetDomain().GetName(), res.Msg.GetDomain().GetTrackingCertificateReady()))
+	return ExitOK
 }

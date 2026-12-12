@@ -36,6 +36,7 @@ const (
 	DomainNotVerified   Reason = "DOMAIN_NOT_VERIFIED"
 	DomainNotAligned    Reason = "DOMAIN_NOT_ALIGNED"
 	DomainInUse         Reason = "DOMAIN_IN_USE"
+	TrackingNotReady    Reason = "TRACKING_NOT_READY"
 	Suppressed          Reason = "SUPPRESSED"
 	QuotaExceeded       Reason = "QUOTA_EXCEEDED"
 	RateLimited         Reason = "RATE_LIMITED"
@@ -139,6 +140,11 @@ var table = []Info{
 		DomainInUse, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther,
 		false,
 		"Delete the domain's mailboxes, aliases and inbound routes first, then delete the domain.",
+	},
+	{
+		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
+		"Publish the links.<domain> CNAME of the domain's DNS plan and verify the domain; tracking also needs the " +
+			"platform to have installed the certificate for that host.",
 	},
 	{
 		Suppressed, connect.CodeFailedPrecondition, 422, smtpPolicy, false,

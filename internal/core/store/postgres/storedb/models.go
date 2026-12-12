@@ -131,18 +131,20 @@ type DnsProviderConnection struct {
 }
 
 type Domain struct {
-	ID            uuid.UUID
-	OrgID         uuid.UUID
-	Name          string
-	Status        string
-	VerifyToken   string
-	DkimSelector  string
-	CreatedAt     time.Time
-	VerifiedAt    *time.Time
-	NextCheckAt   *time.Time
-	LastCheckedAt *time.Time
-	CheckFailures int64
-	DkimMode      string
+	ID                       uuid.UUID
+	OrgID                    uuid.UUID
+	Name                     string
+	Status                   string
+	VerifyToken              string
+	DkimSelector             string
+	CreatedAt                time.Time
+	VerifiedAt               *time.Time
+	NextCheckAt              *time.Time
+	LastCheckedAt            *time.Time
+	CheckFailures            int64
+	DkimMode                 string
+	TrackingEnabled          bool
+	TrackingCertificateReady bool
 }
 
 type EgressIp struct {
@@ -294,6 +296,7 @@ type Message struct {
 	CreatedAt      time.Time
 	MeteredAt      *time.Time
 	BodyPurgedAt   *time.Time
+	Tracking       *bool
 }
 
 type MessageBlob struct {
