@@ -62,8 +62,9 @@ type Domain struct {
 	// links.<domain> is verified and TrackingCertificateReady is set.
 	TrackingEnabled bool
 	// TrackingCertificateReady is whether a certificate for links.<domain>
-	// is installed. Platform staff set it (concordctl) until per-domain
-	// certificate automation exists; a customer cannot.
+	// is installed. With CONCORD_EDGE_CERTIFICATES the certificate
+	// automation owns it (set on issuing, cleared on removal); without it
+	// platform staff set it (concordctl) as an override. A customer cannot.
 	TrackingCertificateReady bool
 	// CreatedAt is the creation time.
 	CreatedAt time.Time

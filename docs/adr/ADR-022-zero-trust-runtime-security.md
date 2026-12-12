@@ -57,3 +57,26 @@ The library is `github.com/golang-jwt/jwt/v5`, already in the module graph and m
 - Service tokens (`CONCORD_WORKER_TOKEN` and the others) stay: both checks must pass, and `DeliveryService` and `DeliveryEventService` additionally require the `concord-worker` identity in enforce mode.
 - `concordctl` runs outside the cluster and has no pod token. Staff use the `concord-operator` service account instead: they mint a 10-minute token with `kubectl create token` (RBAC on `serviceaccounts/token` of that one account, rendered by the core chart and bound to the staff group `operatorAccess.staffGroup`) and point `CONCORD_WORKLOAD_TOKEN_FILE` at it. The core allows that identity only the RPCs `concordctl` calls.
 - `concord-dns` and `concord-scheduler` are listed in decision 2 but make no core calls today, so they have no allow-list entry; a workload that starts calling the core adds its service account to the table and to the `AuthorizationPolicy`.
+
+## Addendum (2026-12-12): per-domain certificates, the edge obtains them, the core decides
+
+Customer hosts (`mta-sts.`, `links.`, `autoconfig.` and `autodiscover.<domain>`) need a certificate for exactly that name, and the customer's CNAME makes the edge the server. Issuing them by hand does not scale and was the last precondition of self-service tracking.
+
+### Decision
+
+- **The edge obtains and serves them; the core decides.** The edge terminates TLS for customer SNI with its own ACME client (`golang.org/x/crypto/acme`, HTTP-01: the CNAME points at the edge, so no DNS-01 and no DNS credential). Before every order and every handshake it asks the Mail Core (`CertificateService`, ADR-013). The core allows a host only when it is exactly one of the four labels plus a verified domain name (lower case, no wildcard, IP, port or trailing dot, not a public suffix), the domain is verified and may send, its organization is active, the purpose is enabled, and the stored DNS check of that exact CNAME verified. Otherwise it refuses with a fixed reason and deletes any stored certificate of the host.
+- **The core never writes Kubernetes objects.** No cert-manager Certificate per customer host: the object count would follow customer count, and the platform's GitOps would have to be written from the core. State lives in one tenant table, `domain_certificates` (row-level security, composite foreign key to the domain, cascade on deletion).
+- **Keys are sealed by the core.** The edge generates the key pair, sends chain and key over the workload-authenticated `CertificateService`, and the core seals the key with the KeyManager (ADR-011) under associated data that binds organization and host. Edge replicas keep decrypted certificates in memory only. The `CertificateService` procedures are on the allow-list of `concord-api-edge` and nobody else.
+- **The ACME account key is a platform secret** in OpenBao, delivered by ExternalSecrets (never Git). One key for all replicas, which makes HTTP-01 stateless: the key authorization is `token.thumbprint(account key)`, so any replica answers any replica's challenge for a host the core allows, with no shared challenge state.
+- **Coordination.** A lease in the table (10 minutes, fenced by lease ID) keeps replicas from ordering the same host; a failure backoff (5 minutes doubling to 24 hours, at least an hour after an ACME rate limit) and the core's own caps (40 per week per registered domain, hashed key, and 150 per 3 hours per account) keep the platform below the CA's limits. Renewal starts 30 days before expiry.
+- **Readiness is automatic.** `domains.tracking_certificate_ready` is set when the `links.` certificate is issued and cleared when it is removed or stops being valid. With automation on, `SetDomainTrackingCertificate` refuses; with it off the flag is the staff override as before. Removing the RPC and the column's manual path is a later contract step.
+
+### Topology
+
+Traefik passes TLS for the four customer prefixes through to the edge (`IngressRouteTCP`, `passthrough`), and the platform's own hosts are excluded by name (`platformHosts`), staying on the terminating Ingress with cert-manager. Passthrough hides the client address, so the route sends a PROXY protocol v2 header and the edge's TLS listener requires it (a connection without a valid header is closed); the per-address rate limit then sees clients, not Traefik. A small parser is part of `internal/edgecert`, no new module. HTTP-01 reaches the edge by a separate route for `/.well-known/acme-challenge/` on the plain-HTTP entry point. The edge's NetworkPolicy gains egress to the ACME server only.
+
+### Consequences
+
+- The edge now holds decrypted private keys of customer hosts in memory. A compromised edge pod can use the certificates of hosts it serves, not issue for others: the core, not the edge, authorizes each host, and the table is reached through the core only. Threat model entries T49 to T51.
+- Hosts the edge never asks about again are cleaned at the next reconcile of their domain ([OPERATIONS.md](../OPERATIONS.md#edge-certificates)).
+- The database function `concord_certificate_work` (owner `concord_platform`) lists work across tenants for the edge; it returns hosts and times only, never keys.
