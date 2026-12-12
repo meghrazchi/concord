@@ -34,7 +34,8 @@ Metrics: `concord_edge_certificate_orders_total{kind, outcome, reason}`, `concor
 4. `acme_unavailable`: the ACME server answered 5xx or timed out. Check the edge's egress (`NetworkPolicy` `acmeEgress`, the NAT range) and the CA's status page.
 5. `other` or `store_refused` reasons: read the core log (`concord_certificate_orders_total{outcome="failed"}`) and the `CertificateService` calls in the core's request log. A stored-key failure points at the key manager: see [keys-transit.md](./keys-transit.md).
 6. Handshake errors: can the edge reach the core's `CertificateService` (`concord_workload_refusals_total{procedure=~".*CertificateService.*"}`, see [workload-identity.md](./workload-identity.md))? Is `CONCORD_EDGE_CERTIFICATES=true` on the core, or did the core restart without it?
-7. Refusals by the core are normal and counted in `concord_certificate_decisions_total{result="refused", refusal}`: `cname_not_verified`, `domain_inactive`, `organization_inactive`, `purpose_disabled`, `unknown_domain`, `invalid_host`, `automation_disabled`. A flood of `invalid_host` or `unknown_domain` is scanning, not a fault.
+7. `concord_edge_certificate_protections_total{reason}` rising: `decision_cache_full` or `lookup_rate_limited` means a flood of unknown names (scanning); known hosts keep serving from cache. No action unless real customers' first handshakes fail.
+8. Refusals by the core are normal and counted in `concord_certificate_decisions_total{result="refused", refusal}`: `cname_not_verified`, `domain_inactive`, `organization_inactive`, `purpose_disabled`, `unknown_domain`, `invalid_host`, `automation_disabled`. A flood of `invalid_host` or `unknown_domain` is scanning, not a fault.
 
 ## Fix
 
