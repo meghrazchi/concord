@@ -21,6 +21,7 @@ func toDomain(row *storedb.Domain) model.Domain {
 		Status:        model.DomainStatus(row.Status),
 		VerifyToken:   row.VerifyToken,
 		DKIMSelector:  row.DkimSelector,
+		DKIMMode:      model.DKIMMode(row.DkimMode),
 		CreatedAt:     utc(row.CreatedAt),
 		VerifiedAt:    optionalTime(row.VerifiedAt),
 		NextCheckAt:   optionalTime(row.NextCheckAt),
@@ -67,10 +68,14 @@ func (v *view) CreateDomain(ctx context.Context, orgID model.OrgID, domain model
 	if err != nil {
 		return err
 	}
+	mode := domain.DKIMMode.Effective()
+	if !mode.Valid() {
+		return model.Invalid("dkim_mode", "unknown DKIM mode")
+	}
 	return v.tenantCall(ctx, "create domain", orgID, true, func(q *storedb.Queries) error {
 		return q.CreateDomain(ctx, storedb.CreateDomainParams{
 			ID: id, OrgID: org, Name: domain.Name, Status: string(status), VerifyToken: domain.VerifyToken,
-			DkimSelector: domain.DKIMSelector, CreatedAt: domain.CreatedAt,
+			DkimSelector: domain.DKIMSelector, DkimMode: string(mode), CreatedAt: domain.CreatedAt,
 		})
 	})
 }
@@ -133,7 +138,7 @@ func (v *view) LookupDomainByName(ctx context.Context, name string) (model.Domai
 	if name == "" {
 		return model.Domain{}, notFound("domain")
 	}
-	var row storedb.Domain
+	var row storedb.LookupDomainByNameRow
 	err := v.platformCall(ctx, "lookup domain by name", false, func(q *storedb.Queries) error {
 		var err error
 		row, err = q.LookupDomainByName(ctx, name)
@@ -142,7 +147,11 @@ func (v *view) LookupDomainByName(ctx context.Context, name string) (model.Domai
 	if err != nil {
 		return model.Domain{}, err
 	}
-	return toDomain(&row), nil
+	return toDomain(&storedb.Domain{
+		ID: row.ID, OrgID: row.OrgID, Name: row.Name, Status: row.Status, VerifyToken: row.VerifyToken,
+		DkimSelector: row.DkimSelector, CreatedAt: row.CreatedAt, VerifiedAt: row.VerifiedAt,
+		NextCheckAt: row.NextCheckAt, LastCheckedAt: row.LastCheckedAt, CheckFailures: row.CheckFailures,
+	}), nil
 }
 
 // ListDomains implements ports.DomainStore.
@@ -189,6 +198,26 @@ func (v *view) UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id mod
 		row, err = q.UpdateDomainStatus(ctx, storedb.UpdateDomainStatusParams{
 			Status: string(status), ChangedAt: changedAt, OrgID: org, ID: dom,
 		})
+		return err
+	})
+	if err != nil {
+		return model.Domain{}, err
+	}
+	return toDomain(&row), nil
+}
+
+// SetDKIMMode implements ports.DomainStore.
+func (v *view) SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.DomainID, mode model.DKIMMode) (model.Domain, error) {
+	if !mode.Valid() {
+		return model.Domain{}, model.Invalid("dkim_mode", "unknown DKIM mode")
+	}
+	org, dom, err := domainKey(orgID, id)
+	if err != nil {
+		return model.Domain{}, err
+	}
+	var row storedb.Domain
+	err = v.tenantCall(ctx, "set dkim mode", orgID, true, func(q *storedb.Queries) error {
+		row, err = q.SetDomainDKIMMode(ctx, storedb.SetDomainDKIMModeParams{DkimMode: string(mode), OrgID: org, ID: dom})
 		return err
 	})
 	if err != nil {
@@ -429,7 +458,7 @@ func (v *view) ClaimDomainChecks(ctx context.Context, now time.Time, lease time.
 	if err := requireTime("now", now); err != nil {
 		return nil, err
 	}
-	var rows []storedb.Domain
+	var rows []storedb.ClaimDomainChecksRow
 	err := v.platformCall(ctx, "claim domain checks", true, func(q *storedb.Queries) error {
 		var err error
 		rows, err = q.ClaimDomainChecks(ctx, storedb.ClaimDomainChecksParams{
@@ -442,7 +471,12 @@ func (v *view) ClaimDomainChecks(ctx context.Context, now time.Time, lease time.
 	}
 	out := make([]model.Domain, len(rows))
 	for i := range rows {
-		out[i] = toDomain(&rows[i])
+		row := &rows[i]
+		out[i] = toDomain(&storedb.Domain{
+			ID: row.ID, OrgID: row.OrgID, Name: row.Name, Status: row.Status, VerifyToken: row.VerifyToken,
+			DkimSelector: row.DkimSelector, CreatedAt: row.CreatedAt, VerifiedAt: row.VerifiedAt,
+			NextCheckAt: row.NextCheckAt, LastCheckedAt: row.LastCheckedAt, CheckFailures: row.CheckFailures,
+		})
 	}
 	return out, nil
 }

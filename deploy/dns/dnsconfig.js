@@ -185,6 +185,15 @@ D(ZONE, REG_NONE, DnsProvider(DNS_MAIN), DefaultTTL(PLATFORM.ttl),
   TXT("_mta-sts", "v=STSv1; id=" + PLATFORM.mta_sts_id),
   TXT("_smtp._tls", "v=TLSRPTv1; rua=mailto:tlsrpt@" + REPORT_HOST),
 
+  // The _dk subzones hold the DKIM keys of customers' CNAME-delegated
+  // domains (docs/DNS.md "CNAME-delegated DKIM"). The Mail Core writes and
+  // rotates them, per domain, through the provider API
+  // (CONCORD_DNS_DKIM_ZONE): DNSControl must never delete or overwrite
+  // them, so every TXT record below _dk (prod) and _dk.staging is ignored.
+  // Only the core's own credential writes there.
+  IGNORE("*._dk", "TXT"),
+  IGNORE("*._dk.staging", "TXT"),
+
   // Only the listed CAs may issue for the zone; report violations.
   CAA_BUILDER({
     label: "@",

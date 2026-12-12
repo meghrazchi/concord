@@ -74,12 +74,15 @@ type DomainServiceClient interface {
 	// returns per-record results with fix instructions. The domain becomes
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
-	// UpdateDomain pauses or resumes sending from a domain (dns:write).
-	// Pausing stops sending and the scheduled DNS checks; records, keys,
-	// mailboxes and credentials stay. Resuming sets the domain PENDING and
-	// checks it at once, so it is ACTIVE again when its records are still
-	// published. Both are idempotent. Errors: NOT_FOUND; INVALID_ARGUMENT for
-	// an empty update; PERMISSION_DENIED for a domain the platform suspended.
+	// UpdateDomain pauses or resumes sending from a domain, and switches how
+	// its DKIM keys are published (dns:write). Pausing stops sending and the
+	// scheduled DNS checks; records, keys, mailboxes and credentials stay.
+	// Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
+	// again when its records are still published. Both are idempotent.
+	// Switching the DKIM mode is idempotent too; the next check reports the
+	// records still to change. Errors: NOT_FOUND; INVALID_ARGUMENT for an empty
+	// update or delegated DKIM on a platform without a _dk zone;
+	// PERMISSION_DENIED for a domain the platform suspended.
 	UpdateDomain(context.Context, *connect.Request[v1.UpdateDomainRequest]) (*connect.Response[v1.UpdateDomainResponse], error)
 	// DeleteDomain deletes a domain with its DNS checks, DKIM keys, DNS
 	// provider connection and inbound settings, and revokes the credentials
@@ -229,12 +232,15 @@ type DomainServiceHandler interface {
 	// returns per-record results with fix instructions. The domain becomes
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
-	// UpdateDomain pauses or resumes sending from a domain (dns:write).
-	// Pausing stops sending and the scheduled DNS checks; records, keys,
-	// mailboxes and credentials stay. Resuming sets the domain PENDING and
-	// checks it at once, so it is ACTIVE again when its records are still
-	// published. Both are idempotent. Errors: NOT_FOUND; INVALID_ARGUMENT for
-	// an empty update; PERMISSION_DENIED for a domain the platform suspended.
+	// UpdateDomain pauses or resumes sending from a domain, and switches how
+	// its DKIM keys are published (dns:write). Pausing stops sending and the
+	// scheduled DNS checks; records, keys, mailboxes and credentials stay.
+	// Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
+	// again when its records are still published. Both are idempotent.
+	// Switching the DKIM mode is idempotent too; the next check reports the
+	// records still to change. Errors: NOT_FOUND; INVALID_ARGUMENT for an empty
+	// update or delegated DKIM on a platform without a _dk zone;
+	// PERMISSION_DENIED for a domain the platform suspended.
 	UpdateDomain(context.Context, *connect.Request[v1.UpdateDomainRequest]) (*connect.Response[v1.UpdateDomainResponse], error)
 	// DeleteDomain deletes a domain with its DNS checks, DKIM keys, DNS
 	// provider connection and inbound settings, and revokes the credentials

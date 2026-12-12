@@ -865,19 +865,11 @@
       "id": 24,
       "targets": [
         {
-          "expr": "sum(increase(concord_body_purge_failures_total[1h]))",
-          "legendFormat": "body purge"
-        },
-        {
-          "expr": "sum(increase(concord_usage_meter_failures_total[1h]))",
-          "legendFormat": "usage metering"
-        },
-        {
-          "expr": "sum by (operation) (increase(concord_reputation_errors_total[1h]))",
-          "legendFormat": "reputation {{operation}}"
+          "expr": "sum by (source) (increase(concord_dkim_delegated_publish_failures_total[1h]))",
+          "legendFormat": "{{source}}"
         }
       ],
-      "title": "Job failures",
+      "title": "Delegated DKIM _dk publish failures by source",
       "description": "",
       "transparent": false,
       "datasource": {
@@ -912,6 +904,57 @@
       }
     },
     {
+      "type": "timeseries",
+      "id": 25,
+      "targets": [
+        {
+          "expr": "sum(increase(concord_body_purge_failures_total[1h]))",
+          "legendFormat": "body purge"
+        },
+        {
+          "expr": "sum(increase(concord_usage_meter_failures_total[1h]))",
+          "legendFormat": "usage metering"
+        },
+        {
+          "expr": "sum by (operation) (increase(concord_reputation_errors_total[1h]))",
+          "legendFormat": "reputation {{operation}}"
+        }
+      ],
+      "title": "Job failures",
+      "description": "",
+      "transparent": false,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 45
+      },
+      "repeatDirection": "h",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {}
+        },
+        "overrides": []
+      }
+    },
+    {
       "type": "row",
       "collapsed": false,
       "title": "Saturation (Go runtime)",
@@ -919,14 +962,14 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 45
+        "y": 53
       },
-      "id": 25,
+      "id": 26,
       "panels": []
     },
     {
       "type": "stat",
-      "id": 26,
+      "id": 27,
       "targets": [
         {
           "expr": "sum(up{job=\"concord-core\"})",
@@ -946,7 +989,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 46
+        "y": 54
       },
       "repeatDirection": "h",
       "options": {
@@ -971,7 +1014,7 @@
     },
     {
       "type": "timeseries",
-      "id": 27,
+      "id": 28,
       "targets": [
         {
           "expr": "process_resident_memory_bytes{job=\"concord-core\"}",
@@ -989,7 +1032,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 46
+        "y": 54
       },
       "repeatDirection": "h",
       "options": {
@@ -1014,7 +1057,7 @@
     },
     {
       "type": "timeseries",
-      "id": 28,
+      "id": 29,
       "targets": [
         {
           "expr": "rate(process_cpu_seconds_total{job=\"concord-core\"}[$__rate_interval])",
@@ -1032,7 +1075,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 46
+        "y": 54
       },
       "repeatDirection": "h",
       "options": {
@@ -1057,7 +1100,7 @@
     },
     {
       "type": "timeseries",
-      "id": 29,
+      "id": 30,
       "targets": [
         {
           "expr": "go_goroutines{job=\"concord-core\"}",
@@ -1075,7 +1118,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 46
+        "y": 54
       },
       "repeatDirection": "h",
       "options": {

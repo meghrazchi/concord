@@ -16,6 +16,8 @@ const (
 	ActionPause  = "domain.pause"
 	ActionResume = "domain.resume"
 	ActionDelete = "domain.delete"
+	// ActionDKIMMode is a change between direct and delegated DKIM.
+	ActionDKIMMode = "domain.dkim_mode"
 )
 
 // CredentialInvalidator ends the cached authentications of credentials that
@@ -32,11 +34,15 @@ type NoInvalidation struct{}
 func (NoInvalidation) InvalidateCredential(context.Context, model.OrgID, model.CredentialID) {}
 
 // Update is a change to a domain. The only fields a customer may
-// change are the ones the platform lets them stop and start: Paused pauses
-// (true) or resumes (false) sending from the domain.
+// change are the ones the platform lets them stop and start (Paused pauses
+// (true) or resumes (false) sending from the domain) and where its DKIM
+// records are published.
 type Update struct {
 	// Paused is the wanted state; nil leaves it.
 	Paused *bool
+	// DKIMMode is the wanted DKIM mode; nil leaves it. Delegated needs the
+	// platform's _dk zone (Config.DelegatedZone).
+	DKIMMode *model.DKIMMode
 }
 
 // Update applies a change to a domain. Requires dns:write.
@@ -47,16 +53,35 @@ type Update struct {
 // away, so it is active again when its records are still published.
 // Pausing a paused domain, and resuming one that is not paused, change
 // nothing. A domain the platform suspended cannot be changed.
+//
+// Switching the DKIM mode changes the domain's DNS plan at once: to
+// delegated, the customer replaces each DKIM TXT record with the CNAME of
+// the plan (Concord publishes the keys in its _dk zone first); back to
+// direct, with the TXT records, and Concord withdraws its _dk records. The
+// next verification reports what is still to change.
 func (s *Service) Update(ctx context.Context, principal model.Principal, rawID string, update Update) (model.Domain, error) {
 	if err := requireScope(principal, model.ScopeDNSWrite); err != nil {
 		return model.Domain{}, err
 	}
-	if update.Paused == nil {
+	if update.Paused == nil && update.DKIMMode == nil {
 		return model.Domain{}, fmt.Errorf("domain: %w", model.Invalid("paused", "change at least one field"))
+	}
+	if update.DKIMMode != nil {
+		if err := s.checkDKIMMode(*update.DKIMMode); err != nil {
+			return model.Domain{}, err
+		}
 	}
 	target, err := s.getForPrincipal(ctx, principal, rawID)
 	if err != nil {
 		return model.Domain{}, err
+	}
+	if update.DKIMMode != nil {
+		if target, err = s.switchDKIMMode(ctx, principal, target.ID, *update.DKIMMode); err != nil {
+			return model.Domain{}, err
+		}
+	}
+	if update.Paused == nil {
+		return target, nil
 	}
 	var updated model.Domain
 	var change *model.DomainStatusChange
@@ -81,6 +106,66 @@ func (s *Service) Update(ctx context.Context, principal model.Principal, rawID s
 		return updated, nil
 	}
 	return verified, nil
+}
+
+// checkDKIMMode rejects a mode that is unknown or that this platform cannot
+// publish.
+func (s *Service) checkDKIMMode(mode model.DKIMMode) error {
+	if !mode.Valid() {
+		return fmt.Errorf("domain: %w", model.Invalid("dkim_mode", "must be direct or delegated"))
+	}
+	if mode == model.DKIMModeDelegated && !s.cfg.DelegationEnabled() {
+		return fmt.Errorf("domain: %w", model.Invalid("dkim_mode", "delegated DKIM is not available on this platform"))
+	}
+	return nil
+}
+
+// switchDKIMMode moves a domain to mode. A switch to delegated publishes
+// its keys in the _dk zone before it returns, a switch to direct withdraws
+// them; a publish that fails is counted and repaired by the drift loop, as
+// the mode itself is already committed.
+func (s *Service) switchDKIMMode(ctx context.Context, principal model.Principal, id model.DomainID, mode model.DKIMMode) (model.Domain, error) {
+	var updated model.Domain
+	var keys []model.DKIMKey
+	var changed bool
+	err := s.tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		locked, err := current(ctx, tx, principal.OrgID, id)
+		if err != nil {
+			return err
+		}
+		if locked.Status == model.DomainSuspended {
+			return fmt.Errorf("the platform suspended this domain: %w", model.ErrPermissionDenied)
+		}
+		updated = locked
+		if locked.DKIMMode.Effective() == mode {
+			return nil
+		}
+		if updated, err = tx.Domains.SetDKIMMode(ctx, principal.OrgID, id, mode); err != nil {
+			return fmt.Errorf("set dkim mode: %w", err)
+		}
+		if keys, err = tx.Domains.ListDKIMKeys(ctx, principal.OrgID, id); err != nil {
+			return fmt.Errorf("dkim keys: %w", err)
+		}
+		changed = true
+		_, err = s.audit.Record(ctx, tx.Audit, principal, audit.Entry{Action: ActionDKIMMode})
+		return err //nolint:wrapcheck // audit errors are already wrapped
+	})
+	if err != nil {
+		return model.Domain{}, fmt.Errorf("domain: update: %w", err)
+	}
+	if !changed {
+		return updated, nil
+	}
+	if mode == model.DKIMModeDelegated {
+		err = s.publishDelegatedKeys(ctx, updated, keys, sourceSwitch)
+	} else {
+		err = s.withdrawDelegatedKeys(ctx, updated, sourceSwitch)
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "dkim mode switched, but the _dk zone is not up to date; the drift loop retries",
+			"org_id", string(principal.OrgID), "domain_id", string(id), "mode", string(mode), "error", err)
+	}
+	return updated, nil
 }
 
 // setPaused moves the locked domain to paused or, for a resume, to pending.
@@ -144,6 +229,14 @@ func (s *Service) Delete(ctx context.Context, principal model.Principal, rawID s
 	}
 	for _, id := range revoked {
 		s.credentials.InvalidateCredential(ctx, principal.OrgID, id)
+	}
+	if target.DKIMMode.Effective() == model.DKIMModeDelegated {
+		// The records are harmless without a domain (no key signs for them),
+		// but they should not stay in the zone.
+		if err := s.withdrawDelegatedKeys(ctx, target, sourceSwitch); err != nil {
+			s.log.WarnContext(ctx, "deleted domain's delegated dkim keys are still in the _dk zone",
+				"org_id", string(principal.OrgID), "domain_id", string(target.ID), "error", err)
+		}
 	}
 	s.log.InfoContext(ctx, "domain deleted", "org_id", string(principal.OrgID),
 		"domain_id", string(target.ID), "credentials_revoked", len(revoked))

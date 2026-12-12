@@ -343,6 +343,14 @@ components:
       title: ConnectDNSProviderResponse
       additionalProperties: false
       description: ConnectDNSProviderResponse returns the new connection.
+    concord.core.v1.DKIMMode:
+      type: string
+      title: DKIMMode
+      enum:
+        - DKIM_MODE_UNSPECIFIED
+        - DKIM_MODE_DIRECT
+        - DKIM_MODE_DELEGATED
+      description: DKIMMode says where a domain's DKIM key records are published.
     concord.core.v1.DNSApplyAction:
       type: string
       title: DNSApplyAction
@@ -633,6 +641,10 @@ components:
           title: verify_time
           description: First time the domain became ACTIVE; unset before that.
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        dkimMode:
+          title: dkim_mode
+          description: Where the domain's DKIM key records are published.
+          $ref: '#/components/schemas/concord.core.v1.DKIMMode'
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.

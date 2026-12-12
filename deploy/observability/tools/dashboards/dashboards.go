@@ -107,6 +107,7 @@ func All() []Spec {
 					{Title: "Domain DNS checks by outcome", Unit: "ops", Queries: []Query{q("sum by (outcome) (rate(concord_domain_dns_checks_total[$__rate_interval]))", "{{outcome}}")}},
 					{Title: "Reconciler errors by stage", Unit: "ops", Queries: []Query{q("sum by (stage) (rate(concord_domain_reconcile_errors_total[$__rate_interval]))", "{{stage}}")}},
 					{Title: "DKIM rotation failures by step", Unit: "short", Queries: []Query{q("sum by (step) (increase(concord_dkim_rotation_failures_total[1h]))", "{{step}}")}},
+					{Title: "Delegated DKIM _dk publish failures by source", Unit: "short", Queries: []Query{q("sum by (source) (increase(concord_dkim_delegated_publish_failures_total[1h]))", "{{source}}")}},
 					{Title: "Job failures", Unit: "short", Queries: []Query{
 						q("sum(increase(concord_body_purge_failures_total[1h]))", "body purge"),
 						q("sum(increase(concord_usage_meter_failures_total[1h]))", "usage metering"),

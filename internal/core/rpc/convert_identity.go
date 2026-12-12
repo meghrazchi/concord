@@ -106,6 +106,22 @@ var domainStatuses = map[model.DomainStatus]corev1.DomainStatus{
 	model.DomainSuspended:   corev1.DomainStatus_DOMAIN_STATUS_SUSPENDED,
 }
 
+var dkimModes = map[model.DKIMMode]corev1.DKIMMode{
+	model.DKIMModeDirect:    corev1.DKIMMode_DKIM_MODE_DIRECT,
+	model.DKIMModeDelegated: corev1.DKIMMode_DKIM_MODE_DELEGATED,
+}
+
+// modelDKIMMode is the model mode of a request's mode; unknown values map to
+// the empty mode, which the domain service refuses.
+func modelDKIMMode(mode corev1.DKIMMode) model.DKIMMode {
+	for m, wire := range dkimModes {
+		if wire == mode {
+			return m
+		}
+	}
+	return ""
+}
+
 func identDomain(d *model.Domain) *corev1.Domain {
 	return &corev1.Domain{
 		Id:         string(d.ID),
@@ -113,6 +129,7 @@ func identDomain(d *model.Domain) *corev1.Domain {
 		Status:     domainStatuses[d.Status],
 		CreateTime: identTimestamp(d.CreatedAt),
 		VerifyTime: identTimestamp(d.VerifiedAt),
+		DkimMode:   dkimModes[d.DKIMMode.Effective()],
 	}
 }
 

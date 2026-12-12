@@ -33,7 +33,7 @@ type Querier interface {
 	AppendEvent(ctx context.Context, arg []AppendEventParams) *AppendEventBatchResults
 	AppendIdentityEvent(ctx context.Context, arg AppendIdentityEventParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the DNS reconciler).
-	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]Domain, error)
+	ClaimDomainChecks(ctx context.Context, arg ClaimDomainChecksParams) ([]ClaimDomainChecksRow, error)
 	ClaimInboxAddress(ctx context.Context, arg ClaimInboxAddressParams) error
 	// Cross-tenant through the SECURITY DEFINER function (the relay).
 	ClaimOutbox(ctx context.Context, arg ClaimOutboxParams) ([]ClaimOutboxRow, error)
@@ -244,7 +244,7 @@ type Querier interface {
 	// Passkeys (WebAuthn credentials and ceremony challenges), migration 00029.
 	LockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Cross-tenant through the SECURITY DEFINER function (the MTA-STS host).
-	LookupDomainByName(ctx context.Context, name string) (Domain, error)
+	LookupDomainByName(ctx context.Context, name string) (LookupDomainByNameRow, error)
 	MailboxExists(ctx context.Context, arg MailboxExistsParams) (bool, error)
 	// Applies only while the message still points at the purged body, so a
 	// repeated or late call changes nothing.
@@ -307,6 +307,7 @@ type Querier interface {
 	RevokeUserSessions(ctx context.Context, arg RevokeUserSessionsParams) (int64, error)
 	RotateOAuthRefreshToken(ctx context.Context, arg RotateOAuthRefreshTokenParams) (uuid.UUID, error)
 	ScheduleDomainCheck(ctx context.Context, arg ScheduleDomainCheckParams) (int64, error)
+	SetDomainDKIMMode(ctx context.Context, arg SetDomainDKIMModeParams) (Domain, error)
 	SetMailboxStatus(ctx context.Context, arg SetMailboxStatusParams) (int64, error)
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	SetPasskeyEnabled(ctx context.Context, arg SetPasskeyEnabledParams) (int64, error)

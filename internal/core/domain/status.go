@@ -44,6 +44,9 @@ type metrics struct {
 	rotations        metric.Int64Counter
 	rotationFailures metric.Int64Counter
 	rotationDuration metric.Float64Histogram
+	// Delegated DKIM (delegation.go).
+	delegatedPublishes metric.Int64Counter
+	delegatedFailures  metric.Int64Counter
 }
 
 func newMetrics(meter metric.Meter) (*metrics, error) {
@@ -51,7 +54,7 @@ func newMetrics(meter metric.Meter) (*metrics, error) {
 		meter = noop.NewMeterProvider().Meter("domain")
 	}
 	var instruments metrics
-	var errs [8]error
+	var errs [10]error
 	instruments.checks, errs[0] = meter.Int64Counter("concord_domain_dns_checks_total",
 		metric.WithDescription("Domain DNS verifications, by trigger (manual, scheduled) and outcome (verified, failing, unresolved)."))
 	instruments.failures, errs[1] = meter.Int64Counter("concord_domain_dns_record_failures_total",
@@ -68,6 +71,10 @@ func newMetrics(meter metric.Meter) (*metrics, error) {
 		metric.WithDescription("DKIM rotation steps that failed, by step (list, load, started, publish, check, switched, retired)."))
 	instruments.rotationDuration, errs[7] = meter.Float64Histogram("concord_dkim_rotation_duration_seconds",
 		metric.WithDescription("Duration of one DKIM rotation pass."), metric.WithUnit("s"))
+	instruments.delegatedPublishes, errs[8] = meter.Int64Counter("concord_dkim_delegated_publishes_total",
+		metric.WithDescription("Publishes of delegated DKIM keys to the platform _dk zone, by source (rotation, drift, switch)."))
+	instruments.delegatedFailures, errs[9] = meter.Int64Counter("concord_dkim_delegated_publish_failures_total",
+		metric.WithDescription("Failed publishes of delegated DKIM keys to the platform _dk zone, by source (rotation, drift, switch)."))
 	for _, err := range errs {
 		if err != nil {
 			return nil, fmt.Errorf("domain: metrics: %w", err)

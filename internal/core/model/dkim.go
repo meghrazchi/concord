@@ -17,6 +17,31 @@ const (
 // Valid reports whether a is a known algorithm.
 func (a DKIMAlgorithm) Valid() bool { return a == DKIMRSASHA256 || a == DKIMEd25519SHA256 }
 
+// DKIMMode says where a domain's DKIM key records are published.
+type DKIMMode string
+
+// DKIM modes. In direct mode the customer publishes each key as a TXT
+// record at <selector>._domainkey.<domain>; a rotation adds new records to
+// their zone. In delegated mode the customer publishes one CNAME per
+// selector once, pointing into Concord's _dk zone, and Concord publishes
+// and rotates the TXT records there (docs/DNS.md, "CNAME-delegated DKIM").
+const (
+	DKIMModeDirect    DKIMMode = "direct"
+	DKIMModeDelegated DKIMMode = "delegated"
+)
+
+// Valid reports whether m is a known mode (the empty mode is not).
+func (m DKIMMode) Valid() bool { return m == DKIMModeDirect || m == DKIMModeDelegated }
+
+// Effective returns the mode of a domain: the empty value, which domains
+// created before delegation existed read as, is direct.
+func (m DKIMMode) Effective() DKIMMode {
+	if m == "" {
+		return DKIMModeDirect
+	}
+	return m
+}
+
 // DKIMKeyStatus is the rotation state of a DKIM key.
 type DKIMKeyStatus string
 

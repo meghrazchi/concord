@@ -31,6 +31,29 @@ func TestIdentUpdateDomainPausesAndResumes(t *testing.T) {
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "an empty update is refused")
 }
 
+func TestIdentUpdateDomainSwitchesTheDKIMMode(t *testing.T) {
+	t.Parallel()
+	stack := newIdentStack(t)
+	seeded := stack.seedA()
+	ctx := t.Context()
+	direct, delegated := corev1.DKIMMode_DKIM_MODE_DIRECT, corev1.DKIMMode_DKIM_MODE_DELEGATED
+
+	got, err := stack.domains.GetDomain(ctx, identAuthed(stack.adminA, &corev1.GetDomainRequest{DomainId: seeded.domainID}))
+	require.NoError(t, err)
+	assert.Equal(t, corev1.DKIMMode_DKIM_MODE_DIRECT, got.Msg.GetDomain().GetDkimMode(), "this platform has no _dk zone: domains publish directly")
+
+	updated, err := stack.domains.UpdateDomain(ctx, identAuthed(stack.adminA, &corev1.UpdateDomainRequest{DomainId: seeded.domainID, DkimMode: &direct}))
+	require.NoError(t, err)
+	assert.Equal(t, corev1.DKIMMode_DKIM_MODE_DIRECT, updated.Msg.GetDomain().GetDkimMode())
+
+	_, err = stack.domains.UpdateDomain(ctx, identAuthed(stack.adminA, &corev1.UpdateDomainRequest{DomainId: seeded.domainID, DkimMode: &delegated}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "delegated DKIM needs the platform's _dk zone")
+
+	unspecified := corev1.DKIMMode_DKIM_MODE_UNSPECIFIED
+	_, err = stack.domains.UpdateDomain(ctx, identAuthed(stack.adminA, &corev1.UpdateDomainRequest{DomainId: seeded.domainID, DkimMode: &unspecified}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "an unknown mode is refused")
+}
+
 func TestIdentDeleteDomainRevokesItsCredentials(t *testing.T) {
 	t.Parallel()
 	stack := newIdentStack(t)

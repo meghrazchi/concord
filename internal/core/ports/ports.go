@@ -185,7 +185,8 @@ type DomainStore interface {
 	// whichever organization owns it. It serves the MTA-STS policy host of
 	// the edge, a platform lookup in which the tenant is unknown until the
 	// domain is found; inside InTenantTx it only sees that organization's
-	// domains. Errors: ErrNotFound.
+	// domains. The result's DKIMMode is not read (empty): reload the domain
+	// with GetDomain for it. Errors: ErrNotFound.
 	LookupDomainByName(ctx context.Context, name string) (model.Domain, error)
 	// ListDomains returns orgID's domains, newest first.
 	ListDomains(ctx context.Context, orgID model.OrgID, page model.PageRequest) (model.Page[model.Domain], error)
@@ -193,6 +194,10 @@ type DomainStore interface {
 	// transition to model.DomainActive sets VerifiedAt to at. Errors:
 	// ErrNotFound; ErrInvalid for an unknown status.
 	UpdateDomainStatus(ctx context.Context, orgID model.OrgID, id model.DomainID, status model.DomainStatus, at time.Time) (model.Domain, error)
+	// SetDKIMMode sets where the domain's DKIM records are published and
+	// returns the domain. Errors: ErrNotFound; ErrInvalid for an unknown
+	// mode.
+	SetDKIMMode(ctx context.Context, orgID model.OrgID, id model.DomainID, mode model.DKIMMode) (model.Domain, error)
 	// PutDNSChecks replaces the stored check results of a domain. Errors:
 	// ErrNotFound.
 	PutDNSChecks(ctx context.Context, orgID model.OrgID, id model.DomainID, checks []model.DNSCheck) error
@@ -226,8 +231,9 @@ type DomainStore interface {
 	// domains. Concurrent claims never return the same domain while its
 	// lease runs. It serves the DNS reconciler, a platform worker, and spans
 	// every organization (inside InTenantTx it only sees that
-	// organization's domains). Errors: ErrInvalid for limit <= 0, lease <=
-	// 0 or a zero now.
+	// organization's domains). The domains' DKIMMode is not read (empty):
+	// reload a domain with GetDomain for it. Errors: ErrInvalid for limit
+	// <= 0, lease <= 0 or a zero now.
 	ClaimDomainChecks(ctx context.Context, now time.Time, lease time.Duration, pendingSince time.Time, limit int) ([]model.Domain, error)
 	// ListDKIMRotationDue returns up to q.Limit domains, ordered by ID and
 	// after q.After, that have DKIM rotation work (model.DKIMRotationQuery):

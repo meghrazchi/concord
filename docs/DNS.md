@@ -46,7 +46,7 @@ concord.example.
 
 **Code defaults.** The names match `domain.DefaultConfig`; production sets `CONCORD_DNS_SPF_INCLUDE=spf.<zone>`, `CONCORD_DNS_RETURN_PATH_HOST=bounce.<zone>`, `CONCORD_DNS_MX_HOSTS=mx1.<zone>,mx2.<zone>`, `CONCORD_DNS_DMARC_RUA=mailto:dmarc@dmarc.<zone>` and `CONCORD_DNS_TLSRPT_RUA=mailto:tlsrpt@dmarc.<zone>`. When the platform domain's MTA-STS policy switches to `enforce` (14 days after its verification), set `mta_sts_mode` and `mta_sts_id` in the platform values; the guard prints the expected id.
 
-**DNSSEC.** Signing is switched on once at the DNS provider and the DS record is published at the registrar (bootstrap step 3). TLSA records for DANE (`_25._tcp.mx1/mx2`), BIMI, the secondary MX `mx-dr` and the `_dk` subzone for CNAME-delegated DKIM are not published yet; each is added here when the component behind it exists.
+**DNSSEC.** Signing is switched on once at the DNS provider and the DS record is published at the registrar (bootstrap step 3). TLSA records for DANE (`_25._tcp.mx1/mx2`), BIMI and the secondary MX `mx-dr` are not published yet; each is added here when the component behind it exists. The `_dk` subzone of CNAME-delegated DKIM is written by Concord, not by DNSControl ([below](#cname-delegated-dkim-as-built)).
 
 **Running it.** `make dns-check` runs `dnscontrol check` and the guard offline (pinned DNSControl from `scripts/hooks/tool.sh`). DNSControl reads only files below its working directory, so it always runs from the repository root with `--config deploy/dns/dnsconfig.js`. `creds.json` is never committed (`.gitignore`, gitleaks rule `dnscontrol-creds-file`, `scripts/check-sops-encrypted.sh`); `dns.yml` writes one that references `$CLOUDFLARE_API_TOKEN`, read from OpenBao.
 
@@ -176,13 +176,13 @@ Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/d
 - **Failures** carry a stable code, never provider text: `auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` (400), `rate_limited` (429), `timeout`, `provider_unavailable`, `change_incomplete` (503), as the problem's `dns_provider_error`. The connection records the last code (`status: failing`) until a later call succeeds.
 - **Egress.** The core calls the providers' HTTPS APIs at the fixed endpoints of the drivers; the read and writes of one request share `CONCORD_DNS_PROVIDER_TIMEOUT` (default 20 s, at most 25 s).
 
-Not built yet: Domain Connect, CNAME-delegated DKIM, provider auto-repair from the drift loop, and Route 53, Google Cloud DNS, Azure and DigitalOcean.
+Not built yet: Domain Connect, provider auto-repair of the customer's zone from the drift loop, and Route 53, Google Cloud DNS, Azure and DigitalOcean.
 
 ### Verification rules
 
 - Query the **authoritative nameservers directly** (resolve NS, then query each with `RD=0`). Never trust caches, and require consistency across all NS.
 - SPF: parse, recursively count lookups (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) to ≤ 10, and detect duplicate SPF records and `+all`.
-- DKIM: fetch through the CNAME, parse `p=`, confirm the key matches the active keypair, and verify a signed test message.
+- DKIM: a delegated domain must have the CNAME, and the key is fetched through it; a direct domain must have the TXT. Parse `p=` and confirm it matches the expected key. A TXT where a CNAME is expected (or the reverse) is a mismatch with a fix hint ([CNAME-delegated DKIM](#cname-delegated-dkim-as-built)). A signed test message is not built yet.
 - DMARC: parse the policy and alignment, confirm the `rua` authorization record exists for external report destinations (RFC 7489 §7.1).
 - SRV (mail-client discovery): any SRV record at the name with the planned priority, weight, port and target (case and trailing dot ignored); optional, so a difference never degrades the domain.
 - MTA-STS: the `_mta-sts` TXT must be `v=STSv1` with the `id` of the policy the edge serves now; a stale id is a mismatch (see [MTA-STS](#mta-sts-as-built)). Not built yet: an HTTPS fetch of the policy through the customer's CNAME.
@@ -208,6 +208,21 @@ max_age: 86400
 - **Certificates.** The policy host needs a certificate valid for `mta-sts.<domain>`. It is issued by cert-manager through the edge ingress (one Certificate per host), as ops work rather than Go code: [OPERATIONS.md](./OPERATIONS.md#edge-certificates).
 - **Platform zone.** `mta-sts.concord.example` itself is served when the platform domain is a verified domain of the platform's own organization; its `_mta-sts` TXT comes from the same plan.
 
+### CNAME-delegated DKIM (as built)
+
+A domain has a DKIM mode, `direct` or `delegated` (`dkim_mode` on the domain; `PATCH /v1/domains/{id}` with `{"dkim_mode": "delegated"}` switches it). In `direct` mode the customer publishes the TXT keys and every rotation needs a DNS change. In `delegated` mode the customer publishes CNAMEs once and Concord publishes and rotates the TXT keys in its own zone.
+
+- **Default.** A new domain is `delegated` when `CONCORD_DNS_DKIM_ZONE` is set, otherwise `direct`. Existing domains stay `direct`. Delegated needs the zone: without it the API answers `400 INVALID_ARGUMENT`.
+- **Records.** The customer CNAME is `<selector>._domainkey.<domain>` to `<selector>.<label>._dk.<zone>`; Concord publishes the TXT at that target. `<zone>` is the platform's `_dk` zone (for example `_dk.concord.example`; staging uses `_dk.staging.concord.example`).
+- **Selector slots.** Delegated selectors are fixed slots, `c1`/`c1e` and `c2`/`c2e` (RSA and Ed25519). A rotation alternates to the free slot, so the plan lists all four CNAMEs once: the pair that signs is required, the other pair is a standby (not required) that makes the next rotation need no customer change. A domain switched from `direct` keeps its current selectors as required and gets `c1` as standby. A manual rotation is refused with `409 ALREADY_EXISTS` while both slots hold a published key.
+- **Label encoding.** `<label>` is a pure function of the domain name, at most 63 octets, and collision-free. The name is lower-cased and trailing dots are trimmed. If it has at least two labels, each of only `a-z0-9`, and the dots replaced by hyphens fit in 63 octets, the label is that readable form (`acme.com` is `acme-com`). Every other name (a hyphen, an IDN `xn--` label, a single label, a name that is too long) gets 32 characters of lower-case base32 of its SHA-256 (160 bits), which contains no hyphen. The readable form always has a hyphen and is reversible (a hyphen can only be a separator), so a readable label never equals a hashed one, and `a-b.com` (hashed) never collides with `a.b-com` (hashed) or `a-b-com`. `FuzzDelegatedLabel` and `TestDelegatedLabelHasNoCollisions` guard the length, the character set, determinism and collision-freedom.
+- **Publishing.** The core writes the `_dk` TXT records through the libdns provider abstraction (`CONCORD_DNS_DKIM_PROVIDER`, `CONCORD_DNS_DKIM_PROVIDER_ZONE`, `CONCORD_DNS_DKIM_CREDENTIALS`, a secret). It only touches TXT records exactly one label below `<selector>.<label>`'s scope, reads back every write and undoes a partial one. DNSControl must not delete them: `deploy/dns/dnsconfig.js` has `IGNORE("*._dk", "TXT")` (and the staging equivalent), and `scripts/check-dns.sh` fails without it.
+- **Rotation order.** The new key is published in the `_dk` zone first. Signing switches only after the verifier has seen the key through the customer's CNAME twice, 2x the TTL apart. The old key stays published for the 7-day overlap and is withdrawn when it is erased.
+- **Verifier.** CNAME expected: missing is `missing` (with a hint to remove a TXT if one exists, which is a `mismatch`); a CNAME to another target is a `mismatch`; a right CNAME with no key behind it is `missing` (Concord publishes it; verify again in a few minutes); a different `p=` is a stale `mismatch`; a temporary lookup failure is an error. Direct mode where a CNAME exists is a `mismatch` with a hint to switch to `delegated`.
+- **Drift loop.** The reconciler checks Concord's own `_dk` records first and repairs them through the provider only when they are missing or differ. It never writes the customer's zone.
+- **Switching a live domain.** Switching `direct` to `delegated` publishes the keys at once, but the required DKIM check fails until the customer replaces the TXT with the CNAME, so the domain can degrade in between. Swap the records immediately, then verify. Switching back withdraws the keys. Deleting a domain withdraws them too.
+- **Metrics.** `concord_dkim_delegated_publishes_total{source}` and `concord_dkim_delegated_publish_failures_total{source}` (`rotation`, `drift`, `switch`; no domain names). The alert `ConcordDelegatedDKIMPublishFailing` has the runbook [delegated-dkim](./runbooks/delegated-dkim.md).
+
 ### DKIM rotation (automatic, zero downtime)
 
 Built in the Mail Core (`internal/core/domain.Rotator`, started with the other loops of `concord-core`). Each domain signs with one **key set** at a time: an RSA-2048 key at selector `<base>` and an Ed25519 key at `<base>e`. A key set moves through four states:
@@ -230,7 +245,7 @@ Every step is audited in the domain's transaction (`domain.dkim_rotation.start`,
 - **Metrics** (no domain names or IDs as labels): `concord_dkim_rotations_total{step}` (`started`, `switched`, `retired`), `concord_dkim_rotation_failures_total{step}` (`list`, `load`, `started`, `publish`, `check`, `switched`, `retired`), and `concord_dkim_rotation_duration_seconds`, the duration of one pass.
 - **Key compromise.** `RotateDKIM` starts an immediate rotation; see [OPERATIONS.md](./OPERATIONS.md) for the runbook.
 
-Not built yet: CNAME-delegated DKIM (`<selector>._domainkey.<domain>` CNAMEs to Concord's zone, so a rotation needs no customer change), a signed test message before the switch, a webhook event for rotation steps, and an emergency mode that withdraws a compromised key before its 7 days.
+Not built yet: a signed test message before the switch, a webhook event for rotation steps, and an emergency mode that withdraws a compromised key before its 7 days.
 
 ---
 

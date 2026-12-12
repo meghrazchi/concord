@@ -18,6 +18,9 @@ import (
 // Name is the driver name.
 const Name = "static"
 
+// maxCNAMEHops bounds the CNAME chain LookupTXT follows.
+const maxCNAMEHops = 8
+
 // Resolver answers lookups from in-memory tables. It is safe for concurrent
 // use; the zero value is not usable, call New.
 type Resolver struct {
@@ -139,7 +142,8 @@ func (r *Resolver) begin(ctx context.Context, name string) (string, error) {
 	return k, nil
 }
 
-// LookupTXT implements ports.Resolver.
+// LookupTXT implements ports.Resolver. A name without TXT records but with a
+// CNAME answers with the TXT records at the CNAME's target.
 func (r *Resolver) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	k, err := r.begin(ctx, name)
 	if err != nil {
@@ -147,11 +151,22 @@ func (r *Resolver) LookupTXT(ctx context.Context, name string) ([]string, error)
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	v, ok := r.txt[k]
-	if !ok {
-		return nil, model.ErrNotFound
+	// Like a recursive resolver, follow a CNAME chain to the TXT records at
+	// its end (a bounded number of hops, so a loop ends).
+	for range maxCNAMEHops {
+		if v, ok := r.txt[k]; ok {
+			return slices.Clone(v), nil
+		}
+		target, ok := r.cname[k]
+		if !ok {
+			break
+		}
+		k = key(target)
+		if err := r.errs[k]; err != nil {
+			return nil, err
+		}
 	}
-	return slices.Clone(v), nil
+	return nil, model.ErrNotFound
 }
 
 // LookupMX implements ports.Resolver. Records are sorted by preference.

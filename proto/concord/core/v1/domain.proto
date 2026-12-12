@@ -22,12 +22,15 @@ service DomainService {
   // returns per-record results with fix instructions. The domain becomes
   // ACTIVE when every required record verifies.
   rpc VerifyDomain(VerifyDomainRequest) returns (VerifyDomainResponse) {}
-  // UpdateDomain pauses or resumes sending from a domain (dns:write).
-  // Pausing stops sending and the scheduled DNS checks; records, keys,
-  // mailboxes and credentials stay. Resuming sets the domain PENDING and
-  // checks it at once, so it is ACTIVE again when its records are still
-  // published. Both are idempotent. Errors: NOT_FOUND; INVALID_ARGUMENT for
-  // an empty update; PERMISSION_DENIED for a domain the platform suspended.
+  // UpdateDomain pauses or resumes sending from a domain, and switches how
+  // its DKIM keys are published (dns:write). Pausing stops sending and the
+  // scheduled DNS checks; records, keys, mailboxes and credentials stay.
+  // Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
+  // again when its records are still published. Both are idempotent.
+  // Switching the DKIM mode is idempotent too; the next check reports the
+  // records still to change. Errors: NOT_FOUND; INVALID_ARGUMENT for an empty
+  // update or delegated DKIM on a platform without a _dk zone;
+  // PERMISSION_DENIED for a domain the platform suspended.
   rpc UpdateDomain(UpdateDomainRequest) returns (UpdateDomainResponse) {}
   // DeleteDomain deletes a domain with its DNS checks, DKIM keys, DNS
   // provider connection and inbound settings, and revokes the credentials
@@ -144,6 +147,21 @@ message Domain {
   google.protobuf.Timestamp create_time = 4;
   // First time the domain became ACTIVE; unset before that.
   google.protobuf.Timestamp verify_time = 5;
+  // Where the domain's DKIM key records are published.
+  DKIMMode dkim_mode = 6;
+}
+
+// DKIMMode says where a domain's DKIM key records are published.
+enum DKIMMode {
+  // Not set.
+  DKIM_MODE_UNSPECIFIED = 0;
+  // The customer publishes each key as a TXT record at
+  // <selector>._domainkey.<domain>; a rotation adds records to their zone.
+  DKIM_MODE_DIRECT = 1;
+  // The customer publishes one CNAME per selector, once, pointing into
+  // Concord's _dk zone; Concord publishes and rotates the keys there, so a
+  // rotation needs no change in the customer's DNS.
+  DKIM_MODE_DELEGATED = 2;
 }
 
 // DNSRecord is one record the customer must publish.
@@ -259,6 +277,11 @@ message UpdateDomainRequest {
   // true pauses sending from the domain, false resumes it; unset leaves it
   // (and, being the only field, is refused as an empty update).
   optional bool paused = 2;
+  // Where the DKIM keys are published. Switching changes the DNS plan at
+  // once: DKIM_MODE_DELEGATED needs the platform's _dk zone (otherwise
+  // INVALID_ARGUMENT) and replaces each DKIM TXT record of the plan with a
+  // CNAME; DKIM_MODE_DIRECT does the reverse. Unset leaves it.
+  optional DKIMMode dkim_mode = 3;
 }
 
 // UpdateDomainResponse returns the domain after the change.

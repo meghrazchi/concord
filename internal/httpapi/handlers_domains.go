@@ -13,6 +13,7 @@ type domainJSON struct {
 	ID         string  `json:"id"`
 	Name       string  `json:"name"`
 	Status     string  `json:"status"`
+	DKIMMode   string  `json:"dkim_mode"`
 	CreatedAt  *string `json:"created_at"`
 	VerifiedAt *string `json:"verified_at"`
 }
@@ -20,7 +21,7 @@ type domainJSON struct {
 func toDomain(d *corev1.Domain) domainJSON {
 	return domainJSON{
 		ID: d.GetId(), Name: d.GetName(), Status: enumName(d.GetStatus().String(), "DOMAIN_STATUS_"),
-		CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
+		DKIMMode: enumName(d.GetDkimMode().String(), "DKIM_MODE_"), CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
 	}
 }
 
@@ -109,7 +110,14 @@ func (a *API) getDomain(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateDomainRequest struct {
-	Paused *bool `json:"paused"`
+	Paused   *bool   `json:"paused"`
+	DKIMMode *string `json:"dkim_mode"`
+}
+
+// dkimModeEnum maps the JSON dkim_mode values to the wire enum.
+var dkimModeEnum = map[string]corev1.DKIMMode{
+	"direct":    corev1.DKIMMode_DKIM_MODE_DIRECT,
+	"delegated": corev1.DKIMMode_DKIM_MODE_DELEGATED,
 }
 
 func (a *API) updateDomain(w http.ResponseWriter, r *http.Request) {
@@ -124,11 +132,20 @@ func (a *API) updateDomain(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if in.Paused == nil {
-		invalid(w, r, "paused", "paused is required: true pauses sending from the domain, false resumes it.")
+	if in.Paused == nil && in.DKIMMode == nil {
+		invalid(w, r, "paused", "send paused (true pauses sending from the domain, false resumes it) or dkim_mode (direct or delegated).")
 		return
 	}
-	res, ok := call(a, w, r, &corev1.UpdateDomainRequest{DomainId: id, Paused: in.Paused}, a.domains.UpdateDomain)
+	req := &corev1.UpdateDomainRequest{DomainId: id, Paused: in.Paused}
+	if in.DKIMMode != nil {
+		mode, known := dkimModeEnum[*in.DKIMMode]
+		if !known {
+			invalid(w, r, "dkim_mode", "dkim_mode must be direct or delegated.")
+			return
+		}
+		req.DkimMode = &mode
+	}
+	res, ok := call(a, w, r, req, a.domains.UpdateDomain)
 	if !ok {
 		return
 	}

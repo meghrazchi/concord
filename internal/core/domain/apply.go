@@ -279,13 +279,27 @@ func (s *Service) diffRecord(ctx context.Context, rec model.DNSRecord, existing 
 		return change, del, []model.ZoneRecord{newRecord(rec, merged.Value, same)}
 	case model.DNSDMARC:
 		return diffDMARC(change, rec, same)
-	case model.DNSReturnPath:
-		if len(same) == 0 && len(existing) > 0 {
-			return conflict(ReasonNameInUse, rec.Name+" already has other records, so it cannot be a CNAME. Remove them or publish the return-path record by hand.")
+	case model.DNSReturnPath, model.DNSDKIM:
+		if detail := cnameNameInUse(rec, same, existing); detail != "" {
+			return conflict(ReasonNameInUse, detail)
 		}
 	default:
 	}
 	return diffOwned(change, rec, same)
+}
+
+// cnameNameInUse explains why a CNAME record (the return path, the CNAME of a
+// delegated DKIM selector) cannot be written at its name: other records
+// already live there, and a CNAME cannot share its name. It is empty when
+// the record is not a CNAME or the name is free for it.
+func cnameNameInUse(rec model.DNSRecord, sameType, existing []model.ZoneRecord) string {
+	if rec.Type != model.DNSTypeCNAME || len(sameType) > 0 || len(existing) == 0 {
+		return ""
+	}
+	if rec.Purpose == model.DNSDKIM {
+		return rec.Name + " already has other records (a DKIM TXT record published directly?), so it cannot be a CNAME. Remove them, then apply again."
+	}
+	return rec.Name + " already has other records, so it cannot be a CNAME. Remove them or publish the return-path record by hand."
 }
 
 // diffOwned handles records at names Concord owns (ownership token, DKIM
