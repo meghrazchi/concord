@@ -70,6 +70,48 @@ func RunDomainStoreSuite(t *testing.T, newStores Factory) {
 		}
 	})
 
+	t.Run("tracking settings", func(t *testing.T) {
+		stores := newStores(t)
+		org, other := newOrg(t, stores), newOrg(t, stores)
+		ctx := t.Context()
+		domain := newDomain(t, org.ID, 0)
+		require.NoError(t, stores.Domains.CreateDomain(ctx, domain.OrgID, domain))
+		got, err := stores.Domains.GetDomain(ctx, org.ID, domain.ID)
+		require.NoError(t, err)
+		assert.False(t, got.TrackingEnabled, "tracking is off by default")
+		assert.False(t, got.TrackingCertificateReady)
+
+		got, err = stores.Domains.SetTrackingCertificateReady(ctx, org.ID, domain.ID, true)
+		require.NoError(t, err)
+		assert.True(t, got.TrackingCertificateReady)
+		got, err = stores.Domains.SetTrackingEnabled(ctx, org.ID, domain.ID, true)
+		require.NoError(t, err)
+		assert.True(t, got.TrackingEnabled)
+
+		for _, get := range []func() (model.Domain, error){
+			func() (model.Domain, error) { return stores.Domains.GetDomain(ctx, org.ID, domain.ID) },
+			func() (model.Domain, error) { return stores.Domains.GetDomainByName(ctx, org.ID, domain.Name) },
+		} {
+			stored, getErr := get()
+			require.NoError(t, getErr)
+			assert.True(t, stored.TrackingEnabled)
+			assert.True(t, stored.TrackingCertificateReady)
+		}
+
+		got, err = stores.Domains.SetTrackingEnabled(ctx, org.ID, domain.ID, false)
+		require.NoError(t, err)
+		assert.False(t, got.TrackingEnabled)
+		assert.True(t, got.TrackingCertificateReady, "the two settings are independent")
+
+		_, err = stores.Domains.SetTrackingEnabled(ctx, other.ID, domain.ID, true)
+		require.ErrorIs(t, err, model.ErrNotFound, "another organization cannot change it")
+		missing := model.NewDomainID(newUUID(t))
+		_, err = stores.Domains.SetTrackingEnabled(ctx, org.ID, missing, true)
+		require.ErrorIs(t, err, model.ErrNotFound)
+		_, err = stores.Domains.SetTrackingCertificateReady(ctx, org.ID, missing, true)
+		require.ErrorIs(t, err, model.ErrNotFound)
+	})
+
 	t.Run("not found", func(t *testing.T) {
 		stores := newStores(t)
 		org := newOrg(t, stores)
