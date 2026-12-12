@@ -75,7 +75,7 @@ claude mcp add --transport http concord https://mcp.concord.example/mcp
 - **One-click domain setup** through DNS providers (Cloudflare, Route 53, Azure, DigitalOcean, Hetzner today; Google next, more later), Domain Connect, or guided manual records with live verification.
 - **Zero-touch DKIM rotation** every 90 days via CNAME delegation, so customers never touch DNS again.
 - **Drift detection** every 6 h against authoritative servers, before Gmail notices.
-- **Platform DNS as code** with DNSControl: reviewed in PRs and applied by CI. DNSSEC, DANE, MTA-STS, TLS-RPT, and BIMI are built in ([docs/DNS.md](./docs/DNS.md)).
+- **Platform DNS as code** with DNSControl: reviewed in PRs and applied by CI. DNSSEC, DANE, MTA-STS, TLS-RPT, and BIMI (per-domain logo, offered once DMARC is enforced) are built in ([docs/DNS.md](./docs/DNS.md)).
 
 ### 🛡️ Never spam: inbox, platform, and inbound
 
