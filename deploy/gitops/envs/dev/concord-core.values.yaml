@@ -20,6 +20,8 @@ env:
   CONCORD_RELAY_ADDR: mailpit.concord-data.svc:1025
   CONCORD_RELAY_TLS: none
   CONCORD_DNS_RECONCILE: "false"
+  # The dev cluster has no public zones to ask (docs/DNS.md).
+  CONCORD_DNS_VERIFY_MODE: recursive
   CONCORD_DNSBL_ZONES: ""
   CONCORD_NATS_REPLICAS: "1"
   CONCORD_SCAN_DRIVER: noop

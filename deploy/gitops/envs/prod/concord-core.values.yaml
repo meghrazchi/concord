@@ -21,4 +21,6 @@ env:
   CONCORD_DNS_DMARC_RUA: mailto:dmarc@reports.concord.example
   CONCORD_DNS_TLSRPT_RUA: mailto:tlsrpt@reports.concord.example
   CONCORD_IDENTITY_MAIL_FROM: no-reply@concord.example
+  # Verify records against the zone's own nameservers (docs/DNS.md).
+  CONCORD_DNS_VERIFY_MODE: authoritative
   CONCORD_DNSBL_ZONES: zen.dqs.spamhaus.net,b.barracudacentral.org
