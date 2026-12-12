@@ -21,6 +21,7 @@ type fakeDNS struct {
 	mx    map[string][]dnsmessage.MXResource
 	srv   map[string][]dnsmessage.SRVResource
 	cname map[string]string
+	ns    map[string][]string
 	fail  map[string]bool // SERVFAIL
 	drop  map[string]bool // never answer (timeout)
 }
@@ -85,6 +86,10 @@ func (f *fakeDNS) answer(req []byte) ([]byte, bool) {
 			for i := range f.mx[name] {
 				_ = builder.MXResource(resourceHeader, f.mx[name][i])
 			}
+		case dnsmessage.TypeNS:
+			for _, host := range f.ns[name] {
+				_ = builder.NSResource(resourceHeader, dnsmessage.NSResource{NS: dnsmessage.MustNewName(host)})
+			}
 		case dnsmessage.TypeSRV:
 			for i := range f.srv[name] {
 				_ = builder.SRVResource(resourceHeader, f.srv[name][i])
@@ -112,7 +117,8 @@ func (f *fakeDNS) known(name string) bool {
 	_, b := f.mx[name]
 	_, c := f.cname[name]
 	_, d := f.srv[name]
-	return a || b || c || d
+	_, e := f.ns[name]
+	return a || b || c || d || e
 }
 
 func newServer(t *testing.T) *system.Resolver {
@@ -130,6 +136,7 @@ func newServer(t *testing.T) *system.Resolver {
 			"nomx.acme.test.": {},
 		},
 		cname: map[string]string{"bounce.acme.test.": "bounce.concord.example."},
+		ns:    map[string][]string{"acme.test.": {"ns1.dns.example.", "ns2.dns.example."}, "child.acme.test.": {}},
 		srv: map[string][]dnsmessage.SRVResource{
 			"_imaps._tcp.acme.test.": {
 				{Priority: 20, Weight: 1, Port: 993, Target: dnsmessage.MustNewName("backup.concord.example.")},
@@ -261,5 +268,21 @@ func TestLookupIP(t *testing.T) {
 	_, err = r.LookupIP(t.Context(), "broken.acme.test")
 	require.ErrorIs(t, err, model.ErrUnavailable)
 	_, err = r.LookupIP(t.Context(), "")
+	require.ErrorIs(t, err, model.ErrInvalid)
+}
+
+func TestLookupNS(t *testing.T) {
+	t.Parallel()
+	r := newServer(t)
+	hosts, err := r.LookupNS(t.Context(), "acme.test")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"ns1.dns.example", "ns2.dns.example"}, hosts)
+	_, err = r.LookupNS(t.Context(), "child.acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = r.LookupNS(t.Context(), "missing.acme.test")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	_, err = r.LookupNS(t.Context(), "broken.acme.test")
+	require.ErrorIs(t, err, model.ErrUnavailable)
+	_, err = r.LookupNS(t.Context(), "")
 	require.ErrorIs(t, err, model.ErrInvalid)
 }

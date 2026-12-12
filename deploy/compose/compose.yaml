@@ -197,6 +197,9 @@ services:
       CONCORD_VERP_SECRETS: concord-dev-verp-secret-not-for-prod-0001   # gitleaks:allow
       CONCORD_SCAN_DRIVER: noop
       CONCORD_RESOLVER_DRIVER: system
+      # Compose has no public DNS, so there are no authoritative nameservers
+      # to ask: verification uses the resolver (docs/DNS.md).
+      CONCORD_DNS_VERIFY_MODE: recursive
       # DEV ONLY seed credential (all scopes) and an already-active domain.
       # Syntactically valid: concord_<kind>_<keyid12>_<secret52>.
       CONCORD_DEV_SEED_KEY: concord_live_devseedkey22_devseedsecretdevseedsecretdevseedsecretdevseedsecaaa   # gitleaks:allow

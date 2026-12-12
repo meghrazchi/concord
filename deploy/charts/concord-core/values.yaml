@@ -93,6 +93,9 @@ env:
   # tests, a secret (secretEnv); refused when CONCORD_ENV=prod.
   CONCORD_BLOB_DRIVER: s3
   CONCORD_RESOLVER_DRIVER: system
+  # CONCORD_DNS_VERIFY_MODE: recursive (default; cached answers of the
+  # resolver) or authoritative (the zone's own nameservers, compared;
+  # docs/DNS.md "Authoritative verification"). Set per environment.
   # CONCORD_RESOLVER_SERVER: host:port of the validating resolver (Unbound,
   # docs/DNS.md section 9). Set by the app-of-apps from
   # network.resolverClusterIP; empty uses the system resolver (development).
@@ -556,6 +559,12 @@ networkPolicy:
     - cidr: 0.0.0.0/0
       except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
       ports: [443]
+    # Authoritative DNS verification (CONCORD_DNS_VERIFY_MODE=authoritative)
+    # queries customers' nameservers directly; the core also refuses
+    # non-public nameserver addresses itself.
+    - cidr: 0.0.0.0/0
+      except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
   # Appended per environment (the mail nodes' KumoMTA API port 8000).
   extraEgressTo: []
 

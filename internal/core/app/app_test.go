@@ -16,6 +16,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/core/app"
 	"github.com/meghrazchi/concord/internal/core/model"
+	"github.com/meghrazchi/concord/internal/core/resolver/authoritative"
 	"github.com/meghrazchi/concord/internal/platform/config"
 	"github.com/meghrazchi/concord/internal/platform/service"
 )
@@ -491,6 +492,14 @@ func TestBuildErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuildAuthoritativeResolver(t *testing.T) {
+	t.Parallel()
+	cfg := app.Config{StoreDriver: "memory", RateLimitDriver: "memory", BlobDriver: "memory", DNSVerifyMode: "authoritative", ResolverServer: "127.0.0.1:5353"}
+	drivers, err := app.Build(t.Context(), cfg, nil)
+	require.NoError(t, err)
+	assert.IsType(t, &authoritative.Resolver{}, drivers.Resolver)
 }
 
 // unreachable is a PostgreSQL URL nothing listens on.
