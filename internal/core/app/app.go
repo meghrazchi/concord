@@ -64,6 +64,7 @@ import (
 	ratevalkey "github.com/meghrazchi/concord/internal/core/ratelimit/valkey"
 	repmemory "github.com/meghrazchi/concord/internal/core/repstore/memory"
 	repvalkey "github.com/meghrazchi/concord/internal/core/repstore/valkey"
+	"github.com/meghrazchi/concord/internal/core/resolver/authoritative"
 	"github.com/meghrazchi/concord/internal/core/resolver/static"
 	"github.com/meghrazchi/concord/internal/core/resolver/system"
 	"github.com/meghrazchi/concord/internal/core/retention"
@@ -105,8 +106,11 @@ const (
 	transportSMTP  = "smtp"
 	resolverSystem = "system"
 	resolverStatic = "static"
-	scanNoop       = "noop"
-	scanClamd      = "clamd"
+	// DNS verification modes (CONCORD_DNS_VERIFY_MODE).
+	dnsVerifyRecursive     = "recursive"
+	dnsVerifyAuthoritative = "authoritative"
+	scanNoop               = "noop"
+	scanClamd              = "clamd"
 )
 
 // Config is the Mail Core configuration.
@@ -137,6 +141,13 @@ type Config struct {
 	// ResolverServer is an optional host:port of the recursive resolver
 	// (CONCORD_RESOLVER_SERVER), for example a local Unbound.
 	ResolverServer string `env:"RESOLVER_SERVER"`
+	// DNSVerifyMode selects where DNS verification and drift checks look
+	// records up (CONCORD_DNS_VERIFY_MODE): recursive asks the configured
+	// resolver (cached answers; the only mode without public DNS, such as
+	// compose), authoritative asks the zone's own nameservers and compares
+	// them (docs/DNS.md "Authoritative verification"). Needs
+	// CONCORD_RESOLVER_DRIVER=system.
+	DNSVerifyMode string `env:"DNS_VERIFY_MODE" envDefault:"recursive"`
 	// ScanDriver selects the malware Scanner (CONCORD_SCAN_DRIVER).
 	ScanDriver string `env:"SCAN_DRIVER" envDefault:"noop"`
 	// ClamdAddr is the clamd address for CONCORD_SCAN_DRIVER=clamd
@@ -875,6 +886,17 @@ func (c *Config) Validate() error {
 	return errors.Join(errs...)
 }
 
+// validateDNSVerifyMode checks CONCORD_DNS_VERIFY_MODE (empty is recursive).
+func (c *Config) validateDNSVerifyMode() []error {
+	switch {
+	case c.DNSVerifyMode != "" && c.DNSVerifyMode != dnsVerifyRecursive && c.DNSVerifyMode != dnsVerifyAuthoritative:
+		return []error{config.Invalid("DNS_VERIFY_MODE", "must be one of: "+dnsVerifyRecursive+", "+dnsVerifyAuthoritative)}
+	case c.DNSVerifyMode == dnsVerifyAuthoritative && c.ResolverDriver == resolverStatic:
+		return []error{config.Invalid("DNS_VERIFY_MODE", "authoritative needs CONCORD_RESOLVER_DRIVER=system")}
+	}
+	return nil
+}
+
 // validateServices checks the variables of the selected drivers and the
 // development-only settings.
 func (c *Config) validateServices() []error {
@@ -886,6 +908,7 @@ func (c *Config) validateServices() []error {
 		errs = append(errs, config.Invalid("CLAMD_ADDR", "is required when CONCORD_SCAN_DRIVER=clamd"))
 	}
 	errs = append(errs, c.validateDispatch()...)
+	errs = append(errs, c.validateDNSVerifyMode()...)
 	if prod && c.ResolverDriver == resolverStatic {
 		errs = append(errs, config.Invalid("RESOLVER_DRIVER", "static is not allowed when CONCORD_ENV=prod"))
 	}
@@ -1188,7 +1211,7 @@ func buildDrivers(ctx context.Context, cfg Config, logger *slog.Logger, meter me
 	if err := drivers.addBlobs(ctx, cfg, pool, meter); err != nil {
 		return Drivers{}, err
 	}
-	if drivers.Resolver, err = buildResolver(cfg); err != nil {
+	if drivers.Resolver, err = buildResolver(cfg, meter); err != nil {
 		return Drivers{}, err
 	}
 	if drivers.Scanner, err = buildScanner(cfg); err != nil {
@@ -1357,10 +1380,18 @@ func buildTransitKeys(cfg Config, meter metric.Meter) (ports.KeyManager, error) 
 	return k, nil
 }
 
-func buildResolver(cfg Config) (ports.Resolver, error) {
+func buildResolver(cfg Config, meter metric.Meter) (ports.Resolver, error) {
 	switch cfg.ResolverDriver {
 	case "", resolverSystem:
-		return system.New(system.Config{Server: cfg.ResolverServer}), nil
+		recursive := system.New(system.Config{Server: cfg.ResolverServer})
+		if cfg.DNSVerifyMode == dnsVerifyAuthoritative {
+			verifier, err := authoritative.New(authoritative.Config{Recursive: recursive, Meter: meter})
+			if err != nil {
+				return nil, fmt.Errorf("CONCORD_DNS_VERIFY_MODE=authoritative: %w", err)
+			}
+			return verifier, nil
+		}
+		return recursive, nil
 	case resolverStatic:
 		return static.New(), nil
 	}
