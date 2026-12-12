@@ -32,24 +32,24 @@ func (v *view) WantCertificate(ctx context.Context, orgID model.OrgID, domainID 
 	if err != nil {
 		return err
 	}
-	return v.tenantCall(ctx, "want certificate", orgID, true, func(q *storedb.Queries) error {
+	return v.tenantCall(ctx, "want certificate", orgID, true, func(queries *storedb.Queries) error {
 		// Check the domain first: ON CONFLICT (host) is decided before the
 		// composite foreign key, so without this a host held by another
 		// tenant would answer "conflict" and reveal that it exists.
-		exists, err := q.DomainExists(ctx, storedb.DomainExistsParams{OrgID: org, ID: dom})
+		exists, err := queries.DomainExists(ctx, storedb.DomainExistsParams{OrgID: org, ID: dom})
 		if err != nil {
 			return err
 		}
 		if !exists {
 			return notFound("domain")
 		}
-		n, err := q.WantCertificate(ctx, storedb.WantCertificateParams{
+		n, err := queries.WantCertificate(ctx, storedb.WantCertificateParams{
 			Host: host, OrgID: org, DomainID: dom, Purpose: string(purpose), CreatedAt: createdAt,
 		})
 		if err != nil || n == 1 {
 			return err
 		}
-		existing, err := q.GetCertificate(ctx, storedb.GetCertificateParams{OrgID: org, Host: host})
+		existing, err := queries.GetCertificate(ctx, storedb.GetCertificateParams{OrgID: org, Host: host})
 		if err != nil || existing.DomainID != dom {
 			// Another organization's row is invisible here: a conflict too.
 			return conflict("certificate host")
