@@ -47,6 +47,12 @@ const (
 // policy once per max_age.
 var DefaultEdgeRateLimit = RateLimit{Rate: 2, Burst: 20}
 
+// DefaultTrackingRateLimit is the per-client-address limit of the tracking
+// hosts (links.<domain>): one client address may be a mail provider's image
+// proxy or a corporate link scanner that fetches for thousands of
+// recipients.
+var DefaultTrackingRateLimit = RateLimit{Rate: 50, Burst: 500}
+
 // Paths of the edge.
 const (
 	unsubscribePrefix = "/u/"
@@ -77,6 +83,9 @@ type EdgeOptions struct {
 	// RateLimit is the per-client-address limit; zero uses
 	// DefaultEdgeRateLimit.
 	RateLimit RateLimit
+	// TrackingRateLimit is the per-client-address limit of the tracking
+	// hosts; zero uses DefaultTrackingRateLimit.
+	TrackingRateLimit RateLimit
 	// SharedLimiter, when set, holds the per-address counters for every
 	// replica (Valkey, CONCORD_VALKEY_URL), so the limit is per client, not
 	// per client and replica. When it fails the replica's own limiter
@@ -91,7 +100,8 @@ type EdgeOptions struct {
 }
 
 // Edge is the public, unauthenticated handler of concord-api --role=edge:
-// RFC 8058 one-click unsubscribe on the unsubscribe host, MTA-STS
+// RFC 8058 one-click unsubscribe on the unsubscribe host, click and open
+// tracking on links.<domain> hosts, MTA-STS
 // policies (RFC 8461) on mta-sts.<domain> hosts, and mail-client
 // autoconfig and autodiscover on autoconfig.<domain> and
 // autodiscover.<domain> hosts. Every other host and path
@@ -107,6 +117,27 @@ type Edge struct {
 	unsub     *http.ServeMux
 	mtasts    *http.ServeMux
 	mailCfg   *http.ServeMux
+	track     *http.ServeMux
+}
+
+// withDefaults fills the options that were left empty.
+func (o EdgeOptions) withDefaults() EdgeOptions {
+	if o.Logger == nil {
+		o.Logger = logging.Discard()
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.RateLimit.Rate <= 0 || o.RateLimit.Burst <= 0 {
+		o.RateLimit = DefaultEdgeRateLimit
+	}
+	if o.TrackingRateLimit.Rate <= 0 || o.TrackingRateLimit.Burst <= 0 {
+		o.TrackingRateLimit = DefaultTrackingRateLimit
+	}
+	if o.CoreTimeout <= 0 {
+		o.CoreTimeout = DefaultEdgeCoreTimeout
+	}
+	return o
 }
 
 // NewEdge builds the edge handler. It never opens a connection: the core
@@ -119,18 +150,7 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	if len(opts.Token) < 32 {
 		return nil, errors.New("httpapi: the edge token must be at least 32 bytes")
 	}
-	if opts.Logger == nil {
-		opts.Logger = logging.Discard()
-	}
-	if opts.Now == nil {
-		opts.Now = time.Now
-	}
-	if opts.RateLimit.Rate <= 0 || opts.RateLimit.Burst <= 0 {
-		opts.RateLimit = DefaultEdgeRateLimit
-	}
-	if opts.CoreTimeout <= 0 {
-		opts.CoreTimeout = DefaultEdgeCoreTimeout
-	}
+	opts = opts.withDefaults()
 	hc := opts.HTTPClient
 	if hc == nil {
 		hc = &http.Client{Timeout: opts.CoreTimeout}
@@ -138,10 +158,12 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	edge := &Edge{
 		core:  corev1connect.NewEdgeServiceClient(hc, coreEndpoint.String()),
 		token: opts.Token, unsubHost: normalizeHost(opts.UnsubscribeHost), timeout: opts.CoreTimeout, log: opts.Logger,
-		unsub: http.NewServeMux(), mtasts: http.NewServeMux(), mailCfg: http.NewServeMux(),
+		unsub: http.NewServeMux(), mtasts: http.NewServeMux(), mailCfg: http.NewServeMux(), track: http.NewServeMux(),
 	}
 	edge.unsub.HandleFunc("GET "+unsubscribePrefix+"{token}", edge.confirmPage)
 	edge.unsub.HandleFunc("POST "+unsubscribePrefix+"{token}", edge.oneClick)
+	edge.track.HandleFunc("GET "+clickPrefix+"{token}", edge.click)
+	edge.track.HandleFunc("GET "+openPrefix+"{token}", edge.open)
 	edge.mtasts.HandleFunc("GET "+mtaSTSPath, edge.policy)
 	edge.mailCfg.HandleFunc("GET "+thunderbirdWellKnownPath, edge.thunderbirdConfig)
 	edge.mailCfg.HandleFunc("GET "+thunderbirdLegacyPath, edge.thunderbirdConfig)
@@ -151,11 +173,15 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 
 	var handler http.Handler = http.HandlerFunc(edge.route)
 	handler = bodyLimit(MaxEdgeBodyBytes, handler)
-	limit, err := newEdgeLimiter(opts.RateLimit, opts.Now, opts.SharedLimiter, opts.Meter)
+	limit, err := newEdgeLimiter("", opts.RateLimit, opts.Now, opts.SharedLimiter, opts.Meter)
 	if err != nil {
 		return nil, err
 	}
-	handler = edgeRateLimit(limit, handler)
+	trackingLimit, err := newEdgeLimiter("tracking:", opts.TrackingRateLimit, opts.Now, opts.SharedLimiter, opts.Meter)
+	if err != nil {
+		return nil, err
+	}
+	handler = edgeRateLimit(limit, trackingLimit, handler)
 	handler = edgeRecoverer(opts.Logger, handler)
 	handler = accessLog(opts.Logger, opts.Now, handler)
 	handler = clientAddress(opts.TrustedProxies, handler)
@@ -187,6 +213,8 @@ func (e *Edge) route(w http.ResponseWriter, r *http.Request) {
 		mux = e.mtasts
 	case isMailClientHost(host):
 		mux = e.mailCfg
+	case isTrackingHost(host):
+		mux = e.track
 	default:
 		edgeNotFound(w)
 		return
@@ -198,6 +226,12 @@ func (e *Edge) route(w http.ResponseWriter, r *http.Request) {
 	}
 	setRoute(r, pattern)
 	mux.ServeHTTP(w, r)
+}
+
+// isTrackingHost reports whether host is links.<domain>.
+func isTrackingHost(host string) bool {
+	domain, ok := strings.CutPrefix(normalizeHost(host), trackingHostLabel)
+	return ok && validPolicyDomain(domain)
 }
 
 // isMailClientHost reports whether host is autoconfig.<domain> or
@@ -230,8 +264,8 @@ func validPolicyDomain(d string) bool {
 
 // validTokenSyntax accepts the base64url alphabet only, so nothing else
 // reaches the core or the page.
-func validTokenSyntax(tok string) bool {
-	if tok == "" || len(tok) > MaxUnsubscribeToken {
+func validTokenSyntax(tok string, limit int) bool {
+	if tok == "" || len(tok) > limit {
 		return false
 	}
 	for i := range len(tok) {
@@ -279,7 +313,7 @@ func (e *Edge) edgeFailure(w http.ResponseWriter, r *http.Request, err error) {
 // previews fetch every URL of a message.
 func (e *Edge) confirmPage(w http.ResponseWriter, r *http.Request) {
 	tok := r.PathValue("token")
-	if !validTokenSyntax(tok) {
+	if !validTokenSyntax(tok, MaxUnsubscribeToken) {
 		edgeNotFound(w)
 		return
 	}
@@ -303,7 +337,7 @@ func (e *Edge) oneClick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := r.PathValue("token")
-	if !validTokenSyntax(tok) {
+	if !validTokenSyntax(tok, MaxUnsubscribeToken) {
 		edgeNotFound(w)
 		return
 	}

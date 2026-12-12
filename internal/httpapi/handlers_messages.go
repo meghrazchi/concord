@@ -25,6 +25,10 @@ type sendRequest struct {
 	HTML    string            `json:"html"`
 	Headers map[string]string `json:"headers"`
 	Tags    []string          `json:"tags"`
+	// Tracking asks for click and open tracking (true; the domain must have
+	// turned it on) or switches it off (false). A transactional message is
+	// not tracked unless true.
+	Tracking *bool `json:"tracking"`
 }
 
 type rejectedRecipient struct {
@@ -108,7 +112,7 @@ func (a *API) sendTransactional(w http.ResponseWriter, r *http.Request) {
 	}
 	res, ok := call(a, w, r, &corev1.SendMessageRequest{
 		From: in.From, To: in.To, Cc: in.CC, Bcc: in.BCC, Subject: in.Subject,
-		Text: in.Text, Html: in.HTML, Headers: sortedHeaders(in.Headers), Tags: in.Tags,
+		Text: in.Text, Html: in.HTML, Headers: sortedHeaders(in.Headers), Tags: in.Tags, Tracking: in.Tracking,
 		IdempotencyKey: key, Stream: corev1.Stream_STREAM_TRANSACTIONAL,
 	}, a.messages.SendMessage)
 	if !ok {

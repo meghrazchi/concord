@@ -41,6 +41,8 @@ type fakeEdgeCore struct {
 	requestIDs   []string
 	auth         []string
 	domains      []string
+	tracking     []*corev1.TrackingRequest
+	destination  string
 	err          error
 }
 

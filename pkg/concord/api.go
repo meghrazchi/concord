@@ -160,6 +160,26 @@ func (c *Client) SetDomainDKIMMode(ctx context.Context, domainID, mode string) (
 	return &out, nil
 }
 
+// SetDomainTracking turns click and open tracking on or off for a domain
+// (PATCH /v1/domains/{id}). Tracking is off by default. Turning it on fails
+// with ErrTrackingNotReady until the links.<domain> CNAME of the DNS plan is
+// published and verified and Concord has installed the certificate for that
+// host (Domain.TrackingCertificateReady); turning it off always works.
+// Idempotent. Requires the dns:write scope.
+func (c *Client) SetDomainTracking(ctx context.Context, domainID string, enabled bool) (*Domain, error) {
+	if err := requireID("domain id", domainID); err != nil {
+		return nil, err
+	}
+	body := struct {
+		TrackingEnabled bool `json:"tracking_enabled"`
+	}{enabled}
+	var out Domain
+	if err := c.do(ctx, http.MethodPatch, "/v1/domains/"+esc(domainID), nil, &body, &out, nil); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // DeleteDomain deletes a domain and revokes the keys bound to it
 // (DELETE /v1/domains/{id}). It fails with ErrDomainInUse while the domain
 // has mailboxes, aliases or inbound routes. The records published in your DNS

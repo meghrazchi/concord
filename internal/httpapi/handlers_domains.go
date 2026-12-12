@@ -16,12 +16,18 @@ type domainJSON struct {
 	DKIMMode   string  `json:"dkim_mode"`
 	CreatedAt  *string `json:"created_at"`
 	VerifiedAt *string `json:"verified_at"`
+	// TrackingEnabled is whether click and open tracking is on (off by
+	// default); TrackingCertificateReady is whether the certificate of
+	// links.<domain> is installed, which tracking needs.
+	TrackingEnabled          bool `json:"tracking_enabled"`
+	TrackingCertificateReady bool `json:"tracking_certificate_ready"`
 }
 
 func toDomain(d *corev1.Domain) domainJSON {
 	return domainJSON{
 		ID: d.GetId(), Name: d.GetName(), Status: enumName(d.GetStatus().String(), "DOMAIN_STATUS_"),
 		DKIMMode: enumName(d.GetDkimMode().String(), "DKIM_MODE_"), CreatedAt: rfc3339(d.GetCreateTime()), VerifiedAt: rfc3339(d.GetVerifyTime()),
+		TrackingEnabled: d.GetTrackingEnabled(), TrackingCertificateReady: d.GetTrackingCertificateReady(),
 	}
 }
 
@@ -110,8 +116,9 @@ func (a *API) getDomain(w http.ResponseWriter, r *http.Request) {
 }
 
 type updateDomainRequest struct {
-	Paused   *bool   `json:"paused"`
-	DKIMMode *string `json:"dkim_mode"`
+	Paused          *bool   `json:"paused"`
+	DKIMMode        *string `json:"dkim_mode"`
+	TrackingEnabled *bool   `json:"tracking_enabled"`
 }
 
 // dkimModeEnum maps the JSON dkim_mode values to the wire enum.
@@ -132,11 +139,11 @@ func (a *API) updateDomain(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if in.Paused == nil && in.DKIMMode == nil {
-		invalid(w, r, "paused", "send paused (true pauses sending from the domain, false resumes it) or dkim_mode (direct or delegated).")
+	if in.Paused == nil && in.DKIMMode == nil && in.TrackingEnabled == nil {
+		invalid(w, r, "paused", "send paused (true pauses sending from the domain, false resumes it), dkim_mode (direct or delegated) or tracking_enabled.")
 		return
 	}
-	req := &corev1.UpdateDomainRequest{DomainId: id, Paused: in.Paused}
+	req := &corev1.UpdateDomainRequest{DomainId: id, Paused: in.Paused, TrackingEnabled: in.TrackingEnabled}
 	if in.DKIMMode != nil {
 		mode, known := dkimModeEnum[*in.DKIMMode]
 		if !known {
