@@ -329,6 +329,16 @@ func TestVerifyThroughTheCNAME(t *testing.T) {
 		assert.Equal(t, model.DNSCheckError, verify(t, fixture, dom).Status)
 	})
 
+	t.Run("nameservers that disagree are a mismatch with a fix naming them", func(t *testing.T) {
+		t.Parallel()
+		fixture, _, dom, _ := setup(t)
+		fixture.resolver.SetCNAME(customerName, "")
+		fixture.resolver.SetError(customerName, &model.InconsistentError{Servers: []string{"ns2.dns.example", "ns3.dns.example"}})
+		chk := verify(t, fixture, dom)
+		assert.Equal(t, model.DNSCheckMismatch, chk.Status)
+		assert.Contains(t, chk.Fix, "ns2.dns.example, ns3.dns.example differ")
+	})
+
 	t.Run("missing key behind a right CNAME", func(t *testing.T) {
 		t.Parallel()
 		fixture, zone, dom, _ := setup(t)

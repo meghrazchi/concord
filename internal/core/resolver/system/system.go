@@ -46,8 +46,9 @@ type Resolver struct {
 }
 
 var (
-	_ ports.Resolver     = (*Resolver)(nil)
-	_ ports.HostResolver = (*Resolver)(nil)
+	_ ports.Resolver           = (*Resolver)(nil)
+	_ ports.HostResolver       = (*Resolver)(nil)
+	_ ports.NameserverResolver = (*Resolver)(nil)
 )
 
 // New returns a resolver configured by cfg.
@@ -196,4 +197,28 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, err
 		addrs[i] = addrs[i].Unmap()
 	}
 	return addrs, nil
+}
+
+// LookupNS implements ports.NameserverResolver: the NS host names published
+// at name, without trailing dot. A name that is not a zone apex is
+// model.ErrNotFound.
+func (r *Resolver) LookupNS(ctx context.Context, name string) ([]string, error) {
+	q, err := fqdn(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	records, err := r.r.LookupNS(ctx, q)
+	if err != nil && len(records) == 0 {
+		return nil, r.mapErr(ctx, err)
+	}
+	out := make([]string, 0, len(records))
+	for _, rec := range records {
+		out = append(out, strings.TrimSuffix(rec.Host, "."))
+	}
+	if len(out) == 0 {
+		return nil, model.ErrNotFound
+	}
+	return out, nil
 }

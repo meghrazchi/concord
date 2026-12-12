@@ -117,10 +117,22 @@ func lookupFailure(rec model.DNSRecord, err error) model.DNSCheck {
 	if errors.Is(err, model.ErrNotFound) {
 		return model.DNSCheck{Status: model.DNSCheckMissing, Fix: publishFix(rec)}
 	}
+	var inconsistent *model.InconsistentError
+	if errors.As(err, &inconsistent) {
+		return model.DNSCheck{Status: model.DNSCheckMismatch, Fix: inconsistentFix(rec, inconsistent.Servers)}
+	}
 	return model.DNSCheck{
 		Status: model.DNSCheckError,
 		Fix:    fmt.Sprintf("The DNS lookup of %s failed temporarily. Check that the domain's nameservers answer, then verify again.", rec.Name),
 	}
+}
+
+// inconsistentFix explains that the zone's nameservers disagree about a
+// record (a secondary that is stale or out of sync), and which ones differ.
+func inconsistentFix(rec model.DNSRecord, servers []string) string {
+	return fmt.Sprintf("The nameservers of your zone do not give the same answer for %s: %s differ from the others. "+
+		"Make every nameserver serve the same records (check that your DNS provider's nameservers are in sync and that no old nameserver is still listed at your registrar), then verify again.",
+		rec.Name, strings.Join(servers, ", "))
 }
 
 func publishFix(rec model.DNSRecord) string {

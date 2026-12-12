@@ -1091,6 +1091,17 @@ type Resolver interface {
 	LookupSRV(ctx context.Context, name string) ([]model.SRV, error)
 }
 
+// NameserverResolver finds the authoritative nameservers of a zone through
+// the configured recursive resolver. The authoritative verifier starts from
+// it (docs/DNS.md "Authoritative verification").
+type NameserverResolver interface {
+	// LookupNS returns the NS host names (without trailing dot) published at
+	// name. Errors: ErrNotFound when name is not a zone apex (NXDOMAIN or no
+	// NS records); ErrUnavailable for temporary failures; ErrInvalid for a
+	// malformed name.
+	LookupNS(ctx context.Context, name string) ([]string, error)
+}
+
 // HostResolver resolves host names to addresses for outbound connections to
 // customer-supplied URLs (the webhook SSRF guard).
 type HostResolver interface {
