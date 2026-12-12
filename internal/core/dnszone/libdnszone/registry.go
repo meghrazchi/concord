@@ -64,6 +64,10 @@ type Factory struct {
 	// safely. The driver reads them but refuses to append or delete them
 	// with model.ErrInvalid, so nothing wrong is ever written.
 	UnwritableTypes []model.DNSRecordType
+	// MaxTXTValueLength is the longest TXT value the provider's module can
+	// write (after EncodeTXT); zero means no limit. A longer value is refused
+	// with model.ErrInvalid before anything is sent.
+	MaxTXTValueLength int
 }
 
 // Options configures a Registry.
@@ -382,6 +386,9 @@ func (c *client) toLibdns(zone string, records []model.ZoneRecord) ([]libdns.Rec
 			text := record.Value
 			if c.f.EncodeTXT != nil {
 				text = c.f.EncodeTXT(text)
+			}
+			if c.f.MaxTXTValueLength > 0 && len(text) > c.f.MaxTXTValueLength {
+				return nil, model.Invalid("record", fmt.Sprintf("a TXT value longer than %d characters cannot be written through this provider; publish it at the provider by hand", c.f.MaxTXTValueLength))
 			}
 			out = append(out, libdns.TXT{Name: rel, TTL: ttl, Text: text})
 		case model.DNSTypeCNAME:

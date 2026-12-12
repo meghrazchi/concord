@@ -167,7 +167,22 @@ Every customer domain gets its own DMARC and TLS-RPT report addresses, so a repo
 
 Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/dnszone`): `DNSProviderService` over ConnectRPC, the REST endpoints in [API.md](./API.md#dns-provider-connections) and the `domains.apply_dns` MCP tool.
 
-- **Providers.** `cloudflare` (an API token with Zone → DNS → Edit on the one zone) and `hetzner` (a Hetzner Cloud API token of the project that holds the zone, read and write). `CONCORD_DNS_PROVIDERS` selects them; `memory` is an in-process provider for development and tests. `GET /v1/dns-providers` lists the enabled providers and the credential fields each needs.
+- **Providers.** `cloudflare`, `hetzner`, `route53`, `digitalocean` and `azure`. `CONCORD_DNS_PROVIDERS` selects them (the default stays `cloudflare,hetzner`; the others are opt-in because each needs its API hosts in the core's egress policy); `memory` is an in-process provider for development and tests. `GET /v1/dns-providers` lists the enabled providers and the credential fields each needs. Every driver uses only the credentials of the connection: none reads environment variables, shared config files or the identity of the host. The minimum permissions the customer grants:
+
+  | Provider | Credential fields | Minimum permissions | API hosts |
+  | :--- | :--- | :--- | :--- |
+  | `cloudflare` | `api_token` | API token with Zone → Zone → Read and Zone → DNS → Edit, restricted to the one zone | `api.cloudflare.com` |
+  | `hetzner` | `api_token` | Hetzner Cloud project token with Read & Write (the token covers the whole project) | `api.hetzner.cloud` |
+  | `route53` | `access_key_id`, `secret_access_key`, `hosted_zone_id` (optional) | An IAM user whose policy allows `route53:ListResourceRecordSets` and `route53:ChangeResourceRecordSets` on `arn:aws:route53:::hostedzone/<zone id>`. With `hosted_zone_id` set nothing else is needed. Without it the user also needs `route53:ListHostedZonesByName` (it cannot be limited to one zone), which is why the field is recommended | `route53.amazonaws.com` |
+  | `digitalocean` | `api_token` | Personal access token with the custom scopes `domain:read`, `domain:create`, `domain:update`, `domain:delete`. DigitalOcean cannot limit a token to one domain, so use a team that holds only the domains Concord manages | `api.digitalocean.com` |
+  | `azure` | `subscription_id`, `resource_group`, `tenant_id`, `client_id`, `client_secret` | A service principal with the built-in role **DNS Zone Contributor** assigned on the one DNS zone resource (not the subscription or the resource group), and a client secret | `login.microsoftonline.com`, `management.azure.com` |
+
+  Limits of the provider modules, enforced by the drivers so a record is refused before anything is sent rather than half written:
+
+  - `digitalocean`: MX and SRV records are read (without priority, weight and port, which the module drops) but never written; the module also deletes by record ID, which the driver looks up first. The other types behave as for Hetzner. Concord's apply does not write MX or SRV, so a DigitalOcean zone is fully automated except for the optional records.
+  - `azure`: a TXT value longer than 255 characters is refused with `400` (a validation error on `record`), because the module writes one string per value and Azure rejects longer strings. An RSA DKIM key in `direct` mode is longer; use `dkim_mode: delegated` (CNAMEs, which fit) or publish the key by hand. A TXT value that Azure stores as several strings reads back as several records.
+  - `route53`: SDK retries are limited to 3 attempts per request and the operation shares `CONCORD_DNS_PROVIDER_TIMEOUT`; TXT values are split into 255-byte strings by the module. Route 53 keeps one TTL per record set, so an append can change the TTL of the other values of that set.
+  - `googleclouddns` is not offered, see the end of this section.
 - **Connect.** `POST /v1/domains/{id}/dns-connection` with `{"provider", "zone"?, "credentials"}`. The zone defaults to the registrable domain (`acme.com` for `mail.acme.com`) and must be the domain or a parent. Concord reads the zone once to prove the token works, then seals the credentials with the key manager (bound to the organization, connection and provider) and stores them in `dns_provider_connections` (one connection per domain, row-level security like every tenant table). Credentials are **write-only**: never returned, logged, or put in errors. Needs `CONCORD_KEYS_DRIVER`.
 - **Apply.** `POST /v1/domains/{id}/dns-connection/apply` (`{"dry_run": true}` to preview) reads the zone, computes one change per plan record and, unless it is a dry run, deletes the stale records Concord owns and appends the missing ones, then verifies the domain. Running it again changes nothing.
 
@@ -182,7 +197,9 @@ Built in the Mail Core (`internal/core/dnsprovider`, drivers in `internal/core/d
 - **Failures** carry a stable code, never provider text: `auth_failed`, `zone_not_found`, `change_rejected`, `partially_applied` (400), `rate_limited` (429), `timeout`, `provider_unavailable`, `change_incomplete` (503), as the problem's `dns_provider_error`. The connection records the last code (`status: failing`) until a later call succeeds.
 - **Egress.** The core calls the providers' HTTPS APIs at the fixed endpoints of the drivers; the read and writes of one request share `CONCORD_DNS_PROVIDER_TIMEOUT` (default 20 s, at most 25 s).
 
-Not built yet: Domain Connect, provider auto-repair of the customer's zone from the drift loop, and Route 53, Google Cloud DNS, Azure and DigitalOcean.
+Not built yet: Domain Connect, provider auto-repair of the customer's zone from the drift loop, and Google Cloud DNS.
+
+**Why not Google Cloud DNS (yet).** `libdns/googleclouddns` v1.2.0 (MIT, compatible with libdns v1.1.1) takes its credentials only as the *path of a key file* and otherwise falls back to the host's Application Default Credentials. Using it would mean writing a customer's service account key to disk for each call (the core runs with a read-only root file system) or letting a connection act with the core's own identity; both break the rule that a provider credential exists only in memory, opened from the sealed connection for one call. It also lists zones with `context.Background()`, so the operation timeout would not apply. The driver can be added when the module accepts the key as content (an upstream change), without touching the port. Until then a Google-hosted zone uses the manual write mode.
 
 ### Verification rules
 
