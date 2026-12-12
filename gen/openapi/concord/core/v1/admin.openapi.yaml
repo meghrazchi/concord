@@ -214,6 +214,16 @@ components:
           description: |-
             Whether a certificate for links.<domain> is installed. Platform staff
              set it; tracking cannot be turned on without it.
+        bimiLogoUrl:
+          type: string
+          title: bimi_logo_url
+          description: HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is
+            set.
+        bimiCertificateUrl:
+          type: string
+          title: bimi_certificate_url
+          description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
+            is set.
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.

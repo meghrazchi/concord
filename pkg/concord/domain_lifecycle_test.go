@@ -99,3 +99,30 @@ func TestSetDomainTracking(t *testing.T) {
 	_, err := client.SetDomainTracking(t.Context(), "", true)
 	require.Error(t, err)
 }
+
+func TestSetDomainBIMI(t *testing.T) {
+	t.Parallel()
+	var gotBody map[string]any
+	client, _ := newClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPatch, r.Method)
+		assert.Equal(t, "/v1/domains/dom_1", r.URL.Path)
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": "dom_1", "name": "acme.example", "status": "active",
+			"bimi_logo_url": gotBody["bimi_logo_url"], "bimi_certificate_url": gotBody["bimi_certificate_url"],
+		})
+	}))
+	got, err := client.SetDomainBIMI(t.Context(), "dom_1", "https://acme.example/logo.svg", "https://acme.example/vmc.pem")
+	require.NoError(t, err)
+	assert.Equal(t, "https://acme.example/logo.svg", got.BIMILogoURL)
+	assert.Equal(t, "https://acme.example/vmc.pem", got.BIMICertificateURL)
+	assert.Equal(t, map[string]any{"bimi_logo_url": "https://acme.example/logo.svg", "bimi_certificate_url": "https://acme.example/vmc.pem"}, gotBody)
+
+	got, err = client.SetDomainBIMI(t.Context(), "dom_1", "", "")
+	require.NoError(t, err)
+	assert.Empty(t, got.BIMILogoURL, "empty strings are sent and remove the settings")
+	assert.Equal(t, map[string]any{"bimi_logo_url": "", "bimi_certificate_url": ""}, gotBody)
+
+	_, err = client.SetDomainBIMI(t.Context(), "", "https://acme.example/logo.svg", "")
+	require.Error(t, err, "an id is required")
+}

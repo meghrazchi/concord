@@ -66,6 +66,13 @@ type Domain struct {
 	// automation owns it (set on issuing, cleared on removal); without it
 	// platform staff set it (concordctl) as an override. A customer cannot.
 	TrackingCertificateReady bool
+	// BIMILogoURL is the HTTPS URL of the domain's BIMI logo (SVG Tiny PS),
+	// empty when the customer set none. The core never fetches it.
+	BIMILogoURL string
+	// BIMICertificateURL is the HTTPS URL of the VMC or CMC certificate of
+	// the BIMI logo, empty when none is set. It is only set together with
+	// BIMILogoURL.
+	BIMICertificateURL string
 	// CreatedAt is the creation time.
 	CreatedAt time.Time
 	// VerifiedAt is when the domain first became active (zero before).
@@ -126,6 +133,10 @@ const (
 	// host, which serves click and open tracking (docs/DNS.md "Click and
 	// open tracking").
 	DNSTracking DNSRecordPurpose = "tracking"
+	// DNSBIMI is the default._bimi.<domain> TXT record that points mail
+	// clients at the domain's brand logo; it is in the plan only while DMARC
+	// is enforced (docs/DNS.md "BIMI").
+	DNSBIMI DNSRecordPurpose = "bimi"
 )
 
 // DNSRecordType is a DNS resource record type.

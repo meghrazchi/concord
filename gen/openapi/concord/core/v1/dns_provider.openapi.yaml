@@ -588,6 +588,7 @@ components:
         - DNS_RECORD_PURPOSE_TLS_RPT
         - DNS_RECORD_PURPOSE_CLIENT_CONFIG
         - DNS_RECORD_PURPOSE_TRACKING
+        - DNS_RECORD_PURPOSE_BIMI
       description: DNSRecordPurpose says why a record is required.
     concord.core.v1.DNSRecordType:
       type: string
@@ -657,6 +658,16 @@ components:
           description: |-
             Whether a certificate for links.<domain> is installed. Platform staff
              set it; tracking cannot be turned on without it.
+        bimiLogoUrl:
+          type: string
+          title: bimi_logo_url
+          description: HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is
+            set.
+        bimiCertificateUrl:
+          type: string
+          title: bimi_certificate_url
+          description: HTTPS URL of the BIMI VMC or CMC certificate; empty when none
+            is set.
       title: Domain
       additionalProperties: false
       description: Domain is a sending domain owned by one organization.

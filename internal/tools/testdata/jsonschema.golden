@@ -608,7 +608,7 @@
     "name": "domains.get",
     "api_name": "domains_get",
     "title": "Get a domain and its settings",
-    "description": "Returns one sending domain of your organization: its status, how its DKIM keys are published (dkim_mode direct: the customer publishes each key as a TXT record; delegated: the customer publishes one CNAME per selector once and Concord publishes and rotates the keys), whether click and open tracking is on (tracking_enabled) and whether the links.\u003cdomain\u003e certificate tracking needs is installed (tracking_certificate_ready). Use it before changing a setting with domains.update_settings. It changes nothing. Fails with NOT_FOUND for an unknown domain.",
+    "description": "Returns one sending domain of your organization: its status, how its DKIM keys are published (dkim_mode direct: the customer publishes each key as a TXT record; delegated: the customer publishes one CNAME per selector once and Concord publishes and rotates the keys), whether click and open tracking is on (tracking_enabled) and whether the links.\u003cdomain\u003e certificate tracking needs is installed (tracking_certificate_ready), and its BIMI logo and certificate URLs. Use it before changing a setting with domains.update_settings. It changes nothing. Fails with NOT_FOUND for an unknown domain.",
     "scope": "dns:read",
     "risk": "read",
     "input_schema": {
@@ -662,6 +662,14 @@
               "type": "boolean",
               "description": "Whether the links.\u003cdomain\u003e certificate is installed; tracking cannot be turned on without it."
             },
+            "bimi_logo_url": {
+              "type": "string",
+              "description": "HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is set."
+            },
+            "bimi_certificate_url": {
+              "type": "string",
+              "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set."
+            },
             "created_at": {
               "type": "string",
               "description": "When the domain was added (RFC 3339)."
@@ -679,7 +687,7 @@
     "name": "domains.get_dns_plan",
     "api_name": "domains_get_dns_plan",
     "title": "Get a domain's DNS plan",
-    "description": "Returns the DNS records (ownership, SPF, DKIM, DMARC, return path, …) that must be published for a sending domain of your organization. Use it to tell the user exactly what to add at their DNS provider. Read-only.",
+    "description": "Returns the DNS records (ownership, SPF, DKIM, DMARC, return path, …) that must be published for a sending domain of your organization; bimi_notice says why the BIMI record is not in the plan yet. Use it to tell the user exactly what to add at their DNS provider. Read-only.",
     "scope": "dns:read",
     "risk": "read",
     "input_schema": {
@@ -724,6 +732,10 @@
             }
           }
         },
+        "bimi_notice": {
+          "type": "string",
+          "description": "Why the plan has no BIMI record although the domain has a BIMI logo URL (DMARC is not enforced yet); absent otherwise."
+        },
         "records": {
           "type": "array",
           "description": "DNS records to publish.",
@@ -732,7 +744,7 @@
             "properties": {
               "purpose": {
                 "type": "string",
-                "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt or client_config."
+                "description": "ownership, spf, dkim, dmarc, return_path, mx, mta_sts, tls_rpt, client_config, tracking or bimi."
               },
               "type": {
                 "type": "string",
@@ -894,8 +906,8 @@
   {
     "name": "domains.update_settings",
     "api_name": "domains_update_settings",
-    "title": "Change a domain's DKIM mode or tracking setting",
-    "description": "Changes how a sending domain's DKIM keys are published (dkim_mode) and whether click and open tracking is on (tracking_enabled); set one or both. Switching dkim_mode changes the DNS plan at once: delegated replaces each DKIM TXT record with one CNAME into Concord's zone and direct does the reverse, so the domain can degrade until the customer publishes the new records; the result's next_step says what to do. Use it only when the user asks, and read the current values with domains.get first. Turning tracking on needs the links.\u003cdomain\u003e CNAME verified and its certificate installed. A DKIM mode switch and turning tracking on need the user's confirmation. It never sends mail. Fails with INVALID_ARGUMENT when delegated DKIM is not available and TRACKING_NOT_READY when the tracking host or certificate is not ready yet.",
+    "title": "Change a domain's DKIM mode, tracking or BIMI setting",
+    "description": "Changes how a sending domain's DKIM keys are published (dkim_mode), whether click and open tracking is on (tracking_enabled) and the BIMI logo and certificate URLs (bimi_logo_url, bimi_certificate_url: https URLs on a public host, an empty string removes one; Concord does not fetch them, and the DNS plan carries the BIMI record only once the domain's DMARC is enforced); set any of them. Switching dkim_mode changes the DNS plan at once: delegated replaces each DKIM TXT record with one CNAME into Concord's zone and direct does the reverse, so the domain can degrade until the customer publishes the new records; the result's next_step says what to do. Use it only when the user asks, and read the current values with domains.get first. Turning tracking on needs the links.\u003cdomain\u003e CNAME verified and its certificate installed. A DKIM mode switch and turning tracking on need the user's confirmation. It never sends mail. Fails with INVALID_ARGUMENT when delegated DKIM is not available and TRACKING_NOT_READY when the tracking host or certificate is not ready yet.",
     "scope": "dns:write",
     "risk": "write",
     "input_schema": {
@@ -923,6 +935,16 @@
         "tracking_enabled": {
           "type": "boolean",
           "description": "true turns click and open tracking on (needs the links.\u003cdomain\u003e CNAME verified and its certificate installed, and the user's confirmation), false turns it off. Omit to leave it."
+        },
+        "bimi_logo_url": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "HTTPS URL of the brand logo for BIMI (SVG Tiny PS) on a public host name, without quotes, semicolons, a port or a fragment. An empty string removes it (and the certificate URL). Concord does not fetch it; the DNS plan carries the BIMI record only once the domain's DMARC is enforced (p=quarantine or reject, pct=100). Omit to leave it."
+        },
+        "bimi_certificate_url": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "HTTPS URL of the BIMI VMC or CMC certificate under the same rules; an empty string removes it. Needs a bimi_logo_url. Omit to leave it."
         },
         "confirm": {
           "type": "boolean",
@@ -964,6 +986,14 @@
             "tracking_certificate_ready": {
               "type": "boolean",
               "description": "Whether the links.\u003cdomain\u003e certificate is installed; tracking cannot be turned on without it."
+            },
+            "bimi_logo_url": {
+              "type": "string",
+              "description": "HTTPS URL of the BIMI logo (SVG Tiny PS); empty when none is set."
+            },
+            "bimi_certificate_url": {
+              "type": "string",
+              "description": "HTTPS URL of the BIMI VMC or CMC certificate; empty when none is set."
             },
             "created_at": {
               "type": "string",

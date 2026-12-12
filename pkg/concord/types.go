@@ -159,6 +159,10 @@ type Domain struct {
 	// TrackingCertificateReady is whether the certificate of the tracking
 	// host links.<domain> is installed; tracking cannot be turned on before.
 	TrackingCertificateReady bool `json:"tracking_certificate_ready"`
+	// BIMILogoURL and BIMICertificateURL are the BIMI settings of the domain
+	// (empty when not set); see Client.SetDomainBIMI.
+	BIMILogoURL        string `json:"bimi_logo_url"`
+	BIMICertificateURL string `json:"bimi_certificate_url"`
 }
 
 // UnmarshalJSON accepts either a full domain object or a bare domain name
@@ -192,6 +196,9 @@ type DNSRecord struct {
 // DNSPlan lists the records to publish for a domain.
 type DNSPlan struct {
 	Records []DNSRecord `json:"records"`
+	// BIMINotice says why the plan has no BIMI record although the domain
+	// has a BIMI logo URL (DMARC is not enforced yet); empty otherwise.
+	BIMINotice string `json:"bimi_notice"`
 }
 
 // DNSCheck is the verification result for one record.

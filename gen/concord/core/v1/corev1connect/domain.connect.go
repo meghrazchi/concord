@@ -75,7 +75,8 @@ type DomainServiceClient interface {
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
 	// UpdateDomain pauses or resumes sending from a domain, and switches how
-	// its DKIM keys are published (dns:write). Pausing stops sending and the
+	// its DKIM keys are published, turns click and open tracking on or off and
+	// sets its BIMI logo and certificate URLs (dns:write). Pausing stops sending and the
 	// scheduled DNS checks; records, keys, mailboxes and credentials stay.
 	// Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
 	// again when its records are still published. Both are idempotent.
@@ -233,7 +234,8 @@ type DomainServiceHandler interface {
 	// ACTIVE when every required record verifies.
 	VerifyDomain(context.Context, *connect.Request[v1.VerifyDomainRequest]) (*connect.Response[v1.VerifyDomainResponse], error)
 	// UpdateDomain pauses or resumes sending from a domain, and switches how
-	// its DKIM keys are published (dns:write). Pausing stops sending and the
+	// its DKIM keys are published, turns click and open tracking on or off and
+	// sets its BIMI logo and certificate URLs (dns:write). Pausing stops sending and the
 	// scheduled DNS checks; records, keys, mailboxes and credentials stay.
 	// Resuming sets the domain PENDING and checks it at once, so it is ACTIVE
 	// again when its records are still published. Both are idempotent.

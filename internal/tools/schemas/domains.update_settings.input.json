@@ -19,6 +19,16 @@
       "type": "boolean",
       "description": "true turns click and open tracking on (needs the links.<domain> CNAME verified and its certificate installed, and the user's confirmation), false turns it off. Omit to leave it."
     },
+    "bimi_logo_url": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "HTTPS URL of the brand logo for BIMI (SVG Tiny PS) on a public host name, without quotes, semicolons, a port or a fragment. An empty string removes it (and the certificate URL). Concord does not fetch it; the DNS plan carries the BIMI record only once the domain's DMARC is enforced (p=quarantine or reject, pct=100). Omit to leave it."
+    },
+    "bimi_certificate_url": {
+      "type": "string",
+      "maxLength": 1024,
+      "description": "HTTPS URL of the BIMI VMC or CMC certificate under the same rules; an empty string removes it. Needs a bimi_logo_url. Omit to leave it."
+    },
     "confirm": {
       "type": "boolean",
       "description": "Set true only after the user explicitly confirmed a DKIM mode switch or turning tracking on."

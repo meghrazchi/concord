@@ -140,3 +140,28 @@ func TestInvokeSendPassesTracking(t *testing.T) {
 		})
 	}
 }
+
+func TestInvokeDomainsUpdateSettingsSetsBIMI(t *testing.T) {
+	t.Parallel()
+	testEnv := newEnv(t, nil)
+	res := testEnv.invoke(t, "domains.update_settings",
+		`{"domain":"example.com","bimi_logo_url":"https://brand.example.com/logo.svg","bimi_certificate_url":"https://brand.example.com/vmc.pem"}`)
+	require.False(t, res.IsError, res.Fix)
+	domain := asMap(t, res.Content)["domain"].(map[string]any)
+	assert.Equal(t, "https://brand.example.com/logo.svg", domain["bimi_logo_url"])
+	assert.Equal(t, "https://brand.example.com/vmc.pem", domain["bimi_certificate_url"])
+	updates := testEnv.fake.DomainUpdates()
+	require.Len(t, updates, 1, "BIMI needs no confirmation: nothing is published by the call")
+	assert.Equal(t, "https://brand.example.com/logo.svg", updates[0].GetBimiLogoUrl())
+	assert.Nil(t, updates[0].TrackingEnabled)
+
+	res = testEnv.invoke(t, "domains.update_settings", `{"domain":"example.com","bimi_logo_url":""}`)
+	require.False(t, res.IsError, res.Fix)
+	updates = testEnv.fake.DomainUpdates()
+	require.NotNil(t, updates[1].BimiLogoUrl, "an empty string is sent: it removes the logo")
+	assert.Empty(t, updates[1].GetBimiLogoUrl())
+
+	res = testEnv.invoke(t, "domains.get", `{"domain":"example.com"}`)
+	require.False(t, res.IsError, res.Fix)
+	assert.Contains(t, asMap(t, res.Content)["domain"], "bimi_logo_url")
+}
