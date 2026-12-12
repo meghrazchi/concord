@@ -72,7 +72,7 @@ var tenantTables = []string{
 	"credentials", "domains", "dns_checks", "dkim_keys", "messages", "message_recipients",
 	"message_events", "idempotency_keys", "audit_logs", "outbox_messages", "message_blobs",
 	"webhook_endpoints", "webhook_deliveries", "org_members", "org_invitations", "usage_daily",
-	"dns_provider_connections", "dns_apply_leases",
+	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
 	"mailbox_data_requests", "mailbox_shares",

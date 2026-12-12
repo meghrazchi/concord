@@ -857,6 +857,54 @@ type InboxStore interface {
 	CompleteMailboxDataRequest(ctx context.Context, orgID model.OrgID, mailboxID model.MailboxID, id model.MailboxDataRequestID, r model.MailboxDataResult, at time.Time) (bool, error)
 }
 
+// CertificateStore keeps the TLS certificates of customer-domain hosts
+// (mta-sts., links., autoconfig. and autodiscover.<domain>) that the edge
+// obtains from an ACME server (ADR-022 addendum "Per-domain certificates").
+// A row exists while the host is wanted; it carries the chain, the private
+// key sealed by the caller (model.CertificateKeyAAD), the issuance lease
+// that keeps edge replicas from ordering the same host twice, and the
+// failure backoff. Rows hang off their domain: deleting the domain, or its
+// organization, deletes them. Callers pass every time; drivers read no
+// clock. The contract suite is porttest.RunCertificateStoreSuite.
+type CertificateStore interface {
+	// WantCertificate records that host (purpose) of the domain needs a
+	// certificate. It changes nothing when the host is already wanted for
+	// that domain. Errors: ErrNotFound when the domain does not exist in
+	// orgID; ErrConflict when the host is wanted by another domain;
+	// ErrInvalid for an empty host or an unknown purpose.
+	WantCertificate(ctx context.Context, orgID model.OrgID, domainID model.DomainID, host string, purpose model.CertificatePurpose, at time.Time) error
+	// GetCertificate returns the state of the host. Errors: ErrNotFound.
+	GetCertificate(ctx context.Context, orgID model.OrgID, host string) (model.Certificate, error)
+	// ListCertificates returns the hosts of a domain ordered by host (empty
+	// when none). Errors: ErrNotFound when the domain does not exist.
+	ListCertificates(ctx context.Context, orgID model.OrgID, domainID model.DomainID) ([]model.Certificate, error)
+	// LeaseCertificate takes the issuance lease of the host until until,
+	// when no unexpired lease exists at now. Errors: ErrNotFound; ErrConflict
+	// when another lease is held.
+	LeaseCertificate(ctx context.Context, orgID model.OrgID, host, leaseID string, now, until time.Time) error
+	// SaveCertificate stores an issued certificate, clears the failure state
+	// and releases the lease, only while leaseID is the host's unexpired
+	// lease at issued.At. Errors: ErrNotFound; ErrConflict when it is not;
+	// ErrInvalid for an empty chain or key or a zero validity.
+	SaveCertificate(ctx context.Context, orgID model.OrgID, host, leaseID string, issued model.IssuedCertificate) error
+	// FailCertificate records a failed order (Failures + 1, the
+	// classification, NextAttemptAt) and releases the lease, only while
+	// leaseID is the host's lease. Errors: ErrNotFound; ErrConflict when it
+	// is not; ErrInvalid for an unknown classification.
+	FailCertificate(ctx context.Context, orgID model.OrgID, host, leaseID string, failure model.CertificateFailureRecord) error
+	// DeleteCertificate removes the host's row and certificate. Deleting a
+	// host that is not there succeeds.
+	DeleteCertificate(ctx context.Context, orgID model.OrgID, host string) error
+	// ListCertificateWork returns up to limit hosts that need an order at
+	// now: no certificate yet, or one that expires at or before renewBefore;
+	// not in backoff (NextAttemptAt not after now) and not leased. Hosts
+	// without a certificate come first, then the earliest expiry, then by
+	// host. It spans every organization (inside InTenantTx it only sees that
+	// organization's rows) and serves the edge's reconciler. Errors:
+	// ErrInvalid for limit <= 0.
+	ListCertificateWork(ctx context.Context, now, renewBefore time.Time, limit int) ([]model.CertificateWork, error)
+}
+
 // Stores groups every store port. A driver usually implements all of them
 // with one value.
 type Stores struct {
@@ -871,9 +919,11 @@ type Stores struct {
 	Webhooks       WebhookStore
 	Usage          UsageStore
 	DNSConnections DNSConnectionStore
-	Retention      RetentionStore
-	Feedback       FeedbackStore
-	Inbox          InboxStore
+	// Certificates keeps the per-domain TLS certificates of the edge.
+	Certificates CertificateStore
+	Retention    RetentionStore
+	Feedback     FeedbackStore
+	Inbox        InboxStore
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore
