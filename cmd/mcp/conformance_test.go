@@ -179,6 +179,11 @@ func toolErrorOf(t *testing.T, result *mcp.CallToolResult) (reasonCode string, r
 	return typed.Reason, typed.RetryAfter
 }
 
+// dnsReadToolNames lists, in registry order, the tools a credential holding
+// only the dns:read scope may see. Every scope-filtered expectation below
+// reads it, so adding a dns:read tool means updating this one list.
+var dnsReadToolNames = []string{"domains.get", "domains.get_dns_plan", "domains.verify_dns"}
+
 //nolint:paralleltest // subtests share one server and spend its send budget in order
 func TestMCPConformance(t *testing.T) {
 	server := startConformanceServer(t)
@@ -219,7 +224,7 @@ func TestMCPConformance(t *testing.T) {
 		for _, tool := range listed.Tools {
 			names = append(names, tool.Name)
 		}
-		assert.Equal(t, []string{"domains.get_dns_plan", "domains.verify_dns"}, names)
+		assert.Equal(t, dnsReadToolNames, names)
 
 		_, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "send.transactional", Arguments: map[string]any{}})
 		require.Error(t, err, "a hidden tool cannot be called")
@@ -335,7 +340,7 @@ func TestMCPConformance(t *testing.T) {
 		session := server.mustConnect(t, token)
 		listed, err := session.ListTools(t.Context(), nil)
 		require.NoError(t, err)
-		assert.Len(t, listed.Tools, 2)
+		assert.Len(t, listed.Tools, len(dnsReadToolNames))
 
 		otherResource := server.core.AddAccessToken(t, "http://other.conformance.test/mcp", "grant-other", "dns:read")
 		reply := server.rawRequest(t, http.MethodPost, mcpserver.MCPPath, otherResource, nil, conformanceInitializeBody)
