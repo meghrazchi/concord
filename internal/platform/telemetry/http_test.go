@@ -42,6 +42,20 @@ func series(body, name string) []string {
 	return out
 }
 
+// labelSets returns only the {label="value",...} part of each exposition
+// line. Absence checks for leaked request data look here, never at whole
+// lines: a sample value or duration sum can contain any digits by chance.
+func labelSets(lines []string) string {
+	var out []string
+	for _, line := range lines {
+		start, end := strings.IndexByte(line, '{'), strings.LastIndexByte(line, '}')
+		if start >= 0 && end > start {
+			out = append(out, line[start:end+1])
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 func TestCentralBucketsByUnit(t *testing.T) {
 	t.Parallel()
 	provider := newProvider(t)
@@ -227,8 +241,9 @@ func TestHTTPHandlerRecordsBoundedServerMetrics(t *testing.T) {
 	assert.Contains(t, joined, `http_request_method="_OTHER"`, "unknown methods are folded")
 	assert.Contains(t, body, `http_server_request_duration_seconds_bucket{http_request_method="GET",http_response_status_code="200",http_route="/v1/messages/{id}"`)
 	assert.Contains(t, joined, `le="0.25"`, "the canary's 250 ms p99 gate has a bucket")
+	labels := labelSets(series(body, "http_server_"))
 	for _, leak := range []string{"msg_secret1", "a@example.com", "attacker", "4444", "/no/such/path", "/livez", "server_address", "server_port"} {
-		assert.NotContains(t, joined, leak)
+		assert.NotContains(t, labels, leak)
 	}
 	assert.NotRegexp(t, `http_server_request_duration_seconds_bucket\{[^}]*le="7500"`, body)
 }
