@@ -55,9 +55,10 @@ Errors are RFC 9457 problem documents. `reason` is stable and safe to branch on;
 | :--- | :--- | :--- |
 | 400 | `INVALID_ARGUMENT`, `INVALID_RECIPIENT` | No |
 | 401 / 403 | `UNAUTHENTICATED`, `UNAUTHORIZED_SCOPE` | No |
+| 404 | `NOT_FOUND`, `TEMPLATE_NOT_FOUND` (no such template, or it has no published version) | No |
 | 409 | `IDEMPOTENCY_CONFLICT`, `DOMAIN_IN_USE` (the domain still has mailboxes, aliases or inbound routes), `SCHEDULE_STATE_CONFLICT` (a pause, resume or cancel the schedule's status does not allow), `LEASE_STALE` (internal: only concord-scheduler sees it) | No, change the state first |
 | 413 | `MESSAGE_TOO_LARGE` (over the organization's message size limit, 25 MB by default) | No, reduce the size |
-| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
+| 422 | `DOMAIN_NOT_VERIFIED`, `DOMAIN_NOT_ALIGNED`, `TRACKING_NOT_READY` (turning tracking on before `links.<domain>` is verified and its certificate installed), `TEMPLATE_INVALID` (the template source does not compile or renders unsafe HTML), `TEMPLATE_VARIABLE_MISSING` (a send did not give every variable the template needs), `SUPPRESSED`, `CONTENT_REJECTED`, `COMPLIANCE_MISSING`, `MALWARE_DETECTED`, `SPAM_SCORE_TOO_HIGH` | No, fix the request |
 | 429 | `RATE_LIMITED`, `QUOTA_EXCEEDED`, `SENDING_PAUSED` | Yes, after `Retry-After` |
 | 503 | `UNAVAILABLE` (for example, the scanner is failing closed) | Yes, with backoff |
 
@@ -390,6 +391,59 @@ What mailbox providers report about a domain, summed per UTC day, from the DMARC
 
 The same summaries are `FeedbackService.GetDMARCSummary` / `GetTLSReportSummary` and the MCP tools `deliverability.dmarc_summary` and `deliverability.tls_summary`.
 
+## 6c. Templates
+
+A template is MJML or HTML with [Liquid](https://shopify.github.io/liquid/) placeholders, a stable `slug` and numbered, immutable versions. A send names the slug and gives the values; the Mail Core renders the **published** version and sends the result through the same policy gates as any message. Scopes: `template:read` for the GET endpoints and preview, `template:write` for the rest (developers and marketers have both).
+
+| Method and path | Purpose |
+| :--- | :--- |
+| `POST /v1/templates` | Store the next version of the template with this `slug` (creating it when new). Needs `Idempotency-Key`. `publish: true` also publishes it. `201` with `template`, `version` and `lint`. |
+| `GET /v1/templates` | List templates, newest first (`limit`, `cursor`). |
+| `GET /v1/templates/{id}` | A template with one version: `?version=N`, else the published one, else the newest. |
+| `GET /v1/templates/{id}/versions` | Versions without bodies, newest first. |
+| `POST /v1/templates/{id}/preview` | Render a stored version with `variables` (and `version`). |
+| `POST /v1/templates/validate` | Compile and render a source with sample `variables` and lint it; nothing is stored. |
+| `POST /v1/templates/{id}/versions/{n}/publish` | Make version `n` the one sends use (`Idempotency-Key` required). |
+| `DELETE /v1/templates/{id}` | Delete the template and every version. |
+
+```bash
+curl -s https://api.concord.example/v1/templates \
+  -H "Authorization: Bearer $CONCORD_KEY" -H "Idempotency-Key: tpl-receipt-1" \
+  -d '{"slug":"receipt","name":"Receipt","subject":"Order {{ order_id }}",
+       "html":"<p>Hi {{ name | default: \"there\" }}, your total is {{ total }}.</p>","publish":true}'
+
+curl -s https://api.concord.example/v1/send/transactional \
+  -H "Authorization: Bearer $CONCORD_KEY" -H "Idempotency-Key: order-1042" \
+  -d '{"from":"billing@example.com","to":["ana@example.org"],
+       "template_slug":"receipt","variables":{"order_id":"1042","total":"49.00"}}'
+```
+
+- **Source.** `subject` is required; give exactly one of `mjml` and `html`. MJML is compiled to responsive HTML when the version is stored. `text` is optional and is generated from the HTML when omitted. Each part is at most 256 KiB. At most 500 templates per organization and 1000 versions per template.
+- **Variables.** A version records `required_variables`: the variables it prints or loops over, minus the ones it tests (`{% if x %}`), defaults (`| default:`) or assigns itself. A send that lacks one is refused with `422 TEMPLATE_VARIABLE_MISSING` (the problem names the variables). Values are JSON, at most 16 KiB in total. A preview shows `[name]` for a missing value and lists it in `missing_variables`.
+- **Sandbox.** Liquid runs with no `include`, `render` or file access, a 2 second render timeout, a 1 MiB output cap, loops over at most 500 items nested at most twice, and a cap on filter calls. Anything outside these limits, a syntax error, or MJML that does not compile is `422 TEMPLATE_INVALID` and the detail says where. Values are HTML-escaped in the HTML part (use `| safe` only for markup you trust); `javascript:`, `vbscript:` and `data:` links and `<script>` are refused at render time; the subject is collapsed to one line.
+- **Lint.** Upsert, preview and validate render the content (placeholders for missing values) and score it with the content rules of [DELIVERABILITY.md §3](./DELIVERABILITY.md#3-content-rules-policy-v2). The result has the shape of `POST /v1/messages/lint`. Findings are warnings: they never fail an upsert, and the policy still decides at send time. `lint` is `null` when the scorer is not available.
+- **Publishing.** A new version is a draft. Only the published version is sent; storing a draft never changes what sends do. A send with `template_slug` must leave `subject`, `text` and `html` empty, and a marketing template cannot be used on `/v1/send/transactional`. An unknown slug, or one with nothing published, is `404 TEMPLATE_NOT_FOUND`. The replay of an idempotent send returns the original message even if the template changed or was deleted since; the idempotent request is the slug and the variables, not the rendered content.
+
+The same operations are `TemplateService` in the Mail Core, `Client.UpsertTemplate`, `PreviewTemplate`, `PublishTemplateVersion` and the rest in `pkg/concord`, and the MCP tool `templates.validate`.
+
+## 6d. Contacts and audiences
+
+The contact book holds the people an organization may send marketing mail to. Scopes: `contact:read` (developer and marketer roles) and `contact:write`. Every write is audited and takes an `Idempotency-Key`. Attributes are free-form JSON, at most 16 KB per contact; `timezone` is an IANA name.
+
+| Endpoint | Scope | Notes |
+| :--- | :--- | :--- |
+| `POST /v1/contacts` | `contact:write` | Creates or updates the contact with that `email`. Consent provenance is required: `consent` (`source`, `at`, optional `ip`) and `provenance`, `known` or `unknown`. `known` makes a new contact `subscribed`; `unknown` leaves it `pending` until the person confirms (double opt-in). A suppressed address never becomes subscribed, and a contact that unsubscribed or complained is not resubscribed by an upsert. `200` with the contact, `201` when it is new |
+| `GET /v1/contacts` | `contact:read` | Lists contacts (`status`, `audience_id`, `limit`, `cursor`); a segment audience is evaluated on the fly |
+| `GET /v1/contacts/{id}`, `DELETE /v1/contacts/{id}` | `contact:read`, `contact:write` | Reads or deletes one contact. `404` for another organization's ID |
+| `POST /v1/contacts/{id}/confirmation-token` | `contact:write` | Returns a signed double opt-in token (valid 7 days) and `expires_at`. Concord does not send the confirmation email yet: put `https://<unsubscribe host>/c/<token>` in your own email. `503 UNAVAILABLE` when `CONCORD_UNSUBSCRIBE_SECRETS` is not configured |
+| `POST /v1/contacts:import` | `contact:write` | The body is the CSV file (`Content-Type: text/csv`, at most 8 MiB), `?provenance=known\|unknown`. Answers `202` with the job and a `Location` header. Header: `email`, `consent_source`, `consent_at` (RFC 3339 or `YYYY-MM-DD`), optional `consent_ip`, `timezone`; other columns become string attributes. The same key and file return the same job |
+| `GET /v1/contacts/imports/{id}` | `contact:write` | Job status: `queued`, `running`, `succeeded`, `failed`, with `total_rows`, `created`, `updated`, `duplicates`, `invalid`, `suppressed`, the first row errors (`row`, `field`, `code`; never the cell value) and `failure_code`. Existing contacts keep their status; suppressed rows are counted, never subscribed |
+| `POST /v1/audiences`, `GET /v1/audiences`, `GET/PATCH/DELETE /v1/audiences/{id}` | `contact:write` / `contact:read` | An audience is `static` (explicit members) or `segment`. A segment stores a `filter`: `{"and":[...]}`, `{"or":[...]}`, `{"not":{...}}` or `{"field","op","value"}` (`in` takes an array). At most depth 5, 50 conditions and 8 KiB |
+| `POST /v1/audiences/{id}/members`, `POST /v1/audiences/{id}/members/remove` | `contact:write` | `{"contact_ids":[...]}` for a static audience |
+| `POST /v1/audiences/preview` | `contact:read` | `{"audience_id"}` or `{"filter"}`: the number of matching contacts and a sample |
+
+Statuses move `pending` to `subscribed`, `unsubscribed`, `bounced` or `complained`; `complained` is final. An unsubscribe (link, one-click or API), a hard bounce and a complaint move the matching contact. Reasons: `INVALID_ARGUMENT` (bad consent, attributes, timezone, filter or CSV header), `NOT_FOUND`, `ALREADY_EXISTS`, `SUPPRESSED` (`409`), `MESSAGE_TOO_LARGE`. The Go SDK has `UpsertContact`, `ImportContacts` and `WaitForImport`; the tools are `contacts.upsert`, `contacts.get`, `contacts.list` and `audiences.list` ([MCP_AND_TOOLS.md](./MCP_AND_TOOLS.md)).
+
 ## 7. Sandbox
 
 Requests with a `concord_test_` key run the full pipeline (validation, rendering, policy, scanning, webhooks) but never leave the platform. The content gates apply to sandbox mail exactly as to live mail, so a sandbox send predicts a live one: content refused with a test key would be refused with a live key. Magic recipients produce deterministic outcomes:
@@ -476,6 +530,8 @@ Passkeys are public-key credentials the user keeps in a platform authenticator, 
 | :--- | :--- | :--- |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /u/{token}` | RFC 8058 one-click unsubscribe. The body must be `List-Unsubscribe=One-Click` (`application/x-www-form-urlencoded` or `multipart/form-data`), otherwise `400`. Suppresses the recipient for the token's stream and answers `200` with a short HTML page; a repeat answers the same and changes nothing |
 | Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /u/{token}` | A confirmation page whose button posts the one-click form. It never unsubscribes: link scanners and previews follow GET links |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `GET /c/{token}` | A confirmation page whose button posts the double opt-in. It never confirms: link scanners follow GET links |
+| Host of `CONCORD_UNSUBSCRIBE_BASE_URL` | `POST /c/{token}` | Confirms the contact (`pending` to `subscribed`, with the confirmation time). A repeat answers the same; a forged, expired or foreign token, or a suppressed address, gets a `409` page |
 | `links.<domain>` | `GET /c/{token}` | Click tracking, only for a domain that turned tracking on. `302` to the destination sealed inside the token, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. A malformed, forged, expired or foreign token, or a host that is not `links.` plus the message's domain, gets the uniform `404` and never a redirect. `HEAD` answers `200` and records nothing |
 | `links.<domain>` | `GET /o/{token}` | Open tracking pixel: always a `200` with a 43-byte transparent GIF and `Cache-Control: no-store, no-cache, max-age=0`, even for a token that is not valid (so a broken token reveals nothing) |
 | `mta-sts.<domain>` | `GET /.well-known/mta-sts.txt` | The domain's MTA-STS policy (`text/plain`, `Cache-Control: public, max-age=300` at most), [DNS.md](./DNS.md#mta-sts-as-built) |

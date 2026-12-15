@@ -113,12 +113,14 @@ type API struct {
 	suppress     corev1connect.SuppressionServiceClient
 	credentials  corev1connect.CredentialServiceClient
 	webhooks     corev1connect.WebhookServiceClient
+	templates    corev1connect.TemplateServiceClient
 	usage        corev1connect.UsageServiceClient
 	reputation   corev1connect.ReputationServiceClient
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
 	inbox        corev1connect.InboxServiceClient
 	schedules    corev1connect.ScheduleServiceClient
+	contacts     corev1connect.ContactServiceClient
 	timeout      time.Duration
 }
 
@@ -145,12 +147,14 @@ func New(opts Options) (*API, error) {
 		suppress:     corev1connect.NewSuppressionServiceClient(httpClient, base),
 		credentials:  corev1connect.NewCredentialServiceClient(httpClient, base),
 		webhooks:     corev1connect.NewWebhookServiceClient(httpClient, base),
+		templates:    corev1connect.NewTemplateServiceClient(httpClient, base),
 		usage:        corev1connect.NewUsageServiceClient(httpClient, base),
 		reputation:   corev1connect.NewReputationServiceClient(httpClient, base),
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
 		inbox:        corev1connect.NewInboxServiceClient(httpClient, base),
 		schedules:    corev1connect.NewScheduleServiceClient(httpClient, base),
+		contacts:     corev1connect.NewContactServiceClient(httpClient, base),
 		timeout:      opts.CoreTimeout,
 	}
 	api.routes = api.buildRoutes()
@@ -257,6 +261,21 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/suppressions", a.addSuppression},
 		{"GET", "/v1/suppressions/check", a.checkSuppression},
 		{"DELETE", "/v1/suppressions/{email}", a.removeSuppression},
+		{"POST", "/v1/contacts", a.upsertContact},
+		{"GET", "/v1/contacts", a.listContacts},
+		{"POST", contactImportPath, a.importContacts},
+		{"GET", "/v1/contacts/imports/{id}", a.getImportJob},
+		{"GET", "/v1/contacts/{id}", a.getContact},
+		{"DELETE", "/v1/contacts/{id}", a.deleteContact},
+		{"POST", "/v1/contacts/{id}/confirmation-token", a.issueConfirmationToken},
+		{"POST", "/v1/audiences", a.createAudience},
+		{"GET", "/v1/audiences", a.listAudiences},
+		{"POST", "/v1/audiences/preview", a.previewSegment},
+		{"GET", "/v1/audiences/{id}", a.getAudience},
+		{"PATCH", "/v1/audiences/{id}", a.updateAudience},
+		{"DELETE", "/v1/audiences/{id}", a.deleteAudience},
+		{"POST", "/v1/audiences/{id}/members", a.addAudienceMembers},
+		{"POST", "/v1/audiences/{id}/members/remove", a.removeAudienceMembers},
 		{"POST", "/v1/credentials", a.createCredential},
 		{"GET", "/v1/credentials", a.listCredentials},
 		{"DELETE", "/v1/credentials/{id}", a.revokeCredential},
@@ -271,6 +290,14 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/schedules/{id}/pause", a.pauseSchedule},
 		{"POST", "/v1/schedules/{id}/resume", a.resumeSchedule},
 		{"DELETE", "/v1/schedules/{id}", a.cancelSchedule},
+		{"POST", "/v1/templates", a.upsertTemplate},
+		{"GET", "/v1/templates", a.listTemplates},
+		{"POST", "/v1/templates/validate", a.validateTemplate},
+		{"GET", "/v1/templates/{id}", a.getTemplate},
+		{"DELETE", "/v1/templates/{id}", a.deleteTemplate},
+		{"GET", "/v1/templates/{id}/versions", a.listTemplateVersions},
+		{"POST", "/v1/templates/{id}/preview", a.previewTemplate},
+		{"POST", "/v1/templates/{id}/versions/{version}/publish", a.publishTemplateVersion},
 		{"GET", "/v1/usage", a.getUsage},
 		{"GET", "/v1/reputation", a.getReputation},
 	}

@@ -73,7 +73,7 @@ func callAll(t *testing.T, q *storedb.Queries) map[string]error {
 	errType := reflect.TypeFor[error]()
 	for i := range queriesValue.NumMethod() {
 		method := queriesValue.Type().Method(i)
-		if method.Name == "WithTx" {
+		if method.Name == "WithTx" || method.Name == "DB" { // not queries
 			continue
 		}
 		ft := method.Type

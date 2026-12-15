@@ -1190,6 +1190,10 @@ type Drivers struct {
 	// OAuth is the OAuth authorization server store (on the identity
 	// pool); nil when OAuth is off.
 	OAuth ports.OAuthStore
+	// MJML compiles MJML templates; nil leaves MJML templates unavailable
+	// (HTML templates still work). cmd/core supplies the WASM engine, whose
+	// start-up cost no other binary or test should pay.
+	MJML ports.MJMLCompiler
 	// Close releases driver resources (pools, connections).
 	Close func(ctx context.Context) error
 }
@@ -1507,7 +1511,7 @@ func checkPlanned(variable, name string, planned []string) error {
 // drivers, wires the use cases, applies the dev seed, starts the outbox
 // relay, the DNS reconciler and the usage aggregator, and returns the ConnectRPC handler. Shutdown
 // stops them before the drivers are closed.
-func Setup(cfg Config) service.Setup {
+func Setup(cfg Config, mjml ports.MJMLCompiler) service.Setup {
 	return func(ctx context.Context, deps service.Deps) (http.Handler, error) {
 		meter, interceptors, err := instrumentation(deps)
 		if err != nil {
@@ -1517,6 +1521,7 @@ func Setup(cfg Config) service.Setup {
 		if err != nil {
 			return nil, err
 		}
+		drivers.MJML = mjml
 		fail := func(err error) (http.Handler, error) {
 			return nil, errors.Join(err, drivers.Close(context.WithoutCancel(ctx)))
 		}
@@ -1605,6 +1610,9 @@ type Options struct {
 	// Args are the command-line arguments after the program name. Empty
 	// runs the server; "migrate" and "bootstrap" run a one-shot command.
 	Args []string
+	// MJML compiles MJML templates (cmd/core passes the WASM engine); nil
+	// leaves them unavailable.
+	MJML ports.MJMLCompiler
 }
 
 // Main loads the Mail Core configuration and runs concord-core, or the
@@ -1629,5 +1637,5 @@ func Main(ctx context.Context, opts Options) int {
 	if len(opts.Args) > 0 {
 		return runCommand(ctx, program, cfg, opts.Args)
 	}
-	return service.RunProgram(ctx, program, cfg.Base, Setup(cfg))
+	return service.RunProgram(ctx, program, cfg.Base, Setup(cfg, opts.MJML))
 }

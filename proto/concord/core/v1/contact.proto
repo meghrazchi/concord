@@ -1,0 +1,441 @@
+syntax = "proto3";
+
+package concord.core.v1;
+
+import "concord/core/v1/common.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// ContactService is the marketing contact book of one organization:
+// contacts with the provenance of their consent, static and segment
+// audiences, asynchronous CSV imports and double opt-in. Reads need the
+// contact:read scope, writes contact:write.
+//
+// Three rules hold on every write:
+//   - Consent provenance (source, time, optional IP) is required; a contact
+//     without a vouched-for provenance stays PENDING until its address
+//     confirms (double opt-in), via a signed token the customer puts in its
+//     own confirmation email (IssueConfirmationToken) and the edge's
+//     /c/{token} page (EdgeService.ConfirmContact).
+//   - A suppressed address never becomes SUBSCRIBED: a new contact takes the
+//     status its suppression implies (UNSUBSCRIBED, BOUNCED, COMPLAINED).
+//   - Unsubscribes, hard bounces and complaints move the contact's status;
+//     COMPLAINED is terminal.
+//
+// Errors (ErrorInfo.reason): INVALID_ARGUMENT (bad address, consent,
+// attributes over 16 KB, timezone that is not an IANA name, filter that
+// does not validate), NOT_FOUND, ALREADY_EXISTS (audience name),
+// IDEMPOTENCY_CONFLICT, MESSAGE_TOO_LARGE (import over 8 MiB),
+// UNAUTHORIZED_SCOPE.
+service ContactService {
+  // UpsertContact creates or updates a contact by address. Idempotent per
+  // idempotency_key.
+  rpc UpsertContact(UpsertContactRequest) returns (UpsertContactResponse) {}
+  // GetContact returns a contact. Errors: NOT_FOUND.
+  rpc GetContact(GetContactRequest) returns (GetContactResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListContacts lists contacts, newest first, optionally of one status.
+  rpc ListContacts(ListContactsRequest) returns (ListContactsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // DeleteContact deletes a contact and its audience memberships. Errors:
+  // NOT_FOUND.
+  rpc DeleteContact(DeleteContactRequest) returns (DeleteContactResponse) {}
+  // IssueConfirmationToken returns the token of the confirmation link of a
+  // pending contact, for the customer's own double opt-in email. The core
+  // does not send that email. Errors: NOT_FOUND; ALREADY_EXISTS when
+  // the contact is not pending; UNAVAILABLE when the keyring is not
+  // configured.
+  rpc IssueConfirmationToken(IssueConfirmationTokenRequest) returns (IssueConfirmationTokenResponse) {}
+  // ImportContacts queues a CSV import and returns the job at once. The file
+  // has a header with email, consent_source and consent_at (and optionally
+  // consent_ip and timezone; every other column becomes an attribute) and
+  // at most 100000 rows and 8 MiB. Rows are validated by the job; see
+  // GetImportJob.
+  rpc ImportContacts(ImportContactsRequest) returns (ImportContactsResponse) {}
+  // GetImportJob returns the state of an import job. Errors: NOT_FOUND.
+  rpc GetImportJob(GetImportJobRequest) returns (GetImportJobResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // UpsertAudience creates an audience, or updates the name and filter of the
+  // one named by audience_id. Errors: ALREADY_EXISTS for a duplicate name.
+  rpc UpsertAudience(UpsertAudienceRequest) returns (UpsertAudienceResponse) {}
+  // GetAudience returns an audience. Errors: NOT_FOUND.
+  rpc GetAudience(GetAudienceRequest) returns (GetAudienceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // ListAudiences lists audiences, newest first.
+  rpc ListAudiences(ListAudiencesRequest) returns (ListAudiencesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  // DeleteAudience deletes an audience; its contacts stay. Errors:
+  // NOT_FOUND.
+  rpc DeleteAudience(DeleteAudienceRequest) returns (DeleteAudienceResponse) {}
+  // AddAudienceMembers adds contacts to a static audience. Errors:
+  // NOT_FOUND; INVALID_ARGUMENT for a segment audience.
+  rpc AddAudienceMembers(AddAudienceMembersRequest) returns (AddAudienceMembersResponse) {}
+  // RemoveAudienceMembers removes contacts from a static audience.
+  rpc RemoveAudienceMembers(RemoveAudienceMembersRequest) returns (RemoveAudienceMembersResponse) {}
+  // PreviewSegment counts the contacts a segment filter (or an existing
+  // audience) selects and returns a few of them.
+  rpc PreviewSegment(PreviewSegmentRequest) returns (PreviewSegmentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// ContactStatus is the marketing state of a contact.
+enum ContactStatus {
+  // Not set.
+  CONTACT_STATUS_UNSPECIFIED = 0;
+  // Waiting for the address to confirm (double opt-in).
+  CONTACT_STATUS_PENDING = 1;
+  // May receive marketing mail.
+  CONTACT_STATUS_SUBSCRIBED = 2;
+  // Unsubscribed, or suppressed by the customer.
+  CONTACT_STATUS_UNSUBSCRIBED = 3;
+  // The address hard-bounced.
+  CONTACT_STATUS_BOUNCED = 4;
+  // The person complained; terminal.
+  CONTACT_STATUS_COMPLAINED = 5;
+}
+
+// ConsentProvenance says whether the customer vouches for the consent.
+enum ConsentProvenance {
+  // Not set; treated as UNKNOWN.
+  CONSENT_PROVENANCE_UNSPECIFIED = 0;
+  // The customer vouches for it: new contacts become SUBSCRIBED.
+  CONSENT_PROVENANCE_KNOWN = 1;
+  // Not vouched for: new contacts stay PENDING until they confirm.
+  CONSENT_PROVENANCE_UNKNOWN = 2;
+}
+
+// AudienceKind is how an audience selects its contacts.
+enum AudienceKind {
+  // Not set.
+  AUDIENCE_KIND_UNSPECIFIED = 0;
+  // Explicit members.
+  AUDIENCE_KIND_STATIC = 1;
+  // Every contact matching the filter.
+  AUDIENCE_KIND_SEGMENT = 2;
+}
+
+// ImportStatus is the state of an import job.
+enum ImportStatus {
+  // Not set.
+  IMPORT_STATUS_UNSPECIFIED = 0;
+  // Waiting for the import runner.
+  IMPORT_STATUS_QUEUED = 1;
+  // Being processed.
+  IMPORT_STATUS_RUNNING = 2;
+  // Finished; see the counts.
+  IMPORT_STATUS_SUCCEEDED = 3;
+  // The whole file was refused; see failure_code.
+  IMPORT_STATUS_FAILED = 4;
+}
+
+// Consent is the provenance of a contact's consent.
+message Consent {
+  // Where consent was collected: lower-case letters, digits, '_', '.' or
+  // '-', starting with a letter, at most 64 characters ("signup_form",
+  // "import", "api").
+  string source = 1;
+  // When the person consented; not in the future.
+  google.protobuf.Timestamp time = 2;
+  // IPv4 or IPv6 address the consent came from; optional.
+  string ip = 3;
+}
+
+// Contact is one person's address in the contact book.
+message Contact {
+  // Contact ID ("ctc_...").
+  string id = 1;
+  // Normalized address.
+  string email = 2;
+  // Merge fields: at most 100 keys, 16 KB of JSON in total.
+  google.protobuf.Struct attributes = 3;
+  // IANA time zone name; empty when unknown.
+  string timezone = 4;
+  // Marketing state.
+  ContactStatus status = 5;
+  // Consent provenance.
+  Consent consent = 6;
+  // When the address confirmed (double opt-in); unset until then.
+  google.protobuf.Timestamp double_opt_in_time = 7;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 8;
+  // Last change.
+  google.protobuf.Timestamp update_time = 9;
+}
+
+// UpsertContactRequest describes a contact to create or update by address.
+message UpsertContactRequest {
+  // E-mail address.
+  string email = 1;
+  // Merge fields.
+  google.protobuf.Struct attributes = 2;
+  // IANA time zone name; optional.
+  string timezone = 3;
+  // Required consent provenance.
+  Consent consent = 4;
+  // Whether the customer vouches for the consent.
+  ConsentProvenance provenance = 5;
+  // Optionally ask for PENDING, SUBSCRIBED (honoured as PENDING for unknown
+  // provenance) or UNSUBSCRIBED; UNSPECIFIED keeps an existing status.
+  ContactStatus status = 6;
+  // Idempotency key for safe retries.
+  string idempotency_key = 7;
+}
+
+// UpsertContactResponse returns the stored contact.
+message UpsertContactResponse {
+  // The contact after the upsert.
+  Contact contact = 1;
+  // True when the call created it.
+  bool created = 2;
+}
+
+// GetContactRequest names a contact.
+message GetContactRequest {
+  // Contact ID.
+  string contact_id = 1;
+}
+
+// GetContactResponse returns the contact.
+message GetContactResponse {
+  // The contact.
+  Contact contact = 1;
+}
+
+// ListContactsRequest pages through contacts.
+message ListContactsRequest {
+  // Pagination.
+  PageRequest page = 1;
+  // Only contacts of this status; UNSPECIFIED means all.
+  ContactStatus status = 2;
+  // Only members of this static audience, or matching this segment audience.
+  string audience_id = 3;
+}
+
+// ListContactsResponse is one page of contacts.
+message ListContactsResponse {
+  // Contacts, newest first.
+  repeated Contact contacts = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// DeleteContactRequest names a contact.
+message DeleteContactRequest {
+  // Contact ID.
+  string contact_id = 1;
+}
+
+// DeleteContactResponse is empty on success.
+message DeleteContactResponse {}
+
+// IssueConfirmationTokenRequest names a pending contact.
+message IssueConfirmationTokenRequest {
+  // Contact ID.
+  string contact_id = 1;
+}
+
+// IssueConfirmationTokenResponse carries the link token.
+message IssueConfirmationTokenResponse {
+  // The token for the confirmation link /c/{token} on the edge host.
+  string token = 1;
+  // When the link stops working.
+  google.protobuf.Timestamp expire_time = 2;
+}
+
+// ImportContactsRequest carries the CSV file.
+message ImportContactsRequest {
+  // The CSV file, at most 8 MiB.
+  bytes csv = 1;
+  // Whether the customer vouches for the consent of every row.
+  ConsentProvenance provenance = 2;
+  // Idempotency key for safe retries.
+  string idempotency_key = 3;
+}
+
+// ImportRowError is one rejected row.
+message ImportRowError {
+  // 1-based line of the file (the header is line 1).
+  int32 row = 1;
+  // Column at fault; empty for a malformed row.
+  string field = 2;
+  // invalid_email, invalid_consent, invalid_timezone, invalid_attributes,
+  // malformed_row or duplicate_email.
+  string code = 3;
+}
+
+// ImportJob is the state of an import.
+message ImportJob {
+  // Job ID ("cij_...").
+  string id = 1;
+  // State.
+  ImportStatus status = 2;
+  // Provenance the job was submitted with.
+  ConsentProvenance provenance = 3;
+  // Rows read.
+  int32 total_rows = 4;
+  // New contacts.
+  int32 created = 5;
+  // Existing contacts updated.
+  int32 updated = 6;
+  // Rows repeating an earlier address of the file.
+  int32 duplicates = 7;
+  // Rejected rows.
+  int32 invalid = 8;
+  // Rows whose address is suppressed (stored as unsubscribed, bounced or
+  // complained, never subscribed).
+  int32 suppressed = 9;
+  // The first rejected rows (at most 20).
+  repeated ImportRowError errors = 10;
+  // Set on a failed job: missing_columns, too_many_rows, file_too_large,
+  // file_unreadable, no_data or abandoned.
+  string failure_code = 11;
+  // Submission time.
+  google.protobuf.Timestamp create_time = 12;
+  // Time the job started; unset while queued.
+  google.protobuf.Timestamp start_time = 13;
+  // Time the job finished; unset until then.
+  google.protobuf.Timestamp finish_time = 14;
+}
+
+// ImportContactsResponse returns the queued job.
+message ImportContactsResponse {
+  // The job.
+  ImportJob job = 1;
+}
+
+// GetImportJobRequest names a job.
+message GetImportJobRequest {
+  // Job ID.
+  string import_id = 1;
+}
+
+// GetImportJobResponse returns the job.
+message GetImportJobResponse {
+  // The job.
+  ImportJob job = 1;
+}
+
+// Audience is a named set of contacts.
+message Audience {
+  // Audience ID ("aun_...").
+  string id = 1;
+  // Name, unique per organization.
+  string name = 2;
+  // Static or segment.
+  AudienceKind kind = 3;
+  // The segment filter of a segment audience: {"and":[...]}, {"or":[...]},
+  // {"not":{...}} or {"field","op","value"}; fields are email, status,
+  // timezone, consent_source, consent_at, created_at and attributes.<key>;
+  // operators are eq, neq, in, contains, starts_with, gt, gte, lt, lte,
+  // exists, missing. At most 5 levels, 50 conditions and 8 KiB.
+  google.protobuf.Struct filter = 4;
+  // Creation time.
+  google.protobuf.Timestamp create_time = 5;
+  // Last change.
+  google.protobuf.Timestamp update_time = 6;
+}
+
+// UpsertAudienceRequest describes an audience.
+message UpsertAudienceRequest {
+  // Audience to update; empty creates one.
+  string audience_id = 1;
+  // Name, unique per organization.
+  string name = 2;
+  // Static or segment; fixed after creation.
+  AudienceKind kind = 3;
+  // Segment filter; set exactly for segment audiences.
+  google.protobuf.Struct filter = 4;
+  // Idempotency key for safe retries of a create.
+  string idempotency_key = 5;
+}
+
+// UpsertAudienceResponse returns the audience.
+message UpsertAudienceResponse {
+  // The audience.
+  Audience audience = 1;
+}
+
+// GetAudienceRequest names an audience.
+message GetAudienceRequest {
+  // Audience ID.
+  string audience_id = 1;
+}
+
+// GetAudienceResponse returns the audience.
+message GetAudienceResponse {
+  // The audience.
+  Audience audience = 1;
+}
+
+// ListAudiencesRequest pages through audiences.
+message ListAudiencesRequest {
+  // Pagination.
+  PageRequest page = 1;
+}
+
+// ListAudiencesResponse is one page of audiences.
+message ListAudiencesResponse {
+  // Audiences, newest first.
+  repeated Audience audiences = 1;
+  // Pagination.
+  PageResponse page = 2;
+}
+
+// DeleteAudienceRequest names an audience.
+message DeleteAudienceRequest {
+  // Audience ID.
+  string audience_id = 1;
+}
+
+// DeleteAudienceResponse is empty on success.
+message DeleteAudienceResponse {}
+
+// AddAudienceMembersRequest names the contacts to add.
+message AddAudienceMembersRequest {
+  // Static audience ID.
+  string audience_id = 1;
+  // Contact IDs, 1 to 1000.
+  repeated string contact_ids = 2;
+}
+
+// AddAudienceMembersResponse reports how many were new.
+message AddAudienceMembersResponse {
+  // Contacts that were not members before.
+  int32 added = 1;
+}
+
+// RemoveAudienceMembersRequest names the contacts to remove.
+message RemoveAudienceMembersRequest {
+  // Static audience ID.
+  string audience_id = 1;
+  // Contact IDs, 1 to 1000.
+  repeated string contact_ids = 2;
+}
+
+// RemoveAudienceMembersResponse reports how many were members.
+message RemoveAudienceMembersResponse {
+  // Contacts that were members.
+  int32 removed = 1;
+}
+
+// PreviewSegmentRequest names what to count.
+message PreviewSegmentRequest {
+  // Existing audience to preview; when set, filter is ignored.
+  string audience_id = 1;
+  // Segment filter to preview without saving it.
+  google.protobuf.Struct filter = 2;
+}
+
+// PreviewSegmentResponse is the count and a sample.
+message PreviewSegmentResponse {
+  // Contacts matching.
+  int32 count = 1;
+  // Up to five of them, newest first.
+  repeated Contact sample = 2;
+}

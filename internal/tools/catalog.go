@@ -63,6 +63,11 @@ func Catalog(core Core) []Tool {
 		schedulesCreate(core.Domains, core.Schedules),
 		schedulesList(core.Schedules),
 		schedulesCancel(core.Schedules),
+		contactsUpsert(core.Contacts),
+		contactsGet(core.Contacts),
+		contactsList(core.Contacts),
+		audiencesList(core.Contacts),
+		templatesValidate(core.Templates),
 	}
 }
 

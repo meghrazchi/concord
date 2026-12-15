@@ -76,6 +76,8 @@ func (st *state) clone() *state {
 		feedbackKeys:    maps.Clone(st.feedbackKeys),
 		inbox:           st.inbox.clone(),
 		sched:           st.sched.clone(),
+		contactTables:   st.contactTables.clone(),
+		templates:       st.templates.clone(),
 	}
 	for k := range st.dnsConns {
 		snapshot.dnsConns[k] = cloneDNSConnection(st.dnsConns[k])

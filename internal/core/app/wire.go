@@ -13,6 +13,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/certificate"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
@@ -109,6 +110,10 @@ type Core struct {
 	// OAuth is the OAuth authorization server; nil when OAuth is off.
 	// Start runs its purge job.
 	OAuth *oauth.Service
+	// Contacts is the contact book use case; nil without a blob store.
+	Contacts *contact.Service
+	// ContactImports runs queued contact imports; Start runs it.
+	ContactImports *contact.Runner
 	// OrgPurger removes organizations after their deletion grace period; nil
 	// when CONCORD_ORG_PURGE is off. Start runs it.
 	OrgPurger *organization.Purger
@@ -174,13 +179,9 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		return nil, err
 	}
 
-	msgs, err := message.NewService(message.Deps{
-		Authorize: rpc.RequirePrincipal, Messages: stores.Messages, Idempotency: stores.Idempotency,
-		Transactor: drivers.Tx, Blobs: drivers.Blobs, Policy: engine, IDs: ids, Clock: clk, Logger: log,
-		MaxMessageBytes: cfg.MaxMessageBytes, Notify: notify, Lint: engine,
-	})
+	msgs, templates, err := buildMessages(cfg, drivers, ids, clk, rec, engine, notify, log)
 	if err != nil {
-		return nil, fmt.Errorf("app: messages: %w", err)
+		return nil, err
 	}
 
 	services := rpc.Services{
@@ -192,6 +193,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 		Messages:      rpc.NewMessageHandler(msgs, log),
 		Usage:         rpc.NewUsageHandler(core.Usage, log),
 		Reputation:    rpc.NewReputationHandler(core.Reputation, log),
+		Templates:     rpc.NewTemplateHandler(templates, log),
 	}
 	addOptionalHandlers(&services, hooks, dnsProviders, log)
 	if err := core.addAccountServices(cfg, drivers, &services, accountDeps{
@@ -199,7 +201,7 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := addEdgeService(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
+	if err := core.addContactsAndEdge(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -674,6 +676,9 @@ func (c *Core) loops() []loop {
 	}
 	if c.FeedbackPurger != nil {
 		wired = append(wired, loop{"feedback purge", c.FeedbackPurger.Run})
+	}
+	if c.ContactImports != nil {
+		wired = append(wired, loop{"contact import", c.ContactImports.Run})
 	}
 	if c.OrgPurger != nil {
 		wired = append(wired, loop{"organization purge", c.OrgPurger.Run})

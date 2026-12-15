@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "email",
+    "consent",
+    "provenance"
+  ],
+  "properties": {
+    "email": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 320,
+      "description": "The contact's email address."
+    },
+    "attributes": {
+      "type": "object",
+      "description": "Free-form attributes such as first_name (at most 16 KB in total). Replaces the stored attributes."
+    },
+    "timezone": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "IANA time zone name, for example Europe/Berlin."
+    },
+    "consent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "time"
+      ],
+      "description": "Where and when the person consented.",
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+          "maxLength": 64,
+          "description": "Where consent was collected, for example signup_form."
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "When the person consented (RFC 3339); not in the future."
+        },
+        "ip": {
+          "type": "string",
+          "maxLength": 45,
+          "description": "IP address the consent came from (optional)."
+        }
+      }
+    },
+    "provenance": {
+      "type": "string",
+      "enum": [
+        "known",
+        "unknown"
+      ],
+      "description": "known: consent is documented, the contact becomes subscribed. unknown: the contact stays pending until it confirms by double opt-in."
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Retry key; the same key returns the same result. Generated when omitted."
+    }
+  }
+}

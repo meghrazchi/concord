@@ -75,7 +75,8 @@ var tenantTables = []string{
 	"dns_provider_connections", "dns_apply_leases", "domain_certificates",
 	"feedback_reports", "dmarc_report_rows", "tls_report_rows",
 	"inbound_settings", "inbox_addresses", "mailboxes", "aliases", "inbound_routes", "app_passwords",
-	"mailbox_data_requests", "mailbox_shares", "schedules", "schedule_slots",
+	"mailbox_data_requests", "mailbox_shares", "templates", "template_versions",
+	"contacts", "audiences", "audience_members", "contact_import_jobs", "schedules", "schedule_slots",
 }
 
 // identityTenantTables have an org_id under the tenant_isolation policy but
@@ -206,6 +207,17 @@ func seedTenant(t *testing.T, store *Store) (model.OrgID, model.Message, model.C
 	seedInbox(t, stores, org.ID, dom, org.CreatedAt)
 	seedSchedule(t, stores, dom, org.CreatedAt)
 	require.NoError(t, stores.Certificates.WantCertificate(ctx, org.ID, dom.ID, "links."+dom.Name, model.CertificateTracking, org.CreatedAt))
+	seedContacts(t, stores, org.ID, org.CreatedAt)
+	seedTemplate := model.Template{
+		ID: model.NewTemplateID(uuid7(t)), OrgID: org.ID, Slug: "tpl-" + tag, Name: "Receipt",
+		Stream: model.StreamTransactional, CreatedAt: org.CreatedAt,
+	}
+	require.NoError(t, stores.Templates.CreateTemplate(ctx, org.ID, seedTemplate))
+	_, err = stores.Templates.AddTemplateVersion(ctx, org.ID, model.TemplateVersion{
+		ID: model.NewTemplateVersionID(uuid7(t)), OrgID: org.ID, TemplateID: seedTemplate.ID, Subject: "Hi",
+		HTML: "<p>Hi {{ name }}</p>", PlainText: "Hi {{ name }}", RequiredVars: []string{"name"}, CreatedAt: org.CreatedAt,
+	})
+	require.NoError(t, err)
 	ou, err := orgUUID(org.ID)
 	require.NoError(t, err)
 	require.NoError(t, TenantTx(ctx, store.pool, org.ID, 0, func(q *storedb.Queries) error {
@@ -235,6 +247,28 @@ func seedSchedule(t *testing.T, stores ports.Stores, dom model.Domain, now time.
 	}
 	slots := []model.ScheduleSlot{{Timezone: "Asia/Tokyo", DueAt: now.Add(time.Hour)}}
 	require.NoError(t, stores.Schedules.CreateSchedule(t.Context(), dom.OrgID, sched, slots))
+}
+
+// seedContacts writes a contact, a static audience with that contact as its
+// member and a queued import job.
+func seedContacts(t *testing.T, stores ports.Stores, org model.OrgID, createdAt time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	contact := model.ContactUpsert{
+		ID: model.NewContactID(uuid7(t)), Email: "contact-" + strings.ToLower(string(org)[len(org)-12:]) + "@example.org",
+		Attributes: map[string]any{"plan": "free"}, Status: model.ContactSubscribed,
+		Consent: model.Consent{Source: "api", At: createdAt}, At: createdAt,
+	}
+	_, err := stores.Contacts.UpsertContacts(ctx, org, []model.ContactUpsert{contact})
+	require.NoError(t, err)
+	audience := model.Audience{ID: model.NewAudienceID(uuid7(t)), OrgID: org, Name: "seed", Kind: model.AudienceStatic, CreatedAt: createdAt, UpdatedAt: createdAt}
+	require.NoError(t, stores.Contacts.CreateAudience(ctx, org, audience))
+	_, err = stores.Contacts.AddAudienceMembers(ctx, org, audience.ID, []model.ContactID{contact.ID}, createdAt)
+	require.NoError(t, err)
+	jobID := model.NewImportJobID(uuid7(t))
+	require.NoError(t, stores.Contacts.CreateImportJob(ctx, org, model.ImportJob{
+		ID: jobID, OrgID: org, Provenance: model.ProvenanceUnknown, BlobKey: "contact-imports/" + string(jobID) + ".csv", SizeBytes: 1, CreatedAt: createdAt,
+	}))
 }
 
 // seedMembers writes the identity plane's tenant rows of org (a member and
@@ -574,7 +608,7 @@ func TestDomainClaimRoleIsNarrow(t *testing.T) {
 	}
 }
 
-// TestScheduleClaimRoleIsNarrow checks the cross-tenant claim of 00034:
+// TestScheduleClaimRoleIsNarrow checks the cross-tenant claim of 00038:
 // concord_platform may take a lease (status and the lease columns) and nothing
 // else, concord_app without a tenant sees no schedules, and the claim function
 // spans tenants.

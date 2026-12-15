@@ -50,15 +50,23 @@ type TrackingUseCases interface {
 	Open(ctx context.Context, req tracking.Request) error
 }
 
+// ContactConfirmUseCases is what the edge handler needs for the double
+// opt-in of contacts (implemented by *contact.Service).
+type ContactConfirmUseCases interface {
+	// Confirm completes the double opt-in a token names.
+	Confirm(ctx context.Context, token string) (already bool, err error)
+}
+
 // EdgeHandler implements corev1connect.EdgeServiceHandler. It is mounted
 // behind the service interceptor over the edge authenticator, never the
 // tenant one.
 type EdgeHandler struct {
-	unsub  UnsubscribeUseCases
-	mtasts MTASTSUseCases
-	client MailClientUseCases
-	track  TrackingUseCases
-	log    *slog.Logger
+	unsub   UnsubscribeUseCases
+	mtasts  MTASTSUseCases
+	client  MailClientUseCases
+	track   TrackingUseCases
+	confirm ContactConfirmUseCases
+	log     *slog.Logger
 }
 
 var _ corev1connect.EdgeServiceHandler = (*EdgeHandler)(nil)
@@ -76,6 +84,29 @@ func NewEdgeHandler(unsub UnsubscribeUseCases, mtasts MTASTSUseCases, client Mai
 func (h *EdgeHandler) WithTracking(track TrackingUseCases) *EdgeHandler {
 	h.track = track
 	return h
+}
+
+// WithContactConfirmation turns on ConfirmContact. Without it (no keyring is
+// configured: no token was ever issued) it answers NOT_FOUND. It returns h.
+func (h *EdgeHandler) WithContactConfirmation(confirm ContactConfirmUseCases) *EdgeHandler {
+	h.confirm = confirm
+	return h
+}
+
+// ConfirmContact completes the double opt-in of the contact a token names.
+func (h *EdgeHandler) ConfirmContact(ctx context.Context, req *connect.Request[corev1.ConfirmContactRequest]) (*connect.Response[corev1.ConfirmContactResponse], error) {
+	const proc = corev1connect.EdgeServiceConfirmContactProcedure
+	if err := requireEdge(ctx); err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	if h.confirm == nil {
+		return nil, identFail(ctx, h.log, proc, model.ErrNotFound)
+	}
+	already, err := h.confirm.Confirm(ctx, req.Msg.GetToken())
+	if err != nil {
+		return nil, identFail(ctx, h.log, proc, err)
+	}
+	return connect.NewResponse(&corev1.ConfirmContactResponse{AlreadyConfirmed: already}), nil
 }
 
 // requireEdge admits only the edge service principal. The service

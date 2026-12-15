@@ -3,6 +3,7 @@ syntax = "proto3";
 package concord.core.v1;
 
 import "concord/core/v1/common.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 // MessageService accepts outbound mail and reports its delivery. Every message
@@ -152,6 +153,13 @@ message SendMessageRequest {
   // is not), true asks for it, false switches it off. true on a domain that
   // has not turned tracking on is refused (INVALID_ARGUMENT).
   optional bool tracking = 12;
+  // Slug of a template (TemplateService): its published version is rendered
+  // with variables and sent. subject, text and html must then be empty, and
+  // the template's stream must equal stream. Errors: TEMPLATE_NOT_FOUND,
+  // TEMPLATE_VARIABLE_MISSING, TEMPLATE_INVALID.
+  string template_slug = 13;
+  // Values for the template's variables; at most 16 KiB as JSON.
+  google.protobuf.Struct variables = 14;
 }
 
 // SendMessageResponse reports the intake result.

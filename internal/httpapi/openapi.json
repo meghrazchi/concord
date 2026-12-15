@@ -507,6 +507,162 @@
         "responses": { "204": { "description": "Removed" }, "default": { "$ref": "#/components/responses/Problem" } }
       }
     },
+    "/v1/contacts": {
+      "post": {
+        "operationId": "upsertContact",
+        "summary": "Create or update a contact by address (contact:write). Consent provenance is required; a contact whose provenance is not vouched for stays pending until it confirms; a suppressed address is never subscribed.",
+        "parameters": [{ "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertContactRequest" } } } },
+        "responses": {
+          "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Contact" } } } },
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Contact" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listContacts", "summary": "List contacts, newest first (contact:read)",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/ContactStatus" } },
+          { "name": "audience_id", "in": "query", "schema": { "type": "string" }, "description": "Only the members of a static audience, or the contacts a segment audience matches (aun_...)." },
+          { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": {
+          "200": { "description": "A page of contacts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ContactPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts:import": {
+      "post": {
+        "operationId": "importContacts",
+        "summary": "Queue a CSV import (contact:write). The body is the file (text/csv, at most 8 MiB, 100000 rows): a header with email, consent_source and consent_at, optionally consent_ip and timezone; every other column becomes an attribute. Rows are validated by the job.",
+        "parameters": [
+          { "name": "provenance", "in": "query", "schema": { "type": "string", "enum": ["known", "unknown"] }, "description": "known: the caller vouches for every row's consent and rows subscribe; unknown (default): rows stay pending until each address confirms." },
+          { "$ref": "#/components/parameters/OptionalIdempotencyKey" }
+        ],
+        "requestBody": { "required": true, "content": { "text/csv": { "schema": { "type": "string" } } } },
+        "responses": {
+          "202": {
+            "description": "Queued; poll the job",
+            "headers": { "Location": { "schema": { "type": "string" } } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportJob" } } }
+          },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/imports/{id}": {
+      "get": {
+        "operationId": "getImportJob", "summary": "Get the state of an import job (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The job", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ImportJob" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/contacts/{id}": {
+      "get": {
+        "operationId": "getContact", "summary": "Get a contact (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The contact", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Contact" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteContact", "summary": "Delete a contact and its audience memberships (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/contacts/{id}/confirmation-token": {
+      "post": {
+        "operationId": "issueConfirmationToken",
+        "summary": "Issue the double opt-in link token of a pending contact (contact:write). The platform does not send the confirmation email: put the token in your own email as https://<unsubscribe host>/c/<token>.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "201": { "description": "The token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConfirmationToken" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/audiences": {
+      "post": {
+        "operationId": "createAudience", "summary": "Create a static or segment audience (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateAudienceRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Audience" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listAudiences", "summary": "List audiences, newest first (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of audiences", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AudiencePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/audiences/preview": {
+      "post": {
+        "operationId": "previewSegment",
+        "summary": "Count the contacts a segment filter (or a saved audience) selects and sample a few (contact:read)",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewSegmentRequest" } } } },
+        "responses": {
+          "200": { "description": "The count", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SegmentPreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/audiences/{id}": {
+      "get": {
+        "operationId": "getAudience", "summary": "Get an audience (contact:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The audience", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Audience" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateAudience", "summary": "Rename an audience or replace its segment filter; the kind cannot change (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateAudienceRequest" } } } },
+        "responses": {
+          "200": { "description": "Updated", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Audience" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAudience", "summary": "Delete an audience; its contacts stay (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/audiences/{id}/members": {
+      "post": {
+        "operationId": "addAudienceMembers", "summary": "Add contacts to a static audience (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AudienceMembersRequest" } } } },
+        "responses": {
+          "200": { "description": "How many contacts were new members", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AddedMembers" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/audiences/{id}/members/remove": {
+      "post": {
+        "operationId": "removeAudienceMembers", "summary": "Remove contacts from a static audience (contact:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AudienceMembersRequest" } } } },
+        "responses": {
+          "200": { "description": "How many contacts were members", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RemovedMembers" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/credentials": {
       "post": {
         "operationId": "createCredential", "summary": "Create an API key",
@@ -583,6 +739,86 @@
         "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/IdempotencyKey" }],
         "responses": {
           "202": { "description": "The new delivery", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookDelivery" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates": {
+      "post": {
+        "operationId": "upsertTemplate", "summary": "Store a template version (template:write)",
+        "description": "Stores the source as the next version of the template with this slug, creating the template when the slug is new. MJML is compiled to HTML; Liquid is checked in a sandbox. A version is a draft until published: `publish: true` does both. The response carries the content lint of the version rendered with placeholder values; findings are warnings and never fail the call. At most 500 templates and 1000 versions per template.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpsertTemplateRequest" } } } },
+        "responses": {
+          "201": { "description": "The stored version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SavedTemplate" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listTemplates", "summary": "List templates (template:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of templates, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/validate": {
+      "post": {
+        "operationId": "validateTemplate", "summary": "Check a template source without storing it (template:write)",
+        "description": "Compiles the source, renders it with the sample `variables` and lints the result. Nothing is stored. A source that does not compile is `422 TEMPLATE_INVALID`.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidateTemplateRequest" } } } },
+        "responses": {
+          "200": { "description": "The rendered source", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}": {
+      "get": {
+        "operationId": "getTemplate", "summary": "Get a template with one version (template:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "version", "in": "query", "description": "Version number. Default: the published version, or the newest when nothing is published.", "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "The template and the version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplateDetail" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteTemplate", "summary": "Delete a template and all its versions (template:write)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/OptionalIdempotencyKey" }],
+        "responses": { "204": { "description": "Deleted" }, "default": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/templates/{id}/versions": {
+      "get": {
+        "operationId": "listTemplateVersions", "summary": "List a template's versions (template:read)",
+        "description": "Newest first, without the bodies; fetch one with `GET /v1/templates/{id}?version=N`.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of versions", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplateVersionPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}/preview": {
+      "post": {
+        "operationId": "previewTemplate", "summary": "Render a stored version with variables (template:read)",
+        "description": "A required variable that is not given shows as `[name]` and is listed in `missing_variables`. Nothing is stored or sent.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewTemplateRequest" } } } },
+        "responses": {
+          "200": { "description": "The rendered message", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemplatePreview" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/templates/{id}/versions/{version}/publish": {
+      "post": {
+        "operationId": "publishTemplateVersion", "summary": "Make a version the one sends use (template:write)",
+        "description": "Publishing the active version again changes nothing.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "version", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }, { "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": {
+          "200": { "description": "The template with its new active version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishedTemplate" } } } },
           "default": { "$ref": "#/components/responses/Problem" }
         }
       }
@@ -767,7 +1003,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "TRACKING_NOT_READY", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -787,7 +1023,9 @@
           "text": { "type": "string" }, "html": { "type": "string" },
           "headers": { "type": "object", "additionalProperties": { "type": "string" } },
           "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
-          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." }
+          "tracking": { "type": "boolean", "description": "Click and open tracking for this message. `true` asks for it (`422 TRACKING_NOT_READY` unless the sending domain turned tracking on); `false` switches it off for this message. Omit it to follow the domain: a marketing message is tracked when the domain turned tracking on, a transactional message never is." },
+          "template_slug": { "type": "string", "description": "Send the published version of this template (`POST /v1/templates`) instead of `subject`, `text` and `html`, which must then be omitted. The template's stream must be transactional. `404 TEMPLATE_NOT_FOUND` when the slug is unknown or nothing is published; `422 TEMPLATE_VARIABLE_MISSING` when `variables` lacks a required value." },
+          "variables": { "type": "object", "description": "Values for the template's placeholders (at most 16 KiB as JSON).", "additionalProperties": true }
         }
       },
       "SendResponse": {
@@ -1070,6 +1308,137 @@
           "reason": { "$ref": "#/components/schemas/SuppressionReason" }
         }
       },
+      "ContactStatus": { "type": "string", "enum": ["pending", "subscribed", "unsubscribed", "bounced", "complained"] },
+      "Consent": {
+        "type": "object", "required": ["source", "at"],
+        "properties": {
+          "source": { "type": "string", "description": "Where consent was collected: lower-case letters, digits, '_', '.' or '-', at most 64 characters." },
+          "at": { "type": ["string", "null"], "format": "date-time" },
+          "ip": { "type": ["string", "null"] }
+        }
+      },
+      "ConsentRequest": {
+        "type": "object", "additionalProperties": false, "required": ["source", "at"],
+        "properties": {
+          "source": { "type": "string" }, "at": { "type": "string", "format": "date-time", "description": "Not in the future." },
+          "ip": { "type": "string", "description": "IPv4 or IPv6 address the consent came from." }
+        }
+      },
+      "Contact": {
+        "type": "object", "required": ["id", "email", "status", "attributes", "consent"],
+        "properties": {
+          "id": { "type": "string" }, "email": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/ContactStatus" },
+          "attributes": { "type": "object", "additionalProperties": true, "description": "At most 100 keys and 16 KB of JSON." },
+          "timezone": { "type": ["string", "null"], "description": "IANA time zone name." },
+          "consent": { "$ref": "#/components/schemas/Consent" },
+          "double_opt_in_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "ContactPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Contact" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "UpsertContactRequest": {
+        "type": "object", "additionalProperties": false, "required": ["email", "consent"],
+        "properties": {
+          "email": { "type": "string" },
+          "attributes": { "type": "object", "additionalProperties": true },
+          "timezone": { "type": "string" },
+          "consent": { "$ref": "#/components/schemas/ConsentRequest" },
+          "provenance": { "type": "string", "enum": ["known", "unknown"], "description": "known: the caller vouches for the consent and a new contact is subscribed; unknown (default): a new contact stays pending until the address confirms." },
+          "status": { "type": "string", "enum": ["pending", "subscribed", "unsubscribed"], "description": "Optional; subscribed is honoured as pending for unknown provenance." }
+        }
+      },
+      "ConfirmationToken": {
+        "type": "object", "required": ["token", "expires_at"],
+        "properties": { "token": { "type": "string" }, "expires_at": { "type": ["string", "null"], "format": "date-time" } }
+      },
+      "ImportRowError": {
+        "type": "object", "required": ["row", "code"],
+        "properties": {
+          "row": { "type": "integer", "description": "1-based line of the file; the header is line 1." },
+          "field": { "type": ["string", "null"] },
+          "code": { "type": "string", "enum": ["invalid_email", "invalid_consent", "invalid_timezone", "invalid_attributes", "malformed_row", "duplicate_email"] }
+        }
+      },
+      "ImportJob": {
+        "type": "object", "required": ["id", "status", "total_rows", "created", "updated", "duplicates", "invalid", "suppressed", "errors"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed"] },
+          "provenance": { "type": "string", "enum": ["known", "unknown"] },
+          "total_rows": { "type": "integer" }, "created": { "type": "integer" }, "updated": { "type": "integer" },
+          "duplicates": { "type": "integer" }, "invalid": { "type": "integer" },
+          "suppressed": { "type": "integer", "description": "Rows whose address is suppressed: stored as unsubscribed, bounced or complained, never subscribed." },
+          "errors": { "type": "array", "items": { "$ref": "#/components/schemas/ImportRowError" }, "description": "The first rejected rows (at most 20)." },
+          "failure_code": { "type": ["string", "null"], "enum": ["missing_columns", "too_many_rows", "file_too_large", "file_unreadable", "no_data", "abandoned", null] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "finished_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "SegmentFilter": {
+        "type": "object", "additionalProperties": true,
+        "description": "A filter tree: {\"and\":[...]}, {\"or\":[...]}, {\"not\":{...}} or a condition {\"field\",\"op\",\"value\"}. Fields: email, status, timezone, consent_source, consent_at, created_at and attributes.<key>. Operators: eq, neq, in, contains, starts_with, gt, gte, lt, lte, exists, missing. At most 5 levels, 50 conditions and 8 KiB."
+      },
+      "Audience": {
+        "type": "object", "required": ["id", "name", "kind"],
+        "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["static", "segment"] },
+          "filter": { "oneOf": [{ "$ref": "#/components/schemas/SegmentFilter" }, { "type": "null" }] },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "AudiencePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Audience" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "CreateAudienceRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name", "kind"],
+        "properties": {
+          "name": { "type": "string", "description": "Unique per organization, at most 120 characters." },
+          "kind": { "type": "string", "enum": ["static", "segment"] },
+          "filter": { "$ref": "#/components/schemas/SegmentFilter" }
+        }
+      },
+      "UpdateAudienceRequest": {
+        "type": "object", "additionalProperties": false, "required": ["name"],
+        "properties": {
+          "name": { "type": "string" }, "kind": { "type": "string", "enum": ["static", "segment"] },
+          "filter": { "$ref": "#/components/schemas/SegmentFilter" }
+        }
+      },
+      "AudienceMembersRequest": {
+        "type": "object", "additionalProperties": false, "required": ["contact_ids"],
+        "properties": { "contact_ids": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "type": "string" } } }
+      },
+      "AddedMembers": { "type": "object", "required": ["added"], "properties": { "added": { "type": "integer" } } },
+      "RemovedMembers": { "type": "object", "required": ["removed"], "properties": { "removed": { "type": "integer" } } },
+      "PreviewSegmentRequest": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "audience_id": { "type": "string", "description": "A saved audience; when set, filter is ignored." },
+          "filter": { "$ref": "#/components/schemas/SegmentFilter" }
+        }
+      },
+      "SegmentPreview": {
+        "type": "object", "required": ["count", "sample"],
+        "properties": {
+          "count": { "type": "integer" },
+          "sample": { "type": "array", "items": { "$ref": "#/components/schemas/Contact" }, "description": "Up to five matching contacts." }
+        }
+      },
       "SuppressionCheck": {
         "type": "object", "required": ["suppressed"],
         "properties": {
@@ -1347,6 +1716,103 @@
       "WebhookDeliveryPage": {
         "type": "object", "required": ["data", "next_cursor"],
         "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookDelivery" } }, "next_cursor": { "type": ["string", "null"] } }
+      },
+      "Template": {
+        "type": "object", "required": ["id", "slug", "name", "stream", "active_version", "created_at"],
+        "properties": {
+          "id": { "type": "string", "description": "tpl_..." },
+          "slug": { "type": "string", "description": "Stable handle: lowercase letters, digits, `-` and `_`, 1-64 characters, unique per organization." },
+          "name": { "type": "string", "maxLength": 200 },
+          "stream": { "$ref": "#/components/schemas/Stream" },
+          "active_version": { "type": "integer", "description": "Number of the published version; 0 when none is published." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "TemplateVersion": {
+        "type": "object", "required": ["id", "number", "subject", "required_variables", "created_at"],
+        "properties": {
+          "id": { "type": "string", "description": "tpv_..." },
+          "number": { "type": "integer", "minimum": 1 },
+          "subject": { "type": "string", "description": "Liquid subject line." },
+          "mjml": { "type": "string", "description": "MJML source; absent for an HTML template and in version lists." },
+          "html": { "type": "string", "description": "HTML with its Liquid markup (MJML compiled); absent in version lists." },
+          "text": { "type": "string", "description": "Liquid plain-text part, written or generated; absent in version lists." },
+          "required_variables": { "type": "array", "items": { "type": "string" }, "description": "Variables a send must supply." },
+          "created_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "UpsertTemplateRequest": {
+        "type": "object", "additionalProperties": false, "required": ["slug", "name", "subject"],
+        "properties": {
+          "slug": { "type": "string", "maxLength": 64 },
+          "name": { "type": "string", "maxLength": 200 },
+          "stream": { "type": "string", "enum": ["transactional", "marketing"], "description": "Stream of a new template; default transactional. An existing template keeps its stream." },
+          "subject": { "type": "string", "maxLength": 998, "description": "Liquid subject line." },
+          "mjml": { "type": "string", "maxLength": 262144, "description": "MJML source. Exactly one of `mjml` and `html` is given." },
+          "html": { "type": "string", "maxLength": 262144, "description": "HTML source. Exactly one of `mjml` and `html` is given." },
+          "text": { "type": "string", "maxLength": 262144, "description": "Liquid plain-text part; generated from the HTML when omitted." },
+          "publish": { "type": "boolean", "description": "Make the new version the published one." }
+        }
+      },
+      "SavedTemplate": {
+        "type": "object", "required": ["template", "version", "lint"],
+        "properties": {
+          "template": { "$ref": "#/components/schemas/Template" },
+          "version": { "$ref": "#/components/schemas/TemplateVersion" },
+          "lint": { "oneOf": [{ "$ref": "#/components/schemas/LintResult" }, { "type": "null" }], "description": "Content lint of the version rendered with placeholder values; null when unavailable. Findings are warnings." }
+        }
+      },
+      "TemplateDetail": {
+        "type": "object", "required": ["template", "version"],
+        "properties": {
+          "template": { "$ref": "#/components/schemas/Template" },
+          "version": { "oneOf": [{ "$ref": "#/components/schemas/TemplateVersion" }, { "type": "null" }] }
+        }
+      },
+      "PublishedTemplate": {
+        "type": "object", "required": ["template"],
+        "properties": { "template": { "$ref": "#/components/schemas/Template" } }
+      },
+      "TemplatePage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Template" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "TemplateVersionPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/TemplateVersion" } },
+          "next_cursor": { "type": ["string", "null"] }
+        }
+      },
+      "PreviewTemplateRequest": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "version": { "type": "integer", "minimum": 1, "description": "Default: the published version, or the newest." },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Values for the placeholders (at most 16 KiB as JSON)." }
+        }
+      },
+      "ValidateTemplateRequest": {
+        "type": "object", "additionalProperties": false, "required": ["subject"],
+        "properties": {
+          "stream": { "type": "string", "enum": ["transactional", "marketing"] },
+          "subject": { "type": "string", "maxLength": 998 },
+          "mjml": { "type": "string", "maxLength": 262144 },
+          "html": { "type": "string", "maxLength": 262144 },
+          "text": { "type": "string", "maxLength": 262144 },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Sample values for the placeholders (at most 16 KiB as JSON)." }
+        }
+      },
+      "TemplatePreview": {
+        "type": "object", "required": ["subject", "html", "text", "required_variables", "missing_variables", "lint"],
+        "properties": {
+          "subject": { "type": "string" }, "html": { "type": "string" }, "text": { "type": "string" },
+          "required_variables": { "type": "array", "items": { "type": "string" } },
+          "missing_variables": { "type": "array", "items": { "type": "string" }, "description": "Required variables that were not given; the preview shows `[name]` for them." },
+          "lint": { "oneOf": [{ "$ref": "#/components/schemas/LintResult" }, { "type": "null" }], "description": "Content lint of the rendered message; null when unavailable. Findings are warnings." }
+        }
       },
       "ScheduleKind": { "type": "string", "enum": ["one_off", "cron", "recipient_tz"] },
       "ScheduleStatus": { "type": "string", "enum": ["active", "running", "paused", "completed", "canceled"] },

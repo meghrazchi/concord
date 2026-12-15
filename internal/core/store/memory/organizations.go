@@ -326,10 +326,12 @@ func (s *view) removeOrganizationRows(id model.OrgID) {
 	deleteWhere(s.idem, func(key idemKey, _ model.IdempotencyRecord) bool { return key.org == id })
 	deleteWhere(s.whEndpoints, func(_ model.WebhookEndpointID, e model.WebhookEndpoint) bool { return e.OrgID == id })
 	deleteWhere(s.whDeliveries, func(_ model.WebhookDeliveryID, d model.WebhookDelivery) bool { return d.OrgID == id })
+	s.templates.removeOrganization(id)
 	deleteWhere(s.usage, func(key usageKey, _ model.UsageCounters) bool { return key.org == id })
 	deleteWhere(s.feedback, func(_ model.UUID, e *feedbackEntry) bool { return e.org == id })
 	deleteWhere(s.feedbackKeys, func(key feedbackKey, _ model.UUID) bool { return key.org == id })
 	s.removeOrganizationSchedules(id)
+	s.removeOrganizationContacts(id)
 }
 
 // removeDomain deletes a domain and every row that hangs off it, like the

@@ -133,6 +133,7 @@ func (h *messageHandler) SendMessage(ctx context.Context, req *connect.Request[c
 		From: in.GetFrom(), To: in.GetTo(), Cc: in.GetCc(), Bcc: in.GetBcc(), Subject: in.GetSubject(),
 		Text: in.GetText(), HTML: in.GetHtml(), Headers: headers, Tags: in.GetTags(),
 		IdempotencyKey: in.GetIdempotencyKey(), Stream: stream, Tracking: in.Tracking,
+		TemplateSlug: in.GetTemplateSlug(), Variables: in.GetVariables().AsMap(),
 	})
 	if err != nil {
 		return nil, h.fail(ctx, "SendMessage", err)
@@ -297,6 +298,19 @@ func (h *messageHandler) LintMessage(ctx context.Context, req *connect.Request[c
 	if err != nil {
 		return nil, h.fail(ctx, "LintMessage", err)
 	}
+	return connect.NewResponse(contentReportToProto(&rep)), nil
+}
+
+// optionalContentReport converts a content verdict that may be absent.
+func optionalContentReport(rep *policy.ContentReport) *corev1.LintMessageResponse {
+	if rep == nil {
+		return nil
+	}
+	return contentReportToProto(rep)
+}
+
+// contentReportToProto converts a content verdict to its wire form.
+func contentReportToProto(rep *policy.ContentReport) *corev1.LintMessageResponse {
 	out := &corev1.LintMessageResponse{
 		Score: rep.Score, Verdict: verdictToProto[rep.Verdict], WarnScore: rep.WarnScore, RejectScore: rep.RejectScore,
 		Findings: make([]*corev1.ContentFinding, len(rep.Findings)),
@@ -313,5 +327,5 @@ func (h *messageHandler) LintMessage(ctx context.Context, req *connect.Request[c
 			Symbols: s.Symbols,
 		}
 	}
-	return connect.NewResponse(out), nil
+	return out
 }

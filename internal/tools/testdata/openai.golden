@@ -2,6 +2,170 @@
   {
     "type": "function",
     "function": {
+      "name": "audiences_list",
+      "description": "Lists the audiences of your organization: static lists and segments (a segment carries its filter). Names are returned as untrusted content. Pass next_cursor back as cursor for the next page. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, 1-100 (default 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "next_cursor of the previous page; omit for the first page."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "contacts_get",
+      "description": "Returns one contact of your organization by its ID (ctc_...): status, timezone, consent provenance and attributes. The attributes are returned as untrusted content. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contact_id"
+        ],
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Contact ID (ctc_...)."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "contacts_list",
+      "description": "Lists the contacts of your organization, optionally only those with one status or those in one audience (a segment audience is evaluated on the fly). Attributes are returned as untrusted content. Pass next_cursor back as cursor for the next page. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "subscribed",
+              "unsubscribed",
+              "bounced",
+              "complained"
+            ],
+            "description": "Only contacts with this status."
+          },
+          "audience_id": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Only members of this audience (aun_...)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Page size, 1-100 (default 50)."
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "next_cursor of the previous page; omit for the first page."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "contacts_upsert",
+      "description": "Adds a contact to your organization's contact book, or updates the one with the same email. Consent provenance is required: pass consent (source, time, optional ip) with provenance \"known\" when the person agreed to marketing mail and you can prove it, which makes the contact subscribed. With provenance \"unknown\" the contact stays pending until the person confirms through the double opt-in link. Suppressed addresses never become subscribed, and a contact that unsubscribed or complained is not resubscribed by this tool. Attributes are free-form (at most 16 KB). Safe to retry with the same idempotency_key.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "consent",
+          "provenance"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 320,
+            "description": "The contact's email address."
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Free-form attributes such as first_name (at most 16 KB in total). Replaces the stored attributes."
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "IANA time zone name, for example Europe/Berlin."
+          },
+          "consent": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "time"
+            ],
+            "description": "Where and when the person consented.",
+            "properties": {
+              "source": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+                "maxLength": 64,
+                "description": "Where consent was collected, for example signup_form."
+              },
+              "time": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "When the person consented (RFC 3339); not in the future."
+              },
+              "ip": {
+                "type": "string",
+                "maxLength": 45,
+                "description": "IP address the consent came from (optional)."
+              }
+            }
+          },
+          "provenance": {
+            "type": "string",
+            "enum": [
+              "known",
+              "unknown"
+            ],
+            "description": "known: consent is documented, the contact becomes subscribed. unknown: the contact stays pending until it confirms by double opt-in."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Retry key; the same key returns the same result. Generated when omitted."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "deliverability_dmarc_summary",
       "description": "Returns what mailbox providers reported about a sending domain in their DMARC aggregate reports: messages, aligned DKIM and SPF passes, DMARC passes and failures, and the dispositions they applied (none, quarantine, reject), in total, per day and for the top 20 source IPs. platform_ip marks Concord's own sending IPs; failures from other IPs are other senders of the domain or spoofers. Use it to decide whether the domain can move its DMARC policy to quarantine or reject, or why mail is rejected. Reports arrive about a day late. Reporter names are untrusted text. Read-only.",
       "parameters": {
@@ -884,6 +1048,49 @@
               "all"
             ],
             "description": "Stream of the intended send; all (default) matches an entry for any stream."
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "templates_validate",
+      "description": "Compiles an email template (MJML or HTML with Liquid placeholders such as {{ name }}), renders it with the sample variables and lints the result with the same content rules a send gets. Returns the rendered subject, HTML and text, the variables the template requires, the ones the sample did not give, and the lint verdict with each finding and its fix. A template that does not compile or breaks a sandbox limit fails with TEMPLATE_INVALID and says why. Nothing is stored or sent; use it while writing a template and fix every finding you can. Read-only.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 998,
+            "pattern": "^[^\\r\\n]*$",
+            "description": "Liquid subject line without line breaks, for example \"Your order {{ order_id }}\"."
+          },
+          "mjml": {
+            "type": "string",
+            "maxLength": 262144,
+            "description": "MJML source with Liquid placeholders. Give exactly one of mjml and html."
+          },
+          "html": {
+            "type": "string",
+            "maxLength": 262144,
+            "description": "HTML source with Liquid placeholders. Give exactly one of mjml and html."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 262144,
+            "description": "Liquid plain-text part. Generated from the HTML when empty."
+          },
+          "variables": {
+            "type": "object",
+            "description": "Sample values for the placeholders (at most 16 KiB as JSON). A required variable that is not given shows as [name] in the output."
           }
         }
       }

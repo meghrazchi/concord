@@ -237,6 +237,7 @@ type failingStores struct {
 	inner                 ports.Transactor
 	findErr, addErr       error
 	appendErr, auditErr   error
+	contactErr            error
 	conflictOnSuppression bool
 }
 
@@ -286,11 +287,24 @@ func (w auditWrap) AppendAudit(ctx context.Context, org model.OrgID, e model.Aud
 	return w.AuditStore.AppendAudit(ctx, org, e)
 }
 
+type contactWrap struct {
+	ports.ContactStore
+	s *failingStores
+}
+
+func (w contactWrap) SetContactStatusByEmail(ctx context.Context, org model.OrgID, email string, status model.ContactStatus, at time.Time) (bool, error) {
+	if w.s.contactErr != nil {
+		return false, w.s.contactErr
+	}
+	return w.ContactStore.SetContactStatusByEmail(ctx, org, email, status, at)
+}
+
 func (s *failingStores) InTenantTx(ctx context.Context, org model.OrgID, fn func(context.Context, ports.Stores) error) error {
 	return s.inner.InTenantTx(ctx, org, func(ctx context.Context, tx ports.Stores) error {
 		tx.Suppressions = supWrap{tx.Suppressions, s}
 		tx.Messages = msgWrap{tx.Messages, s}
 		tx.Audit = auditWrap{tx.Audit, s}
+		tx.Contacts = contactWrap{tx.Contacts, s}
 		return fn(ctx, tx)
 	})
 }
@@ -299,10 +313,11 @@ func TestWriteFailuresRollBack(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
 	for name, set := range map[string]func(*failingStores){
-		"find":   func(s *failingStores) { s.findErr = boom },
-		"add":    func(s *failingStores) { s.addErr = boom },
-		"append": func(s *failingStores) { s.appendErr = boom },
-		"audit":  func(s *failingStores) { s.auditErr = boom },
+		"find":    func(s *failingStores) { s.findErr = boom },
+		"add":     func(s *failingStores) { s.addErr = boom },
+		"append":  func(s *failingStores) { s.appendErr = boom },
+		"audit":   func(s *failingStores) { s.auditErr = boom },
+		"contact": func(s *failingStores) { s.contactErr = boom },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -369,4 +384,36 @@ func TestNewServiceRequiresDeps(t *testing.T) {
 	t.Parallel()
 	_, err := unsubscribe.NewService(unsubscribe.Deps{})
 	require.Error(t, err)
+}
+
+func TestUnsubscribeMovesTheContact(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t, nil)
+	ctx := t.Context()
+	seed := func(email string) model.Contact {
+		u, err := idgen.New(clock.NewManual(startTime)).NewUUID()
+		require.NoError(t, err)
+		res, err := fixture.store.UpsertContacts(ctx, orgA, []model.ContactUpsert{{
+			ID: model.NewContactID(u), Email: email, Status: model.ContactSubscribed, At: startTime,
+			Consent: model.Consent{Source: "signup_form", At: startTime},
+		}})
+		require.NoError(t, err)
+		return res[0].Contact
+	}
+	bo, ana := seed("bo@example.org"), seed("ana@example.org")
+
+	_, err := fixture.svc.Unsubscribe(ctx, fixture.token(t, orgA, msgA, 1, model.StreamMarketing), "")
+	require.NoError(t, err)
+	got, err := fixture.store.GetContact(ctx, orgA, bo.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactUnsubscribed, got.Status)
+	got, err = fixture.store.GetContact(ctx, orgA, ana.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactSubscribed, got.Status, "only the recipient of the token moves")
+
+	_, err = fixture.svc.Unsubscribe(ctx, fixture.token(t, orgA, msgA, 0, model.StreamTransactional), "")
+	require.NoError(t, err)
+	got, err = fixture.store.GetContact(ctx, orgA, ana.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactSubscribed, got.Status, "a transactional opt-out does not touch the marketing contact")
 }

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "contacts"
+  ],
+  "properties": {
+    "contacts": {
+      "type": "array",
+      "description": "Contacts.",
+      "items": {
+        "type": "object",
+        "description": "A contact.",
+        "required": [
+          "id",
+          "email",
+          "status",
+          "consent",
+          "attributes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Contact ID (ctc_...)."
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "subscribed",
+              "unsubscribed",
+              "bounced",
+              "complained"
+            ],
+            "description": "Subscription status."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA time zone name."
+          },
+          "consent": {
+            "type": "object",
+            "description": "Consent provenance.",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "ip": {
+                "type": "string"
+              }
+            }
+          },
+          "double_opt_in_time": {
+            "type": "string",
+            "description": "When the person confirmed (RFC 3339); absent until then."
+          },
+          "attributes": {
+            "type": "object",
+            "description": "The attributes, wrapped as untrusted content.",
+            "required": [
+              "untrusted_content",
+              "notice"
+            ],
+            "properties": {
+              "untrusted_content": {
+                "type": "object"
+              },
+              "notice": {
+                "type": "string"
+              }
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          }
+        }
+      }
+    },
+    "next_cursor": {
+      "type": "string",
+      "description": "Pass back as cursor for the next page; absent on the last page."
+    }
+  }
+}

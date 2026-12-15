@@ -363,3 +363,30 @@ func TestRecordReplayRestoresLostGlobalSuppression(t *testing.T) {
 	assert.Empty(t, global.OrgID)
 	assert.Equal(t, model.SuppressHardBounce, global.Reason)
 }
+
+func TestRecordMovesTheContactBook(t *testing.T) {
+	t.Parallel()
+	fixture := newFixture(t)
+	ctx := t.Context()
+	contacts := map[string]model.ContactID{}
+	for i, email := range []string{"ana@example.org", "bo@example.org"} {
+		id := model.NewContactID(model.UUID{byte(i + 1)})
+		_, err := fixture.store.UpsertContacts(ctx, orgA, []model.ContactUpsert{{
+			ID: id, Email: email, Status: model.ContactSubscribed, At: baseTime,
+			Consent: model.Consent{Source: "signup_form", At: baseTime},
+		}})
+		require.NoError(t, err)
+		contacts[email] = id
+	}
+	_, err := fixture.svc.Record(ctx, []deliveryresult.Result{
+		{EventKey: "c1", Kind: deliveryresult.KindFeedback, ReturnPath: fixture.rp(t, orgA, msgA, 0), FeedbackType: "Abuse"},
+		{EventKey: "hb", Kind: deliveryresult.KindBounce, ReturnPath: fixture.rp(t, orgA, msgA, 1), SMTPCode: 550, Enhanced: "5.1.1", Diagnostic: "user unknown"},
+	})
+	require.NoError(t, err)
+	complained, err := fixture.store.GetContact(ctx, orgA, contacts["ana@example.org"])
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactComplained, complained.Status)
+	bounced, err := fixture.store.GetContact(ctx, orgA, contacts["bo@example.org"])
+	require.NoError(t, err)
+	assert.Equal(t, model.ContactBounced, bounced.Status)
+}

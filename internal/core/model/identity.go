@@ -153,13 +153,14 @@ var roleScopes = map[Role][]Scope{
 	RoleOwner: allScopes,
 	RoleAdmin: allScopes,
 	RoleDeveloper: {
-		ScopeSendTx, ScopeSendRead, ScopeTemplateWrite, ScopeDNSRead, ScopeDNSWrite, ScopeAnalyticsRead,
+		ScopeSendTx, ScopeSendRead, ScopeTemplateWrite, ScopeTemplateRead, ScopeDNSRead, ScopeDNSWrite, ScopeAnalyticsRead,
 		ScopeSuppressionRead, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeWebhookRead, ScopeWebhookWrite,
-		ScopeMemberRead, ScopeUsageRead, ScopeInboxRead, ScopeInboxWrite,
+		ScopeMemberRead, ScopeUsageRead, ScopeInboxRead, ScopeInboxWrite, ScopeContactRead, ScopeContactWrite,
 	},
 	RoleMarketer: {
-		ScopeSendMkt, ScopeSendRead, ScopeTemplateWrite, ScopeCampaignDraft, ScopeAnalyticsRead,
+		ScopeSendMkt, ScopeSendRead, ScopeTemplateWrite, ScopeTemplateRead, ScopeCampaignDraft, ScopeAnalyticsRead,
 		ScopeSuppressionRead, ScopeSuppressionWrite, ScopeDNSRead, ScopeMemberRead, ScopeUsageRead,
+		ScopeContactRead, ScopeContactWrite,
 	},
 	RoleMailboxUser: {ScopeMailSearch, ScopeMailRead, ScopeMailDraft},
 }

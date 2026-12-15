@@ -39,16 +39,20 @@ const (
 	LeaseStale          Reason = "LEASE_STALE"
 	ScheduleState       Reason = "SCHEDULE_STATE_CONFLICT"
 	TrackingNotReady    Reason = "TRACKING_NOT_READY"
-	Suppressed          Reason = "SUPPRESSED"
-	QuotaExceeded       Reason = "QUOTA_EXCEEDED"
-	RateLimited         Reason = "RATE_LIMITED"
-	SendingPaused       Reason = "SENDING_PAUSED"
-	MalwareDetected     Reason = "MALWARE_DETECTED"
-	ContentRejected     Reason = "CONTENT_REJECTED"
-	ComplianceMissing   Reason = "COMPLIANCE_MISSING"
-	SpamScoreTooHigh    Reason = "SPAM_SCORE_TOO_HIGH"
-	Unavailable         Reason = "UNAVAILABLE"
-	Internal            Reason = "INTERNAL"
+	TemplateInvalid     Reason = "TEMPLATE_INVALID"
+	TemplateNotFound    Reason = "TEMPLATE_NOT_FOUND"
+	// TemplateVariableMissing: a send did not supply every variable of the template.
+	TemplateVariableMissing Reason = "TEMPLATE_VARIABLE_MISSING"
+	Suppressed              Reason = "SUPPRESSED"
+	QuotaExceeded           Reason = "QUOTA_EXCEEDED"
+	RateLimited             Reason = "RATE_LIMITED"
+	SendingPaused           Reason = "SENDING_PAUSED"
+	MalwareDetected         Reason = "MALWARE_DETECTED"
+	ContentRejected         Reason = "CONTENT_REJECTED"
+	ComplianceMissing       Reason = "COMPLIANCE_MISSING"
+	SpamScoreTooHigh        Reason = "SPAM_SCORE_TOO_HIGH"
+	Unavailable             Reason = "UNAVAILABLE"
+	Internal                Reason = "INTERNAL"
 )
 
 // SMTPReply is an SMTP reply code with its RFC 3463 enhanced status code.
@@ -157,6 +161,18 @@ var table = []Info{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,
 		"Publish the links.<domain> CNAME of the domain's DNS plan and verify the domain; tracking also needs the " +
 			"platform to have installed the certificate for that host.",
+	},
+	{
+		TemplateInvalid, connect.CodeInvalidArgument, 422, smtpBadArguments, false,
+		"Fix the template source named in the error detail: it does not compile, breaks a sandbox limit or renders unsafe HTML.",
+	},
+	{
+		TemplateNotFound, connect.CodeNotFound, http.StatusNotFound, smtpPermanentOther, false,
+		"Check the template ID or slug, and publish a version of the template before sending with it.",
+	},
+	{
+		TemplateVariableMissing, connect.CodeInvalidArgument, 422, smtpBadArguments, false,
+		"Send a value for each variable named in the error detail (null counts as a value).",
 	},
 	{
 		Suppressed, connect.CodeFailedPrecondition, 422, smtpPolicy, false,

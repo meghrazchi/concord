@@ -27,7 +27,7 @@ import (
 // AllToolScopes are the scopes of every v0.1 tool plus audit:write.
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
-	"inbox:read", "inbox:write", "mail:search",
+	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write", "template:write",
 }
 
 // NewKey returns a new random full key of kind.
@@ -55,6 +55,8 @@ type Core struct {
 	corev1connect.UnimplementedFeedbackServiceHandler
 	corev1connect.UnimplementedInboxServiceHandler
 	corev1connect.UnimplementedScheduleServiceHandler
+	corev1connect.UnimplementedContactServiceHandler
+	corev1connect.UnimplementedTemplateServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -106,6 +108,12 @@ type Core struct {
 	// Schedules back the ScheduleService, newest first.
 	Schedules []*corev1.Schedule
 
+	// Contacts and ContactAudiences back the contact tools; ContactUpserts records
+	// the UpsertContact requests.
+	Contacts         []*corev1.Contact
+	ContactAudiences []*corev1.Audience
+	contactUpserts   []proto.Message
+
 	authCalls       int
 	audits          []*corev1.RecordEventRequest
 	sends           []*corev1.SendMessageRequest
@@ -115,6 +123,7 @@ type Core struct {
 	inboxWrites     []proto.Message
 	scheduleCreates []*corev1.CreateScheduleRequest
 	bearers         []string
+	validations     []*corev1.ValidateTemplateRequest
 	listDomains     int
 }
 
@@ -194,6 +203,8 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewFeedbackServiceHandler(c))
 	mux.Handle(corev1connect.NewInboxServiceHandler(c))
 	mux.Handle(corev1connect.NewScheduleServiceHandler(c))
+	mux.Handle(corev1connect.NewContactServiceHandler(c))
+	mux.Handle(corev1connect.NewTemplateServiceHandler(c))
 	return mux
 }
 

@@ -109,8 +109,8 @@ func procedure(service, method string) string { return "/" + service + "/" + met
 func isolationRegistry() map[string]isolationEntry {
 	registry := map[string]isolationEntry{}
 	for _, add := range []func(map[string]isolationEntry){
-		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases,
-		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addScheduleCases,
+		addCredentialCases, addDomainCases, addSuppressionCases, addWebhookCases, addTemplateCases,
+		addAccountCases, addDNSProviderCases, addMessageCases, addInboxCases, addContactCases, addScheduleCases,
 	} {
 		add(registry)
 	}
@@ -185,6 +185,96 @@ func addSuppressionCases(registry map[string]isolationEntry) {
 	})
 	registry[corev1connect.SuppressionServiceRemoveSuppressionProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
 		return invoke(ctx, caller.key, s.suppressions.RemoveSuppression, &corev1.RemoveSuppressionRequest{Email: victim.email})
+	})
+}
+
+// addContactCases covers ContactService: lists, upserts and imports act on
+// the caller's own book; every call naming the other organization's contact,
+// audience or import job is NOT_FOUND.
+func addContactCases(registry map[string]isolationEntry) {
+	registry[corev1connect.ContactServiceUpsertContactProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		// A contact is created in the caller's own book; the victim's book
+		// stays as it was.
+		return invoke(ctx, caller.key, s.contacts.UpsertContact, &corev1.UpsertContactRequest{
+			Email: "new-" + strings.ToLower(caller.label) + "@leads.example", Provenance: corev1.ConsentProvenance_CONSENT_PROVENANCE_KNOWN,
+			Consent: &corev1.Consent{Source: "signup_form", Time: timestamppb.New(identEpoch.Add(-time.Hour))}, IdempotencyKey: attackKey(caller, "upsert-contact"),
+		})
+	})
+	registry[corev1connect.ContactServiceGetContactProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.GetContact, &corev1.GetContactRequest{ContactId: victim.contactID})
+	})
+	registry[corev1connect.ContactServiceListContactsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.ListContacts, &corev1.ListContactsRequest{})
+	})
+	registry[corev1connect.ContactServiceDeleteContactProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.DeleteContact, &corev1.DeleteContactRequest{ContactId: victim.contactID})
+	})
+	registry[corev1connect.ContactServiceIssueConfirmationTokenProcedure] = deniedWith(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.IssueConfirmationToken, &corev1.IssueConfirmationTokenRequest{ContactId: victim.contactID})
+	}, connect.CodeNotFound, connect.CodeUnavailable)
+	registry[corev1connect.ContactServiceImportContactsProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.ImportContacts, &corev1.ImportContactsRequest{
+			Csv: []byte("email,consent_source,consent_at\nnew@leads.example,import,2026-11-01\n"), IdempotencyKey: attackKey(caller, "import"),
+		})
+	})
+	registry[corev1connect.ContactServiceGetImportJobProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.GetImportJob, &corev1.GetImportJobRequest{ImportId: victim.importID})
+	})
+	registry[corev1connect.ContactServiceUpsertAudienceProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.UpsertAudience, &corev1.UpsertAudienceRequest{
+			AudienceId: victim.audienceID, Name: "taken-over", Kind: corev1.AudienceKind_AUDIENCE_KIND_STATIC,
+		})
+	})
+	registry[corev1connect.ContactServiceGetAudienceProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.GetAudience, &corev1.GetAudienceRequest{AudienceId: victim.audienceID})
+	})
+	registry[corev1connect.ContactServiceListAudiencesProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.ListAudiences, &corev1.ListAudiencesRequest{})
+	})
+	registry[corev1connect.ContactServiceDeleteAudienceProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.DeleteAudience, &corev1.DeleteAudienceRequest{AudienceId: victim.audienceID})
+	})
+	registry[corev1connect.ContactServiceAddAudienceMembersProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.AddAudienceMembers, &corev1.AddAudienceMembersRequest{AudienceId: victim.audienceID, ContactIds: []string{victim.contactID}})
+	})
+	registry[corev1connect.ContactServiceRemoveAudienceMembersProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.RemoveAudienceMembers, &corev1.RemoveAudienceMembersRequest{AudienceId: victim.audienceID, ContactIds: []string{victim.contactID}})
+	})
+	registry[corev1connect.ContactServicePreviewSegmentProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.contacts.PreviewSegment, &corev1.PreviewSegmentRequest{AudienceId: victim.audienceID})
+	})
+}
+
+func addTemplateCases(registry map[string]isolationEntry) {
+	registry[corev1connect.TemplateServiceUpsertTemplateProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.UpsertTemplate, &corev1.UpsertTemplateRequest{
+			Slug: "new-" + strings.ToLower(caller.label), Name: "Copy", Subject: "Hi", Html: "<p>Hi</p>", IdempotencyKey: attackKey(caller, "upsert-template"),
+		})
+	})
+	registry[corev1connect.TemplateServiceGetTemplateProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.GetTemplate, &corev1.GetTemplateRequest{TemplateId: victim.templateID})
+	})
+	registry[corev1connect.TemplateServiceListTemplatesProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.ListTemplates, &corev1.ListTemplatesRequest{})
+	})
+	registry[corev1connect.TemplateServiceListTemplateVersionsProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.ListTemplateVersions, &corev1.ListTemplateVersionsRequest{TemplateId: victim.templateID})
+	})
+	registry[corev1connect.TemplateServicePreviewTemplateProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.PreviewTemplate, &corev1.PreviewTemplateRequest{TemplateId: victim.templateID})
+	})
+	registry[corev1connect.TemplateServiceValidateTemplateProcedure] = scoped(func(ctx context.Context, s *isolationStack, caller, _ isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.ValidateTemplate, &corev1.ValidateTemplateRequest{Subject: "Hi", Html: "<p>Hi</p>"})
+	})
+	registry[corev1connect.TemplateServicePublishVersionProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.PublishVersion, &corev1.PublishVersionRequest{
+			TemplateId: victim.templateID, Version: 1, IdempotencyKey: attackKey(caller, "publish-template"),
+		})
+	})
+	registry[corev1connect.TemplateServiceDeleteTemplateProcedure] = denied(func(ctx context.Context, s *isolationStack, caller, victim isolationOrg) (proto.Message, error) {
+		return invoke(ctx, caller.key, s.templates.DeleteTemplate, &corev1.DeleteTemplateRequest{
+			TemplateId: victim.templateID, IdempotencyKey: attackKey(caller, "delete-template"),
+		})
 	})
 }
 

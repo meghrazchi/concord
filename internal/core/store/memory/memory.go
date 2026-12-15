@@ -92,6 +92,11 @@ type state struct {
 
 	// sched holds the schedules and their time-zone slots (schedules.go).
 	sched scheduleTables
+	// contactTables are the contacts, audiences and import jobs
+	// (contacts.go).
+	contactTables
+	// templates holds the templates and their versions (templates.go).
+	templates templateTables
 }
 
 type supKey struct {
@@ -138,6 +143,8 @@ func newState() *state {
 		feedbackKeys:    map[feedbackKey]model.UUID{},
 		inbox:           newInboxTables(),
 		sched:           newScheduleTables(),
+		contactTables:   newContactTables(),
+		templates:       newTemplateTables(),
 	}
 }
 
@@ -199,6 +206,8 @@ var (
 	_ ports.FeedbackStore      = (*Store)(nil)
 	_ ports.InboxStore         = (*Store)(nil)
 	_ ports.ScheduleStore      = (*Store)(nil)
+	_ ports.ContactStore       = (*Store)(nil)
+	_ ports.TemplateStore      = (*Store)(nil)
 	_ ports.EgressStore        = (*Store)(nil)
 	_ ports.Transactor         = (*Store)(nil)
 	_ ports.Pinger             = (*Store)(nil)
@@ -218,7 +227,7 @@ func (s *view) stores() ports.Stores {
 	return ports.Stores{
 		Organizations: s, Credentials: s, Domains: s, Suppressions: s,
 		Messages: s, Idempotency: s, Audit: s, Outbox: s, Webhooks: s, Usage: s, DNSConnections: s, Certificates: s,
-		Retention: s, Feedback: s, Inbox: s, Schedules: s, OrganizationPurge: s,
+		Retention: s, Feedback: s, Inbox: s, Templates: s, Contacts: s, Schedules: s, OrganizationPurge: s,
 	}
 }
 

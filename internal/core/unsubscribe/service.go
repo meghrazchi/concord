@@ -173,6 +173,13 @@ func (s *Service) record(ctx context.Context, tx ports.Stores, token Token, requ
 	if err != nil {
 		return false, err //nolint:wrapcheck // wrapped by Unsubscribe
 	}
+	if token.Stream == model.StreamMarketing && tx.Contacts != nil {
+		// The contact book follows the list: a contact of this address is
+		// no longer subscribed. An unknown address changes nothing.
+		if _, err := tx.Contacts.SetContactStatusByEmail(ctx, token.OrgID, email, model.ContactUnsubscribed, now); err != nil {
+			return false, err //nolint:wrapcheck // wrapped by Unsubscribe
+		}
+	}
 	eid, err := s.d.IDs.NewUUID()
 	if err != nil {
 		return false, fmt.Errorf("event id: %w", err)

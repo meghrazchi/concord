@@ -141,6 +141,9 @@ const (
 	PrefixRoute       = "rte"
 	PrefixAppPassword = "apw"
 	PrefixDataRequest = "mdr"
+	PrefixContact     = "ctc"
+	PrefixAudience    = "aun"
+	PrefixImportJob   = "cij"
 )
 
 func formatID(prefix string, u UUID) string { return prefix + "_" + encode(u) }
@@ -490,3 +493,45 @@ func ParsePasskeyID(s string) (PasskeyID, error) {
 
 // UUID returns the underlying UUID.
 func (id PasskeyID) UUID() (UUID, error) { return parseID(PrefixPasskey, "passkey_id", string(id)) }
+
+// ContactID identifies a marketing contact ("ctc_...").
+type ContactID string
+
+// NewContactID formats u as a ContactID.
+func NewContactID(u UUID) ContactID { return ContactID(formatID(PrefixContact, u)) }
+
+// ParseContactID validates s and returns it as a ContactID.
+func ParseContactID(s string) (ContactID, error) {
+	return parseTyped[ContactID](PrefixContact, "contact_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id ContactID) UUID() (UUID, error) { return parseID(PrefixContact, "contact_id", string(id)) }
+
+// AudienceID identifies an audience ("aun_...").
+type AudienceID string
+
+// NewAudienceID formats u as an AudienceID.
+func NewAudienceID(u UUID) AudienceID { return AudienceID(formatID(PrefixAudience, u)) }
+
+// ParseAudienceID validates s and returns it as an AudienceID.
+func ParseAudienceID(s string) (AudienceID, error) {
+	return parseTyped[AudienceID](PrefixAudience, "audience_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id AudienceID) UUID() (UUID, error) { return parseID(PrefixAudience, "audience_id", string(id)) }
+
+// ImportJobID identifies a contact import job ("cij_...").
+type ImportJobID string
+
+// NewImportJobID formats u as an ImportJobID.
+func NewImportJobID(u UUID) ImportJobID { return ImportJobID(formatID(PrefixImportJob, u)) }
+
+// ParseImportJobID validates s and returns it as an ImportJobID.
+func ParseImportJobID(s string) (ImportJobID, error) {
+	return parseTyped[ImportJobID](PrefixImportJob, "import_id", s)
+}
+
+// UUID returns the underlying UUID.
+func (id ImportJobID) UUID() (UUID, error) { return parseID(PrefixImportJob, "import_id", string(id)) }

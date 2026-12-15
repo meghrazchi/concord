@@ -56,6 +56,7 @@ var DefaultTrackingRateLimit = RateLimit{Rate: 50, Burst: 500}
 // Paths of the edge.
 const (
 	unsubscribePrefix = "/u/"
+	confirmPrefix     = "/c/"
 	mtaSTSPath        = "/.well-known/mta-sts.txt"
 	mtaSTSLabel       = "mta-sts."
 	oneClickKey       = "List-Unsubscribe"
@@ -162,6 +163,8 @@ func NewEdge(opts EdgeOptions) (*Edge, error) {
 	}
 	edge.unsub.HandleFunc("GET "+unsubscribePrefix+"{token}", edge.confirmPage)
 	edge.unsub.HandleFunc("POST "+unsubscribePrefix+"{token}", edge.oneClick)
+	edge.unsub.HandleFunc("GET "+confirmPrefix+"{token}", edge.confirmContactPage)
+	edge.unsub.HandleFunc("POST "+confirmPrefix+"{token}", edge.confirmContact)
 	edge.track.HandleFunc("GET "+clickPrefix+"{token}", edge.click)
 	edge.track.HandleFunc("GET "+openPrefix+"{token}", edge.open)
 	edge.mtasts.HandleFunc("GET "+mtaSTSPath, edge.policy)
@@ -347,6 +350,42 @@ func (e *Edge) oneClick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	edgeHTML(w, http.StatusOK, pageData{Title: "Unsubscribed", Message: "You have been unsubscribed. You will not receive these emails any more."})
+}
+
+// confirmContactPage serves GET /c/{token}: a page with a button that posts
+// the confirmation. It never confirms: link scanners and previews fetch
+// every URL of a message, and a scanner click must not subscribe anyone.
+func (e *Edge) confirmContactPage(w http.ResponseWriter, r *http.Request) {
+	tok := r.PathValue("token")
+	if !validTokenSyntax(tok, MaxUnsubscribeToken) {
+		edgeNotFound(w)
+		return
+	}
+	edgeHTML(w, http.StatusOK, pageData{
+		Title: "Confirm your subscription", Message: "Do you want to receive these emails?",
+		Action: confirmPrefix + tok, Button: "Confirm subscription",
+	})
+}
+
+// confirmContact serves POST /c/{token}: the double opt-in of the contact
+// the token names. Like the one-click unsubscribe it needs no cookie or
+// CSRF token (the unguessable token is the authorization), and repeating it
+// is harmless.
+func (e *Edge) confirmContact(w http.ResponseWriter, r *http.Request) {
+	tok := r.PathValue("token")
+	if !validTokenSyntax(tok, MaxUnsubscribeToken) {
+		edgeNotFound(w)
+		return
+	}
+	if _, err := edgeCall(e, r, &corev1.ConfirmContactRequest{Token: tok}, e.core.ConfirmContact); err != nil {
+		if code := connect.CodeOf(err); code == connect.CodeAlreadyExists || code == connect.CodeFailedPrecondition {
+			edgeHTML(w, http.StatusConflict, pageData{Title: "Cannot confirm", Message: "This address can no longer be subscribed through this link."})
+			return
+		}
+		e.edgeFailure(w, r, err)
+		return
+	}
+	edgeHTML(w, http.StatusOK, pageData{Title: "Subscription confirmed", Message: "Thank you. You will now receive these emails."})
 }
 
 // oneClickBody reports whether the POST body is the RFC 8058 one-click
