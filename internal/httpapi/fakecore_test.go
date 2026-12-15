@@ -42,6 +42,7 @@ type fakeCore struct {
 	corev1connect.UnimplementedFeedbackServiceHandler
 	corev1connect.UnimplementedInboxServiceHandler
 	corev1connect.UnimplementedScheduleServiceHandler
+	corev1connect.UnimplementedCampaignServiceHandler
 	corev1connect.UnimplementedContactServiceHandler
 	corev1connect.UnimplementedTemplateServiceHandler
 
@@ -336,6 +337,7 @@ func newFakeCore(t *testing.T) (*fakeCore, string) {
 		func() (string, http.Handler) { return corev1connect.NewFeedbackServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewInboxServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewScheduleServiceHandler(core) },
+		func() (string, http.Handler) { return corev1connect.NewCampaignServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewContactServiceHandler(core) },
 		func() (string, http.Handler) { return corev1connect.NewTemplateServiceHandler(core) },
 	} {

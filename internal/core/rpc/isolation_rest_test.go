@@ -126,6 +126,10 @@ func scheduleArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.scheduleID}
 }
 
+func campaignArgs(v isolationOrg) map[string]string {
+	return map[string]string{"id": v.campaignID}
+}
+
 func mailboxArgs(v isolationOrg) map[string]string {
 	return map[string]string{"id": v.domainID, "mailbox_id": v.mailboxID}
 }
@@ -216,6 +220,16 @@ func restCases() []restCase {
 		restRoute("POST", "/v1/schedules/{id}/pause", scheduleArgs, denied),
 		restRoute("POST", "/v1/schedules/{id}/resume", scheduleArgs, denied),
 		restRoute("DELETE", "/v1/schedules/{id}", scheduleArgs, denied),
+
+		// Campaigns.
+		restRoute("POST", "/v1/campaigns", noArgs, denied).withBody(`{"name":"x","domain_id":"{victim_domain_id}","audience_id":"{victim_audience_id}","template_slug":"{victim_template_slug}","from":"news@{victim_domain}"}`),
+		restRoute("GET", "/v1/campaigns", noArgs, scoped),
+		restRoute("GET", "/v1/campaigns/{id}", campaignArgs, denied),
+		restRoute("PATCH", "/v1/campaigns/{id}", campaignArgs, denied).withBody(`{"name":"hijacked"}`),
+		restRoute("POST", "/v1/campaigns/{id}/schedule", campaignArgs, denied).withBody(`{}`),
+		restRoute("POST", "/v1/campaigns/{id}/pause", campaignArgs, denied),
+		restRoute("POST", "/v1/campaigns/{id}/resume", campaignArgs, denied),
+		restRoute("POST", "/v1/campaigns/{id}/cancel", campaignArgs, denied),
 		restRoute("GET", "/v1/usage", noArgs, scoped),
 		restRoute("GET", "/v1/reputation", noArgs, scoped),
 
@@ -345,6 +359,7 @@ func (c restCase) attack(ctx context.Context, api http.Handler, caller, victim i
 func (c restCase) fill(text string, caller, victim isolationOrg) string {
 	return strings.NewReplacer(
 		"{victim_domain_id}", victim.domainID, "{victim_domain}", victim.domainName,
+		"{victim_audience_id}", victim.audienceID, "{victim_template_slug}", victim.promoSlug,
 		"{victim_email}", victim.email, "{victim_contact_id}", victim.contactID, "{caller}", strings.ToLower(caller.label),
 	).Replace(text)
 }

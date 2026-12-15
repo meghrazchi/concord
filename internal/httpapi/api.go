@@ -121,6 +121,7 @@ type API struct {
 	inbox        corev1connect.InboxServiceClient
 	schedules    corev1connect.ScheduleServiceClient
 	contacts     corev1connect.ContactServiceClient
+	campaigns    corev1connect.CampaignServiceClient
 	timeout      time.Duration
 }
 
@@ -155,6 +156,7 @@ func New(opts Options) (*API, error) {
 		inbox:        corev1connect.NewInboxServiceClient(httpClient, base),
 		schedules:    corev1connect.NewScheduleServiceClient(httpClient, base),
 		contacts:     corev1connect.NewContactServiceClient(httpClient, base),
+		campaigns:    corev1connect.NewCampaignServiceClient(httpClient, base),
 		timeout:      opts.CoreTimeout,
 	}
 	api.routes = api.buildRoutes()
@@ -293,6 +295,14 @@ func (a *API) buildRoutes() []route {
 		{"POST", "/v1/schedules/{id}/pause", a.pauseSchedule},
 		{"POST", "/v1/schedules/{id}/resume", a.resumeSchedule},
 		{"DELETE", "/v1/schedules/{id}", a.cancelSchedule},
+		{"POST", "/v1/campaigns", a.createCampaign},
+		{"GET", "/v1/campaigns", a.listCampaigns},
+		{"GET", "/v1/campaigns/{id}", a.getCampaign},
+		{"PATCH", "/v1/campaigns/{id}", a.updateCampaign},
+		{"POST", "/v1/campaigns/{id}/schedule", a.scheduleCampaign},
+		{"POST", "/v1/campaigns/{id}/pause", a.pauseCampaign},
+		{"POST", "/v1/campaigns/{id}/resume", a.resumeCampaign},
+		{"POST", "/v1/campaigns/{id}/cancel", a.cancelCampaign},
 		{"POST", "/v1/templates", a.upsertTemplate},
 		{"GET", "/v1/templates", a.listTemplates},
 		{"POST", "/v1/templates/validate", a.validateTemplate},
