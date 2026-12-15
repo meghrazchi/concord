@@ -882,7 +882,7 @@ gantt
 
 ### Phase 6 — Templates, Marketing, Scheduler & Web UI (weeks 16–22)
 
-- [ ] MJML (mrml) + sandboxed Liquid templates with versions and previews; template spam-score lint. Adds the `TemplateService` contract.
+- [x] MJML (`mjml-go`, the reference compiler as WASM on wazero; chosen over `mrml`, see the ADR-007 addendum) + sandboxed Liquid templates with versions and previews; template spam-score lint. Adds the `TemplateService` contract.
 - [ ] `CONCORD_MKT` fair-share workers, campaigns, consent provenance, list import hygiene, RFC 8058 unsubscribe service.
 - [ ] `concord-scheduler` (one-off, recipient TZ, cron) with fencing tokens.
 - [ ] Contacts, audiences, and segments (schema block 14); async CSV import with consent fields and double opt-in. Adds the `ContactService` contract.
@@ -892,7 +892,7 @@ gantt
 - [ ] Public developer docs site generated from OpenAPI + proto + the tool registry; published by CI.
 - **Exit:** fairness test (Org A 100k mkt vs Org B 500 tx) holds SLO; Gmail one-click unsubscribe works end-to-end; PWA entry < 90 KB gz, Lighthouse ≥ 95.
 
-**Status (2026-12-08): mostly not started.** Built: the `CONCORD_MKT` fair-share lanes, the RFC 8058 unsubscribe service and usage metering with a daily quota gate. Not started: templates, campaigns and consent, contacts and segments, the scheduler (a bootstrap-only binary), the web console and webmail, the staff console, billing and the developer docs site.
+**Status (2026-12-15): templates built; the rest mostly not started.** Built: the `CONCORD_MKT` fair-share lanes, the RFC 8058 unsubscribe service, usage metering with a daily quota gate, and templates: `TemplateService` (upsert, get, list, versions, preview, validate, publish, delete) with `/v1/templates`, the SDK methods and the `templates.validate` tool; MJML compiled by `mjml-go` (the reference compiler as WASM on wazero, not `mrml`, see the ADR-007 addendum) and a sandboxed Liquid renderer with limits, escaping, required-variable derivation and fuzz tests; versions with one published version (migration `00032`, forced RLS); the content lint of the rendered draft reusing the policy scorer (warnings); and `template_slug` + `variables` on transactional sends through the normal policy path. Not built from the templates work: the visual template editor and its console route (part of the PWA bullet) and `template_slug` on the `send.transactional` agent tool (templated sends are REST and SDK only). Not started: campaigns and consent, contacts and segments, the scheduler (a bootstrap-only binary), the web console and webmail, the staff console, billing and the developer docs site.
 
 ### Phase 7 — Production Hardening & Launch (weeks 23–28)
 
