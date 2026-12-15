@@ -124,7 +124,7 @@ var toolRequests = map[string]toolRequest{
 		renamed: map[string]string{
 			"domain": "domain_id", "local_run_at": "local_run_time", "from": "payload.from", "recipients": "payload.recipients",
 			"subject": "payload.subject", "text": "payload.text", "html": "payload.html", "tags": "payload.tags",
-			"tracking": "payload.tracking",
+			"tracking": "payload.tracking", "template_slug": "payload.template_slug", "variables": "payload.variables",
 		},
 		toolOnly: map[string]string{
 			"confirm": reasonConfirm,

@@ -42,13 +42,14 @@ func (c *Config) validateScheduler() []error {
 
 // addSchedules serves the tenant ScheduleService and, with
 // CONCORD_SCHEDULER_TOKEN, the scheduler-only SchedulerService. Scheduled
-// messages go through the message service, so every policy gate applies.
-func addSchedules(cfg Config, drivers Drivers, services *rpc.Services, msgs *message.Service, ids ports.IDGenerator,
+// messages go through the message service, so every policy gate applies, and the template
+// service checks template payloads at creation.
+func addSchedules(cfg Config, drivers Drivers, services *rpc.Services, msgs *message.Service, templates schedule.TemplateChecker, ids ports.IDGenerator,
 	clk clock.Clock, rec *audit.Recorder, log *slog.Logger,
 ) error {
 	svc, err := schedule.New(schedule.Deps{
 		Schedules: drivers.Stores.Schedules, Domains: drivers.Stores.Domains, Tx: drivers.Tx, Idempotency: drivers.Stores.Idempotency,
-		Sender: msgs, Locker: drivers.ScheduleLocker, IDs: ids, Clock: clk, Audit: rec, Logger: log, Meter: drivers.Meter,
+		Sender: msgs, Templates: templates, Locker: drivers.ScheduleLocker, IDs: ids, Clock: clk, Audit: rec, Logger: log, Meter: drivers.Meter,
 	})
 	if err != nil {
 		return fmt.Errorf("app: schedules: %w", err)

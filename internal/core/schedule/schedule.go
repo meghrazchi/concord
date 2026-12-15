@@ -88,19 +88,16 @@ type Sender interface {
 	SendScheduled(ctx context.Context, principal model.Principal, req *message.SendRequest) (message.Result, error)
 }
 
-// Rendered is the content of a template for one send.
-type Rendered struct {
-	// Subject, Text and HTML are the rendered content.
-	Subject, Text, HTML string
-}
-
-// TemplateRenderer renders the template of a payload (Phase 6 templates).
-// Without one, payloads that name a template are refused.
-type TemplateRenderer interface {
-	// Render renders template slug of orgID with variables. Errors:
-	// model.ErrNotFound when the template does not exist, model.ErrInvalid
-	// for missing variables.
-	Render(ctx context.Context, orgID model.OrgID, slug string, variables map[string]any) (Rendered, error)
+// TemplateChecker checks at creation that the template of a payload could be
+// sent (template.Service). Rendering is not its job: a run passes the slug
+// and variables to the send path (message.Service), the one place that
+// renders.
+type TemplateChecker interface {
+	// CheckSendable returns nil when template slug of orgID has a published
+	// version that fits stream and variables cover it. Errors are
+	// rejections with TEMPLATE_NOT_FOUND, TEMPLATE_INVALID or
+	// TEMPLATE_VARIABLE_MISSING.
+	CheckSendable(ctx context.Context, orgID model.OrgID, stream model.Stream, slug string, variables map[string]any) error
 }
 
 // Deps are the dependencies of Service; all but Templates, Locker and Meter
@@ -119,8 +116,8 @@ type Deps struct {
 	// Locker is the first line of defense against two runs of one schedule
 	// at once; nil runs without it (the lease epoch still decides).
 	Locker ports.ScheduleLocker
-	// Templates renders template payloads; nil refuses them.
-	Templates TemplateRenderer
+	// Templates checks template payloads at creation; nil refuses them.
+	Templates TemplateChecker
 	// IDs generates schedule IDs.
 	IDs ports.IDGenerator
 	// Clock is the time source.
@@ -310,37 +307,41 @@ func (s *Service) checkPayload(ctx context.Context, orgID model.OrgID, kind mode
 			return model.Invalid("payload.recipients["+strconv.Itoa(i)+"].timezone", "must be an IANA time zone such as Europe/Berlin")
 		}
 	}
-	content, err := s.content(ctx, orgID, payload)
-	if err != nil {
-		return err
+	if payload.TemplateSlug != "" {
+		if err := s.checkTemplate(ctx, orgID, payload); err != nil {
+			return err
+		}
 	}
-	request := sendRequest(payload, content, payload.Recipients[0].Email, "validate")
+	request := sendRequest(payload, payload.Recipients[0].Email, "validate")
+	if payload.TemplateSlug != "" {
+		// Stands in for the rendered content, which the send path produces.
+		request.Subject, request.Text = "template", "template"
+	}
 	if err := message.Validate(&request); err != nil {
 		return fmt.Errorf("schedule: payload: %w", err)
 	}
 	return nil
 }
 
-// content returns the subject and bodies of a run: the payload's own, or
-// the rendered template.
-func (s *Service) content(ctx context.Context, orgID model.OrgID, payload *model.SchedulePayload) (Rendered, error) {
-	if payload.TemplateSlug == "" {
-		return Rendered{Subject: payload.Subject, Text: payload.Text, HTML: payload.HTML}, nil
-	}
+// checkTemplate refuses a payload whose template could not be sent now. The
+// content is rendered later, by the send path, from the published version of
+// that moment.
+func (s *Service) checkTemplate(ctx context.Context, orgID model.OrgID, payload *model.SchedulePayload) error {
 	if s.d.Templates == nil {
-		return Rendered{}, model.Invalid("payload.template_slug", "templates are not available yet; send subject and text or html")
+		return model.Invalid("payload.template_slug", "templates are not available; send subject and text or html")
 	}
-	rendered, err := s.d.Templates.Render(ctx, orgID, payload.TemplateSlug, payload.Variables)
-	if err != nil {
-		return Rendered{}, fmt.Errorf("schedule: template: %w", err)
+	if err := s.d.Templates.CheckSendable(ctx, orgID, model.StreamTransactional, payload.TemplateSlug, payload.Variables); err != nil {
+		return fmt.Errorf("schedule: template: %w", err)
 	}
-	return rendered, nil
+	return nil
 }
 
-func sendRequest(payload *model.SchedulePayload, content Rendered, to, key string) message.SendRequest {
+// sendRequest is the message of one recipient of a run. A template payload
+// carries its slug and variables; the send path renders them.
+func sendRequest(payload *model.SchedulePayload, to, key string) message.SendRequest {
 	return message.SendRequest{
-		From: payload.From, To: []string{to}, Subject: content.Subject, Text: content.Text, HTML: content.HTML,
-		Tags: payload.Tags, IdempotencyKey: key, Stream: model.StreamTransactional, Tracking: payload.Tracking,
+		From: payload.From, To: []string{to}, Subject: payload.Subject, Text: payload.Text, HTML: payload.HTML,
+		TemplateSlug: payload.TemplateSlug, Variables: payload.Variables, Tags: payload.Tags, IdempotencyKey: key, Stream: model.StreamTransactional, Tracking: payload.Tracking,
 	}
 }
 

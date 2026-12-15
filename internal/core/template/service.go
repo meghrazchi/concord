@@ -551,33 +551,53 @@ func (s *Service) Validate(ctx context.Context, principal model.Principal, in Va
 // TEMPLATE_INVALID (a stream mismatch, or a render failure),
 // TEMPLATE_VARIABLE_MISSING.
 func (s *Service) RenderForSend(ctx context.Context, orgID model.OrgID, stream model.Stream, slug string, variables map[string]any) (message.RenderedTemplate, error) {
-	template, err := s.d.Templates.GetTemplateBySlug(ctx, orgID, strings.ToLower(slug))
+	version, err := s.sendableVersion(ctx, orgID, stream, slug, variables)
 	if err != nil {
-		return message.RenderedTemplate{}, notFound(err, "the template")
-	}
-	if template.ActiveVersionID == "" {
-		return message.RenderedTemplate{}, model.Reject(reason.TemplateNotFound, "the template has no published version; publish one first") //nolint:wrapcheck // a rejection is returned as is
-	}
-	if template.Stream != stream {
-		return message.RenderedTemplate{}, model.Reject(reason.TemplateInvalid, //nolint:wrapcheck // a rejection is returned as is
-			fmt.Sprintf("the template is a %s template and cannot be sent on the %s stream", template.Stream, stream))
-	}
-	version, err := s.d.Templates.GetTemplateVersionByID(ctx, orgID, template.ActiveVersionID)
-	if err != nil {
-		return message.RenderedTemplate{}, notFound(err, "the published template version")
-	}
-	if missing := Missing(version.RequiredVars, variables); len(missing) > 0 {
-		return message.RenderedTemplate{}, &model.RejectionError{
-			Reason:   reason.TemplateVariableMissing,
-			Message:  "the template needs these variables: " + strings.Join(missing, ", "),
-			Metadata: map[string]string{"variables": strings.Join(missing, ",")},
-		}
+		return message.RenderedTemplate{}, err
 	}
 	rendered, err := s.d.Compiler.Render(ctx, contentOf(&version), variables)
 	if err != nil {
 		return message.RenderedTemplate{}, translate(err)
 	}
 	return message.RenderedTemplate{Subject: rendered.Subject, Text: rendered.Text, HTML: rendered.HTML}, nil
+}
+
+// CheckSendable reports whether a send by template slug on stream with
+// variables could render now: the template exists, has a published version,
+// fits the stream and the variables cover what it needs. It renders nothing;
+// schedules use it to refuse a payload at creation. The errors are those of
+// RenderForSend.
+func (s *Service) CheckSendable(ctx context.Context, orgID model.OrgID, stream model.Stream, slug string, variables map[string]any) error {
+	_, err := s.sendableVersion(ctx, orgID, stream, slug, variables)
+	return err
+}
+
+// sendableVersion returns the published version that a send by slug uses,
+// after the checks that CheckSendable and RenderForSend share.
+func (s *Service) sendableVersion(ctx context.Context, orgID model.OrgID, stream model.Stream, slug string, variables map[string]any) (model.TemplateVersion, error) {
+	template, err := s.d.Templates.GetTemplateBySlug(ctx, orgID, strings.ToLower(slug))
+	if err != nil {
+		return model.TemplateVersion{}, notFound(err, "the template")
+	}
+	if template.ActiveVersionID == "" {
+		return model.TemplateVersion{}, model.Reject(reason.TemplateNotFound, "the template has no published version; publish one first") //nolint:wrapcheck // a rejection is returned as is
+	}
+	if template.Stream != stream {
+		return model.TemplateVersion{}, model.Reject(reason.TemplateInvalid, //nolint:wrapcheck // a rejection is returned as is
+			fmt.Sprintf("the template is a %s template and cannot be sent on the %s stream", template.Stream, stream))
+	}
+	version, err := s.d.Templates.GetTemplateVersionByID(ctx, orgID, template.ActiveVersionID)
+	if err != nil {
+		return model.TemplateVersion{}, notFound(err, "the published template version")
+	}
+	if missing := Missing(version.RequiredVars, variables); len(missing) > 0 {
+		return model.TemplateVersion{}, &model.RejectionError{
+			Reason:   reason.TemplateVariableMissing,
+			Message:  "the template needs these variables: " + strings.Join(missing, ", "),
+			Metadata: map[string]string{"variables": strings.Join(missing, ",")},
+		}
+	}
+	return version, nil
 }
 
 // lint scores a version rendered with placeholder variables (or the given

@@ -486,3 +486,22 @@ func TestUpsertAuditsWithoutContent(t *testing.T) {
 	assert.Equal(t, audit.ResultOK, page.Items[0].ResultReason)
 	assert.NotContains(t, page.Items[0].Action, "secret")
 }
+
+func TestCheckSendableAnswersLikeRenderForSendWithoutRendering(t *testing.T) {
+	t.Parallel()
+	env := newFixture(t)
+	published := receipt()
+	published.Publish = true
+	env.upsert(env.devA, published)
+	draftOnly := receipt()
+	draftOnly.Slug = "draft-only"
+	env.upsert(env.devA, draftOnly)
+	full := map[string]any{"name": "A", "total": "1", "order_id": "2"}
+	ctx := t.Context()
+
+	require.NoError(t, env.svc.CheckSendable(ctx, env.orgA, model.StreamTransactional, "receipt", full))
+	requireReason(t, env.svc.CheckSendable(ctx, env.orgA, model.StreamTransactional, "draft-only", full), reason.TemplateNotFound)
+	requireReason(t, env.svc.CheckSendable(ctx, env.orgB, model.StreamTransactional, "receipt", full), reason.TemplateNotFound)
+	requireReason(t, env.svc.CheckSendable(ctx, env.orgA, model.StreamMarketing, "receipt", full), reason.TemplateInvalid)
+	requireReason(t, env.svc.CheckSendable(ctx, env.orgA, model.StreamTransactional, "receipt", nil), reason.TemplateVariableMissing)
+}

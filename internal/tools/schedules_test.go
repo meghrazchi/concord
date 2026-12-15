@@ -65,6 +65,30 @@ func TestInvokeSchedulesCreateKinds(t *testing.T) {
 	assert.Equal(t, []string{"promo"}, creates[1].GetPayload().GetTags())
 }
 
+func TestInvokeSchedulesCreateTakesATemplate(t *testing.T) {
+	t.Parallel()
+	testEnv := newEnv(t, nil)
+	const head = `{"domain":"dom_a","kind":"cron","cron_expr":"0 9 * * 1","from":"hi@example.com","recipients":["a@example.org"],`
+	res := testEnv.invoke(t, "schedules.create",
+		head+`"template_slug":"receipt","variables":{"order_id":"1042"},"idempotency_key":"tpl-1","confirm":true}`)
+	require.False(t, res.IsError, res.Fix)
+	creates := testEnv.fake.ScheduleCreates()
+	require.Len(t, creates, 1)
+	assert.Equal(t, "receipt", creates[0].GetPayload().GetTemplateSlug())
+	assert.Equal(t, "1042", creates[0].GetPayload().GetVariables().AsMap()["order_id"])
+
+	for name, body := range map[string]string{
+		"template and subject":     `"template_slug":"receipt","subject":"x","idempotency_key":"k","confirm":true}`,
+		"variables without slug":   `"subject":"x","text":"x","variables":{"a":1},"idempotency_key":"k","confirm":true}`,
+		"neither subject nor slug": `"idempotency_key":"k","confirm":true}`,
+	} {
+		res := testEnv.invoke(t, "schedules.create", head+body)
+		require.True(t, res.IsError, name)
+		assert.Equal(t, reason.InvalidArgument, res.Reason, name)
+	}
+	assert.Len(t, testEnv.fake.ScheduleCreates(), 1)
+}
+
 func TestInvokeSchedulesCreateErrors(t *testing.T) {
 	t.Parallel()
 	testEnv := newEnv(t, nil)

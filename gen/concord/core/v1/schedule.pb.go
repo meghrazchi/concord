@@ -277,9 +277,13 @@ type SchedulePayload struct {
 	Subject string `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
 	Text    string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
 	Html    string `protobuf:"bytes,5,opt,name=html,proto3" json:"html,omitempty"`
-	// Template to render instead of the subject and bodies.
+	// Slug of a published transactional template of the caller's
+	// organization, rendered at each run instead of the subject and bodies.
+	// Checked when the schedule is created (TEMPLATE_NOT_FOUND,
+	// TEMPLATE_INVALID, TEMPLATE_VARIABLE_MISSING); a run that finds it
+	// unpublished or deleted fails with TEMPLATE_NOT_FOUND.
 	TemplateSlug string `protobuf:"bytes,6,opt,name=template_slug,json=templateSlug,proto3" json:"template_slug,omitempty"`
-	// Template variables.
+	// Template variables, one object for every recipient.
 	Variables *structpb.Struct `protobuf:"bytes,7,opt,name=variables,proto3" json:"variables,omitempty"`
 	// Tags copied to every message.
 	Tags []string `protobuf:"bytes,8,rep,name=tags,proto3" json:"tags,omitempty"`

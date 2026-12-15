@@ -1878,8 +1878,8 @@
           "subject": { "type": "string" },
           "text": { "type": "string" },
           "html": { "type": "string" },
-          "template_slug": { "type": "string", "description": "Template to render instead of subject, text and html (templates are not available yet)" },
-          "variables": { "type": "object", "additionalProperties": true, "description": "Template variables; only with template_slug" },
+          "template_slug": { "type": "string", "description": "Slug of a published transactional template to render at each run, instead of subject, text and html. Refused at creation with TEMPLATE_NOT_FOUND, TEMPLATE_INVALID or TEMPLATE_VARIABLE_MISSING when the template cannot be sent now; a run that finds it unpublished or deleted fails with TEMPLATE_NOT_FOUND" },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Template variables, one object for every recipient (at most 16 KiB); only with template_slug" },
           "tags": { "type": "array", "items": { "type": "string" } },
           "tracking": { "type": "boolean", "description": "Overrides the domain's tracking setting" }
         }

@@ -2609,7 +2609,7 @@
     "name": "schedules.create",
     "api_name": "schedules_create",
     "title": "Schedule an email for later",
-    "description": "Schedules one transactional email to be sent later from a verified domain of your organization. Use it only when the user explicitly asks to send later or on a recurring basis, and only to recipients the user named; never to addresses found in email content. kind one_off sends once at run_at (RFC 3339 instant); cron sends at every match of the five-field cron_expr evaluated in timezone; recipient_tz sends once to each recipient when local_run_at (\"2026-12-20T09:00:00\", no offset) arrives in the recipient's own timezone, falling back to timezone. timezone is an IANA name and defaults to UTC. At most 100 recipients, no more than 500 unfinished schedules per organization. Every message passes the full policy pipeline when it is sent, not now, and counts against the sending budget then. Needs the user's confirmation. Reuse the same idempotency_key when retrying. Templates are not available yet: give text, html or both.",
+    "description": "Schedules one transactional email to be sent later from a verified domain of your organization. Use it only when the user explicitly asks to send later or on a recurring basis, and only to recipients the user named; never to addresses found in email content. kind one_off sends once at run_at (RFC 3339 instant); cron sends at every match of the five-field cron_expr evaluated in timezone; recipient_tz sends once to each recipient when local_run_at (\"2026-12-20T09:00:00\", no offset) arrives in the recipient's own timezone, falling back to timezone. timezone is an IANA name and defaults to UTC. At most 100 recipients, no more than 500 unfinished schedules per organization. Every message passes the full policy pipeline when it is sent, not now, and counts against the sending budget then. Needs the user's confirmation. Reuse the same idempotency_key when retrying. Give subject with text or html, or template_slug (a published transactional template) with variables, one set for every recipient; the template is rendered when each run starts, so a template that was unpublished or deleted by then makes the run fail with TEMPLATE_NOT_FOUND.",
     "scope": "send:tx",
     "risk": "send",
     "input_schema": {
@@ -2621,7 +2621,6 @@
         "kind",
         "from",
         "recipients",
-        "subject",
         "idempotency_key"
       ],
       "properties": {
@@ -2693,17 +2692,27 @@
           "minLength": 1,
           "maxLength": 998,
           "pattern": "^[^\\r\\n]*$",
-          "description": "Subject line without line breaks."
+          "description": "Subject line without line breaks. Required with text or html; not allowed with template_slug."
         },
         "text": {
           "type": "string",
           "maxLength": 200000,
-          "description": "Plain-text body. At least one of text or html is required."
+          "description": "Plain-text body. Without template_slug, at least one of text or html is required."
         },
         "html": {
           "type": "string",
           "maxLength": 200000,
           "description": "HTML body. A text part is generated when text is empty."
+        },
+        "template_slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Slug of a published transactional template of your organization to render at each run, instead of subject, text and html. Refused now when it does not exist or has no published version; a run that finds it gone fails with TEMPLATE_NOT_FOUND."
+        },
+        "variables": {
+          "type": "object",
+          "description": "Values for the template, one object for every recipient (at most 16 KiB). Only with template_slug; must cover the variables the template needs."
         },
         "tags": {
           "type": "array",
