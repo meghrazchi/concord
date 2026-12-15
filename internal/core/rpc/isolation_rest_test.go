@@ -227,6 +227,11 @@ func restCases() []restCase {
 		restRoute("DELETE", "/v1/contacts/{id}", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
 		restRoute("POST", "/v1/contacts/{id}/confirmation-token", idArgs(func(v isolationOrg) string { return v.contactID }), denied).
 			answering(http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable),
+		restRoute("POST", "/v1/contacts/{id}/confirmation", idArgs(func(v isolationOrg) string { return v.contactID }), denied).
+			withBody(`{"from":"news@{caller}.example"}`).
+			answering(http.StatusNotFound, http.StatusForbidden, http.StatusServiceUnavailable),
+		restRoute("POST", "/v1/contacts/{id}/export", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
+		restRoute("POST", "/v1/contacts/{id}/erase", idArgs(func(v isolationOrg) string { return v.contactID }), denied),
 		restRoute("POST", "/v1/contacts:import", noArgs, scoped).
 			withBody("email,consent_source,consent_at\nnew-{caller}@leads.example,import,2026-11-01\n").withQuery("provenance=known"),
 		restRoute("GET", "/v1/contacts/imports/{id}", idArgs(func(v isolationOrg) string { return v.importID }), denied),
