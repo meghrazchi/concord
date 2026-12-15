@@ -343,14 +343,24 @@ func (s *Service) GetContact(ctx context.Context, principal model.Principal, id 
 	return found, nil
 }
 
-// ListContacts lists contacts matching filter, newest first. Requires
-// contact:read.
+// ListContacts lists contacts matching filter, newest first; an audience in
+// the filter selects its members, or the contacts its segment matches.
+// Requires contact:read.
 func (s *Service) ListContacts(ctx context.Context, principal model.Principal, filter model.ContactFilter, page model.PageRequest) (model.Page[model.Contact], error) {
 	if err := requireScope(principal, model.ScopeContactRead); err != nil {
 		return model.Page[model.Contact]{}, err
 	}
 	var listed model.Page[model.Contact]
 	err := s.d.Tx.InTenantTx(ctx, principal.OrgID, func(ctx context.Context, tx ports.Stores) error {
+		if filter.AudienceID != "" {
+			audience, err := tx.Contacts.GetAudience(ctx, principal.OrgID, filter.AudienceID)
+			if err != nil {
+				return err //nolint:wrapcheck // wrapped below
+			}
+			filter.Segment = nil
+			selected := audienceContacts(audience)
+			filter.AudienceID, filter.Segment = selected.AudienceID, selected.Segment
+		}
 		var err error
 		listed, err = tx.Contacts.ListContacts(ctx, principal.OrgID, filter, page)
 		return err //nolint:wrapcheck // wrapped below

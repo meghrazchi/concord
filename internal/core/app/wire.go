@@ -13,6 +13,7 @@ import (
 
 	"github.com/meghrazchi/concord/internal/core/audit"
 	"github.com/meghrazchi/concord/internal/core/certificate"
+	"github.com/meghrazchi/concord/internal/core/contact"
 	"github.com/meghrazchi/concord/internal/core/credential"
 	"github.com/meghrazchi/concord/internal/core/delivery"
 	"github.com/meghrazchi/concord/internal/core/deliveryresult"
@@ -109,6 +110,10 @@ type Core struct {
 	// OAuth is the OAuth authorization server; nil when OAuth is off.
 	// Start runs its purge job.
 	OAuth *oauth.Service
+	// Contacts is the contact book use case; nil without a blob store.
+	Contacts *contact.Service
+	// ContactImports runs queued contact imports; Start runs it.
+	ContactImports *contact.Runner
 	// OrgPurger removes organizations after their deletion grace period; nil
 	// when CONCORD_ORG_PURGE is off. Start runs it.
 	OrgPurger *organization.Purger
@@ -199,7 +204,10 @@ func Wire(cfg Config, drivers Drivers, log *slog.Logger) (*Core, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := addEdgeService(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, ids, clk, rec, log); err != nil {
+	if err := core.addContacts(drivers, &services, unsubCodec, ids, clk, rec, log); err != nil {
+		return nil, err
+	}
+	if err := addEdgeService(cfg, &services, drivers, doms, certs, unsubCodec, trackingSvc, core.Contacts, ids, clk, rec, log); err != nil {
 		return nil, err
 	}
 	if core.Handler, err = mountServices(cfg, services, deliverer, drivers, core.Reputation, clk, log); err != nil {
@@ -671,6 +679,9 @@ func (c *Core) loops() []loop {
 	}
 	if c.FeedbackPurger != nil {
 		wired = append(wired, loop{"feedback purge", c.FeedbackPurger.Run})
+	}
+	if c.ContactImports != nil {
+		wired = append(wired, loop{"contact import", c.ContactImports.Run})
 	}
 	if c.OrgPurger != nil {
 		wired = append(wired, loop{"organization purge", c.OrgPurger.Run})
