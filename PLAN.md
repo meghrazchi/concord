@@ -892,7 +892,7 @@ gantt
 - [ ] Public developer docs site generated from OpenAPI + proto + the tool registry; published by CI.
 - **Exit:** fairness test (Org A 100k mkt vs Org B 500 tx) holds SLO; Gmail one-click unsubscribe works end-to-end; PWA entry < 90 KB gz, Lighthouse ≥ 95.
 
-**Status (2026-12-08): mostly not started.** Built: the `CONCORD_MKT` fair-share lanes, the RFC 8058 unsubscribe service and usage metering with a daily quota gate. Not started: templates, campaigns and consent, contacts and segments, the scheduler (a bootstrap-only binary), the web console and webmail, the staff console, billing and the developer docs site.
+**Status (2026-12-08): mostly not started.** Built: the `CONCORD_MKT` fair-share lanes, the RFC 8058 unsubscribe service and usage metering with a daily quota gate. Contacts and audiences (2026-12-15, `feature/contacts-audiences`): the contact book, static and segment audiences, async CSV import with consent columns, double opt-in tokens with the edge confirm page, `ContactService`, REST, SDK and tools are built, but the roadmap item stays open until the confirmation email is sent by Concord, the privacy erase and export endpoints call the contact methods, and the inline hard-bounce path updates contacts. Not started: templates, campaigns and consent, the scheduler (a bootstrap-only binary), the web console and webmail, the staff console, billing and the developer docs site.
 
 ### Phase 7 — Production Hardening & Launch (weeks 23–28)
 
