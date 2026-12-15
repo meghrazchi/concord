@@ -58,6 +58,7 @@ func Catalog(core Core) []Tool {
 		inboxCreateMailbox(core.Domains, core.Inbox),
 		inboxCreateAlias(core.Domains, core.Inbox),
 		emailsSearch(core.Inbox),
+		templatesValidate(core.Templates),
 	}
 }
 

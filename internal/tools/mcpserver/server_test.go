@@ -398,7 +398,7 @@ func TestProtectedResourceMetadata(t *testing.T) {
 		assert.Equal(t, "https://mcp.concord.example/mcp", m["resource"])
 		assert.Equal(t, []any{"header"}, m["bearer_methods_supported"])
 		assert.Equal(t, []any{
-			"analytics:read", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "suppression:read", "usage:read",
+			"analytics:read", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "suppression:read", "template:write", "usage:read",
 		}, m["scopes_supported"])
 	}
 }

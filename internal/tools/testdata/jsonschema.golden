@@ -2041,6 +2041,140 @@
     }
   },
   {
+    "name": "templates.validate",
+    "api_name": "templates_validate",
+    "title": "Check an email template",
+    "description": "Compiles an email template (MJML or HTML with Liquid placeholders such as {{ name }}), renders it with the sample variables and lints the result with the same content rules a send gets. Returns the rendered subject, HTML and text, the variables the template requires, the ones the sample did not give, and the lint verdict with each finding and its fix. A template that does not compile or breaks a sandbox limit fails with TEMPLATE_INVALID and says why. Nothing is stored or sent; use it while writing a template and fix every finding you can. Read-only.",
+    "scope": "template:write",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject"
+      ],
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 998,
+          "pattern": "^[^\\r\\n]*$",
+          "description": "Liquid subject line without line breaks, for example \"Your order {{ order_id }}\"."
+        },
+        "mjml": {
+          "type": "string",
+          "maxLength": 262144,
+          "description": "MJML source with Liquid placeholders. Give exactly one of mjml and html."
+        },
+        "html": {
+          "type": "string",
+          "maxLength": 262144,
+          "description": "HTML source with Liquid placeholders. Give exactly one of mjml and html."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 262144,
+          "description": "Liquid plain-text part. Generated from the HTML when empty."
+        },
+        "variables": {
+          "type": "object",
+          "description": "Sample values for the placeholders (at most 16 KiB as JSON). A required variable that is not given shows as [name] in the output."
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "subject",
+        "html",
+        "text",
+        "required_variables",
+        "missing_variables"
+      ],
+      "properties": {
+        "subject": {
+          "type": "string",
+          "description": "Rendered subject line."
+        },
+        "html": {
+          "type": "string",
+          "description": "Rendered HTML part. Values are HTML-escaped."
+        },
+        "text": {
+          "type": "string",
+          "description": "Rendered plain-text part."
+        },
+        "required_variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Variables a send with this template must supply."
+        },
+        "missing_variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Required variables that were not given."
+        },
+        "lint": {
+          "type": "object",
+          "description": "Content lint of the rendered message; absent when unavailable. Findings are warnings.",
+          "properties": {
+            "score": {
+              "type": "number",
+              "description": "Sum of the weights of the broken rules."
+            },
+            "verdict": {
+              "type": "string",
+              "description": "pass, warn or reject: what a send of this content would get."
+            },
+            "warn_score": {
+              "type": "number",
+              "description": "Score from which mail is sent with a warning."
+            },
+            "reject_score": {
+              "type": "number",
+              "description": "Score from which your organization's mail is refused."
+            },
+            "findings": {
+              "type": "array",
+              "description": "Broken rules, highest weight first.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "rule": {
+                    "type": "string",
+                    "description": "Stable rule code, for example URL_SHORTENER."
+                  },
+                  "weight": {
+                    "type": "number",
+                    "description": "Weight added to the score."
+                  },
+                  "count": {
+                    "type": "integer",
+                    "description": "How often the rule matched."
+                  },
+                  "summary": {
+                    "type": "string",
+                    "description": "What the rule found."
+                  },
+                  "fix": {
+                    "type": "string",
+                    "description": "How to fix the template."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "usage.get",
     "api_name": "usage_get",
     "title": "Get the organization's usage",

@@ -587,6 +587,46 @@
     }
   },
   {
+    "name": "templates_validate",
+    "description": "Compiles an email template (MJML or HTML with Liquid placeholders such as {{ name }}), renders it with the sample variables and lints the result with the same content rules a send gets. Returns the rendered subject, HTML and text, the variables the template requires, the ones the sample did not give, and the lint verdict with each finding and its fix. A template that does not compile or breaks a sandbox limit fails with TEMPLATE_INVALID and says why. Nothing is stored or sent; use it while writing a template and fix every finding you can. Read-only.",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject"
+      ],
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 998,
+          "pattern": "^[^\\r\\n]*$",
+          "description": "Liquid subject line without line breaks, for example \"Your order {{ order_id }}\"."
+        },
+        "mjml": {
+          "type": "string",
+          "maxLength": 262144,
+          "description": "MJML source with Liquid placeholders. Give exactly one of mjml and html."
+        },
+        "html": {
+          "type": "string",
+          "maxLength": 262144,
+          "description": "HTML source with Liquid placeholders. Give exactly one of mjml and html."
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 262144,
+          "description": "Liquid plain-text part. Generated from the HTML when empty."
+        },
+        "variables": {
+          "type": "object",
+          "description": "Sample values for the placeholders (at most 16 KiB as JSON). A required variable that is not given shows as [name] in the output."
+        }
+      }
+    }
+  },
+  {
     "name": "usage_get",
     "description": "Returns your organization's metered email usage per UTC day and stream: messages and recipients accepted, recipients rejected or suppressed at intake, bytes, and delivery outcomes (sent, delivered, deferred, bounced, complained), plus totals for the range. Use it to answer questions about volume, quota consumption and delivery rates. Defaults to the last 30 days; at most 366 days per call. Figures lag real time by about a minute. Read-only.",
     "input_schema": {

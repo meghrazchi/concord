@@ -113,6 +113,7 @@ type API struct {
 	suppress     corev1connect.SuppressionServiceClient
 	credentials  corev1connect.CredentialServiceClient
 	webhooks     corev1connect.WebhookServiceClient
+	templates    corev1connect.TemplateServiceClient
 	usage        corev1connect.UsageServiceClient
 	reputation   corev1connect.ReputationServiceClient
 	feedback     corev1connect.FeedbackServiceClient
@@ -144,6 +145,7 @@ func New(opts Options) (*API, error) {
 		suppress:     corev1connect.NewSuppressionServiceClient(httpClient, base),
 		credentials:  corev1connect.NewCredentialServiceClient(httpClient, base),
 		webhooks:     corev1connect.NewWebhookServiceClient(httpClient, base),
+		templates:    corev1connect.NewTemplateServiceClient(httpClient, base),
 		usage:        corev1connect.NewUsageServiceClient(httpClient, base),
 		reputation:   corev1connect.NewReputationServiceClient(httpClient, base),
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
@@ -263,6 +265,14 @@ func (a *API) buildRoutes() []route {
 		{"DELETE", "/v1/webhooks/{id}", a.deleteWebhook},
 		{"GET", "/v1/webhooks/{id}/deliveries", a.listWebhookDeliveries},
 		{"POST", "/v1/webhooks/deliveries/{id}/replay", a.replayWebhookDelivery},
+		{"POST", "/v1/templates", a.upsertTemplate},
+		{"GET", "/v1/templates", a.listTemplates},
+		{"POST", "/v1/templates/validate", a.validateTemplate},
+		{"GET", "/v1/templates/{id}", a.getTemplate},
+		{"DELETE", "/v1/templates/{id}", a.deleteTemplate},
+		{"GET", "/v1/templates/{id}/versions", a.listTemplateVersions},
+		{"POST", "/v1/templates/{id}/preview", a.previewTemplate},
+		{"POST", "/v1/templates/{id}/versions/{version}/publish", a.publishTemplateVersion},
 		{"GET", "/v1/usage", a.getUsage},
 		{"GET", "/v1/reputation", a.getReputation},
 	}
