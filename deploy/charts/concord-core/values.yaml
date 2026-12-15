@@ -278,7 +278,7 @@ env:
   # CONCORD_USAGE_AGGREGATOR_BATCH: "1000"
   # Billing export (ADR-027): off unless a driver is set. "file" appends
   # usage records to CONCORD_BILLING_FILE_PATH (one replica must own the
-  # file); "memory" is for development. docs/OPERATIONS.md section 11.
+  # file); "memory" is for development. docs/OPERATIONS.md section 6 (billing export).
   # CONCORD_BILLING_DRIVER: ""
   # CONCORD_BILLING_FILE_PATH: /var/lib/concord/billing/usage.jsonl
   # CONCORD_BILLING_EXPORT_INTERVAL: 1h

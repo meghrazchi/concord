@@ -145,3 +145,44 @@ tests:
             exp_annotations:
               summary: Deleted organizations are not being purged after their 30-day grace period; their data is kept past it.
               runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/background-jobs.md
+
+  - name: billing export failures warn when they persist, a stalled export and drift above 0.1% warn
+    interval: 1h
+    input_series:
+      - series: 'concord_billing_export_records_total{result="failed",pod="core-0"}'
+        values: '0+1x12'
+      - series: 'concord_billing_export_last_success_timestamp_seconds{pod="core-0"}'
+        values: '3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600 3600'
+      - series: 'concord_billing_reconciliation_drift_ppm{pod="core-0"}'
+        values: '0 0 5000 5000 5000 5000 5000 5000 5000 5000 5000 5000 5000'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ConcordBillingExportFailing
+        exp_alerts: []
+      - eval_time: 5h
+        alertname: ConcordBillingExportFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: Usage records could not be reported to the billing provider; invoices will be late.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+      - eval_time: 5h
+        alertname: ConcordBillingExportStalled
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: ConcordBillingExportStalled
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P3}
+            exp_annotations:
+              summary: No billing export pass has succeeded for six hours.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
+      - eval_time: 4h
+        alertname: ConcordBillingReconciliationDrift
+        exp_alerts: []
+      - eval_time: 10h
+        alertname: ConcordBillingReconciliationDrift
+        exp_alerts:
+          - exp_labels: {severity: warning, priority: P2}
+            exp_annotations:
+              summary: The billing export ledger differs from usage_daily by more than 0.1%.
+              runbook_url: https://github.com/meghrazchi/concord/blob/main/docs/runbooks/billing-export.md
