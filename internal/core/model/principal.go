@@ -62,6 +62,13 @@ const (
 	// ScopeContactWrite allows creating, changing and deleting contacts and
 	// audiences, recording consent and importing contacts.
 	ScopeContactWrite Scope = "contact:write"
+	// ScopeCampaignRead allows reading campaigns and their progress.
+	ScopeCampaignRead Scope = "campaign:read"
+	// ScopeCampaignWrite allows creating and editing campaign drafts, and
+	// (with send:mkt, which sends) scheduling, pausing, resuming and
+	// canceling them. ScopeCampaignDraft, the scope of the agent tool, is
+	// enough to create and edit drafts only.
+	ScopeCampaignWrite Scope = "campaign:write"
 )
 
 var allScopes = []Scope{
@@ -70,6 +77,7 @@ var allScopes = []Scope{
 	ScopeDNSWrite, ScopeSuppressionWrite, ScopeCredentialWrite, ScopeAuditWrite,
 	ScopeWebhookRead, ScopeWebhookWrite, ScopeMemberRead, ScopeMemberWrite, ScopeOrgWrite, ScopeUsageRead,
 	ScopeInboxRead, ScopeInboxWrite, ScopeInboxCredential, ScopeContactRead, ScopeContactWrite,
+	ScopeCampaignRead, ScopeCampaignWrite,
 }
 
 // AllScopes returns every known scope (a copy).

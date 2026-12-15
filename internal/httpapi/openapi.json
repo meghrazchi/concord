@@ -854,6 +854,91 @@
         }
       }
     },
+    "/v1/campaigns": {
+      "post": {
+        "operationId": "createCampaign", "summary": "Create a campaign draft (campaign:write or campaign:draft)",
+        "description": "A draft names a verified domain, an audience, a published marketing template and a from address. Nothing is sent until the campaign is scheduled, and scheduling needs campaign:write and send:mkt, which an agent credential does not hold.",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateCampaignRequest" } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "get": {
+        "operationId": "listCampaigns", "summary": "List campaigns (campaign:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Limit" }, { "$ref": "#/components/parameters/Cursor" }],
+        "responses": {
+          "200": { "description": "A page of campaigns, newest first", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CampaignPage" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}": {
+      "get": {
+        "operationId": "getCampaign", "summary": "Get a campaign with its progress counts (campaign:read)",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      },
+      "patch": {
+        "operationId": "updateCampaign", "summary": "Update a draft campaign (campaign:write or campaign:draft)",
+        "description": "Only a draft can change. Any other status is refused with 409 CAMPAIGN_STATE_CONFLICT. Fields that are absent keep their value; variables replaces the whole map when present.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateCampaignRequest" } } } },
+        "responses": {
+          "200": { "description": "The updated campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/schedule": {
+      "post": {
+        "operationId": "scheduleCampaign", "summary": "Schedule a draft campaign (campaign:write and send:mkt)",
+        "description": "Creates a one-off schedule for the send time and moves the campaign to scheduled. An empty body or no send_at means now. At send time the campaign fans out to the audience in batches through the normal send path on the marketing stream, so every policy gate applies to every message. A send_at in the past beyond the five-minute grace or beyond the schedule window is refused.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScheduleCampaignRequest" } } } },
+        "responses": {
+          "200": { "description": "The scheduled campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/pause": {
+      "post": {
+        "operationId": "pauseCampaign", "summary": "Pause a campaign (campaign:write and send:mkt)",
+        "description": "Sending stops before the next batch and resumes from the same place. Pausing a paused campaign succeeds; a finished one is refused with 409 CAMPAIGN_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The paused campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/resume": {
+      "post": {
+        "operationId": "resumeCampaign", "summary": "Resume a paused campaign (campaign:write and send:mkt)",
+        "description": "Fan-out continues from where it stopped; recipients already handled are never sent twice. Resuming a running campaign succeeds.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The resumed campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/campaigns/{id}/cancel": {
+      "post": {
+        "operationId": "cancelCampaign", "summary": "Cancel a campaign for good (campaign:write and send:mkt)",
+        "description": "Sending stops before the next batch. Messages already accepted are not recalled. Canceling a canceled campaign succeeds; a completed one is refused with 409 CAMPAIGN_STATE_CONFLICT.",
+        "parameters": [{ "$ref": "#/components/parameters/Id" }],
+        "responses": {
+          "200": { "description": "The canceled campaign", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Campaign" } } } },
+          "default": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/schedules": {
       "post": {
         "operationId": "createSchedule", "summary": "Schedule a send: once, on a cron expression, or at a local time in each recipient's time zone (send:tx)",
@@ -1034,7 +1119,7 @@
         "type": "object", "required": ["type", "title", "status", "reason"],
         "properties": {
           "type": { "type": "string", "format": "uri" }, "title": { "type": "string" }, "status": { "type": "integer" },
-          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
+          "reason": { "type": "string", "x-extensible-enum": ["UNAUTHENTICATED", "UNAUTHORIZED_SCOPE", "INVALID_ARGUMENT", "INVALID_RECIPIENT", "MESSAGE_TOO_LARGE", "NOT_FOUND", "ALREADY_EXISTS", "IDEMPOTENCY_CONFLICT", "DOMAIN_NOT_VERIFIED", "DOMAIN_NOT_ALIGNED", "DOMAIN_IN_USE", "LEASE_STALE", "SCHEDULE_STATE_CONFLICT", "CAMPAIGN_STATE_CONFLICT", "TRACKING_NOT_READY", "TEMPLATE_INVALID", "TEMPLATE_NOT_FOUND", "TEMPLATE_VARIABLE_MISSING", "SUPPRESSED", "QUOTA_EXCEEDED", "RATE_LIMITED", "SENDING_PAUSED", "MALWARE_DETECTED", "CONTENT_REJECTED", "COMPLIANCE_MISSING", "SPAM_SCORE_TOO_HIGH", "UNAVAILABLE", "INTERNAL"] },
           "detail": { "type": "string" }, "field": { "type": "string" }, "request_id": { "type": "string" },
           "dns_provider_error": { "type": "string", "enum": ["auth_failed", "zone_not_found", "rate_limited", "timeout", "provider_unavailable", "change_rejected", "change_incomplete", "partially_applied"], "description": "Set on DNS provider failures." },
           "breaker_scope": { "type": "string", "enum": ["organization", "domain", "volume"], "description": "Set on SENDING_PAUSED: the circuit breaker that paused sending." },
@@ -1924,6 +2009,58 @@
           "slots": { "type": "array", "items": { "$ref": "#/components/schemas/ScheduleSlot" }, "description": "Time-zone slots of a recipient_tz schedule (get only)" },
           "created_at": { "type": ["string", "null"], "format": "date-time" }
         }
+      },
+      "CampaignStatus": { "type": "string", "enum": ["draft", "scheduled", "fanning_out", "paused", "completed", "canceled", "failed"] },
+      "CampaignCounts": {
+        "type": "object", "required": ["total", "sent", "suppressed", "skipped"],
+        "properties": {
+          "total": { "type": "integer", "format": "int64", "description": "Contacts handled so far" },
+          "sent": { "type": "integer", "format": "int64", "description": "Accepted by the send path" },
+          "suppressed": { "type": "integer", "format": "int64", "description": "Unsubscribed, bounced, complained or suppressed" },
+          "skipped": { "type": "integer", "format": "int64", "description": "Not eligible, for example pending confirmation" }
+        }
+      },
+      "CreateCampaignRequest": {
+        "type": "object",
+        "required": ["name", "domain_id", "audience_id", "template_slug", "from"],
+        "properties": {
+          "name": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "audience_id": { "type": "string" },
+          "template_slug": { "type": "string", "description": "Slug of a published marketing template" },
+          "from": { "type": "string", "description": "From address on the domain" },
+          "variables": { "type": "object", "additionalProperties": true, "description": "Template variables shared by every recipient; contact attributes win" }
+        }
+      },
+      "ScheduleCampaignRequest": {
+        "type": "object",
+        "properties": { "send_at": { "type": ["string", "null"], "format": "date-time", "description": "Send time; absent means now" } }
+      },
+      "Campaign": {
+        "type": "object",
+        "required": ["id", "name", "domain_id", "template_slug", "from", "status", "counts"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "domain_id": { "type": "string" },
+          "audience_id": { "type": ["string", "null"], "description": "Null once the audience is deleted" },
+          "template_slug": { "type": "string" },
+          "from": { "type": "string" },
+          "variables": { "type": "object", "additionalProperties": true },
+          "status": { "$ref": "#/components/schemas/CampaignStatus" },
+          "failure_reason": { "type": ["string", "null"], "description": "Why the campaign paused or failed" },
+          "counts": { "$ref": "#/components/schemas/CampaignCounts" },
+          "schedule_id": { "type": ["string", "null"] },
+          "scheduled_at": { "type": ["string", "null"], "format": "date-time" },
+          "started_at": { "type": ["string", "null"], "format": "date-time" },
+          "completed_at": { "type": ["string", "null"], "format": "date-time" },
+          "created_at": { "type": ["string", "null"], "format": "date-time" },
+          "updated_at": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "CampaignPage": {
+        "type": "object", "required": ["data", "next_cursor"],
+        "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Campaign" } }, "next_cursor": { "type": ["string", "null"] } }
       },
       "SchedulePage": {
         "type": "object", "required": ["data", "next_cursor"],

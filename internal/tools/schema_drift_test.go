@@ -135,6 +135,11 @@ var toolRequests = map[string]toolRequest{
 	},
 	"schedules.list":   {message: &corev1.ListSchedulesRequest{}, renamed: map[string]string{"limit": "page.page_size", "cursor": "page.page_token"}},
 	"schedules.cancel": {message: &corev1.CancelScheduleRequest{}, renamed: map[string]string{"schedule_id": "id"}},
+	"campaigns.create_draft": {
+		message: &corev1.CreateCampaignRequest{}, renamed: domainArgument,
+	},
+	"campaigns.get":  {message: &corev1.GetCampaignRequest{}, renamed: map[string]string{"campaign_id": "id"}},
+	"campaigns.list": {message: &corev1.ListCampaignsRequest{}, renamed: listArguments},
 }
 
 // schemaNode is the part of a JSON Schema the drift check reads.

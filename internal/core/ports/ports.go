@@ -1038,6 +1038,8 @@ type Stores struct {
 	// Contacts keeps the marketing contacts, audiences and import jobs.
 	Contacts  ContactStore
 	Templates TemplateStore
+	// Campaigns keeps campaigns and the progress of their fan-out.
+	Campaigns CampaignStore
 	// OrganizationPurge removes organizations whose deletion grace period
 	// has passed.
 	OrganizationPurge OrganizationPurgeStore

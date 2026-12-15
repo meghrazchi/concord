@@ -572,9 +572,35 @@ func (s *Service) CheckSendable(ctx context.Context, orgID model.OrgID, stream m
 	return err
 }
 
+// CheckPublished reports whether the template with that slug has a published
+// version that fits stream, without looking at variables: campaigns use it
+// when the variables come from each contact. The errors are those of
+// CheckSendable.
+func (s *Service) CheckPublished(ctx context.Context, orgID model.OrgID, stream model.Stream, slug string) error {
+	_, err := s.publishedVersion(ctx, orgID, stream, slug)
+	return err
+}
+
 // sendableVersion returns the published version that a send by slug uses,
 // after the checks that CheckSendable and RenderForSend share.
 func (s *Service) sendableVersion(ctx context.Context, orgID model.OrgID, stream model.Stream, slug string, variables map[string]any) (model.TemplateVersion, error) {
+	version, err := s.publishedVersion(ctx, orgID, stream, slug)
+	if err != nil {
+		return model.TemplateVersion{}, err
+	}
+	if missing := Missing(version.RequiredVars, variables); len(missing) > 0 {
+		return model.TemplateVersion{}, &model.RejectionError{
+			Reason:   reason.TemplateVariableMissing,
+			Message:  "the template needs these variables: " + strings.Join(missing, ", "),
+			Metadata: map[string]string{"variables": strings.Join(missing, ",")},
+		}
+	}
+	return version, nil
+}
+
+// publishedVersion returns the published version of the template with slug
+// when the template fits stream.
+func (s *Service) publishedVersion(ctx context.Context, orgID model.OrgID, stream model.Stream, slug string) (model.TemplateVersion, error) {
 	template, err := s.d.Templates.GetTemplateBySlug(ctx, orgID, strings.ToLower(slug))
 	if err != nil {
 		return model.TemplateVersion{}, notFound(err, "the template")
@@ -589,13 +615,6 @@ func (s *Service) sendableVersion(ctx context.Context, orgID model.OrgID, stream
 	version, err := s.d.Templates.GetTemplateVersionByID(ctx, orgID, template.ActiveVersionID)
 	if err != nil {
 		return model.TemplateVersion{}, notFound(err, "the published template version")
-	}
-	if missing := Missing(version.RequiredVars, variables); len(missing) > 0 {
-		return model.TemplateVersion{}, &model.RejectionError{
-			Reason:   reason.TemplateVariableMissing,
-			Message:  "the template needs these variables: " + strings.Join(missing, ", "),
-			Metadata: map[string]string{"variables": strings.Join(missing, ",")},
-		}
 	}
 	return version, nil
 }

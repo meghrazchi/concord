@@ -115,7 +115,7 @@ func TestRegistryQueries(t *testing.T) {
 		assert.True(t, tt.Risk.Valid())
 	}
 	assert.Equal(t, []string{
-		"audiences.list", "contacts.get", "contacts.list", "contacts.upsert",
+		"audiences.list", "campaigns.create_draft", "campaigns.get", "campaigns.list", "contacts.get", "contacts.list", "contacts.upsert",
 		"deliverability.dmarc_summary", "deliverability.health", "deliverability.tls_summary",
 		"domains.apply_dns", "domains.get", "domains.get_dns_plan", "domains.rotate_dkim", "domains.update_settings", "domains.verify_dns",
 		"emails.search",
@@ -123,7 +123,7 @@ func TestRegistryQueries(t *testing.T) {
 		"messages.get_status", "messages.lint", "schedules.cancel", "schedules.create", "schedules.list", "send.transactional", "suppressions.check", "templates.validate", "usage.get",
 	}, names)
 	assert.Equal(t, []string{
-		"analytics:read", "contact:read", "contact:write", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "suppression:read",
+		"analytics:read", "campaign:draft", "campaign:read", "contact:read", "contact:write", "dns:read", "dns:write", "inbox:read", "inbox:write", "mail:search", "send:read", "send:tx", "suppression:read",
 		"template:write", "usage:read",
 	}, reg.Scopes())
 

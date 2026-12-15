@@ -167,6 +167,18 @@ func toolCases() map[string]toolCase {
 			return []toolAttackInput{{arguments: toolArguments(map[string]any{}), mustShow: caller.contactEmail}}
 		}},
 		"audiences.list": scopedTool(map[string]any{}),
+		"campaigns.create_draft": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{
+				"name": "x", "domain": victim.domainID, "audience_id": victim.audienceID, "template_slug": victim.promoSlug,
+				"from": "news@" + victim.domainName, "idempotency_key": attackKeyPlaceholder,
+			})}}
+		}},
+		"campaigns.get": {outcome: outcomeDenied, inputs: func(_, victim isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{"campaign_id": victim.campaignID})}}
+		}},
+		"campaigns.list": {outcome: outcomeScoped, inputs: func(caller, _ isolationOrg) []toolAttackInput {
+			return []toolAttackInput{{arguments: toolArguments(map[string]any{}), mustShow: caller.campaignID}}
+		}},
 		"emails.search": {outcome: outcomeScoped, inputs: func(caller, victim isolationOrg) []toolAttackInput {
 			return []toolAttackInput{
 				// Both organizations hold a message the words match: only the caller's own is found.

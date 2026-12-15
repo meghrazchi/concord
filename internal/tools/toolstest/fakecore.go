@@ -28,6 +28,7 @@ import (
 var AllToolScopes = []string{
 	"send:tx", "send:read", "dns:read", "dns:write", "suppression:read", "usage:read", "analytics:read", "audit:write",
 	"inbox:read", "inbox:write", "mail:search", "contact:read", "contact:write", "template:write",
+	"campaign:draft", "campaign:read",
 }
 
 // NewKey returns a new random full key of kind.
@@ -57,6 +58,7 @@ type Core struct {
 	corev1connect.UnimplementedScheduleServiceHandler
 	corev1connect.UnimplementedContactServiceHandler
 	corev1connect.UnimplementedTemplateServiceHandler
+	corev1connect.UnimplementedCampaignServiceHandler
 
 	mu sync.Mutex
 	// keys maps full keys to principals.
@@ -113,6 +115,11 @@ type Core struct {
 	Contacts         []*corev1.Contact
 	ContactAudiences []*corev1.Audience
 	contactUpserts   []proto.Message
+
+	// Campaigns back the CampaignService, newest first; campaignCreates
+	// records the CreateCampaign requests.
+	Campaigns       []*corev1.Campaign
+	campaignCreates []*corev1.CreateCampaignRequest
 
 	authCalls       int
 	audits          []*corev1.RecordEventRequest
@@ -205,6 +212,7 @@ func (c *Core) Handler() http.Handler {
 	mux.Handle(corev1connect.NewScheduleServiceHandler(c))
 	mux.Handle(corev1connect.NewContactServiceHandler(c))
 	mux.Handle(corev1connect.NewTemplateServiceHandler(c))
+	mux.Handle(corev1connect.NewCampaignServiceHandler(c))
 	return mux
 }
 

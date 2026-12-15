@@ -38,6 +38,7 @@ const (
 	DomainInUse         Reason = "DOMAIN_IN_USE"
 	LeaseStale          Reason = "LEASE_STALE"
 	ScheduleState       Reason = "SCHEDULE_STATE_CONFLICT"
+	CampaignState       Reason = "CAMPAIGN_STATE_CONFLICT"
 	TrackingNotReady    Reason = "TRACKING_NOT_READY"
 	TemplateInvalid     Reason = "TEMPLATE_INVALID"
 	TemplateNotFound    Reason = "TEMPLATE_NOT_FOUND"
@@ -156,6 +157,10 @@ var table = []Info{
 	{
 		ScheduleState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
 		"The schedule's status does not allow this change; read it, then pause, resume or cancel only from a status that allows it.",
+	},
+	{
+		CampaignState, connect.CodeFailedPrecondition, http.StatusConflict, smtpPermanentOther, false,
+		"The campaign's status does not allow this change; read it first: only a draft can be edited, and a finished (completed, canceled or failed) campaign cannot be scheduled, paused, resumed or canceled again.",
 	},
 	{
 		TrackingNotReady, connect.CodeFailedPrecondition, 422, smtpPolicy, false,

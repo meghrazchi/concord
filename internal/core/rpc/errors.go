@@ -56,6 +56,7 @@ var sentinels = []struct {
 	{model.ErrIdempotencyConflict, reason.IdempotencyConflict, "the idempotency key was used with a different request"},
 	{model.ErrLeaseStale, reason.LeaseStale, "the lease epoch is stale"},
 	{model.ErrScheduleState, reason.ScheduleState, "the schedule status does not allow this change"},
+	{model.ErrCampaignState, reason.CampaignState, "the campaign status does not allow this change"},
 	{model.ErrNotFound, reason.NotFound, "not found"},
 	{model.ErrConflict, reason.AlreadyExists, "already exists"},
 	{model.ErrInvalid, reason.InvalidArgument, "invalid argument"},

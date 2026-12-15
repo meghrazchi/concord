@@ -79,3 +79,21 @@ func TestSchedulerConfigValidation(t *testing.T) {
 	cfg.SchedulerToken = testSchedulerToken
 	require.NoError(t, cfg.Validate())
 }
+
+// TestCampaignsWired: CampaignService answers tenant keys on every core, and
+// the campaign runner is wired into the schedules (a campaign scheduled
+// without a runner could never send).
+func TestCampaignsWired(t *testing.T) {
+	t.Parallel()
+	core, _ := wired(t, memoryConfig())
+	require.NoError(t, core.Seed(t.Context(), memoryConfig(), logging.New(io.Discard, logging.Options{})))
+	srv := httptest.NewServer(core.Handler)
+	t.Cleanup(srv.Close)
+
+	campaigns := corev1connect.NewCampaignServiceClient(srv.Client(), srv.URL)
+	listed, err := campaigns.ListCampaigns(t.Context(), bearer(&corev1.ListCampaignsRequest{}))
+	require.NoError(t, err)
+	assert.Empty(t, listed.Msg.GetCampaigns())
+	_, err = campaigns.GetCampaign(t.Context(), bearer(&corev1.GetCampaignRequest{Id: "cmp_01JE5Z3W3Q8V7K2N4M6P8R0T2A"}))
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+}

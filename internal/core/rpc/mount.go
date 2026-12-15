@@ -138,6 +138,8 @@ type Services struct {
 	// InboxSync serves the inbox-only InboxSyncService.
 	InboxSync corev1connect.InboxSyncServiceHandler
 
+	// Campaigns serves the tenant CampaignService.
+	Campaigns corev1connect.CampaignServiceHandler
 	// Schedules serves the tenant ScheduleService.
 	Schedules corev1connect.ScheduleServiceHandler
 	// SchedulerAuthenticator authenticates concord-scheduler
@@ -347,5 +349,8 @@ func mountTenantReads(mux *http.ServeMux, services Services, all []connect.Handl
 	}
 	if services.Schedules != nil {
 		mux.Handle(corev1connect.NewScheduleServiceHandler(services.Schedules, all...))
+	}
+	if services.Campaigns != nil {
+		mux.Handle(corev1connect.NewCampaignServiceHandler(services.Campaigns, all...))
 	}
 }
