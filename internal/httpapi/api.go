@@ -118,6 +118,7 @@ type API struct {
 	feedback     corev1connect.FeedbackServiceClient
 	dnsProviders corev1connect.DNSProviderServiceClient
 	inbox        corev1connect.InboxServiceClient
+	schedules    corev1connect.ScheduleServiceClient
 	timeout      time.Duration
 }
 
@@ -149,6 +150,7 @@ func New(opts Options) (*API, error) {
 		feedback:     corev1connect.NewFeedbackServiceClient(httpClient, base),
 		dnsProviders: corev1connect.NewDNSProviderServiceClient(httpClient, base),
 		inbox:        corev1connect.NewInboxServiceClient(httpClient, base),
+		schedules:    corev1connect.NewScheduleServiceClient(httpClient, base),
 		timeout:      opts.CoreTimeout,
 	}
 	api.routes = api.buildRoutes()
@@ -263,6 +265,12 @@ func (a *API) buildRoutes() []route {
 		{"DELETE", "/v1/webhooks/{id}", a.deleteWebhook},
 		{"GET", "/v1/webhooks/{id}/deliveries", a.listWebhookDeliveries},
 		{"POST", "/v1/webhooks/deliveries/{id}/replay", a.replayWebhookDelivery},
+		{"POST", "/v1/schedules", a.createSchedule},
+		{"GET", "/v1/schedules", a.listSchedules},
+		{"GET", "/v1/schedules/{id}", a.getSchedule},
+		{"POST", "/v1/schedules/{id}/pause", a.pauseSchedule},
+		{"POST", "/v1/schedules/{id}/resume", a.resumeSchedule},
+		{"DELETE", "/v1/schedules/{id}", a.cancelSchedule},
 		{"GET", "/v1/usage", a.getUsage},
 		{"GET", "/v1/reputation", a.getReputation},
 	}
