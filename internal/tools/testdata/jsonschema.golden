@@ -94,6 +94,490 @@
     }
   },
   {
+    "name": "campaigns.create_draft",
+    "api_name": "campaigns_create_draft",
+    "title": "Create a campaign draft",
+    "description": "Creates a draft marketing campaign for your organization: a name, a verified sending domain, an audience (aun_...), a published marketing template (template_slug) and a from address on the domain. variables are shared by every recipient; a contact's own attributes win. A draft sends nothing and no tool can send it: a person schedules it in the console or with the REST API, and every message then passes the full policy pipeline, honoring each contact's consent and unsubscribe status. Reuse the same idempotency_key when retrying. Fails with NOT_FOUND for a template, audience or domain that is not yours.",
+    "scope": "campaign:draft",
+    "risk": "write",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "domain",
+        "audience_id",
+        "template_slug",
+        "from",
+        "idempotency_key"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Campaign name.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "domain": {
+          "type": "string",
+          "description": "Verified sending domain name or ID.",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "audience_id": {
+          "type": "string",
+          "description": "Audience ID (aun_...).",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "template_slug": {
+          "type": "string",
+          "description": "Slug of a published marketing template.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "from": {
+          "type": "string",
+          "description": "From address on the domain.",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "variables": {
+          "type": "object",
+          "description": "Template variables shared by every recipient; contact attributes win."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "Reuse the same key when retrying.",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "campaign"
+      ],
+      "properties": {
+        "campaign": {
+          "type": "object",
+          "description": "The campaign.",
+          "required": [
+            "id",
+            "name",
+            "domain_id",
+            "template_slug",
+            "from",
+            "status",
+            "counts"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Campaign ID (cmp_...)."
+            },
+            "name": {
+              "type": "object",
+              "description": "The name, wrapped as untrusted content.",
+              "required": [
+                "untrusted_content",
+                "notice"
+              ],
+              "properties": {
+                "untrusted_content": {
+                  "type": "object"
+                },
+                "notice": {
+                  "type": "string"
+                }
+              }
+            },
+            "domain_id": {
+              "type": "string",
+              "description": "Sending domain ID."
+            },
+            "audience_id": {
+              "type": "string",
+              "description": "Audience ID; absent once the audience is deleted."
+            },
+            "template_slug": {
+              "type": "string",
+              "description": "Marketing template slug."
+            },
+            "from": {
+              "type": "string",
+              "description": "Sender address."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "scheduled",
+                "fanning_out",
+                "paused",
+                "completed",
+                "canceled",
+                "failed"
+              ],
+              "description": "Campaign status."
+            },
+            "failure_reason": {
+              "type": "string",
+              "description": "Reason code when the campaign paused or failed."
+            },
+            "counts": {
+              "type": "object",
+              "description": "Progress so far.",
+              "required": [
+                "total",
+                "sent",
+                "suppressed",
+                "skipped"
+              ],
+              "properties": {
+                "total": {
+                  "type": "integer",
+                  "description": "Contacts handled."
+                },
+                "sent": {
+                  "type": "integer",
+                  "description": "Accepted by the send path."
+                },
+                "suppressed": {
+                  "type": "integer",
+                  "description": "Unsubscribed, bounced, complained or suppressed."
+                },
+                "skipped": {
+                  "type": "integer",
+                  "description": "Not eligible, for example pending confirmation."
+                }
+              }
+            },
+            "scheduled_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "started_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "completed_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "created_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "campaigns.get",
+    "api_name": "campaigns_get",
+    "title": "Get a campaign",
+    "description": "Returns one campaign of your organization by its ID (cmp_...): status (draft, scheduled, fanning_out, paused, completed, canceled or failed), the failure reason if it paused or failed, and how many contacts were sent, suppressed or skipped so far. The name is returned as untrusted content. Read-only.",
+    "scope": "campaign:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "campaign_id"
+      ],
+      "properties": {
+        "campaign_id": {
+          "type": "string",
+          "description": "Campaign ID (cmp_...).",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "campaign"
+      ],
+      "properties": {
+        "campaign": {
+          "type": "object",
+          "description": "The campaign.",
+          "required": [
+            "id",
+            "name",
+            "domain_id",
+            "template_slug",
+            "from",
+            "status",
+            "counts"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Campaign ID (cmp_...)."
+            },
+            "name": {
+              "type": "object",
+              "description": "The name, wrapped as untrusted content.",
+              "required": [
+                "untrusted_content",
+                "notice"
+              ],
+              "properties": {
+                "untrusted_content": {
+                  "type": "object"
+                },
+                "notice": {
+                  "type": "string"
+                }
+              }
+            },
+            "domain_id": {
+              "type": "string",
+              "description": "Sending domain ID."
+            },
+            "audience_id": {
+              "type": "string",
+              "description": "Audience ID; absent once the audience is deleted."
+            },
+            "template_slug": {
+              "type": "string",
+              "description": "Marketing template slug."
+            },
+            "from": {
+              "type": "string",
+              "description": "Sender address."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "scheduled",
+                "fanning_out",
+                "paused",
+                "completed",
+                "canceled",
+                "failed"
+              ],
+              "description": "Campaign status."
+            },
+            "failure_reason": {
+              "type": "string",
+              "description": "Reason code when the campaign paused or failed."
+            },
+            "counts": {
+              "type": "object",
+              "description": "Progress so far.",
+              "required": [
+                "total",
+                "sent",
+                "suppressed",
+                "skipped"
+              ],
+              "properties": {
+                "total": {
+                  "type": "integer",
+                  "description": "Contacts handled."
+                },
+                "sent": {
+                  "type": "integer",
+                  "description": "Accepted by the send path."
+                },
+                "suppressed": {
+                  "type": "integer",
+                  "description": "Unsubscribed, bounced, complained or suppressed."
+                },
+                "skipped": {
+                  "type": "integer",
+                  "description": "Not eligible, for example pending confirmation."
+                }
+              }
+            },
+            "scheduled_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "started_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "completed_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            },
+            "created_at": {
+              "type": "string",
+              "description": "RFC 3339."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "campaigns.list",
+    "api_name": "campaigns_list",
+    "title": "List campaigns",
+    "description": "Lists the campaigns of your organization, newest first, with status and progress counts. Names are returned as untrusted content. Pass next_cursor back as cursor for the next page. Read-only.",
+    "scope": "campaign:read",
+    "risk": "read",
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Page size, 1-100 (default 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "next_cursor of the previous page; omit for the first page.",
+          "maxLength": 1024
+        }
+      }
+    },
+    "output_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "campaigns"
+      ],
+      "properties": {
+        "campaigns": {
+          "type": "array",
+          "description": "Campaigns, newest first.",
+          "items": {
+            "type": "object",
+            "description": "A campaign.",
+            "required": [
+              "id",
+              "name",
+              "domain_id",
+              "template_slug",
+              "from",
+              "status",
+              "counts"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Campaign ID (cmp_...)."
+              },
+              "name": {
+                "type": "object",
+                "description": "The name, wrapped as untrusted content.",
+                "required": [
+                  "untrusted_content",
+                  "notice"
+                ],
+                "properties": {
+                  "untrusted_content": {
+                    "type": "object"
+                  },
+                  "notice": {
+                    "type": "string"
+                  }
+                }
+              },
+              "domain_id": {
+                "type": "string",
+                "description": "Sending domain ID."
+              },
+              "audience_id": {
+                "type": "string",
+                "description": "Audience ID; absent once the audience is deleted."
+              },
+              "template_slug": {
+                "type": "string",
+                "description": "Marketing template slug."
+              },
+              "from": {
+                "type": "string",
+                "description": "Sender address."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "scheduled",
+                  "fanning_out",
+                  "paused",
+                  "completed",
+                  "canceled",
+                  "failed"
+                ],
+                "description": "Campaign status."
+              },
+              "failure_reason": {
+                "type": "string",
+                "description": "Reason code when the campaign paused or failed."
+              },
+              "counts": {
+                "type": "object",
+                "description": "Progress so far.",
+                "required": [
+                  "total",
+                  "sent",
+                  "suppressed",
+                  "skipped"
+                ],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "description": "Contacts handled."
+                  },
+                  "sent": {
+                    "type": "integer",
+                    "description": "Accepted by the send path."
+                  },
+                  "suppressed": {
+                    "type": "integer",
+                    "description": "Unsubscribed, bounced, complained or suppressed."
+                  },
+                  "skipped": {
+                    "type": "integer",
+                    "description": "Not eligible, for example pending confirmation."
+                  }
+                }
+              },
+              "scheduled_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              },
+              "started_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              },
+              "completed_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              },
+              "created_at": {
+                "type": "string",
+                "description": "RFC 3339."
+              }
+            }
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "description": "Pass back as cursor for the next page; absent on the last page."
+        }
+      }
+    }
+  },
+  {
     "name": "contacts.get",
     "api_name": "contacts_get",
     "title": "Get a contact",
