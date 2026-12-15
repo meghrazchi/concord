@@ -176,6 +176,13 @@ func (s *Service) SendMessage(ctx context.Context, req *SendRequest) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
+	return s.send(ctx, principal, sourceFor(principal, false), req)
+}
+
+// send composes req and runs the idempotent intake for principal through
+// source. It is the one path of SendMessage and SendScheduled, so both pass
+// every policy gate.
+func (s *Service) send(ctx context.Context, principal model.Principal, source model.MessageSource, req *SendRequest) (Result, error) {
 	draft, err := compose(req)
 	if err != nil {
 		return Result{}, err
@@ -189,7 +196,7 @@ func (s *Service) SendMessage(ctx context.Context, req *SendRequest) (Result, er
 		return Result{}, err
 	}
 	in := intake{
-		principal: principal, source: sourceFor(principal, false), stream: draft.stream, key: req.IdempotencyKey, hash: hash,
+		principal: principal, source: source, stream: draft.stream, key: req.IdempotencyKey, hash: hash,
 		from: draft.from, recipients: draft.recipients, subject: draft.subject, tags: draft.tags, tracking: draft.tracking,
 		policy: policy.Input{
 			Principal: principal, Stream: draft.stream, From: draft.from,

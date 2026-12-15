@@ -16,6 +16,10 @@ const (
 	// with a mailbox app password. The core accepts it only for SMTP
 	// submission (rpc: mailboxProcedures).
 	CredentialMailbox CredentialKind = "mailbox"
+	// CredentialScheduler is not a stored key kind (Valid is false) either:
+	// it is the kind of the principal the core builds to run a schedule. It
+	// is never authenticated and no RPC accepts it.
+	CredentialScheduler CredentialKind = "scheduler"
 )
 
 // Valid reports whether k is a known kind.
